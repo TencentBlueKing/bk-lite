@@ -551,12 +551,12 @@ def _stub_chat_flow_runtime(mocker, node_type):
     bot_queryset = mocker.MagicMock()
     bot_queryset.filter.return_value = bot_queryset
     bot_queryset.first.return_value = bot_obj
-    bot_filter = mocker.patch.object(views.Bot.objects, "filter", return_value=bot_queryset)
+    bot_filter = mocker.patch.object(chat_flow.Bot.objects, "filter", return_value=bot_queryset)
 
     bot_chat_flow = SimpleNamespace(id=202, flow_json={"nodes": []})
     flow_queryset = mocker.MagicMock()
     flow_queryset.first.return_value = bot_chat_flow
-    mocker.patch.object(views.BotWorkFlow.objects, "filter", return_value=flow_queryset)
+    mocker.patch.object(chat_flow.BotWorkFlow.objects, "filter", return_value=flow_queryset)
 
     engine = mocker.MagicMock()
     engine.execution_id = "engine-execution"
@@ -564,7 +564,7 @@ def _stub_chat_flow_runtime(mocker, node_type):
     stream_response = object()
     engine.sse_execute.return_value = stream_response
     engine.execute.return_value = "rest-result"
-    mocker.patch.object(views, "create_chat_flow_engine", return_value=engine)
+    mocker.patch.object(chat_flow, "create_chat_flow_engine", return_value=engine)
     return bot_filter, bot_chat_flow, engine, stream_response
 
 
@@ -711,16 +711,17 @@ class TestExecuteChatFlow:
     @pytest.mark.asyncio
     async def test_studio_test_queue_forwards_server_snapshot(self, request_factory, mocker):
         user = _flow_user()
-        mocker.patch.object(views, "validate_openai_token", return_value=(True, user))
+        mocker.patch.object(chat_flow, "validate_openai_token", return_value=(True, user))
         _, bot_chat_flow, engine, _ = _stub_chat_flow_runtime(mocker, "web_chat")
         running_queryset = mocker.MagicMock()
         running_queryset.exists.return_value = False
-        mocker.patch.object(views.WorkFlowTaskResult.objects, "filter", return_value=running_queryset)
+        mocker.patch.object(chat_flow.WorkFlowTaskResult.objects, "filter", return_value=running_queryset)
         task = SimpleNamespace(id="celery-task")
-        delay = mocker.patch.object(views.chat_flow_test_execute_task, "delay", return_value=task)
+        delay = mocker.patch.object(chat_flow.chat_flow_test_execute_task, "delay", return_value=task)
+        transport_choices = {"choice_id": "target-card", "choice_option": "目标 A", "choice_options": ["目标 A", "目标 B"]}
         request = _make_request(
             request_factory,
-            body={"message": "hi", "is_test": True, "caller_identity": {"team_id": 123}},
+            body={"message": "hi", "is_test": True, "caller_identity": {"team_id": 123}, **transport_choices},
             token="Bearer raw-flow-token",
             cookies={"current_team": "7", "include_children": "1"},
         )
@@ -730,6 +731,7 @@ class TestExecuteChatFlow:
         assert json.loads(response.content)["result"] is True
         input_data = delay.call_args.args[2]
         assert delay.call_args.args[0] == bot_chat_flow.id
+        assert {key: input_data[key] for key in transport_choices} == transport_choices
         assert input_data["caller_identity"] == {
             "username": "alice",
             "domain": "example.com",

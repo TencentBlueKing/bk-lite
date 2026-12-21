@@ -145,6 +145,9 @@ class SkillChannelSerializer(serializers.ModelSerializer):
         valid = {c.value for c in SkillChannelChoices}
         if value not in valid:
             raise serializers.ValidationError(f"不支持的渠道类型: {value}")
+        current = getattr(self.instance, "channel_type", None)
+        if value == SkillChannelChoices.ENTERPRISE_WECHAT and current != SkillChannelChoices.ENTERPRISE_WECHAT:
+            raise serializers.ValidationError("不再支持新建企微应用渠道")
         return value
 
     def validate(self, attrs):

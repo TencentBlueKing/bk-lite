@@ -108,6 +108,12 @@ if (!/node\.app_topo_layer === 'none'/.test(resolveLayerSrc)) {
 if (!/if \(!layer\) return/.test(overviewSrc)) {
   failures.push('[index.tsx] 不分类节点必须从分层画布排除');
 }
+if (!/topologyNodeSubtitle/.test(overviewSrc) || !/node\.model_name \|\| node\.model_id/.test(overviewSrc)) {
+  failures.push('[index.tsx] 节点副标题必须用模型显示名');
+}
+if (/GROUP_LABELS\[node\.category\]/.test(overviewSrc)) {
+  failures.push('[index.tsx] 节点副标题不得再用分类映射');
+}
 
 const requiredKeys = [
   'appTopoLayer',

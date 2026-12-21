@@ -2,6 +2,10 @@ import re
 
 from apps.monitor.utils.dimension import parse_instance_id
 
+# Local margin under VictoriaMetrics' default -search.maxQueryLen of 16384.
+# This is not read from VM and is not a protocol field.
+QUERY_BYTE_BUDGET = 16128
+
 
 class AuthorizedMetricQueryError(ValueError):
     def __init__(self, message: str, *, code: str):

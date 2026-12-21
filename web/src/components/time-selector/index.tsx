@@ -272,8 +272,8 @@ const TimeSelector = forwardRef((props: TimeSelectorProps, ref) => {
     }
   };
 
-  const handleTimeRangeChange = (value: number | string) => {
-    const numericValue = Number(value);
+  const handleTimeRangeChange = (value: number | string | undefined) => {
+    const numericValue = value == null ? null : Number(value);
     if (numericValue === 0) {
       // 保持原有叠层：不先把 selectValue 置 0（否则会空出「开始/结束日期」且打乱交互）。
       openCustomRangePicker();

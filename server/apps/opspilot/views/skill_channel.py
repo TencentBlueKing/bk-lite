@@ -12,6 +12,7 @@ from apps.core.utils.team_utils import get_current_team
 from apps.opspilot.enum import SkillChannelChoices
 from apps.opspilot.memory.identity import resolve_system_user_uuid
 from apps.opspilot.models import SkillChannel, SkillConversationMessage, UserWebchatPreference
+from apps.opspilot.serializers.request_serializers import read_chat_choice_options
 from apps.opspilot.services.caller_identity import CALLER_IDENTITY_CONFIG_KEY, CallerIdentityError, capture_caller_identity, mark_api_secret_identity
 from apps.opspilot.services.job_tool_service import skill_has_job_mgmt
 from apps.opspilot.services.session_context_usage import summarize_skill_session_usage
@@ -27,6 +28,7 @@ from apps.opspilot.services.skill_channel_chat_service import (
     get_skill_session_history,
     list_skill_conversations_for_user,
     normalize_client_chat_history,
+    persistable_user_message_text,
     saas_external_user_id,
     split_user_message_and_history,
     stream_skill_channel_chat,
@@ -38,6 +40,7 @@ from apps.opspilot.services.skill_channel_service import (
     published_web_skills_for_team,
     web_chat_channels_for_team,
 )
+from apps.opspilot.services.user_text_limit import refusal_for_user_text
 from apps.opspilot.utils.agui_chat import stream_agui_chat
 from apps.opspilot.utils.returned_messages import localize_returned_text
 from apps.opspilot.utils.sse_chat import create_error_stream_response
@@ -176,6 +179,10 @@ def execute_published_web_skill_chat(request, skill_id):
             (kwargs or {}).get("user_message") or (kwargs or {}).get("message"),
             history,
         )
+        counted = user_message if isinstance(user_message, str) else persistable_user_message_text(user_message)
+        refusal = refusal_for_user_text(counted)
+        if refusal:
+            return create_error_stream_response(_shown(request, refusal))
         window = skill.conversation_window_size or 10
         history = truncate_chat_history(history, window)
         params = build_skill_chat_params(skill, user_message, request.user)
@@ -338,6 +345,10 @@ def execute_skill_channel_chat(request, channel_id):
     kwargs, parse_error = parse_json_body(request)
     if parse_error:
         return create_error_stream_response(_shown(request, parse_error))
+    try:
+        choice_options = read_chat_choice_options(kwargs)
+    except ValueError as e:
+        return create_error_stream_response(_shown(request, str(e)))
     message = kwargs.get("message", "") or kwargs.get("user_message", "")
     attachment_ids = kwargs.get("attachment_ids") or []
     distribute_file_ids = kwargs.get("distribute_file_ids") or []
@@ -362,6 +373,7 @@ def execute_skill_channel_chat(request, channel_id):
             include_message_receipt=channel.channel_type == SkillChannelChoices.PLATFORM and kwargs.get("include_message_receipt") is True,
             choice_id=str(kwargs.get("choice_id") or "") or None,
             choice_option=str(kwargs.get("choice_option") or "") or None,
+            choice_options=choice_options,
             reply_to_choice_id=str(kwargs.get("reply_to_choice_id") or "") if "reply_to_choice_id" in kwargs else None,
         )
     except SkillChannelChatError as e:
@@ -375,6 +387,10 @@ def execute_skill_embedded_chat(request, skill_id, channel_id=None, public_id=No
     kwargs, parse_error = parse_json_body(request)
     if parse_error:
         return JsonResponse({"result": False, "message": parse_error}, status=400)
+    try:
+        choice_options = read_chat_choice_options(kwargs)
+    except ValueError as e:
+        return JsonResponse({"result": False, "message": str(e)}, status=400)
     message = (kwargs or {}).get("message", "") or (kwargs or {}).get("user_message", "")
     attachment_ids = (kwargs or {}).get("attachment_ids") or []
     if not message and not attachment_ids:
@@ -399,6 +415,7 @@ def execute_skill_embedded_chat(request, skill_id, channel_id=None, public_id=No
             attachment_ids=attachment_ids,
             choice_id=str(kwargs.get("choice_id") or "") or None,
             choice_option=str(kwargs.get("choice_option") or "") or None,
+            choice_options=choice_options,
             reply_to_choice_id=str(kwargs.get("reply_to_choice_id") or "") if "reply_to_choice_id" in kwargs else None,
         )
     except SkillChannelChatError as e:

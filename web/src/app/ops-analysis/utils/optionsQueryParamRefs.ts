@@ -10,6 +10,19 @@ export const MAX_OPTIONS_QUERY_CHAIN_NODES = 3;
 
 const WHOLE_TOKEN = /^\$([A-Za-z_][\w-]*)(?::(string|number|boolean|date|timeRange|dateRange))?\$/;
 
+const TECHNICAL_QUERY_NODE_ID = /__(?:string|number|boolean|timeRange|dateRange|organization)(?:__[0-9a-z]+)?$/i;
+
+/** 校验提示用显示名。没有显示名时去掉 `__string` 和摘要 id。 */
+export const readableQueryToken = (token: string, labels?: ReadonlyMap<string, string>) => {
+  const named = labels?.get(token)?.trim();
+  if (named) return named;
+  return token.replace(TECHNICAL_QUERY_NODE_ID, '') || token;
+};
+
+export const readableQueryPath = (path: string[] | undefined, labels?: ReadonlyMap<string, string>) => (
+  (path || []).map((token) => readableQueryToken(token, labels)).join(' → ')
+);
+
 export interface OptionsQueryParamRef {
   ref: string;
 }

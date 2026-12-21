@@ -858,6 +858,13 @@ def catalog_spark_query(tenant_id: str, apps: list[str], step: timedelta) -> str
     return f'{base} "rum.event.type":view | stats by (`rum.application`, {bucket}) count() as views'
 
 
+def trace_link_query(tenant_id: str, application: str) -> str:
+    """Count network rows, and how many of them carried a propagated trace."""
+
+    base = rum_apps_filter(tenant_id, [application])
+    return f'{base} "rum.event.type":network | stats ' "count() as requests, " 'count() if ("rum.network.trace_propagated":"true") as linked'
+
+
 def overview_country_query(tenant_id: str, application: str) -> str:
     base = rum_apps_filter(tenant_id, [application])
     return f'{base} "rum.event.type":view | stats by (`geo.country.iso_code`) ' "count() as views, count_uniq(`rum.session.key`) as sessions"

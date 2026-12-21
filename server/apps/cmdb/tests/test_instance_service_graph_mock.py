@@ -8,7 +8,6 @@ import pytest
 from apps.cmdb.services.instance import InstanceManage
 from apps.core.exceptions.base_app_exception import BaseAppException
 
-
 # --------------------------------------------------------------------------
 # instance_list
 # --------------------------------------------------------------------------
@@ -28,7 +27,12 @@ def test_instance_list_descending_order_uses_separate_direction(fake_graph, orde
         query_entity=([{"_id": 1, "inst_name": "h1", "model_id": "host"}], 1),
     )
     insts, count = InstanceManage.instance_list(
-        model_id="host", params=[], page=1, page_size=10, order=order, permission_map={},
+        model_id="host",
+        params=[],
+        page=1,
+        page_size=10,
+        order=order,
+        permission_map={},
     )
     assert count == 1
     assert insts[0]["inst_name"] == "h1"
@@ -62,17 +66,29 @@ def test_query_entity_by_ids(fake_graph):
 
 
 @pytest.mark.django_db
-def test_instance_association_instance_list(fake_graph):
-    src_edges = [{
-        "edge": {"_id": 100, "src_model_id": "host", "dst_model_id": "switch",
-                 "model_asst_id": "host_conn_switch", "asst_id": "conn"},
-        "src": {"_id": 1, "inst_name": "h1"},
-        "dst": {"_id": 2, "inst_name": "s1"},
-    }]
+def test_instance_association_instance_list(fake_graph, monkeypatch):
+    src_uuid = "123e4567-e89b-42d3-a456-000000000001"
+    dst_uuid = "123e4567-e89b-42d3-a456-000000000002"
+    monkeypatch.setattr(InstanceManage, "query_entity_by_id", lambda inst_id: {"_id": inst_id, "inst_uuid": src_uuid})
+    src_edges = [
+        {
+            "edge": {
+                "_id": 100,
+                "src_inst_uuid": src_uuid,
+                "dst_inst_uuid": dst_uuid,
+                "src_model_id": "host",
+                "dst_model_id": "switch",
+                "model_asst_id": "host_conn_switch",
+                "asst_id": "conn",
+            },
+            "src": {"_id": 1, "inst_name": "h1"},
+            "dst": {"_id": 2, "inst_name": "s1"},
+        }
+    ]
 
     def fake_query_edge(label, query, return_entity=False):
         # src 查询返回边，dst 查询返回空
-        if any(q["field"] == "src_inst_id" for q in query):
+        if any(q["field"] == "src_inst_uuid" for q in query):
             return src_edges
         return []
 
@@ -83,7 +99,9 @@ def test_instance_association_instance_list(fake_graph):
 
 
 @pytest.mark.django_db
-def test_instance_association(fake_graph):
+def test_instance_association(fake_graph, monkeypatch):
+    inst_uuid = "123e4567-e89b-42d3-a456-000000000001"
+    monkeypatch.setattr(InstanceManage, "query_entity_by_id", lambda inst_id: {"_id": inst_id, "inst_uuid": inst_uuid})
     fake_graph("apps.cmdb.services.instance", query_edge=[{"_id": 1, "model_asst_id": "a"}])
     out = InstanceManage.instance_association("host", 1)
     # src + dst 各一条
@@ -91,11 +109,19 @@ def test_instance_association(fake_graph):
 
 
 @pytest.mark.django_db
-def test_instance_association_map(fake_graph):
+def test_instance_association_map(fake_graph, monkeypatch):
+    src_uuid = "123e4567-e89b-42d3-a456-000000000001"
+    dst_uuid = "123e4567-e89b-42d3-a456-000000000005"
+    other_uuid = "123e4567-e89b-42d3-a456-000000000009"
+    monkeypatch.setattr(InstanceManage, "query_entity_by_ids", lambda ids: [{"_id": 1, "inst_uuid": src_uuid}])
+    monkeypatch.setattr(
+        InstanceManage, "query_entity_by_uuids", lambda uuids: [{"_id": 5, "inst_uuid": dst_uuid}, {"_id": 9, "inst_uuid": other_uuid}]
+    )
+
     def fake_query_edge(label, query, return_entity=False, **kw):
-        if any(q["field"] == "src_inst_id" for q in query):
-            return [{"src_inst_id": 1, "dst_inst_id": 5}]
-        return [{"dst_inst_id": 1, "src_inst_id": 9}]
+        if any(q["field"] == "src_inst_uuid" for q in query):
+            return [{"src_inst_uuid": src_uuid, "dst_inst_uuid": dst_uuid}]
+        return [{"dst_inst_uuid": src_uuid, "src_inst_uuid": other_uuid}]
 
     fake_graph("apps.cmdb.services.instance", query_edge=fake_query_edge)
     result = InstanceManage.instance_association_map("host", [1])
@@ -169,8 +195,7 @@ def test_instance_batch_delete_change_record_written_before_graph_delete(monkeyp
 
     # 核心断言：PG 写入必须先于图删除
     assert call_order.index("batch_create_change_record") < call_order.index("batch_delete_entity"), (
-        "batch_create_change_record 应在 batch_delete_entity 之前调用，"
-        "否则 PG 失败时图删除已提交、审计日志丢失（#3665）"
+        "batch_create_change_record 应在 batch_delete_entity 之前调用，" "否则 PG 失败时图删除已提交、审计日志丢失（#3665）"
     )
 
 
@@ -226,9 +251,7 @@ def test_instance_batch_delete_pg_failure_prevents_graph_delete(fake_graph, monk
         InstanceManage.instance_batch_delete([], [], [1], "admin")
 
     # 核心断言：PG 失败后图删除不应被调用
-    assert "batch_delete_entity" not in graph_delete_called, (
-        "PG 写入失败时图删除不应执行，否则实例消失但无审计日志（#3665）"
-    )
+    assert "batch_delete_entity" not in graph_delete_called, "PG 写入失败时图删除不应执行，否则实例消失但无审计日志（#3665）"
 
 
 @pytest.mark.django_db
@@ -249,6 +272,11 @@ def test_instance_association_create_pg_failure_does_not_propagate(fake_graph, m
         create_edge=edge,
     )
     monkeypatch.setattr(
+        InstanceManage,
+        "query_entity_by_id",
+        lambda inst_id: {"_id": inst_id, "inst_uuid": f"123e4567-e89b-42d3-a456-{inst_id:012d}", "model_id": "host" if inst_id == 1 else "proc"},
+    )
+    monkeypatch.setattr(
         "apps.cmdb.services.instance.InstanceManage.check_asso_mapping",
         lambda *a, **kw: None,
     )
@@ -266,7 +294,5 @@ def test_instance_association_create_pg_failure_does_not_propagate(fake_graph, m
     )
 
     # 核心断言：即使 PG 失败，函数应正常返回 edge（不传播异常）
-    result = InstanceManage.instance_association_create(
-        {"src_inst_id": 1, "dst_inst_id": 2, "model_asst_id": "host_run_proc"}, "admin"
-    )
+    result = InstanceManage.instance_association_create({"src_inst_id": 1, "dst_inst_id": 2, "model_asst_id": "host_run_proc"}, "admin")
     assert result == edge, "PG 变更记录失败不应影响关联创建返回值（#3665）"

@@ -122,7 +122,7 @@
 | 快捷创建 | 其它模块服务端代建实例 | NATS `create_credential`；需 `credential-Add`；返回 `credential_id` 与非密字段 | GA |
 | 明文解析 | 执行侧按 ID 取字段明文 | NATS `resolve_credential`；仅服务端；不需 `credential-View`，也不新增「使用」权限；调用方先做业务鉴权；仓库只做已登录、当前组织在授权内、消费范围、未停用、服务端解密；停用或越权失败；页面与 picker 不调用；明文不进页面 | GA |
 | 页面选用组件 | 业务原表单嵌入 `CredentialPicker` 引用仓库凭据 | `web/src/components/credential-picker`；`Form.Item` 只存 `credential_id`；组件自行请求可选列表，不占凭据菜单 View；`系统管理 ↗` 仍看 View、快捷新建仍看 Add；锁 `category` + `type`；不要用 `CredentialPickerChrome` | GA |
-| 引用计数询问 | 仓库列表/删除/改组织向消费方问一批 ID 的引用条数 | 契约由系统管理规定：入参 `credential_ids`，出参 `data.counts`；方法 `cmdb_count_credential_refs` / `monitor_count_credential_refs`；系统管理 `RpcClient` 直接请求这两个 NATS 方法名，不经 CMDB/监控/`system_mgmt` RPC 门面；本期只问这两家；监控按实例去重计数已接线；确认 0 显示「0」，两家都失败显示「—」；只在确认存在引用时拦删除/改组织，问询失败放行 | GA |
+| 引用计数询问 | 仓库列表/删除/改组织向消费方问一批 ID 的引用条数 | 契约由系统管理规定：入参 `credential_ids`，出参 `data.counts`；方法 `cmdb_count_credential_refs` / `monitor_count_credential_refs` / `job_count_credential_refs` / `opspilot_count_credential_refs`；系统管理 `RpcClient` 直接请求这些 NATS 方法名，不经各模块 RPC 门面。监控按实例去重。OpsPilot 按技能工具和工具参数里非空的账号槽、证书槽各计一次，不注册改密通知。确认大于 0 拦删除和改组织，问询失败放行 | GA |
 | 无密文描述 | 回显凭据名称、停用状态与版本，不返回字段明文 | NATS `describe_credential`；范围与 `resolve_credential` 相同；不停用拒绝；归档当前组织返回 `team_archived`。不改 `resolve_credential` 既有失败 message | GA |
 | 秘密版本 | 字段密文、归属、停用、启用变化时版本加 1 | `Credential.secret_version` 默认 1；只改名称不加。`get_credential_versions` 无 actor，已删除为 `null`，非法列表返回 `invalid` | GA |
 | 改密通知 | 版本前进后通知已注册消费方重下发 | 目前只注册监控 `monitor_refresh_credential_refs`；提交后通知，失败不回滚保存。CMDB 改密联动未注册 | GA |

@@ -546,7 +546,7 @@
     {
       "metric_group": "Disk IO",
       "name": "disk_tm_act",
-      "query": "disk_tm_act_gauge{instance_type=\"os\", config_type=\"host_hpux_remote\", __$labels__}",
+      "query": "clamp_max(clamp_min(disk_tm_act_gauge{instance_type=\"os\", config_type=\"host_hpux_remote\", __$labels__}, 0), 100)",
       "display_name": "Disk tm_act",
       "data_type": "Number",
       "unit": "percent",

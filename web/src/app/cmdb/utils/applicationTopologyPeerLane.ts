@@ -61,10 +61,12 @@ export function peerLanePoints(input: {
   sourceCenter: { x: number; y: number };
   targetCenter: { x: number; y: number };
   nodeHeight: number;
+  sourceHeight?: number;
+  targetHeight?: number;
   laneIndex: number;
 }): PeerLanePoint[] {
-  const sourceBottom = input.sourceCenter.y + input.nodeHeight / 2;
-  const targetBottom = input.targetCenter.y + input.nodeHeight / 2;
+  const sourceBottom = input.sourceCenter.y + (input.sourceHeight ?? input.nodeHeight) / 2;
+  const targetBottom = input.targetCenter.y + (input.targetHeight ?? input.nodeHeight) / 2;
   const laneY = Math.max(sourceBottom, targetBottom)
     + PEER_LANE_STUB
     + Math.max(0, input.laneIndex) * PEER_LANE_GAP;

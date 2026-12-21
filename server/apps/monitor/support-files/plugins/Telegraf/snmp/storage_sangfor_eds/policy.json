@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "管理网异常网卡数大于0",
-      "alert_name": "存储${resource_name} 管理网异常网卡数大于 0",
+      "alert_name": "存储${resource_name} 管理网异常网卡数大于 0，当前 ${value}",
       "description": "监控深信服 EDS 分布式存储管理网异常网卡数量，大于 0 时触发告警。未知状态不告警。",
       "metric_name": "sangfor_eds_cluster_abnormal_manage_nic_num",
       "algorithm": "last_over_time",
@@ -29,7 +29,7 @@
     },
     {
       "name": "业务网异常网卡数大于0",
-      "alert_name": "存储${resource_name} 业务网异常网卡数大于 0",
+      "alert_name": "存储${resource_name} 业务网异常网卡数大于 0，当前 ${value}",
       "description": "监控深信服 EDS 分布式存储业务网异常网卡数量，大于 0 时触发告警。",
       "metric_name": "sangfor_eds_cluster_abnormal_public_nic_num",
       "algorithm": "last_over_time",
@@ -54,7 +54,7 @@
     },
     {
       "name": "存储网异常网卡数大于0",
-      "alert_name": "存储${resource_name} 存储网异常网卡数大于 0",
+      "alert_name": "存储${resource_name} 存储网异常网卡数大于 0，当前 ${value}",
       "description": "监控深信服 EDS 分布式存储后端网络异常网卡数量，大于 0 时触发告警。",
       "metric_name": "sangfor_eds_cluster_abnormal_private_nic_num",
       "algorithm": "last_over_time",
@@ -79,7 +79,7 @@
     },
     {
       "name": "物理容量使用率过高",
-      "alert_name": "存储${resource_name} 物理容量使用率过高",
+      "alert_name": "存储${resource_name} 物理容量使用率过高，当前 ${value}",
       "description": "监控集群物理容量使用率，持续高于阈值时告警，便于提前扩容。",
       "metric_name": "sangfor_eds_cluster_physical_usage_percent",
       "algorithm": "last_over_time",
@@ -104,7 +104,7 @@
     },
     {
       "name": "块存储池使用率过高",
-      "alert_name": "存储${resource_name} 块存储池使用率过高",
+      "alert_name": "存储${resource_name} 块存储池使用率过高，当前 ${value}",
       "description": "监控块存储池容量使用率，持续高于阈值时告警。",
       "metric_name": "sangfor_eds_block_pool_usage_rate",
       "algorithm": "last_over_time",
@@ -129,7 +129,7 @@
     },
     {
       "name": "容量池使用率过高",
-      "alert_name": "存储${resource_name} 容量池使用率过高",
+      "alert_name": "存储${resource_name} 容量池使用率过高，当前 ${value}",
       "description": "监控容量池使用率，持续高于阈值时告警。",
       "metric_name": "sangfor_eds_capacity_pool_usage_rate",
       "algorithm": "last_over_time",
@@ -244,7 +244,7 @@
     },
     {
       "name": "LUN使用率过高",
-      "alert_name": "存储${resource_name} LUN ${metric_lun_name} 使用率过高",
+      "alert_name": "存储${resource_name} LUN ${metric_lun_name} 使用率过高，当前 ${value}",
       "description": "监控 LUN 使用率，持续高于阈值时告警。",
       "metric_name": "sangfor_eds_lun_usage_rate",
       "algorithm": "last_over_time",
@@ -284,7 +284,7 @@
     },
     {
       "name": "块存储池亚健康恢复任务",
-      "alert_name": "存储${resource_name} 块存储池存在亚健康恢复任务",
+      "alert_name": "存储${resource_name} 块存储池存在亚健康恢复任务，当前 ${value}",
       "description": "块存储池亚健康恢复任务数大于 0 时告警，提示数据修复进行中。",
       "metric_name": "sangfor_eds_block_pool_subhealth_task_num",
       "algorithm": "last_over_time",
@@ -309,7 +309,7 @@
     },
     {
       "name": "容量池亚健康恢复任务",
-      "alert_name": "存储${resource_name} 容量池存在亚健康恢复任务",
+      "alert_name": "存储${resource_name} 容量池存在亚健康恢复任务，当前 ${value}",
       "description": "容量池亚健康恢复任务数大于 0 时告警，提示数据修复进行中。",
       "metric_name": "sangfor_eds_capacity_pool_subhealth_task_num",
       "algorithm": "last_over_time",

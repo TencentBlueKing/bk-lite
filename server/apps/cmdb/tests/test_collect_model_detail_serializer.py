@@ -65,7 +65,7 @@ def test_collect_model_detail_serializer_bounds_default_payload_and_keeps_masked
 
     assert RESULT_PAYLOAD_FIELDS.isdisjoint(detail_data)
     assert set(detail_data) == set(legacy_data) - RESULT_PAYLOAD_FIELDS
-    assert detail_data["credential"] == [{"credential_id": "cred-1", "username": "admin", "password": "******"}]
+    assert detail_data["credential"] == [{"credential_id": "cred-1", "username": "admin", "password": "******", "credential_version": 1}]
     assert len(json.dumps(legacy_data)) > len(json.dumps(detail_data)) + 1_000_000
 
 

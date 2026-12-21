@@ -168,28 +168,27 @@ class TestPortalBrandingAndCookie:
         assert result["watermark_text"] == "secret"
         assert "unrelated_key" not in result
 
-    def test_set_auth_cookie_uses_login_expired_time_setting(self):
+    def test_set_auth_cookie_uses_seven_day_ceiling(self):
         from django.http import JsonResponse
 
         from apps.system_mgmt.models.system_settings import SystemSettings
 
-        SystemSettings.objects.update_or_create(key="login_expired_time", defaults={"value": "2"})  # 2 hours
+        SystemSettings.objects.update_or_create(key="login_expired_time", defaults={"value": "2"})
         response = JsonResponse({"ok": True})
         index_view._set_auth_cookie_on_response(response, "tok123")
 
         cookie = response.cookies["bklite_token"]
         assert cookie.value == "tok123"
-        assert int(cookie["max-age"]) == 2 * 3600
+        assert int(cookie["max-age"]) == 7 * 24 * 3600
         assert cookie["httponly"] is True
         assert cookie["samesite"] == "Lax"
 
-    def test_set_auth_cookie_defaults_when_no_setting(self):
+    def test_set_auth_cookie_ignores_missing_idle_setting(self):
         from django.http import JsonResponse
 
         response = JsonResponse({"ok": True})
         index_view._set_auth_cookie_on_response(response, "tok")
-        # 默认 24h
-        assert int(response.cookies["bklite_token"]["max-age"]) == 24 * 3600
+        assert int(response.cookies["bklite_token"]["max-age"]) == 7 * 24 * 3600
 
 
 # ---------------------------------------------------------------------------
@@ -303,6 +302,7 @@ class TestLogoutView:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.django_db
 class TestLoginInfoView:
     """login_info 用 @api_view(['GET']) 装饰，需经 DRF APIRequestFactory 调用并强制认证。"""
 
@@ -322,6 +322,9 @@ class TestLoginInfoView:
             group_list=[{"name": "T"}],
             roles=["r1"],
             group_tree=[],
+            module_group_tree=[],
+            module_admin_apps=[],
+            module_auditor_apps=[],
             locale="en",
             timezone="UTC",
         )
@@ -333,6 +336,7 @@ class TestLoginInfoView:
         assert data["data"]["user_id"] == 42
         assert data["data"]["username"] == "alice"
         assert data["data"]["is_superuser"] is True
+        assert data["data"]["active_group_id"] is None
 
     def test_returns_auditor_flag_without_superuser(self):
         user = MagicMock(
@@ -343,6 +347,9 @@ class TestLoginInfoView:
             group_list=[],
             roles=["auditor"],
             group_tree=[],
+            module_group_tree=[],
+            module_admin_apps=[],
+            module_auditor_apps=[],
             locale="en",
             timezone="UTC",
         )

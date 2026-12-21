@@ -1,10 +1,11 @@
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.http import JsonResponse
 from django_filters import filters
 from django_filters.rest_framework import FilterSet
 from rest_framework.decorators import action
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.logger import system_mgmt_logger as logger
 from apps.core.utils.loader import LanguageLoader
 from apps.core.utils.module_scope import client_id_from_request
 from apps.core.utils.permission_cache import clear_users_permission_cache
@@ -27,6 +28,7 @@ from apps.rpc.system_mgmt import SystemMgmt
 from apps.rpc.workflow import WorkflowMgmt
 from apps.system_mgmt.models import GroupDataRule, UserRule
 from apps.system_mgmt.serializers import GroupDataRuleSerializer
+from apps.system_mgmt.services.data_rule_grants import copy_rule, fill_unadded_types
 from apps.system_mgmt.utils.group_filter_mixin import get_user_group_ids
 from apps.system_mgmt.utils.operation_log_utils import log_operation
 
@@ -231,6 +233,60 @@ class GroupDataRuleViewSet(LanguageViewSet):
             )
 
         return response
+
+    def _catalog_for(self, app):
+        try:
+            params = {"app": app}
+            client = self.get_client(params)
+            if client is None:
+                return []
+            method = getattr(client, "get_module_list", None)
+            if method is None:
+                return []
+            data = method()
+        except Exception as exc:
+            logger.exception(
+                "event=data_rule_catalog_failed failed_stage=get_module_list app=%s error_type=%s",
+                app,
+                type(exc).__name__,
+            )
+            return []
+        return data if isinstance(data, list) else []
+
+    def _rules_for_save(self, app, rules):
+        return fill_unadded_types(rules or {}, self._catalog_for(app))
+
+    def perform_create(self, serializer):
+        app = serializer.validated_data.get("app", "")
+        rules = self._rules_for_save(app, serializer.validated_data.get("rules"))
+        serializer.save(rules=rules)
+
+    def perform_update(self, serializer):
+        app = serializer.validated_data.get("app") or getattr(serializer.instance, "app", "")
+        if "rules" in serializer.validated_data:
+            rules = self._rules_for_save(app, serializer.validated_data.get("rules"))
+            serializer.save(rules=rules)
+            return
+        serializer.save()
+
+    @action(methods=["POST"], detail=True)
+    @HasPermission("data_permission-Add")
+    def copy(self, request, pk=None):
+        source = self.get_object()
+        is_valid, error_response = self._validate_group_permission(request, source.group_id)
+        if not is_valid:
+            return error_response
+        app = request.data.get("app", source.app)
+        org_id = request.data.get("group_id", source.group_id)
+        name = request.data.get("name", "")
+        try:
+            created = copy_rule(source, app=app, org_id=org_id, name=name)
+        except IntegrityError:
+            message = self._loader(request).get("error.duplicate_name", "A rule with this name already exists")
+            return JsonResponse({"result": False, "message": message}, status=400)
+        if created is None:
+            return JsonResponse({"result": True, "data": None})
+        return JsonResponse({"result": True, "data": GroupDataRuleSerializer(created).data})
 
     @HasPermission("data_permission-View")
     def list(self, request, *args, **kwargs):

@@ -157,10 +157,8 @@ def _compile_assignments(rule: NormalizedRule) -> list[str]:
                     "    del(_parsed.timestamp)",
                     "    del(_parsed.collect_timestamp)",
                     "    if length(_parsed) > 0 {",
-                    "      ., _merge_err = merge(., _parsed)",
-                    "      if _merge_err == null {",
-                    "        _extract_ok = true",
-                    "      }",
+                    "      . = merge(., _parsed)",
+                    "      _extract_ok = true",
                     "    }",
                 ]
             )
@@ -238,10 +236,8 @@ def _compile_assignments(rule: NormalizedRule) -> list[str]:
                     "    del(_parsed.timestamp)",
                     "    del(_parsed.collect_timestamp)",
                     "    if length(_parsed) > 0 {",
-                    "      ., _merge_err = merge(., _parsed)",
-                    "      if _merge_err == null {",
-                    "        _extract_ok = true",
-                    "      }",
+                    "      . = merge(., _parsed)",
+                    "      _extract_ok = true",
                     "    }",
                 ]
             )

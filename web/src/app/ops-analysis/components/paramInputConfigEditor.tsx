@@ -68,6 +68,8 @@ import {
   collectOptionsQueryParamIssues,
   isRejectedQueryParams,
   normalizeQueryParamsForStorage,
+  readableQueryPath,
+  readableQueryToken,
   stableStringify,
 } from '@/app/ops-analysis/utils/optionsQueryParamRefs';
 import {
@@ -271,20 +273,8 @@ const DynamicFieldSelect: React.FC<{
   );
 };
 
-const TECHNICAL_QUERY_NODE_ID = /__(?:string|number|boolean|timeRange|dateRange|organization)(?:__[0-9a-z]+)?$/i;
-
 /** 引用下拉弹出层高度。选项多时在层内滚动，不把表单撑高。 */
 const OPTIONS_QUERY_REF_LIST_HEIGHT = 256;
-
-const readableQueryToken = (token: string, labels?: ReadonlyMap<string, string>) => {
-  const named = labels?.get(token)?.trim();
-  if (named) return named;
-  return token.replace(TECHNICAL_QUERY_NODE_ID, '') || token;
-};
-
-const readableQueryPath = (path: string[] | undefined, labels?: ReadonlyMap<string, string>) => (
-  (path || []).map((token) => readableQueryToken(token, labels)).join(' → ')
-);
 
 /** 校验提示用显示名。没有显示名时去掉 `__string` 和摘要 id，避免把内部 id 链直接给用户。 */
 export const optionsQueryIssueLabels = (

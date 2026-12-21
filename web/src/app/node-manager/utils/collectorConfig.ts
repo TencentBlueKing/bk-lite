@@ -159,6 +159,91 @@ export function listNodeHostedCollectors(record?: {
   );
 }
 
+export const HOSTED_COMPONENT_MENU = [
+  {
+    labelKey: 'processGroup',
+    items: ['startProcess', 'pauseProcess', 'restartProcess']
+  },
+  {
+    labelKey: 'collectorGroup',
+    items: [
+      'installCollector',
+      'startComponent',
+      'stopComponent',
+      'uninstallCollector'
+    ]
+  }
+] as const;
+
+export const COLLECTOR_ACTION_LABEL_KEY: Record<string, string> = {
+  start: 'startProcess',
+  stop: 'pauseProcess',
+  restart: 'restartProcess',
+  start_component: 'startComponent',
+  stop_component: 'stopComponent'
+};
+
+export const CONFIRM_OPERATION_TYPES = [
+  'pauseProcess',
+  'restartProcess',
+  'stopComponent',
+  'uninstallCollector'
+];
+
+export function collectorOperationRequest(type: string): string | undefined {
+  const requests: Record<string, string> = {
+    startProcess: 'start',
+    pauseProcess: 'stop',
+    restartProcess: 'restart',
+    startComponent: 'start_component',
+    stopComponent: 'stop_component'
+  };
+  return requests[type];
+}
+
+export function buildHostedCollectorCards(row?: {
+  versions?: Array<{
+    component_type?: unknown;
+    component_id?: unknown;
+    version?: unknown;
+    latest_version?: unknown;
+    upgradeable?: unknown;
+  }>;
+  status?: { collectors?: unknown; collectors_install?: unknown };
+  [key: string]: any;
+} | null): Array<Record<string, any>> {
+  const versions = Array.isArray(row?.versions) ? row.versions : [];
+  return listNodeHostedCollectors(row).map((collector) => {
+    const versionInfo = versions.find(
+      (item) =>
+        item?.component_type === 'collector' &&
+        String(item.component_id) === String(collector.collector_id)
+    );
+    return {
+      ...collector,
+      pack_version: typeof versionInfo?.version === 'string' ? versionInfo.version : '',
+      latest_version:
+        typeof versionInfo?.latest_version === 'string'
+          ? versionInfo.latest_version
+          : '',
+      upgradeable: Boolean(versionInfo?.upgradeable)
+    };
+  });
+}
+
+export function hostedCollectorRosterKey(cards: Array<Record<string, any>>): string {
+  return cards
+    .map((card) =>
+      [
+        card.collector_id,
+        card.status,
+        card.dispatch_stopped === true,
+        card.pack_version || ''
+      ].join(':')
+    )
+    .join('|');
+}
+
 export function listNodeUpgradeableCollectors(record?: {
   versions?: Array<{
     component_type?: unknown;

@@ -13,6 +13,7 @@ import re
 import time
 import unicodedata
 import uuid
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from datetime import datetime, timedelta
@@ -28,7 +29,14 @@ from django.utils import timezone
 from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.metis.llm.chain.entity import JOB_SUBMITTED_EVENT
 from apps.opspilot.metis.llm.chain.nested_stream import publish_owned_custom_event_from_worker
-from apps.opspilot.metis.llm.common.job_target_choice import OTHER_JOB_TARGET, target_label
+from apps.opspilot.metis.llm.common.job_target_choice import (
+    OTHER_JOB_TARGET,
+    selected_job_target_args,
+    selected_job_target_label,
+    selected_job_targets,
+    target_display_label,
+    target_label,
+)
 from apps.opspilot.metis.llm.tools.rpc_identity import configurable_from_config, resolve_rpc_user_info
 from apps.opspilot.metis.llm.tools.search_terms import user_message_from_config
 from apps.opspilot.models import ChatAttachment, SkillConversation, SkillConversationMessage
@@ -856,24 +864,47 @@ class _JobTargetChoiceRequired(JobToolError):
         return {"ask": True, "question": self.message, "options": [*options, "取消"], "job_target_options": self.targets}
 
 
-def _script_target_description(binding, selected):
-    targets = binding.get("targets") or ([selected] if selected else [])
-    names = "、".join(
-        f"{t['name']}（{t['ip']}）" if t.get("name") and t.get("ip") else t.get("name") or t.get("ip") for t in targets if t.get("name") or t.get("ip")
-    )
-    if not names and selected:
-        names = target_label(selected)
-    return f"已选目标：{names}\n" if names else ""
+def _script_target_labels(binding, selected):
+    targets = selected_job_targets(selected)
+    display = binding.get("targets")
+    if display:
+        raw_ids = binding["ids"]
+        ids = raw_ids.split(",") if isinstance(raw_ids, str) else raw_ids
+        if len(display) == len(ids):
+            targets = [{**target, "id": target_id} for target, target_id in zip(display, ids)]
+    return [target_display_label(target) for target in targets]
 
 
-def _selected_target_source(configurable, target_source, target_ids):
+def _selected_target_scope(configurable, user_info, target_source, target_ids, *, use_explicit_batch=False):
     source = TARGET_SOURCE_ALIASES.get(target_source, target_source)
     selected = configurable.get("_selected_job_target")
-    if not selected and configurable.get("_unselected_job_targets"):
-        raise _JobTargetChoiceRequired(configurable["_unselected_job_targets"])
-    if selected and (source != selected["source"] or str(target_ids) != selected["id"]):
-        raise JobToolError(f"本次作业的已选目标为 {selected['source']}:{selected['id']}（{selected['ip']}）。请使用该来源和主键。")
-    return source
+    if not selected:
+        if configurable.get("_unselected_job_targets"):
+            raise _JobTargetChoiceRequired(configurable["_unselected_job_targets"])
+        return source, target_ids
+
+    owner = {"username": user_info["user"], "domain": user_info["domain"], "team_id": user_info["team"]}
+    if selected.get("owner") != owner:
+        raise JobToolError("目标选择已失效，请重新选择本次作业目标。")
+    bound = selected_job_target_args(selected)
+    if not bound:
+        raise JobToolError("无法核实本次作业的已选目标。")
+    if use_explicit_batch and selected.get("explicit_batch") is True:
+        return bound["target_source"], bound["target_ids"]
+    if isinstance(target_ids, str):
+        requested = target_ids.split(",")
+    else:
+        requested = target_ids if isinstance(target_ids, list) else [target_ids]
+    expected = bound["target_ids"].split(",")
+    if (
+        source != bound["target_source"]
+        or len(requested) != len(expected)
+        or any(type(item) not in (int, str) for item in requested)
+        or {str(item).strip() for item in requested} != set(expected)
+    ):
+        raise JobToolError(f"本次作业的已选目标为 {selected_job_target_label(selected)}。请使用同一来源和全部已选目标主键。")
+    # 同一批目标使用卡片上的顺序，避免模型调整输入顺序后改变脚本确认或重放指纹。
+    return source, bound["target_ids"] if len(expected) > 1 else target_ids
 
 
 def _recovery_target_ids(configurable, source, target_ids):
@@ -1013,6 +1044,77 @@ def _job_inventory_sources(text, first_source):
     return [source for source in ordered if (not included or source in included) and source not in excluded]
 
 
+_BATCH_TARGET_ISSUES = {
+    "ambiguous": "匹配到多个授权目标，请提供更具体的标识或指定来源。",
+    "missing_or_unauthorized": "未找到可用目标，请核对名称、IP 或权限。",
+    "duplicate": "与本次名单中的另一项重复，请核对是否为同一台主机。",
+}
+
+
+def _raise_batch_target_issues(issues):
+    details = "\n".join(f"- `{ref}`：{_BATCH_TARGET_ISSUES[reason]}" for ref, reason in issues.items())
+    raise JobToolError(f"有主机需要核对，尚未生成执行确认。\n\n{details}\n\n请更正后重新发送完整作业请求。")
+
+
+def _lookup_batch_targets(user_info, refs, source, node_type):
+    query = {"source": source, "exact_refs": list(refs), "report_issues": True}
+    if node_type:
+        query["node_type"] = node_type
+    response = _call(ACTION_SEARCH_TARGETS, user_info, query)
+    data = response.get("data") if response.get("result") else None
+    if not isinstance(data, dict):
+        raise JobToolError("作业平台暂时无法核对整批目标，请检查名单后重试。")
+    ids, display, issues = data.get("ids"), data.get("targets"), data.get("issues")
+    if not isinstance(ids, dict) or not isinstance(display, list) or not isinstance(issues, list) or len(ids) != len(display):
+        raise JobToolError("作业平台未返回完整的目标核对结果。")
+    successful = [ref for ref in refs if ref in ids]
+    if len(successful) != len(ids) or not all(isinstance(target, dict) for target in display):
+        raise JobToolError("作业平台未返回完整的目标核对结果。")
+    targets = {
+        ref: {"source": source, "id": ids[ref], "name": str(target.get("name") or ""), "ip": str(target.get("ip") or "")}
+        for ref, target in zip(successful, display, strict=True)
+    }
+    unresolved = {
+        issue.get("reference"): issue["reason"] for issue in issues if isinstance(issue, dict) and issue.get("reason") in _BATCH_TARGET_ISSUES
+    }
+    if (targets.keys() & unresolved.keys()) or (targets.keys() | unresolved.keys()) != set(refs) or len(unresolved) != len(issues):
+        raise JobToolError("作业平台未返回完整的目标核对结果。")
+    return targets, unresolved
+
+
+def verify_explicit_job_targets(config, refs, request_text, *, node_type="", previous_source=""):
+    """用原话中的引用解析整批授权目标，保留用户输入顺序。"""
+    duplicates = {ref: "duplicate" for ref, count in Counter(refs).items() if count > 1}
+    if duplicates:
+        _raise_batch_target_issues(duplicates)
+    user_info = _job_user_info(config)
+    sources = [source for source in _job_inventory_sources(request_text, "manual") if not node_type or source == "node_mgmt"]
+    if len(sources) > 1 and previous_source in sources:
+        sources = [previous_source]
+    if not sources:
+        raise JobToolError("当前条件排除了适用的目标来源。请核对主机类型或来源后重新发起作业。")
+    results = [_lookup_batch_targets(user_info, refs, source, node_type) for source in sources]
+    targets, issues = [], {}
+    for ref in refs:
+        matches = [resolved[ref] for resolved, _ in results if ref in resolved]
+        reasons = {unresolved.get(ref) for _, unresolved in results}
+        if len(matches) > 1 or "ambiguous" in reasons:
+            issues[ref] = "ambiguous"
+        elif "duplicate" in reasons:
+            issues[ref] = "duplicate"
+        elif not matches:
+            issues[ref] = "missing_or_unauthorized"
+        else:
+            targets.append(matches[0])
+    if issues:
+        _raise_batch_target_issues(issues)
+    target_sources = {target["source"] for target in targets}
+    if len(target_sources) != 1:
+        raise JobToolError("指定的主机分属节点管理和作业管理目标。一次作业只能使用同一来源，请按来源分别发起。")
+    owner = {"username": user_info["user"], "domain": user_info["domain"], "team_id": user_info["team"]}
+    return {"owner": owner, "source": target_sources.pop(), "node_type": node_type, "targets": targets, "explicit_batch": True}
+
+
 def _list_selection_targets(user_info, sources, os_type, node_type=""):
     if not sources:
         return {"result": False, "message": "当前条件排除了所有目标来源，请指定本次作业要查询的来源。"}
@@ -1086,6 +1188,7 @@ def _danger_confirmed(flag, user_text, clicked_question):
 
 
 _DECLINE_LIBRARY_SCRIPT = "不使用这个脚本"
+LIBRARY_SELECTION_OWNER = "job_library_selection_owner"
 
 
 def is_library_selection_request(request):
@@ -1093,15 +1196,19 @@ def is_library_selection_request(request):
     return len(options) == 2 and options[0].startswith("使用脚本 ") and options[1] == _DECLINE_LIBRARY_SCRIPT
 
 
-def _library_script_id_for_question(pending):
+def _library_script_for_question(pending):
     call_id = pending.get("tool_input_call_id")
     if not call_id:
-        return None
-    for message in reversed(deserialize_evidence(pending.get("evidence_messages"))):
+        return None, None
+    evidence = deserialize_evidence(pending.get("evidence_messages"))
+    owner = None
+    for message in reversed(evidence):
+        if getattr(message, "tool_call_id", None) == call_id and isinstance(getattr(message, "artifact", None), dict):
+            owner = message.artifact.get(LIBRARY_SELECTION_OWNER)
         for call in getattr(message, "tool_calls", ()):
-            if call["id"] == call_id:
-                return call["args"].get("script_id") if call["name"] == "job_mgmt_run_library" else None
-    return None
+            if call["id"] == call_id and call["name"] == "job_mgmt_run_library":
+                return call["args"].get("script_id"), owner
+    return None, None
 
 
 def _library_script_name_confirmed(script_name: str, user_text: str) -> bool:
@@ -1123,10 +1230,17 @@ def run_library_script(config, *, script_id, target_source, target_ids, params=N
         listed = list_job_scripts(config, name)
         return listed
     clicked = _clicked_tool_question(configurable)
+    pending = configurable.get("pending_question") or {}
+    offered_id, selection_owner = _library_script_for_question(pending)
+    choosing_script = offered_id is not None and any(opt["key"] == _DECLINE_LIBRARY_SCRIPT for opt in pending.get("options", ()))
+    feishu_turn = configurable.get("feishu_text_choice") is True
+    if clicked and choosing_script and (feishu_turn or selection_owner is not None) and selection_owner != user_info:
+        return {"result": False, "message": "脚本选择已失效，请重新发起作业并回答新的确认消息。"}
+    source, target_ids = _selected_target_scope(configurable, user_info, target_source, target_ids)
     body = {
         "mode": "library",
         "script_id": script_id,
-        "target_source": _selected_target_source(configurable, target_source, target_ids),
+        "target_source": source,
         "target_ids": target_ids,
         "params": params or [],
         "name": name or "",
@@ -1139,9 +1253,6 @@ def run_library_script(config, *, script_id, target_source, target_ids, params=N
     script_type = str(described["data"].get("script_type") or "")
     fingerprint = _fingerprint("script", body)
     anchor = _find_note(user_info, session_key, kind=KIND_SCRIPT, fingerprint=fingerprint)
-    pending = configurable.get("pending_question") or {}
-    offered_id = _library_script_id_for_question(pending)
-    choosing_script = offered_id is not None and any(opt["key"] == _DECLINE_LIBRARY_SCRIPT for opt in pending.get("options", ()))
     if clicked is None and not choosing_script:
         selected = anchor is not None or _library_script_name_confirmed(script_name, user_text)
     else:
@@ -1155,11 +1266,14 @@ def run_library_script(config, *, script_id, target_source, target_ids, params=N
         selected = (offered and option == f"使用脚本 {script_name}") or (rerun and anchor is not None)
         user_text = option or ""
     if not selected:
-        return {
+        question = {
             "ask": True,
             "question": f"是否使用脚本「{script_name}」（{script_type}）？",
             "options": [f"使用脚本 {script_name}", _DECLINE_LIBRARY_SCRIPT],
         }
+        if feishu_turn:
+            question[LIBRARY_SELECTION_OWNER] = user_info
+        return question
     return _submit_script(user_info, session_key, body, user_text, confirmed_rerun)
 
 
@@ -1288,6 +1402,7 @@ def _ask_custom_script(
     options,
     *,
     target_binding=None,
+    target_labels=(),
     phase="operation",
     post_change_of=None,
     stage="script",
@@ -1315,6 +1430,9 @@ def _ask_custom_script(
     result = {**(result or {}), "ask": True, "question": question, "options": options, "job_confirmation_id": confirmation_id}
     if target_binding:
         result["job_confirmed_target_ids"] = target_binding["ids"]
+        result["job_confirmed_target_source"] = target_binding["source"]
+    if len(target_labels) > 1:
+        result["job_confirmation_targets"] = target_labels
     if phase == "operation":
         result["job_confirmed_timeout"] = body["timeout"]
     return result
@@ -1537,7 +1655,7 @@ def run_custom_script(
     include_process_tree=None,
 ):
     user_info, session_key, configurable = session_context(config)
-    source = _selected_target_source(configurable, target_source, target_ids)
+    source, target_ids = _selected_target_scope(configurable, user_info, target_source, target_ids, use_explicit_batch=True)
     target_ids = _recovery_target_ids(configurable, source, target_ids)
     user_text = current_user_text(config, session_key).strip()
     operation = str(script_content or "").strip()
@@ -1620,7 +1738,17 @@ def run_custom_script(
             job_name = resolve_job_title(name, user_text=user_text, pending_title="", phase=phase, script=content, task_requests=task_requests)
             body["name"] = job_name
             fingerprint = _fingerprint("custom-confirm", {**body, "params": params})
-        ask = partial(_ask_custom_script, key, fingerprint, body, target_binding=binding, phase=phase, post_change_of=post_change_of)
+        target_labels = _script_target_labels(binding, configurable.get("_selected_job_target"))
+        ask = partial(
+            _ask_custom_script,
+            key,
+            fingerprint,
+            body,
+            target_binding=binding,
+            target_labels=target_labels,
+            phase=phase,
+            post_change_of=post_change_of,
+        )
         decision = reply.get("decision") if reply else "unclear"
         if same_proposal and decision == "cancel":
             cache.delete(key)
@@ -1655,8 +1783,7 @@ def run_custom_script(
             )
             if syntax_issue:
                 return {"result": False, "error": "script_validation_failed", "message": syntax_issue.reason}
-        target_description = _script_target_description(binding, configurable.get("_selected_job_target"))
-        target_description = target_description or f"作业目标：{body['target_source']} 目标 {target_ids}\n"
+        target_description = f"已选目标：{'、'.join(target_labels)}\n" if target_labels else f"作业目标编号：{target_ids}\n"
         shown_name = re.sub(r"([\\`*_{}\[\]<>()])", r"\\\1", job_name)
         prompt = f"待确认作业：{shown_name}\n{target_description}{script_type} 脚本（超时 {timeout_value} 秒）\n```{script_type}\n{content}\n```"
         execution_option = _PROBE_CONFIRM_OPTIONS.get(phase, "确认执行")
@@ -1968,7 +2095,7 @@ def distribute_staged_files(
 ):
     user_info, session_key, configurable = session_context(config)
     user_text = current_user_text(config, session_key)
-    source = _selected_target_source(configurable, target_source, target_ids)
+    source, target_ids = _selected_target_scope(configurable, user_info, target_source, target_ids)
     statements = user_statement_texts(config, session_key)
     server_ids = _parse_file_ids(configurable.get("distribute_file_ids") or [])
     if server_ids:

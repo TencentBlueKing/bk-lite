@@ -51,7 +51,7 @@ import {
   normalizeCanvasRefreshInterval,
 } from '@/app/ops-analysis/utils/canvasRefreshInterval';
 import type { CanvasRuntimeRefreshCause } from '@/app/ops-analysis/utils/canvasRefreshTimer';
-import { exportDashboardToPdf } from '@/app/ops-analysis/utils/exportPdf';
+import { usePdfExport } from '@/app/ops-analysis/hooks/usePdfExport';
 import { prepareReportPrintLayout } from '@/app/ops-analysis/utils/prepareDashboardPrintLayout';
 import {
   getOpsChartTheme,
@@ -95,35 +95,6 @@ const createSectionId = () => {
   return `report-widget-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 };
 
-const waitForReportWidgetsReady = (
-  widgetIds: string[],
-  resultsRef: { current: Map<string, DashboardWidgetRenderResult> },
-  timeoutMs = 60000,
-) =>
-  new Promise<void>((resolve, reject) => {
-    if (widgetIds.length === 0) {
-      resolve();
-      return;
-    }
-    const started = Date.now();
-    const tick = () => {
-      const allSettled = widgetIds.every((widgetId) => {
-        const status = resultsRef.current.get(widgetId)?.status;
-        return status === 'ready' || status === 'empty' || status === 'failed';
-      });
-      if (allSettled) {
-        resolve();
-        return;
-      }
-      if (Date.now() - started >= timeoutMs) {
-        reject(new Error('Report PDF export preparation timed out'));
-        return;
-      }
-      window.setTimeout(tick, 100);
-    };
-    tick();
-  });
-
 const Report = forwardRef<ReportRef, ReportProps>(({
   selectedReport,
   shareMode = false,
@@ -145,13 +116,9 @@ const Report = forwardRef<ReportRef, ReportProps>(({
   const getReportDetailRef = useRef(getReportDetailOverride ?? getReportDetail);
   const exportRef = useRef<HTMLDivElement | null>(null);
   const renderResultsRef = useRef<Map<string, DashboardWidgetRenderResult>>(new Map());
-  const pdfExportResultsRef = useRef<Map<string, DashboardWidgetRenderResult>>(new Map());
-  const pdfExportPreparingRef = useRef(false);
   const emittedRenderSignalRef = useRef(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [exporting, setExporting] = useState(false);
-  const [pdfExportPreparing, setPdfExportPreparing] = useState(false);
   const [editing, setEditing] = useState(false);
   const [savedViewSets, setSavedViewSets] = useState<ReportViewSets>(EMPTY_REPORT_VIEW_SETS);
   const [draftViewSets, setDraftViewSets] = useState<ReportViewSets>(EMPTY_REPORT_VIEW_SETS);
@@ -393,6 +360,29 @@ const Report = forwardRef<ReportRef, ReportProps>(({
   }, [loadReport]);
 
   const visibleViewSets = editing ? draftViewSets : savedViewSets;
+  const sectionIds = useMemo(
+    () => visibleViewSets.sections.map((section) => section.id),
+    [visibleViewSets.sections],
+  );
+  const {
+    exporting, exportReadinessProbe, handleExportPdf, recordExportStatus, invalidateExport,
+  } = usePdfExport({
+    rootRef: exportRef,
+    canvasId: selectedReport?.data_id,
+    filename: selectedReport?.name || 'report',
+    widgetIds: sectionIds,
+    disabled: loading,
+  });
+  useLayoutEffect(invalidateExport, [
+    invalidateExport,
+    widgetReloadVersion,
+    filterSearchVersion,
+    appliedFilterValues,
+    visibleViewSets,
+    editing,
+    isFullscreen,
+  ]);
+
   const canEnterEdit = canEnterReportEdit({
     reportId: selectedReport?.data_id,
     isBuiltIn: Boolean(selectedReport?.is_build_in) || shareMode || renderMode,
@@ -450,7 +440,7 @@ const Report = forwardRef<ReportRef, ReportProps>(({
       canvasId: selectedReport?.data_id,
       savedInterval: savedRefreshInterval,
       canPersist: canPersistRefreshInterval,
-      enabled: canvasPeriodicRefreshEnabled(!renderMode && !pdfExportPreparing && !editing, playbackMode),
+      enabled: canvasPeriodicRefreshEnabled(!renderMode && !exporting && !editing, playbackMode),
       patchRefreshInterval: async (interval) => {
         if (!selectedReport?.data_id) {
           return;
@@ -538,19 +528,25 @@ const Report = forwardRef<ReportRef, ReportProps>(({
     setConfigOpen(true);
   };
 
+  const syncSectionFilters = (filters: UnifiedFilterDefinition[]) => {
+    setFilterValues((current) => syncFilterValuesWithDefinitions(filters, current));
+    setAppliedFilterValues((current) => syncFilterValuesWithDefinitions(filters, current));
+    setAppliedFilterDefinitions(filters);
+  };
+
   const confirmComponentConfig = (values: WidgetConfig) => {
+    const confirmedSectionId = addingComponent ? createSectionId() : editingSectionId;
+    if (!confirmedSectionId) return;
     const withSection = addingComponent
-      ? appendReportSection(draftViewSets, { id: createSectionId(), valueConfig: values })
-      : editingSectionId
-        ? updateReportSection(draftViewSets, editingSectionId, values)
-        : draftViewSets;
-    const synced = syncReportFiltersFromSections(withSection, dataSourceManager.dataSources);
+      ? appendReportSection(draftViewSets, { id: confirmedSectionId, valueConfig: values })
+      : updateReportSection(draftViewSets, confirmedSectionId, values);
+    const synced = syncReportFiltersFromSections(withSection, dataSourceManager.dataSources, confirmedSectionId);
     const nextIds = withSection.sections
       .map((section) => section.valueConfig.dataSource)
       .filter((id): id is string | number => id !== undefined);
 
     setDraftViewSets(synced);
-    setFilterValues((previous) => syncFilterValuesWithDefinitions(synced.filters, previous));
+    syncSectionFilters(synced.filters);
 
     const requestCanvasId = selectedReport?.data_id;
     void loadCanvasDataSources(nextIds).then((loadedDataSources) => {
@@ -562,7 +558,7 @@ const Report = forwardRef<ReportRef, ReportProps>(({
           selectedReportIdRef.current,
         );
         if (next === previous) return previous;
-        setFilterValues((current) => syncFilterValuesWithDefinitions(next.filters, current));
+        syncSectionFilters(next.filters);
         return next;
       });
     });
@@ -584,7 +580,7 @@ const Report = forwardRef<ReportRef, ReportProps>(({
       .filter((id): id is string | number => id !== undefined);
 
     setDraftViewSets(synced);
-    setFilterValues((previous) => syncFilterValuesWithDefinitions(synced.filters, previous));
+    syncSectionFilters(synced.filters);
 
     const requestCanvasId = selectedReport?.data_id;
     void loadCanvasDataSources(nextIds).then((loadedDataSources) => {
@@ -596,7 +592,7 @@ const Report = forwardRef<ReportRef, ReportProps>(({
           selectedReportIdRef.current,
         );
         if (next === previous) return previous;
-        setFilterValues((current) => syncFilterValuesWithDefinitions(next.filters, current));
+        syncSectionFilters(next.filters);
         return next;
       });
     });
@@ -616,7 +612,7 @@ const Report = forwardRef<ReportRef, ReportProps>(({
           dataSourceManager.dataSources,
         );
         setDraftViewSets(next);
-        setFilterValues((previous) => syncFilterValuesWithDefinitions(next.filters, previous));
+        syncSectionFilters(next.filters);
       },
     });
   };
@@ -647,34 +643,6 @@ const Report = forwardRef<ReportRef, ReportProps>(({
     }
     enterFullscreen();
   }, [editing, enterFullscreen, exitFullscreen, isFullscreen]);
-
-  const sectionIds = useMemo(
-    () => visibleViewSets.sections.map((section) => section.id),
-    [visibleViewSets.sections],
-  );
-
-  const handleExportPdf = useCallback(async () => {
-    if (!exportRef.current || exporting) return;
-    setExporting(true);
-    pdfExportResultsRef.current = new Map();
-    pdfExportPreparingRef.current = true;
-    setPdfExportPreparing(true);
-    try {
-      await waitForReportWidgetsReady(sectionIds, pdfExportResultsRef);
-      await exportDashboardToPdf(
-        exportRef.current,
-        selectedReport?.name || 'report',
-      );
-      message.success(t('dashboard.exportPdfSuccess'));
-    } catch (error) {
-      console.error('Failed to export report PDF:', error);
-      message.error(t('dashboard.exportPdfFailed'));
-    } finally {
-      pdfExportPreparingRef.current = false;
-      setPdfExportPreparing(false);
-      setExporting(false);
-    }
-  }, [exporting, sectionIds, selectedReport?.name, t]);
 
   const emitPreparedRenderSignal = useCallback(
     async (signal: DashboardRenderSignal) => {
@@ -748,14 +716,12 @@ const Report = forwardRef<ReportRef, ReportProps>(({
 
   const handleWidgetRenderStatus = useCallback(
     (result: DashboardWidgetRenderResult) => {
-      if (pdfExportPreparingRef.current) {
-        pdfExportResultsRef.current.set(result.widgetId, result);
-      }
+      recordExportStatus(result);
       if (!renderMode || emittedRenderSignalRef.current) return;
       renderResultsRef.current.set(result.widgetId, result);
       flushRenderSignal();
     },
-    [flushRenderSignal, renderMode],
+    [flushRenderSignal, recordExportStatus, renderMode],
   );
 
   const handleTitleLabelsSettled = useCallback(() => {
@@ -809,7 +775,10 @@ const Report = forwardRef<ReportRef, ReportProps>(({
       data-export-expand="true"
     >
       {visibleViewSets.sections.length === 0 ? (
-        <div className="flex min-h-[360px] items-center justify-center rounded-lg border border-dashed border-[var(--color-border-2)] bg-[var(--color-bg-1)]">
+        <div
+          className="flex min-h-[360px] items-center justify-center rounded-lg border border-dashed border-[var(--color-border-2)] bg-[var(--color-bg-1)]"
+          data-pdf-export-block="true"
+        >
           <Empty description={t('opsAnalysis.report.emptyDescription')}>
             {editing && (
               <Button type="primary" icon={<PlusOutlined aria-hidden="true" />} onClick={() => setSelectorOpen(true)}>
@@ -822,7 +791,7 @@ const Report = forwardRef<ReportRef, ReportProps>(({
         <DashboardRuntimeSchedulerProvider>
           <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
             <SortableContext items={sectionIds} strategy={verticalListSortingStrategy}>
-              <div className="flex flex-col gap-3">
+              <div inert={exporting || undefined} className="flex flex-col gap-3">
                 {visibleViewSets.sections.map((section, index) => (
                   <ReportWidgetCard
                     key={section.id}
@@ -840,9 +809,10 @@ const Report = forwardRef<ReportRef, ReportProps>(({
                     playbackMode={playbackMode}
                     isFullscreen={isFullscreen}
                     renderMode={renderMode}
-                    pdfExportPreparing={pdfExportPreparing}
+                    pdfExportPreparing={exporting}
+                    readinessProbeVersion={exportReadinessProbe}
                     isBuiltIn={Boolean(selectedReport?.is_build_in)}
-                    eagerRuntime={renderMode || pdfExportPreparing}
+                    eagerRuntime={renderMode || exporting}
                     onEdit={editComponent}
                     onCopy={copyComponent}
                     onDelete={deleteComponent}
@@ -862,6 +832,7 @@ const Report = forwardRef<ReportRef, ReportProps>(({
       selectedReport={selectedReport}
       chartTheme={chartTheme}
       exporting={exporting}
+      exportDisabled={loading}
       isFullscreen={isFullscreen}
       editing={editing}
       saving={saving}
@@ -904,7 +875,10 @@ const Report = forwardRef<ReportRef, ReportProps>(({
           data-export-expand="true"
         >
           {filterBar && (
-            <div className="shrink-0 bg-[var(--color-bg-1)] px-2.5 pb-2 pt-1">
+            <div
+              className="shrink-0 bg-[var(--color-bg-1)] px-2.5 pb-2 pt-1"
+              data-pdf-export-block="true"
+            >
               {filterBar}
             </div>
           )}
@@ -920,6 +894,7 @@ const Report = forwardRef<ReportRef, ReportProps>(({
           emptyDescription={t('opsAnalysis.report.selectFirst')}
           toolbar={toolbar}
           filterBar={filterBar}
+          filterBarExportBlock
           filterBarVisible={!playbackMode}
           headerVisible={!playbackMode}
           contentRef={exportRef}
@@ -936,7 +911,7 @@ const Report = forwardRef<ReportRef, ReportProps>(({
       definitions={visibleViewSets.filters}
       resolveDefinitions={appliedFilterDefinitions}
       appliedValues={appliedFilterValues}
-      resolveEnabled={!editing || isFullscreen || exporting || pdfExportPreparing || renderMode}
+      resolveEnabled={!editing || isFullscreen || exporting || renderMode}
       canvasId={selectedReport?.data_id}
     >
     <InteractionSurfaceProvider editing={editing && !shareMode}>
@@ -974,7 +949,7 @@ const Report = forwardRef<ReportRef, ReportProps>(({
           surface="report"
           dataSourceManager={dataSourceManager}
           filterDefinitions={draftViewSets.filters}
-          unifiedFilterValues={filterValues}
+          unifiedFilterValues={appliedFilterValues}
           canRepairOptionSource={hasPermission(['EditChart'])}
           onConfirm={confirmComponentConfig}
           onClose={() => {

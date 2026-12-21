@@ -13,22 +13,22 @@ export interface StableTypeStyle {
 }
 
 const TYPE_STYLE_PALETTE: StableTypeStyle[] = [
-  { color: '#1f63e9', borderColor: '#bfd5ff', background: '#f4f8ff' },
-  { color: '#0f8bc9', borderColor: '#bfe6ff', background: '#f1f9ff' },
-  { color: '#0a8f7a', borderColor: '#b9eee5', background: '#effbf9' },
-  { color: '#1c9b58', borderColor: '#b8ebd0', background: '#effbf5' },
-  { color: '#7a4be8', borderColor: '#dccfff', background: '#f7f3ff' },
-  { color: '#a23bd6', borderColor: '#edc9ff', background: '#fbf2ff' },
-  { color: '#d6367c', borderColor: '#ffc7df', background: '#fff2f8' },
-  { color: '#e5485a', borderColor: '#ffc9d1', background: '#fff3f5' },
-  { color: '#d96b15', borderColor: '#ffd8b2', background: '#fff7ed' },
-  { color: '#b88900', borderColor: '#ffe3a3', background: '#fff9e8' },
-  { color: '#5268e8', borderColor: '#cdd5ff', background: '#f5f6ff' },
-  { color: '#2870c7', borderColor: '#c4ddff', background: '#f3f8ff' },
-  { color: '#008eaa', borderColor: '#b9eaf2', background: '#effbfe' },
-  { color: '#6f7c13', borderColor: '#e1eaa8', background: '#fafbea' },
-  { color: '#c747a4', borderColor: '#ffccec', background: '#fff3fb' },
-  { color: '#995fdb', borderColor: '#e0ceff', background: '#f8f4ff' },
+  { color: '#3d6cb5', borderColor: 'transparent', background: '#eef3fb' },
+  { color: '#3a7ea3', borderColor: 'transparent', background: '#eef6fb' },
+  { color: '#3d8a78', borderColor: 'transparent', background: '#eef8f5' },
+  { color: '#3d8a5c', borderColor: 'transparent', background: '#eef8f2' },
+  { color: '#6d5bb8', borderColor: 'transparent', background: '#f4f1fb' },
+  { color: '#8a56b0', borderColor: 'transparent', background: '#f7f1fb' },
+  { color: '#b45b82', borderColor: 'transparent', background: '#fbf2f6' },
+  { color: '#b85c68', borderColor: 'transparent', background: '#fbf3f4' },
+  { color: '#b57a3d', borderColor: 'transparent', background: '#fbf6ef' },
+  { color: '#9a7a2e', borderColor: 'transparent', background: '#fbf7ee' },
+  { color: '#5a68b0', borderColor: 'transparent', background: '#f2f4fb' },
+  { color: '#3f74ad', borderColor: 'transparent', background: '#eef4fb' },
+  { color: '#3a8496', borderColor: 'transparent', background: '#eef7f9' },
+  { color: '#6d7a3a', borderColor: 'transparent', background: '#f6f8ee' },
+  { color: '#a85a90', borderColor: 'transparent', background: '#fbf2f8' },
+  { color: '#7d63b0', borderColor: 'transparent', background: '#f5f2fb' },
 ];
 
 export const getChangeOperationTone = (

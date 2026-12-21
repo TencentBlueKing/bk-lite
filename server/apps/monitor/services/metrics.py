@@ -10,7 +10,7 @@ from apps.core.logger import monitor_logger as logger
 from apps.monitor.models.monitor_metrics import Metric
 from apps.monitor.models.monitor_object import MonitorObject
 from apps.monitor.utils.dimension import parse_instance_id
-from apps.monitor.utils.display_fields_metrics import display_field_key, extract_metric_bindings
+from apps.monitor.utils.display_fields_metrics import DISPLAY_SPARK_ATTR, DISPLAY_SPARK_MAX_POINTS, display_field_key, extract_metric_bindings
 from apps.monitor.utils.instance_id_keys import resolve_metric_instance_id_keys
 from apps.monitor.utils.unit_converter import UnitConverter
 from apps.monitor.utils.victoriametrics_api import VictoriaMetricsAPI
@@ -239,6 +239,23 @@ class Metrics:
         return truncated
 
     @staticmethod
+    def _query_range_parts(vm_api, queries, start_sec, end_sec, step):
+        """串行向 VM 取数。一条查询时返回原响应；多条时拼接 result。任一条抛错则整体失败。"""
+        responses = []
+        for item in queries:
+            responses.append(vm_api.query_range(item, start_sec, end_sec, step))
+        if len(responses) == 1:
+            return responses[0]
+        merged = dict(responses[0])
+        data = dict(responses[0].get("data") or {})
+        result = []
+        for item in responses:
+            result.extend((item.get("data") or {}).get("result") or [])
+        data["result"] = result
+        merged["data"] = data
+        return merged
+
+    @staticmethod
     def get_metrics_range(
         query,
         start,
@@ -254,16 +271,24 @@ class Metrics:
 
         When card_budget=True, rewrite the query with limitk before hitting VM and
         clamp step so the card path cannot overload VictoriaMetrics or the browser.
+        `query` 也可以是一组查询：串行取数后拼接，预算、断点和补点只对合并结果跑一次。
         """
         start_ms = int(start)
         end_ms = int(end)
-        effective_query = query
+        source_queries = (query,) if not isinstance(query, (list, tuple)) else tuple(query)
         applied_limit = False
         effective_step = step
         step_clamped = False
 
         if card_budget:
-            effective_query, applied_limit = Metrics.apply_card_series_limit(query)
+            limited_queries = []
+            applied_flags = []
+            for item in source_queries:
+                wrapped, applied = Metrics.apply_card_series_limit(item)
+                limited_queries.append(wrapped)
+                applied_flags.append(applied)
+            source_queries = tuple(limited_queries)
+            applied_limit = bool(applied_flags) and all(applied_flags)
             effective_step, step_clamped = Metrics.clamp_card_step(start_ms, end_ms, step)
 
         budget = Metrics._prepare_range_budget(
@@ -273,16 +298,14 @@ class Metrics:
             card_budget=card_budget,
         )
         if not card_budget:
-            effective_query = Metrics._apply_range_series_limit(
-                query,
-                budget["limits"]["series"],
-            )
+            series_limit = budget["limits"]["series"]
+            source_queries = tuple(Metrics._apply_range_series_limit(item, series_limit) for item in source_queries)
 
         step_seconds = budget["step_seconds"]
         start_sec = start_ms / 1000  # Convert milliseconds to seconds
         end_sec = end_ms / 1000  # Convert milliseconds to seconds
         vm_api = VictoriaMetricsAPI()
-        resp = vm_api.query_range(effective_query, start_sec, end_sec, effective_step)
+        resp = Metrics._query_range_parts(vm_api, source_queries, start_sec, end_sec, effective_step)
 
         truncated = False
         if card_budget:
@@ -324,7 +347,13 @@ class Metrics:
                 detection_resp = (
                     resp
                     if step_seconds == collection_interval
-                    else vm_api.query_range(effective_query, start_sec, end_sec, f"{collection_interval}s")
+                    else Metrics._query_range_parts(
+                        vm_api,
+                        source_queries,
+                        start_sec,
+                        end_sec,
+                        f"{collection_interval}s",
+                    )
                 )
                 gaps = Metrics.detect_gap_intervals(
                     detection_resp.get("data", {}).get("result", []),
@@ -701,22 +730,31 @@ class Metrics:
 
         :param monitor_object_id: 监控对象ID
         :param instances: 实例列表，每个实例包含指标名称作为key，值为字符串
-        :return: 转换后的实例列表，指标值变为 {"value": "xxx", "unit": "xxx"} 格式
+        :return: 转换后的实例列表，指标值变为 {"value": "xxx", "unit": "xxx"} 格式。
+            有趋势点时在同一格追加 spark，单位与当前值相同。
         """
         if not instances:
             return instances
 
         monitor_obj = MonitorObject.objects.filter(id=monitor_object_id).first()
         if not monitor_obj:
+            Metrics._strip_display_spark_attrs(instances)
             return instances
 
         # 取数 key 必须与 MonitorObjectService._fill_display_metrics 一致:
         # display_fields 绑定用 (plugin, metric) 复合 key,supplementary 兜底用裸指标名。
         targets = Metrics._resolve_convert_targets(monitor_object_id, monitor_obj)
         if not targets:
+            Metrics._strip_display_spark_attrs(instances)
             return instances
 
         for out_key, source_unit, data_type in targets:
+            spark_by_index = {}
+            for idx, instance in enumerate(instances):
+                raw_spark = instance.pop(f"{DISPLAY_SPARK_ATTR}{out_key}", None)
+                if raw_spark:
+                    spark_by_index[idx] = raw_spark
+
             if not source_unit:
                 continue
 
@@ -743,14 +781,64 @@ class Metrics:
 
             converted_values, target_unit = UnitConverter.auto_convert(values, source_unit)
             display_unit = UnitConverter.get_display_unit(target_unit)
+            attach_spark = (data_type or "").lower() != "enum"
 
             for i, idx in enumerate(valid_indices):
-                instances[idx][out_key] = {
+                cell = {
                     "value": str(converted_values[i]),
                     "unit": display_unit,
                 }
+                if attach_spark:
+                    spark = Metrics._convert_spark_points(spark_by_index.get(idx), source_unit, target_unit)
+                    if spark:
+                        cell["spark"] = spark
+                instances[idx][out_key] = cell
 
+        Metrics._strip_display_spark_attrs(instances)
         return instances
+
+    @staticmethod
+    def _strip_display_spark_attrs(instances):
+        for instance in instances:
+            if not isinstance(instance, dict):
+                continue
+            for key in list(instance):
+                if isinstance(key, str) and key.startswith(DISPLAY_SPARK_ATTR):
+                    instance.pop(key, None)
+        return instances
+
+    @staticmethod
+    def _convert_spark_points(raw, source_unit, target_unit):
+        """把趋势点换成当前值已经选定的单位。没有有限点就不要 spark。"""
+        if not isinstance(raw, list) or not raw:
+            return None
+        timestamps = []
+        numbers = []
+        for item in raw[-DISPLAY_SPARK_MAX_POINTS:]:
+            if not isinstance(item, dict):
+                continue
+            try:
+                timestamp = int(item["time"])
+                value = float(item["value"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if not math.isfinite(value):
+                continue
+            timestamps.append(timestamp)
+            numbers.append(value)
+        if not numbers:
+            return None
+        converted = UnitConverter.convert_values(numbers, source_unit, target_unit)
+        spark = []
+        for timestamp, value in zip(timestamps, converted):
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(number):
+                continue
+            spark.append({"time": timestamp, "value": number})
+        return spark or None
 
     @staticmethod
     def _resolve_convert_targets(monitor_object_id, monitor_obj):

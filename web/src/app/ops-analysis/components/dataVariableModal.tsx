@@ -642,24 +642,21 @@ const DataVariableModal: React.FC<DataVariableModalProps> = ({
                 {(selectedSource?.params ?? []).some((param) => (
                   ['params', 'fixed'].includes(param.filterType || 'fixed')
                 )) ? (
-                  <>
-                <ConfigSectionTitle>{t('dashboard.queryParams')}</ConfigSectionTitle>
-                <DataSourceParamsConfig
-                  key={`${selected.id}-${selected.dataSourceId}`}
-                  selectedDataSource={sourceWithValues}
-                  includeFilterTypes={['params', 'fixed']}
-                  globalFilters={filters}
-                  filterBindings={selected.filterBindings}
-                  globalFilterValues={filterValues}
-                  dataVariables={otherVariables}
-                  onEditInputConfig={(param) => {
-                    const currentValue = form.getFieldValue(['params', param.name]);
-                    setEditingParam(isDataVariableRef(currentValue)
-                      ? { ...param, inputConfig: { control: 'dataVariable', dataVariableId: currentValue.dataVariableId } }
-                      : param);
-                  }}
-                />
-                  </>
+                  <DataSourceParamsConfig
+                    key={`${selected.id}-${selected.dataSourceId}`}
+                    selectedDataSource={sourceWithValues}
+                    includeFilterTypes={['params', 'fixed']}
+                    globalFilters={filters}
+                    filterBindings={selected.filterBindings}
+                    globalFilterValues={filterValues}
+                    dataVariables={otherVariables}
+                    onEditInputConfig={(param) => {
+                      const currentValue = form.getFieldValue(['params', param.name]);
+                      setEditingParam(isDataVariableRef(currentValue)
+                        ? { ...param, inputConfig: { control: 'dataVariable', dataVariableId: currentValue.dataVariableId } }
+                        : param);
+                    }}
+                  />
                   ) : null}
                 {showLinkage ? (
                   <div className="mb-4">

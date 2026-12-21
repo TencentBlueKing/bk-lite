@@ -6,7 +6,6 @@ import pytest
 from apps.mlops.tasks import image_classification as image_task
 from apps.mlops.tasks import object_detection as object_task
 
-
 pytestmark = pytest.mark.unit
 
 _CHUNK_SIZE = 64 * 1024
@@ -53,10 +52,16 @@ def _patch_storage(monkeypatch, module):
         def __init__(self, *args, **kwargs):
             pass
 
+        def get_available_name(self, name, max_length=None):
+            return name
+
         def save(self, path, content):
             uploaded["path"] = path
             uploaded["content"] = content.read()
             return path
+
+        def _save(self, path, content):
+            return self.save(path, content)
 
         def url(self, path):
             return f"https://storage.invalid/{path}"
@@ -69,24 +74,14 @@ def _assert_streamed(opened_streams):
     assert len(opened_streams) == 3
     assert all(stream.requested_sizes for stream in opened_streams)
     requested_sizes = [stream.requested_sizes for stream in opened_streams]
-    assert all(
-        0 < requested_size <= _CHUNK_SIZE
-        for stream_sizes in requested_sizes
-        for requested_size in stream_sizes
-    ), requested_sizes
+    assert all(0 < requested_size <= _CHUNK_SIZE for stream_sizes in requested_sizes for requested_size in stream_sizes), requested_sizes
 
 
 @pytest.mark.django_db
 def test_image_publish_streams_each_source_zip_in_bounded_chunks(monkeypatch):
-    from apps.mlops.models.image_classification import (
-        ImageClassificationDataset,
-        ImageClassificationDatasetRelease,
-        ImageClassificationTrainData,
-    )
+    from apps.mlops.models.image_classification import ImageClassificationDataset, ImageClassificationDatasetRelease, ImageClassificationTrainData
 
-    dataset = ImageClassificationDataset.objects.create(
-        name="image-dataset", description="", team=[1]
-    )
+    dataset = ImageClassificationDataset.objects.create(name="image-dataset", description="", team=[1])
     release = ImageClassificationDatasetRelease.objects.create(
         name="release",
         description="",
@@ -118,9 +113,7 @@ def test_image_publish_streams_each_source_zip_in_bounded_chunks(monkeypatch):
     monkeypatch.setattr(ImageClassificationTrainData.objects, "get", fake_get)
     uploaded = _patch_storage(monkeypatch, image_task)
 
-    result = image_task.publish_dataset_release_async.run(
-        release.id, *(data.id for data in train_data)
-    )
+    result = image_task.publish_dataset_release_async.run(release.id, *(data.id for data in train_data))
 
     assert result["result"] is True
     _assert_streamed(opened_streams)
@@ -132,15 +125,9 @@ def test_image_publish_streams_each_source_zip_in_bounded_chunks(monkeypatch):
 
 @pytest.mark.django_db
 def test_object_publish_streams_each_source_zip_in_bounded_chunks(monkeypatch):
-    from apps.mlops.models.object_detection import (
-        ObjectDetectionDataset,
-        ObjectDetectionDatasetRelease,
-        ObjectDetectionTrainData,
-    )
+    from apps.mlops.models.object_detection import ObjectDetectionDataset, ObjectDetectionDatasetRelease, ObjectDetectionTrainData
 
-    dataset = ObjectDetectionDataset.objects.create(
-        name="object-dataset", description="", team=[1]
-    )
+    dataset = ObjectDetectionDataset.objects.create(name="object-dataset", description="", team=[1])
     release = ObjectDetectionDatasetRelease.objects.create(
         name="release",
         description="",
@@ -165,12 +152,7 @@ def test_object_publish_streams_each_source_zip_in_bounded_chunks(monkeypatch):
             ]
         },
     }
-    train_data = [
-        ObjectDetectionTrainData.objects.create(
-            name=name, dataset=dataset, metadata=metadata
-        )
-        for name in ("train", "val", "test")
-    ]
+    train_data = [ObjectDetectionTrainData.objects.create(name=name, dataset=dataset, metadata=metadata) for name in ("train", "val", "test")]
 
     source_zip = _make_zip()
     opened_streams = []
@@ -184,9 +166,7 @@ def test_object_publish_streams_each_source_zip_in_bounded_chunks(monkeypatch):
     monkeypatch.setattr(ObjectDetectionTrainData.objects, "get", fake_get)
     uploaded = _patch_storage(monkeypatch, object_task)
 
-    result = object_task.publish_dataset_release_async.run(
-        release.id, *(data.id for data in train_data)
-    )
+    result = object_task.publish_dataset_release_async.run(release.id, *(data.id for data in train_data))
 
     assert result["result"] is True
     _assert_streamed(opened_streams)

@@ -125,19 +125,12 @@ const User: React.FC = () => {
     groupEditModalRef
   );
 
-  const appIconMap = useMemo(() => new Map(
-    clientData
-      .filter(item => item.icon)
-      .map((item) => [item.name, item.icon as string])
-  ), [clientData]);
-
   const appDisplayNameMap = useMemo(() => new Map(
     clientData.map((item) => [item.name, resolveAppDisplayName(item, t)])
   ), [clientData, t]);
 
   const columns = useMemo(() => createUserTableColumns({
     t,
-    appIconMap,
     appDisplayNameMap,
     convertToLocalizedTime,
     onOpenDetail: (userId: React.Key) => {
@@ -152,7 +145,7 @@ const User: React.FC = () => {
     onDeleteUser: handleDeleteUser,
     onChangeUserStatus: handleChangeUserStatus,
     otpEnabled,
-  }), [t, appIconMap, appDisplayNameMap, convertToLocalizedTime, handleDeleteUser, handleChangeUserStatus, otpEnabled]);
+  }), [t, appDisplayNameMap, convertToLocalizedTime, handleDeleteUser, handleChangeUserStatus, otpEnabled]);
 
   const rowSelection: TableRowSelection<any> = useMemo(() => ({
     selectedRowKeys,

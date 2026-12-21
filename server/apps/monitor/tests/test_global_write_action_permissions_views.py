@@ -35,6 +35,7 @@ WRITE_ACTION_CASES = [
     pytest.param(MetricViewSet, "delete", "destroy", {"pk": "missing"}, "integration_metric-Delete Metric", id="metric-delete"),
     pytest.param(MetricViewSet, "post", "set_order", {}, "integration_metric-Edit Metric", id="metric-order"),
     pytest.param(MetricViewSet, "post", "test_query", {}, "integration_metric-Edit Metric", id="metric-test-query"),
+    pytest.param(MetricViewSet, "post", "import_catalog", {}, "integration_metric-Add Metric", id="metric-import"),
     pytest.param(MonitorPolicyViewSet, "post", "create", {}, "strategy_list-Add", id="strategy-create"),
     pytest.param(MonitorPolicyViewSet, "put", "update", {"pk": "missing"}, "strategy_list-Edit", id="strategy-update"),
     pytest.param(MonitorPolicyViewSet, "patch", "partial_update", {"pk": "missing"}, "strategy_list-Edit", id="strategy-partial"),

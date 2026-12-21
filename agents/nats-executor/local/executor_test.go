@@ -1,6 +1,7 @@
 package local
 
 import (
+	"os"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -9,6 +10,34 @@ import (
 
 	"nats-executor/utils"
 )
+
+func TestExecuteRefusesDeletingCurrentExecutable(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := "rm -rf -- " + exe
+	if !commandTargetsCurrentExecutable(command) {
+		t.Fatal("expected the current executable delete to be recognized")
+	}
+	if commandTargetsCurrentExecutable("echo " + exe) {
+		t.Fatal("echo is not a delete")
+	}
+	if commandTargetsCurrentExecutable("rm -rf -- /tmp/not-the-executor") {
+		t.Fatal("unrelated path must stay allowed")
+	}
+	response := Execute(ExecuteRequest{
+		Command:        command,
+		ExecuteTimeout: 5,
+		Shell:          "sh",
+	}, "self-delete")
+	if response.Success {
+		t.Fatalf("expected refusal, got output %q", response.Output)
+	}
+	if response.Code != utils.ErrorCodeInvalidRequest {
+		t.Fatalf("code = %s", response.Code)
+	}
+}
 
 func TestExecute(t *testing.T) {
 	req := ExecuteRequest{

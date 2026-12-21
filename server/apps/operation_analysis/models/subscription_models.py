@@ -3,6 +3,7 @@ from django.db import models, transaction
 from django.db.models.expressions import BaseExpression
 
 from apps.core.models.time_info import TimeInfo
+from apps.operation_analysis.models.maintainer import OPERATOR_USERNAME_MAX_LENGTH
 from apps.operation_analysis.models.models import Dashboard
 from apps.system_mgmt.models import Channel
 
@@ -64,7 +65,7 @@ class DashboardReportSubscription(TimeInfo):
         db_index=True,
         verbose_name="画布资源 ID",
     )
-    creator = models.CharField(max_length=100, db_index=True, verbose_name="创建者")
+    creator = models.CharField(max_length=OPERATOR_USERNAME_MAX_LENGTH, db_index=True, verbose_name="创建者")
     creator_domain = models.CharField(
         max_length=100,
         default="domain.com",
@@ -149,7 +150,7 @@ class DashboardReportSubscription(TimeInfo):
         verbose_name="逻辑删除时间",
     )
     deleted_by = models.CharField(
-        max_length=100,
+        max_length=OPERATOR_USERNAME_MAX_LENGTH,
         blank=True,
         default="",
         verbose_name="逻辑删除操作者",
@@ -166,7 +167,7 @@ class DashboardReportSubscription(TimeInfo):
         verbose_name="终止时间",
     )
     terminated_by = models.CharField(
-        max_length=100,
+        max_length=OPERATOR_USERNAME_MAX_LENGTH,
         blank=True,
         default="",
         verbose_name="终止操作者",
@@ -191,7 +192,7 @@ class DashboardReportSubscription(TimeInfo):
         verbose_name="最近生命周期操作",
     )
     last_lifecycle_actor = models.CharField(
-        max_length=100,
+        max_length=OPERATOR_USERNAME_MAX_LENGTH,
         blank=True,
         default="",
         verbose_name="最近生命周期操作者",
@@ -373,7 +374,7 @@ class DashboardReportExecution(TimeInfo):
         db_index=True,
         verbose_name="画布资源 ID",
     )
-    creator = models.CharField(max_length=100, db_index=True, verbose_name="创建者")
+    creator = models.CharField(max_length=OPERATOR_USERNAME_MAX_LENGTH, db_index=True, verbose_name="创建者")
     creator_domain = models.CharField(
         max_length=100,
         default="domain.com",
@@ -553,7 +554,7 @@ class DashboardReportExecutionSnapshot(models.Model):
         default="仪表盘",
         verbose_name="画布类型展示标签",
     )
-    creator_id = models.CharField(max_length=100, verbose_name="创建者 ID")
+    creator_id = models.CharField(max_length=OPERATOR_USERNAME_MAX_LENGTH, verbose_name="创建者 ID")
     creator_domain = models.CharField(
         max_length=100,
         default="domain.com",

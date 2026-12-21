@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "Cambium无线CPU使用率过高",
-      "alert_name": "无线设备${resource_name} CPU 使用率过高",
+      "alert_name": "无线设备${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 Cambium ePMP CPU 使用率，持续高于阈值时触发告警。",
       "metric_name": "device_cpu_usage",
       "algorithm": "last_over_time",

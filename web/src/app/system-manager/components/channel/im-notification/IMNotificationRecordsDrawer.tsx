@@ -119,7 +119,7 @@ const IMNotificationRecordsDrawer: React.FC<IMNotificationRecordsDrawerProps> = 
       ) : null}
       <CustomTable
         rowKey="id"
-        scroll={{ x: '100%', y: 'calc(100vh - 205px)' }}
+        scroll={{ x: '100%', y: 'calc(100vh - 186px)' }}
         loading={loading}
         dataSource={records}
         columns={columns}

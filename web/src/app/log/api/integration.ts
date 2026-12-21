@@ -115,6 +115,21 @@ const useIntegrationApi = () => {
     return await post('/log/node_mgmt/cloud_region_proxy_address/', data);
   };
 
+  const getCollectInstanceStatus = async (data: { instance_id: string }) => {
+    return await post('/log/collect_instances/collect_status/', data);
+  };
+
+  const getCollectInstanceStatusPage = async (
+    data: { instance_ids: string[] },
+    config?: AxiosRequestConfig
+  ) => {
+    return await post(
+      '/log/collect_instances/collect_status_page/',
+      data,
+      config
+    );
+  };
+
   const getInstanceList = async (
     data: {
       collect_type_id?: React.Key;
@@ -370,6 +385,8 @@ const useIntegrationApi = () => {
     getCloudRegionProxyAddress,
     batchCreateInstances,
     getInstanceList,
+    getCollectInstanceStatus,
+    getCollectInstanceStatusPage,
     getCloudRegionList,
     createK8sInstance,
     getK8sCommand,

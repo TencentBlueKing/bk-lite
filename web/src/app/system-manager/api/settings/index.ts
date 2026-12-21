@@ -101,6 +101,7 @@ export interface OpenAPIJsonSchema {
   minItems?: number;
   maxItems?: number;
   description?: string;
+  examples?: unknown[];
   additionalProperties?: boolean | OpenAPIJsonSchema;
 }
 

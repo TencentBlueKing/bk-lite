@@ -97,6 +97,22 @@ class TestMaskAndSerializer:
         with pytest.raises(ValidationError):
             ser.is_valid(raise_exception=True)
 
+    def test_enterprise_wechat_channel_cannot_be_created(self):
+        skill = _skill()
+        ser = SkillChannelSerializer(data={"skill": skill.id, "channel_type": SkillChannelChoices.ENTERPRISE_WECHAT})
+        assert not ser.is_valid()
+        assert "channel_type" in ser.errors
+
+    def test_existing_enterprise_wechat_channel_can_keep_its_type(self):
+        skill = _skill()
+        channel = _channel(skill, channel_type=SkillChannelChoices.ENTERPRISE_WECHAT, name="old")
+        ser = SkillChannelSerializer(
+            channel,
+            data={"name": "renamed", "channel_type": SkillChannelChoices.ENTERPRISE_WECHAT},
+            partial=True,
+        )
+        assert ser.is_valid(), ser.errors
+
     def test_create_non_dict_config_and_default_name(self):
         skill = _skill(usage_team=[1, 2])
         ser = SkillChannelSerializer(data={"skill": skill.id, "channel_type": SkillChannelChoices.WEB_CHAT, "channel_config": "bad"})

@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "Huber+Suhner Cubo传输设备温度过高",
-      "alert_name": "传输设备${resource_name} 温度过高",
+      "alert_name": "传输设备${resource_name} 温度过高，当前 ${value}",
       "description": "监控 Huber+Suhner Cubo Mini 光传输设备的光模块温度，当持续高于阈值时触发告警，提示可能存在散热异常、环境温度过高或光模块过载。",
       "metric_name": "device_temperature_celsius",
       "algorithm": "last_over_time",

@@ -64,6 +64,7 @@
 | `NEXT_PUBLIC_RUM_APP` | 控制台里的应用名 |
 | `NEXT_PUBLIC_RUM_ENDPOINT` | `https://<控制台>/rum/v1` |
 | `NEXT_PUBLIC_RUM_API_KEY` | 该应用的 Browser Key |
+| `NEXT_PUBLIC_RUM_TRACING` | 设为 `1` 时加载 `bklite-rum-tracing.js`，给同源请求加 `traceparent`。缺省关闭 |
 
 `NEXT_PUBLIC_RUM_ENVIRONMENT` 可选，不写时是 `development`。SDK 由本机 `web/public/rum/bklite-rum-sdk.js` 提供，采集仍发到上面的 endpoint。
 
@@ -71,7 +72,7 @@
 
 ### 关联 APM 调用链
 
-接入页第 3 步的「关联 APM 调用链」默认关闭。打开后，被抽中的 RUM 会话会在请求上带 `traceparent`，会话详情的网络行可以跳到 APM 里的同一条调用链。没有被抽中的会话不带头，后端按自己的采样率决定记不记。
+接入页第 3 步把两件事分开。上方「线上已关联 / 线上未关联」看的是最近 1 小时已经上报的网络请求里有没有调用链，和开关位置无关。下方「关联 APM 调用链」默认关闭，只决定即将复制的片段写不写 `traceparent`；刷新后回到关闭，也不会改已经部署的页面。打开并部署后，被抽中的 RUM 会话会在请求上带 `traceparent`，会话详情的网络行可以跳到 APM 里的同一条调用链。没有被抽中的会话不带头，后端按自己的采样率决定记不记。
 
 打开之后：
 

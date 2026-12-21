@@ -401,6 +401,7 @@ channel:
     title_enterprise_wechat_bot: Enterprise WeChat bots send only the body; the title does not appear in the message. Pass an empty string.
     title_feishu_bot: 'Feishu card title. If left empty, the channel displays "通知".'
     title_dingtalk_bot: 'DingTalk markdown title. If left empty, the channel displays "通知".'
+    title_teams_bot: Teams Adaptive Card title. If left empty, the title block is omitted.
     title_custom_webhook: Custom webhooks do not use a title; pass an empty string.
     title_sms: SMS does not use a title. Put cloud template variables in template_params. An empty string is allowed.
     title_voice: Voice does not use a title. Put cloud template variables in template_params. An empty string is allowed.
@@ -411,6 +412,7 @@ channel:
     content_enterprise_wechat_bot: Enterprise WeChat bot markdown body. Recipient names are appended to the body.
     content_feishu_bot: Feishu card markdown body. Recipient names are appended to the body.
     content_dingtalk_bot: DingTalk markdown body. Recipient names are appended to the body.
+    content_teams_bot: Teams Adaptive Card body. Recipients are not appended to the message.
     # format() turns {{{{content}}}} back into the literal {{content}}
     content_custom_webhook: 'Notification body; it replaces {{{{content}}}} in the channel template. Recipient names are appended to the body.'
     content_sms: SMS does not use the body. Put cloud template variables in template_params. This field is still required and can be any placeholder text.

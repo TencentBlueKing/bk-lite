@@ -9,12 +9,8 @@ import type {
   FilterValue,
 } from '@/app/ops-analysis/types/dashBoard';
 import type { DatasourceItem, ParamItem } from '@/app/ops-analysis/types/dataSource';
-import {
-  formatTimeRange,
-  processDataSourceParams,
-} from '@/app/ops-analysis/utils/widgetDataTransform';
-import { getDateRangeTimezone } from '@/app/ops-analysis/utils/dateRange';
-import { collectVariableIds } from '@/app/ops-analysis/utils/dataVariable';
+import { resolveWidgetRequest } from '@/app/ops-analysis/utils/widgetDataTransform';
+import { requiredParamsMessage } from '@/app/ops-analysis/utils/requiredParams';
 import {
   DisplayColumnRow,
   buildDisplayColumnsFromSchema,
@@ -268,35 +264,21 @@ export function useTableConfig({
       targetDataSource: DatasourceItem,
       formParams: Record<string, any>,
       chartTypeOverride?: string,
-    ): Record<string, any> | null => {
-      const payload: Record<string, any> = {};
-      const sourceParams = targetDataSource.params || [];
-      const processedParams = processFormParamsForSubmit(formParams, sourceParams);
-      const userParams = processedParams.reduce<Record<string, any>>((acc, param) => {
-        acc[param.name] = param.value;
-        return acc;
-      }, {});
-      // 探列走的是原始表单值，还没换成取值列。带着编号发出去会报参数格式错误。
-      if (collectVariableIds(userParams).length > 0) return null;
-
-      Object.assign(
-        payload,
-        processDataSourceParams({
-          sourceParams: processedParams,
-          definitionParams: sourceParams,
-          userParams,
-          unifiedFilterValues,
-          filterBindings,
-          filterDefinitions,
-          timeRangeFormatter: formatTimeRange,
-          resolutionContext: {
-            referenceNow: Date.now(),
-            timezone: getDateRangeTimezone(),
-          },
-          chartType: chartTypeOverride || chartType,
-          t,
-        }),
-      );
+      bindings = filterBindings,
+    ): Record<string, unknown> | null => {
+      const { params: payload, missing } = resolveWidgetRequest({
+        config: { dataSourceParams: processFormParamsForSubmit(formParams, targetDataSource.params || []) },
+        dataSource: targetDataSource,
+        unifiedFilterValues,
+        filterBindings: bindings,
+        filterDefinitions,
+        chartType: chartTypeOverride || chartType,
+        t,
+      });
+      if (missing.length) {
+        message.warning(requiredParamsMessage(missing, t, filterDefinitions, bindings));
+      }
+      if (!payload) return null;
 
       if (
         builtinNamespaceId !== undefined &&
@@ -324,10 +306,11 @@ export function useTableConfig({
       targetDataSource: DatasourceItem,
       formParams: Record<string, any>,
       chartTypeOverride?: string,
-    ): Promise<DisplayColumnRow[]> => {
+      bindings?: FilterBindings,
+    ): Promise<DisplayColumnRow[] | null> => {
       try {
-        const payload = buildProbeParams(targetDataSource, formParams, chartTypeOverride);
-        if (!payload) return [];
+        const payload = buildProbeParams(targetDataSource, formParams, chartTypeOverride, bindings);
+        if (!payload) return null;
         const { data: sourceData } = await getSourceDataByApiId(targetDataSource.id, payload);
         const firstRecord = extractFirstRecordFromSourceData(sourceData);
         if (!firstRecord || Object.keys(firstRecord).length === 0) {
@@ -359,6 +342,7 @@ export function useTableConfig({
         currentParams,
         chartType,
       );
+      if (!probedColumns) return;
 
       if (probedColumns.length > 0) {
         setDetectedDisplayColumns(probedColumns);
@@ -407,7 +391,7 @@ export function useTableConfig({
           currentParams,
           newChartType,
         );
-        setDetectedDisplayColumns(probedColumns);
+        setDetectedDisplayColumns(probedColumns ?? []);
       }
     },
     [selectedDataSource, form, probeDefaultDisplayColumns, availableFields],

@@ -24,14 +24,14 @@ it('keeps console out of the client list used to load a role tree', () => {
   ]).map((client) => client.name)).toEqual(['cmdb', 'monitor']);
 });
 
-it('retains parent app context from the user tree builder through the display label', () => {
+it('labels a module role from the user tree without the parent app name', () => {
   const nodes = processRoleTreeData([{ ...data[0], display_name: '资产管理', is_build_in: true }], 'External', true);
   const node = nodes[0].children?.[0];
   expect(node).toBeDefined();
-  const t = (key: string, fallback?: string, values?: { app: string }) => {
+  const t = (key: string, fallback?: string) => {
     if (key === 'apps.cmdb') return 'CMDB';
-    if (key === 'system.role.moduleAdminName') return `${values?.app} Administrator`;
+    if (key === 'system.role.moduleAdmin') return '模块管理员';
     return fallback || key;
   };
-  if (node) expect(resolveRoleTreeLabel(node, t)).toBe('CMDB Administrator');
+  if (node) expect(resolveRoleTreeLabel(node, t)).toBe('模块管理员');
 });

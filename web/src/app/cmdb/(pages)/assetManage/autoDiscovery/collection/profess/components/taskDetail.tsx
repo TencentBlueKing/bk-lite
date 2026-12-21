@@ -192,7 +192,7 @@ const TaskTable: React.FC<TaskTableProps> = ({ columns, data }) => {
           showTotal: (total) => `共 ${total} 条`,
         }}
         onChange={handleTableChange}
-        scroll={{ y: 'calc(100vh - 440px)' }}
+        scroll={{ y: 'calc(100vh - 421px)' }}
         rowKey={(record) => record.id || record.inst_name || record.name}
       />
     </div>
@@ -750,7 +750,7 @@ const TaskDetail: React.FC<TaskDetailProps> = ({ task, modelId }) => {
           showTotal: (total) =>
             t('Collection.taskDetail.paginationTotal', undefined, { total }),
         }}
-        scroll={{ y: 'calc(100vh - 440px)', x: 960 }}
+        scroll={{ y: 'calc(100vh - 421px)', x: 960 }}
       />
     );
   };

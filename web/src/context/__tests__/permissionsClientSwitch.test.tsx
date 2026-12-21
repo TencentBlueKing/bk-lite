@@ -2,7 +2,7 @@ import React from 'react';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { PermissionsProvider, usePermissions } from '@/context/permissions';
+import { invalidateAppMenus, PermissionsProvider, usePermissions } from '@/context/permissions';
 
 let pathname = '/cmdb/assetOverview';
 
@@ -220,6 +220,30 @@ describe('PermissionsProvider same-tab app switch', () => {
       expect(screen.getByTestId('loading').textContent).toBe('false');
     });
     expect(menuFetch.count).toBe(fetchesAfterCmdb);
+    expect(screen.getByTestId('menu-root').textContent).toBe('/cmdb/assetOverview');
+  });
+
+  it('refetches menus on invalidate without clearing the current chrome', async () => {
+    render(
+      <PermissionsProvider>
+        <Probe />
+      </PermissionsProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('loading').textContent).toBe('false');
+    });
+    const fetchesBeforeInvalidate = menuFetch.count;
+    expect(screen.getByTestId('menu-root').textContent).toBe('/cmdb/assetOverview');
+
+    invalidateAppMenus();
+
+    expect(screen.getByTestId('loading').textContent).toBe('false');
+    expect(screen.getByTestId('menu-root').textContent).toBe('/cmdb/assetOverview');
+    await waitFor(() => {
+      expect(menuFetch.count).toBeGreaterThan(fetchesBeforeInvalidate);
+    });
+    expect(screen.getByTestId('loading').textContent).toBe('false');
     expect(screen.getByTestId('menu-root').textContent).toBe('/cmdb/assetOverview');
   });
 });

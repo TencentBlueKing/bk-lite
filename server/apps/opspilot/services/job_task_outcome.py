@@ -41,12 +41,31 @@ def _code_span(text: str) -> str:
     return f"{delimiter} {text} {delimiter}"
 
 
-def _excerpt(lines) -> str:
+def _excerpt_lines(lines):
     for line in lines:
         candidate = line.strip().replace("\t", " ")
         if candidate and candidate.isprintable() and len(candidate) <= 200 and not candidate.startswith("对象标识变化"):
-            return candidate
-    return ""
+            yield candidate
+
+
+def _excerpt(lines) -> str:
+    return next(_excerpt_lines(lines), "")
+
+
+def _partial_primary_output(target, shown_line: str) -> list[str]:
+    if not isinstance(target, dict) or target.get("output_limited") is True:
+        return []
+    stdout = target.get("stdout")
+    if not isinstance(stdout, str) or len(stdout) > _MAX_CAPTURE_CHARS:
+        return []
+    lines = []
+    for line in _excerpt_lines(stdout.splitlines()):
+        if _OPERATION_MARK.fullmatch(line):
+            break
+        if line != shown_line:
+            lines.append(line)
+    excerpts = lines if len(lines) <= 6 else [*lines[:3], *lines[-3:]]
+    return list(dict.fromkeys(excerpts))
 
 
 def _wrapper_results(stdout: str) -> tuple[int, int, list[str]] | None:
@@ -197,6 +216,8 @@ def job_task_outcome_from_receipt(title: str, phase: str, payload: dict, *, veri
         if outcome.state_line:
             observation_label = {"verification_failed": "核验输出", "failed": "错误"}.get(outcome.state, "实测")
             text += f"，{observation_label} {_code_span(outcome.state_line)}"
+        if task_status == "partial" and (primary := _partial_primary_output(targets[index - 1], outcome.state_line)):
+            text += "，主操作输出（节选） " + "、".join(_code_span(line) for line in primary)
         if outcome.transition:
             before, after = outcome.transition
             text += f"，对象标识从 {_code_span(before)} 变为 {_code_span(after)}"

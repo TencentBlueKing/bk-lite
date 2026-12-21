@@ -154,11 +154,12 @@ class VictoriaMetricsAPI:
             params["lookback_delta"] = lookback_delta
         return self._do_get_allow_error("/api/v1/query", params)
 
-    def query_range(self, query, start, end, step="5m"):
-        return self._do_post(
-            "/api/v1/query_range",
-            {"query": query, "start": start, "end": end, "step": step},
-        )
+    def query_range(self, query, start, end, step="5m", timeout=None):
+        data = {"query": query, "start": start, "end": end, "step": step}
+        if timeout is None:
+            return self._do_post("/api/v1/query_range", data)
+        data["timeout"] = _vm_timeout(timeout)
+        return self._do_request("post", "/api/v1/query_range", timeout=_requests_timeout(self.timeout, timeout), data=data)
 
     def labels(self, match=None):
         params = {}

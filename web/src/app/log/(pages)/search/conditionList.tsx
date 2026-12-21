@@ -183,7 +183,7 @@ const ConditionList = forwardRef<ModalRef, ModalConfig>(
             onSearch={handleSearch}
           ></Search>
           <CustomTable
-            scroll={{ y: 'calc(100vh - 316px)' }}
+            scroll={{ y: 'calc(100vh - 297px)' }}
             columns={columns}
             dataSource={tableData}
             pagination={pagination}

@@ -3,6 +3,7 @@ import { Button } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import CustomTable from '@/components/custom-table';
 import FieldGuideTip from '@/components/field-guide-tip';
+import AlarmStatusText from '@/app/alarm/components/alarm-status-text';
 import AlarmLevelIcon from '@/app/alarm/components/alarm-level-icon';
 import ContentFormDrawer from '@/components/content-form-drawer';
 import EventLevelTag from '@/app/alarm/components/event-level-tag';
@@ -160,7 +161,11 @@ const AlarmEventTable: React.FC<AlarmEventTableProps> = ({
       key: 'status',
       width: 100,
       render: (_: unknown, { status }) => (
-        <span>{status ? stateLabelMap[status as keyof typeof stateLabelMap] || '--' : '--'}</span>
+        <AlarmStatusText
+          quiet
+          status={status}
+          label={status ? stateLabelMap[status as keyof typeof stateLabelMap] || '--' : '--'}
+        />
       ),
     },
     {

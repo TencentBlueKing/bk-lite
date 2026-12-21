@@ -1,20 +1,22 @@
 import React, { useEffect, useState } from 'react';
-import { Form, Input, Segmented, Tag } from 'antd';
+import { Form, Input, Segmented, Tag, message } from 'antd';
 import { SwapOutlined } from '@ant-design/icons';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import type { NamePath } from 'antd/es/form/interface';
 import DataSourceParamsConfig from '@/app/ops-analysis/components/paramsConfig';
 import { ValueFormatConfigSection } from '@/app/ops-analysis/components/ops-analysis-config-sections';
-import { FilterBindingPanel } from '@/app/ops-analysis/components/unifiedFilter';
+import { processDataSourceFormParamsForSubmit } from '@/app/ops-analysis/utils/dataSourceFormParams';
+import { resolveWidgetRequest } from '@/app/ops-analysis/utils/widgetDataTransform';
+import { requiredParamsMessage } from '@/app/ops-analysis/utils/requiredParams';
 import type {
   FilterBindings,
   FilterValue,
   UnifiedFilterDefinition,
 } from '@/app/ops-analysis/types/dashBoard';
-import type { DatasourceItem, ResponseFieldDefinition } from '@/app/ops-analysis/types/dataSource';
+import { applyParamInputOverrides, pendingFilterParams } from '@/app/ops-analysis/utils/componentFilterOptions';
+import type { DatasourceItem, ParamItem, ResponseFieldDefinition } from '@/app/ops-analysis/types/dataSource';
 import { buildRoleFieldOptions } from '@/app/ops-analysis/components/widgetConfig/utils/chartFieldOptions';
 import { buildLineBarValueFieldOptions } from '@/app/ops-analysis/utils/lineBarFieldMapping';
-import { computePreviewDefinitions } from '@/app/ops-analysis/components/widgetConfig/utils/widgetConfigFormState';
 import { ChartDisplayFields } from './chartDisplayFields';
 import {
   ChartRoleFieldsSection,
@@ -86,6 +88,7 @@ export const ComposedLineBarFields: React.FC<{
   globalFilterValues?: Record<string, FilterValue>;
   ensureDataSource: (id: number) => Promise<DatasourceItem | undefined>;
   onPickDataSource: (slot: 0 | 1) => void;
+  onFilterChange?: () => void;
 }> = ({
   t,
   slot,
@@ -94,9 +97,10 @@ export const ComposedLineBarFields: React.FC<{
   globalFilterValues,
   ensureDataSource,
   onPickDataSource,
+  onFilterChange,
 }) => {
   const form = Form.useFormInstance();
-  const sources = Form.useWatch('sources', form) as Array<{
+  const sources = Form.useWatch('sources', { form, preserve: true }) as Array<{
     chartType?: string;
     dataSource?: string | number;
     dimensionField?: string;
@@ -104,6 +108,7 @@ export const ComposedLineBarFields: React.FC<{
     valueField?: string;
     seriesField?: string;
     filterBindings?: FilterBindings;
+    dataSourceParams?: ParamItem[];
     params?: Record<string, unknown>;
   }> | undefined;
   const [schemas, setSchemas] = useState<Record<number, ResponseFieldDefinition[]>>({});
@@ -142,13 +147,26 @@ export const ComposedLineBarFields: React.FC<{
   const chartType = source?.chartType === 'bar' ? 'bar' : 'line';
   const prefix: NamePath = ['sources', slot];
   const id = sourceId(source?.dataSource);
-  const dataSource = id == null
+  const catalog = id == null
     ? undefined
     : dataSources.find((item) => item.id === id);
+  const dataSource = catalog?.params?.length && source?.dataSourceParams
+    ? { ...catalog, params: applyParamInputOverrides(catalog.params, source.dataSourceParams) }
+    : catalog;
+  const sibling = sources?.[1 - slot];
+  const siblingCatalog = dataSources.find((item) => item.id === sourceId(sibling?.dataSource));
+  const siblingFilters = pendingFilterParams(
+    applyParamInputOverrides(siblingCatalog?.params ?? [], sibling?.dataSourceParams),
+    filterDefinitions,
+    sibling?.filterBindings,
+  ).map((param) => ({
+    ...param,
+    value: sibling?.params && Object.hasOwn(sibling.params, param.name)
+      ? sibling.params[param.name] as ParamItem['value'] : param.value,
+  }));
   const schema = id == null ? [] : (schemas[id] || dataSource?.field_schema || []);
   const fieldOptions = buildRoleFieldOptions(schema);
   const valueOptions = buildLineBarValueFieldOptions(schema, fieldOptions);
-  const definitions = computePreviewDefinitions(filterDefinitions, dataSource);
   const bindings = source?.filterBindings || {};
   const sourceLabel = dataSource
     ? `${dataSource.name}${dataSource.rest_api ? `（${dataSource.rest_api}）` : ''}`
@@ -184,20 +202,24 @@ export const ComposedLineBarFields: React.FC<{
             </Form.Item>
             {dataSource?.params?.length ? (
               <DataSourceParamsConfig
+                key={slot}
                 selectedDataSource={dataSource}
-                includeFilterTypes={['params', 'fixed']}
+                siblingFilters={siblingFilters}
+                onFilterBindingsChange={(next) => {
+                  form.setFieldValue([...prefix, 'filterBindings'], next);
+                  onFilterChange?.();
+                }}
+                onFilterConfigChange={(updated) => {
+                  form.setFieldValue(
+                    [...prefix, 'dataSourceParams'],
+                    dataSource.params.map((item) => item.name === updated.name ? updated : item),
+                  );
+                  onFilterChange?.();
+                }}
                 fieldPrefix={[...prefix, 'params']}
                 globalFilters={filterDefinitions}
                 filterBindings={bindings}
                 globalFilterValues={globalFilterValues}
-              />
-            ) : null}
-            {definitions.length > 0 && dataSource?.params ? (
-              <FilterBindingPanel
-                definitions={definitions}
-                dataSourceParams={dataSource.params}
-                filterBindings={bindings}
-                onChange={(next) => form.setFieldValue([...prefix, 'filterBindings'], next)}
               />
             ) : null}
             <ChartRoleFieldsSection
@@ -209,6 +231,21 @@ export const ComposedLineBarFields: React.FC<{
               namePrefix={prefix}
               onRefreshFields={() => {
                 if (id == null) return;
+                const dataSourceParams = processDataSourceFormParamsForSubmit(
+                  form.getFieldValue([...prefix, 'params']) ?? {},
+                  dataSource?.params ?? [],
+                );
+                const { missing } = resolveWidgetRequest({
+                  config: { dataSourceParams, filterBindings: bindings },
+                  dataSource,
+                  filterDefinitions,
+                  unifiedFilterValues: globalFilterValues,
+                  t,
+                });
+                if (missing.length) {
+                  message.warning(requiredParamsMessage(missing, t, filterDefinitions, bindings));
+                  return;
+                }
                 void ensureDataSource(id).then((loaded) => {
                   if (!loaded?.field_schema) return;
                   setSchemas((current) => ({ ...current, [id]: loaded.field_schema }));

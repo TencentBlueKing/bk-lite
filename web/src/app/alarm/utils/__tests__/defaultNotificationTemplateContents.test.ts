@@ -17,6 +17,7 @@ describe('通知模板组默认内容', () => {
       'enterprise_wechat_bot',
       'dingtalk_bot',
       'feishu_bot',
+      'teams_bot',
       'custom_webhook',
       'nats',
     ]);
@@ -52,6 +53,7 @@ describe('通知模板组默认内容', () => {
       'im_notification',
       'dingtalk_bot',
       'feishu_bot',
+      'teams_bot',
       'custom_webhook',
       'nats',
     ]);
@@ -173,6 +175,25 @@ describe('通知模板组默认内容', () => {
 
 告警 ID：{{ alert.alert_id }}
 通知时间：{{ notification.generated_at }}`,
+      },
+      {
+        channel_type: 'teams_bot',
+        subject_template: '',
+        body_template: `[告警通知]
+通知场景：{{ notification.scene_name }}
+告警级别：{{ alert.level }}
+告警标题：{{ alert.title }}
+告警 ID：{{ alert.alert_id }}
+告警资源：{{ alert.resource_name }}（{{ alert.resource_type }}）
+资源 ID：{{ alert.resource_id }}
+监控来源：{{ alert.source_name }}
+监控指标：{{ alert.item }}
+发生时间：{{ alert.created_at }}
+本次接收人：{{ notification.receiver_names }}
+通知时间：{{ notification.generated_at }}
+
+告警内容：
+{{ alert.content }}`,
       },
       {
         channel_type: 'custom_webhook',

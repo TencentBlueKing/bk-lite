@@ -529,7 +529,7 @@ const SelectAssets = forwardRef<ModalRef, ModalConfig>(
                     pagination={pagination}
                     loading={tableLoading}
                     rowKey="instance_id"
-                    scroll={{ x: 'max-content', y: 'calc(100vh - 370px)' }}
+                    scroll={{ x: 'max-content', y: 'calc(100vh - 351px)' }}
                     onChange={handleTableChange}
                   />
                 </div>

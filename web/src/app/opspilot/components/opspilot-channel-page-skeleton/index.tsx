@@ -117,7 +117,7 @@ export default function OpsPilotChannelPageSkeleton() {
           pagination={false}
           columns={skeletonColumns}
           dataSource={skeletonData}
-          scroll={{ y: 'calc(100vh - 430px)' }}
+          scroll={{ y: 'calc(100vh - 411px)' }}
         />
       </div>
     </div>

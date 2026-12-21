@@ -18,6 +18,7 @@ from apps.system_mgmt.providers import RuntimeApplicationService
 from apps.system_mgmt.services.capability_contract_service import get_integration_capability_availability
 from apps.system_mgmt.services.group_archive_service import GroupArchiveService
 from apps.system_mgmt.services.user_profile import apply_mapped_profile, extract_mapped_profile, profile_create_kwargs, write_mapped_custom_fields
+from apps.system_mgmt.utils.group_utils import split_group_ids_by_sync_source
 
 DEFAULT_FIELD_MAPPING = {
     "username": "user_id",
@@ -938,6 +939,12 @@ def _apply_user_sync_payload(source: UserSyncSource, payload: dict, current_run:
     }
 
 
+def _group_list_keeping_local_orgs(existing_group_ids, mapped_group_ids, owner_source_id):
+    """当次部门映射覆盖本源组织，没有同步源的组织原样留下。"""
+    _own_source_ids, local_ids, _foreign_ids = split_group_ids_by_sync_source(existing_group_ids, owner_source_id)
+    return sorted(set(mapped_group_ids) | set(local_ids))
+
+
 def _process_user_batch(  # noqa: C901
     *,
     source: UserSyncSource,
@@ -1039,10 +1046,13 @@ def _process_user_batch(  # noqa: C901
         if item["username"] not in synced_usernames:
             synced_usernames.append(item["username"])
         changed = False
-        for field in ("display_name", "group_list"):
-            if getattr(user, field) != item[field]:
-                setattr(user, field, item[field])
-                changed = True
+        if user.display_name != item["display_name"]:
+            user.display_name = item["display_name"]
+            changed = True
+        merged_group_list = _group_list_keeping_local_orgs(user.group_list, item["group_list"], source.id)
+        if user.group_list != merged_group_list:
+            user.group_list = merged_group_list
+            changed = True
         for field in ("email", "phone"):
             incoming = item[field]
             if not incoming:

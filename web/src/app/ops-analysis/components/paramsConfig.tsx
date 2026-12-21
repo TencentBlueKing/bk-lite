@@ -1,8 +1,8 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useDebouncedOptionsQueryValues } from '@/app/ops-analysis/hooks/useDebouncedOptionsQueryValues';
 import { isFreeTextOptionsParam } from '@/app/ops-analysis/utils/optionsQueryTextDebounce';
 import TimeSelector from '@/components/time-selector';
-import { Form, Input, Select, DatePicker, InputNumber, Tooltip } from 'antd';
+import { Form, Input, Select, DatePicker, InputNumber, Switch, Tooltip } from 'antd';
 import type { FormInstance } from 'antd';
 import { QuestionCircleOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
@@ -23,6 +23,12 @@ import { PromqlQueryInput } from '@/app/ops-analysis/components/promqlQueryInput
 import { ParamInputControl } from '@/app/ops-analysis/components/paramInputControl';
 import { normalizeInputConfig } from '@/app/ops-analysis/utils/paramInputConfigUtils';
 import { getDataSourceFormParamInitialValue } from '@/app/ops-analysis/utils/dataSourceFormParams';
+import { isValidRequiredParamValue } from '@/app/ops-analysis/utils/requiredParams';
+import { isBindableDataSourceParamType } from '@/app/ops-analysis/utils/dataSourceParamContract';
+import { getUnifiedFilterTimeSelectorDefaultValue } from '@/app/ops-analysis/utils/filterValue';
+import { matchFilterDefinitionForParam } from '@/app/ops-analysis/utils/scanUnifiedFilterParams';
+import { coerceValueForMultiple, isMultipleSelectInputConfig } from '@/app/ops-analysis/utils/stringParamMultipleMigrate';
+import { getFilterDefinitionId } from '@/app/ops-analysis/utils/widgetDataTransform';
 import { appendPromqlQuery } from '@/app/ops-analysis/utils/promqlRows';
 import { useDataVariableRuntime } from '@/app/ops-analysis/context/dataVariableRuntime';
 import {
@@ -31,7 +37,10 @@ import {
   type ColumnResult,
   type DataVariable,
 } from '@/app/ops-analysis/utils/dataVariable';
-import { readComponentOptionsQueryUpstream } from '@/app/ops-analysis/utils/optionsQueryCandidates';
+import { ParamInputConfigEditor } from './paramInputConfigEditor';
+import { pendingFilterOptions } from '../utils/componentFilterOptions';
+import { reconcileComponentParamValue } from '../utils/componentParamSwitch';
+import { optionQueryEditorContext, readComponentOptionsQueryUpstream } from '@/app/ops-analysis/utils/optionsQueryCandidates';
 import {
   dynamicQueryParamsOf,
   resolveOptionsQueryParams,
@@ -40,6 +49,7 @@ import {
 } from '@/app/ops-analysis/utils/optionsQueryParamRefs';
 import ConditionFilterControl from '@/app/ops-analysis/components/conditionFilterControl';
 import DateRangeSelector from './dateRangeSelector';
+import { ConfigSectionTitle } from './widgetConfig/configTitles';
 import {
   getTimeSelectorDefaultValue,
   getTimeSelectorKey,
@@ -68,10 +78,7 @@ const FormTimeSelector: React.FC<{
   const defaultValue = getTimeSelectorDefaultValue(value);
 
   return (
-    <div
-      className="w-full"
-      style={disabled ? { pointerEvents: 'none', opacity: 0.6 } : undefined}
-    >
+    <div className={disabled ? 'w-full opacity-60' : 'w-full'} inert={disabled}>
       <TimeSelector
         key={getTimeSelectorKey(value)}
         onlyTimeSelect
@@ -118,6 +125,9 @@ interface DataSourceParamsConfigProps {
   globalFilters?: UnifiedFilterDefinition[];
   filterBindings?: FilterBindings | null;
   globalFilterValues?: Record<string, FilterValue>;
+  onFilterBindingsChange?: (bindings: FilterBindings) => void;
+  siblingFilters?: ParamItem[];
+  onFilterConfigChange?: (param: ParamItem) => void;
   onEditInputConfig?: (param: ParamItem) => void;
   onParamOptionsResolved?: (param: ParamItem, options: InputOption[]) => void;
   /** 当前用户能否修好选项来源。文案不授予保存权限。 */
@@ -202,6 +212,12 @@ const resolveParamOptionsQuery = ({
   };
 };
 
+const filterValueForForm = (definition: UnifiedFilterDefinition, value?: FilterValue) => {
+  if (definition.type !== 'timeRange' || Array.isArray(value)) return value ?? null;
+  const { selectValue, rangePickerVaule } = getUnifiedFilterTimeSelectorDefaultValue(value);
+  return rangePickerVaule ? rangePickerVaule.map((date) => date.valueOf()) : selectValue;
+};
+
 const DataSourceParamsConfig: React.FC<DataSourceParamsConfigProps> = ({
   selectedDataSource,
   readonly = false,
@@ -211,6 +227,9 @@ const DataSourceParamsConfig: React.FC<DataSourceParamsConfigProps> = ({
   globalFilters,
   filterBindings,
   globalFilterValues,
+  onFilterBindingsChange,
+  onFilterConfigChange,
+  siblingFilters,
   onEditInputConfig,
   onParamOptionsResolved,
   canRepairOptionSource = false,
@@ -233,10 +252,22 @@ const DataSourceParamsConfig: React.FC<DataSourceParamsConfigProps> = ({
     setMounted(true);
   }, []);
 
+  const [editingFilter, setEditingFilter] = useState<ParamItem | null>(null);
+  const independentValues = useRef(new Set<string>());
+  useEffect(() => {
+    independentValues.current.clear();
+    setEditingFilter(null);
+  }, [selectedDataSource?.id]);
+
   const sourceParams = useMemo(
     () => (Array.isArray(selectedDataSource?.params) ? selectedDataSource.params : []),
     [selectedDataSource?.params],
   );
+  const { pending, candidates, available, invalid } = useMemo(
+    () => pendingFilterOptions(sourceParams, globalFilters ?? [], filterBindings, siblingFilters),
+    [sourceParams, globalFilters, filterBindings, siblingFilters],
+  );
+  const creatingFilter = pending.some((param) => param.name === editingFilter?.name);
   const typedParamNames = useMemo(
     () => sourceParams.filter(isFreeTextOptionsParam).map((param) => param.name),
     [sourceParams],
@@ -253,13 +284,27 @@ const DataSourceParamsConfig: React.FC<DataSourceParamsConfigProps> = ({
     );
   }
 
-  const renderParamInput = (param: ParamItem) => {
+  const setFilterValue = (param: ParamItem, value: unknown) => {
+    if (fieldPrefix === 'params') {
+      form.setFieldsValue({ params: { [param.name]: value } });
+    } else {
+      form.setFieldValue([...prefixPath, param.name], value);
+    }
+  };
+
+  const updateFilterConfig = (param: ParamItem, inputConfig: InputControlConfig) => {
+    onFilterConfigChange?.({
+      ...param, inputConfig, options: undefined, inputMode: undefined, filterInputCustomized: true,
+    });
+  };
+
+  const renderParamInput = (param: ParamItem, linked?: UnifiedFilterDefinition) => {
     const { type = 'string', filterType, options } = param;
-    const isDisabled = readonly || filterType === 'fixed';
-    const inputConfig = normalizeInputConfig(param);
+    const isDisabled = readonly || filterType === 'fixed' || Boolean(linked);
+    const inputConfig = normalizeInputConfig(linked ?? param);
 
     const fallbackInput = (() => {
-      if (options && options.length > 0) {
+      if (!linked && !inputConfig && options && options.length > 0) {
         return (
           <Select
             placeholder={t('common.selectTip')}
@@ -298,7 +343,7 @@ const DataSourceParamsConfig: React.FC<DataSourceParamsConfigProps> = ({
           return (
             <InputNumber
               placeholder={t('common.inputTip')}
-              className="w-full"
+              className="!w-full"
               disabled={isDisabled}
             />
           );
@@ -359,7 +404,7 @@ const DataSourceParamsConfig: React.FC<DataSourceParamsConfigProps> = ({
       );
     }
 
-    if (!inputConfig) {
+    if (!inputConfig || (filterType === 'filter' && inputConfig.control === 'input')) {
       return fallbackInput;
     }
     if (
@@ -371,11 +416,12 @@ const DataSourceParamsConfig: React.FC<DataSourceParamsConfigProps> = ({
       return fallbackInput;
     }
 
+    const pendingOptions = onFilterBindingsChange && pending.some((item) => item.name === param.name);
     const optionsQuery = resolveParamOptionsQuery({
       inputConfig,
       enabled: resolveOptionsQuery,
       formParams: optionsQueryFormParams,
-      sourceParams,
+      sourceParams: pendingOptions ? candidates : sourceParams,
       globalFilters,
       filterBindings,
       globalFilterValues,
@@ -393,23 +439,36 @@ const DataSourceParamsConfig: React.FC<DataSourceParamsConfigProps> = ({
         optionsBlockReason={optionsQuery?.resolution.blockReason}
         optionsQuerySignature={optionsQuery?.signature}
         canRepairOptionSource={canRepairOptionSource}
-        onOptionsResolved={(resolvedOptions) =>
-          onParamOptionsResolved?.(param, resolvedOptions)
-        }
+        onOptionsResolved={linked ? undefined : (options) => onParamOptionsResolved?.(param, options)}
       />
     );
   };
 
-  return (
-    <>
-      {configParams.map((param: ParamItem) => {
+  const renderSection = (title: string, params: ParamItem[]) => params.length > 0 && (
+    <section>
+      <ConfigSectionTitle>{title}</ConfigSectionTitle>
+      {params.map((param) => {
         const fieldName = [...prefixPath, param.name];
         const initialValue = getDataSourceFormParamInitialValue(param);
+        const bindable = onFilterBindingsChange && param.filterType === 'filter'
+          && isBindableDataSourceParamType(param.type) ? param.type : undefined;
+        const definition = bindable ? matchFilterDefinitionForParam(globalFilters ?? [], param) : undefined;
+        const filterId = bindable ? definition?.id ?? getFilterDefinitionId(param.name, bindable) : undefined;
+        const follows = Boolean(filterId && definition?.enabled !== false && filterBindings?.[filterId] !== false);
+        const linked = follows ? definition : undefined;
+        const globalValue = linked && filterValueForForm(linked, globalFilterValues?.[linked.id]);
         const labelText = param.alias_name || param.name;
+        const invalidOptions = filterId && follows && !definition && invalid.has(filterId);
+        const linkageLabel = t('dashboard.unifiedFilterLinkage');
+        const linkageTip = definition?.enabled === false
+          ? t('dashboard.filterDisabledTip')
+          : definition
+            ? t('dashboard.unifiedFilterBindingTip')
+            : t('dashboard.createFilterOnConfirm', '确认添加组件后创建全局筛选项，并将当前值设为默认值');
         const isVeryLongText = labelText.length > 30;
         const isConditionFilter = param.type === 'conditionFilter'
           || param.inputConfig?.control === 'conditionFilter';
-        const variableValue = isDataVariableRef(formParams?.[param.name]);
+        const variableValue = !linked && isDataVariableRef(formParams?.[param.name]);
         const isPromqlQuery = isPrometheusQueryParam(param, selectedDataSource?.source_type)
           && !variableValue;
         const promqlHelp = isPromqlQuery
@@ -423,7 +482,7 @@ const DataSourceParamsConfig: React.FC<DataSourceParamsConfigProps> = ({
           !isPromqlQuery &&
           onEditInputConfig &&
           ((param.type || 'string') === 'string' || isConditionFilter) &&
-          param.filterType !== 'fixed' &&
+          param.filterType !== 'fixed' && !bindable &&
           !readonly;
 
         return (
@@ -452,6 +511,48 @@ const DataSourceParamsConfig: React.FC<DataSourceParamsConfigProps> = ({
                     </Tooltip>
                   ) : null}
                 </span>
+                {filterId && onFilterBindingsChange && (
+                  <span className="flex shrink-0 items-center gap-2 text-xs text-(--color-text-3)">
+                    {bindable === 'string' && !linked && !readonly && onFilterConfigChange && (
+                      <button
+                        type="button"
+                        className="mr-1 cursor-pointer border-0 bg-transparent p-0 text-sm leading-5 text-(--color-primary)"
+                        onClick={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          setEditingFilter(param);
+                        }}
+                      >
+                        {t('paramInput.editButton')}
+                      </button>
+                    )}
+                    <Tooltip title={linkageTip}>
+                      <span>{definition?.enabled === false ? t('dashboard.filterDisabledTip') : linkageLabel}</span>
+                    </Tooltip>
+                    <Switch
+                      size="small"
+                      aria-label={`${labelText} ${linkageLabel}`}
+                      checked={follows}
+                      disabled={readonly || definition?.enabled === false}
+                      onChange={(checked) => {
+                        if (!checked && linked && !independentValues.current.has(filterId)) {
+                          if (param.type === 'string') {
+                            const inputConfig = normalizeInputConfig(linked) ?? { control: 'input' };
+                            updateFilterConfig(param, inputConfig);
+                            setFilterValue(param, coerceValueForMultiple(globalValue, isMultipleSelectInputConfig(inputConfig)));
+                          } else {
+                            setFilterValue(param, globalValue);
+                          }
+                        }
+                        independentValues.current.add(filterId);
+                        if (form.getFieldError(fieldName).length) {
+                          form.setFields([{ name: fieldName, errors: [] }]);
+                        }
+                        onFilterBindingsChange({ ...filterBindings, [filterId]: checked });
+                      }}
+                    />
+                  </span>
+                )}
                 {isPromqlQuery && !readonly ? (
                   <button
                     type="button"
@@ -481,23 +582,63 @@ const DataSourceParamsConfig: React.FC<DataSourceParamsConfigProps> = ({
               </div>
             }
             name={fieldName}
+            getValueProps={linked ? () => ({ value: globalValue }) : undefined}
             preserve
             initialValue={!preserveValues && mounted ? initialValue : undefined}
             style={{ marginBottom: isVeryLongText ? 20 : 16 }}
             required={Boolean(param.required)}
-            rules={variableValue
-              ? []
-              : [
-                { required: param.required, message: t('dataSource.paramRequired', '请配置{label}', { label: labelText }) },
-              ]}
+            rules={!invalidOptions && (!param.required || variableValue) ? [] : [{
+              validator: async (_, value) => {
+                if (invalidOptions && filterId) {
+                  const dependency = invalid.get(filterId);
+                  if (dependency) {
+                    throw new Error(t('dashboard.filterDependencyMissing',
+                      '{label}依赖的「{dependency}」未参与全局筛选，请修改配置或关闭联动',
+                      { label: labelText, dependency }));
+                  }
+                  throw new Error(t('dashboard.filterOptionsUnavailable', '{label}的选项依赖不可用，请修改配置或关闭联动', { label: labelText }));
+                }
+                if (!isValidRequiredParamValue(param, linked ? globalValue : value)) {
+                  throw new Error(linked
+                    ? t('dashboard.filterLinkedRequired', '请选择{label}', { label: linked.name })
+                    : t('dataSource.paramRequired', '请配置{label}', { label: labelText }));
+                }
+              },
+            }]}
           >
             {variableValue ? (
               <DataVariableEcho variables={dataVariables} />
-            ) : renderParamInput(param)}
+            ) : renderParamInput(param, linked)}
           </Form.Item>
         );
       })}
-    </>
+    </section>
+  );
+
+  return (
+    <div className="space-y-6">
+      {renderSection(t('dashboard.queryParams'), configParams.filter((param) => param.filterType !== 'filter'))}
+      {renderSection(t('dashboard.filterParams'), configParams.filter((param) => param.filterType === 'filter'))}
+      {editingFilter && (
+        <ParamInputConfigEditor
+          open
+          value={normalizeInputConfig(editingFilter)}
+          editingParamName={editingFilter.name}
+          excludeSourceIds={selectedDataSource ? [selectedDataSource.id] : []}
+          {...optionQueryEditorContext(creatingFilter ? candidates : sourceParams, available, editingFilter.name)}
+          onCancel={() => setEditingFilter(null)}
+          onConfirm={(config, options) => {
+            const current = form.getFieldValue([...prefixPath, editingFilter.name]);
+            const next = coerceValueForMultiple(current, isMultipleSelectInputConfig(config));
+            updateFilterConfig(editingFilter, config);
+            setFilterValue(editingFilter, options?.length
+              ? reconcileComponentParamValue(next as ParamItem['value'], options)
+              : next);
+            setEditingFilter(null);
+          }}
+        />
+      )}
+    </div>
   );
 };
 

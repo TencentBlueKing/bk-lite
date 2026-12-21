@@ -132,7 +132,8 @@ export default function FlatProcessSplit({
   // trend 批次未齐时不把缺序列当成「无数据」；齐了仍缺则显示 --（不可采集），不造假数。
   const statusMetricsSettled = Boolean(
     metrics && (
-      metricSettled(metrics.processes_running)
+      metricSettled(metrics.processes_total)
+      || metricSettled(metrics.processes_running)
       || metricSettled(metrics.processes_sleeping)
       || metricSettled(metrics.processes_blocked)
       || metricSettled(metrics.processes_zombies)
@@ -143,6 +144,7 @@ export default function FlatProcessSplit({
   const blocked = statusPending ? null : latestPreferCount(metrics?.processes_blocked);
   const zombies = statusPending ? null : latestPreferCount(metrics?.processes_zombies);
   const statusItems = processStatusView({
+    total: statusPending ? null : latestPreferCount(metrics?.processes_total),
     blocked,
     zombies,
     running: statusPending ? null : latestPreferCount(metrics?.processes_running),

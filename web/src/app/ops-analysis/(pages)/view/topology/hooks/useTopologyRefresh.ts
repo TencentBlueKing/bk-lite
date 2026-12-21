@@ -293,12 +293,13 @@ export const useTopologyRefresh = ({
   );
 
   const scheduleTopologyPostMutation = useCallback(
-    (callback?: (payload: PostMutationPayload) => void) => {
+    (callback?: (payload: PostMutationPayload) => void, confirmedNodeId?: string) => {
       setTimeout(() => {
         const newDefinitions = buildFiltersFromNodes(
           graphInstance,
           dataSources,
           definitions,
+          confirmedNodeId,
         );
         const syncedValues = syncFilterValuesWithDefinitions(
           newDefinitions,

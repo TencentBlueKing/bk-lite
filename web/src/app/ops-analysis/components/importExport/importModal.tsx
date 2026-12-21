@@ -223,7 +223,7 @@ const ImportModal: React.FC<ImportModalProps> = ({
             title: t('opsAnalysisSidebar.objectName'),
             dataIndex: 'object_key',
             key: 'object_key',
-            width: '34%',
+            width: '30%',
             render: (value: string) => (
               <EllipsisWithTooltip
                 text={value}
@@ -242,13 +242,13 @@ const ImportModal: React.FC<ImportModalProps> = ({
             title: t('opsAnalysisSidebar.conflictReason'),
             dataIndex: 'reason',
             key: 'reason',
-            width: '14%',
+            width: '12%',
             render: (value: string) => getConflictReasonLabel(value),
           },
           {
             title: t('opsAnalysisSidebar.conflictAction'),
             key: 'action',
-            width: '38%',
+            width: '44%',
             render: (_: any, record: ConflictItem) => (
               <Radio.Group
                 className="flex flex-wrap items-center gap-x-3 gap-y-1"
@@ -261,19 +261,19 @@ const ImportModal: React.FC<ImportModalProps> = ({
                 }
               >
                 {record.suggested_actions.includes('skip') && (
-                  <Radio value="skip" className="mr-3">{t('opsAnalysisSidebar.actionSkip')}</Radio>
+                  <Radio value="skip" className="whitespace-nowrap">{t('opsAnalysisSidebar.actionSkip')}</Radio>
                 )}
                 {record.suggested_actions.includes('overwrite') && (
-                  <Radio value="overwrite" className="mr-3">{t('opsAnalysisSidebar.actionOverwrite')}</Radio>
+                  <Radio value="overwrite" className="whitespace-nowrap">{t('opsAnalysisSidebar.actionOverwrite')}</Radio>
                 )}
                 {record.suggested_actions.includes('rename') && (
-                  <Radio value="rename">{t('opsAnalysisSidebar.actionRename')}</Radio>
+                  <Radio value="rename" className="whitespace-nowrap">{t('opsAnalysisSidebar.actionRename')}</Radio>
                 )}
                 {record.suggested_actions.includes('reuse_target') && (
-                  <Radio value="reuse_target">{t('opsAnalysisSidebar.actionReuseTarget')}</Radio>
+                  <Radio value="reuse_target" className="whitespace-nowrap">{t('opsAnalysisSidebar.actionReuseTarget')}</Radio>
                 )}
                 {record.suggested_actions.includes('import_as_new') && (
-                  <Radio value="import_as_new">{t('opsAnalysisSidebar.actionImportAsNew')}</Radio>
+                  <Radio value="import_as_new" className="whitespace-nowrap">{t('opsAnalysisSidebar.actionImportAsNew')}</Radio>
                 )}
               </Radio.Group>
             ),

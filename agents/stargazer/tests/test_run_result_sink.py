@@ -95,6 +95,27 @@ async def test_failures_keep_only_bounded_counts_and_three_samples():
 
 
 @pytest.mark.asyncio
+async def test_script_exit_detail_is_kept_for_the_progress_page():
+    sink = RunResultSink(
+        delivery=ImmediateDelivery(),
+        metrics=CollectionMetrics(),
+        total_targets=1,
+    )
+    result = TargetCollectionResult(
+        target="10.11.27.147",
+        status="failed",
+        attempts=1,
+        error_code="collection_failed",
+        detail="脚本退出码为 7。脚本输出：docker script failed on purpose",
+    )
+
+    await sink.accept(_pending(0, result, delivery_required=False))
+    report = await sink.finish()
+
+    assert report.summary.collection_error_detail == "10.11.27.147 的脚本退出码为 7。脚本输出：docker script failed on purpose"
+
+
+@pytest.mark.asyncio
 async def test_finish_waits_for_all_delivery_terminal_states_without_storing_completed_payloads():
     delivery = BlockingDelivery()
     metrics = CollectionMetrics()

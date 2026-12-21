@@ -32,6 +32,17 @@ def role_sort_key(name: str):
     return (2, name)
 
 
+def role_list_sort_key(name: str, role_id: int):
+    """角色页列表：两个模块角色在前，其余按创建顺序。"""
+    if name == MODULE_ADMIN_ROLE:
+        rank = 0
+    elif name == MODULE_AUDITOR_ROLE:
+        rank = 1
+    else:
+        rank = 2
+    return (rank, role_id)
+
+
 def client_id_from_module(module_path: str) -> str:
     parts = (module_path or "").split(".")
     try:

@@ -9,6 +9,12 @@ from core.logger import logger
 _LINUX_PS = "ps -eo args --no-headers"
 _WINDOWS_PS = "wmic process get CommandLine"
 _AGENT_CREDENTIAL_ID = "agent"
+# 与 NodeService.NODE_LIST_PAGE_SIZE_MAX 的默认值一致。超过这个数，get_nodes_by_ips 会直接拒绝。
+NODE_LOOKUP_BATCH_SIZE = 500
+
+
+class ScanNodeLookupError(Exception):
+    """按 IP 查询已纳管节点失败。不能当成「网段里没有 Agent」。"""
 
 
 def _ssh_item(host_login: Mapping[str, Any] | None) -> dict[str, Any] | None:
@@ -82,14 +88,78 @@ def _ssh_exec_params(host: str, item: dict[str, Any], command: str) -> dict[str,
     return params
 
 
+def _ordered_hosts(hosts: Sequence[str] | None) -> list[str]:
+    ordered: list[str] = []
+    seen: set[str] = set()
+    for host in hosts or []:
+        value = str(host or "").strip()
+        if not value or value in seen:
+            continue
+        seen.add(value)
+        ordered.append(value)
+    return ordered
+
+
+async def load_agent_nodes(
+    hosts: Sequence[str],
+    host_login: Mapping[str, Any] | None = None,
+) -> dict[str, Mapping[str, Any]]:
+    """按 IP + 云区域查出已纳管 Agent，返回 IP 到节点的映射。
+
+    单次查询不超过 NODE_LOOKUP_BATCH_SIZE。任一批失败都抛出 ScanNodeLookupError。
+    纯 SSH、没有节点目录的地址不在这里扩。
+    """
+    ordered = _ordered_hosts(hosts)
+    execution_id = _execution_id(host_login)
+    if not ordered or execution_id in (None, ""):
+        return {}
+    from service.node_info_loader import load_node_infos
+
+    cloud_region_id = _cloud_region_id(host_login)
+    matched: dict[str, Mapping[str, Any]] = {}
+    wanted = set(ordered)
+    for start in range(0, len(ordered), NODE_LOOKUP_BATCH_SIZE):
+        chunk = ordered[start : start + NODE_LOOKUP_BATCH_SIZE]
+        try:
+            nodes = await load_node_infos(
+                chunk,
+                collect_task_id=execution_id,
+                cloud_region_id=cloud_region_id,
+            )
+        except Exception as exc:
+            logger.warning(
+                "event=scan_login_hosts_lookup_failed execution_id=%s failed_stage=node_lookup error_type=%s host_count=%s",
+                execution_id,
+                type(exc).__name__,
+                len(ordered),
+            )
+            raise ScanNodeLookupError(type(exc).__name__) from exc
+        for node in nodes or []:
+            if not isinstance(node, Mapping):
+                continue
+            ip = str(node.get("ip") or "").strip()
+            if ip in wanted and str(node.get("id") or "").strip():
+                matched[ip] = node
+    return {host: matched[host] for host in ordered if host in matched}
+
+
+async def login_capable_hosts(
+    hosts: Sequence[str],
+    host_login: Mapping[str, Any] | None = None,
+) -> list[str]:
+    """网段里不依赖端口命中、也能登录的地址。"""
+    return list(await load_agent_nodes(hosts, host_login))
+
+
 async def list_scan_processes(
     host: str,
     host_login: Mapping[str, Any] | None = None,
     access_point: Sequence[Any] | None = None,
+    node: Mapping[str, Any] | None = None,
 ) -> list[str]:
     """每主机列一次进程。已纳管节点走 Agent local.execute；否则再走接入点 SSH。"""
-    if _execution_id(host_login) not in (None, ""):
-        lines = await _list_processes_agent(host, host_login)
+    if node is not None or _execution_id(host_login) not in (None, ""):
+        lines = await _list_processes_agent(host, host_login, node=node)
         if lines:
             return lines
     item = _ssh_item(host_login)
@@ -154,26 +224,31 @@ async def _list_processes_ssh_nats(host: str, item: dict[str, Any], node_id: str
     return []
 
 
-async def _list_processes_agent(host: str, host_login: Mapping[str, Any] | None) -> list[str]:
-    collect_task_id = _execution_id(host_login)
-    if collect_task_id in (None, ""):
-        return []
-    try:
-        from service.node_info_loader import load_node_infos
+async def _list_processes_agent(
+    host: str,
+    host_login: Mapping[str, Any] | None,
+    node: Mapping[str, Any] | None = None,
+) -> list[str]:
+    if node is None:
+        collect_task_id = _execution_id(host_login)
+        if collect_task_id in (None, ""):
+            return []
+        try:
+            from service.node_info_loader import load_node_infos
 
-        nodes = await load_node_infos(
-            [host],
-            collect_task_id=collect_task_id,
-            cloud_region_id=_cloud_region_id(host_login),
-        )
-    except Exception as exc:
-        logger.debug(
-            "event=scan_process_agent_lookup_failed host=%s failed_stage=node_lookup error_type=%s",
-            host,
-            type(exc).__name__,
-        )
-        return []
-    node = _node_for_host(nodes, host)
+            nodes = await load_node_infos(
+                [host],
+                collect_task_id=collect_task_id,
+                cloud_region_id=_cloud_region_id(host_login),
+            )
+        except Exception as exc:
+            logger.debug(
+                "event=scan_process_agent_lookup_failed host=%s failed_stage=node_lookup error_type=%s",
+                host,
+                type(exc).__name__,
+            )
+            return []
+        node = _node_for_host(nodes, host)
     if node is None:
         return []
     os_name = str(node.get("operating_system") or "").lower()

@@ -112,6 +112,7 @@ MODEL:
   aliyun_mongodb: Alibaba Cloud MongoDB
   aliyun_mysql: Alibaba Cloud MySQL
   aliyun_pgsql: Alibaba Cloud PgSQL
+  aliyun_polardb: Alibaba Cloud PolarDB
   aliyun_redis: Alibaba Cloud Redis
   application: Application
   aws_cf: AWS CloudFront
@@ -453,6 +454,9 @@ ATTR:
     bak_operator: Backup Operator
   host:
     inst_name: Name
+    machine_type: "Machine Type"
+    mounts: "Mounts"
+    nics: "Network Interfaces"
     organization: Organization
     ip_addr: IP Address
     host_outerip: Outerip
@@ -1139,6 +1143,7 @@ ATTR:
     created: Created Time
   switch:
     inst_name: Name
+    sn: "Serial Number"
     organization: Organization
     ip_addr: IP address
     brand: Brand
@@ -1161,6 +1166,7 @@ ATTR:
     u_size: U Size
   router:
     inst_name: Name
+    sn: "Serial Number"
     organization: Organization
     ip_addr: IP address
     brand: Brand
@@ -1183,6 +1189,7 @@ ATTR:
     u_size: U Size
   loadbalance:
     inst_name: Name
+    sn: "Serial Number"
     organization: Organization
     ip_addr: IP address
     brand: Brand
@@ -1204,6 +1211,7 @@ ATTR:
     u_size: U Size
   firewall:
     inst_name: Name
+    sn: "Serial Number"
     organization: Organization
     ip_addr: IP address
     brand: Brand
@@ -1338,6 +1346,7 @@ ATTR:
     collect_time: Collection Time
     auto_collect: Auto Collect
     self_cluster: Self Cluster
+    tag: Tag
   k8s_workload:
     inst_name: Name
     name: Workload Name
@@ -1350,6 +1359,7 @@ ATTR:
     self_ns: Self Namespace
     self_cluster: Self Cluster
     labels: Workload Label
+    tag: Tag
   k8s_node:
     inst_name: Name
     name: Node Name
@@ -1368,6 +1378,7 @@ ATTR:
     collect_time: Collection Time
     auto_collect: Auto Collect
     self_cluster: Self Cluster
+    tag: Tag
   k8s_pod:
     inst_name: Name
     name: Pod Name
@@ -1382,6 +1393,7 @@ ATTR:
     auto_collect: Auto Collect
     self_ns: Self Namespace
     self_cluster: Self Cluster
+    tag: Tag
   vmware_vc:
     inst_name: Name
     organization: Organization
@@ -1562,6 +1574,33 @@ ATTR:
     charge_type: Charge Type
     create_time: Create Time
     expired_time: Expiry time
+    auto_collect: Auto Collect
+    collect_time: Last Updated Time
+    collect_task: Collect Task
+    tag: Tag
+  aliyun_polardb:
+    inst_name: Name
+    organization: Organization
+    resource_name: Resource Name
+    resource_id: Resource ID
+    region: Region
+    zone: Zone
+    vpc: VPC
+    engine: Engine
+    version: Database Version
+    status: State
+    class: Class
+    node_count: Node Count
+    cpu: CPU Count
+    memory_mb: Memory(M)
+    storage_type: Storage Type
+    storage_gb: Storage(GB)
+    network_type: Network Type
+    lock_mode: Lock Mode
+    charge_type: Charge Type
+    serverless_type: Serverless Type
+    create_time: Create Time
+    expire_time: Expiry time
     auto_collect: Auto Collect
     collect_time: Last Updated Time
     collect_task: Collect Task
@@ -2065,6 +2104,7 @@ ATTR:
   sangforhci_vm:
     inst_name: Name
     organization: Organization
+    tag: Tag
     resource_name: Resource Name
     resource_id: Resource ID
     ip_addr: Intranet IP
@@ -4460,6 +4500,7 @@ ATTR:
     transitive: Transitive
   exchange_server:
     inst_name: Instance Name
+    os_name: "OS Name"
     organization: Organization
     fqdn: FQDN
     ip_addr: IP Address
@@ -4575,6 +4616,120 @@ ATTR:
     enabled: Enabled
     priority: Priority
     forest_inst_name: Forest instance
+  volcengine_account:
+    inst_name: "Name"
+    organization: "Organization"
+    endpoint: "Endpoint"
+    tag: "Tag"
+  volcengine_ecs:
+    inst_name: "Name"
+    organization: "Organization"
+    resource_name: "Resource Name"
+    resource_id: "Resource ID"
+    region: "Region"
+    tag: "Tag"
+    ip_addr: "Private IP"
+    public_ip: "Public IP"
+    zone: "Zone"
+    vpc: "VPC"
+    status: "Status"
+    instance_type: "Instance Type"
+    os_name: "OS Name"
+    vcpus: "vCPU"
+    memory_mb: "Memory (MB)"
+    charge_type: "Charge Type"
+    create_time: "Create Time"
+    expired_time: "Expired Time"
+    auto_collect: "Auto Collect"
+    collect_time: "Last Updated Time"
+    collect_task: "Collect Task"
+  volcengine_eip:
+    inst_name: "Name"
+    organization: "Organization"
+    resource_name: "Resource Name"
+    resource_id: "Resource ID"
+    region: "Region"
+    tag: "Tag"
+    ip_addr: "Private IP"
+    status: "Status"
+    bandwidth: "Bandwidth (Mbps)"
+    instance_type: "Instance Type"
+    instance_id: "Bound Resource ID"
+    auto_collect: "Auto Collect"
+    collect_time: "Last Updated Time"
+    collect_task: "Collect Task"
+  volcengine_clb:
+    inst_name: "Name"
+    organization: "Organization"
+    resource_name: "Resource Name"
+    resource_id: "Resource ID"
+    region: "Region"
+    tag: "Tag"
+    vpc: "VPC"
+    ip_addr: "Private IP"
+    public_ip: "Public IP"
+    status: "Status"
+    type: "Type"
+    charge_type: "Charge Type"
+    create_time: "Create Time"
+    auto_collect: "Auto Collect"
+    collect_time: "Last Updated Time"
+    collect_task: "Collect Task"
+  volcengine_mysql:
+    inst_name: "Name"
+    organization: "Organization"
+    resource_name: "Resource Name"
+    resource_id: "Resource ID"
+    region: "Region"
+    tag: "Tag"
+    zone: "Zone"
+    vpc: "VPC"
+    ip_addr: "Private IP"
+    port: "Port"
+    version: "Version"
+    status: "Status"
+    storage_gb: "Storage (GB)"
+    storage_type: "Storage Type"
+    charge_type: "Charge Type"
+    create_time: "Create Time"
+    auto_collect: "Auto Collect"
+    collect_time: "Last Updated Time"
+    collect_task: "Collect Task"
+  volcengine_pgsql:
+    inst_name: "Name"
+    organization: "Organization"
+    resource_name: "Resource Name"
+    resource_id: "Resource ID"
+    region: "Region"
+    tag: "Tag"
+    zone: "Zone"
+    vpc: "VPC"
+    ip_addr: "Private IP"
+    port: "Port"
+    version: "Version"
+    status: "Status"
+    storage_gb: "Storage (GB)"
+    storage_type: "Storage Type"
+    charge_type: "Charge Type"
+    create_time: "Create Time"
+    auto_collect: "Auto Collect"
+    collect_time: "Last Updated Time"
+    collect_task: "Collect Task"
+  volcengine_tos:
+    inst_name: "Name"
+    organization: "Organization"
+    resource_name: "Resource Name"
+    resource_id: "Resource ID"
+    region: "Region"
+    tag: "Tag"
+    location: "Data Center"
+    extranet_endpoint: "Extranet Endpoint"
+    intranet_endpoint: "Intranet Endpoint"
+    bucket_type: "Bucket Type"
+    creation_date: "Create Time"
+    auto_collect: "Auto Collect"
+    collect_time: "Last Updated Time"
+    collect_task: "Collect Task"
 ATTR_GROUP:
   基本信息: Basic Information
   归属信息: Ownership

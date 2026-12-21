@@ -13,13 +13,9 @@ from apps.node_mgmt.constants.collector import CollectorConstants
 from apps.node_mgmt.models import Collector, Node
 from apps.node_mgmt.models.action import CollectorActionTask, CollectorActionTaskNode
 from apps.node_mgmt.models.cloud_region import CloudRegion
-from apps.node_mgmt.models.sidecar import Action
-from apps.node_mgmt.tasks.collector_auto_restart import (
-    COMPLETED_LOG,
-    FAILED_LOG,
-    SKIPPED_LOG,
-    restart_failed_collectors,
-)
+from apps.node_mgmt.models.sidecar import Action, CollectorDispatchHold
+from apps.node_mgmt.services.node import NodeService
+from apps.node_mgmt.tasks.collector_auto_restart import COMPLETED_LOG, FAILED_LOG, SKIPPED_LOG, restart_failed_collectors
 
 THREE_TRIES = CollectorConstants.SIDECAR_COLLECTOR_START_RETRY_EXHAUSTED
 EMPTY_MODULE = CollectorConstants.IGNORE_ERROR_EMPTY_CONFIG_MESSAGES[0]
@@ -282,11 +278,7 @@ def test_dispatch_failure_has_single_traceback_and_omits_sensitive_sentinel(patc
     assert result["hit_count"] == 1
     assert result["dispatched_tasks"] == 0
     assert _restart_tasks().count() == 0
-    failed_records = [
-        record
-        for record in caplog.records
-        if record.name == "node" and record.levelno == logging.ERROR and record.exc_info
-    ]
+    failed_records = [record for record in caplog.records if record.name == "node" and record.levelno == logging.ERROR and record.exc_info]
     assert len(failed_records) == 1
     record = failed_records[0]
     assert record.msg == FAILED_LOG
@@ -302,3 +294,39 @@ def test_dispatch_failure_has_single_traceback_and_omits_sensitive_sentinel(patc
     assert SECRET_SENTINEL not in formatted
     assert SECRET_SENTINEL not in caplog.text
     assert "systemctl" not in caplog.text.lower()
+
+
+@pytest.mark.django_db
+def test_process_pause_does_not_block_failed_collector_restart(patch_timeout_task):
+    region = _region()
+    collector = _collector("Telegraf")
+    node = _node(region, [_failed_item(collector)])
+    with patch("apps.node_mgmt.services.node.timeout_collector_action_task.apply_async"):
+        NodeService.batch_operate_node_collector([node.id], collector.id, "stop", created_by="tester")
+    assert not CollectorDispatchHold.objects.filter(node=node, collector=collector).exists()
+
+    result = restart_failed_collectors()
+
+    assert result["dispatched_tasks"] == 1
+    tasks = list(_restart_tasks())
+    assert len(tasks) == 1
+    assert tasks[0].collector_id == collector.id
+    assert not CollectorDispatchHold.objects.filter(node=node, collector=collector).exists()
+
+
+@pytest.mark.django_db
+def test_dispatch_hold_skips_failed_collector_and_restarts_the_other(patch_timeout_task):
+    region = _region()
+    held = _collector("Telegraf")
+    other = _collector("Vector")
+    node = _node(region, [_failed_item(held), _failed_item(other)])
+    CollectorDispatchHold.objects.create(node=node, collector=held)
+
+    result = restart_failed_collectors()
+
+    assert result["hit_count"] == 1
+    assert result["dispatched_tasks"] == 1
+    tasks = list(_restart_tasks())
+    assert len(tasks) == 1
+    assert tasks[0].collector_id == other.id
+    assert CollectorDispatchHold.objects.filter(node=node, collector=held).exists()

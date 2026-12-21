@@ -33,32 +33,6 @@
       ]
     },
     {
-      "title": "安全管理",
-      "icon": "guanlipingju",
-      "name": "Security",
-      "url": "/system-manager/user/security-settings",
-      "children": [
-        {
-          "title": "安全策略",
-          "icon": "shezhi",
-          "name": "security_settings",
-          "url": "/system-manager/user/security-settings"
-        },
-        {
-          "title": "超级管理员",
-          "icon": "chaojiguanliyuan",
-          "name": "super_admin",
-          "url": "/system-manager/user/adminstrator"
-        },
-        {
-          "title": "网络白名单",
-          "url": "/system-manager/settings/network-whitelist",
-          "icon": "whitelist",
-          "name": "network_white_list"
-        }
-      ]
-    },
-    {
       "title": "应用管理",
       "icon": "guanli",
       "name": "application_list",
@@ -134,6 +108,32 @@
       "url": "/system-manager/credential"
     },
     {
+      "title": "安全管理",
+      "icon": "guanlipingju",
+      "name": "Security",
+      "url": "/system-manager/user/security-settings",
+      "children": [
+        {
+          "title": "安全策略",
+          "icon": "shezhi",
+          "name": "security_settings",
+          "url": "/system-manager/user/security-settings"
+        },
+        {
+          "title": "超级管理员",
+          "icon": "chaojiguanliyuan",
+          "name": "super_admin",
+          "url": "/system-manager/user/adminstrator"
+        },
+        {
+          "title": "网络白名单",
+          "url": "/system-manager/settings/network-whitelist",
+          "icon": "whitelist",
+          "name": "network_white_list"
+        }
+      ]
+    },
+    {
       "title": "平台管理",
       "icon": "settings-fill",
       "url": "/system-manager/settings",
@@ -196,32 +196,6 @@
           "icon": "shezhi",
           "name": "user_fields",
           "url": "/system-manager/user/fields"
-        }
-      ]
-    },
-    {
-      "title": "Security",
-      "icon": "guanlipingju",
-      "name": "Security",
-      "url": "/system-manager/user/security-settings",
-      "children": [
-        {
-          "title": "Security Settings",
-          "icon": "shezhi",
-          "name": "security_settings",
-          "url": "/system-manager/user/security-settings"
-        },
-        {
-          "title": "Super Administrator",
-          "icon": "chaojiguanliyuan",
-          "name": "super_admin",
-          "url": "/system-manager/user/adminstrator"
-        },
-        {
-          "title": "Network Whitelist",
-          "url": "/system-manager/settings/network-whitelist",
-          "icon": "whitelist",
-          "name": "network_white_list"
         }
       ]
     },
@@ -299,6 +273,32 @@
       "icon": "key",
       "name": "credential",
       "url": "/system-manager/credential"
+    },
+    {
+      "title": "Security",
+      "icon": "guanlipingju",
+      "name": "Security",
+      "url": "/system-manager/user/security-settings",
+      "children": [
+        {
+          "title": "Security Settings",
+          "icon": "shezhi",
+          "name": "security_settings",
+          "url": "/system-manager/user/security-settings"
+        },
+        {
+          "title": "Super Administrator",
+          "icon": "chaojiguanliyuan",
+          "name": "super_admin",
+          "url": "/system-manager/user/adminstrator"
+        },
+        {
+          "title": "Network Whitelist",
+          "url": "/system-manager/settings/network-whitelist",
+          "icon": "whitelist",
+          "name": "network_white_list"
+        }
+      ]
     },
     {
       "title": "Platform Management",

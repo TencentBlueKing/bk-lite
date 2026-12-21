@@ -93,6 +93,8 @@ export interface SkillPackageVariableDecl {
 }
 
 export interface SkillDetail extends Skill {
+  llm_model_vendor_name?: string;
+  llm_model_available?: boolean | null;
   llm_model?: number;
   tool_ids?: number[];
   prompt_template?: string;
@@ -106,7 +108,6 @@ export interface SkillDetail extends Skill {
   enable_query_rewrite?: boolean;
   enable_conversation_history?: boolean;
   conversation_window_size?: number;
-  run_model_call_limit?: number;
   tools?: SelectTool[];
   wiki_knowledge_bases?: number[];
   force_wiki_grounded?: boolean;
@@ -233,7 +234,6 @@ export type SkillTemplateSettings = Pick<SkillDetail,
   | 'guide'
   | 'enable_conversation_history'
   | 'conversation_window_size'
-  | 'run_model_call_limit'
   | 'temperature'
   | 'show_think'
   | 'enable_suggest'

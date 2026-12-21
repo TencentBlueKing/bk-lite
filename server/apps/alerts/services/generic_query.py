@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from datetime import datetime, timezone
 from typing import Any
 
@@ -11,13 +10,8 @@ from django.db.models.functions import Coalesce
 
 from apps.alerts.constants.constants import AlertStatus, EventLevel, EventStatus
 from apps.alerts.models.models import Event
-from apps.alerts.services.generic_query_limits import (
-    ALERT_CENTER_LIST_MAX,
-    DETAIL_PAGE_SIZE_MAX,
-    NATS_MESSAGE_MAX_BYTES,
-    RANGE_MAX_SECONDS,
-    STAT_GROUP_MAX,
-)
+from apps.alerts.services.generic_query_limits import ALERT_CENTER_LIST_MAX, DETAIL_PAGE_SIZE_MAX, RANGE_MAX_SECONDS, STAT_GROUP_MAX
+from apps.core.utils.nats_reply_budget import NATS_REPLY_BODY_MAX_BYTES, REPLY_TOO_LARGE_MESSAGE, ReplyBodyBudget, json_size
 
 LEVEL_LABELS = dict(EventLevel.CHOICES)
 ALERT_LEVELS = set(LEVEL_LABELS)
@@ -34,6 +28,7 @@ ALERT_STATUSES = {value for value, _label in AlertStatus.CHOICES}
 EVENT_STATUSES = {value for value, _label in EventStatus.CHOICES}
 ALERT_SORT_FIELDS = ALERT_TIME_FIELDS | {"level", "status", "alert_id"}
 EVENT_SORT_FIELDS = EVENT_TIME_FIELDS | {"level", "status", "event_id"}
+KEYWORD_MAX_LENGTH = 200
 
 
 class GenericQueryError(Exception):
@@ -44,9 +39,25 @@ class GenericQueryError(Exception):
 
 
 def ensure_payload_limit(data: Any) -> None:
-    encoded = json.dumps(data, ensure_ascii=False, default=str).encode("utf-8")
-    if len(encoded) > NATS_MESSAGE_MAX_BYTES:
-        raise GenericQueryError("结果过大，请缩小范围或减小每页条数")
+    if json_size(data) > NATS_REPLY_BODY_MAX_BYTES:
+        raise GenericQueryError(REPLY_TOO_LARGE_MESSAGE)
+
+
+def _collect_presented_batches(total: int, fetch_rows) -> list:
+    """按页取已计数的明细。当前页放不进回包预算时，不再取后面的页。"""
+    budget = ReplyBodyBudget()
+    offset = 0
+    while offset < total:
+        rows = list(fetch_rows(offset, DETAIL_PAGE_SIZE_MAX) or [])
+        if not rows:
+            break
+        for item in rows:
+            if not budget.add(item):
+                raise GenericQueryError(REPLY_TOO_LARGE_MESSAGE)
+        offset += len(rows)
+        if len(rows) < DETAIL_PAGE_SIZE_MAX:
+            break
+    return budget.rows
 
 
 def query_alert_center(
@@ -64,6 +75,9 @@ def query_alert_center(
     order_dir: str | None = None,
     page=None,
     page_size=None,
+    title=None,
+    resource_name=None,
+    content=None,
 ) -> dict:
     target = str(query_object or "").strip()
     if target not in QUERY_OBJECTS:
@@ -108,6 +122,7 @@ def query_alert_center(
             # 子查询收窄告警，避免事件连接把分组 Count 放大。
             matched = queryset.filter(events__source__source_id=str(source)).values("pk")
             queryset = queryset.filter(pk__in=Subquery(matched))
+    queryset = _apply_text_keywords(queryset, target, title=title, resource_name=resource_name, content=content)
     if mode == "count":
         return _value(queryset.count())
     if mode == "distribution":
@@ -135,9 +150,14 @@ def query_alert_center(
             raise GenericQueryError(f"{label}超过 {ALERT_CENTER_LIST_MAX} 条，请缩小范围或填写分页")
         if total == 0:
             return []
-        page_rows = list(queryset.order_by(order_text)[:total])
-        source_names = _alert_display_source_names(page_rows) if target == "alert" else {}
-        return [_row(item, target, source_names) for item in page_rows]
+        ordered = queryset.order_by(order_text)
+
+        def _batch(offset, limit):
+            page_rows = list(ordered[offset : offset + limit])
+            source_names = _alert_display_source_names(page_rows) if target == "alert" else {}
+            return [_row(item, target, source_names) for item in page_rows]
+
+        return _collect_presented_batches(total, _batch)
     page_no, size = paging
     page_rows = list(queryset.order_by(order_text)[(page_no - 1) * size : page_no * size])
     source_names = _alert_display_source_names(page_rows) if target == "alert" else {}
@@ -148,6 +168,32 @@ def query_alert_center(
         "page": page_no,
         "page_size": size,
     }
+
+
+def _keyword_text(value, label: str) -> str:
+    """空值表示不按这个字段过滤。只接受字符串，避免把列表或对象拼进查询。"""
+    if value in (None, ""):
+        return ""
+    if not isinstance(value, str):
+        raise GenericQueryError(f"{label}必须是字符串")
+    text = value.strip()
+    if len(text) > KEYWORD_MAX_LENGTH:
+        raise GenericQueryError(f"{label}最长 {KEYWORD_MAX_LENGTH} 个字符")
+    return text
+
+
+def _apply_text_keywords(queryset, target: str, *, title, resource_name, content):
+    """告警名称、告警对象、告警内容各自包含匹配，同时填写时取交集。事件没有内容字段，内容关键词匹配事件描述。"""
+    content_field = "content" if target == "alert" else "description"
+    for column, label, raw in (
+        ("title", "告警名称", title),
+        ("resource_name", "告警对象", resource_name),
+        (content_field, "告警内容", content),
+    ):
+        text = _keyword_text(raw, label)
+        if text:
+            queryset = queryset.filter(**{f"{column}__icontains": text})
+    return queryset
 
 
 def _choice_label(value, target: str, field: str) -> str:

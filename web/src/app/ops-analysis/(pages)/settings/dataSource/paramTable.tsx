@@ -2,7 +2,7 @@
 
 import React, { useImperativeHandle } from "react";
 import dayjs, { Dayjs } from "dayjs";
-import { Button, DatePicker, Input, Select, Switch } from "antd";
+import { Button, DatePicker, Input, Select, Switch, message } from "antd";
 import { MinusCircleOutlined, PlusCircleOutlined } from "@ant-design/icons";
 import CustomTable from "@/components/custom-table";
 import CompactEmptyState from "@/components/compact-empty-state";
@@ -10,6 +10,7 @@ import TimeSelector from "@/components/time-selector";
 import DateRangeSelector from "@/app/ops-analysis/components/dateRangeSelector";
 import { useTranslation } from "@/utils/i18n";
 import { formatOpsRequestTime } from "@/app/ops-analysis/utils/dateTime";
+import { isValidRequiredParamValue, requiredParamsMessage } from "@/app/ops-analysis/utils/requiredParams";
 import {
   isBindableDataSourceParamType,
 } from "@/app/ops-analysis/utils/dataSourceParamContract";
@@ -22,7 +23,7 @@ import {
   DEFAULT_DATE_RANGE_VALUE,
   type DateRangeValue,
 } from "@/app/ops-analysis/types/dateRange";
-import { createDefaultParam, validateParams } from "./operateModalUtils";
+import { createDefaultParam, SOURCE_TYPE_PROMETHEUS, validateParams } from "./operateModalUtils";
 
 export interface ParamTableRef {
   validate: () => boolean;
@@ -157,11 +158,17 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
       setInvalidNameIds(result.invalidNameIds);
       setHasTooManyRanges(result.hasTooManyRanges);
       setHasConditionFilter(result.hasConditionFilter);
-      return result.isValid;
+      return result;
     };
 
     useImperativeHandle(ref, () => ({
-      validate: () => applyValidation(params),
+      validate: () => {
+        const result = applyValidation(params);
+        if (result.missingFixedParams.length) {
+          message.warning(requiredParamsMessage(result.missingFixedParams, t));
+        }
+        return result.isValid;
+      },
       clearValidation,
     }));
 
@@ -390,15 +397,33 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
         },
       },
       {
+        title: t("dataSource.required"),
+        dataIndex: "required",
+        key: "required",
+        width: 76,
+        render: (_: unknown, record: ParamItem) => (
+          <Switch
+            size="small"
+            aria-label={`${record.alias_name || record.name} ${t("dataSource.required")}`}
+            checked={record.required === true}
+            disabled={readOnly || (sourceType === SOURCE_TYPE_PROMETHEUS && record.name === "query")}
+            onChange={(required) =>
+              onChange(params.map((param) =>
+                param.id === record.id ? { ...param, required } : param,
+              ))
+            }
+          />
+        ),
+      },
+      {
         title: t("dataSource.defaultValue"),
         dataIndex: "value",
         key: "value",
         width: 200,
         render: (text: any, record: ParamItem) => {
           const type = record.type || "string";
-          const isFixed = record.name && record.filterType === "fixed";
-          const showRequiredBorder =
-            isFixed && !text && text !== 0 && text !== false;
+          const requiredFixed = record.filterType === "fixed" && record.required === true;
+          const showRequiredBorder = requiredFixed && !isValidRequiredParamValue(record, text);
           const commonProps = {
             className: "w-full",
             ...(showRequiredBorder
@@ -476,7 +501,7 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
                 type="number"
                 value={text ?? ""}
                 placeholder={
-                  isFixed
+                  requiredFixed
                     ? t("dataSource.required")
                     : t("dataSource.defaultValue")
                 }
@@ -493,7 +518,7 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
               disabled={readOnly}
               value={text}
               placeholder={
-                isFixed
+                requiredFixed
                   ? t("dataSource.required")
                   : t("dataSource.defaultValue")
               }

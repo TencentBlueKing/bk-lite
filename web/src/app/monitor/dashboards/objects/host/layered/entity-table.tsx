@@ -43,6 +43,11 @@ export interface LayeredColumn {
   csvValue?: (row: EntityTableRow) => string;
   /** 单元格附加属性。不传时跟以前一样，不合并列。 */
   onCell?: (row: EntityTableRow) => { colSpan?: number };
+  /**
+   * 只显示排序图标，不在表内重排。顺序由 onChange 交给调用方。
+   * 不传时仍按原来的本地排序。
+   */
+  remoteSort?: boolean;
 }
 
 const USAGE_BAR_WARN = 80;
@@ -88,7 +93,11 @@ export default function LayeredEntityTable({
   scrollY = 280,
   onChange,
   rowMark,
-  summaryRow
+  summaryRow,
+  summaryFullWidth = false,
+  rowSelection,
+  activeKeys,
+  spinning = false
 }: {
   rows: EntityTableRow[];
   columns: LayeredColumn[];
@@ -115,6 +124,17 @@ export default function LayeredEntityTable({
   rowMark?: (row: EntityTableRow) => string;
   /** 固定在表体可视区底部的合计行。不传时表格没有 summary。 */
   summaryRow?: EntityTableRow;
+  /** 合计行通栏。说明文字不再挤在首列里折行。普通合计仍按列对齐。 */
+  summaryFullWidth?: boolean;
+  /** 多选勾选列。不传时表格没有勾选列，行点击仍是单选。 */
+  rowSelection?: TableProps<EntityTableRow>['rowSelection'];
+  /**
+   * 多行同时套用选中样式。不传时仍只高亮 selectedKey。
+   * 传入后以这份 key 为准，空数组表示没有选中行。
+   */
+  activeKeys?: readonly string[];
+  /** 表体加载遮罩。不传时表体不转圈，空数据仍走 loading 的空态。 */
+  spinning?: boolean;
 }) {
   const tableColumns: ColumnsType<EntityTableRow> = columns.map((column) => ({
     title: column.title,
@@ -134,13 +154,15 @@ export default function LayeredEntityTable({
         filteredValue: column.filteredValue ?? null
       }
       : {}),
-    sorter: column.sorter
-      ? column.sorter
-      : column.labelKey
-        ? (left, right) => (left.labels[column.labelKey!] || '').localeCompare(right.labels[column.labelKey!] || '')
-        : column.render && !column.unit
-          ? undefined
-          : (left, right) => (left.values[column.key] ?? Number.NEGATIVE_INFINITY) - (right.values[column.key] ?? Number.NEGATIVE_INFINITY),
+    sorter: column.remoteSort
+      ? true
+      : column.sorter
+        ? column.sorter
+        : column.labelKey
+          ? (left, right) => (left.labels[column.labelKey!] || '').localeCompare(right.labels[column.labelKey!] || '')
+          : column.render && !column.unit
+            ? undefined
+            : (left, right) => (left.values[column.key] ?? Number.NEGATIVE_INFINITY) - (right.values[column.key] ?? Number.NEGATIVE_INFINITY),
     render: (_, row, index) => {
       if (column.render) return column.render(row, index);
       if (column.labelKey) return row.labels[column.labelKey] || (column.emptyDash ? '—' : '--');
@@ -194,8 +216,9 @@ export default function LayeredEntityTable({
       <Table<EntityTableRow>
         size="small"
         rowKey="key"
-        loading={false}
+        loading={spinning}
         pagination={false}
+        rowSelection={rowSelection}
         columns={tableColumns}
         dataSource={rows}
         scroll={scrollY === false ? { x: 'max-content' } : { x: 'max-content', y: scrollY }}
@@ -207,17 +230,36 @@ export default function LayeredEntityTable({
           ) : emptyText
         }}
         rowClassName={(row) => {
-          const base = row.key === selectedKey ? styles.rowActive : styles.rowIdle;
+          const active = activeKeys ? activeKeys.includes(row.key) : row.key === selectedKey;
+          const base = active ? styles.rowActive : styles.rowIdle;
           const mark = rowMark?.(row) || '';
           return mark ? `${base} ${mark}` : base;
         }}
-        onRow={(row) => ({ onClick: () => onSelect(row.key) })}
+        onRow={(row) => ({
+          onClick: (event) => {
+            const target = event.target instanceof Element ? event.target : null;
+            if (target?.closest('.ant-table-selection-column')) return;
+            onSelect(row.key);
+          }
+        })}
         onChange={onChange}
         expandable={expandable}
         summary={summaryRow && rows.length > 0 ? () => (
           <Table.Summary fixed="bottom">
             <Table.Summary.Row className={rowMark?.(summaryRow) || undefined}>
-              {columns.map((column, index) => (
+              {summaryFullWidth ? (
+                <Table.Summary.Cell
+                  index={0}
+                  colSpan={columns.length}
+                  className="whitespace-nowrap"
+                >
+                  <span data-summary-span="all">
+                    {columns[0]?.render
+                      ? columns[0].render(summaryRow, 0)
+                      : (summaryRow.labels[columns[0]?.labelKey || columns[0]?.key || ''] || '--')}
+                  </span>
+                </Table.Summary.Cell>
+              ) : columns.map((column, index) => (
                 <Table.Summary.Cell key={column.key} index={index} align={column.align}>
                   {column.render
                     ? column.render(summaryRow, index)

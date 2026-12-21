@@ -27,6 +27,7 @@ from apps.rum.services.logsql_stats import (
     release_first_issue_query,
     sample_text,
     session_page_query,
+    trace_link_query,
     view_stats_query,
 )
 from apps.rum.services.monitors import MemoryEventStore, MemoryPolicyStore
@@ -418,6 +419,7 @@ def test_stats_queries_use_v138_functions():
         catalog_health_query("core", ["storefront"]),
         catalog_spark_query("core", ["storefront"], timedelta(hours=1)),
         overview_device_query("core", "storefront"),
+        trace_link_query("core", "storefront"),
     ]
     for query in queries:
         assert "any(" not in query
@@ -429,6 +431,26 @@ def test_stats_queries_use_v138_functions():
     assert "values(`user_agent.original`)" in queries[0]
     for query in queries:
         _assert_balanced(query)
+
+
+def test_trace_link_observation_reads_propagated_network_rows():
+    from apps.rum.services.victoria_analytics import VictoriaAnalytics
+
+    class _Rows:
+        def __init__(self, rows):
+            self.rows = rows
+            self.query = ""
+
+        def query_logs(self, query, start, end, limit=0):
+            self.query = query
+            return self.rows
+
+    linked = _Rows([{"requests": "4", "linked": "1"}])
+    assert VictoriaAnalytics(linked).trace_link_observation("core", "shop") == {"state": "linked", "window": "1h"}
+    assert '"rum.application":in("shop")' in linked.query
+    assert '"rum.network.trace_propagated":"true"' in linked.query
+    assert VictoriaAnalytics(_Rows([{"requests": "2", "linked": "0"}])).trace_link_observation("core", "shop")["state"] == "unlinked"
+    assert VictoriaAnalytics(_Rows([])).trace_link_observation("core", "shop")["state"] == "no_traffic"
 
 
 def _assert_balanced(query: str) -> None:

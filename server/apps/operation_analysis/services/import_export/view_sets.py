@@ -3,6 +3,7 @@ from typing import Any
 from apps.operation_analysis.constants.import_export import ObjectType
 from apps.operation_analysis.services.import_export.datasource_package_identity import rewrite_datasource_bindings
 from apps.operation_analysis.services.report_view_sets import normalize_report_view_sets
+from apps.operation_analysis.services.split_filter_identity import restore_split_filter_document
 from apps.operation_analysis.services.string_param_multiple_migrate import migrate_canvas_view_sets
 
 _SCENE_WIDGET_SURFACES = {
@@ -151,6 +152,8 @@ def drop_architecture_rectangle_bindings(view_sets: Any) -> Any:
 
 def normalize_canvas_view_sets_for_storage(view_sets: Any, object_type: ObjectType) -> list | dict:
     _validate_scene_widget_surfaces(view_sets, object_type)
+    # 导入、导出和保存都经过这里。先合回 @ds: 身份，后续 stringList 规范化才按旧 id 改写。
+    view_sets = restore_split_filter_document(view_sets)
     if object_type == ObjectType.DASHBOARD:
         base = view_sets if isinstance(view_sets, list) else []
         migrated, _ = migrate_canvas_view_sets(base)

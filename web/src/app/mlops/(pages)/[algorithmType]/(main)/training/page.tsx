@@ -411,7 +411,7 @@ const TrainingPage = () => {
           <CustomTable
             rowKey="id"
             className="mt-3"
-            scroll={{ x: '100%', y: 'calc(100vh - 410px)' }}
+            scroll={{ x: '100%', y: 'calc(100vh - 391px)' }}
             dataSource={tableData}
             columns={columns}
             pagination={pagination}

@@ -35,11 +35,11 @@ const STABLE_SETTING_NAMES = ['audit_log', 'error_logs', 'openapi_docs', 'api_se
 
 const FIRST_LEVEL_NAMES = [
   'Organization',
-  'Security',
   'application_list',
   'channel_list',
   'integration_center',
   'credential',
+  'Security',
   'Setting',
 ] as const;
 

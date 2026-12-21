@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "Cisco防火墙CPU使用率过高",
-      "alert_name": "防火墙${resource_name} CPU 使用率过高",
+      "alert_name": "防火墙${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 Cisco ASA / Secure Firewall 控制平面 5 分钟 CPU 使用率，当持续高于阈值时触发告警，提示可能存在流量检测负载过高或攻击活动，避免转发与管理响应受影响。",
       "metric_name": "device_cpu_usage",
       "algorithm": "last_over_time",
@@ -29,7 +29,7 @@
     },
     {
       "name": "Cisco防火墙内存使用率过高",
-      "alert_name": "防火墙${resource_name} 内存使用率过高",
+      "alert_name": "防火墙${resource_name} 内存使用率过高，当前 ${value}",
       "description": "监控 Cisco 防火墙各内存池使用率（已用/(已用+空闲)，已排除 MEMPOOL_GLOBAL_SHARED），当超过阈值时触发告警，便于及时发现 Processor/System 等池的内存压力。",
       "metric_name": "device_memory_usage",
       "algorithm": "last_over_time",
@@ -54,7 +54,7 @@
     },
     {
       "name": "接口接收错误包过高",
-      "alert_name": "防火墙${resource_name} 接口 ${metric_ifDescr} 每秒接收错误包数过高",
+      "alert_name": "防火墙${resource_name} 接口 ${metric_ifDescr} 每秒接收错误包数过高，当前 ${value}",
       "description": "监控设备接口接收的错误包数情况，当每秒错误包数超出设定阈值时触发告警，便于发现网络接口隐患。",
       "metric_name": "interface_ifInErrors",
       "algorithm": "last_over_time",
@@ -79,7 +79,7 @@
     },
     {
       "name": "接口发送错误包过高",
-      "alert_name": "防火墙${resource_name} 接口 ${metric_ifDescr} 每秒发送错误包数过高",
+      "alert_name": "防火墙${resource_name} 接口 ${metric_ifDescr} 每秒发送错误包数过高，当前 ${value}",
       "description": "监控设备接口发送端错误包数，每秒发送错误包数量超出限制时发出告警，及时定位和处理网络发送问题。",
       "metric_name": "interface_ifOutErrors",
       "algorithm": "last_over_time",

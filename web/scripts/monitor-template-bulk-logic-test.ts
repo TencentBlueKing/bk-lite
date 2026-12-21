@@ -75,7 +75,7 @@ const templatePageSource = readFileSync(
   new URL('../src/app/monitor/(pages)/event/template/page.tsx', import.meta.url),
   'utf8'
 );
-const searchPosition = templatePageSource.indexOf('<Input');
+const searchPosition = templatePageSource.indexOf('<SearchActionBar');
 const importPosition = templatePageSource.indexOf('<Upload', searchPosition);
 const bulkPosition = templatePageSource.indexOf('<Dropdown', importPosition);
 assert.ok(searchPosition >= 0 && searchPosition < importPosition);

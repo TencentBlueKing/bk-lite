@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "APRESIA交换机CPU使用率过高",
-      "alert_name": "交换机${resource_name} CPU 使用率过高",
+      "alert_name": "交换机${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 APRESIA 设备控制平面的 CPU 使用率（npCpuUtilizationValue 主装置 CPU），当持续高于阈值时触发告警，提示可能存在控制平面过载、路由震荡或异常流量，避免管理响应变慢或转发受影响。",
       "metric_name": "device_cpu_usage",
       "algorithm": "last_over_time",
@@ -29,7 +29,7 @@
     },
     {
       "name": "APRESIA交换机内存使用率过高",
-      "alert_name": "交换机${resource_name} 内存使用率过高",
+      "alert_name": "交换机${resource_name} 内存使用率过高，当前 ${value}",
       "description": "监控 APRESIA 交换机 DRAM 内存使用率（npDramMemoryTable 已用/总量，取最高的 box），当超过阈值时触发告警，便于及时发现内存泄漏或表项过大等问题。",
       "metric_name": "device_memory_usage",
       "algorithm": "last_over_time",
@@ -54,7 +54,7 @@
     },
     {
       "name": "APRESIA交换机温度过高",
-      "alert_name": "交换机${resource_name} 温度过高",
+      "alert_name": "交换机${resource_name} 温度过高，当前 ${value}",
       "description": "监控 APRESIA 设备机箱温度（npTemperatureCurrent，单位摄氏度），当超过阈值时触发告警，便于及时发现散热失效或机柜风道堵塞，防止高温损坏设备。",
       "metric_name": "device_temperature_celsius",
       "algorithm": "last_over_time",

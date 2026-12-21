@@ -81,7 +81,6 @@ _CMDB_TOOL_CASES = [
         False,
         {"src_inst_uuid": "s1", "dst_inst_uuid": "d1", "model_asst_id": "host_run_app"},
     ),
-    ("cmdb_fulltext_search", {"search": "web"}, "fulltext_search", False, {"search": "web", "case_sensitive": False}),
     ("cmdb_fulltext_search_stats", {"search": "web"}, "fulltext_search_stats", False, {"search": "web", "case_sensitive": False}),
     (
         "cmdb_fulltext_search_by_model",
@@ -125,6 +124,12 @@ def test_cmdb_search_instances_maps_to_list_instances():
         )
     assert out["success"] is True
     assert out["data"] == {"count": 1, "items": [{"inst_uuid": "u1"}]}
+    assert out["coverage"] == {
+        "returned": 1,
+        "total": 1,
+        "delivered": True,
+        "has_next": False,
+    }
     assert "monitor_id" in out["_next_step_hint"]
     assert "instance_ids" in out["_next_step_hint"]
     params = rpc_cls.return_value.list_instances_for_llm.call_args.kwargs["params"]

@@ -99,17 +99,8 @@ interface RelationshipEdgeData {
   relationshipIds?: string[];
 }
 
-const GROUP_LABELS: Record<string, string> = {
-  application: 'ApplicationResourceOverview.groupApplication',
-  host: 'ApplicationResourceOverview.groupHost',
-  database: 'ApplicationResourceOverview.groupDatabase',
-  middleware: 'ApplicationResourceOverview.groupMiddleware',
-  cache: 'ApplicationResourceOverview.groupCache',
-  message_queue: 'ApplicationResourceOverview.groupMessageQueue',
-  hardware: 'ApplicationResourceOverview.groupHardware',
-  rack_room: 'ApplicationResourceOverview.groupRackRoom',
-  other: 'ApplicationResourceOverview.groupOther',
-};
+const topologyNodeSubtitle = (node: Pick<ApplicationResourceNode, 'model_id' | 'model_name'>) =>
+  `${node.model_id} · ${node.model_name || node.model_id}`;
 
 const COMPACT_NODE = {
   width: 248,
@@ -582,10 +573,9 @@ function buildCompactGraphData(
 
 function buildLayeredGraphData(params: {
   topology: ApplicationResourceTopologyData;
-  t: (id: string, defaultMessage?: string, values?: Record<string, string | number>) => string;
   laneWidth: number;
 }) {
-  const { topology, t, laneWidth } = params;
+  const { topology, laneWidth } = params;
   const rootNode = resolveRootNode(topology);
   const orderedNodes = [...topology.nodes].sort(
     (a, b) => a.hop - b.hop || a.name.localeCompare(b.name)
@@ -628,7 +618,7 @@ function buildLayeredGraphData(params: {
         id: node.id,
         modelId: node.model_id,
         name: node.name,
-        subtitle: `${node.model_id} · ${t(GROUP_LABELS[node.category] || GROUP_LABELS.other)}`,
+        subtitle: topologyNodeSubtitle(node),
         hop: node.hop,
         status: 'normal' as NetworkTopologyNodeStatus,
         x: packedPosition.x,
@@ -874,11 +864,11 @@ export default function ApplicationResourceOverview({
       id: node.id,
       modelId: node.model_id,
       name: node.name,
-      subtitle: `${node.model_id} · ${t(GROUP_LABELS[node.category] || GROUP_LABELS.other)}`,
+      subtitle: topologyNodeSubtitle(node),
       hop: node.hop,
       status: 'normal',
     }));
-  }, [t, topology]);
+  }, [topology]);
 
   const graphLayout = useMemo(() => {
     if (!topologyNodesForCanvas.length) {
@@ -886,14 +876,13 @@ export default function ApplicationResourceOverview({
     }
     const layered = buildLayeredGraphData({
       topology: topology as ApplicationResourceTopologyData,
-      t,
       laneWidth,
     });
     return {
       graphData: buildCompactGraphData(layered.graphData, layered.bands),
       bands: layered.bands,
     };
-  }, [laneWidth, t, topology, topologyNodesForCanvas]);
+  }, [laneWidth, topology, topologyNodesForCanvas]);
   const graphData = graphLayout.graphData;
   const layerBands = graphLayout.bands;
 

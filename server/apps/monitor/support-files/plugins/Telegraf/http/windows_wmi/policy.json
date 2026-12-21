@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "CPU使用率过高",
-      "alert_name": "Windows主机${instance_id} CPU使用率过高",
+      "alert_name": "Windows主机${instance_id} CPU使用率过高，当前 ${value}",
       "description": "监控 Windows 主机 CPU 使用率，当超出设定阈值时触发告警。",
       "metric_name": "cpu_usage_total",
       "algorithm": "max_over_time",
@@ -29,7 +29,7 @@
     },
     {
       "name": "内存使用率过高",
-      "alert_name": "Windows主机${instance_id} 内存使用率过高",
+      "alert_name": "Windows主机${instance_id} 内存使用率过高，当前 ${value}",
       "description": "监控 Windows 主机内存使用率，当超出设定阈值时触发告警。",
       "metric_name": "mem_used_percent",
       "algorithm": "max_over_time",
@@ -54,7 +54,7 @@
     },
     {
       "name": "磁盘使用率过高",
-      "alert_name": "Windows主机${instance_id} 磁盘${metric_device}使用率过高",
+      "alert_name": "Windows主机${instance_id} 磁盘${metric_device}使用率过高，当前 ${value}",
       "description": "监控 Windows 主机逻辑磁盘使用率，当超出设定阈值时触发告警。",
       "metric_name": "disk_used_percent",
       "algorithm": "max_over_time",
@@ -79,7 +79,7 @@
     },
     {
       "name": "网卡入流量过高",
-      "alert_name": "Windows主机${instance_id}接口${metric__interface} 网卡入流量过高",
+      "alert_name": "Windows主机${instance_id}接口${metric__interface} 网卡入流量过高，当前 ${value}",
       "description": "监控 Windows 主机网卡入流量速率，当超出设定阈值时触发告警。",
       "metric_name": "net_bytes_recv_rate",
       "algorithm": "max_over_time",
@@ -108,7 +108,7 @@
     },
     {
       "name": "网卡出流量过高",
-      "alert_name": "Windows主机${instance_id}接口${metric__interface} 网卡出流量过高",
+      "alert_name": "Windows主机${instance_id}接口${metric__interface} 网卡出流量过高，当前 ${value}",
       "description": "监控 Windows 主机网卡出流量速率，当超出设定阈值时触发告警。",
       "metric_name": "net_bytes_sent_rate",
       "algorithm": "max_over_time",
@@ -137,9 +137,9 @@
     },
     {
       "name": "进程数过高",
-      "alert_name": "Windows主机${instance_id} 进程数过高",
+      "alert_name": "Windows主机${instance_id} 进程数过高，当前 ${value}",
       "description": "监控 Windows 主机进程表总数量（非运行队列），当超出设定阈值时触发告警。",
-      "metric_name": "processes_running",
+      "metric_name": "processes_total",
       "algorithm": "max_over_time",
       "threshold": [
         {
@@ -162,7 +162,7 @@
     },
     {
       "name": "系统重启",
-      "alert_name": "Windows主机${instance_id} 系统运行时间过短",
+      "alert_name": "Windows主机${instance_id} 系统运行时间过短，当前 ${value}",
       "description": "监控 Windows 主机系统运行时间，当运行时间过短时触发告警。",
       "metric_name": "system_uptime",
       "algorithm": "last_over_time",

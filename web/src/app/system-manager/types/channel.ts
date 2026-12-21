@@ -8,7 +8,7 @@ export interface ChannelTemplate {
   channelObj: number;
 }
 
-export type ChannelType = 'email' | 'enterprise_wechat_bot' | 'feishu_bot' | 'dingtalk_bot' | 'custom_webhook' | 'nats' | 'sms' | 'voice';
+export type ChannelType = 'email' | 'enterprise_wechat_bot' | 'feishu_bot' | 'dingtalk_bot' | 'teams_bot' | 'custom_webhook' | 'nats' | 'sms' | 'voice';
 
 export interface Channel {
   id: string;

@@ -22,6 +22,7 @@ import {
 import KeyPanel from '@/app/rum/applications/ui/key-panel';
 import { OriginChips, OriginEditor } from '@/app/rum/applications/ui/origin-editor';
 import SelfCheck from '@/app/rum/applications/ui/self-check';
+import TraceLinkLive from '@/app/rum/applications/ui/trace-link-live';
 import SetupStep, { type SetupStepState } from '@/app/rum/applications/ui/setup-step';
 import SnippetTabs from '@/app/rum/applications/ui/snippet-tabs';
 import { RumDetailTitle } from '@/app/rum/components/rum-back-button';
@@ -74,6 +75,7 @@ export default function ApplicationSetupPage() {
   const [replayUrl, setReplayUrl] = useState('');
   const [sdkCdnUrl, setSdkCdnUrl] = useState('');
   const [sdkPackageUrl, setSdkPackageUrl] = useState('');
+  const [liveReload, setLiveReload] = useState(0);
 
   const load = useCallback(async () => {
     if (!name) return;
@@ -314,7 +316,12 @@ export default function ApplicationSetupPage() {
           >
             {t('rum.overview.title', '总览')}
           </Button>
-          <RumRefreshButton onClick={() => void load()} />
+          <RumRefreshButton
+            onClick={() => {
+              setLiveReload((value) => value + 1);
+              void load();
+            }}
+          />
           {app ? (
             <RumPermission resource="applications" action="Operate">
               <Popconfirm
@@ -512,6 +519,12 @@ export default function ApplicationSetupPage() {
                   '会话采样率写入 sessionTracking.samplingRate，默认为 1。选择技术栈，将片段放入站点入口后部署并访问一次。',
                 )}
               </p>
+              <p className="text-xs text-[var(--color-text-3)]">
+                {t(
+                  'rum.detail.snippetOptionsHint',
+                  '下面的选项只写入即将复制的片段。它们不是应用的当前状态，刷新后回到默认，也不会改变已经部署的页面。',
+                )}
+              </p>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <div className="space-y-1">
                   <label className="text-[11px] font-medium tracking-wide text-[var(--color-text-3)]">
@@ -566,29 +579,34 @@ export default function ApplicationSetupPage() {
                     />
                   </div>
                 </div>
-                <div className="space-y-1">
-                  <span className="text-[11px] font-medium tracking-wide text-[var(--color-text-3)]">
-                    {t('rum.detail.tracing', '关联 APM 调用链')}
-                  </span>
-                  <div className="flex h-8 items-center">
-                    <Switch
-                      checked={tracingEnabled}
-                      disabled={!hasKey}
-                      onChange={setTracingEnabled}
-                      aria-label={t('rum.detail.tracing', '关联 APM 调用链')}
-                    />
-                  </div>
-                </div>
               </div>
-              <p className="text-xs text-[var(--color-text-3)]">
-                {t(
-                  'rum.detail.tracingHint',
-                  '被抽中会话的请求会被后端全部记录。跨域接口要允许 traceparent 和 tracestate。',
-                )}
-              </p>
-              {tracingEnabled ? (
-                <OriginEditor origins={traceOrigins} onChange={setTraceOrigins} disabled={!hasKey} />
-              ) : null}
+              <div className="space-y-3 rounded-md border border-[var(--color-border-2)] px-3 py-3">
+                <TraceLinkLive application={app.application} reloadKey={liveReload} />
+                <div className="flex items-start justify-between gap-3 border-t border-[var(--color-fill-2)] pt-3">
+                  <div className="min-w-0 space-y-1">
+                    <div className="text-[11px] font-medium tracking-wide text-[var(--color-text-3)]">
+                      {t('rum.detail.tracingSnippet', '写入即将复制的片段')}
+                    </div>
+                    <div className="text-sm font-medium">{t('rum.detail.tracing', '关联 APM 调用链')}</div>
+                    <p className="m-0 text-xs text-[var(--color-text-3)]">
+                      {t(
+                        'rum.detail.tracingSnippetHint',
+                        '打开后，片段才会给被抽中的会话注入 traceparent。同源请求自动带上。跨域接口要填在下面，并允许 traceparent 和 tracestate。部署这段代码并访问一次后，上面的线上状态才会变。',
+                      )}
+                    </p>
+                  </div>
+                  <Switch
+                    className="mt-0.5 shrink-0"
+                    checked={tracingEnabled}
+                    disabled={!hasKey}
+                    onChange={setTracingEnabled}
+                    aria-label={t('rum.detail.tracing', '关联 APM 调用链')}
+                  />
+                </div>
+                {tracingEnabled ? (
+                  <OriginEditor origins={traceOrigins} onChange={setTraceOrigins} disabled={!hasKey} />
+                ) : null}
+              </div>
               {snippetError ? <p className="text-sm text-[var(--color-fail)]">{snippetError}</p> : null}
               {!hasKey ? (
                 <p className="text-xs text-[var(--color-text-3)]">

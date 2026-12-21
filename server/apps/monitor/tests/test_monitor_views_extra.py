@@ -3,13 +3,10 @@
 外部边界（NodeMgmt RPC / get_permission_rules / InstanceConfigService）mock。
 """
 
-from nats.errors import NoRespondersError
 import pytest
+from nats.errors import NoRespondersError
 
-from apps.monitor.models.monitor_condition import (
-    MonitorCondition,
-    MonitorConditionOrganization,
-)
+from apps.monitor.models.monitor_condition import MonitorCondition, MonitorConditionOrganization
 from apps.monitor.models.monitor_metrics import Metric, MetricGroup
 from apps.monitor.models.monitor_object import MonitorObject
 from apps.monitor.models.plugin import MonitorPlugin
@@ -79,7 +76,7 @@ class TestMetricGroupView:
         obj, g1, g2 = self._setup()
         resp = api_client.get(f"{BASE}/api/metrics_group/?monitor_object_id={obj.id}")
         assert resp.status_code == 200
-        names = {item["name"] for item in resp.json()["data"]}
+        names = {item["name"] for item in resp.json()["data"]["items"]}
         assert {"g1", "g2"} <= names
 
     def test_set_order(self, api_client):

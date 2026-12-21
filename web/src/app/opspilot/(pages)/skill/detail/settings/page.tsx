@@ -6,11 +6,13 @@ import { PlusOutlined, DeleteOutlined, SendOutlined, SearchOutlined, FullscreenO
 import { useTranslation } from '@/utils/i18n';
 import { useSearchParams } from 'next/navigation';
 import CustomChatSSE from '@/app/opspilot/components/custom-chat-sse';
+import { buildChoiceReplyPayload } from '@/app/opspilot/components/custom-chat-sse/userChoiceOptions';
 import CompactEmptyState from '@/components/compact-empty-state';
 import OperateModal from '@/components/operate-modal';
 import PermissionWrapper from '@/components/permission';
 import GroupTreeSelect from '@/components/group-tree-select';
-import { SkillPackage, SkillPackageParam } from '@/app/opspilot/types/skill';
+import { LlmModel, SkillPackage, SkillPackageParam } from '@/app/opspilot/types/skill';
+import type { CustomChatMessage } from '@/app/opspilot/types/global';
 import { SelectTool } from '@/app/opspilot/types/tool';
 import SkillMemorySettingsFields, {
   SKILL_CAPABILITY_TRAILING_SLOT_CLASS,
@@ -34,7 +36,7 @@ import { useWikiApi } from '@/app/opspilot/api/wiki';
 import { WikiKnowledgeBase } from '@/app/opspilot/types/wiki';
 import { useSkill } from '@/app/opspilot/context/skillContext';
 import { notifyWebchatAppsChanged } from '@/app/(core)/components/global-webchat/apps-changed';
-import { filterModelOption, getModelOptionText, renderModelOptionLabel, withBoundUnavailableModels } from '@/app/opspilot/utils/modelOption';
+import { type BoundModelHint, filterModelOption, getLlmModelOptions, isSelectableLlmModel } from '@/app/opspilot/utils/modelOption';
 import {
   skillToolUpdate,
   buildStudioRuntimeTools,
@@ -72,7 +74,7 @@ const SkillSettingsForm = ({ id }: { id: string }) => {
   // 管理组织（group 字段）当前值：自动并入使用组织、且在使用组织里锁定不可删
   const manageGroup: number[] = Form.useWatch('group', form) || [];
   const selectedModelId = Form.useWatch('llmModel', form);
-  const [boundLlmModel, setBoundLlmModel] = useState<{ id: number; name: string } | null>(null);
+  const [boundLlmModel, setBoundLlmModel] = useState<BoundModelHint | null>(null);
   const wikiKbIds = Form.useWatch('wiki_knowledge_bases', form);
   const hasWikiKb = Array.isArray(wikiKbIds) && wikiKbIds.length > 0;
 
@@ -81,12 +83,11 @@ const SkillSettingsForm = ({ id }: { id: string }) => {
   const pendingDistributeIds = useRef<number[]>([]);
 
   const [chatHistoryEnabled, setChatHistoryEnabled] = useState(true);
-  const [llmModels, setLlmModels] = useState<{ id: number, name: string, enabled: boolean, llm_model_type: string, vendor_name?: string }[]>([]);
+  const [llmModels, setLlmModels] = useState<LlmModel[] | null>();
   const [formDataLoading, setFormDataLoading] = useState(true);
   const [detailFailed, setDetailFailed] = useState(false);
   const [saveLoading, setSaveLoading] = useState(false);
   const [quantity, setQuantity] = useState<number>(10);
-  const [runModelCallLimit, setRunModelCallLimit] = useState<number>(10);
   const [savedTools, setSavedTools] = useState<SelectTool[]>([]);
   const [editedTools, setEditedTools] = useState<SelectTool[] | null>(null);
   const selectedTools = editedTools ?? savedTools;
@@ -156,9 +157,10 @@ const SkillSettingsForm = ({ id }: { id: string }) => {
 
   const currentModelName = useMemo(() => {
     if (!selectedModelId) return '';
-    const m = llmModels.find((item) => item.id === selectedModelId);
-    return m ? m.name : '';
-  }, [selectedModelId, llmModels]);
+    const model = llmModels?.find((item) => item.id === selectedModelId);
+    if (model) return isSelectableLlmModel(model) ? model.name : '';
+    return boundLlmModel?.id === selectedModelId && boundLlmModel?.available ? boundLlmModel.name : '';
+  }, [selectedModelId, llmModels, boundLlmModel]);
 
   const syncSkillParamsFromPrompt = useCallback((promptText: string) => {
     const validRegex = /\{\{([a-zA-Z][a-zA-Z0-9_]*)\}\}/g;
@@ -227,12 +229,13 @@ const SkillSettingsForm = ({ id }: { id: string }) => {
           setBoundLlmModel({
             id: data.llm_model,
             name: data.llm_model_name || String(data.llm_model),
+            vendor_name: data.llm_model_vendor_name,
+            available: data.llm_model_available,
           });
         }
         setGuideValue(guide);
         setChatHistoryEnabled(data.enable_conversation_history ?? true);
         setQuantity(data.conversation_window_size ?? 10);
-        setRunModelCallLimit(data.run_model_call_limit ?? 10);
         setSavedTools(normalizeMonitorToolConfigs(data.tools));
         setEditedTools(null);
         // 详情快照没有 variables。这里不要补成 []，否则目录未合并时会被当成「无声明」清空已存参数。
@@ -262,7 +265,7 @@ const SkillSettingsForm = ({ id }: { id: string }) => {
         fetchSkillPackages: () => fetchSkillPackages({ is_enabled: 1 }),
         fetchKnowledgeBases,
       });
-      setLlmModels(llmModelsData as { id: number; name: string; enabled: boolean; llm_model_type: string; vendor_name?: string; }[]);
+      setLlmModels(llmModelsData);
       setAvailableSkillAssets((prev) => mergeSkillPackageCatalog(skillPackages.map(withResolvedVariables), prev));
       setWikiKbs(knowledgeBases);
     };
@@ -319,7 +322,6 @@ const SkillSettingsForm = ({ id }: { id: string }) => {
         skill_prompt: values.prompt,
         enable_conversation_history: chatHistoryEnabled,
         conversation_window_size: chatHistoryEnabled ? quantity : undefined,
-        run_model_call_limit: runModelCallLimit,
         temperature: 1,
         show_think: false,
         guide: values.guide,
@@ -367,7 +369,7 @@ const SkillSettingsForm = ({ id }: { id: string }) => {
     }
   };
 
-  const handleSendMessage = async (userMessage: string, currentMessages: any[] = [], userMessageObj?: any): Promise<{
+  const handleSendMessage = async (userMessage: string, currentMessages: CustomChatMessage[] = [], userMessageObj?: CustomChatMessage): Promise<{
     url: string;
     payload: any;
     interruptRequest?: {
@@ -416,17 +418,13 @@ const SkillSettingsForm = ({ id }: { id: string }) => {
         })),
         chat_history: chatHistory,
         conversation_window_size: chatHistoryEnabled ? quantity : undefined,
-        run_model_call_limit: runModelCallLimit,
         temperature: 1,
         show_think: false,
         tools: buildStudioRuntimeTools(selectedTools),
         skill_type: 1,
         group: values.group?.[0],
         thread_id: debugThreadId,
-        ...(userMessageObj?.choiceId ? {
-          choice_id: userMessageObj.choiceId,
-          choice_option: userMessageObj.choiceOption || '',
-        } : { reply_to_choice_id: userMessageObj?.replyToChoiceId || '' }),
+        ...buildChoiceReplyPayload(userMessageObj),
       };
 
       return {
@@ -930,16 +928,9 @@ const SkillSettingsForm = ({ id }: { id: string }) => {
                       placeholder={`${t('common.selectMsg')}${t('skill.form.llmModel')}`}
                       optionFilterProp="title"
                       filterOption={filterModelOption}
-                    >
-                      {withBoundUnavailableModels(llmModels, selectedModelId, boundLlmModel ? [boundLlmModel] : []).map(({ model, disabled }) => {
-                        const unavailableMark = disabled ? t('modelOption.unavailable', '已停用') : undefined;
-                        return (
-                          <Option key={model.id} value={model.id} disabled={disabled} title={getModelOptionText(model, unavailableMark)}>
-                            {renderModelOptionLabel(model, unavailableMark)}
-                          </Option>
-                        );
-                      })}
-                    </Select>
+                      loading={llmModels === undefined}
+                      options={getLlmModelOptions(llmModels, selectedModelId, t, boundLlmModel ? [boundLlmModel] : [])}
+                    />
                   </Form.Item>
                 </section>
 
@@ -1158,21 +1149,6 @@ const SkillSettingsForm = ({ id }: { id: string }) => {
                         )}
                       </div>
                     </div>
-                  </Form.Item>
-
-                  <Form.Item
-                    label={t('skill.runModelCallLimit', '每步调用次数')}
-                    tooltip={t('skill.runModelCallLimitTip', '每个执行步骤里，模型可以发起调用的次数上限。达到后询问是否继续。')}
-                    className="!mb-3.5"
-                  >
-                    <InputNumber
-                      min={1}
-                      max={100}
-                      size="small"
-                      className="w-24"
-                      value={runModelCallLimit}
-                      onChange={(value) => setRunModelCallLimit(value ?? 10)}
-                    />
                   </Form.Item>
 
                   {renderSkillPackageSelector()}

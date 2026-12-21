@@ -85,6 +85,31 @@ export function findNodeByKey(tree: ExtendedTreeDataNode[], key: React.Key): Ext
   return undefined;
 }
 
+/** 目标节点的上级路径。根节点或找不到时返回空字符串。 */
+export function groupAncestorPath(tree: ExtendedTreeDataNode[], key: React.Key): string {
+  const trail = findNameTrail(tree, key);
+  if (!trail || trail.length <= 1) {
+    return '';
+  }
+  return trail.slice(0, -1).join(' / ');
+}
+
+function findNameTrail(tree: ExtendedTreeDataNode[], key: React.Key, trail: string[] = []): string[] | null {
+  for (const node of tree) {
+    const next = [...trail, String(node.title ?? '')];
+    if (String(node.key) === String(key)) {
+      return next;
+    }
+    if (node.children?.length) {
+      const found = findNameTrail(node.children, key, next);
+      if (found) {
+        return found;
+      }
+    }
+  }
+  return null;
+}
+
 /**
  * Filter tree data by search query (recursive)
  */

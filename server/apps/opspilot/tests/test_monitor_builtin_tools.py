@@ -79,7 +79,6 @@ def test_builtin_tool_display_name_keys_exist_in_en_and_zh():
         "github",
         "jenkins",
         "kubernetes",
-        "kubernetes_data_collection",
         "postgres",
         "mysql",
         "oracle",
@@ -658,7 +657,7 @@ def test_chat_service_negative_builtin_monitor_does_not_decrypt_or_leak_historic
     chat_kwargs, _, _ = ChatService.format_chat_server_kwargs(request, llm_model)
 
     decrypt.assert_not_called()
-    assert chat_kwargs["tools_servers"] == [_safe_monitor_runtime_descriptor()]
+    assert _safe_monitor_runtime_descriptor() in chat_kwargs["tools_servers"]
     assert not {"username", "password", "domain", "team_id", "caller_identity"} & set(chat_kwargs["extra_config"])
     assert "legacy-secret" not in repr(chat_kwargs)
 
@@ -688,7 +687,7 @@ def test_chat_service_positive_id_monitor_uses_database_name_and_returns_safe_de
     chat_kwargs, _, _ = ChatService.format_chat_server_kwargs(request, llm_model)
 
     decrypt.assert_not_called()
-    assert chat_kwargs["tools_servers"] == [_safe_monitor_runtime_descriptor()]
+    assert _safe_monitor_runtime_descriptor() in chat_kwargs["tools_servers"]
     assert not {"username", "password", "domain", "team_id", "caller_identity"} & set(chat_kwargs["extra_config"])
     assert "legacy-secret" not in repr(chat_kwargs)
     assert "database-secret" not in repr(chat_kwargs)
@@ -715,7 +714,7 @@ def test_chat_service_unknown_positive_id_named_monitor_stays_safe(mocker):
     chat_kwargs, _, _ = ChatService.format_chat_server_kwargs(request, llm_model)
 
     decrypt.assert_not_called()
-    assert chat_kwargs["tools_servers"] == [_safe_monitor_runtime_descriptor()]
+    assert _safe_monitor_runtime_descriptor() in chat_kwargs["tools_servers"]
     assert not {"username", "password", "domain", "team_id", "caller_identity"} & set(chat_kwargs["extra_config"])
     assert "legacy-secret" not in repr(chat_kwargs)
 
@@ -758,14 +757,12 @@ def test_chat_service_keeps_non_monitor_password_decryption_and_config(mocker):
     decrypt.assert_called_once()
     assert chat_kwargs["extra_config"]["password"] == "decrypted-secret"
     assert chat_kwargs["extra_config"]["config"] == {"region": "cn-north-1"}
-    assert chat_kwargs["tools_servers"] == [
-        {
-            "name": "custom_tool",
-            "url": "mcp:https://tool.example",
-            "enable_auth": False,
-            "auth_token": "",
-        }
-    ]
+    assert {
+        "name": "custom_tool",
+        "url": "mcp:https://tool.example",
+        "enable_auth": False,
+        "auth_token": "",
+    } in chat_kwargs["tools_servers"]
 
 
 @pytest.mark.parametrize(

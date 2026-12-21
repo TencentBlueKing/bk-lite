@@ -352,6 +352,7 @@ def test_inst_import_no_file(superuser, monkeypatch):
 
 @pytest.mark.django_db
 def test_inst_import_ok(superuser, monkeypatch):
+    monkeypatch.setattr(f"{VIEWS}.InstanceViewSet._get_allowed_org_ids", lambda self, request: [1])
     monkeypatch.setattr(
         "apps.system_mgmt.utils.group_utils.GroupUtils.get_all_child_groups",
         lambda t, include_self=True, group_list=None: [int(t)],

@@ -194,6 +194,38 @@ it('删除图片同步释放登记，卸载不重复注销', async () => {
   expect(revoked).toHaveLength(1);
 });
 
+it('传入字符上限时 4000 个字符可以发送，4001 个不能，空文本加就绪附件仍可发送', async () => {
+  const limited = render(
+    <CustomChatSSE showHeader={false} requirePermission={false} conversationHistoryEnabled={false} userTextLimit={4000} />,
+  );
+  const box = limited.getByRole('textbox');
+  fireEvent.change(box, { target: { value: '测'.repeat(4001) } });
+  fireEvent.click(limited.getByRole('button', { name: '发送消息' }));
+  expect(mocks.sendMessage).not.toHaveBeenCalled();
+  fireEvent.change(box, { target: { value: '测'.repeat(4000) } });
+  fireEvent.click(limited.getByRole('button', { name: '发送消息' }));
+  await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledOnce());
+  expect(mocks.sendMessage.mock.calls[0][0]).toBe('测'.repeat(4000));
+  limited.unmount();
+  mocks.sendMessage.mockClear();
+
+  const attachmentOnly = render(
+    <CustomChatSSE showHeader={false} requirePermission={false} conversationHistoryEnabled={false} userTextLimit={4000} />,
+  );
+  await upload(attachmentOnly);
+  fireEvent.click(attachmentOnly.getByRole('button', { name: '发送消息' }));
+  await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledOnce());
+  expect(mocks.sendMessage).toHaveBeenCalledWith('', [], [metadata]);
+  attachmentOnly.unmount();
+  mocks.sendMessage.mockClear();
+
+  const unlimited = mount();
+  fireEvent.change(unlimited.getByRole('textbox'), { target: { value: '测'.repeat(4001) } });
+  fireEvent.click(unlimited.getByRole('button', { name: '发送消息' }));
+  await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledOnce());
+  expect(mocks.sendMessage.mock.calls[0][0]).toBe('测'.repeat(4001));
+});
+
 it.each(['keyboard', 'button'])('通过 %s 发送只传附件元数据，并释放草稿预览', async (method) => {
   const view = mount();
   await upload(view);

@@ -16,6 +16,75 @@ def _reviewer(**kwargs):
     return Mock(with_structured_output=Mock(return_value=SimpleNamespace(ainvoke=AsyncMock(**kwargs))))
 
 
+_VERIFIED_TARGETS = [
+    {"source": "node_mgmt", "id": "host-a", "name": "主机甲", "ip": "192.0.2.10"},
+    {"source": "node_mgmt", "id": "host-b", "name": "主机乙", "ip": "192.0.2.20"},
+]
+
+
+def _bound_request(*, explicit_batch, has_target_labels=True, **args):
+    request = _request(target_source="node_mgmt", target_ids="host-a,host-b", **args)
+    targets = _VERIFIED_TARGETS if has_target_labels else [{key: row[key] for key in ("source", "id")} for row in _VERIFIED_TARGETS]
+    scope = {"source": "node_mgmt", "targets": targets, "explicit_batch": explicit_batch}
+    request.runtime = SimpleNamespace(config={"configurable": {"_selected_job_target": scope}})
+    request.override = lambda **overrides: SimpleNamespace(**{**vars(request), **overrides})
+    return request
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("explicit_batch", [False, True])
+async def test_already_bound_targets_do_not_need_identity_preflight_before_a_directory_query(explicit_batch):
+    request = _bound_request(explicit_batch=explicit_batch, script_type="shell", script_content="hostname\nip -br address", prepare_followup=True)
+    reviewer = _reviewer(return_value=JobDraftReview(approved=True))
+    handler = AsyncMock()
+
+    result = await JobDraftReviewMiddleware(reviewer, user_requests=["查看 192.0.2.10 和 192.0.2.20 的 /srv/files 有哪些文件"]).awrap_tool_call(
+        request, handler
+    )
+
+    handler.assert_not_awaited()
+    assert result.status == "error" and "prepare_followup=false" in result.content
+    review_input = json.loads(reviewer.with_structured_output.return_value.ainvoke.await_args.args[0][-1].content)
+    assert review_input["verified_targets"] == _VERIFIED_TARGETS
+    assert review_input["draft"]["prepare_followup"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("has_target_labels", [True, False])
+async def test_bound_preflight_can_establish_the_management_interface_before_a_requested_restart(has_target_labels):
+    request = _bound_request(
+        explicit_batch=True,
+        has_target_labels=has_target_labels,
+        script_type="shell",
+        script_content="systemctl show --property=Id,MainPID collector",
+        prepare_followup=True,
+    )
+    reviewer = _reviewer(
+        return_value=JobDraftReview(approved=True, pending_action_quote="重启 collector 服务", missing_prerequisite="未查证 systemd 是否负责管理 collector。")
+    )
+    handler = AsyncMock()
+
+    result = await JobDraftReviewMiddleware(reviewer, user_requests=["在这两台主机上重启 collector 服务并检查状态"]).awrap_tool_call(request, handler)
+
+    assert result is handler.return_value
+    handler.assert_awaited_once()
+    draft = handler.await_args.args[0].tool_call["args"]
+    assert draft["prepare_followup"] is True and draft["target_ids"] == "host-a,host-b"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("script", "expected"), [("systemctl show collector", "prepare_followup=false"), ("cat /proc/1/environ", "敏感文件")])
+async def test_bound_preflight_rejects_invented_followup_or_sensitive_reads(script, expected):
+    request = _bound_request(explicit_batch=True, script_type="shell", script_content=script, prepare_followup=True)
+    reviewer = _reviewer(return_value=JobDraftReview(approved=True, pending_action_quote="重启服务", missing_prerequisite="缺少管理器信息。"))
+    handler = AsyncMock()
+
+    result = await JobDraftReviewMiddleware(reviewer, user_requests=["查看当前服务状态"]).awrap_tool_call(request, handler)
+
+    handler.assert_not_awaited()
+    assert result.status == "error" and expected in result.content
+
+
 @pytest.mark.parametrize(
     "operation",
     [

@@ -1,6 +1,7 @@
 import {
   CascaderItem,
   GroupedUnitList,
+  IndexViewItem,
   MetricItem,
   SegmentedItem,
   UnitListItem
@@ -1730,16 +1731,119 @@ export const shouldDrawPreviewThreshold = ({
   );
 };
 
+export interface MetricSelectOption {
+  displayLabel: string;
+  name: string;
+  value: string;
+}
+
+/** 策略指标下拉叶子：选中框用展示名，value 与 name 都保持 metric.name。 */
 export const buildMetricSelectOption = (
   metric: MetricItem,
   unitList: UnitListItem[]
-): { label: string; value: string } => {
+): MetricSelectOption => {
   const displayName = metric.display_name || metric.name;
   const displayUnit = resolveMetricDisplayUnit(metric.unit, unitList);
+  const displayLabel = displayUnit
+    ? `${displayName}（${displayUnit}）`
+    : displayName;
   return {
-    label: displayUnit ? `${displayName}（${displayUnit}）` : displayName,
+    displayLabel,
+    name: metric.name,
     value: metric.name
   };
+};
+
+export const mergeMetricsById = (
+  current: MetricItem[],
+  incoming: MetricItem[]
+): MetricItem[] => {
+  const map = new Map<string, MetricItem>();
+  (current || []).forEach((item) => {
+    if (item?.id == null) return;
+    map.set(String(item.id), item);
+  });
+  (incoming || []).forEach((item) => {
+    if (item?.id == null) return;
+    const key = String(item.id);
+    const previous = map.get(key);
+    map.set(key, previous ? { ...previous, ...item } : item);
+  });
+  return [...map.values()];
+};
+
+/** 打开已保存规则时，把这条指标挂进下拉。分组 id 对不上也不丢掉。 */
+export const buildMetricSelectGroups = (
+  groups: Array<Pick<IndexViewItem, 'id' | 'name' | 'display_name'>>,
+  metrics: MetricItem[]
+): IndexViewItem[] => {
+  const next: IndexViewItem[] = (groups || []).map((group) => ({
+    ...group,
+    id: Number(group.id),
+    display_name: group.display_name || group.name || '',
+    child: []
+  }));
+  const placed = new Set<string>();
+  (metrics || []).forEach((metric) => {
+    if (metric?.id == null || placed.has(String(metric.id))) return;
+    const groupId = Number(metric.metric_group);
+    let target = next.find((group) => Number(group.id) === groupId);
+    if (!target) {
+      target = {
+        id: Number.isFinite(groupId) ? groupId : -1,
+        name: '',
+        display_name: '',
+        child: []
+      };
+      next.push(target);
+    }
+    target.child = [...(target.child || []), metric];
+    placed.add(String(metric.id));
+  });
+  return next.filter((group) => (group.child || []).length > 0);
+};
+
+export const attachMetricsToSelectGroups = (
+  groups: IndexViewItem[],
+  incoming: MetricItem[]
+): IndexViewItem[] => {
+  const existing = (groups || []).flatMap((group) =>
+    Array.isArray(group.child) ? (group.child as MetricItem[]) : []
+  );
+  return buildMetricSelectGroups(
+    groups,
+    mergeMetricsById(existing, incoming)
+  );
+};
+
+const metricSelectSearchText = (value: unknown): string =>
+  typeof value === 'string' ? value.toLowerCase() : '';
+
+/**
+ * 叶子按展示名或 metric.name 做忽略大小写的子串匹配。
+ * 带 options 的分组返回 false，避免分组名命中后 Ant Design 留下全部子项。
+ */
+export const metricSelectOptionMatches = (
+  option:
+    | {
+        displayLabel?: unknown;
+        name?: unknown;
+        options?: unknown;
+      }
+    | undefined,
+  input: string
+): boolean => {
+  if (!option || Array.isArray(option.options)) {
+    return false;
+  }
+  const query = input.trim().toLowerCase();
+  if (!query) {
+    return true;
+  }
+  return (
+    metricSelectSearchText(option.displayLabel).includes(query) ||
+    metricSelectSearchText(option.name).includes(query)
+  );
 };
 
 // 现有 page.tsx 的 filterInvalidUnit 逻辑上提到 utils(行为完全一致,签名兼容)

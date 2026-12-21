@@ -67,7 +67,7 @@ from apps.workflow.services.atom_registry import available_atom_catalog, ensure_
 from apps.workflow.services.atoms import TASK_DEFINITIONS, atom_catalog_payload, system_node_catalog_payload
 from apps.workflow.services.capability_profiles import capability_resource_snapshot
 from apps.workflow.services.conductor import ConductorClient, ConductorConflict, ConductorRejected, ConductorUnavailable
-from apps.workflow.services.data_contracts import validate_and_compile_workflow_data_contract
+from apps.workflow.services.data_contracts import validate_and_compile_workflow_data_contract, validate_job_execution_param_bindings
 from apps.workflow.services.definitions import (
     DefinitionValidationError,
     build_blank_canvas_metadata,
@@ -76,6 +76,7 @@ from apps.workflow.services.definitions import (
     build_health_inspection_definition,
     compile_disabled_nodes,
     prepare_definition_for_publish,
+    restore_job_execution_inputs,
     validate_conductor_definition,
     validate_user_facing_node_titles,
     validate_workflow_inputs,
@@ -85,7 +86,7 @@ from apps.workflow.services.execution_details import build_execution_node_detail
 from apps.workflow.services.execution_job_cancellation import cancel_linked_job_tasks
 from apps.workflow.services.executions import TERMINAL_STATUSES, apply_remote_execution
 from apps.workflow.services.file_distribute_assets import renew_workflow_file_distribute_assets
-from apps.workflow.services.graph_compiler import compile_canvas_graph
+from apps.workflow.services.graph_compiler import compile_canvas_graph, restore_authored_definition
 from apps.workflow.services.interactions import InteractionConflict, InteractionForbidden, decide_interaction
 from apps.workflow.services.launch_plans import (
     LaunchPlanTokenError,
@@ -529,7 +530,7 @@ class WorkflowViewSet(AuthViewSet):
             catalog = available_atom_catalog(_team_id(request))
             try:
                 validate_conductor_definition(
-                    version.definition,
+                    restore_job_execution_inputs(version.definition),
                     atom_catalog=catalog,
                 )
             except DefinitionValidationError as error:
@@ -891,6 +892,8 @@ class WorkflowViewSet(AuthViewSet):
             catalog = available_atom_catalog(_team_id(request))
             executable_definition = compile_disabled_nodes(compile_canvas_graph(draft_definition, draft_metadata), draft_metadata)
             task_reference = str(request.data.get("task_reference") or "")[:100]
+            if task_reference:
+                validate_job_execution_param_bindings(executable_definition, draft_metadata, catalog, task_reference=task_reference)
             debug_definition = _debug_definition(
                 executable_definition,
                 task_reference=task_reference,
@@ -1250,7 +1253,10 @@ class WorkflowViewSet(AuthViewSet):
                     status=status.HTTP_409_CONFLICT,
                 )
             record = get_object_or_404(workflow.versions.all(), version=version)
-            workflow.definition = copy.deepcopy(record.definition)
+            workflow.definition = restore_authored_definition(
+                restore_job_execution_inputs(record.definition),
+                record.canvas_metadata,
+            )
             workflow.canvas_metadata = copy.deepcopy(record.canvas_metadata)
             workflow.has_draft = True
             workflow.draft_base_version = record.version

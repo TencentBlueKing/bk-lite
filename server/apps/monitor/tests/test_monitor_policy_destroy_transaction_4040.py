@@ -26,16 +26,10 @@ d) NATS on_commit:异常路径下 notifier 不应被调用
 """
 
 import pytest
-
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError
 from django_celery_beat.models import CrontabSchedule, PeriodicTask
 
-from apps.monitor.models import (
-    MonitorAlert,
-    MonitorEvent,
-    PolicyInstanceBaseline,
-    PolicyOrganization,
-)
+from apps.monitor.models import MonitorAlert, MonitorEvent, PolicyInstanceBaseline, PolicyOrganization
 from apps.monitor.models.monitor_object import MonitorObject
 from apps.monitor.models.monitor_policy import MonitorPolicy
 
@@ -51,6 +45,9 @@ def superuser_client(db, mocker):
     from rest_framework.test import APIClient
 
     from apps.base.models import User
+    from apps.system_mgmt.models import Group
+
+    Group.objects.get_or_create(id=1, defaults={"name": "Default Team", "parent_id": 0})
 
     user = User.objects.create_user(
         username="destroy_tester",
@@ -117,14 +114,10 @@ def _make_periodic_task(policy_id):
 class TestDestroySuccessPath:
     """正常路径:destroy 成功 → 所有相关数据清理,NATS 推送 1 次"""
 
-    def test_destroy_policy_clears_all_related_data(
-        self, superuser_client, stub_notifier, stub_baseline_service, django_capture_on_commit_callbacks
-    ):
+    def test_destroy_policy_clears_all_related_data(self, superuser_client, stub_notifier, stub_baseline_service, django_capture_on_commit_callbacks):
         policy = _make_policy()
         # baseline 行
-        PolicyInstanceBaseline.objects.create(
-            policy=policy, monitor_instance_id="h1", metric_instance_id="m1"
-        )
+        PolicyInstanceBaseline.objects.create(policy=policy, monitor_instance_id="h1", metric_instance_id="m1")
         # new 状态的告警(会被 close)
         alert = MonitorAlert.objects.create(
             policy_id=policy.id,
@@ -169,9 +162,7 @@ class TestDestroySuccessPath:
         assert any(a.id == alert.id for a in closed_alerts)
         assert MonitorEvent.objects.filter(alert_id=alert.id, action=MonitorEvent.Action.CLOSED).count() == 1
 
-    def test_destroy_policy_with_no_alerts_and_no_baseline(
-        self, superuser_client, stub_notifier, stub_baseline_service
-    ):
+    def test_destroy_policy_with_no_alerts_and_no_baseline(self, superuser_client, stub_notifier, stub_baseline_service):
         """无告警 / 无 baseline / 无 PeriodicTask 的 destroy 仍能成功,
         notifier 不应被调用(无 alert 需要 push)"""
         policy = _make_policy(name="p_4040_empty")
@@ -187,14 +178,10 @@ class TestDestroySuccessPath:
 class TestDestroyRollbackOnFailure:
     """异常路径:任一步骤抛异常 → 5 步全回滚,NATS 不应被触发"""
 
-    def test_destroy_rolls_back_when_policy_delete_fails(
-        self, superuser_client, stub_notifier, stub_baseline_service, monkeypatch
-    ):
+    def test_destroy_rolls_back_when_policy_delete_fails(self, superuser_client, stub_notifier, stub_baseline_service, monkeypatch):
         """policy.delete() 抛 IntegrityError → 5 步全回滚"""
         policy = _make_policy(name="p_4040_rb1")
-        baseline = PolicyInstanceBaseline.objects.create(
-            policy=policy, monitor_instance_id="h1", metric_instance_id="m1"
-        )
+        baseline = PolicyInstanceBaseline.objects.create(policy=policy, monitor_instance_id="h1", metric_instance_id="m1")
         alert = MonitorAlert.objects.create(
             policy_id=policy.id,
             monitor_instance_id="h1",
@@ -211,9 +198,7 @@ class TestDestroyRollbackOnFailure:
         def fake_policy_delete(self):
             raise IntegrityError("simulated policy.delete failure")
 
-        monkeypatch.setattr(
-            policy_view_mod.MonitorPolicy, "delete", fake_policy_delete
-        )
+        monkeypatch.setattr(policy_view_mod.MonitorPolicy, "delete", fake_policy_delete)
 
         resp = superuser_client.delete(f"{BASE}/api/monitor_policy/{policy_id}/")
         # DRF 把异常转 5xx
@@ -230,16 +215,12 @@ class TestDestroyRollbackOnFailure:
         # notifier 走 on_commit,事务回滚时不会调用
         stub_notifier.return_value.notify_alerts.assert_not_called()
 
-    def test_destroy_rolls_back_when_organization_delete_fails(
-        self, superuser_client, stub_notifier, stub_baseline_service, monkeypatch
-    ):
+    def test_destroy_rolls_back_when_organization_delete_fails(self, superuser_client, stub_notifier, stub_baseline_service, monkeypatch):
         """PolicyOrganization.delete() 抛异常 → 5 步全回滚。
         用 PolicyOrganization.objects 的 _base_manager.filter 返回一个抛异常的 Mock QuerySet
         来模拟 PolicyOrganization.objects.filter(...).delete() 失败。"""
         policy = _make_policy(name="p_4040_rb2")
-        PolicyInstanceBaseline.objects.create(
-            policy=policy, monitor_instance_id="h1", metric_instance_id="m1"
-        )
+        PolicyInstanceBaseline.objects.create(policy=policy, monitor_instance_id="h1", metric_instance_id="m1")
         alert = MonitorAlert.objects.create(
             policy_id=policy.id,
             monitor_instance_id="h1",
@@ -252,7 +233,6 @@ class TestDestroyRollbackOnFailure:
         policy_id = policy.id
 
         from apps.monitor.views import monitor_policy as policy_view_mod
-        from django.db.models.query import QuerySet
 
         original_filter = policy_view_mod.PolicyOrganization.objects.filter
 
@@ -266,9 +246,7 @@ class TestDestroyRollbackOnFailure:
             qs.delete = fail_delete
             return qs
 
-        monkeypatch.setattr(
-            policy_view_mod.PolicyOrganization.objects, "filter", patched_filter
-        )
+        monkeypatch.setattr(policy_view_mod.PolicyOrganization.objects, "filter", patched_filter)
 
         resp = superuser_client.delete(f"{BASE}/api/monitor_policy/{policy_id}/")
         # DRF 把 IntegrityError 转 5xx
@@ -277,9 +255,7 @@ class TestDestroyRollbackOnFailure:
         # 5 步全回滚
         assert MonitorPolicy.objects.filter(id=policy_id).exists()
         assert PolicyInstanceBaseline.objects.filter(policy_id=policy_id).exists()
-        assert PeriodicTask.objects.filter(
-            name=f"scan_policy_task_{policy_id}"
-        ).exists()
+        assert PeriodicTask.objects.filter(name=f"scan_policy_task_{policy_id}").exists()
         assert PolicyOrganization.objects.filter(policy_id=policy_id).exists()
         # alert status 仍为 new(close_alerts 的 bulk_update 也必须回滚)
         alert.refresh_from_db()
@@ -290,9 +266,7 @@ class TestDestroyRollbackOnFailure:
 class TestDestroyNoAlertsNoNatsPush:
     """destroy 时若没有 new 状态告警 → 不应触发 NATS 推送"""
 
-    def test_destroy_with_only_old_alerts_skips_notifier(
-        self, superuser_client, stub_notifier, stub_baseline_service
-    ):
+    def test_destroy_with_only_old_alerts_skips_notifier(self, superuser_client, stub_notifier, stub_baseline_service):
         policy = _make_policy(name="p_4040_noalert")
         PolicyOrganization.objects.create(policy=policy, organization=1)
         # alert 已经是 closed(不属于要被 close 的范围)

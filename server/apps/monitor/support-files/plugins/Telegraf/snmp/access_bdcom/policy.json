@@ -4,21 +4,24 @@
   "templates": [
     {
       "metric_name": "device_cpu_usage",
-      "alert_name": "CPU usage high",
+      "name": "CPU usage high",
+      "alert_name": "CPU usage high，当前 ${value}",
       "algorithm": "Threshold",
       "threshold": 85,
       "level": "warning"
     },
     {
       "metric_name": "device_memory_usage",
-      "alert_name": "Memory usage high",
+      "name": "Memory usage high",
+      "alert_name": "Memory usage high，当前 ${value}",
       "algorithm": "Threshold",
       "threshold": 85,
       "level": "warning"
     },
     {
       "metric_name": "device_temperature_celsius",
-      "alert_name": "Temperature high",
+      "name": "Temperature high",
+      "alert_name": "Temperature high，当前 ${value}",
       "algorithm": "Threshold",
       "threshold": 70,
       "level": "warning"

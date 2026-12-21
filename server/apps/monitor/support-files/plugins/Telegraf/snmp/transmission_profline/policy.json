@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "Profline解调器射频输入过载",
-      "alert_name": "传输设备${resource_name} 射频输入过载",
+      "alert_name": "传输设备${resource_name} 射频输入过载，当前 ${value}",
       "description": "监控 Profline SFD 解调器射频输入电平（sfdMsrRfInSignalStrength）。当电平持续高于 115 dBuV 时触发告警，提示射频输入过载。",
       "metric_name": "profline_rf_level_dbuv",
       "algorithm": "last_over_time",

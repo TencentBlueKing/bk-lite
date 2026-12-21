@@ -3580,6 +3580,7 @@ class InstanceManage(object):
         page: int = 1,
         page_size: int = 10,
         case_sensitive: bool = False,
+        include_count: bool = True,
     ):
         """
         全文检索 - 模型数据查询接口
@@ -3593,6 +3594,7 @@ class InstanceManage(object):
             page: 页码（从1开始）
             page_size: 每页大小
             case_sensitive: 是否精确匹配（True=精确匹配，False=不区分大小写模糊匹配，默认False）
+            include_count: 是否额外 COUNT。搜索页已有 stats 时传 False。
 
         Returns:
             {
@@ -3622,6 +3624,7 @@ class InstanceManage(object):
                 page_size=page_size,
                 case_sensitive=case_sensitive,
                 permission_params_dict=permission_params_dict,  # 传递参数字典
+                include_count=include_count,
             )
 
         logger.info(

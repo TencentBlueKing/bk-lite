@@ -451,31 +451,6 @@ def test_progressive_tools_env_defaults_enabled(monkeypatch):
     assert is_progressive_tools_enabled() is True
 
 
-def test_run_model_call_limit_env(monkeypatch):
-    from apps.opspilot.metis.llm.middleware.tool_runtime import get_planned_execution_run_model_call_limit
-
-    monkeypatch.delenv("OPSPILOT_DEEPAGENT_RUN_MODEL_CALL_LIMIT", raising=False)
-    assert get_planned_execution_run_model_call_limit() == 10
-    monkeypatch.setenv("OPSPILOT_DEEPAGENT_RUN_MODEL_CALL_LIMIT", "12")
-    assert get_planned_execution_run_model_call_limit() == 12
-    monkeypatch.setenv("OPSPILOT_DEEPAGENT_RUN_MODEL_CALL_LIMIT", "0")
-    assert get_planned_execution_run_model_call_limit() == 10
-    monkeypatch.setenv("OPSPILOT_DEEPAGENT_RUN_MODEL_CALL_LIMIT", "abc")
-    assert get_planned_execution_run_model_call_limit() == 10
-
-
-def test_run_model_call_limit_prefers_skill_config(monkeypatch):
-    from apps.opspilot.metis.llm.middleware.planned_execution_limits import resolve_planned_execution_run_model_call_limit
-
-    monkeypatch.setenv("OPSPILOT_DEEPAGENT_RUN_MODEL_CALL_LIMIT", "12")
-    assert resolve_planned_execution_run_model_call_limit(SimpleNamespace(run_model_call_limit=6)) == 6
-    assert resolve_planned_execution_run_model_call_limit(SimpleNamespace(run_model_call_limit=0)) == 12
-    assert resolve_planned_execution_run_model_call_limit(SimpleNamespace()) == 12
-    monkeypatch.delenv("OPSPILOT_DEEPAGENT_RUN_MODEL_CALL_LIMIT", raising=False)
-    assert resolve_planned_execution_run_model_call_limit(SimpleNamespace(run_model_call_limit=0)) == 10
-    assert resolve_planned_execution_run_model_call_limit(SimpleNamespace(run_model_call_limit=8)) == 8
-
-
 def test_max_tokens_budget_env_and_request(monkeypatch):
     from apps.opspilot.metis.llm.middleware.planned_execution_limits import (
         get_planned_execution_max_tokens_budget,
@@ -492,31 +467,18 @@ def test_max_tokens_budget_env_and_request(monkeypatch):
     assert get_planned_execution_max_tokens_budget() == 0
 
 
-def test_planned_execution_limit_middleware_messages_and_continue():
-    from apps.opspilot.metis.llm.common.token_usage import TokenUsageAccumulator
+def test_planned_execution_resume_ignores_historical_model_call_limit():
     from apps.opspilot.metis.llm.middleware.planned_execution_limits import (
         LIMIT_MARKER_MODEL_CALLS,
-        LIMIT_MARKER_TOKEN_BUDGET,
-        PlannedExecutionLimitMiddleware,
-        build_limit_exceeded_message,
         detect_limit_kind,
+        scrub_exhausted_limit_claims,
         scrub_limit_markers_from_summary,
     )
 
-    model_msg = build_limit_exceeded_message("model_calls", used=10, limit=10)
-    assert LIMIT_MARKER_MODEL_CALLS in model_msg
-    assert "模型调用次数已达上限" in model_msg
-    token_msg = build_limit_exceeded_message("token_budget", used=100, limit=100)
-    assert LIMIT_MARKER_TOKEN_BUDGET in token_msg
-
-    from langchain_core.messages import AIMessage
-
+    model_msg = f"当前步骤模型调用次数已达上限（10/10），本步骤暂时停止。{LIMIT_MARKER_MODEL_CALLS}"
     assert detect_limit_kind([AIMessage(content=model_msg)]) == "model_calls"
-    assert detect_limit_kind([AIMessage(content=token_msg)]) == "token_budget"
     assert LIMIT_MARKER_MODEL_CALLS not in scrub_limit_markers_from_summary(model_msg)
     assert "暂时停止" not in scrub_limit_markers_from_summary(model_msg)
-
-    from apps.opspilot.metis.llm.middleware.planned_execution_limits import scrub_exhausted_limit_claims
 
     history = (
         "趋势已汇总。\n" "步骤「预测」已达模型调用次数上限，是否继续执行？\n\n" "已有结论：22 台主机命中数为 0。\n" "1. 继续\n" "2. 结束本步骤\n" "唯一路径是按 instance_id 再拉时序，但本会话工具调用次数已达上限，这一步未能执行。"
@@ -530,81 +492,63 @@ def test_planned_execution_limit_middleware_messages_and_continue():
     assert "按 instance_id 再拉时序" in scrubbed
     assert "这一步未能执行" not in scrubbed
 
+
+def test_planned_execution_token_budget_warns_and_stops():
+    from apps.opspilot.metis.llm.middleware.planned_execution_limits import PlannedExecutionLimitMiddleware, detect_limit_kind
+
     accumulator = TokenUsageAccumulator()
+    middleware = PlannedExecutionLimitMiddleware(token_budget=100, soft_budget_ratio=0.8, accumulator=accumulator)
+    state = {"messages": []}
+    accumulator.total_tokens = 79
+    assert middleware.before_model(state, None) is None
+
+    accumulator.total_tokens = 80
+    warning = middleware.before_model(state, None)
+    assert isinstance(warning["messages"][0], HumanMessage)
+    assert "累计 token 已接近上限" in warning["messages"][0].content
+    assert middleware.before_model(state, None) is None
+
     accumulator.total_tokens = 100
-    middleware = PlannedExecutionLimitMiddleware(
-        run_limit=2,
-        token_budget=100,
-        soft_budget_ratio=0.8,
-        accumulator=accumulator,
-    )
-    hard = middleware.before_model({"run_model_call_count": 0, "messages": []}, None)
-    assert hard is not None
-    assert hard["jump_to"] == "end"
-    assert LIMIT_MARKER_TOKEN_BUDGET in hard["messages"][0].content
+    hard_stop = middleware.before_model(state, None)
+    assert hard_stop["jump_to"] == "end"
+    assert detect_limit_kind(hard_stop["messages"]) == "token_budget"
 
     middleware.enforce_limits = False
-    assert middleware.before_model({"run_model_call_count": 99, "messages": []}, None) is None
-    middleware.enforce_limits = True
-
-    middleware2 = PlannedExecutionLimitMiddleware(run_limit=2, token_budget=0)
-    hard2 = middleware2.before_model({"run_model_call_count": 2, "messages": []}, None)
-    assert hard2 is not None
-    assert LIMIT_MARKER_MODEL_CALLS in hard2["messages"][0].content
-
-    assert middleware2.effective_run_limit == 2
-    assert not hasattr(middleware2, "grant_continue")
-
-    from apps.opspilot.metis.llm.middleware.planned_execution_limits import records_planned_model_calls
-
-    assert records_planned_model_calls(["prepare_conversation_skill_package"]) is False
-    assert records_planned_model_calls(["prepare_conversation_skill_package", "grep"]) is True
-    assert records_planned_model_calls([]) is True
-    middleware2.record_model_calls = False
-    assert middleware2.before_model({"run_model_call_count": 10, "messages": []}, None) is None
-    assert middleware2.after_model({"run_model_call_count": 10, "messages": []}, None) is None
-    middleware2.record_model_calls = True
-    assert middleware2.after_model({"run_model_call_count": 0, "messages": []}, None)["run_model_call_count"] == 1
-    middleware.record_model_calls = False
-    token_still_stops = middleware.before_model({"run_model_call_count": 0, "messages": []}, None)
-    assert LIMIT_MARKER_TOKEN_BUDGET in token_still_stops["messages"][0].content
+    assert middleware.before_model(state, None) is None
 
 
-def test_one_skill_invocation_counts_prepare_and_first_script_once():
-    """读技能、列目录、装依赖和第一次跑脚本是同一次技能调用。再跑脚本或改跑别的工具才再计一次。"""
-    from langchain_core.messages import AIMessage
+def test_planned_execution_continues_tool_calls_past_retired_model_call_limit(monkeypatch):
+    from langchain.agents import create_agent
+    from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 
-    from apps.opspilot.metis.llm.middleware.planned_execution_limits import PlannedExecutionLimitMiddleware
+    from apps.opspilot.metis.llm.chain.deepagent_assembly import DeepAgentAssemblyMixin
 
-    middleware = PlannedExecutionLimitMiddleware(run_limit=10, token_budget=0)
-    package = "7c223d18d4594d628da9b24ba29a8314"
+    class Model(FakeMessagesListChatModel):
+        def bind_tools(self, tools, **kwargs):
+            return self
 
-    def turn(state, name, args):
-        state = dict(state)
-        state["messages"] = [AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": name}])]
-        update = middleware.after_model(state, None) or {}
-        state.update(update)
-        return state
+    monkeypatch.setenv("OPSPILOT_DEEPAGENT_RUN_MODEL_CALL_LIMIT", "1")
+    monkeypatch.setenv("OPSPILOT_DEEPAGENT_MAX_TOKENS_BUDGET", "0")
+    tool = _tool("query_evidence")
+    calls = [AIMessage(content="", tool_calls=[{"name": tool.name, "args": {}, "id": str(index)}]) for index in range(12)]
+    model = Model(responses=[*calls, AIMessage(content="已汇总查询结果")])
+    node = SimpleNamespace(get_llm_client=lambda *args, **kwargs: model)
+    _, _, middleware, _ = DeepAgentAssemblyMixin._build_planned_execution_runtime_middleware(
+        node,
+        registered_tools=[tool],
+        active_tools=[tool],
+        always_visible=set(),
+        hidden_tools=set(),
+        skills_only_plan=False,
+        graph_request=SimpleNamespace(run_model_call_limit=2),
+        token_usage_accumulator=None,
+    )
+    agent = create_agent(model, tools=[tool], middleware=[middleware])
 
-    state = {"run_model_call_count": 0, "messages": []}
-    state = turn(state, "read_file", {"file_path": f"/skills/{package}/SKILL.md"})
-    state = turn(state, "execute", {"command": f"ls /skills/{package}"})
-    state = turn(state, "execute", {"command": f"python -m pip install -r /skills/{package}/requirements.txt"})
-    state = turn(state, "execute", {"command": f"python /skills/{package}/scripts/roll.py"})
-    assert state["run_model_call_count"] == 1
+    messages = agent.invoke({"messages": [HumanMessage(content="逐项核对证据并汇总")]}, config={"recursion_limit": 100})["messages"]
 
-    state = turn(state, "execute", {"command": f"python /skills/{package}/scripts/roll.py"})
-    assert state["run_model_call_count"] == 2
-
-    state = turn(state, "execute", {"command": "python /tmp/other.py"})
-    assert state["run_model_call_count"] == 3
-
-    probing = {"run_model_call_count": 0, "messages": []}
-    for _ in range(8):
-        probing = turn(probing, "execute", {"command": f"ls /skills/{package}"})
-    assert probing["run_model_call_count"] == 1
-    probing = turn(probing, "execute", {"command": f"ls /skills/{package}"})
-    assert probing["run_model_call_count"] == 2
+    assert [message.tool_call_id for message in messages if isinstance(message, ToolMessage)] == [str(index) for index in range(12)]
+    assert messages[-1].content == "已汇总查询结果"
 
 
 @pytest.mark.asyncio
@@ -1479,10 +1423,11 @@ async def test_planner_catalog_respects_char_budget():
     planner = ToolExecutionPlanner(llm, catalog_description_limit=48, catalog_char_budget=800)
     await planner.plan("查一下", tools)
     catalog = "\n".join(str(message.content) for message in llm.messages)
-    # 预算内不应接近旧版 61 工具 × 120 字那种近万字符目录
+    # 预算内不应接近旧版 61 工具 × 120 字那种近万字符目录。
+    # 常驻报时规则写在系统说明里，整段提示比纯目录大约一百字。
     assert "紧凑工具目录" in catalog
     assert catalog.count("- tool_") == 40
-    assert len(catalog) < 2500
+    assert len(catalog) < 2700
 
 
 @pytest.mark.asyncio
@@ -1578,6 +1523,39 @@ def test_is_context_size_error_detects_provider_messages():
     assert not is_context_size_error("connection refused")
 
 
+def test_upstream_error_distinguishes_model_and_tool_404():
+    import anthropic
+    import httpx
+    import openai
+
+    from apps.opspilot.metis.llm.agent.tool_execution_planner import ToolPlanningError, is_llm_upstream_error
+
+    response = httpx.Response(404, request=httpx.Request("POST", "https://llm.example/v1/messages"))
+    assert is_llm_upstream_error(openai.NotFoundError("not found", response=response, body=None))
+    assert is_llm_upstream_error(anthropic.NotFoundError("not found", response=response, body=None))
+    assert is_llm_upstream_error(openai.APITimeoutError(request=response.request))
+    assert not is_llm_upstream_error(RuntimeError("Deployment not found: HTTP 404"))
+    assert not is_llm_upstream_error(ToolPlanningError("工具返回 do_request_failed"))
+
+
+@pytest.mark.parametrize("transport_failure", [False, True])
+def test_compatible_model_request_failure_is_upstream(monkeypatch, transport_failure):
+    from apps.core.utils.safe_requests import SafeRequestsError
+    from apps.opspilot.metis.llm.agent.tool_execution_planner import is_llm_upstream_error
+    from apps.opspilot.metis.llm.common import anthropic_compatible_adapter as adapter
+
+    def post(*args, **kwargs):
+        if transport_failure:
+            raise SafeRequestsError("connection refused")
+        return SimpleNamespace(status_code=429, text="rate limited")
+
+    monkeypatch.setattr(adapter, "safe_post_llm_endpoint", post)
+    client = adapter.AnthropicCompatibleChatClient(model="m", api_key="k", api_base="https://llm.example")
+    with pytest.raises(ValueError, match="connection refused" if transport_failure else "rate limited") as caught:
+        client.invoke("hello")
+    assert is_llm_upstream_error(caught.value)
+
+
 def test_is_llm_upstream_error_detects_gateway_failures():
     from apps.opspilot.metis.llm.agent.tool_execution_planner import extract_llm_upstream_request_id, is_llm_upstream_error, llm_upstream_user_message
 
@@ -1597,8 +1575,13 @@ def test_is_llm_upstream_error_detects_gateway_failures():
     text = llm_upstream_user_message(gateway)
     assert text == ("upstream error: do request failed (request id: 202609051131219225871028268d9d61rWfvQV9)")
     assert "uvx" not in text
+    assert "上游请求失败" not in text
+    assert "InternalServerError" not in text
     assert is_llm_upstream_error(RateLimitError("rate limited"))
-    assert "上游请求失败" in llm_upstream_user_message(RateLimitError("rate limited"))
+    limited = llm_upstream_user_message(RateLimitError("rate limited"))
+    assert "上游请求失败" in limited
+    assert "rate limited" in limited
+    assert "Traceback" not in limited
     tpm = RateLimitError(
         "Error code: 429 - {'error': {'code': 'ModelAccountTpmRateLimitExceeded', "
         "'message': 'TPM (Tokens Per Minute) limit of the model deepseek-v4-flash is exceeded. "
@@ -1608,6 +1591,34 @@ def test_is_llm_upstream_error_detects_gateway_failures():
     assert not is_llm_upstream_error("connection refused")
     assert not is_llm_upstream_error("BadRequestError: request exceeds the available context size")
     assert not is_llm_upstream_error('{"error": "Pod not found", "code": 500}')
+
+    class APIConnectionError(Exception):
+        pass
+
+    fixed = "模型服务暂时不可用（上游请求失败），不是本地工具或沙箱命令被拦截。请稍后重试。"
+    connection = llm_upstream_user_message(APIConnectionError("Connection error."))
+    assert connection == f"{fixed}\nConnection error."
+
+    class Traced(Exception):
+        def __str__(self):
+            return (
+                'Connection error.\nTraceback (most recent call last):\n  File "openai/_base_client.py", line 1564, in request\n'
+                "    raise APIConnectionError(request=request) from err\n"
+            )
+
+    traced = llm_upstream_user_message(Traced())
+    assert "Connection error." in traced
+    assert "Traceback" not in traced
+    assert "line 1564" not in traced
+    assert "raise APIConnectionError" not in traced
+    long_body = "x" * 600
+    long_message = llm_upstream_user_message(long_body)
+    head, separator, tail = long_message.partition("\n")
+    assert separator == "\n"
+    assert head == fixed
+    assert tail == long_body[:500]
+    assert len(tail) == 500
+    assert llm_upstream_user_message("") == fixed
 
 
 def test_is_tool_result_failure_detects_json_error_payload():
@@ -2432,11 +2443,11 @@ def test_merge_replanned_pending_steps_skips_already_covered_followups():
             ToolExecutionStep(objective="检查存储", tools=["check_pvc_capacity", "list_kubernetes_events"]),
         ],
         [
-            ToolExecutionStep(objective="检查 PVC", tools=["check_pvc_capacity"]),
+            ToolExecutionStep(objective="检查存储", tools=["check_pvc_capacity"]),
             ToolExecutionStep(objective="评估业务影响", tools=["list_kubernetes_events"]),
         ],
     )
-    assert [step.tools for step in merged] == [["check_pvc_capacity", "list_kubernetes_events"]]
+    assert [step.objective for step in merged] == ["检查存储", "评估业务影响"]
 
 
 @pytest.mark.asyncio
@@ -2548,7 +2559,8 @@ async def test_empty_plan_names_skill_forces_runtime():
 def test_attachment_step_produced_file_requires_download_url():
     from langchain_core.messages import ToolMessage
 
-    from apps.opspilot.metis.llm.agent.tool_execution_planner import attachment_step_produced_file, looks_like_attachment_file_task
+    from apps.opspilot.metis.llm.agent.tool_execution_planner import attachment_step_produced_file
+    from apps.opspilot.metis.llm.tools.resident_builtins import looks_like_attachment_file_task
 
     prose = [AIMessage(content="已完成 v1.1 重新生成：主机磁盘资源_v1.1.docx")]
     skipped = [
@@ -2576,11 +2588,11 @@ def test_enforce_generate_attachment_file_injects_when_empty_plan():
     from apps.opspilot.metis.llm.agent.tool_execution_planner import (
         GENERATE_ATTACHMENT_FILE_TOOL_NAME,
         ToolExecutionPlan,
+        _ensure_forced_steps,
         collect_generated_attachment_filenames,
         conversation_has_generated_attachment,
-        enforce_generate_attachment_file,
-        looks_like_attachment_file_task,
     )
+    from apps.opspilot.metis.llm.tools.resident_builtins import forced_resident_steps, looks_like_attachment_file_task
 
     assert looks_like_attachment_file_task("RC 数据", "你是月报生成器，输出 .md 文件") is False
     assert looks_like_attachment_file_task("你好", "月报生成器") is False
@@ -2631,19 +2643,17 @@ def test_enforce_generate_attachment_file_injects_when_empty_plan():
     assert conversation_has_generated_attachment(example_history) is False
     assert collect_generated_attachment_filenames(example_history) == []
     assert collect_generated_attachment_filenames(prior_file) == ["报告.docx"]
-    revised = enforce_generate_attachment_file(
+    revised = _ensure_forced_steps(
         ToolExecutionPlan(goal="改报告", steps=[]),
-        {GENERATE_ATTACHMENT_FILE_TOOL_NAME},
-        user_message=revision,
-        conversation_messages=prior_file,
+        forced_resident_steps(revision, {GENERATE_ATTACHMENT_FILE_TOOL_NAME}, conversation_messages=prior_file),
+        max_steps=4,
     )
     assert revised.steps[0].tools == [GENERATE_ATTACHMENT_FILE_TOOL_NAME]
 
-    fixed = enforce_generate_attachment_file(
+    fixed = _ensure_forced_steps(
         ToolExecutionPlan(goal="写月报", steps=[]),
-        {GENERATE_ATTACHMENT_FILE_TOOL_NAME},
-        user_message="请把 2026-06 运维月报导出成 md 文件",
-        agent_system_prompt="你是助手",
+        forced_resident_steps("请把 2026-06 运维月报导出成 md 文件", {GENERATE_ATTACHMENT_FILE_TOOL_NAME}),
+        max_steps=4,
     )
     assert len(fixed.steps) == 1
     assert fixed.steps[0].tools == [GENERATE_ATTACHMENT_FILE_TOOL_NAME]

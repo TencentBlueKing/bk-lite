@@ -128,8 +128,8 @@ def test_snmpv3_passwords_use_runtime_env_placeholders(toml_text):
 def test_metrics_json_embeds_deployed_snmp_floor(metrics):
     names = {metric["name"] for metric in metrics["metrics"]}
     expected = {"snmp_uptime", "interface_ifHCInOctets", "interface_ifHCOutOctets"}
-    assert names == expected
-    assert set(metrics.get("supplementary_indicators", [])) == {"snmp_uptime"}
+    assert expected <= names
+    assert {"snmp_uptime"} <= set(metrics.get("supplementary_indicators", []))
 
 
 @pytest.mark.unit

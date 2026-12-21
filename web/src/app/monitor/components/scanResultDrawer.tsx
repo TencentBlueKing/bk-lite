@@ -19,6 +19,12 @@ interface ScanInstance {
   blocker?: { label?: string; code?: string };
 }
 
+function visibleInstanceName(row: ScanInstance) {
+  const name = String(row.instance_name || '').trim();
+  if (!name || name === row.instance_id) return '—';
+  return name;
+}
+
 const ScanResultDrawer: React.FC<{
   open: boolean;
   policy?: {
@@ -116,7 +122,7 @@ const ScanResultDrawer: React.FC<{
                 router.push(`/monitor/view?${params.toString()}`);
               }}
             >
-              {row.instance_name || row.instance_id} · {row.blocker?.label || '--'}
+              {visibleInstanceName(row)} · {row.blocker?.label || '--'}
             </Button>
           ))}
         </div>

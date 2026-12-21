@@ -17,7 +17,7 @@ from apps.node_mgmt.constants.collector import CollectorConstants
 from apps.node_mgmt.constants.controller import ControllerConstants
 from apps.node_mgmt.constants.installer import InstallerConstants
 from apps.node_mgmt.constants.node import NodeConstants
-from apps.node_mgmt.models import CollectorTask, ControllerTask, ControllerTaskNode, Node, NodeCollectorInstallStatus, PackageVersion
+from apps.node_mgmt.models import Collector, CollectorTask, ControllerTask, ControllerTaskNode, Node, NodeCollectorInstallStatus, PackageVersion
 from apps.node_mgmt.services.converge_slot import install_slot_key, release_converge_slot
 from apps.node_mgmt.services.installer import InstallerService
 from apps.node_mgmt.services.package import PackageService
@@ -44,7 +44,6 @@ from apps.node_mgmt.utils.step_tracker import (
     append_steps,
     build_step,
     clone_steps,
-    now_iso,
     update_last_running_step,
     update_latest_step_by_action,
 )
@@ -60,6 +59,10 @@ from nats_client.clients import subscribe_lines_sync
 CONTROLLER_INSTALL_TASK_TIMEOUT_SECONDS = InstallerConstants.CONTROLLER_INSTALL_TASK_TIMEOUT_SECONDS
 
 INSTALLER_EVENT_PREFIX = "BKINSTALL_EVENT "
+
+
+def _aware_now_iso() -> str:
+    return timezone.now().isoformat()
 
 
 def _parse_installer_events(output_text: str):
@@ -239,7 +242,7 @@ def _consume_installer_stream(node_obj, result_queue, stop_event, event_handler=
 
 def _add_steps(node_obj, step_items):
     result = node_obj.result or {}
-    append_steps(result, clone_steps(step_items, timestamp=now_iso()))
+    append_steps(result, clone_steps(step_items, timestamp=_aware_now_iso()))
     node_obj.result = result
     node_obj.save(update_fields=["result"])
 
@@ -298,7 +301,7 @@ def _add_step(node_obj, action, status, message, timestamp=None, details=None):
         action,
         status,
         message,
-        timestamp=timestamp or now_iso(),
+        timestamp=timestamp or _aware_now_iso(),
         details=details,
     )
     node_obj.result = result
@@ -311,7 +314,7 @@ def _build_step(action, status, message, timestamp=None, details=None):
         action,
         status,
         message,
-        timestamp=timestamp or now_iso(),
+        timestamp=timestamp or _aware_now_iso(),
         details=details,
     )
 
@@ -324,7 +327,7 @@ def _update_step_status(node_obj, status, message, details=None):
         status,
         message,
         details=details,
-        timestamp=now_iso(),
+        timestamp=_aware_now_iso(),
     ):
         node_obj.result = result
         node_obj.save(update_fields=["result"])
@@ -338,7 +341,7 @@ def _update_step_status_by_action(node_obj, action, status, message, details=Non
         status,
         message,
         details=details,
-        timestamp=now_iso(),
+        timestamp=_aware_now_iso(),
     ):
         node_obj.result = result
         node_obj.save(update_fields=["result"])
@@ -354,7 +357,7 @@ def _advance_step(node_obj, status, message, details=None, next_steps=None):
         message,
         details=details,
         next_steps=next_steps,
-        timestamp=now_iso(),
+        timestamp=_aware_now_iso(),
     )
     node_obj.result = result
     node_obj.save(update_fields=["result"])
@@ -362,7 +365,7 @@ def _advance_step(node_obj, status, message, details=None, next_steps=None):
 
 def _batch_add_step(nodes, action, status, message, timestamp=None, details=None):
     """批量为多个节点添加相同步骤并立即持久化"""
-    ts = timestamp or now_iso()
+    ts = timestamp or _aware_now_iso()
 
     for node_obj in nodes:
         result = node_obj.result or {}
@@ -372,7 +375,7 @@ def _batch_add_step(nodes, action, status, message, timestamp=None, details=None
 
 
 def _batch_advance_step(nodes, status, message, details=None, next_steps=None):
-    timestamp = now_iso()
+    timestamp = _aware_now_iso()
     for node_obj in nodes:
         result = node_obj.result or {}
         advance_step(
@@ -396,7 +399,7 @@ def _batch_update_step_status(nodes, status, message, details=None):
             status,
             message,
             details=details,
-            timestamp=now_iso(),
+            timestamp=_aware_now_iso(),
         ):
             node_obj.result = result
             node_obj.save(update_fields=["result"])
@@ -466,7 +469,7 @@ def _finalize_non_connectivity_running_steps(node_obj, message="Installer bootst
         return False
 
     updated = False
-    timestamp = now_iso()
+    timestamp = _aware_now_iso()
     for step in steps:
         if not isinstance(step, dict):
             continue
@@ -1725,7 +1728,88 @@ def _install_collector_inner(task_obj):
     task_obj.save()
 
 
+def _fail_collector_uninstall_node(node_obj, message):
+    _add_step(node_obj, "uninstall_collector", "error", message)
+    _save_node_result(node_obj, "error", message)
+
+
+def _run_collector_uninstall(task_id):
+    from apps.node_mgmt.services.collector_dispatch import (
+        REASON_CLEANUP_FAILED,
+        REASON_DELETE_FAILED,
+        REASON_NATS_EXECUTOR,
+        REASON_NOT_INSTALLED,
+        REASON_STOP_FAILED,
+        REASON_UNSAFE_PATH,
+        commit_collector_operation,
+        delete_package_command,
+        is_nats_executor,
+        present_node_ids,
+        release_collector_after_uninstall,
+        resolve_collector_package_path,
+    )
+
+    task_obj = CollectorTask.objects.filter(id=task_id).first()
+    if task_obj is None:
+        logger.warning("collector uninstall task missing, task_id=%s", task_id)
+        return
+    task_obj.status = "running"
+    task_obj.save(update_fields=["status"])
+    task_nodes = list(task_obj.collectortasknode_set.select_related("node"))
+    collector = Collector.objects.filter(id=task_obj.collector_id).first()
+    if collector is None or is_nats_executor(collector):
+        message = REASON_NATS_EXECUTOR if collector is not None else "采集器不存在"
+        for node_obj in task_nodes:
+            _fail_collector_uninstall_node(node_obj, message)
+        task_obj.status = "finished"
+        task_obj.save(update_fields=["status"])
+        return
+
+    present = present_node_ids([node_obj.node for node_obj in task_nodes], collector.id)
+    for node_obj in task_nodes:
+        node = node_obj.node
+        if node.id not in present:
+            _fail_collector_uninstall_node(node_obj, REASON_NOT_INSTALLED)
+            continue
+        stage = "stop"
+        try:
+            commit_collector_operation(node, collector, "stop_component")
+            package_path = resolve_collector_package_path(node.operating_system, collector.executable_path)
+            if package_path is None:
+                _fail_collector_uninstall_node(node_obj, REASON_UNSAFE_PATH)
+                continue
+            stage = "delete_package"
+            command, shell = delete_package_command(node.operating_system, package_path)
+            result = exec_command_to_local(node.id, command, shell=shell)
+            if isinstance(result, dict) and result.get("success") is False:
+                raise RuntimeError("delete failed")
+            stage = "cleanup"
+            release_collector_after_uninstall(node, collector)
+        except Exception as exc:
+            logger.warning(
+                "collector uninstall node failed, task_id=%s, node_id=%s, failed_stage=%s, error_type=%s",
+                task_id,
+                node.id,
+                stage,
+                type(exc).__name__,
+            )
+            message = REASON_CLEANUP_FAILED if stage == "cleanup" else REASON_DELETE_FAILED if stage == "delete_package" else REASON_STOP_FAILED
+            _fail_collector_uninstall_node(node_obj, message)
+            continue
+        _add_step(node_obj, "uninstall_collector", "success", "卸载成功")
+        _save_node_result(node_obj, "success", "卸载成功")
+    task_obj.status = "finished"
+    task_obj.save(update_fields=["status"])
+
+
 @shared_task
 def uninstall_collector(task_id):
     """卸载采集器"""
-    pass
+    try:
+        _run_collector_uninstall(task_id)
+    except Exception:
+        logger.exception(
+            "collector uninstall failed, task_id=%s, failed_stage=uninstall, error_type=Exception",
+            task_id,
+        )
+        CollectorTask.objects.filter(id=task_id).exclude(status="finished").update(status="error")

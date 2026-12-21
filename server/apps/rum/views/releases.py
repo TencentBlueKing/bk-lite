@@ -8,10 +8,12 @@ from rest_framework.throttling import SimpleRateThrottle
 from rest_framework.views import APIView
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.rum.operation_log import log_rum
 from apps.rum.services.control import ControlError
 from apps.rum.services.releases import ReleasesService
 from apps.rum.services.validation import ValidationError
 from apps.rum.views.http import actor_from_request, control_error_response
+from apps.system_mgmt.models.operation_log import OperationLog
 
 
 def _service() -> ReleasesService:
@@ -34,7 +36,17 @@ class RumReleaseViewSet(viewsets.ViewSet):
     @HasPermission("releases-Operate")
     def put_baseline(self, request, application=None):
         try:
-            return Response(_service().put_baseline(actor_from_request(request), application, request.data))
+            saved = _service().put_baseline(actor_from_request(request), application, request.data)
+            log_rum(
+                request,
+                OperationLog.ACTION_UPDATE,
+                "设置 RUM 发布基线",
+                target_type="rum_release",
+                target_id=application,
+                target_name=application,
+                detail={"application": application, "baselineRelease": request.data.get("baselineRelease")},
+            )
+            return Response(saved)
         except ValidationError as exc:
             return Response({"code": "invalid_argument", "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         except ControlError as exc:
@@ -69,7 +81,16 @@ class RumSourcemapView(APIView):
             "asset": request.data.get("asset"),
         }
         try:
-            return Response(_service().upload_sourcemap(actor_from_request(request), form, raw))
+            saved = _service().upload_sourcemap(actor_from_request(request), form, raw)
+            log_rum(
+                request,
+                OperationLog.ACTION_CREATE,
+                "上传 RUM sourcemap",
+                target_type="rum_sourcemap",
+                target_id=form.get("application"),
+                detail={"application": form.get("application"), "release": form.get("release"), "asset": form.get("asset")},
+            )
+            return Response(saved)
         except ValidationError as exc:
             return Response({"code": "invalid_argument", "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         except ControlError as exc:
@@ -80,7 +101,17 @@ class RumSourcemapCredentialRotateView(APIView):
     @HasPermission("releases-Operate")
     def post(self, request, application=None):
         try:
-            return Response(_service().rotate_credential(actor_from_request(request), application))
+            saved = _service().rotate_credential(actor_from_request(request), application)
+            log_rum(
+                request,
+                OperationLog.ACTION_EXECUTE,
+                "轮换 RUM sourcemap 凭据",
+                target_type="rum_application",
+                target_id=application,
+                target_name=application,
+                detail={"application": application},
+            )
+            return Response(saved)
         except ValidationError as exc:
             return Response({"code": "invalid_argument", "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         except ControlError as exc:

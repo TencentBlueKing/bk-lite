@@ -1,6 +1,8 @@
 """批量SSH操作工具"""
+
 import concurrent.futures
-from typing import Optional, Dict, Any, List
+from typing import Any, Dict, List, Optional
+
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
@@ -18,7 +20,7 @@ def batch_execute_commands(
     port: int = 22,
     timeout: int = 20,
     max_workers: int = 10,
-    config: RunnableConfig = None
+    config: RunnableConfig = None,
 ) -> Dict[str, Any]:
     """
     在多台服务器上批量执行相同的命令
@@ -102,13 +104,7 @@ def batch_execute_commands(
             )
             return host, result
         except Exception as e:
-            return host, {
-                'success': False,
-                'stdout': '',
-                'stderr': str(e),
-                'exit_code': -1,
-                'error': str(e)
-            }
+            return host, {"success": False, "stdout": "", "stderr": str(e), "exit_code": -1, "error": str(e)}
 
     # 并发执行
     with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
@@ -116,22 +112,24 @@ def batch_execute_commands(
 
         for future in concurrent.futures.as_completed(futures):
             host, result = future.result()
+            if isinstance(result, str):
+                return result
             results[host] = result
 
-            if result.get('success', False):
+            if result.get("success", False):
                 successful_hosts.append(host)
             else:
                 failed_hosts.append(host)
 
     return {
-        'total': len(hosts),
-        'success_count': len(successful_hosts),
-        'failed_count': len(failed_hosts),
-        'results': results,
-        'summary': {
-            'successful_hosts': successful_hosts,
-            'failed_hosts': failed_hosts,
-        }
+        "total": len(hosts),
+        "success_count": len(successful_hosts),
+        "failed_count": len(failed_hosts),
+        "results": results,
+        "summary": {
+            "successful_hosts": successful_hosts,
+            "failed_hosts": failed_hosts,
+        },
     }
 
 
@@ -145,7 +143,7 @@ def batch_upload_files(
     private_key_path: Optional[str] = None,
     port: int = 22,
     max_workers: int = 10,
-    config: RunnableConfig = None
+    config: RunnableConfig = None,
 ) -> Dict[str, Any]:
     """
     批量上传文件到多台服务器
@@ -210,10 +208,7 @@ def batch_upload_files(
             )
             return host, result
         except Exception as e:
-            return host, {
-                'success': False,
-                'error': str(e)
-            }
+            return host, {"success": False, "error": str(e)}
 
     # 并发上传
     with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
@@ -221,22 +216,24 @@ def batch_upload_files(
 
         for future in concurrent.futures.as_completed(futures):
             host, result = future.result()
+            if isinstance(result, str):
+                return result
             results[host] = result
 
-            if result.get('success', False):
+            if result.get("success", False):
                 successful_hosts.append(host)
             else:
                 failed_hosts.append(host)
 
     return {
-        'total': len(hosts),
-        'success_count': len(successful_hosts),
-        'failed_count': len(failed_hosts),
-        'results': results,
-        'summary': {
-            'successful_hosts': successful_hosts,
-            'failed_hosts': failed_hosts,
-        }
+        "total": len(hosts),
+        "success_count": len(successful_hosts),
+        "failed_count": len(failed_hosts),
+        "results": results,
+        "summary": {
+            "successful_hosts": successful_hosts,
+            "failed_hosts": failed_hosts,
+        },
     }
 
 
@@ -249,7 +246,7 @@ def check_hosts_availability(
     port: int = 22,
     timeout: int = 10,
     max_workers: int = 20,
-    config: RunnableConfig = None
+    config: RunnableConfig = None,
 ) -> Dict[str, Any]:
     """
     批量检查SSH主机连接状态
@@ -307,10 +304,7 @@ def check_hosts_availability(
             )
             return host, result
         except Exception as e:
-            return host, {
-                'success': False,
-                'error': str(e)
-            }
+            return host, {"success": False, "error": str(e)}
 
     # 并发检查
     with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
@@ -318,18 +312,20 @@ def check_hosts_availability(
 
         for future in concurrent.futures.as_completed(futures):
             host, result = future.result()
+            if isinstance(result, str):
+                return result
             details[host] = result
 
-            if result.get('success', False):
+            if result.get("success", False):
                 available_hosts.append(host)
             else:
                 unavailable_hosts.append(host)
 
     return {
-        'total': len(hosts),
-        'available_count': len(available_hosts),
-        'unavailable_count': len(unavailable_hosts),
-        'available_hosts': available_hosts,
-        'unavailable_hosts': unavailable_hosts,
-        'details': details,
+        "total": len(hosts),
+        "available_count": len(available_hosts),
+        "unavailable_count": len(unavailable_hosts),
+        "available_hosts": available_hosts,
+        "unavailable_hosts": unavailable_hosts,
+        "details": details,
     }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from itertools import takewhile
 from typing import Any
 
@@ -19,7 +20,9 @@ from apps.opspilot.metis.llm.common.job_target_choice import (
     OTHER_JOB_TARGET,
     inventory_targets,
     job_target_node_type,
+    selected_job_targets,
     target_choice,
+    target_display_label,
     target_label,
     targets_of_node_type,
 )
@@ -90,8 +93,8 @@ def guard_rejection(call: Any, configurable: dict[str, Any], messages=None) -> s
         owner
         and isinstance(selected_target, dict)
         and selected_target.get("owner") == owner
-        and question_type in {"single_select", "confirm"}
-        and target_choice(question, question_type, options, [selected_target])
+        and question_type in {"single_select", "multi_select", "confirm"}
+        and target_choice(question, question_type, options, selected_job_targets(selected_target))
     ):
         return "用户已选定本次作业目标。请使用已选目标继续准备作业。"
     node_type = job_target_node_type(configurable)
@@ -148,6 +151,48 @@ def _remove_job_followup_state(evidence):
             evidence[index] = message.model_copy(update={"artifact": artifact})
 
 
+def _format_job_target_choice(question: str, question_type: str, target_options: dict) -> tuple[str, str]:
+    if question_type == "confirm":
+        return question, question_type
+    sources = [target["source"] for target in target_options.values()]
+    if len(set(sources)) < len(sources):
+        return question + " 可选同一来源的多个节点，也可回复序号（如 1、2）。", "multi_select"
+    return question, "single_select"
+
+
+def _apply_job_target_display(request, target_options):
+    if not target_options:
+        return
+    options = request["options"]
+    for option in options:
+        target = target_options.get(option["key"])
+        if target:
+            reference = target_label(target)
+            label = target_display_label(target)
+            option["label"] = option["label"].replace(reference, label)
+            identifier = f"{target['source']}:{target['id']}"
+            title = request["title"].replace(reference, label)
+            request["title"] = title.replace(f"({identifier})", "").replace(f"（{identifier}）", "").strip()
+    counts = Counter(option["label"] for option in options)
+    for number, option in enumerate(options, start=1):
+        if option["key"] in target_options and counts[option["label"]] > 1:
+            option["label"] = f"{option['label']}（选项 {number}）"
+
+
+def _approval_metadata(request_payload, confirmation_id, owner, result):
+    marker = {"id": confirmation_id, "choice_id": request_payload["choice_id"], "owner": owner}
+    artifact = result.artifact if result is not None and isinstance(result.artifact, dict) else {}
+    tool_marker = artifact.get("job_confirmation") or {}
+    timeout = tool_marker.get("timeout")
+    if type(timeout) is int and timeout > 0:
+        marker["recovery_allowed"] = True
+    if isinstance(artifact.get("job_followup_state"), dict):
+        marker["followup_state"] = artifact["job_followup_state"]
+    if labels := tool_marker.get("job_targets"):
+        request_payload["job_targets"] = labels
+    return marker
+
+
 def finalize_user_choice(
     *,
     question: str,
@@ -179,6 +224,7 @@ def finalize_user_choice(
     evidence = collect_evidence_messages(messages)
     owner = job_confirmation_owner(configurable.get("caller_identity"))
     selection = None
+    target_options = {}
     free_text = question_type == "text"
     targets = _job_targets(configurable, evidence) if target_candidates is None else target_candidates
     requested_targets = (existing_result.artifact or {}).get("job_target_options") if existing_result else None
@@ -211,6 +257,7 @@ def finalize_user_choice(
         if selection:
             question, question_type, options, target_options = selection
             visible_text = ""
+            question, question_type = _format_job_target_choice(question, question_type, target_options)
     request_payload = build_choice_request(
         question=question,
         question_type=question_type,
@@ -219,6 +266,8 @@ def finalize_user_choice(
         node_id=node_id,
         description=description,
     )
+    _apply_job_target_display(request_payload, target_options)
+    question = request_payload["title"]
     question_text = str(visible_text or "").strip() or format_choice_text(question, question_type, request_payload["options"])
     resource_summary = configurable.get(CHOICE_RESOURCE_SUMMARY)
     if kind == KIND_USER_CHOICE and not job_confirmation_id and not skill_package_draft and isinstance(resource_summary, str) and resource_summary:
@@ -252,7 +301,12 @@ def finalize_user_choice(
     if isinstance(skill_package_draft, dict):
         pending_payload["skill_package_draft"] = {**skill_package_draft, "choice_id": request_payload["choice_id"]}
     if selection:
-        pending_payload["job_target_choice"] = {"owner": owner, "options": target_options, "free_text": free_text}
+        pending_payload["job_target_choice"] = {
+            "owner": owner,
+            "options": target_options,
+            "free_text": free_text,
+            "multiple": request_payload["multiple"],
+        }
     elif other_job_target:
         pending_payload["job_target_choice"] = {"owner": owner, "options": {}, "free_text": True}
     elif configurable.get("_selected_job_target"):
@@ -265,20 +319,7 @@ def finalize_user_choice(
     ):
         pending_payload["job_target_inventory"] = {"owner": owner, "targets": targets}
     if job_confirmation_id:
-        marker = {
-            "id": job_confirmation_id,
-            "choice_id": request_payload["choice_id"],
-            "owner": job_confirmation_owner(configurable.get("caller_identity")),
-        }
-        if existing_result is not None and isinstance(existing_result.artifact, dict):
-            tool_marker = existing_result.artifact.get("job_confirmation")
-            timeout = tool_marker.get("timeout") if isinstance(tool_marker, dict) else None
-            if type(timeout) is int and timeout > 0:
-                marker["recovery_allowed"] = True
-            followup_state = existing_result.artifact.get("job_followup_state")
-            if isinstance(followup_state, dict):
-                marker["followup_state"] = followup_state
-        pending_payload["job_confirmation"] = marker
+        pending_payload["job_confirmation"] = _approval_metadata(request_payload, job_confirmation_id, owner, existing_result)
     elif existing_result is not None and not selection:
         pending_payload["tool_input_call_id"] = existing_result.tool_call_id
     extra = getattr(configurable.get("graph_request"), "extra_config", None)

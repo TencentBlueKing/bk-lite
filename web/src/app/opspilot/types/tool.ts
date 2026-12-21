@@ -5,6 +5,9 @@ export interface ToolVariable {
   description?: string;
   type?: string;
   isRequired?: boolean;
+  credential_source?: string;
+  credential_id?: string;
+  credential_name?: string;
 }
 
 /** MCP 工具定义 */
@@ -22,6 +25,9 @@ export interface ToolParams {
   enable_auth: boolean;
   auth_token: string;
   transport?: string;
+  credential_source?: string;
+  credential_id?: string;
+  credential_name?: string;
 }
 
 /** 工具创建/更新请求参数 */
@@ -78,6 +84,9 @@ export interface SelectTool {
   systemTags?: string[];
   userTags?: string[];
   kwargs?: ToolVariable[];
+  credential_source?: string;
+  credential_id?: string;
+  credential_name?: string;
   /** false 表示外部 MCP；缺省或 true 表示内置工具 */
   isBuildIn?: boolean;
 }

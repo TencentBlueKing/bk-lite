@@ -370,6 +370,7 @@ channel:
     title_enterprise_wechat_bot: 企微机器人只发送正文，标题不会出现在消息里，传空字符串即可。
     title_feishu_bot: 飞书卡片标题。留空时渠道侧显示为「通知」。
     title_dingtalk_bot: 钉钉 markdown 标题。留空时渠道侧显示为「通知」。
+    title_teams_bot: Teams Adaptive Card 标题。留空时不生成标题块。
     title_custom_webhook: 自定义 Webhook 不使用标题，传空字符串即可。
     title_sms: 短信不使用标题。云模板变量放在 template_params。可以传空字符串。
     title_voice: 语音不使用标题。云模板变量放在 template_params。可以传空字符串。
@@ -380,6 +381,7 @@ channel:
     content_enterprise_wechat_bot: 企微机器人 markdown 正文。接收人名会追加在正文后面。
     content_feishu_bot: 飞书卡片 markdown 正文。接收人名会追加在正文后面。
     content_dingtalk_bot: 钉钉 markdown 正文。接收人名会追加在正文后面。
+    content_teams_bot: Teams Adaptive Card 正文。接收人不会追加到消息里。
     # format() 把 {{{{content}}}} 还原成字面量 {{content}}
     content_custom_webhook: '通知正文，会替换该渠道模板中的 {{{{content}}}}。接收人名会追加在正文后面。'
     content_sms: 短信不使用正文。云模板变量放在 template_params。接口仍要求本字段非空，可传任意占位文字。

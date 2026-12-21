@@ -221,12 +221,18 @@ const CHANNEL_OPTIONS = [
   { value: 'platform' },
   { value: 'web_chat' },
   { value: 'embedded_chat' },
-  { value: 'enterprise_wechat' },
   { value: 'enterprise_wechat_aibot' },
   { value: 'dingtalk' },
   { value: 'feishu' },
   { value: 'wechat_official' },
 ];
+
+const channelTypeSelectOptions = (currentType?: string) => {
+  if (currentType && !CHANNEL_OPTIONS.some((option) => option.value === currentType)) {
+    return [...CHANNEL_OPTIONS, { value: currentType }];
+  }
+  return CHANNEL_OPTIONS;
+};
 
 const CHANNEL_META: Record<string, { icon: string; color: string }> = {
   platform: { icon: 'jiqiren3', color: 'cyan' },
@@ -866,7 +872,7 @@ const SkillChannelPage: React.FC = () => {
           pagination={false}
           columns={columns}
           dataSource={loading ? SKELETON_ROWS : filteredChannels}
-          scroll={{ y: 'calc(100vh - 430px)' }}
+          scroll={{ y: 'calc(100vh - 411px)' }}
           locale={{
             emptyText: loading ? null : isFilterActive ? (
               <div className="py-8">
@@ -939,7 +945,7 @@ const SkillChannelPage: React.FC = () => {
                   <span>{channelTypeLabel(t, String(option.value))}</span>
                 </div>
               )}
-              options={CHANNEL_OPTIONS.map((o) => ({
+              options={channelTypeSelectOptions(editing?.channel_type).map((o) => ({
                 value: o.value,
                 label: channelTypeLabel(t, o.value),
               }))}

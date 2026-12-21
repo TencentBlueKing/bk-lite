@@ -2,10 +2,12 @@
 # and HKAA OCP v4.5.1 samples. app + groupBy must match metricsWithLabel.
 #
 # Collection is a compressed official set, not the 778-row catalog:
-# 1. Excel Alarm Items pink rows (33) — must-monitor via active-alarm gauges
+# 1. Excel Alarm Items pink rows (33) plus XCE five (backup + standby tenant)
+#    — must-monitor via active-alarm gauges, except NTP
 # 2. Excel Realtime Metrics — official dashboard set, all valued in the zip
 # 3. Zip-valued resource gauges that back those pink alarms or the existing
 #    display/policy cards (CPU/mem/disk, assigned %, NTP, IO queue, JVM)
+# 4. XCE standby tenant timeseries (delay seconds, restore status code)
 
 from __future__ import annotations
 
@@ -100,6 +102,23 @@ RECOMMENDED_ALARMS: tuple[tuple[str, str, str, str, str], ...] = (
     ("obproxy_cannot_connected", "OBProxy无法连接", "Cannot connect to OBProxy", "OceanBase Proxy", "critical"),
     ("obproxy_core_dump", "OBProxy server Core Dump", "OBProxy server Core Dump", "OceanBase Proxy", "error"),
     ("ssl_certificate_is_expired", "SSL 证书过期告警", "SSL Certificate expired alarm", "OceanBase OCP", "critical"),
+    ("base_backup_fail", "数据备份任务失败", "data backup task fail", "OceanBase Tenant", "error"),
+    ("inc_backup_delay", "日志备份延迟", "log backup latency", "OceanBase Tenant", "error"),
+    (
+        "base_backup_too_long_time_no_one_success_task",
+        "数据备份较长时间没有成功的备份",
+        "data backup no successful tasks for too long time",
+        "OceanBase Tenant",
+        "error",
+    ),
+    (
+        "standby_tenant_sync_delay_too_long",
+        "备租户同步延迟超出配置",
+        "Standby tenant synchronization latency exceeds configured recovery delay",
+        "OceanBase Tenant",
+        "warning",
+    ),
+    ("standby_tenant_sync_status_error", "备租户同步状态异常", "Standby tenant sync status error", "OceanBase Tenant", "warning"),
 )
 
 RECOMMENDED_ALARM_TYPES: tuple[str, ...] = tuple(item[0] for item in RECOMMENDED_ALARMS)
@@ -173,6 +192,8 @@ PRIORITY_METRICS: dict[str, frozenset[str]] = {
             "ob_tenant_disk_used_percentage",
             "ob_tenant_log_disk_used_percentage",
             "memstore_percent",
+            "standby_tenant_delay_seconds",
+            "standby_tenant_restore_status_code",
         }
     ),
     "HOST": frozenset(

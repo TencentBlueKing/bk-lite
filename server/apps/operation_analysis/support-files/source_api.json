@@ -16,21 +16,24 @@
         "type": "string",
         "value": "",
         "alias_name": "日志查询语句",
-        "filterType": "params"
+        "filterType": "params",
+        "required": true
       },
       {
         "name": "time_range",
         "type": "timeRange",
         "value": 10080,
         "alias_name": "时间范围",
-        "filterType": "params"
+        "filterType": "params",
+        "required": true
       },
       {
         "name": "field",
         "type": "string",
         "value": "",
         "alias_name": "要统计的字段",
-        "filterType": "params"
+        "filterType": "params",
+        "required": true
       },
       {
         "name": "fields_limit",
@@ -67,7 +70,8 @@
         "type": "timeRange",
         "value": 10080,
         "alias_name": "时间范围",
-        "filterType": "filter"
+        "filterType": "filter",
+        "required": true
       },
       {
         "name": "organization",
@@ -100,7 +104,8 @@
         "type": "timeRange",
         "value": 10080,
         "alias_name": "时间范围",
-        "filterType": "filter"
+        "filterType": "filter",
+        "required": true
       },
       {
         "name": "organization",
@@ -135,14 +140,16 @@
         "type": "string",
         "value": "",
         "alias_name": "查询语句",
-        "filterType": "params"
+        "filterType": "params",
+        "required": true
       },
       {
         "name": "time_range",
         "type": "timeRange",
         "value": 10080,
         "alias_name": "时间范围",
-        "filterType": "fixed"
+        "filterType": "fixed",
+        "required": true
       },
       {
         "name": "limit",
@@ -393,6 +400,7 @@
         "value": [],
         "alias_name": "主机",
         "filterType": "filter",
+        "required": true,
         "inputConfig": {
           "control": "select",
           "multiple": true,
@@ -485,7 +493,8 @@
         "type": "timeRange",
         "value": 10080,
         "alias_name": "时间范围",
-        "filterType": "filter"
+        "filterType": "filter",
+        "required": true
       }
     ],
     "field_schema": []
@@ -725,6 +734,7 @@
         "value": [],
         "alias_name": "进程",
         "filterType": "filter",
+        "required": true,
         "inputConfig": {
           "control": "select",
           "multiple": true,
@@ -1025,7 +1035,8 @@
         "type": "string",
         "value": "",
         "alias_name": "实例ID列表",
-        "filterType": "params"
+        "filterType": "params",
+        "required": true
       }
     ]
   },
@@ -1107,7 +1118,8 @@
         "type": "timeRange",
         "value": 10080,
         "alias_name": "时间范围",
-        "filterType": "filter"
+        "filterType": "filter",
+        "required": true
       }
     ],
     "field_schema": []
@@ -1626,7 +1638,8 @@
         "type": "string",
         "value": "",
         "alias_name": "实例UUID列表",
-        "filterType": "params"
+        "filterType": "params",
+        "required": true
       }
     ],
     "field_schema": [
@@ -1668,7 +1681,8 @@
         "type": "timeRange",
         "value": 10080,
         "alias_name": "时间范围",
-        "filterType": "filter"
+        "filterType": "filter",
+        "required": true
       },
       {
         "name": "model_id",
@@ -1821,6 +1835,7 @@
         "value": "",
         "alias_name": "机房",
         "filterType": "filter",
+        "required": true,
         "inputConfig": {
           "control": "select",
           "optionsSource": {
@@ -1870,6 +1885,7 @@
         "value": "",
         "alias_name": "机房",
         "filterType": "filter",
+        "required": true,
         "inputConfig": {
           "control": "select",
           "optionsSource": {
@@ -1998,6 +2014,7 @@
         "value": "",
         "alias_name": "机房",
         "filterType": "filter",
+        "required": true,
         "inputConfig": {
           "control": "select",
           "optionsSource": {
@@ -2326,6 +2343,7 @@
         "value": [],
         "alias_name": "设备",
         "filterType": "filter",
+        "required": true,
         "inputConfig": {
           "control": "select",
           "multiple": true,
@@ -2382,7 +2400,8 @@
         "type": "timeRange",
         "value": 10080,
         "alias_name": "时间范围",
-        "filterType": "filter"
+        "filterType": "filter",
+        "required": true
       }
     ],
     "field_schema": []
@@ -2409,6 +2428,7 @@
         "value": [],
         "alias_name": "设备",
         "filterType": "filter",
+        "required": true,
         "inputConfig": {
           "control": "select",
           "multiple": true,
@@ -2501,7 +2521,8 @@
         "type": "timeRange",
         "value": 10080,
         "alias_name": "时间范围",
-        "filterType": "filter"
+        "filterType": "filter",
+        "required": true
       },
       {
         "name": "limit",
@@ -2658,6 +2679,7 @@
         "value": [],
         "alias_name": "应用系统",
         "filterType": "filter",
+        "required": true,
         "inputConfig": {
           "control": "select",
           "multiple": true,
@@ -3033,7 +3055,7 @@
         "value": [],
         "alias_name": "模型分类",
         "filterType": "params",
-        "required": true,
+        "required": false,
         "inputConfig": {
           "control": "select",
           "multiple": true,
@@ -3599,6 +3621,7 @@
         "value": [],
         "alias_name": "分类",
         "filterType": "params",
+        "required": true,
         "desc": "要列出对象的分类。不传则返回空。"
       }
     ],
@@ -6571,6 +6594,39 @@
         }
       },
       {
+        "name": "title",
+        "type": "string",
+        "value": "",
+        "alias_name": "告警名称",
+        "filterType": "params",
+        "desc": "不填则不过滤。不区分大小写，包含匹配告警名称；事件查询匹配事件标题。",
+        "inputConfig": {
+          "control": "input"
+        }
+      },
+      {
+        "name": "resource_name",
+        "type": "string",
+        "value": "",
+        "alias_name": "告警对象",
+        "filterType": "params",
+        "desc": "不填则不过滤。不区分大小写，包含匹配告警对象。",
+        "inputConfig": {
+          "control": "input"
+        }
+      },
+      {
+        "name": "content",
+        "type": "string",
+        "value": "",
+        "alias_name": "告警内容",
+        "filterType": "params",
+        "desc": "不填则不过滤。不区分大小写，包含匹配告警内容；事件查询匹配事件描述。",
+        "inputConfig": {
+          "control": "input"
+        }
+      },
+      {
         "name": "time_field",
         "type": "string",
         "value": "",
@@ -6960,6 +7016,39 @@
         }
       },
       {
+        "name": "title",
+        "type": "string",
+        "value": "",
+        "alias_name": "告警名称",
+        "filterType": "params",
+        "desc": "不填则不过滤。不区分大小写，包含匹配告警名称；事件查询匹配事件标题。",
+        "inputConfig": {
+          "control": "input"
+        }
+      },
+      {
+        "name": "resource_name",
+        "type": "string",
+        "value": "",
+        "alias_name": "告警对象",
+        "filterType": "params",
+        "desc": "不填则不过滤。不区分大小写，包含匹配告警对象。",
+        "inputConfig": {
+          "control": "input"
+        }
+      },
+      {
+        "name": "content",
+        "type": "string",
+        "value": "",
+        "alias_name": "告警内容",
+        "filterType": "params",
+        "desc": "不填则不过滤。不区分大小写，包含匹配告警内容；事件查询匹配事件描述。",
+        "inputConfig": {
+          "control": "input"
+        }
+      },
+      {
         "name": "time_field",
         "type": "string",
         "value": "",
@@ -7172,6 +7261,39 @@
               }
             ]
           }
+        }
+      },
+      {
+        "name": "title",
+        "type": "string",
+        "value": "",
+        "alias_name": "告警名称",
+        "filterType": "params",
+        "desc": "不填则不过滤。不区分大小写，包含匹配告警名称；事件查询匹配事件标题。",
+        "inputConfig": {
+          "control": "input"
+        }
+      },
+      {
+        "name": "resource_name",
+        "type": "string",
+        "value": "",
+        "alias_name": "告警对象",
+        "filterType": "params",
+        "desc": "不填则不过滤。不区分大小写，包含匹配告警对象。",
+        "inputConfig": {
+          "control": "input"
+        }
+      },
+      {
+        "name": "content",
+        "type": "string",
+        "value": "",
+        "alias_name": "告警内容",
+        "filterType": "params",
+        "desc": "不填则不过滤。不区分大小写，包含匹配告警内容；事件查询匹配事件描述。",
+        "inputConfig": {
+          "control": "input"
         }
       },
       {

@@ -54,7 +54,9 @@ def test_ai_assistant_preserves_published_portable_configuration():
     for field in TEMPLATE_CONFIG_FIELDS:
         assert getattr(assistant, field) == published[field]
     assert assistant.tools == published["tools"]
-    assert assistant.run_model_call_limit == 100 and assistant.temperature == 1.0
+    assert "run_model_call_limit" not in published
+    assert "run_model_call_limit" not in TEMPLATE_CONFIG_FIELDS
+    assert assistant.temperature == 1.0
     assert assistant.guide.endswith("[列出当前活跃告警][CMDB有哪些资产未被监控]")
 
 

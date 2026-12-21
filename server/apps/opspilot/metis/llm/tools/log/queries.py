@@ -10,6 +10,18 @@ from apps.opspilot.metis.llm.tools.search_terms import SEARCH_NOTE, resolve_sear
 from apps.opspilot.metis.llm.tools.user_clock import parse_user_wall_time, timezone_name_from_config
 
 _TIME_FORMAT_ERROR = "start 和 end 要是时间，例如 2026-10-22 14:28:00 或 2026-10-22T06:28:00Z。没写时区时按当前用户时区理解。"
+_LOG_SEARCH_LIMIT_MAX = 100
+_LOG_SEARCH_LIMIT_DEFAULT = 10
+
+
+def _log_search_limit(limit: Any) -> int:
+    try:
+        number = int(limit)
+    except (TypeError, ValueError):
+        return _LOG_SEARCH_LIMIT_DEFAULT
+    if number < 1:
+        return _LOG_SEARCH_LIMIT_DEFAULT
+    return min(number, _LOG_SEARCH_LIMIT_MAX)
 
 
 def _resolve_log_time_range(
@@ -50,6 +62,7 @@ def log_list_groups(
         "start 和 end 必须成对出现。没写时区时按当前用户时区理解，例如 2026-10-22 14:28:00；"
         "写了 Z 或 ±HH:MM 则按该偏移。两者都省略时默认近 24 小时。"
         "可选日志分组。不要自己拼接关键字，不要手写查询语句，也不要因为空结果换词重搜。"
+        "单次最多 100 条，默认 10。"
         "参数错误是调用失败，不是没有日志；按错误改正后再查。成功且结果为空才是没有命中。"
     )
 )
@@ -68,7 +81,7 @@ def log_search_structured(
     query_data = {
         "keywords": terms,
         "time_range": time_range,
-        "limit": limit,
+        "limit": _log_search_limit(limit),
         "log_group_ids": log_group_ids or [],
     }
     result = call_log_rpc("search_structured", config, query_data=query_data)
@@ -80,7 +93,9 @@ def log_search_structured(
 
 @tool(
     description=(
-        "日志检索：在日志中心执行原生 LogsQL 查询。" "start 和 end 必须成对出现。没写时区时按当前用户时区理解，例如 2026-10-22 14:28:00；" "写了 Z 或 ±HH:MM 则按该偏移。两者都省略时默认近 24 小时。权限仍按调用方日志分组过滤。"
+        "日志检索：在日志中心执行原生 LogsQL 查询。单次最多 100 条，默认 10。"
+        "start 和 end 必须成对出现。没写时区时按当前用户时区理解，例如 2026-10-22 14:28:00；"
+        "写了 Z 或 ±HH:MM 则按该偏移。两者都省略时默认近 24 小时。权限仍按调用方日志分组过滤。"
     )
 )
 def log_search_raw(
@@ -99,7 +114,7 @@ def log_search_raw(
     query_data = {
         "query": query,
         "time_range": time_range,
-        "limit": limit,
+        "limit": _log_search_limit(limit),
         "log_group_ids": log_group_ids or [],
     }
     return call_log_rpc("search_structured", config, query_data=query_data)

@@ -1,6 +1,7 @@
 """脚本参数服务 / 执行端参数注入单元测试"""
 
 import shlex
+import subprocess
 
 import pytest
 from rest_framework import serializers
@@ -8,6 +9,7 @@ from rest_framework import serializers
 from apps.job_mgmt.constants import ScriptType
 from apps.job_mgmt.services.script_execution_runner import ScriptExecutionRunner
 from apps.job_mgmt.services.script_params_service import ScriptParamsService
+from apps.job_mgmt.services.shell_utils import build_heredoc_command
 
 
 class FakeScript:
@@ -44,6 +46,17 @@ class TestMergeScriptWithParams:
         assert merged.startswith("set -- a '' c\n")
         assert merged.endswith("echo $2")
         assert shlex.split(merged.split("\n", 1)[0][len("set -- ") :]) == ["a", "", "c"]
+
+    def test_shell_keeps_multiline_arguments_through_the_ssh_wrapper(self):
+        values = ["first line\n__SCRIPT__\nlast line\n", "", "before\r\nafter"]
+        args = ScriptParamsService.params_to_string([{"value": value} for value in values])
+        merged = _merge(args, ScriptType.SHELL, 'printf "%s\\0" "$@"')
+        normalized = ScriptExecutionRunner.normalize_script_line_endings(merged, ScriptType.SHELL)
+        wrapped = build_heredoc_command("sh", normalized)
+
+        result = subprocess.run(["sh", "-c", wrapped], capture_output=True, timeout=5, check=True)
+
+        assert result.stdout == ("\0".join(values) + "\0").encode()
 
     def test_python_injects_sys_argv(self):
         merged = _merge("a '' c", ScriptType.PYTHON, "import sys; print(sys.argv)")

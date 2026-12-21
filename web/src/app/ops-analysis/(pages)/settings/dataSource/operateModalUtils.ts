@@ -17,6 +17,7 @@ import {
   isBindableDataSourceParamType,
 } from "@/app/ops-analysis/utils/dataSourceParamContract";
 import { migrateParamItemsFromStringList } from "@/app/ops-analysis/utils/stringParamMultipleMigrate";
+import { missingRequiredParams } from "@/app/ops-analysis/utils/requiredParams";
 
 export const SOURCE_TYPE_NATS: DataSourceSourceType = "nats";
 export const SOURCE_TYPE_MYSQL: DataSourceSourceType = "mysql";
@@ -228,7 +229,11 @@ export function normalizePrometheusTimeRange(
     return [start.toISOString(), end.toISOString()];
   }
   if (Array.isArray(value) && value.length === 2) {
-    return value.map(String) as string[];
+    return value.map((part) =>
+      typeof part === "number" && Number.isFinite(new Date(part).getTime())
+        ? new Date(part).toISOString()
+        : String(part),
+    );
   }
   return undefined;
 }
@@ -336,11 +341,12 @@ export const validateParams = (
   const validParams = currentParams.filter(
     (param) => param.name && param.name.trim(),
   );
-  const hasEmptyFixedValue = validParams.some((param) => {
-    if (param.filterType !== "fixed" || param.type === "dateRange") return false;
-    const value = param.value;
-    return value === "" || value === null || value === undefined;
-  });
+  const fixedParams = validParams.filter((param) => param.filterType === "fixed");
+  const missingFixedParams = missingRequiredParams(
+    fixedParams,
+    Object.fromEntries(fixedParams.map(({ name, value }) => [name, value])),
+  );
+  const hasEmptyFixedValue = missingFixedParams.length > 0;
 
   const sourceType = options?.sourceType;
   const restrictsDeclaredParams = isRestrictedDeclaredParamSource(sourceType);
@@ -371,6 +377,7 @@ export const validateParams = (
     invalidNameIds,
     hasTooManyRanges,
     hasConditionFilter,
+    missingFixedParams,
     hasEmptyFixedValue,
     isValid:
       duplicateNames.length === 0 &&
@@ -428,7 +435,7 @@ export const normalizeParams = (params: ParamItem[]) =>
       type: param.type,
       filterType: param.filterType,
       value: param.value,
-      required: param.required,
+      ...(param.required !== undefined && { required: param.required }),
     }));
 
 export const resolvePreviewParams = (

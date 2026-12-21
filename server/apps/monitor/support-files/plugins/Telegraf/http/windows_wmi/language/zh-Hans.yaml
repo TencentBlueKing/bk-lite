@@ -43,7 +43,7 @@ monitor_object_metric:
     disk_used_percent:
       name: 磁盘使用率
       desc: 表示磁盘已使用空间占总容量的比例，是磁盘容量监控的核心指标。
-    processes_running:
+    processes_total:
       name: 进程总数
       desc: Windows 进程表中的进程总数量，不是 Linux 运行队列长度。
     windows_service_state:

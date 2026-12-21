@@ -14,7 +14,7 @@ from apps.node_mgmt.constants.controller import ControllerConstants
 from apps.node_mgmt.models import Collector, Node
 from apps.node_mgmt.models.action import CollectorActionTask, CollectorActionTaskNode
 from apps.node_mgmt.models.cloud_region import CloudRegion
-from apps.node_mgmt.models.sidecar import Action, ChildConfig, CollectorConfiguration, NodeOrganization
+from apps.node_mgmt.models.sidecar import Action, ChildConfig, CollectorConfiguration, CollectorDispatchHold, NodeOrganization
 from apps.node_mgmt.services.node import NodeService
 
 
@@ -620,6 +620,8 @@ def test_batch_operate_no_nodes_raises():
 @pytest.mark.django_db
 def test_batch_operate_stop_creates_task_and_actions(setup):
     region, collector, node = setup
+    node.status = {"collectors": [{"collector_id": collector.id, "status": 0}]}
+    node.save(update_fields=["status"])
     with patch("apps.node_mgmt.services.node.timeout_collector_action_task.apply_async") as apply_mock:
         task_id = NodeService.batch_operate_node_collector([node.id], collector.id, "stop", created_by="tester")
     apply_mock.assert_called_once()
@@ -634,11 +636,14 @@ def test_batch_operate_stop_creates_task_and_actions(setup):
     tn = CollectorActionTaskNode.objects.get(task=task, node=node)
     assert tn.status == "running"
     assert tn.result["overall_status"] == "running"
+    assert not CollectorDispatchHold.objects.filter(node=node, collector=collector).exists()
 
 
 @pytest.mark.django_db
-def test_batch_operate_start_creates_default_config(setup):
+def test_batch_operate_start_component_creates_default_config(setup):
     region, collector, node = setup
+    node.status = {"collectors": [{"collector_id": collector.id, "status": 3}]}
+    node.save(update_fields=["status"])
     collector.default_config = {"nats": "key = value"}
     collector.save()
     with patch("apps.node_mgmt.services.node.timeout_collector_action_task.apply_async"), patch(
@@ -646,7 +651,12 @@ def test_batch_operate_start_creates_default_config(setup):
         return_value={"SIDECAR_INPUT_MODE": "nats"},
     ):
         NodeService.batch_operate_node_collector([node.id], collector.id, "start")
-    # 为没有配置的节点创建了默认配置
+    assert not CollectorConfiguration.objects.filter(collector=collector, nodes=node).exists()
+    with patch("apps.node_mgmt.services.node.timeout_collector_action_task.apply_async"), patch(
+        "apps.node_mgmt.services.node.Sidecar.get_cloud_region_envconfig",
+        return_value={"SIDECAR_INPUT_MODE": "nats"},
+    ):
+        NodeService.batch_operate_node_collector([node.id], collector.id, "start_component")
     assert CollectorConfiguration.objects.filter(collector=collector, nodes=node).exists()
 
 

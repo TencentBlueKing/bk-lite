@@ -149,6 +149,7 @@ def test_update_model_attr_missing_and_protected():
 
 
 def test_update_model_attr_writes_fields(monkeypatch):
+    monkeypatch.setattr("apps.cmdb.services.model.guard_attr_change_against_unique_rules", lambda *args, **kwargs: None)
     attrs = (
         '[{"attr_id":"cpu","attr_type":"str","attr_group":"old","attr_name":"旧",' '"is_required":false,"editable":true,"option":[],"user_prompt":""}]'
     )
@@ -219,6 +220,7 @@ def test_search_model_filters_hidden_and_permissions():
     assert {m["model_id"] for m in all_models} == {"host", "hidden", "bare"}
 
 
+@pytest.mark.django_db
 def test_delete_model_calls_batch_delete_and_invalidates_cache(monkeypatch):
     graph = _Graph()
     graph.batch_delete_entity = MagicMock()

@@ -8,10 +8,19 @@ import { useTranslation } from '@/utils/i18n';
 import ToolConnectionStatusTag from '@/app/opspilot/components/opspilot-tool-editor/tool-connection-status-tag';
 import { ToolVariable } from '@/app/opspilot/types/tool';
 import { useSkillApi } from '@/app/opspilot/api/skill';
+import {
+  accountChoicePatch,
+  blankSlotFields,
+  incompleteVaultSlot,
+  readSlotFields,
+  sealConnectionRecord,
+  type SlotFields,
+} from '@/app/opspilot/utils/toolCredentialSlots';
+import { ConnectionAccountFields, useConnectionTargetLock } from './toolCredentialPicker';
 
 export type OracleTestStatus = 'untested' | 'success' | 'failed';
 
-export interface OracleInstanceFormValue {
+export interface OracleInstanceFormValue extends SlotFields {
   id: string;
   name: string;
   host: string;
@@ -30,7 +39,7 @@ const AUTO_NAME_PREFIX = 'Oracle - ';
 const createId = () => `oracle-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
 const getDefaultInstance = (name: string): OracleInstanceFormValue => ({
-  id: createId(), name, host: '', port: 1521, service_name: '', user: '', password: '', nls_lang: '', testStatus: 'untested',
+  id: createId(), name, host: '', port: 1521, service_name: '', user: '', password: '', nls_lang: '', ...blankSlotFields(), testStatus: 'untested',
 });
 
 const getNextName = (instances: OracleInstanceFormValue[]) => {
@@ -57,20 +66,21 @@ export const parseOracleToolConfig = (kwargs: ToolVariable[] = []): OracleInstan
     return parsed.map((item, i) => ({
       id: String(item.id || `oracle-${i + 1}`), name: String(item.name || `${AUTO_NAME_PREFIX}${i + 1}`),
       host: String(item.host || ''), port: parseInt10(item.port, 1521), service_name: String(item.service_name || ''),
-      user: String(item.user || ''), password: String(item.password || ''), nls_lang: String(item.nls_lang || ''), testStatus: 'untested',
+      user: String(item.user || ''), password: String(item.password || ''), nls_lang: String(item.nls_lang || ''), ...readSlotFields(item), testStatus: 'untested',
     }));
   }
   const hasLegacy = ['host', 'port', 'service_name', 'user', 'password'].some((k) => map.has(k));
   if (hasLegacy) {
     return [{ id: 'oracle-1', name: 'Oracle - 1', host: String(map.get('host') || ''), port: parseInt10(map.get('port'), 1521),
       service_name: String(map.get('service_name') || ''), user: String(map.get('user') || ''),
-      password: String(map.get('password') || ''), nls_lang: String(map.get('nls_lang') || ''), testStatus: 'untested' }];
+      password: String(map.get('password') || ''), nls_lang: String(map.get('nls_lang') || ''),
+      ...readSlotFields(Object.fromEntries(map) as Record<string, unknown>), testStatus: 'untested' }];
   }
   return [getDefaultInstance('Oracle - 1')];
 };
 
 const serializeOracleToolConfig = (instances: OracleInstanceFormValue[]): ToolVariable[] => {
-  const normalized = instances.map((inst) => { const c = { ...inst } as Partial<OracleInstanceFormValue>; delete c.testStatus; return c; });
+  const normalized = instances.map((inst) => sealConnectionRecord('oracle', inst));
   return [{ key: INSTANCES_KEY, value: JSON.stringify(normalized) }, { key: DEFAULT_INSTANCE_ID_KEY, value: normalized[0]?.id || '' }];
 };
 
@@ -88,6 +98,10 @@ const OracleToolEditor = forwardRef<OracleToolEditorHandle, OracleToolEditorProp
   const [selectedId, setSelectedId] = useState<string | null>(() => parseOracleToolConfig(initialKwargs)[0]?.id ?? null);
   const [testing, setTesting] = useState(false);
   const selectedInstance = instances.find((inst) => inst.id === selectedId) ?? null;
+  const { locked, report } = useConnectionTargetLock(selectedId);
+  const applyPatch = (id: string, patch: Partial<OracleInstanceFormValue>) => {
+    setInstances((prev) => prev.map((inst) => (inst.id === id ? { ...inst, ...patch, testStatus: 'untested' } : inst)));
+  };
 
   const listRef = useRef<HTMLDivElement>(null);
   const prevLengthRef = useRef(instances.length);
@@ -103,6 +117,10 @@ const OracleToolEditor = forwardRef<OracleToolEditorHandle, OracleToolEditorProp
       if (trimmedNames.length !== instances.length) { message.error(t('tool.oracle.instanceNameRequired')); return false; }
       if (new Set(trimmedNames).size !== trimmedNames.length) { message.error(t('tool.oracle.duplicateInstanceName')); return false; }
       if (instances.some((inst) => !inst.host.trim())) { message.error(t('tool.oracle.hostRequired')); return false; }
+      if (instances.some((inst) => incompleteVaultSlot('oracle', inst))) {
+        message.error(t('tool.credential.required', '请选择凭据'));
+        return false;
+      }
       const trimmed = instances.map((inst) => ({ ...inst, name: inst.name.trim(), host: inst.host.trim() }));
       onSave(serializeOracleToolConfig(trimmed));
       return true;
@@ -120,8 +138,7 @@ const OracleToolEditor = forwardRef<OracleToolEditorHandle, OracleToolEditorProp
     if (!selectedInstance) return;
     setTesting(true);
     try {
-      const payload = { ...selectedInstance } as Partial<OracleInstanceFormValue>; delete payload.testStatus;
-      await testOracleConnection(payload as Omit<OracleInstanceFormValue, 'testStatus'>);
+      await testOracleConnection(sealConnectionRecord('oracle', selectedInstance) as Omit<OracleInstanceFormValue, 'testStatus'>);
       message.success(t('tool.oracle.status.success'));
       setInstances((p) => p.map((inst) => (inst.id === selectedInstance.id ? { ...inst, testStatus: 'success' } : inst)));
     } catch {
@@ -172,27 +189,36 @@ const OracleToolEditor = forwardRef<OracleToolEditorHandle, OracleToolEditorProp
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.oracle.host')}</div>
-                <Input value={selectedInstance.host} onChange={(e) => handleChange(selectedInstance.id, 'host', e.target.value)} placeholder={t('tool.oracle.hostPlaceholder')} />
+                <Input disabled={locked} value={selectedInstance.host} onChange={(e) => handleChange(selectedInstance.id, 'host', e.target.value)} placeholder={t('tool.oracle.hostPlaceholder')} />
               </div>
               <div>
                 <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.oracle.port')}</div>
-                <InputNumber style={{ width: '100%' }} value={selectedInstance.port} min={1} max={65535} onChange={(v) => handleChange(selectedInstance.id, 'port', v ?? 1521)} placeholder="1521" />
+                <InputNumber disabled={locked} style={{ width: '100%' }} value={selectedInstance.port} min={1} max={65535} onChange={(v) => handleChange(selectedInstance.id, 'port', v ?? 1521)} placeholder="1521" />
               </div>
             </div>
             <div>
               <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.oracle.serviceName')}</div>
-              <Input value={selectedInstance.service_name} onChange={(e) => handleChange(selectedInstance.id, 'service_name', e.target.value)} placeholder={t('tool.oracle.serviceNamePlaceholder')} />
+              <Input disabled={locked} value={selectedInstance.service_name} onChange={(e) => handleChange(selectedInstance.id, 'service_name', e.target.value)} placeholder={t('tool.oracle.serviceNamePlaceholder')} />
             </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.oracle.user')}</div>
-                <Input value={selectedInstance.user} onChange={(e) => handleChange(selectedInstance.id, 'user', e.target.value)} placeholder={t('tool.oracle.userPlaceholder')} />
+            <ConnectionAccountFields
+              tool="oracle"
+              source={selectedInstance.credential_source}
+              credentialId={selectedInstance.credential_id}
+              credentialName={selectedInstance.credential_name}
+              onChoice={(choice) => applyPatch(selectedInstance.id, accountChoicePatch('oracle', choice) as Partial<OracleInstanceFormValue>)}
+              onUnavailable={(value) => report('account', value)}
+            >
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.oracle.user')}</div>
+                  <Input value={selectedInstance.user} onChange={(e) => handleChange(selectedInstance.id, 'user', e.target.value)} placeholder={t('tool.oracle.userPlaceholder')} />
+                </div>
+                <div>
+                  <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.oracle.password')}</div>
+                  <Input.Password value={selectedInstance.password} onChange={(e) => handleChange(selectedInstance.id, 'password', e.target.value)} placeholder={t('tool.oracle.passwordPlaceholder')} />
+                </div>
               </div>
-              <div>
-                <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.oracle.password')}</div>
-                <Input.Password value={selectedInstance.password} onChange={(e) => handleChange(selectedInstance.id, 'password', e.target.value)} placeholder={t('tool.oracle.passwordPlaceholder')} />
-              </div>
-            </div>
+            </ConnectionAccountFields>
             <div>
               <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.oracle.nlsLang')}</div>
               <Input value={selectedInstance.nls_lang} onChange={(e) => handleChange(selectedInstance.id, 'nls_lang', e.target.value)} placeholder="AMERICAN_AMERICA.AL32UTF8" />

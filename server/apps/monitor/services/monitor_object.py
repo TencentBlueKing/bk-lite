@@ -1,4 +1,5 @@
 import hashlib
+import math
 import re
 import time
 import uuid
@@ -20,7 +21,16 @@ from apps.monitor.services.list_asset_ip import present_list_asset_ips
 from apps.monitor.tasks.grouping_rule import sync_instance_and_group
 from apps.monitor.utils.alert_name_variables import summary_facts_with_model_ip
 from apps.monitor.utils.dimension import parse_instance_id
-from apps.monitor.utils.display_fields_metrics import display_field_key, extract_field_bindings, extract_metric_bindings
+from apps.monitor.utils.display_fields_metrics import (
+    DISPLAY_SPARK_ATTR,
+    DISPLAY_SPARK_MAX_POINTS,
+    DISPLAY_SPARK_STEP,
+    DISPLAY_SPARK_TIMEOUT_SECONDS,
+    DISPLAY_SPARK_WINDOW_SECONDS,
+    display_field_key,
+    extract_field_bindings,
+    extract_metric_bindings,
+)
 from apps.monitor.utils.instance import list_reporting_status
 from apps.monitor.utils.last_sample import LAST_SAMPLE_LOOKBACK, last_sample_unix_seconds
 from apps.monitor.utils.victoriametrics_api import VictoriaMetricsAPI
@@ -163,7 +173,7 @@ class MonitorObjectService:
             return {}
 
     @staticmethod
-    def _safe_fill_display_metrics(monitor_object_id, obj_metric_map, result, skip_out_keys=None):
+    def _safe_fill_display_metrics(monitor_object_id, obj_metric_map, result, skip_out_keys=None, include_spark=False):
         """展示指标不可用不应阻断实例身份与基础事实列表。"""
         try:
             MonitorObjectService._fill_display_metrics(
@@ -171,12 +181,13 @@ class MonitorObjectService:
                 obj_metric_map,
                 result,
                 skip_out_keys=skip_out_keys,
+                include_spark=include_spark,
             )
         except Exception:
             logger.exception("回填监控实例展示指标失败，列表将保留基础事实")
 
     @staticmethod
-    def fill_display_metrics_for_instance_ids(monitor_object_id, instance_ids):
+    def fill_display_metrics_for_instance_ids(monitor_object_id, instance_ids, *, include_spark=False):
         """只回填展示指标，不走列表身份/状态/排序主路径。"""
         if not instance_ids:
             return []
@@ -184,7 +195,12 @@ class MonitorObjectService:
         if not obj_metric_map:
             raise BaseAppException("Monitor object does not exist")
         result = [{"instance_id": instance_id} for instance_id in instance_ids]
-        MonitorObjectService._safe_fill_display_metrics(monitor_object_id, obj_metric_map, result)
+        MonitorObjectService._safe_fill_display_metrics(
+            monitor_object_id,
+            obj_metric_map,
+            result,
+            include_spark=include_spark,
+        )
         return result
 
     @staticmethod
@@ -425,8 +441,8 @@ class MonitorObjectService:
         return dict(count=count, results=result)
 
     @staticmethod
-    def _query_metric_values(metric_obj, target_instances):
-        """对 target_instances 跑该指标的 VM 查询,返回 {instance_id: value}。"""
+    def _scoped_metric_query(metric_obj, target_instances):
+        """按目标实例拼出与即时展示值相同的 PromQL。"""
         target_ids = [parse_instance_id(inst["instance_id"]) for inst in target_instances]
         query_parts = []
         for i, key in enumerate(metric_obj.instance_id_keys):
@@ -440,7 +456,12 @@ class MonitorObjectService:
         query = metric_obj.query.replace("__$labels__", f"{', '.join(query_parts)}")
         from apps.monitor.utils.script_series_isolation import isolate_metric_query
 
-        query = isolate_metric_query(query, metric_obj)
+        return isolate_metric_query(query, metric_obj)
+
+    @staticmethod
+    def _query_metric_values(metric_obj, target_instances):
+        """对 target_instances 跑该指标的 VM 查询,返回 {instance_id: value}。"""
+        query = MonitorObjectService._scoped_metric_query(metric_obj, target_instances)
         vm_api = VictoriaMetricsAPI()
         metrics = vm_api.query(query)
         metric_results = metrics.get("data", {}).get("result", [])
@@ -674,7 +695,101 @@ class MonitorObjectService:
                     instance_plugin_map.setdefault(inst["instance_id"], set()).add(plugin_name)
 
     @staticmethod
-    def _fill_display_metrics(monitor_object_id, obj_metric_map, result, skip_out_keys=None):
+    def _is_enum_display_metric(metric_obj):
+        return (getattr(metric_obj, "data_type", "") or "").lower() == "enum"
+
+    @staticmethod
+    def _spark_points_from_samples(samples):
+        """丢掉非有限点，只留最近若干个，不补平线。"""
+        points = []
+        for sample in samples or []:
+            if not isinstance(sample, (list, tuple)) or len(sample) < 2:
+                continue
+            try:
+                timestamp = float(sample[0])
+                value = float(sample[1])
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(timestamp) or not math.isfinite(value):
+                continue
+            points.append({"time": int(timestamp), "value": value})
+        if len(points) > DISPLAY_SPARK_MAX_POINTS:
+            points = points[-DISPLAY_SPARK_MAX_POINTS:]
+        return points
+
+    @staticmethod
+    def _query_metric_sparks(metric_obj, target_instances):
+        """同一条展示指标的近 15 分钟序列。多序列时沿用即时值的挑选规则，不改当前值。"""
+        if not target_instances:
+            return {}
+        query = MonitorObjectService._scoped_metric_query(metric_obj, target_instances)
+        end = int(time.time())
+        start = end - DISPLAY_SPARK_WINDOW_SECONDS
+        payload = VictoriaMetricsAPI().query_range(
+            query,
+            start,
+            end,
+            step=DISPLAY_SPARK_STEP,
+            timeout=DISPLAY_SPARK_TIMEOUT_SECONDS,
+        )
+        if not isinstance(payload, dict):
+            return {}
+        series_list = (payload.get("data") or {}).get("result") or []
+        target_instance_ids = {inst["instance_id"] for inst in target_instances}
+        selected = {}
+        for series in series_list:
+            labels = series.get("metric") or {}
+            instance_id = MonitorObjectService._resolve_vm_result_instance_id(metric_obj, labels, target_instance_ids)
+            points = MonitorObjectService._spark_points_from_samples(series.get("values"))
+            if not points:
+                continue
+            last = points[-1]
+            current = selected.get(instance_id)
+            # 数值列的瞬时查询不取 timestamp，多序列时留下较大的值。趋势跟着这条规则，
+            # 不改用更晚的采样，避免迷你图和格子里的当前值来自不同拨测节点。
+            if MonitorObjectService._should_replace_display_metric_value(
+                None if current is None else {"value": current["value"], "sample_time": None},
+                last["value"],
+                None,
+            ):
+                selected[instance_id] = {"points": points, "value": last["value"]}
+        return {instance_id: item["points"] for instance_id, item in selected.items()}
+
+    @staticmethod
+    def _attach_display_sparks(monitor_object_id, groups):
+        """区间查询失败只让该指标没有 spark，瞬时值已经写在行上。"""
+        for items in groups.values():
+            numeric_items = [item for item in items if not MonitorObjectService._is_enum_display_metric(item[2])]
+            if not numeric_items:
+                continue
+            union = {}
+            for _, _, _, eligible in numeric_items:
+                for inst in eligible:
+                    union[inst["instance_id"]] = inst
+            if not union:
+                continue
+            metric_obj = numeric_items[0][2]
+            metric_name = getattr(metric_obj, "name", "") or numeric_items[0][1]
+            try:
+                spark_map = MonitorObjectService._query_metric_sparks(metric_obj, list(union.values()))
+            except Exception as exc:
+                logger.warning(
+                    "event=display_metric_spark_failed failed_stage=%s error_type=%s monitor_object_id=%s metric=%s",
+                    "query_range",
+                    type(exc).__name__,
+                    monitor_object_id,
+                    metric_name,
+                )
+                continue
+            for plugin_name, bound_metric, _, eligible in numeric_items:
+                side_key = f"{DISPLAY_SPARK_ATTR}{display_field_key(plugin_name, bound_metric)}"
+                for instance in eligible:
+                    points = spark_map.get(instance["instance_id"])
+                    if points:
+                        instance[side_key] = points
+
+    @staticmethod
+    def _fill_display_metrics(monitor_object_id, obj_metric_map, result, skip_out_keys=None, include_spark=False):
         """按 display_fields 的 (plugin, metric) 绑定回填展示指标值。
 
         - 回填 key 用复合 key ``<plugin>::<metric>``(见 display_field_key),避免不同插件的同名
@@ -686,6 +801,7 @@ class MonitorObjectService:
         - 兼容:绑定缺 plugin(遗留配置)时按指标名匹配、不做隔离、用裸指标名回填;display_fields
           为空时退回 supplementary_indicators(裸指标名,不区分插件)。
         - ``skip_out_keys``: 排序阶段已写入的 out_key，本页补数时跳过同列重复 VM 查询。
+        - ``include_spark``: 为真时给非枚举展示列补最近 15 分钟序列。未收到则不查区间。
         """
         skip_out_keys = set(skip_out_keys or ())
         display_fields = obj_metric_map.get("display_fields", [])
@@ -774,6 +890,9 @@ class MonitorObjectService:
                 out_key = display_field_key(plugin_name, metric_name)
                 for instance in eligible:
                     instance[out_key] = value_map.get(instance["instance_id"])
+
+        if include_spark:
+            MonitorObjectService._attach_display_sparks(monitor_object_id, groups)
 
         for binding in field_bindings:
             plugin_name, metric_name, field = binding["plugin"], binding["metric"], binding["field"]

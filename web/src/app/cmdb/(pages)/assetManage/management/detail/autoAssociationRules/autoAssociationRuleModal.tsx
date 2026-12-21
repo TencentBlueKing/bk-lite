@@ -1,15 +1,24 @@
 'use client';
 
 import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { Button, Form, Modal, Select, Space, Switch, Tag, Tooltip } from 'antd';
+import { Button, Form, Input, Modal, Select, Space, Switch, Tag, Tooltip, message } from 'antd';
 import { QuestionCircleOutlined } from '@ant-design/icons';
 import type {
   AttrFieldType,
   AutoAssociationRuleFormAssociationItem,
+  AutoAssociationRuleMatchPair,
   AutoAssociationRulePayload,
   ModelAutoAssociationRuleItem,
 } from '@/app/cmdb/types/assetManage';
 import { useTranslation } from '@/utils/i18n';
+import {
+  getAssociationDestAttrType,
+  hydrateAutoAssociationFormFields,
+  isAutoAssociationAttrSelectable,
+  normalizeAutoRelationTagKey,
+  pairAutoAssociationFields,
+  toAssociationMatchPairs,
+} from '@/app/cmdb/utils/autoAssociationTagMatch';
 
 const LONG_TOOLTIP_OVERLAY_STYLE = {
   maxWidth: 'min(520px, calc(100vw - 48px))',
@@ -41,10 +50,7 @@ interface FormValues {
   target_field_ids: string[];
 }
 
-interface MatchPairFormItem {
-  src_field_id?: string;
-  dst_field_id?: string;
-}
+const associationPairKey = (srcFieldId: string, dstFieldId: string) => `${srcFieldId}|${dstFieldId}`;
 
 const AutoAssociationRuleModal = forwardRef<AutoAssociationRuleModalRef, Props>(({ onSubmit }, ref) => {
   const { t } = useTranslation();
@@ -56,6 +62,7 @@ const AutoAssociationRuleModal = forwardRef<AutoAssociationRuleModalRef, Props>(
   const [associations, setAssociations] = useState<AutoAssociationRuleFormAssociationItem[]>([]);
   const [currentModelAttrs, setCurrentModelAttrs] = useState<AttrFieldType[]>([]);
   const [allModelAttrsMap, setAllModelAttrsMap] = useState<Record<string, AttrFieldType[]>>({});
+  const [tagKeys, setTagKeys] = useState<Record<string, string>>({});
   const previousAssociationIdRef = useRef<string | undefined>(undefined);
 
   useImperativeHandle(ref, () => ({
@@ -71,19 +78,22 @@ const AutoAssociationRuleModal = forwardRef<AutoAssociationRuleModalRef, Props>(
       const initialRule = config.rule?.auto_relation_rule;
       const initialAssociation = config.associations.find((item) => item.model_asst_id === initialModelAsstId);
       previousAssociationIdRef.current = initialModelAsstId;
+      const initialTagKeys: Record<string, string> = {};
+      (initialRule?.match_pairs || []).forEach((pair) => {
+        if (pair.dst_tag_key) {
+          initialTagKeys[associationPairKey(pair.src_field_id, pair.dst_field_id)] = pair.dst_tag_key;
+        }
+      });
+      setTagKeys(initialTagKeys);
+      const hydratedFields = hydrateAutoAssociationFormFields(
+        initialRule?.match_pairs || [],
+        initialAssociation?.current_side || 'src',
+      );
       form.setFieldsValue({
         model_asst_id: initialModelAsstId,
         enabled: initialRule?.enabled ?? true,
-        source_field_ids: initialRule?.match_pairs?.length
-          ? initialRule.match_pairs.map((pair) => (
-            initialAssociation?.current_side === 'dst' ? pair.dst_field_id : pair.src_field_id
-          ))
-          : [],
-        target_field_ids: initialRule?.match_pairs?.length
-          ? initialRule.match_pairs.map((pair) => (
-            initialAssociation?.current_side === 'dst' ? pair.src_field_id : pair.dst_field_id
-          ))
-          : [],
+        source_field_ids: hydratedFields.sourceFieldIds,
+        target_field_ids: hydratedFields.targetFieldIds,
       });
     },
   }));
@@ -91,11 +101,10 @@ const AutoAssociationRuleModal = forwardRef<AutoAssociationRuleModalRef, Props>(
   useEffect(() => {
     if (!visible) {
       previousAssociationIdRef.current = undefined;
+      setTagKeys({});
       form.resetFields();
     }
   }, [visible, form]);
-
-  const unsupportedAttrTypes = useMemo(() => new Set(['enum', 'tag', 'table', 'organization', 'user']), []);
 
   const selectedModelAsstId = Form.useWatch('model_asst_id', form);
   const selectedSourceFieldIds = (Form.useWatch('source_field_ids', form) || []) as string[];
@@ -105,6 +114,9 @@ const AutoAssociationRuleModal = forwardRef<AutoAssociationRuleModalRef, Props>(
     () => associations.find((item) => item.model_asst_id === selectedModelAsstId),
     [associations, selectedModelAsstId],
   );
+  const currentSide = selectedAssociation?.current_side || 'src';
+  const leftFieldRole = currentSide === 'dst' ? 'assocDst' : 'assocSrc';
+  const rightFieldRole = currentSide === 'dst' ? 'assocSrc' : 'assocDst';
 
   const associationOptions = useMemo(() => {
     return associations.map((item) => ({
@@ -150,29 +162,50 @@ const AutoAssociationRuleModal = forwardRef<AutoAssociationRuleModalRef, Props>(
     return new Set(
       selectedTargetAttrs
         .map((field) => String(field.attr_type || ''))
-        .filter((attrType) => attrType && !unsupportedAttrTypes.has(attrType)),
+        .filter((attrType) => isAutoAssociationAttrSelectable(attrType, rightFieldRole)),
     );
-  }, [selectedTargetAttrs, unsupportedAttrTypes]);
+  }, [rightFieldRole, selectedTargetAttrs]);
 
   const srcFieldOptions = useMemo(() => {
+    const rightHasStr = selectableTargetTypes.has('str');
+    const rightHasTag = selectableTargetTypes.has('tag');
     return currentModelAttrs
       .filter((field) => {
         const attrType = String(field.attr_type || '');
-        return attrType && !unsupportedAttrTypes.has(attrType) && selectableTargetTypes.has(attrType);
+        if (!isAutoAssociationAttrSelectable(attrType, leftFieldRole)) {
+          return false;
+        }
+        if (attrType === 'tag') {
+          return rightHasStr;
+        }
+        if (attrType === 'str' && rightHasTag) {
+          return true;
+        }
+        return selectableTargetTypes.has(attrType);
       })
       .map((field) => ({
         label: `${field.attr_name} (${field.attr_id})`,
         value: field.attr_id,
       }));
-  }, [currentModelAttrs, selectableTargetTypes, unsupportedAttrTypes]);
+  }, [currentModelAttrs, leftFieldRole, selectableTargetTypes]);
 
   const targetFieldOptions = useMemo(() => {
+    const selectedSourceHasStr = selectedSourceFieldIds.some(
+      (fieldId) => currentFieldTypeMap.get(fieldId) === 'str',
+    );
     const allowedTypes = new Set<string>();
 
     selectedSourceFieldIds.forEach((fieldId) => {
       const attrType = currentFieldTypeMap.get(fieldId);
-      if (attrType) {
-        allowedTypes.add(attrType);
+      if (!attrType) {
+        return;
+      }
+      allowedTypes.add(attrType);
+      if (attrType === 'str') {
+        allowedTypes.add('tag');
+      }
+      if (attrType === 'tag') {
+        allowedTypes.add('str');
       }
     });
 
@@ -180,14 +213,19 @@ const AutoAssociationRuleModal = forwardRef<AutoAssociationRuleModalRef, Props>(
     return selectedTargetAttrs
       .filter((field) => {
         const attrType = String(field.attr_type || '');
-        return attrType && !unsupportedAttrTypes.has(attrType);
+        if (!isAutoAssociationAttrSelectable(attrType, rightFieldRole)) {
+          return false;
+        }
+        if (attrType === 'tag' && !selectedSourceHasStr) {
+          return false;
+        }
+        return filterByType.has(attrType);
       })
-      .filter((field) => filterByType.has(String(field.attr_type || '')))
       .map((field) => ({
         label: `${field.attr_name} (${field.attr_id})`,
         value: field.attr_id,
       }));
-  }, [currentFieldTypeMap, selectableTargetTypes, selectedSourceFieldIds, selectedTargetAttrs, unsupportedAttrTypes]);
+  }, [currentFieldTypeMap, rightFieldRole, selectableTargetTypes, selectedSourceFieldIds, selectedTargetAttrs]);
 
   useEffect(() => {
     if (!visible || !selectedModelAsstId) {
@@ -199,99 +237,69 @@ const AutoAssociationRuleModal = forwardRef<AutoAssociationRuleModalRef, Props>(
         source_field_ids: [],
         target_field_ids: [],
       });
+      setTagKeys({});
     }
 
     previousAssociationIdRef.current = selectedModelAsstId;
   }, [form, selectedModelAsstId, visible]);
 
-  const getMatchPairState = (sourceFieldIds: string[] = [], targetFieldIds: string[] = []) => {
-    const sourceByType = sourceFieldIds.reduce<Record<string, string[]>>((acc, fieldId) => {
-      const attrType = currentFieldTypeMap.get(fieldId);
-      if (!attrType) {
-        return acc;
-      }
-      if (!acc[attrType]) {
-        acc[attrType] = [];
-      }
-      acc[attrType].push(fieldId);
-      return acc;
-    }, {});
-
-    const targetByType = targetFieldIds.reduce<Record<string, string[]>>((acc, fieldId) => {
-      const attrType = targetFieldTypeMap.get(fieldId);
-      if (!attrType) {
-        return acc;
-      }
-      if (!acc[attrType]) {
-        acc[attrType] = [];
-      }
-      acc[attrType].push(fieldId);
-      return acc;
-    }, {});
-
-    const allTypes = Array.from(new Set([...Object.keys(sourceByType), ...Object.keys(targetByType)]));
-    const hasTypeCountMismatch = allTypes.some(
-      (attrType) => (sourceByType[attrType]?.length || 0) !== (targetByType[attrType]?.length || 0),
-    );
-
-    if (hasTypeCountMismatch) {
-      return {
-        hasTypeCountMismatch,
-        pairs: [] as MatchPairFormItem[],
-      };
-    }
-
-    const targetQueues = Object.fromEntries(
-      Object.entries(targetByType).map(([attrType, fieldIds]) => [attrType, [...fieldIds]]),
-    ) as Record<string, string[]>;
-
-    const pairs = sourceFieldIds.reduce<MatchPairFormItem[]>((acc, sourceFieldId) => {
-      const attrType = currentFieldTypeMap.get(sourceFieldId);
-      const targetFieldId = attrType ? targetQueues[attrType]?.shift() : undefined;
-      if (!sourceFieldId || !targetFieldId) {
-        return acc;
-      }
-      acc.push({
-        src_field_id: sourceFieldId,
-        dst_field_id: targetFieldId,
-      });
-      return acc;
-    }, []);
-
-    return {
-      hasTypeCountMismatch: false,
-      pairs,
-    };
-  };
+  const getMatchPairState = (sourceFieldIds: string[] = [], targetFieldIds: string[] = []) =>
+    pairAutoAssociationFields({
+      sourceFieldIds,
+      targetFieldIds,
+      sourceTypeMap: currentFieldTypeMap,
+      targetTypeMap: targetFieldTypeMap,
+      currentSide,
+    });
 
   const matchPairState = useMemo(
     () => getMatchPairState(selectedSourceFieldIds, selectedTargetFieldIds),
-    [selectedSourceFieldIds, selectedTargetFieldIds, currentFieldTypeMap, targetFieldTypeMap],
+    [selectedSourceFieldIds, selectedTargetFieldIds, currentFieldTypeMap, targetFieldTypeMap, currentSide],
   );
 
   const handleOk = async () => {
     const values = await form.validateFields();
     const nextMatchPairState = getMatchPairState(values.source_field_ids || [], values.target_field_ids || []);
+    const matchPairs: AutoAssociationRuleMatchPair[] = [];
+    let missingTagKey = false;
+
+    nextMatchPairState.pairs.forEach((formPair) => {
+      const [associationPair] = toAssociationMatchPairs([formPair], currentSide);
+      const destAttrType = getAssociationDestAttrType(
+        formPair,
+        currentSide,
+        currentFieldTypeMap,
+        targetFieldTypeMap,
+      );
+      if (destAttrType !== 'tag') {
+        matchPairs.push(associationPair);
+        return;
+      }
+      const dstTagKey = normalizeAutoRelationTagKey(
+        tagKeys[associationPairKey(associationPair.src_field_id, associationPair.dst_field_id)] || '',
+      );
+      if (!dstTagKey) {
+        missingTagKey = true;
+        return;
+      }
+      matchPairs.push({
+        ...associationPair,
+        dst_tag_key: dstTagKey,
+      });
+    });
+
+    if (missingTagKey) {
+      message.error(t('Model.matchPairTagKeyRequired', 'A tag key is required when the target field is a tag'));
+      return;
+    }
+
     setSubmitting(true);
     try {
       await onSubmit(
         {
           model_asst_id: values.model_asst_id,
           enabled: Boolean(values.enabled),
-          match_pairs: nextMatchPairState.pairs.map((item) => {
-            const currentFieldId = String(item.src_field_id || '');
-            const relatedFieldId = String(item.dst_field_id || '');
-            if (selectedAssociation?.current_side === 'dst') {
-              return {
-                src_field_id: relatedFieldId,
-                dst_field_id: currentFieldId,
-              };
-            }
-            return {
-              src_field_id: currentFieldId,
-              dst_field_id: relatedFieldId,
-            };
-          }),
+          match_pairs: matchPairs,
         },
         rule
           ? {
@@ -423,12 +431,56 @@ const AutoAssociationRuleModal = forwardRef<AutoAssociationRuleModalRef, Props>(
                 {matchPairState.hasTypeCountMismatch ? (
                   <span className="text-sm text-[var(--color-text-3)]">{t('Model.matchPairCountMismatch', 'For each selected field type, source and target counts must match.')}</span>
                 ) : matchPairState.pairs.length ? (
-                  <Space wrap size={[8, 8]}>
-                    {matchPairState.pairs.map((pair) => (
-                      <Tag key={`${pair.src_field_id}-${pair.dst_field_id}`}>
-                        {`${currentFieldLabelMap.get(String(pair.src_field_id || '')) || '--'} = ${targetFieldLabelMap.get(String(pair.dst_field_id || '')) || '--'}`}
-                      </Tag>
-                    ))}
+                  <Space direction="vertical" className="w-full" size={8}>
+                    {matchPairState.pairs.map((pair) => {
+                      const destAttrType = getAssociationDestAttrType(
+                        pair,
+                        currentSide,
+                        currentFieldTypeMap,
+                        targetFieldTypeMap,
+                      );
+                      const [associationPair] = toAssociationMatchPairs([pair], currentSide);
+                      const pairKey = associationPairKey(
+                        associationPair.src_field_id,
+                        associationPair.dst_field_id,
+                      );
+                      const isTagDest = destAttrType === 'tag';
+                      const tagKeyValue = tagKeys[pairKey] || '';
+                      const leftLabel = currentFieldLabelMap.get(pair.src_field_id) || '--';
+                      const rightLabel = targetFieldLabelMap.get(pair.dst_field_id) || '--';
+                      const keySuffix = isTagDest && tagKeyValue ? `[${tagKeyValue}]` : '';
+                      const pairLabel = currentSide === 'dst' && isTagDest
+                        ? `${leftLabel}${keySuffix} = ${rightLabel}`
+                        : `${leftLabel} = ${rightLabel}${keySuffix}`;
+                      return (
+                        <div key={pairKey} className="flex flex-wrap items-center gap-2">
+                          <Tag>{pairLabel}</Tag>
+                          {isTagDest ? (
+                            <div className="flex items-center gap-2">
+                              <span className="text-sm text-[var(--color-text-2)]">
+                                {t('Model.matchPairTagKey', 'Tag Key')}
+                              </span>
+                              <Input
+                                size="small"
+                                className="w-56"
+                                value={tagKeyValue}
+                                placeholder={t('Model.matchPairTagKeyPlaceholder', 'Enter a tag key, e.g. app_kubernetes_io_name')}
+                                onChange={(event) => {
+                                  const nextValue = event.target.value;
+                                  setTagKeys((prev) => ({ ...prev, [pairKey]: nextValue }));
+                                }}
+                                onBlur={() => {
+                                  setTagKeys((prev) => ({
+                                    ...prev,
+                                    [pairKey]: normalizeAutoRelationTagKey(prev[pairKey] || ''),
+                                  }));
+                                }}
+                              />
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })}
                   </Space>
                 ) : (
                   <span className="text-sm text-[var(--color-text-3)]">{t('Model.matchPairPreviewEmpty', 'Select fields to preview generated match pairs.')}</span>

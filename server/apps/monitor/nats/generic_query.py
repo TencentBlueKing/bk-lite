@@ -29,6 +29,7 @@ from apps.monitor.services.generic_query import (
     _id_list,
     build_metric_result,
     ensure_payload_limit,
+    filter_instance_keyword,
     metric_instance_labels,
     query_alert_counts,
     query_alert_details,
@@ -182,6 +183,7 @@ def query_monitor_instances(
     group_by=None,
     page=None,
     page_size=None,
+    keyword=None,
     user_info=None,
     **kwargs,
 ):
@@ -191,6 +193,8 @@ def query_monitor_instances(
     if group_by not in (None, ""):
         raise GenericQueryError("当前查询不支持分组")
     queryset = _authorized_instances(user_info, monitor_object_id)
+    if str(keyword or "").strip():
+        queryset = filter_instance_keyword(queryset, keyword)
     data = query_instances(
         queryset,
         analysis_mode=analysis_mode,

@@ -55,6 +55,7 @@ import TreeSelector from '@/app/monitor/components/treeSelector';
 import ResizableSidebar from '@/app/monitor/components/resizableSidebar';
 import { cloneDeep } from 'lodash';
 import UserAvatar from '@/components/user-avatar';
+import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import { useHabitExpanded } from '@/hooks/useHabitExpanded';
 import useMonitorUserHabitApi, {
   MONITOR_ALERT_CHART_HABIT_KEY
@@ -163,6 +164,8 @@ const Alert: React.FC = () => {
       title: t('monitor.events.level'),
       dataIndex: 'level',
       key: 'level',
+      width: 90,
+      lockWidth: true,
       render: (_, { level }) => (
         <StatusToneBadge
           tone={alertLevelTone(level)}
@@ -174,6 +177,8 @@ const Alert: React.FC = () => {
       title: t('common.time'),
       dataIndex: 'updated_at',
       key: 'updated_at',
+      width: 180,
+      lockWidth: true,
       sorter: (a: any, b: any) => a.id - b.id,
       render: (_, { updated_at }) => (
         <>{updated_at ? convertToLocalizedTime(updated_at) : '--'}</>
@@ -182,12 +187,15 @@ const Alert: React.FC = () => {
     {
       title: t('monitor.events.alertName'),
       dataIndex: 'content',
-      key: 'content'
+      key: 'content',
+      width: 220
     },
     {
       title: t('monitor.events.alertType'),
       dataIndex: 'alert_type',
       key: 'alert_type',
+      width: 100,
+      lockWidth: true,
       render: (_, { alert_type }) => (
         <StatusToneBadge tone="neutral" label={ALERT_TYPE_MAP[alert_type] || '--'} />
       )
@@ -196,10 +204,11 @@ const Alert: React.FC = () => {
       title: t('monitor.asset'),
       dataIndex: 'monitor_instance_name',
       key: 'monitor_instance_name',
+      width: 180,
       render: (_, record) => (
         <Button
           type="link"
-          className="h-auto px-0"
+          className="h-auto max-w-full px-0"
           onClick={() => {
             const params = new URLSearchParams({
               object_id: String(record.policy?.monitor_object || ''),
@@ -210,7 +219,10 @@ const Alert: React.FC = () => {
             router.push(`/monitor/view?${params.toString()}`);
           }}
         >
-          {record.monitor_instance_name || '--'}
+          <EllipsisWithTooltip
+            text={record.monitor_instance_name || '--'}
+            className="min-w-0 truncate"
+          />
         </Button>
       )
     },
@@ -218,12 +230,16 @@ const Alert: React.FC = () => {
       title: t('monitor.events.assetType'),
       dataIndex: 'assetType',
       key: 'assetType',
+      width: 120,
+      lockWidth: true,
       render: (_, record) => <>{showObjName(record)}</>
     },
     {
       title: t('monitor.events.state'),
       dataIndex: 'status',
       key: 'status',
+      width: 130,
+      lockWidth: true,
       render: (_, { status }) => (
         <StatusToneBadge tone={alertStatusTone(status)} label={STATE_MAP[status]} />
       )
@@ -232,6 +248,8 @@ const Alert: React.FC = () => {
       title: t('monitor.events.noticeSetting'),
       dataIndex: 'notify',
       key: 'notify',
+      width: 100,
+      lockWidth: true,
       render: (_, record) => (
         <>
           {t(
@@ -246,6 +264,7 @@ const Alert: React.FC = () => {
       title: t('monitor.events.noticeResult'),
       dataIndex: 'notice_result',
       key: 'notice_result',
+      width: 140,
       render: (_, record) => {
         const result = record.notice_result as
           | { state?: string; failed?: number; total?: number; failed_channels?: string[] }
@@ -272,6 +291,8 @@ const Alert: React.FC = () => {
       title: t('monitor.events.handler'),
       dataIndex: 'handlers',
       key: 'handlers',
+      width: 120,
+      lockWidth: true,
       render: (_: unknown, record: TableDataItem) => {
         const text = formatAlertHandlers(
           record.handlers,
@@ -289,7 +310,7 @@ const Alert: React.FC = () => {
       title: t('common.action'),
       key: 'action',
       dataIndex: 'action',
-      width: 280,
+      width: 220,
       fixed: 'right',
       render: (_, record) => (
         <>
@@ -834,7 +855,6 @@ const Alert: React.FC = () => {
             <div className="min-h-0 flex-1 overflow-hidden">
             <CustomTable
               className="w-full"
-              scroll={{ x: 'max-content' }}
               columns={columns}
               dataSource={tableData}
               pagination={pagination}

@@ -44,7 +44,6 @@ class ToolsLoader:
         "jenkins": ("apps.opspilot.metis.llm.tools.jenkins", True),
         "job_mgmt": ("apps.opspilot.metis.llm.tools.job_mgmt", False),
         "kubernetes": ("apps.opspilot.metis.llm.tools.kubernetes", True),
-        "kubernetes_data_collection": ("apps.opspilot.metis.llm.tools.kubernetes_data_collection", True),
         "mssql": ("apps.opspilot.metis.llm.tools.mssql", True),
         "mysql": ("apps.opspilot.metis.llm.tools.mysql", True),
         "monitor": ("apps.opspilot.metis.llm.tools.monitor", False),
@@ -61,6 +60,8 @@ class ToolsLoader:
     }
     # 运行时按 langchain: 名称加载，但不进入工具目录，也不能被智能体勾选。
     CATALOG_HIDDEN_TOOL_NAMES = frozenset({"wiki_material"})
+    # 已从目录撤下的内置工具。同步时删除残留行，避免旧卡片继续出现。
+    RETIRED_BUILTIN_TOOL_NAMES = frozenset({"kubernetes_data_collection"})
 
     @staticmethod
     def _discover_tools():
@@ -174,7 +175,14 @@ class ToolsLoader:
 
     @staticmethod
     def _apply_extra_prompts(func, extra_tools_prompt: str, extra_param_prompt: dict):
-        """为工具函数应用额外提示"""
+        """为工具函数应用额外提示。MLOps 按工具名只追加一句，不再走包说明和参数模板。"""
+        prompts = extra_param_prompt.get("prompts_by_tool") if isinstance(extra_param_prompt, dict) else None
+        if isinstance(prompts, dict):
+            sentence = prompts.get(getattr(func, "name", ""))
+            if isinstance(sentence, str) and sentence:
+                func.description += "\n" + sentence
+            return
+
         if extra_tools_prompt:
             func.description += f"\n{extra_tools_prompt}"
 

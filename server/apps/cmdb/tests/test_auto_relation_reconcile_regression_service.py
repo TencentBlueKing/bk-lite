@@ -45,6 +45,12 @@ def _match_condition(row, condition):
             return False
         members = value if isinstance(value, list) else list(value)
         return field_value in members
+    if op == "list_any[]":
+        field_value = row.get(field)
+        if not isinstance(field_value, list):
+            return False
+        members = value if isinstance(value, list) else [value]
+        return any(item in field_value for item in members)
     return row.get(field) == value
 
 
@@ -147,6 +153,36 @@ def test_exact_matching_does_not_scan_all_targets_per_source(graph, monkeypatch)
     assert len(matches) <= 200
 
 
+def test_tag_exact_matching_queries_membership_not_all_targets(graph, monkeypatch):
+    sources = []
+    for i in range(1, 6):
+        row = instance(i, "source", str(i))
+        row["app_id"] = "privileged" if i == 1 else f"APP-{i}"
+        sources.append(row)
+    dests = []
+    for i in range(1, 51):
+        row = instance(1000 + i, "target", str(i))
+        row["tag"] = ["mode:privileged"] if i <= 3 else ["mode:other"]
+        dests.append(row)
+    graph.instances = sources + dests
+    assoc = association("application_run_k8s_workload")
+    assoc["auto_relation_rule"]["rules"][0]["match_pairs"] = [
+        {"src_field_id": "app_id", "dst_field_id": "tag", "matching_rule": "exact", "dst_tag_key": "mode"}
+    ]
+    monkeypatch.setattr(mod, "model_association_search", lambda model: [assoc] if model == "source" else [])
+    result = SVC.reconcile_for_instances([1])
+    assert result["created"] == 3
+    target_queries = [conditions for conditions, _kwargs in graph.queries if any(c.get("value") == "target" for c in conditions)]
+    assert target_queries
+    assert any(c.get("type") == "list_any[]" and "mode:privileged" in (c.get("value") or []) for conditions in target_queries for c in conditions)
+    loaded_ids = []
+    for conditions, kwargs in graph.queries:
+        if any(c.get("type") == "list_any[]" for c in conditions):
+            rows, _ = MemoryGraph(graph.instances).query_entity("instance", conditions, **kwargs)
+            loaded_ids.extend(row["_id"] for row in rows)
+    assert set(loaded_ids) == {1001, 1002, 1003}
+
+
 @pytest.mark.parametrize(
     "matching,src,targets",
     [
@@ -168,6 +204,30 @@ def test_index_keeps_original_match_semantics(matching, src, targets):
     rows = [instance(i + 1, "target", value) for i, value in enumerate(targets)]
     expected = set() if SVC._is_empty_value(src) else {row["_id"] for row in rows if SVC._matches_pair(src, row["key"], pair)}
     assert SVC._calculate_desired_target_ids({"key": src}, {}, [rule], TargetSnapshot(rows)) == expected
+
+
+def test_tag_key_snapshot_indexes_extracted_value_not_whole_list():
+    from apps.cmdb.services.auto_relation_rule import AutoRelationMatchPair, AutoRelationRule
+    from apps.cmdb.services.auto_relation_targets import TargetSnapshot
+
+    pair = AutoRelationMatchPair("inst_name", "tag", "exact", dst_tag_key="app")
+    rule = AutoRelationRule("r", True, [pair])
+    rows = [
+        {"_id": 1, "tag": ["app:order-api", "env:prod"]},
+        {"_id": 2, "tag": ["app:payment-api"]},
+        {"_id": 3, "tag": ["env:prod"]},
+    ]
+    src = {"inst_name": "order-api"}
+    assert SVC._calculate_desired_target_ids(src, {}, [rule], TargetSnapshot(rows)) == {1}
+
+    snap = TargetSnapshot(rows)
+    candidate_ids = [row["_id"] for row in snap.candidates(src, rule)]
+    assert candidate_ids == [1]
+    index_id = ("tag", "exact", "app")
+    assert index_id in snap._indexes
+    index, unhashable = snap._indexes[index_id]
+    assert unhashable == []
+    assert [row["_id"] for row in index.get("order-api", ())] == [1]
 
 
 def test_index_checks_all_pairs_and_unions_rules():
@@ -405,7 +465,11 @@ def test_full_sync_keeps_later_matching_auto_edge_as_conflict(monkeypatch, mappi
 
 
 def _target_queries(graph):
-    return [conditions for conditions, _kwargs in graph.queries if any(condition.get("field") == "model_id" and condition.get("value") == "target" for condition in conditions)]
+    return [
+        conditions
+        for conditions, _kwargs in graph.queries
+        if any(condition.get("field") == "model_id" and condition.get("value") == "target" for condition in conditions)
+    ]
 
 
 def test_exact_instance_reconcile_queries_targets_by_value_in(graph):

@@ -98,7 +98,7 @@ const normalizeStoredQueryParams = (
     return { config: { ...config, fields } };
   }
   if (config.control !== 'select' && config.control !== 'radio') return { config };
-  if (config.optionsSource.type !== 'dynamic' || !config.optionsSource.queryParams) return { config };
+  if (config.optionsSource?.type !== 'dynamic' || !config.optionsSource.queryParams) return { config };
   const normalized = normalizeQueryParamsForStorage(config.optionsSource.queryParams);
   if (isRejectedQueryParams(normalized)) {
     const optionsSource: DynamicOptionsSource = { ...config.optionsSource };

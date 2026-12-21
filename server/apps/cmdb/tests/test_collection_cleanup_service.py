@@ -28,8 +28,6 @@ FAMILIES = [
     ("cloud", "aliyun_account", "aliyun_ecs"),
     ("cloud", "hwcloud", "hwcloud_ecs"),
     ("k8s", "k8s_cluster", "k8s_pod"),
-    ("cloud", "h3c_cas", "h3c_cas_vm"),
-    ("cloud", "winsphere", "winsphere_vm"),
 ]
 
 

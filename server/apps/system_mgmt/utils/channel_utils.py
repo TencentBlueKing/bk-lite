@@ -469,6 +469,75 @@ def send_nats_message(channel_obj: Channel, content: dict, *, timeout_override=N
         return {"result": False, "message": f"NATS request failed: {str(e)}"}
 
 
+def _teams_mention_entities(mention_targets):
+    entities = []
+    for item in mention_targets or []:
+        if not isinstance(item, dict):
+            continue
+        object_id = str(item.get("id") or "").strip()
+        name = str(item.get("name") or object_id).strip()
+        at_text = str(item.get("text") or "").strip() or (f"<at>{name}</at>" if name else "")
+        if not object_id or not name or not at_text:
+            continue
+        entities.append(
+            {
+                "type": "mention",
+                "text": at_text,
+                "mentioned": {"id": object_id, "name": name},
+            }
+        )
+    return entities
+
+
+def _teams_adaptive_card_payload(title, content, mention_targets=None):
+    body = []
+    title_text = str(title or "").strip()
+    if title_text:
+        body.append({"type": "TextBlock", "text": title_text, "weight": "Bolder", "wrap": True})
+    body.append({"type": "TextBlock", "text": str(content or ""), "wrap": True})
+    msteams = {"width": "Full"}
+    entities = _teams_mention_entities(mention_targets)
+    if entities:
+        msteams["entities"] = entities
+    return {
+        "type": "message",
+        "attachments": [
+            {
+                "contentType": "application/vnd.microsoft.card.adaptive",
+                "content": {
+                    "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+                    "type": "AdaptiveCard",
+                    "version": "1.2",
+                    "msteams": msteams,
+                    "body": body,
+                },
+            }
+        ],
+    }
+
+
+def send_by_teams_bot(channel_obj: Channel, title, content, mention_targets=None):
+    channel_config = channel_obj.config
+    channel_obj.decrypt_field("webhook_url", channel_config)
+    webhook_url = channel_config.get("webhook_url")
+    if not webhook_url:
+        return {"result": False, "message": "Teams bot webhook_url is not configured"}
+    if not is_valid_webhook_url(webhook_url):
+        logger.warning(f"[SSRF] 阻断非法 webhook hostname: {_webhook_hostname(webhook_url)}")
+        return build_network_whitelist_error_payload()
+    try:
+        res = requests.post(
+            webhook_url,
+            json=_teams_adaptive_card_payload(title, content, mention_targets),
+            timeout=10,
+            allow_redirects=False,
+        )
+        return _custom_webhook_delivery_result(res)
+    except Exception as e:
+        logger.exception(e)
+        return {"result": False, "message": "failed to send teams bot message"}
+
+
 def send_by_custom_webhook(channel_obj: Channel, content, receivers):
     """发送自定义 Webhook 消息，body_template 中的 {{content}} 被替换为实际内容"""
     channel_config = channel_obj.config

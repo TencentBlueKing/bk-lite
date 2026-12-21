@@ -1,5 +1,5 @@
 import React from 'react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { AliveScope } from 'react-activation';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -59,7 +59,7 @@ vi.mock('@/app/cmdb/context/common', () => ({
 
 vi.mock('@/app/cmdb/hooks/useTransferTasks', () => ({
   useTransferTasks: () => ({
-    tasks: [],
+    tasks: [{ status: 'queued' }, { status: 'running' }, { status: 'completed' }],
     error: '',
     loading: false,
     canSubmit: true,
@@ -94,6 +94,10 @@ vi.mock('@/app/cmdb/utils/collectTask', () => ({
   ensureCollectTaskMap: vi.fn().mockResolvedValue({}),
 }));
 
+vi.mock('@/hooks/usePermissions', () => ({
+  default: () => ({ hasPermission: () => true }),
+}));
+
 vi.mock('@/components/permission', () => ({
   default: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
@@ -114,7 +118,11 @@ vi.mock('@/components/group-tree-select', () => ({
 }));
 
 vi.mock('@/components/custom-table', () => ({ default: () => null }));
-vi.mock('../list/searchFilter', () => ({ default: () => null, SavedFiltersMenu: () => null }));
+vi.mock('../list/searchFilter', () => ({
+  default: () => <div data-toolbar-cluster="true"><span data-testid="search-width" /></div>,
+  SavedFiltersMenu: () => null,
+  useSavedFilterItems: () => [],
+}));
 vi.mock('../list/filterBar', () => ({ default: () => null }));
 vi.mock('../list/advancedFilterDrawer', () => ({ default: () => null, AdvancedFilterChips: () => null }));
 vi.mock('../list/relationQuickFilters', () => ({ default: () => null }));
@@ -123,7 +131,9 @@ vi.mock('../list/fieldModal', () => ({ default: () => null }));
 vi.mock('../list/importInst', () => ({ default: () => null }));
 vi.mock('../components/exportModal', () => ({ default: () => null }));
 vi.mock('../detail/relationships/selectInstance', () => ({ default: () => null }));
-vi.mock('@/app/cmdb/components/transfer/TransferDrawer', () => ({ default: () => null }));
+vi.mock('@/app/cmdb/components/transfer/TransferDrawer', () => ({
+  default: ({ open }: { open: boolean }) => open ? <div data-testid="transfer-drawer" /> : null,
+}));
 vi.mock('@/app/cmdb/components/subscription/subscriptionDrawer', () => ({ default: () => null }));
 vi.mock('@/app/cmdb/components/subscription/subscriptionRuleForm', () => ({ default: () => null }));
 
@@ -180,6 +190,71 @@ afterEach(() => {
 });
 
 describe('asset list org scope', () => {
+  it('导入导出图标悬浮显示名称和待处理数量，点击打开记录', async () => {
+    render(<Frame scopeKey="9:0" />);
+    const toolbar = within(screen.getByTestId('organization').closest('[role="toolbar"]') as HTMLElement);
+    const button = toolbar.getByRole('button', { name: 'Transfer.title (2)', hidden: true });
+    expect(button.textContent).toBe('');
+    expect(toolbar.getByText('2')).toBeTruthy();
+    fireEvent.mouseEnter(button);
+    expect((await screen.findByRole('tooltip')).textContent).toBe('Transfer.title (2)');
+    fireEvent.click(button);
+    expect(screen.getByTestId('transfer-drawer')).toBeTruthy();
+  });
+
+  it('空间不足时在更多中用文字呈现两项操作，记录入口保留任务数', async () => {
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(260);
+    const bounds = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return new DOMRect(0, 0, this.dataset.toolbarAction ? 48 : 0, 32);
+    });
+    try {
+      render(<Frame scopeKey="9:0" />);
+      const toolbar = within(screen.getByTestId('organization').closest('[role="toolbar"]') as HTMLElement);
+      expect(toolbar.queryByText('subscription.dataSubscription')).toBeNull();
+      expect(toolbar.queryByLabelText('Transfer.title (2)')).toBeNull();
+      fireEvent.mouseEnter(toolbar.getByText('more').closest('button')!);
+      const menu = within(await screen.findByRole('menu'));
+      expect(menu.getByText('subscription.dataSubscription')).toBeTruthy();
+      fireEvent.click(menu.getByText('Transfer.title (2)'));
+      expect(screen.getByTestId('transfer-drawer')).toBeTruthy();
+    } finally {
+      bounds.mockRestore();
+      width.mockRestore();
+    }
+  });
+
+  it.each([1150, 800, 600])('可用宽度 %i 时工具栏不换行，超出后横向滚动', (available) => {
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(available);
+    const bounds = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      // 时间检索组 120 + 320 + 32，组织 160，最紧凑操作组 4 × 48。
+      const size = this.dataset.toolbarAction ? 48 : this.dataset.testid === 'search-width' ? 472 : 160;
+      return new DOMRect(0, 0, size, 32);
+    });
+    try {
+      render(<Frame scopeKey="9:0" />);
+      const toolbar = screen.getByTestId('organization').closest<HTMLElement>('[role="toolbar"]')!;
+      expect((toolbar.firstElementChild as HTMLElement).style.flexWrap).toBe('nowrap');
+      expect(toolbar.style.flexWrap).toBe('nowrap');
+      expect(toolbar.className).toContain('overflow-x-auto');
+    } finally {
+      bounds.mockRestore();
+      width.mockRestore();
+    }
+  });
+
+  it('高级条件生效时高亮且不显示数量，清空后恢复普通按钮', () => {
+    render(<Frame scopeKey="9:0" />);
+    const toolbar = within(screen.getByTestId('organization').closest('[role="toolbar"]') as HTMLElement);
+    const applied = toolbar.getByRole('button', { name: 'AdvancedFilter.title', hidden: true });
+    expect(applied.textContent).toBe('AdvancedFilter.title');
+    expect(applied.getAttribute('aria-pressed')).toBe('true');
+    expect(applied.className).toContain('color-primary-bg-active');
+    act(() => useAssetDataStore.getState().setAdvancedFilter(null));
+    const normal = toolbar.getByRole('button', { name: 'AdvancedFilter.title', hidden: true });
+    expect(normal.className).not.toContain('color-primary-bg-active');
+    expect(normal.textContent).toBe('AdvancedFilter.title');
+  });
+
   it('clears the page organization filter on remount and keeps unrelated store fields', () => {
     const view = render(<Frame scopeKey="9:0" />);
 

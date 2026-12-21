@@ -45,7 +45,7 @@ it('shows searchable templates and creates a separate agent using portable setti
   await waitFor(() => expect(push).toHaveBeenCalledOnce());
   expect(api.createSkill).toHaveBeenCalledWith({
     name: 'AI智能助手 副本', introduction: '平台运维助手', skill_type: 3, skill_prompt: '当前环境的提示词',
-    guide: '您好', enable_conversation_history: true, conversation_window_size: 9, run_model_call_limit: 18,
+    guide: '您好', enable_conversation_history: true, conversation_window_size: 9,
     temperature: 0.4, show_think: true, enable_suggest: false, enable_query_rewrite: false,
     force_wiki_grounded: true, allow_wiki_material_write: false, memory_write_rounds: 8,
     tools: [{ id: 23, name: 'python', icon: 'python', kwargs: [] }],

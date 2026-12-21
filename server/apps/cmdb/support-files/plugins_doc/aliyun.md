@@ -1,5 +1,5 @@
 ### 说明
-基于阿里云开放 API 并行拉取账户下多类资源（ECS、RDS、Redis、MongoDB、OSS、CLB、Kafka 等）清单与核心属性，统一格式化后同步至 CMDB。
+基于阿里云开放 API 并行拉取账户下多类资源（ECS、RDS、PolarDB、Redis、MongoDB、OSS、CLB、Kafka 等）清单与核心属性，统一格式化后同步至 CMDB。
 
 采集时间字段按北京时间（UTC+08:00）解释，未提供的到期时间保持为空。OSS SDK 未提供的公共访问拦截属性表示未知，不应视为已关闭。
 
@@ -119,6 +119,30 @@
 | cpu | CPU 核数 |
 | memory_mb | 内存 MB |
 | charge_type | 计费类型 |
+| create_time | 创建时间 |
+| expire_time | 到期时间 |
+
+### PolarDB (aliyun_polardb)
+| Key 名称 | 含义 |
+| :----------- | :--- |
+| resource_name | 集群描述 |
+| resource_id | 集群 ID（`pc-`） |
+| region | 地域 |
+| zone | 可用区 |
+| vpc | VPC |
+| engine | 引擎类型（MySQL / PostgreSQL / Oracle） |
+| version | 引擎版本 |
+| status | 状态 |
+| class | 节点规格 |
+| node_count | 节点数 |
+| cpu | CPU 核数 |
+| memory_mb | 内存 MB |
+| storage_type | 存储类型 |
+| storage_gb | 存储 GB |
+| network_type | 网络类型 |
+| lock_mode | 锁定模式 |
+| charge_type | 计费类型 |
+| serverless_type | Serverless 类型 |
 | create_time | 创建时间 |
 | expire_time | 到期时间 |
 

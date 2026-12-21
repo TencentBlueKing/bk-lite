@@ -89,6 +89,7 @@ Status: implemented（2026-12-07）
 ### 5. Web
 
 - `web/src/app/rum/setup/[name]/page.tsx`：在「会话回放」旁加开关「关联 APM 调用链」，打开后出现跨域源列表。先看 `applications/ui/origin-editor.tsx` 能否复用。开关下方用一句话说明两件事：被抽中会话的请求会被后端全部记录；跨域接口要允许 `traceparent`、`tracestate`。
+- 补充（2026-12-07）：这个开关只写入即将复制的片段，不代表应用已经在关联，刷新后回到关闭。接入页用最近 1 小时的网络请求单独显示线上状态：有 `rum.network.trace_propagated=true` 为「线上已关联」，有网络请求但没有为「线上未关联」，没有网络请求或查不到数据时分别说明。状态来自应用 status 接口的 `traceLink`，查询失败不影响其余自检字段。
 - 会话详情网络行：`traceId` 非空时显示「调用链」链接，复用 `rumTraceHref`。错误行的现有链接不变。
 - 类型、i18n 跟着补。只改文案、接口和参数，不动布局与主题，不必通读 DESIGN。
 

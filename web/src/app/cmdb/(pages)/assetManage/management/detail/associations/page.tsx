@@ -503,7 +503,7 @@ const Associations: React.FC = () => {
         />
         <CustomTable
           size="middle"
-          scroll={{ y: 'calc(100vh - 340px)' }}
+          scroll={{ y: 'calc(100vh - 321px)' }}
           columns={columns}
           dataSource={tableData}
           pagination={pagination}

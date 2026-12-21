@@ -27,7 +27,7 @@ Status: proposed
 - Provider 键为 `blueking`，放在 `server/apps/system_mgmt/providers/builtin/blueking/`。loader 按目录自动发现。必填文件沿用现有包：`__init__.py`、`manifest.py`、`adapters/client.py`、`adapters/base_connection.py`，外加 `adapters/login_auth.py`、`adapters/user_sync.py` 和中英文 `language/*.yaml`。
 - 能力只有 `login_auth` 与 `user_sync`。不声明 IM 通知或群协作。
 - 基础连接字段：`bk_url`（蓝鲸地址）、`app_id`（应用 ID）、`app_token`（应用 Token，密钥，加密存储，回显脱敏）。三者变更时重置 `login_auth` 与 `user_sync`。不提供调用用户名表单字段。不把 ESB 路径做成表单字段；路径使用下面的固定后缀。
-- 登录认证业务模板只提供用户名这一个外部身份字段，默认且唯一的外部字段是 `username`，平台字段锁定为 `username`。未匹配动作默认 `deny`。管理员可以改成创建，规则见 `specs/changes/login-auth-unmatched-create/spec.md`。登录不改已有用户的显示名、邮箱、手机、组织和角色。
+- 登录认证业务模板只提供用户名这一个外部身份字段，默认且唯一的外部字段是 `username`，平台字段锁定为 `username`。未匹配动作默认 `deny`。管理员可以改成创建，规则见 `specs/changes/login-auth-unmatched-create/spec.md` 与 `specs/changes/login-auth-instance-create-policy/spec.md`。登录不改已有用户的显示名、邮箱、手机和角色；绑定指定了组织 ID 时再次登录只追加该组织。
 - 用户同步拉取设置与企微相同：`root_department_id` 使用 `department_select`，必填；`include_child_departments` 默认 `true`。部门选择器顶部有一个可选节点「全部」。选中「全部」时拉取蓝鲸用户管理返回的全部部门和这些部门中的用户，本地目录与 LDAP 目录的部门都在这棵树下，不先选目录。选中具体部门时只拉该部门；关闭「包含子部门」时只留该部门本身及其直属用户。空值、`__all__`、`**all**` 继续视为无效，不作为可保存根。
 - 「全部」使用本 Provider 在 `list_departments` 里返回的稳定节点 id `bk_all`，名称由语言包给出。`sync_users` 只在 `root_department_id == bk_all` 时拉全量。该 id 不是蓝鲸部门 id，也不会交给 ESB。此时父部门不在本次拉取结果中的节点，`group_list.parent_id` 写 `bk_all`，现有引擎才能把这些顶级部门建到同步源根组下。更下层仍用返回的 `parent`。选具体部门时不改 `parent`。
 - 用户同步载荷沿用现有引擎：`group_list` 为 `{id, parent_id, name}`，`user_list` 至少含 `username`、`display_name`、`email`、`mobile`、`department_ids`。蓝鲸字段对应关系：`username`、`display_name`、`email`、`telephone`、部门 `id`。本地根组织名仍用同步源已有的 `root_group_name`。失效清理只作用于该同步源。

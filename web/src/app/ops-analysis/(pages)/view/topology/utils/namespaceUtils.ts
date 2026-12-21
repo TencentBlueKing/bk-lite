@@ -116,6 +116,7 @@ export const buildFiltersFromNodes = (
   graphInstance: Graph | null,
   dataSources: DatasourceItem[],
   previousDefinitions: UnifiedFilterDefinition[],
+  confirmedNodeId?: string,
 ): UnifiedFilterDefinition[] => {
   if (!graphInstance) return previousDefinitions;
 
@@ -140,6 +141,7 @@ export const buildFiltersFromNodes = (
         : undefined;
 
       return [{
+        confirmed: confirmedNodeId != null && node.id === confirmedNodeId,
         params,
         filterBindings: nodeData?.valueConfig?.filterBindings,
         sourceLabel: dataSource?.name || dataSource?.rest_api,

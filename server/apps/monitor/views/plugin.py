@@ -12,9 +12,11 @@ from apps.monitor.constants.language import LanguageConstants
 from apps.monitor.filters.plugin import MonitorPluginFilter
 from apps.monitor.models import MonitorPlugin, MonitorPluginUITemplate
 from apps.monitor.models.monitor_object import MonitorObject
+from apps.monitor.operation_log import log_monitor, log_saved
 from apps.monitor.serializers.plugin import MonitorPluginListSerializer, MonitorPluginSerializer
 from apps.monitor.services.aliyun_regions import AliyunRegionService
 from apps.monitor.services.collect_config_update import CollectConfigUpdateService
+from apps.monitor.services.collector_pack_status import CollectorPackStatusService
 from apps.monitor.services.custom_snmp_plugin import CustomSnmpPluginService
 from apps.monitor.services.plugin import MonitorPluginService
 from apps.monitor.services.plugin_guide import PluginGuideService
@@ -24,6 +26,7 @@ from apps.monitor.services.user_query_slots import with_user_query_slot
 from apps.monitor.utils.pagination import parse_page_params
 from apps.monitor.utils.plugin_source import is_built_in_plugin, is_custom_plugin_template
 from apps.monitor.views.node_mgmt import _build_actor_context
+from apps.system_mgmt.models.operation_log import OperationLog
 from config.drf.pagination import CustomPageNumberPagination
 
 
@@ -65,12 +68,12 @@ class MonitorPluginViewSet(viewsets.ModelViewSet):
 
     @HasPermission("integration_configure-Add")
     def create(self, request, *args, **kwargs):
-        return super().create(request, *args, **kwargs)
+        return log_saved(request, super().create(request, *args, **kwargs), OperationLog.ACTION_CREATE, "新增监控插件", target_type="monitor_plugin")
 
     @HasPermission("integration_list-Setting")
     def update(self, request, *args, **kwargs):
         self._ensure_modifiable(self.get_object())
-        return super().update(request, *args, **kwargs)
+        return log_saved(request, super().update(request, *args, **kwargs), OperationLog.ACTION_UPDATE, "编辑监控插件", target_type="monitor_plugin")
 
     @HasPermission("integration_list-Setting")
     def partial_update(self, request, *args, **kwargs):
@@ -268,6 +271,7 @@ class MonitorPluginViewSet(viewsets.ModelViewSet):
                 row.setdefault("stale_instance_count", 0)
         return results
 
+    @HasPermission("view_list-View,integration_list-View")
     @with_user_query_slot()
     def list(self, request, *args, **kwargs):
         queryset = self._filter_visible_entry_plugins(self.filter_queryset(self.get_queryset())).order_by("id")
@@ -324,6 +328,8 @@ class MonitorPluginViewSet(viewsets.ModelViewSet):
         self._ensure_modifiable(plugin)
         from apps.monitor.services.policy_group import PolicyGroupService
 
+        plugin_id = plugin.id
+        plugin_name = plugin.name
         PolicyGroupService.retire_policies_for_plugins([plugin.id], operator=getattr(request.user, "username", None) or "system")
         if is_custom_plugin_template(plugin.template_type):
             try:
@@ -332,8 +338,27 @@ class MonitorPluginViewSet(viewsets.ModelViewSet):
                 if "monitor_plugin_id" in str(exc):
                     raise BaseAppException("当前数据库缺少 monitor_collectconfig.monitor_plugin_id 字段，请先执行 monitor 应用最新迁移") from exc
                 raise
+            log_monitor(
+                request,
+                OperationLog.ACTION_DELETE,
+                "删除监控插件",
+                target_type="monitor_plugin",
+                target_id=plugin_id,
+                target_name=plugin_name,
+                detail={"id": plugin_id},
+            )
             return WebUtils.response_success()
-        return super().destroy(request, *args, **kwargs)
+        response = super().destroy(request, *args, **kwargs)
+        log_monitor(
+            request,
+            OperationLog.ACTION_DELETE,
+            "删除监控插件",
+            target_type="monitor_plugin",
+            target_id=plugin_id,
+            target_name=plugin_name,
+            detail={"id": plugin_id},
+        )
+        return response
 
     @action(methods=["get"], detail=True, url_path="access_guide")
     def get_access_guide(self, request, pk=None):
@@ -358,12 +383,28 @@ class MonitorPluginViewSet(viewsets.ModelViewSet):
         data = PluginGuideService.get_guide(plugin, locale=locale)
         return WebUtils.response_success(data)
 
+    @action(methods=["get"], detail=True, url_path="collector_pack_status")
+    def collector_pack_status(self, request, pk=None):
+        """Exporter 插件查询节点管理是否已导入对应采集器包；RPC 失败返回 unknown。"""
+        plugin = self.get_object()
+        data = CollectorPackStatusService.get_status(plugin)
+        return WebUtils.response_success(data)
+
     @action(methods=["post"], detail=False, url_path="import")
     @HasPermission("integration_configure-Add")
     def import_monitor_object(self, request):
         data = request.data.copy()
         data.pop("_mark_objects_builtin", None)
         MonitorPluginService.import_monitor_plugin(data)
+        plugin_name = data.get("name") if isinstance(data, dict) else ""
+        log_monitor(
+            request,
+            OperationLog.ACTION_CREATE,
+            "导入监控插件",
+            target_type="monitor_plugin",
+            target_name=plugin_name or "",
+            detail={},
+        )
         return WebUtils.response_success()
 
     @action(methods=["post"], detail=True, url_path="restore_builtin")
@@ -378,6 +419,15 @@ class MonitorPluginViewSet(viewsets.ModelViewSet):
         result = CollectorReleaseService.restore_builtin(
             plugin.name,
             actor_context=_build_actor_context(request),
+        )
+        log_monitor(
+            request,
+            OperationLog.ACTION_UPDATE,
+            "恢复内置插件",
+            target_type="monitor_plugin",
+            target_id=plugin.id,
+            target_name=plugin.name,
+            detail={"id": plugin.id},
         )
         return WebUtils.response_success(result)
 
@@ -537,6 +587,15 @@ class MonitorPluginViewSet(viewsets.ModelViewSet):
         data = CustomSnmpPluginService.update_collect_template(
             plugin,
             request.data.get("content", ""),
+        )
+        log_monitor(
+            request,
+            OperationLog.ACTION_UPDATE,
+            "保存采集模板",
+            target_type="monitor_plugin",
+            target_id=plugin.id,
+            target_name=plugin.name,
+            detail={"id": plugin.id},
         )
         return WebUtils.response_success(data)
 

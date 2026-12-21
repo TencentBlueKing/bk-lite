@@ -42,6 +42,10 @@ export interface CredentialPickerChromeProps {
   /** 仅预览用：钉住下拉，方便看底栏和选项。 */
   dropdownOpen?: boolean;
   manualOption?: CredentialManualOption;
+  /** 列表为空时显示的一行说明，不带分组标题。 */
+  emptyText?: string;
+  /** 为 false 时不显示跳到凭据仓库的入口。 */
+  showVaultLink?: boolean;
 }
 
 export const CredentialPickerChrome: React.FC<CredentialPickerChromeProps> = ({
@@ -57,8 +61,13 @@ export const CredentialPickerChrome: React.FC<CredentialPickerChromeProps> = ({
   placeholder,
   dropdownOpen,
   manualOption,
+  emptyText,
+  showVaultLink = true,
 }) => {
   const { t } = useTranslation();
+  const listed = options.length
+    ? options
+    : (emptyText ? [{ value: '__credential_empty__', label: emptyText, disabled: true }] : []);
   const selectOptions: SelectProps['options'] = manualOption
     ? [
       { value: manualOption.value, label: manualOption.label, searchText: manualOption.searchText },
@@ -70,7 +79,7 @@ export const CredentialPickerChrome: React.FC<CredentialPickerChromeProps> = ({
           : [{ value: '__credential_empty__', label: manualOption.emptyText, disabled: true }],
       },
     ]
-    : options;
+    : listed;
   const valueKnown = (manualOption && value === manualOption.value) || options.some((option) => option.value === value);
   const addButton = (
     <Button
@@ -109,7 +118,7 @@ export const CredentialPickerChrome: React.FC<CredentialPickerChromeProps> = ({
                   <span>{addButton}</span>
                 </Tooltip>
               )}
-              {canView ? (
+              {showVaultLink && canView ? (
                 <Button type="link" size="small" onClick={onOpenVault}>
                   {t('system.credential.openVault')}
                 </Button>
@@ -142,6 +151,9 @@ export interface CredentialPickerProps {
   value?: string;
   onChange?: (credentialId: string | undefined) => void;
   manualOption?: CredentialManualOption;
+  emptyText?: string;
+  showVaultLink?: boolean;
+  placeholder?: string;
   onNamesResolved?: (credentials: { credential_id: string; name: string }[]) => void;
 }
 
@@ -155,6 +167,9 @@ const CredentialPicker: React.FC<CredentialPickerProps> = ({
   value,
   onChange,
   manualOption,
+  emptyText,
+  showVaultLink = true,
+  placeholder,
   onNamesResolved,
 }) => {
   const { t } = useTranslation();
@@ -272,6 +287,9 @@ const CredentialPicker: React.FC<CredentialPickerProps> = ({
         canView={canView}
         onChange={onChange}
         manualOption={manualOption}
+        emptyText={emptyText}
+        showVaultLink={showVaultLink}
+        placeholder={placeholder}
         onRefresh={() => void load()}
         onAdd={openCreate}
         onOpenVault={() => window.open(buildCredentialVaultUrl(category, type), '_blank')}

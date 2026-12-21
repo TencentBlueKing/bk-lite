@@ -329,17 +329,17 @@ def test_instant_and_prepare_fill_placeholders_when_step_is_absent(mocker):
 
     prepared = service.prepare(payload())
     assert prepared.query == (
-        'rate(demo_requests{instance_id=~"website\\\\-a"}[4m]) or '
-        'increase(demo_requests{instance_id=~"website\\\\-a"}[1m]) or '
-        'count_over_time(demo_requests{instance_id=~"website\\\\-a"}[1h])'
+        'rate(demo_requests{instance_id=~"website\\\\-a", collect_type!="script"}[4m]) or '
+        'increase(demo_requests{instance_id=~"website\\\\-a", collect_type!="script"}[1m]) or '
+        'count_over_time(demo_requests{instance_id=~"website\\\\-a", collect_type!="script"}[1h])'
     )
 
     result = service.query_instant(payload(interval_seconds=15))
     assert result["status"] == "success"
     assert instant.call_args.args[0] == (
-        'rate(demo_requests{instance_id=~"website\\\\-a"}[1m]) or '
-        'increase(demo_requests{instance_id=~"website\\\\-a"}[15s]) or '
-        'count_over_time(demo_requests{instance_id=~"website\\\\-a"}[1h])'
+        'rate(demo_requests{instance_id=~"website\\\\-a", collect_type!="script"}[1m]) or '
+        'increase(demo_requests{instance_id=~"website\\\\-a", collect_type!="script"}[15s]) or '
+        'count_over_time(demo_requests{instance_id=~"website\\\\-a", collect_type!="script"}[1h])'
     )
     instant.assert_called_once()
 

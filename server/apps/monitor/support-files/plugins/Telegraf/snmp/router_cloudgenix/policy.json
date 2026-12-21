@@ -64,7 +64,7 @@
     },
     {
       "name": "CloudGenix设备温度过高",
-      "alert_name": "路由器${resource_name} 传感器 ${metric__name} 温度过高",
+      "alert_name": "路由器${resource_name} 传感器 ${metric__name} 温度过高，当前 ${value}",
       "description": "监控 CloudGenix ION 各温度传感器读数，当温度超过安全阈值时触发告警，提示可能存在风扇故障、散热不良或环境过热。",
       "metric_name": "device_temperature_celsius",
       "algorithm": "last_over_time",

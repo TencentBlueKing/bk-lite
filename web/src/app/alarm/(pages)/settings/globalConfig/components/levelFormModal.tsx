@@ -7,6 +7,7 @@ import {
   DEFAULT_LEVEL_ICONS,
   renderLevelIconOption,
 } from '@/app/alarm/constants/level';
+import EventLevelTag from '@/app/alarm/components/event-level-tag';
 import LevelIcon from '@/app/alarm/components/levelIcon';
 import { LevelFormItem } from '@/app/alarm/types/settings';
 import { LevelItem } from '@/app/alarm/types/index';
@@ -171,6 +172,26 @@ export default function LevelFormModal({
         >
           <Input maxLength={32} />
         </Form.Item>
+        <Form.Item shouldUpdate noStyle>
+          {() => {
+            const displayName = form.getFieldValue('level_display_name');
+            const selectedColor = form.getFieldValue('color');
+            const selectedIcon = form.getFieldValue('icon');
+            if (!displayName && !selectedIcon) return null;
+            return (
+              <div className="mb-6">
+                <div className="mb-2 text-[12px] text-[var(--color-text-3)]">
+                  {t('settings.globalConfig.levelDisplayEffect')}
+                </div>
+                <EventLevelTag
+                  color={selectedColor || DEFAULT_LEVEL_COLORS[0]}
+                  label={displayName || '--'}
+                  icon={<LevelIcon icon={selectedIcon || ''} className="h-3.5 w-3.5" />}
+                />
+              </div>
+            );
+          }}
+        </Form.Item>
         <Form.Item
           name="color"
           rules={[
@@ -322,19 +343,11 @@ export default function LevelFormModal({
                       form.getFieldValue('color') || DEFAULT_LEVEL_COLORS[0];
                     return isCustomIconValue(icon) ? (
                       <div className="mt-4">
-                        <div
-                          className="inline-flex h-12 min-w-12 items-center justify-center rounded-xl border bg-[#F7FAFF] px-4 border-[color-mix(in_srgb,var(--color-primary)_22%,white)]"
-                        >
-                          <span
-                            className="flex h-7 w-7 items-center justify-center rounded-md"
-                            style={{ backgroundColor: selectedColor }}
-                          >
-                            <LevelIcon
-                              icon={icon}
-                              className="h-4 w-4 text-white"
-                            />
-                          </span>
-                        </div>
+                        <EventLevelTag
+                          color={selectedColor}
+                          label={form.getFieldValue('level_display_name') || t('settings.globalConfig.levelName')}
+                          icon={<LevelIcon icon={icon} className="h-3.5 w-3.5" />}
+                        />
                       </div>
                     ) : null;
                   }}

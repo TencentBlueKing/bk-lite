@@ -7,6 +7,11 @@
 import React, { useEffect } from "react";
 import { v4 as uuidv4 } from "uuid";
 import { getChartTypeList } from "@/app/ops-analysis/constants/common";
+import { ensurePrometheusQueryRequired } from "@/app/ops-analysis/utils/dataSourceParamContract";
+import {
+  missingRequiredParams,
+  requiredParamsMessage,
+} from "@/app/ops-analysis/utils/requiredParams";
 import { QuestionCircleOutlined } from "@ant-design/icons";
 import { useDataSourceApi } from "@/app/ops-analysis/api/dataSource";
 import { useDataConnectionApi } from "@/app/ops-analysis/api/dataConnection";
@@ -52,6 +57,7 @@ import {
   getPreviewFieldNames,
   normalizeFieldSchema,
   normalizeParams,
+  normalizePrometheusTimeRange,
   resolvePreviewParams,
   normalizeTransformConfig,
   PASSWORD_PLACEHOLDER,
@@ -788,6 +794,31 @@ const OperateModal: React.FC<OperateModalProps> = ({
       }
       await form.validateFields(previewFields);
       const values = form.getFieldsValue(true);
+      const connector = buildConnectorPayload(values, {
+        excelFileName: excelFile?.name,
+        hasNewExcelFile: Boolean(excelFile),
+        previewData,
+        t,
+      });
+      const previewParams = resolvePreviewParams(params);
+      const previewValues = Object.fromEntries(
+        previewParams.map(({ name, value }) => [name, value]),
+      );
+      if (isPrometheusSource) {
+        // Prometheus 即时查询默认使用当前时间，范围查询使用预览表单里的时间。
+        if (params.some((param) => param.name === "time_range" && param.required)) {
+          previewValues.time_range = normalizePrometheusTimeRange(previewValues.time_range);
+        } else {
+          delete previewValues.time_range;
+        }
+        Object.assign(previewValues, connector.query_config);
+      }
+      const missing = missingRequiredParams(params, previewValues);
+      if (missing.length) {
+        setPreviewInlineError(requiredParamsMessage(missing, t));
+        scrollToFormError(undefined, "process", "preview");
+        return;
+      }
       let response: DataSourcePreviewResult;
 
       const applyPreviewResponse = (result: DataSourcePreviewResult) => {
@@ -830,7 +861,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
               enabled: transformEnabled,
             }),
           );
-          formData.append("params", JSON.stringify(resolvePreviewParams(params)));
+          formData.append("params", JSON.stringify(previewParams));
           response = await previewDataSourceConfig(formData);
           applyPreviewResponse(response);
         } else if (
@@ -848,7 +879,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
           response = await previewDataSource(currentRow.id, {
             source_type: SOURCE_TYPE_EXCEL,
             limit: 50,
-            params: resolvePreviewParams(params),
+            params: previewParams,
             transform_config: transformEnabled
               ? transformConfig
               : { ...transformConfig, enabled: false },
@@ -863,14 +894,10 @@ const OperateModal: React.FC<OperateModalProps> = ({
       } else {
         const transformConfig = normalizeTransformConfig(values.transform_config);
         const basePayload = {
-          ...buildConnectorPayload(values, {
-            excelFileName: excelFile?.name,
-            hasNewExcelFile: Boolean(excelFile),
-            previewData,
-            t,
-          }),
+          ...connector,
+          query_config: isPrometheusSource ? previewValues : connector.query_config,
           groups: values.groups || [],
-          params: resolvePreviewParams(params),
+          params: previewParams,
           limit: 50,
           transform_config: isRestApiSource
             ? {
@@ -1510,7 +1537,10 @@ const OperateModal: React.FC<OperateModalProps> = ({
             <ParamTable
               ref={paramTableRef}
               params={params}
-              onChange={setParams}
+              onChange={(next) => {
+                setParams(isPrometheusSource ? ensurePrometheusQueryRequired(next) : next);
+                setPreviewInlineError(null);
+              }}
               readOnly={definitionReadOnly}
               sourceType={sourceType}
               allowedTypes={declaredParamTypes}

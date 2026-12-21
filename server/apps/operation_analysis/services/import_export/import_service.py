@@ -52,6 +52,7 @@ from apps.operation_analysis.services.import_export.datasource_package_identity 
     unresolved_package_handles,
 )
 from apps.operation_analysis.services.import_export.view_sets import rewrite_canvas_view_sets_refs_for_storage, rewrite_data_variables
+from apps.operation_analysis.services.split_filter_identity import restore_canvas_import_payload
 from apps.operation_analysis.services.string_param_multiple_migrate import migrate_filters_payload, migrate_param_items
 from apps.operation_analysis.services.user_messages import oa_message
 
@@ -785,11 +786,16 @@ class ImportService:
         else:
             existing = model.objects.filter(name=canvas_item.name).first()
         action = self._get_conflict_action(canvas_item.key, object_type.value)
+        view_sets, filters, other = restore_canvas_import_payload(
+            canvas_item.view_sets,
+            getattr(canvas_item, "filters", None),
+            getattr(canvas_item, "other", None),
+        )
         if not (existing and action == ConflictAction.SKIP.value):
             package_keys = self._package_datasource_keys()
-            missing = unresolved_package_handles(canvas_item.view_sets, self.datasource_key_to_id, package_keys)
+            missing = unresolved_package_handles(view_sets, self.datasource_key_to_id, package_keys)
             if object_type == ObjectType.DASHBOARD and hasattr(canvas_item, "filters"):
-                missing.extend(unresolved_package_handles(canvas_item.filters, self.datasource_key_to_id, package_keys))
+                missing.extend(unresolved_package_handles(filters, self.datasource_key_to_id, package_keys))
             if missing:
                 self._record_result(
                     canvas_item.key,
@@ -811,7 +817,7 @@ class ImportService:
         canvas_data = {
             "desc": canvas_item.desc,
             "view_sets": rewrite_canvas_view_sets_refs_for_storage(
-                canvas_item.view_sets,
+                view_sets,
                 object_type,
                 self.datasource_key_to_id,
             ),
@@ -840,7 +846,6 @@ class ImportService:
             if token and token != SENSITIVE_PLACEHOLDER:
                 canvas_data["token"] = token
         else:
-            other = canvas_item.other
             if isinstance(other, dict) and isinstance(other.get("dataVariables"), list):
                 other = dict(other)
                 other["dataVariables"] = rewrite_data_variables(
@@ -849,10 +854,10 @@ class ImportService:
                 )
             canvas_data["other"] = other
 
-        # Dashboard有额外的filters字段
+        # Dashboard有额外的filters字段。身份已按 0046 合回，再做 stringList 规范化。
         if object_type == ObjectType.DASHBOARD and hasattr(canvas_item, "filters"):
             canvas_data["filters"] = rewrite_datasource_bindings(
-                migrate_filters_payload(canvas_item.filters)[0],
+                migrate_filters_payload(filters)[0],
                 self.datasource_key_to_id,
             )
 

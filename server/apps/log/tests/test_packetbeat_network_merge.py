@@ -1,5 +1,6 @@
 import json
 import types
+import uuid
 from pathlib import Path
 
 import pytest
@@ -10,11 +11,8 @@ from apps.log.models import CollectConfig, CollectInstance, CollectType
 from apps.log.services.collect_type import CollectTypeService
 from apps.log.utils.plugin_controller import Controller
 
-
 PLUGIN_DIR = Path(__file__).resolve().parents[1] / "support-files" / "plugins" / "Packetbeat" / "flows"
-COLLECTOR_FILE = (
-    Path(__file__).resolve().parents[2] / "node_mgmt" / "support-files" / "collectors" / "Packetbeat.json"
-)
+COLLECTOR_FILE = Path(__file__).resolve().parents[2] / "node_mgmt" / "support-files" / "collectors" / "Packetbeat.json"
 
 
 def render_flows_child(**context):
@@ -42,9 +40,7 @@ def test_update_config_parses_packetbeat_flows_child_fragment():
     config = types.SimpleNamespace(
         is_child=True,
         file_type="yaml",
-        collect_instance=types.SimpleNamespace(
-            collect_type=types.SimpleNamespace(collector="Packetbeat", name="flows")
-        ),
+        collect_instance=types.SimpleNamespace(collect_type=types.SimpleNamespace(collector="Packetbeat", name="flows")),
     )
 
     content = parse_collect_config_content(config, render_flows_child())
@@ -66,9 +62,7 @@ def test_update_config_keeps_other_yaml_shapes(rendered, expected):
     config = types.SimpleNamespace(
         is_child=True,
         file_type="yaml",
-        collect_instance=types.SimpleNamespace(
-            collect_type=types.SimpleNamespace(collector="Filebeat", name="nginx")
-        ),
+        collect_instance=types.SimpleNamespace(collect_type=types.SimpleNamespace(collector="Filebeat", name="nginx")),
     )
 
     assert parse_collect_config_content(config, rendered) == expected
@@ -89,6 +83,15 @@ def test_packetbeat_parent_config_uses_device_template_default():
 
     assert 'packetbeat.interfaces.device: "${PACKETBEAT_DEVICE}"' in linux_config
     assert 'packetbeat.interfaces.device: "${PACKETBEAT_DEVICE}"' in windows_config
+
+
+def test_packetbeat_windows_template_polls_default_route():
+    collectors = json.loads(COLLECTOR_FILE.read_text(encoding="utf-8"))
+    linux_config = next(item for item in collectors if item["id"] == "Packetbeat_linux")["default_config"]["nats"]
+    windows_config = next(item for item in collectors if item["id"] == "Packetbeat_windows")["default_config"]["nats"]
+
+    assert "packetbeat.interfaces.poll_default_route: 1m" in windows_config
+    assert "packetbeat.interfaces.poll_default_route" not in linux_config
 
 
 def test_packetbeat_parent_device_renders_from_child_global_env():
@@ -226,29 +229,35 @@ def test_flows_child_env_sets_unsuffixed_packetbeat_device():
 
     assert child_env["NATS_PASSWORD__CONFIG-1"] == "secret"
     assert child_env["PACKETBEAT_DEVICE_INPUT"] == "eth0,eth1"
-    assert child_env["PACKETBEAT_DEVICE"] == "any"
+    assert child_env["PACKETBEAT_DEVICE"] == "eth0,eth1"
 
 
-def test_packetbeat_multi_device_normalizes_to_any_on_linux():
-    assert Controller.normalize_packetbeat_device("eth0,lo", "linux") == "any"
-    assert Controller.normalize_packetbeat_device("eth0", "linux") == "eth0"
-    assert Controller.normalize_packetbeat_device("", "linux") == "any"
+@pytest.mark.parametrize("device", ["", "   ", None])
+def test_flows_child_env_stores_blank_device_as_empty_string(device):
+    config_info = {"collector": "Packetbeat", "collect_type": "flows", "operating_system": "windows"}
+    if device is not None:
+        config_info["device"] = device
+
+    child_env = Controller.build_child_env_config({}, "config-1", config_info)
+
+    assert child_env["PACKETBEAT_DEVICE_INPUT"] == ""
+    assert child_env["PACKETBEAT_DEVICE"] == ""
 
 
-def test_flows_child_env_preserves_input_device_and_renders_normalized_device():
+def test_flows_child_env_stores_raw_device_on_both_keys():
     child_env = Controller.build_child_env_config(
         {},
         "config-1",
         {
             "collector": "Packetbeat",
             "collect_type": "flows",
-            "device": "eth0,lo",
+            "device": " eth0,lo ",
             "operating_system": "linux",
         },
     )
 
     assert child_env["PACKETBEAT_DEVICE_INPUT"] == "eth0,lo"
-    assert child_env["PACKETBEAT_DEVICE"] == "any"
+    assert child_env["PACKETBEAT_DEVICE"] == "eth0,lo"
 
 
 def test_http_packetbeat_collect_type_is_hidden_from_new_entry_list_only():
@@ -347,9 +356,81 @@ def test_update_flows_config_preserves_child_packetbeat_device_env(monkeypatch):
 
     assert updated_child_configs[0]["config_id"] == "child-config-1"
     assert updated_child_configs[0]["env_config"] == {
-        "PACKETBEAT_DEVICE": "any",
+        "PACKETBEAT_DEVICE": "eth0,eth1",
         "PACKETBEAT_DEVICE_INPUT": "eth0,eth1",
     }
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("include_device", "device", "env_config", "expected"),
+    [
+        (True, "", {"PACKETBEAT_DEVICE_INPUT": "eth0", "PACKETBEAT_DEVICE": "any"}, ""),
+        (False, None, {"PACKETBEAT_DEVICE_INPUT": " eth0 ", "PACKETBEAT_DEVICE": "any"}, "eth0"),
+        (False, None, {"PACKETBEAT_DEVICE": "eth0,eth1"}, "eth0,eth1"),
+    ],
+)
+def test_update_flows_device_keeps_raw_input_without_node_lookup(monkeypatch, include_device, device, env_config, expected):
+    suffix = uuid.uuid4().hex[:8]
+    collect_type = CollectType.objects.create(
+        name="flows",
+        collector="Packetbeat",
+        icon="ll-flows_网络流量",
+    )
+    instance = CollectInstance.objects.create(
+        id=f"packetbeat-network-device-{suffix}",
+        name=f"packetbeat-network-device-{suffix}",
+        collect_type=collect_type,
+        node_id="node-1",
+    )
+    child_id = f"child-config-device-{suffix}"
+    CollectConfig.objects.create(
+        id=child_id,
+        collect_instance=instance,
+        file_type="yaml",
+        is_child=True,
+    )
+    updated_child_configs = []
+
+    class RenderingNodeMgmt:
+        def cloudregion_tls_env_by_node_id(self, node_id):
+            return {}
+
+        def get_nodes_by_ids(self, node_ids):
+            return [{"id": node_ids[0], "operating_system": "windows"}]
+
+        def update_child_config_content(self, config_id, content, saved_env):
+            raise AssertionError("child env updates must go through collect_type.NodeMgmt")
+
+    class CollectTypeNodeMgmt:
+        def get_nodes_by_ids(self, node_ids):
+            raise AssertionError("updating packetbeat device must not query nodes")
+
+        def update_child_config_content(self, config_id, content, saved_env):
+            updated_child_configs.append({"config_id": config_id, "content": content, "env_config": saved_env})
+
+    monkeypatch.setattr("apps.log.services.collect_type.NodeMgmt", CollectTypeNodeMgmt)
+    monkeypatch.setattr("apps.log.utils.plugin_controller.NodeMgmt", RenderingNodeMgmt)
+
+    content = {
+        "enable_http": True,
+        "enable_tcp_udp": True,
+        "ports": "80,8080",
+        "flows_period": 10,
+        "flows_timeout": 30,
+    }
+    if include_device:
+        content["device"] = device
+
+    CollectTypeService.update_instance_config_v2(
+        child_info={"id": child_id, "env_config": env_config, "content": content},
+        base_info=None,
+        instance_id=instance.id,
+        collect_type_id=collect_type.id,
+    )
+
+    assert updated_child_configs[0]["env_config"]["PACKETBEAT_DEVICE_INPUT"] == expected
+    assert updated_child_configs[0]["env_config"]["PACKETBEAT_DEVICE"] == expected
 
 
 @pytest.mark.django_db

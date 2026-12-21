@@ -83,7 +83,7 @@ class LLMModel(models.Model, EncryptMixin):
     )
     vendor = models.ForeignKey(
         "ModelVendor",
-        on_delete=models.PROTECT,
+        on_delete=models.CASCADE,
         verbose_name="供应商",
         blank=True,
         null=True,
@@ -132,7 +132,7 @@ class EmbedProvider(models.Model, EncryptMixin):
     is_build_in = models.BooleanField(default=False, verbose_name="是否内置")
     vendor = models.ForeignKey(
         "ModelVendor",
-        on_delete=models.PROTECT,
+        on_delete=models.CASCADE,
         verbose_name="供应商",
         blank=True,
         null=True,
@@ -168,7 +168,7 @@ class RerankProvider(models.Model, EncryptMixin):
     is_build_in = models.BooleanField(default=False, verbose_name="是否内置")
     vendor = models.ForeignKey(
         "ModelVendor",
-        on_delete=models.PROTECT,
+        on_delete=models.CASCADE,
         verbose_name="供应商",
         blank=True,
         null=True,
@@ -204,7 +204,7 @@ class OCRProvider(models.Model, EncryptMixin):
     is_build_in = models.BooleanField(default=True, verbose_name="是否内置")
     vendor = models.ForeignKey(
         "ModelVendor",
-        on_delete=models.PROTECT,
+        on_delete=models.CASCADE,
         verbose_name="供应商",
         blank=True,
         null=True,
@@ -255,6 +255,7 @@ class LLMSkill(MaintainerInfo):
 
     enable_conversation_history = models.BooleanField(default=False, verbose_name="启用对话历史")
     conversation_window_size = models.IntegerField(default=10, verbose_name="对话窗口大小")
+    # 供旧配置 API 和导入导出往返保留。DeepAgent 执行不读取此值。
     run_model_call_limit = models.PositiveIntegerField(default=10, verbose_name="每步模型调用次数")
 
     introduction = models.TextField(blank=True, null=True, default="", verbose_name="介绍")

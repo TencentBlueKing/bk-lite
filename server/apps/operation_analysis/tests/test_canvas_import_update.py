@@ -127,7 +127,7 @@ def _canvas(object_type: str, *, groups: list[int], directory: Directory, **over
 
 def _user(*, groups: list[int], permissions: set[str], superuser: bool = False) -> User:
     user = User.objects.create_user(
-        username=f"import-update-{uuid.uuid4()}",
+        username=f"import-update-{uuid.uuid4().hex[:12]}",
         password="testpass123",
         domain="domain.com",
         locale="zh-Hans",
@@ -162,7 +162,7 @@ def test_import_update_renames_same_canvas_and_keeps_directory_and_groups(object
 
     result = CanvasImportUpdateService.apply(canvas=canvas, yaml_content=payload, updated_by="tester")
 
-    assert result["success"] is True
+    assert result["success"] is True, result
     canvas.refresh_from_db()
     assert canvas.pk == original_id
     assert canvas.name == f"renamed-{object_type}"
@@ -262,7 +262,8 @@ def test_import_update_reuses_existing_datasource_without_changing_definition():
         desc="keep-desc",
         query_config={"marker": "original"},
         connection_config={"password": "real-secret"},
-        groups=[9],
+        groups=[4],
+        portable_key="ds-keep",
         created_by="owner",
         updated_by="owner",
     )
@@ -282,6 +283,7 @@ def test_import_update_reuses_existing_datasource_without_changing_definition():
             ],
             "datasources": [
                 _datasource_section(
+                    identity={"kind": "portable", "portable_key": "ds-keep"},
                     desc="changed-desc",
                     query_config={"marker": "from-yaml"},
                     connection_config={"password": "******"},
@@ -292,12 +294,12 @@ def test_import_update_reuses_existing_datasource_without_changing_definition():
 
     result = CanvasImportUpdateService.apply(canvas=canvas, yaml_content=payload, updated_by="tester")
 
-    assert result["success"] is True
+    assert result["success"] is True, result
     existing.refresh_from_db()
     assert existing.desc == "keep-desc"
     assert existing.query_config == {"marker": "original"}
     assert existing.connection_config == {"password": "real-secret"}
-    assert existing.groups == [9]
+    assert existing.groups == [4]
     assert DataSourceAPIModel.objects.filter(name="ds-keep").count() == 1
     canvas.refresh_from_db()
     assert canvas.name == "renamed-topology"
@@ -316,7 +318,8 @@ def test_import_update_keeps_existing_datasource_when_object_key_matches_canvas(
         desc="keep-desc",
         query_config={"marker": "original"},
         connection_config={"password": "real-secret"},
-        groups=[9],
+        groups=[4],
+        portable_key="dashboard-ds",
         created_by="owner",
         updated_by="owner",
     )
@@ -333,6 +336,7 @@ def test_import_update_keeps_existing_datasource_when_object_key_matches_canvas(
             ],
             "datasources": [
                 _datasource_section(
+                    identity={"kind": "portable", "portable_key": "dashboard-ds"},
                     key=shared_key,
                     name="dashboard",
                     rest_api="renamed-dashboard",
@@ -346,13 +350,13 @@ def test_import_update_keeps_existing_datasource_when_object_key_matches_canvas(
 
     result = CanvasImportUpdateService.apply(canvas=canvas, yaml_content=payload, updated_by="tester")
 
-    assert result["success"] is True
+    assert result["success"] is True, result
     assert result["desc"] == "from-yaml"
     existing.refresh_from_db()
     assert existing.desc == "keep-desc"
     assert existing.query_config == {"marker": "original"}
     assert existing.connection_config == {"password": "real-secret"}
-    assert existing.groups == [9]
+    assert existing.groups == [4]
     datasource_results = [item for item in result["results"] if item["object_type"] == "datasource"]
     assert datasource_results[0]["status"] == ImportStatus.SKIPPED.value
     canvas.refresh_from_db()

@@ -18,6 +18,7 @@
   "chat.choiceSubmitting": "Submitting choice...",
   "chat.choicePlaceholder": "Please select...",
   "chat.choiceConfirm": "Confirm",
+  "chat.choiceJobTargets": "Selected targets ({count})",
   "chat.choiceTimeout": "Timed Out",
   "chat.choiceSelected": "Selected",
   "chat.choiceOrType": "Or type your answer",

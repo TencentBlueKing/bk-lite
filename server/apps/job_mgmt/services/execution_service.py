@@ -22,12 +22,24 @@ from apps.job_mgmt.services.script_normalize import normalize_script_line_ending
 from apps.job_mgmt.services.script_params_service import ScriptParamsService
 from apps.job_mgmt.services.source_distribution_plan import SourceFileError, plan_sources
 from apps.job_mgmt.services.target_vault import uses_vault_targets
-from apps.job_mgmt.services.template_revision import display_revision_label
+from apps.job_mgmt.services.template_revision import TemplateRevisionService, execution_playbook_label, resolve_playbook_archive
 from apps.job_mgmt.utils.team_authz import is_team_authorized, normalize_team
 
 # 快速执行 / 文件分发的默认超时（秒），与序列化器 / 历史行为保持一致
 DEFAULT_TIMEOUT = 600
 DEFAULT_OVERWRITE_STRATEGY = "overwrite"
+
+
+class _NodeFileSource:
+    """把节点管理节点收成 plan_sources 需要的源主机形状。"""
+
+    def __init__(self, node):
+        self.id = str(node.pk)
+        self.name = node.name or ""
+        self.ip = node.ip or ""
+        self.cloud_region_id = node.cloud_region_id
+        raw = str(node.operating_system or "").lower()
+        self.os_type = "windows" if raw.startswith("win") else "linux"
 
 
 class ExecutionAuthorizationError(Exception):
@@ -177,9 +189,36 @@ class ExecutionService:
         return [snapshots[pk] for pk in ids]
 
     @classmethod
+    def _load_source_nodes(cls, ids, teams):
+        from apps.node_mgmt.models import Node
+
+        wanted = [str(pk).strip() for pk in dict.fromkeys(ids)]
+        wanted = [pk for pk in wanted if pk]
+        if not wanted:
+            raise ExecutionAuthorizationError("请选择节点管理中的源目标")
+        hosts = Node.objects.filter(pk__in=wanted)
+        if teams is not None:
+            hosts = hosts.filter(nodeorganization__organization__in=teams).distinct()
+        by_id = {str(host.pk): host for host in hosts}
+        if any(pk not in by_id for pk in wanted):
+            raise ExecutionAuthorizationError("部分源目标不存在、不属于当前目标来源或无权访问", status_code=403)
+        return [_NodeFileSource(by_id[pk]) for pk in wanted]
+
+    @classmethod
     def _distribution_files(cls, data, authorized_team_ids, target_list, credential_actor) -> list:
         if data.get("file_source") != "target":
             return cls.build_files_info(cls.validate_distribution_files(data["file_ids"], authorized_team_ids))
+        ids = data.get("source_node_ids") or []
+        if ids:
+            sources = cls._load_source_nodes(ids, authorized_team_ids)
+            try:
+                markers = plan_sources(sources, data["source_file_path"], target_list, data.get("group_by_source"))
+            except SourceFileError as exc:
+                raise ExecutionAuthorizationError(str(exc)) from exc
+            for marker, source in zip(markers, sources):
+                marker["source_node_id"] = source.id
+                marker["source_os"] = source.os_type
+            return markers
         ids = data.get("source_target_ids") or [data["source_target_id"]]
         source_targets = cls.validate_manual_targets(
             [{"target_id": pk} for pk in ids],
@@ -264,17 +303,36 @@ class ExecutionService:
         if script is not None and not timeout_explicit:
             # 未显式传 timeout 时回退到脚本库定义的超时时间
             timeout = script.timeout
-        resolved_params = ScriptParamsService.resolve_params(data.get("params", []), script=script)
+        submitted_params = list(data.get("params") or [])
+        default_source = script
+        # Playbook 未改参数按当前定义回填；加密默认值在作业平台解密，不从流程定义读取。
+        if (
+            default_source is None
+            and playbook is not None
+            and submitted_params
+            and all(isinstance(item, dict) and isinstance(item.get("is_modified"), bool) for item in submitted_params)
+        ):
+            default_source = playbook
+        resolved_params = ScriptParamsService.resolve_params(submitted_params, script=default_source)
 
         if playbook is not None:
-            # Playbook 模式：params 存为 JSON 字符串，保留完整 key-value 关系
+            # Playbook 模式：params 存为 JSON 字符串，保留完整 key-value 关系。
+            # 点名历史版本时不补当前包快照，避免空版本或同日版本号改跑升级后的包。
+            requested_label = (data.get("playbook_version") or "").strip()
+            if playbook.file and not requested_label:
+                TemplateRevisionService.ensure_playbook_history(playbook)
+            stored_label = execution_playbook_label(playbook, requested_label)
+            if stored_label is None:
+                raise ExecutionAuthorizationError("指定的 Playbook 版本不存在", status_code=400)
+            if requested_label and resolve_playbook_archive(playbook, stored_label, not_after=data.get("playbook_as_of")) is None:
+                raise ExecutionAuthorizationError("执行时的 Playbook 版本快照不存在", status_code=400)
             params = json.dumps(ScriptParamsService.params_to_dict(resolved_params), ensure_ascii=False)
             execution = JobExecution.objects.create(
                 name=name,
                 job_type=JobType.PLAYBOOK,
                 status=ExecutionStatus.PENDING,
                 playbook=playbook,
-                playbook_version=display_revision_label(playbook),
+                playbook_version=stored_label,
                 params=params,
                 timeout=timeout,
                 total_count=len(target_list),
@@ -391,13 +449,18 @@ class ExecutionService:
             sources = [f for f in files if f.get("source_kind") == "target"]
             if sources:
                 target_list = cls._source_destinations(original.target_source, target_list, authorized_team_ids, credential_actor)
+                node_ids = list(dict.fromkeys(f["source_node_id"] for f in sources if f.get("source_node_id")))
+                source_payload = {
+                    "file_source": "target",
+                    "source_file_path": sources[0]["source_file_path"],
+                    "group_by_source": sources[0].get("group_by_source"),
+                }
+                if node_ids:
+                    source_payload["source_node_ids"] = node_ids
+                else:
+                    source_payload["source_target_ids"] = list(dict.fromkeys(f["source_target_id"] for f in sources))
                 files = cls._distribution_files(
-                    {
-                        "file_source": "target",
-                        "source_target_ids": list(dict.fromkeys(f["source_target_id"] for f in sources)),
-                        "source_file_path": sources[0]["source_file_path"],
-                        "group_by_source": sources[0].get("group_by_source"),
-                    },
+                    source_payload,
                     authorized_team_ids,
                     target_list,
                     credential_actor,
@@ -424,13 +487,17 @@ class ExecutionService:
         elif original.job_type == JobType.PLAYBOOK:
             if not original.playbook:
                 raise ExecutionAuthorizationError("原关联 Playbook 已不存在", status_code=400)
+            recorded_label = (original.playbook_version or "").strip()
+            recorded = resolve_playbook_archive(original.playbook, recorded_label, not_after=original.created_at)
+            if recorded is None:
+                raise ExecutionAuthorizationError("原执行没有 Playbook 版本快照，不能重跑", status_code=400)
             execution = JobExecution.objects.create(
                 name=original.name,
                 job_type=JobType.PLAYBOOK,
                 trigger_source=TriggerSource.MANUAL,
                 status=ExecutionStatus.PENDING,
                 playbook=original.playbook,
-                playbook_version=display_revision_label(original.playbook),
+                playbook_version=recorded_label,
                 params=original.params,
                 timeout=original.timeout,
                 total_count=len(target_list),

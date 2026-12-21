@@ -25,13 +25,16 @@ from apps.log.constants.permission import PermissionConstants
 from apps.log.filters.collect_config import CollectTypeFilter
 from apps.log.models import CollectConfig, CollectInstance, CollectInstanceOrganization, CollectType, LogExtractor
 from apps.log.models.policy import Policy
+from apps.log.operation_log import log_log
 from apps.log.serializers.collect_config import CollectTypeSerializer
 from apps.log.services.access_scope import LogAccessScopeService
+from apps.log.services.collect_instance_status import build_collect_instance_status, build_collect_instance_status_page
 from apps.log.services.collect_type import CollectTypeService
 from apps.log.services.collector_node_exit import LogCollectorNodeExit
 from apps.log.services.log_extractor.publication import mark_dirty
 from apps.log.services.search import SearchService, respond_log_scan
 from apps.rpc.node_mgmt import NodeMgmt
+from apps.system_mgmt.models.operation_log import OperationLog
 
 
 def should_hide_collect_type_entry(result: dict) -> bool:
@@ -372,6 +375,7 @@ class CollectInstanceViewSet(ViewSet):
     OPERATE_PERMISSION = "Operate"
     PAGE_SIZE_MAX = 500
     PAGE_SIZE_ALL = -1
+    PAGE_STATUS_LIMIT = 100
 
     @staticmethod
     def _normalize_ids(values):
@@ -674,6 +678,16 @@ class CollectInstanceViewSet(ViewSet):
         if error_response:
             return error_response
         CollectTypeService.batch_create_collect_configs(request.data)
+        instances = request.data.get("instances") if isinstance(request.data, dict) else []
+        if not isinstance(instances, list):
+            instances = []
+        log_log(
+            request,
+            OperationLog.ACTION_CREATE,
+            "新建日志采集实例",
+            target_type="collect_instance",
+            detail={"total": len(instances), "collect_type_id": request.data.get("collect_type_id") if isinstance(request.data, dict) else None},
+        )
         return WebUtils.response_success()
 
     @action(methods=["post"], detail=False, url_path="remove_collect_instance")
@@ -704,6 +718,13 @@ class CollectInstanceViewSet(ViewSet):
             CollectInstance.objects.filter(id__in=instance_ids).delete()
             if has_extractors:
                 mark_dirty()
+        log_log(
+            request,
+            OperationLog.ACTION_DELETE,
+            "移除日志采集实例",
+            target_type="collect_instance",
+            detail={"instance_ids": list(instance_ids or []), "total": len(instance_ids or [])},
+        )
         return WebUtils.response_success()
 
     @action(methods=["post"], detail=False, url_path="clear_removed_collector")
@@ -713,6 +734,14 @@ class CollectInstanceViewSet(ViewSet):
         if error_response:
             return error_response
         LogCollectorNodeExit.clear(instances[0].id)
+        log_log(
+            request,
+            OperationLog.ACTION_DELETE,
+            "清理已移除采集器",
+            target_type="collect_instance",
+            target_id=instances[0].id,
+            detail={"instance_id": instances[0].id},
+        )
         return WebUtils.response_success()
 
     @action(methods=["post"], detail=False, url_path="reassign_collector_node")
@@ -732,6 +761,14 @@ class CollectInstanceViewSet(ViewSet):
                 "include_children": scope.include_children,
                 "is_superuser": scope.is_superuser,
             },
+        )
+        log_log(
+            request,
+            OperationLog.ACTION_UPDATE,
+            "调整采集节点",
+            target_type="collect_instance",
+            target_id=instances[0].id,
+            detail={"instance_id": instances[0].id, "node_id": request.data.get("node_id")},
         )
         return WebUtils.response_success()
 
@@ -756,6 +793,15 @@ class CollectInstanceViewSet(ViewSet):
             request.data.get("name"),
             organizations,
         )
+        log_log(
+            request,
+            OperationLog.ACTION_UPDATE,
+            "编辑日志采集实例",
+            target_type="collect_instance",
+            target_id=instance_id,
+            target_name=request.data.get("name") or "",
+            detail={"instance_id": instance_id},
+        )
         return WebUtils.response_success()
 
     @action(methods=["post"], detail=False, url_path="set_organizations")
@@ -772,7 +818,34 @@ class CollectInstanceViewSet(ViewSet):
             if error_response:
                 return error_response
         CollectTypeService.set_instances_organizations(instance_ids, organizations)
+        log_log(
+            request,
+            OperationLog.ACTION_UPDATE,
+            "修改采集实例组织",
+            target_type="collect_instance",
+            detail={"instance_ids": list(instance_ids), "total": len(instance_ids)},
+        )
         return WebUtils.response_success()
+
+    @action(methods=["post"], detail=False, url_path="collect_status")
+    def collect_status(self, request):
+        instance_id = request.data.get("instance_id")
+        instances, error_response = self._authorize_instances(request, [instance_id], required_permission="View")
+        if error_response:
+            return error_response
+        return WebUtils.response_success(build_collect_instance_status(instances[0]))
+
+    @action(methods=["post"], detail=False, url_path="collect_status_page")
+    def collect_status_page(self, request):
+        normalized_ids = self._normalize_ids(request.data.get("instance_ids", []))
+        if len(normalized_ids) > self.PAGE_STATUS_LIMIT:
+            return WebUtils.response_error(error_message="instance_ids exceeds page limit")
+        instances, error_response = self._authorize_instances(request, normalized_ids, required_permission="View")
+        if error_response:
+            return error_response
+        instance_map = {str(instance.id): instance for instance in instances}
+        ordered = [instance_map[instance_id] for instance_id in normalized_ids]
+        return WebUtils.response_success(build_collect_instance_status_page(ordered))
 
 
 class CollectConfigViewSet(ViewSet):
@@ -889,5 +962,13 @@ class CollectConfigViewSet(ViewSet):
             base,
             request.data.get("instance_id"),
             request.data.get("collect_type_id"),
+        )
+        log_log(
+            request,
+            OperationLog.ACTION_UPDATE,
+            "修改日志采集配置",
+            target_type="collect_instance",
+            target_id=instance_id,
+            detail={"instance_id": instance_id, "collect_type_id": collect_type_id},
         )
         return WebUtils.response_success()

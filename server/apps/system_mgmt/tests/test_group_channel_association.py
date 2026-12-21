@@ -83,14 +83,18 @@ def _user(**kwargs):
     return User.objects.create(**defaults)
 
 
-def _mapping(association, user, receive_value):
+def _mapping(association, user, receive_value, display_name=""):
+    snapshot = {association.external_receive_field: receive_value}
+    if display_name:
+        snapshot["name"] = display_name
     return IMNotificationUserMapping.objects.create(
         account_association=association,
         user=user,
         external_identity_key="user_id",
         external_identity_value=receive_value,
         external_receive_key=association.external_receive_field,
-        external_snapshot={association.external_receive_field: receive_value},
+        external_display_name=display_name,
+        external_snapshot=snapshot,
     )
 
 
@@ -127,6 +131,21 @@ def test_serializer_accepts_association_from_the_same_platform():
 def test_serializer_rejects_association_from_another_platform():
     association = _association("wecom-task", _instance("wecom-inst", "wecom"))
     serializer = ChannelSerializer(data=_payload(ChannelChoices.FEISHU_BOT, association.id), context={"request": _request("zh-Hans")})
+    assert not serializer.is_valid()
+    assert "平台不一致" in str(serializer.errors["account_association"])
+
+
+def test_serializer_accepts_teams_association():
+    association = _association("teams-task", _instance("teams-inst", "teams"))
+    serializer = ChannelSerializer(data=_payload(ChannelChoices.TEAMS_BOT, association.id), context={"request": _request()})
+    assert serializer.is_valid(), serializer.errors
+    saved = serializer.save()
+    assert saved.account_association_id == association.id
+
+
+def test_serializer_rejects_wecom_association_on_teams_bot():
+    association = _association("wecom-task", _instance("wecom-inst", "wecom"))
+    serializer = ChannelSerializer(data=_payload(ChannelChoices.TEAMS_BOT, association.id), context={"request": _request("zh-Hans")})
     assert not serializer.is_valid()
     assert "平台不一致" in str(serializer.errors["account_association"])
 
@@ -267,6 +286,47 @@ def test_dingtalk_group_passes_at_user_ids():
     assert send.call_args.kwargs["at_mobiles"] == []
 
 
+def test_teams_group_uses_teams_sender_without_mentions():
+    channel = _channel(ChannelChoices.TEAMS_BOT)
+    user = _user()
+
+    with patch("apps.system_mgmt.nats.channels.send_by_dingtalk_bot") as ding:
+        with patch("apps.system_mgmt.nats.channels.send_by_teams_bot", return_value={"result": True}) as send:
+            result = nats_api.send_msg_with_channel(channel.id, "标题", "hello", [user.id])
+
+    assert result == {"result": True}
+    assert send.call_args.args[0].id == channel.id
+    assert send.call_args.args[1:] == ("标题", "hello")
+    assert send.call_args.kwargs.get("mention_targets") in (None, [])
+    ding.assert_not_called()
+
+
+def test_teams_group_appends_display_name_as_visible_text():
+    association = _association("teams-task", _instance("teams-inst", "teams"))
+    channel = _channel(ChannelChoices.TEAMS_BOT, association)
+    user = _user()
+    _mapping(association, user, "aad-object-id", display_name="Alice")
+
+    with patch("apps.system_mgmt.nats.channels.send_by_teams_bot", return_value={"result": True}) as send:
+        nats_api.send_msg_with_channel(channel.id, "标题", "hello", [user.id])
+
+    assert send.call_args.args[2] == "hello\n<at>Alice</at>"
+    assert send.call_args.kwargs["mention_targets"] == [{"id": "aad-object-id", "name": "Alice", "text": "<at>Alice</at>"}]
+
+
+def test_teams_group_falls_back_to_receive_id_when_name_missing():
+    association = _association("teams-task", _instance("teams-inst", "teams"))
+    channel = _channel(ChannelChoices.TEAMS_BOT, association)
+    user = _user()
+    _mapping(association, user, "aad-object-id")
+
+    with patch("apps.system_mgmt.nats.channels.send_by_teams_bot", return_value={"result": True}) as send:
+        nats_api.send_msg_with_channel(channel.id, "标题", "hello", [user.id])
+
+    assert send.call_args.args[2] == "hello\n<at>aad-object-id</at>"
+    assert send.call_args.kwargs["mention_targets"] == [{"id": "aad-object-id", "name": "aad-object-id", "text": "<at>aad-object-id</at>"}]
+
+
 def test_account_association_options_filter_by_platform(super_client):
     wecom = _association("wecom-task", _instance("wecom-inst", "wecom"))
     _association("feishu-task", _instance("feishu-inst", "feishu"))
@@ -282,6 +342,14 @@ def test_account_association_options_hide_non_group_channels(super_client):
     response = super_client.get("/api/v1/system_mgmt/channel/account_association_options/", {"channel_type": "custom_webhook"})
     assert response.status_code == 200
     assert response.json()["data"] == []
+
+
+def test_account_association_options_list_teams(super_client):
+    teams = _association("teams-task", _instance("teams-inst", "teams"))
+    _association("wecom-task", _instance("wecom-inst", "wecom"))
+    response = super_client.get("/api/v1/system_mgmt/channel/account_association_options/", {"channel_type": "teams_bot"})
+    assert response.status_code == 200
+    assert [item["id"] for item in response.json()["data"]] == [teams.id]
 
 
 def _login_user():
@@ -314,6 +382,32 @@ def test_group_test_send_mentions_current_user_from_association(super_client):
     assert '<at id="ou_lanyu"></at>' in content
     assert "To:" not in content
     assert send.call_args.args[3] == []
+
+
+def test_teams_test_send_uses_teams_sender_not_dingtalk(super_client):
+    with patch("apps.system_mgmt.viewset.channel_viewset.send_by_dingtalk_bot") as ding:
+        with patch("apps.system_mgmt.viewset.channel_viewset.send_by_teams_bot", return_value={"result": True}) as send:
+            response = _test_send(super_client, ChannelChoices.TEAMS_BOT, None)
+
+    assert response.status_code == 200
+    send.assert_called_once()
+    ding.assert_not_called()
+    assert send.call_args.args[1].startswith("[")
+    assert "Test Message" in send.call_args.args[1]
+    assert "test message" in send.call_args.args[2]
+
+
+def test_teams_test_send_shows_association_display_name(super_client):
+    user = _login_user()
+    association = _association("teams-task", _instance("teams-inst", "teams"))
+    _mapping(association, user, "aad-object-id", display_name="Alice")
+
+    with patch("apps.system_mgmt.viewset.channel_viewset.send_by_teams_bot", return_value={"result": True}) as send:
+        response = _test_send(super_client, ChannelChoices.TEAMS_BOT, association.id)
+
+    assert response.status_code == 200
+    assert "<at>Alice</at>" in send.call_args.args[2]
+    assert send.call_args.kwargs["mention_targets"] == [{"id": "aad-object-id", "name": "Alice", "text": "<at>Alice</at>"}]
 
 
 def test_group_test_send_passes_dingtalk_at_ids(super_client):

@@ -1,5 +1,6 @@
 """统一 OpenAPI 网关：监控只读目录双租户契约。"""
 
+import json
 import uuid
 from types import SimpleNamespace
 
@@ -19,14 +20,15 @@ from apps.monitor.models import (
     PolicyGroup,
     PolicyOrganization,
 )
+from apps.monitor.openapi_serializers import MonitorObjectQuerySerializer
 from apps.monitor.services.manual_collect import ManualCollectService
 from apps.monitor.services.metrics import Metrics
 from apps.monitor.services.monitor_instance_removal import MonitorInstanceRemovalService
 from apps.monitor.services.node_mgmt import InstanceConfigService
 from apps.node_mgmt.models import CloudRegion, Node, NodeOrganization
-from apps.monitor.openapi_serializers import MonitorObjectQuerySerializer
 from apps.system_mgmt.models import Group, Menu, Role
 from apps.system_mgmt.models import User as SystemUser
+from apps.system_mgmt.models.operation_log import OperationLog
 
 pytestmark = [pytest.mark.integration, pytest.mark.django_db]
 
@@ -47,6 +49,22 @@ CLUSTER_STATUS_URL = "/openapi/v1/monitor/cluster-collectors/status"
 
 def _auth(token):
     return {"HTTP_AUTHORIZATION": f"Bearer {token}"}
+
+
+def _assert_gateway_log(action, summary):
+    rows = list(OperationLog.objects.all())
+    assert len(rows) == 1, [(row.summary, row.action_type) for row in rows]
+    row = rows[0]
+    assert row.app == "monitor"
+    assert row.action_type == action
+    assert row.summary == summary
+    assert row.outcome == OperationLog.OUTCOME_SUCCESS
+    assert row.detail["entry"] == "openapi"
+    return row
+
+
+def _assert_no_log():
+    assert OperationLog.objects.count() == 0
 
 
 def _grant(system_user, app, names):
@@ -127,6 +145,7 @@ def test_api_tenant_can_list_visible_objects(tenants):
     ids = {item["id"] for item in response.json()["data"]["items"]}
     assert visible.id in ids
     assert hidden.id not in ids
+    _assert_no_log()
 
 
 def test_other_tenant_sees_the_same_visible_objects(tenants):
@@ -443,6 +462,12 @@ def test_api_tenant_can_save_integration_for_own_node(tenants, monkeypatch):
     def _create(data, actor_context=None):
         seen["data"] = data
         seen["actor"] = actor_context
+        for item in data.get("configs") or []:
+            if isinstance(item, dict):
+                item.pop("credential_source", None)
+                item.pop("vault_credential_id", None)
+                item.pop("vault_variant", None)
+                item.pop("inline_fields", None)
         return ["inst-1"]
 
     monkeypatch.setattr(InstanceConfigService, "create_monitor_instance_by_node_mgmt", staticmethod(_create))
@@ -453,6 +478,16 @@ def test_api_tenant_can_save_integration_for_own_node(tenants, monkeypatch):
             "monitor_plugin_id": plugin.id,
             "instances": [{"instance_name": "web", "node_ids": [node.id]}],
             "policy_group": {"join": False},
+            "credential": {"id": 99, "password": "gateway-cred-sentinel-9f3a"},
+            "configs": [
+                {
+                    "type": "snmp",
+                    "credential_source": "vault",
+                    "vault_credential_id": "cred-7",
+                    "vault_variant": "v2",
+                    "inline_fields": {"password": "gateway-cred-sentinel-9f3a"},
+                }
+            ],
         },
         format="json",
         **_auth(tenants.a.token),
@@ -462,6 +497,48 @@ def test_api_tenant_can_save_integration_for_own_node(tenants, monkeypatch):
     assert response.json()["data"]["instance_ids"] == ["inst-1"]
     assert seen["actor"]["data_team_ids"] == [tenants.a.team.id]
     assert seen["data"]["instances"][0]["node_ids"] == [node.id]
+    assert seen["data"]["configs"][0]["type"] == "snmp"
+    assert "vault_credential_id" not in seen["data"]["configs"][0]
+    row = _assert_gateway_log("create", "创建监控接入")
+    rendered = json.dumps(row.detail, ensure_ascii=False)
+    assert "gateway-cred-sentinel-9f3a" not in row.summary
+    assert "gateway-cred-sentinel-9f3a" not in rendered
+    assert row.detail["credential_id"] == "cred-7"
+    assert "configs" not in row.detail
+    assert "inline_fields" not in row.detail
+
+
+def test_integration_inline_credential_is_not_logged(tenants, monkeypatch):
+    obj = _object("host")
+    plugin = _plugin(obj)
+    node = _node(tenants.a.team.id)
+
+    monkeypatch.setattr(
+        InstanceConfigService,
+        "create_monitor_instance_by_node_mgmt",
+        staticmethod(lambda data, actor_context=None: ["inst-inline"]),
+    )
+    response = APIClient().post(
+        INTEGRATIONS_URL,
+        {
+            "monitor_object_id": obj.id,
+            "monitor_plugin_id": plugin.id,
+            "instances": [{"instance_name": "web", "node_ids": [node.id]}],
+            "policy_group": {"join": False},
+            "configs": [{"credential_source": "inline", "inline_fields": {"password": "gateway-cred-sentinel-9f3a"}}],
+        },
+        format="json",
+        **_auth(tenants.a.token),
+    )
+
+    assert response.status_code == 200, response.json()
+    assert response.json()["data"]["instance_ids"] == ["inst-inline"]
+    row = _assert_gateway_log("create", "创建监控接入")
+    rendered = json.dumps(row.detail, ensure_ascii=False)
+    assert "credential_id" not in row.detail
+    assert "inline_fields" not in row.detail
+    assert "gateway-cred-sentinel-9f3a" not in row.summary
+    assert "gateway-cred-sentinel-9f3a" not in rendered
 
 
 def test_api_tenant_cannot_save_integration_for_other_org_node(tenants, monkeypatch):
@@ -489,6 +566,7 @@ def test_api_tenant_cannot_save_integration_for_other_org_node(tenants, monkeypa
     assert response.status_code == 400
     assert response.json()["message"] == "节点不存在"
     assert called["value"] is False
+    _assert_no_log()
 
 
 def test_api_tenant_can_delete_own_integration(tenants, monkeypatch):
@@ -517,6 +595,7 @@ def test_api_tenant_can_delete_own_integration(tenants, monkeypatch):
     assert seen["kwargs"]["operator"] == tenants.a.user.username
     assert seen["kwargs"]["reason"] == "manual_instance_deleted"
     assert not MonitorInstance.objects.filter(id=own.id).exists()
+    _assert_gateway_log("delete", "删除监控实例")
 
 
 def test_api_tenant_cannot_delete_other_org_integration(tenants, monkeypatch):
@@ -540,6 +619,7 @@ def test_api_tenant_cannot_delete_other_org_integration(tenants, monkeypatch):
     assert response.json()["message"] == "监控实例不存在"
     assert called["value"] is False
     assert MonitorInstance.objects.filter(id=other.id).exists()
+    _assert_no_log()
 
 
 def test_delete_integration_keeps_own_instance_when_batch_includes_other_org(tenants, monkeypatch):
@@ -602,6 +682,9 @@ def test_api_tenant_can_create_kubernetes_collector(tenants, monkeypatch):
 
     assert response.status_code == 200, response.json()
     assert seen["organizations"] == [tenants.a.team.id]
+    row = _assert_gateway_log("create", "新建集群采集实例")
+    assert row.target_name == "cluster"
+    assert "install_command" not in row.detail
 
 
 def test_api_tenant_cannot_generate_other_org_cluster_command(tenants, monkeypatch):
@@ -625,6 +708,7 @@ def test_api_tenant_cannot_generate_other_org_cluster_command(tenants, monkeypat
     assert response.status_code == 400
     assert response.json()["message"] == "采集实例不存在"
     assert called["value"] is False
+    _assert_no_log()
 
 
 def test_cluster_command_rejects_k3s_tolerations(tenants):
@@ -642,6 +726,7 @@ def test_cluster_command_rejects_k3s_tolerations(tenants):
 
     assert response.status_code == 400
     assert response.json()["code"] == "SCHEMA_INVALID"
+    _assert_no_log()
 
 
 def test_api_tenant_cannot_read_other_org_cluster_status(tenants, monkeypatch):
@@ -664,3 +749,33 @@ def test_api_tenant_cannot_read_other_org_cluster_status(tenants, monkeypatch):
     assert response.status_code == 400
     assert response.json()["message"] == "采集实例不存在"
     assert called["value"] is False
+    _assert_no_log()
+
+
+COMMAND_SENTINEL = "gateway-install-command-sentinel-9f3a"
+
+
+def test_cluster_install_command_logs_action_without_command_body(tenants, monkeypatch):
+    obj = _object("k8s-cmd")
+    own = MonitorInstance.objects.create(id=f"('k8s-{uuid.uuid4().hex[:6]}',)", name="own", monitor_object=obj)
+    MonitorInstanceOrganization.objects.create(monitor_instance=own, organization=tenants.a.team.id)
+
+    def _command(*args, **kwargs):
+        return COMMAND_SENTINEL
+
+    monkeypatch.setattr(ManualCollectService, "generate_install_command", staticmethod(_command))
+    response = APIClient().post(
+        CLUSTER_COMMAND_URL,
+        {"collector_type": "kubernetes", "instance_id": own.id, "cloud_region_id": 1},
+        format="json",
+        **_auth(tenants.a.token),
+    )
+
+    assert response.status_code == 200, response.json()
+    assert response.json()["data"]["install_command"] == COMMAND_SENTINEL
+    row = _assert_gateway_log("execute", "生成集群安装命令")
+    rendered = json.dumps(row.detail, ensure_ascii=False)
+    assert COMMAND_SENTINEL not in row.summary
+    assert COMMAND_SENTINEL not in rendered
+    assert "install_command" not in row.detail
+    assert row.detail["tolerations_updated"] is False

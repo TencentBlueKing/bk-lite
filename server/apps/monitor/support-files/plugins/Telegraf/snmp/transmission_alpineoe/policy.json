@@ -49,7 +49,7 @@
     },
     {
       "name": "Alpine传输设备槽位温度过高",
-      "alert_name": "传输设备${resource_name} 槽位${metric__index} 温度过高",
+      "alert_name": "传输设备${resource_name} 槽位${metric__index} 温度过高，当前 ${value}",
       "description": "监控 Alpine TDCM-EDFA 槽位温度，当持续高于阈值时触发告警。",
       "metric_name": "slot_temperature_celsius",
       "algorithm": "last_over_time",
@@ -74,7 +74,7 @@
     },
     {
       "name": "Alpine传输设备EDFA温度过高",
-      "alert_name": "传输设备${resource_name} EDFA${metric__index} 温度过高",
+      "alert_name": "传输设备${resource_name} EDFA${metric__index} 温度过高，当前 ${value}",
       "description": "监控 Alpine TDCM-EDFA 光放大模块温度，当持续高于阈值时触发告警。",
       "metric_name": "edfa_temperature_celsius",
       "algorithm": "last_over_time",

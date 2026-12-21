@@ -20,8 +20,17 @@ import type { Group } from '@/types/index';
 import { moduleRootPath } from '@/app/(core)/orgScopeRefresh';
 import UserInformation from './userInformation'
 import { clearUserTeamPreference } from '@/utils/userTeamPreference';
+import useApiClient from '@/utils/request';
 import { containsAuthorizedGroup, hasModulePrivilege } from '@/app/system-manager/utils/moduleRoles';
 import { useOperableGroupTree } from '@/hooks/useOperableGroupTree';
+
+const ORG_SWITCH_REJECTED = new Set(['group_not_selectable', 'invalid_group']);
+
+const isOrgSwitchRejected = (error: unknown) => {
+  if (!error || typeof error !== 'object') return false;
+  const { status, message } = error as { status?: unknown; message?: unknown };
+  return status === 400 && typeof message === 'string' && ORG_SWITCH_REJECTED.has(message);
+};
 
 const firstAuthorizedGroup = (nodes: Group[]): Group | null => {
   for (const node of nodes) {
@@ -65,6 +74,7 @@ const UserInfo: React.FC = () => {
   const orgPickerTree = useOperableGroupTree();
   const unrestrictedOrgPicker = isSuperUser || roles.includes('auditor') || modulePrivileged;
   const homepageMenu = useHomepageMenu(selectedGroup?.id);
+  const { post } = useApiClient();
 
   const [versionVisible, setVersionVisible] = useState<boolean>(false);
   const [userInfoVisible, setUserInfoVisible] = useState<boolean>(false);
@@ -262,11 +272,19 @@ const UserInfo: React.FC = () => {
     const nextGroup = findGroup(orgPickerTree, selectedKey);
     if (!nextGroup) return;
 
-    setSelectedGroup(nextGroup);
     setDropdownVisible(false);
     setGroupPanelVisible(false);
+    try {
+      await post('/console_mgmt/user_preferences/active_group/', {
+        group_id: String(nextGroup.id),
+      });
+    } catch (error) {
+      if (isOrgSwitchRejected(error)) return;
+    }
+
+    setSelectedGroup(nextGroup);
     applyOrgScope(`${nextGroup.id}:${includeChildren ? '1' : '0'}`);
-  }, [applyOrgScope, includeChildren, orgPickerTree, setSelectedGroup]);
+  }, [applyOrgScope, includeChildren, orgPickerTree, post, setSelectedGroup]);
 
   // 组选择面板内容
   const groupPanelContent = useMemo(() => {

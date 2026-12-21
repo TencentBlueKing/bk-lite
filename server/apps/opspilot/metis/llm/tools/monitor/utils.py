@@ -4,7 +4,7 @@ from typing import Any, Dict, Optional, Tuple
 
 from langchain_core.runnables import RunnableConfig
 
-from apps.opspilot.metis.llm.common.tool_failure import wrap_tool_error_payload
+from apps.opspilot.metis.llm.common.tool_failure import attach_coverage, wrap_tool_error_payload
 from apps.opspilot.metis.llm.tools.rpc_identity import configurable_from_config, format_caller_identity_required_error, rpc_user_info_from_caller
 from apps.opspilot.metis.llm.tools.user_clock import parse_user_wall_time
 from apps.opspilot.services.caller_identity import CALLER_IDENTITY_CONFIG_KEY
@@ -63,7 +63,7 @@ def resolve_monitor_user_info(config: Optional[RunnableConfig]) -> Dict[str, Any
 
 
 def wrap_success(data: Any) -> Dict[str, Any]:
-    return {"success": True, "data": data}
+    return attach_coverage({"success": True, "data": data})
 
 
 def to_monitor_epoch_ms(value: Any, tz_name: str | None = None) -> Any:

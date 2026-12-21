@@ -83,6 +83,7 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
   distributeFilesEnabled = false,
   distributeSessionId,
   onDistributeReady,
+  userTextLimit,
 }) => {
   const { t, locale } = useTranslation();
   const { post } = useApiClient();
@@ -579,10 +580,12 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
 
   const hasPendingDraft = drafts.some((item) => item.status === 'pending');
   const readyDrafts = drafts.filter((item) => item.status === 'ready' && item.id);
+  const overUserTextLimit = userTextLimit != null && Array.from(value).length > userTextLimit;
 
   const handleSend = useCallback(
     async (msg: string, attachments?: ChatAttachmentMeta[], choice?: { choiceId?: string; optionKey?: string; selectedKeys?: string[] }) => {
       if (mode === 'display' || (choice?.choiceId && choice.choiceId !== pendingChoice?.choice_id)) return false;
+      if (userTextLimit != null && Array.from(msg).length > userTextLimit) return false;
       const ready = (attachments || []).filter((item) => item.status === 'ready' && item.id);
       if ((msg.trim() || ready.length > 0) && !loading && token && !hasPendingDraft) {
         followOutputRef.current = true;
@@ -608,7 +611,7 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
       }
       return false;
     },
-    [hasPendingDraft, loading, token, sendMessage, messages, mode, pendingChoice]
+    [hasPendingDraft, loading, token, sendMessage, messages, mode, pendingChoice, userTextLimit]
   );
 
   useEffect(() => {
@@ -1147,7 +1150,7 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
               if (!imeEnterGuard.handleEnterKey(e)) {
                 return;
               }
-              if ((value.trim() || readyDrafts.length > 0) && !loading && !hasPendingDraft) {
+              if ((value.trim() || readyDrafts.length > 0) && !loading && !hasPendingDraft && !overUserTextLimit) {
                 const currentDrafts = [...readyDrafts];
                 drafts.forEach((draft) => {
                   releaseDraftPreview(draft.previewUrl);
@@ -1246,9 +1249,9 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
               <Tooltip title={hasPendingDraft ? t('chat.fileParsing', '文件解析中') : (value.trim() || readyDrafts.length > 0 ? `${t('chat.send')} ↵` : t('chat.inputMessage'))}>
                 <button
                   type="button"
-                  disabled={hasPendingDraft || (!value.trim() && readyDrafts.length === 0)}
+                  disabled={hasPendingDraft || overUserTextLimit || (!value.trim() && readyDrafts.length === 0)}
                   onClick={() => {
-                    if (hasPendingDraft) return;
+                    if (hasPendingDraft || overUserTextLimit) return;
                     if (value.trim() || readyDrafts.length > 0) {
                       const currentDrafts = [...readyDrafts];
                       drafts.forEach((draft) => {
@@ -1260,7 +1263,7 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
                     }
                   }}
                   className={`flex h-7 w-7 items-center justify-center rounded-full shadow-xs transition-all ${
-                    (!hasPendingDraft && (value.trim() || readyDrafts.length > 0))
+                    (!hasPendingDraft && !overUserTextLimit && (value.trim() || readyDrafts.length > 0))
                       ? 'bg-[var(--color-primary)] text-white hover:scale-105 active:scale-95 cursor-pointer'
                       : 'bg-[var(--color-fill-2)] text-[var(--color-text-4)] cursor-not-allowed'
                   }`}

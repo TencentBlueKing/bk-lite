@@ -53,7 +53,9 @@ def test_rewrite_identity_insert_ignores_empty_sql_list():
 
 
 def test_install_patches_insert_compiler_and_rewrites_table_name(monkeypatch):
-    original_as_sql = lambda self: [('SET IDENTITY_INSERT "node_mgmt_cloudregion" ON', ()), ("INSERT ...", ())]
+    def original_as_sql(self):
+        return [('SET IDENTITY_INSERT "node_mgmt_cloudregion" ON', ()), ("INSERT ...", ())]
+
     module = _fake_module(None)
     module.SQLInsertCompiler.as_sql = original_as_sql
     monkeypatch.setattr(dameng_identity, "_IDENTITY_INSERT_PATCHED", False)
@@ -73,8 +75,15 @@ def test_install_patches_insert_compiler_and_rewrites_table_name(monkeypatch):
 def test_install_is_skipped_without_dameng_backend(monkeypatch):
     monkeypatch.setattr(dameng_identity, "_IDENTITY_INSERT_PATCHED", False)
 
-    def _raise(_name):
-        raise ImportError("no dameng backend")
+    import builtins
 
-    monkeypatch.setattr("builtins.__import__", _raise)
-    assert dameng_identity.install_dameng_identity_insert_compat() is False
+    original_import = builtins.__import__
+
+    def _import(name, *args, **kwargs):
+        if name.startswith("cw_cornerstone.db.dameng"):
+            raise ImportError("no dameng backend")
+        return original_import(name, *args, **kwargs)
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr("builtins.__import__", _import)
+        assert dameng_identity.install_dameng_identity_insert_compat() is False

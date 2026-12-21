@@ -39,6 +39,18 @@ export function isCustomPluginTemplate(
   return CUSTOM_TEMPLATE_TYPE_SET.has(toNonEmpty(plugin.template_type));
 }
 
+export function resolveCustomTemplateTypeKey(
+  plugin: Pick<PluginSourceMarkers, 'is_custom' | 'template_type'>
+): CustomPluginTemplateType | '' {
+  if (!isCustomPluginTemplate(plugin)) {
+    return '';
+  }
+  const templateType = toNonEmpty(plugin.template_type);
+  return CUSTOM_TEMPLATE_TYPE_SET.has(templateType)
+    ? (templateType as CustomPluginTemplateType)
+    : '';
+}
+
 export function isBuiltInPlugin(plugin: PluginSourceMarkers): boolean {
   if (isCustomPluginTemplate(plugin)) {
     return false;

@@ -93,7 +93,7 @@ class TestDingtalkHttp:
 class TestDingtalkTasks:
     def test_runs_markdown_reply(self):
         ch = _channel(_skill())
-        with patch("apps.opspilot.tasks._run_in_native_thread", side_effect=lambda f, *a, **k: f(*a, **k)), patch(
+        with patch("apps.opspilot.tasks.channel._run_in_native_thread", side_effect=lambda f, *a, **k: f(*a, **k)), patch(
             "apps.opspilot.services.skill_channel_chat_service.execute_skill_channel_im_sync", return_value="答"
         ), patch.object(SkillChannelDingtalkUtils, "send_message") as send, patch.object(
             SkillChannelDingtalkUtils, "mark_message_completed"
@@ -106,7 +106,7 @@ class TestDingtalkTasks:
 
     def test_skips_offline(self):
         ch = _channel(_skill(), enabled=False)
-        with patch("apps.opspilot.tasks._run_in_native_thread", side_effect=lambda f, *a, **k: f(*a, **k)), patch(
+        with patch("apps.opspilot.tasks.channel._run_in_native_thread", side_effect=lambda f, *a, **k: f(*a, **k)), patch(
             "apps.opspilot.services.skill_channel_chat_service.execute_skill_channel_im_sync"
         ) as execute:
             out = process_skill_channel_dingtalk_message.run(ch.id, "m1", "问", "u", "", dict(_REQUIRED))

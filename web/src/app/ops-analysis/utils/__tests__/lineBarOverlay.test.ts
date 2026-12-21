@@ -859,22 +859,20 @@ test('turning the right axis off still leaves yAxis 0 for every series', () => {
   }
 });
 
-test('the contract digest changes when an overlay field changes', () => {
+test('the contract digest ignores overlay keys so omitting them keeps the same chart', () => {
   const base = {
     chartType: 'line' as const,
     dimensionField: 'month',
     valueField: 'created',
   };
-  assert.notEqual(
-    widgetContractDigest(base),
-    widgetContractDigest({ ...base, overlayFields: ['desk'] }),
-  );
-  assert.notEqual(
-    widgetContractDigest({ ...base, overlayFields: ['desk'] }),
+  const overlaid = widgetContractDigest({ ...base, overlayFields: ['desk'] });
+  assert.equal(widgetContractDigest(base), overlaid);
+  assert.equal(
+    overlaid,
     widgetContractDigest({ ...base, overlayFields: ['desk'], overlayRightAxis: true }),
   );
-  assert.notEqual(
-    widgetContractDigest({ ...base, overlayFields: ['desk'] }),
+  assert.equal(
+    overlaid,
     widgetContractDigest({ ...base, overlayFields: ['desk'], overlaySeriesField: 'team' }),
   );
 });

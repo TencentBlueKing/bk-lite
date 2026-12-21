@@ -1,7 +1,12 @@
 from rest_framework import serializers
 
 from apps.monitor.models.monitor_metrics import Metric, MetricGroup
-from apps.monitor.services.custom_script_plugin import RESERVED_SCRIPT_METRIC_NAME_ERROR, is_reserved_script_metric_name, is_script_collect_type, is_script_self_monitor_metric_name
+from apps.monitor.services.custom_script_plugin import (
+    RESERVED_SCRIPT_METRIC_NAME_ERROR,
+    is_reserved_script_metric_name,
+    is_script_collect_type,
+    is_script_self_monitor_metric_name,
+)
 from apps.monitor.utils.instance_id_keys import resolve_metric_instance_id_keys
 from apps.monitor.utils.metric_query_labels import ensure_metric_labels_placeholder
 from apps.monitor.utils.script_metric_query import synced_script_business_metric_query
@@ -9,6 +14,8 @@ from apps.monitor.utils.script_metric_query import synced_script_business_metric
 METRIC_BATCH_UPDATE_FIELDS = ("display_name", "metric_group", "unit", "data_type", "description", "dimensions")
 METRIC_BATCH_UPDATE_MAX_SIZE = 100
 METRIC_BATCH_DELETE_MAX_SIZE = 100
+METRIC_CATALOG_IMPORT_MAX_SIZE = 200
+METRIC_CATALOG_ON_CONFLICT = ("update_custom", "skip")
 METRIC_DATA_TYPES = ("Number", "Enum")
 
 
@@ -244,6 +251,26 @@ class MetricBatchUpdateSerializer(serializers.Serializer):
             duplicate_ids = ", ".join(str(metric_id) for metric_id in duplicates)
             raise serializers.ValidationError(f"items 中存在重复 id：{duplicate_ids}")
         return value
+
+
+class MetricCatalogImportSerializer(serializers.Serializer):
+    monitor_plugin = serializers.IntegerField(min_value=1)
+    monitor_object = serializers.IntegerField(min_value=1)
+    metrics = serializers.JSONField()
+    on_conflict = serializers.ChoiceField(choices=METRIC_CATALOG_ON_CONFLICT, required=False, default="update_custom")
+    dry_run = serializers.BooleanField(required=False, default=False)
+
+    def validate_metrics(self, value):
+        from apps.monitor.services.metric_catalog_import import METRIC_CATALOG_SHAPE_ERROR, parse_metric_catalog_items
+
+        items = parse_metric_catalog_items(value)
+        if items is None:
+            raise serializers.ValidationError(METRIC_CATALOG_SHAPE_ERROR)
+        if len(items) > METRIC_CATALOG_IMPORT_MAX_SIZE:
+            raise serializers.ValidationError(f"单次导入不超过 {METRIC_CATALOG_IMPORT_MAX_SIZE} 条")
+        if not items:
+            raise serializers.ValidationError("metrics 不能为空")
+        return items
 
 
 class MetricBatchDeleteSerializer(serializers.Serializer):

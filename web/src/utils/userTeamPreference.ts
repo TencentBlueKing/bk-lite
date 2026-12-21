@@ -11,7 +11,13 @@ interface ResolveInitialGroupParams {
   rememberedGroupId?: string;
   rememberedOwnerId?: string;
   currentUserId: string;
+  savedGroupId?: string;
 }
+
+const groupById = (groups: Group[], groupId?: string) => {
+  if (!groupId) return undefined;
+  return groups.find(group => String(group.id) === String(groupId));
+};
 
 export const resolveInitialGroup = ({
   groups,
@@ -19,12 +25,14 @@ export const resolveInitialGroup = ({
   rememberedGroupId,
   rememberedOwnerId,
   currentUserId,
+  savedGroupId,
 }: ResolveInitialGroupParams): Group | undefined => {
   if (rememberedOwnerId === currentUserId) {
-    return groups.find(group => String(group.id) === rememberedGroupId) || defaultGroup;
+    const remembered = groupById(groups, rememberedGroupId);
+    if (remembered) return remembered;
   }
 
-  return defaultGroup;
+  return groupById(groups, savedGroupId) || defaultGroup;
 };
 
 export const persistUserTeamPreference = (groupId: string, userId: string) => {

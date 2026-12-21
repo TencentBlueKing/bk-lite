@@ -18,7 +18,7 @@ from core.collection.contracts import (
 from core.collection.enums import FailureStage
 from core.collection.execution_plan import ExecutionPlan
 from core.collection.metrics import CollectionMetrics
-from core.logger import logger
+from core.logger import logger, safe_log_value
 from core.plugin.error_logging import log_plugin_exception, should_log_plugin_exception
 
 
@@ -150,9 +150,18 @@ class CredentialOperationRunner:
             self._metrics.increment("collection_timeout_total")
             self._metrics.increment(f"execution_mode_{mode}_timeout_total")
             self._metrics.increment(f"capacity_group_{group}_timeout_total")
+            seconds = max(1, int(self._plan.collection_timeout_seconds))
+            scope = "远程脚本" if mode == "remote" else "采集调用"
+            logger.warning(
+                "event=collection_plugin_timeout target=%s timeout_seconds=%s mode=%s",
+                safe_log_value(target, max_length=255),
+                seconds,
+                mode,
+            )
             return CollectOutcome(
                 status=CollectOutcomeStatus.FAILED,
                 error_code="plugin_timeout",
+                detail=f"{scope}在{seconds}秒内没有返回",
             )
         except asyncio.CancelledError:
             raise

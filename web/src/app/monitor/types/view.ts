@@ -26,6 +26,7 @@ export interface ViewModalProps {
   metrics?: MetricItem[];
   objects?: ObjectItem[];
   preferredMetricKey?: string;
+  preferredProcessName?: string;
   readOnly?: boolean;
   // 嵌入宿主时按容器实测高度铺满，替代主场的 100vh 偏移量。
   fillContainer?: boolean;

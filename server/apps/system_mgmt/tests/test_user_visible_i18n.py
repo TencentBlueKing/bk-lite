@@ -111,6 +111,12 @@ from apps.system_mgmt.utils.i18n import system_mgmt_message
             'DingTalk markdown title. If left empty, the channel displays "通知".',
         ),
         (
+            "channel.send_parameter.title_teams_bot",
+            {},
+            "Teams Adaptive Card 标题。留空时不生成标题块。",
+            "Teams Adaptive Card title. If left empty, the title block is omitted.",
+        ),
+        (
             "channel.send_parameter.title_custom_webhook",
             {},
             "自定义 Webhook 不使用标题，传空字符串即可。",
@@ -152,6 +158,12 @@ from apps.system_mgmt.utils.i18n import system_mgmt_message
             {},
             "钉钉 markdown 正文。接收人名会追加在正文后面。",
             "DingTalk markdown body. Recipient names are appended to the body.",
+        ),
+        (
+            "channel.send_parameter.content_teams_bot",
+            {},
+            "Teams Adaptive Card 正文。接收人不会追加到消息里。",
+            "Teams Adaptive Card body. Recipients are not appended to the message.",
         ),
         (
             "channel.send_parameter.content_custom_webhook",

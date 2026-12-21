@@ -4,7 +4,8 @@
   "templates": [
     {
       "metric_name": "sfp_laser_temperature_celsius",
-      "alert_name": "Optical laser temperature high",
+      "name": "Optical laser temperature high",
+      "alert_name": "Optical laser temperature high，当前 ${value}",
       "algorithm": "Threshold",
       "threshold": 70,
       "level": "warning"

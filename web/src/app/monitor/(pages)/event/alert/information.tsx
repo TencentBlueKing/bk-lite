@@ -17,7 +17,12 @@ import { formatUserDisplayName } from '@/utils/userDisplay';
 import { getPolicySecondaryContext } from '@/app/monitor/utils/policyDisplayName';
 import { buildMonitorStrategyDetailUrl } from '@/app/monitor/utils/policyRouteUtils';
 import { buildAlertDimensionDisplayItems } from './alertDimensionUtils';
-import { alertConditionTabLabel } from './alertDetailUtils';
+import {
+  alertConditionTabLabel,
+  buildAlertPolicyNameUrl,
+  formatAlertChartHeading,
+  formatAlertDetailOverlayValue
+} from './alertDetailUtils';
 import AlertHandlerActions from './alertHandlerActions';
 import { formatAlertHandlers } from './alertHandlerUtils';
 import type { AlertConditionChart, AlertSnapshotOverlay } from './alertDetailUtils';
@@ -195,11 +200,27 @@ const Information: React.FC<InformationProps> = ({
               monitor_object_display_name: monitorObj?.display_name || monitorObj?.name
             });
             const policyGroup = formData.policy?.policy_group;
+            const policyName = formData.policy?.name || '--';
+            const policyNameUrl = buildAlertPolicyNameUrl({
+              policy: formData.policy,
+              monitorName: monitorObj?.name || monitorObj?.display_name || ''
+            });
             return (
               <div className="flex justify-between items-start gap-2">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span>{formData.policy?.name || '--'}</span>
+                    {policyNameUrl ? (
+                      <a
+                        href={policyNameUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="break-all text-[var(--color-primary)]"
+                      >
+                        {policyName}
+                      </a>
+                    ) : (
+                      <span>{policyName}</span>
+                    )}
                     {policyGroup?.name ? <Tag className="mr-0">组策略</Tag> : null}
                   </div>
                   {secondary ? (
@@ -303,9 +324,12 @@ const Information: React.FC<InformationProps> = ({
               {t('monitor.views.indexView')}
             </h3>
             {conditionCharts.length ? null : (
-            <div className="text-[12px]">{`${
-              formData.metric?.display_name
-            }（${findUnitNameById(chartUnit || '')}）`}</div>
+            <div className="text-[12px]">
+              {formatAlertChartHeading(
+                formData.metric?.display_name,
+                findUnitNameById(chartUnit || '')
+              )}
+            </div>
             )}
             {conditionCharts.length ? null : chartOverlay &&
               (chartOverlay.currentValue != null ||
@@ -314,12 +338,12 @@ const Information: React.FC<InformationProps> = ({
               <div className="text-[12px] text-[var(--color-text-3)] mt-[4px]">
                 {t('monitor.events.dryRunCurrentValue')}
                 {': '}
-                {chartOverlay.currentValue ?? '—'}
+                {formatAlertDetailOverlayValue(chartOverlay.currentValue)}
                 {chartOverlay.baselineValue != null
-                  ? ` · ${t('monitor.events.dryRunBaselineValue')}: ${chartOverlay.baselineValue}`
+                  ? ` · ${t('monitor.events.dryRunBaselineValue')}: ${formatAlertDetailOverlayValue(chartOverlay.baselineValue)}`
                   : ''}
                 {chartOverlay.comparedValue != null
-                  ? ` · ${t('monitor.events.dryRunComparedValue')}: ${chartOverlay.comparedValue}`
+                  ? ` · ${t('monitor.events.dryRunComparedValue')}: ${formatAlertDetailOverlayValue(chartOverlay.comparedValue)}`
                   : ''}
               </div>
             )}
@@ -333,7 +357,12 @@ const Information: React.FC<InformationProps> = ({
                   ),
                   children: (
                     <div>
-                      <div className="text-[12px]">{`${card.label}（${findUnitNameById(card.unit || '')}）`}</div>
+                      <div className="text-[12px]">
+                        {formatAlertChartHeading(
+                          card.label,
+                          findUnitNameById(card.unit || '')
+                        )}
+                      </div>
                       <div className="h-[250px]">
                         <LineChart
                           allowSelect={false}

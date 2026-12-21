@@ -1,6 +1,6 @@
 """监控统一 OpenAPI 网关端点。"""
 
-from apps.core.openapi.decorators import openapi_expose
+from apps.core.openapi.decorators import OperationLogSpec, openapi_expose
 from apps.monitor.openapi_serializers import (
     MonitorClusterCollectorCreateSerializer,
     MonitorClusterInstallCommandSerializer,
@@ -33,6 +33,13 @@ from apps.monitor.openapi_service import (
     query_metric_instant,
     query_metric_range,
 )
+from apps.monitor.operation_log import (
+    describe_cluster_install_command,
+    describe_create_cluster_collector,
+    describe_create_integration,
+    describe_delete_integrations,
+)
+from apps.system_mgmt.models.operation_log import OperationLog
 
 _ORG_SCOPE = "组织口径：API 令牌绑定组织精确匹配，不级联子组织"
 _CATALOG_SCOPE = "监控对象是平台目录，各组织看到同一份可见对象；调用仍须绑定组织"
@@ -246,6 +253,7 @@ def openapi_list_policy_groups(
     permission="integration_configure-Add",
     permission_app="monitor",
     summary=f"保存主机、SNMP 或脚本接入：创建实例、写入采集参数、按选择加入策略组并下发（{_ORG_SCOPE}）",
+    operation_log=OperationLogSpec(OperationLog.ACTION_CREATE, "创建监控接入", describe=describe_create_integration),
 )
 def openapi_create_integration(
     monitor_object_id,
@@ -278,6 +286,7 @@ def openapi_create_integration(
     permission="asset-Delete",
     permission_app="monitor",
     summary=f"删除本组织的监控接入实例及其采集配置（{_ORG_SCOPE}）",
+    operation_log=OperationLogSpec(OperationLog.ACTION_DELETE, "删除监控实例", describe=describe_delete_integrations),
 )
 def openapi_delete_integrations(instance_ids, *, team=None, user_info=None):
     return delete_integrations(team=team, user_info=user_info, instance_ids=instance_ids)
@@ -291,6 +300,7 @@ def openapi_delete_integrations(instance_ids, *, team=None, user_info=None):
     permission="integration_configure-Add",
     permission_app="monitor",
     summary=f"在 Kubernetes 或 K3s 接入向导中创建采集实例，collector_type 取 kubernetes 或 k3s（{_ORG_SCOPE}）",
+    operation_log=OperationLogSpec(OperationLog.ACTION_CREATE, "新建集群采集实例", describe=describe_create_cluster_collector),
 )
 def openapi_create_cluster_collector(
     collector_type,
@@ -321,6 +331,7 @@ def openapi_create_cluster_collector(
     permission="integration_configure-Add",
     permission_app="monitor",
     summary=f"生成复制到集群执行的安装命令；k3s 同时返回卸载命令，且不接受镜像仓库前缀和容忍度（{_ORG_SCOPE}）",
+    operation_log=OperationLogSpec(OperationLog.ACTION_EXECUTE, "生成集群安装命令", describe=describe_cluster_install_command),
 )
 def openapi_cluster_install_command(
     collector_type,

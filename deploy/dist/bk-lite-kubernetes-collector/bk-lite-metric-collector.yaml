@@ -192,15 +192,16 @@ spec:
           # agents/webhookd/bk-lite-metric-collector.yaml 的 KSM 是同名共享实例
           # （bk-lite-collector/kube-state-metrics），同集群任意组合共装时后 apply 者覆盖
           # 先 apply 者，因此三份文件的 args 必须逐字一致——取两条链路消费指标的并集
-          # （监控 metrics.json/web dashboard 17 个 + CMDB collection/constants.py 23 个，
+          # （监控 metrics.json/web dashboard 17 个 + CMDB collection/constants.py 31 个，
           # 重叠 6 个）；各链路的精确过滤在采集侧（vmagent keep / telegraf fieldpass）
           - '--resources=cronjobs,daemonsets,deployments,jobs,namespaces,nodes,pods,replicasets,statefulsets'
-          - '--metric-allowlist=kube_cronjob_annotations,kube_cronjob_info,kube_daemonset_annotations,kube_daemonset_created,kube_daemonset_status_desired_number_scheduled,kube_daemonset_status_number_available,kube_daemonset_status_number_unavailable,kube_deployment_annotations,kube_deployment_created,kube_deployment_spec_replicas,kube_deployment_status_replicas_available,kube_deployment_status_replicas_unavailable,kube_job_annotations,kube_job_info,kube_namespace_labels,kube_node_info,kube_node_role,kube_node_status_allocatable,kube_node_status_capacity,kube_node_status_condition,kube_pod_container_resource_limits,kube_pod_container_resource_requests,kube_pod_container_status_restarts_total,kube_pod_container_status_waiting_reason,kube_pod_info,kube_pod_status_phase,kube_replicaset_annotations,kube_replicaset_created,kube_replicaset_owner,kube_replicaset_spec_replicas,kube_statefulset_annotations,kube_statefulset_created,kube_statefulset_replicas,kube_statefulset_status_replicas_ready'
+          - "--metric-allowlist=kube_cronjob_annotations,kube_cronjob_info,kube_cronjob_labels,kube_daemonset_annotations,kube_daemonset_created,kube_daemonset_labels,kube_daemonset_status_desired_number_scheduled,kube_daemonset_status_number_available,kube_daemonset_status_number_unavailable,kube_deployment_annotations,kube_deployment_created,kube_deployment_labels,kube_deployment_spec_replicas,kube_deployment_status_replicas_available,kube_deployment_status_replicas_unavailable,kube_job_annotations,kube_job_info,kube_job_labels,kube_namespace_labels,kube_node_info,kube_node_labels,\
+            kube_node_role,kube_node_status_allocatable,kube_node_status_capacity,kube_node_status_condition,kube_pod_container_resource_limits,kube_pod_container_resource_requests,kube_pod_container_status_restarts_total,kube_pod_container_status_waiting_reason,kube_pod_info,kube_pod_labels,kube_pod_status_phase,kube_replicaset_annotations,kube_replicaset_created,kube_replicaset_labels,kube_replicaset_owner,kube_replicaset_spec_replicas,kube_statefulset_annotations,kube_statefulset_created,kube_statefulset_labels,kube_statefulset_replicas,kube_statefulset_status_replicas_ready"
           # annotations 仅 CMDB 解析 last-applied-configuration 一个 key
           - '--metric-annotations-allowlist=cronjobs=[kubectl.kubernetes.io/last-applied-configuration],daemonsets=[kubectl.kubernetes.io/last-applied-configuration],deployments=[kubectl.kubernetes.io/last-applied-configuration],jobs=[kubectl.kubernetes.io/last-applied-configuration],replicasets=[kubectl.kubernetes.io/last-applied-configuration],statefulsets=[kubectl.kubernetes.io/last-applied-configuration]'
-          # KSM 2.13 在 labels allowlist 为空时 kube_namespace_labels 整族不输出任何样本
-          # （internal/store/namespace.go），而 CMDB namespace 发现依赖该指标，必须保留
-          - '--metric-labels-allowlist=namespaces=[*]'
+          # KSM 2.13 在某资源 labels allowlist 为空时，该资源 *_labels 整族不输出样本。
+          # CMDB 用这些样本覆盖模型 tag；namespace 发现也依赖 kube_namespace_labels。
+          - '--metric-labels-allowlist=cronjobs=[*],daemonsets=[*],deployments=[*],jobs=[*],namespaces=[*],nodes=[*],pods=[*],replicasets=[*],statefulsets=[*]'
         livenessProbe:
           httpGet:
             path: /livez

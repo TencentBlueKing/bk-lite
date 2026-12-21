@@ -586,13 +586,42 @@ def _exact_target_hits(actor, source, keyword, node_type):
     ]
 
 
-def _resolve_target_references(actor, source, references, *, primary_only=False):
+def _report_target_reference_issues(references, resolved, display, ambiguous):
+    ids, targets, issues = {}, [], []
+    seen_references, seen_targets = set(), set()
+    for reference in references:
+        target_id = resolved.get(reference)
+        if reference in seen_references:
+            reason = "duplicate"
+        elif reference in ambiguous:
+            reason = "ambiguous"
+        elif target_id is None:
+            reason = "missing_or_unauthorized"
+        elif target_id in seen_targets:
+            reason = "duplicate"
+        else:
+            reason = None
+        seen_references.add(reference)
+        if reason:
+            issues.append({"reference": reference, "reason": reason})
+        else:
+            ids[reference] = target_id
+            targets.append(display[target_id])
+            seen_targets.add(target_id)
+    return {"result": True, "data": {"ids": ids, "targets": targets, "issues": issues}}
+
+
+def _resolve_target_references(actor, source, references, *, primary_only=False, report_issues=False, node_type=""):
     from apps.node_mgmt.services.node import NodeService
 
     invalid = {"result": False, "error": "invalid_target_reference", "message": "无法在所选来源中唯一核实全部目标，请从该来源的授权主机清单选择。"}
     if not isinstance(references, list) or not 0 < len(references) <= NodeService.NODE_LIST_PAGE_SIZE_MAX:
         return invalid
-    if not all(isinstance(ref, str) and 0 < len(ref) <= 128 for ref in references) or len(set(references)) != len(references):
+    if not all(isinstance(ref, str) and 0 < len(ref) <= 128 for ref in references):
+        return invalid
+    if not report_issues and len(set(references)) != len(references):
+        return invalid
+    if node_type != "" and (source != "node_mgmt" or node_type not in JOB_NODE_TYPES):
         return invalid
     if source == "manual":
         queryset = Target.objects.filter(team_memberships__team_id=actor["team"])
@@ -601,6 +630,8 @@ def _resolve_target_references(actor, source, references, *, primary_only=False)
         from apps.node_mgmt.nats.node import _authorized_node_queryset
 
         queryset = _authorized_node_queryset(actor)
+        if node_type:
+            queryset = queryset.filter(node_type=node_type)
         keys = {ref: ref for ref in references}
     else:
         return invalid
@@ -609,9 +640,10 @@ def _resolve_target_references(actor, source, references, *, primary_only=False)
     display = {str(pk): target for pk, target in existing.items()}
     resolved = {ref: str(pk) for ref, pk in keys.items() if pk in existing}
     aliases = set(references) - resolved.keys()
-    if aliases:
-        if primary_only:
-            return invalid
+    ambiguous = set()
+    if aliases and primary_only and not report_issues:
+        return invalid
+    if aliases and not primary_only:
         by_address = {}
         for ref in aliases:
             address = _ip_value(ref)
@@ -628,10 +660,16 @@ def _resolve_target_references(actor, source, references, *, primary_only=False)
             if by_address:
                 hits.extend(by_address.get(_ip_value(str(stored_ip)), ()))
             for ref in hits:
-                if ref in resolved and resolved[ref] != str(pk):
-                    return invalid
-                resolved[ref] = str(pk)
-                display[str(pk)] = {"name": name, "ip": str(stored_ip)}
+                target_id = str(pk)
+                if ref in resolved and resolved[ref] != target_id:
+                    if not report_issues:
+                        return invalid
+                    ambiguous.add(ref)
+                else:
+                    resolved[ref] = target_id
+                    display[target_id] = {"name": name, "ip": str(stored_ip)}
+    if report_issues:
+        return _report_target_reference_issues(references, resolved, display, ambiguous)
     if len(resolved) != len(references) or len(set(resolved.values())) != len(references):
         return invalid
     return {"result": True, "data": {"ids": resolved, "targets": [display[resolved[ref]] for ref in references]}}
@@ -639,7 +677,15 @@ def _resolve_target_references(actor, source, references, *, primary_only=False)
 
 def search_targets(actor, body):
     if "exact_refs" in body:
-        return _resolve_target_references(actor, body.get("source"), body["exact_refs"], primary_only=body.get("primary_only", False))
+        report_issues = body.get("report_issues") is True
+        return _resolve_target_references(
+            actor,
+            body.get("source"),
+            body["exact_refs"],
+            primary_only=body.get("primary_only", False),
+            report_issues=report_issues,
+            node_type=body.get("node_type", "") if report_issues else "",
+        )
     keyword = str(body.get("keyword") or "").strip()
     if not keyword:
         return {"result": False, "code": "need_keyword", "message": "需要目标名称或 IP"}

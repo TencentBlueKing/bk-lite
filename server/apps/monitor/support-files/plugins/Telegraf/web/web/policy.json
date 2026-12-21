@@ -3,69 +3,54 @@
   "plugin": "Website",
   "templates": [
     {
-      "name": "拨测成功率过低",
-      "alert_name": "HTTP 拨测目标 ${resource_name} 成功率过低",
-      "description": "通过HTTP拨测目标服务的成功率，若成功率显著降低将触发告警，提醒用户关注服务的实际可用性状态。",
-      "metric_name": "http_node_success_rate",
+      "key": "拨测成功率过低",
+      "name": "拨测连续失败",
+      "description": "同一拨测节点连续 3 次结果不是成功才告警，覆盖超时、连接失败、DNS、内容不匹配和状态码不匹配。按节点判断，单次失败不告警。按 60 秒拨测间隔设计；间隔更长时请把汇聚周期改成与间隔相同。",
+      "alert_name": "HTTP 拨测目标 ${resource_name} 连续拨测失败，当前 ${value}",
+      "metric_name": "http_response_result_code",
       "algorithm": "last_over_time",
+      "group_algorithm": "max",
+      "group_by": ["instance_id", "agent_id"],
+      "period": {"type": "min", "value": 1},
+      "schedule": {"type": "min", "value": 1},
+      "trigger_count": 3,
+      "recovery_condition": 1,
       "threshold": [
-        {
-          "level": "critical",
-          "value": 95,
-          "method": "<"
-        },
-        {
-          "level": "error",
-          "value": 98,
-          "method": "<"
-        },
-        {
-          "level": "warning",
-          "value": 99,
-          "method": "<"
-        }
-      ],
-      "group_algorithm": "avg"
+        {"level": "critical", "method": "!=", "value": 0}
+      ]
     },
     {
       "name": "HTTP 响应时间过长",
-      "alert_name": "HTTP 拨测目标 ${resource_name} 响应时间过长",
-      "description": "检测目标HTTP服务响应速度，若超过正常时间触发告警，提示用户排查服务响应延迟或网络瓶颈问题。",
+      "description": "同一拨测节点连续 3 次响应偏慢才告警。警告大于 3 秒，错误大于 4 秒。默认请求超时是 5 秒，超时记为拨测失败，由「拨测连续失败」告警。按 60 秒拨测间隔设计；间隔更长时请把汇聚周期改成与间隔相同。",
+      "alert_name": "HTTP 拨测目标 ${resource_name} 响应时间过长，当前 ${value}",
       "metric_name": "http_response_response_time",
       "algorithm": "last_over_time",
+      "group_algorithm": "avg",
+      "group_by": ["instance_id", "agent_id"],
+      "period": {"type": "min", "value": 1},
+      "schedule": {"type": "min", "value": 1},
+      "trigger_count": 3,
+      "recovery_condition": 1,
       "threshold": [
-        {
-          "level": "critical",
-          "value": 5,
-          "method": ">"
-        },
-        {
-          "level": "error",
-          "value": 2,
-          "method": ">"
-        },
-        {
-          "level": "warning",
-          "value": 1.5,
-          "method": ">"
-        }
-      ],
-      "group_algorithm": "avg"
+        {"level": "error", "method": ">", "value": 4},
+        {"level": "warning", "method": ">", "value": 3}
+      ]
     },
     {
       "name": "HTTP 状态码异常",
-      "alert_name": "HTTP 拨测目标 ${resource_name} 状态码异常",
-      "description": "监控目标 HTTP 服务的状态码，若返回异常状态码则生成告警，提示用户检查服务稳定性或问题原因。",
+      "description": "同一拨测节点连续 3 次 HTTP 状态码大于等于 400 才告警。重定向、204 和 304 不告警。没有状态码的失败由「拨测连续失败」接住。按 60 秒拨测间隔设计；间隔更长时请把汇聚周期改成与间隔相同。",
+      "alert_name": "HTTP 拨测目标 ${resource_name} 状态码异常，当前 ${value}",
       "metric_name": "http_response_http_response_code",
       "algorithm": "last_over_time",
+      "group_algorithm": "max",
+      "group_by": ["instance_id", "agent_id"],
+      "period": {"type": "min", "value": 1},
+      "schedule": {"type": "min", "value": 1},
+      "trigger_count": 3,
+      "recovery_condition": 1,
       "threshold": [
-        {
-          "level": "critical",
-          "value": 200,
-          "method": "!="
-        }
-      ],
-      "group_algorithm": "max"
+        {"level": "critical", "method": ">=", "value": 400}
+      ]
     }
   ]
 }

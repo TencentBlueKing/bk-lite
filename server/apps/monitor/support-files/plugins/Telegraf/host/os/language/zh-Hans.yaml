@@ -73,6 +73,9 @@ monitor_object_metric:
     disk_inodes_used_percent:
       name: Inode使用率
       desc: 表示文件系统 Inode 的使用比例，用于防范因 Inode 耗尽导致的文件创建失败问题。
+    processes_total:
+      name: 进程总数
+      desc: 主机进程表中的进程总数。Windows 来自性能计数器 System\Processes，不是运行中进程数。
     processes_running:
       name: 运行中进程数
       desc: 表示当前处于运行状态的进程数量，用于反映系统的并发执行情况。
@@ -93,7 +96,7 @@ monitor_object_metric:
       desc: 表示系统在不触发明显性能下降的情况下，可分配给应用使用的内存容量。
     mem_used_percent:
       name: 内存使用率
-      desc: 表示已使用内存占总内存的比例，用于评估系统的内存压力水平。
+      desc: 表示扣除当前可用内存后，已占用内存占总内存的比例，用于评估内存压力；可用内存包含可回收的缓存和缓冲。
     mem_swap_free:
       name: 空闲交换内存
       desc: 表示当前剩余可用的交换内存空间，用于监控内存紧张情况下的缓冲能力。

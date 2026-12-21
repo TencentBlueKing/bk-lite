@@ -42,6 +42,7 @@ interface SigninClientProps {
     third_login?: string;
     thirdLogin?: string;
     popup?: string;
+    provider?: string;
     screen?: string;
   };
   signinErrors?: Record<string | "default", string>;
@@ -196,6 +197,8 @@ export default function SigninClient({
     enabled: authStep === 'login',
     callbackUrl: callbackUrl || PORTAL_HOME_PATH,
     legacyThirdLoginCode: thirdLoginCode,
+    preferredProviderKey: searchParams?.provider,
+    followUrlProvider: mode === 'page',
     messages: loginAuthValidationMessages,
     onOtpRequired: applyOtpLoginResult,
     onSessionSync: async (loginResult) => {
@@ -365,11 +368,12 @@ export default function SigninClient({
         if (userData.legacy_redirect_url) {
           targetUrl = userData.legacy_redirect_url;
         } else if (thirdLoginCode && userData.token) {
-          targetUrl = await requestLegacyThirdLoginAuthorize({
+          const authorized = await requestLegacyThirdLoginAuthorize({
             callbackUrl,
             thirdLoginCode,
             token: userData.token,
           });
+          targetUrl = authorized.status === 'redirect' ? authorized.url : PORTAL_HOME_PATH;
         }
 
         finishAuthentication(targetUrl, userData.token);

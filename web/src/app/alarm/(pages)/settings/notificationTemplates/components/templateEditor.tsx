@@ -321,7 +321,11 @@ export default function TemplateEditor({ templateId }: TemplateEditorProps) {
     setContents((current) => selected.map((channelType) => (
       current.find((item) => item.channel_type === channelType)
       || DEFAULT_CONTENTS.find((item) => item.channel_type === channelType)
-      || { channel_type: channelType, subject_template: '', body_template: '' }
+      || {
+        channel_type: channelType,
+        subject_template: '',
+        body_template: channelType === 'generic_text' ? '{{ alert.title }}\n{{ alert.content }}' : '',
+      }
     )));
     if (!selected.includes(activeChannel)) setActiveChannel(selected[0]);
   };

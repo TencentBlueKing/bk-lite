@@ -18,10 +18,10 @@ import SourceOriginBadge from '@/components/source-origin-badge';
 import PermissionWrapper from '@/components/permission';
 import { useProcessFingerprintApi, type ProcessFingerprintItem } from '@/app/cmdb/api';
 import { useTranslation } from '@/utils/i18n';
-import {
-  FINGERPRINT_TARGET_TYPE_OPTIONS,
-  getTargetTypeLabel,
-} from '../fingerprintTargets';
+import { getTargetTypeLabel } from '../fingerprintTargets';
+import FingerprintBindingFields from '../FingerprintBindingFields';
+import { isBuiltinFingerprintModel, useFingerprintModelOptions } from '../fingerprintModels';
+import { useFingerprintBindingApi } from '@/app/cmdb/api/fingerprintBinding';
 
 const FEATURE_LIBRARY_PERMISSION_PATH = '/cmdb/assetManage/autoDiscovery/featureLibrary/soid';
 
@@ -36,6 +36,8 @@ const ProcessFingerprintPage: React.FC = () => {
     updateProcessFingerprint,
     deleteProcessFingerprint,
   } = useProcessFingerprintApi();
+  const { saveFingerprintBinding } = useFingerprintBindingApi();
+  const modelOptions = useFingerprintModelOptions();
 
   const [tableLoading, setTableLoading] = useState<boolean>(false);
   const [dataList, setDataList] = useState<ProcessFingerprintItem[]>([]);
@@ -50,6 +52,7 @@ const ProcessFingerprintPage: React.FC = () => {
   const [modalOpen, setModalOpen] = useState<boolean>(false);
   const [modalLoading, setModalLoading] = useState<boolean>(false);
   const [form] = Form.useForm();
+  const watchedType = Form.useWatch('target_type', form);
 
   const paginationRef = useRef(pagination);
   useEffect(() => {
@@ -164,6 +167,17 @@ const ProcessFingerprintPage: React.FC = () => {
         linux_process: (values.linux_process || '').trim(),
         windows_image: (values.windows_image || '').trim(),
       });
+      if (!isBuiltinFingerprintModel(values.target_type)) {
+        const attrMap: Record<string, string> = {};
+        if (values.attr_host) attrMap.host = values.attr_host;
+        if (values.attr_port) attrMap.port = values.attr_port;
+        if (values.attr_process) attrMap.process = values.attr_process;
+        await saveFingerprintBinding({
+          model_id: values.target_type,
+          attr_map: attrMap,
+          inst_name_template: values.inst_name_template || '',
+        });
+      }
       message.success(t('successfullyAdded'));
       setModalOpen(false);
       fetchData({ current: 1 });
@@ -286,7 +300,7 @@ const ProcessFingerprintPage: React.FC = () => {
               setSelectedType(val || '');
             }}
             style={{ width: 200 }}
-            options={FINGERPRINT_TARGET_TYPE_OPTIONS}
+            options={modelOptions}
           />
         )}
         searchProps={{
@@ -352,13 +366,15 @@ const ProcessFingerprintPage: React.FC = () => {
             <Select
               showSearch
               placeholder={t('OidLibrary.typePlaceholder')}
-              options={FINGERPRINT_TARGET_TYPE_OPTIONS}
+              options={modelOptions}
               filterOption={(input, option) =>
                 (option?.label as string)?.toLowerCase().includes(input.toLowerCase()) ||
                 (option?.value as string)?.toLowerCase().includes(input.toLowerCase())
               }
             />
           </Form.Item>
+
+          <FingerprintBindingFields modelId={watchedType} />
 
           <Form.Item
             label={t('OidLibrary.linuxProcess')}

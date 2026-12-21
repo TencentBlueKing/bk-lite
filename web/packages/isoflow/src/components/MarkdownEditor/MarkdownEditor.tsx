@@ -1,7 +1,8 @@
-import React, { useEffect, useRef, useCallback } from 'react';
+import React, { useEffect, useRef, useCallback, useState } from 'react';
 import Quill from 'quill';
+import DOMPurify from 'dompurify';
 import 'quill/dist/quill.snow.css';
-import { Box } from '@mui/material';
+import { Alert, Box } from '@mui/material';
 
 const BLANK_EDITOR_HTML = new Set(['', '<p><br></p>', '<p></p>']);
 
@@ -13,6 +14,7 @@ interface Props {
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
+  formatWarning?: string;
   readOnly?: boolean;
   height?: number;
   styles?: React.CSSProperties;
@@ -22,10 +24,12 @@ export const MarkdownEditor = ({
   value, 
   onChange, 
   placeholder, 
+  formatWarning,
   readOnly = false,
   height = 20,
   styles
 }: Props) => {
+  const [formatChanged, setFormatChanged] = useState(false);
   const editorRef = useRef<HTMLDivElement>(null);
   const quillRef = useRef<Quill | null>(null);
   const isUpdatingRef = useRef(false);
@@ -37,6 +41,7 @@ export const MarkdownEditor = ({
 
     const quill = new Quill(editorRef.current, {
       theme: 'snow',
+      formats: ['bold', 'italic', 'underline', 'list', 'link'],
       placeholder: readOnly ? undefined : placeholder,
       readOnly: readOnly,
       modules: {
@@ -48,6 +53,21 @@ export const MarkdownEditor = ({
         ]
       }
     });
+
+    // GHSA-v3m3-f69x-jf25：仅过滤本实例导出的 HTML，保留默认纯文本和剪切行为。
+    const copy = quill.clipboard.onCopy.bind(quill.clipboard);
+    quill.clipboard.onCopy = (range, isCut) => {
+      const { text, html } = copy(range, isCut);
+      return {
+        text,
+        html: DOMPurify.sanitize(html, {
+          ALLOWED_TAGS: ['p', 'br', 'strong', 'em', 'u', 'ol', 'ul', 'li', 'a'],
+          ALLOWED_ATTR: ['href'],
+          ALLOW_DATA_ATTR: false,
+          ALLOW_ARIA_ATTR: false,
+        }),
+      };
+    };
 
     if (!readOnly) {
       quill.on('text-change', () => {
@@ -70,7 +90,10 @@ export const MarkdownEditor = ({
     const next = value ?? '';
     // Assigning innerHTML rebuilds the contenteditable and drops the caret
     // at index 0, so the next character is inserted in front of the previous one.
-    if (sameEditorHtml(quill.root.innerHTML, next)) return;
+    if (sameEditorHtml(quill.root.innerHTML, next)) {
+      setFormatChanged(false);
+      return;
+    }
 
     const selection = quill.getSelection();
     isUpdatingRef.current = true;
@@ -80,6 +103,7 @@ export const MarkdownEditor = ({
       } else {
         quill.setContents(quill.clipboard.convert({ html: next }), 'silent');
       }
+      setFormatChanged(!sameEditorHtml(quill.root.innerHTML, next));
       if (selection) {
         const maxIndex = Math.max(0, quill.getLength() - 1);
         const index = Math.min(selection.index, maxIndex);
@@ -134,6 +158,9 @@ export const MarkdownEditor = ({
           minHeight: height
         }} 
       />
+      {!readOnly && formatChanged && formatWarning && (
+        <Alert severity="warning">{formatWarning}</Alert>
+      )}
     </Box>
   );
 };

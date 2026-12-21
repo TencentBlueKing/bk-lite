@@ -19,6 +19,9 @@ V = "/api/v1/system_mgmt"
 @pytest.fixture
 def super_client(db):
     from apps.base.models import User as BaseUser
+    from apps.system_mgmt.models import Group
+
+    Group.objects.get_or_create(id=1, defaults={"name": "Default", "parent_id": 0, "is_builtin": True})
 
     admin = BaseUser.objects.create_user(
         username="chadmin",
@@ -28,6 +31,7 @@ def super_client(db):
         email="chadmin@x.com",
     )
     admin.is_superuser = True
+    admin.permission = {"system-manager": {"audit_log-View"}}
     admin.save()
     # test_send 读取 request.user.display_name；base.User 无该字段，补内存属性
     admin.display_name = "Admin"
@@ -214,7 +218,7 @@ def test_channel_update_managed_readonly(super_client, source):
 # ---------------------------------------------------------------------------
 def test_user_login_log_list(super_client):
     resp = super_client.get(f"{V}/user_login_log/")
-    assert resp.status_code == 200
+    assert resp.status_code == 200, resp.json()
 
 
 def test_user_login_log_statistics(super_client):

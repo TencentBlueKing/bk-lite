@@ -109,7 +109,7 @@ def wmi_results_to_prometheus(
             _append_gauge(lines, "diskio_write_time_gauge", diskio_labels, diskio.get("write_time_ms"), timestamp)
 
     processes = results.get("processes") or {}
-    _append_gauge(lines, "processes_running_gauge", base_labels, processes.get("running"), timestamp)
+    _append_gauge(lines, "processes_total_gauge", base_labels, processes.get("total"), timestamp)
     for key in ("blocked", "zombies", "sleeping"):
         if key in processes:
             _append_gauge(lines, f"processes_{key}_gauge", base_labels, processes.get(key), timestamp)

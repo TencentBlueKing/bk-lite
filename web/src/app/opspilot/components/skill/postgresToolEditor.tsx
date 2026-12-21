@@ -8,10 +8,19 @@ import { useTranslation } from '@/utils/i18n';
 import ToolConnectionStatusTag from '@/app/opspilot/components/opspilot-tool-editor/tool-connection-status-tag';
 import { ToolVariable } from '@/app/opspilot/types/tool';
 import { useSkillApi } from '@/app/opspilot/api/skill';
+import {
+  accountChoicePatch,
+  blankSlotFields,
+  incompleteVaultSlot,
+  readSlotFields,
+  sealConnectionRecord,
+  type SlotFields,
+} from '@/app/opspilot/utils/toolCredentialSlots';
+import { ConnectionAccountFields, useConnectionTargetLock } from './toolCredentialPicker';
 
 export type PostgresTestStatus = 'untested' | 'success' | 'failed';
 
-export interface PostgresInstanceFormValue {
+export interface PostgresInstanceFormValue extends SlotFields {
   id: string;
   name: string;
   host: string;
@@ -28,7 +37,7 @@ const AUTO_NAME_PREFIX = 'PostgreSQL - ';
 
 const createId = () => `postgres-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const getDefaultInstance = (name: string): PostgresInstanceFormValue => ({
-  id: createId(), name, host: '', port: 5432, database: 'postgres', user: '', password: '', testStatus: 'untested',
+  id: createId(), name, host: '', port: 5432, database: 'postgres', user: '', password: '', ...blankSlotFields(), testStatus: 'untested',
 });
 const getNextName = (instances: PostgresInstanceFormValue[]) => {
   const max = instances.reduce((m, inst) => { const match = inst.name.match(/^PostgreSQL - (\d+)$/); return match ? Math.max(m, Number(match[1])) : m; }, 0);
@@ -52,20 +61,20 @@ export const parsePostgresToolConfig = (kwargs: ToolVariable[] = []): PostgresIn
     return parsed.map((item, i) => ({
       id: String(item.id || `postgres-${i + 1}`), name: String(item.name || `${AUTO_NAME_PREFIX}${i + 1}`),
       host: String(item.host || ''), port: parseInt10(item.port, 5432), database: String(item.database || 'postgres'),
-      user: String(item.user || ''), password: String(item.password || ''), testStatus: 'untested',
+      user: String(item.user || ''), password: String(item.password || ''), ...readSlotFields(item), testStatus: 'untested',
     }));
   }
   const hasLegacy = ['host', 'port', 'database', 'user', 'password'].some((k) => map.has(k));
   if (hasLegacy) {
     return [{ id: 'postgres-1', name: 'PostgreSQL - 1', host: String(map.get('host') || ''), port: parseInt10(map.get('port'), 5432),
       database: String(map.get('database') || 'postgres'), user: String(map.get('user') || ''),
-      password: String(map.get('password') || ''), testStatus: 'untested' }];
+      password: String(map.get('password') || ''), ...readSlotFields(Object.fromEntries(map) as Record<string, unknown>), testStatus: 'untested' }];
   }
   return [getDefaultInstance('PostgreSQL - 1')];
 };
 
 const serializePostgresToolConfig = (instances: PostgresInstanceFormValue[]): ToolVariable[] => {
-  const normalized = instances.map((inst) => { const c = { ...inst } as Partial<PostgresInstanceFormValue>; delete c.testStatus; return c; });
+  const normalized = instances.map((inst) => sealConnectionRecord('postgres', inst));
   return [{ key: INSTANCES_KEY, value: JSON.stringify(normalized) }, { key: DEFAULT_INSTANCE_ID_KEY, value: normalized[0]?.id || '' }];
 };
 
@@ -82,6 +91,10 @@ const PostgresToolEditor = forwardRef<PostgresToolEditorHandle, PostgresToolEdit
   const [selectedId, setSelectedId] = useState<string | null>(() => parsePostgresToolConfig(initialKwargs)[0]?.id ?? null);
   const [testing, setTesting] = useState(false);
   const selectedInstance = instances.find((inst) => inst.id === selectedId) ?? null;
+  const { locked, report } = useConnectionTargetLock(selectedId);
+  const applyPatch = (id: string, patch: Partial<PostgresInstanceFormValue>) => {
+    setInstances((prev) => prev.map((inst) => (inst.id === id ? { ...inst, ...patch, testStatus: 'untested' } : inst)));
+  };
 
   const listRef = useRef<HTMLDivElement>(null);
   const prevLengthRef = useRef(instances.length);
@@ -97,6 +110,10 @@ const PostgresToolEditor = forwardRef<PostgresToolEditorHandle, PostgresToolEdit
       if (trimmedNames.length !== instances.length) { message.error(t('tool.postgres.instanceNameRequired')); return false; }
       if (new Set(trimmedNames).size !== trimmedNames.length) { message.error(t('tool.postgres.duplicateInstanceName')); return false; }
       if (instances.some((inst) => !inst.host.trim())) { message.error(t('tool.postgres.hostRequired')); return false; }
+      if (instances.some((inst) => incompleteVaultSlot('postgres', inst))) {
+        message.error(t('tool.credential.required', '请选择凭据'));
+        return false;
+      }
       const trimmed = instances.map((inst) => ({ ...inst, name: inst.name.trim(), host: inst.host.trim() }));
       onSave(serializePostgresToolConfig(trimmed));
       return true;
@@ -114,8 +131,7 @@ const PostgresToolEditor = forwardRef<PostgresToolEditorHandle, PostgresToolEdit
     if (!selectedInstance) return;
     setTesting(true);
     try {
-      const payload = { ...selectedInstance } as Partial<PostgresInstanceFormValue>; delete payload.testStatus;
-      await testPostgresConnection(payload as Omit<PostgresInstanceFormValue, 'testStatus'>);
+      await testPostgresConnection(sealConnectionRecord('postgres', selectedInstance) as Omit<PostgresInstanceFormValue, 'testStatus'>);
       message.success(t('tool.postgres.status.success'));
       setInstances((p) => p.map((inst) => (inst.id === selectedInstance.id ? { ...inst, testStatus: 'success' } : inst)));
     } catch {
@@ -166,27 +182,36 @@ const PostgresToolEditor = forwardRef<PostgresToolEditorHandle, PostgresToolEdit
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.postgres.host')}</div>
-                <Input value={selectedInstance.host} onChange={(e) => handleChange(selectedInstance.id, 'host', e.target.value)} placeholder={t('tool.postgres.hostPlaceholder')} />
+                <Input disabled={locked} value={selectedInstance.host} onChange={(e) => handleChange(selectedInstance.id, 'host', e.target.value)} placeholder={t('tool.postgres.hostPlaceholder')} />
               </div>
               <div>
                 <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.postgres.port')}</div>
-                <InputNumber style={{ width: '100%' }} value={selectedInstance.port} min={1} max={65535} onChange={(v) => handleChange(selectedInstance.id, 'port', v ?? 5432)} placeholder="5432" />
+                <InputNumber disabled={locked} style={{ width: '100%' }} value={selectedInstance.port} min={1} max={65535} onChange={(v) => handleChange(selectedInstance.id, 'port', v ?? 5432)} placeholder="5432" />
               </div>
             </div>
             <div>
               <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.postgres.database')}</div>
-              <Input value={selectedInstance.database} onChange={(e) => handleChange(selectedInstance.id, 'database', e.target.value)} placeholder="postgres" />
+              <Input disabled={locked} value={selectedInstance.database} onChange={(e) => handleChange(selectedInstance.id, 'database', e.target.value)} placeholder="postgres" />
             </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.postgres.user')}</div>
-                <Input value={selectedInstance.user} onChange={(e) => handleChange(selectedInstance.id, 'user', e.target.value)} placeholder={t('tool.postgres.userPlaceholder')} />
+            <ConnectionAccountFields
+              tool="postgres"
+              source={selectedInstance.credential_source}
+              credentialId={selectedInstance.credential_id}
+              credentialName={selectedInstance.credential_name}
+              onChoice={(choice) => applyPatch(selectedInstance.id, accountChoicePatch('postgres', choice) as Partial<PostgresInstanceFormValue>)}
+              onUnavailable={(value) => report('account', value)}
+            >
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.postgres.user')}</div>
+                  <Input value={selectedInstance.user} onChange={(e) => handleChange(selectedInstance.id, 'user', e.target.value)} placeholder={t('tool.postgres.userPlaceholder')} />
+                </div>
+                <div>
+                  <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.postgres.password')}</div>
+                  <Input.Password value={selectedInstance.password} onChange={(e) => handleChange(selectedInstance.id, 'password', e.target.value)} placeholder={t('tool.postgres.passwordPlaceholder')} />
+                </div>
               </div>
-              <div>
-                <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.postgres.password')}</div>
-                <Input.Password value={selectedInstance.password} onChange={(e) => handleChange(selectedInstance.id, 'password', e.target.value)} placeholder={t('tool.postgres.passwordPlaceholder')} />
-              </div>
-            </div>
+            </ConnectionAccountFields>
             <div className="flex justify-end">
               <Button loading={testing} onClick={handleTest}>{t('tool.postgres.testConnection')}</Button>
             </div>

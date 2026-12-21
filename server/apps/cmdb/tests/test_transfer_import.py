@@ -469,6 +469,7 @@ def test_credential_reason_omits_submitted_value():
     reason = TransferImport._public_reason("password", "第4行，字段'密码'的值'SECRET-CELL'格式错误")
     assert reason == "凭据字段格式不正确"
     assert "SECRET-CELL" not in reason
+    assert TransferImport._public_reason("count", "第4行，字段'数量'的值'PRIVATE-CELL'格式错误") == "字段值格式错误"
     assert TransferExecution._excel_text("=1+1") == "'=1+1"
     assert TransferExecution._excel_text("数量") == "数量"
 

@@ -13,6 +13,7 @@ const nav = vi.hoisted(() => ({
 
 const mocks = vi.hoisted(() => ({
   getLoginInfo: vi.fn(),
+  post: vi.fn(),
 }));
 
 vi.mock('next/navigation', () => ({
@@ -34,7 +35,7 @@ vi.mock('@/context/auth', () => ({
 }));
 
 vi.mock('@/utils/request', () => ({
-  default: () => ({ get: mocks.getLoginInfo }),
+  default: () => ({ get: mocks.getLoginInfo, post: mocks.post }),
 }));
 
 vi.mock('@/utils/i18n', () => ({
@@ -142,6 +143,8 @@ beforeEach(() => {
   Cookies.remove('include_children');
   mocks.getLoginInfo.mockReset();
   mocks.getLoginInfo.mockResolvedValue(loginInfo);
+  mocks.post.mockReset();
+  mocks.post.mockResolvedValue({ result: true });
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ json: async () => ({}) }));
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: false,
@@ -194,7 +197,61 @@ describe('deep route org switch', () => {
     await openOrgPanel();
     fireEvent.click(screen.getByRole('button', { name: 'Guest' }));
 
-    expect(nav.push).toHaveBeenCalledWith('/system-manager/user');
+    await waitFor(() => {
+      expect(nav.push).toHaveBeenCalledWith('/system-manager/user');
+    });
+    expect(mocks.post).toHaveBeenCalledWith('/console_mgmt/user_preferences/active_group/', {
+      group_id: '10',
+    });
+    expect(screen.getByTestId('scope-key').textContent).toBe('stable');
+
+    nav.pathname = '/system-manager/user';
+    view.rerender(
+      <UserInfoProvider>
+        <ScopeProbe />
+        <UserInfo />
+      </UserInfoProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('scope-key').textContent).toBe('10:0');
+    });
+  });
+
+  it('keeps the current org when the server rejects the selection', async () => {
+    nav.pathname = '/system-manager/user/structure';
+    mocks.post.mockRejectedValue(Object.assign(new Error('group_not_selectable'), { status: 400 }));
+    renderMenu();
+    await waitFor(() => {
+      expect(screen.getByTestId('scope-key').textContent).toBe('stable');
+    });
+
+    await openOrgPanel();
+    fireEvent.click(screen.getByRole('button', { name: 'Guest' }));
+
+    await waitFor(() => {
+      expect(mocks.post).toHaveBeenCalled();
+    });
+    expect(nav.push).not.toHaveBeenCalled();
+    expect(screen.getByTestId('scope-key').textContent).toBe('stable');
+    expect(screen.getAllByText('PerfRoot').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Guest')).toBeNull();
+  });
+
+  it('switches the session when saving the new org fails in transit', async () => {
+    nav.pathname = '/system-manager/user/structure';
+    mocks.post.mockRejectedValue(new Error('网络异常'));
+    const view = renderMenu();
+    await waitFor(() => {
+      expect(screen.getByTestId('scope-key').textContent).toBe('stable');
+    });
+
+    await openOrgPanel();
+    fireEvent.click(screen.getByRole('button', { name: 'Guest' }));
+
+    await waitFor(() => {
+      expect(nav.push).toHaveBeenCalledWith('/system-manager/user');
+    });
     expect(screen.getByTestId('scope-key').textContent).toBe('stable');
 
     nav.pathname = '/system-manager/user';

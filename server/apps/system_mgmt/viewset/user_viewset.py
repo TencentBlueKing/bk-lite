@@ -48,7 +48,7 @@ from apps.system_mgmt.utils.group_filter_mixin import (
     get_user_group_ids,
     normalize_group_id_set,
 )
-from apps.system_mgmt.utils.group_utils import GroupUtils
+from apps.system_mgmt.utils.group_utils import GroupUtils, split_group_ids_by_sync_source
 from apps.system_mgmt.utils.operation_log_utils import log_operation
 from apps.system_mgmt.utils.password_validator import PasswordValidator
 from apps.system_mgmt.utils.password_vault import decrypt_from_vault
@@ -141,6 +141,55 @@ def _validate_selected_groups(groups, loader):
 def _get_synced_group_ids(groups):
     group_ids, _ = _normalize_group_ids(groups)
     return set(Group.objects.filter(id__in=group_ids, sync_source__isnull=False).values_list("id", flat=True))
+
+
+def _invalid_group_response(loader, group_ids):
+    message = loader.get("error.invalid_group_ids", "Invalid group IDs: {ids}").format(ids=group_ids)
+    return JsonResponse({"result": False, "message": message})
+
+
+def _resolve_synced_user_groups(target_user, submitted_groups, loader, privileged):
+    """同步用户的组织列表：补回本源组织，保存本次本地组织，拒绝其他同步源。"""
+    submitted_ids, invalid_ids = _normalize_group_ids(submitted_groups)
+    if invalid_ids:
+        return None, None, _invalid_group_response(loader, invalid_ids)
+
+    owner_source_id = target_user.sync_source_id
+    existing_own, existing_local, _existing_foreign = split_group_ids_by_sync_source(target_user.group_list, owner_source_id)
+    submitted_own, submitted_local, submitted_foreign = split_group_ids_by_sync_source(submitted_ids, owner_source_id)
+    known_ids = set(submitted_own) | set(submitted_local) | set(submitted_foreign)
+    unknown_ids = [group_id for group_id in submitted_ids if group_id not in known_ids]
+    if unknown_ids:
+        return None, None, _invalid_group_response(loader, unknown_ids)
+    if submitted_foreign:
+        return None, None, JsonResponse({"result": False, "message": loader.get("error.synced_group_membership_immutable")})
+
+    existing_local_set = set(existing_local)
+    archived_submitted = set(Group.objects.filter(id__in=submitted_local, is_delete=True).values_list("id", flat=True)) if submitted_local else set()
+    new_archived = [group_id for group_id in submitted_local if group_id in archived_submitted and group_id not in existing_local_set]
+    if new_archived:
+        return None, None, _invalid_group_response(loader, new_archived)
+
+    active_local = [group_id for group_id in submitted_local if group_id not in archived_submitted]
+    archived_existing = set(Group.objects.filter(id__in=existing_local, is_delete=True).values_list("id", flat=True)) if existing_local else set()
+    retained_archived_local = [group_id for group_id in existing_local if group_id in archived_existing]
+
+    merged = []
+    seen = set()
+    for group_id in list(existing_own) + active_local + retained_archived_local:
+        if group_id in seen:
+            continue
+        seen.add(group_id)
+        merged.append(group_id)
+
+    active_merged = _filter_active_group_ids(merged)
+    if not privileged or active_merged:
+        validation_error = _validate_selected_groups(active_merged, loader)
+        if validation_error:
+            return None, None, JsonResponse({"result": False, "message": validation_error})
+
+    new_local_ids = [group_id for group_id in active_local if group_id not in existing_local_set]
+    return merged, new_local_ids, None
 
 
 def _ancestor_names(group, groups_by_id):
@@ -873,6 +922,10 @@ class UserViewSet(ViewSetUtils):
                     user_rule_filter |= Q(username=user_info["username"], domain=user_info["domain"])
                 UserRule.objects.filter(user_rule_filter).delete()
 
+            from apps.console_mgmt.services.user_preference import delete_preferences_for_accounts
+
+            delete_preferences_for_accounts([(user_info["username"], user_info["domain"]) for user_info in user_info_list])
+
             users.delete()
 
             # 独立权限代际不会随 User 删除，必须与删除事务一并推进。
@@ -1007,25 +1060,27 @@ class UserViewSet(ViewSetUtils):
         existing_identity = identity_kind_from_role_ids(target_user.role_list, admin_role_id, auditor_role_id)
         if not can_assign_platform_identities(request.user) and requested_identity != existing_identity:
             return JsonResponse({"result": False, "message": loader.get("error.platform_identity_grant_forbidden")}, status=403)
-        submitted_groups = target_user.group_list if is_synced_user else params.get("groups", [])
-        groups_to_validate = _filter_active_group_ids(submitted_groups) if is_synced_user else submitted_groups
-        if not privileged:
-            group_validation_error = _validate_selected_groups(groups_to_validate, loader)
-            if group_validation_error:
-                return JsonResponse({"result": False, "message": group_validation_error})
-        elif groups_to_validate:
-            group_validation_error = _validate_selected_groups(groups_to_validate, loader)
-            if group_validation_error:
-                return JsonResponse({"result": False, "message": group_validation_error})
-        submitted_ids, _ = _normalize_group_ids(groups_to_validate if is_synced_user else submitted_groups)
         if is_synced_user:
-            groups = submitted_ids
+            groups, scope_group_ids, group_error = _resolve_synced_user_groups(target_user, params.get("groups", []), loader, privileged)
+            if group_error:
+                return group_error
         else:
+            submitted_groups = params.get("groups", [])
+            if not privileged:
+                group_validation_error = _validate_selected_groups(submitted_groups, loader)
+                if group_validation_error:
+                    return JsonResponse({"result": False, "message": group_validation_error})
+            elif submitted_groups:
+                group_validation_error = _validate_selected_groups(submitted_groups, loader)
+                if group_validation_error:
+                    return JsonResponse({"result": False, "message": group_validation_error})
+            submitted_ids, _ = _normalize_group_ids(submitted_groups)
             groups = _merge_retained_archived_groups(submitted_ids, target_user.group_list)
             synced_group_error = _validate_local_user_group_changes(groups, target_user.group_list, loader=loader)
             if synced_group_error:
                 return JsonResponse({"result": False, "message": synced_group_error})
-        group_scope_error = self._validate_group_scope_for_request(request, submitted_ids, loader)
+            scope_group_ids = submitted_ids
+        group_scope_error = self._validate_group_scope_for_request(request, scope_group_ids, loader)
         if group_scope_error:
             return group_scope_error
         params["groups"] = groups
@@ -1086,7 +1141,7 @@ class UserViewSet(ViewSetUtils):
             }
             if not is_synced_user:
                 update_fields["display_name"] = params.get("lastName")
-                update_fields["group_list"] = params.get("groups")
+            update_fields["group_list"] = params.get("groups")
             if "email" in params:
                 update_fields["email"] = params["email"]
             if "phone" in params:

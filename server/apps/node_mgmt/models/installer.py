@@ -187,6 +187,7 @@ class ControllerManualInstallHost(models.Model):
 class CollectorTask(TimeInfo, MaintainerInfo):
     type = models.CharField(max_length=100, verbose_name="任务类型")
     package_version_id = models.IntegerField(default=0, verbose_name="采集器版本")
+    collector_id = models.CharField(max_length=100, blank=True, default="", db_index=True, verbose_name="采集器ID")
     status = models.CharField(max_length=100, verbose_name="任务状态")
 
     class Meta:

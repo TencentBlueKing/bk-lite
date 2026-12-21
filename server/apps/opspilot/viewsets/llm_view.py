@@ -36,6 +36,7 @@ from apps.opspilot.metis.llm.tools.mysql.connection import normalize_mysql_insta
 from apps.opspilot.metis.llm.tools.oracle.connection import normalize_oracle_instance, test_oracle_instance
 from apps.opspilot.metis.llm.tools.postgres.connection import normalize_postgres_instance, test_postgres_instance
 from apps.opspilot.metis.llm.tools.redis.connection import normalize_redis_instance, test_redis_instance
+from apps.opspilot.metis.llm.tools.resident_builtins import picker_hidden_catalog_names
 from apps.opspilot.metis.llm.tools.tools_loader import ToolsLoader
 from apps.opspilot.models import LLMModel, LLMSkill, SkillPackage, SkillRequestLog, SkillTools, UserPin
 from apps.opspilot.serializers.llm_serializer import (
@@ -46,6 +47,7 @@ from apps.opspilot.serializers.llm_serializer import (
     SkillTemplateSerializer,
     SkillToolsSerializer,
 )
+from apps.opspilot.serializers.request_serializers import read_chat_choice_options
 from apps.opspilot.services.agent_transfer import (
     AgentArchiveError,
     build_agent_zip,
@@ -100,6 +102,16 @@ from apps.opspilot.services.skill_memory_service import (
 )
 from apps.opspilot.services.skill_package.importer import DEFAULT_SKILL_PACKAGE_ROOT, SkillPackageImporter
 from apps.opspilot.services.skill_package.runtime import build_skill_package_prompt, build_skill_package_strategy, hydrate_skill_packages
+from apps.opspilot.services.tool_connection_vault import (
+    VaultActor,
+    VaultSaveRejected,
+    VaultTestRejected,
+    open_for_test,
+    open_mcp_submission,
+    params_claim_vault,
+    seal_skill_tools,
+    seal_tool_params,
+)
 from apps.opspilot.services.usage_team import merge_usage_team
 from apps.opspilot.services.wiki.chat_material_service import WIKI_MATERIAL_ACTOR_KEY, actor_for_platform_user
 from apps.opspilot.utils.agui_chat import stream_agui_chat
@@ -242,6 +254,10 @@ class LLMViewSet(PinMixin, AuthViewSet):
                 return JsonResponse({"result": False, "message": str(exc)})
         if "tools" in params:
             params["tools"] = ToolsLoader.omit_catalog_hidden_skill_tools(params.get("tools"))
+            try:
+                params["tools"] = seal_skill_tools(params.get("tools"), [], VaultActor.from_request(request))
+            except VaultSaveRejected as exc:
+                return JsonResponse({"result": False, "message": str(exc)})
         serializer = self.get_serializer(data=params)
         serializer.is_valid(raise_exception=True)
         self.perform_create(serializer)
@@ -367,6 +383,10 @@ class LLMViewSet(PinMixin, AuthViewSet):
             return limit_error
         if "tools" in params:
             params["tools"] = ToolsLoader.omit_catalog_hidden_skill_tools(params.get("tools"))
+            try:
+                params["tools"] = seal_skill_tools(params.get("tools"), instance.tools, VaultActor.from_request(request))
+            except VaultSaveRejected as exc:
+                return JsonResponse({"result": False, "message": str(exc)})
         for tool in params.get("tools", []):
             for i in tool.get("kwargs", []):
                 if i.get("type") == "password":
@@ -525,7 +545,12 @@ class LLMViewSet(PinMixin, AuthViewSet):
         }
         """
         params = request.data
+        try:
+            read_chat_choice_options(params)
+        except ValueError as e:
+            return self.create_error_stream_response(str(e))
         discard_client_tool_actor(params)
+        params.pop("cluster_attachment_ids", None)
         params["username"] = request.user.username
         params["user_id"] = request.user.id
         try:
@@ -614,7 +639,12 @@ class LLMViewSet(PinMixin, AuthViewSet):
         返回AGUI协议格式的流式响应
         """
         params = request.data
+        try:
+            read_chat_choice_options(params)
+        except ValueError as e:
+            return self.create_error_stream_response(str(e))
         discard_client_tool_actor(params)
+        params.pop("cluster_attachment_ids", None)
         params["username"] = request.user.username
         params["user_id"] = request.user.id
         try:
@@ -674,20 +704,22 @@ class LLMViewSet(PinMixin, AuthViewSet):
             raw_attachment_ids = params.pop("attachment_ids", None)
             if raw_attachment_ids:
                 llm_model = LLMModel.objects.filter(id=params.get("llm_model")).first()
+                owner_key = saas_external_user_id(request.user)
+                team_id = str(get_current_team(request, "0"))
                 try:
+                    authorized = load_sendable_attachments(raw_attachment_ids, owner_key, team_id)
                     params["user_message"] = apply_current_turn_attachments(
                         params.get("user_message") or "",
                         raw_attachment_ids,
-                        owner_key=saas_external_user_id(request.user),
-                        team_id=str(get_current_team(request, "0")),
+                        owner_key=owner_key,
+                        team_id=team_id,
                         llm_model=llm_model,
                     )
+                    params["cluster_attachment_ids"] = [item.id for item in authorized]
                     params[ATTACHMENT_GRANT_KEY] = issue_attachment_grant(
-                        owner_key=saas_external_user_id(request.user),
-                        team_id=str(get_current_team(request, "0")),
-                        attachments=load_sendable_attachments(
-                            raw_attachment_ids, saas_external_user_id(request.user), str(get_current_team(request, "0"))
-                        ),
+                        owner_key=owner_key,
+                        team_id=team_id,
+                        attachments=authorized,
                     )
                 except ChatAttachmentError as exc:
                     return self.create_error_stream_response(exc.message)
@@ -1343,7 +1375,8 @@ class SkillToolsViewSet(AuthViewSet):
         return None
 
     def get_queryset(self):
-        return super().get_queryset().exclude(is_build_in=True, name__in=ToolsLoader.CATALOG_HIDDEN_TOOL_NAMES)
+        hidden = ToolsLoader.CATALOG_HIDDEN_TOOL_NAMES | picker_hidden_catalog_names()
+        return super().get_queryset().exclude(is_build_in=True, name__in=hidden)
 
     def _ssrf_error_response(self, error):
         """统一 SSRF 拦截响应，并为可通过白名单放行的目标提供稳定契约。"""
@@ -1445,6 +1478,32 @@ class SkillToolsViewSet(AuthViewSet):
         )
         return Response(result)
 
+    @action(detail=False, methods=["get"], url_path="log_clustering_servings")
+    @HasPermission("tool_list-View")
+    def log_clustering_servings(self, request):
+        """列出当前组织可选的日志聚类发布记录，供智能体绑定。"""
+        # 延迟导入：mlops.nats_api 会拉起预测视图，避免 OpsPilot 启动时加载。
+        from apps.mlops.nats_api import get_mlops_module_data
+
+        team_id = get_current_team(request)
+        if not team_id:
+            return Response({"result": False, "message": "当前组织不能为空"}, status=status.HTTP_400_BAD_REQUEST)
+        actor_context = {
+            "is_superuser": bool(getattr(request.user, "is_superuser", False)),
+            "group_list": getattr(request.user, "group_list", None) or [],
+            "locale": getattr(request.user, "locale", None) or "zh-Hans",
+        }
+        result = get_mlops_module_data(
+            "serving",
+            "log_clustering_serving",
+            1,
+            500,
+            team_id,
+            actor_context=actor_context,
+            predictable_only=True,
+        )
+        return Response(result)
+
     @HasPermission("tool_list-View")
     def list(self, request, *args, **kwargs):
         response = super().list(request, *args, **kwargs)
@@ -1481,8 +1540,21 @@ class SkillToolsViewSet(AuthViewSet):
                     apply_fallback_tool_tags(item)
         return response
 
+    def _seal_tool_params_request(self, request):
+        data = request.data
+        if not isinstance(data, dict) or not isinstance(data.get("params"), dict):
+            return None
+        try:
+            data["params"] = seal_tool_params(data["params"], VaultActor.from_request(request))
+        except VaultSaveRejected as exc:
+            return JsonResponse({"result": False, "message": str(exc)})
+        return None
+
     @HasPermission("tool_list-Add")
     def create(self, request, *args, **kwargs):
+        rejected = self._seal_tool_params_request(request)
+        if rejected is not None:
+            return rejected
         response = super().create(request, *args, **kwargs)
         if response.status_code >= 200 and response.status_code < 300:
             tool_name = response.data.get("name") if isinstance(response.data, dict) else None
@@ -1493,6 +1565,11 @@ class SkillToolsViewSet(AuthViewSet):
 
     @HasPermission("tool_list-Setting")
     def update(self, request, *args, **kwargs):
+        instance = self.get_object()
+        if not getattr(instance, "is_build_in", False):
+            rejected = self._seal_tool_params_request(request)
+            if rejected is not None:
+                return rejected
         response = super().update(request, *args, **kwargs)
         if response.status_code >= 200 and response.status_code < 300:
             tool_name = response.data.get("name") if isinstance(response.data, dict) else None
@@ -1567,6 +1644,15 @@ class SkillToolsViewSet(AuthViewSet):
             message = self.loader.get("error.mcp_server_url_forbidden") if self.loader else "MCP server URL is not allowed"
             return JsonResponse({"result": False, "message": f"{message}: {error}"})
 
+        if isinstance(request.data, dict) and params_claim_vault(request.data):
+            try:
+                _opened, vault_token = open_mcp_submission(request.data, VaultActor.from_request(request))
+            except VaultTestRejected as exc:
+                return JsonResponse({"result": False, "message": str(exc)})
+            if vault_token is not None:
+                auth_token = vault_token
+                enable_auth = True
+
         # 先查缓存（非强制刷新时）
         if not force_refresh:
             cached_tools = get_cached_mcp_tools(server_url, auth_token, transport)
@@ -1603,7 +1689,8 @@ class SkillToolsViewSet(AuthViewSet):
             self._guard_connection_url(request.data.get("url"))
             if not request.data.get("url"):
                 self._guard_connection_host(request.data.get("host"), request.data.get("port"))
-            instance = normalize_redis_instance(request.data)
+            opened = open_for_test("redis", request.data, VaultActor.from_request(request))
+            instance = normalize_redis_instance(opened)
             if test_redis_instance(instance):
                 return JsonResponse({"result": True, "data": {"success": True}})
         except SSRFError as error:
@@ -1621,7 +1708,8 @@ class SkillToolsViewSet(AuthViewSet):
     def test_mysql_connection(self, request):
         try:
             self._guard_connection_host(request.data.get("host"), request.data.get("port"))
-            instance = normalize_mysql_instance(request.data)
+            opened = open_for_test("mysql", request.data, VaultActor.from_request(request))
+            instance = normalize_mysql_instance(opened)
             if test_mysql_instance(instance):
                 return JsonResponse({"result": True, "data": {"success": True}})
         except SSRFError as error:
@@ -1637,7 +1725,8 @@ class SkillToolsViewSet(AuthViewSet):
     def test_oracle_connection(self, request):
         try:
             self._guard_connection_host(request.data.get("host"), request.data.get("port"))
-            instance = normalize_oracle_instance(request.data)
+            opened = open_for_test("oracle", request.data, VaultActor.from_request(request))
+            instance = normalize_oracle_instance(opened)
             if test_oracle_instance(instance):
                 return JsonResponse({"result": True, "data": {"success": True}})
         except SSRFError as error:
@@ -1655,7 +1744,8 @@ class SkillToolsViewSet(AuthViewSet):
 
         try:
             self._guard_connection_host(request.data.get("host"), request.data.get("port"))
-            instance = normalize_mssql_instance(request.data)
+            opened = open_for_test("mssql", request.data, VaultActor.from_request(request))
+            instance = normalize_mssql_instance(opened)
             if test_mssql_instance(instance):
                 return JsonResponse({"result": True, "data": {"success": True}})
         except SSRFError as error:
@@ -1671,7 +1761,8 @@ class SkillToolsViewSet(AuthViewSet):
     def test_postgres_connection(self, request):
         try:
             self._guard_connection_host(request.data.get("host"), request.data.get("port"))
-            instance = normalize_postgres_instance(request.data)
+            opened = open_for_test("postgres", request.data, VaultActor.from_request(request))
+            instance = normalize_postgres_instance(opened)
             if test_postgres_instance(instance):
                 return JsonResponse({"result": True, "data": {"success": True}})
         except SSRFError as error:
@@ -1687,7 +1778,8 @@ class SkillToolsViewSet(AuthViewSet):
     def test_es_connection(self, request):
         try:
             self._guard_connection_url(request.data.get("url"))
-            instance = normalize_es_instance(request.data)
+            opened = open_for_test("elasticsearch", request.data, VaultActor.from_request(request))
+            instance = normalize_es_instance(opened)
             if test_es_instance(instance):
                 return JsonResponse({"result": True, "data": {"success": True}})
         except SSRFError as error:
@@ -1703,7 +1795,8 @@ class SkillToolsViewSet(AuthViewSet):
     def test_jenkins_connection(self, request):
         try:
             self._guard_connection_url(request.data.get("jenkins_url"))
-            instance = normalize_jenkins_instance(request.data)
+            opened = open_for_test("jenkins", request.data, VaultActor.from_request(request))
+            instance = normalize_jenkins_instance(opened)
             if test_jenkins_instance(instance):
                 return JsonResponse({"result": True, "data": {"success": True}})
         except SSRFError as error:
@@ -1719,7 +1812,9 @@ class SkillToolsViewSet(AuthViewSet):
     def test_kubernetes_connection(self, request):
         try:
             self._guard_kubeconfig(request.data.get("kubeconfig_data"))
-            instance = normalize_kubernetes_instance(request.data)
+            opened = open_for_test("kubernetes", request.data, VaultActor.from_request(request))
+            self._guard_kubeconfig(opened.get("kubeconfig_data"))
+            instance = normalize_kubernetes_instance(opened)
             if test_kubernetes_instance(instance):
                 return JsonResponse({"result": True, "data": {"success": True}})
         except SSRFError as error:
@@ -1737,7 +1832,8 @@ class SkillToolsViewSet(AuthViewSet):
 
         try:
             self._guard_connection_host(request.data.get("host"), request.data.get("port"))
-            instance = normalize_ad_instance(request.data)
+            opened = open_for_test("activedirectory", request.data, VaultActor.from_request(request))
+            instance = normalize_ad_instance(opened)
             if test_ad_instance(instance):
                 return JsonResponse({"result": True, "data": {"success": True}})
         except SSRFError as error:

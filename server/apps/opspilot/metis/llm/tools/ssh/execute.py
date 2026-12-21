@@ -1,14 +1,14 @@
 """SSH命令执行工具"""
+
 import time
-from typing import Optional, Dict, Any, List
+from typing import Any, Dict, Optional
+
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
 from apps.opspilot.metis.llm.tools.ssh.connection import create_ssh_client
-from apps.opspilot.metis.llm.tools.ssh.utils import (
-    prepare_ssh_config,
-    format_command_output,
-)
+from apps.opspilot.metis.llm.tools.ssh.utils import format_command_output, prepare_ssh_config
+from apps.opspilot.services.tool_connection_vault import ChatVaultFailure, caller_stop_sentence
 
 
 @tool()
@@ -22,7 +22,7 @@ def ssh_execute_command(
     timeout: int = 20,
     working_directory: Optional[str] = None,
     environment: Optional[Dict[str, str]] = None,
-    config: RunnableConfig = None
+    config: RunnableConfig = None,
 ) -> Dict[str, Any]:
     """
     在远程SSH服务器上执行命令
@@ -90,8 +90,8 @@ def ssh_execute_command(
     ssh_config = prepare_ssh_config(config)
 
     # 配置优先级：参数 > config
-    if timeout == 20 and ssh_config.get('timeout'):
-        timeout = ssh_config['timeout']
+    if timeout == 20 and ssh_config.get("timeout"):
+        timeout = ssh_config["timeout"]
 
     client = None
     start_time = time.time()
@@ -104,6 +104,7 @@ def ssh_execute_command(
             private_key_path=private_key_path,
             port=port,
             timeout=timeout,
+            config=config,
         )
 
         # 构建完整命令
@@ -115,39 +116,41 @@ def ssh_execute_command(
 
         # 如果指定了环境变量，添加export命令
         if environment:
-            env_exports = " ".join(
-                [f"export {k}={v};" for k, v in environment.items()])
+            env_exports = " ".join([f"export {k}={v};" for k, v in environment.items()])
             full_command = f"{env_exports} {full_command}"
 
         # 执行命令
-        stdin, stdout, stderr = client.exec_command(
-            full_command, timeout=timeout)
+        stdin, stdout, stderr = client.exec_command(full_command, timeout=timeout)
 
         # 读取输出
-        stdout_data = stdout.read().decode('utf-8')
-        stderr_data = stderr.read().decode('utf-8')
+        stdout_data = stdout.read().decode("utf-8")
+        stderr_data = stderr.read().decode("utf-8")
         exit_code = stdout.channel.recv_exit_status()
 
         duration = time.time() - start_time
 
         result = format_command_output(stdout_data, stderr_data, exit_code)
-        result.update({
-            'command': command,
-            'duration': round(duration, 2),
-        })
+        result.update(
+            {
+                "command": command,
+                "duration": round(duration, 2),
+            }
+        )
 
         return result
 
+    except ChatVaultFailure:
+        return caller_stop_sentence(config)
     except Exception as e:
         duration = time.time() - start_time
         return {
-            'stdout': '',
-            'stderr': str(e),
-            'exit_code': -1,
-            'success': False,
-            'command': command,
-            'duration': round(duration, 2),
-            'error': f"命令执行失败: {str(e)}"
+            "stdout": "",
+            "stderr": str(e),
+            "exit_code": -1,
+            "success": False,
+            "command": command,
+            "duration": round(duration, 2),
+            "error": f"命令执行失败: {str(e)}",
         }
     finally:
         if client:
@@ -164,7 +167,7 @@ def ssh_execute_script(
     port: int = 22,
     timeout: int = 60,
     interpreter: str = "/bin/bash",
-    config: RunnableConfig = None
+    config: RunnableConfig = None,
 ) -> Dict[str, Any]:
     """
     在远程服务器上执行脚本内容
@@ -210,7 +213,8 @@ def ssh_execute_script(
             password=password,
             private_key_path=private_key_path,
             port=port,
-            timeout=ssh_config.get('timeout', 20),
+            timeout=ssh_config.get("timeout", 20),
+            config=config,
         )
 
         # 通过stdin传递脚本内容
@@ -222,30 +226,34 @@ def ssh_execute_script(
         stdin.close()
 
         # 读取输出
-        stdout_data = stdout.read().decode('utf-8')
-        stderr_data = stderr.read().decode('utf-8')
+        stdout_data = stdout.read().decode("utf-8")
+        stderr_data = stderr.read().decode("utf-8")
         exit_code = stdout.channel.recv_exit_status()
 
         duration = time.time() - start_time
 
         result = format_command_output(stdout_data, stderr_data, exit_code)
-        result.update({
-            'command': f'<script via {interpreter}>',
-            'duration': round(duration, 2),
-        })
+        result.update(
+            {
+                "command": f"<script via {interpreter}>",
+                "duration": round(duration, 2),
+            }
+        )
 
         return result
 
+    except ChatVaultFailure:
+        return caller_stop_sentence(config)
     except Exception as e:
         duration = time.time() - start_time
         return {
-            'stdout': '',
-            'stderr': str(e),
-            'exit_code': -1,
-            'success': False,
-            'command': '<script>',
-            'duration': round(duration, 2),
-            'error': f"脚本执行失败: {str(e)}"
+            "stdout": "",
+            "stderr": str(e),
+            "exit_code": -1,
+            "success": False,
+            "command": "<script>",
+            "duration": round(duration, 2),
+            "error": f"脚本执行失败: {str(e)}",
         }
     finally:
         if client:
@@ -260,7 +268,7 @@ def ssh_get_command_output(
     password: Optional[str] = None,
     private_key_path: Optional[str] = None,
     port: int = 22,
-    config: RunnableConfig = None
+    config: RunnableConfig = None,
 ) -> str:
     """
     执行命令并只返回标准输出（简化版）
@@ -297,16 +305,13 @@ def ssh_get_command_output(
     - 适用于简单查询场景
     """
     result = ssh_execute_command(
-        host=host,
-        username=username,
-        command=command,
-        password=password,
-        private_key_path=private_key_path,
-        port=port,
-        config=config
+        host=host, username=username, command=command, password=password, private_key_path=private_key_path, port=port, config=config
     )
 
-    if not result['success']:
+    if isinstance(result, str):
+        return result
+
+    if not result["success"]:
         raise Exception(f"命令执行失败: {result.get('error', result['stderr'])}")
 
-    return result['stdout']
+    return result["stdout"]

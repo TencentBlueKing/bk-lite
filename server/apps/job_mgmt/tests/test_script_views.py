@@ -113,6 +113,7 @@ class TestScriptCrud:
         s.refresh_from_db()
         assert s.name == "s1-edit"
 
+    @pytest.mark.django_db(transaction=True)
     @pytest.mark.parametrize("next_team", ([2], [1, 2]))
     def test_update_rejects_transfer_or_add_to_organization_with_same_name(self, su_client, next_team):
         moving = Script.objects.create(name="巡检模板", content="echo moving", script_type="shell", team=[1])
@@ -129,6 +130,7 @@ class TestScriptCrud:
         moving.refresh_from_db()
         assert moving.team == [1]
 
+    @pytest.mark.django_db(transaction=True)
     def test_update_rejects_rename_to_same_name_in_current_organization(self, su_client):
         current = Script.objects.create(name="原脚本", content="echo current", script_type="shell", team=[1])
         Script.objects.create(name="巡检模板", content="echo existing", script_type="shell", team=[1])

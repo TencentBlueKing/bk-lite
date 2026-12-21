@@ -5,7 +5,7 @@ from django.db import IntegrityError, models, transaction
 from apps.core.exceptions.base_app_exception import BaseAppException, UnauthorizedException, ValidationAppException
 from apps.core.logger import monitor_logger as logger
 from apps.core.models.maintainer_info import maintainer_kwargs
-from apps.core.utils.current_team_scope import scope_permission_queryset
+from apps.core.utils.current_team_scope import _normalize_organization_ids, scope_permission_queryset
 from apps.core.utils.database import bulk_create_with_primary_keys
 from apps.core.utils.permission_utils import get_permission_rules
 from apps.monitor.constants.database import DatabaseConstants
@@ -220,7 +220,8 @@ class InstanceConfigService:
         for instance in instances:
             node_ids = []
             trusted_nodes = []
-            group_ids = set()
+            fallback_group_ids = set()
+            has_requested_groups = "group_ids" in instance
             for raw_node_id in instance.get("node_ids", []):
                 node_id = str(raw_node_id)
                 node_info = authorized_node_map.get(node_id)
@@ -232,12 +233,21 @@ class InstanceConfigService:
                 node_groups &= authorized_scope_groups
                 if not node_groups:
                     raise UnauthorizedException(f"节点 {node_id} 不在当前组织授权范围内")
-                group_ids.update(node_groups)
+                if not has_requested_groups:
+                    fallback_group_ids.update(node_groups)
+
+            if has_requested_groups:
+                requested_groups = _normalize_organization_ids(instance["group_ids"])
+                if not requested_groups <= authorized_scope_groups:
+                    raise UnauthorizedException("实例组织超出当前组织授权范围")
+                group_ids = sorted(requested_groups)
+            else:
+                group_ids = sorted(fallback_group_ids)
 
             sanitized_instance = {**instance}
             sanitized_instance["node_ids"] = node_ids
             sanitized_instance["_trusted_nodes"] = trusted_nodes
-            sanitized_instance["group_ids"] = sorted(group_ids)
+            sanitized_instance["group_ids"] = group_ids
             sanitized_instances.append(sanitized_instance)
         return sanitized_instances
 

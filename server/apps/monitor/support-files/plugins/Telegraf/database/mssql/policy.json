@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "进程 CPU 过高",
-      "alert_name": "MSSQL 实例 ${resource_name} 进程 CPU 过高",
+      "alert_name": "MSSQL 实例 ${resource_name} 进程 CPU 过高，当前 ${value}",
       "description": "监控 SQL Server 进程 CPU 使用率，持续过高会导致查询变慢并挤占其他负载。需检查高消耗语句、并行度和主机计算资源。",
       "metric_name": "sqlserver_cpu_sqlserver_process_cpu_avg",
       "algorithm": "max_over_time",
@@ -29,7 +29,7 @@
     },
     {
       "name": "用户连接数过高",
-      "alert_name": "MSSQL 实例 ${resource_name} 用户连接数过高",
+      "alert_name": "MSSQL 实例 ${resource_name} 用户连接数过高，当前 ${value}",
       "description": "监控当前用户连接数，持续过高可能导致资源争用甚至无法建立新会话。默认阈值为通用起步值，需按实例容量调整，并检查连接池、空闲会话和并发负载。",
       "metric_name": "sqlserver_user_connections_rate",
       "algorithm": "max_over_time",
@@ -54,7 +54,7 @@
     },
     {
       "name": "缓冲池命中率低",
-      "alert_name": "MSSQL 实例 ${resource_name} 缓冲池命中率下降",
+      "alert_name": "MSSQL 实例 ${resource_name} 缓冲池命中率下降，当前 ${value}",
       "description": "监控缓冲池命中率，过低表示大量请求需要物理读，查询会明显变慢。需检查内存容量、热点数据和扫描范围过大的语句。",
       "metric_name": "sqlserver_buffer_cache_hit_ratio",
       "algorithm": "min_over_time",
@@ -79,7 +79,7 @@
     },
     {
       "name": "死锁速率过高",
-      "alert_name": "MSSQL 实例 ${resource_name} 死锁增多",
+      "alert_name": "MSSQL 实例 ${resource_name} 死锁增多，当前 ${value}",
       "description": "监控死锁发生速率，持续出现会导致事务回滚和业务重试增加。需检查事务访问顺序、隔离级别和索引设计。",
       "metric_name": "sqlserver_deadlocks_rate",
       "algorithm": "max_over_time",
@@ -104,7 +104,7 @@
     },
     {
       "name": "卷剩余空间不足",
-      "alert_name": "MSSQL 实例 ${resource_name} 卷剩余空间不足",
+      "alert_name": "MSSQL 实例 ${resource_name} 卷剩余空间不足，当前 ${value}",
       "description": "监控存储卷可用空间，空间不足会导致数据库无法写入、备份失败或实例异常。默认阈值为通用起步值，需按磁盘容量调整，并及时清理或扩容。",
       "metric_name": "sqlserver_volume_space_available_space_bytes",
       "algorithm": "last_over_time",
@@ -129,7 +129,7 @@
     },
     {
       "name": "阻塞进程过多",
-      "alert_name": "MSSQL 实例 ${resource_name} 阻塞进程过多",
+      "alert_name": "MSSQL 实例 ${resource_name} 阻塞进程过多，当前 ${value}",
       "description": "监控当前被阻塞的进程数，持续阻塞会拖慢业务请求并放大锁等待。需定位阻塞会话、长事务和锁竞争。",
       "metric_name": "sqlserver_processes_blocked",
       "algorithm": "max_over_time",
@@ -154,7 +154,7 @@
     },
     {
       "name": "页寿命过短",
-      "alert_name": "MSSQL 实例 ${resource_name} 页寿命过短",
+      "alert_name": "MSSQL 实例 ${resource_name} 页寿命过短，当前 ${value}",
       "description": "实例缓冲池中的数据页停留时间持续偏短时告警。查询会更多从磁盘读取数据。请检查实例内存配置、缓冲池命中率，以及扫描范围过大的语句。",
       "metric_name": "sqlserver_page_life_expectancy",
       "algorithm": "max_over_time",
@@ -183,7 +183,7 @@
     },
     {
       "name": "数据库读延迟过高",
-      "alert_name": "MSSQL 实例 ${resource_name} 数据库读延迟过高",
+      "alert_name": "MSSQL 实例 ${resource_name} 数据库读延迟过高，当前 ${value}",
       "description": "监控数据库文件读取延迟，持续过高会拉长查询响应时间。需检查存储性能、磁盘队列和物理读压力。",
       "metric_name": "sqlserver_database_io_read_latency_ms",
       "algorithm": "max_over_time",

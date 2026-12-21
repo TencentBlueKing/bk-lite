@@ -5,8 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import LogTerminal from '../index';
 
+const authState = vi.hoisted(() => ({ token: 'test-token' as string | null }));
+
 vi.mock('@/context/auth', () => ({
-  useAuth: () => ({ token: 'test-token' }),
+  useAuth: () => ({ token: authState.token }),
 }));
 
 vi.mock('@/utils/request', () => ({
@@ -55,6 +57,7 @@ describe('LogTerminal', () => {
   let signals: AbortSignal[];
 
   beforeEach(() => {
+    authState.token = 'test-token';
     HTMLElement.prototype.scrollTo = vi.fn();
     window.matchMedia = vi.fn().mockImplementation((query: string) => ({
       matches: false,
@@ -121,6 +124,24 @@ describe('LogTerminal', () => {
       readers[1].push('data: {"message":"继续后"}\n\n');
     });
     expect(await screen.findByText('继续后')).not.toBeNull();
+  });
+
+  it('等待登录令牌后才连接，并在令牌更新时使用新令牌重连', async () => {
+    authState.token = null;
+    const query = { query: '*', log_groups: ['app'] };
+    const { rerender } = render(<LogTerminal query={query} />);
+    expect(fetch).not.toHaveBeenCalled();
+
+    authState.token = 'first-token';
+    rerender(<LogTerminal query={query} />);
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(fetch).mock.calls[0][1]?.headers).toMatchObject({ Authorization: 'Bearer first-token' });
+
+    authState.token = 'next-token';
+    rerender(<LogTerminal query={query} />);
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    expect(signals[0].aborted).toBe(true);
+    expect(vi.mocked(fetch).mock.calls[1][1]?.headers).toMatchObject({ Authorization: 'Bearer next-token' });
   });
 
   it('卸载时中止尚未完成的实时连接', async () => {

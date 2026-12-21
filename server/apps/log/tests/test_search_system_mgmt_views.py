@@ -5,10 +5,9 @@
 直接用 APIRequestFactory 构造请求并包装成 DRF Request 调用 ViewSet 方法，
 避免依赖 URL 路由与鉴权中间件。
 """
-import pydantic.root_model  # noqa
-
 import json
 
+import pydantic.root_model  # noqa
 import pytest
 from django.urls import include, path
 from rest_framework.exceptions import PermissionDenied
@@ -168,9 +167,7 @@ def test_hits_success_forwards_field_and_step(mocker):
     mocker.patch("apps.log.views.search.LogAccessScopeService.resolve_scope", return_value=_fake_scope())
     svc = mocker.patch("apps.log.views.search.SearchService.search_hits", return_value={"hits": [1]})
 
-    response = LogSearchViewSet().hits(
-        post_req({"query": "*", "field": "_stream", "log_groups": ["g-1"], "step": "10m"})
-    )
+    response = LogSearchViewSet().hits(post_req({"query": "*", "field": "_stream", "log_groups": ["g-1"], "step": "10m"}))
 
     assert response.status_code == 200
     assert _json(response)["data"] == {"hits": [1]}
@@ -185,9 +182,7 @@ def test_top_stats_success_forwards_attr(mocker):
         return_value={"attr": "host", "items": []},
     )
 
-    response = LogSearchViewSet().top_stats(
-        post_req({"attr": "host", "query": "*", "log_groups": ["g-1"], "top_num": 3})
-    )
+    response = LogSearchViewSet().top_stats(post_req({"attr": "host", "query": "*", "log_groups": ["g-1"], "top_num": 3}))
 
     assert response.status_code == 200
     assert _json(response)["data"]["attr"] == "host"
@@ -389,9 +384,7 @@ def test_destroy_without_team_returns_error():
 
 def test_update_changes_name_and_sets_updater(mocker):
     mocker.patch("apps.log.serializers.log_group.LogAccessScopeService.resolve_scope", return_value=_fake_scope())
-    sc = SearchCondition.objects.create(
-        name="old", condition={"query": "*", "log_groups": ["g-1"]}, organization=552, created_by="creator"
-    )
+    sc = SearchCondition.objects.create(name="old", condition={"query": "*", "log_groups": ["g-1"]}, organization=552, created_by="creator")
 
     request = post_req(
         {"name": "新名字", "condition": {"query": "*", "log_groups": ["g-1"]}},
@@ -446,6 +439,7 @@ def test_get_user_all_passes_team_and_include_children(mocker):
             "username": "u",
             "domain": "domain.com",
             "current_team": 12,
+            "app": "",
             "include_children": True,
             "is_superuser": False,
             "group_list": [7, 8],
@@ -469,6 +463,7 @@ def test_get_user_all_defaults_include_children_false(mocker):
             "username": "u",
             "domain": "domain.com",
             "current_team": 12,
+            "app": "",
             "include_children": False,
             "is_superuser": False,
             "group_list": [7, 8],
@@ -580,9 +575,7 @@ def test_get_user_all_member_current_team_excludes_other_org(mocker):
         group_list = [home.id]
         is_authenticated = True
 
-    usernames = _directory_usernames(
-        SystemMgmtView().get_user_all(get_req(cookies={"current_team": str(home.id)}, user=_Member()))
-    )
+    usernames = _directory_usernames(SystemMgmtView().get_user_all(get_req(cookies={"current_team": str(home.id)}, user=_Member())))
     assert "pr6592-member-insider" in usernames
     assert "pr6592-member-outsider" not in usernames
 
@@ -617,9 +610,7 @@ def test_get_user_all_forged_team_returns_empty_from_scoped_directory(mocker):
         group_list = [other.id]
         is_authenticated = True
 
-    usernames = _directory_usernames(
-        SystemMgmtView().get_user_all(get_req(cookies={"current_team": str(other.id)}, user=_Member()))
-    )
+    usernames = _directory_usernames(SystemMgmtView().get_user_all(get_req(cookies={"current_team": str(other.id)}, user=_Member())))
     assert usernames == set()
 
 
@@ -662,9 +653,7 @@ def test_get_user_all_superuser_outside_membership_returns_current_team_users(mo
         group_list = [home.id]
         is_authenticated = True
 
-    usernames = _directory_usernames(
-        SystemMgmtView().get_user_all(get_req(cookies={"current_team": str(selected.id)}, user=_Super()))
-    )
+    usernames = _directory_usernames(SystemMgmtView().get_user_all(get_req(cookies={"current_team": str(selected.id)}, user=_Super())))
     assert "pr6592-super-member" in usernames
     assert "pr6592-super-home-user" not in usernames
 
@@ -805,6 +794,7 @@ def test_search_channel_list_uses_scoped_rpc_with_authenticated_actor(mocker):
             "username": "tester",
             "domain": "domain.com",
             "current_team": 8,
+            "app": "",
             "include_children": True,
             "is_superuser": True,
             "group_list": [8, 9],

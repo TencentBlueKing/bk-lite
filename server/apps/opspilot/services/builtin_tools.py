@@ -503,13 +503,14 @@ def build_builtin_conversation_skill_package_runtime_tool(tool_kwargs):
 
 
 def build_builtin_mlops_runtime_tool(tool_kwargs):
-    from apps.opspilot.metis.llm.tools.mlops.predict import get_mlops_serving_prompt
+    # 导入 bindings 会执行 mlops 包初始化，连带加载聚类工具和日志 RPC。只在组装这个运行时工具时导入。
+    from apps.opspilot.metis.llm.tools.mlops.bindings import prompts_by_tool
 
     return {
         "name": BUILTIN_MLOPS_TOOL_NAME,
         "url": f"langchain:{BUILTIN_MLOPS_TOOL_NAME}",
         "enable_auth": False,
         "auth_token": "",
-        "extra_tools_prompt": get_mlops_serving_prompt(tool_kwargs),
-        "extra_param_prompt": tool_kwargs or {},
+        "extra_tools_prompt": "",
+        "extra_param_prompt": {"prompts_by_tool": prompts_by_tool(tool_kwargs)},
     }

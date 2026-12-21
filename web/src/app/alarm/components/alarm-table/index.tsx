@@ -4,6 +4,7 @@ import React, { useMemo, useRef } from 'react';
 import { Tag, Button } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import CustomTable from '@/components/custom-table';
+import AlarmStatusText from '@/app/alarm/components/alarm-status-text';
 import AlarmLevelIcon from '@/app/alarm/components/alarm-level-icon';
 import EventLevelTag from '@/app/alarm/components/event-level-tag';
 import OperatorWithOrgCell from '@/app/alarm/components/operator-with-org-cell';
@@ -223,7 +224,11 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
       key: 'status',
       width: 100,
       render: (_: unknown, { status }: AlarmTableRow) => (
-        <span>{(status && stateLabelMap[status as keyof typeof stateLabelMap]) || '--'}</span>
+        <AlarmStatusText
+          quiet
+          status={status}
+          label={(status && stateLabelMap[status as keyof typeof stateLabelMap]) || '--'}
+        />
       ),
     },
     {

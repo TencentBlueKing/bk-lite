@@ -410,7 +410,8 @@ class TestSSRFValidatorCallback:
         from apps.core.utils.ssrf_validator import SSRFValidator
 
         # 公网地址应该通过
-        result = SSRFValidator.validate_callback("https://example.com/callback")
+        with patch("apps.core.utils.ssrf_validator.socket.getaddrinfo", return_value=[(None, None, None, None, ("93.184.215.14", 443))]):
+            result = SSRFValidator.validate_callback("https://example.com/callback")
         assert result == "https://example.com/callback"
 
     def test_none_returns_none(self):
@@ -522,7 +523,8 @@ class TestSSRFValidatorLLMEndpoint:
         """测试公网地址通过"""
         from apps.core.utils.ssrf_validator import SSRFValidator
 
-        result = SSRFValidator.validate_llm_endpoint("https://api.openai.com/v1")
+        with patch("apps.core.utils.ssrf_validator.socket.getaddrinfo", return_value=[(None, None, None, None, ("93.184.215.14", 443))]):
+            result = SSRFValidator.validate_llm_endpoint("https://api.openai.com/v1")
         assert result == "https://api.openai.com/v1"
 
     def test_empty_url_raises(self):

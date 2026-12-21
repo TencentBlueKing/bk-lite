@@ -51,6 +51,9 @@ class JobMgmt:
     def execute_automation_script(self, data, actor_context):
         return self._run_local_automation("execute_automation_script_local", data, actor_context)
 
+    def execute_automation_template(self, data, actor_context):
+        return self._run_local_automation("execute_automation_template_local", data, actor_context)
+
     def execute_automation_file_distribute(self, data, actor_context):
         return self._run_local_automation("execute_automation_file_distribute_local", data, actor_context)
 

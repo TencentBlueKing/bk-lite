@@ -131,7 +131,7 @@ const Collectordetail = () => {
       </div>
 
       <CustomTable
-        scroll={{ y: 'calc(100vh - 376px)', x: 'max-content' }}
+        scroll={{ y: 'calc(100vh - 357px)', x: 'max-content' }}
         columns={columns}
         dataSource={tableData}
         pagination={pagination}

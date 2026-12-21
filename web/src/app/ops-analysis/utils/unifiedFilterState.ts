@@ -125,19 +125,8 @@ export const syncFilterValuesWithDefinitions = (
   }, {});
 
   nextDefinitions.forEach((definition) => {
-    if (
-      definition.type === 'dateRange'
-      && Object.prototype.hasOwnProperty.call(updatedValues, definition.id)
-      && updatedValues[definition.id] === null
-    ) {
-      return;
-    }
-
-    const hasValue =
-      updatedValues[definition.id] !== undefined &&
-      updatedValues[definition.id] !== null;
-
-    if (!definition.enabled || hasValue) return;
+    // null 表示用户清空。只有新出现的筛选项才需要填入默认值。
+    if (!definition.enabled || updatedValues[definition.id] !== undefined) return;
 
     if (
       definition.defaultValue === undefined ||
@@ -162,14 +151,6 @@ export const syncFilterValuesWithDefinitions = (
           ...(definition.defaultValue as DateRangeValue),
         };
       }
-      return;
-    }
-
-    // 0、false、空串和空数组都是已写入的值，不能当成“还没选”再套默认值。
-    if (
-      Object.prototype.hasOwnProperty.call(updatedValues, definition.id)
-      && updatedValues[definition.id] === null
-    ) {
       return;
     }
 

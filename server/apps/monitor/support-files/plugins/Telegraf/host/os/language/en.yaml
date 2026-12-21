@@ -94,6 +94,9 @@ monitor_object_metric:
       name: Inode Usage
       desc: Represents the percentage of inode usage in a filesystem, helping prevent failures caused
         by inode exhaustion.
+    processes_total:
+      name: Process Count
+      desc: Total number of processes. On Windows this is the System\Processes counter, not the Linux run queue.
     processes_running:
       name: Running Process
       desc: Represents the number of processes currently in a running state, reflecting system concurrency.
@@ -118,7 +121,8 @@ monitor_object_metric:
         degradation.
     mem_used_percent:
       name: Memory Usage
-      desc: Represents the percentage of memory currently in use, indicating overall memory pressure.
+      desc: Share of memory that is not presently available, used to judge memory pressure. Available
+        memory includes reclaimable cache and buffers.
     mem_swap_free:
       name: Swap Free Memory
       desc: Represents the amount of free swap space available, used to monitor buffering capacity under

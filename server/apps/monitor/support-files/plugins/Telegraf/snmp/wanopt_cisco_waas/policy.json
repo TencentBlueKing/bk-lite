@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "Cisco WAAS CPU使用率过高",
-      "alert_name": "WAN优化${resource_name} CPU 使用率过高",
+      "alert_name": "WAN优化${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 Cisco WAAS / WAVE 设备五分钟 CPU 使用率，当持续高于阈值时触发告警，提示可能存在加速或管理负载过重。",
       "metric_name": "device_cpu_usage",
       "algorithm": "last_over_time",
@@ -29,7 +29,7 @@
     },
     {
       "name": "Cisco WAAS内存使用率过高",
-      "alert_name": "WAN优化${resource_name} 内存使用率过高",
+      "alert_name": "WAN优化${resource_name} 内存使用率过高，当前 ${value}",
       "description": "监控 Cisco WAAS / WAVE 设备内存使用率（已用/(已用+空闲)），当超过阈值时触发告警，便于及时发现内存压力导致加速效果下降的风险。",
       "metric_name": "device_memory_usage",
       "algorithm": "last_over_time",
@@ -114,7 +114,7 @@
     },
     {
       "name": "Cisco WAAS活动对等体为0",
-      "alert_name": "WAN优化${resource_name} 活动对等体为 0",
+      "alert_name": "WAN优化${resource_name} 活动对等体为 0，当前 ${value}",
       "description": "监控 Cisco WAAS / WAVE 设备当前活动对等体数。在本应对端在线时值为 0，表示对端加速器掉线或不可达。",
       "metric_name": "active_peers",
       "algorithm": "last_over_time",
@@ -129,7 +129,7 @@
     },
     {
       "name": "Cisco WAAS活动优化连接为0",
-      "alert_name": "WAN优化${resource_name} 活动优化连接为 0",
+      "alert_name": "WAN优化${resource_name} 活动优化连接为 0，当前 ${value}",
       "description": "监控 Cisco WAAS / WAVE 设备当前正在优化的 TCP 连接数。在业务应在加速时值为 0，提示加速可能已停止。",
       "metric_name": "tfo_active_opt_conn",
       "algorithm": "last_over_time",
@@ -144,7 +144,7 @@
     },
     {
       "name": "Cisco WAAS存在严重告警",
-      "alert_name": "WAN优化${resource_name} 存在严重告警",
+      "alert_name": "WAN优化${resource_name} 存在严重告警，当前 ${value}",
       "description": "监控 Cisco WAAS / WAVE 设备当前严重告警数量。数量大于 0 表示设备已有需要立即处理的严重告警。",
       "metric_name": "alarm_critical",
       "algorithm": "last_over_time",
@@ -159,7 +159,7 @@
     },
     {
       "name": "Cisco WAAS存在主要告警",
-      "alert_name": "WAN优化${resource_name} 存在主要告警",
+      "alert_name": "WAN优化${resource_name} 存在主要告警，当前 ${value}",
       "description": "监控 Cisco WAAS / WAVE 设备当前主要告警数量。数量大于 0 时应尽快排查，避免升级为严重告警。",
       "metric_name": "alarm_major",
       "algorithm": "last_over_time",

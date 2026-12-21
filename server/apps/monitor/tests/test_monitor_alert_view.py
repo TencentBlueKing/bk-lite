@@ -84,38 +84,28 @@ class TestGetSnapshots:
         assert body["chart_unit"] == "kibibytes"
         assert body["alert_info"]["id"] == alert.id
 
-    def test_no_snapshot_legacy_policy_falls_back_to_calculation_unit(
-        self, api_client, grant_all
-    ):
+    def test_no_snapshot_legacy_policy_falls_back_to_calculation_unit(self, api_client, grant_all):
         api_client.cookies["current_team"] = "1"
         policy = _policy(
             metric_unit="bytes",
             calculation_unit="kibibytes",
             threshold_unit="",
         )
-        alert = MonitorAlert.objects.create(
-            policy_id=policy.id, organizations=[1], monitor_instance_id="h1", status="new"
-        )
+        alert = MonitorAlert.objects.create(policy_id=policy.id, organizations=[1], monitor_instance_id="h1", status="new")
 
-        resp = api_client.get(
-            f"{BASE}/api/monitor_alert/snapshots/{alert.id}/"
-        )
+        resp = api_client.get(f"{BASE}/api/monitor_alert/snapshots/{alert.id}/")
 
         assert resp.status_code == 200
         assert resp.json()["data"]["chart_unit"] == "kibibytes"
 
-    def test_converts_snapshot_copy_to_threshold_unit(
-        self, api_client, grant_all, mocker
-    ):
+    def test_converts_snapshot_copy_to_threshold_unit(self, api_client, grant_all, stub_s3, mocker):
         api_client.cookies["current_team"] = "1"
         policy = _policy(
             metric_unit="bytes",
             calculation_unit="bytes",
             threshold_unit="kibibytes",
         )
-        alert = MonitorAlert.objects.create(
-            policy_id=policy.id, organizations=[1], monitor_instance_id="h1", status="new"
-        )
+        alert = MonitorAlert.objects.create(policy_id=policy.id, organizations=[1], monitor_instance_id="h1", status="new")
         source_snapshots = [
             {
                 "type": "event",
@@ -132,9 +122,7 @@ class TestGetSnapshots:
             monitor_instance_id="h1",
         )
 
-        resp = api_client.get(
-            f"{BASE}/api/monitor_alert/snapshots/{alert.id}/"
-        )
+        resp = api_client.get(f"{BASE}/api/monitor_alert/snapshots/{alert.id}/")
 
         assert resp.status_code == 200
         body = resp.json()["data"]
@@ -148,7 +136,7 @@ class TestGetSnapshots:
             [2, None],
         ]
 
-    def test_returns_snapshot_data(self, api_client, grant_all, mocker):
+    def test_returns_snapshot_data(self, api_client, grant_all, stub_s3, mocker):
         api_client.cookies["current_team"] = "1"
         policy = _policy()
         alert = _alert(policy, monitor_instance_id="h1", status="new")
@@ -157,16 +145,16 @@ class TestGetSnapshots:
             return_value=[{"type": "info", "raw_data": {"v": 1}}],
         )
         MonitorAlertMetricSnapshot.objects.create(
-            alert=alert, policy_id=policy.id, monitor_instance_id="h1",
+            alert=alert,
+            policy_id=policy.id,
+            monitor_instance_id="h1",
         )
         resp = api_client.get(f"{BASE}/api/monitor_alert/snapshots/{alert.id}/")
         assert resp.status_code == 200
         snaps = resp.json()["data"]["snapshots"]
         assert snaps and snaps[0]["type"] == "info"
 
-    def test_percent_compare_uses_result_unit_as_chart_unit(
-        self, api_client, grant_all
-    ):
+    def test_percent_compare_uses_result_unit_as_chart_unit(self, api_client, grant_all):
         api_client.cookies["current_team"] = "1"
         policy = _policy(
             metric_unit="bytes",
@@ -190,7 +178,8 @@ class TestAlertUpdateClose:
         with django_capture_on_commit_callbacks(execute=True):
             resp = api_client.patch(
                 f"{BASE}/api/monitor_alert/{alert.id}/",
-                {"status": "closed"}, format="json",
+                {"status": "closed"},
+                format="json",
             )
         assert resp.status_code == 200
         alert.refresh_from_db()
@@ -204,7 +193,8 @@ class TestAlertUpdateClose:
 
         resp = api_client.patch(
             f"{BASE}/api/monitor_alert/{alert.id}/",
-            {"status": "closed"}, format="json",
+            {"status": "closed"},
+            format="json",
         )
         assert resp.status_code == 200
         assert MonitorEvent.objects.filter(alert_id=alert.id, action=MonitorEvent.Action.CLOSED).count() == 1
@@ -214,12 +204,11 @@ class TestAlertUpdateClose:
         api_client.cookies["current_team"] = "1"
         mocker.patch("apps.monitor.views.monitor_alert.AlertLifecycleNotifier")
         policy = _policy()
-        alert = MonitorAlert.objects.create(
-            policy_id=policy.id, organizations=[1], monitor_instance_id="h1", status="recovered"
-        )
+        alert = MonitorAlert.objects.create(policy_id=policy.id, organizations=[1], monitor_instance_id="h1", status="recovered")
         resp = api_client.patch(
             f"{BASE}/api/monitor_alert/{alert.id}/",
-            {"status": "closed"}, format="json",
+            {"status": "closed"},
+            format="json",
         )
         assert resp.status_code == 200
         assert MonitorEvent.objects.filter(alert_id=alert.id, action=MonitorEvent.Action.CLOSED).count() == 0
@@ -238,7 +227,8 @@ class TestAlertListNoticeUsersDisplay:
         )
         policy = _policy(notice=True, notice_users=[user.id])
         MonitorAlert.objects.create(
-            policy_id=policy.id, organizations=[1],
+            policy_id=policy.id,
+            organizations=[1],
             monitor_instance_id="h1",
             status="new",
             notice_users=[user.id],
@@ -267,8 +257,13 @@ class TestGetEvents:
         policy = _policy()
         alert = _alert(policy, monitor_instance_id="h1", status="new")
         MonitorEvent.objects.create(
-            id="ev1", alert_id=alert.id, policy_id=policy.id,
-            monitor_instance_id="h1", level="critical", value=9.0, content="c",
+            id="ev1",
+            alert_id=alert.id,
+            policy_id=policy.id,
+            monitor_instance_id="h1",
+            level="critical",
+            value=9.0,
+            content="c",
             action=MonitorEvent.Action.TRIGGERED,
         )
         resp = api_client.get(f"{BASE}/api/monitor_event/query/{alert.id}/")
@@ -283,8 +278,13 @@ class TestGetEvents:
         policy = _policy()
         alert = _alert(policy, monitor_instance_id="h1", status="new")
         MonitorEvent.objects.create(
-            id="ev-legacy", alert_id=alert.id, policy_id=policy.id,
-            monitor_instance_id="h1", level="warning", value=3.0, content="old",
+            id="ev-legacy",
+            alert_id=alert.id,
+            policy_id=policy.id,
+            monitor_instance_id="h1",
+            level="warning",
+            value=3.0,
+            content="old",
         )
         resp = api_client.get(f"{BASE}/api/monitor_event/query/{alert.id}/")
         assert resp.status_code == 200
@@ -303,7 +303,11 @@ class TestGetRawData:
         api_client.cookies["current_team"] = "1"
         policy = _policy()
         MonitorEvent.objects.create(
-            id="ev2", policy_id=policy.id, monitor_instance_id="h1", level="info", content="",
+            id="ev2",
+            policy_id=policy.id,
+            monitor_instance_id="h1",
+            level="info",
+            content="",
         )
         resp = api_client.get(f"{BASE}/api/monitor_event/raw_data/ev2/")
         assert resp.status_code == 200
@@ -313,7 +317,11 @@ class TestGetRawData:
         api_client.cookies["current_team"] = "1"
         policy = _policy()
         event = MonitorEvent.objects.create(
-            id="ev3", policy_id=policy.id, monitor_instance_id="h1", level="info", content="",
+            id="ev3",
+            policy_id=policy.id,
+            monitor_instance_id="h1",
+            level="info",
+            content="",
         )
         MonitorEventRawData.objects.create(event=event, data={"v": 42})
         mocker.patch(

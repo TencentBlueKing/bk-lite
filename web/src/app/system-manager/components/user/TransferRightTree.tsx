@@ -12,7 +12,7 @@ import {
 } from '@/app/system-manager/utils/roleTreeUtils';
 
 interface NodeHandlers {
-  onPermissionSetting: (node: TreeDataNode, e: React.MouseEvent) => void;
+  onPermissionSetting?: (node: TreeDataNode, e: React.MouseEvent) => void;
   onRemove: (newKeys: React.Key[]) => void;
 }
 
@@ -57,10 +57,12 @@ function transformRightTreeGroup(
             <div className="flex justify-between items-center w-full">
               <span>{typeof node.title === 'function' ? node.title(node) : node.title}</span>
               <div>
-                <SettingOutlined
-                  className="mr-2 cursor-pointer text-(--color-text-4)"
-                  onClick={(e) => handlers.onPermissionSetting(node, e)}
-                />
+                {handlers.onPermissionSetting ? (
+                  <SettingOutlined
+                    className="mr-2 cursor-pointer text-(--color-text-4)"
+                    onClick={(e) => handlers.onPermissionSetting?.(node, e)}
+                  />
+                ) : null}
                 <DeleteOutlined
                   className="cursor-pointer text-(--color-text-4)"
                   onClick={e => {
@@ -91,10 +93,12 @@ function transformRightTreeGroup(
             <div className="flex justify-between items-center w-full">
               <span>{typeof node.title === 'function' ? node.title(node) : node.title}</span>
               <div>
-                <SettingOutlined
-                  className="mr-2 cursor-pointer text-(--color-text-4)"
-                  onClick={(e) => handlers.onPermissionSetting(node, e)}
-                />
+                {handlers.onPermissionSetting ? (
+                  <SettingOutlined
+                    className="mr-2 cursor-pointer text-(--color-text-4)"
+                    onClick={(e) => handlers.onPermissionSetting?.(node, e)}
+                  />
+                ) : null}
                 <DeleteOutlined
                   className="cursor-pointer text-(--color-text-4)"
                   onClick={e => {
@@ -236,7 +240,7 @@ const TransferRightTree: React.FC<TransferRightTreeProps> = ({
   const transformedData = React.useMemo(() => {
     if (mode === 'group') {
       return transformRightTreeGroup(treeData, treeData, selectedKeys, {
-        onPermissionSetting: onPermissionSetting || (() => {}),
+        onPermissionSetting,
         onRemove: onChange
       });
     }

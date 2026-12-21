@@ -549,7 +549,20 @@
       "winrmPassword": "WinRM 密码",
       "winrmPasswordRequired": "请输入 WinRM 密码",
       "nodeImportHelp": "节点管理节点复用平台已有连接，执行驱动同为 Ansible，经 NATS/执行器治理。",
-      "searchHost": "搜索主机名 / IP"
+      "searchHost": "搜索主机名 / IP",
+      "targetNumber": "目标编号",
+      "importTargets": "导入",
+      "importTargetsTitle": "导入目标",
+      "downloadTargetTemplate": "下载模板",
+      "importTargetsUpload": "点击或拖动文件到此处上传",
+      "importTargetsClickUpload": "点击上传",
+      "importTargetsLimitHint": "只能上传xlsx文件，且不超过5MB，最多1000行（不含表头）。",
+      "onlyXlsxAllowed": "仅支持 .xlsx 文件",
+      "importTargetsResult": "成功 {created} 条新增，{updated} 条更新，失败 {failed} 条",
+      "importTargetsRow": "第 {row} 行：{reason}",
+      "downloadFailureDetails": "下载失败明细",
+      "checkImportedConnectivity": "检测本次导入的连通性",
+      "connectivityBatchResult": "已发起 {queued} 台连通性检测，{failed} 台未发起"
     },
     "baseline": {
       "invalidateTitle": "基线正在评估",

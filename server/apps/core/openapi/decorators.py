@@ -4,7 +4,7 @@
 （各 app 的 AppConfig.ready 已 import 其 nats 模块），校验失败即阻断启动。
 """
 
-from apps.core.openapi.registry import default_registry
+from apps.core.openapi.registry import OperationLogSpec, default_registry
 
 
 def openapi_expose(
@@ -19,6 +19,7 @@ def openapi_expose(
     team_free: bool = False,
     param_map: dict = None,
     summary: str = "",
+    operation_log: OperationLogSpec | None = None,
 ):
     def decorator(func):
         default_registry.register(
@@ -33,6 +34,7 @@ def openapi_expose(
             team_free=team_free,
             param_map=param_map,
             summary=summary,
+            operation_log=operation_log,
         )
         return func
 

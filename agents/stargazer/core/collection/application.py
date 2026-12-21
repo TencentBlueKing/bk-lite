@@ -349,8 +349,8 @@ class CollectionApplication:
         publisher = self._scan_publisher or NatsScanPublisher(request.credential_result_subject)
         host_login = request.host_login
 
-        async def list_processes(host: str):
-            return await list_scan_processes(host, host_login, access_point=request.access_point)
+        async def list_processes(host: str, node=None):
+            return await list_scan_processes(host, host_login, access_point=request.access_point, node=node)
 
         async def collect_plugin(hit, pool):
             return await collect_scan_plugin(

@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "Barracuda CloudGen防火墙温度过高",
-      "alert_name": "防火墙${resource_name} 传感器 ${metric__sensor} 温度过高",
+      "alert_name": "防火墙${resource_name} 传感器 ${metric__sensor} 温度过高，当前 ${value}",
       "description": "监控 Barracuda CloudGen 防火墙各硬件温度传感器（CPU、主板、南桥等），持续高于阈值时提示散热异常或环境温度过高。",
       "metric_name": "device_temperature_celsius",
       "algorithm": "last_over_time",

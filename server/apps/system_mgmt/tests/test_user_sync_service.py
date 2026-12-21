@@ -418,6 +418,66 @@ def _run_contact_sync(source, user_id, name, email, mobile):
 
 
 @pytest.mark.django_db
+def test_execute_user_sync_keeps_local_org_when_source_departments_change(ready_integration_instance):
+    source = _make_contact_sync_source(ready_integration_instance, "local-keep")
+    user = _run_contact_sync(source, "ou_duty", "Duty User", "duty@example.com", "13800000009")
+    duty_group = Group.objects.create(name="生产值班组", parent_id=0)
+    user.group_list = list(user.group_list) + [duty_group.id]
+    user.save(update_fields=["group_list"])
+    source_group_id = user.group_list[0]
+
+    moved = CapabilityExecutionResult.success_result(
+        "ok",
+        payload={
+            "group_list": [
+                {"id": "dept-a", "parent_id": "0", "name": "Dept A"},
+                {"id": "dept-b", "parent_id": "0", "name": "Dept B"},
+            ],
+            "user_list": [
+                {
+                    "user_id": "ou_duty",
+                    "name": "Duty User",
+                    "email": "duty@example.com",
+                    "mobile": "13800000009",
+                    "department_ids": ["dept-b"],
+                }
+            ],
+        },
+    )
+    with patch("apps.system_mgmt.services.user_sync_service.RuntimeApplicationService.execute", return_value=moved):
+        assert execute_user_sync(source.id)["result"] is True
+
+    user.refresh_from_db()
+    moved_group = Group.objects.get(name="Dept B", sync_source=source)
+    assert user.group_list == sorted([moved_group.id, duty_group.id])
+    assert source_group_id not in user.group_list
+
+    emptied = CapabilityExecutionResult.success_result(
+        "ok",
+        payload={
+            "group_list": [
+                {"id": "dept-a", "parent_id": "0", "name": "Dept A"},
+                {"id": "dept-b", "parent_id": "0", "name": "Dept B"},
+            ],
+            "user_list": [
+                {
+                    "user_id": "ou_duty",
+                    "name": "Duty User",
+                    "email": "duty@example.com",
+                    "mobile": "13800000009",
+                    "department_ids": [],
+                }
+            ],
+        },
+    )
+    with patch("apps.system_mgmt.services.user_sync_service.RuntimeApplicationService.execute", return_value=emptied):
+        assert execute_user_sync(source.id)["result"] is True
+
+    user.refresh_from_db()
+    root_group = Group.objects.get(name="Contact local-keep Root", parent_id=0, sync_source=source)
+    assert user.group_list == sorted([root_group.id, duty_group.id])
+
+
 def test_execute_user_sync_skips_empty_contact_fields_and_overwrites_nonempty(ready_integration_instance):
     source = _make_contact_sync_source(ready_integration_instance, "skip")
     user = _run_contact_sync(source, "ou_keep", "Keep User", "keep@example.com", "13800000000")

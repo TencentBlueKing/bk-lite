@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "Benu路由器温度过高",
-      "alert_name": "路由器${resource_name} 温度过高",
+      "alert_name": "路由器${resource_name} 温度过高，当前 ${value}",
       "description": "监控 Benu Networks 路由器的机箱温度传感器，当持续高于阈值时触发告警，提示可能存在散热异常、环境温度过高或硬件过载。",
       "metric_name": "device_temperature_celsius",
       "algorithm": "last_over_time",

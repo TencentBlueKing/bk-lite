@@ -371,6 +371,7 @@ export interface UniqueRulePayload {
 export interface AutoAssociationRuleMatchPair {
   src_field_id: string;
   dst_field_id: string;
+  dst_tag_key?: string;
 }
 
 export interface AutoAssociationRuleConfig {

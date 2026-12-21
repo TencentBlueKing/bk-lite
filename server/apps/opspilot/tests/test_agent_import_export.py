@@ -252,6 +252,111 @@ def test_export_keeps_recipe_and_drops_secrets():
         shutil.rmtree(storage.parent, ignore_errors=True)
 
 
+def test_export_omits_vault_identity_and_import_restores_empty_config():
+    user = _user(superuser=True)
+    mysql, _created = SkillTools.objects.get_or_create(
+        name="mysql",
+        defaults={"description": "", "is_build_in": True, "params": {}},
+    )
+    assert mysql.is_build_in
+    actor_username = "export-keeper-7c1e"
+    actor_domain = "export-keeper.example"
+    actor_team_id = 918273645
+    mysql_credential_id = "export-mysql-cred-7c1e"
+    mysql_credential_name = "export-mysql-name-7c1e"
+    mysql_password = "EXPORT-PASSWORD-7c1e"
+    mcp_credential_id = "export-mcp-cred-7c1e"
+    mcp_auth_token = "EXPORT-AUTH-TOKEN-7c1e"
+    mcp_kwarg_value = "EXPORT-MCP-VALUE-7c1e"
+    actor = {"username": actor_username, "domain": actor_domain, "team_id": actor_team_id}
+    mcp = SkillTools.objects.create(
+        name="vault-mcp",
+        description="MCP-DESC-KEEP",
+        is_build_in=False,
+        params={
+            "url": "https://mcp.example/vault",
+            "transport": "streamable_http",
+            "enable_auth": True,
+            "auth_token": mcp_auth_token,
+            "kwargs": [{"key": "region", "type": "text", "isRequired": False, "value": mcp_kwarg_value}],
+            "credential_id": mcp_credential_id,
+            "credential_actor": actor,
+        },
+    )
+    skill = LLMSkill.objects.create(
+        name="vault-export",
+        team=[1],
+        domain="domain.com",
+        tools=[
+            {
+                "id": mysql.id,
+                "name": "mysql",
+                "kwargs": [
+                    {
+                        "key": "mysql_instances",
+                        "value": [
+                            {
+                                "id": "db-1",
+                                "host": "db.internal",
+                                "credential_id": mysql_credential_id,
+                                "credential_name": mysql_credential_name,
+                                "credential_actor": actor,
+                                "password": mysql_password,
+                            }
+                        ],
+                    }
+                ],
+            },
+            {"id": mcp.id, "name": mcp.name},
+        ],
+    )
+
+    exported = _export(skill.id, user)
+    assert exported.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(exported.content)) as archive:
+        agent_json = archive.read("agent.json")
+    omitted = (
+        mysql_credential_id,
+        mysql_credential_name,
+        mysql_password,
+        mcp_credential_id,
+        mcp_auth_token,
+        mcp_kwarg_value,
+        actor_username,
+        actor_domain,
+        str(actor_team_id),
+        "credential_id",
+        "credential_actor",
+    )
+    for secret in omitted:
+        encoded = secret.encode()
+        assert encoded not in exported.content
+        assert encoded not in agent_json
+    document = json.loads(agent_json)
+    assert document["builtin_tools"] == ["mysql"]
+    assert document["mcp"] == [
+        {
+            "name": "vault-mcp",
+            "url": "https://mcp.example/vault",
+            "transport": "streamable_http",
+            "auth_required": True,
+            "description": "MCP-DESC-KEEP",
+            "user_tags": [],
+            "kwargs": [{"key": "region", "type": "text", "isRequired": False, "value": ""}],
+        }
+    ]
+
+    imported = _import(exported.content, user)
+    assert imported.status_code == 200
+    created = LLMSkill.objects.get(id=_body(imported)["data"]["id"])
+    mysql_binding = next(item for item in created.tools if item["name"] == "mysql")
+    assert mysql_binding["kwargs"] == []
+    mcp_binding = next(item for item in created.tools if item["name"] != "mysql")
+    imported_mcp = SkillTools.objects.get(pk=mcp_binding["id"])
+    assert imported_mcp.params["auth_token"] == ""
+    assert imported_mcp.params["kwargs"] == [{"key": "region", "type": "text", "isRequired": False, "value": ""}]
+
+
 def test_import_creates_portable_agent_without_touching_existing_rows():
     user = _user(superuser=True, domain="import.example")
     SkillTools.objects.create(name="kubernetes", description="", is_build_in=True, icon="k8s")

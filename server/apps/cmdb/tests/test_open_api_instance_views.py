@@ -196,6 +196,7 @@ def test_create_forces_bound_team(mock_model, mock_attrs, mock_create, mock_perm
         {"inst_name": "h1", "organization": [7]},
         "api-user",
         allowed_org_ids=[7],
+        audit_source="OpenAPI",
     )
 
 
@@ -280,6 +281,7 @@ def test_update_writes_only_after_visible_operate_permission(
         {"ip": "10.0.0.1"},
         "api-user",
         allowed_org_ids=[7],
+        audit_source="OpenAPI",
     )
 
 
@@ -305,4 +307,4 @@ def test_delete_uses_single_instance_operate_permission(mock_query, mock_delete,
 
     assert response.status_code == 200
     assert response.json()["data"] == {"deleted": [inst_uuid]}
-    mock_delete.assert_called_once_with(context.user_groups, context.user.roles, [inst_uuid], "api-user")
+    mock_delete.assert_called_once_with(context.user_groups, context.user.roles, [inst_uuid], "api-user", audit_source="OpenAPI")

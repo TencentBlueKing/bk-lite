@@ -85,6 +85,7 @@ AI 助手平台：Wiki 知识库、Bot 编排、LLM 厂商接入、工作流自�
 - LLM 客户端超时策略【已实现/已存在】：所有模型调用默认读取 `LLM_INVOKE_TIMEOUT`，缺省 300 秒；调用方可显式覆盖超时值，用于区分普通对话、通知节点优化和记忆写入等长耗时场景（`metis/llm/common/llm_client_factory.py:24-59`）。
 - 内置工具（`metis/llm/tools/tools_loader.py:31-52` 的 `ToolsLoader.TOOL_MODULES`，约 19 类）：attachment_file、agent_browser、browser_use、current_time（date）、duckduckgo（search）、elasticsearch、fetch、github、jenkins、kubernetes、kubernetes_data_collection、mssql、mysql、oracle、postgres、python、redis、shell、ssh；CMDB 工具当前仍未由 `ToolsLoader` 启用（`:35` 注释）。
 - monitor 工具不在 `TOOL_MODULES`，由 `services/builtin_tools.py:4,58` 单独装配（与 redis/mysql/oracle/mssql/attachment_file 一并作为内置工具暴露）。
+- `mlops` 在 `TOOL_MODULES` 中。子工具是 `mlops_predict_timeseries` 和 `mlops_predict_log_clustering`。绑定键分别是 `serving_ids` 和 `log_clustering_serving_ids`。每个子工具的说明只列自己的发布记录。日志聚类预测走 NATS `predict_log_clustering_serving`，不由 OpsPilot 直接请求容器。
 
 ### CMDB 工具实例响应契约【已实现】
 
@@ -103,13 +104,14 @@ CMDB 工具以 `inst_uuid` 作为实例的外部身份。`cmdb_search_instances`
 ## 5. 任务与 NATS【已实现/已存在】
 - 定时（`config.py`）：`cleanup-expired-workflow-attachments`（每日 3 点）、`flush-pending-memory-write-cache`（每日 0 点）。
 - NATS（`nats_api.py` 中 `@nats_client.register` 注册，共 5 个）：`get_opspilot_module_list`（`:65`）、`get_opspilot_module_data`（`:85`）、`get_guest_provider`（`:118`）、`consume_bot_event`（`:162`）、`trigger_workflow_by_nats`（`:212`）。
+- 工具凭据【已实现】：智能体工具连接的账号槽，以及 MySQL、Redis、Elasticsearch 的证书槽，可以手填，也可以只保存 `credential_id`、绑定时的名称和保存者。对话按保存者解析。保存和测试连接按当前编辑者解析。口令不进工具配置、导出包、模型可见参数或日志。解析失败时对话只用「步骤因凭据、权限或配置失败已中止」。`kubeconfig`、`tls_client` 与 `jenkins` 由 `init_opspilot_credential_types` 在批量初始化走到 OpsPilot 时写入，不进入系统管理的 `BUILTIN_TYPES`。Jenkins 只用中间件分类，不和数据库的 `sql` 混在一个选择器里。命令失败只警告。`opspilot_count_credential_refs` 按非空槽计数。不注册改密通知。
 - 企业微信智能机器人异步任务【已实现/已存在】：`process_enterprise_wechat_aibot_message` 负责消费短连接消息并执行业务工作流，`process_enterprise_wechat_aibot_reply` 负责异步发送 Markdown 回复并在成功后标记消息完成（`tasks.py:1257-1299`）。
 - 工作流敏感配置保护【已实现/已存在】：保存 `BotWorkFlow` 时会对企业微信智能机器人节点的 webhook / websocket 凭据做加密；API 回显支持掩码保留与运行时解密（`models/bot_mgmt.py:270-275`、`utils/workflow_sensitive_config.py:8-118`）。
 - 通知节点邮件正文优化【已实现/已存在】：通知节点在 `notificationType=email` 且配置 `llmOptimizeModel` 时，会用选定 LLM 将渲染后的正文整理为 HTML 片段，再连同工作流附件一起走既有通知渠道发送；优化失败时记录告警并回退原始正文（`utils/chat_flow_utils/nodes/action/action.py:23-59,255-299`）。
 - 记忆写入超时独立配置【已实现/已存在】：记忆写入相关的 LLM 客户端构建统一单独读取 `MEMORY_WRITE_LLM_TIMEOUT`，默认 600 秒，不再复用通用调用超时；该配置同时服务记忆规范化与缓存批量落库场景（`tasks.py:81-106`）。
 
 对应 PRD：[[legacy-prd-opspilot-工作台.md#4. 关键规则]]；对应功能清单：[[legacy-fuctionlist-10-opspilot-功能清单.md#6. 工作台（Studio）与 ChatFlow]]
-> 证据来源：server/apps/opspilot/tasks.py:81-106,1257-1299，server/apps/opspilot/models/bot_mgmt.py:270-275，server/apps/opspilot/utils/workflow_sensitive_config.py:8-118，server/apps/opspilot/utils/chat_flow_utils/nodes/action/action.py:23-59,255-299　|　同步基线：a9d981aeb　|　【已实现】
+> 证据来源：server/apps/opspilot/tasks.py:81-106,1257-1299，server/apps/opspilot/models/bot_mgmt.py:270-275，server/apps/opspilot/utils/workflow_sensitive_config.py:8-118，server/apps/opspilot/utils/chat_flow_utils/nodes/action/action.py:23-59,255-299，server/apps/opspilot/services/tool_connection_vault.py，server/apps/opspilot/services/credential_type_seed.py，server/apps/opspilot/nats_credential_refs.py　|　同步基线：a9d981aeb　|　【已实现】
 
 ## 6. 风险 / 待确认
 - `METIS_SERVER_URL`/`MUNCHKIN_BASE_URL`/`CONVERSATION_MQ_*` 在 config.py 定义但未被代码引用——是历史遗留还是外部联动入口【待确认】。

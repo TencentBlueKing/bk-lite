@@ -187,6 +187,8 @@ monitor_object_metric_group:
     shared_data: shared_data
     ss_local_cache_prewarm: ss_local_cache_prewarm
     objects: objects
+    Recommended Alarm: Recommended Alarm
+    standby tenant: 备租户
     sql_row: sql_row
     table_count: table_count
     cpu_percent: cpu_percent
@@ -1032,6 +1034,12 @@ monitor_object_metric:
     memstore_percent_gauge:
       name: MEMStore使用百分比
       desc: OCP 指标 memstore_percent (TENANT). 单位 %.
+    standby_tenant_delay_seconds_gauge:
+      name: 备租户同步延迟
+      desc: OCP 指标 standby_tenant_delay_seconds (TENANT). 单位 s. 非备租户时 OCP 返回空序列.
+    standby_tenant_restore_status_code_gauge:
+      name: 备租户恢复状态码
+      desc: OCP 指标 standby_tenant_restore_status_code (TENANT). 非备租户时 OCP 返回空序列.
     active_memstore_percent_gauge:
       name: MEMStore使用百分比
       desc: OCP 指标 active_memstore_percent (TENANT). 单位 %.

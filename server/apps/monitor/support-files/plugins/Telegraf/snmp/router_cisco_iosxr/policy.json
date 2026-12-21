@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "Cisco IOS-XR路由器CPU使用率过高",
-      "alert_name": "路由器${resource_name} CPU ${metric__index} 使用率过高",
+      "alert_name": "路由器${resource_name} CPU ${metric__index} 使用率过高，当前 ${value}",
       "description": "监控 Cisco IOS-XR 各处理器的 CPU 使用率（CISCO-PROCESS-MIB cpmCPUTotalTable cpmCPUTotal5minRev），当持续高于阈值时触发告警，提示可能存在控制平面过载或异常流量。",
       "metric_name": "device_cpu_usage",
       "algorithm": "last_over_time",
@@ -17,7 +17,7 @@
     },
     {
       "name": "Cisco IOS-XR路由器内存使用率过高",
-      "alert_name": "路由器${resource_name} 内存池 ${metric__pool_name} 使用率过高",
+      "alert_name": "路由器${resource_name} 内存池 ${metric__pool_name} 使用率过高，当前 ${value}",
       "description": "监控 Cisco IOS-XR 各内存池使用率（CISCO-ENHANCED-MEMPOOL-MIB cempMemPoolTable，优先 64 位计数），当持续高于阈值时触发告警，提示可能存在内存压力或容量不足。",
       "metric_name": "device_memory_usage",
       "algorithm": "last_over_time",

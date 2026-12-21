@@ -165,7 +165,10 @@ error:
   file_type_mismatch: File field {field_key} schema does not match the file type
   format_invalid: The format is invalid
   graph_empty_branch: '"{node}" has an empty branch'
+  graph_exit_target_shared: Different exits from "{node}" cannot connect to the same node "{target}"
+  graph_join_inputs_unscheduled: The inputs of "{node}" are not all on branches that can be waited for together
   graph_mixed_successors: Only a condition branch on "{node}" can connect both a response node and a following task
+  graph_partial_exit_convergence: An exit of "{node}" can bypass the shared successor "{target}", so that exit must not run it
   graph_reentry: The canvas is not a structured DAG. "{node}" is entered by more than one path
   graph_uncompiled: 'The canvas has nodes that cannot be compiled: {names}'
   http_body_limit: The HTTP body exceeds the 256 KiB limit

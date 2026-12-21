@@ -11,6 +11,7 @@ import {
   dataReferencePreview,
   parseNodeInputBinding,
   resolveNodeTestInputs,
+  resolveNodeTestReference,
 } from '../lib/data-references';
 import type { AtomCatalogItem, ConductorDefinition, JsonSchema } from '../lib/types';
 
@@ -402,5 +403,16 @@ describe('节点数据选择器', () => {
     expect(coerceResolvedValueForSchema({ metrics: { cpu: 42 } }, { type: 'string' })).toBe('{"metrics":{"cpu":42}}');
     expect(coerceResolvedValueForSchema(12, { type: 'string' })).toBe('12');
     expect(coerceResolvedValueForSchema({ metrics: { cpu: 42 } }, { type: 'object' })).toEqual({ metrics: { cpu: 42 } });
+  });
+
+  it('作业的明确引用将可信工作流输入留给引擎', () => {
+    const inputs = { team: 400, actor: { username: 'sample-user' }, execution_id: 'sample-id' };
+    const references = ['${workflow.input.team}', '${workflow.input.actor.username}', '${workflow.input.execution_id}'];
+    for (const reference of references) {
+      expect(resolveNodeTestReference(reference, inputs, {})).toEqual({ kind: 'runtime' });
+    }
+    expect(resolveNodeTestInputs({ user: references[1] }, inputs, {})).toEqual({
+      value: { user: 'sample-user' }, unresolved: [],
+    });
   });
 });

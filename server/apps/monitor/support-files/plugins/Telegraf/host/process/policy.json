@@ -19,7 +19,7 @@
     },
     {
       "name": "进程 CPU 使用率过高",
-      "alert_name": "进程 ${resource_name} CPU 使用率过高",
+      "alert_name": "进程 ${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "检测指定进程的 CPU 使用率是否超标，超过阈值时触发告警。",
       "metric_name": "process_cpu_usage",
       "algorithm": "max_over_time",
@@ -44,7 +44,7 @@
     },
     {
       "name": "进程内存使用率过高",
-      "alert_name": "进程 ${resource_name} 内存使用率过高",
+      "alert_name": "进程 ${resource_name} 内存使用率过高，当前 ${value}",
       "description": "检测指定进程的应用内存使用率是否超标，超过阈值时触发告警。",
       "metric_name": "process_mem_usage",
       "algorithm": "max_over_time",

@@ -74,6 +74,9 @@ COLLECT_PLUGIN:
   aliyun_account:
     name: Alibaba Cloud
     desc: Collect ECS, VPC, RDS, and other assets under an Alibaba Cloud account
+  volcengine_account:
+    name: Volcengine
+    desc: Collect ECS, EIP, CLB, databases, and object storage under a Volcengine account
   qcloud:
     name: Tencent Cloud
     desc: Collect CVM, VPC, cloud databases, and other assets under a Tencent Cloud

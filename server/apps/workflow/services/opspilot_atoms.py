@@ -201,7 +201,8 @@ def execute_agent(inputs: dict[str, Any]) -> dict[str, Any]:
         )
         artifacts = register_agent_artifacts(atom_execution)
         if context.get("reply_channel") == "WECOM_BOT" and not artifacts:
-            from apps.opspilot.metis.llm.agent.tool_execution_planner import looks_like_attachment_file_task
+            # 附件意图会带上文件类型表，只在群机器人要核对产物时导入。
+            from apps.opspilot.metis.llm.tools.resident_builtins import looks_like_attachment_file_task
 
             if looks_like_attachment_file_task(message):
                 raise ValueError("智能体未生成本次请求的执行附件")

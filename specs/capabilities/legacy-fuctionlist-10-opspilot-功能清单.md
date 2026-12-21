@@ -37,6 +37,7 @@ OpsPilot 是 BK-Lite 的智能应用构建与运营平台，提供从基础模�
 | 变量类型 | 工具变量支持类型区分 | 含文本与密码类型；密码类型字段加密保存 | GA |
 | MCP 子工具拉取 | 从 MCP 拉取可用子工具能力 | — | GA |
 | 团队可见范围 | 按团队分组控制工具可见范围 | — | GA |
+| MLOps 日志聚类 | 在现有 MLOps 工具上绑定日志聚类发布记录并预测 | 与时序预测共用一个分组多选。保存 `serving_ids` 和 `log_clustering_serving_ids`。聚类原文不进模型 | GA |
 
 ### 3. 知识库管理
 
@@ -110,6 +111,7 @@ OpsPilot 是 BK-Lite 的智能应用构建与运营平台，提供从基础模�
 | 会话历史消息 | 会话历史消息查询 | 支持 Web 与 Mobile 入口类型 | GA |
 | 引导语查询 | 技能引导语查询 | — | GA |
 | 会话删除 | 按会话删除历史记录 | 仅作用于当前用户指定会话 | GA |
+| 用户文本长度 | 平台、Web、嵌入式和各即时通讯渠道拒绝超长用户文本 | 超过 4000 个字符时在入库和调用模型之前拒绝。Studio 和技能设置试聊不套用这条客户端限制 | GA |
 
 ### 8. 对外接口与触发
 
@@ -191,7 +193,7 @@ OpsPilot 的知识库与智能体可结合 CMDB 资产事实数据回答运维�
 | 网页抓取 | `fetch` | HTML/文本/Markdown 抓取 |
 | GitHub | `github` | 代码仓库查询 |
 | Jenkins | `jenkins` | 流水线查询 |
-| Kubernetes | `kubernetes` / `kubernetes_data_collection` | 集群巡检/数据采集 |
+| Kubernetes | `kubernetes` | 集群巡检、告警取证与变更 |
 | Elasticsearch | `elasticsearch` | 索引/查询 |
 | MySQL | `mysql` | 数据库分析 |
 | PostgreSQL | `postgres` | 数据库分析 |
@@ -202,7 +204,7 @@ OpsPilot 的知识库与智能体可结合 CMDB 资产事实数据回答运维�
 | SSH | `ssh` | 远程批量执行/上传 |
 | Python | `python` | 代码执行 |
 
-加载器 `TOOL_MODULES` 实际启用 18 个工具模块键（上表 16 个功能类目，其中浏览器类含 `agent_browser` / `browser_use`、Kubernetes 类含 `kubernetes` / `kubernetes_data_collection` 各为 2 个键）；CMDB、monitor 类目在工具目录中存在但当前未在加载器中启用（CMDB 已在 `TOOL_MODULES` 中注释临时关闭）。
+加载器 `TOOL_MODULES` 里，浏览器类含 `agent_browser` / `browser_use` 两个键，Kubernetes 只有 `kubernetes` 一个键。
 
 ### 5.6 智能体技能类型（SkillTypeChoices）与机器人类型（BotTypeChoice）
 
@@ -312,7 +314,6 @@ OpsPilot 的知识库与智能体可结合 CMDB 资产事实数据回答运维�
 | github | `github` | GitHub 工具 |
 | jenkins | `jenkins` | Jenkins 工具 |
 | kubernetes | `kubernetes` | Kubernetes 工具 |
-| kubernetes_data_collection | `kubernetes_data_collection` | Kubernetes 数据采集工具 |
 | mssql | `mssql` | SQL Server 数据库工具 |
 | mysql | `mysql` | MySQL 数据库工具 |
 | oracle | `oracle` | Oracle 数据库工具 |

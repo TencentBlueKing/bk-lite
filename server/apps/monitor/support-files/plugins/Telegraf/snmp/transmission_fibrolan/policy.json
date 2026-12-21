@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "Fibrolan传输设备CPU使用率过高",
-      "alert_name": "传输设备${resource_name} CPU 使用率过高",
+      "alert_name": "传输设备${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 Fibrolan Falcon 传输设备的 CPU 使用率（FIBROLAN-DEVICE flDeviceCpuUtilization，直接百分比）。持续高于阈值时提示控制平面负载、业务转发压力或异常流量。",
       "metric_name": "cpu_usage_percent",
       "algorithm": "last_over_time",
@@ -29,7 +29,7 @@
     },
     {
       "name": "Fibrolan传输设备内存使用率过高",
-      "alert_name": "传输设备${resource_name} 内存使用率过高",
+      "alert_name": "传输设备${resource_name} 内存使用率过高，当前 ${value}",
       "description": "监控 Fibrolan Falcon 传输设备的 DRAM 使用率（FIBROLAN-DEVICE flDeviceMemoryUtilization，直接百分比）。持续高于阈值时提示控制面资源紧张或服务异常。",
       "metric_name": "memory_usage_percent",
       "algorithm": "last_over_time",
@@ -54,7 +54,7 @@
     },
     {
       "name": "Fibrolan传输设备温度过高",
-      "alert_name": "传输设备${resource_name} 温度过高",
+      "alert_name": "传输设备${resource_name} 温度过高，当前 ${value}",
       "description": "监控 Fibrolan Falcon 设备内部温度，当超过阈值时触发告警，提示散热故障或机房环境温度过高。",
       "metric_name": "device_temperature_celsius",
       "algorithm": "last_over_time",

@@ -146,6 +146,8 @@ def _field_to_schema(field, path: str, *, allow_additional_properties: bool) -> 
 
     _apply_nullable(schema, field)
     _apply_default(schema, field)
+    _apply_description(schema, field)
+    _apply_examples(schema, field)
     return schema
 
 
@@ -211,6 +213,19 @@ def _apply_nullable(schema, field):
     enum = schema.get("enum")
     if enum is not None and None not in enum:
         enum.append(None)
+
+
+def _apply_description(schema, field):
+    text = getattr(field, "help_text", None)
+    if isinstance(text, str) and text.strip():
+        schema["description"] = text.strip()
+
+
+def _apply_examples(schema, field):
+    examples = getattr(type(field), "published_examples", None)
+    if not examples or not isinstance(field, serializers.BaseSerializer):
+        return
+    schema["examples"] = copy.deepcopy(list(examples))
 
 
 def _apply_default(schema, field):

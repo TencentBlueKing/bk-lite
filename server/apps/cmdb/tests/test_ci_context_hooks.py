@@ -108,9 +108,9 @@ def test_helpers_swallow_schedule_errors(monkeypatch, caplog):
 def quiet_instance_writes(monkeypatch):
     monkeypatch.setattr(
         "apps.cmdb.services.auto_relation_reconcile.schedule_instance_auto_relation_reconcile",
-        lambda ids: None,
+        lambda ids, **kwargs: None,
     )
-    monkeypatch.setattr(f"{MODULE}.schedule_instance_auto_relation_reconcile", lambda ids: None)
+    monkeypatch.setattr(f"{MODULE}.schedule_instance_auto_relation_reconcile", lambda ids, **kwargs: None)
     monkeypatch.setattr(
         "apps.cmdb.services.auto_relation_reconcile.schedule_incoming_rule_full_sync_by_model_ids",
         lambda model_ids: None,

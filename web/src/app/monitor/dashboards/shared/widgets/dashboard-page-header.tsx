@@ -28,7 +28,7 @@ export interface DashboardPageHeaderProps {
   title: string;
   /** 主机详情会多一个分类页签值，其它对象仍是 dashboard / metrics。 */
   displayMode: string;
-  onDisplayModeChange: (mode: 'dashboard' | 'metrics') => void;
+  onDisplayModeChange: (mode: string) => void;
   timeDefaultValue: TimeSelectorDefaultValue;
   frequencyList?: ListItem[];
   onTimeChange: (val: number[], originValue: number | null) => void;
@@ -59,7 +59,7 @@ export const resolveDashboardModeMenu = (
   labelOf: (labelKey: string, fallback: string) => string
 ) => {
   const byValue = new Map((provided ?? DISPLAY_MODE_OPTIONS).map((item) => [item.value, item]));
-  return MODE_CATALOG.map((item) => {
+  const catalog = MODE_CATALOG.map((item) => {
     const given = byValue.get(item.value);
     return {
       value: item.value,
@@ -67,6 +67,14 @@ export const resolveDashboardModeMenu = (
       disabled: given ? Boolean(given.disabled) : true
     };
   });
+  const extras = (provided ?? [])
+    .filter((item) => !MODE_CATALOG.some((mode) => mode.value === item.value))
+    .map((item) => ({
+      value: item.value,
+      label: labelOf(item.labelKey, item.fallback),
+      disabled: Boolean(item.disabled)
+    }));
+  return [...catalog, ...extras];
 };
 
 export function DashboardPageHeader({
@@ -103,7 +111,7 @@ export function DashboardPageHeader({
   const chooseMode = (key: string) => {
     const item = menuItems.find((entry) => entry.value === key);
     if (!item || item.disabled) return;
-    onDisplayModeChange(key as 'dashboard' | 'metrics');
+    onDisplayModeChange(key);
   };
   const modeSwitcher = modeControl === 'select' && menuItems.length >= 2 ? (
     <Select

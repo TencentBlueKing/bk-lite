@@ -52,7 +52,7 @@
     },
     {
       "name": "进风口温度过高",
-      "alert_name": "硬件服务器${resource_name} 进风口温度过高",
+      "alert_name": "硬件服务器${resource_name} 进风口温度过高，当前 ${value}",
       "description": "Redfish 进风口温度超过机房常用阈值时告警。",
       "metric_name": "redfish_inlet_temperature_celsius",
       "algorithm": "last_over_time",

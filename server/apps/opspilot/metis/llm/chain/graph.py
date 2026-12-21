@@ -52,6 +52,7 @@ from apps.opspilot.metis.llm.chain.nested_stream import (
 )
 from apps.opspilot.metis.llm.chain.report_renderers import find_unclosed_phantom_tool_call_start, strip_phantom_tool_calls
 from apps.opspilot.metis.llm.common.llm_error_diagnostics import (
+    append_exception_content,
     classify_llm_error,
     format_llm_empty_response_log,
     format_llm_failure_log,
@@ -2250,9 +2251,10 @@ class BasicGraph(ABC):
             yield encoder.encode(
                 RunErrorEvent(
                     type=EventType.RUN_ERROR,
-                    message=(f"{localized_llm_user_message(classification, getattr(request, 'locale', None))}: " f"{classification['detail']}")[
-                        :1000
-                    ],
+                    message=append_exception_content(
+                        localized_llm_user_message(classification, getattr(request, "locale", None)),
+                        e,
+                    )[:1000],
                     code=str(classification["code"]),
                     timestamp=int(time.time() * 1000),
                 )

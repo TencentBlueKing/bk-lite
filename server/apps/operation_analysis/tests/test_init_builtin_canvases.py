@@ -1005,7 +1005,7 @@ def _configure_minimal_builtin_datasource(monkeypatch, tmp_path):
 def test_init_builtin_canvases_creates_builtin_directory():
     from apps.system_mgmt.models.user import Group
 
-    Group.objects.get_or_create(name="Default")
+    Group.objects.get_or_create(name="Default", defaults={"parent_id": 0, "is_builtin": True})
     _ensure_default_namespace()
     call_command("init_builtin_canvases")
 
@@ -1017,7 +1017,7 @@ def test_init_builtin_canvases_creates_builtin_directory():
 def test_init_builtin_canvases_creates_builtin_datasources_without_organization():
     from apps.system_mgmt.models.user import Group
 
-    default, _ = Group.objects.get_or_create(name="Default")
+    default, _ = Group.objects.get_or_create(name="Default", defaults={"parent_id": 0, "is_builtin": True})
     _ensure_default_namespace()
     call_command("init_builtin_canvases")
 
@@ -1041,7 +1041,7 @@ def test_init_builtin_canvases_creates_builtin_datasources_without_organization(
 def test_init_builtin_canvases_rerun_is_idempotent():
     from apps.system_mgmt.models.user import Group
 
-    Group.objects.get_or_create(name="Default")
+    Group.objects.get_or_create(name="Default", defaults={"parent_id": 0, "is_builtin": True})
     _ensure_default_namespace()
     call_command("init_builtin_canvases")
     call_command("init_builtin_canvases")
@@ -1052,12 +1052,46 @@ def test_init_builtin_canvases_rerun_is_idempotent():
 
 @pytest.mark.django_db
 @pytest.mark.integration
+def test_init_builtin_canvases_upgrades_required_query_params():
+    from apps.system_mgmt.models.user import Group
+
+    Group.objects.get_or_create(name="Default", defaults={"parent_id": 0, "is_builtin": True})
+    _ensure_default_namespace()
+    source = DataSourceAPIModel.objects.create(
+        name="主机指标趋势",
+        rest_api="monitor/get_host_metric_range",
+        build_in_key="主机指标趋势::monitor/get_host_metric_range",
+        is_build_in=True,
+        params=[{"name": "instance_ids", "filterType": "filter", "value": []}],
+    )
+
+    call_command("init_builtin_canvases")
+
+    source.refresh_from_db()
+    assert {param["name"] for param in source.params if param.get("required")} == {"instance_ids", "time", "metric_type"}
+    for rest_api, expected in (
+        ("log/log_hits", {"query", "time_range", "field"}),
+        ("cmdb/get_room_rack_capacity", {"server_room_id"}),
+        ("monitor/get_host_resource_snapshot", set()),
+        ("monitor/get_zombie_host_report", {"system_uuids"}),
+        ("monitor/query_metric_range_scoped", {"monitor_object_id", "metric_id", "instance_ids", "time_range", "step"}),
+        ("cmdb/get_classification_instance_counts", set()),
+        ("alert/get_alert_period_statistics", {"time"}),
+        ("alert/get_notification_statistics", set()),
+        ("job/get_job_usage_statistics", {"time"}),
+    ):
+        params = DataSourceAPIModel.objects.get(rest_api=rest_api, is_build_in=True).params
+        assert {param["name"] for param in params if param.get("required")} == expected, rest_api
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
 def test_init_builtin_canvases_rerun_preserves_identity_references_and_visibility(monkeypatch, tmp_path):
     from apps.operation_analysis.models.share_models import DashboardShareLink
     from apps.operation_analysis.models.subscription_models import DashboardReportSubscription
     from apps.system_mgmt.models.user import Group
 
-    default, _ = Group.objects.get_or_create(name="Default")
+    default, _ = Group.objects.get_or_create(name="Default", defaults={"parent_id": 0, "is_builtin": True})
     extra = Group.objects.create(name="Issue 4743 Extra")
     yaml_path = _configure_minimal_builtin_dashboard(monkeypatch, tmp_path)
     call_command("init_builtin_canvases")
@@ -1124,7 +1158,7 @@ def test_init_builtin_canvases_rerun_preserves_identity_references_and_visibilit
 def test_init_builtin_canvases_rerun_preserves_datasource_identity_and_visibility(monkeypatch, tmp_path):
     from apps.system_mgmt.models.user import Group
 
-    default, _ = Group.objects.get_or_create(name="Default")
+    default, _ = Group.objects.get_or_create(name="Default", defaults={"parent_id": 0, "is_builtin": True})
     extra = Group.objects.create(name="Issue 4743 Datasource Extra")
     yaml_path = _configure_minimal_builtin_datasource(monkeypatch, tmp_path)
     call_command("init_builtin_canvases")
@@ -1167,7 +1201,7 @@ def test_init_builtin_canvases_rerun_preserves_datasource_identity_and_visibilit
 def test_init_builtin_canvases_clears_default_only_builtin_datasource_groups(monkeypatch, tmp_path):
     from apps.system_mgmt.models.user import Group
 
-    default, _ = Group.objects.get_or_create(name="Default")
+    default, _ = Group.objects.get_or_create(name="Default", defaults={"parent_id": 0, "is_builtin": True})
     _configure_minimal_builtin_datasource(monkeypatch, tmp_path)
     call_command("init_builtin_canvases")
 
@@ -1185,7 +1219,7 @@ def test_init_builtin_canvases_clears_default_only_builtin_datasource_groups(mon
 def test_init_builtin_canvases_preserves_user_canvas_on_name_conflict(monkeypatch, tmp_path):
     from apps.system_mgmt.models.user import Group
 
-    default, _ = Group.objects.get_or_create(name="Default")
+    default, _ = Group.objects.get_or_create(name="Default", defaults={"parent_id": 0, "is_builtin": True})
     user_dashboard = Dashboard.objects.create(
         name="Issue 4743 内置仪表盘",
         desc="用户内容",
@@ -1209,7 +1243,7 @@ def test_init_builtin_canvases_preserves_user_canvas_on_name_conflict(monkeypatc
 def test_init_builtin_canvases_reclaims_renamed_builtin_key_by_name(monkeypatch, tmp_path):
     from apps.system_mgmt.models.user import Group
 
-    default, _ = Group.objects.get_or_create(name="Default")
+    default, _ = Group.objects.get_or_create(name="Default", defaults={"parent_id": 0, "is_builtin": True})
     _configure_minimal_builtin_dashboard(monkeypatch, tmp_path)
     legacy = Dashboard.objects.create(
         name="Issue 4743 内置仪表盘",
@@ -1234,7 +1268,7 @@ def test_init_builtin_canvases_reclaims_renamed_builtin_key_by_name(monkeypatch,
 def test_init_builtin_canvases_does_not_rebind_another_active_key_with_same_name(monkeypatch, tmp_path):
     from apps.system_mgmt.models.user import Group
 
-    default, _ = Group.objects.get_or_create(name="Default")
+    default, _ = Group.objects.get_or_create(name="Default", defaults={"parent_id": 0, "is_builtin": True})
     yaml_path = _configure_minimal_builtin_dashboard(monkeypatch, tmp_path)
     payload = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
     payload["dashboards"].insert(
@@ -1272,7 +1306,7 @@ def test_init_builtin_canvases_does_not_rebind_another_active_key_with_same_name
 def test_init_builtin_canvases_removes_retired_builtin_topology_only(settings, tmp_path, with_extension):
     from apps.system_mgmt.models.user import Group
 
-    Group.objects.get_or_create(name="Default")
+    Group.objects.get_or_create(name="Default", defaults={"parent_id": 0, "is_builtin": True})
     _ensure_default_namespace()
     retired = Topology.objects.create(
         name="运营健康拓扑_内置",
@@ -1324,7 +1358,7 @@ def test_init_builtin_canvases_retires_dashboard_references_explicitly(monkeypat
     from apps.operation_analysis.models.subscription_models import DashboardReportSubscription
     from apps.system_mgmt.models.user import Group
 
-    default, _ = Group.objects.get_or_create(name="Default")
+    default, _ = Group.objects.get_or_create(name="Default", defaults={"parent_id": 0, "is_builtin": True})
     _configure_minimal_builtin_dashboard(monkeypatch, tmp_path)
     retired = Dashboard.objects.create(
         name="Issue 4743 已退役仪表盘",
@@ -1369,7 +1403,7 @@ def test_init_builtin_canvases_skips_retirement_when_definition_file_is_missing(
     from apps.operation_analysis.management.commands import init_builtin_canvases as command_module
     from apps.system_mgmt.models.user import Group
 
-    default, _ = Group.objects.get_or_create(name="Default")
+    default, _ = Group.objects.get_or_create(name="Default", defaults={"parent_id": 0, "is_builtin": True})
     yaml_path = _configure_minimal_builtin_dashboard(monkeypatch, tmp_path)
     missing_path = tmp_path / "temporarily-missing.yaml"
     monkeypatch.setattr(command_module, "_get_builtin_canvas_file_paths", lambda: [yaml_path, missing_path])
@@ -1393,7 +1427,7 @@ def test_init_builtin_canvases_skips_retirement_when_definition_file_is_missing(
 def test_init_builtin_canvases_skips_retirement_when_declared_counts_do_not_match(monkeypatch, tmp_path):
     from apps.system_mgmt.models.user import Group
 
-    default, _ = Group.objects.get_or_create(name="Default")
+    default, _ = Group.objects.get_or_create(name="Default", defaults={"parent_id": 0, "is_builtin": True})
     yaml_path = _configure_minimal_builtin_dashboard(monkeypatch, tmp_path)
     payload = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
     payload["meta"]["object_counts"]["dashboards"] = 2
@@ -1418,7 +1452,7 @@ def test_init_builtin_canvases_skips_retirement_when_declared_counts_do_not_matc
 def test_init_builtin_canvases_invalid_section_shape_is_fail_open(monkeypatch, tmp_path):
     from apps.system_mgmt.models.user import Group
 
-    default, _ = Group.objects.get_or_create(name="Default")
+    default, _ = Group.objects.get_or_create(name="Default", defaults={"parent_id": 0, "is_builtin": True})
     yaml_path = _configure_minimal_builtin_dashboard(monkeypatch, tmp_path)
     payload = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
     payload["dashboards"] = 1
@@ -1442,7 +1476,7 @@ def test_init_builtin_canvases_invalid_section_shape_is_fail_open(monkeypatch, t
 def test_init_builtin_canvases_retirement_dry_run_has_no_side_effects(monkeypatch, tmp_path, capsys):
     from apps.system_mgmt.models.user import Group
 
-    default, _ = Group.objects.get_or_create(name="Default")
+    default, _ = Group.objects.get_or_create(name="Default", defaults={"parent_id": 0, "is_builtin": True})
     _configure_minimal_builtin_dashboard(monkeypatch, tmp_path)
     retired_candidate = Dashboard.objects.create(
         name="Issue 4743 退役预检仪表盘",
@@ -1467,7 +1501,7 @@ def test_init_builtin_canvases_retirement_dry_run_has_no_side_effects(monkeypatc
 def test_init_builtin_canvases_retirement_limit_rolls_back_before_sync(monkeypatch, tmp_path, settings):
     from apps.system_mgmt.models.user import Group
 
-    default, _ = Group.objects.get_or_create(name="Default")
+    default, _ = Group.objects.get_or_create(name="Default", defaults={"parent_id": 0, "is_builtin": True})
     _configure_minimal_builtin_dashboard(monkeypatch, tmp_path)
     settings.OPERATION_ANALYSIS_BUILTIN_RETIRE_LIMIT = 1
     candidates = [
@@ -1493,7 +1527,7 @@ def test_init_builtin_canvases_retirement_limit_rolls_back_before_sync(monkeypat
 def test_init_builtin_canvases_malformed_yaml_is_fail_open_and_retryable(monkeypatch, tmp_path, capsys):
     from apps.system_mgmt.models.user import Group
 
-    default, _ = Group.objects.get_or_create(name="Default")
+    default, _ = Group.objects.get_or_create(name="Default", defaults={"parent_id": 0, "is_builtin": True})
     yaml_path = _configure_minimal_builtin_dashboard(monkeypatch, tmp_path)
     existing = Dashboard.objects.create(
         name="Issue 4743 解析失败时保留",
@@ -1522,7 +1556,7 @@ def test_init_builtin_canvases_malformed_yaml_is_fail_open_and_retryable(monkeyp
 def test_init_builtin_canvases_creates_builtin_alert_screen():
     from apps.system_mgmt.models.user import Group
 
-    Group.objects.get_or_create(name="Default")
+    Group.objects.get_or_create(name="Default", defaults={"parent_id": 0, "is_builtin": True})
     _ensure_default_namespace()
     call_command("init_builtin_canvases")
 
@@ -1705,7 +1739,7 @@ def test_init_builtin_canvases_creates_builtin_alert_screen():
 def test_init_builtin_canvases_marks_existing_directory_builtin():
     from apps.system_mgmt.models.user import Group
 
-    Group.objects.get_or_create(name="Default")
+    Group.objects.get_or_create(name="Default", defaults={"parent_id": 0, "is_builtin": True})
     extra = Group.objects.create(name="Custom Org")
     _ensure_default_namespace()
     # 预先存在同名根目录（非内置），已配置组织可见性
@@ -1722,7 +1756,7 @@ def test_init_builtin_canvases_marks_existing_directory_builtin():
 def test_init_builtin_canvases_creates_flow_dashboard():
     from apps.system_mgmt.models.user import Group
 
-    Group.objects.get_or_create(name="Default")
+    Group.objects.get_or_create(name="Default", defaults={"parent_id": 0, "is_builtin": True})
     _ensure_default_namespace()
     call_command("init_builtin_canvases")
 
@@ -1743,7 +1777,7 @@ def test_init_builtin_canvases_creates_flow_dashboard():
 def test_init_builtin_canvases_creates_weopsx_platform_usage_dashboard():
     from apps.system_mgmt.models.user import Group
 
-    Group.objects.get_or_create(name="Default")
+    Group.objects.get_or_create(name="Default", defaults={"parent_id": 0, "is_builtin": True})
     _ensure_default_namespace()
     call_command("init_builtin_canvases")
 
@@ -1776,7 +1810,7 @@ def test_init_builtin_canvases_merges_extra_yaml_files(tmp_path, settings, monke
     from apps.operation_analysis.management.commands import init_builtin_canvases
     from apps.system_mgmt.models.user import Group
 
-    Group.objects.get_or_create(name="Default")
+    Group.objects.get_or_create(name="Default", defaults={"parent_id": 0, "is_builtin": True})
     base_yaml = tmp_path / "builtin_canvases.yaml"
     enterprise_yaml = tmp_path / "enterprise_builtin_canvases.yaml"
     missing_yaml = tmp_path / "missing.yaml"
@@ -1867,7 +1901,7 @@ def test_init_builtin_canvases_overwrites_and_prunes_only_builtin_datasources(se
 
     from apps.system_mgmt.models.user import Group
 
-    Group.objects.get_or_create(name="Default")
+    Group.objects.get_or_create(name="Default", defaults={"parent_id": 0, "is_builtin": True})
     _ensure_default_namespace()
     legacy = DataSourceAPIModel.objects.create(
         name="告警状态分布",
@@ -1931,7 +1965,7 @@ def test_init_builtin_canvases_overwrites_and_prunes_only_builtin_datasources(se
 def test_init_builtin_canvases_reclaims_exact_legacy_identity_regardless_of_creator():
     from apps.system_mgmt.models.user import Group
 
-    Group.objects.get_or_create(name="Default")
+    Group.objects.get_or_create(name="Default", defaults={"parent_id": 0, "is_builtin": True})
     _ensure_default_namespace()
     legacy = DataSourceAPIModel.objects.create(
         name="CMDB 变更趋势",
@@ -1955,7 +1989,7 @@ def test_init_builtin_canvases_reclaims_exact_legacy_identity_regardless_of_crea
 def test_init_builtin_canvases_reclaims_renamed_source_via_stable_key_legacy_name():
     from apps.system_mgmt.models.user import Group
 
-    Group.objects.get_or_create(name="Default")
+    Group.objects.get_or_create(name="Default", defaults={"parent_id": 0, "is_builtin": True})
     _ensure_default_namespace()
     legacy = DataSourceAPIModel.objects.create(
         name="告警趋势",
@@ -1979,7 +2013,7 @@ def test_init_builtin_canvases_reclaims_renamed_source_via_stable_key_legacy_nam
 def test_init_builtin_canvases_does_not_claim_custom_source_with_same_rest_api_only():
     from apps.system_mgmt.models.user import Group
 
-    Group.objects.get_or_create(name="Default")
+    Group.objects.get_or_create(name="Default", defaults={"parent_id": 0, "is_builtin": True})
     _ensure_default_namespace()
     custom = DataSourceAPIModel.objects.create(
         name="我的告警状态统计",
@@ -2017,7 +2051,7 @@ def test_init_builtin_canvases_rolls_back_canvas_and_datasource_sync_on_failure(
     from apps.operation_analysis.services.import_export.import_service import ImportService
     from apps.system_mgmt.models.user import Group
 
-    Group.objects.get_or_create(name="Default")
+    Group.objects.get_or_create(name="Default", defaults={"parent_id": 0, "is_builtin": True})
     _ensure_default_namespace()
     call_command("init_builtin_canvases")
     screen = Screen.objects.get(build_in_key="screen::告警运营大屏_内置")

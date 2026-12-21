@@ -19,10 +19,39 @@
 | 长期架构决定 | `docs/adr/` |
 | Agent 工作流与技能清单 | `docs/agents/` |
 | 发布记录 | `docs/changelog/` |
+| 产品决策记忆 | `docs/design/product-decisions/` |
+| 评审、审计与排查记录 | `docs/reviews/` |
+| 现网验证 | `docs/validation/` |
+| 对外 API 接入 | `docs/openapi-gateway/` |
 
 按任务读取相关入口，并以当前代码、配置和测试为最终证据。修改 `server/` 或
 `agents/` 前，按影响范围阅读后端工程、安全、可靠性和质量 capability；只读取
 本次任务相关章节。
+
+## 文档落点
+
+新文档只写入下表。禁止在仓库根目录、`server/apps/**/docs/notes/`、`docs/superpowers/` 或源码目录新建计划、评审、设计或说明。
+
+| 要写的内容 | 落点 |
+|---|---|
+| 共享术语 | 改 `CONTEXT.md`，不另建 glossary |
+| 长期能力、验收、运行边界 | `specs/capabilities/` |
+| 跨会话变更 | `specs/changes/<feature>/spec.md`，ticket 只按 `docs/agents/issue-tracker.md` |
+| 难回滚取舍 | `docs/adr/` |
+| 已确认的产品决策 | `docs/design/product-decisions/` |
+| 模块架构、调用链、数据流 | `docs/design-docs/` |
+| 部署、发布、排障、热更新 | `docs/operations/` |
+| 评审、审计、排查记录 | `docs/reviews/<topic>/` |
+| 现网或真机验证 | `docs/validation/` |
+| 网关接入说明 | `docs/openapi-gateway/` |
+| 单个模块的接口清单 | `server/apps/<app>/docs/open_api.md` |
+| 测试写法 | 只改 `server/docs/testing-guide.md` |
+| 发布记录 | `docs/changelog/` |
+
+- 插件 guide、`deploy/` 里随部署单元阅读的说明、包 README，以及只解释紧邻源码的短说明，留在原目录。
+- 被该包代码或 README 引用的包内文档留在包内，例如 `agents/stargazer/docs/`。
+- `docs/superpowers/` 与 `openspec/` 只读，不再新增 plan、design、proposal、verification。
+- 一次变更最多一份主 spec。证据和评审放进 `docs/reviews/<topic>/` 或该 change 目录，不在应用下再建 `docs/notes/`。
 
 ## 工作风格：pstack / poteto mode
 
@@ -118,3 +147,20 @@
 ## 交付
 
 修改前核对相关事实，修改后运行与影响范围匹配的新鲜验证。无法运行或遇到基线失败时，保留原始证据并明确说明。
+
+## PR 提交规范
+
+- **禁止直推 `master`**：不要直接向 `master` 推送提交，`master` 只通过 PR 合入。
+- **从 fork 提 PR**：在 fork 仓库的分支上开发，向主仓库（上游）的 `master` 提交 PR。
+- **先同步最新 `master`**：提交 PR 前，建议先把上游最新 `master` 合入自己的分支，解决相关冲突。仍有冲突时，先解决再提交。
+- **关联 Issue**：合入主仓库 `master` 的 PR 须关联对应的 Issue。不限定写法，只要 PR 能正常关联到对应 Issue 即可。没有关联时，先补上关联再提交。
+- **没有 Issue 时补充并分类**：提 PR 时如果没有对应 Issue，先补充一张 Issue，再把 PR 关联到这张 Issue。补充的 Issue 要分类，只打一个 `type:*` 标签：
+  - `type:bug`：已承诺行为坏了，例如回归、崩溃、算错、权限问题。
+  - `type:feature`：新产品承诺，例如新模块、新对外 API、新采集。
+  - `type:enhance`：旧能力还在，体验、性能或可观测性变好。
+  - `type:chore`：用户不可见的工程维护，例如测试、文档、重构。
+- **标题和描述**：标题简要说明改动；描述写清改了什么、为什么改，以及如何验证。一个 PR 只做一件事，不混入无关改动。
+- **合并前确认评审状态**：合并 PR 前，确认该 PR 已进入 review 环节。PR 上没有 `review:agent`、`review:reconfirm`、`review:human` 中的任何一个时，不可手动合入。
+  - `review:agent`：常规评审，按常规评审结论处理。
+  - `review:reconfirm`：二次复核。做合入验证；修改已有单测后验证；小影响面改动后重验。仍不通过转 `review:human`。
+  - `review:human`：回到开发，结合评审内容修正，修正后合入。涉及定档红线也进入 `review:human`，即使实现本身正确。定档红线包括数据（迁移、回填、删数据、租户隔离）、身份与权限、生产与发布、对主机的动作、架构、合同失效、治理自身。xlsx 和模型种子默认不算数据红线；涉及租户回填、删数据或不可逆种子时再转人工。质量红线被违反是退回开发修，不决定档位。

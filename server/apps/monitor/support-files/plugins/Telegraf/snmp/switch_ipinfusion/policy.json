@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "IP Infusion交换机CPU使用率过高",
-      "alert_name": "交换机${resource_name} 单元 ${metric__index} CPU 使用率过高",
+      "alert_name": "交换机${resource_name} 单元 ${metric__index} CPU 使用率过高，当前 ${value}",
       "description": "监控 IP Infusion OcNOS 各堆叠单元的 CPU 使用率（CMM-CHASSIS-MIB cmmStackCpuTable cmmStackUnitCpuUtilization，0.01% 换算为百分比），当持续高于阈值时触发告警，提示可能存在控制平面过载或异常流量。",
       "metric_name": "device_cpu_usage",
       "algorithm": "last_over_time",
@@ -17,7 +17,7 @@
     },
     {
       "name": "IP Infusion交换机内存使用率过高",
-      "alert_name": "交换机${resource_name} 单元 ${metric__index} 内存使用率过高",
+      "alert_name": "交换机${resource_name} 单元 ${metric__index} 内存使用率过高，当前 ${value}",
       "description": "监控 IP Infusion OcNOS 各堆叠单元的内存使用率（CMM-CHASSIS-MIB cmmSysRamTable cmmSysRamUsedMem，MIB 单位已是百分比），当持续高于阈值时触发告警，提示可能存在内存压力或容量不足。",
       "metric_name": "device_memory_usage",
       "algorithm": "last_over_time",
@@ -30,7 +30,7 @@
     },
     {
       "name": "IP Infusion交换机温度过高",
-      "alert_name": "交换机${resource_name} 传感器 ${metric__sensor_name} 温度过高",
+      "alert_name": "交换机${resource_name} 传感器 ${metric__sensor_name} 温度过高，当前 ${value}",
       "description": "监控 IP Infusion OcNOS 机箱温度传感器读数（CMM-CHASSIS-MIB cmmSysTemperatureTable cmmSysTemperatureValue，0.01℃ 换算为摄氏度），当温度超过安全阈值时触发告警，提示可能存在散热不良或环境过热。",
       "metric_name": "device_temperature_celsius",
       "algorithm": "last_over_time",
@@ -65,7 +65,7 @@
     },
     {
       "name": "IP Infusion交换机PSU温度过高",
-      "alert_name": "交换机${resource_name} 电源 ${metric__index} 温度过高",
+      "alert_name": "交换机${resource_name} 电源 ${metric__index} 温度过高，当前 ${value}",
       "description": "监控 IP Infusion OcNOS 各电源模块温度（CMM-CHASSIS-MIB cmmSysPowerSupplyTable cmmSysPSTemperature1，0.01℃ 换算为摄氏度，按电源索引），当温度超过安全阈值时触发告警，提示可能存在散热不良、风扇故障或环境过热，避免触发热保护或硬件损坏。",
       "metric_name": "device_psu_temperature_celsius",
       "algorithm": "last_over_time",

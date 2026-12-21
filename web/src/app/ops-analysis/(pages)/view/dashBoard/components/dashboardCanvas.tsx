@@ -147,6 +147,7 @@ interface DashboardWidgetCardProps {
   onWidgetRenderStatus?: DashboardCanvasProps['onWidgetRenderStatus'];
   renderMode?: boolean;
   pdfExportPreparing?: boolean;
+  exportReadinessProbe?: number;
   csvExportHidden?: boolean;
 }
 
@@ -179,6 +180,7 @@ const DashboardWidgetCard = React.memo(function DashboardWidgetCard({
   onWidgetRenderStatus,
   renderMode = false,
   pdfExportPreparing = false,
+  exportReadinessProbe = 0,
   csvExportHidden = false,
 }: DashboardWidgetCardProps) {
   const { t } = useTranslation();
@@ -311,6 +313,7 @@ const DashboardWidgetCard = React.memo(function DashboardWidgetCard({
               filterDefinitions={appliedFilterDefinitions}
               builtinNamespaceId={appliedNamespaceId}
               onRenderStatus={onWidgetRenderStatus}
+              readinessProbeVersion={exportReadinessProbe}
               onRawData={setExportRawData}
               runtimeActive={runtimeActive}
               runtimePriority={runtimePriority}
@@ -373,6 +376,7 @@ interface DashboardCanvasProps {
   ) => void;
   renderMode?: boolean;
   pdfExportPreparing?: boolean;
+  exportReadinessProbe?: number;
   csvExportHidden?: boolean;
   playbackMode?: boolean;
   /** 浅色首页透出系统背景。运营分析模块不走这套。 */
@@ -416,6 +420,7 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
   onTopologyLayoutChange,
   renderMode = false,
   pdfExportPreparing = false,
+  exportReadinessProbe = 0,
   csvExportHidden = false,
   playbackMode = false,
   homepageSurface = false,
@@ -481,7 +486,7 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
   const runtimeSchedulerRef = useRef<DashboardRuntimeScheduler | null>(null);
 
   useEffect(() => {
-    if (renderMode) {
+    if (renderMode || pdfExportPreparing) {
       const widgetIds = gridStackLayout.topLevelNodes
         .filter((node) => node.kind === 'widget')
         .map((node) => node.id)
@@ -539,7 +544,7 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
       resizeObserver.disconnect();
       if (frame !== null) window.cancelAnimationFrame(frame);
     };
-  }, [layout, portalVersion, renderMode, scrollRootRef, gridStackLayout]);
+  }, [layout, portalVersion, renderMode, pdfExportPreparing, scrollRootRef, gridStackLayout]);
 
   useEffect(() => {
     layoutRef.current = layout;
@@ -874,11 +879,34 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
         return;
       }
 
+      const subGrid = subGridRefs.current.get(node.id);
+      const subGridRoot = subGridRootElementsRef.current.get(node.id);
+      if (subGrid && subGridRoot) {
+        node.children.forEach((child) => {
+          const element = subGridRoot.querySelector<HTMLElement>(
+            `:scope > .grid-stack-item[data-node-id="${CSS.escape(child.id)}"]`,
+          );
+          if (!(element instanceof HTMLElement)) {
+            return;
+          }
+          subGrid.update(element as GridItemHTMLElement, {
+            x: child.x,
+            y: child.y,
+            w: child.w,
+            h: child.h,
+          });
+        });
+      }
+
       const fitToContent = isEditModeRef.current && !isCollapsed;
+      // 标题是稍后挂进去的。按内容缩高度时标题高度还是 0，格子会被缩到只剩组件，下一组被顶上来。
+      // 下限用已经算好的整组高度，内容更高时仍可以长高。
+      const slotHeight = isCollapsed ? node.item.h : node.h;
       const nextOptions = options?.preservePosition
         ? {
           id: node.id,
-          h: isCollapsed ? node.item.h : node.h,
+          h: slotHeight,
+          minH: slotHeight,
           sizeToContent: fitToContent,
         }
         : {
@@ -886,7 +914,8 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
           x: node.x,
           y: node.y,
           w: node.w,
-          h: isCollapsed ? node.item.h : node.h,
+          h: slotHeight,
+          minH: slotHeight,
           sizeToContent: fitToContent,
         };
 
@@ -910,13 +939,15 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
 
       const isCollapsedGroup =
         node.kind === 'group' && Boolean(collapsedGroupsRef.current[node.id]);
+      const slotHeight = node.kind === 'group' && isCollapsedGroup ? node.item.h : node.h;
 
       rootGrid.update(element, {
         id: node.id,
         x: node.x,
         y: node.y,
         w: node.w,
-        h: node.kind === 'group' && isCollapsedGroup ? node.item.h : node.h,
+        h: slotHeight,
+        ...(node.kind === 'group' ? { minH: slotHeight } : {}),
         sizeToContent:
           isEditModeRef.current &&
           node.kind === 'group' &&
@@ -1038,12 +1069,14 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
       nextGridStackLayout.topLevelNodes.forEach((node) => {
         if (node.kind === 'group') {
           const itemElement = createGroupShell(node);
+          itemElement.dataset.pdfExportBlock = 'true';
           rootItemElementsRef.current.set(node.id, itemElement);
           gridRootRef.current?.appendChild(itemElement);
           return;
         }
 
         const itemElement = createWidgetShell(node.id);
+        itemElement.dataset.pdfExportBlock = 'true';
         rootItemElementsRef.current.set(node.id, itemElement);
         gridRootRef.current?.appendChild(itemElement);
       });
@@ -1067,6 +1100,8 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
         const element = rootItemElementsRef.current.get(node.id);
         const isCollapsedGroup =
           node.kind === 'group' && Boolean(collapsedGroupsRef.current[node.id]);
+        const slotHeight = node.kind === 'group' && isCollapsedGroup ? node.item.h : node.h;
+        const groupFloor = node.kind === 'group' ? { minH: slotHeight } : {};
 
         if (!element) {
           return;
@@ -1077,7 +1112,8 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
           x: node.x,
           y: node.y,
           w: node.w,
-          h: node.kind === 'group' && isCollapsedGroup ? node.item.h : node.h,
+          h: slotHeight,
+          ...groupFloor,
           sizeToContent: isEditModeRef.current && node.kind === 'group' && !isCollapsedGroup,
           noMove: false,
           noResize: node.kind === 'group',
@@ -1088,7 +1124,8 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
           x: node.x,
           y: node.y,
           w: node.w,
-          h: node.kind === 'group' && isCollapsedGroup ? node.item.h : node.h,
+          h: slotHeight,
+          ...groupFloor,
           sizeToContent: isEditModeRef.current && node.kind === 'group' && !isCollapsedGroup,
         });
       });
@@ -1329,7 +1366,10 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
 
   if (!layout.length) {
     return (
-      <div className="h-full flex flex-col items-center justify-center">
+      <div
+        className="h-full flex flex-col items-center justify-center"
+        data-pdf-export-block="true"
+      >
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
           description={
@@ -1434,6 +1474,7 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
         onWidgetRenderStatus={onWidgetRenderStatus}
         renderMode={renderMode}
         pdfExportPreparing={pdfExportPreparing}
+        exportReadinessProbe={exportReadinessProbe}
         csvExportHidden={csvExportHidden}
       />,
       host,
@@ -1614,7 +1655,7 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
           filter: invert(1) opacity(0.65);
         }
       `}</style>
-      <div ref={gridRootRef} className="grid-stack relative z-10 w-full" />
+      <div ref={gridRootRef} inert={pdfExportPreparing || undefined} className="grid-stack relative z-10 w-full" />
       {groupHeaderPortals as unknown as React.ReactNode}
       {widgetPortals as unknown as React.ReactNode}
       </div>

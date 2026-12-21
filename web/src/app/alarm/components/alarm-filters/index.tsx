@@ -1,6 +1,5 @@
 import React from 'react';
 import { Checkbox, Space, Spin } from 'antd';
-import { ClearOutlined } from '@ant-design/icons';
 import Collapse from '@/components/collapse';
 import { useTranslation } from '@/utils/i18n';
 import styles from './index.module.scss';
@@ -28,6 +27,7 @@ export interface AlarmFiltersProps {
   sourceLoading?: boolean;
   onFilterChange: (vals: string[], field: AlarmFilterField) => void;
   clearFilters: (field: AlarmFilterField) => void;
+  fill?: boolean;
 }
 
 const AlarmFilters: React.FC<AlarmFiltersProps> = ({
@@ -39,8 +39,29 @@ const AlarmFilters: React.FC<AlarmFiltersProps> = ({
   sourceLoading = false,
   onFilterChange,
   clearFilters,
+  fill = false,
 }) => {
   const { t } = useTranslation();
+
+  const clearControl = (field: AlarmFilterField) => {
+    const visible = filters[field].length > 0;
+    return (
+      <button
+        type="button"
+        className={`${styles.clearButton} ${visible ? '' : styles.clearHidden}`}
+        aria-label={t('common.clear')}
+        aria-hidden={visible ? undefined : true}
+        tabIndex={visible ? 0 : -1}
+        onClick={(event) => {
+          event.stopPropagation();
+          if (!visible) return;
+          clearFilters(field);
+        }}
+      >
+        {t('common.clear')}
+      </button>
+    );
+  };
 
   const filterConfigs = [
     {
@@ -56,26 +77,16 @@ const AlarmFilters: React.FC<AlarmFiltersProps> = ({
   ];
 
   return (
-    <div className={styles.filters}>
-      <h3 className="mb-[16px] text-[15px] font-[800]">
+    <div className={`${styles.filters} ${fill ? styles.fill : ''}`}>
+      <h3 className="mb-3 text-[15px] font-semibold text-[var(--color-text-1)]">
         {t('alarms.filterItems')}
       </h3>
       <div>
         {filterConfigs.map(({ field, title, options }) => (
           <div key={field}>
             <Collapse
-              title={
-                <div className={styles.header}>
-                  <span>{title}</span>
-                  <ClearOutlined
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      clearFilters(field);
-                    }}
-                    className={styles.clearIcon}
-                  />
-                </div>
-              }
+              icon={clearControl(field)}
+              title={<span>{title}</span>}
             >
               <Checkbox.Group
                 className={styles.group}
@@ -87,7 +98,7 @@ const AlarmFilters: React.FC<AlarmFiltersProps> = ({
                     <Checkbox key={value} value={value}>
                       {color ? (
                         <span
-                          className={styles.levelBar}
+                          className={styles.levelMark}
                           style={{ backgroundColor: color }}
                         />
                       ) : null}
@@ -103,18 +114,8 @@ const AlarmFilters: React.FC<AlarmFiltersProps> = ({
         {filterSource ? (
           <div>
             <Collapse
-              title={
-                <div className={styles.header}>
-                  <span>{t('alarms.source')}</span>
-                  <ClearOutlined
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      clearFilters('alarm_source');
-                    }}
-                    className={styles.clearIcon}
-                  />
-                </div>
-              }
+              icon={clearControl('alarm_source')}
+              title={<span>{t('alarms.source')}</span>}
             >
               <Spin size="small" spinning={sourceLoading}>
                 <Checkbox.Group

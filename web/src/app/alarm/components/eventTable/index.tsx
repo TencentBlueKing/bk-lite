@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
 import CustomTable from '@/components/custom-table';
 import FieldGuideTip from '@/components/field-guide-tip';
+import AlarmStatusText from '@/app/alarm/components/alarm-status-text';
+import EventLevelTag from '@/app/alarm/components/event-level-tag';
 import LevelIcon from '@/app/alarm/components/levelIcon';
-import { Drawer, Button, Tag } from 'antd';
+import { Drawer, Button } from 'antd';
 import { ColumnsType } from 'antd/es/table';
 import { useTranslation } from '@/utils/i18n';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
@@ -63,12 +65,11 @@ const EventTable: React.FC<EventTableProps> = ({
           (item) => item.level_id === Number(level)
         );
         return (
-          <Tag color={levelMapEvent[level || '']}>
-            <div className="flex items-center">
-              <LevelIcon icon={target?.icon || ''} className="mr-1 w-4 h-4" />
-              {target?.level_display_name || '--'}
-            </div>
-          </Tag>
+          <EventLevelTag
+            color={levelMapEvent[level || '']}
+            label={target?.level_display_name || '--'}
+            icon={<LevelIcon icon={target?.icon || ''} className="h-3.5 w-3.5" />}
+          />
         );
       },
     },
@@ -117,7 +118,11 @@ const EventTable: React.FC<EventTableProps> = ({
       key: 'status',
       width: 100,
       render: (_: any, { status }: EventTableItem) => (
-        <span>{STATE_MAP[status as keyof typeof STATE_MAP] || '--'}</span>
+        <AlarmStatusText
+          quiet
+          status={status}
+          label={STATE_MAP[status as keyof typeof STATE_MAP] || '--'}
+        />
       ),
     },
     {

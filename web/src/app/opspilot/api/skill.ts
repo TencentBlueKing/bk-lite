@@ -26,7 +26,6 @@ import type { ElasticsearchInstanceFormValue } from '@/app/opspilot/components/s
 import type { JenkinsInstanceFormValue } from '@/app/opspilot/components/skill/jenkinsToolEditor';
 import type { KubernetesInstanceFormValue } from '@/app/opspilot/components/skill/kubernetesToolEditor';
 import type { ActiveDirectoryInstanceFormValue } from '@/app/opspilot/components/skill/activeDirectoryToolEditor';
-import { selectableLlmModels } from '@/app/opspilot/utils/modelOption';
 
 export const useSkillApi = () => {
   const { get, post, patch, del, put } = useApiClient();
@@ -59,13 +58,8 @@ export const useSkillApi = () => {
     await del(`/opspilot/model_provider_mgmt/rule/${id}/`);
   };
 
-  const fetchLlmModels = async (): Promise<LlmModel[]> => {
-    const rows = await get('/opspilot/model_provider_mgmt/llm_model/', { params: { enabled: 1 } });
-    if (!Array.isArray(rows)) {
-      return rows;
-    }
-    return selectableLlmModels(rows);
-  };
+  const fetchLlmModels = (): Promise<LlmModel[]> =>
+    get('/opspilot/model_provider_mgmt/llm_model/');
 
   const saveSkillDetail = async (id: string | null, payload: SkillDetailPayload): Promise<void> => {
     await put(`/opspilot/model_provider_mgmt/llm/${id}/`, payload);
@@ -77,6 +71,13 @@ export const useSkillApi = () => {
 
   const fetchTimeseriesPredictServings = async (): Promise<{ id: number; name: string }[]> => {
     const res = await get('/opspilot/model_provider_mgmt/skill_tools/timeseries_predict_servings/');
+    const payload = res?.data ?? res;
+    const items = Array.isArray(payload?.items) ? payload.items : [];
+    return items.map((item: { id: number; name: string }) => ({ id: item.id, name: item.name }));
+  };
+
+  const fetchLogClusteringServings = async (): Promise<{ id: number; name: string }[]> => {
+    const res = await get('/opspilot/model_provider_mgmt/skill_tools/log_clustering_servings/');
     const payload = res?.data ?? res;
     const items = Array.isArray(payload?.items) ? payload.items : [];
     return items.map((item: { id: number; name: string }) => ({ id: item.id, name: item.name }));
@@ -295,6 +296,7 @@ export const useSkillApi = () => {
     saveSkillDetail,
     fetchSkillTools,
     fetchTimeseriesPredictServings,
+    fetchLogClusteringServings,
     testRedisConnection,
     testMysqlConnection,
     testOracleConnection,

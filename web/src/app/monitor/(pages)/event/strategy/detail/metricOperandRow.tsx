@@ -1,12 +1,18 @@
 'use client';
 
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Button, Input, Select, Tooltip } from 'antd';
 import { CloseOutlined, PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
+import { METRIC_SELECT_POPUP_CLASSNAME } from '@/app/monitor/components/metricSelectOptions';
 import { FilterItem } from '@/app/monitor/types';
 import { sanitizeGroupBy } from '@/app/monitor/utils/metricDimensions';
+import { STRATEGY_HINT_TEXT_CLASS } from './alertDurationFields';
 import { MetricExpressionRow } from './metricExpressionTypes';
+import {
+  metricSelectOptionMatches,
+  type MetricSelectOption
+} from './strategyDetailUtils';
 
 interface SelectOption {
   label: string;
@@ -18,7 +24,7 @@ interface MetricOperandRowProps {
   metricOptions: Array<{
     label: string;
     title?: string;
-    options: Array<{ label: string; value: string }>;
+    options: MetricSelectOption[];
   }>;
   metricsLoading: boolean;
   groupMethodOptions: SelectOption[];
@@ -61,6 +67,55 @@ const MetricOperandRow: React.FC<MetricOperandRowProps> = ({
     const value = t(key);
     return value === key ? fallback : value;
   };
+  const metricSelectOptions = useMemo(() => {
+    const groups = metricOptions.map((group) => ({
+      label: group.label,
+      title: group.title,
+      options: group.options.map((option) => ({
+        value: option.value,
+        name: option.name,
+        displayLabel: option.displayLabel,
+        label: (
+          <div className="flex flex-col gap-[2px] py-[2px] leading-[18px]">
+            <span className="text-[13px] text-[var(--color-text-1)]">
+              {option.displayLabel}
+            </span>
+            <span className="text-[12px] text-[var(--color-text-3)]">
+              {option.name}
+            </span>
+          </div>
+        )
+      }))
+    }));
+    const known = new Set(
+      groups.flatMap((group) => group.options.map((option) => option.value))
+    );
+    if (row.metricName && !known.has(row.metricName)) {
+      const displayLabel = row.metricLabel || row.metricName;
+      groups.push({
+        label: '',
+        title: '',
+        options: [
+          {
+            value: row.metricName,
+            name: row.metricName,
+            displayLabel,
+            label: (
+              <div className="flex flex-col gap-[2px] py-[2px] leading-[18px]">
+                <span className="text-[13px] text-[var(--color-text-1)]">
+                  {displayLabel}
+                </span>
+                <span className="text-[12px] text-[var(--color-text-3)]">
+                  {row.metricName}
+                </span>
+              </div>
+            )
+          }
+        ]
+      });
+    }
+    return groups;
+  }, [metricOptions, row.metricLabel, row.metricName]);
 
   return (
     <div
@@ -78,15 +133,14 @@ const MetricOperandRow: React.FC<MetricOperandRowProps> = ({
           allowClear
           className="min-w-0"
           showSearch
+          optionLabelProp="displayLabel"
+          popupClassName={METRIC_SELECT_POPUP_CLASSNAME}
           value={row.metricName}
           loading={metricsLoading}
           placeholder={t('monitor.metric')}
-          options={metricOptions}
+          options={metricSelectOptions}
           filterOption={(input, option) =>
-            (option?.label || '')
-              .toString()
-              .toLowerCase()
-              .includes(input.toLowerCase())
+            metricSelectOptionMatches(option, input)
           }
           onChange={(value) => onMetricChange(value)}
         />
@@ -130,7 +184,15 @@ const MetricOperandRow: React.FC<MetricOperandRowProps> = ({
           />
         ) : null}
       </div>
+      {showDimension ? (
+        <p className={`mb-0 ml-10 ${STRATEGY_HINT_TEXT_CLASS}`}>
+          {t('monitor.events.groupDimensionTip')}
+        </p>
+      ) : null}
       <div className="ml-10 flex flex-col gap-2">
+        <p className={`mb-0 ${STRATEGY_HINT_TEXT_CLASS}`}>
+          {t('monitor.events.conditionDimensionTip')}
+        </p>
         {row.filters.map((filter, filterIndex) => (
           <div className="flex flex-col gap-2" key={`${row.ref}-${filterIndex}`}>
             <div className="grid grid-cols-[82px_minmax(0,1fr)_2rem] items-center gap-2">

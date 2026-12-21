@@ -19,7 +19,7 @@
     },
     {
       "name": "LDAP 绑定时间过高",
-      "alert_name": "Active Directory ${resource_name} LDAP 绑定时间过高",
+      "alert_name": "Active Directory ${resource_name} LDAP 绑定时间过高，当前 ${value}",
       "description": "NTDS LDAP Bind Time 持续偏高，可能表示域控制器认证压力过大。",
       "metric_name": "ad_ldap_bind_time",
       "algorithm": "max_over_time",
@@ -44,7 +44,7 @@
     },
     {
       "name": "复制积压过高",
-      "alert_name": "Active Directory ${resource_name} 待处理复制操作过多",
+      "alert_name": "Active Directory ${resource_name} 待处理复制操作过多，当前 ${value}",
       "description": "DRA Pending Replication Operations 过高，域控制器复制可能滞后。",
       "metric_name": "ad_dra_pending_replication_operations",
       "algorithm": "max_over_time",
@@ -69,7 +69,7 @@
     },
     {
       "name": "架构不匹配导致复制失败",
-      "alert_name": "Active Directory ${resource_name} 复制因架构不匹配失败",
+      "alert_name": "Active Directory ${resource_name} 复制因架构不匹配失败，当前 ${value}",
       "description": "DRA Sync Failures on Schema Mismatch 大于 0，域控复制因架构不一致失败。",
       "metric_name": "ad_dra_sync_failures_on_schema_mismatch",
       "algorithm": "last_over_time",
@@ -84,7 +84,7 @@
     },
     {
       "name": "DNS 递归查询失败",
-      "alert_name": "Active Directory ${resource_name} DNS 递归查询失败",
+      "alert_name": "Active Directory ${resource_name} DNS 递归查询失败，当前 ${value}",
       "description": "域控 DNS 每秒失败的递归查询持续偏高。",
       "metric_name": "ad_dns_recursive_query_failure_persec",
       "algorithm": "max_over_time",

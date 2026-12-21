@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "Ribbon语音网关CPU使用率过高",
-      "alert_name": "语音网关${resource_name} CPU 使用率过高",
+      "alert_name": "语音网关${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 Ribbon/Sonus 语音网关当前间隔 CPU 使用率（按 CE+CPU 表取最高核），当持续高于阈值时触发告警，提示控制平面过载或拥塞风险。",
       "metric_name": "device_cpu_usage",
       "algorithm": "last_over_time",
@@ -17,7 +17,7 @@
     },
     {
       "name": "Ribbon语音网关内存使用率过高",
-      "alert_name": "语音网关${resource_name} 内存使用率过高",
+      "alert_name": "语音网关${resource_name} 内存使用率过高，当前 ${value}",
       "description": "监控 Ribbon/Sonus 语音网关当前间隔内存使用率（按 CE 表取最高值），当超过阈值时触发告警，便于发现会话表压力或容量不足。",
       "metric_name": "device_memory_usage",
       "algorithm": "last_over_time",

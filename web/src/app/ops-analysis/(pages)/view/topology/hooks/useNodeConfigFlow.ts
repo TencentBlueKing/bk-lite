@@ -76,6 +76,7 @@ interface UseTopologyNodeConfigControllerParams {
   ) => void;
   scheduleTopologyPostMutation: (
     callback?: (payload: PostMutationPayload) => void,
+    confirmedNodeId?: string,
   ) => void;
   updateSingleNodeData: (
     nodeConfig: TopologyNodeData,
@@ -219,6 +220,7 @@ export const useNodeConfigFlow = ({
               );
             }
           },
+          result?.nodeId,
         );
       } else {
         await handleViewConfigConfirm(
@@ -228,7 +230,7 @@ export const useNodeConfigFlow = ({
           dataSources,
           appliedNamespaceId,
         );
-        scheduleTopologyPostMutation();
+        scheduleTopologyPostMutation(undefined, state.editingNodeData.id);
       }
     },
     [
@@ -328,6 +330,7 @@ export const useNodeConfigFlow = ({
               );
             }
           },
+          nodeId ?? undefined,
         );
       } else {
         await handleNodeUpdate(
@@ -336,7 +339,7 @@ export const useNodeConfigFlow = ({
           definitions,
           appliedNamespaceId,
         );
-        scheduleTopologyPostMutation();
+        scheduleTopologyPostMutation(undefined, state.editingNodeData?.id);
       }
       handleNodeEditClose();
     },

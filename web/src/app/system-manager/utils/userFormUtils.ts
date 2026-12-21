@@ -2,6 +2,7 @@ import React from 'react';
 import { Tag } from 'antd';
 import type { DataNode as TreeDataNode } from 'antd/lib/tree';
 import dayjs from 'dayjs';
+import { flatten, type RuleAssignments } from '@/app/system-manager/utils/ruleAssignments';
 
 interface UserGroupTreeDataNode extends TreeDataNode {
   isVirtual?: boolean;
@@ -15,7 +16,7 @@ export interface GroupRole {
 }
 
 export interface GroupRules {
-  [groupId: string]: { [app: string]: number };
+  [groupId: string]: { [app: string]: number | number[] };
 }
 
 export interface TreeSelectNode {
@@ -24,6 +25,7 @@ export interface TreeSelectNode {
   key: React.Key;
   isVirtual?: boolean;
   syncSource?: number | null;
+  disabled?: boolean;
   children: TreeSelectNode[];
 }
 
@@ -58,7 +60,7 @@ export interface UserDetailResponse {
   employee_no?: string;
   account_expires_at?: string | null;
   custom_fields?: Array<{ key: string; field_type: string; value?: string }>;
-  groups?: Array<{ id: React.Key; rules?: { [key: string]: number } }>;
+  groups?: Array<{ id: React.Key; rules?: { [key: string]: number | number[] } }>;
   roles?: Array<{ role_id: number }>;
 }
 
@@ -101,6 +103,15 @@ export function filterSyncedGroupsForLocalUser(
 
     return result;
   }, []);
+}
+
+/** 同步用户的组织树里，有同步源的节点不能勾选，没有同步源的组织保持可改。 */
+export function disableSyncedGroupSelection(nodes: TreeSelectNode[]): TreeSelectNode[] {
+  return nodes.map((node) => ({
+    ...node,
+    disabled: node.syncSource != null,
+    children: disableSyncedGroupSelection(node.children),
+  }));
 }
 
 export function flattenTreeSelectNodes(nodes: TreeSelectNode[]): TreeSelectNode[] {
@@ -232,7 +243,7 @@ export function buildFormValuesFromUserDetail(
 export function buildUserPayload(
   formData: Record<string, unknown>,
   personalRoleIds: number[],
-  groupRules: GroupRules,
+  ruleAssignments: RuleAssignments,
   isSuperuser: boolean,
   isAuditor = false
 ): UserFormPayload {
@@ -276,10 +287,7 @@ export function buildUserPayload(
     } as UserFormPayload;
   }
 
-  const rules = Object.values(groupRules)
-    .filter((group) => group && typeof group === 'object' && Object.keys(group).length > 0)
-    .flatMap((group) => Object.values(group))
-    .filter((rule) => typeof rule === 'number');
+  const rules = flatten(ruleAssignments);
 
   return {
     ...restData,

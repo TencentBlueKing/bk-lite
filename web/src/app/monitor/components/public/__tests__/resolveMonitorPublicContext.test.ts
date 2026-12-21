@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { buildEmbeddedMonitorHref } from '@/app/monitor/utils/embeddedObjectLink';
 import {
   objectsFromMonitorLookup,
   resetMonitorPublicContextCache,
@@ -64,6 +65,7 @@ describe('resolveMonitorPublicContext', () => {
           icon: undefined,
         },
       ],
+      linkPlugins: [{ name: 'Host' }],
       form: {
         instance_id: 'mon-1',
         instance_name: 'web-1',
@@ -109,6 +111,22 @@ describe('resolveMonitorPublicContext', () => {
       ],
     });
     expect(context.plugins).toEqual([{ label: '主机', value: '12' }]);
+    expect(context.linkPlugins).toEqual([{ name: 'Host' }, { name: 'Host' }]);
+  });
+
+  it('keeps collect_type so the embedded link can open the professional dashboard', async () => {
+    const context = await resolveMonitorPublicContext('app3d-demo-host-01', {
+      lookupInstance: async () => hostLookup,
+      getEffectivePlugins: async () => [
+        { id: 7, name: 'Host', display_name: '主机', collect_type: 'netflow' },
+      ],
+    });
+    expect(context.plugins).toEqual([{ label: '主机', value: '7' }]);
+    expect(context.linkPlugins).toEqual([{ name: 'Host', collect_type: 'netflow' }]);
+    const href = new URL(buildEmbeddedMonitorHref('app3d-demo-host-01', context), 'http://local');
+    expect(href.pathname).toBe('/monitor/view/dashboard/netflow');
+    expect(href.searchParams.get('instance_id')).toBe('app3d-demo-host-01');
+    expect(href.searchParams.get('screen')).toBeNull();
   });
 
   it('fails closed when the instance does not exist', async () => {

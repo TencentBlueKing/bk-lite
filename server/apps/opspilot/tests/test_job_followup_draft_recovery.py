@@ -230,6 +230,56 @@ async def test_draft_repairs_only_the_failed_shell_sections(failure):
 
 
 @pytest.mark.asyncio
+async def test_read_only_collection_stays_read_only_during_shell_section_repair():
+    from apps.opspilot.services.job_followup_evidence import record_followup_evidence
+
+    scope = {"target_source": "manual", "target_ids": "19"}
+    prior_probe = {**scope, "script_content": "uname -s", "prepare_followup": True}
+    evidence = record_followup_evidence({}, receipt=json.loads(scoped_probe_receipt(30, "Linux").content), executed_args=prior_probe)
+    original = {**scope, "script_type": "shell", "script_content": "system-config-collector --summary", "prepare_followup": False}
+    middleware = ToolCallReplayMiddleware(JOB_TOOL, original, user_requests=["采集节点实际内存配置"], followup_state={"scope": scope, "evidence": evidence})
+    failed = scoped_probe_receipt(31, "")
+    payload = {**json.loads(failed.content), "status": "失败", "execution_status": "failed"}
+    payload["targets"][0].update({"exit_code": 127, "stderr": "system-config-collector: not found"})
+    middleware._remember_job_receipt(
+        failed.model_copy(update={"content": json.dumps(payload), "artifact": {"task_id": 31, "execution_status": "failed"}})
+    )
+    draft = {
+        "script_type": "shell",
+        "script_content": "if test -r /proc/meminfo; then\n  cat /proc/meminfo",
+        "name": "读取内存配置",
+        "prepare_followup": False,
+        "read_only_collection": True,
+    }
+    corrected = "if test -r /proc/meminfo; then\n  cat /proc/meminfo\nelse\n  exit 1\nfi"
+    expected = {key: value for key, value in {**draft, **scope, "script_content": corrected}.items() if key != "read_only_collection"}
+    repaired, reviewed = [], []
+
+    class Model:
+        def with_structured_output(self, schema, **kwargs):
+            async def ainvoke(messages, config):
+                if schema.__name__ == "JobFollowupDecision":
+                    schemas = schema.model_json_schema()["$defs"]
+                    repaired.append(set(schemas["JobSectionRepair"]["properties"]))
+                    assert "语法" in json.loads(messages[-2].content)["review_feedback"]
+                    return schema(proposal={"script_content": corrected})
+                assert schema.__name__ == "JobReadOnlyCollectionReview"
+                reviewed.append(json.loads(messages[-1].content)["candidate"])
+                return schema(read_only=True, collects_requested_data=True, reason="读取实际内存配置，保留读取失败")
+
+            return SimpleNamespace(ainvoke=ainvoke)
+
+    async def handler(request):
+        assert "system-config-collector: not found" in "\n".join(str(message.content) for message in request.messages)
+        return ModelResponse(result=[AIMessage(content="", tool_calls=[{"id": "collection", "name": JOB_TOOL, "args": draft}])])
+
+    request = SimpleNamespace(model=Model(), messages=[], override=lambda **kwargs: SimpleNamespace(**kwargs))
+    response = await middleware._choose_followup(request, handler, job_mgmt_run_custom)
+    assert repaired == [{"script_content"}] and reviewed == [expected]
+    assert response.result[-1].tool_calls[0]["args"] == expected
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("provider_timeout", [False, True])
 async def test_followup_retries_actual_check_failures_and_reports_each_attempt(provider_timeout):
     from apps.opspilot.metis.llm.chain.nested_stream import attach_owned_stream_context, bind_planned_step_index, make_owned_stream_context

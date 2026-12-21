@@ -203,9 +203,18 @@ export const HOST_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       color: HOST_PALETTE.neutral
     },
     {
+      name: 'mem_free',
+      display_name: '空闲内存',
+      description: '主机当前空闲的物理内存。有页缓存分解时，内存构成的进程占用按总量、空闲、页缓存和缓冲对齐得到，不用总量减可用顶替。',
+      unit: 'bytes',
+      query: 'mem_free{instance_type="os", __$labels__} or mem_free_gauge{instance_type="os", __$labels__}',
+      color: HOST_PALETTE.neutral,
+      linuxOnly: true
+    },
+    {
       name: 'mem_used',
       display_name: '已用内存',
-      description: '主机已用内存字节。性能页内存构成在缺少该序列时用总量减可用推算。',
+      description: '主机已用内存字节。有页缓存分解时，内存构成的进程占用不使用本序列，也不用总量减可用顶替。',
       unit: 'bytes',
       query: 'mem_used{instance_type="os", __$labels__} or mem_used_gauge{instance_type="os", __$labels__}',
       color: HOST_SERIES_COLOR.memUsed,
@@ -321,11 +330,19 @@ export const HOST_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       linuxOnly: true
     },
     {
+      name: 'processes_total',
+      display_name: '进程总数',
+      description: '主机进程表中的进程总数。Windows 来自性能计数器 System\\Processes，不是运行中进程数。',
+      unit: 'counts',
+      query: 'processes_total{instance_type="os", __$labels__} or processes_total_gauge{instance_type="os", __$labels__} or processes_total_gauge_value{instance_type="os", config_type="windows_wmi", __$labels__}',
+      color: HOST_PALETTE.neutral
+    },
+    {
       name: 'processes_running',
       display_name: '运行中进程数',
-      description: '当前处于运行状态的进程数量（Linux Telegraf processes；Windows WMI 为进程总数近似）。',
+      description: '当前处于运行状态的进程数量（Linux Telegraf processes）。',
       unit: 'counts',
-      query: 'processes_running{instance_type="os", __$labels__} or processes_running_gauge{instance_type="os", __$labels__} or processes_running_gauge_value{instance_type="os", config_type="windows_wmi", __$labels__}',
+      query: 'processes_running{instance_type="os", __$labels__} or processes_running_gauge{instance_type="os", __$labels__}',
       color: HOST_PALETTE.neutral
     },
     {

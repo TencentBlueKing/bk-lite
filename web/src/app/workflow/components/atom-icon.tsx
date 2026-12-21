@@ -6,7 +6,7 @@ import Icon from '@/components/icon';
 import type { WorkflowTriggerType } from '../lib/types';
 
 export type WorkflowNodeType = 'TRIGGER' | 'ACTION' | 'CONTROL' | 'RETURN';
-export type WorkflowControlKind = 'condition' | 'approval';
+export type WorkflowControlKind = 'condition' | 'approval' | 'join';
 
 const NODE_TYPE_ICON: Record<WorkflowNodeType, string> = {
   TRIGGER: 'blue-trigger',
@@ -82,6 +82,9 @@ export function AtomIcon({
   if (nodeType === 'CONTROL' && controlKind === 'approval') {
     return <ControlNodeIcon kind="approval" className={className} />;
   }
+  if (nodeType === 'CONTROL' && controlKind === 'join') {
+    return <ControlNodeIcon kind="join" className={className} />;
+  }
   const icon = workflowNodeIconName(nodeType, category, atomKey, triggerType);
   return <AtomIconName icon={icon} className={className} />;
 }
@@ -89,6 +92,7 @@ export function AtomIcon({
 /** 列表与画布共用：条件 / 审批图标保持一致。 */
 export function ControlNodeIcon({ kind, className = 'text-4xl' }: { kind: WorkflowControlKind; className?: string }) {
   if (kind === 'condition') return <Icon type="tiaojianfenzhi" className={className} />;
+  if (kind === 'join') return <Icon type="kongzhiqi" className={className} />;
   return <Icon type="rengongganyu" className={className} />;
 }
 

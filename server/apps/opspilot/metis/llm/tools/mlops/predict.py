@@ -1,20 +1,16 @@
 """OpsPilot 调用 MLOps 时序预测。一次工具调用里按序列并发，不让模型抄点。"""
 
-import json
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
-from typing import Annotated, Any, Optional
+from typing import Annotated, Optional
 
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 from pydantic import Field
 
 from apps.core.logger import opspilot_logger as logger
-from apps.opspilot.metis.llm.tools.mlops.monitor_store import (
-    cached_monitor_metrics,
-    execution_id_from_config,
-    latest_monitor_metric_query,
-)
+from apps.opspilot.metis.llm.tools.mlops.bindings import binding_for, resolve_bound_serving
+from apps.opspilot.metis.llm.tools.mlops.monitor_store import cached_monitor_metrics, execution_id_from_config, latest_monitor_metric_query
 from apps.opspilot.metis.llm.tools.mlops.reshape import DEFAULT_TIMEZONE, prepare_series, summarize_prediction
 from apps.opspilot.metis.llm.tools.mlops.series import extract_monitor_series, select_series
 from apps.opspilot.metis.llm.tools.monitor.utils import format_monitor_caller_identity_required_error, resolve_monitor_user_info
@@ -96,7 +92,7 @@ def mlops_predict_timeseries_impl(
     except ValueError as exc:
         return {"success": False, "error": str(exc) or format_monitor_caller_identity_required_error(config)}
 
-    serving, serving_error = _resolve_serving(configurable, serving_id)
+    serving, serving_error = resolve_bound_serving(configurable, binding_for("mlops_predict_timeseries"), serving_id)
     if serving_error:
         return {"success": False, "error": serving_error}
 
@@ -245,64 +241,6 @@ def _validate_source(metric: Optional[str], data: Optional[list]) -> str:
     if not has_metric and not has_data:
         return "请传 metric 引用本轮监控结果，或传 data"
     return ""
-
-
-def _parse_serving_ids(raw: Any) -> list[int]:
-    if isinstance(raw, str):
-        text = raw.strip()
-        if not text:
-            return []
-        try:
-            raw = json.loads(text)
-        except json.JSONDecodeError:
-            raw = [part.strip() for part in text.split(",") if part.strip()]
-    if isinstance(raw, int) and not isinstance(raw, bool):
-        raw = [raw]
-    if not isinstance(raw, list):
-        return []
-    parsed = []
-    for item in raw:
-        try:
-            parsed.append(int(item))
-        except (TypeError, ValueError):
-            continue
-    return parsed
-
-
-def _resolve_serving(configurable: dict, serving_id: Optional[int]) -> tuple[Optional[dict], str]:
-    bound = _parse_serving_ids(configurable.get("serving_ids"))
-    if not bound:
-        return None, "智能体还没有绑定时序预测服务"
-    names = _serving_names(bound)
-    if len(bound) == 1:
-        chosen = bound[0]
-    else:
-        try:
-            chosen = int(serving_id)
-        except (TypeError, ValueError):
-            chosen = None
-        if chosen not in bound:
-            options = "、".join(f"{item}:{names.get(item, '')}" for item in bound)
-            return None, f"serving_id 必须是已绑定的服务之一：{options}"
-    return {"id": chosen, "name": names.get(chosen, "")}, ""
-
-
-def get_mlops_serving_prompt(tool_kwargs: Optional[dict]) -> str:
-    bound = _parse_serving_ids((tool_kwargs or {}).get("serving_ids"))
-    if not bound:
-        return "尚未绑定时序预测服务。配置智能体时必须选择一个服务。"
-    names = _serving_names(bound)
-    listed = "、".join(f"{item}:{names.get(item, '')}" for item in bound)
-    if len(bound) == 1:
-        return f"已绑定的时序预测服务（id:名称）：{listed}。当前只有一个，调用时不用传 serving_id。"
-    return f"已绑定的时序预测服务（id:名称）：{listed}。调用时必须传列表中的 serving_id。"
-
-
-def _serving_names(serving_ids: list[int]) -> dict[int, str]:
-    from apps.mlops.models.timeseries_predict import TimeSeriesPredictServing
-
-    rows = TimeSeriesPredictServing.objects.filter(id__in=serving_ids).values("id", "name")
-    return {row["id"]: row["name"] for row in rows}
 
 
 def _normalize_ids(instance_ids: Optional[list]) -> list[str]:

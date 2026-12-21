@@ -26,6 +26,7 @@ from apps.job_mgmt.services.source_target_file import (
     is_unresolved_source_file,
     linux_output,
     manifest_command,
+    node_output,
     parse_manifest,
     windows_step,
 )
@@ -143,6 +144,22 @@ def _windows(runner, execution, target, marker, path, state):
     return not state["manifest"], 0
 
 
+def _pull_local_node(execution, node_id, marker, path, state, windows):
+    manifest = parse_manifest(node_output(node_id, manifest_command(path, windows), execution.timeout, windows), path, windows)
+    _budget(state, manifest)
+    step = WINDOWS_CHUNK_BYTES if windows else LINUX_CHUNK_BYTES
+    for item in manifest:
+        with TemporaryFile() as stream:
+            for offset in range(0, item["size"], step):
+                if not JobExecution.objects.filter(pk=execution.id, status=ExecutionStatus.RUNNING).exists():
+                    raise SourceFileError("任务已结束，停止拉取")
+                length = min(step, item["size"] - offset)
+                command = chunk_command(item["path"], offset, length, windows)
+                stream.write(decode_chunk(node_output(node_id, command, execution.timeout, windows), length))
+                state["bytes"] += length
+            state["stored"].append(_persist_file(execution, marker, item, stream))
+
+
 def schedule(execution, state=None, delay=0):
     from apps.job_mgmt.tasks import advance_source_pull
 
@@ -166,12 +183,19 @@ def advance(runner, token, state):
     fatal = False
     done, delay = True, 0
     try:
-        target = runner._load_manual_targets_for_execution(execution, [marker["source_target_id"]])[0]
-        path = validate_source_path(marker["source_file_path"], target.os_type)
-        if target.os_type == OSType.WINDOWS:
-            done, delay = _windows(runner, execution, target, marker, path, state)
+        node_id = marker.get("source_node_id")
+        if node_id:
+            windows = str(marker.get("source_os") or "").lower() == OSType.WINDOWS
+            path = validate_source_path(marker["source_file_path"], OSType.WINDOWS if windows else OSType.LINUX)
+            _pull_local_node(execution, node_id, marker, path, state, windows)
+            done, delay = True, 0
         else:
-            _linux(runner, execution, target, marker, path, state)
+            target = runner._load_manual_targets_for_execution(execution, [marker["source_target_id"]])[0]
+            path = validate_source_path(marker["source_file_path"], target.os_type)
+            if target.os_type == OSType.WINDOWS:
+                done, delay = _windows(runner, execution, target, marker, path, state)
+            else:
+                _linux(runner, execution, target, marker, path, state)
         if done:
             files[index : index + 1] = state["stored"]
     except Exception as exc:

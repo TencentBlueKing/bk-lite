@@ -29,7 +29,15 @@ type InstUuidWidget = React.ComponentType<{
   onEmbedToolbar?: (toolbar: React.ReactNode) => void;
   objectSwitcher?: React.ReactNode;
 }>;
-type IdentifierWidget = React.ComponentType<Record<string, string>>;
+type IdentifierWidget = React.ComponentType<{
+  monitorId?: string;
+  logAlertId?: string;
+  nodeId?: string;
+  serviceId?: string;
+  startedAt?: string;
+  endedAt?: string;
+  onHeaderAction?: (action: React.ReactNode) => void;
+}>;
 
 export function useAlarmPublicWidgets(options: {
   monitorObjects?: MonitorObjectSnapshot[];
@@ -174,6 +182,8 @@ export function PublicWidgetPane({
   toolbarStart,
   startedAt,
   endedAt,
+  fallbackOpenHref,
+  fallbackOpenLabel,
 }: {
   active: boolean;
   loadWidget: (() => Promise<{ default: unknown }>) | null;
@@ -183,27 +193,40 @@ export function PublicWidgetPane({
   /** 可选 live 查询窗（目前仅 APM 两键消费；其它键忽略）。 */
   startedAt?: string;
   endedAt?: string;
+  /**
+   * Monitor view only. Shown disabled until the widget publishes a
+   * locate-capable new-tab link, including while the chunk is still loading.
+   */
+  fallbackOpenHref?: string;
+  fallbackOpenLabel?: string;
 }) {
   const { t } = useTranslation();
   const boundIdentifier = useActiveBoundIdentifier(identifier, active);
   const [loadEpoch, setLoadEpoch] = useState(0);
   const [headerAction, setHeaderAction] = useState<React.ReactNode>(null);
   const [embedToolbar, setEmbedToolbar] = useState<React.ReactNode>(null);
+  const [actionScope, setActionScope] = useState(boundIdentifier);
+  if (actionScope !== boundIdentifier) {
+    setActionScope(boundIdentifier);
+    setHeaderAction(null);
+    setEmbedToolbar(null);
+  }
   const { Widget, loadFailed } = useLazyAppWidget({
     loadWidget,
     active: active && Boolean(identifier),
     reloadKey: loadEpoch,
   });
 
-  useEffect(() => {
-    setHeaderAction(null);
-    setEmbedToolbar(null);
-  }, [boundIdentifier]);
-
   const missingIdentifier = (active && !identifier) || !boundIdentifier;
   const hasContent = Boolean(Widget) && !loadFailed && !missingIdentifier;
+  const fallbackNode = !headerAction && fallbackOpenHref ? (
+    <Button type="link" disabled>
+      {fallbackOpenLabel}
+    </Button>
+  ) : null;
+  const toolbarAction = headerAction || fallbackNode;
   const showHostToolbar =
-    !embedToolbar && (Boolean(toolbarStart) || Boolean(headerAction));
+    !embedToolbar && (Boolean(toolbarStart) || Boolean(toolbarAction));
 
   let body: React.ReactNode;
   if (missingIdentifier) {
@@ -242,6 +265,7 @@ export function PublicWidgetPane({
         identifier={boundIdentifier}
         startedAt={startedAt}
         endedAt={endedAt}
+        onHeaderAction={identifierProp === 'monitorId' ? setHeaderAction : undefined}
       />
     );
   }
@@ -253,7 +277,7 @@ export function PublicWidgetPane({
       ) : showHostToolbar ? (
         <div className="flex shrink-0 items-center justify-between gap-3">
           <div className="min-w-0 flex-1">{toolbarStart}</div>
-          {headerAction ? <div className="shrink-0">{headerAction}</div> : null}
+          {toolbarAction ? <div className="shrink-0">{toolbarAction}</div> : null}
         </div>
       ) : null}
       <div
@@ -298,20 +322,33 @@ function IdentifierMount({
   identifier,
   startedAt,
   endedAt,
+  onHeaderAction,
 }: {
   Widget: IdentifierWidget;
   identifierProp: Exclude<IdentifierProp, 'instUuid'>;
   identifier: string;
   startedAt?: string;
   endedAt?: string;
+  onHeaderAction?: (action: React.ReactNode) => void;
 }) {
-  const props: Record<string, string> = { [identifierProp]: identifier };
   const start = String(startedAt || '').trim();
   const end = String(endedAt || '').trim();
   // 必须两者都有才下发：与 resolvePublicWidgetQueryWindow 契约一致，避免只传一侧仍回落 now−1h。
-  if (start && end) {
-    props.startedAt = start;
-    props.endedAt = end;
+  const windowProps = start && end ? { startedAt: start, endedAt: end } : {};
+  if (identifierProp === 'monitorId') {
+    return (
+      <Widget
+        monitorId={identifier}
+        onHeaderAction={onHeaderAction}
+        {...windowProps}
+      />
+    );
   }
-  return <Widget {...props} />;
+  if (identifierProp === 'logAlertId') {
+    return <Widget logAlertId={identifier} {...windowProps} />;
+  }
+  if (identifierProp === 'nodeId') {
+    return <Widget nodeId={identifier} {...windowProps} />;
+  }
+  return <Widget serviceId={identifier} {...windowProps} />;
 }

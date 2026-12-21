@@ -165,7 +165,10 @@ error:
   file_type_mismatch: 文件字段 {field_key} 的 Schema 与文件类型不一致
   format_invalid: 格式非法
   graph_empty_branch: 「{node}」存在空分支
+  graph_exit_target_shared: 「{node}」的不同出口不能连接同一个节点「{target}」
+  graph_join_inputs_unscheduled: 「{node}」的入边不在可同时等待的分支内
   graph_mixed_successors: 「{node}」只有条件分支可以同时连接响应节点和后续任务
+  graph_partial_exit_convergence: 「{node}」有出口可以不经过公共后续「{target}」，不能让这条出口也执行它
   graph_reentry: 画布分支不是可结构化的 DAG，「{node}」被多条路径重复进入
   graph_uncompiled: 画布存在无法编译的节点：{names}
   http_body_limit: HTTP 请求体超过 256 KiB 限额

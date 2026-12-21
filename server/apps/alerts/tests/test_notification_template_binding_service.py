@@ -226,3 +226,80 @@ def test_runtime_rejects_template_from_other_alert_team():
 
     with pytest.raises(TemplateBindingError):
         render_bound_template(template.id, "email", alert, ["admin"], "assignment")
+
+
+def _alert(team=None):
+    return SimpleNamespace(
+        alert_id="ALERT-1",
+        title="CPU 高",
+        content="95%",
+        level="2",
+        status="unassigned",
+        source_name="Prometheus",
+        resource_id="host-1",
+        resource_name="host-1",
+        resource_type="host",
+        item="cpu",
+        labels={},
+        dimensions={},
+        enrichment={},
+        operator=[],
+        team=team or [1],
+        created_at=None,
+        first_event_time=None,
+        last_event_time=None,
+    )
+
+
+@pytest.mark.django_db
+def test_generic_body_uses_generic_text_and_email_does_not(monkeypatch):
+    from apps.alerts.models.notification_template import NotificationTemplate, NotificationTemplateContent
+    from apps.alerts.notification_templates.binding import TemplateBindingError, render_bound_template
+
+    capability = SimpleNamespace(delivery="body", parameter_mode=None)
+
+    class Manifest:
+        def get_capability(self, key):
+            return capability if key == "notification_channel" else None
+
+    monkeypatch.setattr(
+        "apps.alerts.notification_templates.channel_format.notification_manifest",
+        lambda channel_type: Manifest() if channel_type == "acme_hook" else None,
+    )
+    template = NotificationTemplate.objects.create(name="通用", team=[1])
+    NotificationTemplateContent.objects.create(
+        template=template,
+        channel_type="generic_text",
+        subject_template="",
+        body_template="{{ alert.title }}",
+    )
+    hook = SimpleNamespace(channel_type="acme_hook", config={})
+    rendered = render_bound_template(template.id, "acme_hook", _alert(), ["admin"], "assignment", channel=hook)
+    assert rendered.content == "CPU 高"
+    assert rendered.template_params is None
+
+    with pytest.raises(TemplateBindingError):
+        render_bound_template(template.id, "email", _alert(), ["admin"], "assignment")
+
+
+@pytest.mark.django_db
+def test_sms_parameter_table_renders_and_rejects_mismatch():
+    from apps.alerts.models.notification_template import NotificationTemplate, NotificationTemplateContent
+    from apps.alerts.notification_templates.binding import TemplateBindingError, render_bound_template
+
+    template = NotificationTemplate.objects.create(name="短信", team=[1])
+    NotificationTemplateContent.objects.create(
+        template=template,
+        channel_type="sms",
+        subject_template="",
+        body_template="",
+        parameter_templates={"mode": "named", "values": {"title": "{{ alert.title }}"}},
+    )
+    matched = SimpleNamespace(channel_type="sms", config={"provider": "aliyun", "parameters": [{"name": "title"}]})
+    rendered = render_bound_template(template.id, "sms", _alert(), ["admin"], "assignment", channel=matched)
+    assert rendered.template_params == {"title": "CPU 高"}
+    assert rendered.content == ""
+
+    mismatched = SimpleNamespace(channel_type="sms", config={"provider": "aliyun", "parameters": [{"name": "title"}, {"name": "level"}]})
+    with pytest.raises(TemplateBindingError):
+        render_bound_template(template.id, "sms", _alert(), ["admin"], "assignment", channel=mismatched)

@@ -3,18 +3,17 @@
 import Link from 'next/link';
 
 import { rumTraceHref } from '@/app/rum/sessions/lib/timeline-error';
-import { useTranslation } from '@/utils/i18n';
 
 export function NetworkTraceLink({ traceId }: { traceId: unknown }) {
-  const { t } = useTranslation();
-  const href = rumTraceHref(typeof traceId === 'string' ? traceId : '');
+  const id = typeof traceId === 'string' ? traceId.trim() : '';
+  const href = rumTraceHref(id);
   if (!href) return null;
   return (
     <Link
       href={href}
-      className="font-mono text-xs text-[var(--color-text-3)] hover:text-[var(--color-primary)] hover:underline"
+      className="font-mono text-xs text-[var(--color-text-3)] hover:text-[var(--color-primary)] hover:underline break-all"
     >
-      {t('rum.sessions.traceLink', '调用链')}
+      {`Trace: ${id}`}
     </Link>
   );
 }

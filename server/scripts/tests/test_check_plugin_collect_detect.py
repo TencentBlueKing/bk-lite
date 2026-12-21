@@ -80,9 +80,9 @@ class CollectDetectGateTests(unittest.TestCase):
         report = check_collect_detect(DEFAULT_PLUGINS_ROOT, DEFAULT_EXEMPTIONS_PATH)
         self.assertEqual(report.errors, [], "\n".join(report.errors))
         self.assertEqual(report.exempt_count, 16)
-        self.assertEqual(report.plugin_count, 455)
+        self.assertEqual(report.plugin_count, 456)
         self.assertEqual(report.plugin_count, report.enabled_count + report.exempt_count)
-        self.assertEqual(report.ui_checked, 445)
+        self.assertEqual(report.ui_checked, 446)
         self.assertEqual(report.ui_checked, report.plugin_count - len(UI_TABLE_EXEMPT_PATHS))
         self.assertGreater(report.enabled_count, 0)
 
@@ -92,7 +92,7 @@ class CollectDetectGateTests(unittest.TestCase):
             code = main([])
         output = buffer.getvalue()
         self.assertEqual(code, 0, output)
-        self.assertIn("ui_checked=445", output)
+        self.assertIn("ui_checked=446", output)
         self.assertIn("errors=0", output)
         self.assertIn("\nOK\n", output)
 

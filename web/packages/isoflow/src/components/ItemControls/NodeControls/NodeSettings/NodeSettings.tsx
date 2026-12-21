@@ -128,6 +128,7 @@ export const NodeSettings = ({
         <MarkdownEditor
           height={82}
           placeholder={labels.descriptionPlaceholder}
+          formatWarning={labels.descriptionFormatWarning}
           value={modelItem.description || ''}
           onChange={(text) => {
             if (modelItem.description !== text)

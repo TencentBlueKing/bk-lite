@@ -113,10 +113,12 @@ const resolveScreenItemDataSource = (
 
 export const buildFiltersFromScreenItems = ({
   viewSets,
+  confirmedWidgetId,
   previousDefinitions,
   dataSources,
 }: {
   viewSets: ScreenViewSets;
+  confirmedWidgetId?: string;
   previousDefinitions: UnifiedFilterDefinition[];
   dataSources: DatasourceItem[];
 }): UnifiedFilterDefinition[] => {
@@ -131,6 +133,7 @@ export const buildFiltersFromScreenItems = ({
           ? normalizedId
           : dataSource?.id;
         return [{
+          confirmed: item.id === confirmedWidgetId,
           params: resolveScreenWidgetParams(item, dataSource),
           filterBindings: item.valueConfig?.filterBindings,
           sourceLabel: dataSource?.name || dataSource?.rest_api,

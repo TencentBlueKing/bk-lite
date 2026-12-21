@@ -8,16 +8,36 @@ import { useTranslation } from '@/utils/i18n';
 import ToolConnectionStatusTag from '@/app/opspilot/components/opspilot-tool-editor/tool-connection-status-tag';
 import { ToolVariable } from '@/app/opspilot/types/tool';
 import { useSkillApi } from '@/app/opspilot/api/skill';
+import {
+  accountChoicePatch,
+  accountModePatch,
+  blankSlotFields,
+  certificateChoicePatch,
+  incompleteVaultSlot,
+  readApiKeyMode,
+  readSlotFields,
+  sealConnectionRecord,
+  type SlotFields,
+} from '@/app/opspilot/utils/toolCredentialSlots';
+import {
+  ConnectionAccountFields,
+  ConnectionCertificateFields,
+  useConnectionTargetLock,
+} from './toolCredentialPicker';
 
 export type ElasticsearchTestStatus = 'untested' | 'success' | 'failed';
 
-export interface ElasticsearchInstanceFormValue {
+export interface ElasticsearchInstanceFormValue extends SlotFields {
   id: string;
   name: string;
   url: string;
   username: string;
   password: string;
   api_key: string;
+  api_key_mode: boolean;
+  ca_certs: string;
+  client_cert: string;
+  client_key: string;
   verify_certs: boolean;
   testStatus: ElasticsearchTestStatus;
 }
@@ -28,7 +48,8 @@ const AUTO_NAME_PREFIX = 'Elasticsearch - ';
 
 const createId = () => `es-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const getDefaultInstance = (name: string): ElasticsearchInstanceFormValue => ({
-  id: createId(), name, url: '', username: '', password: '', api_key: '', verify_certs: true, testStatus: 'untested',
+  id: createId(), name, url: '', username: '', password: '', api_key: '', api_key_mode: false,
+  ca_certs: '', client_cert: '', client_key: '', verify_certs: true, ...blankSlotFields(), testStatus: 'untested',
 });
 const getNextName = (instances: ElasticsearchInstanceFormValue[]) => {
   const max = instances.reduce((m, inst) => { const match = inst.name.match(/^Elasticsearch - (\d+)$/); return match ? Math.max(m, Number(match[1])) : m; }, 0);
@@ -52,20 +73,25 @@ export const parseEsToolConfig = (kwargs: ToolVariable[] = []): ElasticsearchIns
     return parsed.map((item, i) => ({
       id: String(item.id || `es-${i + 1}`), name: String(item.name || `${AUTO_NAME_PREFIX}${i + 1}`),
       url: String(item.url || ''), username: String(item.username || ''), password: String(item.password || ''),
-      api_key: String(item.api_key || ''), verify_certs: parseBoolean(item.verify_certs), testStatus: 'untested',
+      api_key: String(item.api_key || ''), api_key_mode: readApiKeyMode(item),
+      ca_certs: String(item.ca_certs || ''), client_cert: String(item.client_cert || ''), client_key: String(item.client_key || ''),
+      verify_certs: parseBoolean(item.verify_certs), ...readSlotFields(item), testStatus: 'untested',
     }));
   }
   const hasLegacy = ['url', 'username', 'password', 'api_key'].some((k) => map.has(k));
   if (hasLegacy) {
+    const legacy = Object.fromEntries(map) as Record<string, unknown>;
     return [{ id: 'es-1', name: 'Elasticsearch - 1', url: String(map.get('url') || ''), username: String(map.get('username') || ''),
       password: String(map.get('password') || ''), api_key: String(map.get('api_key') || ''),
-      verify_certs: parseBoolean(map.get('verify_certs')), testStatus: 'untested' }];
+      api_key_mode: readApiKeyMode(legacy),
+      ca_certs: String(map.get('ca_certs') || ''), client_cert: String(map.get('client_cert') || ''), client_key: String(map.get('client_key') || ''),
+      verify_certs: parseBoolean(map.get('verify_certs')), ...readSlotFields(legacy), testStatus: 'untested' }];
   }
   return [getDefaultInstance('Elasticsearch - 1')];
 };
 
 const serializeEsToolConfig = (instances: ElasticsearchInstanceFormValue[]): ToolVariable[] => {
-  const normalized = instances.map((inst) => { const c = { ...inst } as Partial<ElasticsearchInstanceFormValue>; delete c.testStatus; return c; });
+  const normalized = instances.map((inst) => sealConnectionRecord('elasticsearch', inst));
   return [{ key: INSTANCES_KEY, value: JSON.stringify(normalized) }, { key: DEFAULT_INSTANCE_ID_KEY, value: normalized[0]?.id || '' }];
 };
 
@@ -82,6 +108,10 @@ const ElasticsearchToolEditor = forwardRef<ElasticsearchToolEditorHandle, Elasti
   const [selectedId, setSelectedId] = useState<string | null>(() => parseEsToolConfig(initialKwargs)[0]?.id ?? null);
   const [testing, setTesting] = useState(false);
   const selectedInstance = instances.find((inst) => inst.id === selectedId) ?? null;
+  const { locked, report } = useConnectionTargetLock(selectedId);
+  const applyPatch = (id: string, patch: Partial<ElasticsearchInstanceFormValue>) => {
+    setInstances((prev) => prev.map((inst) => (inst.id === id ? { ...inst, ...patch, testStatus: 'untested' } : inst)));
+  };
 
   const listRef = useRef<HTMLDivElement>(null);
   const prevLengthRef = useRef(instances.length);
@@ -97,6 +127,10 @@ const ElasticsearchToolEditor = forwardRef<ElasticsearchToolEditorHandle, Elasti
       if (trimmedNames.length !== instances.length) { message.error(t('tool.elasticsearch.instanceNameRequired')); return false; }
       if (new Set(trimmedNames).size !== trimmedNames.length) { message.error(t('tool.elasticsearch.duplicateInstanceName')); return false; }
       if (instances.some((inst) => !inst.url.trim())) { message.error(t('tool.elasticsearch.urlRequired')); return false; }
+      if (instances.some((inst) => incompleteVaultSlot('elasticsearch', inst))) {
+        message.error(t('tool.credential.required', '请选择凭据'));
+        return false;
+      }
       const trimmed = instances.map((inst) => ({ ...inst, name: inst.name.trim(), url: inst.url.trim() }));
       onSave(serializeEsToolConfig(trimmed));
       return true;
@@ -114,8 +148,7 @@ const ElasticsearchToolEditor = forwardRef<ElasticsearchToolEditorHandle, Elasti
     if (!selectedInstance) return;
     setTesting(true);
     try {
-      const payload = { ...selectedInstance } as Partial<ElasticsearchInstanceFormValue>; delete payload.testStatus;
-      await testEsConnection(payload as Omit<ElasticsearchInstanceFormValue, 'testStatus'>);
+      await testEsConnection(sealConnectionRecord('elasticsearch', selectedInstance) as Omit<ElasticsearchInstanceFormValue, 'testStatus'>);
       message.success(t('tool.elasticsearch.status.success'));
       setInstances((p) => p.map((inst) => (inst.id === selectedInstance.id ? { ...inst, testStatus: 'success' } : inst)));
     } catch {
@@ -165,22 +198,57 @@ const ElasticsearchToolEditor = forwardRef<ElasticsearchToolEditorHandle, Elasti
             </div>
             <div>
               <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.elasticsearch.url')}</div>
-              <Input value={selectedInstance.url} onChange={(e) => handleChange(selectedInstance.id, 'url', e.target.value)} placeholder="http://127.0.0.1:9200" />
+              <Input disabled={locked} value={selectedInstance.url} onChange={(e) => handleChange(selectedInstance.id, 'url', e.target.value)} placeholder="http://127.0.0.1:9200" />
             </div>
-            <div className="grid grid-cols-2 gap-4">
+            <ConnectionAccountFields
+              tool="elasticsearch"
+              apiKeyMode={selectedInstance.api_key_mode}
+              source={selectedInstance.credential_source}
+              credentialId={selectedInstance.credential_id}
+              credentialName={selectedInstance.credential_name}
+              onMode={(mode) => applyPatch(selectedInstance.id, accountModePatch('elasticsearch', mode) as Partial<ElasticsearchInstanceFormValue>)}
+              onChoice={(choice) => applyPatch(selectedInstance.id, accountChoicePatch('elasticsearch', choice) as Partial<ElasticsearchInstanceFormValue>)}
+              onUnavailable={(value) => report('account', value)}
+            >
+              {selectedInstance.api_key_mode ? (
+                <div>
+                  <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.elasticsearch.apiKey')}</div>
+                  <Input.Password value={selectedInstance.api_key} onChange={(e) => handleChange(selectedInstance.id, 'api_key', e.target.value)} placeholder={t('tool.elasticsearch.apiKeyPlaceholder')} />
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.elasticsearch.username')}</div>
+                    <Input value={selectedInstance.username} onChange={(e) => handleChange(selectedInstance.id, 'username', e.target.value)} placeholder={t('tool.elasticsearch.usernamePlaceholder')} />
+                  </div>
+                  <div>
+                    <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.elasticsearch.password')}</div>
+                    <Input.Password value={selectedInstance.password} onChange={(e) => handleChange(selectedInstance.id, 'password', e.target.value)} placeholder={t('tool.elasticsearch.passwordPlaceholder')} />
+                  </div>
+                </div>
+              )}
+            </ConnectionAccountFields>
+            <ConnectionCertificateFields
+              tool="elasticsearch"
+              source={selectedInstance.tls_credential_source}
+              credentialId={selectedInstance.tls_credential_id}
+              credentialName={selectedInstance.tls_credential_name}
+              onChoice={(choice) => applyPatch(selectedInstance.id, certificateChoicePatch('elasticsearch', choice) as Partial<ElasticsearchInstanceFormValue>)}
+              onUnavailable={(value) => report('certificate', value)}
+            >
               <div>
-                <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.elasticsearch.username')}</div>
-                <Input value={selectedInstance.username} onChange={(e) => handleChange(selectedInstance.id, 'username', e.target.value)} placeholder={t('tool.elasticsearch.usernamePlaceholder')} />
+                <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.elasticsearch.caCerts')}</div>
+                <Input.TextArea value={selectedInstance.ca_certs} onChange={(e) => handleChange(selectedInstance.id, 'ca_certs', e.target.value)} placeholder={t('tool.elasticsearch.caCertsPlaceholder')} rows={3} className="font-mono text-xs" />
               </div>
               <div>
-                <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.elasticsearch.password')}</div>
-                <Input.Password value={selectedInstance.password} onChange={(e) => handleChange(selectedInstance.id, 'password', e.target.value)} placeholder={t('tool.elasticsearch.passwordPlaceholder')} />
+                <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.elasticsearch.clientCert')}</div>
+                <Input.TextArea value={selectedInstance.client_cert} onChange={(e) => handleChange(selectedInstance.id, 'client_cert', e.target.value)} placeholder={t('tool.elasticsearch.clientCertPlaceholder')} rows={3} className="font-mono text-xs" />
               </div>
-            </div>
-            <div>
-              <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.elasticsearch.apiKey')}</div>
-              <Input.Password value={selectedInstance.api_key} onChange={(e) => handleChange(selectedInstance.id, 'api_key', e.target.value)} placeholder={t('tool.elasticsearch.apiKeyPlaceholder')} />
-            </div>
+              <div>
+                <div className="mb-1 text-sm text-[var(--color-text-2)]">{t('tool.elasticsearch.clientKey')}</div>
+                <Input.TextArea value={selectedInstance.client_key} onChange={(e) => handleChange(selectedInstance.id, 'client_key', e.target.value)} placeholder={t('tool.elasticsearch.clientKeyPlaceholder')} rows={3} className="font-mono text-xs" />
+              </div>
+            </ConnectionCertificateFields>
             <div className="flex items-center gap-3">
               <div className="text-sm text-[var(--color-text-2)]">{t('tool.elasticsearch.verifyCerts')}</div>
               <Switch checked={selectedInstance.verify_certs} onChange={(v) => handleChange(selectedInstance.id, 'verify_certs', v)} />

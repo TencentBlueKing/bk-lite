@@ -83,6 +83,49 @@ def _collect(instance, plugin):
     )
 
 
+def test_group_rule_keeps_template_trigger_count_and_one_minute_period():
+    monitor_object = _object()
+    plugin = _plugin(monitor_object, "WMI")
+    template = _template(monitor_object, plugin, "CPU")
+    template.config = {
+        "metric_name": "cpu_usage_total",
+        "threshold": [{"level": "warning", "value": 80, "method": ">="}],
+        "period": {"type": "min", "value": 1},
+        "schedule": {"type": "min", "value": 1},
+        "trigger_count": 3,
+        "recovery_condition": 5,
+    }
+    template.save(update_fields=["config"])
+
+    group = PolicyGroupService.create_from_templates(
+        organization=1,
+        monitor_object=monitor_object,
+        name="主机默认告警",
+        templates=[template],
+    )
+
+    policy = group.rules.get().policy
+    assert policy.trigger_count == 3
+    assert policy.recovery_condition == 5
+    assert policy.period == {"type": "min", "value": 1}
+    assert policy.schedule == {"type": "min", "value": 1}
+
+
+def test_group_rule_defaults_recovery_condition_to_one():
+    monitor_object = _object()
+    plugin = _plugin(monitor_object, "WMI")
+    template = _template(monitor_object, plugin, "CPU")
+
+    group = PolicyGroupService.create_from_templates(
+        organization=1,
+        monitor_object=monitor_object,
+        name="主机默认告警",
+        templates=[template],
+    )
+
+    assert group.rules.get().policy.recovery_condition == 1
+
+
 def test_member_group_names_only_current_org_members():
     monitor_object = _object()
     plugin = _plugin(monitor_object, "WMI")

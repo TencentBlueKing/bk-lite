@@ -69,7 +69,7 @@ export interface InstanceSelectorProps {
   title?: string;
   label?: string;
   popupWidth?: number;
-  /** 实例选择：最小 320、最大 480，下拉不跟框宽，选项换行，第二行是所属主机名。 */
+  /** 收起框跟名称走。下拉不跟框宽，选项换行，第二行是所属主机名。 */
   wide?: boolean;
   styles: InstanceSelectorStyles;
 }
@@ -98,7 +98,7 @@ export function InstanceSelector({
       {label ? <span className={styles.instanceSelectorLabel}>{label}</span> : null}
       <Select
         className={styles.inlineInstanceSelector}
-        style={wide ? { width: 360, minWidth: 320, maxWidth: 480 } : undefined}
+        style={wide ? { width: 'fit-content', minWidth: 148, maxWidth: 240 } : undefined}
         value={value}
         loading={loading}
         options={options as { label: string; value: string }[]}

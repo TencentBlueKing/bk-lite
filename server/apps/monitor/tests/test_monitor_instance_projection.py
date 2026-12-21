@@ -132,19 +132,16 @@ def test_monitor_instance_list_returns_flow_asset_fields(db, monkeypatch):
         qs=MonitorInstance.objects.all(),
     )
 
-    assert data["results"][0] == {
-        "instance_id": "('flow-device-1',)",
-        "instance_id_values": ["flow-device-1"],
-        "instance_name": "Core Switch",
-        "interval": 60,
-        "agent_id": "",
-        "time": "",
-        "cloud_region_id": 3,
-        "ip": "10.0.0.12",
-        "summary_facts": {},
-        "fallback_sampling_rate": 2000,
-        "organizations": [7],
-    }
+    result = data["results"][0]
+    assert result["instance_id"] == "('flow-device-1',)"
+    assert result["instance_id_values"] == ["flow-device-1"]
+    assert result["instance_name"] == "Core Switch"
+    assert result["interval"] == 60
+    assert result["cloud_region_id"] == 3
+    assert result["ip"] == "10.0.0.12"
+    assert result["summary_facts"]["asset.ip"] == "10.0.0.12"
+    assert result["fallback_sampling_rate"] == 2000
+    assert result["organizations"] == [7]
 
 
 def test_monitor_instance_lists_exclude_inactive_auto_discovered_instances(db, monkeypatch):

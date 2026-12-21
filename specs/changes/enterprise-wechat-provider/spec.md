@@ -34,9 +34,10 @@ PC Web 登录页仍只主动发起企业微信扫码 OAuth。移动端网页授�
 
 - 推荐部署顺序是先执行企业微信用户同步，再启用扫码登录。
 - 新建的企业微信登录认证绑定默认拒绝未匹配用户。
-- 企业微信登录认证默认拒绝未匹配用户。管理员可以把绑定改成「创建用户」；
-  未填默认组织时进入 `OpsPilotGuest`。详见
-  `specs/changes/login-auth-unmatched-create/spec.md`。
+- 企业微信登录认证默认拒绝未匹配用户。管理员可以把绑定改成「创建用户」，
+  并可指定所属组织；未填组织时新建用户进入 `OpsPilotGuest`。详见
+  `specs/changes/login-auth-unmatched-create/spec.md` 与
+  `specs/changes/login-auth-instance-create-policy/spec.md`。
 - 管理员仍可在系统管理的用户管理入口显式创建平台用户；这属于后台用户管理，
   不属于外部登录认证的自动创建语义。
 - 企业微信 `userid` 是首期稳定的外部身份标识。用户同步、登录认证和 IM 通知应

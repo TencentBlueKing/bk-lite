@@ -5,6 +5,7 @@ import pytest
 from apps.core.utils import current_team_scope
 from apps.core.utils.web_utils import WebUtils
 from apps.node_mgmt.services.installer import InstallerService
+from apps.system_mgmt.models import Group
 
 pytestmark = [pytest.mark.django_db, pytest.mark.integration]
 
@@ -22,9 +23,7 @@ class _FakeTaskNodeQuerySet:
 
     def filter(self, **kwargs):
         requested_ids = {str(value) for value in kwargs["id__in"]}
-        return _FakeTaskNodeQuerySet(
-            [task_node for task_node in self.task_nodes if str(task_node.id) in requested_ids]
-        )
+        return _FakeTaskNodeQuerySet([task_node for task_node in self.task_nodes if str(task_node.id) in requested_ids])
 
     def __iter__(self):
         return iter(self.task_nodes)
@@ -35,6 +34,7 @@ def _task_node(task_node_id, node_id="", result=None):
 
 
 def _prepare_client(api_client, authenticated_user, monkeypatch):
+    Group.objects.get_or_create(id=1, defaults={"name": "Team", "parent_id": 0})
     authenticated_user.is_superuser = False
     authenticated_user.permission = {"node": {"cloud_region_node-Edit"}}
     authenticated_user.group_list = [{"id": 1, "name": "Team"}]
@@ -182,9 +182,7 @@ def test_controller_retry_rejects_manual_recovery_after_authorization(
     monkeypatch.setattr(
         InstallerService,
         "get_authorized_controller_task_node_queryset",
-        lambda *args, **kwargs: _FakeTaskNodeQuerySet(
-            [_task_node(101, result={"failure": {"type": "manual_recovery_required"}})]
-        ),
+        lambda *args, **kwargs: _FakeTaskNodeQuerySet([_task_node(101, result={"failure": {"type": "manual_recovery_required"}})]),
     )
     retry_called = {"value": False}
     monkeypatch.setattr(

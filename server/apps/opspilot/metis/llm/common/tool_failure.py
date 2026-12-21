@@ -6,6 +6,8 @@ import json
 import re
 from typing import Any
 
+from apps.core.utils.nats_reply_budget import REPLY_TOO_LARGE_MESSAGE
+
 POLICY_RESULT_MARKER = "[OPSPILOT_POLICY]"
 SKILL_RESULT_MARKER = "[OPSPILOT_SKILL_RESULT]"
 SKILL_STOP_MARKER = "[OPSPILOT_SKILL_STOP]"
@@ -103,6 +105,27 @@ TOOL_FAILURE_CONFIG = "config"
 TOOL_FAILURE_INTERNAL = "internal"
 TOOL_FAILURE_OTHER = "other"
 
+# 与 chat.plannedStep.abortedByCredentials 同一句。配置正则认不出它。
+CHAT_VAULT_STOP_ZH = "步骤因凭据、权限或配置失败已中止"
+CHAT_VAULT_STOP_EN = "Step aborted due to credentials, permissions or configuration"
+_CHAT_VAULT_STOPS = (CHAT_VAULT_STOP_ZH, CHAT_VAULT_STOP_EN)
+
+
+def chat_vault_stop_sentence(locale: str | None = None) -> str:
+    if str(locale or "").lower().startswith("zh"):
+        return CHAT_VAULT_STOP_ZH
+    return CHAT_VAULT_STOP_EN
+
+
+def chat_vault_stop_in(text: str) -> str:
+    if not text:
+        return ""
+    for sentence in _CHAT_VAULT_STOPS:
+        if sentence in text:
+            return sentence
+    return ""
+
+
 _AUTHN_FAILURE_RE = re.compile(
     r"\b401\b|unauthorized|invalid[_\s-]token|\binvalid token\b|"
     r"expired[_\s-]token|\bexpired token\b|"
@@ -140,6 +163,9 @@ def classify_tool_failure_kind(content: Any, status: str = "") -> str:
     """把工具/技能脚本失败分成凭据/权限/配置/其它，供外层决定是否重规划。"""
     if is_control_guidance(content):
         return TOOL_FAILURE_OTHER
+    # 这句现有中止文案不匹配配置正则。先认它，避免落成其它类型后继续重规划。
+    if chat_vault_stop_in(_tool_failure_text(content)):
+        return TOOL_FAILURE_CONFIG
     payload = content
     if isinstance(content, str):
         try:
@@ -159,6 +185,22 @@ def classify_tool_failure_kind(content: Any, status: str = "") -> str:
     if _CONFIG_FAILURE_RE.search(text):
         return TOOL_FAILURE_CONFIG
     return TOOL_FAILURE_OTHER
+
+
+def planned_step_abort(failure_text: str) -> tuple[str, str]:
+    """规划步收口时的状态和给用户看的错误。仓库解析失败只留现有那一句。"""
+    kind = classify_tool_failure_kind(failure_text)
+    if kind == TOOL_FAILURE_AUTHZ:
+        status = "failed_permission"
+    elif kind == TOOL_FAILURE_CONFIG:
+        status = "failed_config"
+    elif kind == TOOL_FAILURE_INTERNAL:
+        status = "failed_internal"
+    else:
+        status = "failed_auth"
+    sentence = chat_vault_stop_in(failure_text)
+    error = sentence if sentence else str(failure_text or "")[:800]
+    return status, error
 
 
 def is_non_replanable_tool_failure(content: Any, status: str = "") -> bool:
@@ -212,11 +254,93 @@ def is_missing_tool_params_failure(content: Any, status: str = "") -> bool:
     return bool(_MISSING_PARAMS_RE.search(text))
 
 
+def _coverage_int(value: Any) -> int | None:
+    if isinstance(value, bool) or value in (None, ""):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.strip().lstrip("-").isdigit():
+        return int(value)
+    return None
+
+
+def _coverage_sources(payload: dict[str, Any]) -> tuple[list[Any] | None, list[dict[str, Any]]]:
+    data = payload.get("data")
+    sources = [payload]
+    if isinstance(data, dict):
+        sources.insert(0, data)
+        for key in ("items", "insts", "results", "data"):
+            rows = data.get(key)
+            if isinstance(rows, list):
+                return rows, sources
+    if isinstance(data, list):
+        return data, sources
+    return None, sources
+
+
+def _coverage_field(sources: list[dict[str, Any]], *keys: str) -> int | None:
+    for source in sources:
+        for key in keys:
+            if key not in source:
+                continue
+            number = _coverage_int(source.get(key))
+            if number is not None:
+                return number
+    return None
+
+
+def attach_coverage(payload: dict[str, Any]) -> dict[str, Any]:
+    """补上这次拿回多少、一共多少、下一片参数。不判断目标是否已经满足。"""
+    if payload.get("success") is False and REPLY_TOO_LARGE_MESSAGE in str(payload.get("error") or ""):
+        payload["coverage"] = {"returned": 0, "delivered": False, "shrink": ["page_size", "limit"]}
+        return payload
+    rows, sources = _coverage_sources(payload)
+    if rows is None:
+        return payload
+    total = _coverage_field(sources, "count", "total")
+    page = _coverage_field(sources, "page")
+    page_size = _coverage_field(sources, "page_size")
+    if total is None or page is None or page_size is None or page < 1 or page_size < 1:
+        return payload
+    coverage: dict[str, Any] = {
+        "returned": len(rows),
+        "total": total,
+        "delivered": True,
+        "has_next": page * page_size < total,
+    }
+    if coverage["has_next"]:
+        coverage["next"] = {"page": page + 1}
+    payload["coverage"] = coverage
+    return payload
+
+
+def is_undelivered_slice(content: Any) -> bool:
+    """这一片没有送达。模型可以缩小后再调同一个工具，外层不把它当成要重规划的失败。"""
+    payload = content if isinstance(content, dict) else None
+    if payload is None and isinstance(content, str):
+        text = content.strip()
+        if text.startswith("{"):
+            try:
+                parsed = json.loads(text)
+            except (ValueError, TypeError):
+                parsed = None
+            if isinstance(parsed, dict):
+                payload = parsed
+        elif REPLY_TOO_LARGE_MESSAGE in text:
+            return True
+    if not isinstance(payload, dict):
+        return False
+    coverage = payload.get("coverage")
+    if isinstance(coverage, dict) and coverage.get("delivered") is False:
+        return True
+    return payload.get("success") is False and REPLY_TOO_LARGE_MESSAGE in str(payload.get("error") or "")
+
+
 def wrap_tool_error_payload(message: str) -> dict[str, Any]:
-    payload = {"success": False, "error": message}
+    payload: dict[str, Any] = {"success": False, "error": message}
     if is_missing_tool_params_failure(message):
         payload["_next_step_hint"] = MISSING_PARAMS_CHOICE_HINT
-    return payload
+    return attach_coverage(payload)
 
 
 def _message_is_tool_result(message: Any) -> bool:

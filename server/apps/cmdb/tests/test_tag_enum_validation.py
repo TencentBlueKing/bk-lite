@@ -14,7 +14,6 @@ from apps.cmdb.validators.field_validator import (
 )
 from apps.core.exceptions.base_app_exception import BaseAppException
 
-
 # --------------------------------------------------------------------------
 # normalize_tag_field_option
 # --------------------------------------------------------------------------
@@ -49,7 +48,7 @@ def test_normalize_tag_option_dedup():
 
 def test_normalize_tag_option_invalid_value():
     with pytest.raises(BaseAppException):
-        normalize_tag_field_option({"options": [{"key": "a", "value": "has space"}]})
+        normalize_tag_field_option({"options": [{"key": "a", "value": "has\nline"}]})
 
 
 # --------------------------------------------------------------------------

@@ -60,7 +60,8 @@ def deliver(channel_type, execution, refs, **overrides):
 
 
 @pytest.mark.parametrize(
-    "channel_type", [ChannelChoices.EMAIL, ChannelChoices.FEISHU_BOT, ChannelChoices.DINGTALK_BOT, ChannelChoices.CUSTOM_WEBHOOK]
+    "channel_type",
+    [ChannelChoices.EMAIL, ChannelChoices.FEISHU_BOT, ChannelChoices.DINGTALK_BOT, ChannelChoices.TEAMS_BOT, ChannelChoices.CUSTOM_WEBHOOK],
 )
 def test_notification_links_open_both_bound_files_once(mocker, settings, execution, artifacts, channel_type):
     settings.WEB_BASE_URL = "https://portal.example"
