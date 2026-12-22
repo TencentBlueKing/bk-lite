@@ -24,8 +24,8 @@
         {
           "label": "进程统计",
           "value": "procstat",
-          "description": "通过 WMI 按进程名或命令行匹配，采集 CPU、内存等进程统计。",
-          "description_en": "Collect process statistics such as CPU and memory over WMI by process name or command line.",
+          "description": "通过 WMI 按命令行匹配，采集 CPU、内存等进程统计。",
+          "description_en": "Collect process statistics such as CPU and memory over WMI by command line.",
           "label_en": "Process Statistics"
         },
         {
@@ -157,8 +157,8 @@
       "required": true,
       "visible_in": "edit",
       "editable": false,
-      "description": "按进程名或命令行匹配目标进程。",
-      "description_en": "Match the process name or command line.",
+      "description": "按命令行匹配目标进程，与本机进程监控一致。",
+      "description_en": "Match the command line, the same as local process monitoring.",
       "transform_on_edit": {
         "origin_path": "child.content.config.http_headers.pattern"
       },
@@ -295,10 +295,10 @@
       "label": "匹配规则",
       "type": "input",
       "required": true,
-      "description": "按进程名或命令行匹配目标进程。",
-      "description_en": "Match the process name or command line.",
-      "guide_short": "按进程名或命令行片段匹配，例如 nginx、java.*OrderService；匹配到的进程会汇总到上方的进程名称。",
-      "guide_short_en": "Match by process name or command-line fragment, e.g. nginx or java.*OrderService. Matched processes roll up under Process Name.",
+      "description": "按命令行匹配目标进程，与本机进程监控一致。",
+      "description_en": "Match the command line, the same as local process monitoring.",
+      "guide_short": "按命令行片段匹配，例如 nginx、java.*OrderService；匹配到的进程会汇总到上方的进程名称。",
+      "guide_short_en": "Match by command-line fragment, e.g. nginx or java.*OrderService. Matched processes roll up under Process Name.",
       "widget_props": {
         "placeholder": "nginx",
         "placeholder_en": "nginx"

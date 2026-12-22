@@ -24,7 +24,7 @@ The collector reads matched processes from the target Windows host over WMI. No 
 
 ### The process is not matched
 
-- The match rule does not match the real process name or command line.
+- The match rule does not match the real command line.
 - The WMI account lacks permission, or WMI on the target host is unreachable.
 
 ### The port check has no result or shows down

@@ -1,6 +1,6 @@
 """远程进程采集的匹配、载荷和 Prometheus 输出。
 
-匹配规则与本机 Telegraf procstat 一致：按进程名或命令行做正则。
+匹配规则与本机 Telegraf procstat 的 pattern 一致：只按命令行做正则。
 未命中时匹配数为 0，查找失败单独标记。端口探测在目标机上执行，
 默认地址 127.0.0.1 表示目标机回环，而不是采集端。
 """
@@ -172,6 +172,56 @@ def _consume_ere_flags(text: str) -> tuple[str, bool, bool, bool]:
     return text, nocase, dotall, multiline
 
 
+_ERE_WORD = "[:alnum:]_"
+_ERE_NONWORD_CHAR = f"[^{_ERE_WORD}]"
+
+
+def _ere_atom_is_wordish(text: str, index: int) -> bool | None:
+    """True/False 表示该位置原子是否为单词字符；None 表示无法静态判断。"""
+    if index >= len(text):
+        return False
+    char = text[index]
+    if char == "\\":
+        escape = text[index + 1 : index + 2]
+        if escape in {"w", "d"}:
+            return True
+        if escape in {"W", "D", "s", "S", "b", "B"}:
+            return False
+        if escape in _LITERAL_ESCAPES or escape in _ERE_SPECIAL or escape in {"A", "Z"}:
+            return escape in _LITERAL_ESCAPES and _LITERAL_ESCAPES[escape].isalnum()
+        return None
+    if char in "()|^$":
+        return False
+    if char in ".[":
+        return None
+    if char in "*+?{":
+        return None
+    return char.isalnum() or char == "_"
+
+
+def _translate_ere_word_boundary(text: str, slash_index: int) -> str:
+    """把 Python/Go 的 ``\\b`` 译成 bash 可执行的边界检查。
+
+    POSIX ERE 没有零宽断言，这里用可消耗的前后文近似：布尔匹配结果与
+    ``re.search`` 对齐，常见写法是 ``\\bsshd\\b``、``\\bsshd``、``sshd\\b``。
+    """
+    prev_word = _ere_atom_is_wordish(text, slash_index - 1) if slash_index else False
+    if slash_index >= 2 and text[slash_index - 2] == "\\":
+        prev_word = _ere_atom_is_wordish(text, slash_index - 2)
+    next_index = slash_index + 2
+    next_word = _ere_atom_is_wordish(text, next_index)
+    prefix = f"(^|{_ERE_NONWORD_CHAR})"
+    suffix = f"({_ERE_NONWORD_CHAR}|$)"
+    if prev_word is True and next_word is True:
+        # 两侧都是单词字符时，中间不可能出现单词边界。
+        return "a^"
+    if next_word is True and prev_word is not True:
+        return prefix
+    if prev_word is True and next_word is not True:
+        return suffix
+    return f"({prefix}|{suffix})"
+
+
 def _translate_ere_escape(escape: str) -> str:
     if escape == "A":
         return "^"
@@ -213,7 +263,7 @@ def _translate_ere_brace(text: str, index: int) -> tuple[str, int, bool]:
 def python_regex_to_ere(pattern: str) -> tuple[str, bool]:
     """把 Python 正则翻译成 bash ``=~`` 使用的 POSIX 扩展正则，返回 (ERE, 是否忽略大小写)。
 
-    只翻译能保持匹配结果一致的写法；断言、反向引用、单词边界等无法等价表达的写法直接报错。
+    只翻译能保持匹配结果一致的写法；断言、反向引用等无法等价表达的写法直接报错。单词边界 ``\\b`` 译成可消耗的前后文检查。
     字面左花括号输出为 ``[{]``：结果会进 Ansible raw 命令，不能拼出 Jinja 的起始标记。
     """
     compile_process_pattern(pattern)
@@ -224,7 +274,12 @@ def python_regex_to_ere(pattern: str) -> tuple[str, bool]:
     while index < len(text):
         char = text[index]
         if char == "\\":
-            out.append(_translate_ere_escape(text[index + 1 : index + 2]))
+            escape = text[index + 1 : index + 2]
+            if escape == "b":
+                out.append(_translate_ere_word_boundary(text, index))
+                index += 2
+                continue
+            out.append(_translate_ere_escape(escape))
             index += 2
             continue
         if char == "[":
@@ -283,11 +338,9 @@ def python_regex_to_dotnet(pattern: str) -> str:
 
 
 def process_matches(pattern: re.Pattern[str], name: Any, command_line: Any) -> bool:
-    for candidate in (name, command_line):
-        text = str(candidate or "")
-        if text and pattern.search(text):
-            return True
-    return False
+    # 与本机 Telegraf procstat 的 pattern 一致：只匹配命令行，忽略进程名。
+    text = str(command_line or "")
+    return bool(text and pattern.search(text))
 
 
 def build_process_payload(
