@@ -38,7 +38,7 @@ import Collapse from '@/components/collapse';
 import StackedBarChart from '@/app/monitor/components/charts/stackedBarChart';
 import AlertDetail from './alertDetail';
 import AlertHandlerActions from './alertHandlerActions';
-import { formatAlertHandlers } from './alertHandlerUtils';
+import { formatAlertHandlers } from '@/components/alert-handler-actions/handlers';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import { useAlarmTabs, useStateList } from '@/app/monitor/hooks/event';
 import {

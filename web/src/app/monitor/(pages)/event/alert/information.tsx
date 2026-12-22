@@ -24,7 +24,7 @@ import {
   formatAlertDetailOverlayValue
 } from './alertDetailUtils';
 import AlertHandlerActions from './alertHandlerActions';
-import { formatAlertHandlers } from './alertHandlerUtils';
+import { formatAlertHandlers } from '@/components/alert-handler-actions/handlers';
 import type { AlertConditionChart, AlertSnapshotOverlay } from './alertDetailUtils';
 
 interface InformationProps extends TableDataItem {

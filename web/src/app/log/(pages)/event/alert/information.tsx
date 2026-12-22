@@ -19,7 +19,7 @@ import { formatUserDisplayName } from '@/utils/userDisplay';
 import AlertHandlerActions from './alertHandlerActions';
 import useLogEventApi from '@/app/log/api/event';
 import { buildSearchJumpUrl } from './buildSearchJumpUrl';
-import { formatAlertHandlers } from './alertHandlerUtils';
+import { formatAlertHandlers } from '@/components/alert-handler-actions/handlers';
 import { AggregateHitSummary } from '@/app/log/components/aggregateConditionHit';
 
 const Information: React.FC<TableDataItem> = ({
