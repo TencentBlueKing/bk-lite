@@ -227,7 +227,9 @@ class FileDistributionRunner(ExecutionTaskBaseService):
                         if file_item.get("source_dir") and directory not in prepared:
                             self.prepare_node_directory(node_id, directory, target_info.get("os"), timeout)
                             prepared.add(directory)
-                        exec_result = self.download_to_local_target(file_key, file_name, directory, timeout, overwrite, node_id)
+                        exec_result = self.download_to_local_target(
+                            file_key, file_name, directory, timeout, overwrite, node_id, target_info.get("os")
+                        )
                     else:
                         target_id = target_info.get("target_id")
                         if not target_id:
@@ -290,6 +292,10 @@ class FileDistributionRunner(ExecutionTaskBaseService):
 
     @staticmethod
     def prepare_node_directory(node_id, path, os_type, timeout):
+        if not os_type and node_id:
+            from apps.node_mgmt.models import Node
+
+            os_type = Node.objects.filter(id=node_id).values_list("operating_system", flat=True).first()
         windows = str(os_type).lower() == OSType.WINDOWS or (len(path) > 2 and path[1] == ":")
         if windows:
             quoted = path.replace("'", "''")
@@ -302,8 +308,10 @@ class FileDistributionRunner(ExecutionTaskBaseService):
             raise ValueError("无法创建目标目录")
 
     @staticmethod
-    def download_to_local_target(file_key: str, file_name: str, target_path: str, timeout: int, overwrite: bool, node_id: str):
-        FileDistributionRunner.prepare_node_directory(node_id, target_path, None, timeout)
+    def download_to_local_target(
+        file_key: str, file_name: str, target_path: str, timeout: int, overwrite: bool, node_id: str, os_type: str | None = None
+    ):
+        FileDistributionRunner.prepare_node_directory(node_id, target_path, os_type, timeout)
         executor = Executor(node_id)
         return executor.download_to_local(
             bucket_name=NATS_NAMESPACE,
