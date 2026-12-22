@@ -32,6 +32,8 @@ from config.drf.pagination import CustomPageNumberPagination
 
 def _ui_template_with_binding(content, plugin, locale, localize_ui_template):
     from apps.monitor.services.vault_credential.binding import derive_credential_binding, public_credential_binding
+    from apps.monitor.services.vault_credential.mapper import should_url_encode_secret
+    from apps.monitor.services.vault_credential.secret_encoding import annotate_ui_secret_encoding, collect_templates_for_plugin
 
     source = content if isinstance(content, dict) else {}
     localized = localize_ui_template(source, locale) if source else {}
@@ -39,7 +41,9 @@ def _ui_template_with_binding(content, plugin, locale, localize_ui_template):
         localized = {}
     else:
         localized = dict(localized)
-    binding = public_credential_binding(derive_credential_binding(source, plugin))
+    templates = collect_templates_for_plugin(plugin, source)
+    annotate_ui_secret_encoding(localized, templates, fallback=should_url_encode_secret)
+    binding = public_credential_binding(derive_credential_binding(source, plugin, collect_templates=templates))
     if binding.get("variants"):
         localized["credential_binding"] = binding
     return localized
