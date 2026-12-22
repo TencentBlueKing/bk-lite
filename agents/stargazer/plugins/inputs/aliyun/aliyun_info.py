@@ -196,6 +196,53 @@ def _kafka_instance_class(data):
     return _kafka_first(data.get("IoMaxSpec"), data.get("SpecType"), default="")
 
 
+def _list_pages(request, runtime, fetch, extract, *, use_total=False):
+    """按页码读取。部分 API 的 TotalCount 不可靠，默认一直读取到空页。"""
+    items = []
+    while True:
+        response = fetch(request, runtime)
+        result = TeaCore.to_map(response.body)
+        page = extract(result)
+        if not page:
+            break
+        items.extend(page)
+        if use_total and result.get("TotalCount", 0) <= request.page_number * request.page_size:
+            break
+        request.page_number += 1
+    return items
+
+
+def _format_rds(data_list, *, missing):
+    result = []
+    for data in data_list:
+        zone_slave = ",".join([data[i] for i in data if i.startswith("ZoneIdSlave")])
+        result.append(
+            {
+                "resource_name": data.get("DBInstanceDescription"),
+                "resource_id": data.get("DBInstanceId"),
+                "region": data.get("RegionId"),
+                "zone": data.get("ZoneId"),
+                "zone_slave": zone_slave,
+                "engine": data.get("Engine"),
+                "version": data.get("EngineVersion"),
+                "type": data.get("DBInstanceType"),
+                "status": data.get("DBInstanceStatus"),
+                "class": data.get("DBInstanceClass"),
+                "storage_type": data.get("DBInstanceStorageType"),
+                "network_type": data.get("InstanceNetworkType"),
+                "net_type": data.get("DBInstanceNetType"),
+                "connection_mode": data.get("ConnectionMode"),
+                "lock_mode": data.get("LockMode"),
+                "cpu": data.get("DBInstanceCPU", missing),
+                "memory_mb": data.get("DBInstanceMemory"),
+                "charge_type": data.get("PayType", missing),
+                "create_time": utc_to_dts(data.get("CreateTime")),
+                "expire_time": utc_to_dts(data.get("ExpireTime")),
+            }
+        )
+        _put_aliyun_tag(result[-1], data)
+    return result
+
 class CwAliyun(object):
     """
     阿里云组件类,通过该类创建阿里云的Client实例，调用阿里云api接口
@@ -311,58 +358,29 @@ class Aliyun(object):
         self.custom_endpoint = custom_endpoint
         self.collection_task_id = collection_task_id
 
-        # 如果有自定义endpoint，优先使用自定义endpoint
-        domain_config = copy.deepcopy(auth_config)
-        domain_config.endpoint = custom_endpoint if custom_endpoint else "domain.aliyuncs.com"
-        self.domain_client = Domain20180129Client(domain_config)
-        dns_config = copy.deepcopy(auth_config)
-        dns_config.endpoint = custom_endpoint if custom_endpoint else f"alidns.{region}.aliyuncs.com"
-        self.dns_client = Alidns20150109Client(dns_config)
-        cdn_config = copy.deepcopy(auth_config)
-        cdn_config.endpoint = custom_endpoint if custom_endpoint else "cdn.aliyuncs.com"
-        self.cdn_client = Cdn20180510Client(cdn_config)
-        waf_config = copy.deepcopy(auth_config)
-        waf_config.endpoint = custom_endpoint if custom_endpoint else f"wafopenapi.{region}.aliyuncs.com"
-        self.waf_client = WafOpenapi20211001Client(waf_config)
-        cas_config = copy.deepcopy(auth_config)
-        cas_config.endpoint = custom_endpoint if custom_endpoint else "cas.aliyuncs.com"
-        self.cas_client = Cas20200407Client(cas_config)
-        rds_config = copy.deepcopy(auth_config)
-        rds_config.endpoint = custom_endpoint if custom_endpoint else "rds.aliyuncs.com"
-        self.rds_client = Rds20140815Client(rds_config)
-        polardb_config = copy.deepcopy(auth_config)
-        polardb_config.endpoint = custom_endpoint if custom_endpoint else "polardb.aliyuncs.com"
-        self.polardb_client = PolarDB20170801Client(polardb_config)
-        kvs_config = copy.deepcopy(auth_config)
-        kvs_config.endpoint = custom_endpoint if custom_endpoint else "r-kvstore.aliyuncs.com"
-        self.kvs_client = R_kvstore20150101Client(kvs_config)
-        oss_config = copy.deepcopy(auth_config)
-        oss_config.endpoint = custom_endpoint if custom_endpoint else f"oss-{region}.aliyuncs.com"
-        self.oss_client = Oss20190517Client(oss_config)
-        dds_config = copy.deepcopy(auth_config)
-        dds_config.endpoint = custom_endpoint if custom_endpoint else "mongodb.aliyuncs.com"
-        self.dds_client = Dds20151201Client(dds_config)
-        kafka_config = copy.deepcopy(auth_config)
-        kafka_config.endpoint = custom_endpoint if custom_endpoint else f"alikafka.{region}.aliyuncs.com"
-        self.kafka_client = alikafka20190916Client(kafka_config)
-        slb_config = copy.deepcopy(auth_config)
-        slb_config.endpoint = custom_endpoint if custom_endpoint else f"slb.{region}.aliyuncs.com"
-        self.slb_client = Slb20140515Client(slb_config)
-        cs_config = copy.deepcopy(auth_config)
-        cs_config.endpoint = custom_endpoint if custom_endpoint else f"cs.{region}.aliyuncs.com"
-        self.cs_client = CS20151215Client(cs_config)
-        vpc_config = copy.deepcopy(auth_config)
-        vpc_config.endpoint = custom_endpoint if custom_endpoint else "vpc.aliyuncs.com"
-        self.vpc_client = Vpc20160428Client(vpc_config)
-        mse_config = copy.deepcopy(auth_config)
-        mse_config.endpoint = custom_endpoint if custom_endpoint else f"mse.{region}.aliyuncs.com"
-        self.mse_client = mse20190531Client(mse_config)
-        alb_config = copy.deepcopy(auth_config)
-        alb_config.endpoint = custom_endpoint if custom_endpoint else f"alb.{region}.aliyuncs.com"
-        self.alb_client = Alb20200616Client(alb_config)
-        nas_config = copy.deepcopy(auth_config)
-        nas_config.endpoint = custom_endpoint if custom_endpoint else f"nas.{region}.aliyuncs.com"
-        self.nas_client = NAS20170626Client(nas_config)
+        def service_client(client_type, endpoint):
+            # 每个 SDK 独占配置副本，私有云端点优先。
+            config = copy.deepcopy(auth_config)
+            config.endpoint = custom_endpoint or endpoint.format(region=region)
+            return client_type(config)
+
+        self.domain_client = service_client(Domain20180129Client, "domain.aliyuncs.com")
+        self.dns_client = service_client(Alidns20150109Client, "alidns.{region}.aliyuncs.com")
+        self.cdn_client = service_client(Cdn20180510Client, "cdn.aliyuncs.com")
+        self.waf_client = service_client(WafOpenapi20211001Client, "wafopenapi.{region}.aliyuncs.com")
+        self.cas_client = service_client(Cas20200407Client, "cas.aliyuncs.com")
+        self.rds_client = service_client(Rds20140815Client, "rds.aliyuncs.com")
+        self.polardb_client = service_client(PolarDB20170801Client, "polardb.aliyuncs.com")
+        self.kvs_client = service_client(R_kvstore20150101Client, "r-kvstore.aliyuncs.com")
+        self.oss_client = service_client(Oss20190517Client, "oss-{region}.aliyuncs.com")
+        self.dds_client = service_client(Dds20151201Client, "mongodb.aliyuncs.com")
+        self.kafka_client = service_client(alikafka20190916Client, "alikafka.{region}.aliyuncs.com")
+        self.slb_client = service_client(Slb20140515Client, "slb.{region}.aliyuncs.com")
+        self.cs_client = service_client(CS20151215Client, "cs.{region}.aliyuncs.com")
+        self.vpc_client = service_client(Vpc20160428Client, "vpc.aliyuncs.com")
+        self.mse_client = service_client(mse20190531Client, "mse.{region}.aliyuncs.com")
+        self.alb_client = service_client(Alb20200616Client, "alb.{region}.aliyuncs.com")
+        self.nas_client = service_client(NAS20170626Client, "nas.{region}.aliyuncs.com")
 
     def __call__(self, *args, **kwargs):
         return getattr(self, self.name, self._non_function)(*args, **kwargs)
@@ -1119,25 +1137,20 @@ class Aliyun(object):
         """
         查询RDS实例列表(mysql)
         """
-        describe_db_instances_request = rds_20140815_models.DescribeDBInstancesRequest()
+        request = rds_20140815_models.DescribeDBInstancesRequest()
         runtime = util_models.RuntimeOptions()
         engine = kwargs.get("engine")
         if engine:
-            describe_db_instances_request.engine = engine
-        describe_db_instances_request.region_id = self.RegionId
-        describe_db_instances_request.page_number = 1
-        describe_db_instances_request.page_size = 100
-        describe_db_instances_request.instance_level = 1
-        rds_instances = []
+            request.engine = engine
+        request.region_id = self.RegionId
+        request.page_number = 1
+        request.page_size = 100
+        request.instance_level = 1
         try:
-            while True:
-                resp = self.rds_client.describe_dbinstances_with_options(describe_db_instances_request, runtime)
-                result = TeaCore.to_map(resp.body)
-                db_instances = result.get("Items", {}).get("DBInstance", [])
-                if not db_instances:
-                    break
-                rds_instances.extend(db_instances)
-                describe_db_instances_request.page_number += 1
+            rds_instances = _list_pages(
+                request, runtime, self.rds_client.describe_dbinstances_with_options,
+                lambda result: result.get("Items", {}).get("DBInstance", []),
+            )
             self._attach_rds_tags(rds_instances)
             self._overlay_service_tags(rds_instances, "rds", "DBInstanceId")
             return {"result": True, "data": rds_instances}
@@ -1153,21 +1166,16 @@ class Aliyun(object):
 
     def list_polardb(self):
         """查询 PolarDB 集群列表。不传 DBType，一次收下 MySQL / PostgreSQL / Oracle 兼容集群。"""
-        describe_db_clusters_request = polardb_20170801_models.DescribeDBClustersRequest()
+        request = polardb_20170801_models.DescribeDBClustersRequest()
         runtime = util_models.RuntimeOptions()
-        describe_db_clusters_request.region_id = self.RegionId
-        describe_db_clusters_request.page_number = 1
-        describe_db_clusters_request.page_size = 100
-        clusters = []
+        request.region_id = self.RegionId
+        request.page_number = 1
+        request.page_size = 100
         try:
-            while True:
-                resp = self.polardb_client.describe_dbclusters_with_options(describe_db_clusters_request, runtime)
-                result = TeaCore.to_map(resp.body) or {}
-                page = (result.get("Items") or {}).get("DBCluster") or []
-                if not page:
-                    break
-                clusters.extend(page)
-                describe_db_clusters_request.page_number += 1
+            clusters = _list_pages(
+                request, runtime, self.polardb_client.describe_dbclusters_with_options,
+                lambda result: ((result or {}).get("Items") or {}).get("DBCluster") or [],
+            )
             return {"result": True, "data": clusters}
         except Exception as e:
             logger.exception(
@@ -1183,21 +1191,16 @@ class Aliyun(object):
         """
         查询redis实例列表
         """
-        describe_instances_request = r_kvstore_20150101_models.DescribeInstancesRequest()
+        request = r_kvstore_20150101_models.DescribeInstancesRequest()
         runtime = util_models.RuntimeOptions()
-        describe_instances_request.region_id = self.RegionId
-        describe_instances_request.page_number = 1
-        describe_instances_request.page_size = 100
-        redis_instances = []
+        request.region_id = self.RegionId
+        request.page_number = 1
+        request.page_size = 100
         try:
-            while True:
-                resp = self.kvs_client.describe_instances_with_options(describe_instances_request, runtime)
-                result = TeaCore.to_map(resp.body)
-                instances = result.get("Instances", {}).get("KVStoreInstance", [])
-                if not instances:
-                    break
-                redis_instances.extend(instances)
-                describe_instances_request.page_number += 1
+            redis_instances = _list_pages(
+                request, runtime, self.kvs_client.describe_instances_with_options,
+                lambda result: result.get("Instances", {}).get("KVStoreInstance", []),
+            )
             self._overlay_service_tags(redis_instances, "redis", "InstanceId")
             return {"result": True, "data": redis_instances}
         except Exception as e:
@@ -1215,29 +1218,24 @@ class Aliyun(object):
         查询mongodb实例列表
         """
 
-        describe_db_instances_request = dds_20151201_models.DescribeDBInstancesRequest()
+        request = dds_20151201_models.DescribeDBInstancesRequest()
         runtime = util_models.RuntimeOptions()
-        describe_db_instances_request.region_id = self.RegionId
+        request.region_id = self.RegionId
 
-        describe_db_instances_request.engine = "MongoDB"
-        """sharding：分片集群实例。
-replicate：默认值，副本集实例和单节点实例。
-serverless"""
+        request.engine = "MongoDB"
+        # 分片集群、副本集或单节点、Serverless 分别从第一页开始。
         db_instance_types = ["sharding", "replicate", "serverless"]
         mongodb_instances = []
         try:
             for inst_type in db_instance_types:
-                describe_db_instances_request.dbinstance_type = inst_type
-                describe_db_instances_request.page_number = 1
-                describe_db_instances_request.page_size = 100
-                while True:
-                    resp = self.dds_client.describe_dbinstances_with_options(describe_db_instances_request, runtime)
-                    result = TeaCore.to_map(resp.body)
-                    instances = result.get("DBInstances", {}).get("DBInstance", [])
-                    if not instances:
-                        break
-                    mongodb_instances.extend(instances)
-                    describe_db_instances_request.page_number += 1
+                request.dbinstance_type = inst_type
+                request.page_number = 1
+                request.page_size = 100
+                page_rows = _list_pages(
+                    request, runtime, self.dds_client.describe_dbinstances_with_options,
+                    lambda result: result.get("DBInstances", {}).get("DBInstance", []),
+                )
+                mongodb_instances.extend(page_rows)
             self._overlay_service_tags(mongodb_instances, "mongodb", "DBInstanceId")
             return {"result": True, "data": mongodb_instances}
         except Exception as e:
@@ -1427,24 +1425,17 @@ serverless"""
         """
         查询SLB实例列表
         """
-        describe_load_balancers_request = slb_20140515_models.DescribeLoadBalancersRequest()
+        request = slb_20140515_models.DescribeLoadBalancersRequest()
         runtime = util_models.RuntimeOptions()
-        describe_load_balancers_request.region_id = self.RegionId
-        describe_load_balancers_request.page_number = 1
-        describe_load_balancers_request.page_size = 100
-        clb_instances = []
+        request.region_id = self.RegionId
+        request.page_number = 1
+        request.page_size = 100
         try:
-            while True:
-                resp = self.slb_client.describe_load_balancers_with_options(describe_load_balancers_request, runtime)
-                result = TeaCore.to_map(resp.body)
-                instances = result.get("LoadBalancers", {}).get("LoadBalancer", [])
-                if not instances:
-                    break
-                clb_instances.extend(instances)
-                total = result.get("TotalCount", 0)
-                if total <= describe_load_balancers_request.page_number * describe_load_balancers_request.page_size:
-                    break
-                describe_load_balancers_request.page_number += 1
+            clb_instances = _list_pages(
+                request, runtime, self.slb_client.describe_load_balancers_with_options,
+                lambda result: result.get("LoadBalancers", {}).get("LoadBalancer", []),
+                use_total=True,
+            )
             self._overlay_service_tags(clb_instances, "clb", "LoadBalancerId")
             return {"result": True, "data": clb_instances}
         except Exception as e:
@@ -1494,24 +1485,17 @@ serverless"""
         """
         查询EIP列表
         """
-        describe_eip_addresses_request = vpc_20160428_models.DescribeEipAddressesRequest()
+        request = vpc_20160428_models.DescribeEipAddressesRequest()
         runtime = util_models.RuntimeOptions()
-        describe_eip_addresses_request.region_id = self.RegionId
-        describe_eip_addresses_request.page_number = 1
-        describe_eip_addresses_request.page_size = 100
-        eips = []
+        request.region_id = self.RegionId
+        request.page_number = 1
+        request.page_size = 100
         try:
-            while True:
-                resp = self.vpc_client.describe_eip_addresses_with_options(describe_eip_addresses_request, runtime)
-                result = TeaCore.to_map(resp.body)
-                eip_addresses = result.get("EipAddresses", {}).get("EipAddress", [])
-                if not eip_addresses:
-                    break
-                eips.extend(eip_addresses)
-                total = result.get("TotalCount", 0)
-                if total <= describe_eip_addresses_request.page_number * describe_eip_addresses_request.page_size:
-                    break
-                describe_eip_addresses_request.page_number += 1
+            eips = _list_pages(
+                request, runtime, self.vpc_client.describe_eip_addresses_with_options,
+                lambda result: result.get("EipAddresses", {}).get("EipAddress", []),
+                use_total=True,
+            )
             return {"result": True, "data": eips}
         except Exception as e:
             logger.exception(
@@ -1719,24 +1703,17 @@ serverless"""
 
     def list_nas(self, **kwargs):
         """查询查询文件系统信息"""
-        describe_file_systems_request = nas20170626_models.DescribeFileSystemsRequest()
+        request = nas20170626_models.DescribeFileSystemsRequest()
         runtime = util_models.RuntimeOptions()
-        describe_file_systems_request.region_id = self.RegionId
-        describe_file_systems_request.page_number = 1
-        describe_file_systems_request.page_size = 100
-        nas_instances = []
+        request.region_id = self.RegionId
+        request.page_number = 1
+        request.page_size = 100
         try:
-            while True:
-                resp = self.nas_client.describe_file_systems_with_options(describe_file_systems_request, runtime)
-                result = TeaCore.to_map(resp.body)
-                instances = result.get("FileSystems", {}).get("FileSystem", [])
-                if not instances:
-                    break
-                nas_instances.extend(instances)
-                total = result.get("TotalCount", 0)
-                if total <= describe_file_systems_request.page_number * describe_file_systems_request.page_size:
-                    break
-                describe_file_systems_request.page_number += 1
+            nas_instances = _list_pages(
+                request, runtime, self.nas_client.describe_file_systems_with_options,
+                lambda result: result.get("FileSystems", {}).get("FileSystem", []),
+                use_total=True,
+            )
             return {"result": True, "data": nas_instances}
         except Exception as e:
             logger.exception(
@@ -1883,67 +1860,11 @@ serverless"""
 
     @staticmethod
     def format_aliyun_mysql(data_list):
-        result = []
-        for data in data_list:
-            zone_slave = ",".join([data[i] for i in data if i.startswith("ZoneIdSlave")])
-            result.append(
-                {
-                    "resource_name": data.get("DBInstanceDescription"),
-                    "resource_id": data.get("DBInstanceId"),
-                    "region": data.get("RegionId"),
-                    "zone": data.get("ZoneId"),
-                    "zone_slave": zone_slave,
-                    "engine": data.get("Engine"),
-                    "version": data.get("EngineVersion"),
-                    "type": data.get("DBInstanceType"),
-                    "status": data.get("DBInstanceStatus"),
-                    "class": data.get("DBInstanceClass"),
-                    "storage_type": data.get("DBInstanceStorageType"),
-                    "network_type": data.get("InstanceNetworkType"),
-                    "net_type": data.get("DBInstanceNetType"),
-                    "connection_mode": data.get("ConnectionMode"),
-                    "lock_mode": data.get("LockMode"),
-                    "cpu": data.get("DBInstanceCPU"),
-                    "memory_mb": data.get("DBInstanceMemory"),
-                    "charge_type": data.get("PayType"),
-                    "create_time": utc_to_dts(data.get("CreateTime")),
-                    "expire_time": utc_to_dts(data.get("ExpireTime")),
-                }
-            )
-            _put_aliyun_tag(result[-1], data)
-        return result
+        return _format_rds(data_list, missing=None)
 
     @staticmethod
     def format_aliyun_pgsql(data_list):
-        result = []
-        for data in data_list:
-            zone_slave = ",".join([data[i] for i in data if i.startswith("ZoneIdSlave")])
-            result.append(
-                {
-                    "resource_name": data.get("DBInstanceDescription"),
-                    "resource_id": data.get("DBInstanceId"),
-                    "region": data.get("RegionId"),
-                    "zone": data.get("ZoneId"),
-                    "zone_slave": zone_slave,
-                    "engine": data.get("Engine"),
-                    "version": data.get("EngineVersion"),
-                    "type": data.get("DBInstanceType"),
-                    "status": data.get("DBInstanceStatus"),
-                    "class": data.get("DBInstanceClass"),
-                    "storage_type": data.get("DBInstanceStorageType"),
-                    "network_type": data.get("InstanceNetworkType"),
-                    "net_type": data.get("DBInstanceNetType"),
-                    "connection_mode": data.get("ConnectionMode"),
-                    "lock_mode": data.get("LockMode"),
-                    "cpu": data.get("DBInstanceCPU", ""),
-                    "memory_mb": data.get("DBInstanceMemory"),
-                    "charge_type": data.get("PayType", ""),
-                    "create_time": utc_to_dts(data.get("CreateTime")),
-                    "expire_time": utc_to_dts(data.get("ExpireTime")),
-                }
-            )
-            _put_aliyun_tag(result[-1], data)
-        return result
+        return _format_rds(data_list, missing="")
 
     @staticmethod
     def format_aliyun_polardb(data_list):
