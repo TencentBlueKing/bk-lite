@@ -184,59 +184,194 @@ def _ascii_word_char(char: str) -> bool:
     return bool(char) and char.isascii() and (char.isalnum() or char == "_")
 
 
-def _classify_ere_side(text: str, index: int, *, previous: bool) -> str:
-    """判断 ``\\b`` / ``\\B`` 一侧是单词、非单词，还是无法静态判断。"""
-    if previous:
-        if index < 0:
-            return "patstart"
+_ASCII_WORD_CODES = {ord(char) for char in "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_"}
+_ASCII_SPACE_CODES = {ord(char) for char in " \t\n\r\f\v"}
+_NON_ASCII_NONWORD = 128
+
+
+def _class_close_from_open(text: str, start: int) -> int | None:
+    index = start + 1
+    if index < len(text) and text[index] == "^":
+        index += 1
+    first = True
+    while index < len(text):
         char = text[index]
-        if index >= 1 and text[index - 1] == "\\":
-            escape = char
-            if escape in {"w", "d"}:
-                return "word"
-            if escape in {"W", "D", "s", "S"}:
-                return "nonword"
-            if escape in {"A"}:
-                return "anchor"
-            if escape in {"Z"}:
-                return "end"
-            if escape in _LITERAL_ESCAPES:
-                lit = _LITERAL_ESCAPES[escape]
-                return "word" if _ascii_word_char(lit) else "nonword"
-            if escape in _ERE_SPECIAL or not escape.isalnum():
-                return "word" if _ascii_word_char(escape) else "nonword"
+        if char == "]" and not first:
+            return index
+        first = False
+        if char == "\\" and index + 1 < len(text):
+            index += 2
+            continue
+        index += 1
+    return None
+
+
+def _class_open_ending_at(text: str, close_index: int) -> int | None:
+    index = 0
+    while index <= close_index:
+        if text[index] == "\\":
+            index += 2
+            continue
+        if text[index] == "[":
+            close = _class_close_from_open(text, index)
+            if close == close_index:
+                return index
+            if close is None:
+                return None
+            index = close + 1
+            continue
+        index += 1
+    return None
+
+
+def _add_class_code(members: set[int], char: str) -> None:
+    code = ord(char)
+    members.add(code if code < 128 else _NON_ASCII_NONWORD)
+
+
+def _class_escape_codes(escape: str) -> set[int] | None:
+    if escape == "d":
+        return set(range(ord("0"), ord("9") + 1))
+    if escape == "w":
+        return set(_ASCII_WORD_CODES)
+    if escape == "s":
+        return set(_ASCII_SPACE_CODES)
+    if escape in _LITERAL_ESCAPES:
+        codes: set[int] = set()
+        _add_class_code(codes, _LITERAL_ESCAPES[escape])
+        return codes
+    if escape.isalnum():
+        return None
+    codes = set()
+    _add_class_code(codes, escape)
+    return codes
+
+
+def _classify_ere_class(text: str, start: int) -> str:
+    """字符类若只匹配单词或只匹配非单词，边界可以按该类判断。"""
+    if start >= len(text) or text[start] != "[":
+        return "unknown"
+    index = start + 1
+    negate = text.startswith("^", index)
+    if negate:
+        index += 1
+    members: set[int] = set()
+    first = True
+    while index < len(text):
+        char = text[index]
+        if char == "]" and not first:
+            break
+        first = False
+        if char == "[" and text[index + 1 : index + 2] in {":", ".", "="}:
             return "unknown"
-        if char == "^":
+        if char == "\\" and index + 1 < len(text):
+            codes = _class_escape_codes(text[index + 1])
+            if codes is None:
+                return "unknown"
+            next_index = index + 2
+        else:
+            codes = set()
+            _add_class_code(codes, char)
+            next_index = index + 1
+        if next_index + 1 < len(text) and text[next_index] == "-" and text[next_index + 1] != "]":
+            high_index = next_index + 1
+            if text[high_index] == "\\" and high_index + 1 < len(text):
+                high_codes = _class_escape_codes(text[high_index + 1])
+                if high_codes is None or len(high_codes) != 1:
+                    return "unknown"
+                high = next(iter(high_codes))
+                after_high = high_index + 2
+            else:
+                high_codes = set()
+                _add_class_code(high_codes, text[high_index])
+                high = next(iter(high_codes))
+                after_high = high_index + 1
+            low = next(iter(codes)) if len(codes) == 1 else None
+            if low is None or low >= 128 or high >= 128 or low > high:
+                return "unknown"
+            members.update(range(low, high + 1))
+            index = after_high
+            continue
+        members.update(codes)
+        index = next_index
+    else:
+        return "unknown"
+    matched = (set(range(128)) | {_NON_ASCII_NONWORD}) - members if negate else members
+    if not matched:
+        return "unknown"
+    flags = {_ascii_word_char(chr(code)) if code < 128 else False for code in matched}
+    if flags == {True}:
+        return "word"
+    if flags == {False}:
+        return "nonword"
+    return "unknown"
+
+
+def _classify_ere_escape(escape: str, *, previous: bool) -> str:
+    if escape in {"w", "d"}:
+        return "word"
+    if escape in {"W", "D", "s", "S"}:
+        return "nonword"
+    if previous:
+        if escape == "A":
             return "anchor"
-        if char in "(|":
-            return "altstart"
-        if char in "$)":
+        if escape == "Z":
             return "end"
-        if char in ".[*+?{":
-            return "unknown"
-        return "word" if _ascii_word_char(char) else "nonword"
+    elif escape in {"A", "Z"}:
+        return "end" if escape == "Z" else "anchor"
+    if escape in _LITERAL_ESCAPES:
+        lit = _LITERAL_ESCAPES[escape]
+        return "word" if _ascii_word_char(lit) else "nonword"
+    if previous:
+        if escape in _ERE_SPECIAL or not escape.isalnum():
+            return "word" if _ascii_word_char(escape) else "nonword"
+        return "unknown"
+    if escape in _ERE_SPECIAL or (escape and not escape.isalnum()):
+        return "word" if _ascii_word_char(escape) else "nonword"
+    return "unknown"
+
+
+def _classify_ere_prev(text: str, index: int) -> str:
+    if index < 0:
+        return "patstart"
+    char = text[index]
+    if char == "]":
+        open_index = _class_open_ending_at(text, index)
+        if open_index is not None:
+            return _classify_ere_class(text, open_index)
+    if index >= 1 and text[index - 1] == "\\":
+        return _classify_ere_escape(char, previous=True)
+    if char == "^":
+        return "anchor"
+    if char in "(|":
+        return "altstart"
+    if char in "$)":
+        return "end"
+    if char in ".[*+?{":
+        return "unknown"
+    return "word" if _ascii_word_char(char) else "nonword"
+
+
+def _classify_ere_next(text: str, index: int) -> str:
     if index >= len(text):
         return "end"
     char = text[index]
+    if char == "[":
+        return _classify_ere_class(text, index)
     if char == "\\":
-        escape = text[index + 1 : index + 2]
-        if escape in {"w", "d"}:
-            return "word"
-        if escape in {"W", "D", "s", "S"}:
-            return "nonword"
-        if escape in {"A", "Z"}:
-            return "end" if escape == "Z" else "anchor"
-        if escape in _LITERAL_ESCAPES:
-            lit = _LITERAL_ESCAPES[escape]
-            return "word" if _ascii_word_char(lit) else "nonword"
-        if escape in _ERE_SPECIAL or (escape and not escape.isalnum()):
-            return "word" if _ascii_word_char(escape) else "nonword"
-        return "unknown"
+        return _classify_ere_escape(text[index + 1 : index + 2], previous=False)
     if char in "$)|":
         return "end"
-    if char in ".^([*+?{":
+    if char in ".^(*+?{":
         return "unknown"
     return "word" if _ascii_word_char(char) else "nonword"
+
+
+def _classify_ere_side(text: str, index: int, *, previous: bool) -> str:
+    """判断 ``\\b`` / ``\\B`` 一侧是单词、非单词，还是无法静态判断。"""
+    if previous:
+        return _classify_ere_prev(text, index)
+    return _classify_ere_next(text, index)
 
 
 def _side_is_word(kind: str) -> bool | None:
@@ -412,7 +547,11 @@ def _classify_alt_last(text: str, start: int, end: int) -> str:
     if text[index] == ".":
         return "unknown"
     if text[index] == "]" and not (index > start and text[index - 1] == "\\"):
-        return "unknown"
+        open_index = _class_open_ending_at(text, index)
+        if open_index is None:
+            return "unknown"
+        kind = _classify_ere_class(text, open_index)
+        return kind if kind in {"word", "nonword"} else "unknown"
     kind = _classify_ere_side(text, index, previous=True)
     if kind in {"word", "nonword"}:
         return kind
