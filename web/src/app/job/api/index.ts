@@ -493,7 +493,7 @@ const useJobApi = () => {
   const getScheduledTaskDetail = async (
     id: number,
     config?: AxiosRequestConfig
-  ): Promise<ScheduledTask> => {
+  ): Promise<ScheduledTask & Partial<ScheduledTaskFormData>> => {
     return await get(`/job_mgmt/api/scheduled_task/${id}/`, config);
   };
 
