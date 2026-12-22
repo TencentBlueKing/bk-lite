@@ -536,6 +536,45 @@ class TestBuildDeepagentNodes:
             result = asyncio.run(wrapper({"messages": input_messages}, config))
         return result
 
+    @pytest.mark.parametrize("receipt", [False, True])
+    @pytest.mark.parametrize(("error", "status"), [("metric is required", "missing_params"), ("maximum context length", "skipped_context_overflow")])
+    def test_skipped_step_emits_one_end_before_followup(self, receipt, error, status):
+        node = ToolsNodes()
+        first, second = "monitor_query_metric_data", "alerts_list_alerts"
+        node.all_tools = [_tool(first), _tool(second)]
+        req = _request(user_message="查看服务指标")
+        plan = {"goal": "查看服务指标", "steps": [{"objective": "查询", "tools": [first]}, {"objective": "告警", "tools": [second]}]}
+        attempts = (1, 2) if status == "missing_params" else (1,)
+        if receipt:
+            failure = {"name": first, "content": json.dumps({"success": False, "error": error}), "status": "success"}
+            options = {"failing_agent_calls": dict.fromkeys(attempts, failure)}
+        else:
+            options = {"raising_agent_calls": {i: ValueError(error) for i in attempts}}
+        with (
+            patch.object(ToolsNodes, "_build_knowledge_retrieve_tool", return_value=None),
+            patch("apps.opspilot.metis.llm.chain.node.adispatch_custom_event", new_callable=AsyncMock) as events,
+        ):
+            self._run_wrapper(node, req, {}, plan_payload=plan, input_messages=[HumanMessage(content=req.user_message)], **options)
+
+        steps = [call.args[1] for call in events.await_args_list if call.args[0] == "planned_execution_step"]
+        assert [(event["phase"], event["step_index"], event["total_steps"]) for event in steps] == [
+            ("start", 1, 2),
+            ("end", 1, 2),
+            ("start", 2, 2),
+            ("end", 2, 2),
+        ]
+        assert steps[1] == {
+            "phase": "end",
+            "step_index": 1,
+            "total_steps": 2,
+            "objective": "查询",
+            "tools": [first],
+            "tools_invoked": [first] if receipt else [],
+            "status": status,
+        }
+        assert steps[3]["objective"] == "告警"
+        assert "status" not in steps[3]
+
     def test_unattended_planned_execution_exposes_no_choice_and_instructs_agent(self):
         node = ToolsNodes()
         node.all_tools = [_tool("alerts_list_alerts")]

@@ -4,6 +4,7 @@ import json
 import re
 import uuid
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import parse_qs, urlparse
@@ -3274,28 +3275,6 @@ class ToolsNodes(
                     additional_kwargs={"opspilot_planned_execution": True},
                 )
 
-            def _step_end_payload(
-                *,
-                step_index: int,
-                total_steps: int,
-                objective: str,
-                planned_tools: list,
-                step_messages: List[BaseMessage] | None = None,
-                status: str | None = None,
-                error: str | None = None,
-                reused: bool = False,
-            ) -> dict:
-                return build_planned_step_end_payload(
-                    step_index=step_index,
-                    total_steps=total_steps,
-                    objective=objective,
-                    planned_tools=planned_tools,
-                    step_messages=step_messages,
-                    status=status,
-                    error=error,
-                    reused=reused,
-                )
-
             def _without_substitute_plan_text(messages: List[BaseMessage]) -> List[BaseMessage]:
                 return [message for message in messages if not is_substitute_plan_message(message)]
 
@@ -3562,6 +3541,52 @@ class ToolsNodes(
                     step_finished = False
                     replanned = False
 
+                    # 重规划可能改变总步数，结束事件沿用本步开始时的编号和总数。
+                    step_end_payload = partial(
+                        build_planned_step_end_payload,
+                        step_index=step_index,
+                        total_steps=total_steps,
+                        objective=step.objective,
+                        planned_tools=step.tools,
+                    )
+
+                    async def _emit_step_end(messages, *, status=None, error=None, reused=False, build=step_end_payload):
+                        payload = build(step_messages=messages, status=status, error=error, reused=reused)
+                        await _emit_step_boundary("planned_execution_step", payload)
+
+                    async def _skip_step(step, messages, status, result):
+                        nonlocal agent_state, step_finished
+                        completed_steps.append(CompletedExecutionStep(objective=step.objective, result=result))
+                        await _emit_step_end(messages, status=status)
+                        agent_state = _compact_agent_state_with_summaries(overflow=status == "skipped_context_overflow")
+                        step_finished = True
+
+                    async def _handle_missing_params(step, messages, *, result=None):
+                        nonlocal missing_params_nudged, agent_state, step_payload
+                        if missing_params_nudged:
+                            logger.warning(
+                                MISSING_PARAMS_ABORT_LOG,
+                                *_missing_params_log_args(step.objective, missing_params_thread_id),
+                            )
+                            if result is not None:
+                                _collect_output_messages(_without_substitute_plan_text(messages))
+                            await _skip_step(step, messages, "missing_params", "缺少必要查询参数，已停止替代排查。")
+                            return
+
+                        missing_params_nudged = True
+                        logger.debug(
+                            MISSING_PARAMS_NUDGE_LOG,
+                            *_missing_params_log_args(step.objective, missing_params_thread_id),
+                        )
+                        # 异常分支没有新的代理状态；收到工具回执时，重试需带上本次历史。
+                        if result is not None:
+                            agent_state = result
+                        hint = MISSING_PARAMS_CHOICE_HINT if can_ask else auto_instruction
+                        step_payload = {
+                            **agent_state,
+                            "messages": list(agent_state.get("messages") or []) + [_internal_message(hint)],
+                        }
+
                     async def _plan_after_result(candidates, failure: str = ""):
                         nonlocal target_operation
                         candidate_plan = await planner.plan(
@@ -3602,18 +3627,7 @@ class ToolsNodes(
                                 result=_step_summary(extra_messages or []) or failure_text[:400],
                             )
                         )
-                        await _emit_step_boundary(
-                            "planned_execution_step",
-                            _step_end_payload(
-                                step_index=step_index,
-                                total_steps=total_steps,
-                                objective=step.objective,
-                                planned_tools=list(step.tools),
-                                step_messages=extra_messages or [],
-                                status="failed",
-                                error=failure_text[:800],
-                            ),
-                        )
+                        await _emit_step_end(extra_messages or [], status="failed", error=failure_text[:800])
                         total_steps = len(completed_steps) + len(pending_steps)
                         await _emit_planned_execution_status(
                             "planned",
@@ -3638,18 +3652,7 @@ class ToolsNodes(
                             )
                         )
                         abort_status, abort_error = planned_step_abort(failure_text)
-                        await _emit_step_boundary(
-                            "planned_execution_step",
-                            _step_end_payload(
-                                step_index=step_index,
-                                total_steps=total_steps,
-                                objective=step.objective,
-                                planned_tools=list(step.tools),
-                                step_messages=extra_messages or [],
-                                status=abort_status,
-                                error=abort_error,
-                            ),
-                        )
+                        await _emit_step_end(extra_messages or [], status=abort_status, error=abort_error)
                         agent_state = _compact_agent_state_with_summaries(overflow=False)
                         pending_steps.clear()
                         step_finished = True
@@ -3660,18 +3663,7 @@ class ToolsNodes(
                         return f"已有作业号 #{task_id}。本轮未生成新的脚本确认卡。" if task_id else "本轮未收到脚本确认卡回执，没有提交新的作业。"
 
                     async def _end_step_with_notice(messages, notice):
-                        await _emit_step_boundary(
-                            "planned_execution_step",
-                            _step_end_payload(
-                                step_index=step_index,
-                                total_steps=total_steps,
-                                objective=step.objective,
-                                planned_tools=step.tools,
-                                step_messages=messages,
-                                status="failed",
-                                error=notice,
-                            ),
-                        )
+                        await _emit_step_end(messages, status="failed", error=notice)
                         self._set_planned_final_text(graph_request, notice)
                         return {
                             "messages": self._select_visible_planned_messages(
@@ -3763,62 +3755,10 @@ class ToolsNodes(
                                     "DeepAgent 步骤因上下文窗口不足失败，跳过当前步并继续后续步骤: %s",
                                     failure,
                                 )
-                                completed_steps.append(
-                                    CompletedExecutionStep(
-                                        objective=step.objective,
-                                        result="本步骤因模型上下文窗口不足未能执行。",
-                                    )
-                                )
-                                await _emit_step_boundary(
-                                    "planned_execution_step",
-                                    _step_end_payload(
-                                        step_index=step_index,
-                                        total_steps=total_steps,
-                                        objective=step.objective,
-                                        planned_tools=list(step.tools),
-                                        step_messages=[],
-                                        status="skipped_context_overflow",
-                                    ),
-                                )
-                                agent_state = _compact_agent_state_with_summaries(overflow=True)
-                                step_finished = True
+                                await _skip_step(step, [], "skipped_context_overflow", "本步骤因模型上下文窗口不足未能执行。")
                                 break
                             if is_missing_tool_params_failure(failure):
-                                if missing_params_nudged:
-                                    logger.warning(
-                                        MISSING_PARAMS_ABORT_LOG,
-                                        *_missing_params_log_args(step.objective, missing_params_thread_id),
-                                    )
-                                    completed_steps.append(
-                                        CompletedExecutionStep(
-                                            objective=step.objective,
-                                            result="缺少必要查询参数，已停止替代排查。",
-                                        )
-                                    )
-                                    await _emit_step_boundary(
-                                        "planned_execution_step",
-                                        _step_end_payload(
-                                            step_index=step_index,
-                                            total_steps=total_steps,
-                                            objective=step.objective,
-                                            planned_tools=list(step.tools),
-                                            step_messages=[],
-                                            status="missing_params",
-                                        ),
-                                    )
-                                    agent_state = _compact_agent_state_with_summaries(overflow=False)
-                                    step_finished = True
-                                    break
-                                missing_params_nudged = True
-                                logger.debug(
-                                    MISSING_PARAMS_NUDGE_LOG,
-                                    *_missing_params_log_args(step.objective, missing_params_thread_id),
-                                )
-                                step_payload = {
-                                    **agent_state,
-                                    "messages": list(agent_state.get("messages") or [])
-                                    + [_internal_message(auto_instruction if not can_ask else MISSING_PARAMS_CHOICE_HINT)],
-                                }
+                                await _handle_missing_params(step, [])
                                 continue
                             if is_non_replanable_tool_failure(failure):
                                 await _abort_unrecoverable_step(failure)
@@ -3868,17 +3808,7 @@ class ToolsNodes(
                                     result="已向用户发出选择，本轮结束。",
                                 )
                             )
-                            await _emit_step_boundary(
-                                "planned_execution_step",
-                                _step_end_payload(
-                                    step_index=step_index,
-                                    total_steps=total_steps,
-                                    objective=step.objective,
-                                    planned_tools=list(step.tools),
-                                    step_messages=step_messages,
-                                    status="awaiting_user_choice",
-                                ),
-                            )
+                            await _emit_step_end(step_messages, status="awaiting_user_choice")
                             step_finished = True
                             break
                         if deep_config["configurable"]["_opspilot_recover_reference"]:
@@ -3953,43 +3883,7 @@ class ToolsNodes(
                                 return await _end_step_with_notice(step_messages, notice)
                         step_receipts = latest_tool_receipts(step_messages)
                         if not published_attachment and step_has_unasked_missing_params([receipt for _, receipt in step_receipts]):
-                            if missing_params_nudged:
-                                logger.warning(
-                                    MISSING_PARAMS_ABORT_LOG,
-                                    *_missing_params_log_args(step.objective, missing_params_thread_id),
-                                )
-                                _collect_output_messages(_without_substitute_plan_text(step_messages))
-                                completed_steps.append(
-                                    CompletedExecutionStep(
-                                        objective=step.objective,
-                                        result="缺少必要查询参数，已停止替代排查。",
-                                    )
-                                )
-                                await _emit_step_boundary(
-                                    "planned_execution_step",
-                                    _step_end_payload(
-                                        step_index=step_index,
-                                        total_steps=total_steps,
-                                        objective=step.objective,
-                                        planned_tools=list(step.tools),
-                                        step_messages=step_messages,
-                                        status="missing_params",
-                                    ),
-                                )
-                                agent_state = _compact_agent_state_with_summaries(overflow=False)
-                                step_finished = True
-                                break
-                            missing_params_nudged = True
-                            logger.debug(
-                                MISSING_PARAMS_NUDGE_LOG,
-                                *_missing_params_log_args(step.objective, missing_params_thread_id),
-                            )
-                            agent_state = step_result
-                            step_payload = {
-                                **agent_state,
-                                "messages": list(agent_state.get("messages") or [])
-                                + [_internal_message(auto_instruction if not can_ask else MISSING_PARAMS_CHOICE_HINT)],
-                            }
+                            await _handle_missing_params(step, step_messages, result=step_result)
                             continue
                         if ppt_authoring and ppt_run is not None:
                             exported, page_count = await asyncio.to_thread(inspect_ppt_run, ppt_run, sandbox=python_sandbox)
@@ -4043,18 +3937,7 @@ class ToolsNodes(
                                 _collect_output_messages(step_messages + [AIMessage(content=notice)])
                                 completed_steps.append(CompletedExecutionStep(objective=step.objective, result=notice))
                                 pending_steps.clear()
-                                await _emit_step_boundary(
-                                    "planned_execution_step",
-                                    _step_end_payload(
-                                        step_index=step_index,
-                                        total_steps=total_steps,
-                                        objective=step.objective,
-                                        planned_tools=list(step.tools),
-                                        step_messages=step_messages,
-                                        status="failed",
-                                        error=notice,
-                                    ),
-                                )
+                                await _emit_step_end(step_messages, status="failed", error=notice)
                                 step_finished = True
                                 break
                         artifact_ready = published_attachment or getattr(graph_request, "_ppt_export_ready", False)
@@ -4078,17 +3961,7 @@ class ToolsNodes(
                             pending_steps.clear()
                             choice_stopped = True
                             agent_state = step_result
-                            await _emit_step_boundary(
-                                "planned_execution_step",
-                                _step_end_payload(
-                                    step_index=step_index,
-                                    total_steps=total_steps,
-                                    objective=step.objective,
-                                    planned_tools=list(step.tools),
-                                    step_messages=step_messages,
-                                    status=f"limited_{limit_kind}",
-                                ),
-                            )
+                            await _emit_step_end(step_messages, status=f"limited_{limit_kind}")
                             step_finished = True
                             break
 
@@ -4127,17 +4000,7 @@ class ToolsNodes(
                             )
                             pending_steps = remaining_steps
                             agent_state = _compact_agent_state_with_summaries(overflow=False)
-                            await _emit_step_boundary(
-                                "planned_execution_step",
-                                _step_end_payload(
-                                    step_index=step_index,
-                                    total_steps=total_steps,
-                                    objective=step.objective,
-                                    planned_tools=list(step.tools),
-                                    step_messages=step_messages,
-                                    status="target_unresolved",
-                                ),
-                            )
+                            await _emit_step_end(step_messages, status="target_unresolved")
                             step_finished = True
                             break
                         if failure:
@@ -4149,25 +4012,7 @@ class ToolsNodes(
                                     "DeepAgent 步骤工具结果提示上下文不足，跳过当前步并继续后续步骤: %s",
                                     failure,
                                 )
-                                completed_steps.append(
-                                    CompletedExecutionStep(
-                                        objective=step.objective,
-                                        result="本步骤因模型上下文窗口不足未能完成。",
-                                    )
-                                )
-                                await _emit_step_boundary(
-                                    "planned_execution_step",
-                                    _step_end_payload(
-                                        step_index=step_index,
-                                        total_steps=total_steps,
-                                        objective=step.objective,
-                                        planned_tools=list(step.tools),
-                                        step_messages=step_messages,
-                                        status="skipped_context_overflow",
-                                    ),
-                                )
-                                agent_state = _compact_agent_state_with_summaries(overflow=True)
-                                step_finished = True
+                                await _skip_step(step, step_messages, "skipped_context_overflow", "本步骤因模型上下文窗口不足未能完成。")
                                 break
                             if unrecoverable_failure or is_non_replanable_tool_failure(failure):
                                 _collect_output_messages(step_messages)
@@ -4292,17 +4137,7 @@ class ToolsNodes(
                         )
                         # 步间只保留摘要，避免巨型 diagnose/logs 结果拖垮后续步与最终总结。
                         agent_state = _compact_agent_state_with_summaries(overflow=False)
-                        await _emit_step_boundary(
-                            "planned_execution_step",
-                            _step_end_payload(
-                                step_index=step_index,
-                                total_steps=total_steps,
-                                objective=step.objective,
-                                planned_tools=list(step.tools),
-                                step_messages=step_messages,
-                                reused=reused,
-                            ),
-                        )
+                        await _emit_step_end(step_messages, reused=reused)
                         if lookup_results and not pending_steps:
                             lookup_keys = {
                                 tool_receipt_fingerprint(args, receipt)
