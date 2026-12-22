@@ -1,4 +1,3 @@
-import { CREDENTIAL_LIST } from '@/app/cmdb/constants/asset';
 import dayjs from 'dayjs';
 import { AttrFieldType } from '@/app/cmdb/types/assetManage';
 import {
@@ -441,12 +440,6 @@ export const findGroupNameById = (arr: Array<SubGroupItem>, value: unknown) => {
     }
   }
   return null;
-};
-
-// 根据数组id找出对应名称（多选）
-export const findNameByIds = (list: Array<any>, ids: Array<string>) => {
-  const map = new Map(list.map((i) => [i.id, i.name]));
-  return ids.map((id) => map.get(id)).join('，') || '--';
 };
 
 // 组织改造成联级数据
@@ -1040,34 +1033,6 @@ export const getFieldItem = (config: {
       }
       return config.value || '--';
   }
-};
-
-export const findAndFlattenAttrs = (modelId: string) => {
-  let resultAttrs: AttrFieldType[] = [];
-  function flattenChildren(attrs: AttrFieldType[]) {
-    const flattenedAttrs: any[] = [];
-    attrs.forEach((attr: AttrFieldType) => {
-      const { children, ...rest } = attr;
-      flattenedAttrs.push(rest);
-      if (children?.length) {
-        const nestedAttrs = flattenChildren(children);
-        flattenedAttrs.push(...nestedAttrs);
-      }
-    });
-    return flattenedAttrs;
-  }
-  function searchModel(list: any[]) {
-    for (const item of list) {
-      if (item.model_id === modelId) {
-        resultAttrs = flattenChildren(item.attrs);
-        return;
-      } else if (item.list?.length) {
-        searchModel(item.list);
-      }
-    }
-  }
-  searchModel(CREDENTIAL_LIST);
-  return resultAttrs;
 };
 
 // 用于查节点及其所有父级节点
