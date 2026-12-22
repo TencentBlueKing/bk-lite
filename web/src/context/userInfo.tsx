@@ -13,7 +13,7 @@ import {
   persistUserTeamPreference,
   resolveInitialGroup,
 } from '@/utils/userTeamPreference';
-import { hasModulePrivilege } from '@/app/system-manager/utils/moduleRoles';
+import { hasModulePrivilege } from '@/utils/moduleAccess';
 import { bindConsoleActivity, createConsoleIdleClock } from '@/utils/consoleIdleClock';
 
 const INCLUDE_CHILDREN_COOKIE = 'include_children';

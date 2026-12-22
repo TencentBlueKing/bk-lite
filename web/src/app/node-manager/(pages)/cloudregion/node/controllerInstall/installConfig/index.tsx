@@ -34,7 +34,7 @@ import useCloudId from '@/app/node-manager/hooks/useCloudRegionId';
 import { useInstallWays } from '@/app/node-manager/hooks/node';
 import { useHandleCopy } from '@/app/node-manager/hooks';
 import { useUserInfoContext } from '@/context/userInfo';
-import { hasModulePrivilege } from '@/app/system-manager/utils/moduleRoles';
+import { hasModulePrivilege } from '@/utils/moduleAccess';
 import { useOperableFlatGroups, useOperableGroupTree } from '@/hooks/useOperableGroupTree';
 import { useClientData } from '@/context/client';
 import { getSoldModulePushTargets } from '@/app/node-manager/utils/modulePush';

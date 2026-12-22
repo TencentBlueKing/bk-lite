@@ -29,9 +29,9 @@ import RoleList from './roleList';
 import UserTab from './UserTab';
 import OrganizationTab from './OrganizationTab';
 import type { Role } from '@/app/system-manager/types/application';
+import { MODULE_AUDITOR_ROLE } from '@/utils/moduleAccess';
 import {
   isModuleBuiltinRole,
-  MODULE_AUDITOR_ROLE,
   moduleRoleDescription,
   moduleRoleLabel,
 } from '@/app/system-manager/utils/moduleRoles';

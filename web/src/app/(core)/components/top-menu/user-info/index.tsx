@@ -21,7 +21,7 @@ import { moduleRootPath } from '@/app/(core)/orgScopeRefresh';
 import UserInformation from './userInformation'
 import { clearUserTeamPreference } from '@/utils/userTeamPreference';
 import useApiClient from '@/utils/request';
-import { containsAuthorizedGroup, hasModulePrivilege } from '@/app/system-manager/utils/moduleRoles';
+import { containsAuthorizedGroup, hasModulePrivilege } from '@/utils/moduleAccess';
 import { useOperableGroupTree } from '@/hooks/useOperableGroupTree';
 
 const ORG_SWITCH_REJECTED = new Set(['group_not_selectable', 'invalid_group']);

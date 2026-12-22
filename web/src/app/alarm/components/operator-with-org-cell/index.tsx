@@ -4,7 +4,7 @@ import React, { useContext, useMemo } from 'react';
 import { usePathname } from 'next/navigation';
 import { Tooltip } from 'antd';
 import { UserInfoContext } from '@/context/userInfo';
-import { resolveOperableGroupTree } from '@/app/system-manager/utils/moduleRoles';
+import { resolveOperableGroupTree } from '@/utils/moduleAccess';
 import {
   buildOrganizationPathMap,
   formatAlertOrganizationPath,

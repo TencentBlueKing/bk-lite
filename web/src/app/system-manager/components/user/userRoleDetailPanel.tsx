@@ -11,7 +11,7 @@ import PermissionWrapper from '@/components/permission';
 import { localizePermissionMenus } from '@/app/system-manager/utils/permissionMenuTitles';
 import UserRoleMenuGrid from './userRoleMenuGrid';
 import type { Menu } from '@/app/system-manager/types/application';
-import { MODULE_AUDITOR_ROLE } from '@/app/system-manager/utils/moduleRoles';
+import { MODULE_AUDITOR_ROLE } from '@/utils/moduleAccess';
 import {
   allCheckedKeys,
   canEditSharedRoleMenus,

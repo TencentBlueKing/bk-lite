@@ -26,7 +26,7 @@ import {
   storedMenusToCheckedKeys,
   viewOnlyCheckedKeys,
 } from '@/app/system-manager/utils/roleMenuCheckedKeys';
-import { MODULE_AUDITOR_ROLE } from '@/app/system-manager/utils/moduleRoles';
+import { MODULE_AUDITOR_ROLE } from '@/utils/moduleAccess';
 import type { Menu } from '@/app/system-manager/types/application';
 import { USER_EDIT_DRAWER_WIDTH, USER_ROLE_PREVIEW_WIDTH } from './userDrawerVisual';
 
