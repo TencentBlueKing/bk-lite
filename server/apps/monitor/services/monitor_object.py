@@ -16,6 +16,7 @@ from apps.monitor.models.collect_config import CollectConfig
 from apps.monitor.models.monitor_metrics import Metric
 from apps.monitor.models.monitor_object import MonitorInstance, MonitorInstanceOrganization, MonitorObject, MonitorObjectType
 from apps.monitor.models.plugin import MonitorPlugin
+from apps.monitor.services.host_deployment import operating_system_by_node_ids
 from apps.monitor.services.list_asset_ip import fill_missing_host_container_asset_ips, present_list_asset_ips
 from apps.monitor.utils.alert_name_variables import summary_facts_with_model_ip
 from apps.monitor.utils.dimension import parse_instance_id
@@ -237,16 +238,7 @@ class MonitorObjectService:
     @staticmethod
     def _attach_operating_system(items: list) -> None:
         """Fill linux/windows from the bound Node so Host dashboards can hide Linux-only cards."""
-        node_ids = [item.get("node_id") for item in items if item.get("node_id")]
-        os_map = {}
-        if node_ids:
-            from apps.node_mgmt.models import Node
-
-            os_map = {
-                str(node_id): str(os_value or "").strip().lower()
-                for node_id, os_value in Node.objects.filter(id__in=node_ids).values_list("id", "operating_system")
-                if str(os_value or "").strip().lower() in {"linux", "windows"}
-            }
+        os_map = operating_system_by_node_ids(item["node_id"] for item in items if item.get("node_id"))
         for item in items:
             if item.get("operating_system") in {"linux", "windows"}:
                 continue

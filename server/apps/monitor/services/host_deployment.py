@@ -2,6 +2,26 @@ from apps.monitor.models import CollectConfig
 from apps.rpc.node_mgmt import NodeMgmt
 
 
+def host_operating_system(value):
+    """主机模板和看板只区分 Linux 与 Windows，其他系统保持未知。"""
+    name = str(value or "").strip().lower()
+    return name if name in {"linux", "windows"} else ""
+
+
+def operating_system_by_node_ids(node_ids) -> dict[str, str]:
+    ids = sorted({str(key) for key in node_ids if key not in (None, "")})
+    if not ids:
+        return {}
+    from apps.node_mgmt.models import Node
+
+    rows = Node.objects.filter(id__in=ids).values_list("id", "operating_system")
+    return {str(key): name for key, value in rows if (name := host_operating_system(value))}
+
+
+def bound_operating_system(node_id):
+    return operating_system_by_node_ids([node_id]).get(str(node_id), "") if node_id else ""
+
+
 class HostDeploymentStatus:
     """集中查询节点当前是否已经下发主机监控。"""
 

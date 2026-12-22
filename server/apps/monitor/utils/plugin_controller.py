@@ -10,6 +10,7 @@ from apps.core.logger import monitor_logger as logger
 from apps.core.utils.safe_template import TemplateSecurityError, build_sandboxed_env, sanitize_template_context, validate_template_variables
 from apps.monitor.constants.database import DatabaseConstants
 from apps.monitor.models import CollectConfig, MonitorPlugin, MonitorPluginConfigTemplate
+from apps.monitor.services.host_deployment import bound_operating_system, host_operating_system, operating_system_by_node_ids
 from apps.monitor.services.website_config import normalize_website_request_config
 from apps.monitor.utils.dimension import parse_instance_id
 from apps.rpc.node_mgmt import NodeMgmt
@@ -311,29 +312,7 @@ def resolve_operating_system(context: dict) -> str:
     Host child templates are shared across OS. Windows-only inputs such as
     win_perf_counters must not render on Linux or Telegraf fails to start.
     """
-    explicit = str(context.get("operating_system") or "").strip().lower()
-    if explicit in {"linux", "windows"}:
-        return explicit
-    node_id = context.get("node_id")
-    if not node_id:
-        return ""
-    from apps.node_mgmt.models import Node
-
-    os_value = Node.objects.filter(id=node_id).values_list("operating_system", flat=True).first()
-    text = str(os_value or "").strip().lower()
-    return text if text in {"linux", "windows"} else ""
-
-
-def operating_system_by_node_ids(node_ids) -> dict[str, str]:
-    ids = sorted({str(node_id) for node_id in node_ids if node_id not in (None, "")})
-    if not ids:
-        return {}
-    from apps.node_mgmt.models import Node
-
-    rows = Node.objects.filter(id__in=ids).values_list("id", "operating_system")
-    return {
-        str(node_id): str(os_value or "").strip().lower() for node_id, os_value in rows if str(os_value or "").strip().lower() in {"linux", "windows"}
-    }
+    return host_operating_system(context.get("operating_system")) or bound_operating_system(context.get("node_id"))
 
 
 def _normalize_template_context(context: dict) -> dict:

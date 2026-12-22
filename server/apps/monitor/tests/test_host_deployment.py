@@ -549,3 +549,27 @@ def test_jvm_template_supplies_display_ip_only_for_valid_addresses():
         items = [{"instance_id": instance.pk}]
         present_list_asset_ips(items, "JVM")
         assert items[0].get("summary_facts", {}).get("asset.ip") == expected
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(("stored", "expected"), [(" Windows ", "windows"), ("LINUX", "linux"), ("other", "")])
+def test_bound_node_os_matches_host_dashboard_and_template(stored, expected):
+    from pathlib import Path
+
+    from apps.monitor.services.monitor_object import MonitorObjectService
+    from apps.monitor.utils.plugin_controller import Controller, operating_system_by_node_ids, resolve_operating_system
+
+    node, _ = _create_host_topology()
+    Node.objects.filter(pk=node.pk).update(operating_system=stored)
+    assert operating_system_by_node_ids([node.pk, node.pk, "missing", None]) == ({node.pk: expected} if expected else {})
+    assert resolve_operating_system({"node_id": node.pk}) == expected
+    assert resolve_operating_system({"node_id": node.pk, "operating_system": " LINUX "}) == "linux"
+    items = [{"node_id": node.pk}, {"node_id": node.pk, "operating_system": "linux"}, {"node_id": "missing"}]
+    MonitorObjectService._attach_operating_system(items)
+    assert [item["operating_system"] for item in items] == [expected, "linux", ""]
+
+    template = Path(__file__).parents[1] / "support-files/plugins/Telegraf/host/os/mem.child.toml.j2"
+    context = {"node_id": node.pk, "instance_id": "('host',)", "interval": "60", "instance_type": "host"}
+    rendered = Controller({}).render_template(template.read_text(), context)
+    assert "[[inputs.mem]]" in rendered
+    assert ("[[processors.starlark]]" in rendered) == (expected == "windows")
