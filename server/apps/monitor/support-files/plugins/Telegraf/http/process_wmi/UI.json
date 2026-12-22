@@ -31,8 +31,8 @@
         {
           "label": "端口探活",
           "value": "net_response",
-          "description": "启用端口存活探测：勾选后表格出现端口列和探测地址列，仅对填写了端口的进程做 TCP 探测。",
-          "description_en": "Enable TCP port liveness checks. When selected, the Ports and Probe Address columns appear; only rows with ports configured are probed.",
+          "description": "启用端口监听检查：勾选后表格出现端口列和探测地址列。只查目标机监听表，不从采集节点发起 TCP 连接。",
+          "description_en": "Enable a listen-table port check. When selected, the Ports and Probe Address columns appear. The collector reads the target listen table and does not open a TCP connection.",
           "label_en": "Port Probe"
         }
       ],
@@ -157,8 +157,8 @@
       "required": true,
       "visible_in": "edit",
       "editable": false,
-      "description": "按进程名或命令行片段定位目标进程，规则与本机进程监控相同。",
-      "description_en": "Match target processes by name or command-line fragment, using the same rules as local process monitoring.",
+      "description": "按进程名或命令行匹配目标进程。",
+      "description_en": "Match the process name or command line.",
       "transform_on_edit": {
         "origin_path": "child.content.config.http_headers.pattern"
       },
@@ -188,8 +188,8 @@
       "required": false,
       "visible_in": "edit",
       "default_value": "127.0.0.1",
-      "description": "目标机 TCP 探活地址。默认 127.0.0.1，表示目标机本机回环，不是采集节点 IP。留空按 127.0.0.1 下发。",
-      "description_en": "TCP probe address on the target host. Defaults to 127.0.0.1, meaning loopback on the target rather than the collector node. An empty value is issued as 127.0.0.1.",
+      "description": "在目标机监听表里匹配的地址。默认 127.0.0.1，表示目标机本机回环，不是采集节点，也不会从采集节点发起连接。留空按 127.0.0.1 下发。",
+      "description_en": "Address matched in the target listen table. Defaults to 127.0.0.1, meaning loopback on the target. The collector does not open a TCP connection. An empty value is issued as 127.0.0.1.",
       "widget_props": {
         "placeholder": "127.0.0.1",
         "placeholder_en": "127.0.0.1"
@@ -295,8 +295,8 @@
       "label": "匹配规则",
       "type": "input",
       "required": true,
-      "description": "按进程名或命令行片段定位目标进程，规则与本机进程监控相同。",
-      "description_en": "Match target processes by name or command-line fragment, using the same rules as local process monitoring.",
+      "description": "按进程名或命令行匹配目标进程。",
+      "description_en": "Match the process name or command line.",
       "guide_short": "按进程名或命令行片段匹配，例如 nginx、java.*OrderService；匹配到的进程会汇总到上方的进程名称。",
       "guide_short_en": "Match by process name or command-line fragment, e.g. nginx or java.*OrderService. Matched processes roll up under Process Name.",
       "widget_props": {
@@ -328,10 +328,10 @@
       "type": "input",
       "required": false,
       "default_value": "127.0.0.1",
-      "description": "目标机 TCP 探活地址。默认 127.0.0.1，表示目标机本机回环，不是采集节点 IP。留空按 127.0.0.1 下发。",
-      "description_en": "TCP probe address on the target host. Defaults to 127.0.0.1, meaning loopback on the target rather than the collector node. An empty value is issued as 127.0.0.1.",
-      "guide_short": "目标机 TCP 探活地址。默认 127.0.0.1，表示目标机本机回环，不是采集节点 IP。留空按 127.0.0.1 下发。",
-      "guide_short_en": "TCP probe address on the target host. Defaults to 127.0.0.1, meaning loopback on the target rather than the collector node. An empty value is issued as 127.0.0.1.",
+      "description": "在目标机监听表里匹配的地址。默认 127.0.0.1，表示目标机本机回环，不是采集节点，也不会从采集节点发起连接。留空按 127.0.0.1 下发。",
+      "description_en": "Address matched in the target listen table. Defaults to 127.0.0.1, meaning loopback on the target. The collector does not open a TCP connection. An empty value is issued as 127.0.0.1.",
+      "guide_short": "在目标机监听表里匹配的地址。默认 127.0.0.1，表示目标机本机回环，不是从采集节点发起连接。留空按 127.0.0.1 下发。",
+      "guide_short_en": "Address matched in the target listen table. Defaults to 127.0.0.1 on the target. The collector does not open a TCP connection. An empty value is issued as 127.0.0.1.",
       "dependency": {
         "field": "metric_type",
         "includes": "net_response"
