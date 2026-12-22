@@ -9,7 +9,6 @@ from pathlib import Path
 
 from django.conf import settings
 
-from apps.monitor.constants.plugin import PluginConstants
 from apps.node_mgmt.management.services.node_init.collector_init import COMMUNITY_PLUGIN_DIRECTORY, ENTERPRISE_PLUGIN_DIRECTORY
 from apps.node_mgmt.management.services.node_init.definition_loader import load_definition_records
 
@@ -28,6 +27,8 @@ def load_builtin_collectors(name: str) -> list[dict]:
 
 
 def _plugin_roots() -> list[Path]:
+    from apps.monitor.constants.plugin import PluginConstants
+
     roots = [
         _repo_path(PluginConstants.DIRECTORY),
         _repo_path(PluginConstants.ENTERPRISE_DIRECTORY),
