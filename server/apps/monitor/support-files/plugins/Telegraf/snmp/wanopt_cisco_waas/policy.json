@@ -70,7 +70,7 @@
         {
           "level": "warning",
           "value": 2,
-          "method": "=="
+          "method": "="
         }
       ],
       "group_algorithm": "max"
@@ -85,7 +85,7 @@
         {
           "level": "critical",
           "value": 4,
-          "method": "=="
+          "method": "="
         }
       ],
       "group_algorithm": "max"
@@ -100,7 +100,7 @@
         {
           "level": "warning",
           "value": 2,
-          "method": "=="
+          "method": "="
         }
       ],
       "group_algorithm": "max"
@@ -115,7 +115,7 @@
         {
           "level": "critical",
           "value": 5,
-          "method": "=="
+          "method": "="
         }
       ],
       "group_algorithm": "max"
@@ -130,7 +130,7 @@
         {
           "level": "critical",
           "value": 0,
-          "method": "=="
+          "method": "="
         }
       ],
       "group_algorithm": "min"
@@ -145,7 +145,7 @@
         {
           "level": "warning",
           "value": 0,
-          "method": "=="
+          "method": "="
         }
       ],
       "group_algorithm": "min"

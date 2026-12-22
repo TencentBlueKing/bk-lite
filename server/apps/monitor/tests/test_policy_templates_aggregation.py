@@ -19,6 +19,16 @@ def _iter_policy_items(value, path):
             yield from _iter_policy_items(item, f"{path}[{index}]")
 
 
+def test_policy_templates_use_canonical_equal_method():
+    root = Path(__file__).resolve().parents[1] / "support-files" / "plugins"
+    leftovers = []
+    for policy_path in root.rglob("policy.json"):
+        text = policy_path.read_text()
+        if '"method": "=="' in text:
+            leftovers.append(str(policy_path.relative_to(root)))
+    assert leftovers == []
+
+
 def test_policy_templates_normalize_to_two_stage_aggregation_methods():
     root = Path(__file__).resolve().parents[1] / "support-files" / "plugins"
     errors = []

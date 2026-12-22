@@ -21,9 +21,7 @@ from apps.monitor.utils.dimension import parse_instance_id
 from apps.monitor.utils.unit_converter import UnitConverter
 
 DRY_RUN_INSTANCE_LIMIT = 200
-DRY_RUN_FAIL_TEMPLATE = (
-    "event=monitor_policy_dry_run_failed policy_id=%s failed_stage=%s error_type=%s"
-)
+DRY_RUN_FAIL_TEMPLATE = "event=monitor_policy_dry_run_failed policy_id=%s failed_stage=%s error_type=%s"
 HIT_COUNT_REASON = "本轮命中 {hit}/{total}，现网不会建告警"
 MISSING_BASELINE_REASON = "对照缺失或留存不足"
 NO_DATA_REASON = "无数据"
@@ -71,15 +69,11 @@ class PolicyDryRunService:
                 )
             else:
                 failed_stage = "query_comparison"
-                comparison_data = metric_query.query_comparison_metrics(
-                    policy.period, trigger_count
-                )
+                comparison_data = metric_query.query_comparison_metrics(policy.period, trigger_count)
                 _raise_for_vm_error(comparison_data)
                 comparison_data = metric_query.convert_metric_values(comparison_data)
                 failed_stage = "query_overlay"
-                current_map, baseline_map = self._overlay_value_maps(
-                    policy, metric_query
-                )
+                current_map, baseline_map = self._overlay_value_maps(policy, metric_query)
                 failed_stage = "classify"
                 items = self._classify(
                     policy,
@@ -196,15 +190,9 @@ class PolicyDryRunService:
         scan.policy = policy
         candidate_ids = scan._get_instance_list_by_source(source_type, source_values)
         preview_id = preview.get("instance_id")
-        preview_expanded = (
-            MonitorPolicyScan._expand_instance_source_values([preview_id])
-            if preview_id
-            else []
-        )
+        preview_expanded = MonitorPolicyScan._expand_instance_source_values([preview_id]) if preview_id else []
         lookup_ids = list(dict.fromkeys([*preview_expanded, *candidate_ids]))
-        authorized = self._authorized_id_set(
-            self.actor_context, policy.monitor_object_id, lookup_ids
-        )
+        authorized = self._authorized_id_set(self.actor_context, policy.monitor_object_id, lookup_ids)
         if preview_expanded and not any(item in authorized for item in preview_expanded):
             raise UnauthorizedException("无权限访问指定监控资产")
         ordered = []
@@ -223,11 +211,7 @@ class PolicyDryRunService:
             is_deleted=False,
         ).only("id", "name")
         name_by_id = {instance.id: instance.name for instance in instances}
-        instances_map = {
-            instance_id: name_by_id.get(instance_id, instance_id)
-            for instance_id in ordered
-            if instance_id in name_by_id
-        }
+        instances_map = {instance_id: name_by_id.get(instance_id, instance_id) for instance_id in ordered if instance_id in name_by_id}
         return instances_map, truncated
 
     def _overlay_value_maps(self, policy, metric_query):
@@ -246,9 +230,7 @@ class PolicyDryRunService:
         trigger_count,
     ):
         existence_series = self._series_map(existence_data, metric_query, instances_map)
-        comparison_series = self._series_map(
-            comparison_data, metric_query, instances_map
-        )
+        comparison_series = self._series_map(comparison_data, metric_query, instances_map)
         alert_events, info_events, hold_events = AlertDetector(
             policy,
             instances_map,
@@ -256,16 +238,12 @@ class PolicyDryRunService:
             [],
             metric_query,
         ).detect_threshold_alerts(log_events=False, vm_data=comparison_data)
-        alert_by_metric = {
-            event["metric_instance_id"]: event for event in alert_events
-        }
+        alert_by_metric = {event["metric_instance_id"]: event for event in alert_events}
         info_by_metric = {event["metric_instance_id"]: event for event in info_events}
         hold_by_metric = {event["metric_instance_id"]: event for event in hold_events}
         active_by_instance = {}
         if policy_id:
-            for alert in MonitorAlert.objects.filter(
-                policy_id=policy_id, status="new", alert_type="alert"
-            ):
+            for alert in MonitorAlert.objects.filter(policy_id=policy_id, status="new", alert_type="alert"):
                 active_by_instance.setdefault(alert.monitor_instance_id, alert)
         converted_thresholds = metric_query.convert_thresholds(policy.threshold or [])
         result_unit = metric_query.get_effective_calculation_unit()
@@ -276,12 +254,8 @@ class PolicyDryRunService:
             monitor_instance_id = series["monitor_instance_id"]
             covered_instances.add(monitor_instance_id)
             comparison = comparison_series.get(metric_instance_id)
-            compared_values = self._numeric_tail(
-                (comparison or {}).get("values") or [], trigger_count
-            )
-            hit_count = self._count_threshold_hits(
-                compared_values, converted_thresholds
-            )
+            compared_values = self._numeric_tail((comparison or {}).get("values") or [], trigger_count)
+            hit_count = self._count_threshold_hits(compared_values, converted_thresholds)
             current_value = current_map.get(metric_instance_id)
             baseline_value = baseline_map.get(metric_instance_id)
             compared_value = compared_values[-1] if compared_values else None
@@ -289,17 +263,13 @@ class PolicyDryRunService:
                 current_value = compared_value
             row = {
                 "instance_id": monitor_instance_id,
-                "instance_name": instances_map.get(
-                    monitor_instance_id, monitor_instance_id
-                ),
+                "instance_name": instances_map.get(monitor_instance_id, monitor_instance_id),
                 "metric_instance_id": metric_instance_id,
                 "current_value": current_value,
                 "baseline_value": baseline_value,
                 "compared_value": compared_value,
                 "result_unit": result_unit,
-                "result_unit_display": (
-                    UnitConverter.get_display_unit(result_unit) if result_unit else ""
-                ),
+                "result_unit_display": (UnitConverter.get_display_unit(result_unit) if result_unit else ""),
                 "matched_threshold": None,
                 "hit_count": hit_count,
                 "trigger_count": trigger_count,
@@ -312,16 +282,12 @@ class PolicyDryRunService:
             elif len(compared_values) < trigger_count:
                 row.update(
                     verdict="insufficient_samples",
-                    reason=self._hit_reason(
-                        hit_count, trigger_count, INSUFFICIENT_SAMPLES_REASON
-                    ),
+                    reason=self._hit_reason(hit_count, trigger_count, INSUFFICIENT_SAMPLES_REASON),
                 )
             elif metric_instance_id in alert_by_metric:
                 event = alert_by_metric[metric_instance_id]
                 row["compared_value"] = event.get("value", compared_value)
-                row["matched_threshold"] = self._matched_threshold(
-                    converted_thresholds, event.get("level")
-                )
+                row["matched_threshold"] = self._matched_threshold(converted_thresholds, event.get("level"))
                 row.update(verdict="would_trigger", reason="")
             elif metric_instance_id in hold_by_metric:
                 event = hold_by_metric[metric_instance_id]
@@ -348,9 +314,7 @@ class PolicyDryRunService:
             else:
                 row.update(
                     verdict="insufficient_samples",
-                    reason=self._hit_reason(
-                        hit_count, trigger_count, INSUFFICIENT_SAMPLES_REASON
-                    ),
+                    reason=self._hit_reason(hit_count, trigger_count, INSUFFICIENT_SAMPLES_REASON),
                 )
             items.append(row)
 
@@ -367,11 +331,7 @@ class PolicyDryRunService:
                     "baseline_value": None,
                     "compared_value": None,
                     "result_unit": result_unit,
-                    "result_unit_display": (
-                        UnitConverter.get_display_unit(result_unit)
-                        if result_unit
-                        else ""
-                    ),
+                    "result_unit_display": (UnitConverter.get_display_unit(result_unit) if result_unit else ""),
                     "matched_threshold": None,
                     "reason": NO_DATA_REASON,
                     "hit_count": 0,
@@ -400,16 +360,11 @@ class PolicyDryRunService:
             converted = metric_query.convert_condition_values(payload, condition)
             series_by_ref[ref] = (converted.get("data") or {}).get("result") or []
             judged_conditions.append(metric_query.condition_with_converted_thresholds(condition))
-        summaries = {
-            row["metric_instance_id"]: row
-            for row in summarize_multi_rows(series_by_ref, judged_conditions, trigger_count)
-        }
+        summaries = {row["metric_instance_id"]: row for row in summarize_multi_rows(series_by_ref, judged_conditions, trigger_count)}
         existence_series = self._series_map(existence_data, metric_query, instances_map)
         active_by_instance = {}
         if policy_id:
-            for alert in MonitorAlert.objects.filter(
-                policy_id=policy_id, status="new", alert_type="alert"
-            ):
+            for alert in MonitorAlert.objects.filter(policy_id=policy_id, status="new", alert_type="alert"):
                 active_by_instance.setdefault(alert.monitor_instance_id, alert)
         primary = next(
             (item for item in judged_conditions if item.get("role") == "level"),
@@ -437,9 +392,7 @@ class PolicyDryRunService:
                 "baseline_value": None,
                 "compared_value": primary_value,
                 "result_unit": result_unit,
-                "result_unit_display": (
-                    UnitConverter.get_display_unit(result_unit) if result_unit else ""
-                ),
+                "result_unit_display": (UnitConverter.get_display_unit(result_unit) if result_unit else ""),
                 "matched_threshold": None if summary is None else summary.get("row_matched_threshold"),
                 "hit_count": 0 if summary is None else summary.get("hit_count") or 0,
                 "trigger_count": trigger_count,
@@ -455,9 +408,7 @@ class PolicyDryRunService:
             elif summary.get("reason_kind") == "short":
                 row.update(
                     verdict="insufficient_samples",
-                    reason=self._hit_reason(
-                        row["hit_count"], trigger_count, INSUFFICIENT_SAMPLES_REASON
-                    ),
+                    reason=self._hit_reason(row["hit_count"], trigger_count, INSUFFICIENT_SAMPLES_REASON),
                 )
             elif summary.get("reason_kind") == "trigger":
                 reason = LEVELS_DIFFER_REASON if summary.get("levels_differ") else LEVELS_AGREE_REASON
@@ -491,9 +442,7 @@ class PolicyDryRunService:
                     "baseline_value": None,
                     "compared_value": None,
                     "result_unit": result_unit,
-                    "result_unit_display": (
-                        UnitConverter.get_display_unit(result_unit) if result_unit else ""
-                    ),
+                    "result_unit_display": (UnitConverter.get_display_unit(result_unit) if result_unit else ""),
                     "matched_threshold": None,
                     "reason": NO_DATA_REASON,
                     "hit_count": 0,
@@ -591,7 +540,7 @@ class PolicyDryRunService:
     def _count_threshold_hits(numeric_values, thresholds):
         checks = []
         for item in thresholds or []:
-            method = AlertConstants.THRESHOLD_METHODS.get(item.get("method"))
+            method = AlertConstants.resolve_threshold_method(item.get("method"))
             if method is None:
                 continue
             checks.append((method, item.get("value")))
@@ -610,9 +559,7 @@ class PolicyDryRunService:
             labels = metric_info.get("metric") or {}
             instance_id_tuple = tuple(labels.get(key) for key in group_by_keys)
             metric_instance_id = str(instance_id_tuple)
-            monitor_instance_id = metric_query.get_monitor_instance_id_from_tuple(
-                instance_id_tuple, group_by_keys
-            )
+            monitor_instance_id = metric_query.get_monitor_instance_id_from_tuple(instance_id_tuple, group_by_keys)
             if instances_map and monitor_instance_id not in instances_map:
                 continue
             series[metric_instance_id] = {

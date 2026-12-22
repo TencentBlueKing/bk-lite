@@ -136,7 +136,7 @@ def _threshold_configured(threshold):
 
 
 def _all_meet_threshold(numeric_values, method_key, threshold_value):
-    method = AlertConstants.THRESHOLD_METHODS.get(method_key)
+    method = AlertConstants.resolve_threshold_method(method_key)
     if not method:
         raise BaseAppException(f"Invalid threshold method: {method_key}")
     return all(method(value, threshold_value) for value in numeric_values)

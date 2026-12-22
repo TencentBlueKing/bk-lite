@@ -110,7 +110,7 @@
         {
           "level": "critical",
           "value": 2,
-          "method": "=="
+          "method": "="
         }
       ],
       "group_algorithm": "avg"
@@ -140,7 +140,7 @@
         {
           "level": "critical",
           "value": 0,
-          "method": "=="
+          "method": "="
         }
       ],
       "group_algorithm": "avg"
@@ -155,7 +155,7 @@
         {
           "level": "critical",
           "value": 0,
-          "method": "=="
+          "method": "="
         }
       ],
       "group_algorithm": "avg"
@@ -170,7 +170,7 @@
         {
           "level": "critical",
           "value": 2,
-          "method": "=="
+          "method": "="
         }
       ],
       "group_algorithm": "avg"
