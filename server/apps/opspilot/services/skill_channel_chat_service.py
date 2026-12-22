@@ -20,6 +20,7 @@ from apps.base.models import UserAPISecret
 from apps.core.logger import opspilot_logger as logger
 from apps.core.logger import safe_exception_info
 from apps.core.utils.team_utils import get_current_team
+from apps.module_link.dashboard_canvas import DashboardCanvas
 from apps.opspilot.enum import SKILL_CHANNEL_SKIP_ORG_CHECK, SkillChannelChoices
 from apps.opspilot.memory.identity import is_system_user_uuid, resolve_owner_identity, split_external_user_id
 from apps.opspilot.metis.llm.chain.entity import is_ephemeral_agui_custom_event
@@ -1412,25 +1413,12 @@ def _turn_material(user_message, attachment_ids, distribute_file_ids, external_u
 
 
 def _remember_dashboard_canvas(params: dict, page_context) -> None:
-    if not isinstance(page_context, dict):
-        return
-    sections = page_context.get("sections") or []
-    if not any(isinstance(item, dict) and item.get("id") in ("dashboard-canvas-targets", "dashboard-edit-state") for item in sections):
-        return
-
-    from apps.operation_analysis.services.dashboard_proposal_service import (
-        dashboard_canvas_targets,
-        edit_state_too_long_from_page_context,
-        editing_dashboard_id_from_page_context,
-    )
-
-    canvas = dashboard_canvas_targets(page_context)
-    if canvas:
-        params["dashboard_canvas"] = canvas
-    dashboard_id = editing_dashboard_id_from_page_context(page_context)
-    if dashboard_id:
+    canvas = DashboardCanvas(page_context)
+    if targets := canvas.targets:
+        params["dashboard_canvas"] = targets
+    if dashboard_id := canvas.dashboard_id:
         params["editing_dashboard_id"] = dashboard_id
-    if edit_state_too_long_from_page_context(page_context):
+    if canvas.too_long:
         params["edit_state_too_long"] = True
 
 

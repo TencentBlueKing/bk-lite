@@ -12,6 +12,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from apps.core.logger import operation_analysis_logger as logger
+from apps.module_link.dashboard_canvas import DashboardCanvas
+from apps.module_link.dashboard_canvas import canvas_entries as _canvas_entries
+from apps.module_link.dashboard_canvas import empty_param_value as _empty_param_value
 
 _CAPABILITY_PATH = Path(__file__).with_name("dashboard_widget_capabilities.json")
 
@@ -1598,10 +1601,6 @@ def _upstream_refs(source: dict) -> dict[str, str]:
     return refs
 
 
-def _empty_param_value(value) -> bool:
-    return value in (None, "", [])
-
-
 def _match_option_value(token, choices: list[dict]):
     if isinstance(token, list) or token in (None, ""):
         return None
@@ -3108,149 +3107,16 @@ _ADD_WIDGET_RE = re.compile(r"加一张|再加|新建一张|新增一张|再建�
 _ADD_GROUP_RE = re.compile(r"新建分组|加一个分组|新增分组|再建一个分组")
 
 
-def _canvas_from_section(page_context, section_id: str) -> dict | None:
-    if not isinstance(page_context, dict):
-        return None
-    for section in page_context.get("sections") or []:
-        if not isinstance(section, dict) or section.get("id") != section_id:
-            continue
-        content = section.get("content")
-        if not isinstance(content, str) or not content.strip().startswith("{"):
-            return None
-        try:
-            parsed = json.loads(content)
-        except json.JSONDecodeError:
-            return None
-        if not isinstance(parsed, dict):
-            return None
-        return parsed
-    return None
-
-
-def _saved_param_entries(raw) -> list[dict]:
-    """只留参数名和非空值。空 value 不带上，避免页面合并时盖掉画布原值。"""
-    entries = []
-    for item in raw or []:
-        if not isinstance(item, dict) or not isinstance(item.get("name"), str) or not item.get("name"):
-            continue
-        if "value" not in item or _empty_param_value(item.get("value")):
-            continue
-        entries.append({"name": item["name"], "value": item.get("value")})
-    return entries
-
-
-def _saved_source_entries(raw) -> list[dict]:
-    sources = []
-    for item in raw or []:
-        if not isinstance(item, dict):
-            continue
-        data_source = item.get("dataSource")
-        raw_params = item.get("params") if "params" in item else item.get("dataSourceParams")
-        params = _saved_param_entries(raw_params)
-        if data_source in (None, "") and not params:
-            continue
-        entry = {"params": params}
-        if data_source not in (None, ""):
-            entry["dataSource"] = data_source
-        sources.append(entry)
-    return sources
-
-
-def _canvas_widget_entry(item: dict) -> dict:
-    """短名单和完整快照都收成同一份：编号、名称、数据源、已存参数。不带整份编辑配置。"""
-    name = item.get("name") if isinstance(item.get("name"), str) else ""
-    entry = {"i": item["i"], "name": name.strip()}
-    config = item.get("valueConfig") if isinstance(item.get("valueConfig"), dict) else {}
-    data_source = item.get("dataSource")
-    if data_source in (None, ""):
-        data_source = config.get("dataSource")
-    if data_source not in (None, ""):
-        entry["dataSource"] = data_source
-    raw_params = item.get("params") if "params" in item else config.get("dataSourceParams")
-    params = _saved_param_entries(raw_params)
-    if params:
-        entry["params"] = params
-    raw_sources = item.get("sources") if "sources" in item else config.get("sources")
-    sources = _saved_source_entries(raw_sources)
-    if sources:
-        entry["sources"] = sources
-    return entry
-
-
-def _targets_from_layout(layout) -> dict:
-    widgets = []
-    groups = []
-    for item in layout or []:
-        if not isinstance(item, dict):
-            continue
-        ident = item.get("i") or item.get("id")
-        if not isinstance(ident, str) or not ident:
-            continue
-        name = item.get("name") if isinstance(item.get("name"), str) else ""
-        if item.get("itemType") == "group" or item.get("type") == "group":
-            groups.append({"i": ident, "name": name.strip()})
-            continue
-        copied = dict(item)
-        copied["i"] = ident
-        copied["name"] = name
-        widgets.append(_canvas_widget_entry(copied))
-    return {"widgets": widgets, "groups": groups}
-
-
-_EDIT_STATE_TOO_LARGE = "仪表盘编辑配置过长，本轮无法安全搭盘。请先减少组件后再描述调整。"
-
-
 def edit_state_too_long_from_page_context(page_context) -> bool:
-    """快照被换成这条固定提示句时为真。缺编号、current 和短名单都不是过长。"""
-    if not isinstance(page_context, dict):
-        return False
-    for section in page_context.get("sections") or []:
-        if not isinstance(section, dict) or section.get("id") != "dashboard-edit-state":
-            continue
-        content = section.get("content")
-        return isinstance(content, str) and content.strip() == _EDIT_STATE_TOO_LARGE
-    return False
+    return DashboardCanvas(page_context).too_long
 
 
 def editing_dashboard_id_from_page_context(page_context) -> int | None:
-    """当前已保存盘的编号。只读 dashboard-edit-state。短名单和过长提示句没有这个编号。"""
-    snapshot = _canvas_from_section(page_context, "dashboard-edit-state")
-    if not isinstance(snapshot, dict):
-        return None
-    value = snapshot.get("dashboardId")
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value if value > 0 else None
-    if isinstance(value, str) and value.strip().isdigit():
-        number = int(value.strip())
-        return number if number > 0 else None
-    return None
+    return DashboardCanvas(page_context).dashboard_id
 
 
 def dashboard_canvas_targets(page_context) -> dict | None:
-    """从本轮页面状态抽出组件编号、名称、数据源和已存参数。
-
-    完整快照超过页面文字预算时会被换成提示句。短名单一直保留，优先用它。
-    """
-    compact = _canvas_from_section(page_context, "dashboard-canvas-targets")
-    if isinstance(compact, dict) and isinstance(compact.get("widgets"), list):
-        return {
-            "widgets": _canvas_entries(compact.get("widgets")),
-            "groups": _canvas_entries(compact.get("groups")),
-        }
-    snapshot = _canvas_from_section(page_context, "dashboard-edit-state")
-    if not isinstance(snapshot, dict) or not isinstance(snapshot.get("layout"), list):
-        return None
-    return _targets_from_layout(snapshot.get("layout"))
-
-
-def _canvas_entries(raw) -> list[dict]:
-    entries = []
-    for item in raw or []:
-        if isinstance(item, dict) and isinstance(item.get("i"), str) and item.get("i"):
-            entries.append(_canvas_widget_entry(item))
-    return entries
+    return DashboardCanvas(page_context).targets
 
 
 def _entry_id(entry: dict) -> str:

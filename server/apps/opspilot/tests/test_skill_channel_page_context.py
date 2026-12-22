@@ -75,6 +75,17 @@ class TestInjectPageContext:
         chat_svc._remember_dashboard_canvas(params, {"sections": [{"id": "visible-charts", "content": "CPU"}]})
         assert params == {"tools": []}
 
+    def test_dashboard_context_without_operation_analysis_keeps_only_selection_fields(self, monkeypatch):
+        monkeypatch.setitem(sys.modules, "apps.operation_analysis.services.dashboard_proposal_service", None)
+        snapshot = {"dashboardId": " 7 ", "layout": [{"id": "a", "name": " CPU ", "valueConfig": {"dataSource": 3, "query": "private"}}]}
+        params = {"tools": []}
+        chat_svc._remember_dashboard_canvas(params, {"sections": [{"id": "dashboard-edit-state", "content": json.dumps(snapshot)}]})
+        assert params == {
+            "tools": [],
+            "editing_dashboard_id": 7,
+            "dashboard_canvas": {"widgets": [{"i": "a", "name": "CPU", "dataSource": 3}], "groups": []},
+        }
+
     def test_injection_failure_keeps_message_and_logs_only_one_safe_trace(self, caplog):
         sentinel = "PAGE_PAYLOAD_SENTINEL"
         message = [{"type": "message", "message": sentinel}]
