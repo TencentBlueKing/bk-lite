@@ -33,7 +33,7 @@ PROCESS_EXECUTE_TIMEOUT = 60
 
 def build_linux_process_command(payloads: list[dict[str, Any]]) -> str:
     script = (SCRIPTS_DIR / "linux" / "process_monitor.sh").read_text(encoding="utf-8")
-    assignments = [f"BK_PROCESS_COUNT={len(payloads)}"]
+    assignments = ["BK_PROCESS_COLLECTOR=1", f"BK_PROCESS_COUNT={len(payloads)}"]
     for index, payload in enumerate(payloads):
         assignments.append(f"BK_PROCESS_RE_{index}={shlex.quote(payload['ere'])}")
         assignments.append(f"BK_PROCESS_NOCASE_{index}={'1' if payload['nocase'] else '0'}")

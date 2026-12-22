@@ -1,7 +1,7 @@
 #!/bin/bash
 # 在目标 Linux 上按匹配规则采集进程指标，只依赖 bash 与 /proc，不依赖目标机解释器。
 # 匹配规则由采集端翻译成 POSIX 扩展正则，经环境变量逐条传入：
-#   BK_PROCESS_COUNT、BK_PROCESS_RE_<i>、BK_PROCESS_NOCASE_<i>、BK_PROCESS_PROBE_<i>、BK_PROCESS_PORTS_<i>
+#   BK_PROCESS_COLLECTOR、BK_PROCESS_COUNT、BK_PROCESS_RE_<i>、BK_PROCESS_NOCASE_<i>、BK_PROCESS_PROBE_<i>、BK_PROCESS_PORTS_<i>
 # 逐进程循环里只用 bash 内建命令，避免每个进程起子进程拖慢扫描、污染 CPU 取样。
 # 采集会话（本脚本及其 shell、sshd 会话进程）不计入匹配结果，sshd 监听进程保留。
 # Ansible 会按 Jinja 模板渲染 raw 命令：脚本里不能出现左花括号紧跟 #、% 或另一个左花括号。
@@ -9,6 +9,7 @@ set +e
 set +u
 export LC_ALL=C
 export LANG=C
+export BK_PROCESS_COLLECTOR=1
 
 count=${BK_PROCESS_COUNT:-0}
 case "$count" in
@@ -44,6 +45,15 @@ read_cmdline() {
 read_comm() {
   _comm=""
   { IFS= read -r _comm < "/proc/$1/comm"; } 2>/dev/null
+}
+
+is_collector_process() {
+  local item
+  [ -r "/proc/$1/environ" ] || return 1
+  while IFS= read -r -d '' item; do
+    [ "$item" = "BK_PROCESS_COLLECTOR=1" ] && return 0
+  done < "/proc/$1/environ"
+  return 1
 }
 
 is_sshd_listener() {
@@ -107,6 +117,8 @@ for dir in /proc/[0-9]*; do
   read_cmdline "$pid"
   # 其它并发采集会话的命令行里带着本次规则，不能算成目标进程。
   case "$_cmd" in *BK_PROCESS_COUNT=*) continue ;; esac
+  # 内层 bash 和它拉起的 sleep/timeout 命令行里没有上述前缀，用导出标记排除。
+  is_collector_process "$pid" && continue
   i=0
   while [ "$i" -lt "$count" ]; do
     if [ -z "${errs[$i]}" ]; then
