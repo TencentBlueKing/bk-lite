@@ -9,6 +9,7 @@ import type {
 } from '@/app/ops-analysis/types/dashBoard';
 import type { OpsChartThemeMode } from '@/app/ops-analysis/utils/chartTheme';
 import type { DatasourceItem } from '@/app/ops-analysis/types/dataSource';
+import type { NetworkStatusTopologyConfig } from '@/app/ops-analysis/types/sceneWidget';
 import type { ScreenWidgetItem } from '@/app/ops-analysis/types/screen';
 import type { DashboardWidgetRenderResult } from '@/app/ops-analysis/renderContract';
 import type { CanvasRuntimeRefreshCause } from '@/app/ops-analysis/utils/canvasRefreshTimer';
@@ -18,20 +19,10 @@ import ScreenWidgetFrame from './screenWidgetFrame';
 import { WidgetViewportProvider } from '@/app/ops-analysis/components/widget-viewport';
 import { InteractionMenuScaleProvider } from '@/app/ops-analysis/context/interactionMenuScale';
 
-interface ScreenWidgetRendererProps {
-  item: ScreenWidgetItem;
-  selected?: boolean;
-  editMode?: boolean;
+export interface ScreenWidgetDataProps {
   refreshVersion: number;
   refreshCause?: CanvasRuntimeRefreshCause;
   screenId?: string | number;
-  fitScale: number;
-  scaleX: number;
-  scaleY: number;
-  screenDensity: number;
-  screenUiScale: number;
-  layoutMode?: ScreenLayoutMode;
-  chartThemeMode: OpsChartThemeMode;
   filterDefinitions?: UnifiedFilterDefinition[];
   unifiedFilterValues?: Record<string, FilterValue>;
   filterSearchVersion?: number;
@@ -40,13 +31,22 @@ interface ScreenWidgetRendererProps {
   dataSourceResolver: (
     dataSource?: string | number,
   ) => DatasourceItem | undefined;
+}
+
+interface ScreenWidgetRendererProps extends ScreenWidgetDataProps {
+  item: ScreenWidgetItem;
+  selected?: boolean;
+  editMode?: boolean;
+  fitScale: number;
+  scaleX: number;
+  scaleY: number;
+  screenDensity: number;
+  screenUiScale: number;
+  layoutMode?: ScreenLayoutMode;
+  chartThemeMode: OpsChartThemeMode;
   onRenderStatus?: (result: DashboardWidgetRenderResult) => void;
   layoutEditable?: boolean;
-  onTopologyLayoutChange?: (
-    next: NonNullable<
-      NonNullable<ScreenWidgetItem['valueConfig']>['networkStatusTopology']
-    >,
-  ) => void;
+  onTopologyLayoutChange?: (next: NetworkStatusTopologyConfig) => void;
 }
 
 const ScreenWidgetRenderer: React.FC<ScreenWidgetRendererProps> = ({
