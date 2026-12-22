@@ -79,6 +79,14 @@ export const fillOptionalFormFields = (
   return result;
 };
 
+function editTargetPath(
+  transform: string | { origin_path?: string; originPath?: string } | undefined,
+  config: unknown
+) {
+  const path = typeof transform === 'string' ? transform : transform?.origin_path || transform?.originPath;
+  return path ? DataMapper.resolvePathVariables(path, config) : undefined;
+}
+
 const dropRestartIntervalEnv = (result: any, targetPath?: string) => {
   if (targetPath) {
     DataMapper.deleteNestedValue(result, targetPath);
@@ -741,17 +749,7 @@ export const usePluginFromJson = () => {
                 return;
               }
               if (isRestartIntervalField(field) && isBlankRestartInterval(formValue)) {
-                let targetPath: string | undefined;
-                if (typeof transform_on_edit === 'string') {
-                  targetPath = transform_on_edit;
-                } else if (transform_on_edit) {
-                  targetPath =
-                    transform_on_edit.origin_path || transform_on_edit.originPath;
-                }
-                if (targetPath) {
-                  targetPath = DataMapper.resolvePathVariables(targetPath, configForm);
-                }
-                dropRestartIntervalEnv(result, targetPath);
+                dropRestartIntervalEnv(result, editTargetPath(transform_on_edit, configForm));
                 return;
               }
               if (transform_on_edit) {
@@ -779,29 +777,9 @@ export const usePluginFromJson = () => {
                 if (transformedValue === undefined) {
                   return;
                 }
-                // 获取目标路径
-                let targetPath;
-                if (typeof transform_on_edit === 'string') {
-                  // 兼容旧格式：字符串直接作为路径
-                  targetPath = transform_on_edit;
-                } else {
-                  // 优先使用 origin_path（完整路径），这是 edit 模式的标准方式
-                  targetPath =
-                    transform_on_edit.origin_path ||
-                    transform_on_edit.originPath;
-                }
-
-                if (targetPath) {
-                  // 解析路径中的变量（如 {{config_id}}）
-                  targetPath = DataMapper.resolvePathVariables(
-                    targetPath,
-                    configForm
-                  );
-                  DataMapper.setNestedValue(
-                    result,
-                    targetPath,
-                    transformedValue
-                  );
+                const targetPath = editTargetPath(transform_on_edit, configForm);
+                if (targetPath !== undefined) {
+                  DataMapper.setNestedValue(result, targetPath, transformedValue);
                 }
               }
             });
