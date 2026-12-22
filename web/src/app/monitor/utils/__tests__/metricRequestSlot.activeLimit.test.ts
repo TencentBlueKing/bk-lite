@@ -6,7 +6,7 @@ import {
   getSiteMetricInFlightCount,
   SITE_METRIC_REQUEST_SLOT_LIMIT,
   waitForSiteMetricSlot,
-} from '../metricRequestSlot';
+} from '@/utils/metricRequestSlot';
 
 describe('waitForSiteMetricSlot', () => {
   it('follows the active slot limit instead of the base constant', async () => {

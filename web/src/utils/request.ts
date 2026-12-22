@@ -32,7 +32,7 @@ import { discardGmAxiosKey, openGmAxiosResponse, prepareGmAxiosRequest, retryGmA
 import {
   acquireMetricRequestSlot,
   shouldLimitMonitorQueryUrl,
-} from '@/app/monitor/utils/metricRequestSlot';
+} from '@/utils/metricRequestSlot';
 import {
   createTransportCancelError,
   isTransportCanceled,
