@@ -44,6 +44,7 @@ from apps.mlops.utils.group_scope import filter_queryset_by_parent_team
 from apps.mlops.utils.i18n import mlops_exception_message, mlops_message
 from apps.mlops.utils.webhook_client import WebhookClient, WebhookConnectionError, WebhookError, WebhookTimeoutError
 from apps.mlops.views.base import BaseTrainJobViewSet, TeamModelViewSet
+from apps.mlops.views.serving import BaseServingViewSet
 from config.drf.pagination import CustomPageNumberPagination
 from config.drf.viewsets import ModelViewSet
 
@@ -77,7 +78,7 @@ class ClassificationDatasetViewSet(TeamModelViewSet):
         return super().update(request, *args, **kwargs)
 
 
-class ClassificationServingViewSet(TeamModelViewSet):
+class ClassificationServingViewSet(BaseServingViewSet):
     queryset = ClassificationServing.objects.select_related("train_job", "train_job__dataset_version", "train_job__dataset_version__dataset").all()
     serializer_class = ClassificationServingSerializer
     pagination_class = CustomPageNumberPagination
@@ -89,100 +90,13 @@ class ClassificationServingViewSet(TeamModelViewSet):
 
     @HasPermission("classification-View")
     def list(self, request, *args, **kwargs):
-        """列表查询，实时同步容器状态"""
         response = super().list(request, *args, **kwargs)
-
-        if isinstance(response.data, dict):
-            servings = response.data.get("items", [])
-        else:
-            servings = response.data
-
-        if not servings:
-            return response
-
-        serving_ids = [f"Classification_Serving_{s['id']}" for s in servings]
-
-        try:
-            # 批量查询容器状态
-            result = WebhookClient.get_status(serving_ids)
-            status_map = {s.get("id"): s for s in result}
-
-            # 批量获取所有需要更新的对象（避免N+1查询）
-            serving_id_list = [s["id"] for s in servings]
-            serving_objs = ClassificationServing.objects.filter(id__in=serving_id_list)
-            serving_obj_map = {obj.id: obj for obj in serving_objs}
-
-            updates = []
-            for serving_data in servings:
-                serving_id = f"Classification_Serving_{serving_data['id']}"
-                container_info = status_map.get(serving_id)
-
-                if container_info:
-                    serving_data["container_info"] = container_info
-
-                    # 同步到数据库：从缓存字典获取对象，无额外查询
-                    serving_obj = serving_obj_map.get(serving_data["id"])
-                    if serving_obj:
-                        serving_obj.container_info = container_info
-                        updates.append(serving_obj)
-                else:
-                    serving_data["container_info"] = {
-                        "status": "error",
-                        "state": "unknown",
-                        "message": mlops_message(request, "error.webhookd_container_status_missing"),
-                    }
-
-            if updates:
-                ClassificationServing.objects.bulk_update(updates, ["container_info"])
-
-        except WebhookError as e:
-            logger.error(f"查询容器状态失败: {e}")
-            # 降级：使用数据库中的旧值
-            for serving_data in servings:
-                old_info = serving_data.get("container_info") or {}
-                serving_data["container_info"] = {
-                    **old_info,
-                    "status": "error",
-                    "_query_failed": True,
-                    "_error": mlops_exception_message(request, e),
-                }
-
-        return response
+        return self._sync_list_status(request, response)
 
     @HasPermission("classification-View")
     def retrieve(self, request, *args, **kwargs):
-        """详情查询，实时同步容器状态"""
         response = super().retrieve(request, *args, **kwargs)
-
-        serving_id = f"Classification_Serving_{response.data['id']}"
-
-        try:
-            result = WebhookClient.get_status([serving_id])
-            container_info = result[0] if result else None
-
-            if container_info:
-                response.data["container_info"] = container_info
-
-                # 更新数据库
-                ClassificationServing.objects.filter(id=response.data["id"]).update(container_info=container_info)
-            else:
-                response.data["container_info"] = {
-                    "status": "error",
-                    "state": "unknown",
-                    "message": mlops_message(request, "error.webhookd_container_status_unavailable"),
-                }
-
-        except WebhookError as e:
-            logger.error(f"查询容器状态失败: {e}")
-            old_info = response.data.get("container_info") or {}
-            response.data["container_info"] = {
-                **old_info,
-                "status": "error",
-                "_query_failed": True,
-                "_error": mlops_exception_message(request, e),
-            }
-
-        return response
+        return self._sync_detail_status(request, response)
 
     @HasPermission("classification-Delete")
     def destroy(self, request, *args, **kwargs):
@@ -526,108 +440,12 @@ class ClassificationServingViewSet(TeamModelViewSet):
     @action(detail=True, methods=["post"], url_path="stop")
     @HasPermission("classification-Stop")
     def stop(self, request, *args, **kwargs):
-        """
-        停止 serving 服务（停止并删除容器）
-        """
-        try:
-            serving = self.get_object()
-
-            # 构建 serving ID
-            serving_id = f"Classification_Serving_{serving.id}"
-
-            # 调用 WebhookClient 停止服务（默认删除容器）
-            result = WebhookClient.stop(serving_id)
-
-            return Response(
-                {
-                    "message": mlops_message(request, "message.service_stopped_and_deleted"),
-                    "serving_id": serving_id,
-                    "webhook_response": result,
-                }
-            )
-
-        except WebhookTimeoutError as e:
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        except WebhookConnectionError as e:
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        except WebhookError as e:
-            logger.error(f"停止 serving 失败: {e}")
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        except Exception as e:
-            logger.error(f"停止 serving 服务失败: {str(e)}", exc_info=True)
-            return Response(
-                {"error": mlops_message(request, "error.serving_stop_failed", detail=mlops_exception_message(request, e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        return self._stop_or_remove(request, remove=False)
 
     @action(detail=True, methods=["post"], url_path="remove")
     @HasPermission("classification-Remove")
     def remove(self, request, *args, **kwargs):
-        """
-        删除 serving 容器（可处理运行中的容器）
-        """
-        try:
-            serving = self.get_object()
-
-            # 构建 serving ID
-            serving_id = f"Classification_Serving_{serving.id}"
-
-            # 调用 WebhookClient 删除容器
-            result = WebhookClient.remove(serving_id)
-
-            # 更新容器信息
-            serving.container_info = {
-                "status": "success",
-                "id": serving_id,
-                "state": "removed",
-                "message": mlops_message(request, "message.container_deleted"),
-            }
-            serving.save(update_fields=["container_info"])
-
-            return Response(
-                {
-                    "message": mlops_message(request, "message.container_deleted"),
-                    "serving_id": serving_id,
-                    "webhook_response": result,
-                }
-            )
-
-        except WebhookTimeoutError as e:
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        except WebhookConnectionError as e:
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        except WebhookError as e:
-            logger.error(f"删除容器失败: {e}")
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        except Exception as e:
-            logger.error(f"删除 serving 容器失败: {str(e)}", exc_info=True)
-            return Response(
-                {"error": mlops_message(request, "error.serving_container_delete_failed", detail=mlops_exception_message(request, e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
-
-    def _resolve_model_uri(self, serving):
-        """
-        解析 MLflow Model URI
-
-        Args:
-            serving: ClassificationServing 实例
-
-        Returns:
-            str: MLflow model URI
-
-        Raises:
-            ValueError: 解析失败时抛出
-        """
-        train_job = serving.train_job
-        model_name = mlflow_service.build_model_name(
-            prefix=self.MLFLOW_PREFIX,
-            algorithm=train_job.algorithm,
-            train_job_id=train_job.id,
-        )
-
-        # 使用 serving 上保存的模型版本
-        return mlflow_service.resolve_model_uri(model_name, serving.model_version)
+        return self._stop_or_remove(request, remove=True)
 
     @action(detail=True, methods=["post"], url_path="predict")
     @HasPermission("classification-Predict")

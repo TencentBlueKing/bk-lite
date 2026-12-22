@@ -46,6 +46,7 @@ from apps.mlops.utils.i18n import mlops_exception_message, mlops_message
 from apps.mlops.utils.release_archive import with_archive_description, without_archive_description
 from apps.mlops.utils.webhook_client import WebhookClient, WebhookConnectionError, WebhookError, WebhookTimeoutError
 from apps.mlops.views.base import BaseTrainJobViewSet, TeamModelViewSet
+from apps.mlops.views.serving import BaseServingViewSet
 from config.drf.pagination import CustomPageNumberPagination
 from config.drf.viewsets import ModelViewSet
 
@@ -857,7 +858,7 @@ def execute_log_clustering_predict(serving, data, config, message):
         )
 
 
-class LogClusteringServingViewSet(TeamModelViewSet):
+class LogClusteringServingViewSet(BaseServingViewSet):
     queryset = LogClusteringServing.objects.select_related("train_job", "train_job__dataset_version", "train_job__dataset_version__dataset").all()
     serializer_class = LogClusteringServingSerializer
     pagination_class = CustomPageNumberPagination
@@ -872,111 +873,15 @@ class LogClusteringServingViewSet(TeamModelViewSet):
 
     @HasPermission("log_clustering-View")
     def list(self, request, *args, **kwargs):
-        """列表查询，实时同步容器状态"""
         response = super().list(request, *args, **kwargs)
-
-        if isinstance(response.data, dict):
-            servings = response.data.get("items", [])
-        else:
-            servings = response.data
-
-        if not servings:
-            return response
-
-        servings = [serving_data for serving_data in servings if not serving_data.get("is_builtin")]
-        if not servings:
-            return response
-
-        serving_ids = [f"LogClustering_Serving_{s['id']}" for s in servings]
-
-        try:
-            # 批量查询
-            result = WebhookClient.get_status(serving_ids)
-            status_map = {s.get("id"): s for s in result}
-
-            # 批量获取所有需要更新的对象（避免N+1查询）
-            serving_id_list = [s["id"] for s in servings]
-            serving_objs = LogClusteringServing.objects.filter(id__in=serving_id_list)
-            serving_obj_map = {obj.id: obj for obj in serving_objs}
-
-            updates = []
-            for serving_data in servings:
-                serving_id = f"LogClustering_Serving_{serving_data['id']}"
-                container_info = status_map.get(serving_id)
-
-                if container_info:
-                    # 直接使用 webhookd 响应
-                    serving_data["container_info"] = container_info
-
-                    # 同步到数据库：从缓存字典获取对象，无额外查询
-                    serving_obj = serving_obj_map.get(serving_data["id"])
-                    if serving_obj:
-                        serving_obj.container_info = container_info
-                        updates.append(serving_obj)
-                else:
-                    # webhookd 没返回这个容器的状态
-                    serving_data["container_info"] = {
-                        "status": "error",
-                        "state": "unknown",
-                        "message": mlops_message(request, "error.webhookd_container_status_missing"),
-                    }
-
-            if updates:
-                LogClusteringServing.objects.bulk_update(updates, ["container_info"])
-
-        except WebhookError as e:
-            logger.error(f"查询容器状态失败: {e}")
-            # 降级：使用数据库中的旧值，添加错误标记
-            for serving_data in servings:
-                old_info = serving_data.get("container_info") or {}
-                serving_data["container_info"] = {
-                    **old_info,
-                    "status": "error",
-                    "_query_failed": True,
-                    "_error": mlops_exception_message(request, e),
-                }
-
-        return response
+        return self._sync_list_status(request, response, skip_builtin=True)
 
     @HasPermission("log_clustering-View")
     def retrieve(self, request, *args, **kwargs):
-        """详情查询，实时同步容器状态"""
         response = super().retrieve(request, *args, **kwargs)
         if response.data.get("is_builtin"):
             return response
-
-        serving_id = f"LogClustering_Serving_{response.data['id']}"
-
-        try:
-            result = WebhookClient.get_status([serving_id])
-            container_info = result[0] if result else None
-
-            if container_info:
-                # 直接使用 webhookd 响应
-                response.data["container_info"] = container_info
-
-                # 更新数据库
-                LogClusteringServing.objects.filter(id=response.data["id"]).update(container_info=container_info)
-            else:
-                # webhookd 没返回状态
-                response.data["container_info"] = {
-                    "status": "error",
-                    "state": "unknown",
-                    "message": mlops_message(request, "error.webhookd_container_status_unavailable"),
-                }
-
-        except WebhookError as e:
-            logger.error(f"查询容器状态失败: {e}")
-            # 降级：使用数据库中的旧值，添加错误标记
-            old_info = response.data.get("container_info") or {}
-            response.data["container_info"] = {
-                **old_info,
-                "status": "error",
-                "_query_failed": True,
-                "_error": mlops_exception_message(request, e),
-            }
-
-        return response
+        return self._sync_detail_status(request, response)
 
     @HasPermission("log_clustering-Delete")
     def destroy(self, request, *args, **kwargs):
@@ -1302,78 +1207,12 @@ class LogClusteringServingViewSet(TeamModelViewSet):
     @action(detail=True, methods=["post"], url_path="stop")
     @HasPermission("log_clustering-Stop")
     def stop(self, request, *args, **kwargs):
-        """
-        停止 serving 服务（停止并删除容器）
-        """
-        try:
-            serving = self.get_object()
-            denied = reject_builtin_mutation(request, serving)
-            if denied is not None:
-                return denied
-
-            serving_id = f"LogClustering_Serving_{serving.id}"
-
-            result = WebhookClient.stop(serving_id)
-
-            return Response(
-                {
-                    "message": mlops_message(request, "message.service_stopped_and_deleted"),
-                    "serving_id": serving_id,
-                    "webhook_response": result,
-                }
-            )
-
-        except WebhookError as e:
-            logger.error(f"停止 serving 失败: {e}")
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        except Exception as e:
-            logger.error(f"停止 serving 服务失败: {str(e)}", exc_info=True)
-            return Response(
-                {"error": mlops_message(request, "error.serving_stop_failed", detail=mlops_exception_message(request, e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        return self._stop_or_remove(request, remove=False, guard=reject_builtin_mutation)
 
     @action(detail=True, methods=["post"], url_path="remove")
     @HasPermission("log_clustering-Remove")
     def remove(self, request, *args, **kwargs):
-        """
-        删除 serving 容器（可处理运行中的容器）
-        """
-        try:
-            serving = self.get_object()
-            denied = reject_builtin_mutation(request, serving)
-            if denied is not None:
-                return denied
-
-            serving_id = f"LogClustering_Serving_{serving.id}"
-
-            result = WebhookClient.remove(serving_id)
-
-            serving.container_info = {
-                "status": "success",
-                "id": serving_id,
-                "state": "removed",
-                "message": mlops_message(request, "message.container_deleted"),
-            }
-            serving.save(update_fields=["container_info"])
-
-            return Response(
-                {
-                    "message": mlops_message(request, "message.container_deleted"),
-                    "serving_id": serving_id,
-                    "webhook_response": result,
-                }
-            )
-
-        except WebhookError as e:
-            logger.error(f"删除容器失败: {e}")
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        except Exception as e:
-            logger.error(f"删除 serving 容器失败: {str(e)}", exc_info=True)
-            return Response(
-                {"error": mlops_message(request, "error.serving_container_delete_failed", detail=mlops_exception_message(request, e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        return self._stop_or_remove(request, remove=True, guard=reject_builtin_mutation)
 
     @action(detail=True, methods=["post"], url_path="predict")
     @HasPermission("log_clustering-Predict")
@@ -1393,19 +1232,6 @@ class LogClusteringServingViewSet(TeamModelViewSet):
             lambda key, **values: mlops_message(request, key, **values),
         )
         return Response(body, status=http_status)
-
-    def _resolve_model_uri(self, serving):
-        """
-        解析 MLflow Model URI
-        """
-        train_job = serving.train_job
-        model_name = mlflow_service.build_model_name(
-            prefix=self.MLFLOW_PREFIX,
-            algorithm=train_job.algorithm,
-            train_job_id=train_job.id,
-        )
-
-        return mlflow_service.resolve_model_uri(model_name, serving.model_version)
 
 
 class LogClusteringAlgorithmConfigViewSet(ModelViewSet):

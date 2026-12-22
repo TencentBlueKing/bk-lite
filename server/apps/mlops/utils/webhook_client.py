@@ -8,6 +8,7 @@ import os
 import requests
 from typing import Optional, Any
 from apps.core.logger import mlops_logger as logger
+from apps.core.logger import safe_log_value
 from apps.mlops.utils.i18n import (
     WEBHOOK_CONNECTION_FAILED,
     WEBHOOK_REQUEST_FAILED,
@@ -255,12 +256,20 @@ class WebhookClient:
 
             return response.json()
 
-        # 调用方持有业务 ID 和最终错误，传输层只映射异常，避免重复输出 URL 及响应正文。
-        except requests.exceptions.Timeout:
-            raise WebhookTimeoutError(WEBHOOK_TIMEOUT)
-        except requests.exceptions.ConnectionError:
-            raise WebhookConnectionError(WEBHOOK_CONNECTION_FAILED)
-        except requests.exceptions.RequestException:
+        except requests.exceptions.RequestException as error:
+            # 部分调用方只将失败映射成响应。传输层保留有界告警，业务边界持有 traceback。
+            ids = payload.get("ids")
+            resource_id = ids[0] if isinstance(ids, list) and ids else payload.get("id")
+            logger.warning(
+                "event=mlops_webhook_transport_failed failed_stage=%s resource_id=%s error_type=%s",
+                safe_log_value(endpoint),
+                safe_log_value(resource_id) or "-",
+                type(error).__name__,
+            )
+            if isinstance(error, requests.exceptions.Timeout):
+                raise WebhookTimeoutError(WEBHOOK_TIMEOUT)
+            if isinstance(error, requests.exceptions.ConnectionError):
+                raise WebhookConnectionError(WEBHOOK_CONNECTION_FAILED)
             raise WebhookError(WEBHOOK_REQUEST_FAILED)
 
     @staticmethod

@@ -439,9 +439,9 @@ def test_image_serving_stop_owns_one_sanitized_error(
     serving.refresh_from_db()
     assert serving.container_info == {"state": "running"}
     record, = [item for item in caplog.records if item.name == "mlops" and item.levelno >= logging.ERROR]
-    assert record.msg == "event=image_serving_failed prefix=%s serving_id=%s failed_stage=%s error_type=%s"
+    assert record.msg == "event=mlops_serving_failed prefix=%s serving_id=%s failed_stage=%s error_type=%s"
     assert record.args == (basename, str(serving.id), "stop", mapped)
-    assert record.getMessage() == f"event=image_serving_failed prefix={basename} serving_id={serving.id} failed_stage=stop error_type={mapped}"
+    assert record.getMessage() == f"event=mlops_serving_failed prefix={basename} serving_id={serving.id} failed_stage=stop error_type={mapped}"
     assert record.exc_info[2] is not None
     assert record.exc_info[1] is not error
     assert error.args == (sentinel,)

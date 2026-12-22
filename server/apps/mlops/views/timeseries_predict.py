@@ -50,6 +50,7 @@ from apps.mlops.utils.release_archive import with_archive_description, without_a
 from apps.mlops.utils.validators import validate_serving_status_change
 from apps.mlops.utils.webhook_client import WebhookClient, WebhookConnectionError, WebhookError, WebhookTimeoutError
 from apps.mlops.views.base import BaseTrainJobViewSet, TeamModelViewSet
+from apps.mlops.views.serving import BaseServingViewSet
 from config.drf.pagination import CustomPageNumberPagination
 from config.drf.viewsets import ModelViewSet
 
@@ -751,7 +752,7 @@ def execute_timeseries_predict(serving, data, steps, message):
         )
 
 
-class TimeSeriesPredictServingViewSet(TeamModelViewSet):
+class TimeSeriesPredictServingViewSet(BaseServingViewSet):
     queryset = TimeSeriesPredictServing.objects.select_related("train_job", "train_job__dataset_version", "train_job__dataset_version__dataset").all()
     serializer_class = TimeSeriesPredictServingSerializer
     pagination_class = CustomPageNumberPagination
@@ -1900,28 +1901,6 @@ class TimeSeriesPredictServingViewSet(TeamModelViewSet):
             lambda key, **values: mlops_message(request, key, **values),
         )
         return Response(body, status=http_status)
-
-    def _resolve_model_uri(self, serving):
-        """
-        解析 MLflow Model URI
-
-        Args:
-            serving: TimeSeriesPredictServing 实例
-
-        Returns:
-            str: MLflow model URI，如 "models:/TimeseriesPredict_Prophet_1/28"
-
-        Raises:
-            ValueError: 解析失败时抛出
-        """
-        train_job = serving.train_job
-        model_name = mlflow_service.build_model_name(
-            prefix=self.MLFLOW_PREFIX,
-            algorithm=train_job.algorithm,
-            train_job_id=train_job.id,
-        )
-
-        return mlflow_service.resolve_model_uri(model_name, serving.model_version)
 
 
 class TimeSeriesPredictDatasetReleaseViewSet(ModelViewSet):

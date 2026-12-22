@@ -9,12 +9,10 @@ from rest_framework import status
 from rest_framework.response import Response
 
 from apps.core.logger import mlops_logger as logger
-from apps.core.logger import safe_exception_info, safe_log_value
 from apps.mlops.services import get_image_by_prefix, get_mlflow_tracking_uri
-from apps.mlops.utils import mlflow_service
 from apps.mlops.utils.i18n import mlops_exception_message, mlops_message
 from apps.mlops.utils.webhook_client import WebhookClient, WebhookError
-from apps.mlops.views.base import TeamModelViewSet
+from apps.mlops.views.serving import BaseServingViewSet
 
 # 单次 webhook 启动的硬上限低于 6 分钟，不回收执行中的 owner。
 _UPDATE_TTL_SECONDS = 900
@@ -122,18 +120,8 @@ def _restore_runtime(request, container_id, removed, rollback_args, error):
         return {"status": "error", "message": mlops_exception_message(request, restore_error)}, True
 
 
-class BaseImageServingViewSet(TeamModelViewSet):
+class BaseImageServingViewSet(BaseServingViewSet):
     """仅共享图像容器操作。具体视图在每个入口校验各自的操作权限。"""
-
-    def _log_failure(self, stage, error, serving_id):
-        logger.error(
-            "event=image_serving_failed prefix=%s serving_id=%s failed_stage=%s error_type=%s",
-            self.MLFLOW_PREFIX,
-            safe_log_value(serving_id),
-            stage,
-            type(error).__name__ if error is not None else "MissingConfig",
-            exc_info=safe_exception_info(error) if error is not None else None,
-        )
 
     def _serve(self, serving, container_id, tracking_uri, model_uri, device):
         train_image = get_image_by_prefix(self.MLFLOW_PREFIX, serving.train_job.algorithm)
@@ -145,67 +133,6 @@ class BaseImageServingViewSet(TeamModelViewSet):
             train_image=train_image,
             device=device,
         )
-
-    def list(self, request, *args, **kwargs):
-        """列表查询，实时同步容器状态"""
-        response = super().list(request, *args, **kwargs)
-
-        if isinstance(response.data, dict):
-            servings = response.data.get("items", [])
-        else:
-            servings = response.data
-
-        if not servings:
-            return response
-
-        serving_ids = [f"{self.MLFLOW_PREFIX}_Serving_{s['id']}" for s in servings]
-
-        try:
-            # 批量查询容器状态
-            result = WebhookClient.get_status(serving_ids)
-            status_map = {s.get("id"): s for s in result}
-
-            # 批量获取所有需要更新的对象（避免N+1查询）
-            serving_id_list = [s["id"] for s in servings]
-            serving_objs = self.queryset.model.objects.filter(id__in=serving_id_list)
-            serving_obj_map = {obj.id: obj for obj in serving_objs}
-
-            updates = []
-            for serving_data in servings:
-                serving_id = f"{self.MLFLOW_PREFIX}_Serving_{serving_data['id']}"
-                container_info = status_map.get(serving_id)
-
-                if container_info:
-                    serving_data["container_info"] = container_info
-
-                    # 同步到数据库：从缓存字典获取对象，无额外查询
-                    serving_obj = serving_obj_map.get(serving_data["id"])
-                    if serving_obj:
-                        serving_obj.container_info = container_info
-                        updates.append(serving_obj)
-                else:
-                    serving_data["container_info"] = {
-                        "status": "error",
-                        "state": "unknown",
-                        "message": mlops_message(request, "error.webhookd_container_status_missing"),
-                    }
-
-            if updates:
-                self.queryset.model.objects.bulk_update(updates, ["container_info"])
-
-        except WebhookError as e:
-            self._log_failure("list", e, servings[0]["id"])
-            # 降级：使用数据库中的旧值
-            for serving_data in servings:
-                old_info = serving_data.get("container_info") or {}
-                serving_data["container_info"] = {
-                    **old_info,
-                    "status": "error",
-                    "_query_failed": True,
-                    "_error": mlops_exception_message(request, e),
-                }
-
-        return response
 
     def create(self, request, *args, **kwargs):
         """创建 serving 服务并自动启动容器"""
@@ -245,7 +172,7 @@ class BaseImageServingViewSet(TeamModelViewSet):
                 return response
 
             # 构建 serving ID
-            container_id = f"{self.MLFLOW_PREFIX}_Serving_{serving.id}"
+            container_id = self._container_id(serving.id)
 
             device = _device(serving.train_job)
 
@@ -311,7 +238,7 @@ class BaseImageServingViewSet(TeamModelViewSet):
         - 容器非 running → 仅更新数据库，用户自行决定是否启动
         """
         instance = self.get_object()
-        container_id = f"{self.MLFLOW_PREFIX}_Serving_{instance.id}"
+        container_id = self._container_id(instance.id)
         transition_token = uuid.uuid4().hex
         force_reconcile = False
         with transaction.atomic():
@@ -489,7 +416,7 @@ class BaseImageServingViewSet(TeamModelViewSet):
                 return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_400_BAD_REQUEST)
 
             # 构建 serving ID
-            serving_id = f"{self.MLFLOW_PREFIX}_Serving_{serving.id}"
+            serving_id = self._container_id(serving.id)
 
             device = _device(serving.train_job)
 
@@ -534,78 +461,3 @@ class BaseImageServingViewSet(TeamModelViewSet):
                 {"error": mlops_message(request, "error.serving_start_failed", detail=mlops_exception_message(request, e))},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
-
-    def stop(self, request, *args, **kwargs):
-        try:
-            serving = self.get_object()
-
-            # 构建 serving ID
-            serving_id = f"{self.MLFLOW_PREFIX}_Serving_{serving.id}"
-
-            # 调用 WebhookClient 停止服务（默认删除容器）
-            result = WebhookClient.stop(serving_id)
-
-            return Response(
-                {
-                    "message": mlops_message(request, "message.service_stopped_and_deleted"),
-                    "serving_id": serving_id,
-                    "webhook_response": result,
-                }
-            )
-
-        except WebhookError as e:
-            self._log_failure("stop", e, kwargs.get("pk"))
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        except Exception as e:
-            self._log_failure("stop", e, kwargs.get("pk"))
-            return Response(
-                {"error": mlops_message(request, "error.serving_stop_failed", detail=mlops_exception_message(request, e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
-
-    def remove(self, request, *args, **kwargs):
-        try:
-            serving = self.get_object()
-
-            # 构建 serving ID
-            serving_id = f"{self.MLFLOW_PREFIX}_Serving_{serving.id}"
-
-            # 调用 WebhookClient 删除容器
-            result = WebhookClient.remove(serving_id)
-
-            # 更新容器信息（status 由用户控制，不修改）
-            serving.container_info = {
-                "status": "success",
-                "id": serving_id,
-                "state": "removed",
-                "message": mlops_message(request, "message.container_deleted"),
-            }
-            serving.save(update_fields=["container_info"])
-
-            return Response(
-                {
-                    "message": mlops_message(request, "message.container_deleted"),
-                    "serving_id": serving_id,
-                    "webhook_response": result,
-                }
-            )
-
-        except WebhookError as e:
-            self._log_failure("remove", e, kwargs.get("pk"))
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        except Exception as e:
-            self._log_failure("remove", e, kwargs.get("pk"))
-            return Response(
-                {"error": mlops_message(request, "error.serving_container_delete_failed", detail=mlops_exception_message(request, e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
-
-    def _resolve_model_uri(self, serving):
-        train_job = serving.train_job
-        model_name = mlflow_service.build_model_name(
-            prefix=self.MLFLOW_PREFIX,
-            algorithm=train_job.algorithm,
-            train_job_id=train_job.id,
-        )
-
-        return mlflow_service.resolve_model_uri(model_name, serving.model_version)

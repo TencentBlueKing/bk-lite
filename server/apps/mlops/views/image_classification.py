@@ -760,7 +760,8 @@ class ImageClassificationServingViewSet(BaseImageServingViewSet):
 
     @HasPermission("image_classification-View")
     def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
+        response = super().list(request, *args, **kwargs)
+        return self._sync_list_status(request, response)
 
     @HasPermission("image_classification-View")
     def retrieve(self, request, *args, **kwargs):
@@ -786,12 +787,12 @@ class ImageClassificationServingViewSet(BaseImageServingViewSet):
     @action(detail=True, methods=["post"], url_path="stop")
     @HasPermission("image_classification-Stop")
     def stop(self, request, *args, **kwargs):
-        return super().stop(request, *args, **kwargs)
+        return self._stop_or_remove(request, remove=False)
 
     @action(detail=True, methods=["post"], url_path="remove")
     @HasPermission("image_classification-Remove")
     def remove(self, request, *args, **kwargs):
-        return super().remove(request, *args, **kwargs)
+        return self._stop_or_remove(request, remove=True)
 
     @action(detail=True, methods=["post"], url_path="predict")
     @HasPermission("image_classification-Predict")
