@@ -495,6 +495,16 @@ class TestPatchTargetImport:
         assert sheet.cell(1, len(TARGET_HEADERS) + 1).value == FAILURE_REASON_HEADER
         assert sheet["B2"].value == "bad"
         assert "IP 地址不合法" in sheet.cell(2, len(TARGET_HEADERS) + 1).value
+        with pytest.raises(TargetImportFileError, match="10 列"):
+            load_target_import_rows(content)
+
+    def test_failure_reason_stays_in_column_k_for_short_and_long_rows(self):
+        content = build_target_import_failures([{"values": [0], "reason": "缺列"}, {"values": [*_line(), "备注"], "reason": "多列"}])
+        sheet = load_workbook(BytesIO(content))["目标"]
+        assert sheet["A2"].value == 0
+        assert sheet["K2"].value == "缺列"
+        assert sheet["K3"].value == "多列"
+        assert sheet.max_column == 11
 
     def test_template_parser_skips_guide_rows(self):
         rows = load_target_import_rows(build_target_import_template())
@@ -505,3 +515,11 @@ class TestPatchTargetImport:
     def test_bad_header_is_a_file_error(self):
         with pytest.raises(TargetImportFileError, match="10 列"):
             load_target_import_rows(_sheet([_line()], headers=[*TARGET_HEADERS, "SSH 私钥"]))
+        with pytest.raises(TargetImportFileError, match="10 列"):
+            load_target_import_rows(_sheet([_line()], headers=[*TARGET_HEADERS[:-1], "IP"]))
+
+    def test_data_row_limit_counts_only_nonempty_target_cells(self):
+        rows = [[None] * 10 + ["备注"], [], *([[0]] * 1000)]
+        assert load_target_import_rows(_sheet(rows))[-1] == (1003, ["0"] + [""] * 9)
+        with pytest.raises(TargetImportFileError, match="1000 行"):
+            load_target_import_rows(_sheet([*rows, [1]]))
