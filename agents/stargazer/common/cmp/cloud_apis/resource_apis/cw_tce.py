@@ -354,6 +354,30 @@ client_mapping = {
 }
 
 
+def _cvm_monitor_data(driver, ids, start_time, end_time, *, include_load=False):
+    dimensions = [{"unInstanceId": vm_id} for vm_id in convert_param_to_list(ids)]
+    metrics = {"cpu": "cpu_usage", "memory": "mem_usage"}
+    if include_load:
+        metrics["load"] = "cpu_loadavg"
+
+    # 先完成该批请求。单一指标失败时仍保留其他指标。
+    raw = {}
+    for key, metric in metrics.items():
+        response = driver._request_monitor_data("qce/cvm", metric, dimensions, 300, start_time, end_time)
+        raw[key] = response["data"] if response["result"] else []
+
+    series = {key: driver.format_monitor_data(data, key) for key, data in raw.items()}
+    result = series["memory"]
+    for vm_id, values in series["cpu"].items():
+        result.setdefault(vm_id, values).update(values)
+        if not include_load:
+            # 既有接口使用 dick_data，仅 CPU 有值的实例附带该字段。
+            result[vm_id]["dick_data"] = []
+    for vm_id, values in series.get("load", {}).items():
+        result.setdefault(vm_id, values).update(values)
+    return result
+
+
 class CwTCE:
     def __init__(self, secret_id, secret_key, region_id, host="", **kwargs):
         self.secret_id = secret_id
@@ -1862,26 +1886,9 @@ class TCE(PublicCloudManage):
             if end_time
             else before_five_minutes_time
         )
-        namespace = "qce/cvm"
-        period = 300
-        dimension = [{"unInstanceId": vm_id} for vm_id in convert_param_to_list(resource_id)]
-        cpu_metric_name = "cpu_usage"
-        memory_metric_name = "mem_usage"
-
-        cpu_result = self._request_monitor_data(namespace, cpu_metric_name, dimension, period, start_time, end_time)
-        cpu_monitor_data = cpu_result["data"] if cpu_result["result"] else []
-        memory_result = self._request_monitor_data(
-            namespace, memory_metric_name, dimension, period, start_time, end_time
-        )
-        mem_monitor_data = memory_result["data"] if memory_result["result"] else []
-
-        all_cpu_data = self.format_monitor_data(cpu_monitor_data, "cpu")
-        all_mem_data = self.format_monitor_data(mem_monitor_data, "memory")
-        for k, v in all_cpu_data.items():
-            all_mem_data.setdefault(k, v).update(v)
-            all_mem_data[k].update({"dick_data": []})
-        all_mem_data["result"] = True
-        return all_mem_data
+        result = _cvm_monitor_data(self, resource_id, start_time, end_time)
+        result["result"] = True
+        return result
 
     def get_load_monitor_data(self, **kwargs):
         """
@@ -1901,44 +1908,12 @@ class TCE(PublicCloudManage):
             return {"result": False, "message": "参数错误"}
         start_time = str(kwargs.get("StartTime", datetime.datetime.now() + datetime.timedelta(minutes=-10)))
         end_time = str(kwargs.get("EndTime", datetime.datetime.now() + datetime.timedelta(minutes=-5)))
-        namespace = "qce/cvm"
-        period = 300
-        vm_lists = []
-        for i in range(len(resource_id) // 10 + 1):
-            vm_lists.append(resource_id[i * 10 : (i + 1) * 10])
-        res = {}
-        for vm_list in vm_lists:
-            if not vm_list:
-                continue
-            dimension = [{"unInstanceId": vm_id} for vm_id in convert_param_to_list(vm_list)]
-            cpu_metric_name = "cpu_usage"
-            memory_metric_name = "mem_usage"
-            load_metric_name = "cpu_loadavg"
-
-            cpu_result = self._request_monitor_data(namespace, cpu_metric_name, dimension, period, start_time, end_time)
-            cpu_monitor_data = cpu_result["data"] if cpu_result["result"] else []
-
-            memory_result = self._request_monitor_data(
-                namespace, memory_metric_name, dimension, period, start_time, end_time
-            )
-            mem_monitor_data = memory_result["data"] if memory_result["result"] else []
-
-            load_result = self._request_monitor_data(
-                namespace, load_metric_name, dimension, period, start_time, end_time
-            )
-            load_monitor_data = load_result["data"] if load_result["result"] else []
-
-            all_cpu_data = self.format_monitor_data(cpu_monitor_data, "cpu")
-            all_mem_data = self.format_monitor_data(mem_monitor_data, "memory")
-            all_load_data = self.format_monitor_data(load_monitor_data, "load")
-            for k, v in all_cpu_data.items():
-                all_mem_data.setdefault(k, v).update(v)
-            for k, v in all_load_data.items():
-                all_mem_data.setdefault(k, v).update(v)
-            for k, v in all_mem_data.items():
-                res[k] = v
-
-        return {"result": True, "data": res}
+        result = {}
+        for start in range(0, len(resource_id), 10):
+            ids = resource_id[start : start + 10]
+            if ids:
+                result.update(_cvm_monitor_data(self, ids, start_time, end_time, include_load=True))
+        return {"result": True, "data": result}
 
     def _get_monitor_timestamp_list(self, period, start, end):
         """
