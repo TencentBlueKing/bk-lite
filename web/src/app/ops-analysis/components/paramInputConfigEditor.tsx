@@ -44,6 +44,7 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import type {
   ConditionFieldOption,
+  ConditionFieldSource,
   DatasourceItem,
   DynamicOptionsSource,
   InputControlConfig,
@@ -59,6 +60,7 @@ import { useDataSourceApi } from '@/app/ops-analysis/api/dataSource';
 import {
   classifyOptionSource,
   extractDataSourceItems,
+  isOptionInputControl,
 } from '@/app/ops-analysis/utils/paramInputConfigUtils';
 import { useDebouncedOptionsQueryValues } from '@/app/ops-analysis/hooks/useDebouncedOptionsQueryValues';
 import { isOptionsQueryTextEmpty } from '@/app/ops-analysis/utils/optionsQueryTextDebounce';
@@ -81,6 +83,13 @@ import {
 } from '@/app/ops-analysis/utils/optionsQueryCandidates';
 import { createDataVariableId, type DataVariable } from '@/app/ops-analysis/utils/dataVariable';
 import { useTranslation } from '@/utils/i18n';
+
+type DynamicFields = Pick<ConditionFieldSource, 'sourceId' | 'valueField' | 'labelField' | 'queryParams'>;
+
+const sourceIssue = (status?: string) =>
+  status === 'missing' || status === 'forbidden' || status === 'ambiguous'
+    ? status
+    : 'unavailable';
 
 interface StaticRow extends InputOption {
   uid: string;
@@ -466,7 +475,7 @@ export const ParamInputConfigEditor: React.FC<ParamInputConfigEditorProps> = ({
   const [dataSourceList, setDataSourceList] = useState<DatasourceItem[]>([]);
   const [dsLoading, setDsLoading] = useState(false);
   const [dynamicSourceId, setDynamicSourceId] = useState<number | undefined>();
-  const [legacyIssue, setLegacyIssue] = useState<'ambiguous' | 'missing' | 'forbidden' | 'unavailable' | null>(null);
+  const [legacyIssue, setLegacyIssue] = useState<ReturnType<typeof sourceIssue> | null>(null);
   const [dynamicValueField, setDynamicValueField] = useState<string | undefined>();
   const [dynamicLabelField, setDynamicLabelField] = useState<string | undefined>();
   const [dynamicPreview, setDynamicPreview] = useState<Record<string, unknown>[]>([]);
@@ -481,149 +490,65 @@ export const ParamInputConfigEditor: React.FC<ParamInputConfigEditorProps> = ({
     }),
   );
 
-  useEffect(() => {
-    if (!open) return;
-    if (!value) {
-      setControl('input');
-      setDataVariableId(undefined);
-      setPicker('dropdown');
-      setComponentSwitch(false);
-      setMultiple(false);
-      setSourceType('static');
-      setStaticRows([createRow()]);
-      setDynamicSourceId(undefined);
-      setDynamicValueField(undefined);
-      setDynamicLabelField(undefined);
-      setDynamicPreview([]);
-      setPreviewFieldKeys([]);
-      setQueryParamRows([]);
-      setConditionRows([emptyConditionRow()]);
-      setExternalSourceRef(undefined);
-      form.resetFields(['dynamicSourceId', 'dynamicValueField', 'dynamicLabelField']);
-      return;
-    }
-
-    setControl(value.control);
-    setDataVariableId(value.control === 'dataVariable' ? value.dataVariableId : undefined);
-    setPicker(value.control === 'select' && value.picker === 'table' ? 'table' : 'dropdown');
-    setComponentSwitch(
-      (value.control === 'select' || value.control === 'radio')
-        && Boolean(value.componentSwitch),
-    );
-    setMultiple(
-      value.control === 'select' ? Boolean(value.multiple) : false,
-    );
-    if (value.control === 'conditionFilter') {
-      const fields = value.fields;
-      const dynamic = fields.kind === 'dynamic' && fields.valueField && fields.labelField ? fields : null;
-      const sourceRef = dynamic?.sourceRef;
-      const valueField = dynamic?.valueField;
-      const labelField = dynamic?.labelField;
-      const queryParams = dynamic?.queryParams;
-      if (dynamic?.sourceId && valueField && labelField) {
-        setSourceType('dynamic');
-        setExternalSourceRef(undefined);
-        setLegacyIssue(null);
-        setDynamicSourceId(dynamic.sourceId);
-        setDynamicValueField(valueField);
-        setDynamicLabelField(labelField);
-        setQueryParamRows(Object.entries(queryParams ?? {}).map(([name, raw]) => queryRowFromStored(name, raw)));
-        setDynamicPreview([]);
-        setPreviewFieldKeys([]);
-        setConditionRows([emptyConditionRow()]);
-        form.setFieldsValue({
-          dynamicSourceId: dynamic.sourceId,
-          dynamicValueField: valueField,
-          dynamicLabelField: labelField,
-        });
-        return;
-      }
-      if (sourceRef && valueField && labelField) {
-        setSourceType('dynamic');
-        setExternalSourceRef(sourceRef);
-        setLegacyIssue(null);
-        setDynamicSourceId(undefined);
-        setDynamicValueField(valueField);
-        setDynamicLabelField(labelField);
-        setQueryParamRows(Object.entries(queryParams ?? {}).map(([name, raw]) => queryRowFromStored(name, raw)));
-        setDynamicPreview([]);
-        setPreviewFieldKeys([]);
-        setConditionRows([emptyConditionRow()]);
-        form.setFieldsValue({
-          dynamicSourceId: undefined,
-          dynamicValueField: valueField,
-          dynamicLabelField: labelField,
-        });
-        return;
-      }
-      const items = fields.kind === 'static' ? fields.items || [] : [];
-      setSourceType('static');
-      setConditionRows(items.length > 0 ? items.map(conditionRowFromField) : [emptyConditionRow()]);
-      setExternalSourceRef(undefined);
-      setDynamicSourceId(undefined);
-      setDynamicValueField(undefined);
-      setDynamicLabelField(undefined);
-      setDynamicPreview([]);
-      setPreviewFieldKeys([]);
-      setQueryParamRows([]);
-      form.resetFields(['dynamicSourceId', 'dynamicValueField', 'dynamicLabelField']);
-      return;
-    }
-    if (
-      value.control === 'input'
-      || value.control === 'organization'
-      || value.control === 'dataVariable'
-    ) {
-      setSourceType('static');
-      setStaticRows([createRow()]);
-      setConditionRows([emptyConditionRow()]);
-      setExternalSourceRef(undefined);
-      setDynamicSourceId(undefined);
-      setDynamicValueField(undefined);
-      setDynamicLabelField(undefined);
-      setDynamicPreview([]);
-      setPreviewFieldKeys([]);
-      setQueryParamRows([]);
-      form.resetFields(['dynamicSourceId', 'dynamicValueField', 'dynamicLabelField']);
-      return;
-    }
-
-    if (value.optionsSource.type === 'static') {
-      setSourceType('static');
-      setStaticRows(
-        value.optionsSource.staticItems.length > 0
-          ? value.optionsSource.staticItems.map((item) => ({ ...item, uid: newId() }))
-          : [createRow()],
-      );
-      setDynamicSourceId(undefined);
-      setDynamicValueField(undefined);
-      setDynamicLabelField(undefined);
-      setDynamicPreview([]);
-      setPreviewFieldKeys([]);
-      setQueryParamRows([]);
-      form.resetFields(['dynamicSourceId', 'dynamicValueField', 'dynamicLabelField']);
-      return;
-    }
-
-    const initialSourceId = typeof value.optionsSource.sourceId === 'number'
-      ? value.optionsSource.sourceId
-      : undefined;
-    setLegacyIssue(null);
-    setSourceType('dynamic');
-    setDynamicSourceId(initialSourceId);
-    setDynamicValueField(value.optionsSource.valueField);
-    setDynamicLabelField(value.optionsSource.labelField);
-    setQueryParamRows(
-      Object.entries(value.optionsSource.queryParams ?? {}).map(([name, raw]) => queryRowFromStored(name, raw)),
-    );
+  const resetDynamicFields = useCallback((source?: DynamicFields) => {
+    setDynamicSourceId(source?.sourceId);
+    setDynamicValueField(source?.valueField);
+    setDynamicLabelField(source?.labelField);
     setDynamicPreview([]);
     setPreviewFieldKeys([]);
-    form.setFieldsValue({
-      dynamicSourceId: initialSourceId,
-      dynamicValueField: value.optionsSource.valueField,
-      dynamicLabelField: value.optionsSource.labelField,
-    });
-  }, [form, open, value]);
+    if (source) {
+      form.setFieldsValue({
+        dynamicSourceId: source.sourceId,
+        dynamicValueField: source.valueField,
+        dynamicLabelField: source.labelField,
+      });
+    } else {
+      form.resetFields(['dynamicSourceId', 'dynamicValueField', 'dynamicLabelField']);
+    }
+  }, [form]);
+
+  useEffect(() => {
+    if (!open) return;
+    setControl(value?.control ?? 'input');
+    setDataVariableId(value?.control === 'dataVariable' ? value.dataVariableId : undefined);
+    setPicker(value?.control === 'select' && value.picker === 'table' ? 'table' : 'dropdown');
+    setComponentSwitch(isOptionInputControl(value) && Boolean(value.componentSwitch));
+    setMultiple(value?.control === 'select' && Boolean(value.multiple));
+
+    let dynamic: DynamicFields | undefined;
+    if (value?.control === 'conditionFilter') {
+      const { fields } = value;
+      if (
+        fields.kind === 'dynamic' && fields.valueField && fields.labelField
+        && (fields.sourceId || fields.sourceRef)
+      ) {
+        dynamic = { ...fields, sourceId: fields.sourceId || undefined };
+      }
+      const items = fields.kind === 'static' ? fields.items : undefined;
+      setConditionRows(items?.length ? items.map(conditionRowFromField) : [emptyConditionRow()]);
+      setExternalSourceRef(dynamic && !dynamic.sourceId ? fields.sourceRef : undefined);
+    } else if (isOptionInputControl(value)) {
+      const source = value.optionsSource;
+      if (source.type === 'static') {
+        setStaticRows(source.staticItems.length
+          ? source.staticItems.map((item) => ({ ...item, uid: newId() }))
+          : [createRow()]);
+      } else {
+        dynamic = { ...source, sourceId: typeof source.sourceId === 'number' ? source.sourceId : undefined };
+      }
+    } else {
+      setStaticRows([createRow()]);
+      setConditionRows([emptyConditionRow()]);
+      setExternalSourceRef(undefined);
+    }
+
+    setSourceType(dynamic ? 'dynamic' : 'static');
+    if (dynamic) setLegacyIssue(null);
+    setQueryParamRows(
+      Object.entries(dynamic?.queryParams ?? {}).map(([name, raw]) => queryRowFromStored(name, raw)),
+    );
+    resetDynamicFields(dynamic);
+  }, [open, resetDynamicFields, value]);
 
   const filteredDataSourceList = useMemo(() => {
     if (excludeSourceIds.length === 0) return dataSourceList;
@@ -715,140 +640,53 @@ export const ParamInputConfigEditor: React.FC<ParamInputConfigEditorProps> = ({
       .finally(() => setDsLoading(false));
   }, [control, editingConditionFields, getDataSourceList, open, sourceType, t]);
 
-  useEffect(() => {
-    if (
-      !open ||
-      control === 'input' ||
-      control === 'organization' ||
-      sourceType !== 'dynamic' ||
-      dynamicSourceId ||
-      !value ||
-      value.control === 'input' ||
-      value.control === 'organization' ||
-      value.control === 'conditionFilter' ||
-      value.control === 'dataVariable' ||
-      value.optionsSource.type !== 'dynamic' ||
-      !value.optionsSource.sourceRef ||
-      dataSourceList.length === 0
-    ) {
-      return;
-    }
-
+  const resolveLegacySource = useCallback((source: { sourceRef: SourceRef; builtinKey?: string }) => {
     let cancelled = false;
-    const apply = (classified: { status: string; id?: number }) => {
+    const apply = (classified?: { status?: string; id?: number }) => {
       if (cancelled) return;
-      if (classified.status === 'resolved' && typeof classified.id === 'number') {
+      if (classified?.status === 'resolved' && typeof classified.id === 'number') {
         setDynamicSourceId(classified.id);
         form.setFieldValue('dynamicSourceId', classified.id);
         setLegacyIssue(null);
-        return;
+      } else {
+        setLegacyIssue(sourceIssue(classified?.status));
       }
-      if (classified.status === 'unavailable') {
-        setLegacyIssue('unavailable');
-        return;
-      }
-      setLegacyIssue(
-        classified.status === 'missing'
-          ? 'missing'
-          : classified.status === 'forbidden'
-            ? 'forbidden'
-            : 'ambiguous',
-      );
     };
+
+    if (!resolveOptionSource) {
+      apply(classifyOptionSource(source, dataSourceList));
+      return;
+    }
+    resolveOptionSource({
+      ...('builtinKey' in source ? { builtinKey: source.builtinKey } : {}),
+      sourceRef: source.sourceRef.value,
+    }).then(apply).catch(() => apply());
+    return () => {
+      cancelled = true;
+    };
+  }, [dataSourceList, form, resolveOptionSource]);
+
+  useEffect(() => {
+    if (
+      !open || control === 'input' || control === 'organization' ||
+      sourceType !== 'dynamic' || dynamicSourceId || !dataSourceList.length ||
+      !isOptionInputControl(value) || value.optionsSource.type !== 'dynamic'
+    ) return;
     const source = value.optionsSource;
-    // 数字 sourceId 只由解析结果决定。本地目录把任意数字都当成已解析，会把缺失/无权提示清掉。
-    if (typeof source.sourceId === 'number') return undefined;
-    if (resolveOptionSource) {
-      resolveOptionSource({
-        builtinKey: source.builtinKey,
-        sourceRef: source.sourceRef.value,
-      }).then((result) => {
-        if (result?.status === 'resolved' && typeof result.id === 'number') {
-          apply({ status: 'resolved', id: result.id });
-          return;
-        }
-        if (result?.status === 'ambiguous' || result?.status === 'missing' || result?.status === 'forbidden') {
-          apply({ status: result.status });
-          return;
-        }
-        apply({ status: 'unavailable' });
-      }).catch(() => {
-        apply({ status: 'unavailable' });
-      });
-      return () => {
-        cancelled = true;
-      };
-    }
-    apply(classifyOptionSource(source, dataSourceList));
-    return undefined;
-  }, [control, dataSourceList, dynamicSourceId, form, open, resolveOptionSource, sourceType, value]);
+    // 数字 ID 只由下方接口校验，不能用本地目录覆盖缺失或无权的结果。
+    if (typeof source.sourceId === 'number' || !source.sourceRef) return;
+    return resolveLegacySource({ builtinKey: source.builtinKey, sourceRef: source.sourceRef });
+  }, [control, dataSourceList, dynamicSourceId, open, resolveLegacySource, sourceType, value]);
 
   useEffect(() => {
-    if (!open || sourceType !== 'dynamic' || dynamicSourceId || !externalSourceRef || dataSourceList.length === 0) {
+    if (!open || sourceType !== 'dynamic' || dynamicSourceId || !externalSourceRef || !dataSourceList.length) {
       return;
     }
-    let cancelled = false;
-    const apply = (classified: { status: string; id?: number }) => {
-      if (cancelled) return;
-      if (classified.status === 'resolved' && typeof classified.id === 'number') {
-        setDynamicSourceId(classified.id);
-        setLegacyIssue(null);
-        form.setFieldValue('dynamicSourceId', classified.id);
-        return;
-      }
-      if (classified.status === 'unavailable') {
-        setLegacyIssue('unavailable');
-        return;
-      }
-      setLegacyIssue(
-        classified.status === 'missing'
-          ? 'missing'
-          : classified.status === 'forbidden'
-            ? 'forbidden'
-            : 'ambiguous',
-      );
-    };
-    if (resolveOptionSource) {
-      resolveOptionSource({ sourceRef: externalSourceRef.value }).then((result) => {
-        if (result?.status === 'resolved' && typeof result.id === 'number') {
-          apply({ status: 'resolved', id: result.id });
-          return;
-        }
-        if (result?.status === 'ambiguous' || result?.status === 'missing' || result?.status === 'forbidden') {
-          apply({ status: result.status });
-          return;
-        }
-        apply({ status: 'unavailable' });
-      }).catch(() => {
-        apply({ status: 'unavailable' });
-      });
-      return () => {
-        cancelled = true;
-      };
-    }
-    apply(classifyOptionSource({ sourceRef: externalSourceRef }, dataSourceList));
-    return undefined;
-  }, [
-    dataSourceList,
-    dynamicSourceId,
-    externalSourceRef,
-    form,
-    open,
-    resolveOptionSource,
-    sourceType,
-  ]);
+    return resolveLegacySource({ sourceRef: externalSourceRef });
+  }, [dataSourceList, dynamicSourceId, externalSourceRef, open, resolveLegacySource, sourceType]);
 
   useEffect(() => {
-    if (
-      !open
-      || !resolveOptionSource
-      || !value
-      || value.control === 'input'
-      || value.control === 'organization'
-      || value.control === 'conditionFilter'
-      || value.control === 'dataVariable'
-      || value.optionsSource.type !== 'dynamic'
-    ) {
+    if (!open || !resolveOptionSource || !isOptionInputControl(value) || value.optionsSource.type !== 'dynamic') {
       return;
     }
     const optionsSource = value.optionsSource;
@@ -869,13 +707,12 @@ export const ParamInputConfigEditor: React.FC<ParamInputConfigEditorProps> = ({
         }
         return;
       }
-      if (result?.status !== 'forbidden' && result?.status !== 'missing' && result?.status !== 'ambiguous') {
-        setLegacyIssue('unavailable');
-        return;
+      const issue = sourceIssue(result?.status);
+      if (issue !== 'unavailable') {
+        setDynamicSourceId(undefined);
+        form.setFieldValue('dynamicSourceId', undefined);
       }
-      setDynamicSourceId(undefined);
-      form.setFieldValue('dynamicSourceId', undefined);
-      setLegacyIssue(result.status === 'missing' ? 'missing' : result.status === 'forbidden' ? 'forbidden' : 'ambiguous');
+      setLegacyIssue(issue);
     }).catch(() => {
       if (cancelled) return;
       setLegacyIssue('unavailable');
@@ -1378,12 +1215,7 @@ export const ParamInputConfigEditor: React.FC<ParamInputConfigEditorProps> = ({
               }
               if (nextControl === 'input' || nextControl === 'organization') {
                 setComponentSwitch(false);
-                setDynamicSourceId(undefined);
-                setDynamicValueField(undefined);
-                setDynamicLabelField(undefined);
-                setDynamicPreview([]);
-                setPreviewFieldKeys([]);
-                form.resetFields(['dynamicSourceId', 'dynamicValueField', 'dynamicLabelField']);
+                resetDynamicFields();
               }
             }}
           />
@@ -1506,12 +1338,7 @@ export const ParamInputConfigEditor: React.FC<ParamInputConfigEditorProps> = ({
                 value={sourceType}
                 onChange={(event) => {
                   setSourceType(event.target.value);
-                  setDynamicSourceId(undefined);
-                  setDynamicValueField(undefined);
-                  setDynamicLabelField(undefined);
-                  setDynamicPreview([]);
-                  setPreviewFieldKeys([]);
-                  form.resetFields(['dynamicSourceId', 'dynamicValueField', 'dynamicLabelField']);
+                  resetDynamicFields();
                 }}
                 options={editingConditionFields
                   ? [
@@ -1815,16 +1642,7 @@ export const ParamInputConfigEditor: React.FC<ParamInputConfigEditorProps> = ({
                       onChange={(sourceId) => {
                         previewRequestIdRef.current += 1;
                         setLegacyIssue(null);
-                        setDynamicSourceId(sourceId);
-                        setDynamicValueField(undefined);
-                        setDynamicLabelField(undefined);
-                        setDynamicPreview([]);
-                        setPreviewFieldKeys([]);
-                        form.setFieldsValue({
-                          dynamicSourceId: sourceId,
-                          dynamicValueField: undefined,
-                          dynamicLabelField: undefined,
-                        });
+                        resetDynamicFields({ sourceId });
                       }}
                       notFoundContent={
                         dsLoading ? undefined : (
