@@ -2094,3 +2094,24 @@ def test_script_collect_detect_timeout_stays_on_interval(monkeypatch):
     monkeypatch.setattr("apps.monitor.services.collect_detect.Executor", _RecordingExecutor(executed))
     CollectDetectService.run_task(task.id, runtime_payload)
     assert executed["timeout"] == 69
+
+
+@pytest.mark.parametrize(
+    ("line", "has_metric", "values"),
+    [
+        (r'cpu\ load,host=dc\,1 avg\=use=0i,detail="a,b c" -17', True, []),
+        (r'prometheus,__name__=ConnectStatus,host=dc\ 1 detail="a\" b,c",value=1u 12', True, [1.0]),
+        (r'ConnectStatus tag="abc\",def",gauge=0i,value=1i', True, [0.0]),
+        ('ConnectStatus_gauge{tag="a,b"} 1', False, [1.0]),
+        ('ConnectStatus gauge=1i,', False, [1.0]),
+        ('ConnectStatus gauge=0i,detail="unfinished 99', False, [0.0]),
+        (r'ConnectStatus value\=0', False, []),
+        ('# ConnectStatus value=1', False, []),
+    ],
+)
+def test_detect_output_preserves_escaped_and_quoted_influx_values(line, has_metric, values):
+    from apps.monitor.services.collect_detect_runtime import connect_status_all_down, connect_status_values
+
+    assert stdout_has_influx_metrics(line) is has_metric
+    assert connect_status_values(line) == values
+    assert connect_status_all_down(line) is (bool(values) and not any(values))
