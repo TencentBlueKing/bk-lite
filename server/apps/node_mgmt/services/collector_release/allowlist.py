@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-import json
 import re
 from functools import lru_cache
-from pathlib import Path
 
-from django.conf import settings
-
+from apps.module_link.collector_plugins import plugin_definitions, plugin_directories, plugin_json
 from apps.node_mgmt.management.services.node_init.collector_init import COMMUNITY_PLUGIN_DIRECTORY, ENTERPRISE_PLUGIN_DIRECTORY
 from apps.node_mgmt.management.services.node_init.definition_loader import load_definition_records
 
@@ -17,57 +14,9 @@ ENV_RE = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)")
 LISTEN_RE = re.compile(r"--web\.listen-address(?:\s+|=)(\S+)", re.IGNORECASE)
 
 
-def _repo_path(*parts) -> Path:
-    return Path(settings.BASE_DIR).joinpath(*parts)
-
-
 def load_builtin_collectors(name: str) -> list[dict]:
     records = load_definition_records(COMMUNITY_PLUGIN_DIRECTORY, ENTERPRISE_PLUGIN_DIRECTORY)
     return [item for item in records if item.get("name") == name]
-
-
-def _plugin_roots() -> list[Path]:
-    from apps.monitor.constants.plugin import PluginConstants
-
-    roots = [
-        _repo_path(PluginConstants.DIRECTORY),
-        _repo_path(PluginConstants.ENTERPRISE_DIRECTORY),
-    ]
-    return [root for root in roots if root.exists()]
-
-
-def _iter_plugin_dirs():
-    for root in _plugin_roots():
-        for metrics in root.rglob("metrics.json"):
-            yield metrics.parent
-
-
-def _load_plugin_json(path: Path) -> dict:
-    if not path.exists():
-        return {}
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
-
-
-def _metrics_names_collector(metrics: dict, collector: str) -> bool:
-    return str(metrics.get("plugin") or "") == collector or str(metrics.get("collector") or "") == collector
-
-
-def _iter_collector_plugin_dirs(collector: str):
-    """内置插件按采集器目录放置。白名单取该目录下全部 UI，而不是全库扫描后的第一份。"""
-    seen = set()
-    for root in _plugin_roots():
-        collector_root = root / collector
-        if not collector_root.is_dir():
-            continue
-        for metrics in collector_root.rglob("metrics.json"):
-            plugin_dir = metrics.parent
-            if plugin_dir in seen:
-                continue
-            seen.add(plugin_dir)
-            yield plugin_dir
 
 
 def _form_field_names(ui: dict) -> set[str]:
@@ -76,14 +25,10 @@ def _form_field_names(ui: dict) -> set[str]:
 
 @lru_cache(maxsize=64)
 def load_builtin_plugin_files(collector: str) -> dict:
-    """导出仍取第一份 metrics.plugin/collector 同名的插件，避免发行包改绑到别的 UI。"""
-    for plugin_dir in _iter_plugin_dirs():
-        metrics = _load_plugin_json(plugin_dir / "metrics.json")
-        if not metrics:
-            continue
-        if not _metrics_names_collector(metrics, collector):
-            continue
-        return {"dir": plugin_dir, "metrics": metrics, "ui": _load_plugin_json(plugin_dir / "UI.json")}
+    """参数白名单优先使用首次匹配的插件。发行包导出要求唯一匹配，两者不能混用。"""
+    for directory, metrics in plugin_definitions():
+        if collector in (str(metrics.get("plugin") or ""), str(metrics.get("collector") or "")):
+            return {"dir": directory, "metrics": metrics, "ui": plugin_json(directory / "UI.json")}
     return {}
 
 
@@ -134,8 +79,8 @@ def builtin_allowlist(collector: str) -> dict:
         params_by_slot[key] = params
     flags.update(extract_flags(" ".join(_ui_transform_values(ui))))
     field_names = set()
-    for plugin_dir in _iter_collector_plugin_dirs(collector):
-        field_names.update(_form_field_names(_load_plugin_json(plugin_dir / "UI.json")))
+    for plugin_dir in plugin_directories(collector):
+        field_names.update(_form_field_names(plugin_json(plugin_dir / "UI.json")))
     if not field_names:
         field_names = _form_field_names(ui)
     return {
