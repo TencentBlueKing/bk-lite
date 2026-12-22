@@ -295,7 +295,6 @@ CASES = [
 
 @pytest.mark.parametrize(("case_name", "action", "summary", "runner"), CASES, ids=[item[0] for item in CASES])
 def test_page_entry_writes_one_operation_log(case_name, action, summary, runner, apm_api_client, monkeypatch):
-    del case_name
     runner(apm_api_client, monkeypatch)
     rows = list(OperationLog.objects.all())
     assert len(rows) == 1, [(row.app, row.action_type, row.summary) for row in rows]
@@ -304,6 +303,20 @@ def test_page_entry_writes_one_operation_log(case_name, action, summary, runner,
     assert row.action_type == action
     assert row.summary == summary
     assert row.outcome == OperationLog.OUTCOME_SUCCESS
+    assert row.target_id and row.target_name
+    if case_name.endswith("_application"):
+        assert row.target_type == "apm_application"
+        assert set(row.detail) == {"application_id"}
+    elif case_name.endswith("_orgs"):
+        assert row.target_type == ("apm_service" if case_name == "service_orgs" else "apm_service_instance")
+        assert row.detail == {"organization_ids": [10]}
+    else:
+        assert row.target_type == "apm_" + case_name.rsplit("_", 1)[1]
+        expected = {"id": row.target_id}
+        if case_name in {"create_slo", "update_slo"}:
+            expected["sli_type"] = "availability"
+        assert row.detail == expected
+
 
 
 @pytest.mark.parametrize("case_name", ["list_applications", "retrieve_application", "preview_policy"])
