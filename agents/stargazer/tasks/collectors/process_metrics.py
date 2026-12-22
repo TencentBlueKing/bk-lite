@@ -248,20 +248,188 @@ def _constrain_dot_for_boundary(kind: str, other_is_word: bool) -> str:
     return _ERE_WORD_CHAR if want_word else _ERE_NONWORD_NOT_NL
 
 
+def _group_content_start(text: str, index: int) -> int | None:
+    """返回分组内容起点；无法识别的 (?...) 返回 None。"""
+    if index >= len(text) or text[index] != "(":
+        return None
+    if text.startswith("(?:", index):
+        return index + 3
+    if text.startswith("(?P<", index):
+        end = text.find(">", index + 4)
+        if end < 0:
+            raise ValueError("invalid process match pattern: unterminated named group")
+        return end + 1
+    if text.startswith("(?", index):
+        return None
+    return index + 1
+
+
 def _boundary_lookahead_index(text: str, index: int) -> int:
     """跳过不消耗字符的分组标记，看到边界真正面对的下一项。"""
     while index < len(text):
         if text[index] == ")":
             index += 1
             continue
-        if text.startswith("(?:", index):
-            index += 3
-            continue
-        if text[index] == "(":
-            index += 1
+        opener_end = _group_content_start(text, index)
+        if opener_end is not None:
+            index = opener_end
             continue
         break
     return index
+
+
+def _scan_regex(text: str, stop: int) -> list[tuple[str, int]]:
+    """扫到 stop（含）之前的结构标记，返回 (kind, index)。kind 为 class/escape/open/close/pipe/char。"""
+    marks: list[tuple[str, int]] = []
+    index = 0
+    in_class = False
+    while index < stop:
+        char = text[index]
+        if in_class:
+            if char == "\\" and index + 1 < stop:
+                marks.append(("escape", index))
+                index += 2
+                continue
+            if char == "]":
+                in_class = False
+            marks.append(("char", index))
+            index += 1
+            continue
+        if char == "\\":
+            marks.append(("escape", index))
+            index += 2
+            continue
+        if char == "[":
+            in_class = True
+            marks.append(("char", index))
+            index += 1
+            continue
+        if char == "(":
+            marks.append(("open", index))
+            index += 1
+            continue
+        if char == ")":
+            marks.append(("close", index))
+            index += 1
+            continue
+        if char == "|":
+            marks.append(("pipe", index))
+            index += 1
+            continue
+        marks.append(("char", index))
+        index += 1
+    return marks
+
+
+def _matching_open_paren(text: str, close_index: int) -> int | None:
+    stack: list[int] = []
+    for kind, index in _scan_regex(text, close_index + 1):
+        if kind == "open":
+            stack.append(index)
+        elif kind == "close":
+            if not stack:
+                return None
+            open_index = stack.pop()
+            if index == close_index:
+                return open_index
+    return None
+
+
+def _split_top_level_alts(text: str, start: int, end: int) -> list[tuple[int, int]]:
+    alts: list[tuple[int, int]] = []
+    depth = 0
+    alt_start = start
+    in_class = False
+    index = start
+    while index < end:
+        char = text[index]
+        if in_class:
+            if char == "\\" and index + 1 < end:
+                index += 2
+                continue
+            if char == "]":
+                in_class = False
+            index += 1
+            continue
+        if char == "\\":
+            index += 2
+            continue
+        if char == "[":
+            in_class = True
+            index += 1
+            continue
+        if char == "(":
+            depth += 1
+            index += 1
+            continue
+        if char == ")":
+            depth = max(0, depth - 1)
+            index += 1
+            continue
+        if char == "|" and depth == 0:
+            alts.append((alt_start, index))
+            alt_start = index + 1
+            index += 1
+            continue
+        index += 1
+    alts.append((alt_start, end))
+    return alts
+
+
+def _classify_group_before_close(text: str, close_index: int) -> str:
+    """分组结束处，各分支最后一个消耗字符必须同属单词或非单词。"""
+    open_index = _matching_open_paren(text, close_index)
+    if open_index is None:
+        return "unknown"
+    content_start = _group_content_start(text, open_index)
+    if content_start is None or content_start > close_index:
+        return "unknown"
+    kinds: set[str] = set()
+    for alt_start, alt_end in _split_top_level_alts(text, content_start, close_index):
+        kinds.add(_classify_alt_last(text, alt_start, alt_end))
+    if kinds == {"word"}:
+        return "word"
+    if kinds <= {"nonword", "altstart"} and "nonword" in kinds:
+        return "nonword"
+    if kinds == {"altstart"}:
+        return "altstart"
+    return "unknown"
+
+
+def _classify_alt_last(text: str, start: int, end: int) -> str:
+    if start >= end:
+        return "altstart"
+    index = end - 1
+    if text[index] in "*+?" or text[index] == "}":
+        return "unknown"
+    if text[index] == ")":
+        return _classify_group_before_close(text, index)
+    if text[index] == ".":
+        return "unknown"
+    if text[index] == "]" and not (index > start and text[index - 1] == "\\"):
+        return "unknown"
+    kind = _classify_ere_side(text, index, previous=True)
+    if kind in {"word", "nonword"}:
+        return kind
+    return "unknown"
+
+
+def _boundary_prev_kind(text: str, slash_index: int) -> str:
+    """边界左侧：跳过紧挨着的分组开闭标记，再判断最后一个消耗字符。"""
+    index = slash_index - 1
+    while index >= 0:
+        if text[index] == ")":
+            return _classify_group_before_close(text, index)
+        if index >= 2 and text[index - 2 : index + 1] == "(?:":
+            index -= 3
+            continue
+        if text[index] == ">":
+            open_at = text.rfind("(?P<", 0, index)
+            if open_at >= 0 and text.find(">", open_at + 4) == index and text.find(")", open_at, index) < 0:
+                index = open_at - 1
+                continue
+        break
+    return _classify_ere_side(text, index, previous=True)
 
 
 def _boundary_next_kind(text: str, slash_index: int) -> str:
@@ -285,7 +453,7 @@ def _translate_ere_boundary(text: str, slash_index: int, kind: str, out: list[st
     返回 (写入当前边界的文本, 若需改写下一项 ``.`` 则给出替换文本)。
     对照本机 Telegraf 使用的 Go 正则，包含空命令行上的 ``\\B``。
     """
-    prev = _classify_ere_side(text, slash_index - 1, previous=True)
+    prev = _boundary_prev_kind(text, slash_index)
     nxt = _boundary_next_kind(text, slash_index)
     prev_word = _side_is_word(prev)
     next_word = _side_is_word(nxt) if nxt not in {"patend", "endanchor"} else False
