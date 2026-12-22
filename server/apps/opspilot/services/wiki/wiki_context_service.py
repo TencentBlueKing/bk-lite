@@ -269,14 +269,8 @@ def _select_hits_direct_first(hits, top_k):
         limit = max(1, int(top_k or 1))
     except (TypeError, ValueError):
         limit = 5
-    direct = [hit for hit in hits if not _is_graph_hit(hit)]
-    graph = [hit for hit in hits if _is_graph_hit(hit)]
-    direct.sort(key=lambda item: item.get("score", 0) or 0, reverse=True)
-    graph.sort(key=lambda item: item.get("score", 0) or 0, reverse=True)
-    selected = direct[:limit]
-    if len(selected) < limit:
-        selected.extend(graph[: limit - len(selected)])
-    return selected
+    ranked = sorted(hits, key=lambda hit: (not _is_graph_hit(hit), hit.get("score", 0) or 0), reverse=True)
+    return ranked[:limit]
 
 
 def _dedupe_hits(hits):
@@ -289,17 +283,7 @@ def _dedupe_hits(hits):
     return list(by_key.values())
 
 
-def _search_kb(
-    kb,
-    query,
-    per_kb,
-    retrieval_mode="keyword",
-    embed_fn=None,
-    *,
-    read_scope=None,
-    directory_id=None,
-    include_descendants=False,
-):
+def _search_kb(kb, query, per_kb, retrieval_mode, embed_fn, **scope):
     if retrieval_mode == "chunk":
         raise ActiveGenerationReadError(
             "chunk_retrieval_not_generation_safe",
@@ -307,23 +291,8 @@ def _search_kb(
             details={"knowledge_base_id": kb.pk},
         )
     if retrieval_mode == "hybrid":
-        return wiki_hybrid_search(
-            kb,
-            query,
-            top_k=per_kb,
-            embed_fn=embed_fn,
-            directory_id=directory_id,
-            include_descendants=include_descendants,
-            read_scope=read_scope,
-        )
-    return wiki_search(
-        kb,
-        query,
-        top_k=per_kb,
-        directory_id=directory_id,
-        include_descendants=include_descendants,
-        read_scope=read_scope,
-    )
+        return wiki_hybrid_search(kb, query, top_k=per_kb, embed_fn=embed_fn, **scope)
+    return wiki_search(kb, query, top_k=per_kb, **scope)
 
 
 def _normalize_retrieval_mode(retrieval_mode):
@@ -358,6 +327,21 @@ def _graph_hit(kb, snapshot, source_hit, relation, hop):
     }
 
 
+def _frontier_edges(kb, read_scope, frontier, seen):
+    """按权重保留从本轮页面指向未访问邻居的边，两种方向使用同一优先级。"""
+    relations = (
+        relation_queryset(kb, read_scope=read_scope)
+        .filter(Q(from_page_id__in=frontier) | Q(to_page_id__in=frontier))
+        .order_by("-weight", "id")
+    )
+    for relation in relations:
+        source, neighbor = relation.from_page_id, relation.to_page_id
+        if neighbor in frontier:
+            source, neighbor = neighbor, source
+        if source in frontier and neighbor not in seen:
+            yield source, neighbor, relation
+
+
 def _expand_graph_hits(
     kb,
     hits,
@@ -384,50 +368,29 @@ def _expand_graph_hits(
     seen_page_ids = set(page_hits)
     frontier_ids = set(page_hits)
     for hop in range(1, graph_hops + 1):
-        rels = (
-            relation_queryset(kb, read_scope=read_scope)
-            .filter(Q(from_page_id__in=frontier_ids) | Q(to_page_id__in=frontier_ids))
-            .order_by("-weight", "id")
-        )
-        relations = list(rels)
-        neighbor_ids = {
-            neighbor_id
-            for relation in relations
-            for source_id, neighbor_id in (
-                (relation.from_page_id, relation.to_page_id),
-                (relation.to_page_id, relation.from_page_id),
-            )
-            if source_id in frontier_ids and neighbor_id not in seen_page_ids
-        }
+        edges = list(_frontier_edges(kb, read_scope, frontier_ids, seen_page_ids))
+        if not edges:
+            break
+        neighbors = page_queryset(
+            kb,
+            statuses=("active",),
+            directory_ids=scoped_directory_ids,
+            read_scope=read_scope,
+        ).filter(pk__in={neighbor for _, neighbor, _ in edges})
         snapshots = {}
-        if neighbor_ids:
-            neighbors = page_queryset(
-                kb,
-                statuses=("active",),
-                directory_ids=scoped_directory_ids,
-                read_scope=read_scope,
-            ).filter(pk__in=neighbor_ids)
-            for page in neighbors:
-                snapshot = page_snapshot(page, knowledge_base=kb)
-                snapshots[snapshot.page_id] = snapshot
+        for page in neighbors:
+            snapshot = page_snapshot(page, knowledge_base=kb)
+            snapshots[snapshot.page_id] = snapshot
+
         additions, per_seed_count = [], {}
-        for relation in relations:
-            pairs = (
-                (relation.from_page_id, relation.to_page_id),
-                (relation.to_page_id, relation.from_page_id),
-            )
-            for source_id, neighbor_id in pairs:
-                snapshot = snapshots.get(neighbor_id)
-                if source_id not in frontier_ids or snapshot is None or neighbor_id in seen_page_ids:
-                    continue
-                count = per_seed_count.get(source_id, 0)
-                if count >= limit_per_seed:
-                    continue
-                source_hit = page_hits[source_id]
-                hit = _graph_hit(kb, snapshot, source_hit, relation, hop)
-                additions.append(hit)
-                seen_page_ids.add(neighbor_id)
-                per_seed_count[source_id] = count + 1
+        for source_id, neighbor_id, relation in edges:
+            snapshot = snapshots.get(neighbor_id)
+            count = per_seed_count.get(source_id, 0)
+            if snapshot is None or neighbor_id in seen_page_ids or count >= limit_per_seed:
+                continue
+            additions.append(_graph_hit(kb, snapshot, page_hits[source_id], relation, hop))
+            seen_page_ids.add(neighbor_id)
+            per_seed_count[source_id] = count + 1
         if not additions:
             break
         additions.sort(key=lambda item: (-item["score"], item["title"], item["id"]))
@@ -516,84 +479,38 @@ def build_context(
     effective_budget = min(requested_budget, knowledge_cap)
     call_budget = new_query_call_budget()
     hits = []
-    scopes = []
-    initial_hits_by_kb = {}
+    scopes = {}
+
+    def collect_scope(kb, read_scope, directory, descendants):
+        scope = {"read_scope": read_scope, "directory_id": directory, "include_descendants": descendants}
+        results = _search_kb(kb, query, per_kb, retrieval_mode, embed_fn, **scope)
+        direct = [{**result, "kb_id": kb.id, "kb_name": kb.name} for result in results]
+        hits.extend(_expand_graph_hits(kb, direct, graph_hops, graph_limit_per_seed, **scope))
+        return bool(direct) and direct[0].get("route_confidence") == "high"
+
+    needs_overview = False
     for kb in WikiKnowledgeBase.objects.filter(id__in=list(kb_ids or [])):
         read_scope = bind_read_scope(kb)
-        scopes.append((kb, read_scope))
-        kb_hits = [
-            {**result, "kb_id": kb.id, "kb_name": kb.name}
-            for result in _search_kb(
-                kb,
-                query,
-                per_kb,
-                retrieval_mode,
-                embed_fn,
-                read_scope=read_scope,
-                directory_id=directory_id,
-                include_descendants=include_descendants,
-            )
-        ]
-        initial_hits_by_kb[kb.pk] = kb_hits
-        hits.extend(
-            _expand_graph_hits(
-                kb,
-                kb_hits,
-                graph_hops=graph_hops,
-                limit_per_seed=graph_limit_per_seed,
-                read_scope=read_scope,
-                directory_id=directory_id,
-                include_descendants=include_descendants,
-            )
-        )
+        scopes[kb.pk] = (kb, read_scope)
+        if not collect_scope(kb, read_scope, directory_id, include_descendants):
+            needs_overview = True
 
     route = OverviewRouteResult((), 0, False, "not_needed")
-    needs_overview_route = (
-        retrieval_mode == "keyword"
-        and directory_id is None
-        and any(not kb_hits or kb_hits[0].get("route_confidence") != "high" for kb_hits in initial_hits_by_kb.values())
-    )
-    if needs_overview_route:
+    if retrieval_mode == "keyword" and directory_id is None and needs_overview:
         from apps.opspilot.services.wiki.build_service import _invoke_llm
 
         route = route_overview_scopes(
-            scopes,
+            list(scopes.values()),
             query,
             llm_model_id=llm_model_id,
             call_budget=call_budget,
             knowledge_token_limit=effective_budget,
             invoke_llm=_invoke_llm,
         )
-        scope_map = {kb.pk: (kb, read_scope) for kb, read_scope in scopes}
         for kb_id, routed_directory_id in route.scopes:
-            item = scope_map.get(kb_id)
-            if item is None:
-                continue
-            kb, read_scope = item
-            routed_hits = [
-                {**result, "kb_id": kb.id, "kb_name": kb.name}
-                for result in _search_kb(
-                    kb,
-                    query,
-                    per_kb,
-                    retrieval_mode,
-                    embed_fn,
-                    read_scope=read_scope,
-                    directory_id=routed_directory_id,
-                    include_descendants=True,
-                )
-            ]
-            hits.extend(
-                _expand_graph_hits(
-                    kb,
-                    routed_hits,
-                    graph_hops=graph_hops,
-                    limit_per_seed=graph_limit_per_seed,
-                    read_scope=read_scope,
-                    directory_id=routed_directory_id,
-                    include_descendants=True,
-                )
-            )
+            if kb_id in scopes:
+                kb, read_scope = scopes[kb_id]
+                collect_scope(kb, read_scope, routed_directory_id, True)
 
     hits = _dedupe_hits(hits)
     hits = _select_hits_direct_first(hits, top_k)
@@ -610,7 +527,7 @@ def build_context(
             "llm_budget": call_budget.trace(),
         }
     )
-    for _knowledge_base, read_scope in scopes:
+    for _knowledge_base, read_scope in scopes.values():
         assert_read_scope_current(read_scope)
     if budget["truncated"]:
         raise WikiBudgetExceeded(
