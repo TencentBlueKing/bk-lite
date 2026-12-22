@@ -44,7 +44,7 @@ import {
   canOpenMonitorLink,
   resolveMonitorLinkMessage,
 } from '@/app/cmdb/utils/systemLinkage';
-import MonitorBindModal from './MonitorBindModal';
+import MonitorCmdbBindModal from '@/app/module-link/MonitorCmdbBindModal';
 import InstUuidCopy from '../../instUuidCopy';
 import { HandledRequestError } from '@/utils/request';
 import { DESCRIPTION_COLUMN, layoutDescriptionItems } from './descriptionLayout';
@@ -828,7 +828,8 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
           <Descriptions bordered size="small" column={1} items={systemLinkageItems} />
         </section>
       )}
-      <MonitorBindModal
+      <MonitorCmdbBindModal
+        source="cmdb"
         open={bindModalOpen}
         instUuid={instUuid}
         alreadyLinked={isMonitorLinked}

@@ -10,7 +10,7 @@ import {
   type MonitorCmdbTask,
   type MonitorCmdbTaskItem,
 } from '@/app/module-link/api';
-import CmdbBindModal from '@/app/module-link/monitor-cmdb/CmdbBindModal';
+import MonitorCmdbBindModal from '@/app/module-link/MonitorCmdbBindModal';
 
 const STATUS_ORDER = [
   'not_found',
@@ -271,7 +271,8 @@ const MonitorCmdbTaskPage = () => {
           </Card>
         );
       })}
-      <CmdbBindModal
+      <MonitorCmdbBindModal
+        source="monitor"
         open={Boolean(bindItem)}
         modelId={bindItem?.model_id || ''}
         monitorId={bindItem?.monitor_id || ''}

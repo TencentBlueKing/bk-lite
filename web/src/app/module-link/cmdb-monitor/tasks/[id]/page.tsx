@@ -7,7 +7,7 @@ import { useParams } from 'next/navigation';
 import { applySameOriginNavigation } from '@/console-layout';
 import { useTranslation } from '@/utils/i18n';
 import useMonitorApi from '@/app/monitor/api';
-import MonitorBindModal from '@/app/cmdb/(pages)/assetData/detail/baseInfo/MonitorBindModal';
+import MonitorCmdbBindModal from '@/app/module-link/MonitorCmdbBindModal';
 import {
   useModuleLinkApi,
   type CmdbMonitorTask,
@@ -275,7 +275,8 @@ const CmdbMonitorTaskPage = () => {
           {t('ModuleLink.rememberMapping')}
         </Checkbox>
       </Modal>
-      <MonitorBindModal
+      <MonitorCmdbBindModal
+        source="cmdb"
         open={Boolean(bindItem)}
         instUuid={bindItem?.inst_uuid || ''}
         alreadyLinked={false}
