@@ -113,7 +113,7 @@ class WechatOfficialChatFlowUtils(WechatFlow):
         appid = config["appid"]
         secret = config["secret"]
         client = WeChatClient(appid, secret)
-        media_id = self._upload_image(client, image)
+        media_id = self._upload_image(client, image, platform="微信公众号")
         client.message.send_image(sender_id, media_id)
 
     def decrypt(self, encrypt, aes_key, appid):

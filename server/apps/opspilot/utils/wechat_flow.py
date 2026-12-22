@@ -56,12 +56,13 @@ class WechatFlow(BaseChatFlowUtils):
             return None
         return msg_id, message, sender
 
-    def _upload_image(self, client, image):
+    @staticmethod
+    def _upload_image(client, image, *, platform):
         name = f"{(getattr(image, 'alt', None) or 'image').strip() or 'image'}.png"
         media = client.media.upload("image", (name, io.BytesIO(image.content)))
         media_id = media.get("media_id") if isinstance(media, dict) else getattr(media, "media_id", None)
         if not media_id:
-            raise RuntimeError(f"{self.channel_name}图片上传未返回 media_id")
+            raise RuntimeError(f"{platform}图片上传未返回 media_id")
         return media_id
 
     def _log_failure(self, stage, error):

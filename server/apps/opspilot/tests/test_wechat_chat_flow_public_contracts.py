@@ -7,6 +7,8 @@ from unittest.mock import Mock
 import pytest
 
 from apps.opspilot.services import wechat_official_chat_flow_utils as official
+from apps.opspilot.services.skill_channel_wechat import SkillChannelWechatUtils
+from apps.opspilot.services.skill_channel_wechat_official import SkillChannelWechatOfficialUtils
 from apps.opspilot.utils import wechat_chat_flow_utils as wechat_module
 from apps.opspilot.utils.wechat_chat_flow_utils import WechatChatFlowUtils
 
@@ -17,6 +19,27 @@ pytestmark = pytest.mark.unit
 @pytest.fixture
 def utils():
     return WechatChatFlowUtils(bot_id=17)
+
+
+@pytest.mark.parametrize(
+    ("flow", "module", "channel"),
+    [
+        (WechatChatFlowUtils, wechat_module, "企业微信"),
+        (SkillChannelWechatUtils, wechat_module, "企业微信"),
+        (official.WechatOfficialChatFlowUtils, official, "微信公众号"),
+        (SkillChannelWechatOfficialUtils, official, "微信公众号"),
+    ],
+)
+def test_missing_image_id_keeps_platform_error_message(monkeypatch, flow, module, channel):
+    client = Mock()
+    client.media.upload.return_value = {}
+    monkeypatch.setattr(module, "WeChatClient", lambda *_: client)
+    image = SimpleNamespace(alt="diagram", content=b"image")
+    config = dict(agent_id="a", corp_id="c", appid="app", secret="test")
+    with pytest.raises(RuntimeError) as error:
+        flow(17).send_image_reply(image, "user", config)
+    assert str(error.value) == f"{channel}图片上传未返回 media_id"
+    client.message.send_image.assert_not_called()
 
 
 def test_send_message_chunks_ignores_empty_content(monkeypatch, utils):

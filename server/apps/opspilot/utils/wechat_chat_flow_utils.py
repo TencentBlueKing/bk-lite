@@ -89,7 +89,7 @@ class WechatChatFlowUtils(WechatFlow):
         corp_id = config["corp_id"]
         secret = config["secret"]
         wechat_client = WeChatClient(corp_id, secret)
-        media_id = self._upload_image(wechat_client, image)
+        media_id = self._upload_image(wechat_client, image, platform="企业微信")
         wechat_client.message.send_image(agent_id, sender_id, media_id)
 
     def handle_wechat_message(self, request, crypto, bot_chat_flow, wechat_config):
