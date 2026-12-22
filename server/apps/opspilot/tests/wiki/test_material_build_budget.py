@@ -669,10 +669,9 @@ def test_material_build_publishes_partial_when_map_chunk_skipped(monkeypatch, wi
             unresolved_incoming_indexes=(),
         ),
     )
-    monkeypatch.setattr(generation_material_build_service, "enrich_generation_pages_wikilinks", lambda *args, **kwargs: {})
+    monkeypatch.setattr("apps.opspilot.services.wiki.generation_publication_service.enrich_generation_pages_wikilinks", lambda *args, **kwargs: {})
     monkeypatch.setattr(
-        generation_material_build_service,
-        "enrich_generation_colloquial_aliases_safely",
+        "apps.opspilot.services.wiki.generation_publication_service.enrich_generation_colloquial_aliases_safely",
         lambda *args, **kwargs: {"status": "skipped", "updated": 0, "llm_called": False},
     )
     monkeypatch.setattr(
@@ -782,10 +781,9 @@ def test_material_build_does_not_attach_unrelated_same_title_to_old_page(monkeyp
             unresolved_incoming_indexes=(),
         ),
     )
-    monkeypatch.setattr(generation_material_build_service, "enrich_generation_pages_wikilinks", lambda *args, **kwargs: {})
+    monkeypatch.setattr("apps.opspilot.services.wiki.generation_publication_service.enrich_generation_pages_wikilinks", lambda *args, **kwargs: {})
     monkeypatch.setattr(
-        generation_material_build_service,
-        "enrich_generation_colloquial_aliases_safely",
+        "apps.opspilot.services.wiki.generation_publication_service.enrich_generation_colloquial_aliases_safely",
         lambda *args, **kwargs: {"status": "skipped", "updated": 0, "llm_called": False},
     )
     monkeypatch.setattr(

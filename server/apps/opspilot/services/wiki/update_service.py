@@ -312,11 +312,9 @@ def _propose_update_generation(
         material_fingerprint,
         stage_ai_page,
     )
-    from apps.opspilot.services.wiki.build_service import _canonical_title, _invoke_llm
-    from apps.opspilot.services.wiki.colloquial_alias_service import enrich_generation_colloquial_aliases_safely
+    from apps.opspilot.services.wiki.build_service import _invoke_llm
     from apps.opspilot.services.wiki.directory_assignment_service import resolve_page_directory
-    from apps.opspilot.services.wiki.generation_wikilink_enrichment_service import apply_generation_wikilink_trace, enrich_generation_pages_wikilinks
-    from apps.opspilot.services.wiki.title_service import title_alias_terms_for_enrichment as _title_alias_terms_for_enrichment
+    from apps.opspilot.services.wiki.generation_publication_service import enrich_staged_pages
 
     kb = WikiKnowledgeBase.objects.select_related("active_structure_revision").get(pk=material.knowledge_base_id)
     material = Material.objects.select_related("current_version", "knowledge_base").get(pk=material.pk, knowledge_base=kb)
@@ -498,31 +496,17 @@ def _propose_update_generation(
             page_actions.append(action_item)
             source_trace["page_actions"].append(action_item)
 
-        enrichment_results = enrich_generation_pages_wikilinks(
-            context.candidate_generation_id,
-            enrichment_page_ids,
-            None,
-            _invoke_llm,
-            build_record=build,
+        enrich_staged_pages(
+            kb,
+            context,
+            build,
+            page_ids=enrichment_page_ids,
+            page_actions=page_actions,
+            source_trace=source_trace,
             operator=operator,
-            canonicalize=lambda value: _canonical_title(kb, value),
-            alias_terms_resolver=lambda value: _title_alias_terms_for_enrichment(
-                kb,
-                value,
-            ),
-        )
-        apply_generation_wikilink_trace(page_actions, enrichment_results)
-        apply_generation_wikilink_trace(
-            source_trace["page_actions"],
-            enrichment_results,
-        )
-        source_trace["colloquial_aliases"] = enrich_generation_colloquial_aliases_safely(
-            context.candidate_generation_id,
-            enrichment_page_ids,
             llm_model_id=llm_model_id,
             invoke_llm=_invoke_llm,
             budget=budget,
-            llm_when="if_empty",
         )
 
         published_build = None

@@ -69,7 +69,7 @@ def _stub_generated_pages(monkeypatch, build_service, pages_for_text=_FAKE_PAGES
     )
     _stub_conflict_routing(monkeypatch)
     monkeypatch.setattr(
-        "apps.opspilot.services.wiki.generation_material_build_service.enrich_generation_colloquial_aliases_safely",
+        "apps.opspilot.services.wiki.generation_publication_service.enrich_generation_colloquial_aliases_safely",
         lambda *args, **kwargs: {"status": "skipped", "updated": 0, "llm_called": False},
     )
     monkeypatch.setattr(

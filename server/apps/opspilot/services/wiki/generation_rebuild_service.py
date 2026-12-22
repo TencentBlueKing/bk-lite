@@ -18,11 +18,8 @@ from apps.opspilot.services.wiki.build_generation_service import (
     validate_frozen_generation_identity,
 )
 from apps.opspilot.services.wiki.build_service import (
-    _canonical_title,
     _invoke_llm,
     _source_chunk_trace,
-    generation_publish_status,
-    generation_skip_checkpoint,
 )
 from apps.opspilot.services.wiki.candidate_adapter_contract import (
     CandidateParticipant,
@@ -30,14 +27,12 @@ from apps.opspilot.services.wiki.candidate_adapter_contract import (
     body_conflict_key,
     identity_conflict_key,
 )
-from apps.opspilot.services.wiki.colloquial_alias_service import enrich_generation_colloquial_aliases_safely
 from apps.opspilot.services.wiki.decision_service import build_participants_from_page_evidence, compute_schema_fingerprint
 from apps.opspilot.services.wiki.directory_assignment_service import resolve_page_directory
+from apps.opspilot.services.wiki.generation_publication_service import enrich_staged_pages, save_published_build
 from apps.opspilot.services.wiki.generation_service import GENERATION_PAGE_ACTIONS_KEY, put_generation_member, remove_generation_member
-from apps.opspilot.services.wiki.generation_wikilink_enrichment_service import apply_generation_wikilink_trace, enrich_generation_pages_wikilinks
-from apps.opspilot.services.wiki.title_service import title_alias_terms_for_enrichment as _title_alias_terms_for_enrichment
 from apps.opspilot.services.wiki.title_service import title_identity_key
-from apps.opspilot.services.wiki.wiki_budget_service import WikiBudgetExceeded, new_alias_enrich_call_budget
+from apps.opspilot.services.wiki.wiki_budget_service import WikiBudgetExceeded
 
 
 @dataclass
@@ -641,46 +636,6 @@ def _stage_rebuild_candidate(
     )
 
 
-def _enrich_staged_rebuild(
-    kb,
-    build,
-    context,
-    staged,
-    operator,
-    llm_model_id,
-):
-    enrichment_results = enrich_generation_pages_wikilinks(
-        context.candidate_generation_id,
-        staged.enrichment_page_ids,
-        None,
-        _invoke_llm,
-        build_record=build,
-        operator=operator,
-        canonicalize=lambda value: _canonical_title(kb, value),
-        alias_terms_resolver=lambda value: _title_alias_terms_for_enrichment(
-            kb,
-            value,
-        ),
-    )
-    apply_generation_wikilink_trace(
-        staged.page_actions,
-        enrichment_results,
-    )
-    for material_trace in staged.source_trace["materials"]:
-        apply_generation_wikilink_trace(
-            material_trace["page_actions"],
-            enrichment_results,
-        )
-    staged.source_trace["colloquial_aliases"] = enrich_generation_colloquial_aliases_safely(
-        context.candidate_generation_id,
-        staged.enrichment_page_ids,
-        llm_model_id=llm_model_id,
-        invoke_llm=_invoke_llm,
-        budget=new_alias_enrich_call_budget(),
-        llm_when="if_empty",
-    )
-
-
 def _materialize_evidence_records(staged, materials):
     materials_by_id = {material.pk: material for material in materials}
     records = []
@@ -724,15 +679,12 @@ def _finalize_staged_rebuild(
             "classification_root_id": classification_root_id,
             "source_trace": staged.source_trace,
         }
-        locked_build.counts = staged.counts
-        locked_build.affected_pages = list(dict.fromkeys(staged.affected_page_ids))
         locked_build.maintenance = {
             **(locked_build.maintenance or {}),
             GENERATION_PAGE_ACTIONS_KEY: staged.removal_actions,
             "generation_relations": relation_result,
         }
-        locked_build.errors = list(staged.skipped)
-        locked_build.budget_trace = {
+        budget_trace = {
             "scope": "wiki_rebuild",
             "materials": [
                 {
@@ -742,24 +694,12 @@ def _finalize_staged_rebuild(
                 for item in staged.source_trace.get("materials", [])
             ],
         }
-        locked_build.checkpoint = generation_skip_checkpoint(staged.skipped)
-        locked_build.stage = "done"
-        locked_build.status = generation_publish_status(staged.skipped)
-        locked_build.progress = 100
-        locked_build.save(
-            update_fields=[
-                "inputs",
-                "counts",
-                "affected_pages",
-                "maintenance",
-                "errors",
-                "budget_trace",
-                "checkpoint",
-                "stage",
-                "status",
-                "progress",
-                "updated_at",
-            ]
+        save_published_build(
+            locked_build,
+            counts=staged.counts,
+            affected_page_ids=staged.affected_page_ids,
+            skipped=staged.skipped,
+            budget_trace=budget_trace,
         )
 
     finalize_build_generation(
@@ -880,13 +820,16 @@ def rebuild_with_generation(
         if identity_error is not None:
             raise identity_error
 
-        _enrich_staged_rebuild(
+        enrich_staged_pages(
             kb,
-            build,
             context,
-            staged,
-            operator,
-            llm_model_id,
+            build,
+            page_ids=staged.enrichment_page_ids,
+            page_actions=staged.page_actions,
+            source_trace=staged.source_trace,
+            operator=operator,
+            llm_model_id=llm_model_id,
+            invoke_llm=_invoke_llm,
         )
 
         with transaction.atomic():

@@ -43,7 +43,7 @@ def _stub_successful_material_generation(monkeypatch):
         fake_route,
     )
     monkeypatch.setattr(
-        "apps.opspilot.services.wiki.generation_material_build_service.enrich_generation_colloquial_aliases_safely",
+        "apps.opspilot.services.wiki.generation_publication_service.enrich_generation_colloquial_aliases_safely",
         lambda *args, **kwargs: {"status": "skipped", "updated": 0, "llm_called": False},
     )
     monkeypatch.setattr(

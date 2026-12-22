@@ -928,7 +928,7 @@ def test_rebuild_enrichment_exception_is_partial_after_core_commit(wiki_factory,
     kb = _kb(wiki_factory)
     _material(wiki_factory, kb, "source")
     monkeypatch.setattr(
-        "apps.opspilot.services.wiki.generation_rebuild_service.enrich_generation_pages_wikilinks",
+        "apps.opspilot.services.wiki.generation_publication_service.enrich_generation_pages_wikilinks",
         lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("enrichment exploded")),
     )
     monkeypatch.setattr(
@@ -964,3 +964,37 @@ def test_rebuild_enrichment_exception_is_partial_after_core_commit(wiki_factory,
         "error": "enrichment exploded",
     }
     assert build.errors == ["enrichment exploded"]
+
+
+def test_wikilink_enrichment_updates_each_source_trace(mocker):
+    from types import SimpleNamespace
+
+    from apps.opspilot.services.wiki import generation_publication_service as publication
+
+    results = [{"page_id": 3, "result_page_version_id": 7, "status": "changed"}]
+    mocker.patch.object(publication, "enrich_generation_pages_wikilinks", return_value=results)
+    budget = mocker.patch.object(publication, "new_alias_enrich_call_budget")
+    aliases = mocker.patch.object(publication, "enrich_generation_colloquial_aliases_safely", return_value={"updated": 1})
+    action = {"page_id": 3, "page_version_id": 6, "action": "update"}
+    candidate = {**action, "action": "candidate"}
+    sources = [{"page_actions": [action.copy()]}, {"page_actions": [action.copy(), candidate]}]
+    trace = {"materials": sources}
+    pages = [action.copy()]
+
+    publication.enrich_staged_pages(
+        None,
+        SimpleNamespace(candidate_generation_id=12),
+        None,
+        page_ids={3},
+        page_actions=pages,
+        source_trace=trace,
+        operator="operator",
+        llm_model_id=1,
+        invoke_llm=None,
+    )
+
+    assert pages[0] == {**action, "page_version_id": 7, "wikilink_enrichment": {"status": "changed"}}
+    assert all(source["page_actions"][0] == pages[0] for source in sources)
+    assert candidate == {**action, "action": "candidate"}
+    assert trace["colloquial_aliases"] == {"updated": 1}
+    assert aliases.call_args.kwargs["budget"] is budget.return_value

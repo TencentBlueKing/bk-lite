@@ -13,7 +13,6 @@ from apps.opspilot.services.wiki.build_generation_service import (
     validate_frozen_generation_identity,
 )
 from apps.opspilot.services.wiki.build_service import (
-    _canonical_title,
     _create_review_candidate,
     _invoke_llm,
     _normalize_page_data_title,
@@ -24,21 +23,17 @@ from apps.opspilot.services.wiki.build_service import (
     as_material_page_generation,
     generate_material_pages_with_budget,
     generation_publish_status,
-    generation_skip_checkpoint,
     material_source_metadata,
     prepare_page_data_with_contact_facts,
     published_pages_missing_contact_facts,
 )
-from apps.opspilot.services.wiki.colloquial_alias_service import enrich_generation_colloquial_aliases_safely
 from apps.opspilot.services.wiki.chat_material_service import is_chat_sourced_material
 from apps.opspilot.services.wiki.conflict_candidate_routing_service import route_material_conflicts
 from apps.opspilot.services.wiki.directory_assignment_service import resolve_page_directory
-from apps.opspilot.services.wiki.generation_wikilink_enrichment_service import apply_generation_wikilink_trace, enrich_generation_pages_wikilinks
+from apps.opspilot.services.wiki.generation_publication_service import enrich_staged_pages, save_published_build
 from apps.opspilot.services.wiki.material_build_queue_service import MaterialBuildCancelled
 from apps.opspilot.services.wiki.material_service import load_parsed_markdown
-from apps.opspilot.services.wiki.title_service import retitle_unrelated_page
-from apps.opspilot.services.wiki.title_service import title_alias_terms_for_enrichment as _title_alias_terms_for_enrichment
-from apps.opspilot.services.wiki.title_service import title_identity_key
+from apps.opspilot.services.wiki.title_service import retitle_unrelated_page, title_identity_key
 from apps.opspilot.services.wiki.wiki_budget_service import WikiBudgetExceeded, new_material_call_budget
 
 
@@ -369,31 +364,17 @@ def build_material_with_generation(
             )
             source_trace["contact_facts_missing"] = [{"kind": item.get("kind"), "value": item.get("value")} for item in missing_on_publishable]
 
-        enrichment_results = enrich_generation_pages_wikilinks(
-            context.candidate_generation_id,
-            enrichment_page_ids,
-            None,
-            _invoke_llm,
-            build_record=build,
+        enrich_staged_pages(
+            knowledge_base,
+            context,
+            build,
+            page_ids=enrichment_page_ids,
+            page_actions=page_actions,
+            source_trace=source_trace,
             operator=operator,
-            canonicalize=lambda value: _canonical_title(knowledge_base, value),
-            alias_terms_resolver=lambda value: _title_alias_terms_for_enrichment(
-                knowledge_base,
-                value,
-            ),
-        )
-        apply_generation_wikilink_trace(page_actions, enrichment_results)
-        apply_generation_wikilink_trace(
-            source_trace["page_actions"],
-            enrichment_results,
-        )
-        source_trace["colloquial_aliases"] = enrich_generation_colloquial_aliases_safely(
-            context.candidate_generation_id,
-            enrichment_page_ids,
             llm_model_id=llm_model_id,
             invoke_llm=_invoke_llm,
             budget=budget,
-            llm_when="if_empty",
         )
 
         published_build = None
@@ -438,32 +419,16 @@ def build_material_with_generation(
                 "classification_root_id": classification_root_id,
                 "source_trace": source_trace,
             }
-            locked_build.counts = counts
-            locked_build.affected_pages = list(dict.fromkeys(affected))
             locked_build.maintenance = {
                 **(locked_build.maintenance or {}),
                 "generation_relations": relation_result,
             }
-            locked_build.errors = list(skipped)
-            locked_build.budget_trace = budget.trace()
-            locked_build.checkpoint = generation_skip_checkpoint(skipped)
-            locked_build.stage = "done"
-            locked_build.status = generation_publish_status(skipped)
-            locked_build.progress = 100
-            locked_build.save(
-                update_fields=[
-                    "inputs",
-                    "counts",
-                    "affected_pages",
-                    "maintenance",
-                    "errors",
-                    "budget_trace",
-                    "checkpoint",
-                    "stage",
-                    "status",
-                    "progress",
-                    "updated_at",
-                ]
+            save_published_build(
+                locked_build,
+                counts=counts,
+                affected_page_ids=affected,
+                skipped=skipped,
+                budget_trace=budget.trace(),
             )
             locked_material.status = "built"
             locked_material.save(update_fields=["status", "updated_at"])
