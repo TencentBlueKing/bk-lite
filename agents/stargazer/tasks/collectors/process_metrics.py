@@ -173,53 +173,131 @@ def _consume_ere_flags(text: str) -> tuple[str, bool, bool, bool]:
 
 
 _ERE_WORD = "[:alnum:]_"
+_ERE_WORD_CHAR = f"[{_ERE_WORD}]"
 _ERE_NONWORD_CHAR = f"[^{_ERE_WORD}]"
+_ERE_NONWORD_NOT_NL = f"[^{_ERE_WORD}\n]"
+_ERE_NEVER = "a^"
 
 
-def _ere_atom_is_wordish(text: str, index: int) -> bool | None:
-    """True/False 表示该位置原子是否为单词字符；None 表示无法静态判断。"""
+def _classify_ere_side(text: str, index: int, *, previous: bool) -> str:
+    """判断 ``\\b`` / ``\\B`` 一侧是单词、非单词，还是无法静态判断。"""
+    if previous:
+        if index < 0:
+            return "patstart"
+        char = text[index]
+        if index >= 1 and text[index - 1] == "\\":
+            escape = char
+            if escape in {"w", "d"}:
+                return "word"
+            if escape in {"W", "D", "s", "S"}:
+                return "nonword"
+            if escape in {"A"}:
+                return "anchor"
+            if escape in {"Z"}:
+                return "end"
+            if escape in _LITERAL_ESCAPES:
+                lit = _LITERAL_ESCAPES[escape]
+                return "word" if lit.isalnum() or lit == "_" else "nonword"
+            if escape in _ERE_SPECIAL or not escape.isalnum():
+                return "word" if escape.isalnum() or escape == "_" else "nonword"
+            return "unknown"
+        if char == "^":
+            return "anchor"
+        if char in "(|":
+            return "altstart"
+        if char in "$)":
+            return "end"
+        if char in ".[*+?{":
+            return "unknown"
+        return "word" if char.isalnum() or char == "_" else "nonword"
     if index >= len(text):
-        return False
+        return "end"
     char = text[index]
     if char == "\\":
         escape = text[index + 1 : index + 2]
         if escape in {"w", "d"}:
-            return True
-        if escape in {"W", "D", "s", "S", "b", "B"}:
-            return False
-        if escape in _LITERAL_ESCAPES or escape in _ERE_SPECIAL or escape in {"A", "Z"}:
-            return escape in _LITERAL_ESCAPES and _LITERAL_ESCAPES[escape].isalnum()
-        return None
-    if char in "()|^$":
+            return "word"
+        if escape in {"W", "D", "s", "S"}:
+            return "nonword"
+        if escape in {"A", "Z"}:
+            return "end" if escape == "Z" else "anchor"
+        if escape in _LITERAL_ESCAPES:
+            lit = _LITERAL_ESCAPES[escape]
+            return "word" if lit.isalnum() or lit == "_" else "nonword"
+        if escape in _ERE_SPECIAL or (escape and not escape.isalnum()):
+            return "word" if escape.isalnum() or escape == "_" else "nonword"
+        return "unknown"
+    if char in "$)|":
+        return "end"
+    if char in ".^([*+?{":
+        return "unknown"
+    return "word" if char.isalnum() or char == "_" else "nonword"
+
+
+def _side_is_word(kind: str) -> bool | None:
+    if kind in {"word"}:
+        return True
+    if kind in {"nonword", "patstart", "altstart", "anchor", "end"}:
         return False
-    if char in ".[":
-        return None
-    if char in "*+?{":
-        return None
-    return char.isalnum() or char == "_"
+    return None
 
 
-def _translate_ere_word_boundary(text: str, slash_index: int) -> str:
-    """把 Python/Go 的 ``\\b`` 译成 bash 可执行的边界检查。
+def _constrain_dot_for_boundary(kind: str, other_is_word: bool) -> str:
+    # `.` 不能吃换行；再按边界要求收成单词或非单词。
+    want_word = other_is_word if kind == "B" else (not other_is_word)
+    return _ERE_WORD_CHAR if want_word else _ERE_NONWORD_NOT_NL
 
-    POSIX ERE 没有零宽断言，这里用可消耗的前后文近似：布尔匹配结果与
-    ``re.search`` 对齐，常见写法是 ``\\bsshd\\b``、``\\bsshd``、``sshd\\b``。
+
+def _translate_ere_boundary(text: str, slash_index: int, kind: str, out: list[str]) -> tuple[str, str | None]:
+    """把 ``\\b`` / ``\\B`` 译成 bash 可执行检查，必要时收紧相邻的 ``.``。
+
+    返回 (写入当前边界的文本, 若需改写下一项 ``.`` 则给出替换文本)。
     """
-    prev_word = _ere_atom_is_wordish(text, slash_index - 1) if slash_index else False
-    if slash_index >= 2 and text[slash_index - 2] == "\\":
-        prev_word = _ere_atom_is_wordish(text, slash_index - 2)
-    next_index = slash_index + 2
-    next_word = _ere_atom_is_wordish(text, next_index)
+    prev = _classify_ere_side(text, slash_index - 1, previous=True)
+    nxt = _classify_ere_side(text, slash_index + 2, previous=False)
+    prev_word = _side_is_word(prev)
+    next_word = _side_is_word(nxt)
     prefix = f"(^|{_ERE_NONWORD_CHAR})"
     suffix = f"({_ERE_NONWORD_CHAR}|$)"
-    if prev_word is True and next_word is True:
-        # 两侧都是单词字符时，中间不可能出现单词边界。
-        return "a^"
-    if next_word is True and prev_word is not True:
-        return prefix
-    if prev_word is True and next_word is not True:
-        return suffix
-    return f"({prefix}|{suffix})"
+    prev_word_char = _ERE_WORD_CHAR
+
+    def known_holds() -> bool:
+        differs = prev_word != next_word
+        return differs if kind == "b" else (not differs)
+
+    # 模式开头的 \\b / \\B 是非锚定搜索，需要可消耗的前缀。
+    if prev in {"patstart", "altstart"} and next_word is True:
+        return (prefix if kind == "b" else prev_word_char), None
+    if prev in {"patstart", "altstart"} and next_word is False:
+        if nxt == "end" and slash_index + 2 >= len(text):
+            # 单独的 \\b 等价于存在单词字符；单独的 \\B 等价于存在非单词，或相邻两个单词字符。
+            if kind == "b":
+                return _ERE_WORD_CHAR, None
+            return f"({_ERE_NONWORD_CHAR}|{_ERE_WORD_CHAR}{_ERE_WORD_CHAR})", None
+        return (("" if kind == "B" else _ERE_NEVER), None)
+    if prev == "anchor" and next_word is True:
+        return ("" if kind == "b" else _ERE_NEVER), None
+    if prev == "anchor" and next_word is False:
+        return (_ERE_NEVER if kind == "b" else ""), None
+    if prev_word is not None and next_word is not None:
+        if nxt == "end" and slash_index + 2 >= len(text):
+            if kind == "b":
+                return (suffix if prev_word else _ERE_WORD_CHAR), None
+            return (f"({_ERE_NONWORD_CHAR}|$)" if not prev_word else _ERE_WORD_CHAR), None
+        return ("" if known_holds() else _ERE_NEVER), None
+    if prev == "unknown" and text[slash_index - 1 : slash_index] == "." and next_word is not None:
+        if out and out[-1] in {".", "[^\n]"}:
+            out[-1] = _constrain_dot_for_boundary(kind, next_word)
+            return "", None
+        raise _unsupported(f"\\{kind}")
+    if next_word is None and text[slash_index + 2 : slash_index + 3] == "." and prev_word is not None:
+        return "", _constrain_dot_for_boundary(kind, prev_word)
+    if prev in {"patstart", "altstart"} and nxt == "unknown" and text[slash_index + 2 : slash_index + 3] == ".":
+        # \\b. 要求被 . 吃掉的字符是单词；\\B. 则要求非单词。
+        if kind == "b":
+            return prefix, _ERE_WORD_CHAR
+        return "", _ERE_NONWORD_NOT_NL
+    raise _unsupported(f"\\{kind}")
 
 
 def _translate_ere_escape(escape: str) -> str:
@@ -263,7 +341,7 @@ def _translate_ere_brace(text: str, index: int) -> tuple[str, int, bool]:
 def python_regex_to_ere(pattern: str) -> tuple[str, bool]:
     """把 Python 正则翻译成 bash ``=~`` 使用的 POSIX 扩展正则，返回 (ERE, 是否忽略大小写)。
 
-    只翻译能保持匹配结果一致的写法；断言、反向引用等无法等价表达的写法直接报错。单词边界 ``\\b`` 译成可消耗的前后文检查。
+    只翻译能保持匹配结果一致的写法；断言、反向引用等无法等价表达的写法直接报错。单词边界 ``\\b`` / ``\\B`` 按前后文译成 bash 检查。
     字面左花括号输出为 ``[{]``：结果会进 Ansible raw 命令，不能拼出 Jinja 的起始标记。
     """
     compile_process_pattern(pattern)
@@ -271,12 +349,15 @@ def python_regex_to_ere(pattern: str) -> tuple[str, bool]:
 
     out: list[str] = []
     index = 0
+    force_dot: str | None = None
     while index < len(text):
         char = text[index]
         if char == "\\":
             escape = text[index + 1 : index + 2]
-            if escape == "b":
-                out.append(_translate_ere_word_boundary(text, index))
+            if escape in {"b", "B"}:
+                emitted, force_dot = _translate_ere_boundary(text, index, escape, out)
+                if emitted:
+                    out.append(emitted)
                 index += 2
                 continue
             out.append(_translate_ere_escape(escape))
@@ -301,7 +382,11 @@ def python_regex_to_ere(pattern: str) -> tuple[str, bool]:
         elif char == ".":
             # bash 的 . 会匹配换行；Python 默认不匹配，只有 (?s) 才匹配。
             # 字符类里必须放真正的换行，bash 正则不把 \n 当成换行。
-            out.append("." if dotall else "[^\n]")
+            if force_dot is not None:
+                out.append(force_dot)
+                force_dot = None
+            else:
+                out.append("." if dotall else "[^\n]")
             index += 1
             continue
         elif char == "^":
@@ -338,9 +423,9 @@ def python_regex_to_dotnet(pattern: str) -> str:
 
 
 def process_matches(pattern: re.Pattern[str], name: Any, command_line: Any) -> bool:
-    # 与本机 Telegraf procstat 的 pattern 一致：只匹配命令行，忽略进程名。
-    text = str(command_line or "")
-    return bool(text and pattern.search(text))
+    # 与本机 Telegraf procstat 的 pattern 一致：只匹配命令行，空命令行也参与匹配。
+    text = "" if command_line is None else str(command_line)
+    return bool(pattern.search(text))
 
 
 def build_process_payload(

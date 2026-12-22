@@ -125,8 +125,8 @@ for dir in /proc/[0-9]*; do
       re=${res[$i]}
       [ "${nocase[$i]}" = "1" ] && shopt -s nocasematch
       hit=0
-      # 与本机 Telegraf procstat 的 pattern 一致：只匹配命令行，不匹配 /proc/<pid>/comm。
-      if [ -n "$_cmd" ] && [[ $_cmd =~ $re ]]; then
+      # 与本机 Telegraf procstat 的 pattern 一致：只匹配命令行，空命令行也参与匹配。
+      if [[ $_cmd =~ $re ]]; then
         hit=1
       fi
       shopt -u nocasematch

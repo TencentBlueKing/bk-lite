@@ -65,8 +65,9 @@ function Test-PatternValid([string]$Pattern) {
 }
 
 function Test-ProcessMatch([string]$Name, [string]$CommandLine, [string]$Pattern) {
-    # 与本机 Telegraf procstat 的 pattern 一致：只匹配命令行，忽略进程名。
-    if ($CommandLine -and ($CommandLine -cmatch $Pattern)) { return $true }
+    # 与本机 Telegraf procstat 的 pattern 一致：只匹配命令行，空命令行也参与匹配。
+    if ($null -eq $CommandLine) { $CommandLine = "" }
+    if ($CommandLine -cmatch $Pattern) { return $true }
     return $false
 }
 
