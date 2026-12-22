@@ -5,6 +5,7 @@
 """
 
 from django.db import transaction
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from apps.core.logger import opspilot_logger as logger
@@ -32,20 +33,12 @@ BUSY_MATERIAL_DELETE_STATUSES = frozenset({"queued", "parsing", "building"})
 
 def affected_pages(material):
     """返回引用了该资料的有效页面。"""
-    page_ids = list(PageEvidence.objects.filter(material=material).values_list("page_id", flat=True).distinct())
+    page_ids = PageEvidence.objects.filter(material=material).values("page_id")
     return list(KnowledgePage.objects.filter(id__in=page_ids, status="active").order_by("id"))
 
 
 def _material_evidence_page_ids(material_id):
     return list(PageEvidence.objects.filter(material_id=material_id).values_list("page_id", flat=True).distinct().order_by("page_id"))
-
-
-def _material_evidence_pages(material, *, for_update=False):
-    page_ids = _material_evidence_page_ids(material.id)
-    pages = KnowledgePage.objects.filter(knowledge_base_id=material.knowledge_base_id, id__in=page_ids).order_by("id")
-    if for_update:
-        pages = pages.select_for_update()
-    return list(pages)
 
 
 def _page_impact_payload(page, reason):
@@ -69,26 +62,37 @@ def _version_impact_payload(version):
     }
 
 
-def _deletion_impact(pages, protected_page_ids):
-    """按「选中资料之外是否还有来源」划分删除影响。"""
-    active_pages = [page for page in pages if page.status == "active"]
-    archived_pages = [page for page in pages if page.status == "archived"]
-    will_lose_reason = "此页面唯一来源,删除后会变 source_invalid"
-    shared_reason = "此页面共享来源,删除后来源失效但页面保留"
-    archived_reason = "页面仍保持归档且可恢复，但被删除的资料来源将永久失去"
-    inactive_reason = "页面保持当前状态，但被删除的资料来源将永久失去"
-
-    def impact_reason(page):
+def _deletion_impact(knowledge_base_id, selected_sources):
+    """按选中集合外是否仍有来源划分删除影响，同一页面的多条证据只预览一次。"""
+    selected = PageEvidence.objects.filter(selected_sources).values("page_id")
+    remaining = PageEvidence.objects.filter(page_id=OuterRef("pk")).exclude(selected_sources)
+    pages = (
+        KnowledgePage.objects.filter(knowledge_base_id=knowledge_base_id, id__in=selected)
+        .only("title", "page_type", "status")
+        .annotate(has_other_source=Exists(remaining))
+        .order_by("id")
+    )
+    affected = []
+    will_be_source_invalid = []
+    shared_source_protected = []
+    archived_recoverable = []
+    for page in pages:
         if page.status == "archived":
-            return archived_reason
-        if page.status != "active":
-            return inactive_reason
-        return shared_reason if page.id in protected_page_ids else will_lose_reason
-
-    affected = [_page_impact_payload(page, impact_reason(page)) for page in pages]
-    will_be_source_invalid = [_page_impact_payload(page, will_lose_reason) for page in active_pages if page.id not in protected_page_ids]
-    shared_source_protected = [_page_impact_payload(page, shared_reason) for page in active_pages if page.id in protected_page_ids]
-    archived_recoverable = [_page_impact_payload(page, archived_reason) for page in archived_pages]
+            group = archived_recoverable
+            reason = "页面仍保持归档且可恢复，但被删除的资料来源将永久失去"
+        elif page.status != "active":
+            group = None
+            reason = "页面保持当前状态，但被删除的资料来源将永久失去"
+        elif page.has_other_source:
+            group = shared_source_protected
+            reason = "此页面共享来源,删除后来源失效但页面保留"
+        else:
+            group = will_be_source_invalid
+            reason = "此页面唯一来源,删除后会变 source_invalid"
+        item = _page_impact_payload(page, reason)
+        affected.append(item)
+        if group is not None:
+            group.append(item.copy())
     return {
         "affected_count": len(affected),
         "will_be_source_invalid_count": len(will_be_source_invalid),
@@ -103,15 +107,10 @@ def _deletion_impact(pages, protected_page_ids):
 
 def preview_material_deletion(material):
     """预览物理删除影响；归档页面可恢复，但被删资料来源不可恢复。"""
-    pages = _material_evidence_pages(material)
-    page_ids = [page.id for page in pages]
-    protected_page_ids = set(
-        PageEvidence.objects.filter(page_id__in=page_ids).exclude(material=material).values_list("page_id", flat=True).distinct()
-    )
     return {
         "material_id": material.id,
         "material_name": material.name,
-        **_deletion_impact(pages, protected_page_ids),
+        **_deletion_impact(material.knowledge_base_id, Q(material=material)),
     }
 
 
@@ -119,27 +118,12 @@ def preview_materials_deletion(materials):
     """预览批量删除。页面只在选中集合之外仍有来源时视为共享保护。"""
     ordered = list(materials)
     selected_ids = [material.id for material in ordered]
-    if not selected_ids:
-        return {
-            "material_ids": [],
-            "material_count": 0,
-            "materials": [],
-            **_deletion_impact([], set()),
-        }
-    knowledge_base_id = ordered[0].knowledge_base_id
-    page_ids = list(PageEvidence.objects.filter(material_id__in=selected_ids).values_list("page_id", flat=True).distinct())
-    pages = list(KnowledgePage.objects.filter(knowledge_base_id=knowledge_base_id, id__in=page_ids).order_by("id"))
-    protected_page_ids = set(
-        PageEvidence.objects.filter(page_id__in=[page.id for page in pages])
-        .exclude(material_id__in=selected_ids)
-        .values_list("page_id", flat=True)
-        .distinct()
-    )
+    knowledge_base_id = ordered[0].knowledge_base_id if ordered else None
     return {
         "material_ids": selected_ids,
         "material_count": len(selected_ids),
         "materials": [{"id": material.id, "name": material.name} for material in ordered],
-        **_deletion_impact(pages, protected_page_ids),
+        **_deletion_impact(knowledge_base_id, Q(material_id__in=selected_ids)),
     }
 
 

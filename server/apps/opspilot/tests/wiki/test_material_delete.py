@@ -1119,3 +1119,30 @@ def test_material_delete_outer_rollback_does_not_run_cascade(monkeypatch):
     assert Material.objects.filter(pk=material_id).exists()
     assert not BuildRecord.objects.filter(pk=build.pk).exists()
     assert PageEvidence.objects.filter(page=page, material_id=material_id).exists()
+
+
+@pytest.mark.django_db
+def test_material_impact_routes_reject_foreign_sources_and_keep_duplicate_evidence_read_only(wiki_factory, api_client):
+    from apps.opspilot.models import PageEvidence
+
+    kb = wiki_factory.bootstrapped_knowledge_base(team=[1])
+    own = wiki_factory.material(knowledge_base=kb, status="done")
+    foreign = wiki_factory.material(knowledge_base=wiki_factory.knowledge_base(team=[2]), status="done")
+    page = wiki_factory.page(knowledge_base=kb, title="已归档", status="archived")
+    for locator in ("1", "2"):
+        PageEvidence.objects.create(page=page, material=own, locator=locator)
+    endpoint = "/api/v1/opspilot/wiki_mgmt/material/"
+    for action in ("update_impact", "delete_impact"):
+        assert api_client.get(f"{endpoint}{foreign.pk}/{action}/").status_code == 403
+    response = api_client.post(
+        f"{endpoint}batch_delete_impact/",
+        {"knowledge_base": kb.id, "material_ids": [own.pk, foreign.pk]},
+        format="json",
+    )
+    assert response.status_code == 403
+
+    data = api_client.get(f"{endpoint}{own.pk}/delete_impact/").json()["data"]
+    assert data["affected_count"] == data["archived_recoverable_count"] == 1
+    assert data["archived_recoverable"][0]["id"] == page.id
+    assert data["will_be_source_invalid"] == data["shared_source_protected"] == []
+    assert PageEvidence.objects.filter(page=page, material=own).count() == 2
