@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useImperativeHandle } from "react";
+import { useSourceRows } from "./useSourceRows";
 import dayjs, { Dayjs } from "dayjs";
 import { Button, DatePicker, Input, Select, Switch, message } from "antd";
 import { MinusCircleOutlined, PlusCircleOutlined } from "@ant-design/icons";
@@ -102,32 +103,22 @@ const FormTimeSelector: React.FC<{
   );
 };
 
+function defaultParamValue(type: string): ParamItem["value"] {
+  switch (type) {
+    case "conditionFilter": return { logic: "AND", items: [] };
+    case "boolean": return false;
+    case "number": return null;
+    case "timeRange": return 10080;
+    case "dateRange": return { ...DEFAULT_DATE_RANGE_VALUE };
+    default: return "";
+  }
+}
+
 const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
   ({ params, onChange, readOnly = false, sourceType, allowedTypes }, ref) => {
     const { t } = useTranslation();
-    const [duplicateNames, setDuplicateNames] = React.useState<string[]>([]);
-    const [emptyNames, setEmptyNames] = React.useState<string[]>([]);
-    const [emptyAliases, setEmptyAliases] = React.useState<string[]>([]);
-    const [invalidDateRangeIds, setInvalidDateRangeIds] = React.useState<
-      string[]
-    >([]);
-    const [invalidFilterBindingIds, setInvalidFilterBindingIds] = React.useState<
-      string[]
-    >([]);
-    const [invalidNameIds, setInvalidNameIds] = React.useState<string[]>([]);
-    const [hasTooManyRanges, setHasTooManyRanges] = React.useState(false);
-    const [hasConditionFilter, setHasConditionFilter] = React.useState(false);
-
-    const clearValidation = () => {
-      setDuplicateNames([]);
-      setEmptyNames([]);
-      setEmptyAliases([]);
-      setInvalidDateRangeIds([]);
-      setInvalidFilterBindingIds([]);
-      setInvalidNameIds([]);
-      setHasTooManyRanges(false);
-      setHasConditionFilter(false);
-    };
+    const { validation, validate, clearValidation, edit, commit, addAfter, remove } =
+      useSourceRows(params, onChange, createDefaultParam, (rows) => validateParams(rows, { sourceType }));
 
     const paramTypeOptions = [
       { label: t("dataSource.paramTypes.string"), value: "string" },
@@ -148,22 +139,9 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
       { label: t("dataSource.filterTypes.params"), value: "params" },
     ];
 
-    const applyValidation = (nextParams: ParamItem[]) => {
-      const result = validateParams(nextParams, { sourceType });
-      setDuplicateNames(result.duplicateNames);
-      setEmptyNames(result.emptyNames);
-      setEmptyAliases(result.emptyAliases);
-      setInvalidDateRangeIds(result.invalidDateRangeIds);
-      setInvalidFilterBindingIds(result.invalidFilterBindingIds);
-      setInvalidNameIds(result.invalidNameIds);
-      setHasTooManyRanges(result.hasTooManyRanges);
-      setHasConditionFilter(result.hasConditionFilter);
-      return result;
-    };
-
     useImperativeHandle(ref, () => ({
       validate: () => {
-        const result = applyValidation(params);
+        const result = validate();
         if (result.missingFixedParams.length) {
           message.warning(requiredParamsMessage(result.missingFixedParams, t));
         }
@@ -172,142 +150,32 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
       clearValidation,
     }));
 
-    const handleAliasChange = (val: string, id: string) => {
-      onChange(
-        params.map((item) =>
-          item.id === id ? { ...item, alias_name: val } : item,
-        ),
-      );
+    const handleDefaultChange = (val: ParamItem["value"], record: ParamItem) => {
+      const value = record.type === "number" ? (val === "" ? null : Number(val)) : val;
+      edit(record.id, { value });
     };
 
-    const handleAliasBlur = (val: string, id: string) => {
-      const newParams = params.map((item) => {
-        if (item.id === id) {
-          return { ...item, alias_name: val.trim() };
-        }
-        return item;
-      });
-      onChange(newParams);
-      applyValidation(newParams);
-    };
-
-    const handleDefaultChange = (val: any, id: string, type: string) => {
-      onChange(
-        params.map((item) => {
-          if (item.id !== id) return item;
-          let newValue = val;
-          if (type === "boolean") {
-            newValue = val;
-          } else if (type === "number") {
-            newValue = val === "" ? null : Number(val);
-          } else if (type === "date") {
-            if (!val) {
-              newValue = "";
-            } else if (val.format) {
-              newValue = formatOpsRequestTime(val);
-            } else {
-              newValue = val;
-            }
-          } else if (type === "timeRange") {
-            newValue = val;
-          }
-          return { ...item, value: newValue };
-        }),
-      );
-    };
-
-    const handleTypeChange = (val: string, id: string) => {
-      onChange(
-        params.map((item) => {
-          if (item.id !== id) return item;
-          let newValue: any = "";
-          const newFilterType =
-            item.filterType === "filter" &&
-            !isBindableDataSourceParamType(val)
-              ? "params"
-              : item.filterType;
-
-          if (val === "conditionFilter") {
-            newValue = { logic: "AND", items: [] };
-          } else if (val === "boolean") {
-            newValue = false;
-          } else if (val === "number") {
-            newValue = null;
-          } else if (val === "date") {
-            newValue = "";
-          } else if (val === "timeRange") {
-            newValue = 10080;
-          } else if (val === "dateRange") {
-            newValue = { ...DEFAULT_DATE_RANGE_VALUE };
-          } else {
-            newValue = "";
-          }
-
-          const next: ParamItem = {
-            ...item,
-            type: val,
-            value: newValue,
-            filterType: newFilterType,
+    const handleTypeChange = (type: string, id: ParamItem["id"]) => {
+      onChange(params.map((item) => {
+        if (item.id !== id) return item;
+        const next: ParamItem = {
+          ...item,
+          type,
+          value: defaultParamValue(type),
+          filterType: item.filterType === "filter" && !isBindableDataSourceParamType(type)
+            ? "params"
+            : item.filterType,
+        };
+        if (type === "conditionFilter") {
+          next.inputConfig = {
+            control: "conditionFilter",
+            fields: { kind: "static", items: [] },
           };
-          if (val === "conditionFilter") {
-            next.inputConfig = {
-              control: "conditionFilter",
-              fields: { kind: "static", items: [] },
-            };
-          } else if (item.inputConfig?.control === "conditionFilter") {
-            delete next.inputConfig;
-          }
-          return next;
-        }),
-      );
-    };
-
-    const handleFilterTypeChange = (
-      val: DataSourceParamFilterType,
-      id: string,
-    ) => {
-      onChange(
-        params.map((item) =>
-          item.id === id ? { ...item, filterType: val } : item,
-        ),
-      );
-    };
-
-    const handleAddParamAfter = (index: number) => {
-      const newParam = createDefaultParam();
-      const newParams = [...params];
-      newParams.splice(index + 1, 0, newParam);
-      onChange(newParams);
-    };
-
-    const handleDeleteParam = (id: string) => {
-      const newParams = params.filter((item) => item.id !== id);
-      onChange(newParams);
-      applyValidation(newParams);
-    };
-
-    const handleParamNameChange = (val: string, id: string) => {
-      onChange(
-        params.map((item) =>
-          item.id === id
-            ? {
-              ...item,
-              name: val,
-            }
-            : item,
-        ),
-      );
-    };
-
-    const handleParamNameBlur = (val: string, id: string) => {
-      const newParams = params.map((item) => {
-        if (item.id === id) {
-          return { ...item, name: val.trim() };
+        } else if (item.inputConfig?.control === "conditionFilter") {
+          delete next.inputConfig;
         }
-        return item;
-      });
-      onChange(newParams);
-      applyValidation(newParams);
+        return next;
+      }));
     };
 
     const columns = [
@@ -322,11 +190,11 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
             disabled={readOnly}
             value={record.name}
             placeholder={t("dataSource.name")}
-            onChange={(e) => handleParamNameChange(e.target.value, record.id!)}
-            onBlur={(e) => handleParamNameBlur(e.target.value, record.id!)}
+            onChange={(e) => edit(record.id, { name: e.target.value })}
+            onBlur={(e) => commit(record.id, { name: e.target.value.trim() })}
             status={
-              duplicateNames.includes(record.name) ||
-              emptyNames.includes(record.id!)
+              validation.duplicateNames.includes(record.name) ||
+              validation.emptyNames.includes(record.id!)
                 ? "error"
                 : undefined
             }
@@ -344,9 +212,9 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
             disabled={readOnly}
             value={record.alias_name || ""}
             placeholder={t("dataSource.aliasName")}
-            onChange={(e) => handleAliasChange(e.target.value, record.id!)}
-            onBlur={(e) => handleAliasBlur(e.target.value, record.id!)}
-            status={emptyAliases.includes(record.id!) ? "error" : undefined}
+            onChange={(e) => edit(record.id, { alias_name: e.target.value })}
+            onBlur={(e) => commit(record.id, { alias_name: e.target.value.trim() })}
+            status={validation.emptyAliases.includes(record.id!) ? "error" : undefined}
           />
         ),
       },
@@ -362,7 +230,7 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
             value={record.type || "string"}
             options={paramTypeOptions}
             className="w-full"
-            onChange={(val) => handleTypeChange(val, record.id!)}
+            onChange={(val) => handleTypeChange(val, record.id)}
           />
         ),
       },
@@ -386,12 +254,12 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
               value={record.filterType || "fixed"}
               options={availableFilterTypeOptions}
               status={
-                invalidFilterBindingIds.includes(record.id!)
+                validation.invalidFilterBindingIds.includes(record.id!)
                   ? "error"
                   : undefined
               }
               className="w-full"
-              onChange={(val) => handleFilterTypeChange(val, record.id!)}
+              onChange={(val) => edit(record.id, { filterType: val })}
             />
           );
         },
@@ -407,11 +275,7 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
             aria-label={`${record.alias_name || record.name} ${t("dataSource.required")}`}
             checked={record.required === true}
             disabled={readOnly || (sourceType === SOURCE_TYPE_PROMETHEUS && record.name === "query")}
-            onChange={(required) =>
-              onChange(params.map((param) =>
-                param.id === record.id ? { ...param, required } : param,
-              ))
-            }
+            onChange={(required) => edit(record.id, { required })}
           />
         ),
       },
@@ -439,7 +303,7 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
                 showTime
                 value={text ? dayjs(text) : undefined}
                 onChange={(date: Dayjs | null) =>
-                  handleDefaultChange(date, record.id!, "date")
+                  edit(record.id, { value: date ? formatOpsRequestTime(date) : "" })
                 }
                 className="w-full"
                 format="YYYY-MM-DD HH:mm:ss"
@@ -451,9 +315,7 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
               <FormTimeSelector
                 disabled={readOnly}
                 value={text}
-                onChange={(val: any) =>
-                  handleDefaultChange(val, record.id!, "timeRange")
-                }
+                onChange={(value) => edit(record.id, { value })}
               />
             );
           }
@@ -463,11 +325,9 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
                 disabled={readOnly}
                 value={text as DateRangeValue | null}
                 className="w-full"
-                onChange={(val) =>
-                  handleDefaultChange(val, record.id!, "dateRange")
-                }
+                onChange={(value) => edit(record.id, { value })}
                 status={
-                  invalidDateRangeIds.includes(record.id!) ? "error" : undefined
+                  validation.invalidDateRangeIds.includes(record.id!) ? "error" : undefined
                 }
               />
             );
@@ -477,9 +337,7 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
               <Switch
                 disabled={readOnly}
                 checked={!!text}
-                onChange={(val: boolean) =>
-                  handleDefaultChange(val, record.id!, "boolean")
-                }
+                onChange={(value) => edit(record.id, { value })}
               />
             );
           }
@@ -506,7 +364,7 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
                     : t("dataSource.defaultValue")
                 }
                 onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                  handleDefaultChange(e.target.value, record.id!, "number")
+                  handleDefaultChange(e.target.value, record)
                 }
                 {...commonProps}
               />
@@ -523,7 +381,7 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
                   : t("dataSource.defaultValue")
               }
               onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                handleDefaultChange(e.target.value, record.id!, "string")
+                handleDefaultChange(e.target.value, record)
               }
               {...commonProps}
             />
@@ -543,14 +401,14 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
                     type="text"
                     size="small"
                     icon={<PlusCircleOutlined />}
-                    onClick={() => handleAddParamAfter(index)}
+                    onClick={() => addAfter(index)}
                     className="border-0 p-1"
                   />
                   <Button
                     type="text"
                     size="small"
                     icon={<MinusCircleOutlined />}
-                    onClick={() => handleDeleteParam(record.id!)}
+                    onClick={() => remove(record.id)}
                     className="border-0 p-1"
                   />
                 </div>
@@ -574,28 +432,28 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
             ),
           }}
         />
-        {duplicateNames.length > 0 && (
+        {validation.duplicateNames.length > 0 && (
           <div className="mt-0.5 px-2 py-0.5 text-xs text-[var(--color-fail)]">
             {t("dataSource.duplicateParamNames")}
-            {duplicateNames.join("、")}
+            {validation.duplicateNames.join("、")}
           </div>
         )}
-        {invalidFilterBindingIds.length > 0 && (
+        {validation.invalidFilterBindingIds.length > 0 && (
           <div className="mt-0.5 px-2 py-0.5 text-xs text-[var(--color-fail)]">
             {t("dataSource.invalidFilterParamType")}
           </div>
         )}
-        {invalidNameIds.length > 0 && (
+        {validation.invalidNameIds.length > 0 && (
           <div className="mt-0.5 px-2 py-0.5 text-xs text-[var(--color-fail)]">
             {t("dataSource.paramNameIdentifier")}
           </div>
         )}
-        {hasTooManyRanges && (
+        {validation.hasTooManyRanges && (
           <div className="mt-0.5 px-2 py-0.5 text-xs text-[var(--color-fail)]">
             {t("dataSource.paramSingleRange")}
           </div>
         )}
-        {hasConditionFilter && (
+        {validation.hasConditionFilter && (
           <div className="mt-0.5 px-2 py-0.5 text-xs text-[var(--color-fail)]">
             {t("dataSource.paramConditionUnsupported")}
           </div>
