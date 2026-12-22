@@ -58,105 +58,14 @@ var (
 // localStreamPublisher 在 SubscribeLocalExecutor 时被设为本进程的 NATS 连接；
 // Execute 在 req.StreamLogs 为真时用它按行 publish stdout/stderr。设值一次（启动订阅时），
 // 之后只读，无并发写。
-var localStreamPublisher eventPublisher
-
-type eventPublisher interface {
-	Publish(subject string, data []byte) error
-}
-
-type streamEvent struct {
-	ExecutionID string `json:"execution_id"`
-	Stream      string `json:"stream"`
-	Line        string `json:"line"`
-	Timestamp   string `json:"timestamp"`
-}
-
-type streamLogWriter struct {
-	publisher   eventPublisher
-	topic       string
-	executionID string
-	stream      string
-	buffer      bytes.Buffer
-}
-
-func newStreamLogWriter(publisher eventPublisher, topic, executionID, stream string) *streamLogWriter {
-	return &streamLogWriter{publisher: publisher, topic: topic, executionID: executionID, stream: stream}
-}
-
-func (w *streamLogWriter) Write(p []byte) (int, error) {
-	if len(p) == 0 {
-		return 0, nil
-	}
-	_, _ = w.buffer.Write(p)
-
-	var remaining bytes.Buffer
-	for {
-		line, err := w.buffer.ReadString('\n')
-		if err == io.EOF {
-			remaining.WriteString(line)
-			break
-		}
-		if err != nil {
-			return len(p), err
-		}
-		w.publish(strings.TrimRight(line, "\r\n"))
-	}
-	if remaining.Len() > 0 {
-		w.buffer.Reset()
-		_, _ = remaining.WriteTo(&w.buffer)
-	}
-	return len(p), nil
-}
-
-func (w *streamLogWriter) Flush() {
-	if w.buffer.Len() == 0 {
-		return
-	}
-	w.publish(strings.TrimRight(w.buffer.String(), "\r\n"))
-	w.buffer.Reset()
-}
-
-func (w *streamLogWriter) publish(line string) {
-	if w.publisher == nil || w.topic == "" || line == "" {
-		return
-	}
-	payload, err := json.Marshal(streamEvent{
-		ExecutionID: w.executionID,
-		Stream:      w.stream,
-		Line:        line,
-		Timestamp:   time.Now().UTC().Format(time.RFC3339),
-	})
-	if err != nil {
-		logger.Warnf("[Local Execute] stream marshal failed: %v", err)
-		return
-	}
-	if err := w.publisher.Publish(w.topic, payload); err != nil {
-		logger.Warnf("[Local Execute] stream publish failed: %v", err)
-	}
-}
-
-type incomingMessage struct {
-	Args   []json.RawMessage `json:"args"`
-	Kwargs map[string]any    `json:"kwargs"`
-}
-
-func decodeIncomingMessage(data []byte) (*incomingMessage, bool) {
-	var incoming incomingMessage
-	if err := json.Unmarshal(data, &incoming); err != nil {
-		return nil, false
-	}
-	if len(incoming.Args) == 0 {
-		return nil, false
-	}
-	return &incoming, true
-}
+var localStreamPublisher utils.EventPublisher
 
 func invalidRequestResponse(instanceId, message string) ([]byte, bool) {
 	return utils.NewErrorExecuteResponse(instanceId, utils.ErrorCodeInvalidRequest, message), true
 }
 
 func handleLocalExecuteMessage(data []byte, instanceId string) ([]byte, bool) {
-	incoming, ok := decodeIncomingMessage(data)
+	incoming, ok := utils.DecodeIncomingMessage(data)
 	if !ok {
 		var probe struct {
 			Args []json.RawMessage `json:"args"`
@@ -182,7 +91,7 @@ func handleLocalExecuteMessage(data []byte, instanceId string) ([]byte, bool) {
 }
 
 func handleDownloadToLocalMessage(data []byte, instanceId string, nc downloadConn) ([]byte, bool) {
-	incoming, ok := decodeIncomingMessage(data)
+	incoming, ok := utils.DecodeIncomingMessage(data)
 	if !ok {
 		return invalidRequestResponse(instanceId, "invalid request payload")
 	}
@@ -229,7 +138,7 @@ func handleDownloadToLocalMessage(data []byte, instanceId string, nc downloadCon
 }
 
 func handleUnzipToLocalMessage(data []byte, instanceId string) ([]byte, bool) {
-	incoming, ok := decodeIncomingMessage(data)
+	incoming, ok := utils.DecodeIncomingMessage(data)
 	if !ok {
 		return invalidRequestResponse(instanceId, "invalid request payload")
 	}
@@ -471,12 +380,12 @@ func Execute(req ExecuteRequest, instanceId string) ExecuteResponse {
 		stderrWriter = io.MultiWriter(outputCapture.StderrWriter(), stderrStreamWriter)
 	}
 	// 流式：按行 publish stdout/stderr 到 NATS 主题（与 outputCapture 并存，最终全量结果不变）
-	var stdoutNatsWriter *streamLogWriter
-	var stderrNatsWriter *streamLogWriter
+	var stdoutNatsWriter *utils.StreamLogWriter
+	var stderrNatsWriter *utils.StreamLogWriter
 	if req.StreamLogs && req.StreamLogTopic != "" && localStreamPublisher != nil {
 		logger.Infof("[Local Execute] Instance: %s, 流式输出已启用 topic=%s execution_id=%s", instanceId, req.StreamLogTopic, req.ExecutionID)
-		stdoutNatsWriter = newStreamLogWriter(localStreamPublisher, req.StreamLogTopic, req.ExecutionID, "stdout")
-		stderrNatsWriter = newStreamLogWriter(localStreamPublisher, req.StreamLogTopic, req.ExecutionID, "stderr")
+		stdoutNatsWriter = utils.NewStreamLogWriter("Local", localStreamPublisher, req.StreamLogTopic, req.ExecutionID, "stdout")
+		stderrNatsWriter = utils.NewStreamLogWriter("Local", localStreamPublisher, req.StreamLogTopic, req.ExecutionID, "stderr")
 		stdoutWriter = io.MultiWriter(stdoutWriter, stdoutNatsWriter)
 		stderrWriter = io.MultiWriter(stderrWriter, stderrNatsWriter)
 	}

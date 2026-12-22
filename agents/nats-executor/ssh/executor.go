@@ -39,26 +39,8 @@ type natsInboundMsg struct{ *nats.Msg }
 
 func (m natsInboundMsg) Payload() []byte { return m.Data }
 
-type eventPublisher interface {
-	Publish(subject string, data []byte) error
-}
 type subscriber interface {
 	Subscribe(subject string, cb nats.MsgHandler) (*nats.Subscription, error)
-}
-
-type streamEvent struct {
-	ExecutionID string `json:"execution_id"`
-	Stream      string `json:"stream"`
-	Line        string `json:"line"`
-	Timestamp   string `json:"timestamp"`
-}
-
-type streamLogWriter struct {
-	publisher   eventPublisher
-	topic       string
-	executionID string
-	stream      string
-	buffer      bytes.Buffer
 }
 
 type sshClient interface {
@@ -144,78 +126,6 @@ func (s realSSHSession) SetStdout(w io.Writer)       { s.session.Stdout = w }
 func (s realSSHSession) SetStderr(w io.Writer)       { s.session.Stderr = w }
 func (s realSSHSession) SetStdin(r io.Reader)        { s.session.Stdin = r }
 
-func newStreamLogWriter(publisher eventPublisher, topic, executionID, stream string) *streamLogWriter {
-	return &streamLogWriter{publisher: publisher, topic: topic, executionID: executionID, stream: stream}
-}
-
-func (w *streamLogWriter) Write(p []byte) (int, error) {
-	if len(p) == 0 {
-		return 0, nil
-	}
-	_, _ = w.buffer.Write(p)
-
-	var remaining bytes.Buffer
-	for {
-		line, err := w.buffer.ReadString('\n')
-		if err == io.EOF {
-			remaining.WriteString(line)
-			break
-		}
-		if err != nil {
-			return len(p), err
-		}
-		w.publish(strings.TrimRight(line, "\r\n"))
-	}
-	if remaining.Len() > 0 {
-		w.buffer.Reset()
-		_, _ = remaining.WriteTo(&w.buffer)
-	}
-	return len(p), nil
-}
-
-func (w *streamLogWriter) Flush() {
-	if w.buffer.Len() == 0 {
-		return
-	}
-	w.publish(strings.TrimRight(w.buffer.String(), "\r\n"))
-	w.buffer.Reset()
-}
-
-func (w *streamLogWriter) publish(line string) {
-	if w.publisher == nil || w.topic == "" || line == "" {
-		return
-	}
-	payload, err := json.Marshal(streamEvent{
-		ExecutionID: w.executionID,
-		Stream:      w.stream,
-		Line:        line,
-		Timestamp:   time.Now().UTC().Format(time.RFC3339),
-	})
-	if err != nil {
-		logger.Warnf("[SSH Execute] stream marshal failed: %v", err)
-		return
-	}
-	if err := w.publisher.Publish(w.topic, payload); err != nil {
-		logger.Warnf("[SSH Execute] stream publish failed: %v", err)
-	}
-}
-
-type incomingMessage struct {
-	Args   []json.RawMessage `json:"args"`
-	Kwargs map[string]any    `json:"kwargs"`
-}
-
-func decodeIncomingMessage(data []byte) (*incomingMessage, bool) {
-	var incoming incomingMessage
-	if err := json.Unmarshal(data, &incoming); err != nil {
-		return nil, false
-	}
-	if len(incoming.Args) == 0 {
-		return nil, false
-	}
-	return &incoming, true
-}
-
 func shellQuote(value string) string {
 	if value == "" {
 		return "''"
@@ -246,7 +156,7 @@ func redactSensitiveCommand(command string) string {
 }
 
 func handleSSHExecuteMessage(data []byte, instanceId string, natsConn *nats.Conn) ([]byte, bool) {
-	incoming, ok := decodeIncomingMessage(data)
+	incoming, ok := utils.DecodeIncomingMessage(data)
 	if !ok {
 		return utils.NewErrorExecuteResponse(instanceId, utils.ErrorCodeInvalidRequest, "invalid request payload"), true
 	}
@@ -277,7 +187,7 @@ func remoteTargetCheckCommand(targetPath, fileName string) string {
 }
 
 func handleDownloadToRemoteMessage(data []byte, instanceId string, nc sshConn) ([]byte, bool) {
-	incoming, ok := decodeIncomingMessage(data)
+	incoming, ok := utils.DecodeIncomingMessage(data)
 	if !ok {
 		return utils.NewErrorExecuteResponse(instanceId, utils.ErrorCodeInvalidRequest, "invalid request payload"), true
 	}
@@ -429,7 +339,7 @@ func handleDownloadToRemoteMessage(data []byte, instanceId string, nc sshConn) (
 }
 
 func handleUploadToRemoteMessage(data []byte, instanceId string) ([]byte, bool) {
-	incoming, ok := decodeIncomingMessage(data)
+	incoming, ok := utils.DecodeIncomingMessage(data)
 	if !ok {
 		return utils.NewErrorExecuteResponse(instanceId, utils.ErrorCodeInvalidRequest, "invalid request payload"), true
 	}
@@ -1144,11 +1054,11 @@ func executeWithConn(req ExecuteRequest, instanceId string, nc *nats.Conn) Execu
 	outputCapture := utils.NewSharedOutputCapture(utils.CommandOutputLimitBytes)
 	stdoutWriter := outputCapture.StdoutWriter()
 	stderrWriter := outputCapture.StderrWriter()
-	var stdoutStreamWriter *streamLogWriter
-	var stderrStreamWriter *streamLogWriter
+	var stdoutStreamWriter *utils.StreamLogWriter
+	var stderrStreamWriter *utils.StreamLogWriter
 	if req.StreamLogs && req.StreamLogTopic != "" && nc != nil {
-		stdoutStreamWriter = newStreamLogWriter(nc, req.StreamLogTopic, req.ExecutionID, "stdout")
-		stderrStreamWriter = newStreamLogWriter(nc, req.StreamLogTopic, req.ExecutionID, "stderr")
+		stdoutStreamWriter = utils.NewStreamLogWriter("SSH", nc, req.StreamLogTopic, req.ExecutionID, "stdout")
+		stderrStreamWriter = utils.NewStreamLogWriter("SSH", nc, req.StreamLogTopic, req.ExecutionID, "stderr")
 		stdoutWriter = io.MultiWriter(outputCapture.StdoutWriter(), stdoutStreamWriter)
 		stderrWriter = io.MultiWriter(outputCapture.StderrWriter(), stderrStreamWriter)
 	}

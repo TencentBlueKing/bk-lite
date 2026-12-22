@@ -45,3 +45,19 @@ func NewSuccessExecuteResponse(instanceID, output string) []byte {
 		Output:     output,
 	})
 }
+
+type IncomingMessage struct {
+	Args   []json.RawMessage `json:"args"`
+	Kwargs map[string]any    `json:"kwargs"`
+}
+
+func DecodeIncomingMessage(data []byte) (*IncomingMessage, bool) {
+	var incoming IncomingMessage
+	if err := json.Unmarshal(data, &incoming); err != nil {
+		return nil, false
+	}
+	if len(incoming.Args) == 0 {
+		return nil, false
+	}
+	return &incoming, true
+}
