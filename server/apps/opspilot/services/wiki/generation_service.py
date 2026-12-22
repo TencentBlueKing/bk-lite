@@ -215,38 +215,88 @@ def _generation_page_actions(candidate):
     return actions, issues
 
 
-def _candidate_validation_issues(candidate):  # noqa: C901
-    issues = []
-    if candidate.structure_revision.knowledge_base_id != candidate.knowledge_base_id:
-        issues.append(
-            {
-                "code": "structure_knowledge_base_mismatch",
-                "structure_revision_id": candidate.structure_revision_id,
-            }
-        )
+def _candidate_reference_issues(candidate):
+    kb_id = candidate.knowledge_base_id
+    if candidate.structure_revision.knowledge_base_id != kb_id:
+        yield {"code": "structure_knowledge_base_mismatch", "structure_revision_id": candidate.structure_revision_id}
     if candidate.structure_fingerprint != candidate.structure_revision.fingerprint:
-        issues.append(
-            {
-                "code": "structure_fingerprint_mismatch",
-                "expected": candidate.structure_revision.fingerprint,
-                "actual": candidate.structure_fingerprint,
-            }
-        )
-    if candidate.base_generation_id is not None and candidate.base_generation.knowledge_base_id != candidate.knowledge_base_id:
-        issues.append(
-            {
-                "code": "base_generation_knowledge_base_mismatch",
-                "base_generation_id": candidate.base_generation_id,
-            }
-        )
-    if candidate.rollback_of_id is not None and candidate.rollback_of.knowledge_base_id != candidate.knowledge_base_id:
-        issues.append(
-            {
-                "code": "rollback_generation_knowledge_base_mismatch",
-                "rollback_of_id": candidate.rollback_of_id,
-            }
-        )
+        yield {
+            "code": "structure_fingerprint_mismatch",
+            "expected": candidate.structure_revision.fingerprint,
+            "actual": candidate.structure_fingerprint,
+        }
+    if candidate.base_generation_id is not None and candidate.base_generation.knowledge_base_id != kb_id:
+        yield {"code": "base_generation_knowledge_base_mismatch", "base_generation_id": candidate.base_generation_id}
+    if candidate.rollback_of_id is not None and candidate.rollback_of.knowledge_base_id != kb_id:
+        yield {"code": "rollback_generation_knowledge_base_mismatch", "rollback_of_id": candidate.rollback_of_id}
 
+
+def _member_issues(candidate, member, base_versions, rollback_versions, assignment_modes):
+    page_id = member.page_id
+    if member.page.knowledge_base_id != candidate.knowledge_base_id:
+        yield {"code": "page_knowledge_base_mismatch", "page_id": page_id}
+    if member.page_version.page_id != page_id:
+        yield {"code": "page_version_owner_mismatch", "page_id": page_id, "page_version_id": member.page_version_id}
+    version_issue = _page_version_source_issue(
+        candidate,
+        page=member.page,
+        version=member.page_version,
+        base_page_versions=base_versions,
+        rollback_page_versions=rollback_versions,
+    )
+    if version_issue is not None:
+        yield version_issue
+
+    directory = member.directory
+    if directory.knowledge_base_id != candidate.knowledge_base_id:
+        yield {"code": "directory_knowledge_base_mismatch", "page_id": page_id, "directory_id": member.directory_id}
+    if directory.status != "active" or not directory.accepts_pages:
+        yield {"code": "directory_not_assignable", "page_id": page_id, "directory_id": member.directory_id, "directory_status": directory.status}
+    if member.directory_key_snapshot != directory.key:
+        yield {"code": "directory_key_snapshot_mismatch", "page_id": page_id, "directory_id": member.directory_id}
+    if member.assignment_mode not in assignment_modes:
+        yield {"code": "assignment_mode_invalid", "page_id": page_id, "assignment_mode": member.assignment_mode}
+    if member.page_status != ACTIVE_GENERATION_PAGE_STATUS:
+        yield {"code": "page_status_invalid", "page_id": page_id, "page_status": member.page_status}
+
+
+def _register_page_title(owners, page_id, title, *, outside_generation=False):
+    identity = title_identity_key(title)
+    if not identity:
+        return None if outside_generation else {"code": "page_title_empty", "page_id": page_id}
+    if identity not in owners:
+        owners[identity] = page_id
+        return None
+    issue = {"code": "page_title_conflict", "page_id": page_id, "conflict_page_id": owners[identity], "title_identity": identity}
+    if outside_generation:
+        issue["scope"] = "knowledge_base_all_states"
+    return issue
+
+
+def _page_action_issues(candidate, page_ids, page_actions):
+    if candidate.base_generation_id is None:
+        active_ids = KnowledgePage.objects.filter(
+            knowledge_base_id=candidate.knowledge_base_id,
+            status=ACTIVE_GENERATION_PAGE_STATUS,
+        ).values_list("id", flat=True)
+        for page_id in sorted(set(active_ids) - page_ids):
+            yield {"code": "baseline_active_page_missing", "page_id": page_id}
+        removed_ids = set()
+    else:
+        base_ids = set()
+        for member in candidate.base_generation.page_members.values("page_id", "page_status"):
+            base_ids.add(member["page_id"])
+            if member["page_status"] != ACTIVE_GENERATION_PAGE_STATUS:
+                yield {"code": "base_generation_member_status_invalid", **member}
+        removed_ids = base_ids - page_ids
+        for page_id in sorted(removed_ids - page_actions.keys()):
+            yield {"code": "generation_page_action_missing", "page_id": page_id}
+    for page_id in sorted(page_actions.keys() - removed_ids):
+        yield {"code": "generation_page_action_unexpected", "page_id": page_id}
+
+
+def _candidate_validation_issues(candidate):
+    issues = list(_candidate_reference_issues(candidate))
     title_owners = {}
     page_ids = set()
     base_page_versions = (
@@ -259,185 +309,27 @@ def _candidate_validation_issues(candidate):  # noqa: C901
     )
     page_actions, action_issues = _generation_page_actions(candidate)
     issues.extend(action_issues)
-    members = list(
-        candidate.page_members.select_related(
-            "page",
-            "page_version",
-            "directory",
-        ).order_by("id")
-    )
+    assignment_modes = {choice[0] for choice in KnowledgePage.DIRECTORY_ASSIGNMENT_MODES}
+    members = candidate.page_members.select_related("page", "page_version", "directory").order_by("id")
     for member in members:
         page_ids.add(member.page_id)
-        if member.page.knowledge_base_id != candidate.knowledge_base_id:
-            issues.append(
-                {
-                    "code": "page_knowledge_base_mismatch",
-                    "page_id": member.page_id,
-                }
-            )
-        if member.page_version.page_id != member.page_id:
-            issues.append(
-                {
-                    "code": "page_version_owner_mismatch",
-                    "page_id": member.page_id,
-                    "page_version_id": member.page_version_id,
-                }
-            )
-        version_source_issue = _page_version_source_issue(
-            candidate,
-            page=member.page,
-            version=member.page_version,
-            base_page_versions=base_page_versions,
-            rollback_page_versions=rollback_page_versions,
-        )
-        if version_source_issue is not None:
-            issues.append(version_source_issue)
-        if member.directory.knowledge_base_id != candidate.knowledge_base_id:
-            issues.append(
-                {
-                    "code": "directory_knowledge_base_mismatch",
-                    "page_id": member.page_id,
-                    "directory_id": member.directory_id,
-                }
-            )
-        if member.directory.status != "active" or not member.directory.accepts_pages:
-            issues.append(
-                {
-                    "code": "directory_not_assignable",
-                    "page_id": member.page_id,
-                    "directory_id": member.directory_id,
-                    "directory_status": member.directory.status,
-                }
-            )
-        if member.directory_key_snapshot != member.directory.key:
-            issues.append(
-                {
-                    "code": "directory_key_snapshot_mismatch",
-                    "page_id": member.page_id,
-                    "directory_id": member.directory_id,
-                }
-            )
-        if member.assignment_mode not in {choice[0] for choice in KnowledgePage.DIRECTORY_ASSIGNMENT_MODES}:
-            issues.append(
-                {
-                    "code": "assignment_mode_invalid",
-                    "page_id": member.page_id,
-                    "assignment_mode": member.assignment_mode,
-                }
-            )
-        if member.page_status != ACTIVE_GENERATION_PAGE_STATUS:
-            issues.append(
-                {
-                    "code": "page_status_invalid",
-                    "page_id": member.page_id,
-                    "page_status": member.page_status,
-                }
-            )
+        issues.extend(_member_issues(candidate, member, base_page_versions, rollback_page_versions, assignment_modes))
         title = (member.page_display_snapshot or {}).get("title") or member.page.title
-        identity = title_identity_key(title)
-        if not identity:
-            issues.append({"code": "page_title_empty", "page_id": member.page_id})
-        elif identity in title_owners:
-            issues.append(
-                {
-                    "code": "page_title_conflict",
-                    "page_id": member.page_id,
-                    "conflict_page_id": title_owners[identity],
-                    "title_identity": identity,
-                }
-            )
-        else:
-            title_owners[identity] = member.page_id
+        issue = _register_page_title(title_owners, member.page_id, title)
+        if issue:
+            issues.append(issue)
 
-    for page in (
-        KnowledgePage.objects.filter(knowledge_base_id=candidate.knowledge_base_id, status="active").exclude(pk__in=page_ids).values("id", "title")
-    ):
-        identity = title_identity_key(page["title"])
-        if not identity:
-            continue
-        conflict_page_id = title_owners.get(identity)
-        if conflict_page_id is not None:
-            issues.append(
-                {
-                    "code": "page_title_conflict",
-                    "page_id": page["id"],
-                    "conflict_page_id": conflict_page_id,
-                    "title_identity": identity,
-                    "scope": "knowledge_base_all_states",
-                }
-            )
-        else:
-            title_owners[identity] = page["id"]
+    other_pages = KnowledgePage.objects.filter(knowledge_base_id=candidate.knowledge_base_id, status="active").exclude(pk__in=page_ids)
+    for page in other_pages.values("id", "title"):
+        issue = _register_page_title(title_owners, page["id"], page["title"], outside_generation=True)
+        if issue:
+            issues.append(issue)
 
-    if candidate.base_generation_id is None:
-        baseline_active_page_ids = set(
-            KnowledgePage.objects.filter(
-                knowledge_base_id=candidate.knowledge_base_id,
-                status=ACTIVE_GENERATION_PAGE_STATUS,
-            ).values_list("id", flat=True)
-        )
-        for missing_page_id in sorted(baseline_active_page_ids - page_ids):
-            issues.append(
-                {
-                    "code": "baseline_active_page_missing",
-                    "page_id": missing_page_id,
-                }
-            )
-        for action_page_id in sorted(page_actions):
-            issues.append(
-                {
-                    "code": "generation_page_action_unexpected",
-                    "page_id": action_page_id,
-                }
-            )
-    else:
-        base_page_ids = set()
-        for base_member in candidate.base_generation.page_members.values(
-            "page_id",
-            "page_status",
-        ):
-            base_page_id = base_member["page_id"]
-            base_page_ids.add(base_page_id)
-            if base_member["page_status"] != ACTIVE_GENERATION_PAGE_STATUS:
-                issues.append(
-                    {
-                        "code": "base_generation_member_status_invalid",
-                        "page_id": base_page_id,
-                        "page_status": base_member["page_status"],
-                    }
-                )
-        missing_base_page_ids = base_page_ids - page_ids
-        for missing_page_id in sorted(missing_base_page_ids):
-            if missing_page_id not in page_actions:
-                issues.append(
-                    {
-                        "code": "generation_page_action_missing",
-                        "page_id": missing_page_id,
-                    }
-                )
-        for action_page_id in sorted(page_actions):
-            if action_page_id not in missing_base_page_ids:
-                issues.append(
-                    {
-                        "code": "generation_page_action_unexpected",
-                        "page_id": action_page_id,
-                    }
-                )
-
-    for relation in candidate.relations.values(
-        "id",
-        "from_page_id",
-        "to_page_id",
-    ):
+    issues.extend(_page_action_issues(candidate, page_ids, page_actions))
+    for relation in candidate.relations.values("id", "from_page_id", "to_page_id"):
         missing = [page_id for page_id in (relation["from_page_id"], relation["to_page_id"]) if page_id not in page_ids]
         if missing:
-            issues.append(
-                {
-                    "code": "relation_endpoint_outside_generation",
-                    "relation_id": relation["id"],
-                    "missing_page_ids": missing,
-                }
-            )
+            issues.append({"code": "relation_endpoint_outside_generation", "relation_id": relation["id"], "missing_page_ids": missing})
     issues.extend(navigation_validation_issues(candidate))
     return issues
 
@@ -531,6 +423,38 @@ def begin_generation(
     )
 
 
+def _copy_snapshot(source, candidate, *, batch_size, preserve_existing):
+    """增量复制保留已写入的候选变更，回退复制由调用方先清空候选快照。"""
+    members = source.page_members.values(
+        "page_id",
+        "page_version_id",
+        "directory_id",
+        "directory_key_snapshot",
+        "directory_breadcrumb_snapshot",
+        "assignment_mode",
+        "page_status",
+        "page_display_snapshot",
+    )
+    member_rows = []
+    for row in members.iterator(chunk_size=batch_size):
+        if preserve_existing and row["page_status"] != ACTIVE_GENERATION_PAGE_STATUS:
+            raise GenerationServiceError(
+                "base_generation_member_status_invalid",
+                "base generation 只能包含 active 页面",
+                details={"generation_id": source.pk, "page_id": row["page_id"], "page_status": row["page_status"]},
+            )
+        member_rows.append(WikiGenerationPage(generation=candidate, **row))
+    WikiGenerationPage.objects.bulk_create(member_rows, batch_size=batch_size, ignore_conflicts=preserve_existing)
+
+    relations = PageRelation.objects.filter(generation=source).values("from_page_id", "to_page_id", "relation_type", "weight", "via_material_id")
+    PageRelation.objects.bulk_create(
+        [PageRelation(generation=candidate, **row) for row in relations.iterator(chunk_size=batch_size)],
+        batch_size=batch_size,
+        ignore_conflicts=preserve_existing,
+    )
+    return {"members": candidate.page_members.count(), "relations": candidate.relations.count()}
+
+
 @transaction.atomic
 def clone_base_snapshot(candidate_id, *, batch_size=500):
     """Idempotently clone unchanged members and relations from the fixed base."""
@@ -543,58 +467,7 @@ def clone_base_snapshot(candidate_id, *, batch_size=500):
         pk=candidate.base_generation_id,
         knowledge_base=locked_kb,
     )
-    member_rows = []
-    for member in base.page_members.all().iterator(chunk_size=batch_size):
-        if member.page_status != ACTIVE_GENERATION_PAGE_STATUS:
-            raise GenerationServiceError(
-                "base_generation_member_status_invalid",
-                "base generation 只能包含 active 页面",
-                details={
-                    "generation_id": base.pk,
-                    "page_id": member.page_id,
-                    "page_status": member.page_status,
-                },
-            )
-        member_rows.append(
-            WikiGenerationPage(
-                generation=candidate,
-                page_id=member.page_id,
-                page_version_id=member.page_version_id,
-                directory_id=member.directory_id,
-                directory_key_snapshot=member.directory_key_snapshot,
-                directory_breadcrumb_snapshot=member.directory_breadcrumb_snapshot,
-                assignment_mode=member.assignment_mode,
-                page_status=member.page_status,
-                page_display_snapshot=member.page_display_snapshot,
-            )
-        )
-    WikiGenerationPage.objects.bulk_create(
-        member_rows,
-        batch_size=batch_size,
-        ignore_conflicts=True,
-    )
-
-    relation_rows = []
-    for relation in PageRelation.objects.filter(generation=base).iterator(chunk_size=batch_size):
-        relation_rows.append(
-            PageRelation(
-                generation=candidate,
-                from_page_id=relation.from_page_id,
-                to_page_id=relation.to_page_id,
-                relation_type=relation.relation_type,
-                weight=relation.weight,
-                via_material_id=relation.via_material_id,
-            )
-        )
-    PageRelation.objects.bulk_create(
-        relation_rows,
-        batch_size=batch_size,
-        ignore_conflicts=True,
-    )
-    return {
-        "members": candidate.page_members.count(),
-        "relations": candidate.relations.count(),
-    }
+    return _copy_snapshot(base, candidate, batch_size=batch_size, preserve_existing=True)
 
 
 @transaction.atomic
@@ -625,41 +498,7 @@ def clone_rollback_snapshot(candidate_id, *, batch_size=500):
 
     candidate.page_members.all().delete()
     candidate.relations.all().delete()
-    WikiGenerationPage.objects.bulk_create(
-        [
-            WikiGenerationPage(
-                generation=candidate,
-                page_id=member.page_id,
-                page_version_id=member.page_version_id,
-                directory_id=member.directory_id,
-                directory_key_snapshot=member.directory_key_snapshot,
-                directory_breadcrumb_snapshot=member.directory_breadcrumb_snapshot,
-                assignment_mode=member.assignment_mode,
-                page_status=member.page_status,
-                page_display_snapshot=member.page_display_snapshot,
-            )
-            for member in target.page_members.all().iterator(chunk_size=batch_size)
-        ],
-        batch_size=batch_size,
-    )
-    PageRelation.objects.bulk_create(
-        [
-            PageRelation(
-                generation=candidate,
-                from_page_id=relation.from_page_id,
-                to_page_id=relation.to_page_id,
-                relation_type=relation.relation_type,
-                weight=relation.weight,
-                via_material_id=relation.via_material_id,
-            )
-            for relation in PageRelation.objects.filter(generation=target).iterator(chunk_size=batch_size)
-        ],
-        batch_size=batch_size,
-    )
-    return {
-        "members": candidate.page_members.count(),
-        "relations": candidate.relations.count(),
-    }
+    return _copy_snapshot(target, candidate, batch_size=batch_size, preserve_existing=False)
 
 
 @transaction.atomic
