@@ -851,5 +851,13 @@ def test_chat_service_passes_attachment_id_to_extra_config(mocker):
             "auth_token": "",
             "extra_tools_prompt": "",
             "extra_param_prompt": {},
+        },
+        {
+            "name": "current_time",
+            "url": "langchain:current_time",
+            "enable_auth": False,
+            "auth_token": "",
+            "extra_tools_prompt": "",
+            "extra_param_prompt": {},
         }
     ]

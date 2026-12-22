@@ -21,32 +21,11 @@ from apps.opspilot.metis.llm.tools.resident_builtins import install_resident_too
 from apps.opspilot.models import LLMModel, SkillTools, SkillTypeChoices
 from apps.opspilot.services.builtin_tools import (
     BUILTIN_ACTIVEDIRECTORY_TOOL_NAME,
-    BUILTIN_ALERTS_TOOL_NAME,
-    BUILTIN_ATTACHMENT_FILE_TOOL_NAME,
-    BUILTIN_CMDB_TOOL_NAME,
     BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_NAME,
-    BUILTIN_JOB_MGMT_TOOL_NAME,
     BUILTIN_LOG_TOOL_NAME,
     BUILTIN_MLOPS_TOOL_NAME,
-    BUILTIN_MONITOR_TOOL_NAME,
-    BUILTIN_MSSQL_TOOL_NAME,
-    BUILTIN_MYSQL_TOOL_NAME,
-    BUILTIN_ORACLE_TOOL_NAME,
-    BUILTIN_REDIS_TOOL_NAME,
+    BUILTIN_TOOLS,
     IDENTITY_ONLY_BUILTIN_TOOLS,
-    build_builtin_activedirectory_runtime_tool,
-    build_builtin_alerts_runtime_tool,
-    build_builtin_attachment_file_runtime_tool,
-    build_builtin_cmdb_runtime_tool,
-    build_builtin_conversation_skill_package_runtime_tool,
-    build_builtin_job_mgmt_runtime_tool,
-    build_builtin_log_runtime_tool,
-    build_builtin_mlops_runtime_tool,
-    build_builtin_monitor_runtime_tool,
-    build_builtin_mssql_runtime_tool,
-    build_builtin_mysql_runtime_tool,
-    build_builtin_oracle_runtime_tool,
-    build_builtin_redis_runtime_tool,
     selected_tools_include_conversation_skill_package,
 )
 from apps.opspilot.services.caller_identity import CALLER_IDENTITY_CONFIG_KEY
@@ -500,36 +479,6 @@ class ChatService:
         """处理工具配置和 extra_config 构建"""
         selected_tools = bind_chat_tools(kwargs.get("tools", []), kwargs.get("skill_id"))
         selected_builtin_kwargs = {}
-        builtin_tool_names = {
-            BUILTIN_ATTACHMENT_FILE_TOOL_NAME: None,
-            BUILTIN_MONITOR_TOOL_NAME: None,
-            BUILTIN_CMDB_TOOL_NAME: None,
-            BUILTIN_ALERTS_TOOL_NAME: None,
-            BUILTIN_LOG_TOOL_NAME: None,
-            BUILTIN_REDIS_TOOL_NAME: None,
-            BUILTIN_MYSQL_TOOL_NAME: None,
-            BUILTIN_ORACLE_TOOL_NAME: None,
-            BUILTIN_MSSQL_TOOL_NAME: None,
-            BUILTIN_ACTIVEDIRECTORY_TOOL_NAME: None,
-            BUILTIN_MLOPS_TOOL_NAME: None,
-            BUILTIN_JOB_MGMT_TOOL_NAME: None,
-            BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_NAME: None,
-        }
-        builtin_builders = {
-            BUILTIN_ATTACHMENT_FILE_TOOL_NAME: build_builtin_attachment_file_runtime_tool,
-            BUILTIN_MONITOR_TOOL_NAME: build_builtin_monitor_runtime_tool,
-            BUILTIN_CMDB_TOOL_NAME: build_builtin_cmdb_runtime_tool,
-            BUILTIN_ALERTS_TOOL_NAME: build_builtin_alerts_runtime_tool,
-            BUILTIN_LOG_TOOL_NAME: build_builtin_log_runtime_tool,
-            BUILTIN_REDIS_TOOL_NAME: build_builtin_redis_runtime_tool,
-            BUILTIN_MYSQL_TOOL_NAME: build_builtin_mysql_runtime_tool,
-            BUILTIN_ORACLE_TOOL_NAME: build_builtin_oracle_runtime_tool,
-            BUILTIN_MSSQL_TOOL_NAME: build_builtin_mssql_runtime_tool,
-            BUILTIN_ACTIVEDIRECTORY_TOOL_NAME: build_builtin_activedirectory_runtime_tool,
-            BUILTIN_MLOPS_TOOL_NAME: build_builtin_mlops_runtime_tool,
-            BUILTIN_JOB_MGMT_TOOL_NAME: build_builtin_job_mgmt_runtime_tool,
-            BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_NAME: build_builtin_conversation_skill_package_runtime_tool,
-        }
 
         selected_tool_ids = [tool["id"] for tool in selected_tools if isinstance(tool.get("id"), int) and tool["id"] > 0]
         # 正 ID 的工具名称以服务端记录为准。查询必须早于密码解密，才能在客户端
@@ -572,7 +521,7 @@ class ChatService:
                         continue
                     if item.get("type") == "password":
                         EncryptMixin.decrypt_field("value", item)
-            if resolved_name in builtin_tool_names:
+            if resolved_name in BUILTIN_TOOLS:
                 selected_builtin_kwargs[resolved_name] = _runtime_tool_kwargs(tool)
 
         tool_map = {tool["id"]: _runtime_tool_kwargs(tool) for tool in selected_tools if isinstance(tool.get("id"), int) and tool["id"] > 0}
@@ -582,11 +531,11 @@ class ChatService:
 
         for skill_tool in skill_tools_queryset:
             loaded_tool_names.add(skill_tool.name)
-            is_builtin = skill_tool.is_build_in or skill_tool.name in builtin_tool_names
+            is_builtin = skill_tool.is_build_in or skill_tool.name in BUILTIN_TOOLS
             tool_kwargs_for_builtin = tool_map.get(skill_tool.id, {})
             if skill_tool.name in IDENTITY_ONLY_BUILTIN_TOOLS.values():
-                builder = builtin_builders.get(skill_tool.name)
-                tool_params = builder(tool_kwargs_for_builtin) if builder else skill_tool.params.copy()
+                builder = BUILTIN_TOOLS.get(skill_tool.name)
+                tool_params = builder.runtime(tool_kwargs_for_builtin) if builder else skill_tool.params.copy()
             else:
                 tool_params = skill_tool.params.copy()
                 tool_params.pop("kwargs", None)
@@ -594,9 +543,9 @@ class ChatService:
 
             if is_builtin and skill_tool.name not in IDENTITY_ONLY_BUILTIN_TOOLS.values():
                 tool_params["url"] = f"langchain:{skill_tool.name}"
-                builder = builtin_builders.get(skill_tool.name)
+                builder = BUILTIN_TOOLS.get(skill_tool.name)
                 if builder:
-                    built = builder(tool_kwargs_for_builtin)
+                    built = builder.runtime(tool_kwargs_for_builtin)
                     tool_params["extra_tools_prompt"] = built["extra_tools_prompt"]
                     if "extra_param_prompt" in built:
                         tool_params["extra_param_prompt"] = built["extra_param_prompt"]
@@ -646,9 +595,9 @@ class ChatService:
                     extra_config["_multi_instance_options"] = instance_names
             tools.append(tool_params)
 
-        for name, builder in builtin_builders.items():
+        for name, builder in BUILTIN_TOOLS.items():
             if name in selected_builtin_kwargs and name not in loaded_tool_names:
-                tools.append(builder(selected_builtin_kwargs[name]))
+                tools.append(builder.runtime(selected_builtin_kwargs[name]))
 
         # 导入 bindings 会执行 mlops 包初始化，连带加载聚类工具和日志 RPC。只在合并工具配置时导入。
         from apps.opspilot.metis.llm.tools.mlops.bindings import MLOPS_BINDINGS, copy_mlops_bindings

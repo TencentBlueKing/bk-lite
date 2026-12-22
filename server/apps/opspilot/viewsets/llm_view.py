@@ -59,34 +59,7 @@ from apps.opspilot.services.agent_transfer import (
     read_bounded_upload,
 )
 from apps.opspilot.services.asset_tags import apply_fallback_tool_tags
-from apps.opspilot.services.builtin_tools import (
-    BUILTIN_ACTIVEDIRECTORY_TOOL_NAME,
-    BUILTIN_ALERTS_TOOL_NAME,
-    BUILTIN_ATTACHMENT_FILE_TOOL_NAME,
-    BUILTIN_CMDB_TOOL_NAME,
-    BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_NAME,
-    BUILTIN_JOB_MGMT_TOOL_NAME,
-    BUILTIN_LOG_TOOL_NAME,
-    BUILTIN_MLOPS_TOOL_NAME,
-    BUILTIN_MONITOR_TOOL_NAME,
-    BUILTIN_MSSQL_TOOL_NAME,
-    BUILTIN_MYSQL_TOOL_NAME,
-    BUILTIN_ORACLE_TOOL_NAME,
-    BUILTIN_REDIS_TOOL_NAME,
-    build_builtin_activedirectory_tool,
-    build_builtin_alerts_tool,
-    build_builtin_attachment_file_tool,
-    build_builtin_cmdb_tool,
-    build_builtin_conversation_skill_package_tool,
-    build_builtin_job_mgmt_tool,
-    build_builtin_log_tool,
-    build_builtin_mlops_tool,
-    build_builtin_monitor_tool,
-    build_builtin_mssql_tool,
-    build_builtin_mysql_tool,
-    build_builtin_oracle_tool,
-    build_builtin_redis_tool,
-)
+from apps.opspilot.services.builtin_tools import BUILTIN_TOOLS
 from apps.opspilot.services.caller_identity import CALLER_IDENTITY_CONFIG_KEY, CallerIdentityError, capture_caller_identity
 from apps.opspilot.services.chat_attachment_service import ChatAttachmentError, apply_current_turn_attachments
 from apps.opspilot.services.conversation_skill_package import AUTHORING_EXTRA_KEY, ENTRY_SKILL_TEST, authoring_context
@@ -1461,32 +1434,9 @@ class SkillToolsViewSet(AuthViewSet):
         response = super().list(request, *args, **kwargs)
         if isinstance(response.data, list):
             loader = LanguageLoader(app="opspilot", default_lang=getattr(request.user, "locale", "en") or "en")
-            if not any(item.get("name") == BUILTIN_ATTACHMENT_FILE_TOOL_NAME for item in response.data):
-                response.data.append(build_builtin_attachment_file_tool(loader))
-            if not any(item.get("name") == BUILTIN_MONITOR_TOOL_NAME for item in response.data):
-                response.data.append(build_builtin_monitor_tool(loader))
-            if not any(item.get("name") == BUILTIN_CMDB_TOOL_NAME for item in response.data):
-                response.data.append(build_builtin_cmdb_tool(loader))
-            if not any(item.get("name") == BUILTIN_ALERTS_TOOL_NAME for item in response.data):
-                response.data.append(build_builtin_alerts_tool(loader))
-            if not any(item.get("name") == BUILTIN_LOG_TOOL_NAME for item in response.data):
-                response.data.append(build_builtin_log_tool(loader))
-            if not any(item.get("name") == BUILTIN_REDIS_TOOL_NAME for item in response.data):
-                response.data.append(build_builtin_redis_tool(loader))
-            if not any(item.get("name") == BUILTIN_MYSQL_TOOL_NAME for item in response.data):
-                response.data.append(build_builtin_mysql_tool(loader))
-            if not any(item.get("name") == BUILTIN_ORACLE_TOOL_NAME for item in response.data):
-                response.data.append(build_builtin_oracle_tool(loader))
-            if not any(item.get("name") == BUILTIN_MSSQL_TOOL_NAME for item in response.data):
-                response.data.append(build_builtin_mssql_tool(loader))
-            if not any(item.get("name") == BUILTIN_ACTIVEDIRECTORY_TOOL_NAME for item in response.data):
-                response.data.append(build_builtin_activedirectory_tool(loader))
-            if not any(item.get("name") == BUILTIN_MLOPS_TOOL_NAME for item in response.data):
-                response.data.append(build_builtin_mlops_tool(loader))
-            if not any(item.get("name") == BUILTIN_JOB_MGMT_TOOL_NAME for item in response.data):
-                response.data.append(build_builtin_job_mgmt_tool(loader))
-            if not any(item.get("name") == BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_NAME for item in response.data):
-                response.data.append(build_builtin_conversation_skill_package_tool(loader))
+            for name, tool in BUILTIN_TOOLS.items():
+                if not any(item.get("name") == name for item in response.data):
+                    response.data.append(tool.descriptor(loader))
             for item in response.data:
                 if isinstance(item, dict) and isinstance(item.get("id"), int) and item["id"] < 0:
                     apply_fallback_tool_tags(item)
