@@ -57,42 +57,19 @@ def _format_datetime_for_user(value, timezone_name=None):
 
 
 def get_user_group_paths(user_group_list):
-    """
-    获取用户所在组的路径信息（包含所有父级组）
-    :param user_group_list: 用户所属的组ID列表
-    :return: 组路径列表
-
-    实现采用两阶段按需加载，避免全表扫描：
-    - Phase 1：仅查询 id/parent_id 轻量字段，BFS 收集从用户组到根的所有祖先 ID。
-    - Phase 2：按 ID 集合查询完整对象（含 prefetch_related("roles")），集合大小
-              与路径深度成正比（O(depth × fan-out)），而非系统组织总数 O(N)。
-    """
+    """按层收集祖先后，仅读取展示路径所需的字段。保留用户资料中的历史组织。"""
     if not user_group_list:
         return []
 
-    # Phase 1：轻量查询，仅取 id + parent_id，BFS 向上收集祖先 ID
-    # 从用户直属组出发，每轮查询当前层节点的 parent_id，直到到达根（parent_id=0 或 None）
-    all_group_ids: set = set(user_group_list)
-    current_ids: set = set(user_group_list)
+    all_ids = set(user_group_list)
+    current = all_ids
+    while current:
+        rows = Group.objects.filter(id__in=current).values_list("id", "parent_id")
+        current = {parent for _, parent in rows if parent and parent not in all_ids}
+        all_ids.update(current)
 
-    while current_ids:
-        # 仅查询当前层节点的 parent_id，不加载其余字段
-        parent_rows = Group.objects.filter(id__in=current_ids).values_list("id", "parent_id")
-        new_parent_ids = set()
-        for _gid, parent_id in parent_rows:
-            if parent_id and parent_id not in all_group_ids:
-                new_parent_ids.add(parent_id)
-
-        if not new_parent_ids:
-            break
-
-        all_group_ids.update(new_parent_ids)
-        current_ids = new_parent_ids
-
-    # Phase 2：仅加载路径所需的组对象（含 roles prefetch）
-    related_groups = list(Group.objects.filter(id__in=all_group_ids).prefetch_related("roles"))
-
-    return GroupUtils.build_group_paths(related_groups, user_group_list)
+    groups = Group.objects.filter(id__in=all_ids).only("id", "parent_id", "name")
+    return GroupUtils.build_group_paths(groups, user_group_list)
 
 
 def init_user_set(request):

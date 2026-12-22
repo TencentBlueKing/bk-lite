@@ -20,7 +20,7 @@ from apps.system_mgmt.models import Menu, Role
 from apps.system_mgmt.models import User as SystemUser
 from apps.system_mgmt.services.platform_roles import is_platform_admin, is_platform_auditor, view_permission_map
 from apps.system_mgmt.services.user_access import is_account_expired
-from apps.system_mgmt.utils.group_utils import GroupUtils
+from apps.system_mgmt.utils.group_utils import GroupUtils, ancestor_ids, inherited_role_ids
 
 # 常量定义
 DEFAULT_LOCALE = "en"
@@ -53,22 +53,8 @@ def _collect_ancestor_group_ids(seed_ids: List) -> Set[int]:
     """
     if not seed_ids:
         return set()
-    # 一次轻量查询：只取活动组织的 (id, parent_id, allow_inherit_roles)
-    all_meta = {row[0]: (row[1], row[2]) for row in GroupUtils.active_queryset().values_list("id", "parent_id", "allow_inherit_roles")}
-    result: Set[int] = set()
-    stack = list(seed_ids)
-    while stack:
-        gid = stack.pop()
-        if gid in result:
-            continue
-        meta = all_meta.get(gid)
-        if not meta:
-            continue
-        result.add(gid)
-        parent_id, _allow_inherit = meta
-        if parent_id and parent_id not in result:
-            stack.append(parent_id)
-    return result
+    rows = GroupUtils.active_queryset().values_list("id", "parent_id", "allow_inherit_roles")
+    return ancestor_ids(seed_ids, rows)
 
 
 class APISecretAuthBackend(ModelBackend):
@@ -281,32 +267,9 @@ class APISecretAuthBackend(ModelBackend):
             # 1. 轻量 values_list 找出用户相关祖先组 ID（见 _collect_ancestor_group_ids）
             # 2. 按 ID 集合有界加载含角色关联的 Group 对象
             seed_ids = [gid.get("id") if isinstance(gid, dict) else gid for gid in user_groups if gid]
-            ancestor_ids = _collect_ancestor_group_ids(seed_ids)
-            all_groups = {g.id: g for g in GroupUtils.active_queryset(id__in=ancestor_ids).prefetch_related("roles")}
-            visited: Set[int] = set()
-
-            def collect_roles(group_id: int) -> None:
-                if group_id in visited:
-                    return
-                visited.add(group_id)
-
-                group = all_groups.get(group_id)
-                if not group:
-                    return
-
-                # 收集自身角色
-                for role in group.roles.all():
-                    group_role_ids.add(role.id)
-
-                # 向上追溯：父级 allow_inherit_roles=True 才继续继承
-                parent_id = group.parent_id
-                if parent_id:
-                    parent = all_groups.get(parent_id)
-                    if parent and parent.allow_inherit_roles:
-                        collect_roles(parent_id)
-
-            for gid in seed_ids:
-                collect_roles(gid)
+            visible_ids = _collect_ancestor_group_ids(seed_ids)
+            groups = GroupUtils.active_queryset(id__in=visible_ids).prefetch_related("roles")
+            group_role_ids = inherited_role_ids(seed_ids, groups)
 
         return personal_role_ids | group_role_ids
 
