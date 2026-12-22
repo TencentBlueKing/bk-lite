@@ -17,15 +17,9 @@ import type {
   SkillPackage,
   SkillPackageListResponse,
 } from '@/app/opspilot/types/skill';
-import type { RedisInstanceFormValue } from '@/app/opspilot/components/skill/redisToolEditor';
-import type { MysqlInstanceFormValue } from '@/app/opspilot/components/skill/mysqlToolEditor';
-import type { OracleInstanceFormValue } from '@/app/opspilot/components/skill/oracleToolEditor';
-import type { MssqlInstanceFormValue } from '@/app/opspilot/components/skill/mssqlToolEditor';
-import type { PostgresInstanceFormValue } from '@/app/opspilot/components/skill/postgresToolEditor';
-import type { ElasticsearchInstanceFormValue } from '@/app/opspilot/components/skill/elasticsearchToolEditor';
-import type { JenkinsInstanceFormValue } from '@/app/opspilot/components/skill/jenkinsToolEditor';
-import type { KubernetesInstanceFormValue } from '@/app/opspilot/components/skill/kubernetesToolEditor';
-import type { ActiveDirectoryInstanceFormValue } from '@/app/opspilot/components/skill/activeDirectoryToolEditor';
+import type { mysql, oracle, postgres, mssql } from '@/app/opspilot/utils/toolConnections/databaseTools';
+import type { redis, elasticsearch, jenkins, kubernetes } from '@/app/opspilot/utils/toolConnections/services';
+import type { ActiveDirectoryInstanceFormValue } from '@/app/opspilot/utils/toolConnections/activeDirectory';
 
 export const useSkillApi = () => {
   const { get, post, patch, del, put } = useApiClient();
@@ -83,41 +77,21 @@ export const useSkillApi = () => {
     return items.map((item: { id: number; name: string }) => ({ id: item.id, name: item.name }));
   };
 
-  const testRedisConnection = async (instance: Omit<RedisInstanceFormValue, 'testStatus'>): Promise<void> => {
-    await post('/opspilot/model_provider_mgmt/skill_tools/test_redis_connection/', instance);
-  };
+  function connectionTest<Row>(name: string) {
+    return async (instance: Omit<Row, 'testStatus'>): Promise<void> => {
+      await post(`/opspilot/model_provider_mgmt/skill_tools/test_${name}_connection/`, instance);
+    };
+  }
 
-  const testMysqlConnection = async (instance: Omit<MysqlInstanceFormValue, 'testStatus'>): Promise<void> => {
-    await post('/opspilot/model_provider_mgmt/skill_tools/test_mysql_connection/', instance);
-  };
-
-  const testOracleConnection = async (instance: Omit<OracleInstanceFormValue, 'testStatus'>): Promise<void> => {
-    await post('/opspilot/model_provider_mgmt/skill_tools/test_oracle_connection/', instance);
-  };
-
-  const testMssqlConnection = async (instance: Omit<MssqlInstanceFormValue, 'testStatus'>): Promise<void> => {
-    await post('/opspilot/model_provider_mgmt/skill_tools/test_mssql_connection/', instance);
-  };
-
-  const testPostgresConnection = async (instance: Omit<PostgresInstanceFormValue, 'testStatus'>): Promise<void> => {
-    await post('/opspilot/model_provider_mgmt/skill_tools/test_postgres_connection/', instance);
-  };
-
-  const testEsConnection = async (instance: Omit<ElasticsearchInstanceFormValue, 'testStatus'>): Promise<void> => {
-    await post('/opspilot/model_provider_mgmt/skill_tools/test_es_connection/', instance);
-  };
-
-  const testJenkinsConnection = async (instance: Omit<JenkinsInstanceFormValue, 'testStatus'>): Promise<void> => {
-    await post('/opspilot/model_provider_mgmt/skill_tools/test_jenkins_connection/', instance);
-  };
-
-  const testKubernetesConnection = async (instance: Omit<KubernetesInstanceFormValue, 'testStatus'>): Promise<void> => {
-    await post('/opspilot/model_provider_mgmt/skill_tools/test_kubernetes_connection/', instance);
-  };
-
-  const testAdConnection = async (instance: Omit<ActiveDirectoryInstanceFormValue, 'testStatus'>): Promise<void> => {
-    await post('/opspilot/model_provider_mgmt/skill_tools/test_ad_connection/', instance);
-  };
+  const testRedisConnection = connectionTest<ReturnType<typeof redis.create>>('redis');
+  const testMysqlConnection = connectionTest<ReturnType<typeof mysql.create>>('mysql');
+  const testOracleConnection = connectionTest<ReturnType<typeof oracle.create>>('oracle');
+  const testMssqlConnection = connectionTest<ReturnType<typeof mssql.create>>('mssql');
+  const testPostgresConnection = connectionTest<ReturnType<typeof postgres.create>>('postgres');
+  const testEsConnection = connectionTest<ReturnType<typeof elasticsearch.create>>('es');
+  const testJenkinsConnection = connectionTest<ReturnType<typeof jenkins.create>>('jenkins');
+  const testKubernetesConnection = connectionTest<ReturnType<typeof kubernetes.create>>('kubernetes');
+  const testAdConnection = connectionTest<ActiveDirectoryInstanceFormValue>('ad');
 
   const fetchSkillTemplates = async (): Promise<SkillTemplate[]> => {
     return get('/opspilot/model_provider_mgmt/llm/get_template_list/');
