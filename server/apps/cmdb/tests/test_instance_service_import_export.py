@@ -255,7 +255,7 @@ def test_partial_import_still_records_successful_changes(monkeypatch, fake_graph
     importer = SimpleNamespace(
         validation_errors=["第 5 行无效"], inst_list=[{}, {}], exist_items=[], import_inst_list_support_edit=lambda *a, **k: ([successful], [], [])
     )
-    monkeypatch.setattr(f"{MODULE}.Import", lambda *a: importer)
+    monkeypatch.setattr("apps.cmdb.utils.Import.Import", lambda *a: importer)
     audit = Mock()
     reconcile = Mock()
     monkeypatch.setattr(f"{MODULE}.batch_create_change_record", audit)

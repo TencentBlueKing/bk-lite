@@ -12,6 +12,21 @@ from apps.core.celery_runtime.routing import configure_routes
 pytestmark = pytest.mark.unit
 
 
+def test_beat_builtin_uses_default_queue_and_unknown_name_still_fails():
+    with Celery("probe", broker="memory://", set_as_current=False, fixups=[]) as app:
+        configure_routes(app)
+        rows = [
+            SimpleNamespace(pk=1, task="celery.backend_cleanup", queue=None, exchange=None, routing_key=None),
+            SimpleNamespace(pk=2, task="celery.unknown", queue=None, exchange=None, routing_key=None),
+            SimpleNamespace(pk=3, task="celery.backend_cleanup", queue="job", exchange=None, routing_key=None),
+        ]
+        normal, unknown, misplaced = periodic_report(app, rows, set())
+        assert normal["issues"] == []
+        assert normal["expected_queue"] == normal["effective"]["queue"] == "celery"
+        assert unknown["issues"] == ["unregistered", "unmapped"]
+        assert misplaced["issues"] == ["route_conflict"]
+
+
 def test_explicit_periodic_route_conflict_is_reported_without_payload():
     app = Celery("diagnostic", broker="memory://", set_as_current=False)
     configure_routes(app)

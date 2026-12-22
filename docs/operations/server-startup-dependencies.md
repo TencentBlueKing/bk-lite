@@ -29,29 +29,36 @@
 
 1. `migrate`（关键初始化；失败时保留原始退出码并阻断后续启动）
 2. `createcachetable`
-3. `collectstatic`
-4. `batch_init`（启动硬门禁，失败会使 `startup.sh` 退出）
-5. 条件清理配置并设置进程数
-6. `supervisord -n`
-7. Supervisor 才启动 Django API、默认工作负载的四池 Celery Worker、独立 Dashboard Report
-   Render Worker、Celery Beat、`nats_listener` 和 SNMP Bridge 等运行期进程。
-   若 `INSTALL_APPS` 为空（全装）或包含 `workflow`，还会启动编排中心
-   的 Conductor Worker、触发调度器与产物清理调度器；它们只在运行期访问 Conductor，
-   不进入 `batch_init`，也不创建编排专属 Celery 队列。未安装时启动脚本删除对应配置。
-   若 `INSTALL_APPS` 为空（全装）或包含 `opspilot`，另有独立 OpsPilot Celery
-   Worker 消费 `opspilot_channel` / `opspilot_wiki` / `opspilot_maintenance` / `opspilot_chat_parse`；
-   未安装 opspilot 时 `startup.sh` 删除该 supervisor 配置，不拉起该进程。
-   默认工作负载拆为 critical、notification、state、background 四池；background 同时消费历史 celery，不消费上述 OpsPilot 队列，也不消费 `job` 队列。补丁维护 patch_maintenance 消费者也保留，四池和既有专用并发纳入总预算。
-   若 `INSTALL_APPS` 为空（全装）或包含 `job_mgmt`，另有作业 Celery Worker
-   只消费 `job` 队列。作业执行、定时任务、回调和完成副作用都进入该队列。
-   未安装 job_mgmt 时 `startup.sh` 删除 `job_celery.conf`。Beat 由启动脚本按四池配置生成一份，不随作业 Worker 再起。
-   本地单独启动用 `make -C server job-celery` 或 `server/support-files/job/start_celery.ps1`。
-   同一条件下还有企微智能机器人长连接进程 `run_wecom_aibot_long_connection`，
-   以及飞书长连接进程 `run_feishu_long_connection`。
-   它们只在 `supervisord` 拉起后运行，不进入 `batch_init`，也不等待握手成功。
-   连不上对端或暂时拿不到 Redis 选主锁时只重试，失败不阻断 API 与其它 Worker。
-   未安装 opspilot 时 `startup.sh` 一并删除 `opspilot_wecom_aibot_long_connection.conf`
-   和 `opspilot_feishu_long_connection.conf`。
+3. `batch_init`（启动硬门禁，失败会使 `startup.sh` 退出）
+4. `collectstatic`（每个副本都执行。多副本设置 `BK_SKIP_INIT=true` 时前三步由独立初始化容器执行）
+5. 按安装模块、环境变量生成 Supervisor 配置，检查所有 Worker 的最大并发预算。
+6. `supervisord -n` 拉起 API、Celery、NATS 和已启用的可选进程。
+
+### 后台进程开关与升级
+
+以下开关通过容器环境变量注入，修改后重启容器。升级前请核对既有长连接和 Trap 使用情况，未显式开启会停止接收。
+
+| 环境变量 | 默认 | 作用 |
+|---|---|---|
+| `NATS_NUMPROCS` | `2` | 每个副本的 Listener 数量。原部署需要四个时可显式设置为 4 |
+| `ENABLE_IM_LONG_CONNECTION` | `false` | 安装 OpsPilot 且设为 `true` 时，飞书和企微共用一个 `run_im_long_connection`，各自选主和重连。平台渠道仍需单独启用，URL 回调不依赖此进程 |
+| `ENABLE_SNMP_TRAP_BRIDGE` | `false` | 安装告警中心且设为 `true` 时订阅 Trap，常规 SNMP 采集不受影响。现有订阅无队列组，同一消息源只启一个桥接实例 |
+
+`INSTALL_APPS` 为空时视为全装。初始化阶段不能等待上述进程就绪。部署检查请运行 `python manage.py check`。
+常驻管理命令和 Supervisor 启动的 Celery 进程跳过重复全站检查，保留模型和任务注册。
+NATS 同步处理器默认共享每进程一条线程；缩容后比较 RPC P99、超时、队列拒绝及 JetStream 积压和重投。
+
+安装 Workflow 后，Conductor 执行器始终独立运行。开启 Celery 时，唯一 Beat 每 15 秒向 `state` 投递一轮
+Cron 触发、审批超时、投递重试、执行状态同步和完成回调，每小时向 `background` 投递过期产物清理（每批 100 条）。
+两类消息分别在 15 秒和 1 小时后过期。已开始的轮次可以重叠，按记录使用现有行锁、幂等键、投递令牌和版本检查。
+持续积压时检查调度成功间隔和过期消息数。Cron 按当前时间推进，不会补齐所有错过的周期。
+单副本全装默认 `state` 自动伸缩范围为 1 至 2，若因排队持续延迟，可将 `CELERY_STATE_MAX` 提至 3，
+此时默认六池最大并发之和为 15。其他配置需要按[运行手册](celery-runtime-runbook.md)重新核算预算。
+
+该切换无需新增 Workflow 表。开启 Celery 后，非 Beat 副本也不启动本地调度器。关闭 Celery 时，仍由原有两个本地调度命令接管。
+先停止旧调度、等待在途任务结束，再启用新调度。确认集群中恰好一个 Beat，不能把所有副本都设成 `CELERY_RUN_BEAT=false`。
+回滚时先停新周期投递并排空对应任务，停用数据库中 `workflow_trigger_scheduler` 和 `workflow_artifact_cleanup` 两项周期记录，
+再恢复旧调度器，避免新旧版本同时调度。
 
 迁移失败时，启动脚本保留 `manage.py migrate` 的标准错误与退出码并停止容器，
 不会执行缓存表、静态资源、批量初始化或 Supervisor。运维应先按迁移原始错误修复
@@ -61,9 +68,9 @@
 会使核心 API、Worker 和 Listener 读取不存在的表或字段，并可能在混合 Schema 上产生
 部分写入。因此迁移属于关键初始化，失败后继续拉起运行期进程不具备安全服务条件。
 
-Dashboard Report Render Worker 只消费 `dashboard_report_render` 队列，默认并发
-为 2。它和默认 Celery Worker 均属于运行期进程，只能在 `batch_init` 成功后由
-Supervisor 启动；启动期不得投递任务并等待它消费。
+详见 [Celery 运行手册](celery-runtime-runbook.md)。作业队列由 job 独占，可用 `make -C server job-celery` 单独启动。
+开启 Celery 后，报表渲染队列由 background 消费。同库最多同时领取两份。升级前排空旧渲染消费者，
+完成 `operation_analysis.0047` 迁移后再启动新消费者。启动期不得投递任务并等待消费。
 
 生产环境必须为 Render Worker 和后续 Delivery Worker 配置同一个受控共享目录
 `DASHBOARD_REPORT_ARTIFACT_ROOT`。该目录只保存当前发送及必要重试窗口内的

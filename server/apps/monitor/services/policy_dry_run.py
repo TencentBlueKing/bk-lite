@@ -15,8 +15,8 @@ from apps.monitor.tasks.services.policy_scan.metric_query import MetricQueryServ
 from apps.monitor.tasks.services.policy_scan.scanner import MonitorPolicyScan
 from apps.monitor.tasks.utils.policy_calculate import _parse_finite_float
 from apps.monitor.tasks.utils.policy_calculate_multi import summarize_multi_rows
-from apps.monitor.tasks.utils.policy_methods import COMPARE_MODE_ABSOLUTE
-from apps.monitor.tasks.utils.policy_multi import is_multi_query
+from apps.monitor.services.policy_methods import COMPARE_MODE_ABSOLUTE
+from apps.monitor.services.policy_multi import is_multi_query
 from apps.monitor.utils.dimension import parse_instance_id
 from apps.monitor.utils.unit_converter import UnitConverter
 

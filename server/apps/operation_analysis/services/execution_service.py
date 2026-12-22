@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
@@ -7,6 +7,7 @@ from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.exceptions import ValidationError as DRFValidationError
 
+from apps.core.celery_runtime.config import render_concurrency
 from apps.core.logger import operation_analysis_logger as logger
 from apps.operation_analysis.models.subscription_models import DashboardReportExecution, DashboardReportExecutionSnapshot, DashboardReportSubscription
 from apps.operation_analysis.services.report_display_time import resolve_creator_timezone
@@ -39,17 +40,37 @@ class DashboardReportExecutionService:
 
     @classmethod
     @transaction.atomic
-    def claim_execution(cls, execution_id: int) -> bool:
+    def claim_execution(cls, execution_id: int, *, render_slot: int | None = None) -> bool:
         now = timezone.now()
         claimed_count = DashboardReportExecution.objects.filter(
             pk=execution_id,
             status=DashboardReportExecution.Status.PENDING,
         ).update(
             status=DashboardReportExecution.Status.RUNNING,
+            render_slot=render_slot,
             started_at=now,
             updated_at=now,
         )
         return claimed_count == 1
+
+    @classmethod
+    def claim_render(cls, execution_id: int, *, time_limit: int) -> bool:
+        executions = DashboardReportExecution.objects
+        # 进程被硬超时终止时不会执行 finally。给退出留一分钟，不能仅凭业务状态释放名额。
+        cutoff = timezone.now() - timedelta(seconds=time_limit + 60)
+        executions.filter(render_slot__isnull=False, started_at__lt=cutoff).update(render_slot=None)
+        occupied = set(executions.filter(render_slot__isnull=False).values_list("render_slot", flat=True))
+        for slot in range(1, render_concurrency() + 1):
+            if slot in occupied:
+                continue
+            try:
+                return cls.claim_execution(execution_id, render_slot=slot)
+            except IntegrityError:
+                # 并发领取同一名额由唯一约束仲裁，失败的 UPDATE 已回滚。
+                continue
+        if executions.filter(pk=execution_id, status=DashboardReportExecution.Status.PENDING).exists():
+            cls._dispatch_render(execution_id, countdown=5)
+        return False
 
     TERMINAL_STATUSES = frozenset(
         {
@@ -695,11 +716,14 @@ class DashboardReportExecutionService:
         return CreateScheduledResult(execution=execution, created=True)
 
     @staticmethod
-    def _dispatch_render(execution_id: int) -> None:
+    def _dispatch_render(execution_id: int, *, countdown: int = 0) -> None:
         from apps.operation_analysis.tasks.tasks import render_dashboard_report_task
 
         try:
-            render_dashboard_report_task.delay(execution_id)
+            if countdown:
+                render_dashboard_report_task.apply_async(args=(execution_id,), countdown=countdown)
+            else:
+                render_dashboard_report_task.delay(execution_id)
         except Exception:
             logger.exception(
                 "投递 Dashboard Render Task 失败: execution_id=%s",

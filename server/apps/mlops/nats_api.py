@@ -44,8 +44,6 @@ from apps.mlops.models.timeseries_predict import (
     TimeSeriesPredictTrainJob,
 )
 from apps.mlops.utils.i18n import mlops_message_for_locale
-from apps.mlops.views.log_clustering import execute_log_clustering_predict
-from apps.mlops.views.timeseries_predict import execute_timeseries_predict
 from apps.system_mgmt.models.user import User as SystemUser
 from apps.system_mgmt.nats.auth import build_user_authorization_context
 
@@ -381,6 +379,8 @@ def predict_timeseries_serving(serving_id, data, steps=5, actor_context=None, lo
 
     if steps is None:
         steps = 5
+    from apps.mlops.views.timeseries_predict import execute_timeseries_predict
+
     body, http_status = execute_timeseries_predict(
         serving,
         data,
@@ -424,6 +424,8 @@ def predict_log_clustering_serving(serving_id, data, config=None, actor_context=
         teams = serving.team or []
         if team_id not in teams and str(team_id) not in {str(item) for item in teams}:
             return {"result": False, "message": _nats_message(locale, "error.nats_predict_serving_access_denied")}
+
+    from apps.mlops.views.log_clustering import execute_log_clustering_predict
 
     body, http_status = execute_log_clustering_predict(
         serving,

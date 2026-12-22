@@ -199,7 +199,7 @@ def _task_failure_text(execution: WorkflowExecution, task: dict[str, Any]) -> st
     return reason or "节点执行失败"
 
 
-def apply_remote_execution(execution: WorkflowExecution, remote: dict[str, Any]) -> WorkflowExecution:
+def _save_remote_state(execution: WorkflowExecution, remote: dict[str, Any]) -> list[WorkflowInteraction]:
     remote_status = remote.get("status")
     valid_statuses = {choice for choice, _ in WorkflowExecution.Status.choices}
     local_status = execution.status
@@ -247,6 +247,10 @@ def apply_remote_execution(execution: WorkflowExecution, remote: dict[str, Any])
             "updated_at",
         )
     )
+    return pending_notifications
+
+
+def _after_remote_sync(execution: WorkflowExecution, pending_notifications: list[WorkflowInteraction]) -> WorkflowExecution:
     if execution.status in {
         WorkflowExecution.Status.TERMINATING,
         WorkflowExecution.Status.TERMINATED,
@@ -274,6 +278,27 @@ def apply_remote_execution(execution: WorkflowExecution, remote: dict[str, Any])
         else:
             _notify()
     return execution
+
+
+def apply_remote_execution(execution: WorkflowExecution, remote: dict[str, Any]) -> WorkflowExecution:
+    pending_notifications = _save_remote_state(execution, remote)
+    return _after_remote_sync(execution, pending_notifications)
+
+
+def _sync_execution(execution: WorkflowExecution, conductor: ConductorClient) -> bool:
+    remote = conductor.get_execution(execution.conductor_workflow_id)
+    # 只在写回时锁定同一版本，远程查询和作业取消都在锁外。
+    with transaction.atomic():
+        current = (
+            WorkflowExecution.objects.select_for_update()
+            .filter(pk=execution.pk, updated_at=execution.updated_at, status=execution.status, conductor_workflow_id=execution.conductor_workflow_id)
+            .first()
+        )
+        if current is None:
+            return False
+        pending_notifications = _save_remote_state(current, remote)
+    _after_remote_sync(current, pending_notifications)
+    return True
 
 
 def sync_active_executions(*, client: ConductorClient | None = None, limit: int = 100) -> dict[str, int]:
@@ -316,11 +341,10 @@ def sync_active_executions(*, client: ConductorClient | None = None, limit: int 
             execution = WorkflowExecution.objects.get(pk=execution_id)
             before = execution.conductor_workflow_id
             execution = reconcile_unknown_execution(execution, client=conductor)
-            if execution.conductor_workflow_id and execution.conductor_workflow_id != before:
+            if execution.conductor_workflow_id and execution.conductor_workflow_id != before and execution.status in active_statuses:
                 summary["reconciled"] += 1
-                remote = conductor.get_execution(execution.conductor_workflow_id)
-                apply_remote_execution(execution, remote)
-                summary["synchronized"] += 1
+                if _sync_execution(execution, conductor):
+                    summary["synchronized"] += 1
         except Exception as error:
             summary["failed"] += 1
             safe_error = RuntimeError("workflow execution synchronization failed")
@@ -333,9 +357,8 @@ def sync_active_executions(*, client: ConductorClient | None = None, limit: int 
     for execution_id in execution_ids:
         try:
             execution = WorkflowExecution.objects.get(pk=execution_id)
-            remote = conductor.get_execution(execution.conductor_workflow_id)
-            apply_remote_execution(execution, remote)
-            summary["synchronized"] += 1
+            if execution.status in active_statuses and _sync_execution(execution, conductor):
+                summary["synchronized"] += 1
         except Exception as error:
             summary["failed"] += 1
             safe_error = RuntimeError("workflow execution synchronization failed")

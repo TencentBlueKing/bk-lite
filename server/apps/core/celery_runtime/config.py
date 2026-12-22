@@ -6,24 +6,9 @@ from dataclasses import dataclass
 from apps.core.logger import celery_logger as logger
 
 POOL_IMPLEMENTATION = "celery.concurrency.prefork:TaskPool"
-DEFAULT_POOL_BOUNDS = {
-    "critical": (1, 2),
-    "notification": (1, 2),
-    "state": (1, 2),
-    "background": (1, 4),
-}
 DEFAULT_TOTAL_CONCURRENCY_LIMIT = 15
-DEDICATED_QUEUES = {
-    "dashboard-report-render": ("dashboard_report_render",),
-    "patch-maintenance": ("patch_maintenance",),
-    "opspilot": ("opspilot_channel", "opspilot_wiki", "opspilot_maintenance", "opspilot_chat_parse"),
-}
-POOL_QUEUES = {
-    "critical": ("critical",),
-    "notification": ("notification",),
-    "state": ("state",),
-    "background": ("background", "celery", "job"),
-}
+OPSPILOT_QUEUES = ("opspilot_channel", "opspilot_wiki", "opspilot_maintenance", "opspilot_chat_parse")
+QUEUE_NAMES = ("critical", "notification", "state", "background", "celery", "job", "dashboard_report_render", "patch_maintenance", *OPSPILOT_QUEUES)
 BEAT_SCHEDULER = "apps.core.celery_runtime.beat_scheduler.FutureLastRunDatabaseScheduler"
 
 
@@ -34,9 +19,15 @@ def positive_integer(env, name, default=None):
     return int(raw)
 
 
+def render_concurrency(env=None) -> int:
+    env = os.environ if env is None else env
+    return min(positive_integer(env, "DASHBOARD_REPORT_RENDER_CONCURRENCY", 2), 2)
+
+
 @dataclass(frozen=True)
 class PoolConfig:
     name: str
+    queues: tuple[str, ...]
     minimum: int
     maximum: int
 
@@ -48,7 +39,8 @@ class RuntimeConfig:
     replicas: int = 1
     keepalive: int = 60
     run_beat: bool = True
-    dedicated: tuple[PoolConfig, ...] = ()
+    max_tasks_per_child: int = 200
+    max_memory_per_child: int = 512000
 
     @classmethod
     def from_env(cls, env=None):
@@ -56,35 +48,44 @@ class RuntimeConfig:
         enabled = env.get("ENABLE_CELERY", "false").lower()
         if enabled not in ("true", "false"):
             raise ValueError("ENABLE_CELERY 必须为 true 或 false")
-        if enabled == "false":
-            return cls(())
         if env.get("CELERY_CONCURRENCY"):
             logger.warning("CELERY_CONCURRENCY 已废弃并忽略；请使用各池 MIN/MAX 覆盖默认并发")
+        installed = {item.strip() for item in env.get("INSTALL_APPS", "").split(",") if item.strip()}
         pools = []
-        for name in POOL_QUEUES:
-            default_min, default_max = DEFAULT_POOL_BOUNDS[name]
-            minimum = positive_integer(env, f"CELERY_{name.upper()}_MIN", default_min)
-            maximum = positive_integer(env, f"CELERY_{name.upper()}_MAX", default_max)
-            if minimum > maximum:
-                raise ValueError(f"{name} 的 MIN 不能大于 MAX")
-            pools.append(PoolConfig(name, minimum, maximum))
-        replicas = positive_integer(env, "CELERY_WORKER_REPLICAS", "1")
-        beat = env.get("CELERY_RUN_BEAT", "true" if replicas == 1 else "").lower()
+        render_max = render_concurrency(env)
+        if enabled == "true":
+            for name, queues, default_max in (
+                ("critical", ("critical",), 2),
+                ("notification", ("notification",), 2),
+                ("state", ("state", "patch_maintenance"), 2),
+                ("background", ("background", "celery", "dashboard_report_render"), 4),
+            ):
+                minimum = positive_integer(env, f"CELERY_{name.upper()}_MIN", 1)
+                maximum = positive_integer(env, f"CELERY_{name.upper()}_MAX", default_max)
+                if minimum > maximum:
+                    raise ValueError(f"{name} 的 MIN 不能大于 MAX")
+                pools.append(PoolConfig(name, queues, minimum, maximum))
+        else:
+            # ENABLE_CELERY 仅控制通用执行池和 Beat，旧部署仍运行独立消费者。
+            pools.append(PoolConfig("patch-maintenance", ("patch_maintenance",), 1, 1))
+            pools.append(PoolConfig("dashboard-report-render", ("dashboard_report_render",), 1, render_max))
+        if not installed or "job_mgmt" in installed:
+            pools.append(PoolConfig("job", ("job",), 1, positive_integer(env, "JOB_CELERY_CONCURRENCY", 2)))
+        if not installed or "opspilot" in installed:
+            pools.append(PoolConfig("opspilot", OPSPILOT_QUEUES, 1, positive_integer(env, "OPSPILOT_CELERY_CONCURRENCY", 2)))
+
+        replicas = positive_integer(env, "CELERY_WORKER_REPLICAS", 1)
+        beat = env.get("CELERY_RUN_BEAT", "true" if replicas == 1 else "").lower() if enabled == "true" else "false"
         if beat not in ("true", "false"):
             raise ValueError("多副本部署必须用 CELERY_RUN_BEAT 显式指定唯一 Beat 所属实例")
-        render_capacity = positive_integer(env, "DASHBOARD_REPORT_RENDER_CONCURRENCY", "2")
-        dedicated = [PoolConfig("dashboard-report-render", render_capacity, render_capacity), PoolConfig("patch-maintenance", 1, 1)]
-        installed = {item.strip() for item in env.get("INSTALL_APPS", "").split(",") if item.strip()}
-        if not installed or "opspilot" in installed:
-            opspilot_capacity = positive_integer(env, "OPSPILOT_CELERY_CONCURRENCY", "2")
-            dedicated.append(PoolConfig("opspilot", opspilot_capacity, opspilot_capacity))
         config = cls(
-            tuple(pools),
-            positive_integer(env, "CELERY_TOTAL_CONCURRENCY_LIMIT", DEFAULT_TOTAL_CONCURRENCY_LIMIT),
-            replicas,
-            positive_integer(env, "AUTOSCALE_KEEPALIVE", "60"),
-            beat == "true",
-            tuple(dedicated),
+            pools=tuple(pools),
+            total_limit=positive_integer(env, "CELERY_TOTAL_CONCURRENCY_LIMIT", DEFAULT_TOTAL_CONCURRENCY_LIMIT),
+            replicas=replicas,
+            keepalive=positive_integer(env, "AUTOSCALE_KEEPALIVE", 60),
+            run_beat=beat == "true",
+            max_tasks_per_child=positive_integer(env, "CELERY_MAX_TASKS_PER_CHILD", 200),
+            max_memory_per_child=positive_integer(env, "CELERY_MAX_MEMORY_PER_CHILD", 512000),
         )
         if config.maximum_concurrency > config.total_limit:
             raise ValueError("所有副本的 MAX 总和超过 CELERY_TOTAL_CONCURRENCY_LIMIT")
@@ -92,7 +93,7 @@ class RuntimeConfig:
 
     @property
     def maximum_concurrency(self):
-        return sum(pool.maximum for pool in (*self.pools, *self.dedicated)) * self.replicas
+        return sum(pool.maximum for pool in self.pools) * self.replicas
 
     def worker_args(self, name):
         pool = next((pool for pool in self.pools if pool.name == name), None)
@@ -106,10 +107,12 @@ class RuntimeConfig:
             "--pool=prefork",
             f"--autoscale={pool.maximum},{pool.minimum}",
             "-Q",
-            ",".join(POOL_QUEUES[name]),
+            ",".join(pool.queues),
             "-n",
             f"{name}@%h",
             "--prefetch-multiplier=1",
+            f"--max-tasks-per-child={self.max_tasks_per_child}",
+            f"--max-memory-per-child={self.max_memory_per_child}",
         ]
 
     def supervisor_config(self):
@@ -131,7 +134,7 @@ class RuntimeConfig:
         return f"""[program:{name}]
 command={command}
 directory=/apps
-environment=AUTOSCALE_KEEPALIVE="{self.keepalive}"
+environment=AUTOSCALE_KEEPALIVE="{self.keepalive}",CELERY_SKIP_CHECKS="1"
 autostart=true
 priority=10
 autorestart=true

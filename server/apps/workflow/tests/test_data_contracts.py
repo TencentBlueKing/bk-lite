@@ -648,7 +648,7 @@ def test_debug_start_keeps_local_identity_when_conductor_unavailable(mocker):
         },
     )
     mocker.patch(
-        "apps.workflow.services.runtime.TASK_DEFINITIONS",
+        "apps.workflow.services.atoms.TASK_DEFINITIONS",
         [{"name": "bklite_http", "timeoutSeconds": 30}],
     )
     conductor = mocker.Mock()

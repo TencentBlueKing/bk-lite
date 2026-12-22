@@ -62,6 +62,40 @@ def test_background_sync_discovers_pending_approval_without_opening_execution_de
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("unattached", [False, True])
+def test_late_sync_response_cannot_overwrite_completed_execution(mocker, unattached):
+    execution = WorkflowExecution.objects.create(
+        workflow=Workflow.objects.create(name="状态对账", team=[7], definition={}),
+        workflow_version=1,
+        conductor_workflow_id="" if unattached else "engine-1",
+        status=WorkflowExecution.Status.UNKNOWN if unattached else WorkflowExecution.Status.RUNNING,
+        team=[7],
+    )
+    conductor = mocker.Mock()
+
+    def complete_before_reply(_):
+        current = WorkflowExecution.objects.get(pk=execution.pk)
+        current.conductor_workflow_id = "engine-1"
+        current.status = WorkflowExecution.Status.SUCCEEDED
+        current.output = {"completed": True}
+        current.save()
+        return ["engine-1"] if unattached else {"status": "RUNNING", "output": {}}
+
+    if unattached:
+        conductor.find_workflow_ids_by_correlation_id.side_effect = complete_before_reply
+        conductor.get_execution.return_value = {"status": "RUNNING", "output": {}}
+    else:
+        conductor.get_execution.side_effect = complete_before_reply
+
+    summary = sync_active_executions(client=conductor)
+
+    execution.refresh_from_db()
+    assert execution.status == WorkflowExecution.Status.SUCCEEDED
+    assert execution.output == {"completed": True}
+    assert summary == {"synchronized": 0, "failed": 0, "reconciled": 0}
+
+
+@pytest.mark.django_db
 def test_completed_with_warnings_is_success_with_warning_metadata():
     workflow = Workflow.objects.create(name="健康巡检", team=[7], definition={})
     execution = WorkflowExecution.objects.create(

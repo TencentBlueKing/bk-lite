@@ -42,6 +42,7 @@ class _ListenerOverloadedError(RuntimeError):
 
 
 class Command(BaseCommand):
+    requires_system_checks = []
     help = "Starts a NATS listener."
 
     def __init__(self, *args, **kwargs):

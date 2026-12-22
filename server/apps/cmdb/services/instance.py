@@ -59,8 +59,6 @@ from apps.cmdb.utils.change_record import (
     create_change_record_by_asso,
     format_instance_audit_message,
 )
-from apps.cmdb.utils.export import Export
-from apps.cmdb.utils.Import import Import
 from apps.cmdb.utils.permission_util import CmdbRulesFormatUtil
 from apps.cmdb.validators.field_validator import (
     TagFieldConfig,
@@ -2635,6 +2633,8 @@ class InstanceManage(object):
     @staticmethod
     def download_import_template(model_id: str):
         """下载导入模板"""
+        from apps.cmdb.utils.export import Export
+
         attrs = ModelManage.search_model_attr_v2(model_id)
         association = ModelManage.model_association_search(
             model_id,
@@ -2645,6 +2645,8 @@ class InstanceManage(object):
     @staticmethod
     def inst_import(model_id: str, file_stream: bytes, operator: str):
         """实例导入"""
+        from apps.cmdb.utils.Import import Import
+
         attrs = ModelManage.search_model_attr_v2(model_id)
         model_info = ModelManage.search_model_info(model_id)
 
@@ -2682,6 +2684,8 @@ class InstanceManage(object):
         matched_instance_permission_check=None,
     ):
         """实例导入-支持编辑"""
+        from apps.cmdb.utils.Import import Import
+
         attrs = ModelManage.search_model_attr_v2(model_id)
         model_info = ModelManage.search_model_info(model_id)
 
@@ -2858,6 +2862,8 @@ class InstanceManage(object):
         byte_limit=None,
     ):
         """实例导出"""
+        from apps.cmdb.utils.export import Export
+
         started = perf_counter()
         attrs = ModelManage.search_model_attr_v2(model_id, attr_ids=attr_list or None)
         association = ModelManage.model_association_search(model_id, business_only=True) if association_list else []

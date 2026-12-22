@@ -10,7 +10,6 @@ from django.utils import timezone
 
 from apps.workflow.models import Workflow, WorkflowExecution, WorkflowTrigger, WorkflowVersion
 from apps.workflow.services.atom_registry import available_atom_catalog, ensure_platform_atom, task_definition_from_catalog_item
-from apps.workflow.services.atoms import TASK_DEFINITIONS
 from apps.workflow.services.capability_profiles import capability_resource_snapshot
 from apps.workflow.services.conductor import ConductorClient, ConductorRejected, ConductorUnavailable, ExecutionStartUnknown
 from apps.workflow.services.data_contracts import redact_sensitive_inputs, seal_sensitive_inputs
@@ -72,6 +71,8 @@ def _ensure_engine_definition(conductor: ConductorClient, workflow: Workflow, ve
         for task in _walk_definition_tasks(definition.get("tasks") or [])
         if task.get("type") == "SIMPLE" and isinstance(task.get("name"), str)
     }
+    from apps.workflow.services.atoms import TASK_DEFINITIONS
+
     static_task_names = {item["name"] for item in TASK_DEFINITIONS}
     custom_task_definitions = [
         task_definition_from_catalog_item(catalog[key]) for key in sorted(atom_keys) if key not in static_task_names and key in catalog
@@ -97,18 +98,24 @@ def reconcile_unknown_execution(
         return execution
     conductor = client or ConductorClient()
     workflow_ids = conductor.find_workflow_ids_by_correlation_id(str(execution.id))
-    if len(workflow_ids) != 1:
-        if schedule_backoff:
-            return _schedule_reconcile_backoff(execution)
+    # 查询期间另一轮同步可能已经绑定了引擎实例或推进了终态。
+    with transaction.atomic():
+        current = WorkflowExecution.objects.select_for_update().get(pk=execution.pk)
+        if current.updated_at != execution.updated_at or not _needs_engine_start(current):
+            return current
+        execution = current
+        if len(workflow_ids) != 1:
+            if schedule_backoff:
+                return _schedule_reconcile_backoff(execution)
+            return execution
+        execution.conductor_workflow_id = workflow_ids[0][:100]
+        execution.status = WorkflowExecution.Status.RUNNING
+        execution.error_message = ""
+        execution.failed_stage = ""
+        update_fields = ["conductor_workflow_id", "status", "error_message", "failed_stage", "updated_at"]
+        update_fields.extend(_clear_reconcile_backoff_fields(execution))
+        execution.save(update_fields=update_fields)
         return execution
-    execution.conductor_workflow_id = workflow_ids[0][:100]
-    execution.status = WorkflowExecution.Status.RUNNING
-    execution.error_message = ""
-    execution.failed_stage = ""
-    update_fields = ["conductor_workflow_id", "status", "error_message", "failed_stage", "updated_at"]
-    update_fields.extend(_clear_reconcile_backoff_fields(execution))
-    execution.save(update_fields=update_fields)
-    return execution
 
 
 def _system_context(
@@ -436,6 +443,8 @@ def start_debug_execution(
         }
         execution.input = redact_sensitive_inputs(conductor_inputs, canvas_metadata)
         execution.save(update_fields=("input", "updated_at"))
+
+    from apps.workflow.services.atoms import TASK_DEFINITIONS
 
     static_task_names = {item["name"] for item in TASK_DEFINITIONS}
     custom_task_definitions = [task_definition_from_catalog_item(catalog[key]) for key in sorted(atom_keys) if key not in static_task_names]

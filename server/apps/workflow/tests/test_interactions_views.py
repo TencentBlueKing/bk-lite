@@ -245,6 +245,48 @@ def test_approval_persists_delivery_intent_before_calling_conductor(approver, mo
 
 
 @pytest.mark.django_db
+def test_concurrent_retry_claims_pending_delivery_only_once(mocker):
+    from apps.workflow.services.interactions import retry_pending_interaction_deliveries
+
+    interaction = _pending_approval()
+    interaction.delivery_token = uuid.uuid4()
+    interaction.delivery_started_at = timezone.now() - timedelta(minutes=5)
+    interaction.delivery_payload = {
+        "status": WorkflowInteraction.Status.APPROVED,
+        "decision": "APPROVED",
+        "output": {"approved": True},
+        "worker_id": "bklite-human-alice",
+    }
+    interaction.save()
+    # 第一轮已经列出两条记录。第二轮只能处理尚未被接管的第二条。
+    second = WorkflowInteraction.objects.create(
+        execution=interaction.execution,
+        interaction_type=WorkflowInteraction.Type.APPROVAL,
+        task_reference="approve_deploy",
+        conductor_task_id="human-task-2",
+        delivery_token=uuid.uuid4(),
+        delivery_started_at=timezone.now() - timedelta(minutes=4),
+        delivery_payload=interaction.delivery_payload,
+        team=[7],
+    )
+    conductor = mocker.Mock()
+    other = mocker.Mock()
+    conductor.complete_task.side_effect = lambda **kwargs: retry_pending_interaction_deliveries(client=other)
+
+    summary = retry_pending_interaction_deliveries(client=conductor)
+
+    other.complete_task.assert_called_once()
+    assert other.complete_task.call_args.kwargs["task_id"] == second.conductor_task_id
+    conductor.complete_task.assert_called_once()
+    assert conductor.complete_task.call_args.kwargs["task_id"] == interaction.conductor_task_id
+    interaction.refresh_from_db()
+    second.refresh_from_db()
+    assert summary["delivered"] == 1
+    assert interaction.status == second.status == WorkflowInteraction.Status.APPROVED
+    assert interaction.delivery_token is second.delivery_token is None
+
+
+@pytest.mark.django_db
 def test_delivery_retry_abandons_after_max_attempts(mocker):
     from apps.workflow.services.conductor import ConductorUnavailable
     from apps.workflow.services.interactions import MAX_DELIVERY_ATTEMPTS, retry_pending_interaction_deliveries

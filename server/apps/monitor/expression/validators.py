@@ -6,7 +6,7 @@ from apps.monitor.constants.alert_policy import AlertConstants
 from apps.monitor.expression.ast import BinaryOpNode, ExpressionNode, VariableNode
 from apps.monitor.expression.errors import FormulaError, FormulaValidationError, MultiValidationError
 from apps.monitor.expression.parser import parse_expression
-from apps.monitor.tasks.utils.policy_methods import (
+from apps.monitor.services.policy_methods import (
     COUNT_IF_ALGORITHM,
     PER_SERIES_ALGORITHMS,
     POLICY_ALGORITHMS,
