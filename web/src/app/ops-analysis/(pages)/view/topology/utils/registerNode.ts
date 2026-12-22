@@ -22,8 +22,8 @@ const NODE_TYPE_MAP = {
   'icon': 'icon-node',
   'single-value': 'single-value-node',
   'text': 'text-node',
-  'chart': 'chart-node',
-  'basic-shape': 'basic-shape-node'
+  'basic-shape': 'basic-shape-node',
+  'chart': 'chart-node'
 } as const;
 
 const DEFAULT_ICON_PATH = DEFAULT_MODEL_ICON_URL;
@@ -218,18 +218,9 @@ const registerChartNode = () => {
   });
 };
 
-const registeredNodes = new Set<string>();
-const TOPOLOGY_NODE_SHAPES = [
-  'icon-node',
-  'single-value-node',
-  'text-node',
-  'basic-shape-node',
-  'chart-node',
-];
-
 export const registerNodes = () => {
   try {
-    TOPOLOGY_NODE_SHAPES.forEach((shape) => {
+    Object.values(NODE_TYPE_MAP).forEach((shape) => {
       try {
         Graph.unregisterNode(shape);
       } catch {
@@ -242,11 +233,6 @@ export const registerNodes = () => {
     registerTextNode();
     registerBasicShapeNode();
     registerChartNode();
-    registeredNodes.add('icon-node');
-    registeredNodes.add('single-value-node');
-    registeredNodes.add('text-node');
-    registeredNodes.add('basic-shape-node');
-    registeredNodes.add('chart-node');
   } catch (error) {
     console.warn('节点注册失败:', error);
   }
@@ -256,7 +242,19 @@ export const getRegisteredNodeShape = (nodeType: string): string => {
   return NODE_TYPE_MAP[nodeType as keyof typeof NODE_TYPE_MAP] || 'icon-node';
 };
 
-const createIconNode = (nodeConfig: TopologyNodeData, baseNodeData: BaseNodeData): CreatedNodeConfig => {
+interface NodeAppearance {
+  width: number;
+  height: number;
+  attrs: Attr.CellAttrs;
+}
+
+const createVisualNode = (base: BaseNodeData, appearance: NodeAppearance): CreatedNodeConfig => ({
+  ...base,
+  ...appearance,
+  ports: createPortConfig(PORT_DEFAULTS.FILL_COLOR, appearance),
+});
+
+const iconAppearance = (nodeConfig: TopologyNodeData): NodeAppearance => {
   const logoUrl = getIconUrl(nodeConfig);
   const { ICON_NODE } = NODE_DEFAULTS;
 
@@ -271,7 +269,6 @@ const createIconNode = (nodeConfig: TopologyNodeData, baseNodeData: BaseNodeData
   const hasName = !!(nodeConfig.name && nodeConfig.name.trim());
 
   return {
-    ...baseNodeData,
     width,
     height,
     attrs: {
@@ -300,35 +297,18 @@ const createIconNode = (nodeConfig: TopologyNodeData, baseNodeData: BaseNodeData
         ...labelAttrs
       }
     },
-    ports: createPortConfig(PORT_DEFAULTS.FILL_COLOR, { width, height })
   };
 };
 
-const createSingleValueNode = (nodeConfig: TopologyNodeData, baseNodeData: BaseNodeData): CreatedNodeConfig => {
-  const valueConfig = nodeConfig.valueConfig || {};
-  const hasDataSource = singleValueSourceReady(valueConfig);
+const singleValueAppearance = (
+  nodeConfig: TopologyNodeData,
+  text: string | undefined,
+  fetchError = false,
+): NodeAppearance => {
   const hasName = !!(nodeConfig.name && nodeConfig.name.trim());
-  const initialText = hasDataSource ? 'loading' : '--';
   const valueRefY = getSingleValueValueRefY(hasName);
-  const { width, height } = resolveConfiguredNodeSize(
-    nodeConfig.styleConfig,
-    {
-      width: NODE_DEFAULTS.SINGLE_VALUE_NODE.width,
-      height: NODE_DEFAULTS.SINGLE_VALUE_NODE.height,
-    },
-  );
-
   return {
-    ...baseNodeData,
-    width,
-    height,
-    data: {
-      ...baseNodeData.data,
-      valueConfig,
-      isLoading: hasDataSource,
-      hasError: false,
-      fetchError: false,
-    },
+    ...resolveConfiguredNodeSize(nodeConfig.styleConfig, NODE_DEFAULTS.SINGLE_VALUE_NODE),
     attrs: {
       body: {
         fill: nodeConfig.styleConfig?.backgroundColor || 'transparent',
@@ -336,7 +316,7 @@ const createSingleValueNode = (nodeConfig: TopologyNodeData, baseNodeData: BaseN
         strokeWidth: NODE_DEFAULTS.SINGLE_VALUE_NODE.strokeWidth,
       },
       errorIcon: {
-        display: 'none',
+        display: fetchError ? 'block' : 'none',
         refY: valueRefY,
         fontSize: nodeConfig.styleConfig?.fontSize,
       },
@@ -344,9 +324,9 @@ const createSingleValueNode = (nodeConfig: TopologyNodeData, baseNodeData: BaseN
         fill: nodeConfig.styleConfig?.textColor,
         fontSize: nodeConfig.styleConfig?.fontSize,
         refY: valueRefY,
-        text: initialText,
+        ...(text === undefined ? {} : { text }),
         textWrap: false,
-        display: 'block',
+        display: fetchError ? 'none' : 'block',
       },
       nameLabel: {
         text: hasName ? nodeConfig.name : '',
@@ -355,11 +335,10 @@ const createSingleValueNode = (nodeConfig: TopologyNodeData, baseNodeData: BaseN
         display: hasName ? 'block' : 'none',
       },
     },
-    ports: createPortConfig(PORT_DEFAULTS.FILL_COLOR, { width, height }),
   };
 };
 
-const createTextNode = (nodeConfig: TopologyNodeData, baseNodeData: BaseNodeData): CreatedNodeConfig => {
+const textAppearance = (nodeConfig: TopologyNodeData): NodeAppearance => {
   const { TEXT_NODE } = NODE_DEFAULTS;
   const textContent = nodeConfig.name || '';
 
@@ -383,13 +362,8 @@ const createTextNode = (nodeConfig: TopologyNodeData, baseNodeData: BaseNodeData
   const height = nodeConfig.styleConfig?.height || estimatedHeight;
 
   return {
-    ...baseNodeData,
     width,
     height,
-    data: {
-      ...baseNodeData.data,
-      isPlaceholder: !nodeConfig.name
-    },
     attrs: {
       body: {
         fill: nodeConfig.styleConfig?.backgroundColor || TEXT_NODE.backgroundColor,
@@ -400,7 +374,7 @@ const createTextNode = (nodeConfig: TopologyNodeData, baseNodeData: BaseNodeData
       },
       label: {
         fill: nodeConfig.styleConfig?.textColor || TEXT_NODE.textColor,
-        fontSize: nodeConfig.styleConfig?.fontSize || TEXT_NODE.fontSize,
+        fontSize,
         fontWeight: nodeConfig.styleConfig?.fontWeight || TEXT_NODE.fontWeight,
         text: textContent,
         textWrap: false,
@@ -410,22 +384,6 @@ const createTextNode = (nodeConfig: TopologyNodeData, baseNodeData: BaseNodeData
         refY: '50%'
       }
     },
-    ports: createPortConfig(PORT_DEFAULTS.FILL_COLOR, { width, height })
-  };
-};
-
-const createBasicShapeNode = (nodeConfig: TopologyNodeData, baseNodeData: BaseNodeData): CreatedNodeConfig => {
-  const { BASIC_SHAPE_NODE } = NODE_DEFAULTS;
-  const shapeType = nodeConfig.styleConfig?.shapeType;
-  const width = nodeConfig.styleConfig?.width || BASIC_SHAPE_NODE.width;
-  const height = nodeConfig.styleConfig?.height || BASIC_SHAPE_NODE.height;
-
-  return {
-    ...baseNodeData,
-    width: width,
-    height: height,
-    attrs: getBasicShapeAttrs(nodeConfig, shapeType),
-    ports: createPortConfig(PORT_DEFAULTS.FILL_COLOR, { width, height })
   };
 };
 
@@ -460,13 +418,28 @@ export const createNodeByType = (nodeConfig: TopologyNodeData): CreatedNodeConfi
   };
   switch (nodeConfig.type) {
     case 'icon':
-      return createIconNode(nodeConfig, baseNodeData);
-    case 'single-value':
-      return createSingleValueNode(nodeConfig, baseNodeData);
+      return createVisualNode(baseNodeData, iconAppearance(nodeConfig));
+    case 'single-value': {
+      const valueConfig = nodeConfig.valueConfig || {};
+      const isLoading = singleValueSourceReady(valueConfig);
+      baseNodeData.data = {
+        ...baseNodeData.data,
+        valueConfig,
+        isLoading,
+        hasError: false,
+        fetchError: false,
+      };
+      return createVisualNode(baseNodeData, singleValueAppearance(nodeConfig, isLoading ? 'loading' : '--'));
+    }
     case 'text':
-      return createTextNode(nodeConfig, baseNodeData);
+      baseNodeData.data.isPlaceholder = !nodeConfig.name;
+      return createVisualNode(baseNodeData, textAppearance(nodeConfig));
     case 'basic-shape':
-      return createBasicShapeNode(nodeConfig, baseNodeData);
+      return createVisualNode(baseNodeData, {
+        width: nodeConfig.styleConfig?.width || NODE_DEFAULTS.BASIC_SHAPE_NODE.width,
+        height: nodeConfig.styleConfig?.height || NODE_DEFAULTS.BASIC_SHAPE_NODE.height,
+        attrs: getBasicShapeAttrs(nodeConfig, nodeConfig.styleConfig?.shapeType),
+      });
     case 'chart':
       return createChartNode(nodeConfig, baseNodeData);
     default:
@@ -474,172 +447,30 @@ export const createNodeByType = (nodeConfig: TopologyNodeData): CreatedNodeConfi
   }
 };
 
-const updateIconNodeAttributes = (node: Node, nodeConfig: TopologyNodeData) => {
-  const logoUrl = getIconUrl(nodeConfig);
-  const { ICON_NODE } = NODE_DEFAULTS;
+const resizeWithPorts = (node: Node, { width, height }: NodeAppearance) => {
+  node.resize(width, height);
+  node.prop('ports', createPortConfig(PORT_DEFAULTS.FILL_COLOR, { width, height }));
+};
 
-  const iconPadding = nodeConfig.styleConfig?.iconPadding || 0;
-  const iconSize = Math.max(10, 100 - iconPadding * 2);
-  const width = nodeConfig.styleConfig?.width || ICON_NODE.width;
-  const height = nodeConfig.styleConfig?.height || ICON_NODE.height;
-
-  const textDirection = nodeConfig.styleConfig?.textDirection || 'bottom';
-  const labelAttrs = getLabelAttrsByDirection(textDirection);
-
-  const hasName = !!(nodeConfig.name && nodeConfig.name.trim());
-
-  node.setAttrs({
-    body: {
-      stroke: nodeConfig.styleConfig?.borderColor || ICON_NODE.borderColor,
-      strokeWidth: ICON_NODE.strokeWidth,
-      fill: nodeConfig.styleConfig?.backgroundColor || ICON_NODE.backgroundColor,
-      rx: ICON_NODE.borderRadius,
-      ry: ICON_NODE.borderRadius,
-    },
-    image: {
-      'xlink:href': logoUrl,
-      refWidth: `${iconSize}%`,
-      refHeight: `${iconSize}%`,
-      refX: '50%',
-      refY: '50%',
-      refX2: `-${iconSize / 2}%`,
-      refY2: `-${iconSize / 2}%`,
-    },
-    label: {
-      fill: nodeConfig.styleConfig?.textColor || ICON_NODE.textColor,
-      fontSize: nodeConfig.styleConfig?.fontSize || ICON_NODE.fontSize,
-      fontWeight: ICON_NODE.fontWeight,
-      text: hasName ? nodeConfig.name : '',
-      display: hasName ? 'block' : 'none',
-      ...labelAttrs
-    }
-  });
-
-  const { width: currentWidth, height: currentHeight } = node.getSize();
-
-  if (currentWidth !== width || currentHeight !== height) {
-    node.resize(width, height);
-    node.prop('ports', createPortConfig(PORT_DEFAULTS.FILL_COLOR, { width, height }));
+const applyAppearance = (node: Node, appearance: NodeAppearance) => {
+  node.setAttrs(appearance.attrs);
+  const size = node.getSize();
+  if (size.width !== appearance.width || size.height !== appearance.height) {
+    resizeWithPorts(node, appearance);
   }
 };
 
 const updateSingleValueNodeAttributes = (node: Node, nodeConfig: TopologyNodeData) => {
-  const hasName = !!(nodeConfig.name && nodeConfig.name.trim());
-  const valueRefY = getSingleValueValueRefY(hasName);
-  const { width, height } = resolveConfiguredNodeSize(
-    nodeConfig.styleConfig,
-    {
-      width: NODE_DEFAULTS.SINGLE_VALUE_NODE.width,
-      height: NODE_DEFAULTS.SINGLE_VALUE_NODE.height,
-    },
-  );
-
-  const nodeData = node.getData();
-  const isLoading = nodeData?.isLoading;
-  const fetchError = nodeData?.fetchError;
-
-  const shouldSetDefaultText = !isLoading && !fetchError;
-  let displayText = '';
-
-  if (shouldSetDefaultText) {
-    const currentText = node.getAttrByPath('label/text') as string;
-    if (
-      !currentText
-      || currentText === 'loading'
-      || currentText === '无数据'
-      || currentText === 'No data'
-    ) {
-      displayText = hasName ? nodeConfig.name || '--' : '--';
-    } else {
-      displayText = currentText;
-    }
+  const { isLoading, fetchError } = node.getData();
+  // 加载动画或取数错误期间，样式更新不能覆盖节点当前显示的值。
+  let text: string | undefined;
+  if (!isLoading && !fetchError) {
+    const current = node.getAttrByPath('label/text') as string;
+    const placeholder = !current || current === 'loading' || current === '无数据' || current === 'No data';
+    const fallback = nodeConfig.name?.trim() ? nodeConfig.name : '--';
+    text = placeholder ? fallback : current;
   }
-  const attrs: Attr.CellAttrs = {
-    body: {
-      fill: nodeConfig.styleConfig?.backgroundColor || 'transparent',
-      stroke: nodeConfig.styleConfig?.borderColor || 'transparent',
-      strokeWidth: NODE_DEFAULTS.SINGLE_VALUE_NODE.strokeWidth,
-    },
-    errorIcon: {
-      refY: valueRefY,
-      fontSize: nodeConfig.styleConfig?.fontSize,
-      display: fetchError ? 'block' : 'none',
-    },
-    label: {
-      fill: nodeConfig.styleConfig?.textColor,
-      fontSize: nodeConfig.styleConfig?.fontSize,
-      refY: valueRefY,
-      textWrap: false,
-      display: fetchError ? 'none' : 'block',
-    },
-    nameLabel: {
-      text: hasName ? nodeConfig.name : '',
-      fill: nodeConfig.styleConfig?.nameColor || 'var(--color-text-3)',
-      fontSize: nodeConfig.styleConfig?.nameFontSize || 12,
-      display: hasName ? 'block' : 'none',
-    },
-  };
-
-  if (shouldSetDefaultText && displayText) {
-    attrs.label.text = displayText;
-  }
-
-  node.setAttrs(attrs);
-
-  const { width: currentWidth, height: currentHeight } = node.getSize();
-  if (currentWidth !== width || currentHeight !== height) {
-    node.resize(width, height);
-    node.prop('ports', createPortConfig(PORT_DEFAULTS.FILL_COLOR, { width, height }));
-  }
-};
-
-const updateTextNodeAttributes = (node: Node, nodeConfig: TopologyNodeData) => {
-  const { TEXT_NODE } = NODE_DEFAULTS;
-  const textContent = nodeConfig.name || '';
-
-  const lines = textContent.split('\n');
-  const fontSize = nodeConfig.styleConfig?.fontSize || TEXT_NODE.fontSize;
-
-  const maxLineLength = Math.max(...lines.map(line => line.length), 1);
-
-  const charWidth = fontSize * 0.7;
-  const estimatedWidth = Math.max(
-    120,
-    Math.min(600, maxLineLength * charWidth + 40)
-  );
-
-  const lineHeight = fontSize * 1.5;
-  const estimatedHeight = Math.max(
-    60,
-    lines.length * lineHeight + 30
-  );
-  const width = nodeConfig.styleConfig?.width || estimatedWidth;
-  const height = nodeConfig.styleConfig?.height || estimatedHeight;
-
-  node.resize(width, height);
-
-  node.prop('ports', createPortConfig(PORT_DEFAULTS.FILL_COLOR, { width, height }));
-
-  node.setAttrs({
-    body: {
-      fill: nodeConfig.styleConfig?.backgroundColor || TEXT_NODE.backgroundColor,
-      stroke: nodeConfig.styleConfig?.borderColor || TEXT_NODE.borderColor,
-      strokeWidth: TEXT_NODE.strokeWidth,
-      rx: 6,
-      ry: 6
-    },
-    label: {
-      fill: nodeConfig.styleConfig?.textColor || TEXT_NODE.textColor,
-      fontSize: nodeConfig.styleConfig?.fontSize || TEXT_NODE.fontSize,
-      fontWeight: nodeConfig.styleConfig?.fontWeight || TEXT_NODE.fontWeight,
-      text: textContent,
-      textWrap: false,
-      textVerticalAnchor: 'middle',
-      textAnchor: 'middle',
-      refX: '50%',
-      refY: '50%'
-    }
-  });
+  applyAppearance(node, singleValueAppearance(nodeConfig, text, fetchError));
 };
 
 const updateBasicShapeNodeAttributes = (node: Node, nodeConfig: TopologyNodeData) => {
@@ -673,12 +504,19 @@ export const updateNodeAttributes = (node: Node, nodeConfig: TopologyNodeData): 
     ...nodeConfig,
   });
 
-  const updateStrategies: Record<string, () => void> = {
-    'icon': () => updateIconNodeAttributes(node, nodeConfig),
-    'single-value': () => updateSingleValueNodeAttributes(node, nodeConfig),
-    'text': () => updateTextNodeAttributes(node, nodeConfig),
-    'basic-shape': () => updateBasicShapeNodeAttributes(node, nodeConfig)
-  };
-
-  updateStrategies[nodeConfig.type as keyof typeof updateStrategies]?.();
+  switch (nodeConfig.type) {
+    case 'icon':
+      return applyAppearance(node, iconAppearance(nodeConfig));
+    case 'single-value':
+      return updateSingleValueNodeAttributes(node, nodeConfig);
+    case 'text': {
+      const appearance = textAppearance(nodeConfig);
+      // 文本节点先重建端口，随后更新文字与样式。
+      resizeWithPorts(node, appearance);
+      node.setAttrs(appearance.attrs);
+      break;
+    }
+    case 'basic-shape':
+      return updateBasicShapeNodeAttributes(node, nodeConfig);
+  }
 };
