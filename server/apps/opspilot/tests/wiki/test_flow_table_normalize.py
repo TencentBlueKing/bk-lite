@@ -81,3 +81,14 @@ def test_normal_simple_table_unchanged():
 """
     assert normalize_numbered_flow_table(simple) is None
     assert normalize_numbered_flow_tables_in_markdown(simple) == simple
+
+
+def test_repeated_step_keeps_longer_title_and_uses_right_before_left():
+    table = """| 1. 准备 | 2. 上传 |    | 3. 启动 |
+| --- | --- | --- | --- |
+| 左 |    | 右 | 结束 |
+|    | 2. 上传文件 | | |
+|    | 确认 | | |"""
+    assert normalize_numbered_flow_table(table) == (
+        "| 步骤 | 名称 | 说明 |\n| --- | --- | --- |\n| 1 | 准备 | 左 |\n| 2 | 上传文件 | 右确认 |\n| 3 | 启动 | 结束 |"
+    )
