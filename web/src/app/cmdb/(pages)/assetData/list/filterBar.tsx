@@ -11,7 +11,7 @@ import styles from './filterBar.module.scss';
 import { useTranslation } from '@/utils/i18n';
 dayjs.extend(customParseFormat);
 import { useAssetDataStore, type FilterItem } from '@/app/cmdb/store';
-import { useSavedFiltersApi, type SavedFiltersConfigValue, type SavedFilterItem } from '@/app/cmdb/api/userConfig';
+import { useSaveFilter } from './savedFilters';
 import { getTagOptions } from '@/app/cmdb/utils/fieldUtils';
 import { isCloudRegionAttr, toCloudSelectValue } from '@/app/cmdb/utils/cloudRegion';
 import {
@@ -23,8 +23,6 @@ import {
 } from './multiIpSearch';
 
 const { RangePicker } = DatePicker;
-
-const SAVED_FILTERS_CONFIG_KEY = 'cmdb_saved_filters';
 
 export interface FilterBarProps {
   attrList?: AttrFieldType[];
@@ -54,20 +52,15 @@ const FilterBar: React.FC<FilterBarProps> = ({
   const advancedFilter = useAssetDataStore((state) => state.advanced_filter);
   const remove = useAssetDataStore((state) => state.remove);
   const update = useAssetDataStore((state) => state.update);
-  const userConfigs = useAssetDataStore((state) => state.user_configs);
-  const updateUserConfig = useAssetDataStore((state) => state.updateUserConfig);
-
-  const { saveFilters } = useSavedFiltersApi();
+  const { saving, saveFilter } = useSaveFilter(modelId);
 
   const [editPopoverVisible, setEditPopoverVisible] = useState(false);
   const [editingFilter, setEditingFilter] = useState<FilterItem | null>(null);
   const [editingIndex, setEditingIndex] = useState<number>(-1);
-  const [clickedTagIndex, setClickedTagIndex] = useState<number>(-1);
   const [form] = Form.useForm();
 
   const [saveModalVisible, setSaveModalVisible] = useState(false);
   const [saveFilterName, setSaveFilterName] = useState('');
-  const [saving, setSaving] = useState(false);
 
   // 根据 field 获取字段信息
   const getFieldInfo = (field: string): AttrFieldType | undefined => {
@@ -76,40 +69,13 @@ const FilterBar: React.FC<FilterBarProps> = ({
 
   // 根据 type 和 value 推断字段类型（用于没有 attrList 时）
   const inferFieldType = (filter: FilterItem): string => {
-    // 如果有 attrList，优先使用
-    const fieldInfo = getFieldInfo(filter.field);
-    if (fieldInfo?.attr_type) {
-      if (filter.type === 'list_any[]' && fieldInfo.attr_type === 'tag') {
-        return 'tag';
-      }
-      // 如果 type 是 list 且字段类型是 user，返回 user
-      if (filter.type === 'list[]' && fieldInfo.attr_type === 'user') {
-        return 'user';
-      }
-      // 兼容旧代码：如果 type 是 user[]，直接返回 user[]
-      if (filter.type === 'user[]') {
-        return 'user[]';
-      }
-      return fieldInfo.attr_type;
-    }
-
-    // 兼容旧代码：如果 type 是 user[]，返回 user[]
-    if (filter.type === 'user[]') {
-      return 'user[]';
-    }
-    if (filter.type.includes('int') || filter.type === 'int=') {
-      return 'int';
-    }
-    if (filter.type.includes('time') || filter.start || filter.end) {
-      return 'time';
-    }
-    if (filter.type.includes('bool') || typeof filter.value === 'boolean') {
-      return 'bool';
-    }
-    if (filter.type === 'list_any[]') {
-      return 'tag';
-    }
-    return 'str';
+    if (filter.type === 'user[]') return 'user[]';
+    const fieldType = getFieldInfo(filter.field)?.attr_type;
+    if (fieldType) return fieldType;
+    if (filter.type.includes('int')) return 'int';
+    if (filter.type.includes('time') || filter.start || filter.end) return 'time';
+    if (filter.type.includes('bool') || typeof filter.value === 'boolean') return 'bool';
+    return filter.type === 'list_any[]' ? 'tag' : 'str';
   };
 
   // 格式化筛选条件的显示文本（用于标签显示）
@@ -175,7 +141,6 @@ const FilterBar: React.FC<FilterBarProps> = ({
   const handleTagClick = (filter: FilterItem, index: number) => {
     setEditingFilter({ ...filter });
     setEditingIndex(index);
-    setClickedTagIndex(index);
     setEditPopoverVisible(true);
 
     // 根据类型设置表单初始值
@@ -342,34 +307,15 @@ const FilterBar: React.FC<FilterBarProps> = ({
   };
 
   const handleSaveFilter = async () => {
-    if (!saveFilterName.trim()) {
-      message.warning(t('FilterBar.filterNameRequired'));
-      return;
-    }
-    setSaving(true);
-    try {
-      const allSavedFilters = (userConfigs.cmdb_saved_filters || {}) as SavedFiltersConfigValue;
-      const currentFilters = allSavedFilters[modelId] || [];
-      const newItem: SavedFilterItem = {
-        id: `${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
-        name: saveFilterName.trim(),
-        filters: queryList,
-        advanced_filter: advancedFilter,
-      };
-      const updatedFilters = [...currentFilters, newItem];
-      const updatedAllFilters: SavedFiltersConfigValue = { ...allSavedFilters, [modelId]: updatedFilters };
-      const isNew = !userConfigs.cmdb_saved_filters;
-
-      await saveFilters(SAVED_FILTERS_CONFIG_KEY, updatedAllFilters, isNew);
-      updateUserConfig(SAVED_FILTERS_CONFIG_KEY, updatedAllFilters);
-
-      message.success(t('FilterBar.saveSuccess'));
+    const saved = await saveFilter(saveFilterName, (name) => ({
+      id: `${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
+      name,
+      filters: queryList,
+      advanced_filter: advancedFilter,
+    }));
+    if (saved) {
       setSaveModalVisible(false);
       setSaveFilterName('');
-    } catch {
-      message.error(t('FilterBar.saveFailed'));
-    } finally {
-      setSaving(false);
     }
   };
 
@@ -408,46 +354,23 @@ const FilterBar: React.FC<FilterBarProps> = ({
     // 根据字段类型渲染不同的输入组件：字符串、数字、布尔值、日期
     switch (fieldType) {
       case 'user[]':
+      case 'user':
         return (
           <Form.Item name="value" rules={[{ required: true, message: t('FilterBar.pleaseSelectUser') }]}>
-            {/* 筛选项中，用户字段为多选 */}
             <Select
               mode="multiple"
               placeholder={t('FilterBar.pleaseSelectUser')}
               allowClear
               showSearch
               className="w-full"
-              filterOption={(input, opt: any) => {
-                if (typeof opt?.children?.props?.text === 'string') {
-                  return opt?.children?.props?.text
-                    ?.toLowerCase()
-                    .includes(input.toLowerCase());
-                }
-                return true;
-              }}
+              // 旧 user[] 条件保留完整候选列表，其余条件按 Select 默认规则筛选。
+              filterOption={fieldType === 'user[]' ? false : undefined}
             >
               {userList.map((user) => (
                 <Select.Option key={user.id} value={user.id}>
-                  {/* 筛选项的修改弹窗，显示用户名和显示名 */}
                   {user.display_name}({user.username})
                 </Select.Option>
               ))}
-            </Select>
-          </Form.Item>
-        );
-      case 'user':
-        return (
-          <Form.Item name="value" rules={[{ required: true, message: t('FilterBar.pleaseSelectUser') }]}>
-            <Select mode="multiple" placeholder={t('FilterBar.pleaseSelectUser')} allowClear showSearch className="w-full">
-              {userList.map((user) => {
-                // 筛选项的修改弹窗
-                return (
-                  <Select.Option key={user.id} value={user.id}>
-                    {/* 筛选项的修改弹窗 */}
-                    {user.display_name}({user.username})
-                  </Select.Option>
-                )
-              })}
             </Select>
           </Form.Item>
         );
@@ -559,7 +482,7 @@ const FilterBar: React.FC<FilterBarProps> = ({
               {queryList.map((filter, index) => (
                 <Popover
                   key={`${filter.field}-${index}`}
-                  open={editPopoverVisible && clickedTagIndex === index}
+                  open={editPopoverVisible && editingIndex === index}
                   trigger="click"
                   placement="bottomLeft"
                   content={

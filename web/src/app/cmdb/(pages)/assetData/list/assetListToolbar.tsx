@@ -22,7 +22,8 @@ import {
 } from './assetToolbarFit';
 import RelationQuickFilters from './relationQuickFilters';
 import type { QuickFilterSlot, RelationFilter } from './relationQuickFilter';
-import SearchFilter, { SavedFiltersMenu, useSavedFilterItems } from './searchFilter';
+import SearchFilter from './searchFilter';
+import { SavedFiltersMenu, useSavedFilterItems } from './savedFilters';
 
 export interface AssetListToolbarProps {
   flushBottom: boolean;
