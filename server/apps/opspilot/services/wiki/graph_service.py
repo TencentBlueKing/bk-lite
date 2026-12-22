@@ -7,7 +7,6 @@ build_graph 以"连通分量"作为粗粒度聚类;analyze_graph 用 **4 信号�
 import re
 from collections import defaultdict
 from dataclasses import dataclass
-from itertools import combinations
 
 from apps.opspilot.models import PageEvidence
 from apps.opspilot.services.wiki.active_generation_query_service import (
@@ -18,7 +17,7 @@ from apps.opspilot.services.wiki.active_generation_query_service import (
     page_snapshot,
     relation_queryset,
 )
-from apps.opspilot.services.wiki.relation_service import LINK_RE, normalize_wikilink_key
+from apps.opspilot.services.wiki.relation_service import LINK_RE, normalize_wikilink_key, shared_page_pairs
 from apps.opspilot.services.wiki.title_service import canonical_title
 
 # 4 信号关联度权重(共享资料 / 共享标签 / 正文引用 / 同类型)。
@@ -433,14 +432,9 @@ def _shared_significant_words(title_a, title_b):
 
 
 def _add_shared_signals(signals, name, memberships):
-    """同一资料或标签内按页面去重，只在组内配对。"""
-    groups = defaultdict(set)
-    for page_id, value in memberships:
-        groups[value].add(page_id)
-    for group in groups.values():
-        for pair in combinations(sorted(group), 2):
-            edge = signals[pair]
-            edge[name] = edge.get(name, 0) + 1
+    for pair, _ in shared_page_pairs(memberships):
+        edge = signals[pair]
+        edge[name] = edge.get(name, 0) + 1
 
 
 def _analysis_edges(knowledge_base, scope, by_id):

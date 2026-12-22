@@ -138,3 +138,37 @@ def test_copying_snapshot_twice_respects_candidate_edits_only_for_incremental_cl
     assert source.relations.get().weight == 2.5
     assert candidate.page_members.get(page=first).page_display_snapshot["title"] == (first.title if rollback else "临时编辑")
     assert candidate.relations.get().weight == (2.5 if rollback else 4.5)
+
+
+def test_candidate_relations_combine_pending_sources_without_changing_active_graph(wiki_factory):
+    from apps.opspilot.models import PageEvidence
+    from apps.opspilot.services.wiki.generation_relation_service import rebuild_generation_relations
+
+    kb = wiki_factory.bootstrapped_knowledge_base()
+    target = wiki_factory.page(knowledge_base=kb, title="target")
+    source = wiki_factory.page(knowledge_base=kb, title="source", body="[[target]] [[target]] [[lost]]")
+    kb.refresh_from_db()
+    first, second, removed = [wiki_factory.material(knowledge_base=kb) for _ in range(3)]
+    for page in [source, target]:
+        PageEvidence.objects.create(page=page, material=removed)
+    PageEvidence.objects.create(page=target, material=second)
+    active_edges = list(kb.active_generation.relations.values_list("pk", flat=True))
+    candidate = begin_generation(
+        knowledge_base=kb,
+        kind="governance",
+        base_generation_id=kb.active_generation_id,
+        structure_revision_id=kb.active_structure_revision_id,
+        pipeline_version="test-relations",
+    )
+    clone_base_snapshot(candidate.pk)
+    result = rebuild_generation_relations(
+        candidate.pk,
+        pending_material_ids_by_page={source.id: [second.id, first.id], target.id: [first.id, second.id, second.id]},
+        replace_material_ids_for_pages=[source.id],
+    )
+    assert result["issues"] == [{"code": "broken_relation", "from_page_id": source.id, "target": "lost", "candidate_page_ids": []}]
+    assert list(candidate.relations.order_by("id").values_list("from_page_id", "to_page_id", "relation_type", "weight", "via_material_id")) == [
+        (target.id, source.id, "shared_source", 2.0, first.id),
+        (source.id, target.id, "reference", 1.0, None),
+    ]
+    assert list(kb.active_generation.relations.values_list("pk", flat=True)) == active_edges
