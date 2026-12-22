@@ -30,6 +30,14 @@ SUPPORTED_FILE_EXTENSIONS = (
 )
 
 
+def convert_bytes(parser, data: bytes, suffix: str, *, vision_client=None, vision_model=None) -> str:
+    """Give MarkItDown a closed, reopenable file and always clean up after conversion."""
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete_on_close=False) as tmp:
+        tmp.write(data)
+        tmp.close()
+        return parser._convert(tmp.name, vision_client=vision_client, vision_model=vision_model)
+
+
 class MarkItDownParser:
     """Default Wiki parser backed by Microsoft MarkItDown."""
 
@@ -37,15 +45,7 @@ class MarkItDownParser:
         if not data:
             return ""
         suffix = os.path.splitext(filename or "")[1] or ".bin"
-        tmp_path = None
-        try:
-            with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-                tmp.write(data)
-                tmp_path = tmp.name
-            return self._convert(tmp_path, vision_client=vision_client, vision_model=vision_model)
-        finally:
-            if tmp_path and os.path.exists(tmp_path):
-                os.unlink(tmp_path)
+        return convert_bytes(self, data, suffix, vision_client=vision_client, vision_model=vision_model)
 
     def parse_text(self, text: str, *, filename: str = "raw.txt") -> str:
         if not (text or "").strip():
