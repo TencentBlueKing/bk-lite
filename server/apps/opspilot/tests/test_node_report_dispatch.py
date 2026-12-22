@@ -41,7 +41,7 @@ def test_emit_report_event_returns_none_when_capability_not_declared():
     node = _make_node(skill_capabilities=[])  # 空
 
     parsed = {"cluster_name": "x", "issues_detail": [{"severity": "high", "issue": "y", "count": 1, "workloads": []}]}
-    with patch("langchain_core.callbacks.dispatch_custom_event") as mock_dispatch:
+    with patch("apps.opspilot.metis.llm.chain.node.dispatch_custom_event") as mock_dispatch:
         result = node._emit_report_event("config_analysis_report", parsed)
 
     assert result is None
@@ -55,7 +55,7 @@ def test_emit_report_event_dispatches_with_capability_name_as_event():
         "cluster_name": "Kubernetes - 1",
         "issues_detail": [{"severity": "high", "issue": "未配置存活探针", "count": 7, "workloads": ["admin-panel"]}],
     }
-    with patch("langchain_core.callbacks.dispatch_custom_event") as mock_dispatch:
+    with patch("apps.opspilot.metis.llm.chain.node.dispatch_custom_event") as mock_dispatch:
         result = node._emit_report_event("config_analysis_report", parsed)
 
     assert result is not None
@@ -78,7 +78,7 @@ def test_emit_report_event_uses_execution_id_as_stable_report_id():
         "issues_detail": [{"severity": "high", "issue": "未配置存活探针", "count": 1, "workloads": ["api"]}],
     }
 
-    with patch("langchain_core.callbacks.dispatch_custom_event") as mock_dispatch:
+    with patch("apps.opspilot.metis.llm.chain.node.dispatch_custom_event") as mock_dispatch:
         result = node._emit_report_event("config_analysis_report", parsed)
 
     assert result == "config_analysis_report_exec-stable"
@@ -131,7 +131,7 @@ def test_emit_report_event_skips_when_renderer_returns_none():
     node = _make_node(skill_capabilities=["config_analysis_report"])
     parsed = {"cluster_name": "x"}  # 没 issues_detail
 
-    with patch("langchain_core.callbacks.dispatch_custom_event") as mock_dispatch:
+    with patch("apps.opspilot.metis.llm.chain.node.dispatch_custom_event") as mock_dispatch:
         result = node._emit_report_event("config_analysis_report", parsed)
 
     assert result is None
@@ -152,7 +152,7 @@ def test_emit_report_event_dispatches_repair_diff_with_items_list():
             "after_yaml": "x: 2",
         }
     ]
-    with patch("langchain_core.callbacks.dispatch_custom_event") as mock_dispatch:
+    with patch("apps.opspilot.metis.llm.chain.node.dispatch_custom_event") as mock_dispatch:
         result = node._emit_report_event("repair_diff_report", items)
 
     assert result is not None
@@ -167,7 +167,7 @@ def test_emit_report_event_dispatches_repair_diff_with_items_list():
 def test_emit_report_event_skips_unknown_capability_even_if_declared():
     """skill 包声明了一个不存在的 capability(不在 RENDERER_REGISTRY 里)→ 静默跳过。"""
     node = _make_node(skill_capabilities=["future_capability_not_yet_built"])
-    with patch("langchain_core.callbacks.dispatch_custom_event") as mock_dispatch:
+    with patch("apps.opspilot.metis.llm.chain.node.dispatch_custom_event") as mock_dispatch:
         result = node._emit_report_event("future_capability_not_yet_built", {"x": 1})
 
     assert result is None
@@ -194,7 +194,7 @@ def test_dispatch_isolates_two_capabilities():
         }
     ]
 
-    with patch("langchain_core.callbacks.dispatch_custom_event") as mock_dispatch:
+    with patch("apps.opspilot.metis.llm.chain.node.dispatch_custom_event") as mock_dispatch:
         r1 = node._emit_report_event("config_analysis_report", parsed_analysis)
         r2 = node._emit_report_event("repair_diff_report", items_diff)
 
@@ -906,7 +906,7 @@ def test_post_process_tool_results_dispatches_mapped_tool():
         tool_call_id="call-1",
     )
 
-    with patch("langchain_core.callbacks.dispatch_custom_event") as mock_dispatch:
+    with patch("apps.opspilot.metis.llm.chain.node.dispatch_custom_event") as mock_dispatch:
         node._post_process_tool_results([tool_message])
 
     assert mock_dispatch.call_count == 1
@@ -929,7 +929,7 @@ def test_post_process_tool_results_does_not_emit_immediate_report_twice():
         tool_call_id="call-immediate",
     )
 
-    with patch("langchain_core.callbacks.dispatch_custom_event") as dispatch:
+    with patch("apps.opspilot.metis.llm.chain.node.dispatch_custom_event") as dispatch:
         node._post_process_tool_results([tool_message])
 
     dispatch.assert_not_called()
@@ -946,7 +946,7 @@ def test_post_process_tool_results_skips_unmapped_tool():
         tool_call_id="call-1",
     )
 
-    with patch("langchain_core.callbacks.dispatch_custom_event") as mock_dispatch:
+    with patch("apps.opspilot.metis.llm.chain.node.dispatch_custom_event") as mock_dispatch:
         node._post_process_tool_results([tool_message])
 
     mock_dispatch.assert_not_called()
@@ -963,7 +963,7 @@ def test_post_process_tool_results_handles_invalid_json():
         tool_call_id="call-1",
     )
 
-    with patch("langchain_core.callbacks.dispatch_custom_event") as mock_dispatch:
+    with patch("apps.opspilot.metis.llm.chain.node.dispatch_custom_event") as mock_dispatch:
         # 不应抛异常
         node._post_process_tool_results([tool_message])
 
@@ -981,7 +981,7 @@ def test_post_process_tool_results_skips_when_capability_not_declared():
         tool_call_id="call-1",
     )
 
-    with patch("langchain_core.callbacks.dispatch_custom_event") as mock_dispatch:
+    with patch("apps.opspilot.metis.llm.chain.node.dispatch_custom_event") as mock_dispatch:
         node._post_process_tool_results([tool_message])
 
     # renderer 返 None(因为 should_emit_config_analysis_report 失败)或 emit 跳过
@@ -994,7 +994,7 @@ def test_post_process_tool_results_iterates_only_tool_messages():
 
     node = _make_node(skill_capabilities=["config_analysis_report"])
 
-    with patch("langchain_core.callbacks.dispatch_custom_event") as mock_dispatch:
+    with patch("apps.opspilot.metis.llm.chain.node.dispatch_custom_event") as mock_dispatch:
         node._post_process_tool_results(
             [
                 HumanMessage(content="hi"),
@@ -1025,7 +1025,7 @@ def test_post_process_tool_results_coalesces_multiple_calls_into_one_card():
             )
         )
 
-    with patch("langchain_core.callbacks.dispatch_custom_event") as mock_dispatch:
+    with patch("apps.opspilot.metis.llm.chain.node.dispatch_custom_event") as mock_dispatch:
         node._post_process_tool_results(tool_messages)
 
     # 关键断言:7 次调用,只 emit 1 张卡
@@ -1058,7 +1058,7 @@ def test_post_process_tool_results_waits_for_user_choice_before_repair_diff():
         tool_call_id="call-1",
     )
 
-    with patch("langchain_core.callbacks.dispatch_custom_event") as mock_dispatch:
+    with patch("apps.opspilot.metis.llm.chain.node.dispatch_custom_event") as mock_dispatch:
         node._post_process_tool_results([tool_message], skill_id=42)
 
     assert mock_dispatch.call_count == 1

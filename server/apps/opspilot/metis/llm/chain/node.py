@@ -1114,6 +1114,25 @@ class ToolsNodes(
             execution_id = getattr(getattr(self, "_extra_config", None), "execution_id", None)
         return f"{capability}_{execution_id}" if execution_id else None
 
+    def _report_package_context(self):
+        extra = getattr(self, "_extra_config", None)
+        matched = list(getattr(extra, "matched_skill_packages", None) or []) if extra else []
+        return matched[0] if matched else {}
+
+    def _render_report_payload(self, capability: str, parsed: Any, config: RunnableConfig) -> Optional[dict]:
+        if not self._has_report_capability(capability):
+            return None
+        renderer = get_renderer(capability)
+        if renderer is None:
+            return None
+        payload = renderer(parsed, self._report_package_context())
+        if not payload:
+            return None
+        stable_id = self._stable_report_id(capability, config)
+        if stable_id:
+            payload["report_id"] = stable_id
+        return payload
+
     def _emit_report_event(
         self,
         capability: str,
@@ -1137,22 +1156,9 @@ class ToolsNodes(
         返回生成的 report_id(payload 上的)以便调用方引用,失败返回 None。
         事件名 = capability 名,前后端/技能包能力名三者一致。
         """
-        if not self._has_report_capability(capability):
+        payload = self._render_report_payload(capability, parsed, config)
+        if payload is None:
             return None
-        renderer = get_renderer(capability)
-        if renderer is None:
-            return None
-        # package 上下文:matched_skill_packages 的第一个(若存在),渲染器用它做
-        # cluster_name 兜底;主数据来源仍是 parsed 里的 cluster_name/title。
-        ec = getattr(self, "_extra_config", None)
-        matched = list(getattr(ec, "matched_skill_packages", None) or []) if ec else []
-        package_ctx = matched[0] if matched else {}
-        payload = renderer(parsed, package_ctx)
-        if not payload:
-            return None
-        stable_report_id = self._stable_report_id(capability, config)
-        if stable_report_id:
-            payload["report_id"] = stable_report_id
         if event_dispatcher is not None:
             # async 路径:deep_wrapper_node 传入的 adispatch_custom_event 回调。
             # 已有 running loop 时不能 fire-and-forget：包装节点可能立刻返回，
@@ -1200,20 +1206,9 @@ class ToolsNodes(
         config: RunnableConfig,
     ) -> Optional[str]:
         """在异步 Runnable 工具内部派发报告事件，保留父 run 上下文。"""
-        if not self._has_report_capability(capability):
+        payload = self._render_report_payload(capability, parsed, config)
+        if payload is None:
             return None
-        renderer = get_renderer(capability)
-        if renderer is None:
-            return None
-        ec = getattr(self, "_extra_config", None)
-        matched = list(getattr(ec, "matched_skill_packages", None) or []) if ec else []
-        payload = renderer(parsed, matched[0] if matched else {})
-        if not payload:
-            return None
-        stable_report_id = self._stable_report_id(capability, config)
-        if stable_report_id:
-            payload["report_id"] = stable_report_id
-
         from langchain_core.callbacks import adispatch_custom_event
 
         await adispatch_custom_event(capability, payload, config=config)
@@ -3147,6 +3142,34 @@ class ToolsNodes(
 
             if attachments:
                 final_system_prompt += "\n" + ATTACHMENT_README
+
+            async def _explain_tool_failure(error: Exception):
+                """上游故障由各分支提前处理，普通执行失败才请求模型解释。"""
+                try:
+                    prompt = HumanMessage(content=tool_graph_failure_user_prompt(error))
+                    messages = await self._prepare_messages_for_llm(original_messages + [prompt], graph_request)
+                    with isolated_child_callback_context():
+                        reply = await llm.ainvoke(messages, config={**config, "callbacks": nested_callbacks})
+                    text = str(getattr(reply, "content", "") or "").strip()
+                    return {"messages": [AIMessage(content=text or tool_graph_failure_plain_text(error))]}
+                except Exception:
+                    return {"messages": [AIMessage(content=tool_graph_failure_plain_text(error))]}
+
+            async def _finish_response(new_messages, final_messages, collected=None):
+                if not new_messages:
+                    return {"messages": [AIMessage(content="DeepAgent 未产生新的响应")]}
+
+                async def emit(capability: str, payload: dict):
+                    await adispatch_custom_event(capability, payload, config=config)
+
+                # 只派发本轮新增报告。先等待卡片完成，再推进修复状态机。
+                self._post_process_tool_results(new_messages, skill_id=getattr(graph_request, "skill_id", None), event_dispatcher=emit)
+                await self._aflush_pending_report_emits()
+                # 分步执行会压缩历史，修复流程仍需看到每步未过滤的工具结果。
+                history = list(original_messages) + list(collected) if collected else final_messages
+                await self._run_pending_k8s_repair_workflow(history, config, output_messages=collected if collected else new_messages)
+                return {"messages": new_messages}
+
             # 紧急关闭：回退全量 Schema + 单次 DeepAgent 调用
             if not is_progressive_tools_enabled() and not target_operation:
                 backend, skill_sources, sandbox_dir = await asyncio.to_thread(
@@ -3174,8 +3197,7 @@ class ToolsNodes(
                     interrupt_on=interrupt_on,
                 )
                 deep_agent = create_deep_agent(**agent_kwargs)
-                ec = getattr(self, "_extra_config", None)
-                matched_packages = list(getattr(ec, "matched_skill_packages", None) or []) if ec else []
+                report_context = self._report_package_context()
                 deep_config = {
                     **config,
                     "recursion_limit": 100,
@@ -3183,7 +3205,7 @@ class ToolsNodes(
                     "configurable": {
                         **config.get("configurable", {}),
                         "enabled_report_capabilities": sorted(self._enabled_report_capabilities()),
-                        "report_package_context": matched_packages[0] if matched_packages else {},
+                        "report_package_context": report_context,
                         "attachment_versioning": True,
                         "prior_attachment_filenames": prior_attachment_filenames,
                         "attachment_run_token": attachment_run_token,
@@ -3201,23 +3223,7 @@ class ToolsNodes(
                 except Exception as _await_exc:
                     if is_llm_upstream_error(_await_exc):
                         return _llm_upstream_failure_result(_await_exc, failed_stage="legacy_deepagent")
-                    try:
-                        err_prompt = tool_graph_failure_user_prompt(_await_exc)
-                        fallback_messages = await self._prepare_messages_for_llm(
-                            original_messages + [HumanMessage(content=err_prompt)],
-                            graph_request,
-                        )
-                        with isolated_child_callback_context():
-                            fallback_response = await llm.ainvoke(
-                                fallback_messages,
-                                config={**config, "callbacks": nested_callbacks},
-                            )
-                        fallback_text = str(getattr(fallback_response, "content", "") or "").strip()
-                        if not fallback_text:
-                            fallback_text = tool_graph_failure_plain_text(_await_exc)
-                        return {"messages": [AIMessage(content=fallback_text)]}
-                    except Exception:
-                        return {"messages": [AIMessage(content=tool_graph_failure_plain_text(_await_exc))]}
+                    return await _explain_tool_failure(_await_exc)
                 finally:
                     if sandbox_dir:
                         await self._publish_ppt_master_export(graph_request, prior_attachment_filenames, config, sandbox=python_sandbox)
@@ -3227,27 +3233,7 @@ class ToolsNodes(
                 if not final_messages:
                     return {"messages": [AIMessage(content="DeepAgent 未返回任何消息")]}
                 new_messages = final_messages[len(deep_input_messages) :]
-                if not new_messages:
-                    return {"messages": [AIMessage(content="DeepAgent 未产生新的响应")]}
-                try:
-
-                    async def _emit_via_async_config_legacy(capability: str, payload: dict):
-                        await adispatch_custom_event(capability, payload, config=config)
-
-                    self._post_process_tool_results(
-                        new_messages,
-                        skill_id=getattr(graph_request, "skill_id", None),
-                        event_dispatcher=_emit_via_async_config_legacy,
-                    )
-                    await self._aflush_pending_report_emits()
-                    await self._run_pending_k8s_repair_workflow(
-                        final_messages,
-                        config,
-                        output_messages=new_messages,
-                    )
-                except Exception:
-                    raise
-                return {"messages": new_messages}
+                return await _finish_response(new_messages, final_messages)
 
             planner_llm = self.get_llm_client(
                 graph_request,
@@ -3505,8 +3491,7 @@ class ToolsNodes(
                     deep_agent = _build_deep_agent()
 
             # DeepAgent 返回 CompiledStateGraph；提高递归限制以容纳复杂任务
-            ec = getattr(self, "_extra_config", None)
-            matched_packages = list(getattr(ec, "matched_skill_packages", None) or []) if ec else []
+            report_context = self._report_package_context()
             resumed_resource_summary = ""
             if pending_question:
                 for message in reversed(original_messages):
@@ -3526,7 +3511,7 @@ class ToolsNodes(
                     "_opspilot_require_job_target_choice": can_ask and not (replay or revise_job),
                     "_opspilot_recover_reference": can_ask and not (replay or revise_job),
                     "enabled_report_capabilities": sorted(self._enabled_report_capabilities()),
-                    "report_package_context": matched_packages[0] if matched_packages else {},
+                    "report_package_context": report_context,
                     DECLARED_CMDB_MODEL_KEY: extract_declared_cmdb_model(planning_question) or "",
                     "attachment_versioning": True,
                     "prior_attachment_filenames": prior_attachment_filenames,
@@ -4745,23 +4730,7 @@ class ToolsNodes(
                             )
                         ]
                     }
-                try:
-                    err_prompt = tool_graph_failure_user_prompt(_await_exc)
-                    fallback_messages = await self._prepare_messages_for_llm(
-                        original_messages + [HumanMessage(content=err_prompt)],
-                        graph_request,
-                    )
-                    with isolated_child_callback_context():
-                        fallback_response = await llm.ainvoke(
-                            fallback_messages,
-                            config={**config, "callbacks": nested_callbacks},
-                        )
-                    fallback_text = str(getattr(fallback_response, "content", "") or "").strip()
-                    if not fallback_text:
-                        fallback_text = tool_graph_failure_plain_text(_await_exc)
-                    return {"messages": [AIMessage(content=fallback_text)]}
-                except Exception:
-                    return {"messages": [AIMessage(content=tool_graph_failure_plain_text(_await_exc))]}
+                return await _explain_tool_failure(_await_exc)
             finally:
                 if not str((getattr(graph_request, "extra_config", None) or {}).get(PLANNED_FINAL_TEXT_KEY) or "").strip():
                     self._set_hide_planned_step_text(graph_request, False)
@@ -4802,45 +4771,7 @@ class ToolsNodes(
                     if not (isinstance(message, HumanMessage) and message.additional_kwargs.get("opspilot_planned_execution"))
                 ]
 
-            if not new_messages:
-                return {"messages": [AIMessage(content="DeepAgent 未产生新的响应")]}
-
-            # 后处理:扫新消息里的 ToolMessage,按 TOOL_RESULT_TO_CAPABILITY 触发
-            # report 渲染。这样普通工具(LLM 不需要显式调 Pydantic tool)也能
-            # 自动产出结构化报告事件。前端保留模型正文，并按事件到达顺序
-            # 追加结构化卡片；同一执行内复用 report_id，避免重复卡片。
-            # 深 agent 异步包装节点不在 langchain runnable 回调树里,直接调
-            # `dispatch_custom_event` 会因缺 parent run id 静默失败,所以走
-            # `adispatch_custom_event` 并把 `config` 传进去,让事件能正确 emit。
-            try:
-
-                async def _emit_via_async_config(capability: str, payload: dict):
-                    await adispatch_custom_event(capability, payload, config=config)
-
-                self._post_process_tool_results(
-                    new_messages,
-                    skill_id=getattr(graph_request, "skill_id", None),
-                    event_dispatcher=_emit_via_async_config,
-                )
-                await self._aflush_pending_report_emits()
-                # 报告后处理只看本轮新增消息，避免重复派发。
-                # 修复状态机必须能看到 analyze ToolMessage：分步执行会在步间把
-                # agent_state 压成摘要，final_messages 往往已丢失分析结果；
-                # 此时应使用 original + collected_output（含各步工具结果）。
-                # 非分步路径 collected 为空，仍回退到 final_messages（含完整历史）。
-                repair_history = list(original_messages) + list(collected_output_messages) if collected_output_messages else final_messages
-                await self._run_pending_k8s_repair_workflow(
-                    repair_history,
-                    config,
-                    output_messages=collected_output_messages if collected_output_messages else new_messages,
-                )
-            except Exception:
-                # PPR 失败时 re-raise,让上层 langgraph 走正常 ERROR 处理路径
-                raise
-
-            # 直接返回新消息列表，让 agui_stream 逐个处理
-            # 这样可以实时发送：工具调用 -> 工具结果 -> 最终响应
-            return {"messages": new_messages}
+            return await _finish_response(new_messages, final_messages, collected_output_messages)
 
         _deep_impl = deep_wrapper_node
 
