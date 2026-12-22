@@ -876,6 +876,28 @@ def build_planned_step_end_payload(
     return payload
 
 
+async def _planned_ppt_export_status(workspace, sandbox, reminders: int) -> str:
+    """首轮未满三页先提醒补页。第二轮有页面就尝试导出，最后一轮必须结算。"""
+    exported, page_count = await asyncio.to_thread(inspect_ppt_run, workspace, sandbox=sandbox)
+    if exported:
+        return "exported"
+    if page_count < 3 and reminders == 0:
+        return "pages_insufficient"
+    if page_count == 0 and reminders < 2:
+        return "pages_missing"
+    return await asyncio.to_thread(settle_ppt_export, workspace, sandbox=sandbox)
+
+
+def _ppt_retry_hint(status: str) -> str:
+    if status == "compile_failed":
+        return "页面 SVG 还不能导出。不要 ls，不要 python -c，不要 --help。用 write_file 重写无法解析的页面，写完就停止。"
+    reason = "还没有足够的页面。" if status == "pages_insufficient" else "还没有可导出的页面。"
+    return (
+        f"{reason}不要读说明，不要列大纲，不要 ls，不要 python -c，不要 --help，不要 init。"
+        "立刻用 write_file 把每一页 SVG 写到 /ppt-workspace/projects/<工程名>/svg_output/。写完就停止，平台会导出 pptx。"
+    )
+
+
 def _credential_stop_tool(server_name: str, sentence: str) -> StructuredTool:
     safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in server_name).strip("_") or "tool"
 
@@ -3275,6 +3297,9 @@ class ToolsNodes(
                     additional_kwargs={"opspilot_planned_execution": True},
                 )
 
+            def _with_step_hint(state, hint: str):
+                return {**state, "messages": [*(state.get("messages") or []), _internal_message(hint)]}
+
             def _without_substitute_plan_text(messages: List[BaseMessage]) -> List[BaseMessage]:
                 return [message for message in messages if not is_substitute_plan_message(message)]
 
@@ -3526,18 +3551,15 @@ class ToolsNodes(
                     finish_rule = "只完成本步骤；取得足够证据后立即结束，不要处理后续步骤。"
                     if ppt_authoring:
                         finish_rule = "本步只有写出 svg_output 里的页面才算完成。禁止只回复大纲或说即将开始。写完就停止，平台会导出 pptx。"
-                    step_message = _internal_message(
+                    step_payload = _with_step_hint(
+                        agent_state,
                         f"执行计划当前步骤：{step.objective}\n"
                         f"本步骤计划工具：{', '.join(step.tools) or '无'}。\n"
                         f"本步骤当前可见工具：{', '.join(visible_names) or '无'} "
                         f"（含文件/交互等常驻工具）。\n"
                         f"{finish_rule}"
-                        f"{step_guidance}"
+                        f"{step_guidance}",
                     )
-                    step_payload = {
-                        **agent_state,
-                        "messages": list(agent_state.get("messages") or []) + [step_message],
-                    }
                     step_finished = False
                     replanned = False
 
@@ -3582,10 +3604,7 @@ class ToolsNodes(
                         if result is not None:
                             agent_state = result
                         hint = MISSING_PARAMS_CHOICE_HINT if can_ask else auto_instruction
-                        step_payload = {
-                            **agent_state,
-                            "messages": list(agent_state.get("messages") or []) + [_internal_message(hint)],
-                        }
+                        step_payload = _with_step_hint(agent_state, hint)
 
                     async def _plan_after_result(candidates, failure: str = ""):
                         nonlocal target_operation
@@ -3736,18 +3755,13 @@ class ToolsNodes(
                                 ppt_recursion_nudged = True
                                 deep_config["recursion_limit"] = PPT_AUTHORING_RECURSION_LIMIT
                                 logger.warning("ppt-master 步骤达到递归上限，改为直接导出已有页面")
-                                step_payload = {
-                                    **step_payload,
-                                    "messages": list(step_payload.get("messages") or [])
-                                    + [
-                                        _internal_message(
-                                            "递归上限到了。不要重写页面，不要运行 attribution_guard.py，不要 project_manager init，"
-                                            "不要 ls，不要 python -c，不要 text_measure，不要 svg_quality_checker。"
-                                            "svg_output 里已有的 SVG 就是成稿。只执行一次 "
-                                            "python /skills/ppt-master/scripts/svg_to_pptx.py projects/<工程名> --quick-generate。"
-                                        )
-                                    ],
-                                }
+                                step_payload = _with_step_hint(
+                                    step_payload,
+                                    "递归上限到了。不要重写页面，不要运行 attribution_guard.py，不要 project_manager init，"
+                                    "不要 ls，不要 python -c，不要 text_measure，不要 svg_quality_checker。"
+                                    "svg_output 里已有的 SVG 就是成稿。只执行一次 "
+                                    "python /skills/ppt-master/scripts/svg_to_pptx.py projects/<工程名> --quick-generate。",
+                                )
                                 continue
                             # 上下文溢出：不带着全量工具目录重规划，但压缩上下文后继续后续步骤。
                             if is_context_size_error(step_exc):
@@ -3772,10 +3786,7 @@ class ToolsNodes(
                             if not rewrite_nudged:
                                 rewrite_nudged = True
                                 agent_state = step_result
-                                step_payload = {
-                                    **agent_state,
-                                    "messages": list(agent_state.get("messages") or []) + [_internal_message(skill_package_rewrite_nudge())],
-                                }
+                                step_payload = _with_step_hint(agent_state, skill_package_rewrite_nudge())
                                 continue
                             rewrite_blocked = True
                             step_messages = [*step_messages, AIMessage(content=skill_package_rewrite_notice())]
@@ -3886,50 +3897,13 @@ class ToolsNodes(
                             await _handle_missing_params(step, step_messages, result=step_result)
                             continue
                         if ppt_authoring and ppt_run is not None:
-                            exported, page_count = await asyncio.to_thread(inspect_ppt_run, ppt_run, sandbox=python_sandbox)
-                            if exported:
-                                setattr(graph_request, "_ppt_export_ready", True)
-                            elif page_count < 3 and ppt_write_nudged < 1:
-                                ppt_write_nudged += 1
-                                nudge = (
-                                    "还没有足够的页面。不要读说明，不要列大纲，不要 ls，不要 python -c，不要 --help，不要 init。"
-                                    "立刻用 write_file 把每一页 SVG 写到 /ppt-workspace/projects/<工程名>/svg_output/。写完就停止，平台会导出 pptx。"
-                                )
-                                agent_state = step_result
-                                step_payload = {
-                                    **agent_state,
-                                    "messages": list(agent_state.get("messages") or []) + [_internal_message(nudge)],
-                                }
-                                continue
-                            elif page_count == 0 and ppt_write_nudged < 2:
-                                ppt_write_nudged += 1
-                                nudge = (
-                                    "还没有可导出的页面。不要读说明，不要列大纲，不要 ls，不要 python -c，不要 --help，不要 init。"
-                                    "立刻用 write_file 把每一页 SVG 写到 /ppt-workspace/projects/<工程名>/svg_output/。写完就停止，平台会导出 pptx。"
-                                )
-                                agent_state = step_result
-                                step_payload = {
-                                    **agent_state,
-                                    "messages": list(agent_state.get("messages") or []) + [_internal_message(nudge)],
-                                }
-                                continue
-                            export_status = "exported" if exported else await asyncio.to_thread(settle_ppt_export, ppt_run, sandbox=python_sandbox)
+                            export_status = await _planned_ppt_export_status(ppt_run, python_sandbox, ppt_write_nudged)
                             if export_status == "exported":
                                 setattr(graph_request, "_ppt_export_ready", True)
                             elif ppt_write_nudged < 2:
                                 ppt_write_nudged += 1
-                                if export_status == "compile_failed":
-                                    nudge = "页面 SVG 还不能导出。不要 ls，不要 python -c，不要 --help。用 write_file 重写无法解析的页面，写完就停止。"
-                                else:
-                                    nudge = (
-                                        "还没有可导出的页面。不要读说明，不要列大纲，不要 ls，不要 python -c，不要 --help，不要 init。"
-                                        "立刻用 write_file 把每一页 SVG 写到 /ppt-workspace/projects/<工程名>/svg_output/。写完就停止，平台会导出 pptx。"
-                                    )
                                 agent_state = step_result
-                                step_payload = {
-                                    **agent_state,
-                                    "messages": list(agent_state.get("messages") or []) + [_internal_message(nudge)],
-                                }
+                                step_payload = _with_step_hint(agent_state, _ppt_retry_hint(export_status))
                                 continue
                             else:
                                 notice = "页面已经写好，但导出没有生成 pptx。" if export_status == "compile_failed" else "页面 SVG 没有写出来，所以没有导出 pptx。"
@@ -4037,30 +4011,27 @@ class ToolsNodes(
                             await _replan_remaining(failure, step_messages, latest_evidence)
                             break
 
-                        if "generate_attachment_file" in (step.tools or []) and not attachment_step_produced_file(step_messages):
-                            if not attachment_call_nudged:
-                                attachment_call_nudged = True
-                                agent_state = step_result
-                                step_payload = {
-                                    **agent_state,
-                                    "messages": list(agent_state.get("messages") or [])
-                                    + [
-                                        _internal_message(
-                                            "本步还没有生成新文件。现在调用一次 generate_attachment_file，" "已有沙箱文件时传 sandbox_path，否则把完整文档写入 content。调用成功前不要说已经生成新版本。"
-                                        )
-                                    ],
-                                }
-                                continue
-                        if USE_SKILLS_TOOL_NAME in (step.tools or []) and not tools_invoked_in_step(step_messages):
-                            if not skill_call_nudged:
-                                skill_call_nudged = True
-                                agent_state = step_result
-                                step_payload = {
-                                    **agent_state,
-                                    "messages": list(agent_state.get("messages") or [])
-                                    + [_internal_message("本步还没有调用技能。立刻用 read_file 读取目录中给出的 SKILL.md，再按正文执行。不要把工具调用写进正文。")],
-                                }
-                                continue
+                        if (
+                            not attachment_call_nudged
+                            and GENERATE_ATTACHMENT_FILE_TOOL_NAME in (step.tools or [])
+                            and not attachment_step_produced_file(step_messages)
+                        ):
+                            attachment_call_nudged = True
+                            agent_state = step_result
+                            step_payload = _with_step_hint(
+                                agent_state,
+                                "本步还没有生成新文件。现在调用一次 generate_attachment_file，"
+                                "已有沙箱文件时传 sandbox_path，否则把完整文档写入 content。调用成功前不要说已经生成新版本。",
+                            )
+                            continue
+                        if not skill_call_nudged and USE_SKILLS_TOOL_NAME in (step.tools or []) and not tools_invoked_in_step(step_messages):
+                            skill_call_nudged = True
+                            agent_state = step_result
+                            step_payload = _with_step_hint(
+                                agent_state,
+                                "本步还没有调用技能。立刻用 read_file 读取目录中给出的 SKILL.md，再按正文执行。不要把工具调用写进正文。",
+                            )
+                            continue
                         tool_results = [msg for msg in step_messages if isinstance(msg, ToolMessage)]
                         if step_receipts:
                             failed_recovery_started = None

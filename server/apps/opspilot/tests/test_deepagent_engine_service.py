@@ -871,6 +871,41 @@ class TestBuildDeepagentNodes:
         assert visible[-1] == req.extra_config["opspilot_planned_final_text"]
         assert req.extra_config["opspilot_hide_planned_step_text"] is True
 
+    @pytest.mark.parametrize(
+        ("page_count", "status", "attempts", "notice"),
+        [
+            (0, "pages_missing", 1, "页面 SVG 没有写出来，所以没有导出 pptx。"),
+            (1, "compile_failed", 2, "页面已经写好，但导出没有生成 pptx。"),
+            (3, "compile_failed", 3, "页面已经写好，但导出没有生成 pptx。"),
+        ],
+    )
+    def test_ppt_missing_pages_and_compile_retry_share_two_reminders(self, page_count, status, attempts, notice):
+        from apps.opspilot.metis.llm.chain import node as chain
+
+        node = ToolsNodes()
+        package = {"package_id": "ppt-master", "name": "ppt-master"}
+        node._extra_config = SimpleNamespace(matched_skill_packages=[package], enabled_skill_packages=[package])
+        req = _request(user_message="生成一个PPT文件", extra_config=vars(node._extra_config).copy())
+        captured = {}
+        with (
+            patch.object(ToolsNodes, "_build_knowledge_retrieve_tool", return_value=None),
+            patch.object(ToolsNodes, "_resolve_skill_packages", return_value=[package]),
+            patch.object(ToolsNodes, "_build_skill_backend_and_sources", return_value=(MagicMock(), ["/skills/"], None)),
+            patch.object(chain, "inspect_ppt_run", return_value=(False, page_count)) as inspect,
+            patch.object(chain, "settle_ppt_export", return_value=status) as settle,
+        ):
+            self._run_wrapper(
+                node,
+                req,
+                captured,
+                plan_payload={"goal": "生成演示文稿", "steps": [{"objective": "按 ppt-master 写每一页 SVG", "tools": ["__use_skills__"]}]},
+                agent_reply="页面清单",
+            )
+        assert inspect.call_count == 3
+        assert settle.call_count == attempts
+        assert req.extra_config["opspilot_planned_final_text"] == notice
+        assert len(captured["ainvoke_messages"]) == 3
+
     def test_alert_query_does_not_run_ppt_when_package_is_only_enabled(self):
         """只启用 ppt-master、这句话没有命中它时，查告警不能改成写 PPT。"""
         node = ToolsNodes()
