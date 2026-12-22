@@ -3,6 +3,9 @@ import { resolveProcessObjectId } from '@/app/monitor/dashboards/objects/host/ho
 /** 主机监控视图里「进程」伪插件页签，与真实 plugin id 区分。 */
 export const HOST_PROCESS_METRICS_TAB = '__host_process_metrics__';
 
+/** 与授权查询 `process_names` 上限一致，避免多选后指标卡直接失败。 */
+export const HOST_PROCESS_FILTER_MAX = 100;
+
 export function isHostMonitorObject(name?: string | null): boolean {
   return String(name || '').toLowerCase() === 'host';
 }

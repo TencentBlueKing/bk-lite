@@ -73,7 +73,9 @@ import {
   buildMetricCatalogLines,
   metricCatalogSections,
 } from '@/components/ai-page-context/metricCatalog';
-import { isHostMonitorObject,
+import {
+  HOST_PROCESS_FILTER_MAX,
+  isHostMonitorObject,
   isHostProcessMetricsTab,
   resolveHostProcessMetricsTarget,
   resolveProcessNameFromInstance,
@@ -673,7 +675,7 @@ const MetricViews: React.FC<ViewDetailProps> = ({
           type: 'host_process',
           host_monitor_object_id: monitorObjectId,
           host_instance_id: instanceId,
-          process_names: processFilterNames,
+          process_names: processFilterNames.slice(0, HOST_PROCESS_FILTER_MAX),
         }
         : undefined,
       source_unit: item.unit || ''
@@ -1057,7 +1059,7 @@ const MetricViews: React.FC<ViewDetailProps> = ({
   };
 
   const handleProcessFilterChange = (names: string[]) => {
-    setProcessFilterNames(names);
+    setProcessFilterNames(names.slice(0, HOST_PROCESS_FILTER_MAX));
     cancelAllRequests();
     invalidateFilteredRef.current();
     setLoadedMetricIds(new Set());
@@ -1326,6 +1328,7 @@ const MetricViews: React.FC<ViewDetailProps> = ({
       showSearch
       optionFilterProp="label"
       maxTagCount="responsive"
+      maxCount={HOST_PROCESS_FILTER_MAX}
       loading={processFilterLoading}
       placeholder={t('monitor.views.filterProcessPlaceholder')}
       value={processFilterNames}
