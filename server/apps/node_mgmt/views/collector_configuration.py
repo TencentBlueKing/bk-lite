@@ -77,7 +77,7 @@ class CollectorConfigurationViewSet(MaintainerViewSet):
                 collector_id=obj.collector_id,
                 cloud_region_id=obj.cloud_region_id,
                 is_pre=obj.is_pre,
-                operating_system=obj.collector.node_operating_system,
+                operating_system=obj.collector.node_operating_system if obj.collector_id else "",
                 nodes=[
                     {
                         "id": node.id,

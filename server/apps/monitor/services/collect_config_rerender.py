@@ -446,7 +446,11 @@ def match_process_configurations(config_obj, node_ids, collector_names, sibling_
     if not names or not nodes:
         return []
     rows = list(
-        CollectorConfiguration.objects.filter(nodes__id__in=nodes, collector__name__in=names)
+        CollectorConfiguration.objects.filter(
+            nodes__id__in=nodes,
+            collector__name__in=names,
+            collector_id__isnull=False,
+        )
         .select_related("collector")
         .distinct()
     )
@@ -773,7 +777,11 @@ def matching_process_rows(instance, collector_names=None, node_ids=None):
     if not host or not nodes:
         return []
     _host, port = _recover_endpoint(instance)
-    query = CollectorConfiguration.objects.select_related("collector").filter(nodes__id__in=nodes, env_config__icontains=host)
+    query = CollectorConfiguration.objects.select_related("collector").filter(
+        nodes__id__in=nodes,
+        env_config__icontains=host,
+        collector_id__isnull=False,
+    )
     names = [str(name).strip() for name in collector_names or [] if str(name or "").strip()]
     if names:
         query = query.filter(collector__name__in=names)
@@ -826,7 +834,9 @@ def _env_bare_value(env, name):
 
 def _configuration_target(row):
     env = row.env_config if isinstance(row.env_config, dict) else {}
-    return {"id": row.id, "env_config": env, "collector_name": row.collector.name}
+    collector = getattr(row, "collector", None)
+    collector_name = collector.name if collector is not None else ""
+    return {"id": row.id, "env_config": env, "collector_name": collector_name}
 
 
 def _collector_has_placeholders(collector_name) -> bool:

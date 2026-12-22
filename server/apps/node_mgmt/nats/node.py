@@ -4,7 +4,7 @@ from collections import defaultdict
 from datetime import timedelta
 
 from django.db import IntegrityError, connection, transaction
-from django.db.models import Count, F
+from django.db.models import Count, F, Q
 from django.utils import timezone as dj_timezone
 from rest_framework.exceptions import ValidationError as DRFValidationError
 
@@ -34,6 +34,7 @@ from apps.node_mgmt.services.cloudregion import RegionService
 from apps.node_mgmt.services.installer import InstallerService
 from apps.node_mgmt.services.node import NodeService
 from apps.node_mgmt.services.node_status_filter import ACTIVE_WINDOW_SECONDS
+from apps.node_mgmt.services.sidecar import Sidecar
 from apps.node_mgmt.services.sidecar_cache import invalidate_bulk_child_config_etags, invalidate_bulk_config_node_etags
 from apps.node_mgmt.tasks.installer import install_collector as install_collector_task
 from apps.node_mgmt.tasks.installer import install_controller as install_controller_task
@@ -95,16 +96,48 @@ class NatsService:
         required_pairs = {(config["node_id"], config["collector_name"]) for config in configs}
         node_ids = [node_id for node_id, _ in required_pairs]
         collector_names = [collector_name for _, collector_name in required_pairs]
-        existing_pairs = set(
-            CollectorConfiguration.objects.filter(nodes__id__in=node_ids, collector__name__in=collector_names)
-            .values_list("nodes__id", "collector__name")
-            .distinct()
-        )
-        missing_pairs = required_pairs - existing_pairs
+        existing_rows = NatsService._existing_parent_config_rows(node_ids, collector_names, required_pairs)
+        node_map = {}
+        if existing_rows:
+            node_map = {node.id: node for node in Node.objects.filter(id__in=node_ids).select_related("cloud_region")}
+            mismatched_names_by_node = {}
+            for row in existing_rows:
+                node = node_map.get(row["nodes__id"])
+                node_arch = getattr(node, "cpu_architecture", "") if node else ""
+                if not row["collector_id"] or not Sidecar.collector_architecture_matches_node(row["collector__cpu_architecture"], node_arch):
+                    mismatched_names_by_node.setdefault(row["nodes__id"], set()).add(row["collector__name"])
+            for node_id, names in mismatched_names_by_node.items():
+                node = node_map.get(node_id)
+                if not node:
+                    continue
+                rebind_result = Sidecar.rebind_default_parent_configs(node, collector_names=names)
+                if rebind_result["failed"]:
+                    failure = rebind_result["failed"][0]
+                    raise BaseAppException(
+                        Sidecar.architecture_mismatch_error(
+                            failure["node_id"],
+                            failure["collector_name"],
+                            failure["node_cpu_architecture"],
+                            failure["parent_collector_cpu_architecture"],
+                        )
+                    )
+            existing_rows = NatsService._existing_parent_config_rows(node_ids, collector_names, required_pairs)
+
+        existing_pairs = set()
+        existing_any_pairs = set()
+        for row in existing_rows:
+            pair = (row["nodes__id"], row["collector__name"])
+            existing_any_pairs.add(pair)
+            node = node_map.get(row["nodes__id"])
+            node_arch = getattr(node, "cpu_architecture", "") if node else ""
+            if row["collector_id"] and Sidecar.collector_architecture_matches_node(row["collector__cpu_architecture"], node_arch):
+                existing_pairs.add(pair)
+        missing_pairs = required_pairs - existing_pairs - existing_any_pairs
         if not missing_pairs:
             return
 
-        node_map = {node.id: node for node in Node.objects.filter(id__in=node_ids).select_related("cloud_region")}
+        if not node_map:
+            node_map = {node.id: node for node in Node.objects.filter(id__in=node_ids).select_related("cloud_region")}
         collectors_by_name_and_os = {}
         for collector in Collector.objects.filter(
             name__in={collector_name for _, collector_name in missing_pairs},
@@ -303,6 +336,23 @@ class NatsService:
         return x86_match or legacy_x86_match
 
     @staticmethod
+    def _existing_parent_config_rows(node_ids, collector_names, required_pairs):
+        canonical_names = [f"{collector_name}-{node_id}" for node_id, collector_name in required_pairs]
+        rows = list(
+            CollectorConfiguration.objects.filter(nodes__id__in=node_ids)
+            .filter(Q(collector__name__in=collector_names) | Q(name__in=canonical_names))
+            .values("id", "name", "nodes__id", "collector_id", "collector__name", "collector__cpu_architecture")
+            .distinct()
+        )
+        for row in rows:
+            row["collector__name"] = Sidecar.default_parent_collector_name(
+                row.get("name"),
+                row.get("nodes__id"),
+                row.get("collector__name") or "",
+            )
+        return rows
+
+    @staticmethod
     def _resolve_child_parent_config_id(base_configs: list[dict], node_id: str, collector_name: str, node_arch: str) -> str:
         exact_matches = []
         x86_matches = []
@@ -312,6 +362,8 @@ class NatsService:
 
         for item in base_configs:
             if item["nodes__id"] != node_id or item["collector__name"] != collector_name:
+                continue
+            if not item.get("collector_id"):
                 continue
 
             collector_arch = normalize_cpu_architecture(item.get("collector__cpu_architecture"))
@@ -324,6 +376,14 @@ class NatsService:
                 x86_matches.append(item["id"])
             elif item.get("collector__cpu_architecture", "") == "":
                 legacy_x86_matches.append(item["id"])
+
+        mismatched_parent_archs = []
+        for item in base_configs:
+            if item["nodes__id"] != node_id or item["collector__name"] != collector_name:
+                continue
+            if item["id"] in exact_matches or item["id"] in x86_matches or item["id"] in legacy_x86_matches:
+                continue
+            mismatched_parent_archs.append(item.get("collector__cpu_architecture") or ("none" if not item.get("collector_id") else "legacy"))
 
         if len(exact_matches) > 1:
             raise BaseAppException(
@@ -347,7 +407,14 @@ class NatsService:
             if legacy_x86_matches:
                 return legacy_x86_matches[0]
 
-        raise BaseAppException(f"Collector configuration not found for node {node_id} and collector {collector_name}")
+        raise BaseAppException(
+            Sidecar.architecture_mismatch_error(
+                node_id,
+                collector_name,
+                normalized_node_arch,
+                ",".join(mismatched_parent_archs) if mismatched_parent_archs else "none",
+            )
+        )
 
     @staticmethod
     def _encrypt_password_fields(env_config: dict) -> dict:
@@ -543,13 +610,11 @@ class NatsService:
 
         self._ensure_parent_configs_for_child_configs(configs)
 
-        base_configs = list(
-            CollectorConfiguration.objects.filter(
-                nodes__id__in=[config["node_id"] for config in configs],
-                collector__name__in=[config["collector_name"] for config in configs],
-            )
-            .values("id", "nodes__id", "collector__name", "collector__cpu_architecture")
-            .distinct()
+        required_pairs = {(config["node_id"], config["collector_name"]) for config in configs}
+        base_configs = NatsService._existing_parent_config_rows(
+            [config["node_id"] for config in configs],
+            [config["collector_name"] for config in configs],
+            required_pairs,
         )
 
         node_arch_map = {
@@ -614,7 +679,7 @@ class NatsService:
                 "content": config.content,
                 "env_config": config.env_config,
                 "collector_config_id": config.collector_config_id,
-                "collector_name": config.collector_config.collector.name,
+                "collector_name": config.collector_config.collector.name if config.collector_config.collector_id else "",
             }
             for config in child_configs
         ]

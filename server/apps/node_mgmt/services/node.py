@@ -283,6 +283,8 @@ class NodeService:
         try:
             collector_configuration = CollectorConfiguration.objects.select_related("collector").get(id=collector_configuration_id)
             collector = collector_configuration.collector
+            if collector is None:
+                return False, "采集器配置未绑定采集器。"
 
             nodes = Node.objects.filter(id__in=node_ids).prefetch_related("collectorconfiguration_set")
             for node in nodes:
