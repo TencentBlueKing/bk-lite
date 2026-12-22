@@ -1,16 +1,4 @@
-"""K8S 批量修复报告工具特征测试（行为锁定，重构前基线）。
-
-被测对象：``node.ToolsNodes._build_bulk_repair_tool`` 返回的 ``generate_repair_report``
-工具。该方法 ~638 行、内嵌十余个闭包纯函数（_categorize_issue / _severity_for_issue /
-_fix_command_for_issue / _auto_generate_items_from_cache / _generate_repair_report …），
-是 complexity review 标记的高风险重构点，规划中要整体迁出到
-``metis/llm/tools/kubernetes/repair_report.py``。
-
-闭包函数无法在抽出前单独 import，故在**工具 I/O 边界**做特征测试：
-给定分析缓存 → 调用工具 → 断言返回文案、以及通过 ``dispatch_custom_event``
-派发的 ``config_diff_report`` / ``repair_commands`` 事件。这样能在不改动源码的前提下
-锁住 issue→严重级别/修复命令的映射、自动生成、target_names 过滤与分组聚合行为。
-"""
+"""从批量修复工具入口校验缓存补全、报告分组、修复建议文本和卡片派发。"""
 
 import json
 import sys
@@ -263,3 +251,23 @@ async def test_target_group_retains_input_order_for_same_name_and_namespace():
     items = [{"target_name": "service", "namespace": "ns", "target_type": kind} for kind in ("Job", "Deployment", "Job")]
     result, _ = await _invoke({}, items=items, group_by="target")
     assert [row["workload_type"] for row in json.loads(result)["items"]] == ["Job", "Deployment", "Job"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("issue", ["未设置资源限制", "资源请求", "存活探针", "就绪探针", "安全"])
+async def test_single_and_grouped_deployments_display_the_same_patch(issue):
+    deployments = [
+        {"name": name, "namespace": "apps", "config_analysis": {"containers": [{"issues": [issue]}]}}
+        for name in ("api", "worker")
+    ]
+    _, single = await _invoke({"deployments": deployments}, target_names=[" API "])
+    _, grouped = await _invoke({"deployments": deployments})
+    single_md = single["repair_commands"]["commands_markdown"]
+    grouped_md = grouped["repair_commands"]["commands_markdown"]
+
+    assert "kubectl patch deployment api -n apps" in single_md
+    assert "worker" not in single_md
+    assert "for dep in api worker; do" in grouped_md
+    single_json = single_md.split(" -p '", 1)[1].split("'\n", 1)[0]
+    grouped_json = grouped_md.split("PATCH='", 1)[1].split("'\n", 1)[0]
+    assert json.loads(single_json) == json.loads(grouped_json.replace("$dep", "api"))
