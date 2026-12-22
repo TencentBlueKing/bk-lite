@@ -31,7 +31,9 @@ from apps.system_mgmt.utils.channel_utils import (
     send_email,
 )
 from apps.system_mgmt.utils.network_whitelist_error import NETWORK_WHITELIST_REQUIRED, build_network_whitelist_error_payload
-from apps.system_mgmt.utils.operation_log_utils import log_operation
+from apps.system_mgmt.utils.operation_log_utils import success_logger_for
+
+_record_channel_change = success_logger_for("system-manager", default_target_type="channel")
 
 _TAG_CATALOG_PAGE_SIZE_DEFAULT = 200
 _TAG_CATALOG_PAGE_SIZE_MAX = 500
@@ -265,15 +267,12 @@ class ChannelViewSet(viewsets.ModelViewSet, GenericViewSetFun):
         if response.status_code == 201:
             channel_name = response.data.get("name", "")
             channel_type = response.data.get("channel_type", "")
-            log_operation(
+            _record_channel_change(
                 request,
                 "create",
-                "system-manager",
                 f"新增{channel_type}渠道: {channel_name}",
-                target_type="channel",
                 target_id=response.data.get("id"),
                 target_name=channel_name,
-                outcome="success",
             )
 
         return response
@@ -298,16 +297,7 @@ class ChannelViewSet(viewsets.ModelViewSet, GenericViewSetFun):
         if response.status_code == 200:
             channel_name = response.data.get("name", "")
             channel_type = response.data.get("channel_type", "")
-            log_operation(
-                request,
-                "update",
-                "system-manager",
-                f"编辑{channel_type}渠道: {channel_name}",
-                target_type="channel",
-                target_id=obj.id,
-                target_name=channel_name,
-                outcome="success",
-            )
+            _record_channel_change(request, "update", f"编辑{channel_type}渠道: {channel_name}", target_id=obj.id, target_name=channel_name)
 
         return response
 
@@ -329,16 +319,7 @@ class ChannelViewSet(viewsets.ModelViewSet, GenericViewSetFun):
 
         # 记录操作日志
         if response.status_code == 204:
-            log_operation(
-                request,
-                "delete",
-                "system-manager",
-                f"删除{channel_type}渠道: {channel_name}",
-                target_type="channel",
-                target_id=obj.id,
-                target_name=channel_name,
-                outcome="success",
-            )
+            _record_channel_change(request, "delete", f"删除{channel_type}渠道: {channel_name}", target_id=obj.id, target_name=channel_name)
 
         return response
 
@@ -379,16 +360,7 @@ class ChannelViewSet(viewsets.ModelViewSet, GenericViewSetFun):
         obj.save()
 
         # 记录操作日志
-        log_operation(
-            request,
-            "update",
-            "system-manager",
-            f"编辑{obj.channel_type}渠道: {obj.name}",
-            target_type="channel",
-            target_id=obj.id,
-            target_name=obj.name,
-            outcome="success",
-        )
+        _record_channel_change(request, "update", f"编辑{obj.channel_type}渠道: {obj.name}", target_id=obj.id, target_name=obj.name)
 
         return JsonResponse({"result": True})
 

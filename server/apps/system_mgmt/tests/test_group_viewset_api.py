@@ -29,7 +29,7 @@ def super_client(db):
 
 @pytest.fixture(autouse=True)
 def _patch_externals():
-    with patch("apps.system_mgmt.viewset.group_viewset.log_operation"), patch("apps.system_mgmt.services.group_archive_service.log_operation"), patch(
+    with patch("apps.system_mgmt.utils.operation_log_utils.log_operation"), patch("apps.system_mgmt.services.group_archive_service.log_operation"), patch(
         "apps.system_mgmt.viewset.group_viewset.clear_users_permission_cache"
     ), patch("apps.system_mgmt.services.group_archive_service.clear_users_permission_cache"), patch(
         "apps.system_mgmt.viewset.group_viewset.CMDB"

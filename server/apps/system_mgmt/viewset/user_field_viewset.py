@@ -13,8 +13,10 @@ from apps.system_mgmt.services.user_field_catalog import (
     serialize_definition,
     update_definition,
 )
-from apps.system_mgmt.utils.operation_log_utils import log_operation
+from apps.system_mgmt.utils.operation_log_utils import success_logger_for
 from apps.system_mgmt.utils.viewset_utils import ViewSetUtils
+
+_record_user_field_change = success_logger_for("system-manager", default_target_type="user_field")
 
 _ERROR_KEYS = {
     "invalid field key": "error.invalid_field_key",
@@ -64,15 +66,12 @@ class UserFieldViewSet(ViewSetUtils):
             )
         except UserFieldError as error:
             return _error(request, error)
-        log_operation(
+        _record_user_field_change(
             request,
             "create",
-            "system-manager",
             f"新增用户字段: {definition.name} ({definition.key})",
-            target_type="user_field",
             target_id=definition.id,
             target_name=definition.name,
-            outcome="success",
         )
         return JsonResponse({"result": True, "data": serialize_definition(definition)})
 
@@ -92,15 +91,12 @@ class UserFieldViewSet(ViewSetUtils):
             )
         except UserFieldError as error:
             return _error(request, error)
-        log_operation(
+        _record_user_field_change(
             request,
             "update",
-            "system-manager",
             f"编辑用户字段: {definition.name} ({definition.key})",
-            target_type="user_field",
             target_id=definition.id,
             target_name=definition.name,
-            outcome="success",
         )
         return JsonResponse({"result": True, "data": serialize_definition(definition)})
 
@@ -114,15 +110,12 @@ class UserFieldViewSet(ViewSetUtils):
             definition = disable_definition(definition)
         except UserFieldError as error:
             return _error(request, error)
-        log_operation(
+        _record_user_field_change(
             request,
             "update",
-            "system-manager",
             f"停用用户字段: {definition.name} ({definition.key})",
-            target_type="user_field",
             target_id=definition.id,
             target_name=definition.name,
-            outcome="success",
         )
         return JsonResponse({"result": True, "data": serialize_definition(definition)})
 
@@ -133,15 +126,12 @@ class UserFieldViewSet(ViewSetUtils):
         if definition is None:
             return JsonResponse({"result": False, "message": _loader(request).get("error.field_not_found", "field not found")}, status=404)
         definition = enable_definition(definition)
-        log_operation(
+        _record_user_field_change(
             request,
             "update",
-            "system-manager",
             f"启用用户字段: {definition.name} ({definition.key})",
-            target_type="user_field",
             target_id=definition.id,
             target_name=definition.name,
-            outcome="success",
         )
         return JsonResponse({"result": True, "data": serialize_definition(definition)})
 
@@ -156,14 +146,5 @@ class UserFieldViewSet(ViewSetUtils):
             delete_definition(definition)
         except UserFieldError as error:
             return _error(request, error)
-        log_operation(
-            request,
-            "delete",
-            "system-manager",
-            f"删除用户字段: {label}",
-            target_type="user_field",
-            target_id=definition.id,
-            target_name=definition.name,
-            outcome="success",
-        )
+        _record_user_field_change(request, "delete", f"删除用户字段: {label}", target_id=definition.id, target_name=definition.name)
         return JsonResponse({"result": True})
