@@ -13,6 +13,7 @@ from asgiref.sync import sync_to_async
 from django.http import StreamingHttpResponse
 
 from apps.core.logger import opspilot_logger as logger
+from apps.core.logger import safe_exception_info
 from apps.opspilot.enum import WorkFlowExecuteType
 from apps.opspilot.models import BotWorkFlow
 from apps.opspilot.utils.execution_interrupt import is_interrupt_requested, is_interrupt_requested_async
@@ -31,26 +32,6 @@ from .sse_responder import SSEResponderMixin, parse_sse_chunk_for_accumulation
 
 
 class ChatFlowEngine(FlowGraphMixin, NodeRunnerMixin, SSEResponderMixin):
-    # AGUI 协议中需要过滤的事件类型（工具调用相关和运行状态相关）
-    # 用于 _extract_final_message 方法提取真实文本内容时过滤
-    AGUI_SKIP_TYPES = frozenset(
-        {
-            # 工具调用相关事件
-            "TOOL_CALL_START",
-            "TOOL_CALL_ARGS",
-            "TOOL_CALL_END",
-            "TOOL_CALL_RESULT",
-            # 运行状态事件
-            "RUN_STARTED",
-            "RUN_FINISHED",
-            "RUN_ERROR",
-            # 消息边界事件（不包含实际内容）
-            "TEXT_MESSAGE_START",
-            "TEXT_MESSAGE_END",
-            # 注意：CUSTOM 类型不在此过滤，需要处理 browser_step_progress 事件
-        }
-    )
-
     def __init__(self, instance: BotWorkFlow, start_node_id: str = None, entry_type: str = None, execution_id: str = None):
         self.instance = instance
         self.start_node_id = start_node_id
@@ -284,55 +265,19 @@ class ChatFlowEngine(FlowGraphMixin, NodeRunnerMixin, SSEResponderMixin):
         start_node_type = start_node.get("type", "")
         return start_node_type if start_node_type in [choice[0] for choice in WorkFlowExecuteType.choices] else "restful"
 
-    def _prepare_sse_execution(
-        self, input_data: Dict[str, Any]
-    ) -> tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]], str, str, str, str, bool, bool, Optional[StreamingHttpResponse]]:
-        """准备 SSE 执行上下文"""
-        user_id = input_data.get("user_id", "")
-        input_message = input_data.get("last_message", "") or input_data.get("message", "")
-        session_id = input_data.get("session_id", "")
-        entry_type = input_data.get("entry_type", "openai")
-        logger.info(f"[SSE-Engine] 开始执行 - flow_id: {self.instance.id}, user_id: {user_id}, entry_type: {entry_type}, 节点数: {len(self.nodes)}")
+    def _log_execution_error(self, stage: str, error: Exception) -> None:
+        logger.error(
+            "Workflow failed execution_id=%s failed_stage=%s error_type=%s",
+            self.execution_id,
+            stage,
+            type(error).__name__,
+            exc_info=safe_exception_info(error),
+        )
 
-        validation_errors = self.validate_flow()
-        if validation_errors:
-            error_message = f"流程验证失败: {'; '.join(validation_errors)}"
-            return None, None, user_id, entry_type, session_id, "", False, False, self._create_error_response(error_message)
-
-        self._initialize_variables(input_data)
-
-        node_id = input_data.get("node_id", "")
-        self._record_conversation_history(user_id, input_message, "user", entry_type, node_id, session_id)
-
-        start_node = self._get_start_node()
-        start_node_type = start_node.get("type", "") if start_node else None
-        self._ensure_execution_result_started(input_data, start_node_type)
-        self._raise_if_interrupted(input_data, start_node_type)
-
-        last_node = self.nodes[-1] if self.nodes else None
-        is_agui_protocol = start_node and start_node.get("type") in ["agui", "embedded_chat", "mobile", "web_chat"]
-        is_openai_protocol = start_node and start_node.get("type") == "openai"
-        needs_streaming = (is_agui_protocol or is_openai_protocol) or (last_node and last_node.get("type") == "agents")
-        if not needs_streaming:
-            self._record_execution_result(
-                input_data,
-                {"success": False, "error": "当前流程不支持SSE"},
-                False,
-                start_node_type,
-            )
-            return (
-                None,
-                None,
-                user_id,
-                entry_type,
-                session_id,
-                node_id,
-                is_agui_protocol,
-                is_openai_protocol,
-                self._create_error_response("当前流程不支持SSE"),
-            )
-
-        return start_node, last_node, user_id, entry_type, session_id, node_id, is_agui_protocol, is_openai_protocol, None
+    def _reject_sse(self, input_data, start_node, message: str) -> StreamingHttpResponse:
+        start_type = start_node.get("type", "") if start_node else None
+        self._record_execution_result(input_data, {"success": False, "error": message}, False, start_type)
+        return self._create_error_response(message)
 
     def _resolve_sse_target_agent(
         self,
@@ -345,43 +290,20 @@ class ChatFlowEngine(FlowGraphMixin, NodeRunnerMixin, SSEResponderMixin):
         """解析 SSE 目标 agents 节点与最终输入数据"""
         target_agent_node, nodes_to_execute_before = self._find_target_agent_node(start_node, last_node, is_agui_protocol, is_openai_protocol)
 
-        mapped_input_data = input_data
-        if start_node:
-            mapped_input_data = self.set_start_node_variable(input_data, start_node)
-
+        mapped = self.set_start_node_variable(input_data, start_node) if start_node else input_data
         pending_target = self._pending_question_agent(input_data)
         if pending_target is not None:
-            logger.info("[SSE-Engine] 续接提问节点: %s", pending_target.get("id"))
-            return pending_target, mapped_input_data, None
+            return pending_target, mapped, None
 
-        final_input_data = self._execute_prerequisite_nodes(nodes_to_execute_before, mapped_input_data)
-
-        if target_agent_node:
-            return target_agent_node, final_input_data, None
-
-        intent_node = None
-        for node in nodes_to_execute_before:
-            if node.get("type") == "intent_classification":
-                intent_node = node
-                break
-
-        if intent_node:
-            intent_result = final_input_data.get("intent_result")
-            if intent_result:
-                target_agent_node = self._find_agent_by_intent(intent_node.get("id"), intent_result)
-                logger.info(f"[SSE-Engine] 意图分类结果: {intent_result!r}, 目标节点: {target_agent_node.get('id') if target_agent_node else None}")
+        inputs = self._execute_prerequisite_nodes(nodes_to_execute_before, mapped)
+        if not target_agent_node:
+            intent = next((node for node in nodes_to_execute_before if node.get("type") == "intent_classification"), None)
+            if intent and (result := inputs.get("intent_result")):
+                target_agent_node = self._find_agent_by_intent(intent.get("id"), result)
 
         if target_agent_node:
-            return target_agent_node, final_input_data, None
-
-        start_node_type = start_node.get("type", "") if start_node else None
-        self._record_execution_result(
-            input_data,
-            {"success": False, "error": "未找到可执行的agents节点（意图路由失败）"},
-            False,
-            start_node_type,
-        )
-        return None, final_input_data, self._create_error_response("未找到可执行的agents节点（意图路由失败）")
+            return target_agent_node, inputs, None
+        return None, inputs, self._reject_sse(input_data, start_node, "未找到可执行的agents节点（意图路由失败）")
 
     def _pending_question_agent(self, input_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """标记里的 node_id 仍在当前流程时，跳过意图分类直达该节点。"""
@@ -396,108 +318,59 @@ class ChatFlowEngine(FlowGraphMixin, NodeRunnerMixin, SSEResponderMixin):
             return None
         return node
 
-    def _resolve_sse_execute_method(
-        self,
-        input_data: Dict[str, Any],
-        start_node: Optional[Dict[str, Any]],
-        target_agent_node: Dict[str, Any],
-        is_agui_protocol: bool,
-    ):
-        """解析 agents 节点的流式执行方法"""
-        executor = self._get_node_executor(target_agent_node.get("type"))
-        if is_agui_protocol and hasattr(executor, "agui_execute"):
-            execute_method = executor.agui_execute
-        elif hasattr(executor, "sse_execute"):
-            execute_method = executor.sse_execute
-        else:
-            execute_method = None
-
-        if execute_method:
-            return execute_method, None
-
-        logger.error(f"[SSE-Engine] agents节点不支持流式执行: {target_agent_node.get('id')}")
-        self._record_execution_result(
-            input_data,
-            {"success": False, "error": "agents节点不支持流式执行"},
-            False,
-            start_node.get("type", "") if start_node else None,
-        )
-        return None, self._create_error_response("agents节点不支持流式执行")
-
     def sse_execute(self, input_data: Dict[str, Any] = None):
-        """流程流式执行，支持SSE和AGUI协议，返回 StreamingHttpResponse"""
-
+        """准备会话和路由。只有通过验证且可流式执行的节点才会创建生成器。"""
         if input_data is None:
             input_data = {}
+        user_id = input_data.get("user_id", "")
+        input_message = input_data.get("last_message", "") or input_data.get("message", "")
+        session_id = input_data.get("session_id", "")
+        entry_type = input_data.get("entry_type", "openai")
+        logger.info("Workflow stream started flow_id=%s execution_id=%s nodes=%s", self.instance.id, self.execution_id, len(self.nodes))
 
-        (
-            start_node,
-            last_node,
-            user_id,
-            entry_type,
-            session_id,
-            node_id,
-            is_agui_protocol,
-            is_openai_protocol,
-            error_response,
-        ) = self._prepare_sse_execution(input_data)
+        validation_errors = self.validate_flow()
+        if validation_errors:
+            return self._create_error_response(f"流程验证失败: {'; '.join(validation_errors)}")
+
+        self._initialize_variables(input_data)
+        node_id = input_data.get("node_id", "")
+        self._record_conversation_history(user_id, input_message, "user", entry_type, node_id, session_id)
+
+        start_node = self._get_start_node()
+        start_type = start_node.get("type", "") if start_node else None
+        self._ensure_execution_result_started(input_data, start_type)
+        self._raise_if_interrupted(input_data, start_type)
+
+        last_node = self.nodes[-1] if self.nodes else None
+        is_agui = start_node and start_node.get("type") in ("agui", "embedded_chat", "mobile", "web_chat")
+        is_openai = start_node and start_node.get("type") == "openai"
+        if not (is_agui or is_openai or (last_node and last_node.get("type") == "agents")):
+            return self._reject_sse(input_data, start_node, "当前流程不支持SSE")
+
+        agent, inputs, error_response = self._resolve_sse_target_agent(input_data, start_node, last_node, is_agui, is_openai)
         if error_response:
             return error_response
+        executor = self._get_node_executor(agent.get("type"))
+        if is_agui and hasattr(executor, "agui_execute"):
+            execute_method = executor.agui_execute
+        else:
+            execute_method = getattr(executor, "sse_execute", None)
+        if not execute_method:
+            return self._reject_sse(input_data, start_node, "agents节点不支持流式执行")
 
-        target_agent_node, final_input_data, error_response = self._resolve_sse_target_agent(
-            input_data,
-            start_node,
-            last_node,
-            is_agui_protocol,
-            is_openai_protocol,
-        )
-        if error_response:
-            return error_response
-
-        execute_method, error_response = self._resolve_sse_execute_method(
-            input_data,
-            start_node,
-            target_agent_node,
-            is_agui_protocol,
-        )
-        if error_response:
-            return error_response
-
-        # 定义一个嵌套的异步生成器函数 - 完全模仿 agui_chat.py 的工作模式
         async def generate_stream():
-            """
-            嵌套的异步生成器：直接调用节点的 execute_method 获取流
-            """
             accumulated_content = []
-
-            # 使用公共方法创建 agents 节点的执行上下文
-            agent_node_id = target_agent_node.get("id")
-
-            # 构建 agents 节点的输入数据（仿照 _execute_single_node 的逻辑）
-            agent_input_data = self._build_agent_input_data(target_agent_node, final_input_data)
-
-            agent_context = await self._create_node_execution_context_async(
-                node=target_agent_node,
-                input_data=agent_input_data,
-                status=NodeStatus.RUNNING,
-            )
-
+            agent_node_id = agent.get("id")
+            agent_input_data = self._build_agent_input_data(agent, inputs)
+            agent_context = await self._create_node_execution_context_async(node=agent, input_data=agent_input_data, status=NodeStatus.RUNNING)
             try:
-                # 同步调用 execute_method,它会返回一个异步生成器
                 async_execute = sync_to_async(execute_method, thread_sensitive=False)
-                stream_generator = await async_execute(target_agent_node.get("id"), target_agent_node, agent_input_data)
-
-                # 直接迭代异步生成器
+                stream_generator = await async_execute(agent_node_id, agent, agent_input_data)
                 async for chunk in stream_generator:
                     if await self._check_interrupt_requested_async():
                         interrupt_data = {"type": "INTERRUPTED", "error": "执行已中断", "timestamp": int(time.time() * 1000)}
                         yield f"data: {json.dumps(interrupt_data, ensure_ascii=False)}\n\n"
-                        await self._record_execution_result_async(
-                            input_data,
-                            self._interrupt_result(),
-                            False,
-                            start_node.get("type", "") if start_node else None,
-                        )
+                        await self._record_execution_result_async(input_data, self._interrupt_result(), False, start_type)
                         return
                     # 累积内容用于记录对话历史（仅解析对最终消息/浏览器步骤有用的事件）
                     parsed_chunk = parse_sse_chunk_for_accumulation(chunk)
@@ -506,90 +379,48 @@ class ChatFlowEngine(FlowGraphMixin, NodeRunnerMixin, SSEResponderMixin):
 
                     yield chunk
 
-                # 更新 agents 节点执行上下文 - 成功
                 final_message = self._extract_final_message(accumulated_content)
                 agent_context.end_time = time.time()
                 agent_context.status = NodeStatus.COMPLETED
-
-                # 使用节点配置的 outputParams 作为输出 key
-                agent_config = target_agent_node.get("data", {}).get("config", {})
-                agent_output_key = agent_config.get("outputParams", "last_message")
-                agent_context.output_data = {agent_output_key: final_message}
-
-                # 提取 browser_use 步骤信息并保存到 output_data
+                agent_context.output_data = {self._agent_output_key(agent): final_message}
                 browser_steps = self._extract_browser_steps(accumulated_content)
                 if browser_steps:
                     agent_context.output_data["browser_steps"] = browser_steps
 
-                # 更新节点执行顺序
                 self._update_node_execution_order(agent_node_id)
                 await self._record_node_execution_result_async(agent_node_id, agent_context)
-
-                # 记录系统输出到对话历史（流已结束，使用异步版本）
                 if accumulated_content:
-                    await self._record_conversation_history_async(
-                        user_id,
-                        accumulated_content,
-                        "bot",
-                        entry_type,
-                        node_id,
-                        session_id,
-                    )
+                    await self._record_conversation_history_async(user_id, accumulated_content, "bot", entry_type, node_id, session_id)
 
-                # 检查是否有后续节点
-                next_nodes = self._get_next_nodes(target_agent_node.get("id"), {"success": True, "data": {}})
-
+                next_nodes = self._get_next_nodes(agent.get("id"), {"success": True, "data": {}})
                 if await self._check_interrupt_requested_async():
-                    await self._record_execution_result_async(
-                        input_data,
-                        self._interrupt_result(),
-                        False,
-                        start_node.get("type", "") if start_node else None,
-                    )
-                elif next_nodes:
-                    # 有后续节点：不在此处记录，让后续节点执行完成后统一记录
-                    pass
-                else:
-                    # 没有后续节点：记录成功执行结果
-                    # 注意：必须使用异步版本，因为当前在 async 上下文中
-                    await self._record_execution_result_async(
-                        input_data,
-                        final_message,
-                        True,
-                        start_node.get("type", "") if start_node else None,
-                    )
+                    await self._record_execution_result_async(input_data, self._interrupt_result(), False, start_type)
+                elif not next_nodes:
+                    await self._record_execution_result_async(input_data, final_message, True, start_type)
 
-                # 执行后续节点：在 async 流内串行 await，避免与 SSE 生成器并发修改
-                # 共享状态（variable_manager / execution_contexts），同时保证后续节点
-                # 工作不会因进程/请求结束被静默丢弃。
-                await self._execute_subsequent_nodes_async(target_agent_node, accumulated_content)
-
-            except Exception as e:
-                logger.error(f"[SSE-Engine] Stream error: {e}", exc_info=True)
-
-                # 更新 agents 节点执行上下文 - 失败
+                # 等后续节点串行写入共享状态和终态，避免请求结束丢失结果。
+                await self._execute_subsequent_nodes_async(agent, accumulated_content)
+            except Exception as error:
+                self._log_execution_error("stream", error)
                 agent_context.end_time = time.time()
                 agent_context.status = NodeStatus.FAILED
-                agent_context.error_message = str(e)
-
-                # 更新节点执行顺序
+                agent_context.error_message = str(error)
                 self._update_node_execution_order(agent_node_id)
                 await self._record_node_execution_result_async(agent_node_id, agent_context)
 
-                error_data = {"type": "ERROR", "error": f"流处理错误: {str(e)}", "timestamp": int(time.time() * 1000)}
+                error_data = {"type": "ERROR", "error": f"流处理错误: {error!s}", "timestamp": int(time.time() * 1000)}
                 yield f"data: {json.dumps(error_data, ensure_ascii=False)}\n\n"
+                await self._record_execution_result_async(input_data, self._execution_failure(error), False, start_type)
 
-                # 记录失败执行结果到 WorkFlowTaskResult
-                # 注意：必须使用异步版本，因为当前在 async 上下文中
-                await self._record_execution_result_async(
-                    input_data,
-                    {"success": False, "error": str(e), "error_type": type(e).__name__},
-                    False,
-                    start_node.get("type", "") if start_node else None,
-                )
-
-        # 直接使用嵌套的异步生成器创建 StreamingHttpResponse
         return self._create_sse_stream_response(generate_stream)
+
+    @staticmethod
+    def _agent_output_key(agent):
+        return agent.get("data", {}).get("config", {}).get("outputParams", "last_message")
+
+    @staticmethod
+    def _execution_failure(error: Exception, **details):
+        return {"success": False, "error": str(error), "error_type": type(error).__name__, **details}
 
     def set_start_node_variable(self, input_data: dict[str, Any] | dict[Any, Any], start_node: dict[str, Any]) -> dict[str, Any]:
         """设置入口节点的执行上下文和变量（入口节点直接标记为完成）
@@ -684,61 +515,44 @@ class ChatFlowEngine(FlowGraphMixin, NodeRunnerMixin, SSEResponderMixin):
             nodes_to_execute_before = self.nodes[:-1] if len(self.nodes) > 1 else []
             return target_agent_node, nodes_to_execute_before
 
+    def _finish_sync_node(self, node_id, context: NodeExecutionContext, *, output=None, error: Exception | None = None) -> None:
+        """同步节点按完成顺序记账，后续写入失败时保留已有的部分输出。"""
+        context.end_time = time.time()
+        if error is None:
+            context.status = NodeStatus.COMPLETED
+            context.output_data = output
+        else:
+            context.status = NodeStatus.FAILED
+            context.error_message = str(error)
+        self._update_node_execution_order(node_id)
+        self._record_node_execution_result(node_id, context)
+
     def _execute_prerequisite_nodes(self, nodes_to_execute_before, input_data: Dict[str, Any]):
-        """执行前置节点（非流式）"""
+        """前置节点串行传递输出，首次失败即记录并重新抛出。"""
         if not nodes_to_execute_before:
             return input_data
 
-        temp_engine_data = input_data.copy()
-
-        for i, node in enumerate(nodes_to_execute_before):
+        inputs = input_data.copy()
+        for node in nodes_to_execute_before:
             self._raise_if_interrupted(input_data, node.get("type", ""))
             node_id = node.get("id")
             node_type = node.get("type")
             executor = self._get_node_executor(node_type)
-
-            # 使用公共方法创建执行上下文
-            context = self._create_node_execution_context(node=node, input_data=temp_engine_data, status=NodeStatus.RUNNING)
-
+            context = self._create_node_execution_context(node=node, input_data=inputs, status=NodeStatus.RUNNING)
             try:
-                result = executor.execute(node_id, node, temp_engine_data)
-
-                # 更新执行上下文 - 成功
-                context.end_time = time.time()
-                context.status = NodeStatus.COMPLETED
-                context.output_data = result
-
-                # 更新节点执行顺序
-                self._update_node_execution_order(node_id)
-                self._record_node_execution_result(node_id, context)
-
+                result = executor.execute(node_id, node, inputs)
+                self._finish_sync_node(node_id, context, output=result)
                 self.variable_manager.set_variable(f"node_{node_id}_output", result)
                 if isinstance(result, dict):
-                    temp_engine_data.update(result)
-            except Exception as e:
-                # 更新执行上下文 - 失败
-                context.end_time = time.time()
-                context.status = NodeStatus.FAILED
-                context.error_message = str(e)
-
-                # 更新节点执行顺序
-                self._update_node_execution_order(node_id)
-                self._record_node_execution_result(node_id, context)
-
-                logger.exception(f"[SSE-Engine] 前置节点 {node_id} ({node_type}) 执行失败: {str(e)}")
-                # 记录错误到 WorkFlowTaskResult
-                error_result = {
-                    "success": False,
-                    "error": str(e),
-                    "error_type": type(e).__name__,
-                    "failed_node_id": node_id,
-                    "failed_node_type": node_type,
-                }
-                self._record_execution_result(input_data, error_result, False, node_type)
-                # 重新抛出异常，让上层处理
+                    inputs.update(result)
+            except Exception as error:
+                self._finish_sync_node(node_id, context, error=error)
+                self._log_execution_error("prerequisite_node", error)
+                failure = self._execution_failure(error, failed_node_id=node_id, failed_node_type=node_type)
+                self._record_execution_result(input_data, failure, False, node_type)
                 raise
 
-        return temp_engine_data
+        return inputs
 
     def _build_agent_input_data(self, agent_node: Dict[str, Any], base_input_data: Dict[str, Any]) -> Dict[str, Any]:
         """SSE 入口保留会话信息，输入值与同步节点使用相同的路由规则。"""
@@ -748,135 +562,67 @@ class ChatFlowEngine(FlowGraphMixin, NodeRunnerMixin, SSEResponderMixin):
             inputs.setdefault(key, value)
         return inputs
 
+    def _run_subsequent_nodes(self, next_nodes: list[str], first_input: dict) -> tuple[dict, bool] | None:
+        """保留首个输入用于记账。失败时继续并上报最后一次失败，中断时直接结算并返回 None。"""
+        node_input = first_input.copy()
+        failure = None
+        for node_id in next_nodes:
+            if self._check_interrupt_requested():
+                self._finalize_interrupted_execution(first_input, self._interrupt_result(), self.entry_type)
+                return None
+            node_type = ""
+            try:
+                node = self._get_node_by_id(node_id)
+                if not node:
+                    logger.warning("Workflow successor missing execution_id=%s", self.execution_id)
+                    continue
+                node_type = node.get("type", "")
+                executor = self._get_node_executor(node_type)
+                if not executor:
+                    logger.warning("Workflow successor executor missing execution_id=%s", self.execution_id)
+                    continue
+
+                context = self._create_node_execution_context(node=node, input_data=node_input, status=NodeStatus.RUNNING)
+                result = executor.execute(node_id, node, node_input)
+                self._finish_sync_node(node_id, context, output=result)
+                if result and isinstance(result, dict):
+                    node_input.update(result)
+            except Exception as error:
+                if node_id in self.execution_contexts:
+                    self._finish_sync_node(node_id, self.execution_contexts[node_id], error=error)
+                self._log_execution_error("subsequent_node", error)
+                failure = self._execution_failure(error, failed_node_id=node_id, failed_node_type=node_type, stage="subsequent_node")
+
+        return (failure, False) if failure else (node_input, True)
+
     async def _execute_subsequent_nodes_async(self, agent_node: Dict[str, Any], agent_output: Any):
-        """执行 agents 节点之后的后续节点
-
-        在 SSE 异步生成器内被 await，确保：
-        - 不与仍在迭代的流并发修改共享状态（variable_manager / execution_contexts），消除竞态；
-        - 后续节点工作不会因为请求/进程结束而被静默丢弃。
-
-        内部的同步逻辑（含 ORM 写入）通过 sync_to_async(thread_sensitive=False) 在工作线程中执行，
-        避免在异步上下文中直接调用同步数据库操作。
-
-        Args:
-            agent_node: agents节点配置
-            agent_output: agents节点的输出内容
-        """
+        """在 SSE 流内等待同步工作线程完成所有后续节点和 ORM 写入。"""
 
         def execute_subsequent_nodes():
-            """同步执行后续节点（在工作线程中运行）"""
-            all_success = True  # 跟踪所有节点是否都成功
-            last_error_result = None  # 记录最后一个错误信息
-
             try:
-                # 获取后续节点
                 next_nodes = self._get_next_nodes(agent_node.get("id"), {"success": True, "data": {}})
-
                 if not next_nodes:
                     return
 
-                # 准备输入数据
-                # 从累积的内容中提取最终消息
-                final_message = self._extract_final_message(agent_output)
+                message = self._extract_final_message(agent_output)
+                key = self._agent_output_key(agent_node)
+                self.variable_manager.set_variable(key, message)
+                first_input = {key: message}
+                outcome = self._run_subsequent_nodes(next_nodes, first_input)
+                if outcome is None:
+                    return
+                result, success = outcome
+            except Exception as error:
+                self._log_execution_error("subsequent_nodes_overall", error)
+                first_input = {}
+                result = self._execution_failure(error, stage="subsequent_nodes_overall")
+                success = False
 
-                agent_config = agent_node.get("data", {}).get("config", {})
-                agent_output_key = agent_config.get("outputParams", "last_message")
+            try:
+                self._record_execution_result(first_input, result, success)
+            except Exception as error:
+                self._log_execution_error("record_subsequent_result", error)
 
-                # 与同步执行链路保持一致：使用当前节点的 outputParams 作为后续节点输入来源
-                if agent_output_key == "last_message":
-                    self.variable_manager.set_variable("last_message", final_message)
-                    node_input = {"last_message": final_message}
-                else:
-                    self.variable_manager.set_variable(agent_output_key, final_message)
-                    node_input = {agent_output_key: final_message}
-                first_input_data = node_input.copy()
-
-                # 执行每个后续节点
-                for next_node_id in next_nodes:
-                    if self._check_interrupt_requested():
-                        self._finalize_interrupted_execution(first_input_data or {}, self._interrupt_result(), self.entry_type)
-                        return
-                    node_type = ""
-                    try:
-                        next_node = self._get_node_by_id(next_node_id)
-                        if not next_node:
-                            logger.warning(f"[SSE-Engine] 后续节点不存在: {next_node_id}")
-                            continue
-
-                        node_type = next_node.get("type", "")
-                        executor = self._get_node_executor(node_type)
-
-                        if not executor:
-                            logger.warning(f"[SSE-Engine] 找不到节点执行器: {node_type}")
-                            continue
-
-                        # 使用公共方法创建执行上下文
-                        context = self._create_node_execution_context(node=next_node, input_data=node_input, status=NodeStatus.RUNNING)
-
-                        # 执行节点
-                        result = executor.execute(next_node_id, next_node, node_input)
-
-                        # 更新执行上下文 - 成功
-                        context.end_time = time.time()
-                        context.status = NodeStatus.COMPLETED
-                        context.output_data = result
-
-                        # 更新节点执行顺序
-                        self._update_node_execution_order(next_node_id)
-                        self._record_node_execution_result(next_node_id, context)
-
-                        # 更新输入为下一个节点准备
-                        if result and isinstance(result, dict):
-                            node_input.update(result)
-
-                    except Exception as e:
-                        all_success = False
-                        # 更新执行上下文 - 失败
-                        if next_node_id in self.execution_contexts:
-                            context = self.execution_contexts[next_node_id]
-                            context.end_time = time.time()
-                            context.status = NodeStatus.FAILED
-                            context.error_message = str(e)
-
-                            # 更新节点执行顺序
-                            self._update_node_execution_order(next_node_id)
-                            self._record_node_execution_result(next_node_id, context)
-
-                        logger.exception(f"[SSE-Engine] 后续节点 {next_node_id} 执行失败: {str(e)}")
-                        # 记录错误信息，稍后统一记录
-                        last_error_result = {
-                            "success": False,
-                            "error": str(e),
-                            "error_type": type(e).__name__,
-                            "failed_node_id": next_node_id,
-                            "failed_node_type": node_type,
-                            "stage": "subsequent_node",
-                        }
-                        # 继续执行其他节点
-                        continue
-
-                # 所有后续节点执行完成后，统一记录执行结果
-                try:
-                    if all_success:
-                        # 全部成功
-                        self._record_execution_result(first_input_data or {}, node_input, True)  # 最后一个节点的输出作为最终结果
-                    else:
-                        # 有失败节点
-                        self._record_execution_result(first_input_data or {}, last_error_result or {"error": "后续节点执行失败"}, False)
-                except Exception as record_err:
-                    logger.exception(f"[SSE-Engine] 记录后续节点执行结果失败: {record_err}")
-
-            except Exception as e:
-                logger.error(f"[SSE-Engine] 后续节点执行失败: {str(e)}", exc_info=True)
-                # 记录整体后续节点执行错误
-                try:
-                    error_result = {"success": False, "error": str(e), "error_type": type(e).__name__, "stage": "subsequent_nodes_overall"}
-                    self._record_execution_result({}, error_result, False)
-                except Exception as record_err:
-                    logger.exception(f"[SSE-Engine] 记录后续节点整体错误失败: {record_err}")
-
-        # 在 async 上下文中通过工作线程执行同步逻辑（含 ORM），并 await 其完成，
-        # 保证串行执行、状态隔离且工作不被丢弃。
         await sync_to_async(execute_subsequent_nodes, thread_sensitive=False)()
 
     def _record_execution_result(self, input_data: Dict[str, Any], result: Any, success: bool, start_node_type: str = None) -> None:
@@ -1064,36 +810,21 @@ class ChatFlowEngine(FlowGraphMixin, NodeRunnerMixin, SSEResponderMixin):
 
         except Exception as e:
             execution_time = time.time() - start_time
-            logger.exception(f"流程执行失败: flow_id={self.instance.id}, error={str(e)}")
-
+            self._log_execution_error("execute", e)
             if isinstance(e, InterruptedError):
-                interrupt_result = self._interrupt_result(str(e))
-                start_node_type = None
-                if self.entry_nodes:
-                    start_node = self._get_node_by_id(self.entry_nodes[0])
-                    if start_node:
-                        start_node_type = start_node.get("type", "")
-                self._record_execution_result(input_data, interrupt_result, False, start_node_type)
-                return interrupt_result
+                error_result = self._interrupt_result(str(e))
+            else:
+                # 仅保存变量名和执行摘要，不持久化提示词、用户数据及记忆。
+                error_result = {
+                    "success": False,
+                    "error": str(e),
+                    "variable_keys": sorted(self.variable_manager.get_all_variables().keys()),
+                    "execution_contexts": self._summarize_execution_contexts(),
+                    "execution_time": execution_time,
+                }
 
-            # 仅持久化脱敏摘要：不回显完整变量状态（提示词/用户数据/记忆）与
-            # 完整执行上下文，避免敏感数据落库。
-            error_result = {
-                "success": False,
-                "error": str(e),
-                "variable_keys": sorted(self.variable_manager.get_all_variables().keys()),
-                "execution_contexts": self._summarize_execution_contexts(),
-                "execution_time": execution_time,
-            }
-
-            # 记录失败结果
-            start_node_type = None
-            if self.entry_nodes:
-                start_node = self._get_node_by_id(self.entry_nodes[0])
-                if start_node:
-                    start_node_type = start_node.get("type", "")
-            self._record_execution_result(input_data, error_result, False, start_node_type)
-
+            entry = self._get_node_by_id(self.entry_nodes[0]) if self.entry_nodes else None
+            self._record_execution_result(input_data, error_result, False, entry.get("type", "") if entry else None)
             return error_result
 
     def _record_conversation_history(self, user_id: str, message: Any, role: str, entry_type: str, node_id: str = "", session_id: str = ""):
