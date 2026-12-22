@@ -1,6 +1,8 @@
+from collections.abc import Collection
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from typing import NamedTuple
 
 from django.db.models import Count, Q
 
@@ -50,21 +52,13 @@ def _normalize_query_time_range(time_range):
     return format_rfc3339_utc(start_time), format_rfc3339_utc(end_time)
 
 
-def _resolve_log_group_scope(user_info):
-    """从 user_info 中解析当前用户可访问的日志分组，返回受限 LogGroup 对象列表。
+class _LogTeamScope(NamedTuple):
+    current_team: int
+    team_ids: Collection[int]
 
-    复用 LogAccessScopeService 的权限模型：
-    1. 通过 get_permission_rules 获取用户在 log_group 模块的权限规则
-    2. 通过 permission_filter 过滤出可访问的 LogGroup 对象
-    """
-    if not isinstance(user_info, dict):
-        return []
 
-    username = user_info.get("user")
-    domain = user_info.get("domain")
-    current_team = user_info.get("team")
-    include_children = user_info.get("include_children", False)
-
+def _trusted_log_team_scope(username, domain, current_team, include_children):
+    """以系统管理返回的授权组织和服务端角色为准。"""
     if (
         not isinstance(username, str)
         or not username.strip()
@@ -72,12 +66,13 @@ def _resolve_log_group_scope(user_info):
         or not domain.strip()
         or type(include_children) is not bool
     ):
-        return []
+        return None, None, {"result": False, "data": [], "message": "缺少用户或组织信息"}
 
+    denied = {"result": False, "data": [], "message": "用户或组织权限校验失败"}
     try:
         current_team = next(iter(_normalize_organization_ids([current_team])))
     except BaseAppException:
-        return []
+        return None, None, denied
 
     actor_context = {
         "username": username,
@@ -91,48 +86,53 @@ def _resolve_log_group_scope(user_info):
             include_children=include_children,
         )
     except Exception:
-        return []
+        return None, None, denied
     if not isinstance(scope_result, dict) or not scope_result.get("result") or not isinstance(scope_result.get("data"), list):
-        return []
+        return None, None, denied
     try:
         scope_ids = _normalize_organization_ids(scope_result["data"])
     except BaseAppException:
-        return []
+        return None, None, denied
     if current_team not in scope_ids:
-        return []
+        return None, None, denied
+    return _LogTeamScope(current_team, scope_ids), scope_result, None
 
-    # 超管身份必须来自 SystemMgmt 对持久化用户角色的服务端判定，
-    # caller user_info 中的同名字段仅是非可信上下文，不能用于授权。
-    if scope_result.get("is_superuser") is True:
-        queryset = LogGroup.objects.filter(loggrouporganization__organization__in=list(scope_ids)).distinct()
-        return list(queryset.only("id", "name", "rule"))
 
-    # 构造与 get_permission_rules 兼容的 user 对象
-    user_obj = SimpleNamespace(username=username, domain=domain)
-
-    permission = get_permission_rules(
-        user_obj,
-        current_team,
-        "log",
-        PermissionConstants.LOG_GROUP_MODULE,
-        include_children=include_children,
-    )
+def _permission_queryset(model, module, team_key, actor, scope, include_children):
+    permission = get_permission_rules(actor, scope.current_team, "log", module, include_children=include_children)
     if not isinstance(permission, dict):
         permission = {}
-
-    queryset = (
-        permission_filter(
-            LogGroup,
-            permission,
-            team_key="loggrouporganization__organization__in",
-            id_key="id__in",
-        )
-        .filter(loggrouporganization__organization__in=list(scope_ids))
+    return (
+        permission_filter(model, permission, team_key=team_key, id_key="id__in")
+        .filter(**{team_key: list(scope.team_ids)})
         .distinct()
     )
 
-    accessible_groups = list(queryset.only("id", "name", "rule"))
-    return accessible_groups
+
+def _resolve_log_group_scope(user_info):
+    """分组查询要求字符串用户名，禁止使用调用方自报的超管身份。"""
+    if not isinstance(user_info, dict):
+        return []
+    username = user_info.get("user")
+    domain = user_info.get("domain")
+    current_team = user_info.get("team")
+    include_children = user_info.get("include_children", False)
+    scope, trusted, error = _trusted_log_team_scope(username, domain, current_team, include_children)
+    if error:
+        return []
+
+    if trusted.get("is_superuser") is True:
+        queryset = LogGroup.objects.filter(loggrouporganization__organization__in=list(scope.team_ids)).distinct()
+    else:
+        queryset = _permission_queryset(
+            LogGroup,
+            PermissionConstants.LOG_GROUP_MODULE,
+            "loggrouporganization__organization__in",
+            SimpleNamespace(username=username, domain=domain),
+            scope,
+            include_children,
+        )
+    return list(queryset.only("id", "name", "rule"))
 
 
 def _apply_log_group_scope(query, user_info):
@@ -313,42 +313,8 @@ def _get_log_actor_scope(user_info: dict):
     domain = user_info.get("domain")
     current_team = user_info.get("team")
     include_children = user_info.get("include_children", False)
-    if (
-        not isinstance(username, str)
-        or not username.strip()
-        or not isinstance(domain, str)
-        or not domain.strip()
-        or type(include_children) is not bool
-    ):
-        return None, None, {"result": False, "data": [], "message": "缺少用户或组织信息"}
-
-    try:
-        current_team = next(iter(_normalize_organization_ids([current_team])))
-    except BaseAppException:
-        return None, None, {"result": False, "data": [], "message": "用户或组织权限校验失败"}
-
-    actor_context = {
-        "username": username,
-        "domain": domain,
-        "current_team": current_team,
-        "app": "log",
-    }
-    try:
-        scope_result = SystemMgmt().get_authorized_groups_scoped(
-            actor_context,
-            include_children=include_children,
-        )
-    except Exception:
-        return None, None, {"result": False, "data": [], "message": "用户或组织权限校验失败"}
-    if not isinstance(scope_result, dict) or not scope_result.get("result") or not isinstance(scope_result.get("data"), list):
-        return None, None, {"result": False, "data": [], "message": "用户或组织权限校验失败"}
-    try:
-        scope_ids = _normalize_organization_ids(scope_result["data"])
-    except BaseAppException:
-        return None, None, {"result": False, "data": [], "message": "用户或组织权限校验失败"}
-    if current_team not in scope_ids:
-        return None, None, {"result": False, "data": [], "message": "用户或组织权限校验失败"}
-    return scope_ids, scope_result, None
+    scope, trusted, error = _trusted_log_team_scope(username, domain, current_team, include_children)
+    return scope.team_ids if scope else None, trusted, error
 
 
 def _get_log_policy_ids(collect_type_id: str, user_info: dict):
@@ -475,7 +441,7 @@ def _usage_team_scope(user_info):
         team_ids = GroupUtils.get_group_with_descendants(current_team)
     else:
         team_ids = [current_team]
-    return current_team, team_ids
+    return _LogTeamScope(current_team, team_ids)
 
 
 def _log_usage_actor(user_info):
@@ -489,58 +455,20 @@ def _log_usage_actor(user_info):
     return SimpleNamespace(username=username, domain=domain)
 
 
-def _authorized_log_instances(user_info):
+def _usage_queryset(user_info, model, module, team_key):
     scope = _usage_team_scope(user_info)
     actor = _log_usage_actor(user_info)
     if scope is None or actor is None:
-        return CollectInstance.objects.none()
-    current_team, team_ids = scope
-    permission = get_permission_rules(
-        actor,
-        current_team,
-        "log",
-        PermissionConstants.INSTANCE_MODULE,
-        include_children=bool(user_info.get("include_children", False)),
-    )
-    if not isinstance(permission, dict):
-        permission = {}
-    return (
-        permission_filter(
-            CollectInstance,
-            permission,
-            team_key="collectinstanceorganization__organization__in",
-            id_key="id__in",
-        )
-        .filter(collectinstanceorganization__organization__in=list(team_ids))
-        .distinct()
-    )
+        return model.objects.none()
+    return _permission_queryset(model, module, team_key, actor, scope, bool(user_info.get("include_children", False)))
+
+
+def _authorized_log_instances(user_info):
+    return _usage_queryset(user_info, CollectInstance, PermissionConstants.INSTANCE_MODULE, "collectinstanceorganization__organization__in")
 
 
 def _authorized_log_policies(user_info):
-    scope = _usage_team_scope(user_info)
-    actor = _log_usage_actor(user_info)
-    if scope is None or actor is None:
-        return Policy.objects.none()
-    current_team, team_ids = scope
-    permission = get_permission_rules(
-        actor,
-        current_team,
-        "log",
-        PermissionConstants.POLICY_MODULE,
-        include_children=bool(user_info.get("include_children", False)),
-    )
-    if not isinstance(permission, dict):
-        permission = {}
-    return (
-        permission_filter(
-            Policy,
-            permission,
-            team_key="policyorganization__organization__in",
-            id_key="id__in",
-        )
-        .filter(policyorganization__organization__in=list(team_ids))
-        .distinct()
-    )
+    return _usage_queryset(user_info, Policy, PermissionConstants.POLICY_MODULE, "policyorganization__organization__in")
 
 
 @nats_client.register
