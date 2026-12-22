@@ -143,7 +143,7 @@ def _identity(request):
 
 def _workflow_caller_identity(request) -> dict | None:
     """编排使用单组织执行范围，身份仅从发起本次运行的请求捕获。"""
-    from apps.opspilot.services.caller_identity import CallerIdentityError, capture_caller_identity
+    from apps.core.utils.caller_identity import CallerIdentityError, capture_caller_identity
 
     try:
         identity = capture_caller_identity(request)
