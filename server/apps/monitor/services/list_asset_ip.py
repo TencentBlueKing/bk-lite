@@ -30,7 +30,7 @@ def fill_missing_host_container_asset_ips(items, monitor_object_name=None):
 
 
 def _fill_missing_host_container_asset_ips(items):
-    from apps.node_mgmt.services.collector_addresses import collector_addresses
+    from apps.module_link.collector_addresses import instance_addresses
 
     pending = _instances_missing_ip(items)
     if not pending:
@@ -40,11 +40,10 @@ def _fill_missing_host_container_asset_ips(items):
         collector=HostDeploymentStatus.COLLECTOR,
         collect_type=HostDeploymentStatus.COLLECT_TYPE,
         is_child=True,
-    ).values_list("id", "monitor_instance_id")
-    by_config = {str(config_id): instance_id for config_id, instance_id in configs}
+    ).values_list("id", "monitor_instance_id", "is_child")
     first_ip = {}
-    for config_id, address in collector_addresses(by_config.keys(), ordered=True):
-        first_ip.setdefault(by_config[config_id], address)
+    for instance_id, address in instance_addresses(configs, ordered=True):
+        first_ip.setdefault(instance_id, address)
     _apply_addresses(pending, first_ip)
 
 
@@ -86,7 +85,7 @@ def present_list_asset_ips(items, monitor_object_name=None):
 def _fill_jvm_asset_ips(items, monitor_object_name):
     if monitor_object_name != JVM_OBJECT_NAME:
         return
-    from apps.node_mgmt.services.collector_addresses import configuration_templates
+    from apps.module_link.collector_addresses import configuration_templates
 
     pending = _instances_missing_ip(items)
     if not pending:
@@ -131,18 +130,12 @@ def _replace_placeholder_with_single_collector_node(items):
 
 
 def _single_collector_node_ips(instance_ids):
-    from apps.node_mgmt.services.collector_addresses import collector_addresses
+    from apps.module_link.collector_addresses import instance_addresses
 
     configs = CollectConfig.objects.filter(monitor_instance_id__in=instance_ids).values_list("id", "monitor_instance_id", "is_child")
-    by_config = {}
-    children, bases = [], []
-    for config_id, instance_id, is_child in configs:
-        by_config[str(config_id)] = instance_id
-        (children if is_child else bases).append(config_id)
-
     ips_by_instance = {}
-    for config_id, ip in collector_addresses(children, bases):
-        ips_by_instance.setdefault(by_config[config_id], set()).add(ip)
+    for instance_id, ip in instance_addresses(configs):
+        ips_by_instance.setdefault(instance_id, set()).add(ip)
     return {instance_id: next(iter(ips)) for instance_id, ips in ips_by_instance.items() if len(ips) == 1}
 
 

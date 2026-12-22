@@ -17,8 +17,13 @@ def _node_rows(configs, path):
     )
 
 
-def collector_addresses(child_ids, base_ids=(), *, ordered=False):
-    """逐行返回配置 ID 和展示 IP。需要选取首个地址时按子配置、节点 ID 排序。"""
+def instance_addresses(configs, *, ordered=False):
+    """把监控配置关联到节点地址。按需稳定子配置顺序，地址取舍由列表决定。"""
+    by_config = {}
+    child_ids, base_ids = [], []
+    for config_id, instance_id, is_child in configs:
+        by_config[str(config_id)] = instance_id
+        (child_ids if is_child else base_ids).append(config_id)
     rows = []
     if child_ids:
         children = _node_rows(ChildConfig.objects.filter(id__in=child_ids), "collector_config__nodes")
@@ -26,20 +31,20 @@ def collector_addresses(child_ids, base_ids=(), *, ordered=False):
     if base_ids:
         rows.extend(_node_rows(CollectorConfiguration.objects.filter(id__in=base_ids), "nodes"))
 
-    region_ids = {
-        row["cloud_region_id"]
-        for row in rows
-        if row["node_type"] == CONTAINER_NODE_TYPE and row["cloud_region_id"] not in (None, "") and not as_ip(row["node_ip"])
-    }
+    region_ids = set()
+    for row in rows:
+        row["node_ip"] = as_ip(row["node_ip"])
+        if row["node_type"] == CONTAINER_NODE_TYPE and row["cloud_region_id"] not in (None, "") and not row["node_ip"]:
+            region_ids.add(row["cloud_region_id"])
     region_ips = load_region_display_ips(region_ids)
     for row in rows:
         if row["node_id"] in (None, ""):
             continue
-        ip = as_ip(row["node_ip"])
+        ip = row["node_ip"]
         if not ip and row["node_type"] == CONTAINER_NODE_TYPE:
             ip = as_ip(region_ips.get(row["cloud_region_id"]))
         if ip:
-            yield str(row["id"]), ip
+            yield by_config[str(row["id"])], ip
 
 
 def configuration_templates(config_ids):
