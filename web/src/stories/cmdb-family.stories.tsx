@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/nextjs';
 import AutoAssociationMatchPairGroup from '@/components/auto-association-match-pair-group';
 import ChartEmptyState from '@/components/chart-empty-state';
-import CmdbConfigFileCompareDrawer from '@/app/cmdb/components/cmdb-config-file-compare-drawer';
+import CmdbConfigFileCompareDrawer from '@/app/cmdb/(pages)/assetData/detail/configFiles/components/compareDrawer';
 import CmdbCredentialPoolEditor from '@/app/cmdb/(pages)/assetManage/autoDiscovery/collection/profess/components/credentialPoolEditor';
 import CompactEmptyState from '@/components/compact-empty-state';
 import DetailListPanel from '@/components/detail-list-panel';
@@ -14,7 +14,7 @@ const configFileVersions = [
   {
     id: 101,
     collect_task_id: 8,
-    instance_id: 'host-001',
+    instance_uuid: 'host-001',
     model_id: 'bk_host',
     version: 'v3',
     file_path: '/etc/nginx/nginx.conf',
@@ -29,7 +29,7 @@ const configFileVersions = [
   {
     id: 102,
     collect_task_id: 8,
-    instance_id: 'host-001',
+    instance_uuid: 'host-001',
     model_id: 'bk_host',
     version: 'v2',
     file_path: '/etc/nginx/nginx.conf',
@@ -330,7 +330,7 @@ const FamilyOverview = () => {
           spacing="flush"
           title="Config-file compare workflow"
           titleClassName="text-sm font-semibold"
-          description="The config-file version compare drawer is now treated as a governed CMDB business workbench. Thin view wrappers stay page-local, while the synchronized diff contract is centralized in Storybook."
+          description="The asset detail drawer compares two versions with synchronized scrolling, inline highlights and a plain-text fallback for large files."
         />
 
         <div className="overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-2)]">
