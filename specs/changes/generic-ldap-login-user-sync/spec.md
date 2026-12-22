@@ -42,6 +42,7 @@ CTeam `p398_1226` 要求新增通用 LDAP，用于目录账号登录，并按目
   - `organization_object_class` 默认 `organizationalUnit`
   - 字段映射默认 `username -> uid`，`display_name -> cn`，`email -> mail`
 - 登录查找按对象类和登录标识搜索。0 条、多于 1 条、空密码都拒绝。找到唯一用户后用该用户 DN bind。`external_user` 必须带绑定字段，默认 `uid`。
+- OpenLDAP 不把 DN 作为普通属性返回。搜索结果里的 `distinguishedName` 为空时，用条目 DN 回填，登录 bind 和用户同步都依赖这个值。
 - 复用现有登录绑定和未匹配用户处理。未匹配动作默认拒绝，不自动创建账号。
 - 登录失败给普通用户的 `authenticate` 摘要不得包含 DN、过滤器或目录诊断。管理员连接测试把具体原因写入 `detail`。
 - 连接测试区分：连不上 `provider.request_failed`，凭证错误 `provider.auth_failed`，证书校验失败 `provider.request_failed` 且 detail 标明证书，Base DN 不存在 `provider.invalid_config` 且 field 为 `base_dn`。

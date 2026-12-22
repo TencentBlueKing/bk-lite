@@ -167,20 +167,6 @@ def create_service_connection(connection_config: LDAPConnectionConfig):
     return connection
 
 
-def normalize_ldap_entry(entry: dict[str, Any]) -> dict[str, Any]:
-    if hasattr(entry, "entry_attributes_as_dict"):
-        normalized = dict(entry.entry_attributes_as_dict)
-        if getattr(entry, "entry_dn", "") and "distinguishedName" not in normalized:
-            normalized["distinguishedName"] = entry.entry_dn
-        return normalized
-
-    attributes = dict(entry.get("attributes") or {})
-    normalized = {key: value for key, value in attributes.items()}
-    if entry.get("dn") and "distinguishedName" not in normalized:
-        normalized["distinguishedName"] = entry["dn"]
-    return normalized
-
-
 def get_ldap_scalar(value: Any, default: str = "") -> str:
     if value is None:
         return default
@@ -189,6 +175,23 @@ def get_ldap_scalar(value: Any, default: str = "") -> str:
             return default
         return get_ldap_scalar(value[0], default=default)
     return str(value).strip()
+
+
+def _fill_distinguished_name(normalized: dict[str, Any], entry_dn: str) -> dict[str, Any]:
+    # OpenLDAP 不把 DN 当普通属性返回；请求 distinguishedName 时经常得到空列表。
+    if entry_dn and not get_ldap_scalar(normalized.get("distinguishedName")):
+        normalized["distinguishedName"] = entry_dn
+    return normalized
+
+
+def normalize_ldap_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    if hasattr(entry, "entry_attributes_as_dict"):
+        normalized = dict(entry.entry_attributes_as_dict)
+        return _fill_distinguished_name(normalized, str(getattr(entry, "entry_dn", "") or ""))
+
+    attributes = dict(entry.get("attributes") or {})
+    normalized = {key: value for key, value in attributes.items()}
+    return _fill_distinguished_name(normalized, str(entry.get("dn") or ""))
 
 
 def normalize_dn(value: str) -> str:
