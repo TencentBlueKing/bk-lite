@@ -43,6 +43,10 @@ def _get_positive_int_env(name, default):
     return max(1, value)
 
 
+def _normalize_node_ids(node_ids):
+    return list({str(node_id) for node_id in node_ids if node_id not in (None, "")})
+
+
 class NodeService:
     NODE_LIST_PAGE_SIZE_MAX = _get_positive_int_env("NODE_MGMT_NODE_LIST_PAGE_SIZE_MAX", 500)
 
@@ -97,6 +101,25 @@ class NodeService:
             is_superuser=permission_data.get("is_superuser", False),
         )
         return permission, scope
+
+    @staticmethod
+    def authorized_node_queryset(permission_data):
+        """按实例或团队授权过滤，再与当前团队的数据范围取交集。"""
+        if not permission_data:
+            return Node.objects.none()
+        permission, scope = NodeService._build_scoped_permission(permission_data)
+        if scope is None:
+            return Node.objects.none()
+        return (
+            permission_filter(
+                Node,
+                permission,
+                team_key="nodeorganization__organization__in",
+                id_key="id__in",
+            )
+            .filter(nodeorganization__organization__in=scope.data_team_ids)
+            .distinct()
+        )
 
     @staticmethod
     def _iter_configuration_ids(raw_configuration_id):
@@ -512,21 +535,7 @@ class NodeService:
     ):
         """获取节点列表"""
         if permission_data:
-            permission, scope = NodeService._build_scoped_permission(permission_data)
-            # 如果提供了权限信息，使用权限过滤
-            if scope is None:
-                qs = Node.objects.none()
-            else:
-                qs = (
-                    permission_filter(
-                        Node,
-                        permission,
-                        team_key="nodeorganization__organization__in",
-                        id_key="id__in",
-                    )
-                    .filter(nodeorganization__organization__in=scope.data_team_ids)
-                    .distinct()
-                )
+            qs = NodeService.authorized_node_queryset(permission_data)
         elif skip_permission or organization_ids:
             # 系统级调用显式跳过权限检查，或通过 organization_ids 限定范围
             qs = Node.objects.all()
@@ -550,23 +559,14 @@ class NodeService:
         if os:
             qs = qs.filter(operating_system__icontains=os)
 
-        # 根据 tags 判断是否自动安装节点
         if is_manual is not None:
-            if is_manual is True:
-                qs = qs.filter(install_method=ControllerConstants.MANUAL)
-            else:
-                qs = qs.exclude(install_method=ControllerConstants.MANUAL)
-
-        # 根据 tags 判断是否容器节点
+            manual = Q(install_method=ControllerConstants.MANUAL)
+            qs = qs.filter(manual if is_manual is True else ~manual)
         if is_container is not None:
-            if is_container:
-                qs = qs.filter(node_type=ControllerConstants.NODE_TYPE_CONTAINER)
-            else:
-                qs = qs.exclude(node_type=ControllerConstants.NODE_TYPE_CONTAINER)
+            container = Q(node_type=ControllerConstants.NODE_TYPE_CONTAINER)
+            qs = qs.filter(container if is_container else ~container)
 
-        # 获取当前时间前一分钟的utc时间
-        now = datetime.now(timezone.utc)
-        one_minute_ago = now - timedelta(minutes=1)
+        one_minute_ago = datetime.now(timezone.utc) - timedelta(minutes=1)
         if is_active is True:
             qs = qs.filter(updated_at__gte=one_minute_ago)
         elif is_active is False:
@@ -578,15 +578,8 @@ class NodeService:
         page = NodeService._normalize_page(page)
         page_size = NodeService._normalize_page_size(page_size)
         start = (page - 1) * page_size
-        end = start + page_size
-        nodes = qs[start:end]
-
-        # 应用预加载优化，避免 N+1 查询
-        nodes = NodeSerializer.setup_eager_loading(nodes)
-
-        serializer = NodeSerializer(nodes, many=True)
-        node_data = serializer.data
-        return dict(count=count, nodes=node_data)
+        nodes = NodeSerializer.setup_eager_loading(qs[start : start + page_size])
+        return {"count": count, "nodes": NodeSerializer(nodes, many=True).data}
 
     @staticmethod
     def get_nodes_by_ips(
@@ -621,20 +614,7 @@ class NodeService:
         if organization_ids:
             organization_ids = list(_normalize_organization_ids(organization_ids))
         if permission_data:
-            permission, scope = NodeService._build_scoped_permission(permission_data)
-            if scope is None:
-                qs = Node.objects.none()
-            else:
-                qs = (
-                    permission_filter(
-                        Node,
-                        permission,
-                        team_key="nodeorganization__organization__in",
-                        id_key="id__in",
-                    )
-                    .filter(nodeorganization__organization__in=scope.data_team_ids)
-                    .distinct()
-                )
+            qs = NodeService.authorized_node_queryset(permission_data)
         elif skip_permission is True or organization_ids:
             qs = Node.objects.all()
         else:
@@ -765,29 +745,11 @@ class NodeService:
         if not node_ids:
             return []
 
-        permission_data = permission_data or {}
-        normalized_node_ids = list({str(node_id) for node_id in node_ids if node_id not in (None, "")})
+        normalized_node_ids = _normalize_node_ids(node_ids)
         if not normalized_node_ids:
             return []
 
-        if permission_data:
-            permission, scope = NodeService._build_scoped_permission(permission_data)
-            if scope is None:
-                qs = Node.objects.none()
-            else:
-                qs = (
-                    permission_filter(
-                        Node,
-                        permission,
-                        team_key="nodeorganization__organization__in",
-                        id_key="id__in",
-                    )
-                    .filter(nodeorganization__organization__in=scope.data_team_ids)
-                    .distinct()
-                )
-        else:
-            qs = Node.objects.none()
-
+        qs = NodeService.authorized_node_queryset(permission_data)
         nodes = qs.filter(id__in=normalized_node_ids).distinct().prefetch_related("nodeorganization_set")
         return [
             {
@@ -835,7 +797,7 @@ class NodeService:
 
     @staticmethod
     def get_node_names_by_ids(node_ids):
-        normalized_node_ids = list({str(node_id) for node_id in node_ids if node_id not in (None, "")})
+        normalized_node_ids = _normalize_node_ids(node_ids)
         if not normalized_node_ids:
             return []
 
@@ -843,7 +805,7 @@ class NodeService:
 
     @staticmethod
     def get_nodes_by_ids(node_ids):
-        normalized_node_ids = list({str(node_id) for node_id in node_ids if node_id not in (None, "")})
+        normalized_node_ids = _normalize_node_ids(node_ids)
         if not normalized_node_ids:
             return []
 

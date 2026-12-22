@@ -746,6 +746,26 @@ def test_get_authorized_nodes_no_permission_fails_closed(setup):
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("authorized_teams,expected_count", [([1], 0), ([2], 0), ([1, 2], 1)])
+def test_node_lookups_enforce_team_scope_even_with_instance_grant_and_skip_permission(setup, mocker, authorized_teams, expected_count):
+    _, _, node = setup
+    NodeOrganization.objects.create(node=node, organization=2)
+    mocker.patch(
+        "apps.node_mgmt.services.node.SystemMgmt.get_authorized_groups_scoped",
+        return_value={"result": True, "data": authorized_teams},
+    )
+    mocker.patch("apps.node_mgmt.services.node.get_permission_rules", return_value={"instance": [{"id": node.id}]})
+    permission = {"username": "alice", "domain": "example.com", "current_team": 1, "include_children": True}
+    options = {"organization_ids": [2], "permission_data": permission, "skip_permission": True}
+    listed = NodeService.get_node_list(
+        cloud_region_id=None, name=None, ip=None, os=None, page=1, page_size=10, is_active=None, is_manual=None, is_container=None, **options
+    )
+    assert listed["count"] == expected_count
+    assert len(NodeService.get_nodes_by_ips([node.ip], **options)["nodes"]) == expected_count
+    assert len(NodeService.get_authorized_nodes_by_ids([node.id], permission)) == expected_count
+
+
+@pytest.mark.django_db
 def test_get_node_names_by_ids(setup):
     region, collector, node = setup
     result = NodeService.get_node_names_by_ids([node.id, None])

@@ -13,7 +13,6 @@ from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import node_logger as logger
 from apps.core.utils.crypto.aes_crypto import AESCryptor
 from apps.core.utils.current_team_scope import _normalize_organization_ids
-from apps.core.utils.permission_utils import permission_filter
 from apps.core.utils.safe_template import build_sandboxed_env
 from apps.node_mgmt.constants.controller import ControllerConstants
 from apps.node_mgmt.constants.database import DatabaseConstants, EnvVariableConstants
@@ -911,40 +910,27 @@ def get_cloud_region_proxy_address(cloud_region_id: str, organization_ids: list 
 @nats_client.register
 def node_list(query_data: dict):
     """获取节点列表"""
-    organization_ids = query_data.get("organization_ids")
-    cloud_region_id = query_data.get("cloud_region_id")
-    name = query_data.get("name")
-    ip = query_data.get("ip")
-    os = query_data.get("os")
-    page = query_data.get("page", 1)
-    page_size = query_data.get("page_size", 10)
-    is_active = query_data.get("is_active")
-    is_manual = query_data.get("is_manual")
-    is_container = query_data.get("is_container")
-    permission_data = query_data.get("permission_data", {})
     skip_permission = query_data.get("skip_permission", False)
-    keyword = query_data.get("keyword")
-    sink_child_config = query_data.get("sink_child_config")
     if skip_permission:
         declared_callsite = query_data.get("legacy_callsite")
         if not isinstance(declared_callsite, str) or declared_callsite not in LEGACY_NODE_LIST_CALLSITES:
             declared_callsite = "unknown"
         _observe_legacy_node_list_callsite(declared_callsite)
     return NodeService.get_node_list(
-        organization_ids,
-        cloud_region_id,
-        name,
-        ip,
-        os,
-        page,
-        page_size,
-        is_active,
-        is_manual,
-        is_container,
-        permission_data,
+        query_data.get("organization_ids"),
+        query_data.get("cloud_region_id"),
+        query_data.get("name"),
+        query_data.get("ip"),
+        query_data.get("os"),
+        query_data.get("page", 1),
+        query_data.get("page_size", 10),
+        query_data.get("is_active"),
+        query_data.get("is_manual"),
+        query_data.get("is_container"),
+        query_data.get("permission_data", {}),
         skip_permission,
-        keyword=keyword,
-        sink_child_config=sink_child_config,
+        keyword=query_data.get("keyword"),
+        sink_child_config=query_data.get("sink_child_config"),
     )
 
 
@@ -1366,19 +1352,7 @@ def _authorized_node_queryset(user_info):
     permission_data = _user_info_permission_data(user_info)
     if not permission_data or permission_data.get("current_team") in (None, ""):
         return Node.objects.none()
-    permission, scope = NodeService._build_scoped_permission(permission_data)
-    if scope is None:
-        return Node.objects.none()
-    return (
-        permission_filter(
-            Node,
-            permission,
-            team_key="nodeorganization__organization__in",
-            id_key="id__in",
-        )
-        .filter(nodeorganization__organization__in=scope.data_team_ids)
-        .distinct()
-    )
+    return NodeService.authorized_node_queryset(permission_data)
 
 
 def _node_is_online(status):
