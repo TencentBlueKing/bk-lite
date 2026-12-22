@@ -16,7 +16,7 @@ import { usePortalBranding } from '@/hooks/usePortalBranding';
 import { resolveAppDescription, resolveAppDisplayName, resolveAppTag } from '@/utils/appDisplayName';
 import styles from './index.module.scss';
 import { useSearchParams } from 'next/navigation';
-import OpsHomepageDashboard from '@/app/ops-analysis/components/opsHomepageDashboard';
+import OpsHomepageDashboard from '@/app/module-link/homepage/Dashboard';
 import HomepageFallbackNotice from '@/app/module-link/homepage/FallbackNotice';
 import { hrefAfterOrgInit } from '@/app/module-link/homepage/landing';
 

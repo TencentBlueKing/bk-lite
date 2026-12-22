@@ -8,6 +8,7 @@ const APP_WIDGET_APP = {
   'monitor.monitorPolicy': 'monitor',
   'cmdb.baseInfo': 'cmdb',
   'cmdb.assetChange': 'cmdb',
+  'ops-analysis.homepage': 'ops-analysis',
   'ops-analysis.relatedTopology': 'ops-analysis',
   'log.alertRawLog': 'log',
   'node.nodeStatus': 'node',
