@@ -101,42 +101,22 @@ class SubscriptionTriggerService:
     ) -> list[dict[str, Any]]:
         relation_config = relation_config or {}
         related_models = relation_config.get("related_models")
-        normalized: list[dict[str, Any]] = []
+        normalized = {}
         if isinstance(related_models, list):
             for item in related_models:
-                if not isinstance(item, dict):
-                    continue
-                related_model = item.get("related_model")
-                if not related_model:
+                model = item.get("related_model") if isinstance(item, dict) else None
+                if not model or model in normalized:
                     continue
                 fields = item.get("fields", [])
-                normalized.append(
-                    {
-                        "related_model": related_model,
-                        "fields": fields if isinstance(fields, list) else [],
-                    }
-                )
+                normalized[model] = {"related_model": model, "fields": fields if isinstance(fields, list) else []}
         if normalized:
-            deduplicated: list[dict[str, Any]] = []
-            seen: set[str] = set()
-            for item in normalized:
-                model_id = item["related_model"]
-                if model_id in seen:
-                    continue
-                seen.add(model_id)
-                deduplicated.append(item)
-            return deduplicated
+            return list(normalized.values())
 
-        related_model = relation_config.get("related_model")
-        if related_model:
-            fields = relation_config.get("fields", [])
-            return [
-                {
-                    "related_model": related_model,
-                    "fields": fields if isinstance(fields, list) else [],
-                }
-            ]
-        return []
+        model = relation_config.get("related_model")
+        if not model:
+            return []
+        fields = relation_config.get("fields", [])
+        return [{"related_model": model, "fields": fields if isinstance(fields, list) else []}]
 
     def _process_change_window(self, checkpoint: datetime) -> list[TriggerEvent]:
         """属性、新增、删除只查变更窗口，不把模型实例整表读进进程。"""
@@ -530,91 +510,41 @@ class SubscriptionTriggerService:
                 related_change_map.setdefault(record_uuid, []).append(summary)
         return related_change_map, len(related_change_records)
 
+    @staticmethod
+    def _related_keys(related_model: str, previous_relations: dict, current_relations: dict, *, by_uuid: bool) -> list[int] | list[str]:
+        values = (
+            value
+            for snapshot in (previous_relations, current_relations)
+            for relations in snapshot.values()
+            for value in (relations.get(related_model) or [])
+        )
+        if by_uuid:
+            return sorted({uid for value in values if (uid := _optional_uuid(value))})
+        return sorted({int(value) for value in values if value is not None})
+
     def _build_related_inst_name_map(
-        self,
-        related_model: str,
-        previous_relations: dict[str, dict[str, list[int]]],
-        current_relations: dict[str, dict[str, list[int]]],
-    ) -> dict[int, str]:
-        related_instance_ids = sorted(
-            {
-                int(rel_id)
-                for relations in (previous_relations.values(), current_relations.values())
-                for relation_item in relations
-                for rel_id in (relation_item.get(related_model, []) or [])
-                if rel_id is not None
-            }
-        )
-        if not related_instance_ids:
+        self, related_model: str, previous_relations: dict, current_relations: dict, *, by_uuid: bool = False
+    ) -> dict[int | str, str]:
+        keys = self._related_keys(related_model, previous_relations, current_relations, by_uuid=by_uuid)
+        if not keys:
             return {}
 
-        related_inst_name_map: dict[int, str] = {}
+        field, lookup = ("inst_uuid", "str[]") if by_uuid else ("id", "id[]")
+        related_inst_name_map = {}
         try:
             related_instances, _ = InstanceManage.instance_list(
                 model_id=related_model,
-                params=[
-                    {
-                        "field": "id",
-                        "type": "id[]",
-                        "value": related_instance_ids,
-                    }
-                ],
+                params=[{"field": field, "type": lookup, "value": keys}],
                 page=1,
-                page_size=max(1, len(related_instance_ids)),
+                page_size=len(keys),
                 order="",
                 permission_map={},
                 creator="",
             )
             for related_inst in related_instances:
-                related_inst_id = related_inst.get("_id")
-                if related_inst_id is None:
-                    continue
-                try:
-                    related_inst_id = int(related_inst_id)
-                except (TypeError, ValueError):
-                    continue
-                related_inst_name_map[related_inst_id] = related_inst.get("inst_name") or related_inst.get("ip_addr") or str(related_inst_id)
-        except Exception as exc:
-            logger.error(
-                f"[Subscription] 关联实例名称查询失败 rule_id={self.rule.id}, related_model={related_model}, error={exc}",
-                exc_info=True,
-            )
-        return related_inst_name_map
-
-    def _build_related_inst_name_map_by_uuid(
-        self,
-        related_model: str,
-        previous_relations: dict[str, dict[str, list[str]]],
-        current_relations: dict[str, dict[str, list[str]]],
-    ) -> dict[str, str]:
-        related_uuids = sorted(
-            {
-                uid
-                for relations in (previous_relations.values(), current_relations.values())
-                for relation_item in relations
-                for rel_id in (relation_item.get(related_model, []) or [])
-                if (uid := _optional_uuid(rel_id))
-            }
-        )
-        if not related_uuids:
-            return {}
-
-        related_inst_name_map: dict[str, str] = {}
-        try:
-            related_instances, _ = InstanceManage.instance_list(
-                model_id=related_model,
-                params=[{"field": "inst_uuid", "type": "str[]", "value": related_uuids}],
-                page=1,
-                page_size=max(1, len(related_uuids)),
-                order="",
-                permission_map={},
-                creator="",
-            )
-            for related_inst in related_instances:
-                related_uuid = _optional_uuid(related_inst.get("inst_uuid"))
-                if not related_uuid:
-                    continue
-                related_inst_name_map[related_uuid] = related_inst.get("inst_name") or related_inst.get("ip_addr") or related_uuid
+                key = _optional_uuid(related_inst.get("inst_uuid")) if by_uuid else _optional_int(related_inst.get("_id"))
+                if key is not None:
+                    related_inst_name_map[key] = related_inst.get("inst_name") or related_inst.get("ip_addr") or str(key)
         except Exception as exc:
             logger.error(
                 f"[Subscription] 关联实例名称查询失败 rule_id={self.rule.id}, related_model={related_model}, error={exc}",
@@ -756,134 +686,11 @@ class SubscriptionTriggerService:
         logger.info(f"[Subscription] 属性变更检测完成 rule_id={self.rule.id}, merge_mode={merge_mode}, events_count={len(events)}")
         return events
 
-    def _check_relation_change(
-        self,
-        current_snapshot: dict[str, Any],
-        instances: list[dict[str, Any]],
-        checkpoint: datetime,
-        failed_relation_instance_ids_by_model: dict[str, set[int]] | None = None,
-    ) -> list[TriggerEvent]:
-        # 关联变化关注两类事件：关联实例新增/删除，及已关联实例的属性变化。
-        relation_config = self.rule.trigger_config.get("relation_change", {}) or {}
-        relation_models = self._normalize_relation_change_models(relation_config)
-        if not relation_models:
-            logger.info(f"[Subscription] 未配置关联模型，跳过 rule_id={self.rule.id}")
-            return []
-
-        failed_relation_instance_ids_by_model = failed_relation_instance_ids_by_model or {}
-        previous_relations_by_uuid = (self.rule.snapshot_data or {}).get("relations_by_uuid")
-        if previous_relations_by_uuid:
-            return self._check_relation_change_by_uuid(
-                current_snapshot,
-                instances,
-                checkpoint,
-                failed_relation_instance_ids_by_model,
-                relation_models,
-            )
-
-        previous_relations = (self.rule.snapshot_data or {}).get("relations", {})
-        current_relations = current_snapshot.get("relations", {})
-        all_instance_ids = sorted(set(previous_relations.keys()) | set(current_relations.keys()))
-        inst_name_map = {
-            str(int(inst.get("_id"))): (inst.get("inst_name") or inst.get("ip_addr") or str(inst.get("_id")))
-            for inst in instances
-            if inst.get("_id") is not None
-        }
-        now_str = timezone.now().isoformat()
-        events: list[TriggerEvent] = []
-        total_related_record_count = 0
-
-        for relation_model in relation_models:
-            related_model = relation_model.get("related_model")
-            if not related_model:
-                continue
-            failed_instance_ids = failed_relation_instance_ids_by_model.get(related_model, set())
-            watch_fields = set(relation_model.get("fields", []) or [])
-            related_instance_ids = sorted(
-                {
-                    int(rel_id)
-                    for relations in (previous_relations.values(), current_relations.values())
-                    for relation_item in relations
-                    for rel_id in (relation_item.get(related_model, []) or [])
-                    if rel_id is not None
-                }
-            )
-            related_change_map, related_record_count = self._build_related_change_map(
-                related_model=related_model,
-                related_instance_ids=related_instance_ids,
-                watch_fields=watch_fields,
-                checkpoint=checkpoint,
-            )
-            total_related_record_count += related_record_count
-            related_inst_name_map = self._build_related_inst_name_map(
-                related_model=related_model,
-                previous_relations=previous_relations,
-                current_relations=current_relations,
-            )
-
-            for inst_id_str in all_instance_ids:
-                if int(inst_id_str) in failed_instance_ids:
-                    continue
-                prev_related = set((previous_relations.get(inst_id_str, {}) or {}).get(related_model, []))
-                curr_related = set((current_relations.get(inst_id_str, {}) or {}).get(related_model, []))
-                added = sorted(list(curr_related - prev_related))
-                removed = sorted(list(prev_related - curr_related))
-                stable_related = sorted(list(prev_related & curr_related))
-
-                summary_parts = []
-                if added:
-                    summary_parts.append(f"新增关联: {added}")
-                if removed:
-                    summary_parts.append(f"删除关联: {removed}")
-
-                changed_related_parts = []
-                for related_inst_id in stable_related:
-                    change_summaries = related_change_map.get(related_inst_id, [])
-                    if not change_summaries:
-                        continue
-                    merged_summary = " | ".join(change_summaries)
-                    related_inst_name = related_inst_name_map.get(related_inst_id, str(related_inst_id))
-                    changed_related_parts.append(f"关联实例[{related_inst_name}]属性变化: {merged_summary}")
-                if changed_related_parts:
-                    summary_parts.extend(changed_related_parts)
-
-                if not summary_parts:
-                    continue
-
-                events.append(
-                    TriggerEvent(
-                        rule_id=self.rule.id,
-                        rule_name=self.rule.name,
-                        model_id=self.rule.model_id,
-                        model_name=self.model_name,
-                        trigger_type=TriggerType.RELATION_CHANGE.value,
-                        inst_id=int(inst_id_str),
-                        inst_name=inst_name_map.get(inst_id_str, inst_id_str),
-                        change_summary=f"关联模型[{related_model}]变化: {'; '.join(summary_parts)}",
-                        triggered_at=now_str,
-                    )
-                )
-        logger.info(
-            "[Subscription] 关联变化检测完成 "
-            f"rule_id={self.rule.id}, relation_models_count={len(relation_models)}, "
-            f"instances_compared={len(all_instance_ids)}, related_record_count={total_related_record_count}, "
-            f"events_count={len(events)}"
-        )
-        return events
-
-    def _check_relation_change_by_uuid(
-        self,
-        current_snapshot: dict[str, Any],
-        instances: list[dict[str, Any]],
-        checkpoint: datetime,
-        failed_relation_instance_ids_by_model: dict[str, set[int]],
-        relation_models: list[dict[str, Any]],
-    ) -> list[TriggerEvent]:
-        previous_relations = (self.rule.snapshot_data or {}).get("relations_by_uuid") or {}
-        current_relations = current_snapshot.get("relations_by_uuid") or {}
+    @staticmethod
+    def _uuid_relation_identities(snapshot: dict, instances: list[dict]) -> tuple[dict[str, int], dict[str, str]]:
+        """已移除主机保留旧图 ID，当前主机按新图 ID 判定本轮关联查询是否失败。"""
         uuid_to_id: dict[str, int] = {}
         inst_name_map: dict[str, str] = {}
-        snapshot = self.rule.snapshot_data or {}
         snapshot_uuids = snapshot.get("instance_uuids") or []
         snapshot_ids = snapshot.get("instances") or []
         if len(snapshot_uuids) == len(snapshot_ids):
@@ -899,7 +706,61 @@ class SubscriptionTriggerService:
                 uuid_to_id[inst_uuid] = graph_id
             if inst_uuid:
                 inst_name_map[inst_uuid] = inst.get("inst_name") or inst.get("ip_addr") or inst_uuid
-        all_instance_uuids = sorted(set(previous_relations.keys()) | set(current_relations.keys()))
+        return uuid_to_id, inst_name_map
+
+    @staticmethod
+    def _relation_members(relations: dict, instance_key: str, related_model: str, *, by_uuid: bool) -> set:
+        values = (relations.get(instance_key) or {}).get(related_model, [])
+        if by_uuid:
+            return {uid for value in values or [] if (uid := _optional_uuid(value))}
+        # 历史数字快照仍按原始类型比较，避免把字符串 ID 和数字 ID 合并。
+        return set(values)
+
+    @staticmethod
+    def _relation_summary(previous: set, current: set, changes: dict, names: dict) -> str:
+        parts = []
+        if added := sorted(current - previous):
+            parts.append(f"新增关联: {added}")
+        if removed := sorted(previous - current):
+            parts.append(f"删除关联: {removed}")
+        for key in sorted(previous & current):
+            summaries = changes.get(key)
+            if summaries:
+                name = names.get(key, str(key))
+                parts.append(f"关联实例[{name}]属性变化: {' | '.join(summaries)}")
+        return "; ".join(parts)
+
+    def _check_relation_change(
+        self,
+        current_snapshot: dict[str, Any],
+        instances: list[dict[str, Any]],
+        checkpoint: datetime,
+        failed_relation_instance_ids_by_model: dict[str, set[int]] | None = None,
+    ) -> list[TriggerEvent]:
+        # 关联变化关注两类事件：关联实例新增/删除，及已关联实例的属性变化。
+        relation_config = self.rule.trigger_config.get("relation_change", {}) or {}
+        relation_models = self._normalize_relation_change_models(relation_config)
+        if not relation_models:
+            logger.info(f"[Subscription] 未配置关联模型，跳过 rule_id={self.rule.id}")
+            return []
+
+        failed_relation_instance_ids_by_model = failed_relation_instance_ids_by_model or {}
+        snapshot = self.rule.snapshot_data or {}
+        by_uuid = bool(snapshot.get("relations_by_uuid"))
+        if by_uuid:
+            previous_relations = snapshot["relations_by_uuid"]
+            current_relations = current_snapshot.get("relations_by_uuid") or {}
+            uuid_to_id, inst_name_map = self._uuid_relation_identities(snapshot, instances)
+        else:
+            uuid_to_id = None
+            previous_relations = snapshot.get("relations", {})
+            current_relations = current_snapshot.get("relations", {})
+            inst_name_map = {
+                str(int(inst["_id"])): inst.get("inst_name") or inst.get("ip_addr") or str(inst["_id"])
+                for inst in instances
+                if inst.get("_id") is not None
+            }
+        all_instance_ids = sorted(previous_relations.keys() | current_relations.keys())
         now_str = timezone.now().isoformat()
         events: list[TriggerEvent] = []
         total_related_record_count = 0
@@ -909,56 +770,28 @@ class SubscriptionTriggerService:
             if not related_model:
                 continue
             failed_instance_ids = failed_relation_instance_ids_by_model.get(related_model, set())
-            failed_uuids = {uid for uid, gid in uuid_to_id.items() if gid in failed_instance_ids}
             watch_fields = set(relation_model.get("fields", []) or [])
-            related_uuids = sorted(
-                {
-                    uid
-                    for relations in (previous_relations.values(), current_relations.values())
-                    for relation_item in relations
-                    for rel_id in (relation_item.get(related_model, []) or [])
-                    if (uid := _optional_uuid(rel_id))
-                }
-            )
+            related_keys = self._related_keys(related_model, previous_relations, current_relations, by_uuid=by_uuid)
             related_change_map, related_record_count = self._build_related_change_map(
                 related_model=related_model,
-                related_instance_ids=[],
-                related_instance_uuids=related_uuids,
+                related_instance_ids=[] if by_uuid else related_keys,
                 watch_fields=watch_fields,
                 checkpoint=checkpoint,
+                related_instance_uuids=related_keys if by_uuid else None,
             )
             total_related_record_count += related_record_count
-            related_inst_name_map = self._build_related_inst_name_map_by_uuid(related_model, previous_relations, current_relations)
+            related_inst_name_map = self._build_related_inst_name_map(related_model, previous_relations, current_relations, by_uuid=by_uuid)
 
-            for inst_uuid in all_instance_uuids:
-                if inst_uuid in failed_uuids:
+            for key in all_instance_ids:
+                graph_id = uuid_to_id.get(key) if uuid_to_id is not None else int(key)
+                if graph_id is not None and graph_id in failed_instance_ids:
                     continue
-                prev_related = {_optional_uuid(item) for item in ((previous_relations.get(inst_uuid, {}) or {}).get(related_model, []) or [])}
-                curr_related = {_optional_uuid(item) for item in ((current_relations.get(inst_uuid, {}) or {}).get(related_model, []) or [])}
-                prev_related.discard(None)
-                curr_related.discard(None)
-                added = sorted(curr_related - prev_related)
-                removed = sorted(prev_related - curr_related)
-                stable_related = sorted(prev_related & curr_related)
-
-                summary_parts = []
-                if added:
-                    summary_parts.append(f"新增关联: {added}")
-                if removed:
-                    summary_parts.append(f"删除关联: {removed}")
-
-                changed_related_parts = []
-                for related_inst_uuid in stable_related:
-                    change_summaries = related_change_map.get(related_inst_uuid, [])
-                    if not change_summaries:
-                        continue
-                    merged_summary = " | ".join(change_summaries)
-                    related_inst_name = related_inst_name_map.get(related_inst_uuid, related_inst_uuid)
-                    changed_related_parts.append(f"关联实例[{related_inst_name}]属性变化: {merged_summary}")
-                if changed_related_parts:
-                    summary_parts.extend(changed_related_parts)
-                if not summary_parts:
+                previous = self._relation_members(previous_relations, key, related_model, by_uuid=by_uuid)
+                current = self._relation_members(current_relations, key, related_model, by_uuid=by_uuid)
+                summary = self._relation_summary(previous, current, related_change_map, related_inst_name_map)
+                if not summary:
                     continue
+
                 events.append(
                     TriggerEvent(
                         rule_id=self.rule.id,
@@ -966,16 +799,16 @@ class SubscriptionTriggerService:
                         model_id=self.rule.model_id,
                         model_name=self.model_name,
                         trigger_type=TriggerType.RELATION_CHANGE.value,
-                        inst_id=uuid_to_id.get(inst_uuid, 0),
-                        inst_name=inst_name_map.get(inst_uuid, inst_uuid),
-                        change_summary=f"关联模型[{related_model}]变化: {'; '.join(summary_parts)}",
+                        inst_id=graph_id if graph_id is not None else 0,
+                        inst_name=inst_name_map.get(key, key),
+                        change_summary=f"关联模型[{related_model}]变化: {summary}",
                         triggered_at=now_str,
                     )
                 )
         logger.info(
             "[Subscription] 关联变化检测完成 "
             f"rule_id={self.rule.id}, relation_models_count={len(relation_models)}, "
-            f"instances_compared={len(all_instance_uuids)}, related_record_count={total_related_record_count}, "
+            f"instances_compared={len(all_instance_ids)}, related_record_count={total_related_record_count}, "
             f"events_count={len(events)}"
         )
         return events
