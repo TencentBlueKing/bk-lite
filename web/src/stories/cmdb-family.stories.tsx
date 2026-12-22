@@ -7,31 +7,8 @@ import CompactEmptyState from '@/components/compact-empty-state';
 import DetailListPanel from '@/components/detail-list-panel';
 import SectionHeader from '@/components/section-header';
 import StructuredDataPreview from '@/components/structured-data-preview';
-import SubscriptionDrawer from '@/app/cmdb/components/cmdb-subscription-drawer';
+import SubscriptionDrawer from '@/app/cmdb/components/subscription/subscriptionDrawer';
 import { UserInfoContext } from '@/context/userInfo';
-
-const subscriptionRules = [
-  {
-    id: 101,
-    name: 'Host change notifications',
-    organization: 1,
-    model_id: 'bk_host',
-    filter_type: 'instances',
-    instance_filter: { instance_ids: [12, 29, 41] },
-    trigger_types: ['attribute_change'],
-    trigger_config: { attribute_change: { fields: ['bk_inst_name', 'bk_cloud_id'] } },
-    recipients: { users: [1001, 1002] },
-    channel_ids: [11],
-    is_enabled: true,
-    last_triggered_at: '2026-06-29T18:20:00Z',
-    last_check_time: '2026-06-29T18:10:00Z',
-    created_by: 'ops-admin',
-    created_at: '2026-06-15T08:00:00Z',
-    updated_by: 'ops-admin',
-    updated_at: '2026-06-29T18:20:00Z',
-    can_manage: true,
-  },
-];
 
 const configFileVersions = [
   {
@@ -319,11 +296,11 @@ const FamilyOverview = () => {
             roles: [],
             groups: [],
             groupTree: [],
-            selectedGroup: { id: 1, name: 'Frontend Ops' } as any,
+            selectedGroup: { id: '1', name: 'Frontend Ops' },
             flatGroups: [
-              { id: 1, name: 'Frontend Ops' },
-              { id: 2, name: 'Cloud Platform' },
-            ] as any,
+              { id: '1', name: 'Frontend Ops' },
+              { id: '2', name: 'Cloud Platform' },
+            ],
             isSuperUser: true,
             isFirstLogin: false,
             userId: '1001',
@@ -331,6 +308,10 @@ const FamilyOverview = () => {
             displayName: 'Ops Admin',
             setSelectedGroup: () => undefined,
             refreshUserInfo: async () => undefined,
+            includeChildren: false,
+            setIncludeChildren: () => undefined,
+            scopeKey: 'stable',
+            beginOrgSwitch: () => undefined,
           }}
         >
           <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-2)] p-4">
@@ -339,57 +320,6 @@ const FamilyOverview = () => {
               onClose={() => undefined}
               modelId="bk_host"
               modelName="Host"
-              subscriptionListController={{
-                rules: subscriptionRules as any,
-                loading: false,
-                pagination: {
-                  current: 1,
-                  pageSize: 10,
-                  total: subscriptionRules.length,
-                },
-                fetchRules: async () => undefined,
-                refresh: async () => undefined,
-              }}
-              subscriptionMutationController={{
-                submitting: false,
-                createRule: async () => undefined,
-                updateRule: async () => undefined,
-                deleteRule: async () => undefined,
-                toggleRule: async () => undefined,
-              }}
-              formRuntime={{
-                userList: [
-                  { id: '1001', username: 'ops-admin', display_name: 'Ops Admin' },
-                  { id: '1002', username: 'oncall-a', display_name: 'Oncall A' },
-                ],
-                modelList: [
-                  { model_id: 'bk_host', model_name: 'Host' },
-                  { model_id: 'bk_process', model_name: 'Process' },
-                ],
-                cloudOptions: [
-                  { proxy_id: '1', proxy_name: 'Shanghai' },
-                ],
-                searchInstances: async () => ({
-                  insts: [
-                    { _id: 12, inst_name: 'gateway-01' },
-                    { _id: 29, inst_name: 'worker-29' },
-                  ],
-                }),
-                getModelAttrGroupsFullInfo: async () => ({
-                  groups: [
-                    {
-                      attrs: [
-                        { attr_id: 'bk_inst_name', attr_name: 'Instance Name', attr_type: 'str' },
-                        { attr_id: 'bk_cloud_id', attr_name: 'Cloud Region', attr_type: 'cloud' },
-                      ],
-                    },
-                  ],
-                }),
-                getModelAssociations: async () => [
-                  { src_model_id: 'bk_host', dst_model_id: 'bk_process' },
-                ],
-                loadChannelOptions: async () => [{ label: 'Email', value: 11 }],
-              }}
             />
           </div>
         </UserInfoContext.Provider>

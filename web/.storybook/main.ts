@@ -22,7 +22,12 @@ const mocks = {
  * Next/Storybook 的 TsconfigPathsPlugin 会先把 `@/…` 解析到 src，webpack alias 经常失效。
  * 不用 require('webpack')：仓库里有 webpack@0.9.0，会把 main.ts 评估直接打挂。
  */
-const requestReplacements: Array<{ pattern: RegExp; target: string }> = [
+const requestReplacements: Array<{ pattern: RegExp; target: string; context?: string }> = [
+  {
+    context: path.resolve(__dirname, '../src/app/cmdb/components/subscription'),
+    pattern: /^@\/app\/(?:cmdb\/(?:hooks\/useSubscription|api(?:\/instance)?|context\/common|store\/useAssetDataStore)|system-manager\/api\/channel)$/,
+    target: path.resolve(__dirname, './mocks/cmdb/subscription.ts'),
+  },
   { pattern: /^@\/app\/alarm\/api\/common$/, target: path.resolve(__dirname, './mocks/alarm/common-api.ts') },
   { pattern: /^@\/context\/auth(\.tsx)?$/, target: mocks.auth },
   { pattern: /^@\/context\/client(\.tsx)?$/, target: mocks.client },
@@ -80,10 +85,10 @@ const toAliasObject = (aliases: unknown): Record<string, string> => {
 class StorybookMockReplacePlugin {
   apply(compiler: { hooks: { normalModuleFactory: { tap: (name: string, fn: (nmf: any) => void) => void } } }) {
     compiler.hooks.normalModuleFactory.tap('StorybookMockReplacePlugin', (nmf) => {
-      nmf.hooks.beforeResolve.tap('StorybookMockReplacePlugin', (data: { request?: string } | undefined) => {
+      nmf.hooks.beforeResolve.tap('StorybookMockReplacePlugin', (data: { request?: string; context?: string } | undefined) => {
         if (!data?.request) return;
-        for (const { pattern, target } of requestReplacements) {
-          if (pattern.test(data.request)) {
+        for (const { pattern, target, context } of requestReplacements) {
+          if ((!context || context === data.context) && pattern.test(data.request)) {
             data.request = target;
             return;
           }
