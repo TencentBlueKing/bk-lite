@@ -9,7 +9,6 @@ import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { HandledRequestError } from '@/utils/request';
 import { FilterTemplateProvider, FilterTemplateTitleGate } from '@/app/ops-analysis/context/filterTemplate';
 import { InteractionSurfaceProvider } from '@/app/ops-analysis/context/interactionSurface';
-import { filterTemplateAsyncDependencies } from '@/app/ops-analysis/utils/filterTemplate';
 import { useTranslation } from '@/utils/i18n';
 import useBtnPermissions from '@/hooks/usePermissions';
 import { useReportApi } from '@/app/ops-analysis/api/report';
@@ -52,17 +51,15 @@ import {
 } from '@/app/ops-analysis/utils/canvasRefreshInterval';
 import type { CanvasRuntimeRefreshCause } from '@/app/ops-analysis/utils/canvasRefreshTimer';
 import { usePdfExport } from '@/app/ops-analysis/hooks/usePdfExport';
-import { prepareReportPrintLayout } from '@/app/ops-analysis/utils/prepareDashboardPrintLayout';
 import {
   getOpsChartTheme,
   resolveOpsChartThemeName,
 } from '@/app/ops-analysis/utils/chartTheme';
+import { emitDashboardRenderSignal } from '@/app/ops-analysis/renderContract';
 import {
-  buildDashboardRenderSignal,
-  emitDashboardRenderSignal,
-  type DashboardRenderSignal,
-  type DashboardWidgetRenderResult,
-} from '@/app/ops-analysis/renderContract';
+  createCanvasRenderState,
+  useCanvasRenderSignal,
+} from '@/app/ops-analysis/hooks/useCanvasRenderSignal';
 import ComponentSelector from '@/app/ops-analysis/components/widgetSelector';
 import ViewConfig from '@/app/ops-analysis/components/widgetConfig';
 import ReportWidgetCard from '@/app/ops-analysis/components/reportWidgetCard';
@@ -120,8 +117,7 @@ const Report = forwardRef<ReportRef, ReportProps>(({
   const resumeEditModeAfterFullscreenRef = useRef(false);
   const getReportDetailRef = useRef(getReportDetailOverride ?? getReportDetail);
   const exportRef = useRef<HTMLDivElement | null>(null);
-  const renderResultsRef = useRef<Map<string, DashboardWidgetRenderResult>>(new Map());
-  const emittedRenderSignalRef = useRef(false);
+  const renderState = useRef(createCanvasRenderState());
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -285,8 +281,8 @@ const Report = forwardRef<ReportRef, ReportProps>(({
       }
       setEditing(false);
       clearDocument();
-      if (renderMode && !emittedRenderSignalRef.current) {
-        emittedRenderSignalRef.current = true;
+      if (renderMode && !renderState.current.emitted) {
+        renderState.current.emitted = true;
         emitDashboardRenderSignal({
           type: 'report-failed',
           dashboardId: String(selectedReport?.data_id),
@@ -322,8 +318,7 @@ const Report = forwardRef<ReportRef, ReportProps>(({
     setWidgetReloadVersion(0);
     setFilterSearchVersion(0);
     setRefreshCause('initial');
-    renderResultsRef.current = new Map();
-    emittedRenderSignalRef.current = false;
+    renderState.current = createCanvasRenderState();
     void loadReport();
     return () => {
       detailAbortRef.current?.abort();
@@ -588,31 +583,6 @@ const Report = forwardRef<ReportRef, ReportProps>(({
     enterFullscreen();
   }, [editing, enterFullscreen, exitFullscreen, isFullscreen]);
 
-  const emitPreparedRenderSignal = useCallback(
-    async (signal: DashboardRenderSignal) => {
-      if (emittedRenderSignalRef.current) return;
-      emittedRenderSignalRef.current = true;
-      if (signal.type === 'report-ready') {
-        try {
-          await prepareReportPrintLayout();
-        } catch (error) {
-          emitDashboardRenderSignal({
-            type: 'report-failed',
-            dashboardId: signal.dashboardId,
-            widgets: signal.widgets,
-            error:
-              error instanceof Error
-                ? error.message
-                : 'Report print preparation failed',
-          });
-          return;
-        }
-      }
-      emitDashboardRenderSignal(signal);
-    },
-    [],
-  );
-
   const titleTemplateTexts = useMemo(
     () => visibleViewSets.sections.flatMap((section) => [
       section.valueConfig.name,
@@ -620,74 +590,17 @@ const Report = forwardRef<ReportRef, ReportProps>(({
     ]),
     [visibleViewSets.sections],
   );
-  const titleLabelDependencies = useMemo(
-    () => filterTemplateAsyncDependencies(titleTemplateTexts, appliedFilterDefinitions),
-    [appliedFilterDefinitions, titleTemplateTexts],
-  );
-  const titleLabelsPending = Boolean(
-    renderMode && (
-      titleLabelDependencies.dynamicFilterIds.length > 0
-      || titleLabelDependencies.needsOrganization
-    ),
-  );
-  const titleLabelsSettledRef = useRef(!titleLabelsPending);
-  const titleLabelsKeyRef = useRef('');
-  const titleLabelsKey = `${selectedReport?.data_id ?? ''}\0${titleTemplateTexts.join('\0')}`;
-  if (titleLabelsKeyRef.current !== titleLabelsKey) {
-    titleLabelsKeyRef.current = titleLabelsKey;
-    titleLabelsSettledRef.current = !titleLabelsPending;
-  }
-
-  const flushRenderSignal = useCallback(() => {
-    if (!renderMode || emittedRenderSignalRef.current) return;
-    const signal = buildDashboardRenderSignal(
-      selectedReport?.data_id || 'unknown',
-      sectionIds,
-      renderResultsRef.current,
-    );
-    if (!signal) return;
-    if (signal.type === 'report-ready' && titleLabelsPending && !titleLabelsSettledRef.current) {
-      return;
-    }
-    void emitPreparedRenderSignal(signal);
-  }, [
-    emitPreparedRenderSignal,
+  const { handleWidgetRenderStatus, handleTitleLabelsSettled } = useCanvasRenderSignal({
+    kind: 'report',
+    state: renderState,
+    canvasId: selectedReport?.data_id,
     renderMode,
-    sectionIds,
-    selectedReport?.data_id,
-    titleLabelsPending,
-  ]);
-
-  const handleWidgetRenderStatus = useCallback(
-    (result: DashboardWidgetRenderResult) => {
-      recordExportStatus(result);
-      if (!renderMode || emittedRenderSignalRef.current) return;
-      renderResultsRef.current.set(result.widgetId, result);
-      flushRenderSignal();
-    },
-    [flushRenderSignal, recordExportStatus, renderMode],
-  );
-
-  const handleTitleLabelsSettled = useCallback(() => {
-    titleLabelsSettledRef.current = true;
-    flushRenderSignal();
-  }, [flushRenderSignal]);
-
-  useEffect(() => {
-    if (!renderMode || emittedRenderSignalRef.current || loading) return;
-    if (sectionIds.length > 0) return;
-    const frame = requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        if (titleLabelsPending && !titleLabelsSettledRef.current) return;
-        void emitPreparedRenderSignal({
-          type: 'report-ready',
-          dashboardId: String(selectedReport?.data_id || 'unknown'),
-          widgets: [],
-        });
-      });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [emitPreparedRenderSignal, loading, renderMode, sectionIds.length, selectedReport?.data_id, titleLabelsPending]);
+    widgetIds: sectionIds,
+    titleTemplateTexts,
+    appliedFilterDefinitions,
+    recordExportStatus,
+    loading,
+  });
 
   const filterLayoutItems = useMemo<LayoutItem[]>(
     () => draftViewSets.sections.map((section, index) => ({

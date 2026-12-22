@@ -48,7 +48,6 @@ import { FilterTokenInput } from '@/app/ops-analysis/components/filterTokenInput
 import { FilterTemplateProvider, FilterTemplateTitleGate } from '@/app/ops-analysis/context/filterTemplate';
 import { InteractionSurfaceProvider } from '@/app/ops-analysis/context/interactionSurface';
 import { WidgetCsvExportRegistryProvider } from '@/app/ops-analysis/context/widgetCsvExportRegistry';
-import { filterTemplateAsyncDependencies } from '@/app/ops-analysis/utils/filterTemplate';
 import { useTranslation } from '@/utils/i18n';
 import { useOpsAnalysis } from '@/app/ops-analysis/context/common';
 import {
@@ -140,13 +139,11 @@ import {
   shouldHoldDashboardRenderSignal,
 } from '@/app/ops-analysis/utils/dashboardGroupViewVisibility';
 import { isCanvasDataSourceLookupDecided } from '@/app/ops-analysis/utils/widgetRequestVersion';
+import { emitDashboardRenderSignal } from '@/app/ops-analysis/renderContract';
 import {
-  buildDashboardRenderSignal,
-  emitDashboardRenderSignal,
-  type DashboardWidgetRenderResult,
-  type DashboardRenderSignal,
-} from '@/app/ops-analysis/renderContract';
-import { prepareDashboardPrintLayout } from '@/app/ops-analysis/utils/prepareDashboardPrintLayout';
+  createCanvasRenderState,
+  useCanvasRenderSignal,
+} from '@/app/ops-analysis/hooks/useCanvasRenderSignal';
 import { useCanvasDraft } from '@/app/ops-analysis/hooks/useCanvasDraft';
 import {
   restoreDraftRefreshInterval,
@@ -363,10 +360,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
     const [collapsedGroupsLayoutReadyId, setCollapsedGroupsLayoutReadyId] =
       useState<number | string | null>(null);
     const { shareLoading, openShare } = useCanvasShareAction('dashboard');
-    const renderResultsRef = useRef(
-      new Map<string, DashboardWidgetRenderResult>(),
-    );
-    const emittedRenderSignalRef = useRef(false);
+    const renderState = useRef(createCanvasRenderState());
     const resumeEditModeAfterFullscreenRef = useRef(false);
     const { isFullscreen, enterFullscreen, exitFullscreen } =
       useAppViewFullscreen();
@@ -525,148 +519,33 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       [layout],
     );
 
-    const emitPreparedRenderSignal = useCallback(
-      async (signal: DashboardRenderSignal) => {
-        if (emittedRenderSignalRef.current) return;
-        emittedRenderSignalRef.current = true;
-        if (signal.type === 'report-ready') {
-          try {
-            await prepareDashboardPrintLayout();
-          } catch (error) {
-            emitDashboardRenderSignal({
-              type: 'report-failed',
-              dashboardId: signal.dashboardId,
-              widgets: signal.widgets,
-              error:
-                error instanceof Error
-                  ? error.message
-                  : 'Dashboard print preparation failed',
-            });
-            return;
-          }
-        }
-        emitDashboardRenderSignal(signal);
-      },
-      [],
-    );
-
     const titleTemplateTexts = useMemo(
       () => layout.flatMap((item) => [item.name, item.description ?? '']),
       [layout],
     );
-    const titleLabelDependencies = useMemo(
-      () => filterTemplateAsyncDependencies(titleTemplateTexts, appliedFilterDefinitions),
-      [appliedFilterDefinitions, titleTemplateTexts],
-    );
-    const titleLabelsPending = Boolean(
-      renderMode && (
-        titleLabelDependencies.dynamicFilterIds.length > 0
-        || titleLabelDependencies.needsOrganization
-      ),
-    );
-    const titleLabelsSettledRef = useRef(!titleLabelsPending);
-    const titleLabelsKeyRef = useRef('');
-    const titleLabelsKey = `${selectedDashboard?.data_id ?? ''}\0${titleTemplateTexts.join('\0')}`;
-    if (titleLabelsKeyRef.current !== titleLabelsKey) {
-      titleLabelsKeyRef.current = titleLabelsKey;
-      titleLabelsSettledRef.current = !titleLabelsPending;
-    }
-
-    const renderSignalWidgetIds = useMemo(() => {
-      if (!renderMode) {
-        return widgetLayoutItems.map((item) => item.i);
-      }
-      return selectDashboardViewRenderWidgetIds({
-        items: layout,
-        mode: isEditMode ? 'edit' : 'view',
-        resourcesReady: viewAuthSnapshot.resourcesReady,
-        frozen: viewAuthSnapshot.frozen,
-        dataSourceLookupStatus: canvasDataSourceLookupStatus,
-        isWidgetUnauthorized: viewAuthSnapshot.isWidgetUnauthorized,
-      });
-    }, [
+    const renderSignalWidgetIds = useMemo(() => selectDashboardViewRenderWidgetIds({
+      items: layout,
+      mode: isEditMode ? 'edit' : 'view',
+      resourcesReady: viewAuthSnapshot.resourcesReady,
+      frozen: viewAuthSnapshot.frozen,
+      dataSourceLookupStatus: canvasDataSourceLookupStatus,
+      isWidgetUnauthorized: viewAuthSnapshot.isWidgetUnauthorized,
+    }), [
       canvasDataSourceLookupStatus,
       isEditMode,
       layout,
-      renderMode,
       viewAuthSnapshot.frozen,
       viewAuthSnapshot.isWidgetUnauthorized,
       viewAuthSnapshot.resourcesReady,
-      widgetLayoutItems,
     ]);
-
-    const flushRenderSignal = useCallback(() => {
-      if (!renderMode || emittedRenderSignalRef.current) return;
-      if (!viewAuthSnapshot.resourcesReady || !viewAuthSnapshot.frozen) return;
-      if (shouldHoldDashboardRenderSignal({
-        loading,
-        layoutReadyDashboardId: collapsedGroupsLayoutReadyId,
-        dashboardId: selectedDashboard?.data_id,
-      })) {
-        return;
-      }
-      const dashboardId = selectedDashboard?.data_id || 'unknown';
-      if (renderSignalWidgetIds.length === 0) {
-        void emitPreparedRenderSignal({
-          type: 'report-ready',
-          dashboardId: String(dashboardId),
-          widgets: [],
-        });
-        return;
-      }
-      const signal = buildDashboardRenderSignal(
-        dashboardId,
-        renderSignalWidgetIds,
-        renderResultsRef.current,
-      );
-      if (!signal) return;
-      if (signal.type === 'report-ready' && titleLabelsPending && !titleLabelsSettledRef.current) {
-        return;
-      }
-      void emitPreparedRenderSignal(signal);
-    }, [
-      collapsedGroupsLayoutReadyId,
-      emitPreparedRenderSignal,
-      loading,
-      renderMode,
-      renderSignalWidgetIds,
-      selectedDashboard?.data_id,
-      titleLabelsPending,
-      viewAuthSnapshot.frozen,
-      viewAuthSnapshot.resourcesReady,
-    ]);
-
-    useEffect(() => {
-      flushRenderSignal();
-    }, [flushRenderSignal]);
 
     const exportWidgetIds = useMemo(() => {
-      const storedWidgetIds = selectDashboardViewRenderWidgetIds({
-        items: layout,
-        mode: isEditMode ? 'edit' : 'view',
-        resourcesReady: viewAuthSnapshot.resourcesReady,
-        frozen: viewAuthSnapshot.frozen,
-        dataSourceLookupStatus: canvasDataSourceLookupStatus,
-        isWidgetUnauthorized: viewAuthSnapshot.isWidgetUnauthorized,
-      });
-      const widgetGroupById = new Map(
-        layout
-          .filter(isDashboardWidgetItem)
-          .map((item) => [item.i, item.groupId]),
-      );
-      return storedWidgetIds.filter((widgetId) => {
+      const widgetGroupById = new Map(widgetLayoutItems.map((item) => [item.i, item.groupId]));
+      return renderSignalWidgetIds.filter((widgetId) => {
         const groupId = widgetGroupById.get(widgetId);
         return !groupId || !collapsedGroups[groupId];
       });
-    }, [
-      canvasDataSourceLookupStatus,
-      collapsedGroups,
-      isEditMode,
-      layout,
-      viewAuthSnapshot.frozen,
-      viewAuthSnapshot.isWidgetUnauthorized,
-      viewAuthSnapshot.resourcesReady,
-    ]);
+    }, [collapsedGroups, renderSignalWidgetIds, widgetLayoutItems]);
     const exportDisabled = loading || !viewAuthSnapshot.resourcesReady || !viewAuthSnapshot.frozen;
     const {
       exporting, exportReadinessProbe, handleExportPdf, recordExportStatus, invalidateExport,
@@ -691,20 +570,21 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       isFullscreen,
     ]);
 
-    const handleWidgetRenderStatus = useCallback(
-      (result: DashboardWidgetRenderResult) => {
-        recordExportStatus(result);
-        if (!renderMode || emittedRenderSignalRef.current) return;
-        renderResultsRef.current.set(result.widgetId, result);
-        flushRenderSignal();
-      },
-      [flushRenderSignal, recordExportStatus, renderMode],
-    );
-
-    const handleTitleLabelsSettled = useCallback(() => {
-      titleLabelsSettledRef.current = true;
-      flushRenderSignal();
-    }, [flushRenderSignal]);
+    const { handleWidgetRenderStatus, handleTitleLabelsSettled } = useCanvasRenderSignal({
+      kind: 'dashboard',
+      state: renderState,
+      canvasId: selectedDashboard?.data_id,
+      renderMode,
+      widgetIds: renderSignalWidgetIds,
+      titleTemplateTexts,
+      appliedFilterDefinitions,
+      recordExportStatus,
+      hold: !viewAuthSnapshot.resourcesReady || !viewAuthSnapshot.frozen || shouldHoldDashboardRenderSignal({
+        loading,
+        layoutReadyDashboardId: collapsedGroupsLayoutReadyId,
+        dashboardId: selectedDashboard?.data_id,
+      }),
+    });
 
     const groupIds = useMemo(
       () => new Set(layout.filter(isDashboardGroupItem).map((item) => item.i)),
@@ -940,8 +820,8 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
           console.error('加载仪表盘数据失败:', error);
           setCollapsedGroupsLayoutReadyId(dashboard.data_id);
           clearDocument();
-          if (renderMode && !emittedRenderSignalRef.current) {
-            emittedRenderSignalRef.current = true;
+          if (renderMode && !renderState.current.emitted) {
+            renderState.current.emitted = true;
             emitDashboardRenderSignal({
               type: 'report-failed',
               dashboardId: String(dashboard.data_id),
