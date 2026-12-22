@@ -1,5 +1,6 @@
 """Wiki 候选代次发布前的链接与别名处理，以及构建记录的终态写入。"""
 
+from functools import cache
 from itertools import chain
 
 from apps.opspilot.services.wiki.build_service import generation_publish_status, generation_skip_checkpoint
@@ -10,6 +11,7 @@ from apps.opspilot.services.wiki.wiki_budget_service import new_alias_enrich_cal
 
 
 def enrich_staged_pages(knowledge_base, context, build, *, page_ids, page_actions, source_trace, operator, llm_model_id, invoke_llm, budget=None):
+    # 同一次发布的候选页面共享标题规则，缓存仅存活于本次调用。
     results = enrich_generation_pages_wikilinks(
         context.candidate_generation_id,
         page_ids,
@@ -17,8 +19,8 @@ def enrich_staged_pages(knowledge_base, context, build, *, page_ids, page_action
         invoke_llm,
         build_record=build,
         operator=operator,
-        canonicalize=lambda value: canonical_title(knowledge_base, value),
-        alias_terms_resolver=lambda value: title_alias_terms_for_enrichment(knowledge_base, value),
+        canonicalize=cache(lambda value: canonical_title(knowledge_base, value)),
+        alias_terms_resolver=cache(lambda value: title_alias_terms_for_enrichment(knowledge_base, value)),
     )
     # 全量重建按资料记录来源，单资料构建和更新直接记录在根上。一次建索引回写全部轨迹。
     traces = source_trace.get("materials", (source_trace,))

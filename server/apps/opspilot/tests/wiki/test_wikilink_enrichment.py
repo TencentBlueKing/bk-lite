@@ -166,3 +166,105 @@ def test_rebuild_enriches_generated_page_wikilinks(monkeypatch):
     source = KnowledgePage.objects.get(knowledge_base=kb, title="蓝鲸平台")
     assert source.current_version.body == "蓝鲸平台依赖[[配置平台]]。"
     assert PageRelation.objects.filter(from_page=source, to_page=target, relation_type="reference").exists()
+
+
+def _candidate_with_owned_version(kb, source):
+    from apps.opspilot.models import PageVersion
+    from apps.opspilot.services.wiki.generation_service import begin_generation, clone_base_snapshot, put_generation_member
+
+    candidate = begin_generation(
+        knowledge_base=kb,
+        kind="governance",
+        base_generation_id=kb.active_generation_id,
+        structure_revision_id=kb.active_structure_revision_id,
+        pipeline_version="test-links",
+    )
+    clone_base_snapshot(candidate.id)
+    version = PageVersion.objects.create(
+        page=source, no=2, body=source.current_version.body, change_type="ai_create", created_in_generation=candidate
+    )
+    put_generation_member(candidate.id, page_id=source.id, page_version_id=version.id, directory_id=source.directory_id)
+    return candidate, version
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("direct", [False, True])
+def test_wikilink_changes_only_candidate_owned_versions(wiki_factory, direct):
+    from apps.opspilot.services.wiki.generation_wikilink_enrichment_service import enrich_generation_pages_wikilinks
+
+    kb = wiki_factory.bootstrapped_knowledge_base()
+    target = wiki_factory.page(knowledge_base=kb, title="Target")
+    source = wiki_factory.page(knowledge_base=kb, title="Source", body="target" if direct else "`Target` reference")
+    kb.refresh_from_db()
+    current_id = source.current_version_id
+    candidate, version = _candidate_with_owned_version(kb, source)
+
+    def suggest(model_id, prompt):
+        assert not direct
+        assert model_id == 7
+        assert prompt.endswith(source.current_version.body + "\n")
+        return '{"links":[{"term":"reference","target":"Target"}]}'
+
+    reused, changed = enrich_generation_pages_wikilinks(candidate.id, [source.id, target.id], 7, suggest, build_record=None)
+    assert reused["reason"] == "reused_page_version"
+    assert changed["status"] == "changed"
+    assert changed["method"] == ("direct" if direct else "llm")
+    assert changed["source_page_version_id"] == version.id
+    assert changed["inserted_count"] == 1
+    new_version = candidate.page_members.get(page=source).page_version
+    assert new_version.id == changed["result_page_version_id"]
+    assert new_version.body == ("[[target]]" if direct else "`Target` [[Target|reference]]")
+    assert not new_version.is_current
+    source.refresh_from_db()
+    assert source.current_version_id == current_id
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("staged", [False, True])
+def test_wikilink_provider_failure_preserves_version_and_logs_only_safe_context(wiki_factory, staged, caplog):
+    from apps.opspilot.services.wiki.generation_wikilink_enrichment_service import enrich_generation_pages_wikilinks
+    from apps.opspilot.services.wiki.wikilink_enrichment_service import enrich_pages_wikilinks
+
+    kb = wiki_factory.bootstrapped_knowledge_base()
+    wiki_factory.page(knowledge_base=kb, title="Target")
+    source = wiki_factory.page(knowledge_base=kb, title="PrivateTitleMarker", body="PrivateBodyMarker `Target`")
+    kb.refresh_from_db()
+    current_id = source.current_version_id
+    error = RuntimeError("PrivateResponseMarker")
+
+    def unavailable(model_id, prompt):
+        assert model_id == 7
+        assert "PrivateBodyMarker" in prompt
+        raise error
+
+    if staged:
+        candidate, version = _candidate_with_owned_version(kb, source)
+        result = enrich_generation_pages_wikilinks(candidate.id, [source.id], 7, unavailable, build_record=None)
+        assert result == [
+            {
+                "page_id": source.id,
+                "status": "llm_failed",
+                "method": "llm",
+                "inserted_count": 0,
+                "source_page_version_id": version.id,
+                "result_page_version_id": version.id,
+                "error_type": "RuntimeError",
+            }
+        ]
+        assert candidate.page_members.get(page=source).page_version_id == version.id
+        template = "wiki generation wikilink enrichment failed generation=%s page=%s failed_stage=invoke_llm error_type=%s"
+        args = (candidate.id, source.id, "RuntimeError")
+    else:
+        assert enrich_pages_wikilinks(kb, [source.id], 7, unavailable) == []
+        template = "wiki wikilink enrichment failed page=%s failed_stage=invoke_llm error_type=%s"
+        args = (source.id, "RuntimeError")
+
+    source.refresh_from_db()
+    assert source.current_version_id == current_id
+    (event,) = [record for record in caplog.records if record.exc_info]
+    assert event.levelname == "ERROR"
+    assert event.exc_info[2] is error.__traceback__
+    assert (event.msg, event.args) == (template, args)
+    assert event.getMessage() == template % args
+    for sentinel in ("PrivateTitleMarker", "PrivateBodyMarker", "PrivateResponseMarker"):
+        assert sentinel not in caplog.text
