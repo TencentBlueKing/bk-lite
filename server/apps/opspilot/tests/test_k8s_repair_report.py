@@ -237,3 +237,29 @@ class TestTargetNamesFilter:
         report = events["repair_diff_report"]
         names = {item["workload_name"] for item in report["items"]}
         assert names == {"payment"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("mode", "header", "fallback"),
+    [
+        ("target", "# 单点", "# (建议配置)"),
+        ("category", "# ns/service (Job)", "# (建议配置)"),
+        ("all", "# ns/service - 单点", "# (建议配置)"),
+        ("scope", "# service (Job", "replicas: 3  # 多副本高可用"),
+        ("severity", "# ns/service", "replicas: 3  # 多副本高可用"),
+    ],
+)
+async def test_only_before_is_provided(mode, header, fallback):
+    item = {"target_name": "service", "namespace": "ns", "target_type": "Job", "summary": "单点", "before": " original "}
+    result, _ = await _invoke({}, items=[item], group_by=mode)
+    diff = json.loads(result)["items"][0]
+    assert diff["before_yaml"] == f"{header}\noriginal"
+    assert diff["after_yaml"] == f"{header}\n{fallback}"
+
+
+@pytest.mark.asyncio
+async def test_target_group_retains_input_order_for_same_name_and_namespace():
+    items = [{"target_name": "service", "namespace": "ns", "target_type": kind} for kind in ("Job", "Deployment", "Job")]
+    result, _ = await _invoke({}, items=items, group_by="target")
+    assert [row["workload_type"] for row in json.loads(result)["items"]] == ["Job", "Deployment", "Job"]
