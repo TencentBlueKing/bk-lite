@@ -142,22 +142,12 @@ class MonitorModuleIngestService:
         source_module = str(params.get("source_module") or "")
         credential = cls._extract_credential(raw) if source_module == "cmdb" else None
         allow_cred = bool(params.get("allow_credential_create"))
-        create_enabled = CMDB_CREDENTIAL_CREATE_ENABLED or allow_cred
-        # 公开资产页的关联只落到启用中的实例。未启用实例上的 node_id / cmdb_id 不能抢先命中。
-        if source_module == "cmdb" and not (create_enabled and credential):
-            return cls._link_active_cmdb_instance(
-                raw=raw,
-                node_id=node_id,
-                cmdb_id=cmdb_id,
-                cmdb_aliases=cmdb_aliases,
-                operator=operator,
-                allowed_org_ids=allowed,
-                allow_credential_create=allow_cred,
-                actor_context=actor_context,
-            )
-
-        by_node = cls._find_by_node_id(node_id) if node_id else None
-        by_cmdb = cls._find_by_cmdb_id(cmdb_id, aliases=cmdb_aliases) if cmdb_id else None
+        credential_create = source_module == "cmdb" and (CMDB_CREDENTIAL_CREATE_ENABLED or allow_cred) and bool(credential)
+        # 仅关联时三个查找步骤都要排除未启用实例，避免抢占有效的主机或资产匹配。
+        active_link = source_module == "cmdb" and not credential_create
+        lookup_scope = {"active_only": True} if active_link else {}
+        by_node = cls._find_by_node_id(node_id, **lookup_scope) if node_id else None
+        by_cmdb = cls._find_by_cmdb_id(cmdb_id, aliases=cmdb_aliases, **lookup_scope) if cmdb_id else None
 
         if by_node and by_cmdb and by_node.id != by_cmdb.id:
             logger.warning(
@@ -167,17 +157,11 @@ class MonitorModuleIngestService:
                 by_node.id,
                 by_cmdb.id,
             )
-            return IngestResult(
-                id=by_node.id,
-                conflict=LINK_CONFLICT,
-                created=False,
-                updated=False,
-                claimed=False,
-            ).as_dict()
+            return IngestResult(id=by_node.id, conflict=LINK_CONFLICT).as_dict()
 
         existing = by_node or by_cmdb
         if not existing:
-            by_identity = cls._find_by_type_identity(raw)
+            by_identity = cls._find_by_type_identity(raw, **lookup_scope)
             if by_identity:
                 bound_node_id = cls._normalize_optional_str(by_identity.node_id)
                 if node_id and bound_node_id and bound_node_id != node_id:
@@ -187,23 +171,19 @@ class MonitorModuleIngestService:
                         node_id,
                         by_identity.id,
                     )
-                    return IngestResult(
-                        id=by_identity.id,
-                        conflict=LINK_CONFLICT,
-                        created=False,
-                        updated=False,
-                        claimed=False,
-                    ).as_dict()
+                    return IngestResult(id=by_identity.id, conflict=LINK_CONFLICT).as_dict()
                 existing = by_identity
 
         if existing:
+            if active_link:
+                return cls._link_active_cmdb_instance(
+                    existing, node_id=node_id, cmdb_id=cmdb_id, cmdb_aliases=cmdb_aliases, operator=operator
+                )
             model_id = cls._resolve_cmdb_model_id(raw) if source_module == "cmdb" else ""
             has_collect = CollectConfig.objects.filter(monitor_instance_id=existing.id).exists()
             # 已按 cmdb_id/node_id 命中的空壳：扫描带凭据推送仍须补采集，不能只 update。
-            needs_cmdb_collect = (
-                source_module == "cmdb" and create_enabled and bool(credential) and model_id in CMDB_CREATE_ADAPTED_MODEL_IDS and not has_collect
-            )
-            if needs_cmdb_collect:
+            adapted = credential_create and model_id in CMDB_CREATE_ADAPTED_MODEL_IDS
+            if adapted and not has_collect:
                 instance = cls._create_adapted_instance(
                     raw=raw,
                     node_id=node_id,
@@ -217,15 +197,7 @@ class MonitorModuleIngestService:
                 return IngestResult(id=instance.id, updated=True).as_dict()
 
             # 仅扫描带凭据路径：cmdb_id 已关联且已有采集 → 幂等跳过（不影响 node_mgmt / 无凭据 push）。
-            if (
-                source_module == "cmdb"
-                and create_enabled
-                and bool(credential)
-                and model_id in CMDB_CREATE_ADAPTED_MODEL_IDS
-                and by_cmdb is not None
-                and existing.id == by_cmdb.id
-                and has_collect
-            ):
+            if adapted and by_cmdb is not None and existing.id == by_cmdb.id and has_collect:
                 return IngestResult(id=existing.id, skipped=True).as_dict()
 
             host_configs = list(
@@ -275,80 +247,27 @@ class MonitorModuleIngestService:
             return IngestResult(id=updated.id, updated=True).as_dict()
 
         return cls._create_for_source(
-            source_module=str(params.get("source_module") or ""),
+            source_module=source_module,
             raw=raw,
             node_id=node_id,
             cmdb_id=cmdb_id,
             operator=operator,
             allowed_org_ids=allowed,
-            allow_credential_create=bool(params.get("allow_credential_create")),
+            allow_credential_create=allow_cred,
             actor_context=actor_context,
         )
 
     @classmethod
     def _link_active_cmdb_instance(
         cls,
+        target: MonitorInstance,
         *,
-        raw: dict[str, Any],
         node_id: str | None,
         cmdb_id: str | None,
         cmdb_aliases: list[str],
         operator: str,
-        allowed_org_ids: list[int],
-        allow_credential_create: bool,
-        actor_context: dict[str, Any] | None,
     ) -> dict[str, Any]:
         """CMDB 无凭据关联只写入启用中的实例，并让出未启用实例上的同一 cmdb_id。"""
-        by_node = cls._find_by_node_id(node_id, active_only=True) if node_id else None
-        by_cmdb = cls._find_by_cmdb_id(cmdb_id, aliases=cmdb_aliases, active_only=True) if cmdb_id else None
-        if by_node and by_cmdb and by_node.id != by_cmdb.id:
-            logger.warning(
-                "[MonitorModuleIngest] link_conflict node_id=%s cmdb_id=%s by_node=%s by_cmdb=%s",
-                node_id,
-                cmdb_id,
-                by_node.id,
-                by_cmdb.id,
-            )
-            return IngestResult(
-                id=by_node.id,
-                conflict=LINK_CONFLICT,
-                created=False,
-                updated=False,
-                claimed=False,
-            ).as_dict()
-
-        target = by_node or by_cmdb
-        if target is None:
-            by_identity = cls._find_by_type_identity(raw, active_only=True)
-            if by_identity is not None:
-                bound_node_id = cls._normalize_optional_str(by_identity.node_id)
-                if node_id and bound_node_id and bound_node_id != node_id:
-                    logger.warning(
-                        "[MonitorModuleIngest] link_conflict identity existing_node_id=%s incoming_node_id=%s instance_id=%s",
-                        bound_node_id,
-                        node_id,
-                        by_identity.id,
-                    )
-                    return IngestResult(
-                        id=by_identity.id,
-                        conflict=LINK_CONFLICT,
-                        created=False,
-                        updated=False,
-                        claimed=False,
-                    ).as_dict()
-                target = by_identity
-        if target is None:
-            return cls._create_for_source(
-                source_module="cmdb",
-                raw=raw,
-                node_id=node_id,
-                cmdb_id=cmdb_id,
-                operator=operator,
-                allowed_org_ids=allowed_org_ids,
-                allow_credential_create=allow_credential_create,
-                actor_context=actor_context,
-            )
-
         claim_node_id = node_id
         if node_id and MonitorInstance.objects.filter(node_id=node_id).exclude(pk=target.pk).exists():
             claim_node_id = None
