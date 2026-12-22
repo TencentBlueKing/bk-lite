@@ -13,9 +13,12 @@ def _kb(name="kb-graph-analysis"):
 
 def _page(kb, title, body="", page_type="concept", tags=None):
     from apps.opspilot.services.wiki.page_service import create_manual_page
+    from apps.opspilot.services.wiki.structure_service import UNCLASSIFIED_DIRECTORY_KEY
 
+    # 图谱样例包含自定义类型，放入允许任意类型的待归类目录。
     return create_manual_page(
         knowledge_base=kb,
+        directory_id=kb.directories.get(key=UNCLASSIFIED_DIRECTORY_KEY).pk,
         page_type=page_type,
         title=title,
         body=body,
