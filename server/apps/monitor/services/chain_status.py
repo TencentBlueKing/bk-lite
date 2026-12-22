@@ -204,34 +204,22 @@ def _config_facts(instance_ids):
             continue
         node_ids_by_instance[config.monitor_instance_id].update(node_ids)
 
-    nodes = []
-    if node_ids_by_instance:
-        from apps.node_mgmt.models.sidecar import Node
-
-        node_ids = set().union(*node_ids_by_instance.values())
-        nodes = list(Node.objects.filter(id__in=node_ids).only("id", "updated_at", "status"))
-    nodes_by_id = {node.id: node for node in nodes}
-    collector_names = _collector_names(nodes)
     node_lost = set()
     abnormal = {}
-    now = datetime.now(timezone.utc)
-    for instance_id, node_ids in node_ids_by_instance.items():
-        if instance_id in missing:
-            continue
-        worst = None
-        for node_id in node_ids:
-            node = nodes_by_id.get(node_id)
-            if node is None or not _node_alive(node, now):
-                node_lost.add(instance_id)
-                worst = None
-                break
-            code = _telegraf_abnormal_code(node.status, collector_names)
-            if code is None:
+    if node_ids_by_instance:
+        from apps.node_mgmt.services.collect_status_facts import node_heartbeats
+
+        nodes = node_heartbeats(set().union(*node_ids_by_instance.values()))
+        codes = telegraf_codes(nodes.values())
+        for instance_id, node_ids in node_ids_by_instance.items():
+            if instance_id in missing:
                 continue
-            if worst is None or ABNORMAL_SEVERITY.index(code) < ABNORMAL_SEVERITY.index(worst):
-                worst = code
-        if instance_id not in node_lost and worst is not None:
-            abnormal[instance_id] = COLLECTOR_STATUS_LABELS.get(worst, str(worst))
+            if not node_ids.issubset(codes):
+                node_lost.add(instance_id)
+                continue
+            worst = worst_status(codes[key] for key in node_ids)
+            if worst is not None:
+                abnormal[instance_id] = COLLECTOR_STATUS_LABELS.get(worst, str(worst))
     return {
         "configured": configured,
         "removed": removed,
@@ -252,52 +240,17 @@ def _remember_credential(credential, config):
         credential[config.monitor_instance_id] = code
 
 
-def _node_alive(node, now):
-    from apps.node_mgmt.services.node_status_filter import ACTIVE_WINDOW_SECONDS
-
-    updated_at = node.updated_at
-    if updated_at is None:
-        return False
-    if updated_at.tzinfo is None:
-        updated_at = updated_at.replace(tzinfo=timezone.utc)
-    return (now - updated_at).total_seconds() <= ACTIVE_WINDOW_SECONDS
+def worst_status(codes):
+    return min((code for code in codes if code in ABNORMAL_SEVERITY), key=ABNORMAL_SEVERITY.index, default=None)
 
 
-def _telegraf_abnormal_code(status, collector_names):
-    from apps.node_mgmt.services.node_status_filter import COLLECTOR_STATUS_NORMAL, apply_display_collector_status
+def telegraf_codes(nodes):
+    """在线节点才有键。值为 None 表示没有异常，和节点失联区分。"""
+    from apps.node_mgmt.services.collect_status_facts import heartbeat_current, reported_statuses
 
-    collectors = status.get("collectors") if isinstance(status, dict) else None
-    if not isinstance(collectors, list):
-        return None
-    worst = None
-    for item in collectors:
-        if not isinstance(item, dict):
-            continue
-        name = item.get("collector_name") or item.get("name") or collector_names.get(str(item.get("collector_id") or ""))
-        if str(name or "").strip().lower() != "telegraf":
-            continue
-        code = apply_display_collector_status(item.get("status"), "Telegraf", item.get("verbose_message") or "")
-        if code == COLLECTOR_STATUS_NORMAL or code not in ABNORMAL_SEVERITY:
-            continue
-        if worst is None or ABNORMAL_SEVERITY.index(code) < ABNORMAL_SEVERITY.index(worst):
-            worst = code
-    return worst
-
-
-def _collector_names(nodes):
-    wanted = set()
-    for node in nodes:
-        collectors = node.status.get("collectors") if isinstance(node.status, dict) else None
-        if not isinstance(collectors, list):
-            continue
-        for item in collectors:
-            if isinstance(item, dict) and item.get("collector_id") not in (None, ""):
-                wanted.add(str(item["collector_id"]))
-    if not wanted:
-        return {}
-    from apps.node_mgmt.models.sidecar import Collector
-
-    return {collector.id: collector.name for collector in Collector.objects.filter(id__in=wanted).only("id", "name")}
+    statuses = reported_statuses(nodes, "Telegraf")
+    now = datetime.now(timezone.utc)
+    return {node.id: worst_status(statuses.get(node.id, ())) for node in nodes if heartbeat_current(node, now)}
 
 
 def _plugin_names(plugins_by_object):
@@ -309,15 +262,7 @@ def _plugin_names(plugins_by_object):
 
 
 def _object_ids(instances):
-    found = []
-    seen = set()
-    for instance in instances:
-        object_id = instance.monitor_object_id
-        if object_id in seen:
-            continue
-        seen.add(object_id)
-        found.append(object_id)
-    return found
+    return list(dict.fromkeys(instance.monitor_object_id for instance in instances))
 
 
 def _iso(timestamp):

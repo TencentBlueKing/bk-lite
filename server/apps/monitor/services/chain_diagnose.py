@@ -16,14 +16,12 @@ from apps.monitor.models.monitor_object import MonitorInstance, MonitorInstanceO
 from apps.monitor.models.monitor_policy import MonitorAlert, MonitorPolicy
 from apps.monitor.models.plugin import MonitorPlugin
 from apps.monitor.services.chain_status import (
-    ABNORMAL_SEVERITY,
-    _collector_names,
     _config_facts,
     _metric_facts,
-    _node_alive,
-    _telegraf_abnormal_code,
     credential_stop,
     load_chain_statuses,
+    telegraf_codes,
+    worst_status,
 )
 from apps.monitor.services.notice_state import NEXT_CHECK_ALERT_CENTER, NEXT_CHECK_CHANNEL, notice_result_for_alert
 from apps.monitor.utils.dimension import normalize_instance_identity, parse_instance_id
@@ -667,25 +665,20 @@ def _collector_node_links(instance, nodes, label):
 
 
 def _lost_node_links(instance, nodes):
+    if not nodes:
+        return []
+    from apps.node_mgmt.services.collect_status_facts import heartbeat_current
+
     now = datetime.now(timezone.utc)
-    lost = [node for node in nodes if not _node_alive(node, now)]
+    lost = [node for node in nodes if not heartbeat_current(node, now)]
     return _node_links(instance, lost, purpose="locate", item_index=0)
 
 
 def _nodes_with_worst_code(nodes):
-    names = _collector_names(nodes)
-    now = datetime.now(timezone.utc)
-    codes = {}
-    worst = None
-    for node in nodes:
-        if not _node_alive(node, now):
-            continue
-        code = _telegraf_abnormal_code(node.status, names)
-        codes[node.id] = code
-        if code is None:
-            continue
-        if worst is None or ABNORMAL_SEVERITY.index(code) < ABNORMAL_SEVERITY.index(worst):
-            worst = code
+    if not nodes:
+        return []
+    codes = telegraf_codes(nodes)
+    worst = worst_status(codes.values())
     if worst is None:
         return []
     return [node for node in nodes if codes.get(node.id) == worst]
@@ -694,11 +687,9 @@ def _nodes_with_worst_code(nodes):
 def _nodes_in_order(node_ids, *, with_status=True):
     if not node_ids:
         return []
-    from apps.node_mgmt.models.sidecar import Node
+    from apps.node_mgmt.services.collect_status_facts import ordered_node_addresses
 
-    fields = ("updated_at", "status") if with_status else ()
-    found = {node.id: node for node in Node.objects.filter(id__in=node_ids).only("id", "name", "ip", "cloud_region_id", *fields)}
-    return [found[node_id] for node_id in node_ids if node_id in found]
+    return ordered_node_addresses(node_ids, with_status=with_status)
 
 
 def _node_links(instance, nodes, *, purpose, item_index):
