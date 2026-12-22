@@ -72,10 +72,11 @@ export default function NodePair({
   };
   return (
     <div className="grid grid-cols-12 gap-4" data-es-pair={trend.id}>
-      <div className={spanClass('half', width)} data-es-width="1/2">
+      <div className={`${spanClass('half', width)} h-full`} data-es-width="1/2">
         <TrendFrame
           card={trend}
           onRetry={onRetry}
+          fill
           extra={trend.status === 'value' ? (
             <div className="ml-auto flex min-w-0 items-center justify-end gap-2">
               {focusLabel ? <span data-es-focus-caption="">{trendFocusCaption(focusLabel)}</span> : null}
@@ -124,29 +125,32 @@ export default function NodePair({
           ) : null}
         >
           {trend.status === 'value' ? (
-            <EsPlot
-              input={{
-                series: shown.map((line) => ({
-                  name: line.label,
-                  points: line.points.map((point) => ({ time: point.time, value: point.value })),
-                  color: ES_LINE_COLORS[Math.max(0, trend.series.findIndex((item) => item.id === line.id)) % ES_LINE_COLORS.length]
-                })),
-                unit: trend.metricUnit,
-                curve: trend.curve,
-                kind: 'line',
-                valueBounds: trend.valueBounds,
-                references: trend.references,
-                integerAxis: trend.integerAxis
-              }}
-            />
+            <div className="absolute inset-0" data-es-trend-plot="">
+              <EsPlot
+                input={{
+                  series: shown.map((line) => ({
+                    name: line.label,
+                    points: line.points.map((point) => ({ time: point.time, value: point.value })),
+                    color: ES_LINE_COLORS[Math.max(0, trend.series.findIndex((item) => item.id === line.id)) % ES_LINE_COLORS.length]
+                  })),
+                  unit: trend.metricUnit,
+                  curve: trend.curve,
+                  kind: 'line',
+                  valueBounds: trend.valueBounds,
+                  references: trend.references,
+                  integerAxis: trend.integerAxis
+                }}
+              />
+            </div>
           ) : null}
-          {toast ? <div data-es-trend-toast="" className="text-[12px] text-[var(--color-warning)]">{toast}</div> : null}
+          {toast ? <div data-es-trend-toast="" className="relative z-10 text-[12px] text-[var(--color-warning)]">{toast}</div> : null}
         </TrendFrame>
       </div>
-      <div className={spanClass('half', width)} data-es-width="1/2">
+      <div className={`${spanClass('half', width)} h-full`} data-es-width="1/2">
         <RankCard
           card={rank}
           onRetry={onRetry}
+          fill
           onPick={(id) => {
             setSession((current) => applyNodeTrendClick(current, id).session);
             setToast(null);

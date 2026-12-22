@@ -407,6 +407,7 @@ export function TrendCard({ card, onRetry }: { card: EsTrend; onRetry: () => voi
     <TrendFrame
       card={card}
       onRetry={onRetry}
+      fill
       extra={showNames ? (
         <div className="ml-auto flex min-w-0 flex-wrap justify-end gap-2 text-[12px] text-[var(--color-text-2)]">
           {card.series.map((line) => (
@@ -416,21 +417,23 @@ export function TrendCard({ card, onRetry }: { card: EsTrend; onRetry: () => voi
       ) : null}
     >
       {card.status === 'value' ? (
-        <EsPlot
-          input={{
-            series: card.series.map((line) => ({
-              name: line.label,
-              points: line.points.map((point) => ({ time: point.time, value: point.value }))
-            })),
-            unit: card.metricUnit,
-            curve: card.curve,
-            kind: card.kind,
-            stacked: card.stacked,
-            valueBounds: card.valueBounds,
-            references: card.references,
-            integerAxis: card.integerAxis
-          }}
-        />
+        <div className="absolute inset-0" data-es-trend-plot="">
+          <EsPlot
+            input={{
+              series: card.series.map((line) => ({
+                name: line.label,
+                points: line.points.map((point) => ({ time: point.time, value: point.value }))
+              })),
+              unit: card.metricUnit,
+              curve: card.curve,
+              kind: card.kind,
+              stacked: card.stacked,
+              valueBounds: card.valueBounds,
+              references: card.references,
+              integerAxis: card.integerAxis
+            }}
+          />
+        </div>
       ) : null}
     </TrendFrame>
   );

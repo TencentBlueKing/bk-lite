@@ -252,6 +252,22 @@ describe('Elasticsearch 复审 must-fix', () => {
   });
 });
 
+
+it('趋势卡里的图有明确高度，并和右侧排行拉齐', () => {
+  const board = readFileSync(resolve(__dirname, '../board.tsx'), 'utf8');
+  const pair = readFileSync(resolve(__dirname, '../node-pair.tsx'), 'utf8');
+  const frame = readFileSync(resolve(__dirname, '../../../host/layered/pro-trend-frame.tsx'), 'utf8');
+  const trend = board.slice(board.indexOf('export function TrendCard'));
+  expect(trend).toContain('fill');
+  expect(trend).toContain('absolute inset-0');
+  expect(trend).toContain('data-es-trend-plot=""');
+  expect(pair).toContain('absolute inset-0');
+  expect(pair).toContain('data-es-trend-plot=""');
+  expect(pair).toContain('h-full');
+  expect(pair).toContain('\n          fill\n');
+  expect(frame).toContain("fill ? 'relative mt-1 min-h-[156px] flex-1' : 'relative mt-1'");
+});
+
 describe('Elasticsearch 重点关注三处对齐', () => {
   it('请求排队的节点名与 JVM 节点名同一套 16px/650，并单独一行留在左栏', () => {
     const board = readFileSync(resolve(__dirname, '../board.tsx'), 'utf8');

@@ -220,11 +220,11 @@ export default function ElasticsearchCategoryLayout({
                   <NodePair trend={pair.trend} rank={pair.rank} onRetry={retry} width={width} />
                 ) : (
                   <div className="grid grid-cols-12 gap-4">
-                    <div className={spanClass('half', width)} data-es-width="1/2">
+                    <div className={`${spanClass('half', width)} h-full`} data-es-width="1/2">
                       <TrendCard card={pair.trend} onRetry={retry} />
                     </div>
-                    <div className={spanClass('half', width)} data-es-width="1/2">
-                      <RankCard card={pair.rank} onRetry={retry} />
+                    <div className={`${spanClass('half', width)} h-full`} data-es-width="1/2">
+                      <RankCard card={pair.rank} onRetry={retry} fill />
                     </div>
                   </div>
                 )}
