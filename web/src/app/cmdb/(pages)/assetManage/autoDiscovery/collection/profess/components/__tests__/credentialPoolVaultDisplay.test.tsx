@@ -100,6 +100,29 @@ it('华为云已有凭据仍可填写项目 ID，区域同样为下拉', () => {
   expect(screen.getByRole('combobox')).toBeTruthy();
 });
 
+it.each(['inline', 'vault'] as const)('%s 云凭据更换项目会清空区域，只有手动录入触发字段回调', (source) => {
+  const onChange = vi.fn();
+  const onCredentialFieldChange = vi.fn();
+  render(<CredentialPoolEditor
+    credentialShape="cloud"
+    vaultCategory="cloud"
+    vaultTypeKeys={['access_key']}
+    cloudCredentialLabels={{ accessKey: 'AK', accessSecret: 'SK', projectId: '项目 ID' }}
+    value={[{
+      credential_source: source,
+      projectId: 'proj-1', regionId: 'cn-north-1', regionName: '华北1',
+    }]}
+    onChange={onChange}
+    onCredentialFieldChange={onCredentialFieldChange}
+  />);
+
+  fireEvent.change(screen.getByDisplayValue('proj-1'), { target: { value: 'proj-2' } });
+  expect(onChange.mock.lastCall?.[0][0]).toMatchObject({
+    projectId: 'proj-2', regionId: undefined, regionName: undefined,
+  });
+  expect(onCredentialFieldChange.mock.calls).toEqual(source === 'inline' ? [['projectId']] : []);
+});
+
 it('已有 SNMP 凭据的额外表单只展示动态端口', () => {
   render(<CredentialPoolEditor
     credentialShape="snmp"

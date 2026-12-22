@@ -130,7 +130,7 @@ assert.match(taskSource, /cloudCredentialLabels/);
 const editorSource = readFileSync(
   resolve(
     process.cwd(),
-    'src/app/cmdb/(pages)/assetManage/autoDiscovery/collection/profess/components/credentialPoolEditor.tsx',
+    'src/app/cmdb/(pages)/assetManage/autoDiscovery/collection/profess/components/credentialFields.tsx',
   ),
   'utf8',
 );

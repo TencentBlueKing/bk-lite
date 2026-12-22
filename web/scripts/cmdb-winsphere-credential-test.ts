@@ -127,7 +127,7 @@ assert.equal(
 
 const editorSource = readFileSync(
   new URL(
-    '../src/app/cmdb/(pages)/assetManage/autoDiscovery/collection/profess/components/credentialPoolEditor.tsx',
+    '../src/app/cmdb/(pages)/assetManage/autoDiscovery/collection/profess/components/credentialFields.tsx',
     import.meta.url,
   ),
   'utf8',

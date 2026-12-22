@@ -16,7 +16,7 @@ const hostTask = readFileSync(
   'utf8',
 );
 const credentialEditor = readFileSync(
-  resolve(root, 'src/app/cmdb/(pages)/assetManage/autoDiscovery/collection/profess/components/credentialPoolEditor.tsx'),
+  resolve(root, 'src/app/cmdb/(pages)/assetManage/autoDiscovery/collection/profess/components/credentialFields.tsx'),
   'utf8',
 );
 const baseTask = readFileSync(
