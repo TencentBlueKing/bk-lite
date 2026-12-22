@@ -6,7 +6,8 @@ import pytest
 from django.apps.registry import Apps
 
 from apps.job_mgmt import nats_api
-from apps.job_mgmt.services import cloud_regions, file_distribution_runner
+from apps.job_mgmt.services import file_distribution_runner
+from apps.module_link import cloud_regions
 
 
 @pytest.fixture(autouse=True)

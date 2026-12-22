@@ -3,7 +3,6 @@
 import ipaddress
 from collections import defaultdict
 
-from django.apps import apps
 from django.db import transaction
 
 from apps.core.logger import patch_mgmt_logger as logger
@@ -11,6 +10,7 @@ from apps.core.logger import safe_exception_info
 from apps.core.utils.module_scope import client_id_from_module
 from apps.core.utils.platform_scope import bypasses_write_guard, is_readonly_scope
 from apps.core.utils.viewset_utils import user_group_id_set
+from apps.module_link.cloud_regions import cloud_region_ids_by_name
 from apps.patch_mgmt.constants import ConnectivityStatus, OSType, PatchTargetSource, SSHCredentialType, WinRMScheme
 from apps.patch_mgmt.models import PatchTarget
 from apps.patch_mgmt.services.target_import_excel import (
@@ -389,14 +389,7 @@ def import_target_workbook(upload, request, *, can_add: bool, can_edit: bool, as
     user = request.user
     organizations = _organization_index(user)
     writable_org_ids = _writable_org_ids(user)
-    regions = defaultdict(list)
-    if apps.is_installed("apps.node_mgmt"):
-        from apps.node_mgmt.models import CloudRegion
-
-        for region_id, name in CloudRegion.objects.values_list("id", "name"):
-            cleaned = str(name or "").strip()
-            if cleaned:
-                regions[cleaned].append(region_id)
+    regions = cloud_region_ids_by_name()
     allow_add = can_add and _can(user, "patch_target-Add")
     allow_edit = can_edit and _can(user, "patch_target-Edit")
 

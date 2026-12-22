@@ -12,11 +12,11 @@ from apps.core.utils.serializers import TeamSerializer
 from apps.job_mgmt.constants import CredentialSource, ExecutorDriver, OSType, SSHCredentialType, WinRMScheme, WinRMTransport
 from apps.job_mgmt.models import Target
 from apps.job_mgmt.serializers.validators import validate_manual_credentials
-from apps.job_mgmt.services.cloud_regions import cloud_region_names
 from apps.job_mgmt.services.manual_target_secret import manual_secret_ready, manual_unconfigured_message
 from apps.job_mgmt.services.resource_organizations import organization_ids
 from apps.job_mgmt.services.target_vault import describe_target_credential, describe_target_credentials, request_credential_actor
 from apps.job_mgmt.utils.i18n import serializer_message
+from apps.module_link.cloud_regions import cloud_region_names
 
 _LOCAL_LOGIN = ("ssh_user", "ssh_password", "ssh_key_passphrase", "ssh_key_file", "winrm_user", "winrm_password")
 _SECRET_FIELDS = ("ssh_password", "ssh_key_passphrase", "winrm_password", "ssh_key_file")

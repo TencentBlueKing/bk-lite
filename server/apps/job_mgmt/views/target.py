@@ -24,7 +24,6 @@ from apps.job_mgmt.filters.target import TargetFilter
 from apps.job_mgmt.models import Target, TargetTeamConcurrentUpdateError
 from apps.job_mgmt.serializers.organization_batch import OrganizationAdjustmentSerializer
 from apps.job_mgmt.serializers.target import TargetSerializer, TargetTestConnectionSerializer
-from apps.job_mgmt.services.cloud_regions import cloud_region_names
 from apps.job_mgmt.services.error_response import exception_to_response
 from apps.job_mgmt.services.execution_base_service import ExecutionTaskBaseService
 from apps.job_mgmt.services.manual_target_secret import is_unconfigured_manual_message, manual_secret_ready, manual_unconfigured_message
@@ -33,6 +32,7 @@ from apps.job_mgmt.services.target_import_excel import TEMPLATE_FILENAME, Target
 from apps.job_mgmt.services.target_vault import request_credential_actor
 from apps.job_mgmt.utils.i18n import job_message
 from apps.job_mgmt.views.organization_batch import OrganizationBatchMixin
+from apps.module_link.cloud_regions import cloud_region_names
 from apps.rpc.ansible import AnsibleExecutor
 from apps.rpc.executor import Executor
 from apps.rpc.node_mgmt import NodeMgmt

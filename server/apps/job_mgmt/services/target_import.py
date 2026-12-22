@@ -14,8 +14,8 @@ from apps.core.utils.viewset_utils import user_group_id_set
 from apps.job_mgmt.constants import CredentialSource, ExecutorDriver, OSType, SSHCredentialType, WinRMScheme, WinRMTransport
 from apps.job_mgmt.models import Target, TargetTeamConcurrentUpdateError
 from apps.job_mgmt.serializers.target import _delete_unreferenced_key
-from apps.job_mgmt.services.cloud_regions import cloud_region_names
 from apps.job_mgmt.services.target_import_excel import MAX_FILE_BYTES, TargetImportFileError, load_target_import_rows
+from apps.module_link.cloud_regions import cloud_region_ids_by_name
 from apps.system_mgmt.services.credential_service import CredentialServiceError, query_credentials
 from apps.system_mgmt.utils.group_utils import GroupUtils
 
@@ -405,11 +405,7 @@ def import_target_workbook(upload, request, *, can_add: bool, can_edit: bool, as
     organizations = _organization_index(user)
     credentials = _credential_index(request, current_team) if any(len(row[1]) > 7 and row[1][7] == "凭据管理" for row in rows) else {}
     writable_org_ids = _writable_org_ids(user)
-    regions = defaultdict(list)
-    for region_id, name in cloud_region_names().items():
-        cleaned = str(name or "").strip()
-        if cleaned:
-            regions[cleaned].append(region_id)
+    regions = cloud_region_ids_by_name()
     allow_add = can_add and _can(user, "target-Add")
     allow_edit = can_edit and _can(user, "target-Edit")
 
