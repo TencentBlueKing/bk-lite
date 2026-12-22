@@ -1995,3 +1995,43 @@ def test_shared_artifact_link_uses_token_and_keeps_detail_download_private(mocke
     assert client.get(f"/api/v1/workflow/api/artifacts/{artifact.id}/download/").status_code == 401
     ExecutionArtifact.objects.filter(pk=artifact.pk).update(expires_at=timezone.now())
     assert client.get(backend_url(link)).status_code == 410
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("intervening_change", "expected_code"),
+    [
+        ({"draft_revision": 2, "name": "新草稿"}, "DRAFT_REVISION_CONFLICT"),
+        ({"current_version": 1}, "PUBLISH_VERSION_CONFLICT"),
+        ({"deleted_by": "other"}, None),
+    ],
+)
+def test_publish_rechecks_state_after_engine_registration(superuser, mocker, intervening_change, expected_code):
+    _enable_notification()
+    workflow = Workflow.objects.create(name="发布期间被更新", team=[7], definition={"tasks": [_notification_task("notify")]}, draft_revision=1)
+    changes = dict(intervening_change)
+    if "deleted_by" in changes:
+        changes["deleted_at"] = timezone.now()
+
+    def register(_definition):
+        Workflow.all_objects.filter(pk=workflow.pk).update(**changes)
+
+    client = mocker.patch("apps.workflow.views.ConductorClient").return_value
+    client.register_workflow.side_effect = register
+    sync = mocker.patch("apps.workflow.views.sync_published_triggers")
+    response = WorkflowViewSet.as_view({"post": "publish"})(
+        _request(APIRequestFactory(), "post", f"/workflows/{workflow.pk}/publish/", superuser, {"draft_revision": 1}),
+        pk=workflow.pk,
+    )
+
+    client.register_workflow.assert_called_once()
+    assert response.status_code == 409
+    assert response.data.get("code") == expected_code
+    assert set(response.data) == ({"detail", "code"} if expected_code else {"detail"})
+    assert not WorkflowVersion.objects.filter(workflow=workflow).exists()
+    sync.assert_not_called()
+    saved = Workflow.all_objects.get(pk=workflow.pk)
+    assert saved.name == changes.get("name", workflow.name)
+    assert saved.current_version == changes.get("current_version", 0)
+    assert saved.draft_revision == changes.get("draft_revision", 1)
+    assert saved.deleted_at == changes.get("deleted_at")

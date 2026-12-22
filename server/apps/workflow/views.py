@@ -122,7 +122,6 @@ from apps.workflow.services.webhook_test_sessions import (
     wait_for_webhook_test_event,
 )
 from apps.workflow.services.workflow_pack import MAX_PACK_MEMBERS, PackRejected, export_workflow_pack, import_workflow_pack
-from apps.workflow.services.workflow_projections import workflow_trigger_types
 from apps.workflow.services.workflows import WorkflowDeleteConflict, soft_delete_workflow
 from apps.workflow.utils.i18n import request_execution_locale, workflow_message
 
@@ -216,6 +215,19 @@ def _pack_export_ids(request):
         seen.add(item)
         ids.append(item)
     return ids, None
+
+
+def _workflow_conflict(request, message: str, **fields) -> Response:
+    return Response({"detail": render_known_message(request, message), **fields}, status=status.HTTP_409_CONFLICT)
+
+
+def _publish_revision_conflict(request, workflow):
+    return _workflow_conflict(
+        request,
+        "草稿已经被其他修改更新，请重新载入后再发布",
+        code="DRAFT_REVISION_CONFLICT",
+        draft_revision=workflow.draft_revision,
+    )
 
 
 def _workflow_name_conflict_response():
@@ -356,13 +368,10 @@ def _launch_inputs(request, team, version):
                 ),
             )
             if resolution.offline_targets and request.data.get("offline_confirmed") is not True:
-                return Response(
-                    {
-                        "detail": render_known_message(request, f"{len(resolution.offline_targets)} 台主机当前离线，需要二次确认"),
-                        "code": "OFFLINE_CONFIRMATION_REQUIRED",
-                        "offline_targets": resolution.offline_targets,
-                    },
-                    status=status.HTTP_409_CONFLICT,
+                return _workflow_conflict(
+                    request, f"{len(resolution.offline_targets)} 台主机当前离线，需要二次确认",
+                    code="OFFLINE_CONFIRMATION_REQUIRED",
+                    offline_targets=resolution.offline_targets,
                 )
             inputs = resolution.inputs
             target_snapshot = resolution.snapshot
@@ -393,22 +402,22 @@ def _launch_execution(request, workflow, *, serialize, original=None):
         return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_409_CONFLICT)
     if original is None:
         if launch_context.get("parent_execution_id") is not None:
-            return Response({"detail": render_known_message(request, "重新执行凭证不能用于流程列表执行")}, status=status.HTTP_409_CONFLICT)
+            return _workflow_conflict(request, "重新执行凭证不能用于流程列表执行")
         if workflow.current_version != launch_context["workflow_version"]:
-            return Response({"detail": render_known_message(request, "流程生效版本已变化，请重新打开执行窗口")}, status=status.HTTP_409_CONFLICT)
+            return _workflow_conflict(request, "流程生效版本已变化，请重新打开执行窗口")
         version_number = launch_context["workflow_version"]
         missing = "启动凭证对应的流程版本不存在"
     else:
         if launch_context.get("parent_execution_id") != str(original.id):
-            return Response({"detail": render_known_message(request, "启动凭证与原执行不匹配")}, status=status.HTTP_409_CONFLICT)
+            return _workflow_conflict(request, "启动凭证与原执行不匹配")
         if launch_context["workflow_version"] != original.workflow_version:
-            return Response({"detail": render_known_message(request, "启动凭证与原执行版本不匹配")}, status=status.HTTP_409_CONFLICT)
+            return _workflow_conflict(request, "启动凭证与原执行版本不匹配")
         version_number = original.workflow_version
         missing = "原执行对应的流程版本不存在"
 
     version = WorkflowVersion.objects.filter(workflow=workflow, version=version_number).first()
     if version is None:
-        return Response({"detail": render_known_message(request, missing)}, status=status.HTTP_409_CONFLICT)
+        return _workflow_conflict(request, missing)
     resolved = _launch_inputs(request, team, version)
     if isinstance(resolved, Response):
         return resolved
@@ -600,18 +609,12 @@ class WorkflowViewSet(AuthViewSet):
             with transaction.atomic():
                 workflow = get_object_or_404(self._scoped_queryset(request, require_operate=True).select_for_update(), pk=self.kwargs["pk"])
                 if workflow.is_builtin:
-                    return Response(
-                        {"detail": render_known_message(request, "内置流程不可保存草稿，请复制后再编辑"), "code": "BUILTIN_WORKFLOW_READONLY"},
-                        status=status.HTTP_409_CONFLICT,
-                    )
+                    return _workflow_conflict(request, "内置流程不可保存草稿，请复制后再编辑", code="BUILTIN_WORKFLOW_READONLY")
                 if supplied_revision is not None and supplied_revision != workflow.draft_revision:
-                    return Response(
-                        {
-                            "detail": render_known_message(request, "草稿已经被其他修改更新，请重新载入后再保存"),
-                            "code": "DRAFT_REVISION_CONFLICT",
-                            "draft_revision": workflow.draft_revision,
-                        },
-                        status=status.HTTP_409_CONFLICT,
+                    return _workflow_conflict(
+                        request, "草稿已经被其他修改更新，请重新载入后再保存",
+                        code="DRAFT_REVISION_CONFLICT",
+                        draft_revision=workflow.draft_revision,
                     )
                 payload = {key: value for key, value in request.data.items() if key != "draft_revision"}
                 team_ids = None
@@ -662,11 +665,11 @@ class WorkflowViewSet(AuthViewSet):
         if not isinstance(enabled, bool):
             return Response({"detail": render_known_message(request, "enabled 必须是布尔值")}, status=status.HTTP_400_BAD_REQUEST)
         if enabled and not scoped.current_version:
-            return Response({"detail": render_known_message(request, "请先发布流程")}, status=status.HTTP_409_CONFLICT)
+            return _workflow_conflict(request, "请先发布流程")
         if enabled:
             version = scoped.versions.filter(version=scoped.current_version).first()
             if version is None:
-                return Response({"detail": render_known_message(request, "当前发布版本不存在")}, status=status.HTTP_409_CONFLICT)
+                return _workflow_conflict(request, "当前发布版本不存在")
             catalog = available_atom_catalog(_team_id(request))
             try:
                 validate_conductor_definition(
@@ -708,10 +711,7 @@ class WorkflowViewSet(AuthViewSet):
     def destroy(self, request, *args, **kwargs):
         workflow = self._scoped_object(request, require_operate=True)
         if workflow.is_builtin:
-            return Response(
-                {"detail": render_known_message(request, "内置流程不可删除，可停用或复制后自定义"), "code": "BUILTIN_WORKFLOW_READONLY"},
-                status=status.HTTP_409_CONFLICT,
-            )
+            return _workflow_conflict(request, "内置流程不可删除，可停用或复制后自定义", code="BUILTIN_WORKFLOW_READONLY")
         username, domain = _identity(request)
         try:
             deleted, audit_detail = soft_delete_workflow(
@@ -780,6 +780,7 @@ class WorkflowViewSet(AuthViewSet):
     @HasPermission("workflow-Edit", app_name=APP_NAME)
     def validate(self, request, pk=None):
         workflow = self._scoped_object(request, require_operate=True)
+        draft_definition = draft_metadata = catalog = None
         try:
             draft_definition, draft_metadata, _, _ = self._validated_request_draft(request, workflow)
             draft_metadata = _validate_draft_metadata(draft_definition, draft_metadata)
@@ -791,13 +792,12 @@ class WorkflowViewSet(AuthViewSet):
                 atom_catalog=catalog,
             )
         except (DefinitionValidationError, ValueError) as error:
-            scope = locals()
             message = render_definition_error(
                 request,
                 error,
-                definition=scope.get("draft_definition"),
-                metadata=scope.get("draft_metadata"),
-                atom_catalog=scope.get("catalog"),
+                definition=draft_definition,
+                metadata=draft_metadata,
+                atom_catalog=catalog,
             )
             issue = {"message": message, "code": "workflow_invalid"}
             return Response({"valid": False, "errors": [message], "issues": [issue]}, status=status.HTTP_400_BAD_REQUEST)
@@ -808,40 +808,22 @@ class WorkflowViewSet(AuthViewSet):
     def publish(self, request, pk=None):
         workflow = self._scoped_object(request, require_operate=True)
         if workflow.is_builtin:
-            return Response(
-                {"detail": render_known_message(request, "内置流程不可发布，请复制后再编辑发布"), "code": "BUILTIN_WORKFLOW_READONLY"},
-                status=status.HTTP_409_CONFLICT,
-            )
+            return _workflow_conflict(request, "内置流程不可发布，请复制后再编辑发布", code="BUILTIN_WORKFLOW_READONLY")
         supplied_revision = request.data.get("draft_revision")
         if supplied_revision is not None and supplied_revision != workflow.draft_revision:
-            return Response(
-                {
-                    "detail": render_known_message(request, "草稿已经被其他修改更新，请重新载入后再发布"),
-                    "code": "DRAFT_REVISION_CONFLICT",
-                    "draft_revision": workflow.draft_revision,
-                },
-                status=status.HTTP_409_CONFLICT,
-            )
+            return _publish_revision_conflict(request, workflow)
         draft_definition, draft_metadata, draft_name, draft_description = self._validated_request_draft(
             request,
             workflow,
             include_metadata=True,
         )
-        # Reserve the next immutable version number under the workflow row lock before
-        # compiling/registering, so concurrent publishers cannot share the same version.
+        # 锁内读取候选版本。注册引擎期间不持锁，写入前重新检查删除、草稿和发布版本。
         with transaction.atomic():
             locked_workflow = Workflow.all_objects.select_for_update().get(pk=workflow.pk)
             if locked_workflow.deleted_at is not None:
-                return Response({"detail": render_known_message(request, "流程已删除")}, status=status.HTTP_409_CONFLICT)
+                return _workflow_conflict(request, "流程已删除")
             if supplied_revision is not None and supplied_revision != locked_workflow.draft_revision:
-                return Response(
-                    {
-                        "detail": render_known_message(request, "草稿已经被其他修改更新，请重新载入后再发布"),
-                        "code": "DRAFT_REVISION_CONFLICT",
-                        "draft_revision": locked_workflow.draft_revision,
-                    },
-                    status=status.HTTP_409_CONFLICT,
-                )
+                return _publish_revision_conflict(request, locked_workflow)
             next_version = locked_workflow.current_version + 1
             reserved_draft_revision = locked_workflow.draft_revision
         team = _team_id(request)
@@ -916,24 +898,14 @@ class WorkflowViewSet(AuthViewSet):
         with transaction.atomic():
             workflow = Workflow.all_objects.select_for_update().get(pk=workflow.pk)
             if workflow.deleted_at is not None:
-                return Response({"detail": render_known_message(request, "流程已删除")}, status=status.HTTP_409_CONFLICT)
+                return _workflow_conflict(request, "流程已删除")
             if workflow.draft_revision != reserved_draft_revision:
-                return Response(
-                    {"detail": render_known_message(request, "草稿版本已变化，本次发布已取消"), "code": "DRAFT_REVISION_CONFLICT"},
-                    status=status.HTTP_409_CONFLICT,
-                )
+                return _workflow_conflict(request, "草稿版本已变化，本次发布已取消", code="DRAFT_REVISION_CONFLICT")
             if workflow.current_version + 1 != next_version:
-                return Response(
-                    {"detail": render_known_message(request, "流程版本已被其他发布占用，请刷新后重试"), "code": "PUBLISH_VERSION_CONFLICT"},
-                    status=status.HTTP_409_CONFLICT,
-                )
-            package_keys = atom_keys
-            locked_package_atoms = {atom.key: atom for atom in AtomDefinition.objects.select_for_update().filter(key__in=package_keys)}
-            if set(locked_package_atoms) != set(package_keys):
-                return Response(
-                    {"detail": render_known_message(request, "流程引用的原子状态或版本已经变化，请刷新后重试")},
-                    status=status.HTTP_409_CONFLICT,
-                )
+                return _workflow_conflict(request, "流程版本已被其他发布占用，请刷新后重试", code="PUBLISH_VERSION_CONFLICT")
+            locked_keys = {atom.key for atom in AtomDefinition.objects.select_for_update().filter(key__in=atom_keys)}
+            if locked_keys != set(atom_keys):
+                return _workflow_conflict(request, "流程引用的原子状态或版本已经变化，请刷新后重试")
             WorkflowVersion.objects.create(
                 workflow=workflow,
                 version=next_version,
@@ -944,37 +916,11 @@ class WorkflowViewSet(AuthViewSet):
                 created_by=username,
                 domain=domain,
             )
-            workflow.current_version = next_version
-            workflow.status = Workflow.Status.PUBLISHED
-            workflow.enabled = True
-            workflow.has_draft = False
-            workflow.draft_base_version = next_version
-            workflow.draft_revision += 1
             workflow.name = draft_name
             workflow.description = draft_description
             workflow.definition = draft_definition
             workflow.canvas_metadata = published_metadata
-            workflow.trigger_types = workflow_trigger_types(published_metadata)
-            workflow.updated_by = username
-            workflow.updated_by_domain = domain
-            workflow.save(
-                update_fields=(
-                    "name",
-                    "description",
-                    "definition",
-                    "canvas_metadata",
-                    "trigger_types",
-                    "current_version",
-                    "status",
-                    "enabled",
-                    "has_draft",
-                    "draft_base_version",
-                    "draft_revision",
-                    "updated_by",
-                    "updated_by_domain",
-                    "updated_at",
-                )
-            )
+            workflow.save_revision(base_version=next_version, username=username, domain=domain, publish=True)
             sync_published_triggers(workflow, published_metadata, username=username, domain=domain)
             workflow.triggers.update(enabled=True)
             renew_workflow_file_distribute_assets(definition=definition, team=workflow.team)
@@ -991,6 +937,7 @@ class WorkflowViewSet(AuthViewSet):
                 {"detail": render_known_message(request, "MVP 不支持断点调试")},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        draft_definition = draft_metadata = catalog = None
         try:
             draft_definition, draft_metadata, _, _ = self._validated_request_draft(request, workflow)
             draft_metadata = _validate_draft_metadata(draft_definition, draft_metadata)
@@ -1057,15 +1004,14 @@ class WorkflowViewSet(AuthViewSet):
                 trigger_id=trigger_id,
             )
         except (DefinitionValidationError, ValueError) as error:
-            scope = locals()
             return Response(
                 {
                     "detail": render_definition_error(
                         request,
                         error,
-                        definition=scope.get("draft_definition"),
-                        metadata=scope.get("draft_metadata"),
-                        atom_catalog=scope.get("catalog"),
+                        definition=draft_definition,
+                        metadata=draft_metadata,
+                        atom_catalog=catalog,
                     )
                 },
                 status=status.HTTP_400_BAD_REQUEST,
@@ -1085,12 +1031,12 @@ class WorkflowViewSet(AuthViewSet):
     def launch_plan(self, request, pk=None):
         workflow = self._scoped_object(request, require_operate=True)
         if not workflow.enabled:
-            return Response({"detail": render_known_message(request, "流程已停用")}, status=status.HTTP_409_CONFLICT)
+            return _workflow_conflict(request, "流程已停用")
         if not workflow.current_version:
-            return Response({"detail": render_known_message(request, "请先发布流程")}, status=status.HTTP_409_CONFLICT)
+            return _workflow_conflict(request, "请先发布流程")
         version = WorkflowVersion.objects.filter(workflow=workflow, version=workflow.current_version).first()
         if version is None:
-            return Response({"detail": render_known_message(request, "当前生效版本不存在")}, status=status.HTTP_409_CONFLICT)
+            return _workflow_conflict(request, "当前生效版本不存在")
         return _launch_plan_response(request, workflow, version)
 
     @action(methods=["POST"], detail=True, url_path="agent-knowledge-upload")
@@ -1125,7 +1071,7 @@ class WorkflowViewSet(AuthViewSet):
     def report_template_upload(self, request, pk=None):
         workflow = self._scoped_object(request, require_operate=True)
         if not workflow.enabled or not workflow.current_version:
-            return Response({"detail": render_known_message(request, "只有已启用的已发布流程可以上传运行模板")}, status=status.HTTP_409_CONFLICT)
+            return _workflow_conflict(request, "只有已启用的已发布流程可以上传运行模板")
         team = _team_id(request)
         username, domain = _identity(request)
         try:
@@ -1139,7 +1085,7 @@ class WorkflowViewSet(AuthViewSet):
         except LaunchPlanTokenError as error:
             return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_409_CONFLICT)
         if workflow.current_version != launch_context["workflow_version"]:
-            return Response({"detail": render_known_message(request, "流程生效版本已变化，请重新打开执行窗口")}, status=status.HTTP_409_CONFLICT)
+            return _workflow_conflict(request, "流程生效版本已变化，请重新打开执行窗口")
         version = WorkflowVersion.objects.filter(workflow=workflow, version=workflow.current_version).first()
         field_key = str(request.data.get("field_key") or "")
         input_schema = version.canvas_metadata.get("input_schema", {}) if version and isinstance(version.canvas_metadata, dict) else {}
@@ -1152,10 +1098,10 @@ class WorkflowViewSet(AuthViewSet):
             return Response({"detail": render_known_message(request, "该字段不允许上传文件")}, status=status.HTTP_400_BAD_REQUEST)
         allowed_formats = tuple(str(item).lower() for item in file_options.get("accept", []) if isinstance(item, str))
         if not allowed_formats:
-            return Response({"detail": render_known_message(request, "该字段没有配置允许的文件类型")}, status=status.HTTP_409_CONFLICT)
+            return _workflow_conflict(request, "该字段没有配置允许的文件类型")
         max_size_mib = file_options.get("maxSizeMiB", 5)
         if isinstance(max_size_mib, bool) or not isinstance(max_size_mib, (int, float)) or not 0 < max_size_mib <= 5:
-            return Response({"detail": render_known_message(request, "该字段的文件大小配置非法")}, status=status.HTTP_409_CONFLICT)
+            return _workflow_conflict(request, "该字段的文件大小配置非法")
         uploaded_file = request.FILES.get("file")
         if uploaded_file is None:
             return Response({"detail": render_known_message(request, "请选择要上传的文件")}, status=status.HTTP_400_BAD_REQUEST)
@@ -1221,7 +1167,7 @@ class WorkflowViewSet(AuthViewSet):
     def run(self, request, pk=None):
         workflow = self._scoped_object(request, require_operate=True)
         if not workflow.enabled:
-            return Response({"detail": render_known_message(request, "流程已停用")}, status=status.HTTP_409_CONFLICT)
+            return _workflow_conflict(request, "流程已停用")
         return _launch_execution(
             request, workflow, serialize=lambda execution: WorkflowExecutionSerializer(execution, context={"request": request})
         )
@@ -1245,42 +1191,20 @@ class WorkflowViewSet(AuthViewSet):
     def restore_version_draft(self, request, pk=None, version=None):
         scoped = self._scoped_object(request, require_operate=True)
         if scoped.is_builtin:
-            return Response(
-                {"detail": render_known_message(request, "内置流程不可恢复草稿"), "code": "BUILTIN_WORKFLOW_READONLY"},
-                status=status.HTTP_409_CONFLICT,
-            )
+            return _workflow_conflict(request, "内置流程不可恢复草稿", code="BUILTIN_WORKFLOW_READONLY")
         supplied_revision = request.data.get("draft_revision")
         username, domain = _identity(request)
         with transaction.atomic():
             workflow = Workflow.all_objects.select_for_update().get(pk=scoped.pk)
             if supplied_revision is not None and supplied_revision != workflow.draft_revision:
-                return Response(
-                    {"detail": render_known_message(request, "草稿已经被其他修改更新，请重新载入后再恢复"), "code": "DRAFT_REVISION_CONFLICT"},
-                    status=status.HTTP_409_CONFLICT,
-                )
+                return _workflow_conflict(request, "草稿已经被其他修改更新，请重新载入后再恢复", code="DRAFT_REVISION_CONFLICT")
             record = get_object_or_404(workflow.versions.all(), version=version)
             workflow.definition = restore_authored_definition(
                 restore_job_execution_inputs(record.definition),
                 record.canvas_metadata,
             )
             workflow.canvas_metadata = copy.deepcopy(record.canvas_metadata)
-            workflow.has_draft = True
-            workflow.draft_base_version = record.version
-            workflow.draft_revision += 1
-            workflow.updated_by = username
-            workflow.updated_by_domain = domain
-            workflow.save(
-                update_fields=(
-                    "definition",
-                    "canvas_metadata",
-                    "has_draft",
-                    "draft_base_version",
-                    "draft_revision",
-                    "updated_by",
-                    "updated_by_domain",
-                    "updated_at",
-                )
-            )
+            workflow.save_revision(base_version=record.version, username=username, domain=domain, publish=False)
         _audit(
             request,
             "restore_draft",
