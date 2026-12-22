@@ -251,3 +251,32 @@ def test_refresh_web_materials_task(monkeypatch):
 
     result = wiki_refresh_web_materials_task.apply().get()
     assert result["checked"] == 1 and result["updated"] == 1
+
+
+@pytest.mark.django_db
+def test_task_identity_reloads_active_generation_and_rejects_stale_source(wiki_factory):
+    from apps.opspilot.services.wiki.build_generation_service import BuildGenerationError, freeze_generation_identity
+    from apps.opspilot.tasks.wiki import _freeze_wiki_task_identity, _resolve_wiki_task_identity
+
+    kb = wiki_factory.bootstrapped_knowledge_base()
+    first = wiki_factory.ready_material(knowledge_base=kb, name="first")
+    second = wiki_factory.ready_material(knowledge_base=kb, name="second")
+    expected = freeze_generation_identity(kb, [first, second], classification_root_id=8)
+    kb.active_generation_id = None
+    kb.active_structure_revision = None
+    assert _freeze_wiki_task_identity(kb, [second, first], classification_root_id=8) == expected
+
+    first.source_identity = "changed"
+    with pytest.raises(BuildGenerationError) as caught:
+        _resolve_wiki_task_identity(kb, [first, second], classification_root_id=8, task_identity=expected)
+    assert caught.value.code == "task_identity_stale"
+    assert caught.value.retryable is True
+    assert set(caught.value.details["mismatches"]) == {"source_fingerprints"}
+
+    first.source_identity = " "
+    with pytest.raises(BuildGenerationError) as caught:
+        _freeze_wiki_task_identity(kb, [first, second], classification_root_id=8)
+    assert caught.value.code == "source_identity_incomplete"
+    assert caught.value.retryable is False
+    [invalid] = caught.value.details["source_fingerprints"]
+    assert invalid["material_id"] == first.pk
