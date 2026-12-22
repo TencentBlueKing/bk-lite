@@ -667,7 +667,7 @@ def _collector_node_links(instance, nodes, label):
 def _lost_node_links(instance, nodes):
     if not nodes:
         return []
-    from apps.node_mgmt.services.collect_status_facts import heartbeat_current
+    from apps.module_link.node_heartbeats import heartbeat_current
 
     now = datetime.now(timezone.utc)
     lost = [node for node in nodes if not heartbeat_current(node, now)]
@@ -687,7 +687,7 @@ def _nodes_with_worst_code(nodes):
 def _nodes_in_order(node_ids, *, with_status=True):
     if not node_ids:
         return []
-    from apps.node_mgmt.services.collect_status_facts import ordered_node_addresses
+    from apps.module_link.node_heartbeats import ordered_node_addresses
 
     return ordered_node_addresses(node_ids, with_status=with_status)
 

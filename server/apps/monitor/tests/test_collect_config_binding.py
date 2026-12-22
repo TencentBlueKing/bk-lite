@@ -1,0 +1,93 @@
+"""采集更新只找回归属明确的节点配置，不扩大到其他实例。"""
+
+from types import SimpleNamespace
+
+import pytest
+
+from apps.monitor.models import CollectConfig, MonitorInstance, MonitorObject, MonitorPlugin, MonitorPluginConfigTemplate
+from apps.monitor.services.collect_config_update import CollectConfigUpdateService as Update
+from apps.node_mgmt.models import ChildConfig, CloudRegion, Collector, CollectorConfiguration, Node, NodeCollectorConfiguration
+
+pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture
+def instance():
+    obj = MonitorObject.objects.create(name="Host", display_name="主机", instance_id_keys=["instance_id"], default_metric="up")
+    return MonitorInstance.objects.create(id="instance-1", name="test", monitor_object=obj)
+
+
+@pytest.fixture
+def base():
+    region = CloudRegion.objects.create(name="test")
+    collector = Collector.objects.create(id="agent", name="Telegraf", node_operating_system="linux", cpu_architecture="x86_64")
+    return CollectorConfiguration.objects.create(id="base", name="base", collector=collector, cloud_region=region)
+
+
+def bind(base, node_id):
+    node = Node.objects.create(id=node_id, name=node_id, ip="192.0.2.1", operating_system="linux", cloud_region=base.cloud_region)
+    NodeCollectorConfiguration.objects.create(node=node, collector_config=base)
+
+
+def child(base, child_id, tagged_id):
+    return ChildConfig.objects.create(
+        id=child_id, collector_config=base, config_type="cpu", collect_type="metric", content=f'instance_id = "{tagged_id}"'
+    )
+
+
+def test_first_bound_node_respects_config_and_binding_order(instance, base):
+    other = CollectorConfiguration.objects.create(id="other", name="other", collector=base.collector, cloud_region=base.cloud_region)
+    bind(other, "older")
+    bind(base, "z")
+    bind(base, "a")
+    child(base, "child", instance.id)
+    configs = [
+        SimpleNamespace(id="missing", is_child=True, monitor_instance=instance),
+        SimpleNamespace(id="child", is_child=True),
+        SimpleNamespace(id=other.id, is_child=False),
+    ]
+
+    assert Update._node_id_for_configs(configs) == "z"
+    assert Update._node_id_for_configs(configs[2:]) == "older"
+    assert Update._node_id_for_configs(configs[:1]) == ""
+    instance.node_id = "direct"
+    assert Update._node_id_for_configs(configs) == "direct"
+
+
+def test_instance_nodes_include_bindings_but_require_exact_tags_for_unowned_rows(instance, base):
+    instance.node_id = "direct"
+    bind(base, "assigned")
+    other = CollectorConfiguration.objects.create(id="other", name="other", collector=base.collector, cloud_region=base.cloud_region)
+    bind(other, "tagged")
+    child(base, "bound", "unused")
+    CollectConfig.objects.create(id="bound", monitor_instance=instance, is_child=True)
+    child(other, "partial", instance.id + "23")
+
+    assert set(Update._instance_node_ids(instance.id, instance)) == {"direct", "assigned"}
+    child(other, "exact", instance.id)
+    assert set(Update._instance_node_ids(instance.id, instance)) == {"direct", "assigned", "tagged"}
+
+
+def test_recover_only_unowned_child_and_base_once(instance, base):
+    plugin = MonitorPlugin.objects.create(name="cpu", collector=base.collector.name, collect_type="metric")
+    MonitorPluginConfigTemplate.objects.create(plugin=plugin, type="cpu", config_type="child", file_type="toml")
+    MonitorPluginConfigTemplate.objects.create(plugin=plugin, type="agent", config_type="base", file_type="yaml")
+    base.config_template = f'instance_id = "{instance.id}"'
+    base.save()
+    child(base, "partial", instance.id + "23")
+    child(base, "child", instance.id)
+    child(base, "taken", instance.id)
+    other = MonitorInstance.objects.create(id="owner", name="owner", monitor_object=instance.monitor_object)
+    CollectConfig.objects.create(id="taken", monitor_instance=other, is_child=True, content_hand_edited=True)
+
+    assert Update._plugins_tagged_on_instances([instance.id]) == [plugin]
+    rows = Update._adopt_tagged_rows(instance.id, plugin)
+    assert [(row.id, row.collector, row.is_child, row.config_type, row.file_type) for row in rows] == [
+        ("child", "Telegraf", True, "cpu", "toml"),
+        ("base", "Telegraf", False, "agent", "yaml"),
+    ]
+    assert all(row.monitor_plugin == plugin and row.monitor_instance == instance and not row.content_hand_edited for row in rows)
+    assert Update._adopt_tagged_rows(instance.id, plugin) == []
+    assert Update._plugins_tagged_on_instances([instance.id]) == []
+    assert CollectConfig.objects.filter(id="taken", monitor_instance=other, content_hand_edited=True).exists()
+    assert not CollectConfig.objects.filter(id="partial").exists()

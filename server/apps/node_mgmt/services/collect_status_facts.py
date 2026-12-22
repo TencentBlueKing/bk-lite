@@ -1,28 +1,16 @@
-from collections import defaultdict
-from datetime import timedelta, timezone
+from datetime import timedelta
 
 from django.utils import timezone as dj_timezone
 
 from apps.core.utils.time_util import format_rfc3339_utc
-from apps.node_mgmt.models import ChildConfig, Collector, CollectorConfiguration, Node, NodeCollectorConfiguration, NodeCollectorInstallStatus
+from apps.module_link.node_heartbeats import collector_reports, node_heartbeats
+from apps.node_mgmt.models import ChildConfig, CollectorConfiguration, NodeCollectorInstallStatus
 from apps.node_mgmt.services.node_status_filter import (
     ACTIVE_WINDOW_SECONDS,
     apply_display_collector_status,
     collector_name_matches,
     install_row_display_status,
 )
-
-
-def nodes_by_config_id(child_ids, base_ids):
-    """反查配置绑定的节点。子配置通过父配置关联，直接配置必须仍在库中。"""
-    parents = dict(ChildConfig.objects.filter(id__in=child_ids).values_list("id", "collector_config_id"))
-    for config_id in CollectorConfiguration.objects.filter(id__in=base_ids).values_list("id", flat=True):
-        parents[config_id] = config_id
-    by_parent = defaultdict(set)
-    bindings = NodeCollectorConfiguration.objects.filter(collector_config_id__in=set(parents.values()))
-    for config_id, node_id in bindings.values_list("collector_config_id", "node_id"):
-        by_parent[config_id].add(node_id)
-    return {key: by_parent[parent] for key, parent in parents.items() if parent}
 
 
 def get_config_updated_at_by_ids(ids):
@@ -65,8 +53,7 @@ def get_collector_process_facts(pairs):
     for row in NodeCollectorInstallStatus.objects.filter(node_id__in=node_ids).select_related("collector"):
         install_by_node.setdefault(row.node_id, []).append(row)
 
-    reported_by_node = {key: _reports(node) for key, node in nodes.items()}
-    names = _collector_names(reported_by_node, install_by_node)
+    reported_by_node, names = collector_reports(nodes.values(), install_by_node)
 
     return [
         {
@@ -146,52 +133,6 @@ def _normalize_ids(ids):
     if not isinstance(ids, (list, tuple, set)):
         return []
     return list(dict.fromkeys(str(raw) for raw in ids if raw not in (None, "")))
-
-
-def node_heartbeats(node_ids):
-    return {node.id: node for node in Node.objects.filter(id__in=node_ids).only("id", "updated_at", "status")}
-
-
-def ordered_node_addresses(node_ids, *, with_status):
-    fields = ("updated_at", "status") if with_status else ()
-    found = {node.id: node for node in Node.objects.filter(id__in=node_ids).only("id", "name", "ip", "cloud_region_id", *fields)}
-    return [found[node_id] for node_id in node_ids if node_id in found]
-
-
-def heartbeat_current(node, now):
-    """链路诊断包含窗口左端点，进程查询的 _heartbeat_stale 在端点已过期。"""
-    stamp = node.updated_at
-    if stamp is None:
-        return False
-    if stamp.tzinfo is None:
-        stamp = stamp.replace(tzinfo=timezone.utc)
-    return (now - stamp).total_seconds() <= ACTIVE_WINDOW_SECONDS
-
-
-def _reports(node):
-    items = node.status.get("collectors") if isinstance(node.status, dict) else None
-    return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
-
-
-def _collector_names(reports, installs):
-    collector_ids = {str(item["collector_id"]) for items in reports.values() for item in items if item.get("collector_id") not in (None, "")}
-    collector_ids.update(str(row.collector_id) for rows in installs.values() for row in rows)
-    if not collector_ids:
-        return {}
-    return {str(collector.id): collector.name for collector in Collector.objects.filter(id__in=collector_ids).only("id", "name")}
-
-
-def reported_statuses(nodes, collector_name):
-    """只看心跳，优先使用上报名称。保留同名进程的全部状态，由调用方决定优先级。"""
-    reports = {node.id: _reports(node) for node in nodes}
-    names = _collector_names(reports, {})
-    result = defaultdict(list)
-    for node_id, items in reports.items():
-        for item in items:
-            name = item.get("collector_name") or item.get("name") or names.get(str(item.get("collector_id") or ""))
-            if collector_name_matches(name, collector_name):
-                result[node_id].append(apply_display_collector_status(item.get("status"), collector_name, item.get("verbose_message") or ""))
-    return result
 
 
 def _heartbeat_stale(updated_at):

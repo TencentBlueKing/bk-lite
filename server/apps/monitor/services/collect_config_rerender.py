@@ -420,14 +420,12 @@ def _plugin_collector_names(config_obj, parent):
 
 def _process_configurations(config_obj, parent, sibling_envs=None):
     """插件采集器（不是子配置挂上的父采集器）在同一节点上的配置。多份且对不上实例时不猜。"""
-    from apps.node_mgmt.models.sidecar import NodeCollectorConfiguration
+    from apps.module_link.collect_config_bindings import bound_node_ids
 
     names = _plugin_collector_names(config_obj, parent)
     if not names:
         return []
-    node_ids = list(
-        NodeCollectorConfiguration.objects.filter(collector_config_id=(parent or {}).get("id")).values_list("node_id", flat=True)
-    )
+    node_ids = bound_node_ids([(parent or {}).get("id")])
     return match_process_configurations(config_obj, node_ids, names, sibling_envs)
 
 

@@ -809,18 +809,9 @@ class CollectConfigUpdateService:
         node_id = getattr(instance, "node_id", None) or ""
         if node_id:
             return node_id
-        from apps.node_mgmt.models.sidecar import ChildConfig, NodeCollectorConfiguration
+        from apps.module_link.collect_config_bindings import first_bound_node
 
-        for config in configs:
-            config_id = config.id
-            if config.is_child:
-                config_id = ChildConfig.objects.filter(id=config.id).values_list("collector_config_id", flat=True).first()
-            if not config_id:
-                continue
-            found = NodeCollectorConfiguration.objects.filter(collector_config_id=config_id).values_list("node_id", flat=True).first()
-            if found:
-                return found
-        return ""
+        return first_bound_node([(config.id, config.is_child) for config in configs])
 
     @staticmethod
     def _rerender_one(
@@ -942,8 +933,9 @@ class CollectConfigUpdateService:
     @staticmethod
     def _instance_node_ids(instance_id, instance=None):
         """实例行、已有采集配置和带本实例标签的子配置所在节点。没有这些关联就不扩大到别的节点。"""
+        from apps.module_link.collect_config_bindings import bound_node_ids
         from apps.monitor.services.collect_config_rerender import content_tags_instance
-        from apps.node_mgmt.models.sidecar import ChildConfig, NodeCollectorConfiguration
+        from apps.node_mgmt.models.sidecar import ChildConfig
 
         node_ids = set()
         if getattr(instance, "node_id", None):
@@ -951,18 +943,11 @@ class CollectConfigUpdateService:
         config_rows = list(CollectConfig.objects.filter(monitor_instance_id=instance_id).values_list("id", "is_child"))
         child_ids = [config_id for config_id, is_child in config_rows if is_child]
         base_ids = [config_id for config_id, is_child in config_rows if not is_child]
-        if child_ids:
-            base_ids.extend(
-                ChildConfig.objects.filter(id__in=child_ids).values_list("collector_config_id", flat=True)
-            )
         tagged = ChildConfig.objects.filter(content__contains=str(instance_id)).only("content", "collector_config_id")
         for row in tagged:
             if content_tags_instance(row.content, instance_id) and row.collector_config_id:
                 base_ids.append(row.collector_config_id)
-        if base_ids:
-            node_ids.update(
-                NodeCollectorConfiguration.objects.filter(collector_config_id__in=base_ids).values_list("node_id", flat=True)
-            )
+        node_ids.update(bound_node_ids(base_ids, child_ids))
         return [node_id for node_id in node_ids if node_id]
 
     @staticmethod

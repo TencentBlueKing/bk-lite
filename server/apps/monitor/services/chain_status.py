@@ -192,7 +192,7 @@ def _config_facts(instance_ids):
     if child_ids or parent_ids:
         if not apps.is_installed("apps.node_mgmt"):
             raise ValidationAppException("节点管理未安装，无法查询采集配置")
-        from apps.node_mgmt.services.collect_status_facts import nodes_by_config_id
+        from apps.module_link.collect_config_bindings import nodes_by_config_id
 
         bindings = nodes_by_config_id(child_ids, parent_ids)
     for config in configs:
@@ -207,7 +207,7 @@ def _config_facts(instance_ids):
     node_lost = set()
     abnormal = {}
     if node_ids_by_instance:
-        from apps.node_mgmt.services.collect_status_facts import node_heartbeats
+        from apps.module_link.node_heartbeats import node_heartbeats
 
         nodes = node_heartbeats(set().union(*node_ids_by_instance.values()))
         codes = telegraf_codes(nodes.values())
@@ -246,7 +246,7 @@ def worst_status(codes):
 
 def telegraf_codes(nodes):
     """在线节点才有键。值为 None 表示没有异常，和节点失联区分。"""
-    from apps.node_mgmt.services.collect_status_facts import heartbeat_current, reported_statuses
+    from apps.module_link.node_heartbeats import heartbeat_current, reported_statuses
 
     statuses = reported_statuses(nodes, "Telegraf")
     now = datetime.now(timezone.utc)
