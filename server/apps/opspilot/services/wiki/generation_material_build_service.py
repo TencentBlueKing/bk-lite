@@ -323,10 +323,12 @@ def build_material_with_generation(
         missing_on_publishable = contacts.missing_from(publishable_page_payloads)
         if missing_on_publishable:
             logger.error(
-                "wiki_build_contact_facts_missing_after_prepare material_id=%s missing=%s publishable_titles=%s",
+                "wiki_build_contact_facts_missing_after_prepare material_id=%s build_id=%s failed_stage=contact_check "
+                "error_type=MissingContactFacts missing_count=%s publishable_count=%s",
                 material.pk,
-                [item.get("value") for item in missing_on_publishable],
-                [item.get("title") for item in publishable_page_payloads],
+                build.pk,
+                len(missing_on_publishable),
+                len(publishable_page_payloads),
             )
             source_trace["contact_facts_missing"] = [{"kind": item.get("kind"), "value": item.get("value")} for item in missing_on_publishable]
 

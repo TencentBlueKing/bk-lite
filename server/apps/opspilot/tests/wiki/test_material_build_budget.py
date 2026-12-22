@@ -880,3 +880,68 @@ def test_token_chunks_preserve_rounding_boundaries_and_tails(text, cap, expected
     from apps.opspilot.services.wiki.text_utils import split_text_by_estimated_tokens
 
     assert split_text_by_estimated_tokens(text, max_tokens=cap, overlap_chars=0) == expected
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("fail_enrichment", [False, True])
+def test_material_contact_summary_protects_content_and_preserves_outcome(wiki_factory, mocker, caplog, fail_enrichment):
+    from apps.opspilot.models import BuildRecord
+    from apps.opspilot.services.wiki import (
+        build_generation_service,
+        build_service,
+        generation_material_build_service,
+    )
+
+    secret = "private-contact-sentinel@example.invalid"
+    title = "private-page-sentinel"
+    kb = wiki_factory.bootstrapped_knowledge_base()
+    material = wiki_factory.ready_material(knowledge_base=kb, text_content=f"邮箱: {secret}")
+    build = BuildRecord.objects.create(knowledge_base=kb, trigger="material", stage="generating", status="running")
+    identity = build_generation_service.freeze_generation_identity(kb, [material])
+    pages = [{"title": title, "body": "正文", "page_type": "concept"}]
+    mocker.patch.object(
+        generation_material_build_service,
+        "generate_material_pages_with_budget",
+        return_value=build_service.MaterialPageGeneration(pages, []),
+    )
+    # 模拟正文补全未生效，继续观察发布或下游异常时的记录。
+    mocker.patch.object(generation_material_build_service.MaterialContacts, "prepare", side_effect=dict)
+    mocker.patch.object(build_generation_service, "cascade", return_value={"status": "success"})
+    failure = RuntimeError("private-error-sentinel")
+    if fail_enrichment:
+        mocker.patch.object(
+            generation_material_build_service,
+            "enrich_staged_pages",
+            side_effect=failure,
+        )
+        with pytest.raises(RuntimeError) as raised:
+            generation_material_build_service.build_material_with_generation(material, build, frozen_identity=identity)
+        assert raised.value is failure
+        build.refresh_from_db()
+        material.refresh_from_db()
+        assert (build.stage, build.status, material.status) == (
+            "failed",
+            "failed",
+            "build_failed",
+        )
+        assert build.errors == [str(failure)]
+    else:
+        result = generation_material_build_service.build_material_with_generation(material, build, frozen_identity=identity)
+        assert result.pk == build.pk
+        assert (result.stage, result.status) == ("done", "success")
+        assert result.inputs["source_trace"]["contact_facts_missing"] == [{"kind": "email", "value": secret}]
+
+    (event,) = [record for record in caplog.records if record.msg.startswith("wiki_build_contact_facts_missing_after_prepare")]
+    assert event.msg == (
+        "wiki_build_contact_facts_missing_after_prepare material_id=%s build_id=%s failed_stage=contact_check "
+        "error_type=MissingContactFacts missing_count=%s publishable_count=%s"
+    )
+    assert event.levelname == "ERROR"
+    assert event.args == (material.pk, build.pk, 1, 1)
+    assert event.getMessage() == (
+        f"wiki_build_contact_facts_missing_after_prepare material_id={material.pk} build_id={build.pk} failed_stage=contact_check "
+        "error_type=MissingContactFacts missing_count=1 publishable_count=1"
+    )
+    assert not any(record.exc_info for record in caplog.records)
+    for sentinel in (secret, title, str(failure)):
+        assert sentinel not in caplog.text
