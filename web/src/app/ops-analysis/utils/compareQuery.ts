@@ -1,8 +1,12 @@
 import dayjs from 'dayjs';
-import type { ValueConfig, FilterBindings, UnifiedFilterDefinition, FilterValue } from '@/app/ops-analysis/types/dashBoard';
+import type { ValueConfig } from '@/app/ops-analysis/types/dashBoard';
 import type { DatasourceItem, ParamItem } from '@/app/ops-analysis/types/dataSource';
-import type { ColumnResult } from '@/app/ops-analysis/utils/dataVariable';
-import { buildWidgetRequestParams } from '@/app/ops-analysis/utils/widgetDataTransform';
+import {
+  buildWidgetRequestParams,
+  getRelativeTimeRangeMinutes,
+  widgetSourceParams,
+  type WidgetRequestInput,
+} from '@/app/ops-analysis/utils/widgetDataTransform';
 import { getValueByPath } from '@/app/ops-analysis/utils/objectPath';
 import {
   chartFieldMissingMessage,
@@ -25,16 +29,9 @@ export interface CompareQueryResult<T = unknown> {
   warnings?: string[];
 }
 
-interface BuildRequestParamsInput {
+interface BuildRequestParamsInput extends Omit<WidgetRequestInput, 'config' | 'dataSource' | 't'> {
   config?: ValueConfig;
   dataSource?: MinimalDataSource;
-  extraParams?: Record<string, any>;
-  unifiedFilterValues?: Record<string, FilterValue>;
-  filterBindings?: FilterBindings;
-  filterDefinitions?: UnifiedFilterDefinition[];
-  resolutionContext?: DateRangeResolutionContext;
-  chartType?: string;
-  dataVariableColumns?: Record<string, ColumnResult>;
   t?: (
     id: string,
     defaultMessage?: string,
@@ -57,22 +54,8 @@ const referenceNowMs = (context?: DateRangeResolutionContext): number => {
   return parsed.isValid() ? parsed.valueOf() : Date.now();
 };
 
-const relativeMinutes = (value: unknown): number | null => {
-  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
-    return value;
-  }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    return null;
-  }
-  const selectValue = (value as { selectValue?: unknown }).selectValue;
-  if (typeof selectValue === 'number' && Number.isFinite(selectValue) && selectValue > 0) {
-    return selectValue;
-  }
-  return null;
-};
-
 const absoluteTimeEndpoints = (value: unknown): [string, string] | null => {
-  if (relativeMinutes(value) !== null) {
+  if (getRelativeTimeRangeMinutes(value) !== null) {
     return null;
   }
   const pair = Array.isArray(value) && value.length === 2
@@ -130,8 +113,11 @@ const isDateRangeTuple = (value: unknown): value is [string, string] =>
   && value.length === 2
   && value.every((item) => typeof item === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item));
 
-const getComparableRangeParam = (params?: ValueConfig['dataSourceParams']): { name: string; type: 'timeRange' | 'dateRange' } | null => {
-  const rangeParams = (Array.isArray(params) ? params : []).filter(
+const getComparableRangeParam = ({
+  config,
+  dataSource,
+}: Pick<BuildRequestParamsInput, 'config' | 'dataSource'>) => {
+  const rangeParams = widgetSourceParams(config, dataSource).filter(
     (param) => param.type === 'timeRange' || param.type === 'dateRange',
   );
   if (rangeParams.length !== 1) {
@@ -143,59 +129,26 @@ const getComparableRangeParam = (params?: ValueConfig['dataSourceParams']): { na
   };
 };
 
-export const canEnableCompare = ({
-  config,
-  dataSource,
-}: Pick<BuildRequestParamsInput, 'config' | 'dataSource'>): boolean => {
-  const sourceParams = Array.isArray(config?.dataSourceParams) && config.dataSourceParams.length > 0
-    ? config.dataSourceParams
-    : dataSource?.params;
-  return getComparableRangeParam(sourceParams) !== null;
-};
+export const canEnableCompare = (
+  input: Pick<BuildRequestParamsInput, 'config' | 'dataSource'>,
+): boolean => getComparableRangeParam(input) !== null;
 
-export const buildCompareRequestParams = ({
-  config,
-  dataSource,
-  extraParams,
-  unifiedFilterValues,
-  filterBindings,
-  filterDefinitions,
-  resolutionContext,
-  chartType,
-  dataVariableColumns,
-  t,
-}: BuildRequestParamsInput): {
+export const buildCompareRequestParams = (input: BuildRequestParamsInput): {
   currentParams: RequestParams | null;
   baselineParams: RequestParams | null;
 } => {
-  const currentParams = buildWidgetRequestParams({
-    config,
-    dataSource,
-    extraParams,
-    unifiedFilterValues,
-    filterBindings,
-    filterDefinitions,
-    resolutionContext,
-    chartType: chartType || config?.chartType,
-    dataVariableColumns,
-    t,
-  });
-
-  if (!currentParams || !config?.compare) {
-    return { currentParams, baselineParams: null };
-  }
-
-  const sourceParams = Array.isArray(config?.dataSourceParams) && config.dataSourceParams.length > 0
-    ? config.dataSourceParams
-    : dataSource?.params;
-  const comparableRangeParam = getComparableRangeParam(sourceParams);
-  if (!comparableRangeParam) {
+  const { config, resolutionContext } = input;
+  const currentParams = buildWidgetRequestParams({ ...input, config });
+  const comparableRangeParam = currentParams && config?.compare
+    ? getComparableRangeParam(input)
+    : null;
+  if (!currentParams || !comparableRangeParam) {
     return { currentParams, baselineParams: null };
   }
 
   const rawRange = currentParams[comparableRangeParam.name];
   if (comparableRangeParam.type === 'timeRange') {
-    const minutes = relativeMinutes(rawRange);
+    const minutes = getRelativeTimeRangeMinutes(rawRange);
     const nowMs = referenceNowMs(resolutionContext);
     const currentWindow = minutes === null
       ? absoluteTimeEndpoints(rawRange)
