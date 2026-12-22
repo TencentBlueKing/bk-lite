@@ -101,10 +101,6 @@ def _context_prefix(n, hit):
     return f"[{n}] 《{hit['title']}》(知识库: {hit['kb_name']}{location})\n"
 
 
-def _markdown_images(text):
-    return _markdown_images_with_context(text)
-
-
 def _image_alt_from_context(text, match_start):
     """Use the nearest non-empty line before an image as alt when Markdown alt is empty."""
 
@@ -124,97 +120,48 @@ def _image_alt_from_context(text, match_start):
     return ""
 
 
-def _markdown_images_with_context(text):
-    images = []
-    seen = set()
-    body = text or ""
-    for match in _MD_IMAGE_RE.finditer(body):
-        alt = (match.group(1) or "").strip()
-        url = (match.group(2) or "").strip()
-        if not url or url in seen:
-            continue
-        seen.add(url)
-        if not alt:
-            alt = _image_alt_from_context(body, match.start())
-        images.append((alt, url))
-    return images
-
-
-def _images_in_window(text, snippet, window=MATERIAL_IMAGE_WINDOW_CHARS):
-    body = text or ""
-    needle = (snippet or "").strip()
-    if not body or not needle:
-        return []
-    idx = body.find(needle[:80] or needle)
-    if idx < 0:
-        first_line = needle.splitlines()[0][:40]
-        idx = body.find(first_line) if first_line else -1
-    if idx < 0:
-        return []
-    start = max(0, idx - window)
-    end = min(len(body), idx + max(len(needle), 1) + window)
-    images = []
-    seen = set()
-    for match in _MD_IMAGE_RE.finditer(body, start, end):
-        alt = (match.group(1) or "").strip()
-        url = (match.group(2) or "").strip()
-        if not url or url in seen:
-            continue
-        seen.add(url)
-        if not alt:
-            alt = _image_alt_from_context(body, match.start())
-        images.append((alt, url))
-    return images
-
-
 def _query_image_needles(query):
     raw = unicodedata.normalize("NFKC", str(query or "")).strip()
     if not raw:
         return ()
-    needles = []
-    seen = set()
-
-    def add(value):
-        text = str(value or "").strip()
-        if len(text) < _QUERY_IMAGE_NEEDLE_MIN or text in seen:
-            return
-        seen.add(text)
-        needles.append(text)
-
-    add(raw)
-    # 去常见标点后整句再试一次，便于对齐「9. 堡垒机资源申请流程图:」这类标题。
+    # 按原句、去标点整句、分词依次锚定；先命中者优先。
     compact = re.sub(r"[\s\-_/|,:：.。、（）()【】\[\]]+", "", raw)
-    add(compact)
-    for part in re.split(r"[\s\-_/|,:：.。、]+", raw):
-        add(part)
-    return tuple(needles)
+    parts = re.split(r"[\s\-_/|,:：.。、]+", raw)
+    return tuple(needle for needle in dict.fromkeys([raw, compact, *parts]) if len(needle) >= _QUERY_IMAGE_NEEDLE_MIN)
 
 
-def _images_near_query(text, query, window=MATERIAL_IMAGE_WINDOW_CHARS):
-    body = text or ""
-    if not body:
-        return []
-    collected = []
-    seen = set()
-    for needle in _query_image_needles(query):
-        start_at = 0
-        while True:
-            idx = body.find(needle, start_at)
+def _image_windows(body, needles, *, snippet):
+    """页面按查询位置、全文取图。资料按摘录、查询位置取图，不能回退到全文。"""
+    window = MATERIAL_IMAGE_WINDOW_CHARS
+    if snippet:
+        excerpt = snippet.strip()
+        if excerpt:
+            idx = body.find(excerpt[:80])
             if idx < 0:
-                break
-            start = max(0, idx - window)
-            end = min(len(body), idx + len(needle) + window)
-            for match in _MD_IMAGE_RE.finditer(body, start, end):
-                alt = (match.group(1) or "").strip()
-                url = (match.group(2) or "").strip()
-                if not url or url in seen:
-                    continue
-                seen.add(url)
-                if not alt:
-                    alt = _image_alt_from_context(body, match.start())
-                collected.append((alt, url))
-            start_at = idx + max(len(needle), 1)
-    return collected
+                idx = body.find(excerpt.splitlines()[0][:40])
+            if idx >= 0:
+                yield max(0, idx - window), idx + len(excerpt) + window
+    for needle in needles:
+        start_at = 0
+        while (idx := body.find(needle, start_at)) >= 0:
+            start_at = idx + len(needle)
+            yield max(0, idx - window), start_at + window
+    if snippet is None:
+        yield 0, len(body)
+
+
+def _collect_images(images, body, needles, *, snippet=None):
+    """同一命中跨来源按 URL 保留首个标题，达到上限后不再扫描正文。"""
+    if not body or len(images) >= MAX_CONTEXT_IMAGES_PER_HIT:
+        return
+    for start, end in _image_windows(body, needles, snippet=snippet):
+        for match in _MD_IMAGE_RE.finditer(body, start, end):
+            url = match.group(2).strip()
+            if not url or url in images:
+                continue
+            images[url] = match.group(1).strip() or _image_alt_from_context(body, match.start())
+            if len(images) >= MAX_CONTEXT_IMAGES_PER_HIT:
+                return
 
 
 def _material_source_markdown(material):
@@ -228,26 +175,6 @@ def _material_source_markdown(material):
     return str(getattr(material, "text_content", "") or "")
 
 
-def _display_image_markdown(alt, url):
-    return rewrite_media_urls_for_display(f"![{alt}]({url})")
-
-
-def _page_body_images(body, query=""):
-    """Prefer images near the query; fill empty alt from nearby section text."""
-
-    body = body or ""
-    near = _images_near_query(body, query) if query else []
-    all_images = _markdown_images_with_context(body)
-    ordered = []
-    seen = set()
-    for alt, url in near + all_images:
-        if url in seen:
-            continue
-        seen.add(url)
-        ordered.append((alt, url))
-    return ordered
-
-
 def attach_hit_images(hits, query=""):
     page_ids = [hit.get("id") for hit in hits or [] if hit.get("kind") == "page" and hit.get("id")]
     if not page_ids:
@@ -259,28 +186,19 @@ def attach_hit_images(hits, query=""):
         "material__current_version",
     ):
         evidence_by_page.setdefault(evidence.page_id, []).append(evidence)
+    needles = _query_image_needles(query)
     for hit in hits:
         if hit.get("kind") != "page":
             continue
         page = pages.get(hit.get("id"))
-        collected = []
+        images = {}
         if page is not None and page.current_version is not None:
-            collected.extend(_page_body_images(page.current_version.body or "", query=query))
+            _collect_images(images, page.current_version.body, needles)
         snippet = hit.get("snippet") or ""
         for evidence in evidence_by_page.get(hit.get("id"), []):
             parsed = _material_source_markdown(evidence.material)
-            collected.extend(_images_in_window(parsed, snippet))
-            collected.extend(_images_near_query(parsed, query))
-        unique = []
-        seen = set()
-        for alt, url in collected:
-            if url in seen:
-                continue
-            seen.add(url)
-            unique.append((alt, url))
-            if len(unique) >= MAX_CONTEXT_IMAGES_PER_HIT:
-                break
-        hit["images"] = [_display_image_markdown(alt, url) for alt, url in unique]
+            _collect_images(images, parsed, needles, snippet=snippet)
+        hit["images"] = [rewrite_media_urls_for_display(f"![{alt}]({url})") for url, alt in images.items()]
     return hits
 
 
@@ -303,11 +221,7 @@ def _shrink_snippet_line(prefix, snippet, suffix, token_budget):
     best = ""
     while low <= high:
         midpoint = (low + high) // 2
-        candidate_text = snippet[:midpoint].rstrip()
-        if candidate_text:
-            candidate = f"{prefix}{candidate_text}{marker}{suffix}"
-        else:
-            candidate = f"{prefix}{marker}{suffix}" if suffix else f"{prefix}{marker}"
+        candidate = f"{prefix}{snippet[:midpoint].rstrip()}{marker}{suffix}"
         if _estimate_tokens(candidate) <= token_budget:
             best = candidate
             low = midpoint + 1

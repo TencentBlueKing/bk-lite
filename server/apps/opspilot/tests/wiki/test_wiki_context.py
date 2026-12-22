@@ -375,6 +375,41 @@ def test_build_context_page_body_images_use_nearby_caption_as_alt():
     assert "/api/proxy/opspilot/wiki_mgmt/media/" in out["context"]
 
 
+@pytest.mark.django_db
+def test_context_images_prefer_page_then_evidence_and_keep_first_caption():
+    from apps.opspilot.models import Material, PageEvidence
+    from apps.opspilot.services.wiki.wiki_context_service import attach_hit_images
+
+    kb = _kb()
+    gap = "\n" + "x" * 500 + "\n"
+    page = _page(
+        kb,
+        "服务流程",
+        "![旧标题](https://example.org/1) ![图例](https://example.org/2)" + gap + "## 服务申请：\n![](https://example.org/1)",
+    )
+    material = Material.objects.create(
+        knowledge_base=kb,
+        name="手册",
+        material_type="text",
+        text_content=(
+            "服务申请\n![流程](https://example.org/4) ![额外](https://example.org/5)"
+            + gap
+            + "操作摘录\n![重复](https://example.org/2) ![操作](https://example.org/3)"
+        ),
+    )
+    PageEvidence.objects.create(page=page, material=material, locator="")
+    hit = {"kind": "page", "id": page.id, "snippet": "操作摘录"}
+
+    attach_hit_images([hit], query="服务申请")
+
+    assert hit["images"] == [
+        "![服务申请](https://example.org/1)",
+        "![图例](https://example.org/2)",
+        "![操作](https://example.org/3)",
+        "![流程](https://example.org/4)",
+    ]
+
+
 def test_wiki_rules_require_emitting_markdown_images():
     from apps.opspilot.services.wiki.wiki_context_service import FORCE_WIKI_RULES, NON_FORCE_WIKI_RULES
 
