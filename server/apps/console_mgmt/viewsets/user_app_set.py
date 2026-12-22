@@ -35,29 +35,9 @@ class UserAppSetViewSet(viewsets.ModelViewSet):
             status=status.HTTP_405_METHOD_NOT_ALLOWED,
         )
 
-    def retrieve(self, request, *args, **kwargs):
-        """禁用详情接口"""
-        return JsonResponse(
-            {
-                "result": False,
-                "message": console_message(request, "error.use_current_user_apps", "请使用 current_user_apps 接口获取用户应用配置"),
-            },
-            status=status.HTTP_405_METHOD_NOT_ALLOWED,
-        )
-
-    def update(self, request, *args, **kwargs):
-        """禁用完整更新接口"""
-        return JsonResponse(
-            {"result": False, "message": console_message(request, "error.use_configure_user_apps", "请使用 configure_user_apps 接口配置用户应用")},
-            status=status.HTTP_405_METHOD_NOT_ALLOWED,
-        )
-
-    def partial_update(self, request, *args, **kwargs):
-        """禁用部分更新接口"""
-        return JsonResponse(
-            {"result": False, "message": console_message(request, "error.use_configure_user_apps", "请使用 configure_user_apps 接口配置用户应用")},
-            status=status.HTTP_405_METHOD_NOT_ALLOWED,
-        )
+    # 保留标准路由及其 405，读写分别指向当前用户应用和配置入口。
+    retrieve = list
+    update = partial_update = create
 
     def destroy(self, request, *args, **kwargs):
         """禁用删除接口"""
