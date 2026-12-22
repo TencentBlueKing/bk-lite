@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import type { TablePaginationConfig } from 'antd/es/table';
+import React, { useState } from 'react';
+import { useSettingsList } from '../useSettingsList';
 import OperateModal from './operateModal';
 import PermissionWrapper from '@/components/permission';
 import { Button, message, Modal, Switch } from 'antd';
@@ -22,72 +22,23 @@ const DataConnectionPage: React.FC = () => {
     testDataConnection,
     getDataConnectionReferences,
   } = useDataConnectionApi();
-  const [searchKey, setSearchKey] = useState('');
-  const [searchValue, setSearchValue] = useState('');
-  const [filteredList, setFilteredList] = useState<DataConnectionItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { listProps, reload, setRows, confirmDelete } = useSettingsList<DataConnectionItem>({
+    list: getDataConnectionList,
+    listError: '获取连接库列表失败:',
+    searchField: 'search',
+    remove: deleteDataConnection,
+    deleteError: 'dataConnection.operationFailed',
+  });
   const [testingId, setTestingId] = useState<number | null>(null);
   const [togglingId, setTogglingId] = useState<number | null>(null);
   const [modalVisible, setModalVisible] = useState(false);
   const [currentRow, setCurrentRow] = useState<DataConnectionItem | undefined>();
-  const [pagination, setPagination] = useState({
-    current: 1,
-    total: 0,
-    pageSize: 20,
-  });
 
   const typeLabels: Record<string, string> = {
     mysql: 'MySQL',
     postgresql: 'PostgreSQL',
     rest_api: 'REST API',
     elasticsearch: 'Elasticsearch',
-  };
-
-  const fetchList = async (
-    searchKeyParam?: string,
-    paginationParam?: { current?: number; pageSize?: number },
-  ) => {
-    try {
-      setLoading(true);
-      const currentPagination = paginationParam || pagination;
-      const params: any = {
-        page: currentPagination.current || pagination.current,
-        page_size: currentPagination.pageSize || pagination.pageSize,
-      };
-      const currentSearchKey =
-        searchKeyParam !== undefined ? searchKeyParam : searchKey;
-      if (currentSearchKey && currentSearchKey.trim()) {
-        params.search = currentSearchKey.trim();
-      }
-      const { items, count } = await getDataConnectionList(params);
-      if (items && Array.isArray(items)) {
-        setFilteredList(items);
-        setPagination((prev) => ({
-          ...prev,
-          current: currentPagination.current || prev.current,
-          pageSize: currentPagination.pageSize || prev.pageSize,
-          total: count || 0,
-        }));
-      }
-    } catch (error) {
-      console.error('获取连接库列表失败:', error);
-      setFilteredList([]);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchList();
-  }, [pagination.current, pagination.pageSize]);
-
-  const handleFilter = (value?: string) => {
-    const key = value !== undefined ? value : searchValue;
-    setSearchKey(key);
-    setSearchValue(key);
-    const newPagination = { current: 1, pageSize: pagination.pageSize };
-    setPagination((prev) => ({ ...prev, current: 1 }));
-    fetchList(key, newPagination);
   };
 
   const handleEdit = (type: 'add' | 'edit', row?: DataConnectionItem) => {
@@ -119,31 +70,7 @@ const DataConnectionPage: React.FC = () => {
       // 后端删除仍会 PROTECT，继续走确认即可
     }
 
-    Modal.confirm({
-      title: t('common.delConfirm'),
-      content: t('common.delConfirmCxt'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
-      okButtonProps: { danger: true },
-      centered: true,
-      onOk: async () => {
-        try {
-          await deleteDataConnection(row.id);
-          message.success(t('opsAnalysis.successfullyDeleted'));
-          if (pagination.current > 1 && filteredList.length === 1) {
-            setPagination((prev) => ({ ...prev, current: prev.current - 1 }));
-            fetchList(searchKey, {
-              current: pagination.current - 1,
-              pageSize: pagination.pageSize,
-            });
-          } else {
-            fetchList();
-          }
-        } catch (error: any) {
-          message.error(error?.message || t('dataConnection.operationFailed'));
-        }
-      },
-    });
+    confirmDelete(row);
   };
 
   const handleToggleActive = async (
@@ -153,7 +80,7 @@ const DataConnectionPage: React.FC = () => {
     try {
       setTogglingId(row.id);
       await updateDataConnection(row.id, { is_active: checked });
-      setFilteredList((prev) =>
+      setRows((prev) =>
         prev.map((item) =>
           item.id === row.id ? { ...item, is_active: checked } : item,
         ),
@@ -176,18 +103,6 @@ const DataConnectionPage: React.FC = () => {
     } finally {
       setTestingId(null);
     }
-  };
-
-  const handleTableChange = (pg: TablePaginationConfig) => {
-    const newPagination = {
-      current: pg.current || 1,
-      pageSize: pg.pageSize || 20,
-    };
-    setPagination((prev) => ({
-      ...prev,
-      ...newPagination,
-    }));
-    fetchList(undefined, newPagination);
   };
 
   const columns = [
@@ -297,11 +212,8 @@ const DataConnectionPage: React.FC = () => {
     <OpsAnalysisSettingsListShell
       introTitle={t('dataConnection.introTitle')}
       introDescription={t('dataConnection.introMsg')}
-      searchValue={searchValue}
+      {...listProps}
       searchPlaceholder={t('common.search')}
-      onSearchValueChange={setSearchValue}
-      onSearch={(value) => handleFilter(value)}
-      onSearchClear={() => handleFilter('')}
       actions={(
         <PermissionWrapper requiredPermissions={['Add']}>
           <Button
@@ -314,11 +226,6 @@ const DataConnectionPage: React.FC = () => {
         </PermissionWrapper>
       )}
       columns={columns}
-      dataSource={filteredList}
-      rowKey="id"
-      pagination={pagination}
-      tableLoading={loading}
-      tableProps={{ onChange: handleTableChange }}
       modal={(
         <OperateModal
           open={modalVisible}
@@ -326,7 +233,7 @@ const DataConnectionPage: React.FC = () => {
           onClose={() => setModalVisible(false)}
           onSuccess={() => {
             setModalVisible(false);
-            fetchList();
+            reload();
           }}
         />
       )}
