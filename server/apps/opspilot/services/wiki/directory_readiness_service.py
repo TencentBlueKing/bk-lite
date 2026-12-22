@@ -12,6 +12,7 @@ import hashlib
 import json
 from collections import defaultdict
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any, Iterable, Mapping
 
 from django.utils import timezone
@@ -190,16 +191,14 @@ def _issue(
     code: str,
     message: str,
     *,
-    blocking: bool = True,
-    entity_type: str | None = None,
-    entity_id: int | str | None = None,
+    entity_type: str,
+    entity_id: int | str,
     details: Mapping[str, Any] | None = None,
 ) -> None:
     issues.append(
         ReadinessIssue(
             code=code,
             message=message,
-            blocking=blocking,
             entity_type=entity_type,
             entity_id=entity_id,
             details=details or {},
@@ -210,7 +209,6 @@ def _issue(
 def _audit_pages(
     *,
     knowledge_base: WikiKnowledgeBase,
-    strict_directory: bool,
     issues: list[ReadinessIssue],
 ) -> tuple[list[dict[str, Any]], dict[int, dict[str, Any]]]:
     page_rows = list(
@@ -241,66 +239,49 @@ def _audit_pages(
 
     for row in page_rows:
         page_id = row["id"]
+        page_issue = partial(_issue, issues, entity_type="page", entity_id=page_id)
         identity_key = title_identity_key(row["title"])
         if not identity_key:
-            _issue(
-                issues,
+            page_issue(
                 "invalid_page_title",
                 "Page title is empty after canonical normalization.",
-                entity_type="page",
-                entity_id=page_id,
                 details={"status": row["status"], "title": row["title"]},
             )
         else:
             title_groups[identity_key].append(row)
 
         if row["status"] not in KNOWN_PAGE_STATUSES:
-            _issue(
-                issues,
+            page_issue(
                 "invalid_page_status",
                 "Page has a status outside the supported all-state namespace.",
-                entity_type="page",
-                entity_id=page_id,
                 details={"status": row["status"]},
             )
 
         if row["directory_assignment_mode"] not in KNOWN_ASSIGNMENT_MODES:
-            _issue(
-                issues,
+            page_issue(
                 "invalid_page_assignment_mode",
                 "Page directory assignment mode must be auto or manual.",
-                entity_type="page",
-                entity_id=page_id,
                 details={"assignment_mode": row["directory_assignment_mode"]},
             )
 
         current_version_id = row["current_version_id"]
         if current_version_id is None:
-            _issue(
-                issues,
+            page_issue(
                 "page_current_version_missing",
                 "All-state page identity has no current compatibility version.",
-                entity_type="page",
-                entity_id=page_id,
             )
         else:
             current_version = current_versions.get(current_version_id)
             if current_version is None:
-                _issue(
-                    issues,
+                page_issue(
                     "page_current_version_not_found",
                     "Page current-version pointer references a missing version.",
-                    entity_type="page",
-                    entity_id=page_id,
                     details={"current_version_id": current_version_id},
                 )
             elif current_version["page_id"] != page_id:
-                _issue(
-                    issues,
+                page_issue(
                     "page_current_version_owner_mismatch",
                     "Page current-version pointer references another page's version.",
-                    entity_type="page",
-                    entity_id=page_id,
                     details={
                         "current_version_id": current_version_id,
                         "version_page_id": current_version["page_id"],
@@ -309,45 +290,32 @@ def _audit_pages(
 
         directory_id = row["directory_id"]
         if directory_id is None:
-            _issue(
-                issues,
+            page_issue(
                 "page_directory_missing",
                 "Page has not been assigned to a directory.",
-                blocking=strict_directory,
-                entity_type="page",
-                entity_id=page_id,
-                details={"migration_pending": not strict_directory},
+                details={"migration_pending": False},
             )
             continue
         directory = directory_rows.get(directory_id)
         if directory is None:
-            _issue(
-                issues,
+            page_issue(
                 "page_directory_not_found",
                 "Page references a directory that does not exist.",
-                entity_type="page",
-                entity_id=page_id,
                 details={"directory_id": directory_id},
             )
         elif directory["knowledge_base_id"] != knowledge_base.pk:
-            _issue(
-                issues,
+            page_issue(
                 "page_directory_cross_knowledge_base",
                 "Page references a directory owned by another knowledge base.",
-                entity_type="page",
-                entity_id=page_id,
                 details={
                     "directory_id": directory_id,
                     "directory_knowledge_base_id": directory["knowledge_base_id"],
                 },
             )
         elif directory["status"] != "active" or not directory["accepts_pages"]:
-            _issue(
-                issues,
+            page_issue(
                 "page_directory_not_assignable",
                 "Page directory must be active and accept pages.",
-                entity_type="page",
-                entity_id=page_id,
                 details={
                     "accepts_pages": directory["accepts_pages"],
                     "directory_id": directory_id,
@@ -381,7 +349,6 @@ def _audit_pages(
 def _audit_directory_links(
     *,
     knowledge_base: WikiKnowledgeBase,
-    strict_directory: bool,
     issues: list[ReadinessIssue],
 ) -> dict[int, dict[str, Any]]:
     rows = list(
@@ -417,22 +384,17 @@ def _audit_directory_links(
     }
 
     for row in rows:
+        directory_issue = partial(_issue, issues, entity_type="directory", entity_id=row["id"])
         if row["status"] not in KNOWN_DIRECTORY_STATUSES:
-            _issue(
-                issues,
+            directory_issue(
                 "invalid_directory_status",
                 "Directory has an unsupported lifecycle status.",
-                entity_type="directory",
-                entity_id=row["id"],
                 details={"status": row["status"]},
             )
         if row["origin"] not in KNOWN_DIRECTORY_ORIGINS:
-            _issue(
-                issues,
+            directory_issue(
                 "invalid_directory_origin",
                 "Directory has an unsupported origin.",
-                entity_type="directory",
-                entity_id=row["id"],
                 details={"origin": row["origin"]},
             )
 
@@ -445,21 +407,15 @@ def _audit_directory_links(
                 continue
             target = referenced.get(related_id)
             if target is None:
-                _issue(
-                    issues,
+                directory_issue(
                     f"{code_prefix}_not_found",
                     "Directory relationship references a missing directory.",
-                    entity_type="directory",
-                    entity_id=row["id"],
                     details={field_name: related_id},
                 )
             elif target["knowledge_base_id"] != knowledge_base.pk:
-                _issue(
-                    issues,
+                directory_issue(
                     f"{code_prefix}_cross_knowledge_base",
                     "Directory relationship crosses knowledge-base boundaries.",
-                    entity_type="directory",
-                    entity_id=row["id"],
                     details={
                         field_name: related_id,
                         "target_knowledge_base_id": target["knowledge_base_id"],
@@ -469,21 +425,15 @@ def _audit_directory_links(
         if row["status"] == "merged":
             target = referenced.get(row["merged_into_id"])
             if row["merged_into_id"] is None:
-                _issue(
-                    issues,
+                directory_issue(
                     "merged_directory_target_missing",
                     "Merged directory must retain a redirect target.",
-                    entity_type="directory",
-                    entity_id=row["id"],
                 )
             elif target is not None and target["knowledge_base_id"] == knowledge_base.pk:
                 if target["id"] == row["id"] or target["status"] != "active" or not target["accepts_pages"]:
-                    _issue(
-                        issues,
+                    directory_issue(
                         "merged_directory_target_not_assignable",
                         "Merged directory target must be a different active directory that accepts pages.",
-                        entity_type="directory",
-                        entity_id=row["id"],
                         details={
                             "target_accepts_pages": target["accepts_pages"],
                             "target_directory_id": target["id"],
@@ -491,12 +441,9 @@ def _audit_directory_links(
                         },
                     )
         elif row["merged_into_id"] is not None:
-            _issue(
-                issues,
+            directory_issue(
                 "non_merged_directory_has_redirect",
                 "Only merged directories may retain a merged-into redirect.",
-                entity_type="directory",
-                entity_id=row["id"],
                 details={
                     "merged_into_id": row["merged_into_id"],
                     "status": row["status"],
@@ -507,23 +454,17 @@ def _audit_directory_links(
     reserved_rows = [row for row in rows if row["key"] == UNCLASSIFIED_DIRECTORY_KEY]
     candidate_ids = sorted({row["id"] for row in (*system_rows, *reserved_rows)})
     expected_system_keys = {UNCLASSIFIED_DIRECTORY_KEY, *FROZEN_ROOT_KEYS}
+    kb_issue = partial(_issue, issues, entity_type="knowledge_base", entity_id=knowledge_base.pk)
     if not reserved_rows:
-        _issue(
-            issues,
+        kb_issue(
             "system_unclassified_directory_missing",
             "Knowledge base has no system unclassified directory.",
-            blocking=strict_directory,
-            entity_type="knowledge_base",
-            entity_id=knowledge_base.pk,
-            details={"migration_pending": not strict_directory},
+            details={"migration_pending": False},
         )
     elif len(reserved_rows) != 1 or reserved_rows[0]["origin"] != "system":
-        _issue(
-            issues,
+        kb_issue(
             "system_unclassified_directory_not_unique",
             "Knowledge base must have exactly one system directory using the reserved unclassified key.",
-            entity_type="knowledge_base",
-            entity_id=knowledge_base.pk,
             details={
                 "candidate_directory_ids": candidate_ids,
                 "reserved_key_directory_ids": sorted(row["id"] for row in reserved_rows),
@@ -554,12 +495,9 @@ def _audit_directory_links(
 
     system_keys = {row["key"] for row in system_rows}
     if reserved_rows and system_keys != expected_system_keys:
-        _issue(
-            issues,
+        kb_issue(
             "system_directory_invariant",
             "系统目录必须恰好是待归类与六个冻结根",
-            entity_type="knowledge_base",
-            entity_id=knowledge_base.pk,
             details={
                 "missing_keys": sorted(expected_system_keys - system_keys),
                 "unexpected_keys": sorted(system_keys - expected_system_keys),
@@ -594,29 +532,24 @@ def _audit_directory_links(
 
     active_rows = {row_id: row for row_id, row in rows_by_id.items() if row["status"] == "active"}
     for row in active_rows.values():
+        directory_issue = partial(_issue, issues, entity_type="directory", entity_id=row["id"])
         current = row
         visited: list[int] = []
         while True:
             current_id = current["id"]
             if current_id in visited:
                 cycle_start = visited.index(current_id)
-                _issue(
-                    issues,
+                directory_issue(
                     "active_directory_parent_cycle",
                     "Active directory parent chain contains a cycle.",
-                    entity_type="directory",
-                    entity_id=row["id"],
                     details={"cycle": visited[cycle_start:] + [current_id]},
                 )
                 break
             visited.append(current_id)
             if len(visited) > MAX_DIRECTORY_DEPTH:
-                _issue(
-                    issues,
+                directory_issue(
                     "active_directory_depth_exceeded",
                     "Active directory depth exceeds the supported maximum.",
-                    entity_type="directory",
-                    entity_id=row["id"],
                     details={
                         "depth": len(visited),
                         "maximum_depth": MAX_DIRECTORY_DEPTH,
@@ -630,12 +563,9 @@ def _audit_directory_links(
             if parent is None or parent["knowledge_base_id"] != knowledge_base.pk:
                 break
             if parent["status"] != "active":
-                _issue(
-                    issues,
+                directory_issue(
                     "active_directory_parent_not_active",
                     "Active directory parent must also be active.",
-                    entity_type="directory",
-                    entity_id=row["id"],
                     details={"parent_id": parent_id, "parent_status": parent["status"]},
                 )
                 break
@@ -661,26 +591,21 @@ def _audit_structure_projection(
 ) -> None:
     if revision is None:
         return
+    revision_issue = partial(_issue, issues, entity_type="structure_revision", entity_id=revision["id"])
     snapshot = revision.get("structure_snapshot")
     if not isinstance(snapshot, dict):
-        _issue(
-            issues,
+        revision_issue(
             "active_structure_snapshot_invalid",
             "Active structure revision snapshot must be an object.",
-            entity_type="structure_revision",
-            entity_id=revision["id"],
         )
         return
 
     canonical = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     computed_fingerprint = hashlib.sha256(canonical).hexdigest()
     if revision["fingerprint"] != computed_fingerprint:
-        _issue(
-            issues,
+        revision_issue(
             "active_structure_snapshot_fingerprint_mismatch",
             "Active structure snapshot does not match its stored fingerprint.",
-            entity_type="structure_revision",
-            entity_id=revision["id"],
             details={
                 "computed_fingerprint": computed_fingerprint,
                 "stored_fingerprint": revision["fingerprint"],
@@ -689,12 +614,9 @@ def _audit_structure_projection(
 
     raw_entries = snapshot.get("directories")
     if not isinstance(raw_entries, list):
-        _issue(
-            issues,
+        revision_issue(
             "active_structure_directories_invalid",
             "Active structure snapshot directories must be a list.",
-            entity_type="structure_revision",
-            entity_id=revision["id"],
         )
         return
 
@@ -711,21 +633,15 @@ def _audit_structure_projection(
         else:
             snapshot_by_key[key] = entry
     if invalid_indexes:
-        _issue(
-            issues,
+        revision_issue(
             "active_structure_directory_entry_invalid",
             "Active structure snapshot contains invalid directory entries.",
-            entity_type="structure_revision",
-            entity_id=revision["id"],
             details={"indexes": invalid_indexes},
         )
     if duplicate_keys:
-        _issue(
-            issues,
+        revision_issue(
             "active_structure_directory_key_duplicate",
             "Active structure snapshot contains duplicate directory keys.",
-            entity_type="structure_revision",
-            entity_id=revision["id"],
             details={"keys": sorted(duplicate_keys)},
         )
 
@@ -734,12 +650,9 @@ def _audit_structure_projection(
     missing_projection_keys = sorted(set(active_snapshot).difference(active_projection))
     unexpected_projection_keys = sorted(set(active_projection).difference(active_snapshot))
     if missing_projection_keys or unexpected_projection_keys:
-        _issue(
-            issues,
+        revision_issue(
             "active_structure_projection_membership_mismatch",
             "Active WikiDirectory projection and active revision snapshot contain different directories.",
-            entity_type="structure_revision",
-            entity_id=revision["id"],
             details={
                 "missing_projection_keys": missing_projection_keys,
                 "unexpected_projection_keys": unexpected_projection_keys,
@@ -921,7 +834,6 @@ def _audit_running_builds(
 def _load_active_pointers(  # noqa: C901
     *,
     knowledge_base: WikiKnowledgeBase,
-    strict_generation: bool,
     issues: list[ReadinessIssue],
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     revision = None
@@ -929,29 +841,21 @@ def _load_active_pointers(  # noqa: C901
     revision_id = knowledge_base.active_structure_revision_id
     generation_id = knowledge_base.active_generation_id
 
-    if strict_generation and revision_id is None:
-        _issue(
-            issues,
+    kb_issue = partial(_issue, issues, entity_type="knowledge_base", entity_id=knowledge_base.pk)
+    if revision_id is None:
+        kb_issue(
             "active_structure_revision_missing",
             "A ready or enable-target knowledge base requires an active structure revision.",
-            entity_type="knowledge_base",
-            entity_id=knowledge_base.pk,
         )
-    if strict_generation and generation_id is None:
-        _issue(
-            issues,
+    if generation_id is None:
+        kb_issue(
             "active_generation_missing",
             "A ready or enable-target knowledge base requires an active generation.",
-            entity_type="knowledge_base",
-            entity_id=knowledge_base.pk,
         )
     if (revision_id is None) != (generation_id is None):
-        _issue(
-            issues,
+        kb_issue(
             "active_pointer_pair_incomplete",
             "Active structure and generation pointers must be published as a compatible pair.",
-            entity_type="knowledge_base",
-            entity_id=knowledge_base.pk,
             details={
                 "active_generation_id": generation_id,
                 "active_structure_revision_id": revision_id,
@@ -971,21 +875,15 @@ def _load_active_pointers(  # noqa: C901
             .first()
         )
         if revision is None:
-            _issue(
-                issues,
+            kb_issue(
                 "active_structure_revision_not_found",
                 "Active structure revision pointer references a missing row.",
-                entity_type="knowledge_base",
-                entity_id=knowledge_base.pk,
                 details={"active_structure_revision_id": revision_id},
             )
         elif revision["knowledge_base_id"] != knowledge_base.pk:
-            _issue(
-                issues,
+            kb_issue(
                 "active_structure_revision_cross_knowledge_base",
                 "Active structure revision belongs to another knowledge base.",
-                entity_type="knowledge_base",
-                entity_id=knowledge_base.pk,
                 details={
                     "active_structure_revision_id": revision_id,
                     "revision_knowledge_base_id": revision["knowledge_base_id"],
@@ -1019,81 +917,58 @@ def _load_active_pointers(  # noqa: C901
             .first()
         )
         if generation is None:
-            _issue(
-                issues,
+            kb_issue(
                 "active_generation_not_found",
                 "Active generation pointer references a missing row.",
-                entity_type="knowledge_base",
-                entity_id=knowledge_base.pk,
                 details={"active_generation_id": generation_id},
             )
             return revision, None
         if generation["knowledge_base_id"] != knowledge_base.pk:
-            _issue(
-                issues,
+            kb_issue(
                 "active_generation_cross_knowledge_base",
                 "Active generation belongs to another knowledge base.",
-                entity_type="knowledge_base",
-                entity_id=knowledge_base.pk,
                 details={
                     "active_generation_id": generation_id,
                     "generation_knowledge_base_id": generation["knowledge_base_id"],
                 },
             )
+        generation_issue = partial(_issue, issues, entity_type="generation", entity_id=generation_id)
         if generation["status"] != "active":
-            _issue(
-                issues,
+            generation_issue(
                 "active_generation_status_invalid",
                 "Active generation pointer must reference a generation in active status.",
-                entity_type="generation",
-                entity_id=generation_id,
                 details={"status": generation["status"]},
             )
         if not str(generation["pipeline_version"] or "").strip():
-            _issue(
-                issues,
+            generation_issue(
                 "active_generation_pipeline_version_missing",
                 "Active generation has no pipeline version.",
-                entity_type="generation",
-                entity_id=generation_id,
             )
         if not str(generation["structure_fingerprint"] or "").strip():
-            _issue(
-                issues,
+            generation_issue(
                 "active_generation_structure_fingerprint_missing",
                 "Active generation has no structure fingerprint.",
-                entity_type="generation",
-                entity_id=generation_id,
             )
         if not isinstance(generation["source_fingerprints"], list):
-            _issue(
-                issues,
+            generation_issue(
                 "active_generation_source_fingerprints_invalid",
                 "Active generation source fingerprints must be a list.",
-                entity_type="generation",
-                entity_id=generation_id,
             )
 
         generation_revision_id = generation["structure_revision_id"]
         if revision_id is not None and generation_revision_id != revision_id:
-            _issue(
-                issues,
+            generation_issue(
                 "active_generation_structure_revision_mismatch",
                 "Active generation and active structure pointers reference different revisions.",
-                entity_type="generation",
-                entity_id=generation_id,
                 details={
                     "active_structure_revision_id": revision_id,
                     "generation_structure_revision_id": generation_revision_id,
                 },
             )
         if revision is not None and generation["structure_fingerprint"] != revision["fingerprint"]:
-            _issue(
-                issues,
+            generation_issue(
                 "active_generation_structure_fingerprint_mismatch",
                 "Active generation fingerprint differs from its active structure revision.",
-                entity_type="generation",
-                entity_id=generation_id,
                 details={
                     "generation_fingerprint": generation["structure_fingerprint"],
                     "revision_fingerprint": revision["fingerprint"],
@@ -1104,21 +979,15 @@ def _load_active_pointers(  # noqa: C901
         if base_generation_id is not None:
             base_generation = WikiGeneration.objects.filter(pk=base_generation_id).values("id", "knowledge_base_id", "status").first()
             if base_generation is None:
-                _issue(
-                    issues,
+                generation_issue(
                     "active_generation_base_not_found",
                     "Active generation references a missing base generation.",
-                    entity_type="generation",
-                    entity_id=generation_id,
                     details={"base_generation_id": base_generation_id},
                 )
             elif base_generation["knowledge_base_id"] != knowledge_base.pk:
-                _issue(
-                    issues,
+                generation_issue(
                     "active_generation_base_cross_knowledge_base",
                     "Active generation base belongs to another knowledge base.",
-                    entity_type="generation",
-                    entity_id=generation_id,
                     details={
                         "base_generation_id": base_generation_id,
                         "base_knowledge_base_id": base_generation["knowledge_base_id"],
@@ -1126,20 +995,14 @@ def _load_active_pointers(  # noqa: C901
                 )
             else:
                 if base_generation_id == generation_id:
-                    _issue(
-                        issues,
+                    generation_issue(
                         "active_generation_base_self_reference",
                         "Active generation cannot use itself as its base.",
-                        entity_type="generation",
-                        entity_id=generation_id,
                     )
                 if base_generation["status"] != "superseded":
-                    _issue(
-                        issues,
+                    generation_issue(
                         "active_generation_base_status_invalid",
                         "An activated generation base must be superseded.",
-                        entity_type="generation",
-                        entity_id=generation_id,
                         details={
                             "base_generation_id": base_generation_id,
                             "base_status": base_generation["status"],
@@ -1148,32 +1011,23 @@ def _load_active_pointers(  # noqa: C901
 
         rollback_of_id = generation["rollback_of_id"]
         if (generation["kind"] == "rollback") != (rollback_of_id is not None):
-            _issue(
-                issues,
+            generation_issue(
                 "active_generation_rollback_identity_invalid",
                 "Rollback ownership must be present only for rollback generations.",
-                entity_type="generation",
-                entity_id=generation_id,
                 details={"kind": generation["kind"], "rollback_of_id": rollback_of_id},
             )
         if rollback_of_id is not None:
             rollback_owner = WikiGeneration.objects.filter(pk=rollback_of_id).values_list("knowledge_base_id", flat=True).first()
             if rollback_owner is None:
-                _issue(
-                    issues,
+                generation_issue(
                     "active_generation_rollback_target_not_found",
                     "Active rollback generation references a missing target generation.",
-                    entity_type="generation",
-                    entity_id=generation_id,
                     details={"rollback_of_id": rollback_of_id},
                 )
             elif rollback_owner != knowledge_base.pk:
-                _issue(
-                    issues,
+                generation_issue(
                     "active_generation_rollback_target_cross_knowledge_base",
                     "Active rollback target belongs to another knowledge base.",
-                    entity_type="generation",
-                    entity_id=generation_id,
                     details={
                         "rollback_of_id": rollback_of_id,
                         "rollback_target_knowledge_base_id": rollback_owner,
@@ -1184,21 +1038,15 @@ def _load_active_pointers(  # noqa: C901
         if build_record_id is not None:
             build_owner = BuildRecord.objects.filter(pk=build_record_id).values_list("knowledge_base_id", flat=True).first()
             if build_owner is None:
-                _issue(
-                    issues,
+                generation_issue(
                     "active_generation_build_not_found",
                     "Active generation references a missing build record.",
-                    entity_type="generation",
-                    entity_id=generation_id,
                     details={"build_record_id": build_record_id},
                 )
             elif build_owner != knowledge_base.pk:
-                _issue(
-                    issues,
+                generation_issue(
                     "active_generation_build_cross_knowledge_base",
                     "Active generation references a build from another knowledge base.",
-                    entity_type="generation",
-                    entity_id=generation_id,
                     details={
                         "build_knowledge_base_id": build_owner,
                         "build_record_id": build_record_id,
@@ -1316,26 +1164,21 @@ def _audit_generation_members(  # noqa: C901
 
     for member in member_rows:
         member_id = member["id"]
+        member_issue = partial(_issue, issues, entity_type="generation_member", entity_id=member_id)
         page = page_rows.get(member["page_id"])
         version = versions.get(member["page_version_id"])
         directory = directories.get(member["directory_id"])
 
         if page is None:
-            _issue(
-                issues,
+            member_issue(
                 "generation_member_page_not_found",
                 "Generation member references a missing page.",
-                entity_type="generation_member",
-                entity_id=member_id,
                 details={"page_id": member["page_id"]},
             )
         elif page["knowledge_base_id"] != knowledge_base.pk:
-            _issue(
-                issues,
+            member_issue(
                 "generation_member_page_cross_knowledge_base",
                 "Generation member page belongs to another knowledge base.",
-                entity_type="generation_member",
-                entity_id=member_id,
                 details={
                     "page_id": member["page_id"],
                     "page_knowledge_base_id": page["knowledge_base_id"],
@@ -1343,21 +1186,15 @@ def _audit_generation_members(  # noqa: C901
             )
 
         if version is None:
-            _issue(
-                issues,
+            member_issue(
                 "generation_member_version_not_found",
                 "Generation member references a missing page version.",
-                entity_type="generation_member",
-                entity_id=member_id,
                 details={"page_version_id": member["page_version_id"]},
             )
         elif version["page_id"] != member["page_id"]:
-            _issue(
-                issues,
+            member_issue(
                 "generation_member_version_page_mismatch",
                 "Generation member version does not belong to its page.",
-                entity_type="generation_member",
-                entity_id=member_id,
                 details={
                     "member_page_id": member["page_id"],
                     "page_version_id": member["page_version_id"],
@@ -1366,21 +1203,15 @@ def _audit_generation_members(  # noqa: C901
             )
 
         if directory is None:
-            _issue(
-                issues,
+            member_issue(
                 "generation_member_directory_not_found",
                 "Generation member references a missing directory.",
-                entity_type="generation_member",
-                entity_id=member_id,
                 details={"directory_id": member["directory_id"]},
             )
         elif directory["knowledge_base_id"] != knowledge_base.pk:
-            _issue(
-                issues,
+            member_issue(
                 "generation_member_directory_cross_knowledge_base",
                 "Generation member directory belongs to another knowledge base.",
-                entity_type="generation_member",
-                entity_id=member_id,
                 details={
                     "directory_id": member["directory_id"],
                     "directory_knowledge_base_id": directory["knowledge_base_id"],
@@ -1388,12 +1219,9 @@ def _audit_generation_members(  # noqa: C901
             )
         else:
             if directory["status"] != "active" or not directory["accepts_pages"]:
-                _issue(
-                    issues,
+                member_issue(
                     "generation_member_directory_not_assignable",
                     "Generation member directory must be active and accept pages.",
-                    entity_type="generation_member",
-                    entity_id=member_id,
                     details={
                         "accepts_pages": directory["accepts_pages"],
                         "directory_id": directory["id"],
@@ -1401,12 +1229,9 @@ def _audit_generation_members(  # noqa: C901
                     },
                 )
             if member["directory_key_snapshot"] != directory["key"]:
-                _issue(
-                    issues,
+                member_issue(
                     "generation_member_directory_key_mismatch",
                     "Generation member directory key snapshot differs from the active projection.",
-                    entity_type="generation_member",
-                    entity_id=member_id,
                     details={
                         "directory_key": directory["key"],
                         "directory_key_snapshot": member["directory_key_snapshot"],
@@ -1417,12 +1242,9 @@ def _audit_generation_members(  # noqa: C901
                 directory_rows_by_id,
             )
             if projected_breadcrumb is not None and member["directory_breadcrumb_snapshot"] != projected_breadcrumb:
-                _issue(
-                    issues,
+                member_issue(
                     "generation_member_breadcrumb_snapshot_mismatch",
                     "Generation member breadcrumb differs from the active directory projection.",
-                    entity_type="generation_member",
-                    entity_id=member_id,
                     details={
                         "directory_id": directory["id"],
                         "projection": projected_breadcrumb,
@@ -1431,49 +1253,34 @@ def _audit_generation_members(  # noqa: C901
                 )
 
         if member["assignment_mode"] not in KNOWN_ASSIGNMENT_MODES:
-            _issue(
-                issues,
+            member_issue(
                 "invalid_generation_member_assignment_mode",
                 "Generation member assignment mode must be auto or manual.",
-                entity_type="generation_member",
-                entity_id=member_id,
                 details={"assignment_mode": member["assignment_mode"]},
             )
         if member["page_status"] not in KNOWN_PAGE_STATUSES:
-            _issue(
-                issues,
+            member_issue(
                 "invalid_generation_member_page_status",
                 "Generation member has an unsupported page-status snapshot.",
-                entity_type="generation_member",
-                entity_id=member_id,
                 details={"page_status": member["page_status"]},
             )
         if is_active_truth and member["page_status"] not in ACTIVE_GENERATION_PAGE_STATUSES:
-            _issue(
-                issues,
+            member_issue(
                 "active_generation_member_status_invalid",
                 "Active generation may contain only active page members.",
-                entity_type="generation_member",
-                entity_id=member_id,
                 details={"page_status": member["page_status"]},
             )
         if not isinstance(member["directory_breadcrumb_snapshot"], list):
-            _issue(
-                issues,
+            member_issue(
                 "generation_member_breadcrumb_snapshot_invalid",
                 "Generation member breadcrumb snapshot must be a list.",
-                entity_type="generation_member",
-                entity_id=member_id,
             )
 
         display_snapshot = member["page_display_snapshot"]
         if not isinstance(display_snapshot, dict):
-            _issue(
-                issues,
+            member_issue(
                 "generation_member_page_display_snapshot_invalid",
                 "Generation member page display snapshot must be an object.",
-                entity_type="generation_member",
-                entity_id=member_id,
             )
         elif is_active_truth and page is not None and page["knowledge_base_id"] == knowledge_base.pk:
             display_mismatches: dict[str, dict[str, Any]] = {}
@@ -1490,12 +1297,9 @@ def _audit_generation_members(  # noqa: C901
                         "mirror": mirror_value,
                     }
             if display_mismatches:
-                _issue(
-                    issues,
+                member_issue(
                     "generation_member_display_mirror_mismatch",
                     "Page display mirror differs from the active generation snapshot.",
-                    entity_type="generation_member",
-                    entity_id=member_id,
                     details={
                         "mismatches": display_mismatches,
                         "page_id": member["page_id"],
@@ -1524,12 +1328,9 @@ def _audit_generation_members(  # noqa: C901
                         "mirror": mirror_value,
                     }
             if mismatches:
-                _issue(
-                    issues,
+                member_issue(
                     "generation_member_compatibility_mirror_mismatch",
                     "Page compatibility mirror differs from the active generation member snapshot.",
-                    entity_type="generation_member",
-                    entity_id=member_id,
                     details={"mismatches": mismatches, "page_id": member["page_id"]},
                 )
     return len(member_rows)
@@ -1542,7 +1343,7 @@ def audit_knowledge_base_readiness(
 ) -> KnowledgeBaseReadinessResult:
     """Audit one KB without mutations.
 
-    ``enable_check=True`` is the strict final check.  A caller performing the
+    Both modes enforce the same checks. A caller performing the
     state transition must pass the ``WikiKnowledgeBase`` instance obtained by
     ``select_for_update`` and keep the surrounding transaction open.
     """
@@ -1551,27 +1352,22 @@ def audit_knowledge_base_readiness(
         raise ValueError("knowledge_base must be persisted")
 
     issues: list[ReadinessIssue] = []
-    strict_generation = True
-    strict_directory = True
 
     page_rows, page_rows_by_id = _audit_pages(
         knowledge_base=knowledge_base,
-        strict_directory=strict_directory,
         issues=issues,
     )
     directory_rows_by_id = _audit_directory_links(
         knowledge_base=knowledge_base,
-        strict_directory=strict_directory,
         issues=issues,
     )
     running_build_count = _audit_running_builds(
         knowledge_base=knowledge_base,
-        require_base_generation=strict_generation and knowledge_base.active_generation_id is not None,
+        require_base_generation=knowledge_base.active_generation_id is not None,
         issues=issues,
     )
     revision, generation = _load_active_pointers(
         knowledge_base=knowledge_base,
-        strict_generation=strict_generation,
         issues=issues,
     )
     _audit_structure_projection(
