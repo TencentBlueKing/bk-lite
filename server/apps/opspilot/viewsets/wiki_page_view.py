@@ -24,6 +24,11 @@ from apps.opspilot.services.wiki.directory_service import DirectoryServiceError,
 from apps.opspilot.services.wiki.embedding_service import index_version, reindex_page_chunks
 from apps.opspilot.services.wiki.index_rebuild_service import rebuild_page_indexes
 from apps.opspilot.services.wiki.index_status_service import failed_index_stages_for_pages
+from apps.opspilot.services.wiki.maintenance_retry_service import (
+    combine_retry_partitions,
+    merge_retry_with_latest,
+    merge_selected_maintenance_retry,
+)
 from apps.opspilot.services.wiki.material_build_queue_service import (
     QUEUE_ITEM_TRIGGER,
     RUNNER_TRIGGER,
@@ -195,16 +200,8 @@ def _evidence_source_payload(evidence):
     return payload
 
 
-_MAINTENANCE_STAGE_COUNT_KEYS = {
-    "relations": ("relations",),
-    "page_embedding": ("indexed_pages", "cleared_pages"),
-    "chunk_embedding": ("indexed_chunks", "cleared_pages"),
-    "check_sweep": ("auto_resolved",),
-    "deleted_page_prune": ("pruned_checks", "pruned_build_records"),
-}
 _MAINTENANCE_RETRY_CLAIM_KEY = "_maintenance_retry_claim"
 _MAINTENANCE_RETRY_CLAIM_TTL = timedelta(minutes=15)
-_PARTITIONED_MAINTENANCE_KEYS = ("archive", "generated", "invalidated", "shared")
 
 
 class MaintenanceRetryConflict(Exception):
@@ -272,36 +269,6 @@ def _maintenance_errors(maintenance):
     return list(dict.fromkeys(errors))
 
 
-def _maintenance_status_from_stages(stages):
-    stage_values = [stage for stage in (stages or {}).values() if isinstance(stage, dict)]
-    return "partial" if any(stage.get("status") == "failed" for stage in stage_values) else "success"
-
-
-def _merge_selected_maintenance_retry(previous, retry_result, selected_stages):
-    if not selected_stages:
-        return retry_result
-
-    merged = dict(previous or {})
-    merged["event"] = retry_result.get("event", "maintenance_retry")
-    merged["affected_page_ids"] = retry_result.get("affected_page_ids") or merged.get("affected_page_ids") or []
-    merged_stages = dict(merged.get("stages") if isinstance(merged.get("stages"), dict) else {})
-    retry_stages = retry_result.get("stages") if isinstance(retry_result.get("stages"), dict) else {}
-    for stage in selected_stages:
-        if stage in retry_stages:
-            merged_stages[stage] = retry_stages[stage]
-    merged["stages"] = merged_stages
-    for stage in selected_stages:
-        for count_key in _MAINTENANCE_STAGE_COUNT_KEYS.get(stage, ()):
-            if count_key in retry_result:
-                merged[count_key] = retry_result[count_key]
-    merged["last_retry"] = {
-        "stages": selected_stages,
-        "status": retry_result.get("status", "success"),
-    }
-    merged["status"] = _maintenance_status_from_stages(merged_stages)
-    return merged
-
-
 def _parse_maintenance_retry_stages(request):
     raw = request.data.get("stages")
     if raw in (None, ""):
@@ -361,160 +328,60 @@ def _filter_build_records_by_maintenance(records, maintenance_status, maintenanc
     return filtered
 
 
+def _retry_partition(record, previous, page_ids, event, selected_stages, **kwargs):
+    if not page_ids:
+        return {}
+    if selected_stages:
+        kwargs = {"stages": selected_stages, **kwargs}
+    retry = cascade(record.knowledge_base, page_ids, event, **kwargs)
+    return merge_selected_maintenance_retry(previous, retry, selected_stages)
+
+
 def _retry_rebuild_maintenance(record, maintenance, affected_page_ids, selected_stages):
-    from apps.opspilot.services.wiki.rebuild_service import _combine_rebuild_maintenance
-
-    archive_previous = maintenance.get("archive")
-    if not isinstance(archive_previous, dict):
+    archive = maintenance.get("archive")
+    if not isinstance(archive, dict):
         return None
-    archive_page_ids = list(archive_previous.get("affected_page_ids") or [])
-    if not archive_page_ids:
+    archive_ids = list(archive.get("affected_page_ids") or [])
+    if not archive_ids:
         return None
 
-    generated_previous = maintenance.get("generated")
-    generated_previous = generated_previous if isinstance(generated_previous, dict) else {}
-    generated_page_ids = list(generated_previous.get("affected_page_ids") or [])
-    if not generated_page_ids:
-        archive_set = set(archive_page_ids)
-        generated_page_ids = [page_id for page_id in affected_page_ids if page_id not in archive_set]
+    generated = maintenance.get("generated")
+    generated = generated if isinstance(generated, dict) else {}
+    generated_ids = list(generated.get("affected_page_ids") or [])
+    if not generated_ids:
+        archive_set = set(archive_ids)
+        generated_ids = [page_id for page_id in affected_page_ids if page_id not in archive_set]
 
-    cascade_kwargs = {"stages": selected_stages} if selected_stages else {}
-    archive_kwargs = dict(cascade_kwargs)
-    deleted_titles = list(archive_previous.get("deleted_titles") or [])
-    if deleted_titles:
-        archive_kwargs["deleted_titles"] = deleted_titles
-    archive_retry = cascade(
-        record.knowledge_base,
-        archive_page_ids,
-        "page_delete",
-        **archive_kwargs,
-    )
-    archive_result = _merge_selected_maintenance_retry(
-        archive_previous,
-        archive_retry,
-        selected_stages,
-    )
-    generated_result = {}
-    if generated_page_ids:
-        generated_retry = cascade(
-            record.knowledge_base,
-            generated_page_ids,
-            "maintenance_retry",
-            **cascade_kwargs,
-        )
-        generated_result = _merge_selected_maintenance_retry(
-            generated_previous,
-            generated_retry,
-            selected_stages,
-        )
-    return (
-        _combine_rebuild_maintenance(
-            archive_result,
-            generated_result,
-            archive_page_ids,
-            generated_page_ids,
-            event="maintenance_retry",
-        ),
-        list(dict.fromkeys([*archive_page_ids, *generated_page_ids])),
-    )
+    titles = list(archive.get("deleted_titles") or [])
+    kwargs = {"deleted_titles": titles} if titles else {}
+    parts = {
+        "archive": _retry_partition(record, archive, archive_ids, "page_delete", selected_stages, **kwargs),
+        "generated": _retry_partition(record, generated, generated_ids, "maintenance_retry", selected_stages),
+    }
+    page_ids = list(dict.fromkeys([*archive_ids, *generated_ids]))
+    return combine_retry_partitions(parts, page_ids), page_ids
 
 
-def _retry_material_delete_maintenance(
-    record,
-    maintenance,
-    affected_page_ids,
-    selected_stages,
-):
-    from apps.opspilot.services.wiki.update_service import _combine_material_delete_maintenance
-
-    invalidated_previous = maintenance.get("invalidated")
-    shared_previous = maintenance.get("shared")
-    if not isinstance(invalidated_previous, dict) and not isinstance(
-        shared_previous,
-        dict,
-    ):
+def _retry_material_delete_maintenance(record, maintenance, selected_stages):
+    invalidated = maintenance.get("invalidated")
+    shared = maintenance.get("shared")
+    if not isinstance(invalidated, dict) and not isinstance(shared, dict):
         return None
 
     inputs = record.inputs if isinstance(record.inputs, dict) else {}
-    invalidated_previous = invalidated_previous if isinstance(invalidated_previous, dict) else {}
-    shared_previous = shared_previous if isinstance(shared_previous, dict) else {}
-    invalidated_page_ids = list(invalidated_previous.get("affected_page_ids") or inputs.get("invalidated_page_ids") or [])
-    shared_page_ids = list(shared_previous.get("affected_page_ids") or inputs.get("shared_page_ids") or [])
-    if not invalidated_page_ids and not shared_page_ids:
+    invalidated = invalidated if isinstance(invalidated, dict) else {}
+    shared = shared if isinstance(shared, dict) else {}
+    invalidated_ids = list(invalidated.get("affected_page_ids") or inputs.get("invalidated_page_ids") or [])
+    shared_ids = list(shared.get("affected_page_ids") or inputs.get("shared_page_ids") or [])
+    if not invalidated_ids and not shared_ids:
         return None
 
-    cascade_kwargs = {"stages": selected_stages} if selected_stages else {}
-    invalidated_result = {}
-    if invalidated_page_ids:
-        invalidated_retry = cascade(
-            record.knowledge_base,
-            invalidated_page_ids,
-            "material_delete",
-            **cascade_kwargs,
-        )
-        invalidated_result = _merge_selected_maintenance_retry(
-            invalidated_previous,
-            invalidated_retry,
-            selected_stages,
-        )
-    shared_result = {}
-    if shared_page_ids:
-        shared_retry = cascade(
-            record.knowledge_base,
-            shared_page_ids,
-            "maintenance_retry",
-            **cascade_kwargs,
-        )
-        shared_result = _merge_selected_maintenance_retry(
-            shared_previous,
-            shared_retry,
-            selected_stages,
-        )
-    combined_page_ids = list(dict.fromkeys([*invalidated_page_ids, *shared_page_ids]))
-    return (
-        _combine_material_delete_maintenance(
-            invalidated_result,
-            shared_result,
-            invalidated_page_ids,
-            shared_page_ids,
-            event="maintenance_retry",
-        ),
-        combined_page_ids,
-    )
-
-
-def _merge_retry_with_latest(
-    latest_maintenance,
-    retry_maintenance,
-    selected_stages,
-    *,
-    partitioned,
-):
-    if not partitioned:
-        return _merge_selected_maintenance_retry(
-            latest_maintenance,
-            retry_maintenance,
-            selected_stages,
-        )
-    if not selected_stages:
-        return retry_maintenance
-
-    merged = dict(latest_maintenance or {})
-    for key, value in retry_maintenance.items():
-        if key not in _PARTITIONED_MAINTENANCE_KEYS:
-            merged[key] = value
-    for key in _PARTITIONED_MAINTENANCE_KEYS:
-        retry_partition = retry_maintenance.get(key)
-        if not isinstance(retry_partition, dict):
-            continue
-        latest_partition = merged.get(key)
-        latest_partition = latest_partition if isinstance(latest_partition, dict) else {}
-        merged[key] = _merge_selected_maintenance_retry(
-            latest_partition,
-            retry_partition,
-            selected_stages,
-        )
-    return merged
+    parts = {
+        "invalidated": _retry_partition(record, invalidated, invalidated_ids, "material_delete", selected_stages),
+        "shared": _retry_partition(record, shared, shared_ids, "maintenance_retry", selected_stages),
+    }
+    page_ids = list(dict.fromkeys([*invalidated_ids, *shared_ids]))
+    return combine_retry_partitions(parts, page_ids), page_ids
 
 
 def _retry_build_record_maintenance(
@@ -529,12 +396,7 @@ def _retry_build_record_maintenance(
         return None
 
     previous_event = maintenance.get("event") or record.trigger
-    partitioned_retry = _retry_material_delete_maintenance(
-        record,
-        maintenance,
-        affected_page_ids,
-        selected_stages,
-    )
+    partitioned_retry = _retry_material_delete_maintenance(record, maintenance, selected_stages)
     if partitioned_retry is None:
         partitioned_retry = _retry_rebuild_maintenance(
             record,
@@ -564,7 +426,7 @@ def _retry_build_record_maintenance(
         retry_maintenance, affected_page_ids = partitioned_retry
 
     def apply_result(target, latest_maintenance):
-        merged_maintenance = _merge_retry_with_latest(
+        merged_maintenance = merge_retry_with_latest(
             latest_maintenance,
             retry_maintenance,
             selected_stages,
