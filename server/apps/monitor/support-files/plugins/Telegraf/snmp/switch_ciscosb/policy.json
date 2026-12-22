@@ -7,7 +7,7 @@
       "alert_name": "交换机${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 Cisco Small Business 交换机 1 分钟平均 CPU 使用率，当持续高于阈值时触发告警，提示可能存在控制平面过载、广播风暴或异常流量，避免管理响应变慢或转发受影响。",
       "metric_name": "device_cpu_usage",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -25,7 +25,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "CiscoSB交换机温度过高",

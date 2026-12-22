@@ -1325,6 +1325,7 @@ class PolicyGroupService:
             MonitorPolicyViewSet().update_or_create_task(policy.id, policy.schedule)
             if not policy.enable or not source_has_dispatch_targets(policy.source):
                 PeriodicTask.objects.filter(name=f"scan_policy_task_{policy.id}").update(enabled=False)
+                PolicyGroupService._notify_beat_schedule_changed()
 
     @staticmethod
     def _apply_group_no_data(rules, no_data, operator):
@@ -1456,6 +1457,8 @@ class PolicyGroupService:
             for policy in changing:
                 covered = source_has_dispatch_targets(policy.source)
                 PeriodicTask.objects.filter(name=f"scan_policy_task_{policy.id}").update(enabled=enabled and covered)
+            if changing:
+                PolicyGroupService._notify_beat_schedule_changed()
         return group
 
     @staticmethod
@@ -1647,6 +1650,14 @@ class PolicyGroupService:
         MonitorPolicyViewSet().update_or_create_task(policy.id, schedule)
         if not source_has_dispatch_targets(policy.source):
             PeriodicTask.objects.filter(name=f"scan_policy_task_{policy.id}").update(enabled=False)
+            PolicyGroupService._notify_beat_schedule_changed()
+
+    @staticmethod
+    def _notify_beat_schedule_changed():
+        """QuerySet.update 不触发 PeriodicTask 信号，必须显式通知 Beat 重载调度表。"""
+        from django_celery_beat.models import PeriodicTasks
+
+        PeriodicTasks.update_changed()
 
     @staticmethod
     def _apply_scan_dispatch(policy, *, previously_covered):
@@ -1656,10 +1667,12 @@ class PolicyGroupService:
         task_name = f"scan_policy_task_{policy.id}"
         if not policy.enable or not source_has_dispatch_targets(policy.source):
             PeriodicTask.objects.filter(name=task_name).update(enabled=False)
+            PolicyGroupService._notify_beat_schedule_changed()
             return
         if not previously_covered:
             MonitorPolicy.objects.filter(id=policy.id).update(last_run_time=timezone.now())
         PeriodicTask.objects.filter(name=task_name).update(enabled=True)
+        PolicyGroupService._notify_beat_schedule_changed()
 
     @staticmethod
     def repair_empty_scan_settings():

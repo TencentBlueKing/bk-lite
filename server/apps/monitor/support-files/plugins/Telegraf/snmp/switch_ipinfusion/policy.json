@@ -7,26 +7,58 @@
       "alert_name": "交换机${resource_name} 单元 ${metric__index} CPU 使用率过高，当前 ${value}",
       "description": "监控 IP Infusion OcNOS 各堆叠单元的 CPU 使用率（CMM-CHASSIS-MIB cmmStackCpuTable cmmStackUnitCpuUtilization，0.01% 换算为百分比），当持续高于阈值时触发告警，提示可能存在控制平面过载或异常流量。",
       "metric_name": "device_cpu_usage",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
-        { "level": "critical", "value": 90, "method": ">" },
-        { "level": "error", "value": 80, "method": ">" },
-        { "level": "warning", "value": 70, "method": ">" }
+        {
+          "level": "critical",
+          "value": 90,
+          "method": ">"
+        },
+        {
+          "level": "error",
+          "value": 80,
+          "method": ">"
+        },
+        {
+          "level": "warning",
+          "value": 70,
+          "method": ">"
+        }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "IP Infusion交换机内存使用率过高",
       "alert_name": "交换机${resource_name} 单元 ${metric__index} 内存使用率过高，当前 ${value}",
       "description": "监控 IP Infusion OcNOS 各堆叠单元的内存使用率（CMM-CHASSIS-MIB cmmSysRamTable cmmSysRamUsedMem，MIB 单位已是百分比），当持续高于阈值时触发告警，提示可能存在内存压力或容量不足。",
       "metric_name": "device_memory_usage",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
-        { "level": "critical", "value": 90, "method": ">" },
-        { "level": "error", "value": 80, "method": ">" },
-        { "level": "warning", "value": 70, "method": ">" }
+        {
+          "level": "critical",
+          "value": 90,
+          "method": ">"
+        },
+        {
+          "level": "error",
+          "value": 80,
+          "method": ">"
+        },
+        {
+          "level": "warning",
+          "value": 70,
+          "method": ">"
+        }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "IP Infusion交换机温度过高",
@@ -35,9 +67,21 @@
       "metric_name": "device_temperature_celsius",
       "algorithm": "last_over_time",
       "threshold": [
-        { "level": "critical", "value": 80, "method": ">" },
-        { "level": "error", "value": 70, "method": ">" },
-        { "level": "warning", "value": 60, "method": ">" }
+        {
+          "level": "critical",
+          "value": 80,
+          "method": ">"
+        },
+        {
+          "level": "error",
+          "value": 70,
+          "method": ">"
+        },
+        {
+          "level": "warning",
+          "value": 60,
+          "method": ">"
+        }
       ],
       "group_algorithm": "avg"
     },
@@ -48,7 +92,11 @@
       "metric_name": "device_fan_state",
       "algorithm": "last_over_time",
       "threshold": [
-        { "level": "critical", "value": 2, "method": "=" }
+        {
+          "level": "critical",
+          "value": 2,
+          "method": "="
+        }
       ],
       "group_algorithm": "avg"
     },
@@ -59,7 +107,11 @@
       "metric_name": "device_psu_state",
       "algorithm": "last_over_time",
       "threshold": [
-        { "level": "critical", "value": 2, "method": "=" }
+        {
+          "level": "critical",
+          "value": 2,
+          "method": "="
+        }
       ],
       "group_algorithm": "avg"
     },
@@ -70,9 +122,21 @@
       "metric_name": "device_psu_temperature_celsius",
       "algorithm": "last_over_time",
       "threshold": [
-        { "level": "critical", "value": 75, "method": ">" },
-        { "level": "error", "value": 65, "method": ">" },
-        { "level": "warning", "value": 55, "method": ">" }
+        {
+          "level": "critical",
+          "value": 75,
+          "method": ">"
+        },
+        {
+          "level": "error",
+          "value": 65,
+          "method": ">"
+        },
+        {
+          "level": "warning",
+          "value": 55,
+          "method": ">"
+        }
       ]
     }
   ]

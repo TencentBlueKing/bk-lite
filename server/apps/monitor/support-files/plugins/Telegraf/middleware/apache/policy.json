@@ -3,19 +3,20 @@
   "plugin": "Apache",
   "templates": [
     {
-      "name": "服务存活状态",
-      "alert_name": "Apache实例 ${resource_name} 服务中断，当前 ${value}",
-      "description": "监测Apache服务持续运行时间，异常重启会导致连接中断。需检查错误日志和系统资源。",
+      "name": "Apache 服务重启",
+      "alert_name": "Apache实例 ${resource_name} 服务运行时间过短，当前 ${value}",
+      "description": "监测 Apache 服务持续运行时间。运行时间小于 600 秒时告警，用于识别服务重启，与服务中断分开。",
       "metric_name": "apache_ServerUptimeSeconds",
       "algorithm": "last_over_time",
       "threshold": [
         {
-          "level": "critical",
-          "value": 60,
-          "method": "<="
+          "level": "warning",
+          "value": 600,
+          "method": "<"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "key": "服务存活状态"
     },
     {
       "name": "请求速率突增",

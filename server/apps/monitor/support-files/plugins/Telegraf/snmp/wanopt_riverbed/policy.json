@@ -7,7 +7,7 @@
       "alert_name": "WAN优化${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 Riverbed SteelHead 一分钟滚动 CPU 使用率（cpuUtil1），当持续高于阈值时触发告警，提示可能存在优化服务过载或即将进入准入控制。",
       "metric_name": "device_cpu_usage",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -25,7 +25,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "Riverbed SteelHead温度过高",

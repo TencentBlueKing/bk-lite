@@ -1,5 +1,44 @@
 @use '../common/simple-dashboard.module.scss';
 
+// 趋势卡和排行卡标题与主机图卡同一套：13px / 600。排行壳默认是 16px / 700。
+.cardTitle {
+  margin: 0;
+  min-width: 0;
+  color: var(--color-text-1);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 16px;
+  letter-spacing: 0;
+}
+
+.esTrendFill {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.esTrendFill .chartBody {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+}
+
+.esRank .panelTitle {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 16px;
+  letter-spacing: 0;
+}
+
+// 实例名短时不要被 wide 选择器撑到 360。沿用共享壳原来的 170。
+.inlineInstanceSelector {
+  width: 170px !important;
+  min-width: 170px !important;
+  max-width: 220px !important;
+}
+
 // 趋势图紧凑高度(与 host/ping 等同款),renderTrend 通过 styles.compactTrend 引用
 .compactTrend {
   .chartWrap {
