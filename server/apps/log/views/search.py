@@ -16,6 +16,17 @@ from apps.log.services.search import SearchService, respond_log_scan
 from config.drf.renderers import CustomRenderer, EventStreamRenderer
 
 
+def _grouped_scan(request, serializer, load):
+    """先校验查询窗口，再将用户选择的日志组限制在可访问范围。"""
+    serializer.is_valid(raise_exception=True)
+    data = serializer.validated_data
+    try:
+        scope = LogAccessScopeService.resolve_scope(request, data.get("log_groups", []))
+    except ValueError as exc:
+        return WebUtils.response_error(error_message=str(exc), status_code=403)
+    return respond_log_scan(request, lambda: load(data, scope))
+
+
 class LogSearchViewSet(ViewSet):
     def _field_values_response(self, request):
         serializer = LogFieldValuesSerializer(data=request.query_params)
@@ -62,23 +73,14 @@ class LogSearchViewSet(ViewSet):
         """
         Search logs based on the provided query parameters.
         """
-        serializer = LogSearchSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        validated_data = serializer.validated_data
-        log_groups = validated_data.get("log_groups", [])
-
-        try:
-            scope = LogAccessScopeService.resolve_scope(request, log_groups)
-        except ValueError as exc:
-            return WebUtils.response_error(error_message=str(exc), status_code=403)
-
-        return respond_log_scan(
+        return _grouped_scan(
             request,
-            lambda: SearchService.search_logs(
-                validated_data["query"],
-                validated_data.get("start_time", ""),
-                validated_data.get("end_time", ""),
-                validated_data.get("limit", 10),
+            LogSearchSerializer(data=request.data),
+            lambda data, scope: SearchService.search_logs(
+                data["query"],
+                data.get("start_time", ""),
+                data.get("end_time", ""),
+                data.get("limit", 10),
                 scope.log_groups,
                 resolved_groups=scope.resolved_group_objects,
             ),
@@ -89,25 +91,16 @@ class LogSearchViewSet(ViewSet):
         """
         Search hits based on the provided query parameters.
         """
-        serializer = LogHitsSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        validated_data = serializer.validated_data
-        log_groups = validated_data.get("log_groups", [])
-
-        try:
-            scope = LogAccessScopeService.resolve_scope(request, log_groups)
-        except ValueError as exc:
-            return WebUtils.response_error(error_message=str(exc), status_code=403)
-
-        return respond_log_scan(
+        return _grouped_scan(
             request,
-            lambda: SearchService.search_hits(
-                validated_data["query"],
-                validated_data.get("start_time", ""),
-                validated_data.get("end_time", ""),
-                validated_data.get("field", ""),
-                validated_data.get("fields_limit", 5),
-                validated_data.get("step", "5m"),
+            LogHitsSerializer(data=request.data),
+            lambda data, scope: SearchService.search_hits(
+                data["query"],
+                data.get("start_time", ""),
+                data.get("end_time", ""),
+                data.get("field", ""),
+                data.get("fields_limit", 5),
+                data.get("step", "5m"),
                 scope.log_groups,
                 resolved_groups=scope.resolved_group_objects,
             ),
@@ -116,25 +109,15 @@ class LogSearchViewSet(ViewSet):
     @action(methods=["post"], detail=False, url_path="top_stats")
     def top_stats(self, request):
         """按字段返回 TopN 统计结果。"""
-        serializer = LogTopStatsSerializer(data=request.data, context={"request": request})
-        serializer.is_valid(raise_exception=True)
-
-        validated_data = serializer.validated_data
-        log_groups = validated_data.get("log_groups", [])
-
-        try:
-            scope = LogAccessScopeService.resolve_scope(request, log_groups)
-        except ValueError as exc:
-            return WebUtils.response_error(error_message=str(exc), status_code=403)
-
-        return respond_log_scan(
+        return _grouped_scan(
             request,
-            lambda: SearchService.top_stats(
-                query=validated_data.get("query", "*"),
-                start_time=validated_data.get("start_time", ""),
-                end_time=validated_data.get("end_time", ""),
-                attr=validated_data["attr"],
-                top_num=validated_data.get("top_num", 5),
+            LogTopStatsSerializer(data=request.data, context={"request": request}),
+            lambda data, scope: SearchService.top_stats(
+                query=data.get("query", "*"),
+                start_time=data.get("start_time", ""),
+                end_time=data.get("end_time", ""),
+                attr=data["attr"],
+                top_num=data.get("top_num", 5),
                 log_groups=scope.log_groups,
                 resolved_groups=scope.resolved_group_objects,
             ),
