@@ -11,6 +11,7 @@
 
 import hashlib
 import json
+from collections import Counter
 from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional
 
 if TYPE_CHECKING:
@@ -187,21 +188,37 @@ def find_active_rule(knowledge_base, decision_type: str, decision_key: str):
     ).first()
 
 
+def material_participant(material, version):
+    """调用方指定冻结版本或当前版本，版本哈希为空时回退资料哈希。"""
+    return {
+        "material_id": getattr(material, "id", None),
+        "material_version_id": getattr(version, "id", None),
+        "content_hash": getattr(version, "content_hash", "") or getattr(material, "content_hash", "") or "",
+    }
+
+
+def participant_counts(participants):
+    """审批与过期判断都保留重复证据的次数，决策签名另按唯一参与者构造。"""
+    return Counter((item.get("material_id"), (item.get("content_hash") or "").strip()) for item in participants or [] if isinstance(item, dict))
+
+
 def build_participants_from_materials(materials) -> list:
     """从 material 列表构造参与者快照，不丢弃不完整项。"""
+    return [material_participant(material, getattr(material, "current_version", None)) for material in materials or [] if material is not None]
+
+
+def _page_sources(page):
+    """按证据顺序读取决策字段，避免为每条证据提取完整资料正文和版本。"""
+    rows = page.evidences.order_by("id").values_list(
+        "material_id", "material_version_id", "material_version__content_hash", "material__content_hash", "material__name"
+    )
     participants = []
-    for material in materials or []:
-        if material is None:
-            continue
-        material_version = getattr(material, "current_version", None)
-        participants.append(
-            {
-                "material_id": getattr(material, "id", None),
-                "material_version_id": getattr(material_version, "id", None),
-                "content_hash": (getattr(material_version, "content_hash", "") or getattr(material, "content_hash", "") or ""),
-            }
-        )
-    return participants
+    names = {}
+    for material_id, version_id, version_hash, material_hash, name in rows:
+        participants.append({"material_id": material_id, "material_version_id": version_id, "content_hash": version_hash or material_hash or ""})
+        if material_id:
+            names[name] = None
+    return participants, names
 
 
 def build_participants_from_page_evidence(page, *, incoming_snapshot=None) -> list:
@@ -211,17 +228,7 @@ def build_participants_from_page_evidence(page, *, incoming_snapshot=None) -> li
     ``material.content_hash``。不完整项仍保留，由 ``is_participant_complete``
     统一阻止规则创建或回放，避免退化成来源子集。
     """
-    participants = []
-    evidences = page.evidences.select_related("material", "material_version").order_by("id")
-    for evidence in evidences:
-        material_version = evidence.material_version
-        participants.append(
-            {
-                "material_id": evidence.material_id,
-                "material_version_id": evidence.material_version_id,
-                "content_hash": (getattr(material_version, "content_hash", "") or getattr(evidence.material, "content_hash", "") or ""),
-            }
-        )
+    participants, _ = _page_sources(page)
     if incoming_snapshot is not None:
         participants.append(dict(incoming_snapshot))
     return participants
@@ -245,16 +252,7 @@ def build_page_identity_snapshot(knowledge_base, page) -> dict:
 
     canonical = canonical_title(knowledge_base, page.title)
     current = page.current_version if page.current_version_id else None
-    evidences = list(page.evidences.select_related("material", "material_version").order_by("id"))
-    source_names = list(dict.fromkeys(evidence.material.name for evidence in evidences if evidence.material_id))
-    source_participants = [
-        {
-            "material_id": evidence.material_id,
-            "material_version_id": evidence.material_version_id,
-            "content_hash": (getattr(evidence.material_version, "content_hash", "") or getattr(evidence.material, "content_hash", "") or ""),
-        }
-        for evidence in evidences
-    ]
+    source_participants, source_names = _page_sources(page)
     body = current.body if current else ""
     return {
         "page_id": page.id,
@@ -267,7 +265,7 @@ def build_page_identity_snapshot(knowledge_base, page) -> dict:
         "version_label": f"v{current.no}" if current else "",
         "body_hash": hashlib.sha256(body.encode("utf-8")).hexdigest()[:32] if body else "",
         "source_label": ", ".join(source_names),
-        "source_count": len(evidences),
+        "source_count": len(source_participants),
         "source_participants": source_participants,
         "relation_count": page.relations_out.count() + page.relations_in.count(),
         "contribution": page.contribution,

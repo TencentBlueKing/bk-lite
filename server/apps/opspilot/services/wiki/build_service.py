@@ -1506,16 +1506,6 @@ def _merge_ai_page(page, material, build, page_data, operator="", update_method=
     return "unchanged"
 
 
-def _incoming_material_snapshot(material, material_version=_CURRENT_MATERIAL_VERSION):
-    if material_version is _CURRENT_MATERIAL_VERSION:
-        material_version = getattr(material, "current_version", None)
-    return {
-        "material_id": getattr(material, "id", None),
-        "material_version_id": getattr(material_version, "id", None),
-        "content_hash": (getattr(material_version, "content_hash", "") or getattr(material, "content_hash", "") or ""),
-    }
-
-
 def resolve_knowledge_conflict(
     page,
     material,
@@ -1532,15 +1522,13 @@ def resolve_knowledge_conflict(
     from apps.opspilot.services.wiki.decision_service import (
         build_participants_from_page_evidence,
         compute_schema_fingerprint,
+        material_participant,
         replay_decision,
         subject_key_for_page,
     )
 
     incoming_material_version = getattr(material, "current_version", None)
-    incoming_snapshot = _incoming_material_snapshot(
-        material,
-        material_version=incoming_material_version,
-    )
+    incoming_snapshot = material_participant(material, incoming_material_version)
     with transaction.atomic():
         locked_kb = WikiKnowledgeBase.objects.select_for_update().get(pk=page.knowledge_base_id)
         locked_page = KnowledgePage.objects.select_for_update().get(

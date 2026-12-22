@@ -8,7 +8,7 @@ phase 3: 决策中心 API `decide_check` 取代通用 accept/reject,
 """
 
 import hashlib
-from collections import Counter, defaultdict
+from collections import defaultdict
 from dataclasses import dataclass
 from itertools import combinations
 from typing import Literal
@@ -41,7 +41,9 @@ from apps.opspilot.services.wiki.decision_service import (
     find_active_rule,
     is_participant_complete,
     mark_replayed,
+    material_participant,
     page_identity_context_stale_reason,
+    participant_counts,
     subject_key_for_page,
 )
 from apps.opspilot.services.wiki.directory_service import archive_pages
@@ -64,17 +66,6 @@ _CHECK_TYPES_BY_DECISION_TYPE = {
     decision_type: tuple(key for key, value in _DECISION_TYPE_BY_CHECK_TYPE.items() if value == decision_type)
     for decision_type in {"knowledge_conflict", "page_identity"}
 }
-
-
-def _participant_counter(participants):
-    return Counter(
-        (
-            item.get("material_id"),
-            (item.get("content_hash") or "").strip(),
-        )
-        for item in participants or []
-        if isinstance(item, dict)
-    )
 
 
 def _diagnostic_identity(check_type, related, *, source_page_id=None):
@@ -864,14 +855,7 @@ def create_candidate(
     if incoming_material is not None and incoming_material_version is None:
         incoming_material_version = getattr(incoming_material, "current_version", None)
 
-    incoming_snapshot = None
-    if incoming_material is not None:
-        incoming_snapshot = {
-            "material_id": incoming_material.id,
-            "material_version_id": getattr(incoming_material_version, "id", None),
-            "content_hash": (getattr(incoming_material_version, "content_hash", "") or incoming_material.content_hash or ""),
-        }
-
+    incoming_snapshot = material_participant(incoming_material, incoming_material_version) if incoming_material is not None else None
     participants = build_participants_from_page_evidence(page, incoming_snapshot=incoming_snapshot) if decision_type == "knowledge_conflict" else []
     if decision_type == "knowledge_conflict":
         existing = _find_open_knowledge_conflict_check(
@@ -1160,14 +1144,6 @@ def _lock_conflict_material(check, material_id):
     return Material.objects.select_for_update().filter(pk=material_id, knowledge_base_id=check.knowledge_base_id).first()
 
 
-def _material_snapshot(material, version):
-    return {
-        "material_id": material.id,
-        "material_version_id": getattr(version, "id", None),
-        "content_hash": getattr(version, "content_hash", "") or material.content_hash or "",
-    }
-
-
 def _lock_current_material_version(material):
     if not material.current_version_id:
         return None
@@ -1322,7 +1298,7 @@ def _decide_knowledge_conflict(check, action, operator, original_check, *, body,
     elif accepting and material is not None:
         evidence_material = material
         evidence_material_version = getattr(material, "current_version", None)
-        incoming_snapshot = _material_snapshot(material, evidence_material_version)
+        incoming_snapshot = material_participant(material, evidence_material_version)
 
     schema_fingerprint = compute_schema_fingerprint(check.knowledge_base)
     if schema_fingerprint != context["schema_fingerprint"]:
@@ -1335,7 +1311,7 @@ def _decide_knowledge_conflict(check, action, operator, original_check, *, body,
             if alt_material is None:
                 return _auto_resolve_stale_decision(check, original_check, "冻结的新资料不存在或不属于当前知识库")
             live_version = _lock_current_material_version(alt_material)
-            snapshot = _material_snapshot(alt_material, live_version)
+            snapshot = material_participant(alt_material, live_version)
             snapshot["content_hash"] = snapshot["content_hash"].strip()
             if snapshot["content_hash"] != (alt.get("content_hash") or "").strip():
                 return _auto_resolve_stale_decision(check, original_check, "参与资料或资料内容已发生变化")
@@ -1347,10 +1323,10 @@ def _decide_knowledge_conflict(check, action, operator, original_check, *, body,
         participants = _participants_covering_alternatives(page, live_snapshots, incoming_snapshot=selected_live)
     else:
         evidence_material_version = _lock_current_material_version(evidence_material)
-        incoming_snapshot = _material_snapshot(evidence_material, evidence_material_version)
+        incoming_snapshot = material_participant(evidence_material, evidence_material_version)
         participants = build_participants_from_page_evidence(page, incoming_snapshot=incoming_snapshot)
 
-    if _participant_counter(participants) != _participant_counter(context["participants"]):
+    if participant_counts(participants) != participant_counts(context["participants"]):
         return _auto_resolve_stale_decision(check, original_check, "参与资料或资料内容已发生变化")
     if selected_live is not None:
         incoming_snapshot = selected_live
@@ -1574,10 +1550,6 @@ def _related_pages_for_merge(check, *, for_update=False):
     )
 
 
-def _page_identity_snapshot(knowledge_base, page):
-    return build_page_identity_snapshot(knowledge_base, page)
-
-
 def _stable_identity_tuple(identity):
     return (
         identity.get("page_type") or "",
@@ -1587,7 +1559,7 @@ def _stable_identity_tuple(identity):
 
 
 def _freeze_page_identity_context(knowledge_base, pages, related):
-    identities = [_page_identity_snapshot(knowledge_base, page) for page in pages]
+    identities = [build_page_identity_snapshot(knowledge_base, page) for page in pages]
     related = related if isinstance(related, dict) else {}
     canonical = (related.get("canonical_title") or "").strip()
     canonical_key = compact_title_key(canonical)
@@ -1631,7 +1603,7 @@ def _identity_matches(left, right):
 
 def _target_page_from_context(knowledge_base, pages, context):
     target_identity = context.get("target_identity") or {}
-    live = [(page, _page_identity_snapshot(knowledge_base, page)) for page in pages]
+    live = [(page, build_page_identity_snapshot(knowledge_base, page)) for page in pages]
     frozen_page_id = target_identity.get("page_id")
     for page, identity in live:
         if page.id == frozen_page_id and _identity_matches(target_identity, identity):
@@ -1789,7 +1761,7 @@ def _replay_page_identity_rule(knowledge_base, pages, related, rule):
 
     related = related if isinstance(related, dict) else {}
     canonical = (related.get("canonical_title") or target_identity.get("canonical_title") or target.title or "").strip()
-    replayed_source_identities = [_page_identity_snapshot(knowledge_base, page) for page in pages if page.id != target.id]
+    replayed_source_identities = [build_page_identity_snapshot(knowledge_base, page) for page in pages if page.id != target.id]
     if not mark_replayed(rule):
         return False
     merge_result = _merge_page_identity_pages(
@@ -1801,7 +1773,7 @@ def _replay_page_identity_rule(knowledge_base, pages, related, rule):
     source_titles = merge_result.pop("_archived_titles")
     generation_published = merge_result.pop("_generation_published", False)
     result_version = target.current_version if target.current_version_id else None
-    live_target_identity = _page_identity_snapshot(knowledge_base, target)
+    live_target_identity = build_page_identity_snapshot(knowledge_base, target)
     rule.result_page = target
     rule.result_version = result_version
     rule.result_snapshot = {
@@ -1849,7 +1821,7 @@ def _decide_page_identity(check, action, operator, original_check):
         context=context,
         schema_fingerprint=compute_schema_fingerprint(check.knowledge_base),
         related_page_ids=(check.related or {}).get("pages", []),
-        live_identities=[_page_identity_snapshot(check.knowledge_base, page) for page in pages],
+        live_identities=[build_page_identity_snapshot(check.knowledge_base, page) for page in pages],
     )
     if stale_reason:
         return _auto_resolve_stale_decision(check, original_check, stale_reason)
