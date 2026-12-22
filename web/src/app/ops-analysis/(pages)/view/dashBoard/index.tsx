@@ -40,7 +40,7 @@ import { fetchCompareData } from '@/app/ops-analysis/utils/compareQuery';
 import { useDataSourceApi } from '@/app/ops-analysis/api/dataSource';
 import DashboardCanvas from './components/dashboardCanvas';
 import ModuleLicenseCanvasEmpty from './components/moduleLicenseCanvasEmpty';
-import DashboardToolbar from './components/dashboardToolbar';
+import CanvasToolbar from '../components/canvasToolbar';
 import DashboardSubscriptionModal from '@/app/ops-analysis/components/dashboardSubscriptionModal';
 import ViewWorkspace from '../components/viewWorkspace';
 import { Modal, message, Select } from 'antd';
@@ -2317,13 +2317,14 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
     };
 
     const dashboardToolbar = renderMode || homepageMode || playbackMode ? null : (
-      <DashboardToolbar
-        selectedDashboard={selectedDashboard}
+      <CanvasToolbar
+        kind="dashboard"
+        selected={selectedDashboard}
         chartTheme={chartTheme}
         exporting={exporting}
         exportDisabled={exportDisabled}
         isFullscreen={isFullscreen}
-        isEditMode={isEditMode}
+        editing={isEditMode}
         saving={saving}
         onRefresh={handleRefresh}
         frequenceValue={effectiveRefreshInterval}
@@ -2335,7 +2336,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
           setDataVariableDraft(null);
           setDataVariableOpen(true);
         }}
-        onOpenAddView={() => openAddModal()}
+        onAdd={() => openAddModal()}
         onOpenAddGroup={handleAddGroup}
         onToggleEditMode={toggleEditMode}
         onCancelEdit={handleCancelEdit}

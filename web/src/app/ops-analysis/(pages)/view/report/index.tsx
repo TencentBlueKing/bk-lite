@@ -75,7 +75,7 @@ import {
 import { UnifiedFilterBar, UnifiedFilterConfigModal } from '@/app/ops-analysis/components/unifiedFilter';
 import { DashboardRuntimeSchedulerProvider } from '@/app/ops-analysis/context/dashboardRuntimeScheduler';
 import ViewWorkspace from '../components/viewWorkspace';
-import ReportToolbar from './components/reportToolbar';
+import CanvasToolbar from '../components/canvasToolbar';
 import { useCanvasDraft } from '@/app/ops-analysis/hooks/useCanvasDraft';
 import {
   restoreDraftRefreshInterval,
@@ -828,8 +828,9 @@ const Report = forwardRef<ReportRef, ReportProps>(({
   );
 
   const toolbar = renderMode || playbackMode ? null : (
-    <ReportToolbar
-      selectedReport={selectedReport}
+    <CanvasToolbar
+      kind="report"
+      selected={selectedReport}
       chartTheme={chartTheme}
       exporting={exporting}
       exportDisabled={loading}
@@ -843,7 +844,7 @@ const Report = forwardRef<ReportRef, ReportProps>(({
       onToggleFullscreen={handleFullscreenToggle}
       onExportPdf={handleExportPdf}
       onOpenFilterConfig={() => setFilterConfigOpen(true)}
-      onOpenAddComponent={() => setSelectorOpen(true)}
+      onAdd={() => setSelectorOpen(true)}
       onToggleEditMode={enterEditMode}
       onCancelEdit={cancelEdit}
       onSave={save}

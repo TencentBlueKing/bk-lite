@@ -6,8 +6,10 @@ import {
   FullscreenOutlined,
   MailOutlined,
   PlusOutlined,
+  RedoOutlined,
   ReloadOutlined,
   ShareAltOutlined,
+  UndoOutlined,
 } from '@ant-design/icons';
 
 import type { DirItem } from '@/app/ops-analysis/types';
@@ -16,8 +18,8 @@ import PermissionWrapper from '@/components/permission';
 import TimeSelector from '@/components/time-selector';
 import { useTranslation } from '@/utils/i18n';
 
-interface ReportToolbarProps {
-  selectedReport?: DirItem | null;
+interface CanvasToolbarProps {
+  selected?: DirItem | null;
   chartTheme: {
     panelBg: string;
     panelBorderColor: string;
@@ -27,14 +29,13 @@ interface ReportToolbarProps {
   isFullscreen: boolean;
   editing: boolean;
   saving: boolean;
-  canEnterEdit: boolean;
   onRefresh: () => void;
   frequenceValue?: number;
   onFrequencyChange?: (intervalMs: number) => void;
   onToggleFullscreen: () => void;
   onExportPdf: () => void;
   onOpenFilterConfig: () => void;
-  onOpenAddComponent: () => void;
+  onAdd: () => void;
   onToggleEditMode: () => void;
   onCancelEdit: () => void;
   onSave: () => void;
@@ -45,34 +46,50 @@ interface ReportToolbarProps {
   onOpenSubscriptions?: () => void;
 }
 
-const ReportToolbar: React.FC<ReportToolbarProps> = ({
-  selectedReport,
-  chartTheme,
-  exporting,
-  exportDisabled,
-  isFullscreen,
-  editing,
-  saving,
-  canEnterEdit,
-  onRefresh,
-  frequenceValue = 0,
-  onFrequencyChange,
-  onToggleFullscreen,
-  onExportPdf,
-  onOpenFilterConfig,
-  onOpenAddComponent,
-  onToggleEditMode,
-  onCancelEdit,
-  onSave,
-  editExtra,
-  shareMode = false,
-  shareLoading = false,
-  onOpenShare,
-  onOpenSubscriptions,
-}) => {
+interface DashboardActions {
+  kind: 'dashboard';
+  onOpenDataVariables?: () => void;
+  onOpenAddGroup: () => void;
+  canUndo?: boolean;
+  onUndo?: () => void;
+  canRedo?: boolean;
+  onRedo?: () => void;
+}
+
+type ToolbarProps = CanvasToolbarProps & (DashboardActions | { kind: 'report'; canEnterEdit: boolean });
+
+export default function CanvasToolbar(props: ToolbarProps) {
+  const {
+    selected,
+    chartTheme,
+    exporting,
+    exportDisabled,
+    isFullscreen,
+    editing,
+    saving,
+    onRefresh,
+    frequenceValue = 0,
+    onFrequencyChange,
+    onToggleFullscreen,
+    onExportPdf,
+    onOpenFilterConfig,
+    onAdd,
+    onToggleEditMode,
+    onCancelEdit,
+    onSave,
+    editExtra,
+    shareMode = false,
+    shareLoading = false,
+    onOpenShare,
+    onOpenSubscriptions,
+  } = props;
+  const report = props.kind === 'report';
   const { t } = useTranslation();
   const iconButtonClassName =
     'h-8 w-8 min-w-8 px-0! flex items-center justify-center';
+  const historyButtonClassName =
+    'rounded-full! h-8 w-8 min-w-8 flex items-center justify-center';
+  const historyIconStyle = { fontSize: 20 };
 
   if (!shareMode && editing) {
     const boxButtonStyle = {
@@ -113,6 +130,47 @@ const ReportToolbar: React.FC<ReportToolbarProps> = ({
               />
             </Tooltip>
           </PermissionWrapper>
+          {!report && props.onOpenDataVariables ? (
+            <PermissionWrapper requiredPermissions={['EditChart']}>
+              <Tooltip title={t('dataVariable.title')}>
+                <Button
+                  type="text"
+                  icon={<Icon type="bianliang" style={{ fontSize: 20 }} />}
+                  aria-label={t('dataVariable.title')}
+                  onClick={props.onOpenDataVariables}
+                  className={iconButtonClassName}
+                />
+              </Tooltip>
+            </PermissionWrapper>
+          ) : null}
+          {!report && (
+            <>
+              <Tooltip title={t('dashboard.undoAiApply')}>
+                <span className="inline-flex">
+                  <Button
+                    type="text"
+                    icon={<UndoOutlined style={historyIconStyle} />}
+                    aria-label={t('dashboard.undoAiApply')}
+                    onClick={props.onUndo}
+                    disabled={!props.canUndo}
+                    className={historyButtonClassName}
+                  />
+                </span>
+              </Tooltip>
+              <Tooltip title={t('dashboard.redo')}>
+                <span className="inline-flex">
+                  <Button
+                    type="text"
+                    icon={<RedoOutlined style={historyIconStyle} />}
+                    aria-label={t('dashboard.redo')}
+                    onClick={props.onRedo}
+                    disabled={!props.canRedo}
+                    className={historyButtonClassName}
+                  />
+                </span>
+              </Tooltip>
+            </>
+          )}
         </div>
 
         <PermissionWrapper requiredPermissions={['EditChart']}>
@@ -121,14 +179,24 @@ const ReportToolbar: React.FC<ReportToolbarProps> = ({
             <Button
               type="default"
               icon={<PlusOutlined />}
-              onClick={onOpenAddComponent}
+              onClick={onAdd}
               style={boxButtonStyle}
             >
-              {t('opsAnalysis.report.componentShort')}
+              {t(report ? 'opsAnalysis.report.componentShort' : 'dashboard.viewShort')}
             </Button>
+            {!report && (
+              <Button
+                type="default"
+                icon={<PlusOutlined />}
+                onClick={props.onOpenAddGroup}
+                style={boxButtonStyle}
+              >
+                {t('dashboard.groupShort')}
+              </Button>
+            )}
             <Button
               type="default"
-              disabled={!selectedReport?.data_id}
+              disabled={!selected?.data_id}
               onClick={onCancelEdit}
               style={boxButtonStyle}
             >
@@ -137,7 +205,7 @@ const ReportToolbar: React.FC<ReportToolbarProps> = ({
             <Button
               type="primary"
               loading={saving}
-              disabled={!selectedReport?.data_id}
+              disabled={!selected?.data_id}
               onClick={onSave}
             >
               {t('common.save')}
@@ -162,7 +230,7 @@ const ReportToolbar: React.FC<ReportToolbarProps> = ({
           type="text"
           icon={<FullscreenOutlined style={{ fontSize: 16 }} />}
           aria-pressed={isFullscreen}
-          aria-label={t('common.fullscreen')}
+          aria-label={report ? t('common.fullscreen') : undefined}
           onClick={onToggleFullscreen}
           className="rounded-full!"
         />
@@ -176,7 +244,7 @@ const ReportToolbar: React.FC<ReportToolbarProps> = ({
               icon={<DownloadOutlined style={{ fontSize: 16 }} />}
               loading={exporting}
               disabled={exportDisabled}
-              aria-label={t('dashboard.exportPdf')}
+              aria-label={report ? t('dashboard.exportPdf') : undefined}
               onClick={onExportPdf}
               className="rounded-full!"
             />
@@ -188,7 +256,7 @@ const ReportToolbar: React.FC<ReportToolbarProps> = ({
                 icon={<ShareAltOutlined />}
                 loading={shareLoading}
                 disabled={shareLoading}
-                aria-label={t('dashboard.share')}
+                aria-label={report ? t('dashboard.share') : undefined}
                 onClick={onOpenShare}
                 className="rounded-full!"
               />
@@ -213,7 +281,9 @@ const ReportToolbar: React.FC<ReportToolbarProps> = ({
                 icon={
                   <EditOutlined aria-hidden="true" style={{ fontSize: 16 }} />
                 }
-                disabled={!canEnterEdit}
+                disabled={
+                  report ? !props.canEnterEdit : !selected?.data_id || selected?.is_build_in
+                }
                 onClick={onToggleEditMode}
                 className="rounded-full!"
               />
@@ -223,6 +293,4 @@ const ReportToolbar: React.FC<ReportToolbarProps> = ({
       )}
     </div>
   );
-};
-
-export default ReportToolbar;
+}
