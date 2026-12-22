@@ -13,6 +13,7 @@ import re
 from django.core.cache import cache
 
 from apps.core.logger import opspilot_logger as logger
+from apps.core.logger import safe_exception_info
 from apps.opspilot.metis.llm.chain.entity import BasicLLMRequest
 from apps.opspilot.metis.llm.common.llm_client_factory import LLMClientFactory
 from apps.opspilot.metis.llm.common.vendor_tls import vendor_skips_ssl_verify
@@ -674,6 +675,36 @@ def _qa_basic_llm_request(llm, prompt, *, max_output_tokens):
     )
 
 
+_EMPTY_ANSWER = "知识库中暂无相关资料,无法回答该问题。"
+
+
+def _qa_result(answer, request=None):
+    config = (request.extra_config or {}) if request is not None else {}
+    return {
+        "answer": answer,
+        "finish_reason": config.get("_isolated_finish_reason") or "",
+        "output_truncated": bool(config.get("_isolated_output_truncated")),
+    }
+
+
+def _qa_warning(mode, truncated=False):
+    if mode == "fallback":
+        return {"warning_code": "wiki_answer_fallback", "warning": "未使用模型生成回答，以下为检索到的页面摘录"}
+    if truncated:
+        return {"warning_code": "wiki_answer_output_truncated", "warning": "回答达到输出 token 上限，内容可能不完整"}
+    return {}
+
+
+def _log_qa_failure(model_id, stage, exc):
+    logger.exception(
+        "event=wiki_answer_failed llm_model_id=%s failed_stage=%s error_type=%s",
+        model_id if isinstance(model_id, int) else None,
+        stage,
+        type(exc).__name__,
+        exc_info=safe_exception_info(exc),
+    )
+
+
 def _answer_with_llm(query, contexts, llm_model_id, *, max_output_tokens):
     if not llm_model_id:
         return None
@@ -687,20 +718,10 @@ def _answer_with_llm(query, contexts, llm_model_id, *, max_output_tokens):
         input_working = int((request.extra_config or {}).get("input_working_tokens") or 0)
         if input_working and estimate_tokens(prompt) > input_working:
             return None
-        answer = (
-            LLMClientFactory.invoke_isolated(
-                request,
-                [{"role": "user", "content": prompt}],
-            )
-            or ""
-        ).strip()
-        return {
-            "answer": answer,
-            "finish_reason": (request.extra_config or {}).get("_isolated_finish_reason") or "",
-            "output_truncated": bool((request.extra_config or {}).get("_isolated_output_truncated")),
-        }
-    except Exception:
-        logger.exception("wiki 问答 LLM 调用失败")
+        answer = LLMClientFactory.invoke_isolated(request, [{"role": "user", "content": prompt}])
+        return _qa_result((answer or "").strip(), request)
+    except Exception as exc:
+        _log_qa_failure(llm_model_id, "answer", exc)
         return None
 
 
@@ -1033,6 +1054,19 @@ def _prepare_answer_context(
     }
 
 
+def _static_answer_events(prepared, *, error=None):
+    """空库或模型不可用时直接返回摘录。已有模型 meta 帧时只补发错误与终态。"""
+    mode = "empty" if prepared["empty"] else "fallback"
+    answer = _EMPTY_ANSWER if prepared["empty"] else _fallback_answer(prepared["contexts"])
+    warning = _qa_warning(mode)
+    if error is not None:
+        yield {"event": "error", "message": str(error) or "wiki 问答 LLM 流式调用失败", "fallback": True}
+    else:
+        yield {"event": "meta", "mode": mode, "citations": prepared["citations"], "contexts": prepared["contexts"], **warning}
+    yield {"event": "delta", "text": answer}
+    yield {"event": "done", **_qa_result(answer), "mode": mode, **warning}
+
+
 def stream_answer(
     knowledge_base,
     query,
@@ -1061,74 +1095,18 @@ def stream_answer(
         retrieval_mode=retrieval_mode,
         embed_fn=embed_fn,
     )
-    if prepared["empty"]:
-        empty_answer = "知识库中暂无相关资料,无法回答该问题。"
-        yield {
-            "event": "meta",
-            "mode": "empty",
-            "citations": [],
-            "contexts": [],
-        }
-        yield {"event": "delta", "text": empty_answer}
-        yield {
-            "event": "done",
-            "answer": empty_answer,
-            "finish_reason": "",
-            "output_truncated": False,
-            "mode": "empty",
-        }
+    if prepared["empty"] or not llm_model_id:
+        yield from _static_answer_events(prepared)
+        return
+    try:
+        llm = LLMModel.objects.select_related("vendor").get(id=llm_model_id)
+    except LLMModel.DoesNotExist:
+        yield from _static_answer_events(prepared)
         return
 
     contexts = prepared["contexts"]
     citations = prepared["citations"]
     config = prepared["config"]
-
-    if not llm_model_id:
-        answer_text = _fallback_answer(contexts)
-        yield {
-            "event": "meta",
-            "mode": "fallback",
-            "citations": citations,
-            "contexts": contexts,
-            "warning_code": "wiki_answer_fallback",
-            "warning": "未使用模型生成回答，以下为检索到的页面摘录",
-        }
-        yield {"event": "delta", "text": answer_text}
-        yield {
-            "event": "done",
-            "answer": answer_text,
-            "finish_reason": "",
-            "output_truncated": False,
-            "mode": "fallback",
-            "warning_code": "wiki_answer_fallback",
-            "warning": "未使用模型生成回答，以下为检索到的页面摘录",
-        }
-        return
-
-    try:
-        llm = LLMModel.objects.select_related("vendor").get(id=llm_model_id)
-    except LLMModel.DoesNotExist:
-        answer_text = _fallback_answer(contexts)
-        yield {
-            "event": "meta",
-            "mode": "fallback",
-            "citations": citations,
-            "contexts": contexts,
-            "warning_code": "wiki_answer_fallback",
-            "warning": "未使用模型生成回答，以下为检索到的页面摘录",
-        }
-        yield {"event": "delta", "text": answer_text}
-        yield {
-            "event": "done",
-            "answer": answer_text,
-            "finish_reason": "",
-            "output_truncated": False,
-            "mode": "fallback",
-            "warning_code": "wiki_answer_fallback",
-            "warning": "未使用模型生成回答，以下为检索到的页面摘录",
-        }
-        return
-
     prompt = _build_qa_prompt(query, contexts)
     request = _qa_basic_llm_request(
         llm,
@@ -1153,59 +1131,15 @@ def stream_answer(
             parts.append(chunk)
             yield {"event": "delta", "text": chunk}
     except Exception as exc:
-        logger.exception("wiki 问答 LLM 流式调用失败")
-        if parts:
-            yield {
-                "event": "error",
-                "message": str(exc) or "wiki 问答 LLM 流式调用失败",
-            }
-            answer_text = "".join(parts).strip()
-            finish_reason = (request.extra_config or {}).get("_isolated_finish_reason") or ""
-            output_truncated = bool((request.extra_config or {}).get("_isolated_output_truncated"))
-            done = {
-                "event": "done",
-                "answer": answer_text,
-                "finish_reason": finish_reason,
-                "output_truncated": output_truncated,
-                "mode": "llm",
-            }
-            if output_truncated:
-                done["warning_code"] = "wiki_answer_output_truncated"
-                done["warning"] = "回答达到输出 token 上限，内容可能不完整"
-            yield done
+        _log_qa_failure(llm_model_id, "stream", exc)
+        if not parts:
+            yield from _static_answer_events(prepared, error=exc)
             return
-        answer_text = _fallback_answer(contexts)
-        yield {
-            "event": "error",
-            "message": str(exc) or "wiki 问答 LLM 流式调用失败",
-            "fallback": True,
-        }
-        yield {"event": "delta", "text": answer_text}
-        yield {
-            "event": "done",
-            "answer": answer_text,
-            "finish_reason": "",
-            "output_truncated": False,
-            "mode": "fallback",
-            "warning_code": "wiki_answer_fallback",
-            "warning": "未使用模型生成回答，以下为检索到的页面摘录",
-        }
-        return
+        # 已向客户端展示的片段不可再拼接检索摘要，仍需带上模型的结束原因。
+        yield {"event": "error", "message": str(exc) or "wiki 问答 LLM 流式调用失败"}
 
-    answer_text = "".join(parts).strip()
-    finish_reason = (request.extra_config or {}).get("_isolated_finish_reason") or ""
-    output_truncated = bool((request.extra_config or {}).get("_isolated_output_truncated"))
-    done = {
-        "event": "done",
-        "answer": answer_text,
-        "finish_reason": finish_reason,
-        "output_truncated": output_truncated,
-        "mode": "llm",
-    }
-    if output_truncated:
-        done["warning_code"] = "wiki_answer_output_truncated"
-        done["warning"] = "回答达到输出 token 上限，内容可能不完整"
-    yield done
+    result = _qa_result("".join(parts).strip(), request)
+    yield {"event": "done", **result, "mode": "llm", **_qa_warning("llm", result["output_truncated"])}
 
 
 def answer(
@@ -1231,7 +1165,7 @@ def answer(
         embed_fn=embed_fn,
     )
     if prepared["empty"]:
-        return {"answer": "知识库中暂无相关资料,无法回答该问题。", "citations": [], "contexts": [], "mode": "empty"}
+        return {"answer": _EMPTY_ANSWER, "citations": [], "contexts": [], "mode": "empty"}
 
     contexts = prepared["contexts"]
     citations = prepared["citations"]
@@ -1246,23 +1180,13 @@ def answer(
     if llm_result is None:
         # 无模型/失败时的兜底:回显最相关页面摘要,保证可追溯
         mode = "fallback"
-        llm_result = {
-            "answer": _fallback_answer(contexts),
-            "finish_reason": "",
-            "output_truncated": False,
-        }
-    result = {
+        llm_result = _qa_result(_fallback_answer(contexts))
+    return {
         "answer": llm_result["answer"],
         "citations": citations,
         "contexts": contexts,
         "mode": mode,
         "finish_reason": llm_result["finish_reason"],
         "output_truncated": llm_result["output_truncated"],
+        **_qa_warning(mode, llm_result["output_truncated"]),
     }
-    if mode == "fallback":
-        result["warning_code"] = "wiki_answer_fallback"
-        result["warning"] = "未使用模型生成回答，以下为检索到的页面摘录"
-    elif llm_result["output_truncated"]:
-        result["warning_code"] = "wiki_answer_output_truncated"
-        result["warning"] = "回答达到输出 token 上限，内容可能不完整"
-    return result

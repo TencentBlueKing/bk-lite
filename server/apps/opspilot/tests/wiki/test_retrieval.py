@@ -383,6 +383,69 @@ def test_stream_answer_llm_deltas(monkeypatch):
     assert done["mode"] == "llm"
 
 
+@pytest.mark.parametrize("stage, partial", [("answer", False), ("stream", False), ("stream", True)])
+def test_answer_model_failure_preserves_partial_or_fallback_and_logs_once(monkeypatch, caplog, stage, partial):
+    import logging
+    from types import SimpleNamespace
+
+    from apps.core.logger import SafeLogException
+    from apps.opspilot.services.wiki import retrieval_service as api
+
+    contexts = [{"title": "巡检", "snippet": "定期检查"}]
+    prepared = {"empty": False, "contexts": contexts, "citations": [{"n": 1}], "config": SimpleNamespace(qa_max_output_tokens=80)}
+    request = SimpleNamespace(extra_config={"_isolated_output_truncated": True, "_isolated_finish_reason": "length"})
+    failure = RuntimeError("synthetic-provider-detail")
+    monkeypatch.setattr(api, "_prepare_answer_context", lambda *args, **kwargs: prepared)
+    monkeypatch.setattr(api.LLMModel.objects, "select_related", lambda *_: SimpleNamespace(get=lambda **kw: object()))
+    monkeypatch.setattr(api, "_qa_basic_llm_request", lambda *args, **kwargs: request)
+
+    def invoke(*args):
+        raise failure
+
+    def stream(*args):
+        if partial:
+            yield " 已有回答[1] "
+        raise failure
+
+    monkeypatch.setattr(api.LLMClientFactory, "invoke_isolated", invoke)
+    monkeypatch.setattr(api.LLMClientFactory, "stream_isolated", stream)
+    if stage == "answer":
+        result = api.answer(None, "巡检", llm_model_id=81)
+        assert result["citations"] == [{"n": 1}]
+    else:
+        events = list(api.stream_answer(None, "巡检", llm_model_id=81))
+        assert [event["event"] for event in events] == ["status", "meta", "status", *(["delta", "error"] if partial else ["error", "delta"]), "done"]
+        error = next(event for event in events if event["event"] == "error")
+        assert error["message"] == str(failure)
+        assert error.get("fallback") is (None if partial else True)
+        result = events[-1]
+    if partial:
+        assert result["answer"] == "已有回答[1]"
+        assert result["mode"] == "llm"
+        assert result["finish_reason"] == "length"
+        assert result["output_truncated"] is True
+        assert result["warning_code"] == "wiki_answer_output_truncated"
+    else:
+        assert result["answer"] == api._fallback_answer(contexts)
+        assert result["mode"] == "fallback"
+        assert result["finish_reason"] == ""
+        assert result["output_truncated"] is False
+        assert result["warning_code"] == "wiki_answer_fallback"
+
+    records = [record for record in caplog.records if record.name == api.logger.name and record.exc_info]
+    assert len(records) == 1
+    record = records[0]
+    assert record.levelno == logging.ERROR
+    assert record.msg == "event=wiki_answer_failed llm_model_id=%s failed_stage=%s error_type=%s"
+    assert record.args == (81, stage, "RuntimeError")
+    assert record.exc_info[0] is SafeLogException
+    assert record.exc_info[2] is failure.__traceback__
+    rendered = logging.Formatter().format(record)
+    assert rendered.count("Traceback (most recent call last):") == 1
+    assert f"event=wiki_answer_failed llm_model_id=81 failed_stage={stage} error_type=RuntimeError" in rendered
+    assert str(failure) not in rendered
+
+
 @pytest.mark.django_db
 class TestRetrievalViews:
     def test_search_and_qa_endpoints(self, api_client):
