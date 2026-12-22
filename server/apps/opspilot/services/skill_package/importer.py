@@ -7,6 +7,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 import yaml
+
 from apps.core.logger import opspilot_logger as logger
 
 DEFAULT_SKILL_PACKAGE_ROOT = Path(__file__).resolve().parents[4] / ".skill" / "packages"
@@ -46,7 +47,7 @@ class SkillPackageImportResult:
 
 
 class SkillPackageImporter:
-    """Import a zip skill package into the local server skill package store."""
+    """导入 ZIP 或本地目录形式的技能包。"""
 
     def __init__(self, storage_root: str | Path | None = None):
         self.storage_root = Path(storage_root) if storage_root else DEFAULT_SKILL_PACKAGE_ROOT
@@ -65,20 +66,11 @@ class SkillPackageImporter:
 
             skill_markdown = archive.read(skill_doc_member).decode("utf-8")
             frontmatter, skill_body = self._split_frontmatter(skill_markdown)
-            if manifest_member:
-                manifest = self._load_manifest(archive.read(manifest_member).decode("utf-8"), source="skill.yaml")
-            else:
-                manifest = self._load_manifest(frontmatter, source="SKILL.md frontmatter") if frontmatter else {}
-
+            manifest_text = archive.read(manifest_member).decode("utf-8") if manifest_member else None
+            manifest = self._read_manifest(manifest_text, frontmatter)
             inferred_id = package_root.name if package_root != PurePosixPath(".") else archive_path.stem
-            skill_id = self._sanitize_id(str(manifest.get("id") or manifest.get("name") or inferred_id))
-            version = self._sanitize_version(str(manifest.get("version") or "0.1.0"))
-
-            storage_path = self.storage_root / organization_id / skill_id / version
+            skill_id, version, storage_path = self._prepare_storage(organization_id, inferred_id, manifest)
             extracted_path = storage_path / "extracted"
-            if storage_path.exists():
-                shutil.rmtree(storage_path)
-            extracted_path.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(archive_path, storage_path / "original.zip")
 
             for member in members:
@@ -89,31 +81,7 @@ class SkillPackageImporter:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(archive.read(member))
 
-        runtime_present = _check_runtime_section(skill_body)
-        if not runtime_present:
-            # 默认 warn-only 不阻断(老包兼容);严格模式由 env 切换。
-            msg = (
-                f"技能包 {skill_id} 的 SKILL.md 缺少 '## Runtime' 段(含 command/tools/artifact),"
-                "LLM 在 deepagent 路径上可能不知道如何调用本技能包脚本。"
-                "建议在 SKILL.md 加 '## Runtime' 段并列出 command/tools/artifact 至少一项。"
-            )
-            if os.getenv("OPSPILOT_REQUIRE_RUNTIME_SECTION", "").lower() == "true":
-                raise ValueError(msg)
-            logger.warning(msg)
-
-        return SkillPackageImportResult(
-            skill_id=skill_id,
-            name=str(manifest.get("name") or self._extract_markdown_title(skill_body) or skill_id),
-            version=version,
-            description=str(manifest.get("description") or ""),
-            category=str(manifest.get("category") or ""),
-            required_tools=self._string_list(manifest.get("required_tools")),
-            triggers=self._string_list(manifest.get("triggers")),
-            storage_path=storage_path,
-            manifest=manifest,
-            skill_markdown=skill_body,
-            runtime_section_present=runtime_present,
-        )
+        return self._finish_import(skill_id, version, storage_path, skill_body, manifest, source="zip")
 
     def import_local_dir(self, source_dir: str | Path, organization_id: str = "default") -> SkillPackageImportResult:
         """Import a local skill package directory into the local server store.
@@ -157,34 +125,16 @@ class SkillPackageImporter:
         skill_markdown = skill_md_path.read_text(encoding="utf-8")
         frontmatter, skill_body = self._split_frontmatter(skill_markdown)
 
-        if skill_yaml_path.is_file():
-            manifest = self._load_manifest(
-                skill_yaml_path.read_text(encoding="utf-8"), source="skill.yaml"
-            )
-        else:
-            manifest = (
-                self._load_manifest(frontmatter, source="SKILL.md frontmatter")
-                if frontmatter
-                else {}
-            )
-
-        inferred_id = source_dir.name
-        skill_id = self._sanitize_id(
-            str(manifest.get("id") or manifest.get("name") or inferred_id)
-        )
-        version = self._sanitize_version(str(manifest.get("version") or "0.1.0"))
-
-        storage_path = self.storage_root / organization_id / skill_id / version
+        manifest_text = skill_yaml_path.read_text(encoding="utf-8") if skill_yaml_path.is_file() else None
+        manifest = self._read_manifest(manifest_text, frontmatter)
+        skill_id, version, storage_path = self._prepare_storage(organization_id, source_dir.name, manifest)
         extracted_path = storage_path / "extracted"
-        if storage_path.exists():
-            shutil.rmtree(storage_path)
-        extracted_path.mkdir(parents=True, exist_ok=True)
 
         # 复制目录树(过滤 SKILL.md / skill.yaml 之外的隐藏文件?不,anthropic/skills 有时含 .gitignore 等)。
         # 但要拒绝越界符号链接——rglob + is_file 之后再 is_symlink 单独拒。
         for src_file in sorted(source_dir.rglob("*")):
             if src_file.is_symlink():
-                logger.warning("技能包目录含软链接,跳过: %s", src_file)
+                logger.warning("event=skill_package_symlink_skipped source=%s", "local")
                 continue
             if not src_file.is_file():
                 continue
@@ -200,17 +150,36 @@ class SkillPackageImporter:
             # 用 copy2 保留 mtime;SKILL.md 之类小文件足够快。
             shutil.copy2(src_file, target)
 
+        return self._finish_import(skill_id, version, storage_path, skill_body, manifest, source="local")
+
+    def _read_manifest(self, manifest_text: str | None, frontmatter: str) -> dict[str, Any]:
+        # 空的 skill.yaml 也覆盖 SKILL.md 的元数据。
+        if manifest_text is not None:
+            return self._load_manifest(manifest_text, source="skill.yaml")
+        return self._load_manifest(frontmatter, source="SKILL.md frontmatter") if frontmatter else {}
+
+    def _prepare_storage(self, organization_id: str, inferred_id: str, manifest: dict[str, Any]) -> tuple[str, str, Path]:
+        skill_id = self._sanitize_id(str(manifest.get("id") or manifest.get("name") or inferred_id))
+        version = self._sanitize_version(str(manifest.get("version") or "0.1.0"))
+        storage_path = self.storage_root / organization_id / skill_id / version
+        if storage_path.exists():
+            shutil.rmtree(storage_path)
+        (storage_path / "extracted").mkdir(parents=True, exist_ok=True)
+        return skill_id, version, storage_path
+
+    def _finish_import(
+        self, skill_id: str, version: str, storage_path: Path, skill_body: str, manifest: dict[str, Any], *, source: str
+    ) -> SkillPackageImportResult:
+        # 沿用复制完成后再检查 Runtime 的时序，旧包默认仍能导入。
         runtime_present = _check_runtime_section(skill_body)
         if not runtime_present:
-            # 默认 warn-only 不阻断(老包兼容);严格模式由 env 切换。
-            msg = (
-                f"技能包 {skill_id} 的 SKILL.md 缺少 '## Runtime' 段(含 command/tools/artifact),"
-                "LLM 在 deepagent 路径上可能不知道如何调用本技能包脚本。"
-                "建议在 SKILL.md 加 '## Runtime' 段并列出 command/tools/artifact 至少一项。"
-            )
             if os.getenv("OPSPILOT_REQUIRE_RUNTIME_SECTION", "").lower() == "true":
-                raise ValueError(msg)
-            logger.warning(msg)
+                raise ValueError(
+                    f"技能包 {skill_id} 的 SKILL.md 缺少 '## Runtime' 段(含 command/tools/artifact),"
+                    "LLM 在 deepagent 路径上可能不知道如何调用本技能包脚本。"
+                    "建议在 SKILL.md 加 '## Runtime' 段并列出 command/tools/artifact 至少一项。"
+                )
+            logger.warning("event=skill_package_runtime_missing source=%s SKILL.md 缺少 '## Runtime' 段(含 command/tools/artifact)", source)
 
         return SkillPackageImportResult(
             skill_id=skill_id,
