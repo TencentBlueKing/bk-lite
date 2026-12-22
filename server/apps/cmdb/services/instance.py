@@ -1,4 +1,5 @@
 import os
+from contextlib import contextmanager
 from tempfile import TemporaryFile
 from time import perf_counter
 from uuid import uuid4
@@ -114,21 +115,11 @@ def _normalized_monitor_id(value) -> str | None:
     return text or None
 
 
-def _normalize_batch_instance_ids(inst_ids: list) -> list[int]:
-    normalized_ids = []
-    seen_ids = set()
-    for inst_id in inst_ids:
-        normalized_id = int(inst_id)
-        if normalized_id in seen_ids:
-            continue
-        seen_ids.add(normalized_id)
-        normalized_ids.append(normalized_id)
-    if not normalized_ids:
-        raise InstanceBatchError(
-            "实例不存在",
-            reason="not_found",
-        )
-    return normalized_ids
+def _ordered_batch_ids(values, normalize):
+    ids = list(dict.fromkeys(map(normalize, values)))
+    if not ids:
+        raise InstanceBatchError("实例不存在", reason="not_found")
+    return ids
 
 
 def _find_duplicate_or_unexpected_batch_id(
@@ -165,23 +156,6 @@ def _require_complete_batch_instances(inst_ids: list[int], instances: list[dict]
     return [instances_by_id[inst_id] for inst_id in inst_ids]
 
 
-def _normalize_batch_instance_uuids(inst_uuids: list) -> list[str]:
-    normalized_uuids = []
-    seen_uuids = set()
-    for value in inst_uuids:
-        normalized = normalize_inst_uuid(value)
-        if normalized in seen_uuids:
-            continue
-        seen_uuids.add(normalized)
-        normalized_uuids.append(normalized)
-    if not normalized_uuids:
-        raise InstanceBatchError(
-            "实例不存在",
-            reason="not_found",
-        )
-    return normalized_uuids
-
-
 def _require_complete_batch_instances_by_uuid(inst_uuids: list[str], instances: list[dict]) -> list[dict]:
     instances_by_uuid = {instance["inst_uuid"]: instance for instance in instances if instance.get("inst_uuid")}
     missing = [value for value in inst_uuids if value not in instances_by_uuid]
@@ -200,31 +174,22 @@ def _require_complete_batch_instances_by_uuid(inst_uuids: list[str], instances: 
     return [instances_by_uuid[value] for value in inst_uuids]
 
 
-def _normalize_allowed_org_ids(user_groups: list | None = None, allowed_org_ids: list | None = None) -> set[int]:
-    if allowed_org_ids is not None:
-        normalized_allowed_org_ids: set[int] = set()
-        for org_id in allowed_org_ids:
-            if org_id is None:
-                continue
-            try:
-                normalized_allowed_org_ids.add(int(org_id))
-            except (TypeError, ValueError) as exc:
-                raise BaseAppException("organization 必须是整数数组") from exc
-        return normalized_allowed_org_ids
-
-    normalized_org_ids: set[int] = set()
-    for item in user_groups or []:
-        if isinstance(item, dict):
-            org_id = item.get("id")
-        else:
-            org_id = item
-        if org_id is None:
+def _organization_id_set(values) -> set[int]:
+    normalized = set()
+    for value in values:
+        if value is None:
             continue
         try:
-            normalized_org_ids.add(int(org_id))
+            normalized.add(int(value))
         except (TypeError, ValueError) as exc:
             raise BaseAppException("organization 必须是整数数组") from exc
-    return normalized_org_ids
+    return normalized
+
+
+def _normalize_allowed_org_ids(user_groups: list | None = None, allowed_org_ids: list | None = None) -> set[int]:
+    if allowed_org_ids is not None:
+        return _organization_id_set(allowed_org_ids)
+    return _organization_id_set(item.get("id") if isinstance(item, dict) else item for item in user_groups or [])
 
 
 def validate_instance_organization_scope(
@@ -243,14 +208,7 @@ def validate_instance_organization_scope(
     if not isinstance(organization_ids, list):
         raise BaseAppException("organization 必须是数组")
 
-    normalized_target_org_ids: set[int] = set()
-    for org_id in organization_ids:
-        if org_id in (None, ""):
-            continue
-        try:
-            normalized_target_org_ids.add(int(org_id))
-        except (TypeError, ValueError) as exc:
-            raise BaseAppException("organization 必须是整数数组") from exc
+    normalized_target_org_ids = _organization_id_set(value for value in organization_ids if value not in (None, ""))
     if not normalized_target_org_ids:
         return
 
@@ -1560,6 +1518,13 @@ class InstanceManage(object):
         )
 
     @staticmethod
+    def _batch_write_targets(inst_ids):
+        ids = _ordered_batch_ids(inst_ids, int)
+        instances = _require_complete_batch_instances(ids, InstanceManage.query_entity_by_ids(ids))
+        model = ModelManage.search_model_info(instances[0]["model_id"])
+        return ids, instances, model
+
+    @staticmethod
     def batch_instance_update(
         user_groups: list,
         roles: list,
@@ -1575,14 +1540,7 @@ class InstanceManage(object):
 
         update_attr = strip_system_link_fields(dict(update_attr))
         ensure_instance_identity_immutable(update_attr)
-        inst_ids = _normalize_batch_instance_ids(inst_ids)
-        inst_list = _require_complete_batch_instances(
-            inst_ids,
-            InstanceManage.query_entity_by_ids(inst_ids),
-        )
-
-        model_info = ModelManage.search_model_info(inst_list[0]["model_id"])
-
+        inst_ids, inst_list, model_info = InstanceManage._batch_write_targets(inst_ids)
         InstanceManage.check_instances_permission(
             inst_list,
             model_info["model_id"],
@@ -1659,20 +1617,12 @@ class InstanceManage(object):
                 ag.batch_update_node_property_values(INSTANCE, COLLECT_SOURCES_ATTR, source_rows)
 
         result_ids = {int(item["_id"]) for item in result if item.get("_id") is not None}
-        missing_result_ids = [inst_id for inst_id in inst_ids if inst_id not in result_ids]
-        if missing_result_ids or len(result_ids) != len(inst_ids) or len(result) != len(inst_ids):
-            mismatch_id = (
-                missing_result_ids[0]
-                if missing_result_ids
-                else _find_duplicate_or_unexpected_batch_id(
-                    inst_ids,
-                    result,
-                )
-            )
+        missing_id = next((inst_id for inst_id in inst_ids if inst_id not in result_ids), None)
+        if missing_id is not None or len(result_ids) != len(inst_ids) or len(result) != len(inst_ids):
             raise InstanceBatchError(
                 "批量更新结果不完整",
                 reason="incomplete",
-                inst_id=mismatch_id,
+                inst_id=missing_id if missing_id is not None else _find_duplicate_or_unexpected_batch_id(inst_ids, result),
             )
 
         before_by_id = {int(item["_id"]): item for item in inst_list}
@@ -1741,14 +1691,7 @@ class InstanceManage(object):
     @staticmethod
     def instance_batch_delete(user_groups: list, roles: list, inst_ids: list, operator: str, *, audit_source: str = ""):
         """批量删除实例"""
-        inst_ids = _normalize_batch_instance_ids(inst_ids)
-        inst_list = _require_complete_batch_instances(
-            inst_ids,
-            InstanceManage.query_entity_by_ids(inst_ids),
-        )
-
-        model_info = ModelManage.search_model_info(inst_list[0]["model_id"])
-
+        inst_ids, inst_list, model_info = InstanceManage._batch_write_targets(inst_ids)
         InstanceManage.check_instances_permission(
             inst_list,
             inst_list[0]["model_id"],
@@ -1804,31 +1747,13 @@ class InstanceManage(object):
             )
 
     @staticmethod
-    def batch_instance_update_by_uuids(
-        user_groups: list,
-        roles: list,
-        inst_uuids: list[str],
-        update_attr: dict,
-        operator: str,
-        allowed_org_ids: list | None = None,
-        *,
-        audit_source: str = "",
-    ):
-        inst_uuids = _normalize_batch_instance_uuids(inst_uuids)
-        instances = _require_complete_batch_instances_by_uuid(
-            inst_uuids,
-            InstanceManage.query_entity_by_uuids(inst_uuids),
-        )
+    @contextmanager
+    def _batch_graph_ids(inst_uuids):
+        """按请求顺序解析图 ID，写入失败时将图内部定位转换回业务 UUID。"""
+        uuids = _ordered_batch_ids(inst_uuids, normalize_inst_uuid)
+        instances = _require_complete_batch_instances_by_uuid(uuids, InstanceManage.query_entity_by_uuids(uuids))
         try:
-            return InstanceManage.batch_instance_update(
-                user_groups,
-                roles,
-                [item["_id"] for item in instances],
-                update_attr,
-                operator,
-                allowed_org_ids,
-                audit_source=audit_source,
-            )
+            yield [item["_id"] for item in instances]
         except InstanceBatchError as exc:
             uuid_by_id = {item["_id"]: item.get("inst_uuid") for item in instances}
             raise InstanceBatchError(
@@ -1840,6 +1765,28 @@ class InstanceManage(object):
             ) from exc
 
     @staticmethod
+    def batch_instance_update_by_uuids(
+        user_groups: list,
+        roles: list,
+        inst_uuids: list[str],
+        update_attr: dict,
+        operator: str,
+        allowed_org_ids: list | None = None,
+        *,
+        audit_source: str = "",
+    ):
+        with InstanceManage._batch_graph_ids(inst_uuids) as ids:
+            return InstanceManage.batch_instance_update(
+                user_groups,
+                roles,
+                ids,
+                update_attr,
+                operator,
+                allowed_org_ids,
+                audit_source=audit_source,
+            )
+
+    @staticmethod
     def instance_batch_delete_by_uuids(
         user_groups: list,
         roles: list,
@@ -1848,28 +1795,8 @@ class InstanceManage(object):
         *,
         audit_source: str = "",
     ):
-        inst_uuids = _normalize_batch_instance_uuids(inst_uuids)
-        instances = _require_complete_batch_instances_by_uuid(
-            inst_uuids,
-            InstanceManage.query_entity_by_uuids(inst_uuids),
-        )
-        try:
-            InstanceManage.instance_batch_delete(
-                user_groups,
-                roles,
-                [item["_id"] for item in instances],
-                operator,
-                audit_source=audit_source,
-            )
-        except InstanceBatchError as exc:
-            uuid_by_id = {item["_id"]: item.get("inst_uuid") for item in instances}
-            raise InstanceBatchError(
-                exc.message,
-                reason=exc.reason,
-                index=exc.index,
-                inst_uuid=uuid_by_id.get(exc.inst_id) or exc.inst_uuid,
-                field=exc.field,
-            ) from exc
+        with InstanceManage._batch_graph_ids(inst_uuids) as ids:
+            InstanceManage.instance_batch_delete(user_groups, roles, ids, operator, audit_source=audit_source)
 
     @staticmethod
     def instance_association_instance_list(
