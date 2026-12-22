@@ -211,7 +211,7 @@ def test_material_deletion_persists_cascade_maintenance(monkeypatch, django_capt
         "stages": {"chunk_embedding": {"status": "failed", "error": "embed failed"}},
     }
 
-    monkeypatch.setattr(update_service, "cascade", lambda *args, **kwargs: maintenance)
+    monkeypatch.setattr("apps.opspilot.services.wiki.build_generation_service.cascade", lambda *args, **kwargs: maintenance)
 
     with django_capture_on_commit_callbacks(execute=True):
         record = update_service.handle_material_deletion(material)
@@ -282,7 +282,7 @@ def test_material_deletion_commits_core_state_when_cascade_crashes(monkeypatch, 
         calls.append((list(affected_page_ids), event, kwargs))
         raise RuntimeError(f"cascade crashed: {event}")
 
-    monkeypatch.setattr(update_service, "cascade", fail_cascade)
+    monkeypatch.setattr("apps.opspilot.services.wiki.build_generation_service.cascade", fail_cascade)
 
     with django_capture_on_commit_callbacks(execute=True):
         record = update_service.handle_material_deletion(removed, operator="admin")
@@ -900,7 +900,7 @@ def test_material_delete_retry_partitions_invalidated_and_shared_pages(
             "indexed_pages": 0 if is_invalidated else 1,
         }
 
-    monkeypatch.setattr(update_service, "cascade", initial_cascade)
+    monkeypatch.setattr("apps.opspilot.services.wiki.build_generation_service.cascade", initial_cascade)
 
     with django_capture_on_commit_callbacks(execute=True):
         record = update_service.handle_material_deletion(removed, operator="admin")

@@ -1031,7 +1031,7 @@ def test_material_delete_defers_cascade_until_outer_transaction_commits(monkeypa
     PageEvidence.objects.create(page=page, material=material)
     calls = []
 
-    def fake_cascade(cascade_kb, page_ids, event):
+    def fake_cascade(cascade_kb, page_ids, event, *, stages=None):
         calls.append((cascade_kb.id, list(page_ids), event))
         return {
             "status": "success",
@@ -1040,7 +1040,7 @@ def test_material_delete_defers_cascade_until_outer_transaction_commits(monkeypa
             "stages": {},
         }
 
-    monkeypatch.setattr(update_service, "cascade", fake_cascade)
+    monkeypatch.setattr("apps.opspilot.services.wiki.build_generation_service.cascade", fake_cascade)
 
     with transaction.atomic():
         build = update_service.handle_material_deletion(material, operator="admin")
@@ -1067,9 +1067,8 @@ def test_material_delete_partial_cascade_persists_stage_errors(monkeypatch):
     PageEvidence.objects.create(page=page, material=material)
 
     monkeypatch.setattr(
-        update_service,
-        "cascade",
-        lambda cascade_kb, page_ids, event: {
+        "apps.opspilot.services.wiki.build_generation_service.cascade",
+        lambda cascade_kb, page_ids, event, *, stages=None: {
             "status": "partial",
             "event": event,
             "affected_page_ids": list(page_ids),
@@ -1106,8 +1105,7 @@ def test_material_delete_outer_rollback_does_not_run_cascade(monkeypatch):
     calls = []
 
     monkeypatch.setattr(
-        update_service,
-        "cascade",
+        "apps.opspilot.services.wiki.build_generation_service.cascade",
         lambda *args, **kwargs: calls.append((args, kwargs)),
     )
 

@@ -22,8 +22,6 @@ from apps.opspilot.models import (
 from apps.opspilot.services.llm_context_budget import window_tokens_for_model_id
 from apps.opspilot.services.wiki import decision_service
 from apps.opspilot.services.wiki.build_generation_service import BuildGenerationError
-from apps.opspilot.services.wiki.cascade_service import cascade
-from apps.opspilot.services.wiki.maintenance_errors import humanize_maintenance_error
 from apps.opspilot.services.wiki.material_build_queue_service import QUEUE_ITEM_TRIGGER
 from apps.opspilot.services.wiki.material_service import load_parsed_markdown
 from apps.opspilot.services.wiki.wiki_budget_service import WikiBudgetExceeded, new_material_call_budget
@@ -848,77 +846,6 @@ def _auto_resolve_material_deletion_checks(
         _recount_pending_review(check)
         resolved += 1
     return resolved
-
-
-def _pending_material_delete_maintenance(page_ids, event):
-    return {
-        "status": "partial",
-        "event": event,
-        "affected_page_ids": list(page_ids),
-        "stages": {},
-    }
-
-
-def _run_material_delete_cascade(knowledge_base, page_ids, event):
-    page_ids = list(page_ids)
-    if not page_ids:
-        return {}
-    try:
-        return cascade(knowledge_base, page_ids, event)
-    except Exception as exc:
-        logger.exception(
-            "wiki 资料删除级联维护异常 kb=%s event=%s",
-            knowledge_base.id,
-            event,
-        )
-        error = humanize_maintenance_error(exc)
-        return {
-            "status": "partial",
-            "event": event,
-            "affected_page_ids": page_ids,
-            "stages": {"cascade": {"status": "failed", "error": error}},
-            "error": error,
-        }
-
-
-def _finalize_material_delete_maintenance(
-    build,
-    knowledge_base,
-    maintenance_prune_page_ids,
-    shared_page_ids,
-):
-    """Run derived maintenance only after the deleting transaction commits."""
-    invalidated_maintenance = _run_material_delete_cascade(
-        knowledge_base,
-        maintenance_prune_page_ids,
-        "material_delete",
-    )
-    shared_maintenance = _run_material_delete_cascade(
-        knowledge_base,
-        shared_page_ids,
-        "build",
-    )
-    maintenance = _combine_material_delete_maintenance(
-        invalidated_maintenance,
-        shared_maintenance,
-        maintenance_prune_page_ids,
-        shared_page_ids,
-    )
-    build.maintenance = maintenance
-    build.errors = _maintenance_errors(maintenance)
-    build.stage = "done"
-    build.status = maintenance.get("status", "success")
-    build.progress = 100
-    build.save(
-        update_fields=[
-            "maintenance",
-            "errors",
-            "stage",
-            "status",
-            "progress",
-            "updated_at",
-        ]
-    )
 
 
 def _handle_material_deletion_generation(

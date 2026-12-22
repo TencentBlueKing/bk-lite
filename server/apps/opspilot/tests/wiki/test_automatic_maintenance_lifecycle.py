@@ -93,7 +93,7 @@ def test_build_from_material_promotes_partial_cascade_to_retryable_build(monkeyp
     material = _material(kb)
     _stub_new_page_build(monkeypatch, build_service)
 
-    def partial_cascade(knowledge_base, affected_page_ids, event):
+    def partial_cascade(knowledge_base, affected_page_ids, event, *, stages=None):
         return {
             "status": "partial",
             "event": event,
@@ -146,7 +146,7 @@ def test_propose_update_runs_and_persists_automatic_cascade(monkeypatch):
     page = _page_with_evidence(kb, material, body="same body")
     calls = []
 
-    def partial_cascade(knowledge_base, affected_page_ids, event):
+    def partial_cascade(knowledge_base, affected_page_ids, event, *, stages=None):
         calls.append((knowledge_base.id, list(affected_page_ids), event))
         return {
             "status": "partial",
@@ -155,7 +155,7 @@ def test_propose_update_runs_and_persists_automatic_cascade(monkeypatch):
             "stages": {"page_embedding": {"status": "failed", "error": "embedding unavailable"}},
         }
 
-    monkeypatch.setattr(update_service, "cascade", partial_cascade)
+    monkeypatch.setattr("apps.opspilot.services.wiki.build_generation_service.cascade", partial_cascade)
 
     build = update_service.propose_update(
         material,

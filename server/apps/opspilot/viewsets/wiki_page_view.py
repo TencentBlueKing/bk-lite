@@ -24,7 +24,6 @@ from apps.opspilot.services.wiki.directory_service import DirectoryServiceError,
 from apps.opspilot.services.wiki.embedding_service import index_version, reindex_page_chunks
 from apps.opspilot.services.wiki.index_rebuild_service import rebuild_page_indexes
 from apps.opspilot.services.wiki.index_status_service import failed_index_stages_for_pages
-from apps.opspilot.services.wiki.maintenance_errors import humanize_maintenance_error
 from apps.opspilot.services.wiki.material_build_queue_service import (
     QUEUE_ITEM_TRIGGER,
     RUNNER_TRIGGER,
@@ -360,104 +359,6 @@ def _filter_build_records_by_maintenance(records, maintenance_status, maintenanc
             continue
         filtered.append(record)
     return filtered
-
-
-def _create_page_lifecycle_record(
-    knowledge_base,
-    affected_page_ids,
-    event,
-    *,
-    operator="",
-    deleted_titles=None,
-    prune_deleted_pages=False,
-):
-    affected_page_ids = list(dict.fromkeys(affected_page_ids or []))
-    deleted_titles = list(dict.fromkeys(deleted_titles or []))
-    return BuildRecord.objects.create(
-        knowledge_base=knowledge_base,
-        trigger=event,
-        operator=operator or "",
-        inputs={
-            "maintenance_event": event,
-            "deleted_titles": deleted_titles,
-            "prune_deleted_pages": prune_deleted_pages,
-        },
-        stage="maintenance_pending",
-        progress=90,
-        affected_pages=affected_page_ids,
-        maintenance={
-            "status": "pending",
-            "event": event,
-            "affected_page_ids": affected_page_ids,
-            "deleted_titles": deleted_titles,
-            "prune_deleted_pages": prune_deleted_pages,
-            "stages": {},
-        },
-        status="running",
-        created_by=operator or "",
-        updated_by=operator or "",
-    )
-
-
-def _run_page_lifecycle_maintenance(
-    record,
-    affected_page_ids,
-    event,
-    *,
-    deleted_titles=None,
-    prune_deleted_pages=False,
-):
-    affected_page_ids = list(dict.fromkeys(affected_page_ids or []))
-    deleted_titles = list(dict.fromkeys(deleted_titles or []))
-    error = ""
-    try:
-        result = cascade(
-            record.knowledge_base,
-            affected_page_ids,
-            event,
-            deleted_titles=deleted_titles,
-            prune_deleted_pages=prune_deleted_pages,
-        )
-        if not isinstance(result, dict):
-            raise TypeError("cascade must return a maintenance mapping")
-        result = dict(result)
-        result.setdefault("status", "success")
-        result.setdefault("event", event)
-        result.setdefault("affected_page_ids", affected_page_ids)
-        result.setdefault("deleted_titles", deleted_titles)
-        result.setdefault("prune_deleted_pages", prune_deleted_pages)
-        result.setdefault("stages", {})
-    except Exception as exc:
-        error = humanize_maintenance_error(exc)
-        result = {
-            "status": "partial",
-            "event": event,
-            "affected_page_ids": affected_page_ids,
-            "deleted_titles": deleted_titles,
-            "prune_deleted_pages": prune_deleted_pages,
-            "stages": {
-                "cascade": {
-                    "status": "failed",
-                    "error": error,
-                }
-            },
-        }
-    record.maintenance = result
-    record.status = "failed" if result.get("status") == "failed" else "partial" if result.get("status") == "partial" else "success"
-    record.stage = "done"
-    record.progress = 100
-    record.errors = [error] if error else []
-    record.save(
-        update_fields=[
-            "maintenance",
-            "status",
-            "stage",
-            "progress",
-            "errors",
-            "updated_at",
-        ]
-    )
-    return record
 
 
 def _retry_rebuild_maintenance(record, maintenance, affected_page_ids, selected_stages):
