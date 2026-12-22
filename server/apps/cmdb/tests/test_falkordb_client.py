@@ -1315,3 +1315,15 @@ def test_conditional_set_matches_collect_sources():
     )
     assert "n._collect_sources = $expected_collect_sources" in c._graph.last_query
     assert c._graph.last_params["expected_collect_sources"] == '{"fields":{}}'
+
+
+def test_lite_topology_reverse_path_uses_connection_and_preserves_association_name():
+    nodes = [FakeNode(i, ["instance"], {"model_id": "host", "ip_addr": f"10.0.0.{i}"}) for i in range(1, 4)]
+    edges = [FakeRelEdge(i, "connects", {"asst_name": "关联", "_id": 99}, src_node=nodes[i - 1], dest_node=nodes[i]) for i in (1, 2)]
+    result = FakeResultSet([("path", "p")], [[FakeTopoElement(nodes, edges)]])
+
+    tree = _client().format_topo_lite(3, result, entity_is_src=False, depth="2", exclude_ids=[3])
+
+    child = tree["children"][0]
+    assert (child["_id"], child["inst_name"], child["asst_name"]) == (2, "10.0.0.2", "关联")
+    assert child["has_more"] is True

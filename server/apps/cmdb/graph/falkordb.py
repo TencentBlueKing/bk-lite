@@ -29,6 +29,7 @@ from apps.cmdb.graph.format_type import (
     attr_values_equal,
     coerce_cloud_id_properties,
 )
+from apps.cmdb.graph.topology import GraphTopologyMixin
 from apps.cmdb.graph.validators import CQLValidator, group_property_maps
 from apps.cmdb.services.instance_identity import (
     EDGE_DST_UUID_FIELD,
@@ -113,7 +114,7 @@ class FalkorDBConnectionPool:
 _COLLECT_SOURCES_UNSET = object()
 
 
-class FalkorDBClient(GraphWriteMixin):
+class FalkorDBClient(GraphWriteMixin, GraphTopologyMixin):
     # 参数化查询开关（可通过环境变量控制）
     ENABLE_PARAMETERIZATION = True
     _SOURCES_UNSET = _COLLECT_SOURCES_UNSET
@@ -1504,13 +1505,7 @@ class FalkorDBClient(GraphWriteMixin):
             CQLValidator.validate_id(inst_id)
 
         label_str = f":{label}" if label else ""
-        exclude = set()
-        for value in exclude_ids or []:
-            try:
-                exclude.add(int(value))
-            except (TypeError, ValueError):
-                continue
-        exclude.discard(inst_id)
+        exclude = self._excluded_topology_ids(inst_id, exclude_ids)
 
         seen = {inst_id}
         node_count = 1
@@ -1602,16 +1597,7 @@ class FalkorDBClient(GraphWriteMixin):
             for element in elements:
                 if isinstance(element, str):
                     continue
-                for node in getattr(element, "_nodes", []) or []:
-                    props = {key: value for key, value in node.properties.items() if key != "_id"}
-                    entity_map[node.id] = dict(_id=node.id, _label=node.labels[0], **props)
-                for relationship in getattr(element, "_edges", []) or []:
-                    props = {key: value for key, value in relationship.properties.items() if key != "_id"}
-                    edge_map[relationship.id] = dict(_id=relationship.id, _label=relationship.relation, **props)
-                    edge_map[relationship.id].update(
-                        src_inst_id=self._relationship_endpoint_id(relationship.src_node),
-                        dst_inst_id=self._relationship_endpoint_id(relationship.dest_node),
-                    )
+                self._add_topology_path(entity_map, edge_map, getattr(element, "_nodes", []) or [], getattr(element, "_edges", []) or [])
         edges = [edge for edge in edge_map.values() if edge.get("src_inst_id") != edge.get("dst_inst_id")]
         return edges, entity_map
 
@@ -1713,47 +1699,32 @@ class FalkorDBClient(GraphWriteMixin):
         """兼容 FalkorDB 不同驱动版本返回的关系端点类型。"""
         return endpoint.id if hasattr(endpoint, "id") else endpoint
 
+    def _add_topology_path(self, entities, edges, nodes, relationships):
+        for node in nodes:
+            props = {key: value for key, value in node.properties.items() if key != "_id"}
+            entities[node.id] = dict(_id=node.id, _label=node.labels[0], **props)
+        for relation in relationships:
+            props = {key: value for key, value in relation.properties.items() if key != "_id"}
+            edge = dict(_id=relation.id, _label=relation.relation, **props)
+            # UUID 保留为边属性，导航始终使用图连接端点。
+            edge.update(
+                src_inst_id=self._relationship_endpoint_id(relation.src_node),
+                dst_inst_id=self._relationship_endpoint_id(relation.dest_node),
+            )
+            edges[relation.id] = edge
+
+    def _topology_maps(self, rows):
+        entities, edges = {}, {}
+        for row in rows:
+            for element in row:
+                self._add_topology_path(entities, edges, getattr(element, "_nodes", []), getattr(element, "_edges", []))
+        return entities, edges
+
     def format_topo(self, start_id, objs, entity_is_src=True):
-        """格式化拓扑数据；导航优先使用图连接端点，边属性 UUID 供序列化/过滤。"""
-
-        # 修复 FalkorDB QueryResult 对象检查方式
-        all_results = objs.result_set
-
-        edge_map = {}
-        entity_map = {}
-
-        for obj in all_results:
-            for element in obj:
-                # 分离出路径中的点和线
-                nodes = getattr(element, "_nodes", [])  # 获取所有节点
-                relationships = getattr(element, "_edges", [])  # 获取所有节点
-                for node in nodes:
-                    props = {k: v for k, v in node.properties.items() if k != "_id"}
-                    entity_map[node.id] = dict(_id=node.id, _label=node.labels[0], **props)
-                for relationship in relationships:
-                    props = {k: v for k, v in relationship.properties.items() if k != "_id"}
-                    edge_map[relationship.id] = dict(
-                        _id=relationship.id,
-                        _label=relationship.relation,
-                        **props,
-                    )
-                    # 内部建树仍用图 ID；由连接端点合成，不依赖边属性上的数字端点
-                    edge_map[relationship.id].update(
-                        src_inst_id=self._relationship_endpoint_id(relationship.src_node),
-                        dst_inst_id=self._relationship_endpoint_id(relationship.dest_node),
-                    )
-
-        edges = list(edge_map.values())
-        # 去除自己指向自己的边
-        edges = [edge for edge in edges if edge["src_inst_id"] != edge["dst_inst_id"]]
-        entities = list(entity_map.values())
-
-        # 检查起始实体是否存在
-        if start_id not in entity_map:
+        entities, edges = self._topology_parts(objs.result_set, start_id)
+        if start_id not in entities:
             return {}
-
-        result = self.create_node(entity_map[start_id], edges, entities, entity_is_src)
-        return result
+        return self.create_node(entities[start_id], edges, list(entities.values()), entity_is_src)
 
     def create_node(self, entity, edges, entities, entity_is_src=True):
         """entity作为目标"""
@@ -1780,102 +1751,20 @@ class FalkorDBClient(GraphWriteMixin):
         return node
 
     def format_topo_lite(self, start_id, objs, entity_is_src=True, depth: int = 3, exclude_ids=None):
-        """格式化拓扑数据：限制层级并支持排除父节点集合"""
-
-        all_results = objs.result_set
-
-        exclude_id_set = set()
-        for value in exclude_ids or []:
-            try:
-                exclude_id_set.add(int(value))
-            except (TypeError, ValueError):
-                continue
-        exclude_id_set.discard(start_id)
-
-        edge_map = {}
-        entity_map = {}
-
-        for obj in all_results:
-            for element in obj:
-                nodes = getattr(element, "_nodes", [])
-                relationships = getattr(element, "_edges", [])
-                for node in nodes:
-                    props = {k: v for k, v in node.properties.items() if k != "_id"}
-                    entity_map[node.id] = dict(_id=node.id, _label=node.labels[0], **props)
-                for relationship in relationships:
-                    props = {k: v for k, v in relationship.properties.items() if k != "_id"}
-                    edge_map[relationship.id] = dict(
-                        _id=relationship.id,
-                        _label=relationship.relation,
-                        **props,
-                    )
-                    edge_map[relationship.id].update(
-                        src_inst_id=self._relationship_endpoint_id(relationship.src_node),
-                        dst_inst_id=self._relationship_endpoint_id(relationship.dest_node),
-                    )
-
-        edges = list(edge_map.values())
-        edges = [edge for edge in edges if edge.get("src_inst_id") != edge.get("dst_inst_id")]
-
-        if exclude_id_set:
-            for node_id in exclude_id_set:
-                entity_map.pop(node_id, None)
-            edges = [edge for edge in edges if edge.get("src_inst_id") not in exclude_id_set and edge.get("dst_inst_id") not in exclude_id_set]
-
-        entities = list(entity_map.values())
-        if start_id not in entity_map:
+        entities, edges = self._topology_parts(objs.result_set, start_id, exclude_ids)
+        if start_id not in entities:
             return {}
+        return self.create_node_lite(entities[start_id], edges, list(entities.values()), entity_is_src, level=1, max_depth=max(1, int(depth)))
 
-        return self.create_node_lite(
-            entity_map[start_id],
-            edges,
-            entities,
-            entity_is_src,
-            level=1,
-            max_depth=max(1, int(depth)),
-        )
-
-    def create_node_lite(
-        self,
-        entity,
-        edges,
-        entities,
-        entity_is_src=True,
-        level: int = 1,
-        max_depth: int = 3,
-    ):
-        node = {
+    @staticmethod
+    def _lite_node(entity):
+        return {
             "_id": entity.get("_id"),
             "inst_uuid": entity.get("inst_uuid"),
             "model_id": entity.get("model_id"),
             "inst_name": entity.get("inst_name") or entity.get("ip_addr") or str(entity.get("_id")),
             "children": [],
         }
-
-        if entity_is_src:
-            entity_key, child_entity_key = "src", "dst"
-        else:
-            entity_key, child_entity_key = "dst", "src"
-
-        if level >= max_depth:
-            node["has_more"] = any(edge.get(f"{entity_key}_inst_id") == entity.get("_id") for edge in edges)
-            return node
-
-        for edge in edges:
-            if edge.get(f"{entity_key}_inst_id") == entity.get("_id"):
-                child_entity = self.find_entity_by_id(edge.get(f"{child_entity_key}_inst_id"), entities)
-                if child_entity:
-                    child_node = self.create_node_lite(
-                        child_entity,
-                        edges,
-                        entities,
-                        entity_is_src,
-                        level=level + 1,
-                        max_depth=max_depth,
-                    )
-                    self._attach_association_fields(child_node, edge)
-                    node["children"].append(child_node)
-        return node
 
     @staticmethod
     def _attach_association_fields(child_node, edge):
@@ -1884,13 +1773,6 @@ class FalkorDBClient(GraphWriteMixin):
         asst_name = edge.get("asst_name")
         if asst_name not in (None, ""):
             child_node["asst_name"] = asst_name
-
-    def find_entity_by_id(self, entity_id, entities):
-        """根据ID找实体"""
-        for entity in entities:
-            if entity["_id"] == entity_id:
-                return entity
-        return None
 
     def entity_count(
         self,

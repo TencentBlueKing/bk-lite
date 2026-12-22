@@ -607,3 +607,22 @@ def test_conditional_delete_guards_identity_owner_and_heartbeat(records, deleted
     for field in ("model_id", "inst_uuid", "collect_task", "collect_time"):
         assert f"n.{field} = ${field}" in c.session.last_query
     assert "DETACH DELETE n RETURN deleted_id" in c.session.last_query
+
+
+def test_lite_topology_preserves_root_and_reports_only_visible_neighbors(monkeypatch):
+    monkeypatch.setattr("apps.cmdb.graph.neo4j.Path", FakePath)
+    nodes = [FakeNode(i, ["instance"], {"model_id": "host", "inst_name": f"h{i}"}) for i in range(1, 4)]
+    edges = [
+        FakeRel(i, "connects", {"src_inst_id": src, "dst_inst_id": dst, "asst_id": "a1", "model_asst_id": "conn"})
+        for i, (src, dst) in enumerate([(1, 2), (2, 2), (2, 3)])
+    ]
+    path = FakePath(nodes[0], edges, nodes[-1])
+    path.nodes = nodes
+    result = FakeRunResult([[path], [path]])
+    result.peek = lambda: result._records[0]
+
+    tree = _client().format_topo_lite(1, result, depth=2, exclude_ids=["1", "3", None, "bad"])
+
+    assert [node["_id"] for node in tree["children"]] == [2]
+    assert tree["children"][0]["has_more"] is False
+    assert tree["children"][0]["model_asst_id"] == "conn"

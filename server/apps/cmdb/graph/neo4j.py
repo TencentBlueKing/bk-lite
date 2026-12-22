@@ -9,6 +9,7 @@ from neo4j.graph import Path
 from apps.cmdb.constants.constants import INSTANCE, ModelConstraintKey
 from apps.cmdb.display_field import ExcludeFieldsCache
 from apps.cmdb.graph.format_type import FORMAT_TYPE_PARAMS, ParameterCollector, apply_node_alias, attr_values_equal, coerce_cloud_id_properties
+from apps.cmdb.graph.topology import GraphTopologyMixin
 from apps.cmdb.graph.validators import CQLValidator, group_property_maps
 from apps.cmdb.graph.writes import GraphWriteMixin, validate_instance_fields
 from apps.core.exceptions.base_app_exception import BaseAppException
@@ -17,7 +18,7 @@ from apps.core.logger import cmdb_logger as logger
 load_dotenv()
 
 
-class Neo4jClient(GraphWriteMixin):
+class Neo4jClient(GraphWriteMixin, GraphTopologyMixin):
     # 与 FalkorDBClient 对齐：全文检索权限条件走参数化 Cypher。
     ENABLE_PARAMETERIZATION = True
 
@@ -639,77 +640,35 @@ class Neo4jClient(GraphWriteMixin):
         keys = ["dev_id", "dev_name", "dev_model", "local_if", "peer_if", "peer_id", "peer_name", "peer_model", "rel_id"]
         return [{k: record[k] for k in keys} for record in objs]
 
+    @staticmethod
+    def _topology_maps(rows):
+        entities, edges = {}, {}
+        for row in rows:
+            for element in row:
+                if not isinstance(element, Path):
+                    continue
+                for node in element.nodes:
+                    entities[node.id] = dict(_id=node.id, _label=list(node.labels)[0], **node._properties)
+                for relationship in element.relationships:
+                    edges[relationship.id] = dict(_id=relationship.id, _label=relationship.type, **relationship._properties)
+        return entities, edges
+
     def format_topo_lite(self, start_id, objs, entity_is_src=True, depth: int = 3, exclude_ids=None):
         if objs.peek() is None:
             return {}
-
-        exclude_id_set = set()
-        for value in exclude_ids or []:
-            try:
-                exclude_id_set.add(int(value))
-            except (TypeError, ValueError):
-                continue
-        exclude_id_set.discard(start_id)
-
-        edge_map = {}
-        entity_map = {}
-        for obj in objs:
-            for element in obj:
-                if not isinstance(element, Path):
-                    continue
-                nodes = element.nodes
-                relationships = element.relationships
-                for node in nodes:
-                    entity_map[node.id] = dict(_id=node.id, _label=list(node.labels)[0], **node._properties)
-                for relationship in relationships:
-                    edge_map[relationship.id] = dict(_id=relationship.id, _label=relationship.type, **relationship._properties)
-
-        edges = list(edge_map.values())
-        edges = [edge for edge in edges if edge["src_inst_id"] != edge["dst_inst_id"]]
-        if exclude_id_set:
-            for node_id in exclude_id_set:
-                entity_map.pop(node_id, None)
-            edges = [edge for edge in edges if edge["src_inst_id"] not in exclude_id_set and edge["dst_inst_id"] not in exclude_id_set]
-        entities = list(entity_map.values())
-        if start_id not in entity_map:
+        entities, edges = self._topology_parts(objs, start_id, exclude_ids)
+        if start_id not in entities:
             return {}
+        return self.create_node_lite(entities[start_id], edges, list(entities.values()), entity_is_src, level=1, max_depth=depth)
 
-        return self.create_node_lite(entity_map[start_id], edges, entities, entity_is_src, level=1, max_depth=depth)
+    @staticmethod
+    def _lite_node(entity):
+        return {"_id": entity["_id"], "model_id": entity["model_id"], "inst_name": entity["inst_name"], "children": []}
 
-    def create_node_lite(self, entity, edges, entities, entity_is_src=True, level: int = 1, max_depth: int = 3):
-        node = {
-            "_id": entity["_id"],
-            "model_id": entity["model_id"],
-            "inst_name": entity["inst_name"],
-            "children": [],
-        }
-
-        if entity_is_src:
-            entity_key, child_entity_key = "src", "dst"
-        else:
-            entity_key, child_entity_key = "dst", "src"
-
-        if level >= max_depth:
-            # 只在达到最大层级时返回 has_more，用于前端展示“+”
-            node["has_more"] = any(edge.get(f"{entity_key}_inst_id") == entity["_id"] for edge in edges)
-            return node
-
-        for edge in edges:
-            if edge.get(f"{entity_key}_inst_id") == entity["_id"]:
-                child_entity = self.find_entity_by_id(edge.get(f"{child_entity_key}_inst_id"), entities)
-                if child_entity:
-                    child_node = self.create_node_lite(
-                        child_entity,
-                        edges,
-                        entities,
-                        entity_is_src,
-                        level=level + 1,
-                        max_depth=max_depth,
-                    )
-                    child_node["model_asst_id"] = edge.get("model_asst_id")
-                    child_node["asst_id"] = edge.get("asst_id")
-                    node["children"].append(child_node)
-        return node
+    @staticmethod
+    def _attach_association_fields(child_node, edge):
+        child_node["model_asst_id"] = edge.get("model_asst_id")
+        child_node["asst_id"] = edge.get("asst_id")
 
     @staticmethod
     def get_topo_config() -> dict:
@@ -809,32 +768,10 @@ class Neo4jClient(GraphWriteMixin):
         return dict(src_result=self.format_topo(inst_id, src_objs, True), dst_result=self.format_topo(inst_id, dst_objs, False))
 
     def format_topo(self, start_id, objs, entity_is_src=True):
-        """格式化拓扑数据"""
-
         if objs.peek() is None:
             return {}
-
-        edge_map = {}
-        entity_map = {}
-        for obj in objs:
-            for element in obj:
-                if not isinstance(element, Path):
-                    continue
-                # 分离出路径中的点和线
-                nodes = element.nodes  # 获取所有节点
-                relationships = element.relationships  # 获取所有关系
-                for node in nodes:
-                    entity_map[node.id] = dict(_id=node.id, _label=list(node.labels)[0], **node._properties)
-                for relationship in relationships:
-                    edge_map[relationship.id] = dict(_id=relationship.id, _label=relationship.type, **relationship._properties)
-
-        edges = list(edge_map.values())
-        # 去除自己指向自己的边
-        edges = [edge for edge in edges if edge["src_inst_id"] != edge["dst_inst_id"]]
-        entities = list(entity_map.values())
-
-        result = self.create_node(entity_map[start_id], edges, entities, entity_is_src, level=1)
-        return result
+        entities, edges = self._topology_parts(objs, start_id)
+        return self.create_node(entities[start_id], edges, list(entities.values()), entity_is_src, level=1)
 
     def create_node(
         self,
@@ -875,13 +812,6 @@ class Neo4jClient(GraphWriteMixin):
         if level == 3:
             node["has_more"] = len(node["children"]) > 0
         return node
-
-    def find_entity_by_id(self, entity_id, entities):
-        """根据ID找实体"""
-        for entity in entities:
-            if entity["_id"] == entity_id:
-                return entity
-        return None
 
     @staticmethod
     def format_instance_permission_params(instance_permission_params: list, created: str = ""):
