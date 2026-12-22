@@ -4,9 +4,6 @@ from apps.core.constants import CONTAINER_NODE_TYPE
 from apps.core.logger import monitor_logger as logger
 from apps.monitor.models import MonitorInstance
 from apps.monitor.utils.dimension import parse_instance_id
-from apps.node_mgmt.models import CollectorConfiguration
-from apps.node_mgmt.services.sidecar import Sidecar
-from apps.node_mgmt.tasks.action_task import converge_collector_action_task_for_node
 
 
 class FlowEnvConfigService:
@@ -69,6 +66,8 @@ class FlowEnvConfigService:
 
     @classmethod
     def _get_region_receiver_base_configs(cls, *, cloud_region_id):
+        from apps.node_mgmt.models import CollectorConfiguration
+
         return list(
             CollectorConfiguration.objects.filter(
                 cloud_region_id=cloud_region_id,
@@ -95,6 +94,9 @@ class FlowEnvConfigService:
 
     @staticmethod
     def _queue_converge_for_config_nodes(config_obj, *, cloud_region_id):
+        from apps.node_mgmt.services.sidecar import Sidecar
+        from apps.node_mgmt.tasks.action_task import converge_collector_action_task_for_node
+
         nodes = config_obj.nodes.filter(
             cloud_region_id=cloud_region_id,
             node_type=CONTAINER_NODE_TYPE,

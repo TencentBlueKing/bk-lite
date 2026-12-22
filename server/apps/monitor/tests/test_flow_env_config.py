@@ -248,17 +248,14 @@ def test_refresh_collect_configs_queues_converge_for_updated_container_nodes(db,
     rebuilt_nodes = []
 
     from apps.monitor.services.flow_env_config import FlowEnvConfigService
-    import apps.monitor.services.flow_env_config as flow_env_config_module
 
     monkeypatch.setattr(
-        "apps.monitor.services.flow_env_config.Sidecar.create_default_config",
+        "apps.node_mgmt.services.sidecar.Sidecar.create_default_config",
         lambda node, node_types: rebuilt_nodes.append((node.id, list(node_types))),
     )
     monkeypatch.setattr(
-        flow_env_config_module,
-        "converge_collector_action_task_for_node",
-        types.SimpleNamespace(delay=lambda node_id: queued_nodes.append(node_id)),
-        raising=False,
+        "apps.node_mgmt.tasks.action_task.converge_collector_action_task_for_node.delay",
+        lambda node_id: queued_nodes.append(node_id),
     )
 
     refreshed = FlowEnvConfigService.refresh_collect_configs(cloud_region_id=cloud_region.id)
@@ -462,11 +459,11 @@ def test_refresh_collect_configs_continues_when_single_base_config_update_fails(
         lambda message, config_id: logged.append((message, config_id)),
     )
     monkeypatch.setattr(
-        "apps.monitor.services.flow_env_config.Sidecar.create_default_config",
+        "apps.node_mgmt.services.sidecar.Sidecar.create_default_config",
         lambda *args, **kwargs: None,
     )
     monkeypatch.setattr(
-        "apps.monitor.services.flow_env_config.converge_collector_action_task_for_node.delay",
+        "apps.node_mgmt.tasks.action_task.converge_collector_action_task_for_node.delay",
         lambda node_id: None,
     )
 

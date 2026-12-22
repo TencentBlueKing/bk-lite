@@ -450,3 +450,15 @@ def test_chain_status_rejects_more_than_200_ids():
     request.user = type("User", (), {"is_superuser": True})()
     with pytest.raises(ValidationAppException, match="200"):
         monitor_instance_view.MonitorInstanceViewSet().chain_status(request, "1")
+
+
+def test_existing_binding_requires_installed_node_provider(monkeypatch):
+    from django.apps import apps
+
+    instance = _instance(_object(), "existing")
+    _, parent = _node("existing")
+    _bind(instance, parent)
+    installed = apps.is_installed
+    monkeypatch.setattr(apps, "is_installed", lambda name: name != "apps.node_mgmt" and installed(name))
+    with pytest.raises(ValidationAppException, match="节点管理未安装"):
+        load_chain_statuses([instance])

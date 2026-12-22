@@ -674,10 +674,16 @@ def test_integration_inline_credential_is_not_logged(tenants, monkeypatch):
     assert "gateway-cred-sentinel-9f3a" not in rendered
 
 
-def test_api_tenant_cannot_save_integration_for_other_org_node(tenants, monkeypatch):
+@pytest.mark.parametrize("missing_provider", [False, True])
+def test_api_tenant_cannot_save_integration_for_other_org_node(tenants, monkeypatch, missing_provider):
     obj = _object("host")
     plugin = _plugin(obj)
-    node = _node(tenants.b.team.id)
+    node = _node(tenants.a.team.id if missing_provider else tenants.b.team.id)
+    if missing_provider:
+        from django.apps import apps
+
+        installed = apps.is_installed
+        monkeypatch.setattr(apps, "is_installed", lambda name: name != "apps.node_mgmt" and installed(name))
     called = {"value": False}
 
     def _create(data, actor_context=None):

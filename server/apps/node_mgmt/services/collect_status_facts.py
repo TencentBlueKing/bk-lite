@@ -1,15 +1,28 @@
+from collections import defaultdict
 from datetime import timedelta
 
 from django.utils import timezone as dj_timezone
 
 from apps.core.utils.time_util import format_rfc3339_utc
-from apps.node_mgmt.models import ChildConfig, Collector, CollectorConfiguration, Node, NodeCollectorInstallStatus
+from apps.node_mgmt.models import ChildConfig, Collector, CollectorConfiguration, Node, NodeCollectorConfiguration, NodeCollectorInstallStatus
 from apps.node_mgmt.services.node_status_filter import (
     ACTIVE_WINDOW_SECONDS,
     apply_display_collector_status,
     collector_name_matches,
     install_row_display_status,
 )
+
+
+def nodes_by_config_id(child_ids, base_ids):
+    """反查配置绑定的节点。子配置通过父配置关联，直接配置必须仍在库中。"""
+    parents = dict(ChildConfig.objects.filter(id__in=child_ids).values_list("id", "collector_config_id"))
+    for config_id in CollectorConfiguration.objects.filter(id__in=base_ids).values_list("id", flat=True):
+        parents[config_id] = config_id
+    by_parent = defaultdict(set)
+    bindings = NodeCollectorConfiguration.objects.filter(collector_config_id__in=set(parents.values()))
+    for config_id, node_id in bindings.values_list("collector_config_id", "node_id"):
+        by_parent[config_id].add(node_id)
+    return {key: by_parent[parent] for key, parent in parents.items() if parent}
 
 
 def get_config_updated_at_by_ids(ids):

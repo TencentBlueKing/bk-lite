@@ -6,6 +6,8 @@ import time
 from collections import defaultdict
 from datetime import datetime, timezone
 
+from django.apps import apps
+
 from apps.core.exceptions.base_app_exception import ValidationAppException
 from apps.core.logger import monitor_logger as logger
 from apps.monitor.models.collect_config import CollectConfig
@@ -15,8 +17,6 @@ from apps.monitor.services.generic_query import GenericQueryError
 from apps.monitor.services.generic_query_limits import INSTANCE_LIST_MAX
 from apps.monitor.services.vault_credential.errors import CLEARED_SYNC_ERRORS
 from apps.monitor.utils.instance import list_reporting_status
-from apps.node_mgmt.models.sidecar import ChildConfig, CollectorConfiguration, Node, NodeCollectorConfiguration
-from apps.node_mgmt.services.node_status_filter import ACTIVE_WINDOW_SECONDS, COLLECTOR_STATUS_NORMAL, apply_display_collector_status
 
 CHAIN_PROBLEM_TOO_MANY = "授权范围内实例超过 500 条，请先按名称或插件缩小范围"
 # 时序库总预算（秒）。到点按不可用降级，不拖住列表请求。
@@ -186,38 +186,30 @@ def _config_facts(instance_ids):
         if config.executor_node_removed:
             removed.add(config.monitor_instance_id)
             continue
-        if config.is_child:
-            child_ids.append(config.id)
-        else:
-            parent_ids.append(config.id)
+        (child_ids if config.is_child else parent_ids).append(config.id)
 
-    child_parent = {}
-    if child_ids:
-        for child_id, parent_id in ChildConfig.objects.filter(id__in=child_ids).values_list("id", "collector_config_id"):
-            child_parent[child_id] = parent_id
-    existing_parents = set(CollectorConfiguration.objects.filter(id__in=parent_ids).values_list("id", flat=True)) if parent_ids else set()
-    collector_config_ids = set(child_parent.values()) | existing_parents
-    nodes_by_config = defaultdict(set)
-    if collector_config_ids:
-        for config_id, node_id in NodeCollectorConfiguration.objects.filter(collector_config_id__in=collector_config_ids).values_list(
-            "collector_config_id", "node_id"
-        ):
-            nodes_by_config[config_id].add(node_id)
+    bindings = {}
+    if child_ids or parent_ids:
+        if not apps.is_installed("apps.node_mgmt"):
+            raise ValidationAppException("节点管理未安装，无法查询采集配置")
+        from apps.node_mgmt.services.collect_status_facts import nodes_by_config_id
 
+        bindings = nodes_by_config_id(child_ids, parent_ids)
     for config in configs:
         if config.executor_node_removed:
             continue
-        if config.is_child:
-            parent_id = child_parent.get(config.id)
-        else:
-            parent_id = config.id if config.id in existing_parents else None
-        node_ids = nodes_by_config.get(parent_id, set()) if parent_id else set()
-        if parent_id is None or not node_ids:
+        node_ids = bindings.get(config.id)
+        if not node_ids:
             missing.add(config.monitor_instance_id)
             continue
         node_ids_by_instance[config.monitor_instance_id].update(node_ids)
 
-    nodes = list(Node.objects.filter(id__in=_flat(node_ids_by_instance)).only("id", "updated_at", "status")) if node_ids_by_instance else []
+    nodes = []
+    if node_ids_by_instance:
+        from apps.node_mgmt.models.sidecar import Node
+
+        node_ids = set().union(*node_ids_by_instance.values())
+        nodes = list(Node.objects.filter(id__in=node_ids).only("id", "updated_at", "status"))
     nodes_by_id = {node.id: node for node in nodes}
     collector_names = _collector_names(nodes)
     node_lost = set()
@@ -261,6 +253,8 @@ def _remember_credential(credential, config):
 
 
 def _node_alive(node, now):
+    from apps.node_mgmt.services.node_status_filter import ACTIVE_WINDOW_SECONDS
+
     updated_at = node.updated_at
     if updated_at is None:
         return False
@@ -270,6 +264,8 @@ def _node_alive(node, now):
 
 
 def _telegraf_abnormal_code(status, collector_names):
+    from apps.node_mgmt.services.node_status_filter import COLLECTOR_STATUS_NORMAL, apply_display_collector_status
+
     collectors = status.get("collectors") if isinstance(status, dict) else None
     if not isinstance(collectors, list):
         return None
@@ -321,13 +317,6 @@ def _object_ids(instances):
             continue
         seen.add(object_id)
         found.append(object_id)
-    return found
-
-
-def _flat(node_ids_by_instance):
-    found = set()
-    for node_ids in node_ids_by_instance.values():
-        found.update(node_ids)
     return found
 
 

@@ -46,6 +46,8 @@ from django.apps import apps
 from django.urls import get_resolver
 
 sys.modules['apps.' + sys.argv[1]] = None
+if 'node_mgmt' not in sys.argv[3].split(','):
+    sys.modules['apps.node_mgmt'] = None
 django.setup()
 assert apps.is_installed('apps.module_link')
 assert not apps.is_installed('apps.' + sys.argv[1])
@@ -58,6 +60,6 @@ if sys.argv[2] == 'monitor':
     InstanceConfigService._backfill_cmdb_monitor_ids([{'instance_id': 'm1', 'cmdb_id': 'old-reference'}])
     assert 'apps.module_link.services.backfill' not in sys.modules
 """
-    for product, missing, installed in (("monitor", "cmdb", "monitor,node_mgmt"), ("cmdb", "monitor", "cmdb")):
+    for product, missing, installed in (("monitor", "cmdb", "monitor,node_mgmt"), ("monitor", "cmdb", "monitor"), ("cmdb", "monitor", "cmdb")):
         env = dict(os.environ, INSTALL_APPS=installed, DJANGO_SETTINGS_MODULE="settings", DB_ENGINE="sqlite", DB_NAME=":memory:")
-        subprocess.run([sys.executable, "-c", probe, missing, product], cwd=APP_ROOT.parents[1], env=env, check=True, timeout=60)
+        subprocess.run([sys.executable, "-c", probe, missing, product, installed], cwd=APP_ROOT.parents[1], env=env, check=True, timeout=60)

@@ -27,7 +27,6 @@ from apps.monitor.services.chain_status import (
 )
 from apps.monitor.services.notice_state import NEXT_CHECK_ALERT_CENTER, NEXT_CHECK_CHANNEL, notice_result_for_alert
 from apps.monitor.utils.dimension import normalize_instance_identity, parse_instance_id
-from apps.node_mgmt.models.sidecar import Node
 
 DATA_CACHE_SECONDS = 300
 MAX_IDENTITY_PLUGINS = 10
@@ -495,11 +494,7 @@ def _configured_plugins(instance):
 
 def _bound_nodes(instance):
     facts = _config_facts([instance.id])
-    node_ids = facts["node_ids"].get(instance.id) or []
-    if not node_ids:
-        return []
-    nodes = {node.id: node for node in Node.objects.filter(id__in=node_ids).only("id", "name", "ip", "cloud_region_id")}
-    return [nodes[node_id] for node_id in node_ids if node_id in nodes]
+    return _nodes_in_order(facts["node_ids"].get(instance.id), with_status=False)
 
 
 def _identity_aliases(instance_id):
@@ -696,10 +691,13 @@ def _nodes_with_worst_code(nodes):
     return [node for node in nodes if codes.get(node.id) == worst]
 
 
-def _nodes_in_order(node_ids):
+def _nodes_in_order(node_ids, *, with_status=True):
     if not node_ids:
         return []
-    found = {node.id: node for node in Node.objects.filter(id__in=node_ids).only("id", "name", "ip", "cloud_region_id", "updated_at", "status")}
+    from apps.node_mgmt.models.sidecar import Node
+
+    fields = ("updated_at", "status") if with_status else ()
+    found = {node.id: node for node in Node.objects.filter(id__in=node_ids).only("id", "name", "ip", "cloud_region_id", *fields)}
     return [found[node_id] for node_id in node_ids if node_id in found]
 
 

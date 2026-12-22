@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 
+from django.apps import apps
 from django.db.models import Count, Q
 from django.utils import timezone
 
@@ -27,7 +28,6 @@ from apps.monitor.services.manual_collect import ManualCollectService
 from apps.monitor.services.metrics import Metrics, MetricsQueryBudgetExceeded
 from apps.monitor.services.monitor_instance_removal import MonitorInstanceRemovalService
 from apps.monitor.services.node_mgmt import InstanceConfigService
-from apps.node_mgmt.models import NodeOrganization
 
 METRIC_RANGE_WINDOW = timedelta(hours=6)
 
@@ -485,6 +485,10 @@ def create_integration(
                 node_ids.append(str(node_id))
     if not node_ids:
         return _rejected("实例缺少节点")
+    if not apps.is_installed("apps.node_mgmt"):
+        return _rejected("节点不存在")
+    from apps.node_mgmt.models import NodeOrganization
+
     owned = set(NodeOrganization.objects.filter(organization__in=actor["data_team_ids"], node_id__in=node_ids).values_list("node_id", flat=True))
     if set(node_ids) - owned:
         return _rejected("节点不存在")
