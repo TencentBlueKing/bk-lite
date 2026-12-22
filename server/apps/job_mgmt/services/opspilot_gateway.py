@@ -31,7 +31,6 @@ from apps.job_mgmt.services.param_crypto import MASKED_DEFAULT, ParamCrypto
 from apps.job_mgmt.services.target_list_v2 import query_target_list_v2
 from apps.job_mgmt.services.target_vault import credential_actor
 from apps.job_mgmt.utils.team_authz import is_team_authorized
-from apps.node_mgmt.utils.s3 import upload_file_to_s3
 from apps.rpc.jetstream import JetStreamService
 from apps.rpc.job_opspilot import (
     ACTION_DESCRIBE_SCRIPT,
@@ -46,6 +45,7 @@ from apps.rpc.job_opspilot import (
     is_job_file_key,
     verify_opspilot_job_request,
 )
+from apps.rpc.object_store import upload_file_to_s3
 
 ALLOWED_SCRIPT_TYPES = ("shell", "python", "powershell", "bat")
 SCRIPT_OS = {

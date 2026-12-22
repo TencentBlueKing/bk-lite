@@ -92,7 +92,7 @@ def test_cleanup_runtime_chain_reuses_connection_and_preserves_remote_failures(m
         async def close(self):
             self.close_count += 1
 
-    monkeypatch.setattr("apps.node_mgmt.utils.s3.JetStreamService", FakeJetStreamService)
+    monkeypatch.setattr("apps.rpc.object_store.JetStreamService", FakeJetStreamService)
 
     cleanup_expired_distribution_files_task()
 
@@ -125,7 +125,7 @@ def test_cleanup_retry_converges_after_remote_success_and_database_failure(monke
         async def close(self):
             pass
 
-    monkeypatch.setattr("apps.node_mgmt.utils.s3.JetStreamService", FakeJetStreamService)
+    monkeypatch.setattr("apps.rpc.object_store.JetStreamService", FakeJetStreamService)
 
     with patch("django.db.models.query.QuerySet.delete", side_effect=RuntimeError("database unavailable")):
         cleanup_expired_distribution_files_task()

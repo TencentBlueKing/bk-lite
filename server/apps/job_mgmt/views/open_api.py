@@ -17,7 +17,7 @@ from apps.job_mgmt.nats_api import job_detail_query, job_list, job_script_execut
 from apps.job_mgmt.utils.i18n import job_message
 from apps.job_mgmt.utils.team_authz import is_team_authorized
 from apps.job_mgmt.views.mixins import TeamResolveMixin
-from apps.node_mgmt.utils.s3 import delete_s3_file, upload_file_to_s3
+from apps.rpc.object_store import delete_s3_file, upload_file_to_s3
 
 # 文件过期天数：默认值与上下限
 DEFAULT_EXPIRE_DAYS = 7

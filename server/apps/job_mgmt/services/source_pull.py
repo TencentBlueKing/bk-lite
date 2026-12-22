@@ -31,7 +31,7 @@ from apps.job_mgmt.services.source_target_file import (
     windows_step,
 )
 from apps.job_mgmt.utils.team_authz import normalize_team
-from apps.node_mgmt.utils.s3 import delete_s3_files, jetstream_connection, upload_file_to_s3
+from apps.rpc.object_store import delete_s3_files, jetstream_connection, upload_file_to_s3
 
 
 class JobByteLimit(SourceFileError):

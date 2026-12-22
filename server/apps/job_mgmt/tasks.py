@@ -37,7 +37,7 @@ from apps.job_mgmt.services.scheduled_task_service import ScheduledTaskService  
 from apps.job_mgmt.services.target_vault import uses_vault_targets
 from apps.job_mgmt.services.template_revision import current_playbook_execution_label
 from apps.job_mgmt.utils.callback_signer import get_signed_headers
-from apps.node_mgmt.utils.s3 import delete_s3_files
+from apps.rpc.object_store import delete_s3_files
 
 
 @shared_task(max_retries=0, queue=JOB_CELERY_QUEUE)
