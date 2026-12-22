@@ -15,10 +15,6 @@ vi.mock('@ant-design/icons', () => ({
   MobileOutlined: () => <span>mob</span>,
 }));
 
-vi.mock('@/app/apm/components/home/sparkline', () => ({
-  default: ({ data }: { data: number[] }) => <div data-testid="sparkline">{data.join(',')}</div>,
-}));
-
 import DeviceMixCell from '@/app/rum/views/ui/device-mix-cell';
 import DistributionBar from '@/app/rum/views/ui/distribution-bar';
 import MomCell from '@/app/rum/views/ui/mom-cell';
@@ -37,8 +33,10 @@ describe('rum views cells', () => {
   });
 
   it('MomCell renders sparkline for positive values', () => {
-    render(<MomCell mom={{ hasDelta: true, viewsDeltaPct: 12, spark: [1, 2, 3] }} />);
-    expect(screen.getByTestId('sparkline').textContent).toBe('1,2,3');
+    const { container } = render(<MomCell mom={{ hasDelta: true, viewsDeltaPct: 12, spark: [1, 2, 3] }} />);
+    expect(container.querySelector('svg')?.getAttribute('viewBox')).toBe('0 0 56 14');
+    expect(container.querySelector('path[stroke]')?.getAttribute('d')).toBe('M 1 13 L 28 7 L 55 1');
+    expect(screen.getByText('+2')).toBeTruthy();
   });
 
   it('DistributionBar shows empty state', () => {

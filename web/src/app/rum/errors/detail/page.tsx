@@ -26,7 +26,7 @@ import PipelineDegradedBanner from '@/app/rum/components/pipeline-degraded';
 import RumBackButton, { RumDetailTitle } from '@/app/rum/components/rum-back-button';
 import { RumMetricGrid } from '@/app/rum/components/rum-metric-card';
 import { RumErrorDetailSkeleton } from '@/app/rum/components/rum-skeleton';
-import Sparkline from '@/app/apm/components/home/sparkline';
+import Sparkline from '@/components/sparkline';
 import { toneSemanticPalette, type CwvTone } from '@/app/rum/lib/cwv';
 import SemanticBadge from '@/components/semantic-badge';
 import { degradationReason } from '@/app/rum/lib/degradation';

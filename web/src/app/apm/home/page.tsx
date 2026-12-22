@@ -23,7 +23,7 @@ import SectionCard, {
   SectionEmpty,
   StatusPill,
 } from '@/app/apm/components/home/section-card';
-import Sparkline, { toSparklineData } from '@/app/apm/components/home/sparkline';
+import Sparkline from '@/components/sparkline';
 import Top5BarChart, {
   errorRateBarColor,
   formatTopErrorSubValue,
@@ -36,6 +36,7 @@ import {
   formatPercentage,
   formatRelativeTime,
   formatThroughput,
+  toSparklineData,
 } from '@/app/apm/components/metric-format';
 import { sloRetentionLabel } from '@/app/apm/components/slo-reason';
 import type {

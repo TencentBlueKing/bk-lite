@@ -9,7 +9,7 @@ import useApmApi from '@/app/apm/api';
 import ApmPageBreadcrumb from '@/app/apm/components/apm-page-breadcrumb';
 import ApmRouteShell, { ApmSurface } from '@/app/apm/components/apm-route-shell';
 import CatalogState, { catalogErrorKind, type CatalogStateKind } from '@/app/apm/components/catalog-state';
-import Sparkline, { toSparklineData } from '@/app/apm/components/home/sparkline';
+import Sparkline from '@/components/sparkline';
 import {
   aggregateApplicationRedSeries,
   formatErrorRate,
@@ -19,6 +19,7 @@ import {
   formatThroughput,
   isErrorRateDanger,
   type ApplicationRedSeriesPoint,
+  toSparklineData,
 } from '@/app/apm/components/metric-format';
 import {
   countActiveAlerts,

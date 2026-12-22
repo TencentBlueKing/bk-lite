@@ -35,7 +35,7 @@ import RumRangeSegmented from '@/app/rum/components/rum-range-segmented';
 import RumRefreshButton from '@/app/rum/components/rum-refresh-button';
 import { RumKpiSkeleton, RumTableSkeleton, rumSkeletonColumns } from '@/app/rum/components/rum-skeleton';
 import PipelineDegradedBanner from '@/app/rum/components/pipeline-degraded';
-import Sparkline from '@/app/apm/components/home/sparkline';
+import Sparkline from '@/components/sparkline';
 import {
   appExperienceTone,
   CWV_THRESHOLDS,
