@@ -15,6 +15,25 @@ from apps.core.logger import operation_analysis_logger as logger
 from apps.module_link.dashboard_canvas import DashboardCanvas
 from apps.module_link.dashboard_canvas import canvas_entries as _canvas_entries
 from apps.module_link.dashboard_canvas import empty_param_value as _empty_param_value
+from apps.module_link.dashboard_intent import (
+    _CHART_ALIASES,
+    _EDIT_RE,
+    _REMOVE_RE,
+    _chart_type_from_text,
+    compact_text,
+    user_utterance,
+)
+from apps.module_link.dashboard_intent import classify_dashboard_request as classify_dashboard_request
+from apps.module_link.dashboard_intent import is_datasource_catalog_question as is_datasource_catalog_question
+from apps.module_link.dashboard_intent import is_widget_removal as is_widget_removal
+from apps.module_link.dashboard_origin import (
+    DATE_RANGE_ASK_CHOICES,
+    TIME_RANGE_ASK_CHOICES,
+    origin_decision,
+)
+from apps.module_link.dashboard_origin import specified_origin_matches as specified_origin_matches
+from apps.module_link.dashboard_origin import utterance_selects_source as utterance_selects_source
+from apps.module_link.dashboard_origin import utterance_supplies_origin as utterance_supplies_origin
 
 _CAPABILITY_PATH = Path(__file__).with_name("dashboard_widget_capabilities.json")
 
@@ -696,32 +715,7 @@ _DEFAULT_ICON_KEY = "cc-default"
 _ICON_CATALOG: list[dict] | None = None
 _OPTION_CHOICE_LIMIT = 30
 
-# 页面时间下拉里的固定预设。value 是分钟。自定义的选项值是 0，真正存盘是起止时间，不能当成可写入的范围。
-# 来源：web/src/constants/shared.ts useTimeRangeList，且页面展示标签会丢掉 value 0。
-TIME_RANGE_ASK_CHOICES = [
-    {"label": "最近15分钟", "value": 15},
-    {"label": "最近30分钟", "value": 30},
-    {"label": "最近1小时", "value": 60},
-    {"label": "最近6小时", "value": 360},
-    {"label": "最近12小时", "value": 720},
-    {"label": "最近1天", "value": 1440},
-    {"label": "最近7天", "value": 10080},
-    {"label": "最近30天", "value": 43200},
-]
 
-# 页面日期范围预设。存盘是 {rangeType}。custom 还要 startDate 和 endDate，不列进可直接写入的选项。
-# 来源：web/src/app/ops-analysis/types/dateRange.ts 与 locales/zh.json dateRange。
-DATE_RANGE_ASK_CHOICES = [
-    {"label": "今天", "value": {"rangeType": "today"}},
-    {"label": "昨天", "value": {"rangeType": "yesterday"}},
-    {"label": "本周", "value": {"rangeType": "this_week"}},
-    {"label": "上周", "value": {"rangeType": "last_week"}},
-    {"label": "本月", "value": {"rangeType": "this_month"}},
-    {"label": "上月", "value": {"rangeType": "last_month"}},
-    {"label": "最近7天", "value": {"rangeType": "last_7_days"}},
-    {"label": "最近30天", "value": {"rangeType": "last_30_days"}},
-    {"label": "最近90天", "value": {"rangeType": "last_90_days"}},
-]
 _LOCAL_OPTION_MODULES = {
     "monitor": "apps.monitor.nats.monitor",
     "cmdb": "apps.cmdb.nats.nats",
@@ -3403,194 +3397,7 @@ _WIDGET_COUNT_RE = re.compile(
     r"(?<!第)(?:(?P<add>加|再加|新增|增加|添加)\s*)?(?P<num>\d+|[一二两三四五六七八九十])\s*[个张幅]"
     r"(?:\s*(?P<widget>折线|柱状|饼|雷达|排行|表格|图表|组件|卡片|图|表))?"
 )
-_EXPLICIT_SOURCE_ID_RE = re.compile(r"(?:数据源|编号|(?<![A-Za-z])id(?![A-Za-z]))\s*[:：]?\s*(\d+)", re.I)
 _CANVAS_BASELINE_TTL = 12 * 60 * 60
-_SQL_MARK_RE = re.compile(r"select\s+.+?\sfrom\s", re.I)
-_ORIGIN_LOCATION_RE = re.compile(
-    r"https?://|\b\d{1,3}(?:\.\d{1,3}){3}\b|(?<![\w])[\w.-]+:\d{2,5}(?![\w])|[A-Za-z][\w.-]*/[A-Za-z0-9_][\w./-]*",
-    re.I,
-)
-_BARE_PICK_RE = re.compile(r"^(?:[1-9]\d?|第[1-9]\d?个|第[一二三四五六七八九十]个|第一个|第二个|第三个)$")
-_ORDINAL_INDEX = {"一": 0, "二": 1, "三": 2, "四": 3, "五": 4, "六": 5, "七": 6, "八": 7, "九": 8, "十": 9}
-
-
-def _brief_labels(brief: dict) -> list[str]:
-    return [str(item).strip() for item in brief.get("namespaces") or [] if str(item).strip()]
-
-
-def _mentioned_brief_labels(text: str, briefs: list[dict]) -> set[str]:
-    found = set()
-    for brief in briefs:
-        for label in _brief_labels(brief):
-            if label and label in text:
-                found.add(label)
-    return {label for label in found if not any(label != other and label in other for other in found)}
-
-
-def _unique_briefs(rows: list[dict]) -> list[dict]:
-    seen = set()
-    unique = []
-    for row in rows:
-        source_id = row.get("id")
-        if source_id in seen:
-            continue
-        seen.add(source_id)
-        unique.append(row)
-    unique.sort(key=lambda item: item.get("id") or 0)
-    return unique
-
-
-def _explicit_source_ids(text: str) -> set[int]:
-    """「数据源 10」「编号 10」才是点名。原话里的日期和数量不算编号。"""
-    return {int(match.group(1)) for match in _EXPLICIT_SOURCE_ID_RE.finditer(str(text or ""))}
-
-
-def _names_in_text(rows: list[dict], utterance: str) -> list[dict]:
-    named = [row for row in rows if str(row.get("name") or "") and str(row["name"]) in utterance]
-    return [
-        row
-        for row in named
-        if not any(row is not other and str(row.get("name")) in str(other.get("name")) and str(other.get("name")) in utterance for other in named)
-    ]
-
-
-def utterance_supplies_origin(text: str) -> bool:
-    """原话里有网址、IP、主机端口或 SQL。单独的「字母/字母」不是地址，也不算接口。"""
-    raw = str(text or "")
-    if _SQL_MARK_RE.search(raw):
-        return True
-    for match in _ORIGIN_LOCATION_RE.finditer(raw):
-        token = match.group(0)
-        if "/" in token and token.count("/") == 1 and "_" not in token:
-            continue
-        return True
-    return False
-
-
-def specified_origin_matches(text: str, briefs: list[dict]) -> list[dict] | None:
-    """用户原话给出了能定位来源的内容时，返回对上的已有源。没有这种内容时返回 None，表示模糊场景。"""
-    utterance = str(text or "")
-    rows = [item for item in briefs if isinstance(item, dict) and item.get("id") is not None]
-    if not utterance.strip() or not rows:
-        return None
-    specified = False
-    found = []
-    apis = []
-    for row in rows:
-        api = str(row.get("rest_api") or "").strip()
-        if api and api in utterance:
-            apis.append(row)
-    labels = _mentioned_brief_labels(utterance, rows)
-    if apis and (labels or not any(_brief_labels(row) for row in apis)):
-        specified = True
-        if labels:
-            found.extend(row for row in apis if set(_brief_labels(row)) & labels)
-        else:
-            found.extend(apis)
-    elif apis:
-        specified = True
-        found.extend(apis)
-    paths = []
-    for row in rows:
-        query = str(row.get("query") or "").strip()
-        if query.startswith("/") and len(query) > 1 and query in utterance:
-            paths.append(row)
-    if paths:
-        specified = True
-        longest = max(len(str(row.get("query") or "").strip()) for row in paths)
-        found.extend(row for row in paths if len(str(row.get("query") or "").strip()) == longest)
-    sql_hits = []
-    if _SQL_MARK_RE.search(utterance):
-        specified = True
-        folded = " ".join(utterance.split())
-        for row in rows:
-            stored = " ".join(str(row.get("sql") or row.get("query") or "").split())
-            if stored.startswith("/"):
-                continue
-            if stored and stored in folded:
-                sql_hits.append(row)
-        found.extend(sql_hits)
-    if not sql_hits:
-        for row in rows:
-            address = str(row.get("address") or "").strip().rstrip("/")
-            if address and address in utterance:
-                specified = True
-                found.append(row)
-    index = str(utterance)
-    for row in rows:
-        stored_index = str(row.get("index") or "").strip()
-        if stored_index and stored_index in index and ("查询" in utterance or "{" in utterance):
-            specified = True
-            found.append(row)
-    if not specified:
-        names = _names_in_text(rows, utterance)
-        if not names:
-            return None
-        groups: dict[str, list[dict]] = {}
-        for row in names:
-            groups.setdefault(str(row["name"]), []).append(row)
-        if len(groups) > 1 and all(len(group) == 1 for group in groups.values()):
-            return None
-        found.extend(names)
-    return _unique_briefs(found)
-
-
-def _ordinal_index(text: str) -> int | None:
-    compact = "".join(str(text or "").split())
-    if not _BARE_PICK_RE.fullmatch(compact):
-        return None
-    if compact.isdigit():
-        return int(compact) - 1
-    digits = re.search(r"\d+", compact)
-    if digits:
-        return int(digits.group(0)) - 1
-    for name, index in _ORDINAL_INDEX.items():
-        if name in compact:
-            return index
-    return None
-
-
-def utterance_selects_source(text: str, candidates: list[dict]) -> dict | None:
-    """只有用户这一句对上编号、全名或「第一个」才算选定。"""
-    if not candidates:
-        return None
-    ordinal = _ordinal_index(text)
-    if ordinal is not None:
-        if 0 <= ordinal < len(candidates):
-            return candidates[ordinal]
-        return None
-    utterance = str(text or "")
-    by_name = _names_in_text(candidates, utterance)
-    explicit_ids = _explicit_source_ids(utterance)
-    by_id = []
-    for row in candidates:
-        try:
-            number = int(row.get("id"))
-        except (TypeError, ValueError):
-            continue
-        if number in explicit_ids:
-            by_id.append(row)
-    if len(by_name) == 1:
-        return by_name[0]
-    if len(by_id) == 1 and not by_name:
-        return by_id[0]
-    if len(by_name) == 1 and len(by_id) == 1 and by_name[0].get("id") == by_id[0].get("id"):
-        return by_name[0]
-    return None
-
-
-def origin_decision(context: str, current: str, briefs: list[dict]) -> dict:
-    matches = specified_origin_matches(context, briefs)
-    if matches is None:
-        return {"status": "vague", "matches": [], "selected": None}
-    if not matches:
-        return {"status": "open", "matches": [], "selected": None}
-    selected = utterance_selects_source(current, matches) or utterance_selects_source(context, matches)
-    if len(matches) == 1:
-        return {"status": "single", "matches": matches, "selected": matches[0]}
-    if selected is not None:
-        return {"status": "selected", "matches": matches, "selected": selected}
-    return {"status": "wait", "matches": matches, "selected": None}
 
 
 def requested_widget_count(text: str) -> int:
@@ -4049,9 +3856,7 @@ _PREFERRED_CHARTS = (
     "radar",
     "topologyMap",
 )
-_REMOVE_RE = re.compile(r"删除|去掉|移除")
 _REMOVE_NOISE = re.compile(r"去掉|删除|移除|不要了?|这个|那个|单值|组件|图表|卡片")
-_PAGE_MARKERS = ("以下是用户当前正在查看的页面快照", "<current_page>", "## 仪表盘编辑状态")
 _WIDGET_LINE_RE = re.compile(
     r"^- id=(?P<i>\S+)\s+name=(?P<name>.*?)\s+chart=(?P<chart>\S+)"
     r"(?:\s+nodeGraph=\S+)?"
@@ -4098,63 +3903,7 @@ def widget_specs() -> dict[str, dict]:
     return specs
 
 
-def compact_text(text: str) -> str:
-    return re.sub(r"[\s，。！？、,.!；;：:（）()]+", "", str(text or ""))
-
-
-def user_utterance(message: str) -> str:
-    text = str(message or "")
-    for marker in _PAGE_MARKERS:
-        index = text.find(marker)
-        if index >= 0:
-            text = text[:index]
-    text = text.strip()
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    if not lines:
-        return ""
-    return text
-
-
-def is_widget_removal(message: str) -> bool:
-    return bool(_REMOVE_RE.search(user_utterance(message)))
-
-
-_DEFERRED_RE = re.compile(r"字段|筛选|单位|小数|阈值|精度|换算|值映射")
-_UNSUPPORTED_RE = re.compile(r"分组|刷新周期|刷新间隔|另存|导出|网络拓扑|关联拓扑|场景组件|仪表盘改名|盘名")
-_BUILD_RE = re.compile(r"搭盘|搭一个|搭建|搞一个|帮我.*仪表盘|加一张|加个|再加|新建.*仪表盘|创建.*仪表盘")
-_DASHBOARD_CREATE_ACTION_RE = re.compile(r"搭建|创建|新建|新增|增加|生成|制作|配置|搞一个|做一个")
-_DASHBOARD_NOUN_RE = re.compile(r"仪表盘|看板|大屏")
-_EXTEND_ACTION_RE = re.compile(r"新增|增加|添加|加上|再加|补充")
-_ADD_ONE_RE = re.compile(r"加一个")
-_WIDGET_NOUN_RE = re.compile(r"图表|组件|卡片")
-_IMPLICIT_WIDGET_GOAL_RE = re.compile(
-    r"top\s*\d*|趋势|变化|走势|时间序列|分布|占比|比例|构成|明细|列表|清单|详情|" r"排行|排名|榜单|统计|计数|总数|数量|总量|概览|总览|概况|关系|依赖|拓扑",
-    re.I,
-)
-_BUILD_NEGATION_RE = re.compile(r"(?:不想|不要|无需|别).{0,6}(?:搭建|创建|新建|新增|增加|生成|制作|配置)")
-_SPLIT_RE = re.compile(r"加一张|加个|再加|搭一个|(?:新建|新增|增加|创建).*仪表盘")
-_EDIT_RE = re.compile(r"改成|改为|换成|调成|调整|改名|标题|布局|每行|一行|宽度|高度|并排|挪到|移到|交换|删除|去掉|移除")
 _REVISE_RE = _EDIT_RE
-_CHART_ALIASES = (
-    ("事件时间线", "eventTimeline"),
-    ("时间线", "eventTimeline"),
-    ("事件表格", "eventTable"),
-    ("卡片列表", "cardList"),
-    ("节点关系", "nodeGraph"),
-    ("关系拓扑", "topologyMap"),
-    ("柱状图", "bar"),
-    ("柱状", "bar"),
-    ("折线图", "line"),
-    ("折线", "line"),
-    ("饼图", "pie"),
-    ("雷达图", "radar"),
-    ("雷达", "radar"),
-    ("多值", "multiValue"),
-    ("单值", "single"),
-    ("排行", "topN"),
-    ("表格", "table"),
-    ("卡片", "cardList"),
-)
 _TITLE_RE = re.compile(r"把(?P<src>.+?)的?(?:标题|名字)(?:改成|改为|换成)(?P<dst>.+)")
 _DESC_RE = re.compile(r"把(?P<src>.+?)的说明(?:改成|改为|换成)(?P<dst>.+)")
 _CHART_RE = re.compile(r"把(?P<src>.+?)(?:改成|换成|改为)(?P<chart>事件时间线|时间线|事件表格|卡片列表|节点关系图|关系拓扑|柱状图|柱状|折线图|折线|饼图|雷达图|雷达|多值指标|多值|单值指标|单值|排行|TopN|表格|卡片)")
@@ -4163,57 +3912,6 @@ _SIDE_RE = re.compile(r"把(?P<a>.+?)和(?P<b>.+?)并排")
 _SWAP_RE = re.compile(r"交换(?P<a>.+?)和(?P<b>.+)")
 _WIDTH_ONE_RE = re.compile(r"把(?P<src>.+?)的?宽度(?:改成|改为|为|到)(?P<size>\d+)")
 _HEIGHT_ONE_RE = re.compile(r"把(?P<src>.+?)的?高度(?:改成|改为|为|到)(?P<size>\d+)")
-
-
-def _creates_new_dashboard(utterance: str) -> bool:
-    """「新增一个……仪表盘」是新建。盘名里的「概览」不算往当前盘追加组件。"""
-    if not (_DASHBOARD_CREATE_ACTION_RE.search(utterance) and _DASHBOARD_NOUN_RE.search(utterance)):
-        return False
-    if _WIDGET_NOUN_RE.search(utterance):
-        return False
-    if re.search(r"(?:当前|这个|现有|已有).{0,12}(?:仪表盘|看板|大屏)|(?:仪表盘|看板|大屏)(?:上|里|中)", utterance):
-        return False
-    return True
-
-
-_CATALOG_QUESTION_RE = re.compile(r"(?:有哪些|哪些|列出|罗列|都有什么|有什么|找一下|查一下).{0,40}数据源|" r"(?:能|可以|用于|用来).{0,24}数据源|" r"数据源(?:都)?有哪些(?!字段|参数|指标)")
-
-
-def is_datasource_catalog_question(message: str) -> bool:
-    """问有哪些数据源时只列目录。搭盘、改盘和问某个源的字段都不是目录咨询。"""
-    utterance = user_utterance(message)
-    if not utterance or classify_dashboard_request(utterance) != "none":
-        return False
-    if re.search(r"数据源的?(?:字段|参数|指标|返回)", utterance):
-        return False
-    return bool(_CATALOG_QUESTION_RE.search(utterance))
-
-
-def classify_dashboard_request(message: str) -> str:
-    """按用户这句话决定方案处理类型：revise、build、extend 或不支持的类型。"""
-    utterance = user_utterance(message)
-    compact = compact_text(utterance)
-    if not compact:
-        return "none"
-    if _creates_new_dashboard(utterance):
-        return "build"
-    implicit_widget = _WIDGET_NOUN_RE.search(utterance) or _IMPLICIT_WIDGET_GOAL_RE.search(utterance)
-    chart_request = bool(_chart_type_from_text(utterance))
-    if (_EXTEND_ACTION_RE.search(utterance) or _ADD_ONE_RE.search(utterance)) and (implicit_widget or chart_request):
-        return "extend"
-    editing = bool(_EDIT_RE.search(compact) or _REMOVE_RE.search(compact))
-    if _REMOVE_RE.search(compact) and _SPLIT_RE.search(utterance):
-        return "split"
-    if editing and _DEFERRED_RE.search(compact) and not _REMOVE_RE.search(compact):
-        return "deferred"
-    if editing and _UNSUPPORTED_RE.search(compact):
-        return "unsupported"
-    if editing:
-        return "revise"
-    semantic_build = _DASHBOARD_CREATE_ACTION_RE.search(utterance) and _DASHBOARD_NOUN_RE.search(utterance)
-    if _BUILD_RE.search(utterance) or (semantic_build and not _BUILD_NEGATION_RE.search(utterance)):
-        return "build"
-    return "none"
 
 
 def preserve_placed_widgets(layout: list[dict]) -> list[dict]:
@@ -4260,14 +3958,6 @@ def _one_widget(layout: list[dict], needle: str) -> tuple[dict | None, str]:
         return None, "没有找到要改的组件，请说出组件标题。"
     names = "、".join(str(item.get("name") or item.get("i")) for item in matched)
     return None, f"匹配到多个组件（{names}），请说出完整标题。"
-
-
-def _chart_type_from_text(text: str) -> str:
-    folded = str(text or "")
-    for label, chart_type in _CHART_ALIASES:
-        if label.lower() in folded.lower():
-            return chart_type
-    return ""
 
 
 def _small_positive_int(value: str) -> int | None:

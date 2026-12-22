@@ -14,6 +14,7 @@ from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field
 
 from apps.core.logger import opspilot_logger as logger
+from apps.module_link.dashboard_intent import is_datasource_catalog_question
 from apps.opspilot.metis.llm.agent.stage_timing import elapsed_ms, log_stage_timing, monotonic_ms
 from apps.opspilot.metis.llm.agent.tool_result_compaction import (
     compact_analyze_deployment_tool_content,
@@ -706,8 +707,6 @@ def ensure_dashboard_prepare_follows_search(
     """搭盘检索之后必须套用方案。目录咨询只检索，不改画布。"""
     if _DASHBOARD_SEARCH_TOOL not in available_names:
         return plan
-
-    from apps.operation_analysis.services.dashboard_proposal_service import is_datasource_catalog_question
 
     if is_datasource_catalog_question(user_message):
         steps = _without_tools(plan.steps, {_DASHBOARD_PREPARE_TOOL, _REQUEST_USER_CHOICE})
@@ -2169,8 +2168,6 @@ class ToolExecutionPlanner:
         source_plan = None
         canvas_edit = False
         if any(_tool_name(tool) == _DASHBOARD_PREPARE_TOOL for tool in tools):
-            from apps.operation_analysis.services.dashboard_proposal_service import is_datasource_catalog_question
-
             canvas_edit = not is_datasource_catalog_question(user_message)
         if (free_reply or conversation_followup) and not completed_steps and not failure and not canvas_edit:
             model_started = monotonic_ms()

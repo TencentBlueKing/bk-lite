@@ -16,6 +16,18 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
 from apps.core.logger import opspilot_logger as logger
+from apps.module_link.dashboard_intent import (
+    classify_dashboard_request,
+    is_datasource_catalog_question,
+    user_utterance,
+)
+from apps.module_link.dashboard_origin import (
+    DATE_RANGE_ASK_CHOICES,
+    TIME_RANGE_ASK_CHOICES,
+    is_origin_action,
+    origin_decision,
+    utterance_supplies_origin,
+)
 from apps.opspilot.metis.llm.tools.rpc_identity import resolve_rpc_user_info
 from apps.opspilot.services.skill_channel_tool_organization import OrganizationChoiceRequired
 from apps.rpc.base import AppClient, RpcClient
@@ -88,8 +100,6 @@ _CATALOG_EMPTY_HINT = "目录里没有符合这个问题的数据源。直接告
 
 
 def _search_miss_hint(utterance: str) -> str:
-    from apps.operation_analysis.services.dashboard_proposal_service import utterance_supplies_origin
-
     if utterance_supplies_origin(utterance):
         return (
             "这次没有检索到可出图的数据源。返回的不是完整目录。"
@@ -194,8 +204,6 @@ def _public_field(field) -> dict | None:
 
 def _fixed_range_items(param: dict) -> list[dict] | None:
     """数据源没写 staticItems 时，时间范围和日期范围仍把页面固定预设交给模型。"""
-    from apps.operation_analysis.services.dashboard_proposal_service import DATE_RANGE_ASK_CHOICES, TIME_RANGE_ASK_CHOICES
-
     if param.get("type") == "timeRange":
         return list(TIME_RANGE_ASK_CHOICES)
     if param.get("type") == "dateRange":
@@ -333,8 +341,6 @@ def _attach_organization_choices(payload: dict, caller: dict) -> None:
 
 
 def _search_choice_hint(utterance: str, candidates: list[dict]) -> str:
-    from apps.operation_analysis.services.dashboard_proposal_service import origin_decision
-
     decision = origin_decision(utterance or "", utterance or "", candidates)
     if decision["status"] == "wait":
         return "用户指定了来源，这些候选有多条对得上。先列出名称和 query，等用户选定。" "选定前不要调用 prepare_dashboard_proposal，不要写入画布。"
@@ -539,8 +545,6 @@ def _earlier_user_texts(config: RunnableConfig | None) -> list[str]:
 
 def _prior_dashboard_instruction(config: RunnableConfig | None) -> str:
     """当前这句话只是「1」这类选择时，回到上一句真正的搭盘要求。"""
-    from apps.operation_analysis.services.dashboard_proposal_service import classify_dashboard_request
-
     for text in reversed(_earlier_user_texts(config)):
         if classify_dashboard_request(text) != "none":
             return text
@@ -549,8 +553,6 @@ def _prior_dashboard_instruction(config: RunnableConfig | None) -> str:
 
 def _answer_context(config: RunnableConfig | None, current: str) -> str:
     """回答刚问的必填参数时，原话带上同一轮搭盘里从最近一条搭盘要求开始的用户句。"""
-    from apps.operation_analysis.services.dashboard_proposal_service import classify_dashboard_request
-
     earlier = [text for text in _earlier_user_texts(config) if text != current.strip()]
     if not earlier:
         return current
@@ -569,15 +571,15 @@ def _is_bare_choice(text: str) -> bool:
     return bool(_BARE_CHOICE_RE.fullmatch("".join(str(text or "").split())))
 
 
-def _dashboard_canvas(config: RunnableConfig | None) -> dict | None:
-    configurable = config.get("configurable") if isinstance(config, dict) else None
-    if not isinstance(configurable, dict):
-        return None
-    request = configurable.get("graph_request")
-    extra = getattr(request, "extra_config", None) if request is not None else None
+def _dashboard_extra(configurable: dict) -> dict:
+    extra = getattr(configurable.get("graph_request"), "extra_config", None)
     if not isinstance(extra, dict):
         extra = configurable.get("extra_config")
-    canvas = extra.get("dashboard_canvas") if isinstance(extra, dict) else None
+    return extra if isinstance(extra, dict) else {}
+
+
+def _dashboard_canvas(config: RunnableConfig | None) -> dict | None:
+    canvas = _dashboard_extra(_configurable(config)).get("dashboard_canvas")
     return canvas if isinstance(canvas, dict) else None
 
 
@@ -596,12 +598,7 @@ def _editing_dashboard_id(config: RunnableConfig | None) -> int | None:
     configurable = _configurable(config)
     raw = configurable.get("editing_dashboard_id")
     if raw in (None, ""):
-        request = configurable.get("graph_request")
-        extra = getattr(request, "extra_config", None) if request is not None else None
-        if not isinstance(extra, dict):
-            extra = configurable.get("extra_config")
-        if isinstance(extra, dict):
-            raw = extra.get("editing_dashboard_id")
+        raw = _dashboard_extra(configurable).get("editing_dashboard_id")
     if isinstance(raw, bool) or raw in (None, ""):
         return None
     if isinstance(raw, int):
@@ -616,17 +613,11 @@ def _edit_state_too_long(config: RunnableConfig | None) -> bool:
     configurable = _configurable(config)
     raw = configurable.get("edit_state_too_long")
     if raw is None:
-        request = configurable.get("graph_request")
-        extra = getattr(request, "extra_config", None) if request is not None else None
-        if not isinstance(extra, dict):
-            extra = configurable.get("extra_config")
-        if isinstance(extra, dict):
-            raw = extra.get("edit_state_too_long")
+        raw = _dashboard_extra(configurable).get("edit_state_too_long")
     return raw is True
 
 
 def _dashboard_instruction(config: RunnableConfig | None) -> str:
-    from apps.operation_analysis.services.dashboard_proposal_service import classify_dashboard_request
     from apps.opspilot.metis.llm.tools.search_terms import user_message_from_config
 
     current = user_message_from_config(config)
@@ -1043,7 +1034,6 @@ def search_data_sources(requirements: list[dict], config: RunnableConfig) -> dic
     caller = _caller(config)
     if isinstance(caller, ValueError):
         return _fail(str(caller))
-    from apps.operation_analysis.services.dashboard_proposal_service import is_datasource_catalog_question
     from apps.opspilot.metis.llm.tools.search_terms import user_message_from_config
 
     utterance = user_message_from_config(config)
@@ -1264,7 +1254,6 @@ def prepare_dashboard_proposal(
     caller = _caller(config)
     if isinstance(caller, ValueError):
         return _fail(str(caller))
-    from apps.operation_analysis.services.dashboard_proposal_service import is_datasource_catalog_question
     from apps.opspilot.metis.llm.tools.search_terms import user_message_from_config
 
     if is_datasource_catalog_question(user_message_from_config(config)):
@@ -1371,14 +1360,7 @@ def _origin_hint(result: dict) -> str:
 
 def current_origin_utterance(config: RunnableConfig | None) -> str:
     """当前轮的原始回复。规划前复放的上一句不能代替这一句。"""
-    from apps.operation_analysis.services.dashboard_proposal_service import user_utterance
-
-    configurable = _configurable(config)
-    request = configurable.get("graph_request")
-    extra = getattr(request, "extra_config", None) if request is not None else None
-    if not isinstance(extra, dict):
-        extra = configurable.get("extra_config")
-    raw = extra.get("choice_reply_text") if isinstance(extra, dict) else None
+    raw = _dashboard_extra(_configurable(config)).get("choice_reply_text")
     if isinstance(raw, str) and raw.strip():
         return user_utterance(raw).strip()
     from apps.opspilot.metis.llm.tools.search_terms import user_message_from_config
@@ -1440,10 +1422,8 @@ def origin_turn_plan_tools(step_tools: list[list[str]], action: str) -> list[lis
 
 def apply_dashboard_origin_turn(config: RunnableConfig | None) -> dict | None:
     """明确新增，或对已展示方案的纯确认，不依赖规划器再次点名本工具。"""
-    from apps.operation_analysis.services.dashboard_datasource_acquisition import _RESTATE_CREATE_RE, _explicit_create, _is_confirm
-
     text = current_origin_utterance(config)
-    if not (_is_confirm(text) or _explicit_create(text, None) or _RESTATE_CREATE_RE.fullmatch(text.strip())):
+    if not is_origin_action(text):
         return None
     cached = _cached_origin_turn(config, text)
     if cached is not None:

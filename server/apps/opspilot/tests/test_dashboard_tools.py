@@ -2401,3 +2401,23 @@ def test_origin_and_search_descriptions_keep_the_add_gate_and_vague_scene_apart(
     assert "模糊" in search_data_sources.description
     assert "不要调用 resolve_dashboard_data_origin" in search_data_sources.description
     assert "resolve_dashboard_data_origin" in search_data_sources.description
+
+
+def test_catalog_and_source_matching_without_operation_analysis_services(monkeypatch):
+    import sys
+
+    from apps.opspilot.metis.llm.agent.tool_execution_planner import ToolExecutionPlan, ensure_dashboard_prepare_follows_search
+    from apps.opspilot.metis.llm.tools import ops_analysis_dashboard as tools
+
+    for service in ("dashboard_proposal_service", "dashboard_datasource_acquisition"):
+        monkeypatch.setitem(sys.modules, f"apps.operation_analysis.services.{service}", None)
+    plan = ensure_dashboard_prepare_follows_search(
+        ToolExecutionPlan(),
+        {"search_data_sources", "prepare_dashboard_proposal"},
+        max_steps=3,
+        user_message="有哪些数据源？<current_page>新建仪表盘",
+    )
+    assert [step.tools for step in plan.steps] == [["search_data_sources"]]
+    config = {"configurable": {"extra_config": {"choice_reply_text": "暂时不要新增数据源"}}}
+    assert tools.apply_dashboard_origin_turn(config) is None
+    assert tools._fixed_range_items({"type": "timeRange"})[0]["value"] == 15

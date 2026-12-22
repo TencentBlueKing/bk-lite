@@ -17,8 +17,14 @@ from django.db import transaction
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from apps.core.logger import operation_analysis_logger as logger
+from apps.module_link.dashboard_intent import user_utterance
+# 旧版 OpsPilot 仍直接读取再次确认新建的匹配规则。
+from apps.module_link.dashboard_origin import _RESTATE_CREATE_RE as _RESTATE_CREATE_RE
+from apps.module_link.dashboard_origin import explicit_create as _explicit_create
+from apps.module_link.dashboard_origin import origin_decision, specified_origin_matches, utterance_selects_source, utterance_supplies_origin
+from apps.module_link.dashboard_origin import is_confirm as _is_confirm
 from apps.operation_analysis.constants.import_export import SENSITIVE_PLACEHOLDER, is_sensitive_field_name
-from apps.operation_analysis.services.dashboard_proposal_service import displayable_query, user_utterance, utterance_supplies_origin
+from apps.operation_analysis.services.dashboard_proposal_service import displayable_query
 
 _LEDGER_SALT = "operation_analysis.dashboard_data_origin.v1"
 _LEDGER_MAX_AGE = 12 * 60 * 60
@@ -59,10 +65,7 @@ _MISSING_ORDER = (
     "rest_api",
     "namespace",
 )
-_CONFIRM_RE = re.compile(r"^(确认(保存)?|好的?|可以|同意|保存|是|yes|ok|就按这个|按这个保存)[。.!！]?$", re.I)
 _CANCEL_RE = re.compile(r"^(取消|不用了|算了|不要(保存)?|先不要|否|不)[。.!！]?$")
-_DATASOURCE_OBJECT_RE = re.compile(r"(?:新增|新建|添加|另建|单独建|再建|建一条|建一个).{0,24}(?:数据源|连接)")
-_RESTATE_CREATE_RE = re.compile(r"^(?:另建一条|单独建(?:一条)?|单独新建|(?:仍然|还是|仍要|还要)?要?(?:单独|另)?(?:新建|新增|再建)(?:一条)?)[。.!！]?$")
 _ACCEPT_OFFER_RE = re.compile(
     r"^(?:是的?[，,])?(?:新增|新建|添加|要新增|同意新增|同意|需要新增|可以新增|要|是|好的?|可以|行|yes|ok)[。.!！]?$",
     re.I,
@@ -283,18 +286,6 @@ def _clear_stage(state) -> None:
     state["collected"] = {}
 
 
-def _explicit_create(text: str, state: dict | None = None) -> bool:
-    """新增的对象是数据源或连接。上一轮刚请用户再说明一次新建时，短回复也算。"""
-    raw = str(text or "")
-    if any(phrase in raw for phrase in ("不要新增", "不用新增", "不要新建", "不用新建", "不新建")):
-        return False
-    if _DATASOURCE_OBJECT_RE.search(raw):
-        return True
-    if state and state.get("phase") == "disclosed" and _RESTATE_CREATE_RE.fullmatch(raw.strip()):
-        return True
-    return False
-
-
 def _accepts_offer(text: str) -> bool:
     return bool(_ACCEPT_OFFER_RE.fullmatch(str(text or "").strip()))
 
@@ -393,8 +384,6 @@ def _model_origin_must_not_ask(text: str, state: dict, sources) -> bool:
     raw = str(text or "")
     if state.get("phase") in _PHASES or _explicit_create(raw, state) or utterance_supplies_origin(raw):
         return False
-    from apps.operation_analysis.services.dashboard_proposal_service import specified_origin_matches
-
     return specified_origin_matches(raw, [_origin_brief(source) for source in sources]) is None
 
 
@@ -402,8 +391,6 @@ def _chosen_reusable(text: str, reusable, state: dict | None = None):
     """明确要新建时，不把原话里的名称当成改选已有源。"""
     if not reusable or _explicit_create(text, state):
         return None
-    from apps.operation_analysis.services.dashboard_proposal_service import utterance_selects_source
-
     briefs = [_origin_brief(source) for _, source in reusable]
     selected = utterance_selects_source(text, briefs)
     if selected is not None:
@@ -420,8 +407,6 @@ def _when_several(text, grouped, sources, state, actor, team_id, secrets):
     """多条都能表达时先选定或直接配置。对上了但原话没圈中时仍让用户选，不说成没有。"""
     if not any(len(matches) > 1 for matches in grouped):
         return None, grouped
-    from apps.operation_analysis.services.dashboard_proposal_service import origin_decision
-
     decision = origin_decision(text, text, [_origin_brief(source) for source in sources])
     if decision["status"] in {"selected", "single"} and decision.get("selected"):
         selected_id = decision["selected"]["id"]
@@ -2246,10 +2231,6 @@ def _ordered(missing) -> list[str]:
 def _ask_message(missing) -> str:
     labels = [_MISSING_LABELS.get(item, item) for item in missing]
     return f"还缺{'、'.join(labels)}。不会猜测，也没有保存。"
-
-
-def _is_confirm(text: str) -> bool:
-    return bool(_CONFIRM_RE.fullmatch(text.strip()))
 
 
 def _is_cancel(text: str) -> bool:
