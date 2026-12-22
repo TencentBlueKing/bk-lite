@@ -54,35 +54,24 @@ from alibabacloud_vpc20160428.client import Client as Vpc20160428Client  # noqa
 from alibabacloud_waf_openapi20211001 import models as waf_openapi_20211001_models
 from alibabacloud_waf_openapi20211001.client import Client as WafOpenapi20211001Client
 from aliyunsdkcore import client
-from aliyunsdkcore.request import CommonRequest
 from aliyunsdkecs.request.v20140526 import (
     ApplyAutoSnapshotPolicyRequest,
     CancelAutoSnapshotPolicyRequest,
     CreateDiskRequest,
     CreateImageRequest,
     DeleteImageRequest,
-    DescribeAutoSnapshotPolicyExRequest,
     DescribeAvailableResourceRequest,
-    DescribeDisksRequest,
     DescribeImagesRequest,
     DescribeInstancesRequest,
-    DescribeInstanceTypeFamiliesRequest,
-    DescribeInstanceTypesRequest,
     DescribeInstanceVncUrlRequest,
-    DescribePriceRequest,
-    DescribeRegionsRequest,
     DescribeResourcesModificationRequest,
     DescribeSecurityGroupAttributeRequest,
-    DescribeSecurityGroupsRequest,
-    DescribeSnapshotsRequest,
-    DescribeZonesRequest,
     ListTagResourcesRequest,
     ModifyInstanceAttributeRequest,
     ResetDiskRequest,
     TagResourcesRequest,
     UntagResourcesRequest,
 )
-from aliyunsdknas.request.v20170626 import DescribeFileSystemsRequest
 from aliyunsdkslb.request.v20140515 import DescribeServerCertificatesRequest
 from aliyunsdkvpc.request.v20160428 import (
     CreateVSwitchRequest,
@@ -93,90 +82,20 @@ from aliyunsdkvpc.request.v20160428 import (
     DescribeVSwitchesRequest,
 )
 from common.cmp.cloud_apis.constant import CloudType
-from common.cmp.cloud_apis.resource_apis.cw_aliyun import RESOURCE_MAP
+from common.cmp.cloud_apis.resource_apis.cw_aliyun import (
+    RESOURCE_MAP,
+    Aliyun as _CloudAliyun,
+    add_required_params,
+    checkout_required_parameters,
+    set_optional_params,
+    set_required_params,
+)
 from common.cmp.cloud_apis.resource_apis.resource_format.common.base_format import get_format_method
-from common.cmp.utils import set_dir_size
+from common.cmp.utils import convert_param_to_list, set_dir_size
 from core.logger import logger, safe_exception_info
 from plugins.base_utils import COLLECTED_TAG_MAX_PAIRS, encode_collected_tag, utc_to_dts
 from six.moves import range
 from Tea.core import TeaCore
-
-
-def convert_param_to_list(param):
-    """
-    将传入的未定格式的参数转换成列表
-    Args:
-        param (all): 未确定类型参数
-
-    Returns:
-
-    """
-    if not param and param != 0:
-        return []
-    if not isinstance(param, (str, list, int)):
-        raise Exception("传入参数不为空时，类型仅支持str和list。请修改！")
-    return param if isinstance(param, list) else [param]
-
-
-def set_optional_params(request, list_param, kwargs):
-    """
-    设置request的非必选请求参数
-    :param request: 云接口对应请求实例
-    :param list_param: 需设置的请求参数
-    :param kwargs: 传入参数
-    :return:
-    """
-    for _, v in enumerate(list_param):
-        if v in kwargs:
-            if isinstance(kwargs[v], int):
-                getattr(request, "set_" + v)(int(kwargs[v]))
-            elif isinstance(kwargs[v], int):
-                getattr(request, "set_" + v)(int(kwargs[v]))
-            else:
-                getattr(request, "set_" + v)(kwargs[v])
-    return request
-
-
-def set_required_params(request, list_param, kwargs):
-    """
-    设置request的必选请求参数
-    :param request: 云接口对应请求实例
-    :param list_param: 需设置的请求参数
-    :param kwargs: 传入参数
-    :return:
-    """
-    for _, v in enumerate(list_param):
-        if isinstance(kwargs[v], int):
-            getattr(request, "set_" + v)(int(kwargs[v]))
-        elif isinstance(kwargs[v], int):
-            getattr(request, "set_" + v)(int(kwargs[v]))
-        else:
-            getattr(request, "set_" + v)(kwargs[v])
-    return request
-
-
-def add_required_params(request, params_dict):
-    """
-    通过add_query_param付费设置参数
-    :param request:
-    :param params_dict:  (dict): k是参数名，v是参数值
-    :return:
-    """
-    for k, v in params_dict.items():
-        request.add_query_param(k, v)
-    return request
-
-
-def checkout_required_parameters(required_list, kwargs):
-    """
-    检验必选的参数
-    :param required_list: 必选的参数list
-    :param kwargs: 参数集
-    :return:
-    """
-    for item in required_list:
-        if item not in kwargs:
-            raise TypeError("need param {}".format(item))
 
 
 _ALIYUN_TAG_NESTED_KEYS = ("Tag", "TagVO", "Tags", "TagSet")
@@ -452,39 +371,45 @@ class Aliyun(object):
     def _non_function(cls, *args, **kwargs):
         return {"result": True, "data": []}
 
-    # ***********************  common公用方法  ******************************************
-    def _get_result(self, request, flag=False):
-        """
-        发送云接口访问请求，并可获取返回值
-        :param request:
-        :param flag: 类型：Boolean。描述：为True时获取返回参数，为False时无返回参数。
-        :return:
-        """
-        request.set_accept_format("json")
-        if flag:
-            ali_request = self.client.do_action_with_exception(request)
-            ali_result = json.loads(ali_request)
-            return ali_result
-        else:
-            self.client.do_action_with_exception(request)
+    # 仅复用采集器已提供的查询，避免通过继承把云管理的其他操作暴露给动态分发。
+    # 方法绑定当前插件实例，仍使用这里的 client、分页、日志和错误处理。
+    # 请求与资源格式
+    _get_result = _CloudAliyun._get_result
+    _get_result_c = _CloudAliyun._get_result_c
+    _add_required_params = _CloudAliyun._add_required_params
+    _handle_list_request_with_next_token = _CloudAliyun._handle_list_request_with_next_token
+    _format_resource_result = _CloudAliyun._format_resource_result
+    _set_common_request_params = _CloudAliyun._set_common_request_params
 
-    def _add_required_params(self, request, params_dict):
-        """
-        通过add_query_param付费设置参数
-        :param request:
-        :param params_dict:  (dict): k是参数名，v是参数值
-        :return:
-        """
-        return add_required_params(request, params_dict)
+    # 地域、规格与计费
+    list_regions = _CloudAliyun.list_regions
+    list_zones = _CloudAliyun.list_zones
+    get_connection_result = _CloudAliyun.get_connection_result
+    get_spec_type = _CloudAliyun.get_spec_type
+    get_spec_list = _CloudAliyun.get_spec_list
+    list_instance_type_families = _CloudAliyun.list_instance_type_families
+    list_instance_types = _CloudAliyun.list_instance_types
+    get_available_specifications = _CloudAliyun.get_available_specifications
+    _set_price_params = _CloudAliyun._set_price_params
+    _set_realcost_params = _CloudAliyun._set_realcost_params
 
-    def _get_result_c(self, request, flag=False):
-        """CommonRequest类request，发送云接口访问请求，并可获取返回值"""
-        if flag:
-            ali_request = self.client.do_action(request)
-            ali_result = json.loads(ali_request)
-            return ali_result
-        else:
-            self.client.do_action(request)
+    # 镜像、快照与存储
+    _get_source_devices = _CloudAliyun._get_source_devices
+    list_images = _CloudAliyun.list_images
+    list_snapshots = _CloudAliyun.list_snapshots
+    list_auto_snapshot_policy = _CloudAliyun.list_auto_snapshot_policy
+    list_disks = _CloudAliyun.list_disks
+    list_file_system = _CloudAliyun.list_file_system
+    get_bucket_stat_metric_value = _CloudAliyun.get_bucket_stat_metric_value
+
+    # 网络与负载均衡
+    list_vpcs = _CloudAliyun.list_vpcs
+    list_subnets = _CloudAliyun.list_subnets
+    list_route_tables = _CloudAliyun.list_route_tables
+    list_security_groups = _CloudAliyun.list_security_groups
+    get_vserver_group = _CloudAliyun.get_vserver_group
+    list_rules = _CloudAliyun.list_rules
+    get_rule_attribute = _CloudAliyun.get_rule_attribute
 
     def _handle_list_request(self, resource, request):
         """
@@ -573,25 +498,6 @@ class Aliyun(object):
         data = self._format_resource_result(resource, ali_response)
         return {"result": True, "data": data}
 
-    def _handle_list_request_with_next_token(self, resource, request, **kwargs):
-        """
-        获取有分页的资源数据,根据NextToke获得下一页数据.
-        :return:
-        """
-        list_optional_params = kwargs["list_optional_params"]
-        key1, key2 = RESOURCE_MAP[resource]
-        request = set_optional_params(request, list_optional_params, kwargs)
-        ali_result = self._get_result(request, True)
-        ali_result_flag = ali_result
-        while ali_result_flag.get("NextToken", None):
-            kwargs["NextToken"] = ali_result_flag["NextToken"]
-            request = set_optional_params(request, list_optional_params, kwargs)
-            ali_result_flag = self.client.do_action_with_exception(request)
-            ali_result_flag = json.loads(ali_result_flag)
-            ali_result[key1][key2].extend(ali_result_flag[key1][key2])
-        data = self._format_resource_result(resource, ali_result)
-        return {"result": True, "data": data}
-
     def __handle_list_request_with_next_token_c(self, resource, request):
         """CommonRequest获取有分页的资源数据,根据NextToke获得下一页数据."""
         ali_result = self._get_result_c(request, True)
@@ -612,181 +518,6 @@ class Aliyun(object):
             ali_result_flag = ali_res
         data = self._format_resource_result(resource, ali_result)
         return {"result": True, "data": data}
-
-    def _format_resource_result(self, resource_type, data, **kwargs):
-        """
-        格式化获取到的资源结果
-        Args:
-            resource_type (str): 资源类型名 如 region
-            data (list or object): 待格式化的数据，
-
-        Returns:
-
-        """
-        key1, key2 = RESOURCE_MAP[resource_type]
-        data = data[key1][key2]
-        if not data:
-            return []
-        kwargs.update({"region_id": self.RegionId})
-        format_method = get_format_method(self.cloud_type, resource_type, **kwargs)
-        if isinstance(data, list):
-            return [format_method(i, **kwargs) for i in data if i]
-        return [format_method(data)]
-
-    def _set_price_params(self, **kwargs):
-        """
-        设置价格参数
-        :param kwargs:
-        :return:
-        """
-        request = DescribePriceRequest.DescribePriceRequest()
-        request.add_query_param("RegionId", self.RegionId)
-        if kwargs.get("Amount"):
-            request.set_Amount(kwargs["Amount"])
-        if kwargs.get("ImageId"):
-            request.set_ImageId(kwargs["ImageId"])
-        if kwargs.get("InstanceType"):
-            request.set_InstanceType(kwargs["InstanceType"])
-        if kwargs.get("ResourceType"):
-            request.set_ResourceType(kwargs["ResourceType"])
-        if kwargs.get("PriceUnit"):
-            request.set_PriceUnit(kwargs["PriceUnit"])
-        if kwargs.get("Period"):
-            request.set_Period(kwargs["Period"])
-        if kwargs.get("sys_category"):
-            request.set_SystemDiskCategory(kwargs["sys_category"])
-        if kwargs.get("sys_size"):
-            request.set_SystemDiskSize(kwargs["sys_size"])
-        if kwargs.get("datadisk"):
-            for index, i in enumerate(kwargs["datadisk"]):
-                if index < 4:
-                    getattr(request, "set_DataDisk" + str(index + 1) + "Category")(i["data_category"])
-                    getattr(request, "set_DataDisk" + str(index + 1) + "Size")(i["data_size"])
-        request.set_accept_format("json")
-        return request
-
-    def _get_source_devices(self, **kwargs):
-        """
-        查询一块或多块您已经创建的块存储
-        :param kwargs:
-        :return:
-        """
-        request = DescribeDisksRequest.DescribeDisksRequest()
-        return self._handle_list_request_with_page("disk", request)
-
-    #  ********************************主机管理**********************************
-    def list_regions(self, ids=None):
-        """
-        获取阿里云地域信息
-        : ids (list): id列表
-        :return:
-        """
-        request = DescribeRegionsRequest.DescribeRegionsRequest()
-        return self._handle_list_request("region", request)
-
-    def list_zones(self, ids=None, **kwargs):
-        """
-        获取阿里云可用区信息
-        :param ids: (list of str) id列表
-        :param kwargs:
-        :return:
-        """
-        request = DescribeZonesRequest.DescribeZonesRequest()
-        return self._handle_list_request("zone", request)
-
-    def get_connection_result(self):
-        """
-        根据能否获取地域信息判断是否连接成功
-        :return:
-        """
-        connection_result = self.list_regions()
-        return {"result": connection_result["result"]}
-
-    # TODO 和接口list_instance_type_families重复。暂时不清楚作用，后续确定用途后需要修改
-    def get_spec_type(self, **kwargs):
-        """
-        获取实例规格类型
-        :param kwargs:
-        :return:
-        """
-        request = DescribeInstanceTypeFamiliesRequest.DescribeInstanceTypeFamiliesRequest()
-        request.set_accept_format("json")
-        ali_response = self.client.do_action_with_exception(request)
-        ali_result = json.loads(ali_response)
-        return_data = []
-        type_list = []
-        for i in ali_result["InstanceTypeFamilies"]["InstanceTypeFamily"]:
-            if i["InstanceTypeFamilyId"] not in type_list:
-                return_data.append({"id": i["InstanceTypeFamilyId"], "name": i["InstanceTypeFamilyId"]})
-                type_list.append(i["InstanceTypeFamilyId"])
-        return {"result": True, "data": return_data}
-
-    # TODO 和接口list_instance_types重复 后续确认作用后修改
-    def get_spec_list(self, **kwargs):
-        """
-        获取实例规格列表
-        :param kwargs:
-        :return:
-        """
-        request = DescribeInstanceTypesRequest.DescribeInstanceTypesRequest()
-        request.set_InstanceTypeFamily(kwargs["spec"])
-        request.set_accept_format("json")
-        ali_response = self.client.do_action_with_exception(request)
-        ali_result = json.loads(ali_response)
-        res_data = []
-        for i in ali_result["InstanceTypes"]["InstanceType"]:
-            i["id"] = i["text"] = i["InstanceTypeId"]
-            i["InstanceType"] = i["id"]
-            i["CPU"] = i["CpuCoreCount"]
-            i["Memory"] = i["MemorySize"]
-            res_data.append(i)
-        return {"result": True, "data": res_data}
-
-    def list_instance_type_families(self, ids=None, **kwargs):
-        """
-        查询云服务器ECS提供的实例规格族列表 不对应本地数据库
-            SDk：
-            仅返回InstanceTypeFamilyId  Generation 如
-                {
-                    "InstanceTypeFamilyId": "ecs.g6",
-                    "Generation": "ecs-5"
-                },
-        :param ids: (list of str) 实例规格族系列信息 例如 ecs5
-        :param kwargs:
-        :return:
-        """
-        request = DescribeInstanceTypeFamiliesRequest.DescribeInstanceTypeFamiliesRequest()
-        # 可以根据系列信息查询指定系列下的规格族列表 这里先简写只查第一个
-        if ids:
-            request.set_Generation(ids[0])
-        res = self._handle_list_request("instance_type_family", request)
-        if not res["result"]:
-            return res
-        # 去重
-        return_data = []
-        exist_type_set = set()
-        for i in res["data"]:
-            if i["resource_id"] not in exist_type_set:
-                return_data.append(i)
-                exist_type_set.add(i["resource_id"])
-        return {"result": True, "data": return_data}
-
-    def list_instance_types(self, ids=None, **kwargs):
-        """
-        查询云服务器ECS提供的所有实例规格的信息 可根据实例规格名  实例规格族名查询
-        Args:
-            ids (list of str): 实例规格名
-            **kwargs ():
-                InstanceTypeFamily (str): 实例规格族名
-
-        Returns:
-
-        """
-        request = DescribeInstanceTypesRequest.DescribeInstanceTypesRequest()
-        if "instance_type_family" in kwargs:
-            # TODO 不确定传空是否可行 稍后测试
-            request.set_InstanceTypeFamily(kwargs["instance_type_family"])
-        return self._handle_list_request("instance_type", request)
 
     # TODO 价格模型使用 后续修改
     def get_storage_list(self, **kwargs):
@@ -940,22 +671,6 @@ class Aliyun(object):
         except Exception as e:
             print("get_available_flavor")
             return {"result": False, "message": str(e)}
-
-    def get_available_specifications(self, **kwargs):
-        """
-        查询升级和降配实例规格时，某一可用区的可用实例规格信息
-        :param kwargs:
-        :return: 实例规格id
-        """
-        try:
-            request = DescribeResourcesModificationRequest.DescribeResourcesModificationRequest()
-            request.set_accept_format("json")
-            request.set_ResourceId(kwargs.get("resource_id", ""))
-            request.set_DestinationResource("InstanceType")
-            response = self.client.do_action_with_exception(request)
-            return response
-        except Exception:
-            return {}
 
     def list_domains(self, **kwargs):
         """
@@ -2455,14 +2170,6 @@ serverless"""
             print("get_bucket_stat error")
             return {}
 
-    def get_bucket_stat_metric_value(self, metric_stat_key, **kwargs):
-        bucket_stat = kwargs.get("bucket_stat", {})
-        if not bucket_stat:
-            return
-        if metric_stat_key:
-            value = bucket_stat.get(metric_stat_key)
-            return value
-
     @classmethod
     def _set_vm_info_params(cls, **kwargs):
         """
@@ -2700,44 +2407,6 @@ serverless"""
         request.set_accept_format("json")
         return request
 
-    def list_snapshots(self, ids=None, **kwargs):
-        """
-        查询一台ECS实例或一块云盘所有的快照列表。
-        InstanceId、DiskId和SnapshotIds不是必需的请求参数，但是可以构建过滤器逻辑，参数之间为逻辑与（And）关系。
-        :param ids: 快照id
-        :param kwargs:
-                    InstanceId：类型：String。描述：指定的实例ID。
-                    DiskId：类型：String。描述：指定的云盘设备ID。
-                    SnapshotLinkId：类型：String。描述：快照链ID。
-                    SnapshotIds：类型：String。描述：快照标识编码。取值可以由多个快照ID组成一个JSON数组，最多支持100个ID，
-                ID之间用半角逗号（,）隔开。
-                    PageNumber：类型：Integer。描述：快照列表的页码。起始值：1。默认值：1。
-                    PageSize：类型：Integer。描述：分页查询时设置的每页行数。最大值：100。默认值：10。
-                    SnapshotName：类型：String。描述：快照名称。
-                    Status：类型：String。描述：快照状态。取值范围：progressing：正在创建的快照、accomplished：创建成功的快照
-                failed：创建失败的快照、all（默认）：所有快照状态
-                    Filter.1.Key：类型：String。描述：查询资源时的筛选键。取值必须为CreationStartTime。
-                    Filter.2.Key：类型：String。描述：查询资源时的筛选键。取值必须为CreationEndTime。
-                    Filter.1.Value：类型：String。描述：查询资源时的筛选值。取值必须为资源创建的开始时间（CreationStartTime）的取值。
-                    Filter.2.Value：类型：String。描述：查询资源时的筛选值。取值必须为资源创建的结束时间（CreationEndTime）的取值。
-                    Usage：类型：String。描述：快照是否被用作创建镜像或云盘。取值范围：image：使用快照创建了自定义镜像、
-                disk：使用快照创建了云盘、image_disk：使用快照创建了数据盘和自定义镜像none：暂未使用
-                    SourceDiskType：类型：String。描述：快照源云盘的云盘类型。取值范围：System：系统盘、Data：数据盘
-                    Tag.N.Key：类型：String。描述：快照的标签键。N的取值范围：1~20。
-                    Tag.N.Value：类型：String。描述：快照的标签值。N的取值范围：1~20。
-                    Encrypted：类型：Boolean。描述：是否过滤加密快照。默认值：false。
-                    ResourceGroupId：类型：String。描述：资源组ID。
-                    DryRun：类型：Boolean。描述：是否只预检此次请求。
-                    KMSKeyId：类型：String。描述：数据盘对应的KMS密钥ID。
-        :return:
-        """
-        request = DescribeSnapshotsRequest.DescribeSnapshotsRequest()
-        if ids:
-            request.set_SnapshotIds(json.dumps(ids))
-        kwargs["request"] = request
-        request = self._set_snapshot_info_params(**kwargs)
-        return self._handle_list_request_with_page("snapshot", request)
-
     def restore_snapshot(self, disk_id, snapshot_id):
         """
         使用磁盘的历史快照回滚至某一阶段的磁盘状态。
@@ -2795,20 +2464,6 @@ serverless"""
         request.set_diskIds(kwargs.get("diskIds"))
         ali_result = self._get_result(request, True)
         return {"result": True, "data": ali_result["RequestId"]}
-
-    def list_auto_snapshot_policy(self, ids=None, **kwargs):
-        """
-        查询已创建的自动快照策略
-        :param ids:  自动快照策略ID
-        :param kwargs:
-        :return:
-        """
-        if ids:
-            kwargs["AutoSnapshotPolicyId"] = ids[0]
-        request = DescribeAutoSnapshotPolicyExRequest.DescribeAutoSnapshotPolicyExRequest()
-        list_optional_params = ["AutoSnapshotPolicyId", "PageNumber", "PageSize", "Tag"]
-        request = set_optional_params(request, list_optional_params, kwargs)
-        return self._handle_list_request_with_page("auto_snapshot_policy", request)
 
     # ------------------负载均衡------------------------------
 
@@ -2945,21 +2600,6 @@ serverless"""
                 type(e).__name__,
             )
             return {"result": False, "message": str(e)}
-
-    def get_vserver_group(self, **kwargs):
-        """
-        查询服务器组的详细信息
-        :param kwargs:
-        :return:
-        """
-        if "VServerGroupId" not in kwargs:
-            return {"result": False, "message": "need param VServerGroupId"}
-        list_optional_params = ["VServerGroupId"]
-        action_name = "DescribeVServerGroupAttribute"
-        request = self._set_common_request_params(action_name, list_optional_params, **kwargs)
-        response = self.client.do_action(request)
-        ali_result = json.loads(response)
-        return {"result": True, "data": ali_result}
 
     def add_vserver_group_backend_servers(self, **kwargs):
         """
@@ -3111,41 +2751,6 @@ serverless"""
             print("create load balancer tcp listen failed")
             return {"result": False, "message": str(e)}
 
-    def list_rules(self, **kwargs):
-        """
-        查询指定监听已配置的转发规则
-        :param kwargs:
-        :return:
-        """
-        required_list = ["LoadBalancerId", "ListenerPort"]
-        checkout_required_parameters(required_list, kwargs)
-        list_optional_params = ["LoadBalancerId", "ListenerProtocol", "ListenerPort"]
-        action_name = "DescribeRules"
-        request = self._set_common_request_params(action_name, list_optional_params, **kwargs)
-        ali_res = self._get_result_c(request, True)
-        data = self._format_resource_result("rule", ali_res, **kwargs)
-        for item in data:
-            if item.get("RuleId"):
-                ret = self.get_rule_attribute(RuleId=item["RuleId"])
-                if ret["result"]:
-                    item["LoadBalancerId"] = ret["data"].get("LoadBalancerId")
-        return {"result": True, "data": data}
-
-    def get_rule_attribute(self, **kwargs):
-        """
-        查询指定转发规则的配置详情
-        :param kwargs:
-        :return:
-        """
-        if "RuleId" in kwargs:
-            return {"result": False, "message": "need param RuleIds"}
-        list_optional_params = ["RuleId"]
-        action_name = "DescribeRuleAttribute"
-        request = self._set_common_request_params(action_name, list_optional_params, **kwargs)
-        response = self.client.do_action(request)
-        ali_result = json.loads(response)
-        return {"result": True, "data": ali_result}
-
     def list_listeners(self, **kwargs):
         """
         查询负载均衡监听列表详情
@@ -3175,24 +2780,6 @@ serverless"""
                 type(e).__name__,
             )
             return {"result": False, "message": str(e)}
-
-    def _set_common_request_params(self, action_name, list_optional_params, **kwargs):
-        """
-        设置CommonRequest类型request的参数
-        :param kwargs:
-        :return:
-        """
-        request = CommonRequest()
-        request.set_accept_format("json")
-        request.set_domain("slb.{}.aliyuncs.com".format(self.RegionId))
-        request.set_method("POST")
-        request.set_protocol_type("https")
-        request.set_version("2014-05-15")
-        request.set_action_name(action_name)
-        params_dict = {"RegionId": self.RegionId}
-        [params_dict.update({item: kwargs[item]}) for item in list_optional_params if item in kwargs]
-        request = add_required_params(request, params_dict)
-        return request
 
     # ------------------镜像------------------------------
 
@@ -3261,20 +2848,6 @@ serverless"""
             print("create_images")
             return {"result": False, "message": str(e)}
 
-    def list_images(self, ids=None, **kwargs):
-        """
-        获取镜像信息参数
-        :param ids: ids (list of str): 镜像id列表
-        :param kwargs:aliyun DescribeImagesRequest api param, see https://help.aliyun.com/
-        :return:image列表
-        """
-        request = DescribeImagesRequest.DescribeImagesRequest()
-        if ids:
-            request.set_ImageId(json.dumps(ids))
-        kwargs["request"] = request
-        request = self._set_template_info_params(**kwargs)
-        return self._handle_list_request_with_page("image", request)
-
     def delete_images(self, **kwargs):
         """
         销毁磁盘
@@ -3325,19 +2898,6 @@ serverless"""
         ]
         request = set_optional_params(request, list_optional_params, kwargs)
         return request
-
-    def list_disks(self, ids=None, **kwargs):
-        """
-        获取云盘列表
-        :param ids:  ids (list of str): 磁盘id列表
-        :param kwargs:aliyun DescribeDisksRequest api param, see https://help.aliyun.com/
-        :return:云盘列表
-        """
-        request = DescribeDisksRequest.DescribeDisksRequest()
-        if ids:
-            request.set_DiskIds(json.dumps(ids))
-        request = self._set_datastore_info_params(request, **kwargs)
-        return self._handle_list_request_with_page("disk", request)
 
     @classmethod
     def _set_create_disk_params(cls, **kwargs):
@@ -3424,41 +2984,6 @@ serverless"""
             )
             return {"result": False, "message": str(e)}
 
-    def list_file_system(self, ids=None, **kwargs):
-        """
-        查询文件系统信息
-        :param ids: 文件系统ID
-        :param kwargs:
-        :return:
-        """
-        if ids:
-            kwargs["FileSystemId"] = ids[0]
-        request = DescribeFileSystemsRequest.DescribeFileSystemsRequest()
-        list_optional_params = [
-            "FileSystemId",
-            "FileSystemType",
-            "VpcId",
-            "PageSize",
-            "PageNumber",
-            "Tag",
-        ]
-        request = set_optional_params(request, list_optional_params, kwargs)
-        return self._handle_list_request_with_page("file_system", request)
-
-    def list_vpcs(self, ids=None, **kwargs):
-        """
-        获取专有网络信息
-        :param ids: vpcId 列表
-        :param kwargs:aliyun DescribeVpcsRequest api param, see https://help.aliyun.com/
-        :return:VPC列表
-        """
-        request = DescribeVpcsRequest.DescribeVpcsRequest()
-        if ids:
-            request.set_VpcId(ids[0])
-        kwargs["request"] = request
-        request = self._set_vpc_info_params(**kwargs)
-        return self._handle_list_request_with_page("vpc", request)
-
     @classmethod
     def _set_vpc_info_params(cls, **kwargs):
         """
@@ -3544,20 +3069,6 @@ serverless"""
             print("delete subnets: {}".format(subnet_id))
             return {"result": False, "message": str(e)}
 
-    def list_subnets(self, ids=None, **kwargs):
-        """
-        获取交换机信息
-        :param ids: 子网id列表
-        :param kwargs:aliyun DescribeVSwitchesRequest api param, see https://help.aliyun.com/
-        :return:switch列表
-        """
-        request = DescribeVSwitchesRequest.DescribeVSwitchesRequest()
-        if ids:
-            request.set_VSwitchId(ids[0])
-        kwargs["request"] = request
-        request = self._set_switch_info_params(**kwargs)
-        return self._handle_list_request_with_page("subnet", request)
-
     @classmethod
     def _set_switch_info_params(cls, **kwargs):
         """
@@ -3576,21 +3087,6 @@ serverless"""
         request = set_optional_params(request, list_optional_params, kwargs)
         request.set_accept_format("json")
         return request
-
-    # -------------------RouteTable(路由表)------------------------------
-    def list_route_tables(self, ids=None, **kwargs):
-        """
-        查询路由表
-        :param ids: 路由表id列表
-        :param kwargs:
-        :return:
-        """
-        if ids:
-            kwargs["RouteTableId"] = ids[0]
-        request = DescribeRouteTableListRequest.DescribeRouteTableListRequest()
-        kwargs["request"] = request
-        request = self._set_route_table(**kwargs)
-        return self._handle_list_request_with_page("route_table", request)
 
     @classmethod
     def _set_route_table(cls, **kwargs):
@@ -3699,19 +3195,6 @@ serverless"""
         request = set_optional_params(request, list_optional_params, kwargs)
         return request
 
-    def list_security_groups(self, ids=None, **kwargs):
-        """
-        获取安全组信息参数
-        :param ids: 安全组id 列表
-        :param kwargs:aliyun DescribeSecurityGroupsRequest api param, see https://help.aliyun.com/
-        :return:安全组列表
-        """
-        request = DescribeSecurityGroupsRequest.DescribeSecurityGroupsRequest()
-        if ids:
-            request.set_SecurityGroupIds(json.dumps(ids))
-        request = self._set_security_groups_info_params(request, **kwargs)
-        return self._handle_list_request_with_page("security_group", request)
-
     def list_security_group_rules(self, security_group_id, **kwargs):
         """
         查询一个安全组的安全组规则。
@@ -3751,46 +3234,3 @@ serverless"""
         return {"result": True, "data": data}
 
         # return self._handle_list_request("security_group_rule", request)
-
-    def _set_realcost_params(self, **kwargs):
-        """
-        设置真实费用参数
-        :param kwargs:
-        :return:
-        """
-        request = CommonRequest()
-        request.set_accept_format("json")
-        request.set_domain("business.aliyuncs.com")
-        request.set_method("POST")
-        request.set_protocol_type("https")  # https | http
-        request.set_version("2017-12-14")
-        request.set_action_name("DescribeInstanceBill")
-        params_dict = {
-            "BillingCycle": kwargs["BillingCycle"],
-            "IsHideZeroCharge": True,
-        }
-        if kwargs.get("ProductCode"):
-            params_dict.update({"ProductCode": kwargs["ProductCode"]})
-        if kwargs.get("ProductType"):
-            params_dict.update({"ProductType": kwargs["ProductType"]})
-        if kwargs.get("SubscriptionType"):
-            params_dict.update({"SubscriptionType": kwargs["SubscriptionType"]})
-        if kwargs.get("IsBillingItem"):
-            params_dict.update({"IsBillingItem": kwargs["IsBillingItem"]})
-        if kwargs.get("BillingDate"):
-            params_dict.update({"BillingDate": kwargs["BillingDate"]})
-            params_dict.update({"Granularity": "DAILY"})
-            # request.set_BillingDate(kwargs["BillingDate"])
-            # request.set_Granularity("DAILY")
-        if kwargs.get("Granularity"):
-            params_dict.update({"Granularity": kwargs["Granularity"]})
-        # if kwargs.get("IsHideZeroCharge", None):
-        #     request.set_IsHideZeroCharge(kwargs["IsHideZeroCharge"])
-        if kwargs.get("NextToken"):
-            params_dict.update({"NextToken": kwargs["NextToken"]})
-        if kwargs.get("MaxResults"):
-            params_dict.update({"MaxResults": kwargs["MaxResults"]})
-        request = add_required_params(request, params_dict)
-        response = self.client.do_action(request)
-        res = json.loads(response)
-        return res

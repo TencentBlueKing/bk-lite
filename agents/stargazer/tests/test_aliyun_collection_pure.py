@@ -906,3 +906,54 @@ def test_tag_service_failure_logs_stage_without_payload(monkeypatch, caplog):
     rendered = records[-1].getMessage()
     assert secret not in rendered
     assert secret not in repr(records[-1].args)
+
+
+def test_collector_dynamic_dispatch_does_not_expose_cloud_management_actions():
+    plugin = Aliyun.__new__(Aliyun)
+    plugin.client = Mock()
+    plugin.name = "unknown_method"
+
+    assert plugin() == {"result": True, "data": []}
+    assert not hasattr(plugin, "create_vm")
+    assert not hasattr(plugin, "start_vm")
+    assert plugin.client.mock_calls == []
+
+
+def test_disk_dispatch_preserves_sdk_parameters_and_plugin_pagination():
+    plugin = Aliyun.__new__(Aliyun)
+    plugin.name = "list_disks"
+    plugin.RegionId = "cn-test"
+    requests = []
+
+    def respond(request):
+        requests.append((request.get_action_name(), dict(request.get_query_params())))
+        return json.dumps({"TotalCount": 51, "Disks": {"Disk": []}})
+
+    plugin.client = SimpleNamespace(do_action_with_exception=respond)
+    assert plugin(ids=["d-a"]) == {"result": True, "data": []}
+    assert requests == [
+        ("DescribeDisks", {"DiskIds": '["d-a"]', "PageSize": 50, "PageNumber": 1}),
+        ("DescribeDisks", {"DiskIds": '["d-a"]', "PageSize": 50, "PageNumber": "2"}),
+    ]
+
+
+def test_shared_vpc_query_uses_collector_error_context(monkeypatch):
+    import plugins.inputs.aliyun.aliyun_info as module
+
+    plugin = Aliyun.__new__(Aliyun)
+    plugin.RegionId = "cn-test"
+    plugin.custom_endpoint = "offline.invalid"
+    plugin.collection_task_id = "test-task"
+    plugin.client = SimpleNamespace(do_action_with_exception=Mock(side_effect=RuntimeError("offline")))
+    logger = Mock()
+    monkeypatch.setattr(module, "logger", logger)
+
+    assert plugin.list_vpcs() == {"result": False, "message": "offline"}
+    logger.exception.assert_called_once_with(
+        "event=aliyun_list_request_failed resource=%s host=%s region=%s task_id=%s error_type=%s",
+        "vpc",
+        "offline.invalid",
+        "cn-test",
+        "test-task",
+        "RuntimeError",
+    )
