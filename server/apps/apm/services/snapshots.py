@@ -8,8 +8,8 @@ from django.utils import timezone
 
 from apps.apm.models import ApmEvent, ApmEventSnapshot, ApmEventSnapshotPayload, ApmPolicy
 from apps.apm.services.contracts import PolicyQueryResult
-from apps.apm.services.metric_snapshots import resolve_result_unit
 from apps.apm.services.policy_conditions import condition_value_map, effective_conditions
+from apps.apm.services.policy_metrics import RED_FIELDS, metric_unit, resolve_result_unit
 from apps.core.logger import apm_logger as logger
 
 SNAPSHOT_RETENTION_DAYS = 90
@@ -32,38 +32,20 @@ class ApmEventSnapshotStore:
         service=None,
         dependency: str = "",
     ) -> ApmEventSnapshot:
-        unit = {
-            ApmPolicy.MetricType.ERROR_RATE: "ratio",
-            ApmPolicy.MetricType.SLOW_REQUEST_RATE: "ratio",
-            ApmPolicy.MetricType.APDEX: "ratio",
-            ApmPolicy.MetricType.ERROR_COUNT: "count",
-            ApmPolicy.MetricType.SLOW_REQUEST_COUNT: "count",
-            ApmPolicy.MetricType.P50: "ms",
-            ApmPolicy.MetricType.P75: "ms",
-            ApmPolicy.MetricType.P90: "ms",
-            ApmPolicy.MetricType.P95: "ms",
-            ApmPolicy.MetricType.P99: "ms",
-            ApmPolicy.MetricType.LATENCY_AVG: "ms",
-            ApmPolicy.MetricType.LATENCY_MAX: "ms",
-            ApmPolicy.MetricType.THROUGHPUT: "req/s",
-            ApmPolicy.MetricType.NO_TRAFFIC: "req/s",
-            ApmPolicy.MetricType.SLO_BURN_RATE: "x",
-        }[policy.metric_type]
+        unit = metric_unit(policy.metric_type)
         window_end = result.window_ended_at or event.occurred_at
-        series = [
-            {
-                "timestamp": point.timestamp.isoformat(),
-                "value": ApmEventSnapshotStore._point_value(policy.metric_type, point),
-            }
-            for point in result.series[-MAX_SNAPSHOT_POINTS:]
-        ]
-        baseline_series = [
-            {
-                "timestamp": point.timestamp.isoformat(),
-                "value": ApmEventSnapshotStore._point_value(policy.metric_type, point),
-            }
-            for point in result.baseline_series[-MAX_SNAPSHOT_POINTS:]
-        ]
+
+        def snapshot_series(points):
+            return [
+                {
+                    "timestamp": point.timestamp.isoformat(),
+                    "value": ApmEventSnapshotStore._point_value(policy.metric_type, point),
+                }
+                for point in points[-MAX_SNAPSHOT_POINTS:]
+            ]
+
+        series = snapshot_series(result.series)
+        baseline_series = snapshot_series(result.baseline_series)
         defaults = {
             "alert": event.alert,
             "event": event,
@@ -318,10 +300,6 @@ class ApmEventSnapshotStore:
 
     @staticmethod
     def _point_value(metric_type: str, point) -> float | None:
-        if metric_type == ApmPolicy.MetricType.ERROR_COUNT:
-            return None if point.error_count is None else float(point.error_count)
-        if metric_type == ApmPolicy.MetricType.SLOW_REQUEST_COUNT:
-            return None if point.slow_count is None else float(point.slow_count)
         if metric_type == ApmPolicy.MetricType.SLOW_REQUEST_RATE:
             if point.slow_count is None or not point.request_count:
                 return None
@@ -330,15 +308,6 @@ class ApmEventSnapshotStore:
             if point.satisfied_count is None or point.tolerating_count is None or not point.request_count:
                 return None
             return (point.satisfied_count + point.tolerating_count / 2) / point.request_count
-        return {
-            ApmPolicy.MetricType.ERROR_RATE: point.error_rate,
-            ApmPolicy.MetricType.P50: point.p50_ms,
-            ApmPolicy.MetricType.P75: point.p75_ms,
-            ApmPolicy.MetricType.P90: point.p90_ms,
-            ApmPolicy.MetricType.P95: point.p95_ms,
-            ApmPolicy.MetricType.P99: point.p99_ms,
-            ApmPolicy.MetricType.LATENCY_AVG: point.avg_ms,
-            ApmPolicy.MetricType.LATENCY_MAX: point.max_ms,
-            ApmPolicy.MetricType.THROUGHPUT: point.request_rate,
-            ApmPolicy.MetricType.NO_TRAFFIC: point.request_rate,
-        }[metric_type]
+        value = getattr(point, RED_FIELDS[metric_type])
+        # 基线均值中的次数可以带小数，快照需要保留原精度。
+        return float(value) if value is not None and metric_type in ApmPolicy.COUNT_METRIC_TYPES else value

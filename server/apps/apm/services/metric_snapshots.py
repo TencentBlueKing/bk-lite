@@ -5,32 +5,9 @@ from django.db import transaction
 from apps.apm.models import ApmAlert, ApmAlertMetricSnapshot, ApmEvent, ApmPolicy
 from apps.apm.services.contracts import MetricDataState, PolicyQueryResult
 from apps.apm.services.policy_conditions import condition_value_map
+from apps.apm.services.policy_metrics import resolve_result_unit
 
 MAX_ALERT_METRIC_SNAPSHOTS = 1440
-
-
-def _metric_unit(metric_type: str) -> str:
-    if metric_type in ApmPolicy.RATIO_METRIC_TYPES:
-        return "ratio"
-    if metric_type in ApmPolicy.COUNT_METRIC_TYPES:
-        return "count"
-    if metric_type in ApmPolicy.LATENCY_METRIC_TYPES:
-        return "ms"
-    return {
-        ApmPolicy.MetricType.THROUGHPUT: "req/s",
-        ApmPolicy.MetricType.NO_TRAFFIC: "req/s",
-        ApmPolicy.MetricType.SLO_BURN_RATE: "x",
-    }[metric_type]
-
-
-def resolve_result_unit(policy: ApmPolicy) -> str:
-    """percent 用结果单位；delta 与 absolute 沿用指标单位。"""
-    if (
-        getattr(policy, "compare_mode", ApmPolicy.CompareMode.ABSOLUTE) != ApmPolicy.CompareMode.ABSOLUTE
-        and getattr(policy, "compare_value_kind", "") == ApmPolicy.CompareValueKind.PERCENT
-    ):
-        return "percent"
-    return _metric_unit(policy.metric_type)
 
 
 class ApmAlertMetricSnapshotStore:
