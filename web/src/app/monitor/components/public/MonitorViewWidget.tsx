@@ -6,7 +6,7 @@ import { useTranslation } from '@/utils/i18n';
 import CompactEmptyState from '@/components/compact-empty-state';
 import useMonitorApi from '@/app/monitor/api';
 import MonitorView from '@/app/monitor/(pages)/view/monitorView';
-import { buildMonitorHrefFromContext } from '@/app/monitor/utils/embeddedObjectLink';
+import { buildMonitorHrefFromContext } from '@/app/module-link/monitorLinks';
 import { resolveMonitorPublicContext } from './resolveMonitorPublicContext';
 import type { MonitorPublicContext } from './resolveMonitorPublicContext';
 import { publicWidgetErrorMessage } from './publicWidgetError';

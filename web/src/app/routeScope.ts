@@ -17,3 +17,5 @@ export const isDashboardShareEntryPath = (pathname: string | null | undefined) =
 
 export const isScreenDisplayRequest = (url?: string | null) =>
   Boolean(url && url.includes('/operation_analysis/api/screen_display/'));
+
+export const isProfessionalDashboardRoute = (pathname?: string | null) => String(pathname || '').startsWith('/monitor/view/dashboard/');

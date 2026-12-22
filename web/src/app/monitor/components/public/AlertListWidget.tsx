@@ -6,7 +6,7 @@ import { useTranslation } from '@/utils/i18n';
 import CompactEmptyState from '@/components/compact-empty-state';
 import useMonitorApi from '@/app/monitor/api';
 import MonitorAlarm from '@/app/monitor/(pages)/view/monitorAlarm';
-import { buildEmbeddedAlarmHref } from '@/app/monitor/utils/embeddedObjectLink';
+import { monitorAlertListHref as buildEmbeddedAlarmHref } from '@/utils/embeddedModuleHref';
 import { resolveMonitorPublicContext } from './resolveMonitorPublicContext';
 import type { MonitorPublicContext } from './resolveMonitorPublicContext';
 import type { MetricItem } from '@/app/monitor/types';

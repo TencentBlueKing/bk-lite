@@ -31,6 +31,10 @@
       }
     ],
     "paths": {
+      "@bk-lite/monitor-navigation": [
+        "./src/app/monitor/navigation.ts",
+        "./src/app/module-link/withoutMonitor.ts"
+      ],
       "@/*": [
         "./src/*"
       ],
