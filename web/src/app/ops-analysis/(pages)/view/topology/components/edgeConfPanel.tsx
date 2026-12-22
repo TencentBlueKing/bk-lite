@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { ColorField, PixelField } from './topologyStyleFields';
 import { useTranslation } from '@/utils/i18n';
 import { COLORS } from '../constants/nodeDefaults';
 import type {
@@ -16,8 +17,6 @@ import {
   Space,
   Typography,
   Radio,
-  ColorPicker,
-  InputNumber,
   Switch,
 } from 'antd';
 
@@ -34,6 +33,19 @@ interface EdgeConfigFormValues {
   targetInterfaceValue?: string;
 }
 
+const edgeFormValues = (edgeData: EdgeData): EdgeConfigFormValues => ({
+  lineType: edgeData.lineType || 'common_line',
+  lineName: edgeData.lineName || '',
+  lineColor: edgeData.styleConfig?.lineColor || COLORS.EDGE.DEFAULT,
+  lineWidth: edgeData.styleConfig?.lineWidth || 1,
+  lineStyle: edgeData.styleConfig?.lineStyle || 'line',
+  enableAnimation: edgeData.styleConfig?.enableAnimation || false,
+  sourceInterfaceType: edgeData.sourceInterface?.type || 'existing',
+  sourceInterfaceValue: edgeData.sourceInterface?.value || '',
+  targetInterfaceType: edgeData.targetInterface?.type || 'existing',
+  targetInterfaceValue: edgeData.targetInterface?.value || '',
+});
+
 const EdgeConfigPanel: React.FC<EdgeConfigPanelProps> = ({
   visible,
   readonly = false,
@@ -47,19 +59,7 @@ const EdgeConfigPanel: React.FC<EdgeConfigPanelProps> = ({
 
   useEffect(() => {
     if (edgeData) {
-      const initialValues = {
-        lineType: edgeData.lineType || 'common_line',
-        lineName: edgeData.lineName || '',
-        lineColor: edgeData.styleConfig?.lineColor || COLORS.EDGE.DEFAULT,
-        lineWidth: edgeData.styleConfig?.lineWidth || 1,
-        lineStyle: edgeData.styleConfig?.lineStyle || 'line',
-        enableAnimation: edgeData.styleConfig?.enableAnimation || false,
-        sourceInterfaceType: edgeData.sourceInterface?.type || 'existing',
-        sourceInterfaceValue: edgeData.sourceInterface?.value || '',
-        targetInterfaceType: edgeData.targetInterface?.type || 'existing',
-        targetInterfaceValue: edgeData.targetInterface?.value || '',
-      };
-      form.setFieldsValue(initialValues);
+      form.setFieldsValue(edgeFormValues(edgeData));
     }
   }, [edgeData, form]);
 
@@ -261,18 +261,7 @@ const EdgeConfigPanel: React.FC<EdgeConfigPanelProps> = ({
           form={form}
           layout="vertical"
           onFinish={handleFinish}
-          initialValues={{
-            lineType: edgeData?.lineType || 'common_line',
-            lineName: edgeData?.lineName || '',
-            lineColor: edgeData?.styleConfig?.lineColor || COLORS.EDGE.DEFAULT,
-            lineWidth: edgeData?.styleConfig?.lineWidth || 1,
-            lineStyle: edgeData?.styleConfig?.lineStyle || 'line',
-            enableAnimation: edgeData?.styleConfig?.enableAnimation || false,
-            sourceInterfaceType: edgeData?.sourceInterface?.type || 'existing',
-            sourceInterfaceValue: edgeData?.sourceInterface?.value || '',
-            targetInterfaceType: edgeData?.targetInterface?.type || 'existing',
-            targetInterfaceValue: edgeData?.targetInterface?.value || '',
-          }}
+          initialValues={edgeFormValues(edgeData)}
         >
           <div className="font-bold text-[var(--color-text-1)] mb-4">
             {t('topology.nodeConfig.basicSettings')}
@@ -305,33 +294,9 @@ const EdgeConfigPanel: React.FC<EdgeConfigPanelProps> = ({
               {t('topology.styleSettings')}
             </div>
 
-            <Form.Item
-              label={t('topology.edgeConfig.lineColor')}
-              name="lineColor"
-            >
-              <ColorPicker
-                disabled={readonly}
-                size="small"
-                showText
-                allowClear
-                format="hex"
-              />
-            </Form.Item>
+            <ColorField name="lineColor" readonly={readonly} />
 
-            <Form.Item
-              label={t('topology.edgeConfig.lineWidth')}
-              name="lineWidth"
-            >
-              <InputNumber
-                min={1}
-                max={8}
-                step={1}
-                addonAfter="px"
-                disabled={readonly}
-                placeholder={t('common.inputMsg')}
-                className="w-[120px]"
-              />
-            </Form.Item>
+            <PixelField name="lineWidth" min={1} max={8} readonly={readonly} />
 
             <Form.Item
               label={t('topology.edgeConfig.lineStyle')}
