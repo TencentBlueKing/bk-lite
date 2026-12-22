@@ -187,6 +187,24 @@ def _split_text_deltas(text: str, max_chars: int = _AGUI_LIVE_DELTA_CHARS) -> li
     return [value[i : i + max_chars] for i in range(0, len(value), max_chars)]
 
 
+_OUTPUT_LIMIT_REASONS = {"length", "max_tokens", "max_output_tokens", "token_limit"}
+
+
+def _stream_output_truncated(message, request: BasicLLMRequest | None = None) -> bool:
+    """分片只看结束原因。模型结束时还要核对整轮的输出 token 数。"""
+    metadata = dict(getattr(message, "response_metadata", {}) or {})
+    reason = str(metadata.get("finish_reason") or metadata.get("stop_reason") or "").casefold()
+    if request is None:
+        return reason in _OUTPUT_LIMIT_REASONS
+    usage = metadata.get("token_usage") or {}
+    count = usage.get("completion_tokens") or usage.get("output_tokens") or 0
+    return reason in _OUTPUT_LIMIT_REASONS or (request.max_output_tokens > 0 and isinstance(count, int) and count >= request.max_output_tokens)
+
+
+def _run_error(encoder: EventEncoder, code: str, message: str) -> str:
+    return encoder.encode(RunErrorEvent(type=EventType.RUN_ERROR, code=code, message=message, timestamp=int(time.time() * 1000)))
+
+
 def _text_start(encoder: EventEncoder, message_id: str) -> str:
     return encoder.encode(TextMessageStartEvent(message_id=message_id, role="assistant", timestamp=int(time.time() * 1000)))
 
@@ -485,22 +503,9 @@ async def _merge_async_streams(  # noqa: C901
     stop_event: asyncio.Event,
     owned_queue: asyncio.Queue | None = None,
 ) -> AsyncGenerator[Any, None]:
-    """
-    合并 LangGraph 消息流和浏览器事件队列，实现真正的实时流式输出
+    """合并 LangGraph、浏览器和可选的自有事件队列，统一背压与取消。
 
-    使用 asyncio.create_task 并发消费两个源:
-    1. LangGraph stream - 产生 AI 消息块
-    2. event_queue - 产生浏览器步骤事件
-
-    Args:
-        langgraph_stream: LangGraph 的 astream 返回的异步迭代器
-        event_queue: 浏览器步骤事件队列
-        stop_event: 停止信号，用于通知队列消费者停止
-
-    Yields:
-        合并后的事件，类型为 tuple:
-        - ("langgraph", chunk) - 来自 LangGraph 的消息块
-        - ("browser", event) - 来自浏览器的 SSE 事件字符串
+    模型流停止后先排空已入队的事件，再向调用方抛出异常。父流取消时回收全部子任务。
     """
     output_queue: asyncio.Queue = asyncio.Queue(maxsize=SSE_OUTPUT_QUEUE_MAXSIZE)
 
@@ -533,8 +538,7 @@ async def _merge_async_streams(  # noqa: C901
                 break
 
     langgraph_task = asyncio.create_task(langgraph_consumer())
-    browser_task = asyncio.create_task(browser_event_consumer())
-    owned_task: asyncio.Task | None = None
+    child_tasks = [langgraph_task, asyncio.create_task(browser_event_consumer())]
     if owned_queue is not None:
 
         async def owned_event_consumer():
@@ -562,7 +566,7 @@ async def _merge_async_streams(  # noqa: C901
                         continue
                 await output_queue.put(("owned", event))
 
-        owned_task = asyncio.create_task(owned_event_consumer())
+        child_tasks.append(asyncio.create_task(owned_event_consumer()))
 
     langgraph_done = False
     langgraph_error: Optional[BaseException] = None
@@ -579,21 +583,11 @@ async def _merge_async_streams(  # noqa: C901
 
                 if event_type == "langgraph_error":
                     langgraph_error = data if isinstance(data, BaseException) else RuntimeError(str(data))
-                    continue
-                if event_type == "langgraph_done":
+                elif event_type == "langgraph_done":
                     langgraph_done = True
-                    # 设置停止信号，通知浏览器消费者停止
                     stop_event.set()
-                    # 继续处理剩余的浏览器事件
-                    continue
-                elif event_type == "langgraph":
-                    yield ("langgraph", data)
-                elif event_type == "owned":
-                    yield ("owned", data)
-                elif event_type == "node_finished":
-                    yield ("node_finished", None)
-                elif event_type == "browser":
-                    yield ("browser", data)
+                else:
+                    yield event_type, data
 
             except asyncio.TimeoutError:
                 # 如果 LangGraph 已完成且输出队列为空，则退出
@@ -615,9 +609,6 @@ async def _merge_async_streams(  # noqa: C901
     finally:
         # 父流结束后统一收口所有子任务，避免断连时继续等待 LangGraph 自然结束。
         stop_event.set()
-        child_tasks = [langgraph_task, browser_task]
-        if owned_task is not None:
-            child_tasks.append(owned_task)
         cancelled_by_cleanup = set()
         for child_task in child_tasks:
             if not child_task.done():
@@ -1531,62 +1522,28 @@ class BasicGraph(ABC):
             ):
                 if deadline_ms is not None and elapsed_ms(run_started) >= deadline_ms:
                     log_lingering_agui_tasks(thread_id, reason="deadline")
-                    yield encoder.encode(
-                        RunErrorEvent(
-                            type=EventType.RUN_ERROR,
-                            message="本次对话超过时间上限，已停止。请重试。",
-                            code=AGUI_RUN_DEADLINE_CODE,
-                            timestamp=int(time.time() * 1000),
-                        )
-                    )
+                    yield _run_error(encoder, AGUI_RUN_DEADLINE_CODE, "本次对话超过时间上限，已停止。请重试。")
                     return
                 if stream_type == "node_finished":
                     node_finished_at = monotonic_ms()
                     continue
-                if stream_type == "tick":
-                    if interrupt_watch.is_interrupted():
-                        yield encoder.encode(
-                            RunErrorEvent(
-                                type=EventType.RUN_ERROR,
-                                message="执行已中断",
-                                code="INTERRUPTED",
-                                timestamp=int(time.time() * 1000),
-                            )
-                        )
-                        return
-                    if node_finished_at is not None and elapsed_ms(node_finished_at) >= AGUI_STREAM_TAIL_SECONDS * 1000:
-                        log_lingering_agui_tasks(thread_id, reason="tail")
-                        break
-                    continue
+
+                # 空闲心跳先响应用户中断；普通事件在尾部窗口结束后直接收尾。
+                if stream_type == "tick" and interrupt_watch.is_interrupted():
+                    yield _run_error(encoder, "INTERRUPTED", "执行已中断")
+                    return
                 if node_finished_at is not None and elapsed_ms(node_finished_at) >= AGUI_STREAM_TAIL_SECONDS * 1000:
                     log_lingering_agui_tasks(thread_id, reason="tail")
                     break
-                if stream_type == "owned":
-                    stream_type = "langgraph"
+                if stream_type == "tick":
+                    continue
+                if interrupt_watch.is_interrupted():
+                    yield _run_error(encoder, "INTERRUPTED", "执行已中断")
+                    return
                 if stream_type == "keepalive":
-                    if interrupt_watch.is_interrupted():
-                        yield encoder.encode(
-                            RunErrorEvent(
-                                type=EventType.RUN_ERROR,
-                                message="执行已中断",
-                                code="INTERRUPTED",
-                                timestamp=int(time.time() * 1000),
-                            )
-                        )
-                        return
                     for frame in iter_stream_keepalive_frames(encoder, str(stream_data or "waiting_model")):
                         yield frame
                     continue
-                if interrupt_watch.is_interrupted():
-                    yield encoder.encode(
-                        RunErrorEvent(
-                            type=EventType.RUN_ERROR,
-                            message="执行已中断",
-                            code="INTERRUPTED",
-                            timestamp=int(time.time() * 1000),
-                        )
-                    )
-                    return
                 if stream_type == "browser":
                     yield stream_data
                     continue
@@ -1597,9 +1554,7 @@ class BasicGraph(ABC):
 
                 if event_type == "on_chat_model_stream":
                     chunk = event_data.get("chunk")
-                    chunk_metadata = dict(getattr(chunk, "response_metadata", {}) or {})
-                    chunk_reason = str(chunk_metadata.get("finish_reason") or chunk_metadata.get("stop_reason") or "").casefold()
-                    if chunk_reason in {"length", "max_tokens", "max_output_tokens", "token_limit"}:
+                    if _stream_output_truncated(chunk):
                         output_truncated = True
 
                     # 先看 tool_call：同 chunk 内工具优先于正文，避免旁白泄漏。
@@ -1709,13 +1664,7 @@ class BasicGraph(ABC):
                         yield _text_end(encoder, current_message_id)
                         message_started = False
 
-                    model_metadata = dict(getattr(output, "response_metadata", {}) or {})
-                    model_reason = str(model_metadata.get("finish_reason") or model_metadata.get("stop_reason") or "").casefold()
-                    token_usage = model_metadata.get("token_usage") or {}
-                    completion_tokens = token_usage.get("completion_tokens") or token_usage.get("output_tokens") or 0
-                    if model_reason in {"length", "max_tokens", "max_output_tokens", "token_limit"} or (
-                        request.max_output_tokens > 0 and isinstance(completion_tokens, int) and completion_tokens >= request.max_output_tokens
-                    ):
+                    if _stream_output_truncated(output, request):
                         output_truncated = True
                     if hide_step_text and not turn_has_tools:
                         chat_model_end_events = []
@@ -1823,17 +1772,8 @@ class BasicGraph(ABC):
                     endpoint=summarize_llm_endpoint(request),
                 )
             )
-            yield encoder.encode(
-                RunErrorEvent(
-                    type=EventType.RUN_ERROR,
-                    message=append_exception_content(
-                        localized_llm_user_message(classification, getattr(request, "locale", None)),
-                        e,
-                    )[:1000],
-                    code=str(classification["code"]),
-                    timestamp=int(time.time() * 1000),
-                )
-            )
+            message = localized_llm_user_message(classification, getattr(request, "locale", None))
+            yield _run_error(encoder, str(classification["code"]), append_exception_content(message, e)[:1000])
         finally:
             await owned_queue.aclose()
             await interrupt_watch.aclose()
@@ -1930,7 +1870,7 @@ class BasicGraph(ABC):
             last_message_content = last_message.content if last_message is not None else ""
             metadata = dict(last_message.response_metadata or {}) if isinstance(last_message, AIMessage) else {}
             finish_reason = str(metadata.get("finish_reason") or metadata.get("stop_reason") or "").strip() or None
-            output_truncated = str(finish_reason or "").casefold() in {"length", "max_tokens", "max_output_tokens", "token_limit"} or (
+            output_truncated = str(finish_reason or "").casefold() in _OUTPUT_LIMIT_REASONS or (
                 request.max_output_tokens > 0 and usage["completion_tokens"] >= request.max_output_tokens
             )
             return BasicLLMResponse(

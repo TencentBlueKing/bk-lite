@@ -2620,3 +2620,36 @@ async def test_tool_arguments_are_masked_without_changing_execution_input(source
     assert json.loads(payload["delta"]) == {"password": "***", "options": [{"token": "***", "name": "网络"}]}
     assert "SENTINEL" not in "".join(events)
     assert args == {"password": "SENTINEL_SECRET", "options": [{"token": "SENTINEL_TOKEN", "name": "网络"}]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("last_source", "deadline", "expected"),
+    [("tick", False, "INTERRUPTED"), ("keepalive", False, "RUN_FINISHED"), ("browser", True, "DEADLINE")],
+)
+async def test_terminal_priority_when_interrupt_and_tail_expire_together(monkeypatch, last_source, deadline, expected):
+    from apps.opspilot.metis.llm.chain import graph as streams
+
+    async def interrupted(_execution_id):
+        return True
+
+    async def merged(*_args):
+        yield "node_finished", None
+        yield last_source, "ignored"
+
+    forced = []
+    monkeypatch.setattr(streams, "_merge_async_streams", merged)
+    monkeypatch.setattr(streams, "is_interrupt_requested_async", interrupted)
+    monkeypatch.setattr(streams, "elapsed_ms", lambda _start: 5000)
+    monkeypatch.setattr(streams, "agui_run_deadline_seconds", lambda: 5 if deadline else None)
+    monkeypatch.setattr(streams, "log_lingering_agui_tasks", lambda _thread, reason: forced.append(reason))
+    graph = _FakeBasicGraph([])
+    request = BasicLLMRequest(thread_id="thread-stop-priority")
+    events = _parse_sse_payloads([line async for line in graph.agui_stream(request)])
+    terminal = [e for e in events if e["type"] in {"RUN_ERROR", "RUN_FINISHED"}]
+    assert len(terminal) == 1
+    if expected == "RUN_FINISHED":
+        assert terminal[0]["type"] == expected and forced == ["tail"]
+    else:
+        assert terminal[0]["code"] == (streams.AGUI_RUN_DEADLINE_CODE if deadline else expected)
+        assert forced == (["deadline"] if deadline else [])
