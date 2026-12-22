@@ -15,6 +15,19 @@ from apps.opspilot.metis.llm.tools.postgres import utils as pg
 # --------------------------------------------------------------------------- #
 # Oracle
 # --------------------------------------------------------------------------- #
+def test_oracle_lob_and_postgres_text_fallback(monkeypatch):
+    class Lob:
+        def __str__(self):
+            return "text"
+
+        def read(self):
+            return "原文"
+
+    monkeypatch.setattr(ora.oracledb, "LOB", Lob)
+    assert ora.safe_json_dumps([Lob()]) == '[\n  "原文"\n]'
+    assert pg.safe_json_dumps([Lob()]) == '[\n  "text"\n]'
+
+
 class TestOraclePrepareContext:
     def test_defaults(self):
         out = ora.prepare_context(None)
