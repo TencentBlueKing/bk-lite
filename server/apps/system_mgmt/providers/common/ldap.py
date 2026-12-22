@@ -1,3 +1,4 @@
+import ssl
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
@@ -54,16 +55,16 @@ class LDAPConnectionConfig:
     bind_dn: str
     bind_password: str
     base_dn: str
+    start_tls: bool = False
+    verify_cert: bool = False
+    ca_cert: str = ""
 
 
 def build_connection_config(config: dict[str, Any] | None, *, require_base_dn: bool = True) -> LDAPConnectionConfig:
     raw = config or {}
     base_dn = str(raw.get("base_dn") or "").strip()
     if require_base_dn and not base_dn:
-        raise ValueError(
-            "AD login_auth.base_dn is required but missing; "
-            "configure it on the IntegrationInstance login_auth connection template."
-        )
+        raise ValueError("AD login_auth.base_dn is required but missing; " "configure it on the IntegrationInstance login_auth connection template.")
     return LDAPConnectionConfig(
         connection_url=str(raw.get("connection_url") or ""),
         use_ssl=str(raw.get("ssl_encryption") or "").lower() in {"ssl", "ldaps", "true", "1"},
@@ -75,9 +76,58 @@ def build_connection_config(config: dict[str, Any] | None, *, require_base_dn: b
 
 
 def _load_ldap3():
-    from ldap3 import ALL, BASE, SIMPLE, SUBTREE, Connection, Server
+    from ldap3 import ALL, BASE, SIMPLE, SUBTREE, Connection, Server, Tls
 
-    return ALL, BASE, SIMPLE, SUBTREE, Connection, Server
+    return ALL, BASE, SIMPLE, SUBTREE, Connection, Server, Tls
+
+
+def _connection_uses_tls(connection_config: LDAPConnectionConfig) -> bool:
+    return bool(connection_config.use_ssl or connection_config.start_tls)
+
+
+def _build_tls(connection_config: LDAPConnectionConfig):
+    if not _connection_uses_tls(connection_config):
+        return None
+    *_, tls_cls = _load_ldap3()
+    validate = ssl.CERT_REQUIRED if connection_config.verify_cert else ssl.CERT_NONE
+    ca_cert = str(connection_config.ca_cert or "").strip()
+    tls_kwargs = {"validate": validate, "version": ssl.PROTOCOL_TLS_CLIENT}
+    if ca_cert:
+        tls_kwargs["ca_certs_data"] = ca_cert
+    return tls_cls(**tls_kwargs)
+
+
+def _build_server(connection_config: LDAPConnectionConfig):
+    all_info, _, _, _, _, server_cls, _ = _load_ldap3()
+    server_host, server_port = resolve_ldap_server_target(
+        connection_config.connection_url,
+        use_ssl=connection_config.use_ssl,
+    )
+    server_kwargs = {
+        "port": server_port,
+        "get_info": all_info,
+        "use_ssl": connection_config.use_ssl,
+    }
+    tls = _build_tls(connection_config)
+    if tls is not None:
+        server_kwargs["tls"] = tls
+    return server_cls(server_host, **server_kwargs)
+
+
+def _bind_connection(connection, connection_config: LDAPConnectionConfig) -> None:
+    if connection_config.start_tls:
+        connection.open()
+        if not connection.start_tls():
+            raise RuntimeError("LDAP StartTLS negotiation failed")
+        if not connection.bind():
+            from ldap3.core.exceptions import LDAPBindError
+
+            raise LDAPBindError("LDAP bind failed")
+        return
+    if not connection.bind():
+        from ldap3.core.exceptions import LDAPBindError
+
+        raise LDAPBindError("LDAP bind failed")
 
 
 def resolve_ldap_server_target(connection_url: str, *, use_ssl: bool) -> tuple[str, int]:
@@ -100,21 +150,21 @@ def resolve_ldap_server_target(connection_url: str, *, use_ssl: bool) -> tuple[s
 
 
 def create_service_connection(connection_config: LDAPConnectionConfig):
-    all_info, _, simple_auth, _, connection_cls, server_cls = _load_ldap3()
-    server_host, server_port = resolve_ldap_server_target(
-        connection_config.connection_url,
-        use_ssl=connection_config.use_ssl,
-    )
-    server = server_cls(server_host, port=server_port, get_info=all_info, use_ssl=connection_config.use_ssl)
-    return connection_cls(
+    _, _, simple_auth, _, connection_cls, _, _ = _load_ldap3()
+    server = _build_server(connection_config)
+    use_manual_bind = bool(connection_config.start_tls)
+    connection = connection_cls(
         server,
         user=connection_config.bind_dn,
         password=connection_config.bind_password,
         authentication=simple_auth,
-        auto_bind=True,
+        auto_bind=not use_manual_bind,
         auto_referrals=False,
         receive_timeout=connection_config.timeout,
     )
+    if use_manual_bind:
+        _bind_connection(connection, connection_config)
+    return connection
 
 
 def normalize_ldap_entry(entry: dict[str, Any]) -> dict[str, Any]:
@@ -163,7 +213,7 @@ def search_entries(
     search_scope=None,
     paged_size: int | None = None,
 ) -> list[dict[str, Any]]:
-    _, base_scope, _, subtree_scope, _, _ = _load_ldap3()
+    _, base_scope, _, subtree_scope, _, _, _ = _load_ldap3()
     connection = create_service_connection(connection_config)
     if paged_size:
         results: list[dict[str, Any]] = []
@@ -203,9 +253,20 @@ def search_single_user(
     identity_field: str,
     identity_value: str,
     attributes: list[str] | None = None,
+    *,
+    search_base: str | None = None,
+    user_object_class: str | None = None,
 ) -> dict[str, Any] | None:
-    search_filter = f"(&(|(objectClass=user)(objectClass=person))({identity_field}={identity_value}))"
-    results = search_entries(connection_config, connection_config.base_dn, search_filter, attributes)
+    if user_object_class:
+        search_filter = f"(&(objectClass={user_object_class})({identity_field}={identity_value}))"
+    else:
+        search_filter = f"(&(|(objectClass=user)(objectClass=person))({identity_field}={identity_value}))"
+    results = search_entries(
+        connection_config,
+        search_base or connection_config.base_dn,
+        search_filter,
+        attributes,
+    )
     if len(results) == 1:
         return results[0]
     if len(results) == 0:
@@ -214,24 +275,34 @@ def search_single_user(
 
 
 def bind_user_dn(connection_config: LDAPConnectionConfig, user_dn: str, password: str) -> None:
-    all_info, _, simple_auth, _, connection_cls, server_cls = _load_ldap3()
-    server_host, server_port = resolve_ldap_server_target(
-        connection_config.connection_url,
-        use_ssl=connection_config.use_ssl,
-    )
-    server = server_cls(server_host, port=server_port, get_info=all_info, use_ssl=connection_config.use_ssl)
-    connection_cls(
+    _, _, simple_auth, _, connection_cls, _, _ = _load_ldap3()
+    server = _build_server(connection_config)
+    use_manual_bind = bool(connection_config.start_tls)
+    connection = connection_cls(
         server,
         user=user_dn,
         password=password,
         authentication=simple_auth,
-        auto_bind=True,
+        auto_bind=not use_manual_bind,
         receive_timeout=connection_config.timeout,
+    )
+    if use_manual_bind:
+        _bind_connection(connection, connection_config)
+
+
+def probe_base_dn(connection_config: LDAPConnectionConfig, base_dn: str) -> list[dict[str, Any]]:
+    _, base_scope, _, _, _, _, _ = _load_ldap3()
+    return search_entries(
+        connection_config,
+        base_dn,
+        "(objectClass=*)",
+        ["distinguishedName"],
+        search_scope=base_scope,
     )
 
 
 def probe_root_dse(connection_config: LDAPConnectionConfig) -> dict[str, Any]:
-    _, base_scope, _, _, _, _ = _load_ldap3()
+    _, base_scope, _, _, _, _, _ = _load_ldap3()
     results = search_entries(
         connection_config,
         "",

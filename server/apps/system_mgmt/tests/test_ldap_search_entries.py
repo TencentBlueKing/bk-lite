@@ -2,17 +2,11 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from apps.system_mgmt.providers.common.ldap import (
-    LDAPConnectionConfig,
-    LDAPSearchError,
-    create_service_connection,
-    search_entries,
-)
-
+from apps.system_mgmt.providers.common.ldap import LDAPConnectionConfig, LDAPSearchError, create_service_connection, search_entries
 
 pytestmark = pytest.mark.unit
 
-LDAP3_STUB = (None, "BASE", None, "SUBTREE", None, None)
+LDAP3_STUB = (None, "BASE", None, "SUBTREE", None, None, None)
 
 
 def _config():
@@ -43,7 +37,7 @@ def _connection(*, result_code: int, entries=None, description=""):
 def test_create_service_connection_disables_referral_chasing(mock_load_ldap3):
     connection_cls = MagicMock()
     server_cls = MagicMock()
-    mock_load_ldap3.return_value = (None, None, None, None, connection_cls, server_cls)
+    mock_load_ldap3.return_value = (None, None, None, None, connection_cls, server_cls, None)
 
     create_service_connection(_config())
 
@@ -89,6 +83,7 @@ def test_search_entries_paged_raises_on_no_such_object(mock_connect, _mock_ldap3
 
     assert exc_info.value.result_code == 32
     assert exc_info.value.search_base == search_base
+
 
 @patch("apps.system_mgmt.providers.common.ldap._load_ldap3", return_value=LDAP3_STUB)
 @patch("apps.system_mgmt.providers.common.ldap.create_service_connection")
