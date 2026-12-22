@@ -399,7 +399,8 @@ def test_group_message_without_bot_mention_is_ignored():
     assert gateway.replies == []
 
 
-def test_same_chat_interrupts_the_previous_turn():
+def test_same_chat_interrupts_the_previous_turn(caplog):
+    caplog.set_level(logging.INFO, logger="opspilot")
     agent = RecordingAgent()
     started = threading.Event()
 
@@ -413,7 +414,7 @@ def test_same_chat_interrupts_the_previous_turn():
     session, gateway, _clock = _session(_channel(), blocking, sync_agents=False)
     session.handle(_text(message_id="om_old", text="第一句"))
     assert started.wait(2)
-    agent.requests[0].publish("半截")
+    agent.requests[0].publish("半截 SENTINEL_STAGED_TEXT")
     session.handle(_text(message_id="om_new", text="第二句"))
     session.wait()
     assert agent.requests[0].cancelled is True
@@ -421,6 +422,12 @@ def test_same_chat_interrupts_the_previous_turn():
     assert gateway.images == []
     assert gateway.replies == []
     assert agent.requests[1].user_message == "第二句"
+    template = "event=feishu_long_connection_reply_finished channel_id=%s outcome=%s"
+    [record] = [item for item in caplog.records if item.msg == template]
+    assert record.args == (session.channel.id, "interrupted")
+    assert record.getMessage() == f"event=feishu_long_connection_reply_finished channel_id={session.channel.id} outcome=interrupted"
+    assert record.exc_info is None
+    assert "SENTINEL_STAGED_TEXT" not in caplog.text
 
 
 def test_cancelled_turn_discards_staged_images_and_files():
