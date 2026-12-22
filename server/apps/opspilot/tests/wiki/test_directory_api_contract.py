@@ -599,6 +599,12 @@ def test_import_preflight_response_aggregates_issues_and_complete_binding():
     _validate(SchemaName.IMPORT_PREFLIGHT_RESPONSE, payload)
     assert {issue["code"] for issue in payload["issues"]} == set(issue_codes)
 
+    preview = deepcopy(payload)
+    preview["structure_preview"].pop("create_directories_from_folders")
+    _validate(SchemaName.IMPORT_PREFLIGHT_RESPONSE, preview)
+    preview["structure_preview"].pop("create_directory_count")
+    _assert_invalid(SchemaName.IMPORT_PREFLIGHT_RESPONSE, preview)
+
     for missing in (
         "archive_hash",
         "knowledge_base_id",

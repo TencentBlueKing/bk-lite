@@ -35,12 +35,13 @@ class UnknownSchemaName(ValueError):
     """Raised when a caller requests an unregistered governance contract."""
 
 
-def _object(properties, required=(), **keywords):
+def _object(properties, *, optional=(), **keywords):
+    """Closed governance objects require every declared field unless explicitly optional."""
     schema = {
         "type": "object",
         "additionalProperties": False,
         "properties": properties,
-        "required": list(required),
+        "required": [name for name in properties if name not in optional],
     }
     schema.update(keywords)
     return schema
@@ -99,6 +100,23 @@ def _nullable_ref(ref):
     return {"oneOf": [{"type": "null"}, {"$ref": ref}]}
 
 
+def _existing_directory_fields():
+    return {
+        "id": _positive_id(read_only=True),
+        "key": _key(read_only=True),
+        "origin": {
+            "type": "string",
+            "enum": ["system", "schema", "manual"],
+            "readOnly": True,
+        },
+        "status": {
+            "type": "string",
+            "enum": ["active", "retired", "merged", "archived"],
+            "readOnly": True,
+        },
+    }
+
+
 def _directory_defs():
     parent_ref = {
         "oneOf": [
@@ -120,7 +138,6 @@ def _directory_defs():
                 "uniqueItems": True,
             },
         },
-        ("allowed_page_types", "default_for_page_types"),
     )
     common = {
         "name": {"type": "string", "minLength": 1, "maxLength": 255},
@@ -131,18 +148,7 @@ def _directory_defs():
     }
     existing = {
         "kind": {"const": "existing"},
-        "id": _positive_id(read_only=True),
-        "key": _key(read_only=True),
-        "origin": {
-            "type": "string",
-            "enum": ["system", "schema", "manual"],
-            "readOnly": True,
-        },
-        "status": {
-            "type": "string",
-            "enum": ["active", "retired", "merged", "archived"],
-            "readOnly": True,
-        },
+        **_existing_directory_fields(),
         **common,
     }
     new = {
@@ -151,29 +157,16 @@ def _directory_defs():
         **common,
     }
     canonical = {
-        "id": _positive_id(read_only=True),
-        "key": _key(read_only=True),
-        "origin": {
-            "type": "string",
-            "enum": ["system", "schema", "manual"],
-            "readOnly": True,
-        },
-        "status": {
-            "type": "string",
-            "enum": ["active", "retired", "merged", "archived"],
-            "readOnly": True,
-        },
+        **_existing_directory_fields(),
         **common,
     }
     canonical["parent"] = {"$ref": "#/$defs/canonical_parent_ref"}
     return {
         "existing_directory_ref": _object(
             {"id": _positive_id(read_only=True), "key": _key(read_only=True)},
-            ("id", "key"),
         ),
         "new_directory_ref": _object(
             {"client_ref": {"type": "string", "minLength": 1, "maxLength": 128}},
-            ("client_ref",),
         ),
         "parent_ref": parent_ref,
         "canonical_parent_ref": {
@@ -183,16 +176,15 @@ def _directory_defs():
             ]
         },
         "directory_rules": rules,
-        "existing_directory_node": _object(existing, tuple(existing)),
-        "new_directory_node": _object(new, tuple(new)),
-        "canonical_directory": _object(canonical, tuple(canonical)),
+        "existing_directory_node": _object(existing),
+        "new_directory_node": _object(new),
+        "canonical_directory": _object(canonical),
         "client_ref_mapping": _object(
             {
                 "client_ref": {"type": "string", "minLength": 1, "maxLength": 128},
                 "id": _positive_id(read_only=True),
                 "key": _key(read_only=True),
             },
-            ("client_ref", "id", "key"),
         ),
     }
 
@@ -204,7 +196,6 @@ def _structure_revision():
             "version": _version(),
             "fingerprint": _hash(),
         },
-        ("id", "version", "fingerprint"),
     )
 
 
@@ -216,12 +207,11 @@ def _active_generation():
             "structure_version": _version(),
             "status": {"const": "active"},
         },
-        ("id", "structure_revision_id", "structure_version", "status"),
     )
 
 
-def _root(name, title, properties, required, *, defs=None, comment=None, **keywords):
-    schema = _object(properties, required, **keywords)
+def _root(name, title, properties, *, defs=None, comment=None, **keywords):
+    schema = _object(properties, **keywords)
     schema.update(
         {
             "$schema": JSON_SCHEMA_DRAFT,
@@ -244,27 +234,28 @@ def _target_for_migrating_operation():
     }
 
 
-def _structure_save_request():
-    defs = _directory_defs()
-    defs["structure_snapshot"] = _object(
+def _structure_snapshot(directory_items):
+    return _object(
         {
             "format_version": {
                 "const": STRUCTURE_FORMAT_VERSION,
                 "default": STRUCTURE_FORMAT_VERSION,
             },
             "page_types": _page_types(),
-            "directories": {
-                "type": "array",
-                "minItems": 1,
-                "items": {
-                    "oneOf": [
-                        {"$ref": "#/$defs/existing_directory_node"},
-                        {"$ref": "#/$defs/new_directory_node"},
-                    ]
-                },
-            },
-        },
-        ("format_version", "page_types", "directories"),
+            "directories": {"type": "array", "minItems": 1, "items": directory_items},
+        }
+    )
+
+
+def _structure_save_request():
+    defs = _directory_defs()
+    defs["structure_snapshot"] = _structure_snapshot(
+        {
+            "oneOf": [
+                {"$ref": "#/$defs/existing_directory_node"},
+                {"$ref": "#/$defs/new_directory_node"},
+            ]
+        }
     )
     return _root(
         SchemaName.STRUCTURE_SAVE_REQUEST,
@@ -274,7 +265,6 @@ def _structure_save_request():
             "base_generation_id": _positive_id(),
             "structure": {"$ref": "#/$defs/structure_snapshot"},
         },
-        ("structure_version", "base_generation_id", "structure"),
         defs=defs,
     )
 
@@ -285,21 +275,7 @@ def _structure_save_response():
         {
             "structure_revision": _structure_revision(),
             "active_generation": _active_generation(),
-            "structure_snapshot": _object(
-                {
-                    "format_version": {
-                        "const": STRUCTURE_FORMAT_VERSION,
-                        "default": STRUCTURE_FORMAT_VERSION,
-                    },
-                    "page_types": _page_types(),
-                    "directories": {
-                        "type": "array",
-                        "minItems": 1,
-                        "items": {"$ref": "#/$defs/canonical_directory"},
-                    },
-                },
-                ("format_version", "page_types", "directories"),
-            ),
+            "structure_snapshot": _structure_snapshot({"$ref": "#/$defs/canonical_directory"}),
         }
     )
     return _root(
@@ -314,7 +290,6 @@ def _structure_save_response():
                 "items": {"$ref": "#/$defs/client_ref_mapping"},
             },
         },
-        ("structure_revision", "active_generation", "structure", "client_ref_map"),
         defs=defs,
     )
 
@@ -329,12 +304,6 @@ def _generation_activate_request():
             "expected_structure_revision_id": _positive_id(),
             "structure_version": _version(),
         },
-        (
-            "candidate_generation_id",
-            "base_generation_id",
-            "expected_structure_revision_id",
-            "structure_version",
-        ),
     )
 
 
@@ -347,16 +316,13 @@ def _generation_activate_response():
                 "structure_version": _version(),
                 "status": {"type": "string", "enum": ["active", "superseded", "failed"]},
             },
-            ("id", "structure_revision_id", "structure_version", "status"),
         ),
         "active_generation": _active_generation(),
         "superseded_generation": _object(
             {"id": _positive_id(read_only=True), "status": {"const": "superseded"}},
-            ("id", "status"),
         ),
         "latest_structure": _object(
             {"revision_id": _positive_id(read_only=True), "version": _version()},
-            ("revision_id", "version"),
         ),
     }
     variants = []
@@ -385,15 +351,6 @@ def _generation_activate_response():
             "code": {"oneOf": [{"type": "null"}, {"type": "string", "minLength": 1}]},
             "reason": {"oneOf": [{"type": "null"}, {"type": "string", "minLength": 1}]},
         },
-        (
-            "outcome",
-            "candidate_generation",
-            "previous_generation",
-            "latest_active_generation",
-            "latest_structure",
-            "code",
-            "reason",
-        ),
         defs=defs,
         oneOf=variants,
     )
@@ -408,7 +365,6 @@ def _rollback_preview_request():
             "base_generation_id": _positive_id(),
             "structure_version": _version(),
         },
-        ("target_generation_id", "base_generation_id", "structure_version"),
     )
 
 
@@ -419,7 +375,6 @@ def _difference():
             "path": {"type": "string"},
             "details": {"type": "string", "minLength": 1},
         },
-        ("code", "path", "details"),
     )
 
 
@@ -429,7 +384,6 @@ def _block_reason():
             "code": {"type": "string", "minLength": 1},
             "details": {"type": "string", "minLength": 1},
         },
-        ("code", "details"),
     )
 
 
@@ -462,7 +416,6 @@ def _rollback_preview_response():
                 "directory_count": {"type": "integer", "minimum": 0},
                 "relation_count": {"type": "integer", "minimum": 0},
             },
-            ("page_count", "directory_count", "relation_count"),
         ),
         "block_reason": _block_reason(),
     }
@@ -486,14 +439,6 @@ def _rollback_preview_response():
                 "items": {"$ref": "#/$defs/block_reason"},
             },
         },
-        (
-            "outcome",
-            "target_generation_id",
-            "structure_diff",
-            "impact",
-            "allow_restore",
-            "block_reasons",
-        ),
         defs=defs,
         oneOf=variants,
     )
@@ -509,12 +454,6 @@ def _rollback_execute_request():
             "structure_version": _version(),
             "confirm_structure_restore": {"type": "boolean"},
         },
-        (
-            "target_generation_id",
-            "base_generation_id",
-            "structure_version",
-            "confirm_structure_restore",
-        ),
     )
 
 
@@ -522,7 +461,6 @@ def _rollback_execute_response():
     defs = {
         "superseded_generation": _object(
             {"id": _positive_id(read_only=True), "status": {"const": "superseded"}},
-            ("id", "status"),
         ),
         "rollback_generation": _object(
             {
@@ -533,14 +471,6 @@ def _rollback_execute_response():
                 "structure_version": _version(),
                 "status": {"const": "active"},
             },
-            (
-                "id",
-                "kind",
-                "rollback_of",
-                "structure_revision_id",
-                "structure_version",
-                "status",
-            ),
         ),
         "structure_result": _object(
             {
@@ -550,13 +480,6 @@ def _rollback_execute_response():
                 "structure_version": _version(),
                 "fingerprint": _hash(),
             },
-            (
-                "restored",
-                "previous_structure_revision_id",
-                "active_structure_revision_id",
-                "structure_version",
-                "fingerprint",
-            ),
         ),
     }
     return _root(
@@ -567,7 +490,6 @@ def _rollback_execute_response():
             "active_generation": {"$ref": "#/$defs/rollback_generation"},
             "structure_result": {"$ref": "#/$defs/structure_result"},
         },
-        ("previous_generation", "active_generation", "structure_result"),
         defs=defs,
         comment=(
             "active_generation.id MUST differ from the requested target_generation_id; "
@@ -586,7 +508,6 @@ def _operation_defs():
                     "source": {"$ref": "#/$defs/existing_directory_ref"},
                     "target": {"$ref": "#/$defs/existing_directory_ref"},
                 },
-                ("source", "target"),
             ),
             "operation_conflict": _object(
                 {
@@ -595,7 +516,6 @@ def _operation_defs():
                     "source": {"$ref": "#/$defs/existing_directory_ref"},
                     "target": _nullable_ref("#/$defs/existing_directory_ref"),
                 },
-                ("code", "details", "source", "target"),
             ),
             "block_reason": _block_reason(),
         }
@@ -611,19 +531,17 @@ def _operation_request(name, title, *, token=False):
         "source": {"$ref": "#/$defs/existing_directory_ref"},
         "target": {"$ref": "#/$defs/existing_directory_ref"},
     }
-    required = ["structure_version", "base_generation_id", "action", "source"]
     if token:
         properties = {
             "operation_token": _token(),
             **properties,
             "impact_hash": _hash(),
         }
-        required = ["operation_token", *required, "impact_hash"]
     return _root(
         name,
         title,
         properties,
-        required,
+        optional=("target",),
         defs=_operation_defs(),
         allOf=[_target_for_migrating_operation()],
     )
@@ -641,14 +559,7 @@ def _operation_binding():
     }
     return _object(
         properties,
-        (
-            "knowledge_base_id",
-            "structure_version",
-            "base_generation_id",
-            "action",
-            "source",
-            "impact_hash",
-        ),
+        optional=("target",),
         allOf=[_target_for_migrating_operation()],
     )
 
@@ -673,15 +584,6 @@ def _operation_preview_response():
                     },
                     "redirect": _nullable_ref("#/$defs/redirect"),
                 },
-                (
-                    "direct_page_count",
-                    "descendant_page_count",
-                    "manual_page_count",
-                    "child_directory_count",
-                    "conflicts",
-                    "block_reasons",
-                    "redirect",
-                ),
             ),
             "operation_binding": _operation_binding(),
         }
@@ -698,15 +600,6 @@ def _operation_preview_response():
             "single_use": {"const": True},
             "binding": {"$ref": "#/$defs/operation_binding"},
         },
-        (
-            "impact",
-            "can_execute",
-            "impact_hash",
-            "operation_token",
-            "expires_at",
-            "single_use",
-            "binding",
-        ),
         defs=defs,
     )
 
@@ -721,7 +614,7 @@ def _operation_execute_response():
             "source_status": {"type": "string", "enum": ["merged", "retired", "archived"]},
             "redirect": _nullable_ref("#/$defs/redirect"),
         },
-        ("action", "source", "source_status", "redirect"),
+        optional=("target",),
         oneOf=[
             {
                 "properties": {
@@ -762,7 +655,6 @@ def _operation_execute_response():
             "active_generation": {"$ref": "#/$defs/active_generation"},
             "action_result": {"$ref": "#/$defs/action_result"},
         },
-        ("structure_revision", "active_generation", "action_result"),
         defs=defs,
     )
 
@@ -775,11 +667,6 @@ def _import_defs():
             "create_directories_from_folders": {"type": "boolean"},
             "allow_fallback": {"type": "boolean"},
         },
-        (
-            "import_format",
-            "create_directories_from_folders",
-            "allow_fallback",
-        ),
     )
     return defs
 
@@ -803,7 +690,6 @@ def _import_preflight_request():
         SchemaName.IMPORT_PREFLIGHT_REQUEST,
         "Wiki import preflight multipart metadata",
         properties,
-        tuple(properties),
         defs=_import_defs(),
         comment=(
             "This JSON document is the metadata part of the same multipart preflight request. "
@@ -822,7 +708,7 @@ def _import_binding():
         **_import_target_properties(),
         "quota_version": {"type": "string", "minLength": 1},
     }
-    return _object(properties, tuple(properties))
+    return _object(properties)
 
 
 def _import_preflight_response():
@@ -848,14 +734,13 @@ def _import_preflight_response():
                     "severity": {"type": "string", "enum": ["warning", "error"]},
                     "fallback": {"oneOf": [{"type": "null"}, {"type": "string", "minLength": 1}]},
                 },
-                ("code", "path", "details", "severity", "fallback"),
             ),
             "structure_preview": _object(
                 {
                     "create_directories_from_folders": {"type": "boolean"},
                     "create_directory_count": {"type": "integer", "minimum": 0},
                 },
-                ("create_directory_count",),
+                optional=("create_directories_from_folders",),
             ),
             "structure_difference": _difference(),
             "import_binding": _import_binding(),
@@ -881,20 +766,6 @@ def _import_preflight_response():
             "single_use": {"const": True},
             "binding": {"$ref": "#/$defs/import_binding"},
         },
-        (
-            "archive_hash",
-            "new_page_count",
-            "update_page_count",
-            "issues",
-            "executable",
-            "requires_confirmation",
-            "structure_preview",
-            "structure_diff",
-            "preflight_token",
-            "expires_at",
-            "single_use",
-            "binding",
-        ),
         defs=defs,
         comment=(
             "The single-use token binds the server-computed archive hash and the server-managed "
@@ -913,7 +784,6 @@ def _import_execute_request():
         SchemaName.IMPORT_EXECUTE_REQUEST,
         "Wiki import execute request",
         properties,
-        tuple(properties),
         defs=_import_defs(),
         comment=(
             "archive_hash is an untrusted echo used for TOCTOU comparison. The server recomputes "
@@ -927,11 +797,9 @@ def _import_execute_response():
     defs = {
         "accepted_build": _object(
             {"id": _positive_id(read_only=True), "status": {"const": "accepted"}},
-            ("id", "status"),
         ),
         "preparing_generation": _object(
             {"id": _positive_id(read_only=True), "status": {"const": "preparing"}},
-            ("id", "status"),
         ),
     }
     return _root(
@@ -941,7 +809,6 @@ def _import_execute_response():
             "build": {"$ref": "#/$defs/accepted_build"},
             "generation": {"$ref": "#/$defs/preparing_generation"},
         },
-        ("build", "generation"),
         defs=defs,
     )
 
