@@ -36,9 +36,11 @@ _PRIV_PROTOCOL = {
 }
 
 
-def should_url_encode_secret(field_name, collect_type, config_types, encrypted):
+def should_url_encode_secret(field_name, collect_type, config_types, encrypted, url_encode_secret=None):
     if not encrypted:
         return False
+    if url_encode_secret is not None:
+        return bool(url_encode_secret)
     name = str(field_name or "")
     if name in _NEVER_ENCODE:
         return False
@@ -158,7 +160,7 @@ def strip_managed_values(env_by_config, content_by_config, targets):
     return envs, contents
 
 
-def _profile_values(profile, fields, type_key, variant):
+def _profile_values(profile, fields, type_key, variant):  # noqa: C901
     managed = set((variant or {}).get("managed_fields") or [])
 
     def keep(values):
@@ -238,7 +240,13 @@ def _encode_values(values, variant, binding):
     for name, value in values.items():
         target = targets.get(name) or {}
         field_name = name
-        if should_url_encode_secret(field_name, collect_type, config_types, target.get("encrypted")):
+        if should_url_encode_secret(
+            field_name,
+            collect_type,
+            config_types,
+            target.get("encrypted"),
+            target.get("url_encode_secret"),
+        ):
             encoded[name] = encode_secret(value)
         else:
             encoded[name] = value

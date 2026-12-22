@@ -48,6 +48,22 @@ class MonitorMetricRangeQuerySerializer(MonitorMetricValueQuerySerializer):
     step = serializers.CharField(required=False, default="5m", max_length=16)
 
 
+class MonitorMetricNameQuerySerializer(OpenAPIRequestSerializer):
+    """按实例名和指标名查询当前值。不接受主键，不接受原始查询语句。"""
+
+    instance_name = serializers.CharField(max_length=200)
+    metric_name = serializers.CharField(max_length=100)
+    object_name = serializers.CharField(required=False, default="", allow_blank=True, max_length=100)
+
+
+class MonitorMetricNameRangeQuerySerializer(MonitorMetricNameQuerySerializer):
+    """按实例名和指标名查询曲线。时间窗最长 6 小时。"""
+
+    start = serializers.DateTimeField()
+    end = serializers.DateTimeField()
+    step = serializers.CharField(required=False, default="5m", max_length=16)
+
+
 class MonitorPluginQuerySerializer(MonitorPageQuerySerializer):
     """集成接入列表里，某个监控对象下可选的插件。"""
 
@@ -83,6 +99,7 @@ class MonitorIntegrationCreateSerializer(OpenAPIRequestSerializer):
     configs = serializers.ListField(child=serializers.DictField(), required=False, default=list)
     policy_group = MonitorPolicyGroupChoiceSerializer(required=False)
     credential = serializers.DictField(required=False)
+    organization_id = serializers.IntegerField(required=False, min_value=1)
 
 
 class MonitorIntegrationDeleteSerializer(OpenAPIRequestSerializer):
@@ -126,6 +143,61 @@ class MonitorClusterInstallCommandSerializer(OpenAPIRequestSerializer):
         if attrs["collector_type"] == "k3s" and ("image_registry_prefix" in self.initial_data or "tolerations" in self.initial_data):
             raise serializers.ValidationError("k3s 不接受镜像仓库前缀或容忍度")
         return attrs
+
+
+class MonitorStandalonePolicyCreateSerializer(OpenAPIRequestSerializer):
+    """按主机和已有指标创建单告警策略。不接受查询语句。"""
+
+    name = serializers.CharField(max_length=100)
+    host = serializers.CharField(max_length=128)
+    metric_name = serializers.CharField(required=False, default="CPU使用率", max_length=100)
+    threshold = serializers.FloatField()
+    organization_id = serializers.IntegerField(required=False, min_value=1)
+
+
+class MonitorStandalonePolicyListSerializer(OpenAPIRequestSerializer):
+    """单策略列表。组内规则不在这里。page_size 上限与 NATS 一致。"""
+
+    page = serializers.IntegerField(required=False, default=1, min_value=1)
+    page_size = serializers.IntegerField(required=False, default=20, min_value=1, max_value=50)
+    name = serializers.CharField(required=False, default="", allow_blank=True, max_length=100)
+    monitor_object_id = serializers.IntegerField(required=False, min_value=1)
+    instance_id = serializers.CharField(required=False, default="", allow_blank=True, max_length=200)
+    organization_id = serializers.IntegerField(required=False, min_value=1)
+
+
+class MonitorStandalonePolicyGetSerializer(OpenAPIRequestSerializer):
+    """按 policy_id 读取单策略告警条件。"""
+
+    policy_id = serializers.IntegerField(min_value=1)
+    organization_id = serializers.IntegerField(required=False, min_value=1)
+
+
+class MonitorPolicySearchSerializer(OpenAPIRequestSerializer):
+    """按精确名称查询策略。同名可返回多条，写操作必须用返回的 id。"""
+
+    name = serializers.CharField(max_length=100)
+    organization_id = serializers.IntegerField(required=False, min_value=1)
+
+
+class MonitorConditionMetricQuerySerializer(OpenAPIRequestSerializer):
+    """编写告警条件时可选的已有指标，不含查询语句。"""
+
+    monitor_object_id = serializers.IntegerField(min_value=1)
+    organization_id = serializers.IntegerField(required=False, min_value=1)
+
+
+class MonitorPolicyChangePreviewSerializer(OpenAPIRequestSerializer):
+    """预览单策略变更。payload 与对应 NATS 动作一致。"""
+
+    payload = serializers.DictField()
+    organization_id = serializers.IntegerField(required=False, min_value=1)
+
+
+class MonitorPolicyChangeApplySerializer(MonitorPolicyChangePreviewSerializer):
+    """用预览返回的 confirm_token 落库。payload 必须与预览时一致。"""
+
+    confirm_token = serializers.CharField(max_length=200)
 
 
 class MonitorClusterStatusQuerySerializer(OpenAPIRequestSerializer):

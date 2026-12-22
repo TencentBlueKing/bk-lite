@@ -5,33 +5,51 @@ from apps.monitor.openapi_serializers import (
     MonitorClusterCollectorCreateSerializer,
     MonitorClusterInstallCommandSerializer,
     MonitorClusterStatusQuerySerializer,
+    MonitorConditionMetricQuerySerializer,
     MonitorInstanceQuerySerializer,
     MonitorIntegrationCreateSerializer,
     MonitorIntegrationDeleteSerializer,
+    MonitorMetricNameQuerySerializer,
+    MonitorMetricNameRangeQuerySerializer,
     MonitorMetricQuerySerializer,
     MonitorMetricRangeQuerySerializer,
     MonitorMetricValueQuerySerializer,
     MonitorObjectQuerySerializer,
     MonitorPluginFormQuerySerializer,
     MonitorPluginQuerySerializer,
+    MonitorPolicyChangeApplySerializer,
+    MonitorPolicyChangePreviewSerializer,
     MonitorPolicyGroupQuerySerializer,
     MonitorPolicyQuerySerializer,
+    MonitorPolicySearchSerializer,
+    MonitorStandalonePolicyCreateSerializer,
+    MonitorStandalonePolicyGetSerializer,
+    MonitorStandalonePolicyListSerializer,
 )
 from apps.monitor.openapi_service import (
+    apply_standalone_policy_change,
     cluster_install_command,
     cluster_status,
     create_cluster_collector,
     create_integration,
+    create_standalone_policy,
     delete_integrations,
     get_plugin_form,
+    get_standalone_policy,
+    list_condition_metrics,
     list_instances,
     list_metrics,
     list_objects,
     list_plugins,
     list_policies,
     list_policy_groups,
+    list_standalone_policies,
+    preview_standalone_policy_change,
     query_metric_instant,
+    query_metric_instant_by_name,
     query_metric_range,
+    query_metric_range_by_name,
+    search_policies,
 )
 from apps.monitor.operation_log import (
     describe_cluster_install_command,
@@ -188,6 +206,57 @@ def openapi_query_metric_range(
 
 
 @openapi_expose(
+    path="monitor/metrics/instant-by-name",
+    method="GET",
+    schema=MonitorMetricNameQuerySerializer,
+    inject="team_list_with_user",
+    permission="view_list-View",
+    permission_app="monitor",
+    summary=f"按实例名和指标名查询当前值（{_ORG_SCOPE}）",
+)
+def openapi_query_metric_instant_by_name(instance_name, metric_name, object_name="", *, team=None, user_info=None):
+    del user_info
+    return query_metric_instant_by_name(
+        team=team,
+        instance_name=instance_name,
+        metric_name=metric_name,
+        object_name=object_name,
+    )
+
+
+@openapi_expose(
+    path="monitor/metrics/range-by-name",
+    method="GET",
+    schema=MonitorMetricNameRangeQuerySerializer,
+    inject="team_list_with_user",
+    permission="view_list-View",
+    permission_app="monitor",
+    summary=f"按实例名和指标名查询曲线，时间窗最长 6 小时（{_ORG_SCOPE}）",
+)
+def openapi_query_metric_range_by_name(
+    instance_name,
+    metric_name,
+    start,
+    end,
+    object_name="",
+    step="5m",
+    *,
+    team=None,
+    user_info=None,
+):
+    del user_info
+    return query_metric_range_by_name(
+        team=team,
+        instance_name=instance_name,
+        metric_name=metric_name,
+        object_name=object_name,
+        start=start,
+        end=end,
+        step=step,
+    )
+
+
+@openapi_expose(
     path="monitor/plugins",
     method="GET",
     schema=MonitorPluginQuerySerializer,
@@ -262,6 +331,7 @@ def openapi_create_integration(
     configs=None,
     policy_group=None,
     credential=None,
+    organization_id=None,
     *,
     team=None,
     user_info=None,
@@ -275,6 +345,7 @@ def openapi_create_integration(
         configs=configs,
         policy_group=policy_group,
         credential=credential,
+        organization_id=organization_id,
     )
 
 
@@ -355,6 +426,36 @@ def openapi_cluster_install_command(
 
 
 @openapi_expose(
+    path="monitor/standalone-policies",
+    method="POST",
+    schema=MonitorStandalonePolicyCreateSerializer,
+    inject="team_list_with_user",
+    permission="strategy_list-Add",
+    permission_app="monitor",
+    summary=f"给当前组织的一台主机创建单告警策略，指标必须已存在，其余检测项使用产品默认值（{_ORG_SCOPE}）",
+)
+def openapi_create_standalone_policy(
+    name,
+    host,
+    metric_name="CPU使用率",
+    threshold=None,
+    organization_id=None,
+    *,
+    team=None,
+    user_info=None,
+):
+    return create_standalone_policy(
+        team=team,
+        user_info=user_info,
+        name=name,
+        host=host,
+        metric_name=metric_name,
+        threshold=threshold,
+        organization_id=organization_id,
+    )
+
+
+@openapi_expose(
     path="monitor/cluster-collectors/status",
     method="GET",
     schema=MonitorClusterStatusQuerySerializer,
@@ -371,3 +472,183 @@ def openapi_cluster_status(collector_type, instance_id, monitor_object_id=None, 
         instance_id=instance_id,
         monitor_object_id=monitor_object_id,
     )
+
+
+@openapi_expose(
+    path="monitor/standalone-policies",
+    method="GET",
+    schema=MonitorStandalonePolicyListSerializer,
+    inject="team_list_with_user",
+    permission="strategy_list-View",
+    permission_app="monitor",
+    summary=f"分页查询单策略，不含策略组内规则（{_ORG_SCOPE}）",
+)
+def openapi_list_standalone_policies(
+    page=1,
+    page_size=20,
+    name="",
+    monitor_object_id=None,
+    instance_id="",
+    organization_id=None,
+    *,
+    team=None,
+    user_info=None,
+):
+    return list_standalone_policies(
+        team=team,
+        user_info=user_info,
+        page=page,
+        page_size=page_size,
+        name=name,
+        monitor_object_id=monitor_object_id,
+        instance_id=instance_id,
+        organization_id=organization_id,
+    )
+
+
+@openapi_expose(
+    path="monitor/standalone-policies/detail",
+    method="GET",
+    schema=MonitorStandalonePolicyGetSerializer,
+    inject="team_list_with_user",
+    permission="strategy_list-View",
+    permission_app="monitor",
+    summary=f"按 policy_id 查询单策略告警条件（{_ORG_SCOPE}）",
+)
+def openapi_get_standalone_policy(policy_id, organization_id=None, *, team=None, user_info=None):
+    return get_standalone_policy(
+        team=team,
+        user_info=user_info,
+        policy_id=policy_id,
+        organization_id=organization_id,
+    )
+
+
+@openapi_expose(
+    path="monitor/policies/search",
+    method="GET",
+    schema=MonitorPolicySearchSerializer,
+    inject="team_list_with_user",
+    permission="strategy_list-View",
+    permission_app="monitor",
+    summary=f"按精确名称查询监控策略，同名返回多条（{_ORG_SCOPE}）",
+)
+def openapi_search_policies(name, organization_id=None, *, team=None, user_info=None):
+    return search_policies(team=team, user_info=user_info, name=name, organization_id=organization_id)
+
+
+@openapi_expose(
+    path="monitor/condition-metrics",
+    method="GET",
+    schema=MonitorConditionMetricQuerySerializer,
+    inject="team_list_with_user",
+    permission="strategy_list-View",
+    permission_app="monitor",
+    summary=f"查询监控对象上可用来编写告警条件的指标，不含查询语句（{_ORG_SCOPE}）",
+)
+def openapi_list_condition_metrics(monitor_object_id, organization_id=None, *, team=None, user_info=None):
+    return list_condition_metrics(
+        team=team,
+        user_info=user_info,
+        monitor_object_id=monitor_object_id,
+        organization_id=organization_id,
+    )
+
+
+def _preview_change(action, payload, organization_id, team, user_info):
+    return preview_standalone_policy_change(
+        team=team,
+        user_info=user_info,
+        action=action,
+        payload=payload,
+        organization_id=organization_id,
+    )
+
+
+def _apply_change(action, payload, confirm_token, organization_id, team, user_info):
+    return apply_standalone_policy_change(
+        team=team,
+        user_info=user_info,
+        action=action,
+        payload=payload,
+        confirm_token=confirm_token,
+        organization_id=organization_id,
+    )
+
+
+@openapi_expose(
+    path="monitor/standalone-policies/preview-create",
+    method="POST",
+    schema=MonitorPolicyChangePreviewSerializer,
+    inject="team_list_with_user",
+    permission="strategy_list-Add",
+    permission_app="monitor",
+    summary=f"预览新建单策略，返回一次性 confirm_token，不落库（{_ORG_SCOPE}）",
+)
+def openapi_preview_create_standalone(payload, organization_id=None, *, team=None, user_info=None):
+    return _preview_change("create_standalone", payload, organization_id, team, user_info)
+
+
+@openapi_expose(
+    path="monitor/standalone-policies/apply-create",
+    method="POST",
+    schema=MonitorPolicyChangeApplySerializer,
+    inject="team_list_with_user",
+    permission="strategy_list-Add",
+    permission_app="monitor",
+    summary=f"用预览令牌新建单策略（{_ORG_SCOPE}）",
+)
+def openapi_apply_create_standalone(payload, confirm_token, organization_id=None, *, team=None, user_info=None):
+    return _apply_change("create_standalone", payload, confirm_token, organization_id, team, user_info)
+
+
+@openapi_expose(
+    path="monitor/standalone-policies/preview-update",
+    method="POST",
+    schema=MonitorPolicyChangePreviewSerializer,
+    inject="team_list_with_user",
+    permission="strategy_list-Edit",
+    permission_app="monitor",
+    summary=f"预览修改单策略，返回一次性 confirm_token，不落库（{_ORG_SCOPE}）",
+)
+def openapi_preview_update_standalone(payload, organization_id=None, *, team=None, user_info=None):
+    return _preview_change("update_standalone", payload, organization_id, team, user_info)
+
+
+@openapi_expose(
+    path="monitor/standalone-policies/apply-update",
+    method="POST",
+    schema=MonitorPolicyChangeApplySerializer,
+    inject="team_list_with_user",
+    permission="strategy_list-Edit",
+    permission_app="monitor",
+    summary=f"用预览令牌修改单策略（{_ORG_SCOPE}）",
+)
+def openapi_apply_update_standalone(payload, confirm_token, organization_id=None, *, team=None, user_info=None):
+    return _apply_change("update_standalone", payload, confirm_token, organization_id, team, user_info)
+
+
+@openapi_expose(
+    path="monitor/standalone-policies/preview-delete",
+    method="POST",
+    schema=MonitorPolicyChangePreviewSerializer,
+    inject="team_list_with_user",
+    permission="strategy_list-Delete",
+    permission_app="monitor",
+    summary=f"预览删除单策略，返回一次性 confirm_token，不落库（{_ORG_SCOPE}）",
+)
+def openapi_preview_delete_standalone(payload, organization_id=None, *, team=None, user_info=None):
+    return _preview_change("delete_standalone", payload, organization_id, team, user_info)
+
+
+@openapi_expose(
+    path="monitor/standalone-policies/apply-delete",
+    method="POST",
+    schema=MonitorPolicyChangeApplySerializer,
+    inject="team_list_with_user",
+    permission="strategy_list-Delete",
+    permission_app="monitor",
+    summary=f"用预览令牌删除单策略（{_ORG_SCOPE}）",
+)
+def openapi_apply_delete_standalone(payload, confirm_token, organization_id=None, *, team=None, user_info=None):
+    return _apply_change("delete_standalone", payload, confirm_token, organization_id, team, user_info)

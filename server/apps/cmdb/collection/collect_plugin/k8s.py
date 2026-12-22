@@ -200,7 +200,7 @@ class CollectK8sMetrics:
     def search_replicas(self):
         """查询副本数量"""
         replicas_metrics = []
-        sql = " or ".join('{}{{instance_id="{}"}}'.format(m, self.collector_cluster_id) for m in REPLICAS_METRICS)
+        sql = _k8s_series_selector(REPLICAS_METRICS, json.dumps(self.collector_cluster_id))
         snapshot_rows = getattr(self, "_snapshot_rows", None)
         if snapshot_rows is not None:
             replicas_data = {"result": [row for row in snapshot_rows if row["metric"]["__name__"] in REPLICAS_METRICS]}

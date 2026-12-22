@@ -3,10 +3,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Empty, Spin, Tooltip } from 'antd';
-import { CloseOutlined } from '@ant-design/icons';
+import { CloseOutlined, ExclamationCircleOutlined } from '@ant-design/icons';
 import { useRoleApi } from '@/app/system-manager/api/application';
 import { useTranslation } from '@/utils/i18n';
-import { USER_ROLE_PREVIEW_WIDTH, USER_RULE_FORM_DRAWER_WIDTH } from '@/app/system-manager/components/user/userDrawerVisual';
+import { USER_FORM_NOTICE, USER_FORM_NOTICE_ICON, USER_ROLE_PREVIEW_WIDTH, USER_RULE_FORM_DRAWER_WIDTH } from '@/app/system-manager/components/user/userDrawerVisual';
 import type { PermissionLeaf } from '@/app/system-manager/utils/permissionTreeUtils';
 import {
   EFFECTIVE_PREVIEW_LIMIT,
@@ -136,9 +136,12 @@ const EffectiveGrantPreview: React.FC<EffectiveGrantPreviewProps> = ({
           <CloseOutlined />
         </button>
       </div>
-      <p className="m-0 shrink-0 px-4 pb-4 pt-2 text-sm leading-[22px] text-[var(--color-text-3)]">
-        {t('system.permission.mergedGrantHint')}
-      </p>
+      <div className="shrink-0 px-4 pt-2">
+        <p className={USER_FORM_NOTICE}>
+          <ExclamationCircleOutlined aria-hidden className={USER_FORM_NOTICE_ICON} />
+          <span>{t('system.permission.mergedGrantHint')}</span>
+        </p>
+      </div>
       <div className="min-h-0 flex-1 overflow-auto px-4 pb-4">
         <Spin spinning={loading}>
           {grants.length === 0 || merged.rows.length === 0 ? (

@@ -186,6 +186,13 @@
       "template": "clamp_max(100 * avg(sglang:token_usage_gauge{__$labels__}), 100)"
     },
     {
+      "id": "dashboard:v1:0485c5a1",
+      "object_names": [
+        "Website"
+      ],
+      "template": "(sum(count_gt_over_time(http_response_http_response_code{__$labels__}[__$window__], 299)) or on() vector(0)) - (sum(count_gt_over_time(http_response_http_response_code{__$labels__}[__$window__], 399)) or on() vector(0))"
+    },
+    {
       "id": "dashboard:v1:04c2972d",
       "object_names": [
         "Mysql"
@@ -3734,6 +3741,13 @@
       "template": "rabbitmq_overview_messages_unacked{__$labels__}"
     },
     {
+      "id": "dashboard:v1:729ca74c",
+      "object_names": [
+        "Website"
+      ],
+      "template": "(sum(count_gt_over_time(http_response_http_response_code{__$labels__}[__$window__], 499)) or on() vector(0))"
+    },
+    {
       "id": "dashboard:v1:72c3c696",
       "object_names": [
         "K3SNode"
@@ -4277,6 +4291,13 @@
       "template": "rate(sqlserver_waitstats_waiting_tasks_count{__$labels__}[__$window__])"
     },
     {
+      "id": "dashboard:v1:85ef8c59",
+      "object_names": [
+        "Website"
+      ],
+      "template": "(sum(count_gt_over_time(http_response_http_response_code{__$labels__}[__$window__], 199)) or on() vector(0)) - (sum(count_gt_over_time(http_response_http_response_code{__$labels__}[__$window__], 299)) or on() vector(0))"
+    },
+    {
       "id": "dashboard:v1:85f876de",
       "object_names": [
         "Apache"
@@ -4424,13 +4445,6 @@
         "SGLang"
       ],
       "template": "histogram_quantile(0.90, sum by (instance_id, le) (label_replace(rate({__name__=~\"sglang:e2e_request_latency_seconds_[0-9.]+\", __$labels__}[5m]) keep_metric_names, \"le\", \"$1\", \"__name__\", \"sglang:e2e_request_latency_seconds_(.+)\") or label_replace(rate({__name__=\"sglang:e2e_request_latency_seconds_+Inf\", __$labels__}[5m]) keep_metric_names, \"le\", \"+Inf\", \"__name__\", \".*\")))"
-    },
-    {
-      "id": "dashboard:v1:89c73029",
-      "object_names": [
-        "Website"
-      ],
-      "template": "count((http_response_http_response_code{__$labels__} >= 200) and (http_response_http_response_code{__$labels__} < 300)) or on() vector(0)"
     },
     {
       "id": "dashboard:v1:89e2d8b9",
@@ -5266,13 +5280,6 @@
       "template": "last_over_time(nginx_vts_filter_requests{__$labels__}[24h]) or last_over_time(nginx_vts_filter_in_bytes{__$labels__}[24h]) or last_over_time(nginx_vts_filter_out_bytes{__$labels__}[24h]) or last_over_time(nginx_vts_filter_request_time{__$labels__}[24h]) or last_over_time(nginx_vts_filter_response_1xx_count{__$labels__}[24h]) or last_over_time(nginx_vts_filter_response_2xx_count{__$labels__}[24h]) or last_over_time(nginx_vts_filter_response_3xx_count{__$labels__}[24h]) or last_over_time(nginx_vts_filter_response_4xx_count{__$labels__}[24h]) or last_over_time(nginx_vts_filter_response_5xx_count{__$labels__}[24h])"
     },
     {
-      "id": "dashboard:v1:a488e69e",
-      "object_names": [
-        "Website"
-      ],
-      "template": "count(http_response_http_response_code{__$labels__} >= 500) or on() vector(0)"
-    },
-    {
       "id": "dashboard:v1:a5122dbd",
       "object_names": [
         "K3SCluster"
@@ -5787,13 +5794,6 @@
         "Postgres"
       ],
       "template": "sum without (db) (postgresql_numbackends{__$labels__})"
-    },
-    {
-      "id": "dashboard:v1:b7de8bcd",
-      "object_names": [
-        "Website"
-      ],
-      "template": "count((http_response_http_response_code{__$labels__} >= 400) and (http_response_http_response_code{__$labels__} < 500)) or on() vector(0)"
     },
     {
       "id": "dashboard:v1:b7e87dd2",
@@ -6831,13 +6831,6 @@
       "template": "sum(prometheus_remote_write_kube_node_status_allocatable{instance_type=\"k3s\",resource=\"cpu\", __$labels__})"
     },
     {
-      "id": "dashboard:v1:d80d6ad7",
-      "object_names": [
-        "Website"
-      ],
-      "template": "count((http_response_http_response_code{__$labels__} >= 300) and (http_response_http_response_code{__$labels__} < 400)) or on() vector(0)"
-    },
-    {
       "id": "dashboard:v1:d83bc0b2",
       "object_names": [
         "Mysql"
@@ -6864,6 +6857,13 @@
         "Haproxy"
       ],
       "template": "count({instance_type='haproxy', collect_type='middleware', __$labels__}) by (instance_id)"
+    },
+    {
+      "id": "dashboard:v1:d9508ba9",
+      "object_names": [
+        "Website"
+      ],
+      "template": "(sum(count_gt_over_time(http_response_http_response_code{__$labels__}[__$window__], 399)) or on() vector(0)) - (sum(count_gt_over_time(http_response_http_response_code{__$labels__}[__$window__], 499)) or on() vector(0))"
     },
     {
       "id": "dashboard:v1:d953be20",

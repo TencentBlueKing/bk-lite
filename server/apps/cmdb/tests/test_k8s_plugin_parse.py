@@ -20,6 +20,7 @@ from apps.cmdb.collection.constants import (
     NODE_CLUSTER_RELATION,
     POD_NODE_RELATION,
     POD_WORKLOAD_RELATION,
+    REPLICAS_METRICS,
     WORKLOAD_NAMESPACE_RELATION,
 )
 
@@ -45,6 +46,24 @@ def test_collector_cluster_id_explicit(monkeypatch):
     monkeypatch.setattr(CollectK8sMetrics, "search_replicas", lambda self: {})
     r = CollectK8sMetrics(cluster_name=CLUSTER, collector_cluster_id="vm-id-123")
     assert r.collector_cluster_id == "vm-id-123"
+
+
+def test_search_replicas_queries_metric_name_regex(monkeypatch):
+    captured = {}
+
+    def _query(self, sql, **kwargs):
+        captured["sql"] = sql
+        return {"data": {"result": []}}
+
+    monkeypatch.setattr("apps.cmdb.collection.collect_plugin.k8s.Collection.query", _query)
+    runner = CollectK8sMetrics(cluster_name=CLUSTER)
+    assert runner.search_replicas() == {}
+    sql = captured["sql"]
+    assert "__name__=~" in sql
+    assert " or " not in sql
+    assert 'instance_id="prod-cluster"' in sql
+    for name in REPLICAS_METRICS:
+        assert name in sql
 
 
 # --------------------------------------------------------------------------

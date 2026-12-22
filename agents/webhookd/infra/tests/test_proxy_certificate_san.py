@@ -95,9 +95,7 @@ def test_proxy_archive_upstream_template_uses_injected_environment(certificate_a
         compose = yaml.safe_load(archive.extractfile("./docker-compose.yaml"))
         dynamic = yaml.safe_load(archive.extractfile("./conf/traefik/dynamic.yml"))
         generated_env = dict(
-            line.split("=", 1)
-            for line in archive.extractfile("./.env").read().decode().splitlines()
-            if line and not line.startswith("#")
+            line.split("=", 1) for line in archive.extractfile("./.env").read().decode().splitlines() if line and not line.startswith("#")
         )
 
     injected = dict(item.split("=", 1) for item in compose["services"]["traefik"]["environment"])
@@ -180,5 +178,8 @@ def test_bootstrap_uses_rendered_nats_admin_user(certificate_authority):
 
     # payload nats_username 渲染为 .env 的 NATS_ADMIN_USERNAME
     assert "NATS_ADMIN_USERNAME=user" in generated_env
-    assert '--user "${NATS_ADMIN_USERNAME}"' in bootstrap
+    assert "NATS_ADMIN_USERNAME" in bootstrap
+    assert "-e NATS_USER" in bootstrap
+    assert "-e NATS_PASSWORD" in bootstrap
     assert "--user admin" not in bootstrap
+    assert "--password" not in bootstrap

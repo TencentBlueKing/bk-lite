@@ -235,7 +235,7 @@ class CollectModels(MaintainerInfo, TimeInfo):
         # 不再出现在 raw_data 中，前端不能再以它为数据源）。
         snapshot = self.topology_snapshot or {}
 
-        return {
+        payload = {
             "add": {"data": add_data, "count": len(add_data)},
             "update": {"data": update_data, "count": len(update_data)},
             "delete": {"data": delete_data, "count": len(delete_data)},
@@ -250,6 +250,10 @@ class CollectModels(MaintainerInfo, TimeInfo):
                 "dropped": snapshot.get("dropped", []),
             },
         }
+        # 发现总数只在这次结果里真有 all 时带上，避免把旧摘要盖成 0。
+        if isinstance(self.format_data, dict) and "all" in self.format_data:
+            payload["all"] = int(self.format_data.get("all") or 0)
+        return payload
 
     @property
     def is_k8s(self):

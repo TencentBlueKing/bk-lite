@@ -445,6 +445,10 @@
                 "value": "disk"
               },
               {
+                "label": "磁盘已用容量",
+                "value": "disk_used"
+              },
+              {
                 "label": "5分钟负载",
                 "value": "load5"
               },
@@ -483,6 +487,114 @@
               {
                 "label": "僵尸进程",
                 "value": "processes_zombies"
+              },
+              {
+                "label": "1分钟负载",
+                "value": "load1"
+              },
+              {
+                "label": "15分钟负载",
+                "value": "load15"
+              },
+              {
+                "label": "用户态CPU",
+                "value": "cpu_user"
+              },
+              {
+                "label": "内核态CPU",
+                "value": "cpu_system"
+              },
+              {
+                "label": "IRQ占比",
+                "value": "cpu_irq"
+              },
+              {
+                "label": "Steal占比",
+                "value": "cpu_steal"
+              },
+              {
+                "label": "内存总量",
+                "value": "mem_total"
+              },
+              {
+                "label": "可用内存",
+                "value": "mem_available"
+              },
+              {
+                "label": "内存缓冲",
+                "value": "mem_buffered"
+              },
+              {
+                "label": "页缓存",
+                "value": "mem_cached"
+              },
+              {
+                "label": "共享内存",
+                "value": "mem_shared"
+              },
+              {
+                "label": "内存已用量",
+                "value": "mem_used"
+              },
+              {
+                "label": "SWAP总量",
+                "value": "swap_total"
+              },
+              {
+                "label": "SWAP空闲",
+                "value": "swap_free"
+              },
+              {
+                "label": "SWAP使用占比",
+                "value": "swap_used_percent"
+              },
+              {
+                "label": "运行时间",
+                "value": "uptime"
+              },
+              {
+                "label": "进程总数",
+                "value": "processes_total"
+              },
+              {
+                "label": "运行中进程",
+                "value": "processes_running"
+              },
+              {
+                "label": "休眠进程",
+                "value": "processes_sleeping"
+              },
+              {
+                "label": "入包速率",
+                "value": "net_packets_in"
+              },
+              {
+                "label": "出包速率",
+                "value": "net_packets_out"
+              },
+              {
+                "label": "入向错误包",
+                "value": "net_err_in"
+              },
+              {
+                "label": "出向错误包",
+                "value": "net_err_out"
+              },
+              {
+                "label": "入向丢包",
+                "value": "net_drop_in"
+              },
+              {
+                "label": "出向丢包",
+                "value": "net_drop_out"
+              },
+              {
+                "label": "磁盘读IOPS",
+                "value": "disk_read_iops"
+              },
+              {
+                "label": "磁盘写IOPS",
+                "value": "disk_write_iops"
               }
             ]
           }

@@ -647,6 +647,38 @@ def _patch_bulk_create_ignore_conflicts():
     logger.debug("QuerySet.bulk_create patched for DamengDB ignore_conflicts compatibility")
 
 
+def _like_escape(text):
+    return text.replace("%", r"\%").replace("_", r"\_")
+
+
+def _json_array_element_patterns(value):
+    escaped = _like_escape(json.dumps(value, ensure_ascii=False))
+    return [
+        f"[{escaped}]",
+        f"[{escaped}, %",
+        f"[{escaped},%",
+        f"%, {escaped}, %",
+        f"%,{escaped},%",
+        f"%, {escaped}]",
+        f"%,{escaped}]",
+    ]
+
+
+def _array_element_contains_sql(lhs, lhs_params, value):
+    patterns = _json_array_element_patterns(value)
+    conditions = " OR ".join(f"{lhs} LIKE %s" for _ in patterns)
+    # lhs 自带的 %s 必须紧挨这条 LIKE 的模式。先重复全部路径再追加模式，占位符会对错位。
+    params = []
+    for pattern in patterns:
+        params.extend(lhs_params)
+        params.append(pattern)
+    return f"({conditions})", params
+
+
+def _scalar_json_list(value):
+    return isinstance(value, list) and bool(value) and all(not isinstance(item, (dict, list)) for item in value)
+
+
 def _patch_jsonfield_contains_lookup():
     """
     修复达梦数据库 JSONField 的 __contains 查询问题。
@@ -687,48 +719,23 @@ def _patch_jsonfield_contains_lookup():
                 except (json.JSONDecodeError, TypeError):
                     pass
 
-            # 如果是字典或列表，使用 LIKE 匹配序列化后的字符串
+            # ["network"] 整段不是 ["network", "storage"] 的子串。
+            # 标量列表按元素匹配，对象和对象列表仍整段匹配。
+            if _scalar_json_list(value):
+                clauses = []
+                params = []
+                for item in value:
+                    clause, clause_params = _array_element_contains_sql(lhs, lhs_params, item)
+                    clauses.append(clause)
+                    params.extend(clause_params)
+                return " AND ".join(clauses), params
+
             if isinstance(value, (dict, list)):
-                json_str = json.dumps(value, ensure_ascii=False)
-                # 转义 LIKE 特殊字符
-                json_str = json_str.replace("%", r"\%").replace("_", r"\_")
+                json_str = _like_escape(json.dumps(value, ensure_ascii=False))
                 pattern = f"%{json_str}%"
                 return f"{lhs} LIKE %s", lhs_params + [pattern]
 
-            # 对于简单值（int, str 等），构建精确匹配模式
-            # 匹配 JSON 数组中的元素: [1], [1, 2], [2, 1], [2, 1, 3]
-            # 或字符串数组: ["llm"], ["llm", "embed"], 等
-            #
-            # 数据库中可能的存储格式：
-            # - [1] (单元素数字)
-            # - ["llm"] (单元素字符串)
-            # - [1, 2] (开头，带空格)
-            # - ["llm", "embed"] (字符串数组，带空格)
-            # - [1,2] (开头，不带空格)
-            # - [2, 1] (结尾，带空格)
-            # - [2,1] (结尾，不带空格)
-            # - [2, 1, 3] (中间，带空格)
-            # - [2,1,3] (中间，不带空格)
-            #
-            # 使用 json.dumps 将值序列化为 JSON 格式，
-            # 这样字符串 "llm" 会变成 '"llm"'，数字 1 还是 '1'
-            json_value = json.dumps(value, ensure_ascii=False)
-            # 转义 LIKE 特殊字符
-            json_value_escaped = json_value.replace("%", r"\%").replace("_", r"\_")
-
-            patterns = [
-                f"[{json_value_escaped}]",  # 匹配 [1] 或 ["llm"] 单元素数组
-                f"[{json_value_escaped}, %",  # 匹配 [1, ...] 或 ["llm", ...] 数组开头（带空格）
-                f"[{json_value_escaped},%",  # 匹配 [1,...] 或 ["llm",...] 数组开头（不带空格）
-                f"%, {json_value_escaped}, %",  # 匹配 [..., 1, ...] 中间（带空格）
-                f"%,{json_value_escaped},%",  # 匹配 [...,1,...] 中间（不带空格）
-                f"%, {json_value_escaped}]",  # 匹配 [..., 1] 结尾（带空格）
-                f"%,{json_value_escaped}]",  # 匹配 [...,1] 结尾（不带空格）
-            ]
-
-            # 构建 OR 条件
-            conditions = " OR ".join([f"{lhs} LIKE %s" for _ in patterns])
-            return f"({conditions})", lhs_params * len(patterns) + patterns
+            return _array_element_contains_sql(lhs, lhs_params, value)
 
     # 注册新的 lookup（覆盖默认的）
     JSONField.register_lookup(DamengJSONContains)

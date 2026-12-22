@@ -2,6 +2,7 @@
 # @File: base.py
 # @Time: 2025/3/25 17:15
 # @Author: windyzhao
+import re
 from abc import ABCMeta, abstractmethod
 from datetime import datetime, timezone
 
@@ -86,8 +87,14 @@ class CollectBase(metaclass=ABCMeta):
     def prom_sql(self):
         from apps.cmdb.services.pc_discovery import vm_query_metric_name
 
-        sql = " or ".join("{}{{instance_id='{}'}}".format(vm_query_metric_name(m), self._instance_id) for m in self._metrics)
-        return sql
+        names = [vm_query_metric_name(metric) for metric in self._metrics]
+        if not names:
+            return ""
+        if len(names) == 1:
+            return "{}{{instance_id='{}'}}".format(names[0], self._instance_id)
+        # VictoriaMetrics 把 (A or B)[短窗口] 当成隐式子查询，完成轮次窗口会得到空结果。
+        pattern = "|".join(re.escape(name) for name in names)
+        return f"{{__name__=~\"^({pattern})$\",instance_id='{self._instance_id}'}}"
 
     def get_collect_inst(self):
         if self._collect_inst is not None:
