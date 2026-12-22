@@ -2,6 +2,8 @@
 
 from collections import defaultdict
 
+from django.db.models import F
+
 from apps.node_mgmt.models.sidecar import ChildConfig, CollectorConfiguration, NodeCollectorConfiguration
 
 
@@ -38,3 +40,17 @@ def first_bound_node(configs):
     for config_id, node_id in _bindings([key for key in base_ids if key]).order_by("pk").values_list("collector_config_id", "node_id"):
         first.setdefault(config_id, node_id)
     return next((first[key] for key in base_ids if first.get(key)), "")
+
+
+def child_template_candidates(marker, *, with_collector=False):
+    """只取标签找回所需字段，不读取环境变量。仅挂回监控行时关联父采集器。"""
+    rows = ChildConfig.objects.filter(content__contains=str(marker))
+    fields = ["id", "collector_config_id", "config_type", "collect_type", "content"]
+    if with_collector:
+        rows = rows.annotate(collector_name=F("collector_config__collector__name"))
+        fields.append("collector_name")
+    return rows.values_list(*fields, named=True)
+
+
+def base_template_candidates(marker):
+    return CollectorConfiguration.objects.filter(config_template__contains=str(marker)).values_list("id", "collector__name", "config_template")

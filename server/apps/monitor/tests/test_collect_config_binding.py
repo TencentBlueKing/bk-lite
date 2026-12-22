@@ -91,3 +91,43 @@ def test_recover_only_unowned_child_and_base_once(instance, base):
     assert Update._plugins_tagged_on_instances([instance.id]) == []
     assert CollectConfig.objects.filter(id="taken", monitor_instance=other, content_hand_edited=True).exists()
     assert not CollectConfig.objects.filter(id="partial").exists()
+
+
+def test_recover_process_before_tagged_bases_and_skip_overlapping_evidence(instance, base):
+    plugin = MonitorPlugin.objects.create(name="cpu", collector=base.collector.name, collect_type="metric")
+    MonitorPluginConfigTemplate.objects.create(plugin=plugin, type="agent", config_type="base", file_type="yaml")
+    instance.ip = "192.0.2.8"
+    instance.node_id = "bound"
+    instance.save()
+    bind(base, instance.node_id)
+    base.env_config = {"HOST": instance.ip}
+    base.config_template = f'instance_id = "{instance.id}"'
+    base.save()
+    alternate = Collector.objects.create(id="alternate", name=plugin.name, node_operating_system="linux", cpu_architecture="x86_64")
+    CollectorConfiguration.objects.create(
+        id="extra", name="extra", collector=alternate, cloud_region=base.cloud_region, config_template=base.config_template
+    )
+    CollectorConfiguration.objects.create(
+        id="partial", name="partial", collector=base.collector, cloud_region=base.cloud_region, config_template=f'instance_id = "{instance.id}2"'
+    )
+
+    assert Update._plugins_tagged_on_instances([instance.id]) == [plugin]
+    rows = Update._adopt_tagged_rows(instance.id, plugin)
+    assert [row.id for row in rows] == ["base", "extra"]
+    assert all(row.monitor_instance == instance and not row.is_child for row in rows)
+
+
+def test_recovery_ignores_ambiguous_plugins_and_base_templates(instance, base):
+    plugin = MonitorPlugin.objects.create(name="cpu", collector=base.collector.name, collect_type="metric")
+    other = MonitorPlugin.objects.create(name="other", collector=base.collector.name, collect_type="metric")
+    for candidate in (plugin, other):
+        MonitorPluginConfigTemplate.objects.create(plugin=candidate, type="cpu", config_type="child")
+    for name in ("main", "alternate"):
+        MonitorPluginConfigTemplate.objects.create(plugin=plugin, type=name, config_type="base")
+    child(base, "child", instance.id)
+    base.config_template = f'instance_id = "{instance.id}"'
+    base.save()
+
+    assert Update._plugins_tagged_on_instances([instance.id]) == []
+    assert Update._adopt_tagged_rows(instance.id, plugin) == []
+    assert not CollectConfig.objects.filter(monitor_instance=instance).exists()
