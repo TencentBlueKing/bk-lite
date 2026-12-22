@@ -128,7 +128,7 @@ delete  = candidates - keep
 |---|---|---|
 | T1 | 不传 `--keep-versions` | 行为与改动前一致，不调用删除 |
 | T2 | 组内 5 个系统 ready 版本，`--keep-versions 2` | 只剩版本最高的 2 行；被删的 3 个版本的新、旧路径都调用了删除 |
-| T3 | 1.4.9 晚于 2.0.0/2.1.0 上传，N=2 | 删除 1.4.9，保留 2.x |
+| T3 | 1.4.9 晚于 2.0.0/2.1.0 上传，再对 2.1.0 带 N=2 重跑 | 删除 1.4.9，保留 2.x（直接带 N 上传 1.4.9 时它是本次版本，受保护） |
 | T4 | 四段版本 `1.0.0.1` / `1.0.0.2`，N=1 | 保留 `1.0.0.2` |
 | T5 | 组内有 `latest` 和不可解析版本 | 都保留，且不占名额 |
 | T6 | 页面上传行（`created_by="admin"`） | 保留，不占名额 |
@@ -149,9 +149,13 @@ cd server && DB_ENGINE=sqlite DB_NAME=:memory: SECRET_KEY=cursor-cloud-dev ENABL
   uv run pytest apps/node_mgmt/tests/test_package_retention.py \
   apps/node_mgmt/tests/test_package_publish_atomicity.py \
   apps/node_mgmt/tests/test_architecture_support.py -k "package" --no-cov
-cd server && uv run ruff check apps/node_mgmt/services/package_retention.py \
-  apps/node_mgmt/management apps/node_mgmt/tests/test_package_retention.py
+cd server && uvx ruff check apps/node_mgmt/services/package_retention.py \
+  apps/node_mgmt/management/utils.py apps/node_mgmt/management/commands/collector_package_init.py \
+  apps/node_mgmt/management/commands/controller_package_init.py apps/node_mgmt/tests/test_package_retention.py
 ```
+
+本机 `server/.env` 的 `INSTALL_APPS` 若不含 `cmdb`，Django 会因 `monitor` 导入 `cmdb` 模型而起不来，
+pytest 前加 `INSTALL_APPS="<原值>,cmdb"`。server 环境未装 ruff，用 `uvx`。
 
 ### 本地环境验证
 
