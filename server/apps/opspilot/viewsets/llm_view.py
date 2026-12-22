@@ -18,6 +18,7 @@ from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import opspilot_logger as logger
+from apps.core.logger import safe_exception_info
 from apps.core.mixinx import EncryptMixin
 from apps.core.utils.loader import LanguageLoader
 from apps.core.utils.platform_scope import bypasses_write_guard, has_unrestricted_org_scope
@@ -544,73 +545,7 @@ class LLMViewSet(PinMixin, AuthViewSet):
             "skill_name": "test"
         }
         """
-        params = request.data
-        try:
-            read_chat_choice_options(params)
-        except ValueError as e:
-            return self.create_error_stream_response(str(e))
-        discard_client_tool_actor(params)
-        params.pop("cluster_attachment_ids", None)
-        params["username"] = request.user.username
-        params["user_id"] = request.user.id
-        try:
-            params[CALLER_IDENTITY_CONFIG_KEY] = capture_caller_identity(request, request.user)
-        except CallerIdentityError as e:
-            return self.create_error_stream_response(str(e))
-        try:
-            # 获取客户端IP
-            skill_obj = LLMSkill.objects.get(id=int(params["skill_id"]))
-            if not request.user.is_superuser:
-                current_team = request.COOKIES.get("current_team", "0")
-                include_children = request.COOKIES.get("include_children", "0") == "1"
-                has_permission = self.get_has_permission(
-                    request.user,
-                    skill_obj,
-                    current_team,
-                    is_check=True,
-                    include_children=include_children,
-                )
-                if not has_permission:
-                    message = (
-                        self.loader.get("error.no_agent_update_permission") if self.loader else "You do not have permission to update this agent."
-                    )
-                    return self.create_error_stream_response(message)
-
-            current_ip = request.META.get("HTTP_X_FORWARDED_FOR")
-            if current_ip:
-                current_ip = current_ip.split(",")[0].strip()
-            else:
-                current_ip = request.META.get("REMOTE_ADDR", "")
-                # 这里可以添加具体的配额检查逻辑
-            params["skill_type"] = skill_obj.skill_type
-            params["tools"] = resolve_request_tools(params.get("tools"), skill_obj.tools)
-            params["group"] = params["group"] if params.get("group") else skill_obj.team[0]
-            params["enable_suggest"] = False
-            params["enable_query_rewrite"] = False
-            params["show_think"] = False
-            params["temperature"] = DEFAULT_CHAT_TEMPERATURE
-            params["locale"] = self.loader.default_lang if self.loader else (getattr(request.user, "locale", "en") or "en")
-            params["user_timezone"] = getattr(request.user, "timezone", "") or ""
-            # 透传技能绑定的 Wiki 知识库,触发 format_chat_server_kwargs 的检索增强;
-            # 否则智能体对话不会引用知识库内容,易凭 LLM 自身知识作答(幻觉)。
-            params["wiki_kb_ids"] = list(skill_obj.wiki_knowledge_bases.values_list("id", flat=True))
-            params["force_wiki_grounded"] = bool(getattr(skill_obj, "force_wiki_grounded", False))
-            params[WIKI_MATERIAL_ACTOR_KEY] = actor_for_platform_user(request.user)
-            error_message = self._prepare_skill_package_params(params, skill_obj)
-            if error_message:
-                return self.create_error_stream_response(error_message)
-            self._apply_skill_packages_to_params(params, skill_obj)
-            # 合并前端传入的 skill_params 和 DB 中的值（处理 ****** 掩码）
-
-            params["skill_params"] = merge_skill_params(params.get("skill_params", []), skill_obj.skill_params or [])
-            # 调用stream_chat函数返回流式响应
-            return stream_chat(params, skill_obj.name, {}, current_ip, params["user_message"])
-        except LLMSkill.DoesNotExist:
-            message = self.loader.get("error.skill_not_found_detail") if self.loader else "Skill not found."
-            return self.create_error_stream_response(message)
-        except Exception as e:
-            logger.exception("Skill execute failed: skill_id=%s", params.get("skill_id"))
-            return self.create_error_stream_response(str(e))
+        return self._execute_skill(request, agui=False)
 
     @action(
         methods=["POST"],
@@ -638,6 +573,10 @@ class LLMViewSet(PinMixin, AuthViewSet):
 
         返回AGUI协议格式的流式响应
         """
+        return self._execute_skill(request, agui=True)
+
+    def _execute_skill(self, request, *, agui: bool):
+        """两种调试协议先校验调用者与团队，再装配工具、知识库及技能包。"""
         params = request.data
         try:
             read_chat_choice_options(params)
@@ -651,8 +590,10 @@ class LLMViewSet(PinMixin, AuthViewSet):
             params[CALLER_IDENTITY_CONFIG_KEY] = capture_caller_identity(request, request.user)
         except CallerIdentityError as e:
             return self.create_error_stream_response(str(e))
+        skill_id = None
         try:
-            skill_obj = LLMSkill.objects.get(id=int(params["skill_id"]))
+            skill_id = int(params["skill_id"])
+            skill_obj = LLMSkill.objects.get(id=skill_id)
             if not request.user.is_superuser:
                 current_team = request.COOKIES.get("current_team", "0")
                 include_children = request.COOKIES.get("include_children", "0") == "1"
@@ -684,8 +625,9 @@ class LLMViewSet(PinMixin, AuthViewSet):
             params["temperature"] = DEFAULT_CHAT_TEMPERATURE
             params["locale"] = self.loader.default_lang if self.loader else (getattr(request.user, "locale", "en") or "en")
             params["user_timezone"] = getattr(request.user, "timezone", "") or ""
-            params["browser_use_force_task"] = True
-            # 同 execute:透传 Wiki 知识库以触发检索增强,避免智能体不查知识库而凭空作答。
+            if agui:
+                params["browser_use_force_task"] = True
+            # 调试入口同样按技能绑定的 Wiki 知识库及当前用户权限检索。
             params["wiki_kb_ids"] = list(skill_obj.wiki_knowledge_bases.values_list("id", flat=True))
             params["force_wiki_grounded"] = bool(getattr(skill_obj, "force_wiki_grounded", False))
             params[WIKI_MATERIAL_ACTOR_KEY] = actor_for_platform_user(request.user)
@@ -694,54 +636,64 @@ class LLMViewSet(PinMixin, AuthViewSet):
                 return self.create_error_stream_response(error_message)
             self._apply_skill_packages_to_params(params, skill_obj)
             # 合并前端传入的 skill_params 和 DB 中的值（处理 ****** 掩码）
-
             params["skill_params"] = merge_skill_params(params.get("skill_params", []), skill_obj.skill_params or [])
-            from apps.opspilot.services.chat_attachment_service import load_sendable_attachments
-            from apps.opspilot.services.python_sandbox.attachments import ATTACHMENT_GRANT_KEY, issue_attachment_grant
-
-            params.pop(ATTACHMENT_GRANT_KEY, None)
-            user_reply = params.get("user_message") or ""
-            raw_attachment_ids = params.pop("attachment_ids", None)
-            if raw_attachment_ids:
-                llm_model = LLMModel.objects.filter(id=params.get("llm_model")).first()
-                owner_key = saas_external_user_id(request.user)
-                team_id = str(get_current_team(request, "0"))
-                try:
-                    authorized = load_sendable_attachments(raw_attachment_ids, owner_key, team_id)
-                    params["user_message"] = apply_current_turn_attachments(
-                        params.get("user_message") or "",
-                        raw_attachment_ids,
-                        owner_key=owner_key,
-                        team_id=team_id,
-                        llm_model=llm_model,
-                    )
-                    params["cluster_attachment_ids"] = [item.id for item in authorized]
-                    params[ATTACHMENT_GRANT_KEY] = issue_attachment_grant(
-                        owner_key=owner_key,
-                        team_id=team_id,
-                        attachments=authorized,
-                    )
-                except ChatAttachmentError as exc:
-                    return self.create_error_stream_response(exc.message)
-
-            # 调用AGUI协议的流式响应。调试聊天不回填附件消息，历史不回显。
-            params["choice_id"] = str(params.get("choice_id") or "")
-            params["choice_option"] = str(params.get("choice_option") or "")
-            params[AUTHORING_EXTRA_KEY] = authoring_context(request.user, ENTRY_SKILL_TEST)
-            return stream_agui_chat(
-                params,
-                skill_obj.name,
-                {},
-                current_ip,
-                user_reply,
-                skill_id=skill_obj.id,
-            )
+            if agui:
+                return self._stream_agui_skill(request, params, skill_obj, current_ip)
+            return stream_chat(params, skill_obj.name, {}, current_ip, params["user_message"])
         except LLMSkill.DoesNotExist:
             message = self.loader.get("error.skill_not_found_detail") if self.loader else "Skill not found."
             return self.create_error_stream_response(message)
-        except Exception as e:
-            logger.exception("AGUI skill execute failed: skill_id=%s", params.get("skill_id"))
-            return self.create_error_stream_response(str(e))
+        except Exception as error:
+            logger.error(
+                "event=skill_execution_failed skill_id=%s protocol=%s failed_stage=execute error_type=%s",
+                skill_id,
+                "agui" if agui else "chat",
+                type(error).__name__,
+                exc_info=safe_exception_info(error),
+            )
+            return self.create_error_stream_response(str(error))
+
+    def _stream_agui_skill(self, request, params, skill_obj, current_ip):
+        from apps.opspilot.services.chat_attachment_service import load_sendable_attachments
+        from apps.opspilot.services.python_sandbox.attachments import ATTACHMENT_GRANT_KEY, issue_attachment_grant
+
+        params.pop(ATTACHMENT_GRANT_KEY, None)
+        user_reply = params.get("user_message") or ""
+        raw_attachment_ids = params.pop("attachment_ids", None)
+        if raw_attachment_ids:
+            llm_model = LLMModel.objects.filter(id=params.get("llm_model")).first()
+            owner_key = saas_external_user_id(request.user)
+            team_id = str(get_current_team(request, "0"))
+            try:
+                authorized = load_sendable_attachments(raw_attachment_ids, owner_key, team_id)
+                params["user_message"] = apply_current_turn_attachments(
+                    params.get("user_message") or "",
+                    raw_attachment_ids,
+                    owner_key=owner_key,
+                    team_id=team_id,
+                    llm_model=llm_model,
+                )
+                params["cluster_attachment_ids"] = [item.id for item in authorized]
+                params[ATTACHMENT_GRANT_KEY] = issue_attachment_grant(
+                    owner_key=owner_key,
+                    team_id=team_id,
+                    attachments=authorized,
+                )
+            except ChatAttachmentError as exc:
+                return self.create_error_stream_response(exc.message)
+
+        # 调用AGUI协议的流式响应。调试聊天不回填附件消息，历史不回显。
+        params["choice_id"] = str(params.get("choice_id") or "")
+        params["choice_option"] = str(params.get("choice_option") or "")
+        params[AUTHORING_EXTRA_KEY] = authoring_context(request.user, ENTRY_SKILL_TEST)
+        return stream_agui_chat(
+            params,
+            skill_obj.name,
+            {},
+            current_ip,
+            user_reply,
+            skill_id=skill_obj.id,
+        )
 
     @staticmethod
     def _tool_names(tools):
