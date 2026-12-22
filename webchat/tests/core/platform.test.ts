@@ -768,3 +768,10 @@ test('fab position persists per user and team', () => {
   assert.deepEqual(readFabPosition(storage, key), { right: 40, bottom: 80 });
   assert.deepEqual(DEFAULT_FAB_POSITION, { right: 12, bottom: 16 });
 });
+
+test('history preserves Python keywords and braces in quotes across adjacent events', () => {
+  const raw = "{'type':'TEXT_MESSAGE_CONTENT','delta':'True {None} \r\n \"x\"','ok':False}" +
+    '{"type":"TEXT_MESSAGE_CONTENT","delta":"}\\\"{"}';
+  assert.equal(assembleAguiHistoryParts(raw)?.text, 'True {None} \r\n "x"}"{');
+  assert.equal(assembleAguiHistoryParts("[{'type':'TEXT_MESSAGE_CONTENT','delta':'x',}]"), null);
+});
