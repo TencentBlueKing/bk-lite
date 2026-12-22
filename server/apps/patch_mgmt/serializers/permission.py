@@ -4,6 +4,7 @@ from rest_framework import serializers
 from rest_framework.fields import empty
 
 from apps.core.utils import viewset_utils
+from apps.core.utils.permission_utils import grant_team_permissions
 from apps.core.utils.serializers import TeamSerializer
 from apps.core.utils.team_utils import get_current_team
 
@@ -40,11 +41,7 @@ class PatchPermissionSerializer(TeamSerializer):
             self.permission_key,
             include_children,
         )
-        self._permission_teams = {
-            int(team_id)
-            for team_id in rules.get("team", [])
-            if str(team_id).isdigit()
-        }
+        self._permission_teams = rules.get("team", [])
         for item in rules.get("instance", []):
             try:
                 instance_id = int(item["id"])
@@ -62,7 +59,8 @@ class PatchPermissionSerializer(TeamSerializer):
             for team_id in (getattr(instance, "team", []) or [])
             if str(team_id).isdigit()
         }
-        if self._permission_teams.intersection(instance_teams):
-            return ["View", "Operate"]
+        team_permissions = grant_team_permissions(self._permission_teams, instance_teams)
+        if team_permissions:
+            return team_permissions
         permissions = self._instance_permissions.get(instance.id, set())
         return [name for name in ("View", "Operate") if name in permissions]

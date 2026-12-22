@@ -330,6 +330,17 @@ class TestPermissionFilter:
         qs = pu.permission_filter(Group, {"instance": [], "team": [g2.id]}, team_key="id__in")
         assert set(qs.values_list("id", flat=True)) == {g2.id}
 
+    def test_view_only_object_team_filter_uses_org_id(self):
+        from apps.system_mgmt.models import Group
+
+        g1, g2, g3 = self._make_groups()
+        qs = pu.permission_filter(
+            Group,
+            {"instance": [], "team": [{"id": g2.id, "permission": ["View"]}]},
+            team_key="id__in",
+        )
+        assert set(qs.values_list("id", flat=True)) == {g2.id}
+
     def test_instance_and_team_union(self):
         from apps.system_mgmt.models import Group
 
@@ -424,6 +435,15 @@ class TestGetInstancePermissions:
         result = pu.get_instance_permissions("obj", "other_inst", {3}, perms, [1])
         assert result == constants.DEFAULT_PERMISSION
 
+    def test_view_only_team_grant_returns_view(self):
+        perms = {"obj": {"instance": [], "team": [{"id": 3, "permission": ["View"]}]}}
+        result = pu.get_instance_permissions("obj", "other_inst", {3}, perms, [1])
+        assert result == ["View"]
+
+    def test_listed_instance_uses_view_only_team_grant(self):
+        permission = {"instance": [], "team": [{"id": 3, "permission": ["View"]}]}
+        assert pu.permission_for_listed_instance(permission, 9, [3]) == ["View"]
+
     def test_no_match_returns_empty(self):
         perms = {"obj": {"instance": [], "team": [99]}}
         result = pu.get_instance_permissions("obj", "inst", {1}, perms, [2])
@@ -462,6 +482,29 @@ class TestFilterInstancesWithPermissions:
         perms = {"5": {"instance": [], "team": [2]}}
         result = pu.filter_instances_with_permissions(instances, perms, [99])
         assert result == {"x": constants.DEFAULT_PERMISSION}
+
+    def test_view_only_team_grant_filters_without_operate(self):
+        instances = [{"instance_id": "x", "organizations": [2], "collect_type_id": 5}]
+        perms = {"5": {"instance": [], "team": [{"id": 2, "permission": ["View"]}]}}
+        result = pu.filter_instances_with_permissions(instances, perms, [99])
+        assert result == {"x": ["View"]}
+
+
+@pytest.mark.django_db
+def test_alert_filters_accept_object_team_grants():
+    from apps.log.services.alert_access import instance_permission_alert_q as log_alert_q
+    from apps.monitor.services.alert_access import instance_permission_alert_q as monitor_alert_q
+
+    permissions = {"7": {"instance": [], "team": [{"id": 3, "permission": ["View"]}]}}
+    log_view = log_alert_q(permissions, [3])
+    log_operate = log_alert_q(permissions, [3], require_operate=True)
+    monitor_view = monitor_alert_q(permissions, [3])
+    monitor_operate = monitor_alert_q(permissions, [3], require_operate=True)
+
+    assert str(log_view) != str(log_operate)
+    assert str(monitor_view) != str(monitor_operate)
+    assert "<QuerySet" in str(log_view)
+    assert "<QuerySet" in str(monitor_view)
 
     def test_empty_when_no_permissions(self):
         instances = [{"instance_id": "x", "organizations": [3], "collect_type_id": 5}]

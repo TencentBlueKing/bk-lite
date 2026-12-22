@@ -14,6 +14,11 @@ def test_admin_with_matching_team_passes():
     assert check_permission(OBJ, "inst-1", teams={2}, permissions=perms, cur_team=[99]) is True
 
 
+def test_admin_object_team_grant_passes():
+    perms = {"all": {"team": [{"id": 1, "permission": ["View", "Operate"]}, {"id": 2, "permission": ["View", "Operate"]}]}}
+    assert check_permission(OBJ, "inst-1", teams={2}, permissions=perms, cur_team=[99]) is True
+
+
 def test_admin_without_matching_team_falls_through_to_normal():
     # 超管组不匹配，落到普通用户逻辑：无对象级权限且当前组与实例组无交集 → 拒绝
     perms = {"all": {"team": [1]}}
@@ -42,6 +47,11 @@ def test_instance_permission_hit_returns_true():
 
 def test_team_permission_hit_returns_true():
     perms = {OBJ: {"instance": [{"id": "other"}], "team": [{"id": 8}]}}
+    assert check_permission(OBJ, "inst-1", teams={8}, permissions=perms, cur_team=[]) is True
+
+
+def test_view_only_object_team_grant_still_allows_view_check():
+    perms = {OBJ: {"instance": [], "team": [{"id": 8, "permission": ["View"]}]}}
     assert check_permission(OBJ, "inst-1", teams={8}, permissions=perms, cur_team=[]) is True
 
 

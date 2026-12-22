@@ -61,7 +61,9 @@ class CmdbRulesFormatUtil:
 
     @staticmethod
     def build_permission_rule_map(user_teams, permission_rules, fallback_team_id=None):
-        teams = CmdbRulesFormatUtil._normalize_team_rule_ids(permission_rules.get("team", []))
+        from apps.core.utils.permission_utils import iter_grant_teams
+
+        team_permissions = {org_id: permissions for org_id, permissions in iter_grant_teams(permission_rules.get("team", []))}
         instance = permission_rules.get("instance", [])
         permission_instances_map = CmdbRulesFormatUtil.format_permission_instances_list(instances=instance)
         inst_names = list(permission_instances_map.keys())
@@ -69,10 +71,13 @@ class CmdbRulesFormatUtil:
         permission_rule_map = {}
         for team in user_teams:
             team = int(team)
-            if team in teams:
+            if team in team_permissions:
+                # 组织已有全部实例授权时，列表按组织放开。点名实例只留给后面叠加权限，
+                # 不能再写进 inst_names，否则查询会把结果收成这些名字。
                 permission_rule_map[team] = {
-                    "permission_instances_map": {},
+                    "permission_instances_map": permission_instances_map,
                     "inst_names": [],
+                    "team_permission": list(team_permissions[team]),
                 }
                 continue
 
@@ -277,14 +282,22 @@ class CmdbRulesFormatUtil:
                     "organization_permission_map": {organizations_id: {VIEW}},
                 }
                 continue
+            team_permission = _permission_data.get("team_permission")
             if not instances_map:
-                # 说明这个组织没有额外配置条件 则全选都有权限
+                # 全部实例授权。没有 team_permission 时保持历史全权限。
+                granted = set(team_permission or {VIEW, OPERATE})
                 organizations_instances_map[organizations_id] = {
-                    "permission": {VIEW, OPERATE},
+                    "permission": granted,
                     "organization": {organizations_id},
-                    "organization_permission_map": {organizations_id: {VIEW, OPERATE}},
+                    "organization_permission_map": {organizations_id: set(granted)},
                 }
                 continue
+            if team_permission:
+                organizations_instances_map[organizations_id] = {
+                    "permission": set(team_permission),
+                    "organization": {organizations_id},
+                    "organization_permission_map": {organizations_id: set(team_permission)},
+                }
             for inst_name, permission in instances_map.items():
                 if inst_name not in organizations_instances_map:
                     organizations_instances_map[inst_name] = {

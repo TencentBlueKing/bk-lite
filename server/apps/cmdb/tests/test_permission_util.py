@@ -67,6 +67,17 @@ def test_build_permission_rule_map_team_full_access():
         user_teams=[1], permission_rules={"team": [{"id": 1}], "instance": []}
     )
     assert result[1]["permission_instances_map"] == {}
+    assert result[1]["team_permission"] == ["View", "Operate"]
+
+
+def test_build_permission_rule_map_view_only_team_grant():
+    result = U.build_permission_rule_map(
+        user_teams=[1],
+        permission_rules={"team": [{"id": 1, "permission": ["View"]}], "instance": []},
+    )
+    mapped = U.format_organizations_instances_map(result)
+    assert result[1]["team_permission"] == ["View"]
+    assert mapped[1]["permission"] == {"View"}
 
 
 def test_build_permission_rule_map_instance_scoped():
@@ -74,6 +85,23 @@ def test_build_permission_rule_map_instance_scoped():
         user_teams=[2], permission_rules={"team": [], "instance": [{"id": "vc1", "permission": ["View"]}]}
     )
     assert "vc1" in result[2]["permission_instances_map"]
+    assert result[2]["inst_names"] == ["vc1"]
+
+
+def test_team_view_grant_keeps_named_operate_without_narrowing_list():
+    result = U.build_permission_rule_map(
+        user_teams=[1],
+        permission_rules={
+            "team": [{"id": 1, "permission": ["View"]}],
+            "instance": [{"id": "host-a", "permission": ["View", "Operate"]}],
+        },
+    )
+    assert result[1]["inst_names"] == []
+    assert result[1]["team_permission"] == ["View"]
+    assert result[1]["permission_instances_map"] == {"host-a": ["View", "Operate"]}
+    assert U.has_object_permission("instances", VIEW, "host", result, {"inst_name": "host-b", "organization": [1]})
+    assert not U.has_object_permission("instances", OPERATE, "host", result, {"inst_name": "host-b", "organization": [1]})
+    assert U.has_object_permission("instances", OPERATE, "host", result, {"inst_name": "host-a", "organization": [1]})
 
 
 def test_build_permission_rule_map_deny():

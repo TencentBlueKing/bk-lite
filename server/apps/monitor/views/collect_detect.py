@@ -3,7 +3,7 @@ import json
 from rest_framework import viewsets
 
 from apps.core.exceptions.base_app_exception import BaseAppException, UnauthorizedException
-from apps.core.utils.permission_utils import get_permission_rules
+from apps.core.utils.permission_utils import get_permission_rules, grant_team_ids
 from apps.core.utils.web_utils import WebUtils
 from apps.monitor.constants.permission import PermissionConstants
 from apps.monitor.models import CollectDetectTask, MonitorPlugin
@@ -25,7 +25,7 @@ def _ensure_monitor_object_access(request, monitor_object_id, actor_context):
         f"{PermissionConstants.INSTANCE_MODULE}.{monitor_object_id}",
         include_children=actor_context.get("include_children", False),
     )
-    if actor_context["current_team"] in permission.get("team", []):
+    if int(actor_context["current_team"]) in set(grant_team_ids(permission.get("team", []), "View")):
         return
     if permission.get("instance"):
         return
