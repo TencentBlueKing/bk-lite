@@ -58,7 +58,7 @@
       ],
       "@/app/alarm/(enterprise)/incidents/im-group": [
         "./src/app/alarm/(enterprise)/incidents/im-group",
-        "./src/app/alarm/incidentCollaborationStub.ts"
+        "./src/lib/incidentCollaborationStub.ts"
       ],
       "@/app/alarm/(enterprise)/*": [
         "./src/app/alarm/(enterprise)/*",

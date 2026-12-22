@@ -7,7 +7,7 @@ import { validateK8sDaemonSetTolerations, type K8sDaemonSetToleration } from './
 
 type TranslateFn = (key: string) => string;
 
-const createK8sTolerationsEditorCopy = (
+export const createK8sTolerationsEditorCopy = (
   t: TranslateFn,
   prefix: string,
 ): K8sDaemonSetTolerationsEditorCopy => ({
@@ -21,7 +21,7 @@ const createK8sTolerationsEditorCopy = (
   effectNoExecute: 'NoExecute',
 });
 
-const k8sTolerationRuleMessage = (
+export const k8sTolerationRuleMessage = (
   t: TranslateFn,
   prefix: string,
   code: string,

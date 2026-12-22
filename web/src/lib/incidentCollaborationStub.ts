@@ -1,9 +1,8 @@
 import type { ComponentType } from 'react';
-import type { IncidentTableDataItem } from '@/app/alarm/types/incidents';
 
 interface IncidentCollaborationExtensionProps {
   incidentPk: string;
-  incidentDetail?: IncidentTableDataItem;
+  incidentDetail?: object;
   refreshVersion: number;
 }
 

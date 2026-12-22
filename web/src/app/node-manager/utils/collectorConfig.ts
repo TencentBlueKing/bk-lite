@@ -1,5 +1,7 @@
 import { listNodeHostedCollectors } from '@/app/module-link/nodeCollectors';
 
+export { listNodeHostedCollectors };
+
 export interface CollectorConfigRef {
   collector_id?: string;
   configuration_id?: string | number | Array<string | number> | null;

@@ -1,3 +1,5 @@
+export { buildCollectNeedUpdateAssetUrl } from '@/app/module-link/monitorAssetLink';
+
 /** 粗粒度版本比较：current < target 为升级；> 为降级；相等或无法解析为对齐。 */
 export const comparePackVersions = (
   current?: string | null,

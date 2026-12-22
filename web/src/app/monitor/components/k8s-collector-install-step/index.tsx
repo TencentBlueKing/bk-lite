@@ -150,3 +150,12 @@ const K8sCollectorInstallStep: React.FC<K8sCollectorInstallStepProps> = ({
 };
 
 export default K8sCollectorInstallStep;
+
+// 旧版日志与 CMDB 的安装表单通过这个入口使用容忍规则。
+export { createK8sTolerationsEditorCopy, k8sTolerationRuleMessage } from '@/components/k8s-tolerations';
+export { default as K8sDaemonSetTolerationsEditor } from '@/components/k8s-tolerations/TolerationsEditor';
+export {
+  toRequestTolerations,
+  validateK8sDaemonSetTolerations,
+  type K8sDaemonSetToleration,
+} from '@/components/k8s-tolerations/tolerations';
