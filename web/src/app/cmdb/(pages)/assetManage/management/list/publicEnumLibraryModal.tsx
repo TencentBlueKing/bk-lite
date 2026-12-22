@@ -7,7 +7,7 @@ import React, {
 } from 'react';
 import { Input, Button, Form, message, Empty, Modal } from 'antd';
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
-import { SortableContext, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable';
+import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import OperateModal from '@/components/operate-modal';
 import GroupTreeSelector from '@/components/group-tree-select';
 import SortableItem from '@/app/cmdb/components/sortable-item';
@@ -19,7 +19,8 @@ import {
   EditOutlined,
   DeleteOutlined,
 } from '@ant-design/icons';
-import { deepClone, getOrganizationDisplayText } from '@/app/cmdb/utils/common';
+import { enumFields, useOptionRows } from '../optionRows';
+import { getOrganizationDisplayText } from '@/app/cmdb/utils/common';
 import { collectPublicEnumOptionsForSave, trimPublicEnumText } from '@/app/cmdb/utils/publicEnumLibraryInput';
 import { PublicEnumLibraryItem, PublicEnumOption } from '@/app/cmdb/types/assetManage';
 import { useTranslation } from '@/utils/i18n';
@@ -55,9 +56,8 @@ const PublicEnumLibraryModal = forwardRef<PublicEnumLibraryModalRef, PublicEnumL
     const [libraries, setLibraries] = useState<PublicEnumLibraryItem[]>([]);
     const [selectedLibrary, setSelectedLibrary] =
       useState<PublicEnumLibraryItem | null>(null);
-    const [optionList, setOptionList] = useState<PublicEnumOption[]>([
-      { id: '', name: '' },
-    ]);
+    const options = useOptionRows<PublicEnumOption>(() => ({ id: '', name: '' }), 0);
+    const { items: optionList, setItems: setOptionList } = options;
     const [hoveredLibraryId, setHoveredLibraryId] = useState<string | null>(
       null,
     );
@@ -79,40 +79,19 @@ const PublicEnumLibraryModal = forwardRef<PublicEnumLibraryModalRef, PublicEnumL
       showModal: (initialLibraryId?: string) => {
         setVisible(true);
         setIsEditingOptions(false);
-        loadLibraries(false, initialLibraryId);
+        loadLibraries(initialLibraryId);
       },
     }));
 
-    const loadLibraries = async (preserveSelection = false, initialLibraryId?: string) => {
-      const currentLibraryId = selectedLibrary?.library_id;
+    const loadLibraries = async (preferredId?: string) => {
       setLoading(true);
       try {
-        const res = await getPublicEnumLibraries();
-        const list = res || [];
+        const list: PublicEnumLibraryItem[] = (await getPublicEnumLibraries()) || [];
+        const preferred = preferredId && list.find((lib) => lib.library_id === preferredId);
+        const selected = preferred || list[0] || null;
         setLibraries(list);
-        if (list.length > 0) {
-          if (initialLibraryId) {
-            const targetLib = list.find((lib: PublicEnumLibraryItem) => lib.library_id === initialLibraryId);
-            if (targetLib) {
-              setSelectedLibrary(targetLib);
-              setOptionList(deepClone(targetLib.options));
-              return;
-            }
-          }
-          if (preserveSelection && currentLibraryId) {
-            const current = list.find((lib: PublicEnumLibraryItem) => lib.library_id === currentLibraryId);
-            if (current) {
-              setSelectedLibrary(current);
-              setOptionList(deepClone(current.options));
-              return;
-            }
-          }
-          setSelectedLibrary(list[0]);
-          setOptionList(deepClone(list[0].options));
-        } else {
-          setSelectedLibrary(null);
-          setOptionList([]);
-        }
+        setSelectedLibrary(selected);
+        setOptionList(selected ? selected.options : []);
       } finally {
         setLoading(false);
       }
@@ -135,17 +114,13 @@ const PublicEnumLibraryModal = forwardRef<PublicEnumLibraryModalRef, PublicEnumL
 
     useEffect(() => {
       if (selectedLibrary) {
-        setOptionList(deepClone(selectedLibrary.options));
+        setOptionList(selectedLibrary.options);
         setIsEditingOptions(false);
       }
-    }, [selectedLibrary]);
+    }, [selectedLibrary, setOptionList]);
 
     const handleClose = () => {
       setVisible(false);
-    };
-
-    const handleSelectLibrary = (library: PublicEnumLibraryItem) => {
-      setSelectedLibrary(library);
     };
 
     const handleAddNewLibrary = () => {
@@ -240,14 +215,14 @@ const PublicEnumLibraryModal = forwardRef<PublicEnumLibraryModalRef, PublicEnumL
 
     const handleStartEditOptions = () => {
       if (optionList.length === 0) {
-        setOptionList([{ id: '', name: '' }]);
+        options.add();
       }
       setIsEditingOptions(true);
     };
 
     const handleCancelEditOptions = () => {
       if (selectedLibrary) {
-        setOptionList(deepClone(selectedLibrary.options));
+        setOptionList(selectedLibrary.options);
       }
       setIsEditingOptions(false);
     };
@@ -256,7 +231,6 @@ const PublicEnumLibraryModal = forwardRef<PublicEnumLibraryModalRef, PublicEnumL
       if (!selectedLibrary) return;
 
       const validOptions = collectPublicEnumOptionsForSave(optionList);
-
 
       const ids = validOptions.map((o) => o.id);
       if (new Set(ids).size !== ids.length) {
@@ -274,42 +248,12 @@ const PublicEnumLibraryModal = forwardRef<PublicEnumLibraryModalRef, PublicEnumL
         await updatePublicEnumLibrary(selectedLibrary.library_id, params);
         message.success(t('successfullyModified'));
         setIsEditingOptions(false);
-        await loadLibraries(true);
+        await loadLibraries(selectedLibrary.library_id);
         onSuccess?.();
       } catch (error) {
         console.error(error);
       } finally {
         setOptionsSaving(false);
-      }
-    };
-
-    const addOption = () => {
-      setOptionList([...optionList, { id: '', name: '' }]);
-    };
-
-    const deleteOption = (index: number) => {
-      const newList = deepClone(optionList);
-      newList.splice(index, 1);
-      setOptionList(newList);
-    };
-
-    const onOptionChange = (
-      field: 'id' | 'name',
-      value: string,
-      index: number,
-    ) => {
-      const newList = deepClone(optionList);
-      newList[index][field] = value;
-      setOptionList(newList);
-    };
-
-    const onDragEnd = (event: any) => {
-      const { active, over } = event;
-      if (!over) return;
-      const oldIndex = parseInt(active.id as string, 10);
-      const newIndex = parseInt(over.id as string, 10);
-      if (oldIndex !== newIndex) {
-        setOptionList((items) => arrayMove(items, oldIndex, newIndex));
       }
     };
 
@@ -334,7 +278,7 @@ const PublicEnumLibraryModal = forwardRef<PublicEnumLibraryModalRef, PublicEnumL
               {libraries.map((lib) => (
                 <li
                   key={lib.library_id}
-                  onClick={() => handleSelectLibrary(lib)}
+                  onClick={() => setSelectedLibrary(lib)}
                   onMouseEnter={() => setHoveredLibraryId(lib.library_id)}
                   onMouseLeave={() => setHoveredLibraryId(null)}
                   className={`group px-3 py-2 rounded cursor-pointer transition-colors flex items-center justify-between ${
@@ -439,7 +383,7 @@ const PublicEnumLibraryModal = forwardRef<PublicEnumLibraryModalRef, PublicEnumL
               <DndContext
                 sensors={sensors}
                 collisionDetection={closestCenter}
-                onDragEnd={isEditingOptions ? onDragEnd : undefined}
+                onDragEnd={isEditingOptions ? options.onDragEnd : undefined}
               >
                 <SortableContext
                   items={optionList.map((_, idx) => idx.toString())}
@@ -451,12 +395,9 @@ const PublicEnumLibraryModal = forwardRef<PublicEnumLibraryModalRef, PublicEnumL
                       {isEditingOptions && (
                         <span className="mr-2 w-[14px]"></span>
                       )}
-                      <span className="flex-1 mr-2">
-                        {t('PublicEnumLibrary.optionId')}
-                      </span>
-                      <span className="flex-1 mr-2">
-                        {t('PublicEnumLibrary.optionName')}
-                      </span>
+                      {enumFields.map(({ key, label }) => (
+                        <span key={key} className="flex-1 mr-2">{t(label)}</span>
+                      ))}
                       {isEditingOptions && <span className="w-[50px]"></span>}
                     </li>
                     {optionList.map((opt, index) => (
@@ -468,41 +409,27 @@ const PublicEnumLibraryModal = forwardRef<PublicEnumLibraryModalRef, PublicEnumL
                         {isEditingOptions && (
                           <HolderOutlined className="mr-2 cursor-move text-[var(--color-text-tertiary)]" />
                         )}
-                        <Input
-                          placeholder={t('PublicEnumLibrary.optionId')}
-                          className={`flex-1 mr-2 ${!isEditingOptions ? '[&.ant-input-filled]:bg-[var(--color-fill-1)] text-[var(--color-text-tertiary)]' : ''}`}
-                          value={opt.id}
-                          readOnly={!isEditingOptions}
-                          variant={isEditingOptions ? 'outlined' : 'filled'}
-                          onChange={(e) =>
-                            onOptionChange('id', e.target.value, index)
-                          }
-                          onBlur={(e) =>
-                            onOptionChange('id', trimPublicEnumText(e.target.value), index)
-                          }
-                        />
-                        <Input
-                          placeholder={t('PublicEnumLibrary.optionName')}
-                          className={`flex-1 mr-2 ${!isEditingOptions ? '[&.ant-input-filled]:bg-[var(--color-fill-1)] text-[var(--color-text-tertiary)]' : ''}`}
-                          value={opt.name}
-                          readOnly={!isEditingOptions}
-                          variant={isEditingOptions ? 'outlined' : 'filled'}
-                          onChange={(e) =>
-                            onOptionChange('name', e.target.value, index)
-                          }
-                          onBlur={(e) =>
-                            onOptionChange('name', trimPublicEnumText(e.target.value), index)
-                          }
-                        />
+                        {enumFields.map(({ key, label }) => (
+                          <Input
+                            key={key}
+                            placeholder={t(label)}
+                            className={`flex-1 mr-2 ${!isEditingOptions ? '[&.ant-input-filled]:bg-[var(--color-fill-1)] text-[var(--color-text-tertiary)]' : ''}`}
+                            value={opt[key]}
+                            readOnly={!isEditingOptions}
+                            variant={isEditingOptions ? 'outlined' : 'filled'}
+                            onChange={(e) => options.update(index, { [key]: e.target.value })}
+                            onBlur={(e) => options.update(index, { [key]: trimPublicEnumText(e.target.value) })}
+                          />
+                        ))}
                         {isEditingOptions && (
                           <span className="w-[50px] flex items-center gap-1">
                             <PlusOutlined
                               className="cursor-pointer text-[var(--color-primary)]"
-                              onClick={addOption}
+                              onClick={options.add}
                             />
                             <MinusOutlined
                               className="cursor-pointer text-[var(--color-fail)] hover:text-[var(--color-fail)]"
-                              onClick={() => deleteOption(index)}
+                              onClick={() => options.remove(index)}
                             />
                           </span>
                         )}

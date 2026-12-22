@@ -2,11 +2,20 @@ import { useState } from 'react';
 import type { DragEndEvent } from '@dnd-kit/core';
 import { arrayMove } from '@dnd-kit/sortable';
 
-export function useOptionRows<T extends object>(newRow: (index: number) => T) {
-  const [items, setItems] = useState<T[]>(() => [newRow(0)]);
+export const enumFields = [
+  { key: 'id', label: 'PublicEnumLibrary.optionId' },
+  { key: 'name', label: 'PublicEnumLibrary.optionName' },
+] as const;
+
+export function useOptionRows<T extends object>(
+  newRow: (index: number) => T,
+  minRows: 0 | 1 = 1,
+) {
+  const initialRows = () => minRows ? [newRow(0)] : [];
+  const [items, setItems] = useState<T[]>(initialRows);
 
   function reset(rows?: T[]) {
-    setItems(Array.isArray(rows) && rows.length ? rows : [newRow(0)]);
+    setItems(Array.isArray(rows) && rows.length >= minRows ? rows : initialRows());
   }
 
   function add() {
@@ -14,7 +23,7 @@ export function useOptionRows<T extends object>(newRow: (index: number) => T) {
   }
 
   function remove(index: number) {
-    setItems((rows) => rows.length > 1 ? rows.filter((_, i) => i !== index) : rows);
+    setItems((rows) => rows.length > minRows ? rows.filter((_, i) => i !== index) : rows);
   }
 
   function update(index: number, patch: Partial<T>) {

@@ -1,7 +1,7 @@
 import type { DragEndEvent } from '@dnd-kit/core';
 import { act, renderHook } from '@testing-library/react';
 import { expect, it } from 'vitest';
-import { useOptionRows } from '../useOptionRows';
+import { useOptionRows } from '../optionRows';
 
 const newRow = (index: number) => ({ name: '', order: index + 1 });
 
@@ -25,4 +25,18 @@ it('leaves rows in place on a cancelled drag and starts an empty model with one 
   expect(result.current.items).toEqual([newRow(0), newRow(1)]);
   act(() => result.current.reset([]));
   expect(result.current.items).toEqual([newRow(0)]);
+});
+
+it('allows an empty public library while keeping the last model attribute row', () => {
+  const model = renderHook(() => useOptionRows(newRow));
+  const library = renderHook(() => useOptionRows(newRow, 0));
+  expect(library.result.current.items).toEqual([]);
+  act(() => library.result.current.add());
+  expect(library.result.current.items).toEqual([newRow(0)]);
+  act(() => {
+    model.result.current.remove(0);
+    library.result.current.remove(0);
+  });
+  expect(model.result.current.items).toEqual([newRow(0)]);
+  expect(library.result.current.items).toEqual([]);
 });

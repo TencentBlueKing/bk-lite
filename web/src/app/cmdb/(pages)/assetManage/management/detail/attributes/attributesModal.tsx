@@ -20,7 +20,7 @@ import {
 } from 'antd';
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
-import { useOptionRows } from './useOptionRows';
+import { enumFields, useOptionRows } from '../../optionRows';
 import OperateModal from '@/components/operate-modal';
 import SortableItem from '@/app/cmdb/components/sortable-item';
 import type { FormInstance } from 'antd';
@@ -787,12 +787,9 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
                             <ul>
                               <li className="flex items-center mb-2 text-sm text-[var(--color-text-secondary)]">
                                 <span className="mr-[4px] w-[14px]"></span>
-                                <span className="mr-[10px] w-2/5">
-                                  {t('PublicEnumLibrary.optionId')}
-                                </span>
-                                <span className="mr-[10px] w-2/5">
-                                  {t('PublicEnumLibrary.optionName')}
-                                </span>
+                                {enumFields.map(({ key, label }) => (
+                                  <span key={key} className="mr-[10px] w-2/5">{t(label)}</span>
+                                ))}
                               </li>
                               {enumList.map((enumItem, index) => (
                                 <SortableItem
@@ -801,24 +798,15 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
                                   index={index}
                                 >
                                   <HolderOutlined className="mr-[4px]" />
-                                  <Input
-                                    placeholder={
-                                      t('common.inputTip') +
-                                      t('PublicEnumLibrary.optionId')
-                                    }
-                                    className="mr-[10px] w-2/5"
-                                    value={enumItem.id}
-                                    onChange={(e) => enums.update(index, { id: e.target.value })}
-                                  />
-                                  <Input
-                                    placeholder={
-                                      t('common.inputTip') +
-                                      t('PublicEnumLibrary.optionName')
-                                    }
-                                    className="mr-[10px] w-2/5"
-                                    value={enumItem.name}
-                                    onChange={(e) => enums.update(index, { name: e.target.value })}
-                                  />
+                                  {enumFields.map(({ key, label }) => (
+                                    <Input
+                                      key={key}
+                                      placeholder={t('common.inputTip') + t(label)}
+                                      className="mr-[10px] w-2/5"
+                                      value={enumItem[key]}
+                                      onChange={(e) => enums.update(index, { [key]: e.target.value })}
+                                    />
+                                  ))}
                                   <PlusOutlined
                                     className="edit mr-[10px] cursor-pointer text-[var(--color-primary)]"
                                     onClick={enums.add}
@@ -1289,44 +1277,23 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
                         {t('Model.fieldBehavior')}
                       </div>
                       <div className="flex items-start gap-8">
-                        <div className="flex flex-col gap-1">
-                          <Form.Item<AttrFieldType>
-                            name="is_required"
-                            valuePropName="checked"
-                            noStyle
-                          >
-                            <Checkbox
-                              className="whitespace-nowrap"
-                              disabled={unsupportedHint}
-                            >
-                              {t('required')}
-                            </Checkbox>
-                          </Form.Item>
-                          {unsupportedHint && (
-                            <span className="pl-6 text-xs text-[var(--color-text-tertiary)]">
-                              {t('Model.unsupported')}
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex flex-col gap-1">
-                          <Form.Item<AttrFieldType>
-                            name="is_only"
-                            valuePropName="checked"
-                            noStyle
-                          >
-                            <Checkbox
-                              className="whitespace-nowrap"
-                              disabled={unsupportedHint}
-                            >
-                              {t('unique')}
-                            </Checkbox>
-                          </Form.Item>
-                          {unsupportedHint && (
-                            <span className="pl-6 text-xs text-[var(--color-text-tertiary)]">
-                              {t('Model.unsupported')}
-                            </span>
-                          )}
-                        </div>
+                        {([
+                          { name: 'is_required', label: 'required' },
+                          { name: 'is_only', label: 'unique' },
+                        ] as const).map(({ name, label }) => (
+                          <div key={name} className="flex flex-col gap-1">
+                            <Form.Item<AttrFieldType> name={name} valuePropName="checked" noStyle>
+                              <Checkbox className="whitespace-nowrap" disabled={unsupportedHint}>
+                                {t(label)}
+                              </Checkbox>
+                            </Form.Item>
+                            {unsupportedHint && (
+                              <span className="pl-6 text-xs text-[var(--color-text-tertiary)]">
+                                {t('Model.unsupported')}
+                              </span>
+                            )}
+                          </div>
+                        ))}
                         <Form.Item<AttrFieldType>
                           name="editable"
                           valuePropName="checked"
