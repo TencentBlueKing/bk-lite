@@ -148,6 +148,20 @@ describe('immediate collection progress', () => {
     expect(collectTargetLabel(task)).not.toContain('collector');
   });
 
+  it('opens an IP discovery task whose instances are a subnet object', () => {
+    const task = {
+      model_id: 'ip',
+      instances: {
+        subnet_uuids: ['63e4a531-b6bb-43cc-9eae-8eb8a09f795e'],
+        scan_method: 'tcp',
+        ports: [22, 80, 443, 3389],
+      },
+      params: { ip_precheck: false },
+    };
+
+    expect(collectTargetLabel(task)).toBe('1 个子网');
+  });
+
   it('uses the config-file wording once the result has reached CMDB', () => {
     expect(progressNoteKey({ ...run, stage: 'upload' }, 'config_file')).toBe('configUpload');
     expect(progressStatus({ ...run, stage: 'finished', finished_at: '2026-12-03T10:02:00+08:00' })).toBe('done');
