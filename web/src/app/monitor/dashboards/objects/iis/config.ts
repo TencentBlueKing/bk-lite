@@ -1,17 +1,9 @@
+import { HTTP_PROBE_ENUM, windowsCounter } from '../common/windows-counter';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
-const HTTP_PROBE_ENUM = {
-  0: { label: '成功', color: '#27c274' },
-  1: { label: '内容不匹配', color: '#faad14' },
-  2: { label: '读取失败', color: '#faad14' },
-  3: { label: '连接失败', color: '#ff4d4f' },
-  4: { label: '超时', color: '#ff4d4f' },
-  5: { label: 'DNS 错误', color: '#ff4d4f' },
-  6: { label: '状态码不匹配', color: '#faad14' },
-};
-
-const site = (field: string) =>
-  `win_iis_web_service_${field}{instance_type="iis", instance="_Total", __$labels__}`;
+const site = windowsCounter('iis', (field) =>
+  `win_iis_web_service_${field}{instance_type="iis", instance="_Total", __$labels__}`
+);
 const sumPool = (field: string) =>
   `sum(win_iis_app_pool_was_${field}{instance_type="iis", instance!="_Total", __$labels__})`;
 const sumWorker = (field: string) =>
@@ -29,102 +21,66 @@ export const IIS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   collectionStatusQuery: "count({instance_type='iis', collect_type='host', __$labels__}) by (instance_id)",
   metaItems: ['Telegraf', 'host', 'Web Service', 'APP_POOL_WAS'],
   metrics: [
-    {
-      name: 'iis_current_connections',
-      display_name: '当前连接',
+    site('Current_Connections', '当前连接', {
       description: '全部站点当前连接数。',
       unit: 'counts',
-      query: site('Current_Connections'),
       color: '#2f6bff',
-    },
-    {
-      name: 'iis_maximum_connections',
-      display_name: '最大连接',
+    }),
+    site('Maximum_Connections', '最大连接', {
       description: '全部站点观察到的最大并发连接数。',
       unit: 'counts',
-      query: site('Maximum_Connections'),
       color: '#597ef7',
-    },
-    {
-      name: 'iis_service_uptime',
-      display_name: '服务运行时间',
+    }),
+    site('Service_Uptime', '服务运行时间', {
       description: 'Web Service 运行时间。',
       unit: 's',
-      query: site('Service_Uptime'),
       color: '#27c274',
-    },
-    {
-      name: 'iis_bytes_received_persec',
-      display_name: '接收吞吐',
+    }),
+    site('Bytes_Received_persec', '接收吞吐', {
       description: '全部站点每秒接收字节数。',
       unit: 'byteps',
-      query: site('Bytes_Received_persec'),
       color: '#13c2c2',
-    },
-    {
-      name: 'iis_bytes_sent_persec',
-      display_name: '发送吞吐',
+    }),
+    site('Bytes_Sent_persec', '发送吞吐', {
       description: '全部站点每秒发送字节数。',
       unit: 'byteps',
-      query: site('Bytes_Sent_persec'),
       color: '#8a5cff',
-    },
-    {
-      name: 'iis_get_requests_persec',
-      display_name: 'GET 请求',
+    }),
+    site('Get_Requests_persec', 'GET 请求', {
       description: '全部站点每秒 GET 请求数。',
       unit: 'cps',
-      query: site('Get_Requests_persec'),
       color: '#2f6bff',
-    },
-    {
-      name: 'iis_post_requests_persec',
-      display_name: 'POST 请求',
+    }),
+    site('Post_Requests_persec', 'POST 请求', {
       description: '全部站点每秒 POST 请求数。',
       unit: 'cps',
-      query: site('Post_Requests_persec'),
       color: '#ff8a1f',
-    },
-    {
-      name: 'iis_total_method_requests_persec',
-      display_name: '请求速率',
+    }),
+    site('Total_Method_Requests_persec', '请求速率', {
       description: '全部站点每秒 HTTP 请求数。',
       unit: 'cps',
-      query: site('Total_Method_Requests_persec'),
       color: '#13c2c2',
-    },
-    {
-      name: 'iis_not_found_errors_persec',
-      display_name: '404 错误',
+    }),
+    site('Not_Found_Errors_persec', '404 错误', {
       description: '全部站点每秒 HTTP 404 响应数。',
       unit: 'cps',
-      query: site('Not_Found_Errors_persec'),
       color: '#faad14',
-    },
-    {
-      name: 'iis_locked_errors_persec',
-      display_name: '锁定错误',
+    }),
+    site('Locked_Errors_persec', '锁定错误', {
       description: '全部站点每秒锁定错误响应数。',
       unit: 'cps',
-      query: site('Locked_Errors_persec'),
       color: '#ff4d4f',
-    },
-    {
-      name: 'iis_current_anonymous_users',
-      display_name: '匿名用户',
+    }),
+    site('Current_Anonymous_Users', '匿名用户', {
       description: '全部站点当前匿名用户数。',
       unit: 'counts',
-      query: site('Current_Anonymous_Users'),
       color: '#597ef7',
-    },
-    {
-      name: 'iis_current_nonanonymous_users',
-      display_name: '认证用户',
+    }),
+    site('Current_NonAnonymous_Users', '认证用户', {
       description: '全部站点当前已认证用户数。',
       unit: 'counts',
-      query: site('Current_NonAnonymous_Users'),
       color: '#27c274',
-    },
+    }),
     {
       name: 'iis_unhealthy_app_pools',
       display_name: '非运行应用池',

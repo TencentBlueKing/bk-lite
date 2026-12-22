@@ -1,8 +1,28 @@
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
-import { telegrafHistogramQuantile } from '../../shared/utils/telegrafHistogram';
+import { telegrafHistogramQuantile as histQuantile } from '../../shared/utils/telegrafHistogram';
+import { percentileMetric } from '../common/percentile-metric';
 
-/** Telegraf histogram bucket query; group by instance_id only (one scrape URL = one instance). */
-const histQuantile = (base: string, quantile: string) => telegrafHistogramQuantile(base, quantile);
+const endToEnd = percentileMetric({
+  source: 'vllm:e2e_request_latency_seconds',
+  name: 'vllm_e2e',
+  display_name: '端到端时延',
+  description: '最近 5 分钟端到端请求时延',
+  unit: 's',
+});
+const promptTokens = percentileMetric({
+  source: 'vllm:request_prompt_tokens',
+  name: 'vllm_prompt_tokens',
+  display_name: '输入 Token 长度',
+  description: '最近 5 分钟请求 prompt token 数',
+  unit: 'counts',
+});
+const generationTokens = percentileMetric({
+  source: 'vllm:request_generation_tokens',
+  name: 'vllm_generation_tokens',
+  display_name: '输出 Token 长度',
+  description: '最近 5 分钟请求生成 token 数',
+  unit: 'counts',
+});
 
 export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   routeKey: 'vllm',
@@ -95,22 +115,8 @@ export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       query: histQuantile('vllm:inter_token_latency_seconds', '0.99'),
       color: '#531dab'
     },
-    {
-      name: 'vllm_e2e_p95',
-      display_name: '端到端时延 P95',
-      description: '最近 5 分钟端到端请求时延 P95。',
-      unit: 's',
-      query: histQuantile('vllm:e2e_request_latency_seconds', '0.95'),
-      color: '#ff7875'
-    },
-    {
-      name: 'vllm_e2e_p99',
-      display_name: '端到端时延 P99',
-      description: '最近 5 分钟端到端请求时延 P99。',
-      unit: 's',
-      query: histQuantile('vllm:e2e_request_latency_seconds', '0.99'),
-      color: '#ff4d4f'
-    },
+    endToEnd(95, '#ff7875'),
+    endToEnd(99, '#ff4d4f'),
     {
       name: 'vllm_input_tpm',
       display_name: '输入 TPM',
@@ -131,30 +137,9 @@ export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         'sum by (instance_id) (rate(vllm:generation_tokens_total_counter{__$labels__}[5m])) * 60',
       color: '#27c274'
     },
-    {
-      name: 'vllm_prompt_tokens_p50',
-      display_name: '输入 Token 长度 P50',
-      description: '最近 5 分钟请求 prompt token 数 P50。',
-      unit: 'counts',
-      query: histQuantile('vllm:request_prompt_tokens', '0.50'),
-      color: '#5cdbd3'
-    },
-    {
-      name: 'vllm_prompt_tokens_p90',
-      display_name: '输入 Token 长度 P90',
-      description: '最近 5 分钟请求 prompt token 数 P90。',
-      unit: 'counts',
-      query: histQuantile('vllm:request_prompt_tokens', '0.90'),
-      color: '#13c2c2'
-    },
-    {
-      name: 'vllm_prompt_tokens_p99',
-      display_name: '输入 Token 长度 P99',
-      description: '最近 5 分钟请求 prompt token 数 P99。',
-      unit: 'counts',
-      query: histQuantile('vllm:request_prompt_tokens', '0.99'),
-      color: '#08979c'
-    },
+    promptTokens(50, '#5cdbd3'),
+    promptTokens(90, '#13c2c2'),
+    promptTokens(99, '#08979c'),
     {
       name: 'vllm_prompt_tokens_avg',
       display_name: '输入 Token 长度均值',
@@ -164,30 +149,9 @@ export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         'sum by (instance_id) (rate(vllm:request_prompt_tokens_sum{__$labels__}[5m])) / sum by (instance_id) (rate(vllm:request_prompt_tokens_count{__$labels__}[5m]))',
       color: '#006d75'
     },
-    {
-      name: 'vllm_generation_tokens_p50',
-      display_name: '输出 Token 长度 P50',
-      description: '最近 5 分钟请求生成 token 数 P50。',
-      unit: 'counts',
-      query: histQuantile('vllm:request_generation_tokens', '0.50'),
-      color: '#95de64'
-    },
-    {
-      name: 'vllm_generation_tokens_p90',
-      display_name: '输出 Token 长度 P90',
-      description: '最近 5 分钟请求生成 token 数 P90。',
-      unit: 'counts',
-      query: histQuantile('vllm:request_generation_tokens', '0.90'),
-      color: '#73d13d'
-    },
-    {
-      name: 'vllm_generation_tokens_p99',
-      display_name: '输出 Token 长度 P99',
-      description: '最近 5 分钟请求生成 token 数 P99。',
-      unit: 'counts',
-      query: histQuantile('vllm:request_generation_tokens', '0.99'),
-      color: '#52c41a'
-    },
+    generationTokens(50, '#95de64'),
+    generationTokens(90, '#73d13d'),
+    generationTokens(99, '#52c41a'),
     {
       name: 'vllm_generation_tokens_avg',
       display_name: '输出 Token 长度均值',

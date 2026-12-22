@@ -1,14 +1,9 @@
+import { HTTP_PROBE_ENUM, windowsCounter } from '../common/windows-counter';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
-const HTTP_PROBE_ENUM = {
-  0: { label: '成功', color: '#27c274' },
-  1: { label: '内容不匹配', color: '#faad14' },
-  2: { label: '读取失败', color: '#faad14' },
-  3: { label: '连接失败', color: '#ff4d4f' },
-  4: { label: '超时', color: '#ff4d4f' },
-  5: { label: 'DNS 错误', color: '#ff4d4f' },
-  6: { label: '状态码不匹配', color: '#faad14' },
-};
+const counter = windowsCounter('exchange', (field) =>
+  `win_exchange_${field}{instance_type="exchange", __$labels__}`
+);
 
 export const EXCHANGE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   routeKey: 'exchange',
@@ -18,150 +13,106 @@ export const EXCHANGE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   collectionStatusQuery: "count({instance_type='exchange', collect_type='host', __$labels__}) by (instance_id)",
   metaItems: ['Telegraf', 'host', 'Transport', 'CAS'],
   metrics: [
-    {
+    counter('transport_queues_Active_Mailbox_Delivery_Queue_Length', '邮箱投递队列', {
       name: 'exchange_active_mailbox_delivery_queue_length',
-      display_name: '邮箱投递队列',
       description: '活动邮箱投递队列长度。',
       unit: 'counts',
-      query: 'win_exchange_transport_queues_Active_Mailbox_Delivery_Queue_Length{instance_type="exchange", __$labels__}',
       color: '#2f6bff',
-    },
-    {
+    }),
+    counter('transport_queues_Retry_Mailbox_Delivery_Queue_Length', '重试投递队列', {
       name: 'exchange_retry_mailbox_delivery_queue_length',
-      display_name: '重试投递队列',
       description: '重试邮箱投递队列长度。',
       unit: 'counts',
-      query: 'win_exchange_transport_queues_Retry_Mailbox_Delivery_Queue_Length{instance_type="exchange", __$labels__}',
       color: '#ff8a1f',
-    },
-    {
+    }),
+    counter('transport_queues_Poison_Queue_Length', 'Poison 队列', {
       name: 'exchange_poison_queue_length',
-      display_name: 'Poison 队列',
       description: 'Poison 队列长度，非零需立即排查。',
       unit: 'counts',
-      query: 'win_exchange_transport_queues_Poison_Queue_Length{instance_type="exchange", __$labels__}',
       color: '#ff4d4f',
-    },
-    {
+    }),
+    counter('transport_queues_Unreachable_Queue_Length', '不可达队列', {
       name: 'exchange_unreachable_queue_length',
-      display_name: '不可达队列',
       description: '不可达队列长度。',
       unit: 'counts',
-      query: 'win_exchange_transport_queues_Unreachable_Queue_Length{instance_type="exchange", __$labels__}',
       color: '#faad14',
-    },
-    {
+    }),
+    counter('transport_queues_Submission_Queue_Length', '提交队列', {
       name: 'exchange_submission_queue_length',
-      display_name: '提交队列',
       description: '邮件提交队列长度。',
       unit: 'counts',
-      query: 'win_exchange_transport_queues_Submission_Queue_Length{instance_type="exchange", __$labels__}',
       color: '#597ef7',
-    },
-    {
-      name: 'exchange_owa_current_unique_users',
-      display_name: 'OWA 在线用户',
+    }),
+    counter('owa_Current_Unique_Users', 'OWA 在线用户', {
       description: 'OWA 当前唯一登录用户数。',
       unit: 'counts',
-      query: 'win_exchange_owa_Current_Unique_Users{instance_type="exchange", __$labels__}',
       color: '#27c274',
-    },
-    {
-      name: 'exchange_owa_requests_persec',
-      display_name: 'OWA 请求速率',
+    }),
+    counter('owa_Requests_persec', 'OWA 请求速率', {
       description: 'OWA 每秒请求数。',
       unit: 'cps',
-      query: 'win_exchange_owa_Requests_persec{instance_type="exchange", __$labels__}',
       color: '#13c2c2',
-    },
-    {
-      name: 'exchange_mapihttp_active_user_count',
-      display_name: 'MAPI 活跃用户',
+    }),
+    counter('mapihttp_Active_User_Count', 'MAPI 活跃用户', {
       description: 'MAPI HTTP 当前活跃用户数。',
       unit: 'counts',
-      query: 'win_exchange_mapihttp_Active_User_Count{instance_type="exchange", __$labels__}',
       color: '#8a5cff',
-    },
-    {
-      name: 'exchange_activesync_requests_persec',
-      display_name: 'ActiveSync 请求',
+    }),
+    counter('activesync_Requests_persec', 'ActiveSync 请求', {
       description: 'ActiveSync 每秒请求数。',
       unit: 'cps',
-      query: 'win_exchange_activesync_Requests_persec{instance_type="exchange", __$labels__}',
       color: '#722ed1',
-    },
-    {
-      name: 'exchange_autodiscover_requests_persec',
-      display_name: 'Autodiscover 请求',
+    }),
+    counter('autodiscover_Requests_persec', 'Autodiscover 请求', {
       description: 'Autodiscover 每秒请求数。',
       unit: 'cps',
-      query: 'win_exchange_autodiscover_Requests_persec{instance_type="exchange", __$labels__}',
       color: '#597ef7',
-    },
-    {
+    }),
+    counter('availability_Availability_Requests_(sec)', 'Availability 请求', {
       name: 'exchange_availability_requests_sec',
-      display_name: 'Availability 请求',
       description: 'Availability Service 每秒请求数。',
       unit: 'cps',
-      query: 'win_exchange_availability_Availability_Requests_(sec){instance_type="exchange", __$labels__}',
       color: '#2f6bff',
-    },
-    {
-      name: 'exchange_http_proxy_outstanding_proxy_requests',
-      display_name: 'HttpProxy 排队',
+    }),
+    counter('http_proxy_Outstanding_Proxy_Requests', 'HttpProxy 排队', {
       description: 'HttpProxy 未完成代理请求数。',
       unit: 'counts',
-      query: 'win_exchange_http_proxy_Outstanding_Proxy_Requests{instance_type="exchange", __$labels__}',
       color: '#ff8a1f',
-    },
-    {
+    }),
+    counter('http_proxy_Average_Authentication_Latency', 'HttpProxy 认证延迟', {
       name: 'exchange_http_proxy_avg_auth_latency',
-      display_name: 'HttpProxy 认证延迟',
       description: 'HttpProxy 平均认证延迟（毫秒）。',
       unit: 'ms',
-      query: 'win_exchange_http_proxy_Average_Authentication_Latency{instance_type="exchange", __$labels__}',
       color: '#faad14',
-    },
-    {
+    }),
+    counter('http_proxy_Proxy_Requests_persec', 'HttpProxy 请求', {
       name: 'exchange_http_proxy_requests_persec',
-      display_name: 'HttpProxy 请求',
       description: 'HttpProxy 每秒代理请求数。',
       unit: 'cps',
-      query: 'win_exchange_http_proxy_Proxy_Requests_persec{instance_type="exchange", __$labels__}',
       color: '#13c2c2',
-    },
-    {
-      name: 'exchange_adaccess_ldap_timeout_errors_persec',
-      display_name: 'AD LDAP 超时',
+    }),
+    counter('adaccess_LDAP_Timeout_Errors_persec', 'AD LDAP 超时', {
       description: 'ADAccess 进程 LDAP 超时错误速率。',
       unit: 'cps',
-      query: 'win_exchange_adaccess_LDAP_Timeout_Errors_persec{instance_type="exchange", __$labels__}',
       color: '#ff4d4f',
-    },
-    {
-      name: 'exchange_adaccess_ldap_read_time',
-      display_name: 'AD LDAP 读延迟',
+    }),
+    counter('adaccess_LDAP_Read_Time', 'AD LDAP 读延迟', {
       description: 'ADAccess 进程 LDAP 读操作耗时（毫秒）。',
       unit: 'ms',
-      query: 'win_exchange_adaccess_LDAP_Read_Time{instance_type="exchange", __$labels__}',
       color: '#ff8a1f',
-    },
-    {
+    }),
+    counter('workload_ActiveTasks', 'Workload 活跃任务', {
       name: 'exchange_workload_active_tasks',
-      display_name: 'Workload 活跃任务',
       description: 'Workload Management 活跃任务数。',
       unit: 'counts',
-      query: 'win_exchange_workload_ActiveTasks{instance_type="exchange", __$labels__}',
       color: '#27c274',
-    },
-    {
+    }),
+    counter('workload_QueuedTasks', 'Workload 排队任务', {
       name: 'exchange_workload_queued_tasks',
-      display_name: 'Workload 排队任务',
       description: 'Workload Management 排队任务数。',
       unit: 'counts',
-      query: 'win_exchange_workload_QueuedTasks{instance_type="exchange", __$labels__}',
       color: '#faad14',
-    },
+    }),
     {
       name: 'exchange_owa_probe_result_code',
       display_name: 'OWA 探测状态',

@@ -1,7 +1,20 @@
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
-import { telegrafHistogramQuantile } from '../../shared/utils/telegrafHistogram';
+import { percentileMetric } from '../common/percentile-metric';
 
-const histQuantile = (base: string, quantile: string) => telegrafHistogramQuantile(base, quantile);
+const firstToken = percentileMetric({
+  source: 'sglang:time_to_first_token_seconds',
+  name: 'sglang_ttft',
+  display_name: '首 Token 时延',
+  description: '最近 5 分钟 TTFT',
+  unit: 's',
+});
+const endToEnd = percentileMetric({
+  source: 'sglang:e2e_request_latency_seconds',
+  name: 'sglang_e2e',
+  display_name: '端到端时延',
+  description: '最近 5 分钟端到端请求时延',
+  unit: 's',
+});
 
 export const SGLANG_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   routeKey: 'sglang',
@@ -68,42 +81,10 @@ export const SGLANG_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       query: "sum(sglang:gen_throughput_gauge{__$labels__})",
       color: '#597ef7'
     },
-    {
-      name: 'sglang_ttft_p99',
-      display_name: '首 Token 时延 P99',
-      description: '最近 5 分钟 TTFT P99。',
-      unit: 's',
-      query:
-        histQuantile('sglang:time_to_first_token_seconds', '0.99'),
-      color: '#597ef7'
-    },
-    {
-      name: 'sglang_e2e_p99',
-      display_name: '端到端时延 P99',
-      description: '最近 5 分钟端到端请求时延 P99。',
-      unit: 's',
-      query:
-        histQuantile('sglang:e2e_request_latency_seconds', '0.99'),
-      color: '#ff4d4f'
-    },
-    {
-      name: 'sglang_ttft_p50',
-      display_name: '首 Token 时延 P50',
-      description: '最近 5 分钟 TTFT P50。',
-      unit: 's',
-      query:
-        histQuantile('sglang:time_to_first_token_seconds', '0.50'),
-      color: '#91caff'
-    },
-    {
-      name: 'sglang_ttft_p90',
-      display_name: '首 Token 时延 P90',
-      description: '最近 5 分钟 TTFT P90。',
-      unit: 's',
-      query:
-        histQuantile('sglang:time_to_first_token_seconds', '0.90'),
-      color: '#4096ff'
-    },
+    firstToken(99, '#597ef7'),
+    endToEnd(99, '#ff4d4f'),
+    firstToken(50, '#91caff'),
+    firstToken(90, '#4096ff'),
     {
       name: 'sglang_ttft_avg',
       display_name: '首 Token 时延均值',
@@ -113,24 +94,8 @@ export const SGLANG_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         'sum(rate(sglang:time_to_first_token_seconds_sum{__$labels__}[5m])) / sum(rate(sglang:time_to_first_token_seconds_count{__$labels__}[5m]))',
       color: '#69b1ff'
     },
-    {
-      name: 'sglang_e2e_p50',
-      display_name: '端到端时延 P50',
-      description: '最近 5 分钟端到端请求时延 P50。',
-      unit: 's',
-      query:
-        histQuantile('sglang:e2e_request_latency_seconds', '0.50'),
-      color: '#ffa39e'
-    },
-    {
-      name: 'sglang_e2e_p90',
-      display_name: '端到端时延 P90',
-      description: '最近 5 分钟端到端请求时延 P90。',
-      unit: 's',
-      query:
-        histQuantile('sglang:e2e_request_latency_seconds', '0.90'),
-      color: '#ff7875'
-    },
+    endToEnd(50, '#ffa39e'),
+    endToEnd(90, '#ff7875'),
     {
       name: 'sglang_e2e_avg',
       display_name: '端到端时延均值',

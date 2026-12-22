@@ -1,3 +1,4 @@
+import { windowsCounter } from '../common/windows-counter';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 const LDAP_PROBE_ENUM = {
@@ -8,6 +9,10 @@ const LDAP_PROBE_ENUM = {
   4: { label: '返回不匹配', color: '#faad14' },
 };
 
+const counter = windowsCounter('ad', (field) =>
+  `win_ad_${field}{instance_type="active_directory", __$labels__}`
+);
+
 export const ACTIVE_DIRECTORY_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   routeKey: 'active-directory',
   pageTitle: 'Active Directory 监控仪表盘',
@@ -16,150 +21,96 @@ export const ACTIVE_DIRECTORY_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   collectionStatusQuery: "count({instance_type='active_directory', collect_type='host', __$labels__}) by (instance_id)",
   metaItems: ['Telegraf', 'host', 'NTDS', 'DRA'],
   metrics: [
-    {
-      name: 'ad_ldap_successful_binds_persec',
-      display_name: 'LDAP 成功绑定',
+    counter('LDAP_Successful_Binds_persec', 'LDAP 成功绑定', {
       description: '域控每秒 LDAP 成功绑定次数。',
       unit: 'cps',
-      query: 'win_ad_LDAP_Successful_Binds_persec{instance_type="active_directory", __$labels__}',
       color: '#2f6bff',
-    },
-    {
-      name: 'ad_ldap_client_sessions',
-      display_name: 'LDAP 客户端会话',
+    }),
+    counter('LDAP_Client_Sessions', 'LDAP 客户端会话', {
       description: '当前 LDAP 客户端会话数量。',
       unit: 'counts',
-      query: 'win_ad_LDAP_Client_Sessions{instance_type="active_directory", __$labels__}',
       color: '#27c274',
-    },
-    {
-      name: 'ad_ldap_bind_time',
-      display_name: 'LDAP 绑定耗时',
+    }),
+    counter('LDAP_Bind_Time', 'LDAP 绑定耗时', {
       description: '最近一次 LDAP 绑定耗时（毫秒）。',
       unit: 'ms',
-      query: 'win_ad_LDAP_Bind_Time{instance_type="active_directory", __$labels__}',
       color: '#ff8a1f',
-    },
-    {
-      name: 'ad_ldap_searches_persec',
-      display_name: 'LDAP 搜索',
+    }),
+    counter('LDAP_Searches_persec', 'LDAP 搜索', {
       description: '每秒 LDAP 搜索次数。',
       unit: 'cps',
-      query: 'win_ad_LDAP_Searches_persec{instance_type="active_directory", __$labels__}',
       color: '#13c2c2',
-    },
-    {
-      name: 'ad_ldap_writes_persec',
-      display_name: 'LDAP 写入',
+    }),
+    counter('LDAP_Writes_persec', 'LDAP 写入', {
       description: '每秒 LDAP 写入次数。',
       unit: 'cps',
-      query: 'win_ad_LDAP_Writes_persec{instance_type="active_directory", __$labels__}',
       color: '#722ed1',
-    },
-    {
-      name: 'ad_ldap_new_connections_persec',
-      display_name: 'LDAP 新连接',
+    }),
+    counter('LDAP_New_Connections_persec', 'LDAP 新连接', {
       description: '每秒新建 LDAP 连接数。',
       unit: 'cps',
-      query: 'win_ad_LDAP_New_Connections_persec{instance_type="active_directory", __$labels__}',
       color: '#597ef7',
-    },
-    {
-      name: 'ad_ds_threads_in_use',
-      display_name: '目录服务线程',
+    }),
+    counter('DS_Threads_in_Use', '目录服务线程', {
       description: '当前目录服务正在使用的线程数。',
       unit: 'counts',
-      query: 'win_ad_DS_Threads_in_Use{instance_type="active_directory", __$labels__}',
       color: '#8a5cff',
-    },
-    {
-      name: 'ad_ds_notify_queue_size',
-      display_name: 'Notify 队列',
+    }),
+    counter('DS_Notify_Queue_Size', 'Notify 队列', {
       description: '目录服务 notify 队列长度。',
       unit: 'counts',
-      query: 'win_ad_DS_Notify_Queue_Size{instance_type="active_directory", __$labels__}',
       color: '#faad14',
-    },
-    {
-      name: 'ad_ds_directory_reads_persec',
-      display_name: '目录读取',
+    }),
+    counter('DS_Directory_Reads_persec', '目录读取', {
       description: '每秒目录读取次数。',
       unit: 'cps',
-      query: 'win_ad_DS_Directory_Reads_persec{instance_type="active_directory", __$labels__}',
       color: '#2f6bff',
-    },
-    {
-      name: 'ad_ds_directory_searches_persec',
-      display_name: '目录搜索',
+    }),
+    counter('DS_Directory_Searches_persec', '目录搜索', {
       description: '每秒目录搜索次数。',
       unit: 'cps',
-      query: 'win_ad_DS_Directory_Searches_persec{instance_type="active_directory", __$labels__}',
       color: '#13c2c2',
-    },
-    {
-      name: 'ad_ds_directory_writes_persec',
-      display_name: '目录写入',
+    }),
+    counter('DS_Directory_Writes_persec', '目录写入', {
       description: '每秒目录写入次数。',
       unit: 'cps',
-      query: 'win_ad_DS_Directory_Writes_persec{instance_type="active_directory", __$labels__}',
       color: '#722ed1',
-    },
-    {
-      name: 'ad_dra_pending_replication_operations',
-      display_name: '待复制操作',
+    }),
+    counter('DRA_Pending_Replication_Operations', '待复制操作', {
       description: '域控上尚未完成的复制操作数。',
       unit: 'counts',
-      query: 'win_ad_DRA_Pending_Replication_Operations{instance_type="active_directory", __$labels__}',
       color: '#ff4d4f',
-    },
-    {
-      name: 'ad_dra_pending_replication_synchronizations',
-      display_name: '待复制同步',
+    }),
+    counter('DRA_Pending_Replication_Synchronizations', '待复制同步', {
       description: '域控上尚未完成的复制同步数。',
       unit: 'counts',
-      query: 'win_ad_DRA_Pending_Replication_Synchronizations{instance_type="active_directory", __$labels__}',
       color: '#ff8a1f',
-    },
-    {
-      name: 'ad_dra_inbound_bytes_total_persec',
-      display_name: '入站复制流量',
+    }),
+    counter('DRA_Inbound_Bytes_Total_persec', '入站复制流量', {
       description: '入站 AD 复制字节速率。',
       unit: 'byteps',
-      query: 'win_ad_DRA_Inbound_Bytes_Total_persec{instance_type="active_directory", __$labels__}',
       color: '#27c274',
-    },
-    {
-      name: 'ad_dra_outbound_bytes_total_persec',
-      display_name: '出站复制流量',
+    }),
+    counter('DRA_Outbound_Bytes_Total_persec', '出站复制流量', {
       description: '出站 AD 复制字节速率。',
       unit: 'byteps',
-      query: 'win_ad_DRA_Outbound_Bytes_Total_persec{instance_type="active_directory", __$labels__}',
       color: '#2f6bff',
-    },
-    {
-      name: 'ad_dra_inbound_full_sync_objects_remaining',
-      display_name: '全量同步剩余对象',
+    }),
+    counter('DRA_Inbound_Full_Sync_Objects_Remaining', '全量同步剩余对象', {
       description: '入站全量同步尚未完成的对象数。',
       unit: 'counts',
-      query: 'win_ad_DRA_Inbound_Full_Sync_Objects_Remaining{instance_type="active_directory", __$labels__}',
       color: '#faad14',
-    },
-    {
-      name: 'ad_atq_outstanding_queued_requests',
-      display_name: 'ATQ 排队请求',
+    }),
+    counter('ATQ_Outstanding_Queued_Requests', 'ATQ 排队请求', {
       description: 'ATQ 当前排队中的请求数。',
       unit: 'counts',
-      query: 'win_ad_ATQ_Outstanding_Queued_Requests{instance_type="active_directory", __$labels__}',
       color: '#ff8a1f',
-    },
-    {
-      name: 'ad_atq_estimated_queue_delay',
-      display_name: 'ATQ 队列延迟',
+    }),
+    counter('ATQ_Estimated_Queue_Delay', 'ATQ 队列延迟', {
       description: 'ATQ 估算队列延迟（毫秒）。',
       unit: 'ms',
-      query: 'win_ad_ATQ_Estimated_Queue_Delay{instance_type="active_directory", __$labels__}',
       color: '#ff4d4f',
-    },
+    }),
     {
       name: 'ad_ldap_probe_result_code',
       display_name: 'LDAP 探测状态',
