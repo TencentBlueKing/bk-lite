@@ -253,7 +253,7 @@ def _reject_if_workflow_execution_terminated(workflow_execution_id: str) -> str 
     return None
 
 
-def _script_execute_idempotent_response(idempotency_key: str, team: list, async_fields: dict) -> dict | None:
+def _api_idempotent_response(idempotency_key: str, team: list, async_fields: dict) -> dict | None:
     """同幂等键已存在时返回回放响应；键无效或不存在返回 None。"""
     if not idempotency_key:
         return None
@@ -298,11 +298,61 @@ def _prepare_script_async_fields(async_ctx: dict, team: list, actor_name: str, a
     }, None
 
 
+def _api_execution_actor(user_info):
+    actor = user_info if isinstance(user_info, dict) else {}
+    actor_name = actor.get("user") or "api"
+    return actor, actor_name, actor.get("domain") or "domain.com"
+
+
 def _trusted_vault_actor(actor, team):
     teams = normalize_team(team)
     if len(teams) != 1:
         return {}
     return credential_actor(actor.get("user"), actor.get("domain"), next(iter(teams)))
+
+
+def _submit_api_execution(
+    *, job_type, team, target_list, actor_name, actor_domain, credential_actor, idempotency_key="", async_fields=None, **job_fields
+):
+    """提交入口已校验的作业。job_fields 只接收各入口显式选取的字段。"""
+    task = {JobType.SCRIPT: execute_script_task, JobType.FILE_DISTRIBUTION: distribute_files_task}[job_type]
+    async_fields = async_fields or {}
+    if idempotency_key:
+        job_fields["client_request_id"] = idempotency_key
+    try:
+        execution = JobExecution.objects.create(
+            job_type=job_type,
+            trigger_source=TriggerSource.API,
+            status=ExecutionStatus.PENDING,
+            team=team,
+            target_list=target_list,
+            total_count=len(target_list),
+            executor_user=actor_name,
+            credential_actor=credential_actor,
+            # 维护人列最多 32 字符，完整可信身份保留在 executor_user 和 domain。
+            created_by=actor_name[:32],
+            updated_by=actor_name[:32],
+            domain=actor_domain,
+            updated_by_domain=actor_domain,
+            **job_fields,
+            **async_fields,
+        )
+    except IntegrityError:
+        replay = _api_idempotent_response(idempotency_key, team, async_fields)
+        if replay is None and async_fields:
+            replay = _async_callback_replay(async_fields.get("async_callback_key"), team)
+        if replay is None:
+            raise
+        return replay
+
+    if not dispatch_celery_task(task, execution):
+        return {
+            "result": False,
+            "message": job_message(None, "error.scheduler_unavailable", "Task scheduling service is temporarily unavailable; try again later"),
+        }
+    if async_fields:
+        return {"result": True, "data": {"accepted": True, "execution_id": str(execution.id)}}
+    return {"result": True, "data": {"task_id": execution.id}}
 
 
 def _run_script_execute(data: dict, *, trusted_actor=None):
@@ -342,9 +392,7 @@ def _run_script_execute(data: dict, *, trusted_actor=None):
     callback_url = data.get("callback_url")
     callback_subject = data.get("callback_subject")
     async_ctx = data.get("async_callback_context") if isinstance(data.get("async_callback_context"), dict) else None
-    actor = trusted_actor if isinstance(trusted_actor, dict) else {}
-    actor_name = actor.get("user") or "api"
-    actor_domain = actor.get("domain") or "domain.com"
+    actor, actor_name, actor_domain = _api_execution_actor(trusted_actor)
 
     terminated_message = _reject_if_workflow_execution_terminated(str(data.get("workflow_execution_id") or ""))
     if terminated_message:
@@ -399,62 +447,32 @@ def _run_script_execute(data: dict, *, trusted_actor=None):
     script_content = normalize_script_line_endings(script_content, script_type)
 
     idempotency_key = str(data.get("idempotency_key") or "").strip()[:255]
-    idempotent_replay = _script_execute_idempotent_response(idempotency_key, team, async_fields)
+    idempotent_replay = _api_idempotent_response(idempotency_key, team, async_fields)
     if idempotent_replay is not None:
         return idempotent_replay
 
     scope = _trusted_vault_actor(actor, team)
     if not scope and uses_vault_targets(target_source, target_list):
         return {"result": False, "message": "使用仓库凭据目标需要可信身份和唯一执行组织"}
-    # 创建执行记录
-
-    create_kwargs = {
-        "name": name,
-        "job_type": JobType.SCRIPT,
-        "trigger_source": TriggerSource.API,
-        "status": ExecutionStatus.PENDING,
-        "script_type": script_type,
-        "script_content": script_content,
-        "params": params_str,
-        "timeout": timeout,
-        "total_count": len(target_list),
-        "target_source": target_source,
-        "target_list": target_list,
-        "team": team,
-        "callback_type": callback_type,
-        "callback_url": callback_url,
-        "callback_subject": callback_subject,
-        "executor_user": actor_name,
-        "credential_actor": scope,
-        "created_by": actor_name[:32],
-        "updated_by": actor_name[:32],
-        "domain": actor_domain,
-        "updated_by_domain": actor_domain,
-        **async_fields,
-    }
-    if idempotency_key:
-        create_kwargs["client_request_id"] = idempotency_key
-    try:
-        execution = JobExecution.objects.create(**create_kwargs)
-    except IntegrityError:
-        idempotent_replay = _script_execute_idempotent_response(idempotency_key, team, async_fields)
-        if idempotent_replay is not None:
-            return idempotent_replay
-        replay = _async_callback_replay(async_fields.get("async_callback_key"), team)
-        if replay is not None:
-            return replay
-        raise
-
-    # 触发异步执行（Celery Worker）
-    if not dispatch_celery_task(execute_script_task, execution):
-        return {
-            "result": False,
-            "message": job_message(None, "error.scheduler_unavailable", "Task scheduling service is temporarily unavailable; try again later"),
-        }
-
-    if async_fields:
-        return {"result": True, "data": {"accepted": True, "execution_id": str(execution.id)}}
-    return {"result": True, "data": {"task_id": execution.id}}
+    return _submit_api_execution(
+        job_type=JobType.SCRIPT,
+        name=name,
+        script_type=script_type,
+        script_content=script_content,
+        params=params_str,
+        timeout=timeout,
+        target_source=target_source,
+        target_list=target_list,
+        team=team,
+        callback_type=callback_type,
+        callback_url=callback_url,
+        callback_subject=callback_subject,
+        actor_name=actor_name,
+        actor_domain=actor_domain,
+        credential_actor=scope,
+        idempotency_key=idempotency_key,
+        async_fields=async_fields,
+    )
 
 
 @nats_client.register
@@ -516,9 +534,7 @@ def _run_file_distribute(data: dict, *, trusted_actor=None):
     callback_type = data.get("callback_type", CallbackType.WEB)
     callback_url = data.get("callback_url")
     callback_subject = data.get("callback_subject")
-    actor = trusted_actor if isinstance(trusted_actor, dict) else {}
-    actor_name = actor.get("user") or "api"
-    actor_domain = actor.get("domain") or "domain.com"
+    actor, actor_name, actor_domain = _api_execution_actor(trusted_actor)
 
     terminated_message = _reject_if_workflow_execution_terminated(str(data.get("workflow_execution_id") or ""))
     if terminated_message:
@@ -542,22 +558,12 @@ def _run_file_distribute(data: dict, *, trusted_actor=None):
     if cb_err:
         return {"result": False, "message": cb_err}
 
-    # 高危路径检测
-    check_result = DangerousChecker.check_path(target_path, team)
-    if not check_result.can_execute:
-        forbidden_rules = [r["rule_name"] for r in check_result.forbidden]
-        return {
-            "result": False,
-            "message": job_message(
-                None,
-                "error.dangerous_path_forbidden",
-                "Target path is high-risk and cannot be used for distribution: {rules}",
-                rules=", ".join(forbidden_rules),
-            ),
-        }
+    path_error = _dangerous_path_message(target_path, team)
+    if path_error is not None:
+        return {"result": False, "message": path_error}
 
     idempotency_key = str(data.get("idempotency_key") or "").strip()[:255]
-    idempotent_replay = _script_execute_idempotent_response(idempotency_key, team, {})
+    idempotent_replay = _api_idempotent_response(idempotency_key, team, {})
     if idempotent_replay is not None:
         return idempotent_replay
 
@@ -586,49 +592,24 @@ def _run_file_distribute(data: dict, *, trusted_actor=None):
     scope = _trusted_vault_actor(actor, team)
     if not scope and uses_vault_targets(target_source, target_list):
         return {"result": False, "message": "使用仓库凭据目标需要可信身份和唯一执行组织"}
-    create_kwargs = {
-        "name": name,
-        "job_type": JobType.FILE_DISTRIBUTION,
-        "trigger_source": TriggerSource.API,
-        "status": ExecutionStatus.PENDING,
-        "files": files_info,
-        "target_path": target_path,
-        "overwrite_strategy": overwrite_strategy,
-        "timeout": timeout,
-        "total_count": len(target_list),
-        "target_source": target_source,
-        "target_list": target_list,
-        "team": team,
-        "callback_type": callback_type,
-        "callback_url": callback_url,
-        "callback_subject": callback_subject,
-        "executor_user": actor_name,
-        "credential_actor": scope,
-        # 通用 MaintainerInfo 字段历史上限为 32；完整可信身份保存在
-        # executor_user + domain，维护人列仅作兼容投影，避免合法长账号落库失败。
-        "created_by": actor_name[:32],
-        "updated_by": actor_name[:32],
-        "domain": actor_domain,
-        "updated_by_domain": actor_domain,
-    }
-    if idempotency_key:
-        create_kwargs["client_request_id"] = idempotency_key
-    try:
-        execution = JobExecution.objects.create(**create_kwargs)
-    except IntegrityError:
-        idempotent_replay = _script_execute_idempotent_response(idempotency_key, team, {})
-        if idempotent_replay is not None:
-            return idempotent_replay
-        raise
-
-    # 触发异步执行（Celery Worker）
-    if not dispatch_celery_task(distribute_files_task, execution):
-        return {
-            "result": False,
-            "message": job_message(None, "error.scheduler_unavailable", "Task scheduling service is temporarily unavailable; try again later"),
-        }
-
-    return {"result": True, "data": {"task_id": execution.id}}
+    return _submit_api_execution(
+        job_type=JobType.FILE_DISTRIBUTION,
+        name=name,
+        files=files_info,
+        target_path=target_path,
+        overwrite_strategy=overwrite_strategy,
+        timeout=timeout,
+        target_source=target_source,
+        target_list=target_list,
+        team=team,
+        callback_type=callback_type,
+        callback_url=callback_url,
+        callback_subject=callback_subject,
+        actor_name=actor_name,
+        actor_domain=actor_domain,
+        credential_actor=scope,
+        idempotency_key=idempotency_key,
+    )
 
 
 def _hosts_authorized(target_source, ids, authorized_team_ids):
@@ -714,12 +695,6 @@ def _dangerous_path_message(target_path, team):
     )
 
 
-def _openapi_execution_actor(user_info):
-    actor = user_info if isinstance(user_info, dict) else {}
-    actor_name = actor.get("user") or "api"
-    return actor, actor_name, actor.get("domain") or "domain.com"
-
-
 def _run_openapi_source_file_distribute(
     *,
     name,
@@ -741,7 +716,7 @@ def _run_openapi_source_file_distribute(
     if path_error:
         return {"result": False, "message": path_error}
 
-    actor, actor_name, actor_domain = _openapi_execution_actor(user_info)
+    actor, actor_name, actor_domain = _api_execution_actor(user_info)
     scope = _trusted_vault_actor(actor, team)
     try:
         destinations = ExecutionService._source_destinations(target_source, target_list, {authorized_team_id}, scope)
@@ -760,35 +735,23 @@ def _run_openapi_source_file_distribute(
     except ExecutionAuthorizationError as exc:
         return {"result": False, "message": exc.message}
 
-    execution = JobExecution.objects.create(
-        name=name,
+    return _submit_api_execution(
         job_type=JobType.FILE_DISTRIBUTION,
-        trigger_source=TriggerSource.API,
-        status=ExecutionStatus.PENDING,
+        name=name,
         files=files,
         **ExecutionService._source_params(files),
         target_path=target_path,
         overwrite_strategy=overwrite_strategy,
         timeout=timeout,
-        total_count=len(destinations),
         target_source=target_source,
         target_list=destinations,
         team=team,
         callback_type=CallbackType.WEB,
         callback_url="",
-        executor_user=actor_name,
+        actor_name=actor_name,
+        actor_domain=actor_domain,
         credential_actor=scope,
-        created_by=actor_name[:32],
-        updated_by=actor_name[:32],
-        domain=actor_domain,
-        updated_by_domain=actor_domain,
     )
-    if not dispatch_celery_task(distribute_files_task, execution):
-        return {
-            "result": False,
-            "message": job_message(None, "error.scheduler_unavailable", "Task scheduling service is temporarily unavailable; try again later"),
-        }
-    return {"result": True, "data": {"task_id": execution.id}}
 
 
 @openapi_expose(
@@ -868,7 +831,7 @@ def openapi_file_distribute(
                 target_list,
                 scope_error,
             )
-        actor, _, _ = _openapi_execution_actor(user_info)
+        actor, _, _ = _api_execution_actor(user_info)
         scope = _trusted_vault_actor(actor, [authorized_team_id])
         try:
             target_list = ExecutionService._source_destinations(target_source, target_list, {authorized_team_id}, scope)

@@ -3,6 +3,7 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.db import IntegrityError
 
 from apps.job_mgmt.models import JobExecution, Target
 from apps.job_mgmt.nats_api import _run_script_execute
@@ -75,3 +76,36 @@ def test_async_script_execute_other_tenant_cannot_replay_callback_token(teams):
     assert owner["data"]["execution_id"] not in str(replay)
     assert JobExecution.objects.filter(async_callback_key__isnull=False).count() == 1
     mock_delay.assert_called_once()
+
+
+@pytest.mark.parametrize("by_request_id", [True, False])
+@pytest.mark.parametrize("same_team", [True, False])
+def test_script_create_conflict_rechecks_team_before_replay(teams, mocker, by_request_id, same_team):
+    own, other, target, _ = teams
+    create = JobExecution.objects.create
+
+    def concurrent_insert(**fields):
+        # 首次查询为空，写入时另一请求已抢先占用幂等键。
+        fields["team"] = [own.id if same_team else other.id]
+        create(**fields)
+        raise IntegrityError("concurrent insert")
+
+    mocker.patch.object(JobExecution.objects, "create", side_effect=concurrent_insert)
+    mocker.patch("apps.job_mgmt.nats_api.SSRFValidator.validate_callback")
+    mocker.patch("apps.job_mgmt.nats_api.DangerousChecker.check_command").return_value.can_execute = True
+    dispatch = mocker.patch("apps.job_mgmt.nats_api.dispatch_celery_task")
+
+    payload = _payload(own.id, target)
+    if by_request_id:
+        payload["idempotency_key"] = "concurrent-request"
+    result = _run_script_execute(payload)
+
+    dispatch.assert_not_called()
+    assert result["result"] is same_team
+    if same_team:
+        expected = {"accepted": True, "execution_id": str(JobExecution.objects.get().id)}
+        if by_request_id:
+            expected["idempotent_replay"] = True
+        assert result["data"] == expected
+    else:
+        assert "data" not in result
