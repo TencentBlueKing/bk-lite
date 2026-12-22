@@ -9,6 +9,11 @@ import types
 
 from apps.monitor.utils import system_mgmt_api
 from apps.monitor.views import system_mgmt as sm_view
+from apps.system_mgmt.services import notification_recipients
+
+
+def _reader():
+    return types.SimpleNamespace(is_superuser=False, permission={"monitor": {"strategy_list-View"}})
 
 
 def test_view_get_user_all_passes_actor_context(monkeypatch):
@@ -22,7 +27,7 @@ def test_view_get_user_all_passes_actor_context(monkeypatch):
     )
     monkeypatch.setattr(sm_view.WebUtils, "response_success", staticmethod(lambda data: data))
 
-    request = types.SimpleNamespace(COOKIES={"current_team": "7"}, GET={})
+    request = types.SimpleNamespace(user=_reader(), COOKIES={"current_team": "7"}, GET={})
     sm_view.SystemMgmtView().get_user_all(request)
 
     # 视图必须把 actor_context 透传给 util（不再无作用域取全量）
@@ -46,7 +51,7 @@ def test_view_get_user_all_passes_include_children(monkeypatch):
     )
     monkeypatch.setattr(sm_view.WebUtils, "response_success", staticmethod(lambda data: data))
 
-    request = types.SimpleNamespace(COOKIES={"current_team": "7", "include_children": "1"}, GET={})
+    request = types.SimpleNamespace(user=_reader(), COOKIES={"current_team": "7", "include_children": "1"}, GET={})
     sm_view.SystemMgmtView().get_user_all(request)
 
     assert captured["actor_context"] == actor_context
@@ -82,7 +87,7 @@ def test_view_get_user_all_routes_organization_ids(monkeypatch):
     actor_context = {"current_team": 7, "username": "u", "include_children": False}
     monkeypatch.setattr(sm_view, "_build_actor_context", lambda request: actor_context)
     monkeypatch.setattr(
-        sm_view.SystemMgmtUtils,
+        sm_view,
         "get_users_by_organizations",
         staticmethod(
             lambda actor_context=None, organization_ids=None: captured.update(
@@ -95,6 +100,7 @@ def test_view_get_user_all_routes_organization_ids(monkeypatch):
     monkeypatch.setattr(sm_view.WebUtils, "response_success", staticmethod(lambda data: data))
 
     request = types.SimpleNamespace(
+        user=_reader(),
         COOKIES={"current_team": "7"},
         GET={"organization_ids": "7,8"},
     )
@@ -129,11 +135,25 @@ def test_get_users_by_organizations_intersects_assignable(monkeypatch, db):
         def get_assignable_groups(self, actor_context):
             return {"result": True, "data": [7, 8]}
 
-    monkeypatch.setattr(system_mgmt_api, "SystemMgmt", _Client)
+    monkeypatch.setattr(notification_recipients, "SystemMgmt", _Client)
 
-    users = system_mgmt_api.SystemMgmtUtils.get_users_by_organizations(
+    users = notification_recipients.get_users_by_organizations(
         actor_context={"username": "u", "domain": "domain.com"},
         organization_ids="7,9",
     )
 
     assert [item["id"] for item in users] == [user_a.id]
+
+
+def test_unrelated_app_permission_cannot_read_recipients(monkeypatch):
+    user = types.SimpleNamespace(is_superuser=False, permission={"log": {"strategy_list-View"}})
+    request = types.SimpleNamespace(user=user, COOKIES={"current_team": "7"}, GET={"organization_ids": "7"})
+
+    def unexpected_lookup(request):
+        raise AssertionError("不应越过模块权限检查")
+
+    monkeypatch.setattr(sm_view, "_build_actor_context", unexpected_lookup)
+
+    response = sm_view.SystemMgmtView().get_user_all(request)
+
+    assert response.status_code == 403

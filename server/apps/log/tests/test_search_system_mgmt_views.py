@@ -19,9 +19,9 @@ from apps.core.exceptions.base_app_exception import ValidationAppException
 from apps.log import urls as log_urls
 from apps.log.models.log_group import SearchCondition
 from apps.log.services.access_scope import LogAccessScope
-from apps.log.utils import system_mgmt as log_system_mgmt
 from apps.log.views.search import LogSearchViewSet, SearchConditionViewSet
 from apps.log.views.system_mgmt import SystemMgmtView
+from apps.system_mgmt.services import notification_recipients
 
 # 全站 urls 会装入 always-on 的 module_link，并连带导入未列入本文件 INSTALL_APPS 的 cmdb/monitor。
 # 这两条 APIClient 用例只需要日志自己的路由。
@@ -669,7 +669,7 @@ class _ActorUser:
 def test_get_user_all_routes_organization_ids(mocker):
     captured = {}
     mocker.patch(
-        "apps.log.views.system_mgmt.SystemMgmtUtils.get_users_by_organizations",
+        "apps.log.views.system_mgmt.get_users_by_organizations",
         staticmethod(
             lambda actor_context=None, organization_ids=None: captured.update(
                 actor_context=actor_context,
@@ -733,9 +733,9 @@ def test_get_users_by_organizations_unions_strategy_orgs(monkeypatch):
         def get_assignable_groups(self, actor_context):
             return {"result": True, "data": [7, 8, 9]}
 
-    monkeypatch.setattr(log_system_mgmt, "SystemMgmt", _Client)
+    monkeypatch.setattr(notification_recipients, "SystemMgmt", _Client)
 
-    users = log_system_mgmt.SystemMgmtUtils.get_users_by_organizations(
+    users = notification_recipients.get_users_by_organizations(
         actor_context={"username": "u", "domain": "domain.com"},
         organization_ids="7,8",
     )
@@ -765,9 +765,9 @@ def test_get_users_by_organizations_intersects_assignable(monkeypatch):
         def get_assignable_groups(self, actor_context):
             return {"result": True, "data": [7, 8]}
 
-    monkeypatch.setattr(log_system_mgmt, "SystemMgmt", _Client)
+    monkeypatch.setattr(notification_recipients, "SystemMgmt", _Client)
 
-    users = log_system_mgmt.SystemMgmtUtils.get_users_by_organizations(
+    users = notification_recipients.get_users_by_organizations(
         actor_context={"username": "u", "domain": "domain.com"},
         organization_ids="7,9",
     )

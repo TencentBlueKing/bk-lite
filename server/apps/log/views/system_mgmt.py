@@ -8,8 +8,8 @@ from apps.core.utils.team_utils import get_current_team
 from apps.core.utils.user_group import normalize_user_group_ids
 from apps.core.utils.web_utils import WebUtils
 from apps.log.utils.locale_text import log_text
-from apps.log.utils.system_mgmt import SystemMgmtUtils
 from apps.rpc.system_mgmt import SystemMgmt
+from apps.system_mgmt.services.notification_recipients import get_users_by_organizations
 
 
 def _build_actor_context(request, *, require_current_team=False):
@@ -44,7 +44,7 @@ class SystemMgmtView(ViewSet):
         organization_ids = request.GET.get("organization_ids")
         if organization_ids not in (None, ""):
             # 策略编辑：按策略所属组织（∩ 可分配组织）渲染通知人
-            data = SystemMgmtUtils.get_users_by_organizations(
+            data = get_users_by_organizations(
                 actor_context=_build_actor_context(request),
                 organization_ids=organization_ids,
             )
