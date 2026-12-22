@@ -1,4 +1,7 @@
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 
 def test_algorithm_get_image_endpoints_use_localized_messages():
@@ -373,9 +376,38 @@ def test_mlflow_and_container_logs_use_stable_templates():
         "object_detection.py",
     ):
         source = (views_dir / module).read_text(encoding="utf-8")
-        assert 'logger.error("MLFLOW_TRACKER_URL is not configured")' in source, module
+        if module in {"classification.py", "timeseries_predict.py"}:
+            assert 'logger.error("MLFLOW_TRACKER_URL is not configured")' in source, module
         assert secret not in source
 
     clustering = (views_dir / "log_clustering.py").read_text(encoding="utf-8")
     assert 'logger.warning("previous container removed, container_id=%s", container_id)' in clustering
     assert "旧容器已删除" not in clustering
+
+
+@pytest.mark.parametrize("suffix,prefix", [("image_classification", "ImageClassification"), ("object_detection", "ObjectDetection")])
+def test_image_serving_missing_tracking_uri_logs_stable_event(monkeypatch, suffix, prefix):
+    import logging
+    from importlib import import_module
+
+    from apps.mlops.views import image_serving, serving
+
+    view = getattr(import_module(f"apps.mlops.views.{suffix}"), f"{prefix}ServingViewSet")()
+    view.get_object = lambda: SimpleNamespace(id=17)
+    request = SimpleNamespace(user=SimpleNamespace(permission={"mlops": {f"{suffix}-Start"}}))
+    secret = "PRIVATE_TRACKING_CONFIGURATION_SENTINEL"
+    monkeypatch.setenv("MLFLOW_TRACKER_URL", secret)
+    monkeypatch.setattr(image_serving, "get_mlflow_tracking_uri", lambda: "")
+    records = []
+    monkeypatch.setattr(serving.logger, "handle", records.append)
+
+    response = view.start(request)
+    assert response.status_code == 500
+    assert secret not in str(response.data)
+    (record,) = records
+    assert record.levelno == logging.ERROR
+    assert record.msg == "event=mlops_serving_failed prefix=%s serving_id=%s failed_stage=%s error_type=%s"
+    assert record.args == (prefix, "17", "tracking_uri", "MissingConfig")
+    assert record.getMessage() == f"event=mlops_serving_failed prefix={prefix} serving_id=17 failed_stage=tracking_uri error_type=MissingConfig"
+    assert record.exc_info is None
+    assert secret not in logging.Formatter().format(record)
