@@ -1,9 +1,6 @@
 "use client";
 
 import React from "react";
-import { Form, Radio } from "antd";
-import { useTranslation } from "@/utils/i18n";
-import { DataConnectionItem } from "@/app/ops-analysis/types/dataConnection";
 
 export type FormSectionId = "basic" | "process";
 export type FormSubsectionId = "connect" | "preview" | "fields";
@@ -112,33 +109,3 @@ export const ConnectCard: React.FC<{ children: React.ReactNode }> = ({
     {children}
   </div>
 );
-
-export const ConnectionModeFields: React.FC<{ disabled: boolean }> = ({
-  disabled,
-}) => {
-  const { t } = useTranslation();
-  return (
-    <Form.Item
-      name="connection_mode"
-      label={t("dataConnection.title")}
-      className="!mb-2"
-      initialValue="connection"
-    >
-      <Radio.Group disabled={disabled}>
-        <Radio.Button value="connection">
-          {t("dataConnection.useConnection")}
-        </Radio.Button>
-        <Radio.Button value="inline">
-          {t("dataConnection.useInline")}
-        </Radio.Button>
-      </Radio.Group>
-    </Form.Item>
-  );
-};
-
-export function connectionSelectOptions(list: DataConnectionItem[]) {
-  return list.map((item) => ({
-    label: `${item.name}${item.endpoint_summary ? ` (${item.endpoint_summary})` : ""}`,
-    value: item.id,
-  }));
-}

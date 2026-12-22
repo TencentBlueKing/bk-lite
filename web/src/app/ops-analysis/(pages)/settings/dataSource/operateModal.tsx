@@ -523,9 +523,8 @@ const OperateModal: React.FC<OperateModalProps> = ({
     });
     return () => window.cancelAnimationFrame(frame);
   }, [open, currentRow?.id]);
-  const prometheusAuthType =
+  const authType =
     Form.useWatch(["connection_config", "auth_type"], form) || "none";
-  const elasticsearchAuthType = prometheusAuthType;
   const prometheusQueryType =
     Form.useWatch(["query_config", "query_type"], form) || "range";
   const chartTypeOptions = getChartTypeList()
@@ -787,7 +786,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
         sourceType,
         useSharedConnection,
         prometheusQueryType,
-        elasticsearchAuthType,
+        elasticsearchAuthType: authType,
       });
       if (supportsTransform && transformEnabled) {
         previewFields.push(["transform_config", "query"]);
@@ -970,34 +969,6 @@ const OperateModal: React.FC<OperateModalProps> = ({
     fieldSchemaTableRef.current?.clearValidation();
   };
 
-  const handleSecretFocus = (
-    fieldPath: (string | number)[],
-    event: React.FocusEvent<HTMLInputElement>,
-  ) => {
-    if (!currentRow) return;
-    if (event.target.value === PASSWORD_PLACEHOLDER) {
-      form.setFieldValue(fieldPath, "");
-    }
-  };
-
-  const handleSecretBlur = (
-    fieldPath: (string | number)[],
-    event: React.FocusEvent<HTMLInputElement>,
-  ) => {
-    if (!currentRow) return;
-    if (!event.target.value?.trim()) {
-      form.setFieldValue(fieldPath, PASSWORD_PLACEHOLDER);
-    }
-  };
-
-  const handlePasswordFocus = (event: React.FocusEvent<HTMLInputElement>) => {
-    handleSecretFocus(["connection_config", "password"], event);
-  };
-
-  const handlePasswordBlur = (event: React.FocusEvent<HTMLInputElement>) => {
-    handleSecretBlur(["connection_config", "password"], event);
-  };
-
   const handleTestConnection = async () => {
     if (definitionReadOnly || !isPrometheusSource) return;
 
@@ -1007,13 +978,13 @@ const OperateModal: React.FC<OperateModalProps> = ({
         "source_type",
         ["connection_config", "url"],
       ];
-      if (prometheusAuthType === "basic") {
+      if (authType === "basic") {
         validateFields.push(
           ["connection_config", "username"],
           ["connection_config", "password"],
         );
       }
-      if (prometheusAuthType === "bearer") {
+      if (authType === "bearer") {
         validateFields.push(["connection_config", "token"]);
       }
       await form.validateFields(validateFields);
@@ -1442,8 +1413,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
             useSharedConnection={useSharedConnection}
             connectionList={connectionList}
             extractButton={extractToConnectionLibraryButton}
-            onPasswordFocus={handlePasswordFocus}
-            onPasswordBlur={handlePasswordBlur}
+            hasSavedSource={Boolean(currentRow)}
           />
         )}
         {isElasticsearchSource && (
@@ -1451,27 +1421,21 @@ const OperateModal: React.FC<OperateModalProps> = ({
             definitionReadOnly={definitionReadOnly}
             useSharedConnection={useSharedConnection}
             connectionList={connectionList}
-            authType={elasticsearchAuthType}
+            authType={authType}
             extractButton={extractToConnectionLibraryButton}
-            onPasswordFocus={handlePasswordFocus}
-            onPasswordBlur={handlePasswordBlur}
-            onSecretFocus={handleSecretFocus}
-            onSecretBlur={handleSecretBlur}
+            hasSavedSource={Boolean(currentRow)}
           />
         )}
         {isPrometheusSource && (
           <PrometheusConnectFields
             definitionReadOnly={definitionReadOnly}
-            prometheusAuthType={prometheusAuthType}
+            authType={authType}
             prometheusQueryType={prometheusQueryType}
             testConnectionLoading={testConnectionLoading}
             onTestConnection={() => {
               void handleTestConnection();
             }}
-            onPasswordFocus={handlePasswordFocus}
-            onPasswordBlur={handlePasswordBlur}
-            onSecretFocus={handleSecretFocus}
-            onSecretBlur={handleSecretBlur}
+            hasSavedSource={Boolean(currentRow)}
           />
         )}
         {isExcelSource && (
