@@ -830,7 +830,8 @@ class PolicyGroupService:
         """有指针就用它，包括用户删掉默认组后留下的空指针。没有内置模板时不写指针。"""
         pointer = PolicyGroupDefault.objects.filter(organization=organization, monitor_object=monitor_object).first()
         if pointer:
-            return pointer.policy_group
+            group = pointer.policy_group
+            return group
         templates = list(
             PolicyTemplate.objects.filter(
                 template_type=PolicyTemplate.TYPE_BUILTIN,

@@ -1,0 +1,37 @@
+Process Remote:
+  desc: For Linux and Windows. Linux uses SSH; Windows uses WinRM. Match processes by command line and collect CPU, memory, threads, RSS, FDs and optional TCP port liveness.
+  name: Process Remote Collection (SSH/WinRM)
+monitor_object:
+  Process: Process
+monitor_object_type:
+  OS: Operating System
+monitor_object_metric:
+  Process:
+    process_cpu_usage:
+      name: Combined CPU of Same-Named Processes
+      desc: Combined CPU of processes that share a name, totaled across the host's logical cores. On multi-core hosts the value can stay above 100%, and multiple instances of the same name are added together. Use it to find hot processes on a host. It should not be read as whole-host utilization on a 0–100% scale.
+    process_mem_usage:
+      name: Combined Memory Share of Same-Named Processes
+      desc: Combined share of host memory used by processes that share a name. Adding multiple instances together can push the value above 100%. Use it to assess memory consumption of a process family. It should not be read as normalized utilization for a single process or as a cap for the whole host.
+    process_memory_rss:
+      name: Memory RSS
+      desc: Resident set size of matched processes aggregated by process_name, used to assess absolute memory usage.
+    process_num_threads:
+      name: Thread Count
+      desc: Thread count of matched processes aggregated by process_name, used to detect thread leaks or spikes.
+    process_num_fds:
+      name: Open File Descriptors
+      desc: Open file descriptor count of matched processes aggregated by process_name, used to detect FD leaks; may require elevated privileges.
+    process_alive:
+      name: Process Alive
+      desc: Whether matched process metrics are reporting; alive means data is present, inactive means no matched process is reporting.
+    process_matched_count:
+      name: Matched Process Count
+      desc: How many processes the current match rule hits. A lookup that hits nothing stays 0. A failed lookup is shown on its own. Nothing is shown when no sample has been reported.
+    process_port_alive:
+      name: Port Liveness
+      desc: Status of configured ports; alive=all reachable, dead=all unreachable, partially dead=some unreachable; missing series means no port config or no data.
+monitor_object_metric_group:
+  Process:
+    Resource: Resource
+    Status: Status
