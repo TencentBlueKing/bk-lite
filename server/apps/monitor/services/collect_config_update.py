@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import uuid
 from collections import defaultdict
+from contextlib import contextmanager
 from urllib.parse import urlparse
 
 from django.db import transaction
@@ -1188,21 +1189,25 @@ class CollectConfigUpdateService:
             vault_rows = [config_obj for config_obj in instance_configs if config_obj.vault_credential_id]
             plain_rows = [config_obj for config_obj in instance_configs if not config_obj.vault_credential_id]
 
-            def _rerender_row(config_obj):
-                nonlocal instance_updated, instance_edited, instance_failed
+            def should_render(config_obj):
+                nonlocal instance_edited
                 if not force_redispatch and not discard_hand_edited and not is_config_stale(config_obj, plugin):
-                    return
+                    return False
                 if is_config_hand_edited(config_obj) and not overwrite_edits:
                     instance_edited = True
-                    return
+                    return False
+                return True
+
+            def render(config_obj):
+                nonlocal instance_updated
+                CollectConfigUpdateService._rerender_one(node_mgmt, config_obj, plugin_fp, discard_hand_edited=overwrite_edits)
+                instance_updated = True
+
+            @contextmanager
+            def record_failures(instance_id, config_obj):
+                nonlocal instance_edited, instance_failed
                 try:
-                    CollectConfigUpdateService._rerender_one(
-                        node_mgmt,
-                        config_obj,
-                        plugin_fp,
-                        discard_hand_edited=overwrite_edits,
-                    )
-                    instance_updated = True
+                    yield
                 except HandEditedCollectConfigError:
                     # 内容漂移等运行时手改检测：按跳过处理，勿计入失败回滚文案。
                     instance_edited = True
@@ -1232,39 +1237,15 @@ class CollectConfigUpdateService:
                         current = locked_by_id.get(config_obj.id)
                         if current is None or not current.vault_credential_id:
                             continue
-                        try:
-                            with transaction.atomic():
-                                if not force_redispatch and not discard_hand_edited and not is_config_stale(current, plugin):
-                                    continue
-                                if is_config_hand_edited(current) and not overwrite_edits:
-                                    instance_edited = True
-                                    continue
-                                CollectConfigUpdateService._rerender_one(
-                                    node_mgmt,
-                                    current,
-                                    plugin_fp,
-                                    discard_hand_edited=overwrite_edits,
-                                )
-                                instance_updated = True
-                        except HandEditedCollectConfigError:
-                            instance_edited = True
-                        except Exception as exc:
-                            instance_failed = True
-                            logger.warning(
-                                "event=collect_config_update_item_failed config_id=%s instance_id=%s failed_stage=rerender error_type=%s",
-                                current.id,
-                                instance_id,
-                                type(exc).__name__,
-                            )
-                            failed.append(
-                                {
-                                    "instance_id": instance_id,
-                                    "config_id": current.id,
-                                    "error_type": type(exc).__name__,
-                                }
-                            )
+                        # 托管行在锁内复查，逐行回滚后再记录失败。
+                        with record_failures(instance_id, current), transaction.atomic():
+                            if should_render(current):
+                                render(current)
             for config_obj in plain_rows:
-                _rerender_row(config_obj)
+                # 普通行的预检异常由外层处理，只把写入异常记为单行失败。
+                if should_render(config_obj):
+                    with record_failures(instance_id, config_obj):
+                        render(config_obj)
             if instance_updated:
                 CollectConfigUpdateService._restart_failed_process(instance_id, plugin)
             if instance_failed:
