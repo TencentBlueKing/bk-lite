@@ -46,6 +46,32 @@ from apps.cmdb.collection.query_vm import Collection
 from apps.cmdb.validators.field_validator import encode_collected_tag
 from apps.core.logger import cmdb_logger as logger
 
+_REPLICA_OBJECT_KEY = {
+    K8S_STATEFULSET_REPLICAS: "statefulset",
+    K8S_REPLICASET_REPLICAS: "replicaset",
+    K8S_DEPLOYMENT_REPLICAS: "deployment",
+}
+_ANNOTATION_OBJECT_KEY = {
+    K8S_STATEFULSET_ANNOTATIONS: "statefulset",
+    K8S_REPLICASET_ANNOTATIONS: "replicaset",
+    K8S_DEPLOYMENT_ANNOTATIONS: "deployment",
+    K8S_DAEMONSET_ANNOTATIONS: "daemonset",
+    K8S_JOB_ANNOTATIONS: "job_name",
+    K8S_CRONJOB_ANNOTATIONS: "cronjob",
+}
+
+
+def _workload_values(rows, object_keys, value_field):
+    """按对象类型、命名空间和对象名关联指标，避免同名工作负载串值。"""
+    values = {}
+    for row in rows:
+        field = object_keys.get(row["index_key"])
+        if not field or not row.get("namespace"):
+            continue
+        key = (row["namespace"], row[field])
+        values.setdefault(field, {})[key] = row[value_field]
+    return values
+
 
 def _k8s_series_selector(metric_names, identity):
     """按指标名取并集。PromQL or 按标签对齐、忽略指标名，同标签的不同指标会被丢掉。"""
@@ -221,24 +247,7 @@ class CollectK8sMetrics:
             replicas_metrics.append(index_dict)
 
         # 构建副本数量映射关系
-        replicas_map = {}
-        for replicas_info in replicas_metrics:
-            if replicas_info["index_key"] == K8S_STATEFULSET_REPLICAS:
-                replicas_key = "statefulset"
-            elif replicas_info["index_key"] == K8S_REPLICASET_REPLICAS:
-                replicas_key = "replicaset"
-            elif replicas_info["index_key"] == K8S_DEPLOYMENT_REPLICAS:
-                replicas_key = "deployment"
-            else:
-                continue
-
-            namespace = replicas_info.get("namespace")
-            if not namespace:
-                continue
-            replicas_key_name = replicas_info[replicas_key]
-            replicas_map.setdefault(replicas_key, {})[(namespace, replicas_key_name)] = replicas_info["index_value"]
-
-        return replicas_map
+        return _workload_values(replicas_metrics, _REPLICA_OBJECT_KEY, "index_value")
 
     @staticmethod
     def format_annotation_metrics(metrics):
@@ -305,29 +314,7 @@ class CollectK8sMetrics:
                 workload_metrics.append(index_data)
 
         # 构建注解映射关系
-        annotations_map = {}
-        for annotations_info in annotations_metrics:
-            if annotations_info["index_key"] == K8S_STATEFULSET_ANNOTATIONS:
-                replicas_key = "statefulset"
-            elif annotations_info["index_key"] == K8S_REPLICASET_ANNOTATIONS:
-                replicas_key = "replicaset"
-            elif annotations_info["index_key"] == K8S_DEPLOYMENT_ANNOTATIONS:
-                replicas_key = "deployment"
-            elif annotations_info["index_key"] == K8S_DAEMONSET_ANNOTATIONS:
-                replicas_key = "daemonset"
-            elif annotations_info["index_key"] == K8S_JOB_ANNOTATIONS:
-                replicas_key = "job_name"
-            elif annotations_info["index_key"] == K8S_CRONJOB_ANNOTATIONS:
-                replicas_key = "cronjob"
-            else:
-                continue
-
-            namespace = annotations_info.get("namespace")
-            if not namespace:
-                continue
-            annotations_key_name = annotations_info[replicas_key]
-            annotations_map.setdefault(replicas_key, {})[(namespace, annotations_key_name)] = annotations_info["_annotation"]
-
+        annotations_map = _workload_values(annotations_metrics, _ANNOTATION_OBJECT_KEY, "_annotation")
         tag_map = {}
         for label_info in label_rows:
             object_key = LABEL_OBJECT_KEY[label_info["index_key"]]
@@ -337,144 +324,75 @@ class CollectK8sMetrics:
                 continue
             tag_map.setdefault(object_key, {})[(namespace, name)] = self.collected_tag_values(label_info)
 
-        def attach_tag(payload, object_key, metric_key):
+        replicas_map = self.search_replicas()
+        result = []
+
+        def append_workload(payload, object_key, metric_key):
+            replicas = replicas_map.get(object_key, {}).get(metric_key, 0) if object_key in REPLICAS_KEY else 0
+            payload["self_cluster"] = self.cluster_name
+            payload["replicas"] = int(replicas)
+            payload["assos"] = [
+                {
+                    "model_id": "k8s_namespace",
+                    "inst_name": f"{metric_key[0]}({self.cluster_name})",
+                    "asst_id": "belong",
+                    "model_asst_id": WORKLOAD_NAMESPACE_RELATION,
+                }
+            ]
             tags = tag_map.get(object_key, {}).get(metric_key)
             if tags is not None:
                 payload["tag"] = tags
-            return payload
+            result.append(payload)
 
-        replicas_map = self.search_replicas()
-        result = []
-        # 处理非ReplicaSet的workload
-        for workload_info in workload_metrics:
-            inst_name_key = WORKLOAD_NAME_DICT[workload_info["index_key"]]
-            namespace = f"{workload_info['instance_id']}/{workload_info['namespace']}"
+        # 常规工作负载先于 ReplicaSet 输出，保持各自的实例标识和字段顺序。
+        for row in workload_metrics:
+            field = WORKLOAD_NAME_DICT[row["index_key"]]
+            namespace = f"{row['instance_id']}/{row['namespace']}"
+            key = (row["namespace"], row[field])
+            payload = {
+                "inst_name": f"{row[field]}({self.cluster_name}/{row['namespace']})",
+                "name": row[field],
+                "workload_type": WORKLOAD_TYPE_DICT[row["index_key"]],
+                "self_ns": namespace,
+                "labels": annotations_map.get(field, {}).get(key, ""),
+            }
+            append_workload(payload, field, key)
 
-            metric_key = (workload_info["namespace"], workload_info[inst_name_key])
-            replicas = 0
-            if inst_name_key in REPLICAS_KEY:
-                replicas = replicas_map.get(inst_name_key, {}).get(metric_key, 0)
-
-            inst_name = f"{workload_info[inst_name_key]}({self.cluster_name}/{workload_info['namespace']})"
-            workload_type = WORKLOAD_TYPE_DICT[workload_info["index_key"]]
-            name = workload_info[inst_name_key]
-            result.append(
-                attach_tag(
-                    {
-                        "inst_name": inst_name,
-                        "name": name,
-                        "workload_type": workload_type,
-                        "self_ns": namespace,
-                        "labels": annotations_map.get(inst_name_key, {}).get(metric_key, ""),
-                        "self_cluster": self.cluster_name,
-                        "replicas": int(replicas),
-                        "assos": [
-                            {
-                                "model_id": "k8s_namespace",
-                                "inst_name": f"{workload_info['namespace']}({self.cluster_name})",
-                                "asst_id": "belong",
-                                "model_asst_id": WORKLOAD_NAMESPACE_RELATION,
-                            }
-                        ],
-                    },
-                    inst_name_key,
-                    metric_key,
-                )
-            )
-
-        # 处理ReplicaSet
         for rs_info in replicaset_metrics:
-            inst_name_key = WORKLOAD_NAME_DICT[rs_info["index_key"]]
+            field = WORKLOAD_NAME_DICT[rs_info["index_key"]]
             namespace = f"{rs_info['instance_id']}/{rs_info['namespace']}"
             key = (rs_info["namespace"], rs_info["replicaset"])
             owner = replicaset_owner_dict.get(key)
-
-            metric_key = (rs_info["namespace"], rs_info[inst_name_key])
-            replicas = replicas_map.get(inst_name_key, {}).get(metric_key, 0)
-
             if owner and owner["owner_kind"] in WORKLOAD_TYPE_DICT.values():
-                # 有有效所有者的ReplicaSet
-                inst_name = f"{rs_info[inst_name_key]}({self.cluster_name}/{owner['owner_name']})"
+                inst_name = f"{rs_info[field]}({self.cluster_name}/{owner['owner_name']})"
                 workload_type = owner["owner_kind"]
                 name = owner["owner_name"]
-
-                result.append(
-                    attach_tag(
-                        {
-                            "inst_name": inst_name,
-                            "name": name,
-                            "labels": annotations_map.get(inst_name_key, {}).get(metric_key, ""),
-                            "workload_type": workload_type,
-                            "k8s_namespace": namespace,
-                            "replicaset_name": rs_info["replicaset"],
-                            "self_ns": namespace,
-                            "self_cluster": self.cluster_name,
-                            "replicas": int(replicas),
-                            "assos": [
-                                {
-                                    "model_id": "k8s_namespace",
-                                    "inst_name": f"{rs_info['namespace']}({self.cluster_name})",
-                                    "asst_id": "belong",
-                                    "model_asst_id": WORKLOAD_NAMESPACE_RELATION,
-                                }
-                            ],
-                        },
-                        inst_name_key,
-                        metric_key,
-                    )
-                )
             else:
-                # 没有有效所有者的ReplicaSet，作为独立workload处理
                 logger.warning(f"ReplicaSet {rs_info['replicaset']} 在命名空间 {rs_info['namespace']} 中没有有效的所有者信息，将作为独立workload处理")
 
-                inst_name = f"{rs_info[inst_name_key]}({self.cluster_name}/{rs_info['namespace']})"
-                workload_type = "replicaset"  # 明确标记为replicaset类型
+                inst_name = f"{rs_info[field]}({self.cluster_name}/{rs_info['namespace']})"
+                workload_type = "replicaset"
                 name = rs_info["replicaset"]
-
-                result.append(
-                    attach_tag(
-                        {
-                            "inst_name": inst_name,
-                            "name": name,
-                            "labels": annotations_map.get(inst_name_key, {}).get(metric_key, ""),
-                            "workload_type": workload_type,
-                            "k8s_namespace": namespace,
-                            "replicaset_name": rs_info["replicaset"],
-                            "self_ns": namespace,
-                            "self_cluster": self.cluster_name,
-                            "replicas": int(replicas),
-                            "assos": [
-                                {
-                                    "model_id": "k8s_namespace",
-                                    "inst_name": f"{rs_info['namespace']}({self.cluster_name})",
-                                    "asst_id": "belong",
-                                    "model_asst_id": WORKLOAD_NAMESPACE_RELATION,
-                                }
-                            ],
-                        },
-                        inst_name_key,
-                        metric_key,
-                    )
-                )
+            payload = {
+                "inst_name": inst_name,
+                "name": name,
+                "labels": annotations_map.get(field, {}).get(key, ""),
+                "workload_type": workload_type,
+                "k8s_namespace": namespace,
+                "replicaset_name": rs_info["replicaset"],
+                "self_ns": namespace,
+            }
+            append_workload(payload, field, key)
 
         self.collection_metrics_dict["workload"] = result
         self.result["k8s_workload"] = result
 
     def format_pod_metrics(self):
-        """
-        格式化pod信息，优化关联关系处理
-        主要改进：
-        1. 简化资源信息处理逻辑
-        2. 优化关联关系的建立
-        3. 增加通过ReplicaSet关联Deployment的逻辑
-        """
-        # 用于存储不同类型的Pod信息
+        """按命名空间和 Pod 名合并标签、资源配额与归属。"""
         pod_info = []
-        resource_limits = {}
-        resource_requests = {}
+        resources = {K8S_POD_CONTAINER_RESOURCE_LIMITS: {}, K8S_POD_CONTAINER_RESOURCE_REQUESTS: {}}
         pod_tags = {}
 
-        # 1. 分类处理Pod相关指标
         for index_data in self.collection_metrics_dict["pod"]:
             if index_data["index_key"] == K8S_POD_INFO:
                 pod_info.append(index_data)
@@ -483,26 +401,19 @@ class CollectK8sMetrics:
                 pod_name = index_data.get("pod")
                 if namespace and pod_name:
                     pod_tags[(namespace, pod_name)] = self.collected_tag_values(index_data)
-            elif index_data["index_key"] == K8S_POD_CONTAINER_RESOURCE_LIMITS:
+            elif index_data["index_key"] in resources:
                 namespace = index_data.get("namespace")
                 if namespace:
-                    resource_limits[(namespace, index_data["pod"], index_data["resource"])] = index_data["index_value"]
-            elif index_data["index_key"] == K8S_POD_CONTAINER_RESOURCE_REQUESTS:
-                namespace = index_data.get("namespace")
-                if namespace:
-                    resource_requests[(namespace, index_data["pod"], index_data["resource"])] = index_data["index_value"]
+                    key = (namespace, index_data["pod"], index_data["resource"])
+                    resources[index_data["index_key"]][key] = index_data["index_value"]
 
-        # 2. 构建workload查找索引（通过workload结果中的replicaset_name）
-        workload_index = {}
-        for workload in self.collection_metrics_dict["workload"]:
-            if "replicaset" in workload:
-                workload_index[workload["replicaset"]] = workload
-
+        # Pod 在工作负载格式化前处理，这里读取的是原始 ReplicaSet 指标。
+        workload_index = {row["replicaset"]: row for row in self.collection_metrics_dict["workload"] if "replicaset" in row}
+        quotas = (("limit", resources[K8S_POD_CONTAINER_RESOURCE_LIMITS]), ("request", resources[K8S_POD_CONTAINER_RESOURCE_REQUESTS]))
         result = []
         for pod in pod_info:
             namespace = f"{pod['namespace']}/({self.cluster_name})"
 
-            # 3. 构建基础Pod信息
             # pod.inst_name={pod.name}({cluster.inst_name or namespace.self_cluster}/{namespace.name})
             pod_data = {
                 "inst_name": f"{pod['pod']}({self.cluster_name}/{pod['namespace']})",
@@ -519,27 +430,13 @@ class CollectK8sMetrics:
             if tags is not None:
                 pod_data["tag"] = tags
 
-            # 4. 处理资源配额信息
-            for resource_type in ["cpu", "memory"]:
-                # 处理限制资源
-                limit_value = resource_limits.get((pod["namespace"], pod["pod"], resource_type))
-                if limit_value:
-                    if resource_type == "memory":
-                        limit_value = int(float(limit_value) / 1024**3)
-                    else:
-                        limit_value = float(limit_value)
-                    pod_data[f"limit_{resource_type}"] = limit_value
+            for resource_type in ("cpu", "memory"):
+                key = (pod["namespace"], pod["pod"], resource_type)
+                for prefix, values in quotas:
+                    value = values.get(key)
+                    if value:
+                        pod_data[f"{prefix}_{resource_type}"] = int(float(value) / 1024**3) if resource_type == "memory" else float(value)
 
-                # 处理请求资源
-                request_value = resource_requests.get((pod["namespace"], pod["pod"], resource_type))
-                if request_value:
-                    if resource_type == "memory":
-                        request_value = int(float(request_value) / 1024**3)
-                    else:
-                        request_value = float(request_value)
-                    pod_data[f"request_{resource_type}"] = request_value
-
-            # 5. 建立关联关系
             associations = []
 
             # 添加Node关联
@@ -553,48 +450,29 @@ class CollectK8sMetrics:
                     }
                 )
 
-            # 处理工作负载关联
-            if pod_data["created_by_kind"] == "replicaset":
-                # 通过ReplicaSet找到对应的Deployment
-                workload = workload_index.get(pod_data["created_by_name"])
+            kind = pod_data["created_by_kind"]
+            creator = pod_data["created_by_name"]
+            if kind == "replicaset":
+                workload = workload_index.get(creator)
                 if workload:
                     pod_data["k8s_workload"] = workload["owner_name"]
-                    associations.append(
-                        {
-                            "model_id": "k8s_workload",
-                            "inst_name": f"{workload['owner_name']}({self.cluster_name}/{pod_data['namespace']})",
-                            "asst_id": "group",
-                            "model_asst_id": POD_WORKLOAD_RELATION,
-                        }
-                    )
-                else:
-                    # 如果找不到对应的Deployment，关联到命名空间
-                    pod_data["k8s_namespace"] = namespace
-                    associations.append(
-                        {
-                            "model_id": "k8s_namespace",
-                            "inst_name": f"{pod_data['namespace']}({self.cluster_name})",
-                            "asst_id": "group",
-                            "model_asst_id": POD_NAMESPACE_RELATION,
-                        }
-                    )
-            elif pod_data["created_by_kind"] in WORKLOAD_TYPE_DICT.values():
-                # 直接关联到其他类型的工作负载
-                pod_data["k8s_workload"] = pod_data["created_by_name"]
+            elif kind in WORKLOAD_TYPE_DICT.values():
+                pod_data["k8s_workload"] = creator
+
+            if "k8s_workload" in pod_data:
                 associations.append(
                     {
                         "model_id": "k8s_workload",
-                        "inst_name": f"{pod_data['created_by_name']}({self.cluster_name}/{pod_data['namespace']})",
+                        "inst_name": f"{pod_data['k8s_workload']}({self.cluster_name}/{pod_data['namespace']})",
                         "asst_id": "group",
                         "model_asst_id": POD_WORKLOAD_RELATION,
                     }
                 )
             else:
-                # 其他情况关联到命名空间
+                # 未找到 ReplicaSet 时的命名空间关联沿用不带斜线的实例名。
                 pod_data["k8s_namespace"] = namespace
-                associations.append(
-                    {"model_id": "k8s_namespace", "inst_name": namespace, "asst_id": "group", "model_asst_id": POD_NAMESPACE_RELATION}
-                )
+                target = f"{pod_data['namespace']}({self.cluster_name})" if kind == "replicaset" else namespace
+                associations.append({"model_id": "k8s_namespace", "inst_name": target, "asst_id": "group", "model_asst_id": POD_NAMESPACE_RELATION})
 
             pod_data["assos"] = associations
             result.append(pod_data)
