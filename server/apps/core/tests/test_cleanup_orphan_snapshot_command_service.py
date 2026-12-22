@@ -7,12 +7,13 @@ prefix 匹配、样本截断、dry-run 不删除、扫描窗口内新对象不�
 """
 
 import inspect
-import sys
-import types
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
+from django.core.management.base import CommandError
+
+from apps.core.management.commands.cleanup_orphan_snapshot_objects import Command
 
 pytestmark = pytest.mark.unit
 
@@ -20,42 +21,7 @@ pytestmark = pytest.mark.unit
 @pytest.fixture
 def settings():
     """Shadow pytest-django settings so root autouse fixtures不触发 Django setup。"""
-    return types.SimpleNamespace(CACHES={}, MIDDLEWARE=())
-
-
-def _ensure_pkg(name):
-    if name in sys.modules:
-        return sys.modules[name]
-    mod = types.ModuleType(name)
-    mod.__path__ = []
-    sys.modules[name] = mod
-    parent, _, child = name.rpartition(".")
-    if parent:
-        setattr(_ensure_pkg(parent), child, mod)
-    return mod
-
-
-def _stub_snapshot_models():
-    """避免命令模块级导入 log/monitor model 时拉起未就绪的 CollectType。"""
-    _ensure_pkg("apps.log.models")
-    _ensure_pkg("apps.monitor.models")
-    if "apps.log.models.policy" not in sys.modules:
-        policy = types.ModuleType("apps.log.models.policy")
-        policy.AlertSnapshot = type("AlertSnapshot", (), {"__name__": "AlertSnapshot"})
-        sys.modules["apps.log.models.policy"] = policy
-        sys.modules["apps.log.models"].policy = policy
-    if "apps.monitor.models.monitor_policy" not in sys.modules:
-        monitor_policy = types.ModuleType("apps.monitor.models.monitor_policy")
-        monitor_policy.MonitorAlertMetricSnapshot = type(
-            "MonitorAlertMetricSnapshot", (), {"__name__": "MonitorAlertMetricSnapshot"}
-        )
-        sys.modules["apps.monitor.models.monitor_policy"] = monitor_policy
-        sys.modules["apps.monitor.models"].monitor_policy = monitor_policy
-
-
-_stub_snapshot_models()
-
-from apps.core.management.commands.cleanup_orphan_snapshot_objects import Command  # noqa: E402
+    return SimpleNamespace(CACHES={}, MIDDLEWARE=())
 
 
 def _obj(name, size, last_modified=None):
@@ -250,6 +216,33 @@ class TestFetchLivePaths:
 
 
 class TestHandle:
+    @pytest.fixture(autouse=True)
+    def registry(self, mocker):
+        return mocker.patch("apps.core.management.commands.cleanup_orphan_snapshot_objects.apps")
+
+    @pytest.mark.parametrize("key,model", [("monitor", "MonitorAlertMetricSnapshot"), ("log", "AlertSnapshot")])
+    def test_scan_only_installed_module(self, mocker, registry, key, model):
+        registry.is_installed.side_effect = lambda name: name == f"apps.{key}"
+        cmd = Command()
+        scan = mocker.patch.object(cmd, "_scan_target", return_value={"orphan_count": 0, "orphan_bytes": 0, "deleted_count": 0})
+        mocker.patch.object(cmd, "_print_summary")
+        cmd.handle(target="all", delete=False, limit=-1)
+        registry.get_model.assert_called_once_with(key, model)
+        scan.assert_called_once_with(
+            {"label": f"{key} snapshot", "model": registry.get_model.return_value, "field_name": "snapshots"},
+            should_delete=False,
+            sample_limit=0,
+        )
+
+    @pytest.mark.parametrize("target,delete,installed", [("log", False, {"apps.monitor"}), ("all", True, {"apps.monitor"}), ("all", False, set())])
+    def test_unavailable_target_fails_before_scan(self, mocker, registry, target, delete, installed):
+        registry.is_installed.side_effect = installed.__contains__
+        cmd = Command()
+        scan = mocker.patch.object(cmd, "_scan_target")
+        with pytest.raises(CommandError, match="未安装"):
+            cmd.handle(target=target, delete=delete, limit=5)
+        scan.assert_not_called()
+
     def test_handle_all_targets_aggregates(self, mocker):
         cmd = Command()
         # patch _scan_target 返回固定 summary，验证 handle 聚合与 footer
