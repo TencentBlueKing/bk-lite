@@ -15,6 +15,7 @@ const api = vi.hoisted(() => ({
   createCorrelationRule: vi.fn(), updateCorrelationRule: vi.fn(), createEnrichment: vi.fn(), updateEnrichment: vi.fn(), getCmdbContextFields: vi.fn(),
   createActionRule: vi.fn(), updateActionRule: vi.fn(), getActionJobScripts: vi.fn(), getActionJobScript: vi.fn(),
 }));
+vi.mock('@/utils/request', () => ({ default: () => ({ get: vi.fn() }) }));
 vi.mock('@/app/alarm/api/settings', () => ({ useSettingApi: () => api }));
 vi.mock('@/app/alarm/api/integration', () => ({ useSourceApi: () => api }));
 vi.mock('@/context/userInfo', () => ({useUserInfoContext: () => ({selectedGroup:{id:1}})}));
