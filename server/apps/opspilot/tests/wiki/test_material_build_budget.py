@@ -945,3 +945,34 @@ def test_material_contact_summary_protects_content_and_preserves_outcome(wiki_fa
     assert not any(record.exc_info for record in caplog.records)
     for sentinel in (secret, title, str(failure)):
         assert sentinel not in caplog.text
+
+
+@pytest.mark.django_db
+def test_material_routes_manual_page_from_frozen_generation_when_directory_mirror_is_stale(wiki_factory, monkeypatch):
+    from apps.opspilot.models import BuildRecord, KnowledgePage
+    from apps.opspilot.services.wiki import generation_material_build_service as service
+    from apps.opspilot.services.wiki.build_generation_service import freeze_generation_identity
+    from apps.opspilot.services.wiki.build_service import MaterialPageGeneration
+    from apps.opspilot.services.wiki.conflict_candidate_routing_service import ConflictRoutingResult
+
+    kb = wiki_factory.bootstrapped_knowledge_base()
+    page = wiki_factory.page(knowledge_base=kb, title="手动分类", body="手工维护")
+    material = wiki_factory.ready_material(knowledge_base=kb, name="手册")
+    kb.refresh_from_db()
+    frozen = freeze_generation_identity(kb, [material])
+    original_directory = kb.active_generation.page_members.get(page=page).directory_id
+    KnowledgePage.objects.filter(pk=page.pk).update(directory=None)
+    record = BuildRecord.objects.create(knowledge_base=kb, trigger="material", stage="generating", status="running")
+    generated = MaterialPageGeneration([{"page_type": "concept", "title": page.title, "body": "资料新内容"}], [])
+    monkeypatch.setattr(service, "generate_material_pages_with_budget", lambda *args, **kwargs: generated)
+    monkeypatch.setattr(service, "route_material_conflicts", lambda *args, **kwargs: ConflictRoutingResult({}, 0, (), 0, 0, False, ()))
+    monkeypatch.setattr("apps.opspilot.services.wiki.build_generation_service.cascade", lambda *args, **kwargs: {"status": "success"})
+
+    service.build_material_with_generation(material, record, frozen_identity=frozen)
+    record.refresh_from_db()
+    [route] = record.directory_trace
+    assert route["directory_id"] == original_directory
+    assert route["assignment_mode"] == "manual"
+    assert record.counts["pending_review"] == 1
+    page.refresh_from_db()
+    assert page.current_version.body == "手工维护"

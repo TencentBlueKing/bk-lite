@@ -27,7 +27,7 @@ from apps.opspilot.services.wiki.build_service import (
 )
 from apps.opspilot.services.wiki.chat_material_service import is_chat_sourced_material
 from apps.opspilot.services.wiki.conflict_candidate_routing_service import route_material_conflicts
-from apps.opspilot.services.wiki.directory_assignment_service import resolve_generated_page_directory
+from apps.opspilot.services.wiki.directory_assignment_service import DirectoryBatch, resolve_generated_page_directory
 from apps.opspilot.services.wiki.generation_publication_service import enrich_staged_pages, material_overview_hook, save_published_build
 from apps.opspilot.services.wiki.material_build_queue_service import MaterialBuildCancelled
 from apps.opspilot.services.wiki.material_contacts import MaterialContacts
@@ -68,26 +68,15 @@ def _log_material_build_token_usage(*, material, build, budget, status, llm_mode
     )
 
 
-def _existing_pages(knowledge_base):
-    result = {}
-    if not knowledge_base.active_generation_id:
-        return result
-    members = (
-        WikiGeneration.objects.get(pk=knowledge_base.active_generation_id)
-        .page_members.filter(page_status="active")
-        .select_related("page", "page__current_version")
-        .order_by("page_id")
-    )
+def _base_pages(generation_id):
+    """标题按原页面身份匹配，目录按任务固定的基线版本路由。"""
+    pages = {}
+    directory_ids = {}
+    members = WikiGeneration.objects.get(pk=generation_id).page_members.filter(page_status="active").select_related("page").order_by("page_id")
     for member in members:
-        result.setdefault(title_identity_key(member.page.title), member.page)
-    return result
-
-
-def _base_directory(context, page):
-    if page is None or context.base_generation_id is None:
-        return None
-    membership = WikiGeneration.objects.get(pk=context.base_generation_id).page_members.select_related("directory").filter(page=page).first()
-    return membership.directory if membership is not None else page.directory
+        pages.setdefault(title_identity_key(member.page.title), member.page)
+        directory_ids[member.page_id] = member.directory_id
+    return pages, directory_ids
 
 
 def build_material_with_generation(
@@ -191,7 +180,8 @@ def build_material_with_generation(
             "unchanged": 0,
             "pending_review": 0,
         }
-        existing = _existing_pages(knowledge_base)
+        existing, base_directories = _base_pages(context.base_generation_id)
+        directory_batch = DirectoryBatch(revision)
         threshold = float((knowledge_base.generation_rules or {}).get("directory_confidence_threshold", 0.6))
         contacts = MaterialContacts(text)
         publishable_page_payloads = []
@@ -232,7 +222,8 @@ def build_material_with_generation(
                 revision,
                 page_data,
                 assignment_mode=page.directory_assignment_mode if page is not None else "auto",
-                current_directory=_base_directory(context, page),
+                current_directory=base_directories.get(page.pk, page.directory_id) if page is not None else None,
+                directory_rows=directory_batch,
                 classification_root_id=classification_root_id,
                 threshold=threshold,
             )
