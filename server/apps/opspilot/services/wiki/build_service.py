@@ -14,7 +14,7 @@ import json_repair
 from django.db import transaction
 
 from apps.core.logger import opspilot_logger as logger
-from apps.core.logger import safe_log_value
+from apps.core.logger import safe_exception_info, safe_log_value
 from apps.opspilot.metis.llm.chain.entity import BasicLLMRequest
 from apps.opspilot.metis.llm.common.llm_client_factory import LLMClientFactory, resolve_gateway_temperature
 from apps.opspilot.metis.llm.common.vendor_tls import vendor_skips_ssl_verify
@@ -47,7 +47,7 @@ def _material_window_limits(llm_model_id):
 
 
 _DERIVED_SYSTEM_PAGE_TYPES = frozenset({"index", "overview", "log"})
-_PARSE_LOG_PREVIEW_CHARS = 400
+_PARSE_ERROR_PREVIEW_CHARS = 400
 _WIKI_LLM_TEMPERATURE = 0.0
 _GENERATE_OUTPUT_MAX_ATTEMPTS = 2
 _RETRYABLE_BUILD_OUTPUT_MARKERS = (
@@ -286,7 +286,13 @@ def _invoke_llm(
     except Exception as exc:
         if budget is not None and reservation is not None:
             budget.record_call(reservation, "")
-        logger.exception("wiki LLM 调用失败 stage=%s", stage)
+        logger.error(
+            "wiki_build_llm_failed model_id=%s failed_stage=%s error_type=%s",
+            llm_model_id,
+            stage,
+            type(exc).__name__,
+            exc_info=safe_exception_info(exc),
+        )
         if budget is not None:
             raise BuildOutputInvalid(f"build_output_llm_error: stage={stage} {type(exc).__name__}: {exc}") from exc
         return ""
@@ -705,43 +711,21 @@ def _promote_source_pages(source_pages, *, kb, source_title):
     return promoted
 
 
-def _pages_preview_for_log(pages, *, limit=8):
-    preview = []
-    for page in list(pages or [])[:limit]:
-        preview.append(
-            {
-                "title": str((page or {}).get("title") or "")[:80],
-                "page_type": (page or {}).get("page_type"),
-                "body_chars": len(str((page or {}).get("body") or "")),
-            }
-        )
-    return preview
-
-
-def _resolve_page_type(page, *, source_metadata=None, allowed_page_types=None, kb=None):
-    """Fill missing page_type instead of failing the whole material build."""
-    page_type = str((page or {}).get("page_type") or "").strip().casefold()
-    if page_type and page_type != "source":
-        return page_type, False
-
-    allowed = set(allowed_page_types or [])
-    if not allowed or "concept" in allowed:
-        return "concept", True
-    for candidate in ("entity", "query", "comparison", "synthesis"):
+def _default_page_type(allowed):
+    for candidate in ("concept", "entity", "query", "comparison", "synthesis"):
         if candidate in allowed:
-            return candidate, True
-    non_source = sorted(item for item in allowed if item != "source")
-    if non_source:
-        return non_source[0], True
-    return "concept", True
+            return candidate
+    return min(allowed, default="concept")
 
 
 def _finalize_material_pages(pages, *, kb, structure_revision, source_metadata=None, source_text=None):
     snapshot = getattr(structure_revision, "structure_snapshot", None) or {}
     allowed_page_types = {str(item).strip().casefold() for item in snapshot.get("page_types") or [] if str(item).strip()} - {"source"}
+    default_type = _default_page_type(allowed_page_types)
+    kb_id = getattr(kb, "pk", None)
     normalized = []
     source_candidates = []
-    for raw in pages:
+    for index, raw in enumerate(pages, start=1):
         page = dict(raw or {})
         raw_type = str(page.get("page_type") or "").strip().casefold()
         body = str(page.get("body") or "").strip()
@@ -749,31 +733,18 @@ def _finalize_material_pages(pages, *, kb, structure_revision, source_metadata=N
             if body:
                 source_candidates.append({**page, "page_type": "source", "body": body})
             continue
-        page_type, coerced = _resolve_page_type(
-            page,
-            source_metadata=source_metadata,
-            allowed_page_types=allowed_page_types,
-            kb=kb,
-        )
-        if coerced:
-            logger.warning(
-                "wiki_build_coerced_page_type title=%s inferred=%s raw=%r",
-                page.get("title"),
-                page_type,
-                page.get("page_type"),
-            )
-        if page_type in _DERIVED_SYSTEM_PAGE_TYPES or page_type == "source":
-            logger.warning("wiki_build_dropped_derived_page type=%s title=%s", page_type, page.get("title"))
+        page_type = raw_type or default_type
+        if not raw_type:
+            logger.warning("wiki_build_coerced_page_type kb_id=%s page_index=%s", kb_id, index)
+        if page_type in _DERIVED_SYSTEM_PAGE_TYPES:
+            logger.warning("wiki_build_dropped_derived_page kb_id=%s page_index=%s", kb_id, index)
             continue
         if allowed_page_types and page_type not in allowed_page_types:
-            page_type = "concept" if "concept" in allowed_page_types else sorted(allowed_page_types)[0]
+            # A missing type follows the topic preference; an unknown type uses schema order by name.
+            page_type = "concept" if "concept" in allowed_page_types else min(allowed_page_types)
             page["directory_key"] = None
         if source_metadata is not None and not body:
-            logger.warning(
-                "wiki_build_dropped_empty_body_page title=%s page_type=%s",
-                page.get("title"),
-                page_type,
-            )
+            logger.warning("wiki_build_dropped_empty_body_page kb_id=%s page_index=%s", kb_id, index)
             continue
         page["page_type"] = page_type
         page["body"] = body
@@ -784,20 +755,11 @@ def _finalize_material_pages(pages, *, kb, structure_revision, source_metadata=N
     if source_metadata is not None and not normalized:
         source_title = str((source_metadata or {}).get("source_title") or "").strip()
         promoted = _promote_source_pages(source_candidates, kb=kb, source_title=source_title)
-        if promoted:
-            logger.warning(
-                "wiki_build_promoted_source_to_topic count=%s titles=%s",
-                len(promoted),
-                [item.get("title") for item in promoted],
-            )
-            normalized = promoted
-
-    if source_metadata is not None and not normalized:
-        logger.warning(
-            "wiki_build_finalize_empty_pages preview=%s",
-            _pages_preview_for_log(pages),
-        )
-        raise BuildOutputInvalid("build_output_empty_pages: 资料未生成任何有效知识页面")
+        if not promoted:
+            logger.warning("wiki_build_finalize_empty_pages kb_id=%s source_candidates=%s", kb_id, len(source_candidates))
+            raise BuildOutputInvalid("build_output_empty_pages: 资料未生成任何有效知识页面")
+        logger.warning("wiki_build_promoted_source_to_topic kb_id=%s count=%s", kb_id, len(promoted))
+        normalized = promoted
 
     finalized = _assign_knowledge_root_keys(_merge_pages(normalized, kb=kb), structure_revision)
     for page in finalized:
@@ -1199,11 +1161,11 @@ def _generate_and_finalize_pages(
             if attempt >= _GENERATE_OUTPUT_MAX_ATTEMPTS or not _is_retryable_build_output_error(exc):
                 raise
             logger.warning(
-                "wiki_build_generate_retry stage=%s attempt=%s/%s error=%s",
+                "wiki_build_generate_retry stage=%s attempt=%s/%s error_type=%s",
                 stage,
                 attempt,
                 _GENERATE_OUTPUT_MAX_ATTEMPTS,
-                exc,
+                type(exc).__name__,
             )
             current_prompt = _retry_correction_prompt(prompt, exc)
     raise last_error
@@ -1316,81 +1278,43 @@ def generate_material_pages_with_budget(
     return _finish(pages)
 
 
-def _log_text_preview(text, *, head=_PARSE_LOG_PREVIEW_CHARS, tail=_PARSE_LOG_PREVIEW_CHARS):
+def _parse_error_preview(text, *, head=_PARSE_ERROR_PREVIEW_CHARS, tail=_PARSE_ERROR_PREVIEW_CHARS):
     value = str(text or "").replace("\r\n", "\n")
     if len(value) <= head + tail + 32:
         return value
     return f"{value[:head]}\n...({len(value)} chars total)...\n{value[-tail:]}"
 
 
+_JSON_PUNCTUATION = str.maketrans("｛｝［］“”‘’", "{}[]\"\"''")
+
+
 def _normalize_jsonish_text(raw):
     """Strip reasoning wrappers and normalize common fullwidth JSON punctuation."""
-    text = str(raw or "").strip()
-    if not text:
-        return ""
-    text = _THINK_BLOCK_RE.sub("", text)
-    text = text.translate(
-        str.maketrans(
-            {
-                "｛": "{",
-                "｝": "}",
-                "［": "[",
-                "］": "]",
-                "“": '"',
-                "”": '"',
-                "‘": "'",
-                "’": "'",
-            }
-        )
-    )
-    return text.strip()
+    text = _THINK_BLOCK_RE.sub("", str(raw or "").strip())
+    return text.translate(_JSON_PUNCTUATION).strip()
 
 
 def _extract_json_candidate(raw):
-    """Pick the most likely JSON object/array from mixed LLM prose."""
+    """Prefer leading arrays, then objects containing pages, then any object or array."""
     text = _normalize_jsonish_text(raw)
-    if not text:
-        return ""
+    blocks = [block.strip() for block in _CODE_FENCE_RE.findall(text) if block.strip()]
+    if blocks:
+        preferred = [block for block in blocks if '"pages"' in block or "'pages'" in block or block.startswith(("{", "["))]
+        text = max(preferred or blocks, key=len)
 
-    fence_blocks = [block.strip() for block in _CODE_FENCE_RE.findall(text) if block.strip()]
-    preferred = [block for block in fence_blocks if '"pages"' in block or "'pages'" in block or block.lstrip()[:1] in {"{", "["}]
-    if preferred:
-        text = max(preferred, key=len)
-    elif fence_blocks:
-        text = max(fence_blocks, key=len)
-
-    stripped = text.lstrip()
-    if stripped.startswith("["):
-        start = text.find("[")
-        end = text.rfind("]")
-        if start != -1 and end > start:
-            return text[start : end + 1]
+    array_start, array_end = text.find("["), text.rfind("]")
+    array = text[array_start : array_end + 1] if 0 <= array_start < array_end else ""
+    if array_start == 0 and array:
+        return array
 
     pages_idx = text.find('"pages"')
     if pages_idx == -1:
         pages_idx = text.find("'pages'")
-    if pages_idx != -1:
-        start = text.rfind("{", 0, pages_idx + 1)
-        end = text.rfind("}")
-        if start != -1 and end > start:
-            return text[start : end + 1]
-
-    if stripped.startswith("{"):
-        start = text.find("{")
-        end = text.rfind("}")
-        if start != -1 and end > start:
-            return text[start : end + 1]
-
-    start = text.find("{")
+    start = text.rfind("{", 0, pages_idx + 1)
     end = text.rfind("}")
-    if start != -1 and end > start:
-        return text[start : end + 1]
-
-    start = text.find("[")
-    end = text.rfind("]")
-    if start != -1 and end > start:
-        return text[start : end + 1]
-    return ""
+    if not 0 <= start < end:
+        start = text.find("{")
+    return text[start : end + 1] if 0 <= start < end else array
 
 
 def _parse_pages(
@@ -1409,14 +1333,27 @@ def _parse_pages(
     original = (content or "").strip()
     loc = f"chunk={chunk_index}/{total_chunks}" if chunk_index is not None else "chunk=?"
     candidate = _extract_json_candidate(original)
-    if not candidate:
-        err = f"_parse_pages 失败 [{loc}]: 未找到匹配的 {{...}} 区间, " f"output_chars={len(original)}, preview={_log_text_preview(original)!r}"
-        logger.warning(err)
+
+    def invalid(reason, detail, cause=None):
+        logger.warning(
+            "wiki_build_output_invalid %s reason=%s output_chars=%s candidate_chars=%s",
+            loc,
+            reason,
+            len(original),
+            len(candidate),
+        )
+        error = f"_parse_pages 失败 [{loc}]: {detail}, preview={_parse_error_preview(original)!r}"
         if errors_collector is not None:
-            errors_collector.append(err)
+            errors_collector.append(error)
         if strict:
-            raise BuildOutputInvalid(f"build_output_invalid_json: {err}")
+            failure = BuildOutputInvalid(f"build_output_invalid_json: {error}")
+            if cause is not None:
+                raise failure from cause
+            raise failure
         return []
+
+    if not candidate:
+        return invalid("missing_json", f"未找到匹配的 {{...}} 区间, output_chars={len(original)}")
 
     try:
         data = json.loads(candidate)
@@ -1424,22 +1361,16 @@ def _parse_pages(
         try:
             data = json_repair.loads(candidate)
         except Exception as repair_exc:  # noqa: BLE001 - 保留原始 JSON 异常作为业务错误
-            err = (
-                f"_parse_pages 失败 [{loc}]: JSON 解析异常 {type(exc).__name__}: {exc}; "
-                f"本地修复失败 {type(repair_exc).__name__}: {repair_exc}, "
-                f"output_chars={len(original)}, candidate_chars={len(candidate)}, "
-                f"preview={_log_text_preview(original)!r}"
+            return invalid(
+                "repair_failed",
+                f"JSON 解析异常 {type(exc).__name__}: {exc}; 本地修复失败 {type(repair_exc).__name__}: {repair_exc}, "
+                f"output_chars={len(original)}, candidate_chars={len(candidate)}",
+                exc,
             )
-            logger.warning(err)
-            if errors_collector is not None:
-                errors_collector.append(err)
-            if strict:
-                raise BuildOutputInvalid(f"build_output_invalid_json: {err}") from exc
-            return []
         logger.warning(
-            "wiki_build_output_json_repaired %s original_error=%s output_chars=%s candidate_chars=%s",
+            "wiki_build_output_json_repaired %s error_type=%s output_chars=%s candidate_chars=%s",
             loc,
-            exc,
+            type(exc).__name__,
             len(original),
             len(candidate),
         )
@@ -1447,13 +1378,7 @@ def _parse_pages(
     if isinstance(data, list):
         data = {"pages": data}
     if not isinstance(data, dict) or not isinstance(data.get("pages"), list):
-        err = f"_parse_pages 失败 [{loc}]: JSON 缺少 pages 数组, " f"output_chars={len(original)}, preview={_log_text_preview(original)!r}"
-        logger.warning(err)
-        if errors_collector is not None:
-            errors_collector.append(err)
-        if strict:
-            raise BuildOutputInvalid(f"build_output_invalid_json: {err}")
-        return []
+        return invalid("missing_pages", f"JSON 缺少 pages 数组, output_chars={len(original)}")
     pages = data["pages"]
     valid_pages = [p for p in pages if isinstance(p, dict) and p.get("title")]
     if strict and pages and not valid_pages:
@@ -1469,10 +1394,16 @@ def _normalize_page_data_title(kb, page_data):
     return data
 
 
+def _directory_confidence(page):
+    try:
+        return float(page.get("directory_confidence"))
+    except (TypeError, ValueError):
+        return -1.0
+
+
 def _merge_pages(pages, kb=None):
     """Merge duplicate titles produced by different chunks of the same material."""
     merged = {}
-    order = []
     for page in pages:
         title = _canonical_title(kb, page.get("title")) if kb else (page.get("title") or "").strip()
         if not title:
@@ -1498,7 +1429,6 @@ def _merge_pages(pages, kb=None):
             if page.get("existing_page_id") is not None:
                 merged_page["existing_page_id"] = page["existing_page_id"]
             merged[key] = merged_page
-            order.append(key)
             continue
         current = merged[key]
         current["tags"] = list(dict.fromkeys([*current.get("tags", []), *tags]))
@@ -1506,25 +1436,16 @@ def _merge_pages(pages, kb=None):
             current["existing_page_id"] = page["existing_page_id"]
         if body and body not in current.get("body", ""):
             current["body"] = "\n\n".join(part for part in [current.get("body", ""), body] if part)
-        try:
-            current_confidence = float(current.get("directory_confidence"))
-        except (TypeError, ValueError):
-            current_confidence = -1.0
-        try:
-            incoming_confidence = float(page.get("directory_confidence"))
-        except (TypeError, ValueError):
-            incoming_confidence = -1.0
-        if incoming_confidence > current_confidence and page.get("directory_key"):
+        if _directory_confidence(page) > _directory_confidence(current) and page.get("directory_key"):
             current["directory_key"] = page.get("directory_key")
             current["directory_confidence"] = page.get("directory_confidence")
             current["directory_reason"] = page.get("directory_reason") or ""
         current["directory_schema_mismatch"] = bool(current.get("directory_schema_mismatch") or page.get("directory_schema_mismatch"))
         if not current.get("summary") and page.get("summary"):
             current["summary"] = str(page.get("summary") or "").strip()[:800]
-        current["keywords"] = list(dict.fromkeys([*(current.get("keywords") or []), *(page.get("keywords") or [])]))[:32]
-        current["entities"] = list(dict.fromkeys([*(current.get("entities") or []), *(page.get("entities") or [])]))[:32]
-        current["aliases"] = list(dict.fromkeys([*(current.get("aliases") or []), *(page.get("aliases") or [])]))[:32]
-    return [merged[key] for key in order]
+        for field in ("keywords", "entities", "aliases"):
+            current[field] = list(dict.fromkeys([*current[field], *(page.get(field) or [])]))[:32]
+    return list(merged.values())
 
 
 def _title_key(title, kb=None):
