@@ -1,19 +1,16 @@
 import type { DatasourceItem, ParamItem } from '@/app/ops-analysis/types/dataSource';
 import type {
   FilterBindings,
-  FilterValue,
   UnifiedFilterDefinition,
   WidgetConfig,
 } from '@/app/ops-analysis/types/dashBoard';
-import type { DateRangeValue } from '@/app/ops-analysis/types/dateRange';
 import type {
   ReportSection,
   ReportViewSets,
 } from '@/app/ops-analysis/types/report';
-import { validateDateRangeValue } from './dateRange';
 import { isChartTypeSupportedOnSurface } from './chartTypeSurface';
 import { normalizeStoredFilterDefinitions } from './unifiedFilterState';
-import { findReusableFilterDefinition } from './scanUnifiedFilterParams';
+import { buildCanvasFilterDefinitions } from './buildCanvasFilterDefinitions';
 import {
   bindDiscoveredQueryRefs,
   buildDefaultFilterBindings,
@@ -260,56 +257,10 @@ export const buildFiltersFromReportSections = (
     previousDefinitions,
   );
 
-  const maxExistingOrder = previousDefinitions.reduce(
-    (maxOrder, definition) => Math.max(maxOrder, definition.order ?? -1),
-    -1,
+  return bindDiscoveredQueryRefs(
+    buildCanvasFilterDefinitions(discoveredParams, previousDefinitions),
+    discoveredParams,
   );
-  let nextOrder = maxExistingOrder + 1;
-
-  return bindDiscoveredQueryRefs(Array.from(discoveredParams.entries())
-    .map(([id, param]) => {
-      const existing = findReusableFilterDefinition(previousDefinitions, {
-        id,
-        key: param.name,
-        type: param.type,
-        inputConfig: param.inputConfig,
-        inputMode: param.inputMode,
-      });
-
-      let defaultValue: FilterValue | undefined = existing?.defaultValue;
-      if (defaultValue === undefined && param.value !== undefined && param.value !== null) {
-        defaultValue =
-          param.type === 'timeRange' && typeof param.value === 'number'
-            ? { selectValue: param.value }
-            : (param.value as FilterValue);
-      }
-      if (defaultValue === undefined) {
-        defaultValue = null;
-      }
-      if (param.type === 'dateRange') {
-        defaultValue = validateDateRangeValue(defaultValue).valid && defaultValue !== null
-          ? { ...(defaultValue as DateRangeValue) }
-          : null;
-      }
-
-      return {
-        id,
-        key: param.name,
-        name: existing?.name || param.suggestedName || param.alias_name || param.name,
-        type: param.type,
-        defaultValue,
-        order: existing?.order ?? nextOrder++,
-        enabled: existing?.enabled ?? true,
-        inputMode: existing?.inputMode,
-        options: existing?.options,
-        inputConfig: existing?.inputConfig ?? param.inputConfig,
-      };
-    })
-    .sort((left, right) => {
-      const orderDiff = (left.order ?? 0) - (right.order ?? 0);
-      if (orderDiff !== 0) return orderDiff;
-      return left.id.localeCompare(right.id);
-    }), discoveredParams);
 };
 
 export const syncReportFiltersFromSections = (

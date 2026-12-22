@@ -9,8 +9,6 @@ import type {
   UnifiedFilterDefinition,
 } from '@/app/ops-analysis/types/dashBoard';
 import type { DatasourceItem } from '@/app/ops-analysis/types/dataSource';
-import type { DateRangeValue } from '@/app/ops-analysis/types/dateRange';
-import { validateDateRangeValue } from '@/app/ops-analysis/utils/dateRange';
 import {
   bindDiscoveredQueryRefs,
   buildDefaultFilterBindings,
@@ -19,7 +17,7 @@ import {
   preserveUnfollowedFilterBindings,
 } from '@/app/ops-analysis/utils/widgetDataTransform';
 import { rewriteParamQueryRefs } from '@/app/ops-analysis/utils/optionsQueryParamRefs';
-import { findReusableFilterDefinition } from '@/app/ops-analysis/utils/scanUnifiedFilterParams';
+import { buildCanvasFilterDefinitions } from '@/app/ops-analysis/utils/buildCanvasFilterDefinitions';
 import {
   syncFilterValuesWithDefinitions as syncFilterValuesForDefinitions,
 } from '@/app/ops-analysis/utils/unifiedFilterState';
@@ -114,62 +112,9 @@ export const buildFiltersFromDashboardLayout = ({
     previousDefinitions,
   );
 
-  const maxExistingOrder = previousDefinitions.reduce(
-    (maxOrder, definition) => Math.max(maxOrder, definition.order ?? -1),
-    -1,
-  );
-  let nextOrder = maxExistingOrder + 1;
-
-  const rebuiltDefinitions = Array.from(discoveredParams.entries()).map(
-    ([id, param]) => {
-      const existing = findReusableFilterDefinition(previousDefinitions, {
-        id,
-        key: param.name,
-        type: param.type,
-        inputConfig: param.inputConfig,
-        inputMode: param.inputMode,
-      });
-
-      let defaultValue: FilterValue = null;
-      if (existing?.defaultValue !== undefined) {
-        defaultValue = existing.defaultValue;
-      } else if (param.value !== undefined && param.value !== null) {
-        if (param.type === 'timeRange' && typeof param.value === 'number') {
-          defaultValue = { selectValue: param.value };
-        } else {
-          defaultValue = param.value as FilterValue;
-        }
-      }
-
-      if (param.type === 'dateRange') {
-        defaultValue = validateDateRangeValue(defaultValue).valid
-          && defaultValue !== null
-          ? { ...(defaultValue as DateRangeValue) }
-          : null;
-      }
-
-      return {
-        id,
-        key: param.name,
-        name: existing?.name || param.suggestedName || param.alias_name || param.name,
-        type: param.type,
-        defaultValue,
-        order: existing?.order ?? nextOrder++,
-        enabled: existing?.enabled ?? true,
-        inputMode: existing?.inputMode,
-        options: existing?.options,
-        inputConfig: existing?.inputConfig ?? param.inputConfig,
-      };
-    },
-  );
-
   return bindDiscoveredQueryRefs(
     ensureApplicationTopologyCanvasFilter(
-      rebuiltDefinitions.sort((a, b) => {
-        const orderDiff = (a.order ?? 0) - (b.order ?? 0);
-        if (orderDiff !== 0) return orderDiff;
-        return a.id.localeCompare(b.id);
-      }),
+      buildCanvasFilterDefinitions(discoveredParams, previousDefinitions),
       layout as Parameters<typeof ensureApplicationTopologyCanvasFilter>[1],
       previousDefinitions,
     ),

@@ -16,7 +16,6 @@ import type {
   ScreenWidgetItem,
 } from "@/app/ops-analysis/types/screen";
 import { isScreenWidgetItem } from "./screenItems";
-import type { DateRangeValue } from "@/app/ops-analysis/types/dateRange";
 import {
   bindDiscoveredQueryRefs,
   buildDefaultFilterBindings,
@@ -25,10 +24,9 @@ import {
   getBindableFilterParams,
   preserveUnfollowedFilterBindings,
 } from "@/app/ops-analysis/utils/widgetDataTransform";
-import { findReusableFilterDefinition } from "@/app/ops-analysis/utils/scanUnifiedFilterParams";
+import { buildCanvasFilterDefinitions } from "@/app/ops-analysis/utils/buildCanvasFilterDefinitions";
 import { rewriteParamQueryRefs } from "@/app/ops-analysis/utils/optionsQueryParamRefs";
 import { readDataVariables } from "@/app/ops-analysis/utils/dataVariable";
-import { validateDateRangeValue } from "@/app/ops-analysis/utils/dateRange";
 import { getScreenWidgetDefinition } from "../constants/widgets";
 import { omitForeignChartTypeFields } from "@/app/ops-analysis/components/widgetConfig/utils/submitConfig";
 import {
@@ -146,62 +144,10 @@ export const buildFiltersFromScreenItems = ({
     previousDefinitions,
   );
 
-  const maxExistingOrder = previousDefinitions.reduce(
-    (maxOrder, definition) => Math.max(maxOrder, definition.order ?? -1),
-    -1,
-  );
-  let nextOrder = maxExistingOrder + 1;
-
-  const discovered = Array.from(discoveredParams.entries())
-    .map(([id, param]) => {
-      const existing = findReusableFilterDefinition(previousDefinitions, {
-        id,
-        key: param.name,
-        type: param.type,
-        inputConfig: param.inputConfig,
-        inputMode: param.inputMode,
-      });
-
-      let defaultValue: UnifiedFilterDefinition["defaultValue"] = null;
-      if (existing?.defaultValue !== undefined) {
-        defaultValue = existing.defaultValue;
-      } else if (param.value !== undefined && param.value !== null) {
-        defaultValue =
-          param.type === "timeRange" && typeof param.value === "number"
-            ? { selectValue: param.value }
-            : (param.value as UnifiedFilterDefinition["defaultValue"]);
-      }
-
-      if (param.type === "dateRange") {
-        defaultValue = validateDateRangeValue(defaultValue).valid
-          && defaultValue !== null
-          ? { ...(defaultValue as DateRangeValue) }
-          : null;
-      }
-
-      return {
-        id,
-        key: param.name,
-        name: existing?.name || param.suggestedName || param.alias_name || param.name,
-        type: param.type,
-        defaultValue,
-        order: existing?.order ?? nextOrder++,
-        enabled: existing?.enabled ?? true,
-        inputMode: existing?.inputMode,
-        options: existing?.options,
-        inputConfig: existing?.inputConfig ?? param.inputConfig,
-      };
-    })
-    .sort((a, b) => {
-      const orderDiff = (a.order ?? 0) - (b.order ?? 0);
-      if (orderDiff !== 0) return orderDiff;
-      return a.id.localeCompare(b.id);
-    });
-
   return bindDiscoveredQueryRefs(
     ensureApplicationTopologyCanvasFilter(
       ensureRoom3DCanvasFilter(
-        discovered,
+        buildCanvasFilterDefinitions(discoveredParams, previousDefinitions),
         viewSets.items,
         previousDefinitions,
       ),

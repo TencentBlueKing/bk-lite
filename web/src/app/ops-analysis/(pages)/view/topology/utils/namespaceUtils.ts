@@ -1,14 +1,12 @@
 import type { Graph, Node } from '@antv/x6';
 import type { DatasourceItem } from '@/app/ops-analysis/types/dataSource';
-import type { DateRangeValue } from '@/app/ops-analysis/types/dateRange';
-import type { LayoutItem, UnifiedFilterDefinition, FilterValue, WidgetConfig } from '@/app/ops-analysis/types/dashBoard';
+import type { LayoutItem, UnifiedFilterDefinition, WidgetConfig } from '@/app/ops-analysis/types/dashBoard';
 import type { ViewConfigFormValues } from '@/app/ops-analysis/types/topology';
 import {
   bindDiscoveredQueryRefs,
   discoverFollowedFilterParams,
 } from '@/app/ops-analysis/utils/widgetDataTransform';
-import { findReusableFilterDefinition } from '@/app/ops-analysis/utils/scanUnifiedFilterParams';
-import { validateDateRangeValue } from '@/app/ops-analysis/utils/dateRange';
+import { buildCanvasFilterDefinitions } from '@/app/ops-analysis/utils/buildCanvasFilterDefinitions';
 import {
   syncFilterValuesWithDefinitions,
 } from '@/app/ops-analysis/utils/unifiedFilterState';
@@ -152,46 +150,10 @@ export const buildFiltersFromNodes = (
     previousDefinitions,
   );
 
-  return bindDiscoveredQueryRefs(Array.from(discoveredParams.entries()).map(([id, param], index) => {
-    const existing = findReusableFilterDefinition(previousDefinitions, {
-      id,
-      key: param.name,
-      type: param.type,
-      inputConfig: param.inputConfig,
-      inputMode: param.inputMode,
-    });
-
-    let defaultValue: FilterValue = null;
-    if (existing?.defaultValue !== undefined) {
-      defaultValue = existing.defaultValue;
-    } else if (param.value !== undefined && param.value !== null) {
-      if (param.type === 'timeRange' && typeof param.value === 'number') {
-        defaultValue = { selectValue: param.value };
-      } else {
-        defaultValue = param.value as FilterValue;
-      }
-    }
-
-    if (param.type === 'dateRange') {
-      defaultValue = validateDateRangeValue(defaultValue).valid
-        && defaultValue !== null
-        ? { ...(defaultValue as DateRangeValue) }
-        : null;
-    }
-
-    return {
-      id,
-      key: param.name,
-      name: existing?.name || param.suggestedName || param.alias_name || param.name,
-      type: param.type,
-      defaultValue,
-      order: existing?.order ?? index,
-      enabled: existing?.enabled ?? true,
-      inputMode: existing?.inputMode,
-      options: existing?.options,
-      inputConfig: existing?.inputConfig ?? param.inputConfig,
-    };
-  }), discoveredParams);
+  return bindDiscoveredQueryRefs(
+    buildCanvasFilterDefinitions(discoveredParams, previousDefinitions, 'discovery'),
+    discoveredParams,
+  );
 };
 
 const VALUE_FORMAT_CHART_TYPES = new Set([

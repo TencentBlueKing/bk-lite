@@ -5,8 +5,9 @@ import { buildFiltersFromDashboardLayout } from '../src/app/ops-analysis/(pages)
 import {
   buildFiltersFromScreenItems,
   syncScreenFilterBindings,
-} from '../src/app/ops-analysis/(pages)/view/screen/utils/layout';
+} from '../src/app/ops-analysis/(pages)/view/screen/utils/layoutUtils';
 import { buildFiltersFromNodes } from '../src/app/ops-analysis/(pages)/view/topology/utils/namespaceUtils';
+import { buildFiltersFromReportSections } from '../src/app/ops-analysis/utils/reportBuilder';
 import { buildDefaultFilterBindings } from '../src/app/ops-analysis/utils/widgetDataTransform';
 import type {
   DashboardLayoutItem,
@@ -62,15 +63,6 @@ const dashboardLayout = [
     valueConfig: { dataSource: 1 },
   },
 ] as DashboardLayoutItem[];
-assertDateRangeDefinition(
-  buildFiltersFromDashboardLayout({
-    layout: dashboardLayout,
-    previousDefinitions: [staleDefinition],
-    dataSources: [dataSource],
-  }),
-  'Dashboard',
-);
-
 const screenViewSets = {
   viewport: { width: 1920, height: 1080 },
   decorations: {},
@@ -97,10 +89,10 @@ const screenDefinitions = buildFiltersFromScreenItems({
   previousDefinitions: [staleDefinition],
   dataSources: [dataSource],
 });
-assertDateRangeDefinition(screenDefinitions, 'Screen');
+const [syncedItem] = syncScreenFilterBindings(screenViewSets, screenDefinitions, [dataSource]).items;
+assert.ok('valueConfig' in syncedItem);
 assert.deepEqual(
-  syncScreenFilterBindings(screenViewSets, screenDefinitions, [dataSource])
-    .items[0].valueConfig.filterBindings,
+  syncedItem.valueConfig.filterBindings,
   { period__dateRange: true },
   'Screen must remove the stale timeRange binding and restore the dateRange binding',
 );
@@ -115,14 +107,45 @@ const topologyGraph = {
     },
   ],
 };
-assertDateRangeDefinition(
-  buildFiltersFromNodes(
-    topologyGraph as never,
-    [dataSource],
-    [staleDefinition],
-  ),
-  'Topology',
-);
+const reportSections = [
+  { id: 'report-widget', valueConfig: { name: 'Report widget', dataSource: 1 } },
+];
+const builders = {
+  Dashboard: (dataSources: DatasourceItem[], previousDefinitions: UnifiedFilterDefinition[]) =>
+    buildFiltersFromDashboardLayout({ layout: dashboardLayout, dataSources, previousDefinitions }),
+  Screen: (dataSources: DatasourceItem[], previousDefinitions: UnifiedFilterDefinition[]) =>
+    buildFiltersFromScreenItems({ viewSets: screenViewSets, dataSources, previousDefinitions }),
+  Report: (dataSources: DatasourceItem[], previousDefinitions: UnifiedFilterDefinition[]) =>
+    buildFiltersFromReportSections(reportSections, previousDefinitions, dataSources),
+  Topology: (dataSources: DatasourceItem[], previousDefinitions: UnifiedFilterDefinition[]) =>
+    buildFiltersFromNodes(topologyGraph as never, dataSources, previousDefinitions),
+};
+
+for (const [host, build] of Object.entries(builders)) {
+  const definitions = build([dataSource], [staleDefinition]);
+  assertDateRangeDefinition(definitions, host);
+  const [date] = definitions;
+  assert.notEqual(date.defaultValue, dateRangeDefault);
+  for (const defaultValue of [null, 'last_30_days', ['2026-01-01', '2026-01-31']]) {
+    assert.equal(build([dataSource], [{ ...date, defaultValue }])[0].defaultValue, null, host);
+  }
+
+  const interval = { ...dataSource.params[0], name: 'minutes', type: 'timeRange', value: 60 };
+  const previous = { ...date, name: 'Saved', enabled: false, order: 5 };
+  const result = build(
+    [{ ...dataSource, params: [interval, ...dataSource.params] }],
+    [previous, { ...staleDefinition, order: 7 }],
+  );
+  const added = ['minutes', host === 'Topology' ? 0 : 8, { selectValue: 60 }, true];
+  const saved = ['period', 5, dateRangeDefault, false];
+  assert.deepEqual(
+    result.map(({ key, order, defaultValue, enabled }) => [key, order, defaultValue, enabled]),
+    host === 'Topology' ? [added, saved] : [saved, added],
+    host,
+  );
+  assert.equal(result.find(({ key }) => key === 'period')?.name, 'Saved');
+}
+
 const topologyDefinitions = buildFiltersFromNodes(
   topologyGraph as never,
   [dataSource],
@@ -140,13 +163,18 @@ assert.deepEqual(
 
 const hostSources = [
   '../src/app/ops-analysis/(pages)/view/dashBoard/hooks/useDashboardLayoutSync.ts',
-  '../src/app/ops-analysis/(pages)/view/screen/utils/layout.ts',
+  '../src/app/ops-analysis/(pages)/view/screen/utils/layoutUtils.ts',
   '../src/app/ops-analysis/(pages)/view/topology/utils/namespaceUtils.ts',
+  '../src/app/ops-analysis/utils/reportBuilder.ts',
 ].map((path) => readFileSync(new URL(path, import.meta.url), 'utf8'));
 
-hostSources.forEach((source) => {
-  assert.match(source, /BindableParamType/);
-  assert.match(source, /validateDateRangeValue/);
+const builderSource = readFileSync(
+  new URL('../src/app/ops-analysis/utils/buildCanvasFilterDefinitions.ts', import.meta.url),
+  'utf8',
+);
+assert.match(builderSource, /validateDateRangeValue\(/);
+hostSources.forEach((source) => assert.match(source, /buildCanvasFilterDefinitions\(/));
+[builderSource, ...hostSources].forEach((source) => {
   assert.doesNotMatch(source, /resolveDateRange/);
   assert.doesNotMatch(source, /type:\s*['"]string['"]\s*\|\s*['"]timeRange['"]/);
 });
