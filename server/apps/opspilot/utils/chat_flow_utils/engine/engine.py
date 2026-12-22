@@ -13,7 +13,6 @@ from asgiref.sync import sync_to_async
 from django.http import StreamingHttpResponse
 
 from apps.core.logger import opspilot_logger as logger
-from apps.core.logger import safe_exception_info
 from apps.opspilot.enum import WorkFlowExecuteType
 from apps.opspilot.models import BotWorkFlow
 from apps.opspilot.utils.execution_interrupt import is_interrupt_requested, is_interrupt_requested_async
@@ -265,15 +264,6 @@ class ChatFlowEngine(FlowGraphMixin, NodeRunnerMixin, SSEResponderMixin):
         start_node_type = start_node.get("type", "")
         return start_node_type if start_node_type in [choice[0] for choice in WorkFlowExecuteType.choices] else "restful"
 
-    def _log_execution_error(self, stage: str, error: Exception) -> None:
-        logger.error(
-            "Workflow failed execution_id=%s failed_stage=%s error_type=%s",
-            self.execution_id,
-            stage,
-            type(error).__name__,
-            exc_info=safe_exception_info(error),
-        )
-
     def _reject_sse(self, input_data, start_node, message: str) -> StreamingHttpResponse:
         start_type = start_node.get("type", "") if start_node else None
         self._record_execution_result(input_data, {"success": False, "error": message}, False, start_type)
@@ -514,18 +504,6 @@ class ChatFlowEngine(FlowGraphMixin, NodeRunnerMixin, SSEResponderMixin):
             target_agent_node = last_node
             nodes_to_execute_before = self.nodes[:-1] if len(self.nodes) > 1 else []
             return target_agent_node, nodes_to_execute_before
-
-    def _finish_sync_node(self, node_id, context: NodeExecutionContext, *, output=None, error: Exception | None = None) -> None:
-        """同步节点按完成顺序记账，后续写入失败时保留已有的部分输出。"""
-        context.end_time = time.time()
-        if error is None:
-            context.status = NodeStatus.COMPLETED
-            context.output_data = output
-        else:
-            context.status = NodeStatus.FAILED
-            context.error_message = str(error)
-        self._update_node_execution_order(node_id)
-        self._record_node_execution_result(node_id, context)
 
     def _execute_prerequisite_nodes(self, nodes_to_execute_before, input_data: Dict[str, Any]):
         """前置节点串行传递输出，首次失败即记录并重新抛出。"""

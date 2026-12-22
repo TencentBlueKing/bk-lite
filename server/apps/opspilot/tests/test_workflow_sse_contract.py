@@ -1,4 +1,4 @@
-"""工作流流式执行的中断、失败与持久化边界。"""
+"""工作流同步与流式执行的中断、失败与持久化边界。"""
 
 import asyncio
 import json
@@ -205,3 +205,71 @@ def test_agui_forwards_tools_but_keeps_only_chat_and_browser_history(engine):
     assert engine.execution_contexts["chat"].output_data == {"reply": "ok", "browser_steps": ["步骤1 确认", "最终结果: 已确认"]}
     engine._record_conversation_history_async.assert_awaited_once_with("u", events[1:], "bot", "chat", "start", "session")
     engine._record_execution_result_async.assert_awaited_once_with(data, "ok", True, "agui")
+
+
+def test_node_error_records_failure_once_and_keeps_result_contract(engine, caplog):
+    error = RuntimeError(PRIVATE)
+    engine._get_node_executor = Mock(return_value=Mock(execute=Mock(side_effect=error)))
+    result = engine._execute_single_node("tool", {})
+    assert result.pop("execution_time") >= 0
+    assert result == {"success": False, "node_id": "tool", "node_type": "tool", "error": PRIVATE}
+    assert engine.execution_contexts["tool"].status == NodeStatus.FAILED
+    assert engine.execution_order == 1
+    assert_failure(caplog, "sync_node", error)
+
+
+def test_business_failure_keeps_partial_output_without_logging_it(engine, caplog):
+    partial = {"success": False, "last_message": PRIVATE}
+    engine._get_node_executor = Mock(return_value=Mock(execute=Mock(return_value=partial)))
+    result = engine._execute_node_chain("tool", {}, 3)
+    assert result["success"] is False
+    assert result["error"] == PRIVATE
+    assert "data" not in result
+    assert engine.execution_contexts["tool"].output_data is partial
+    (warning,) = caplog.records
+    assert warning.msg == "Workflow node rejected execution_id=%s"
+    assert warning.args == ("exec-31",)
+    assert warning.getMessage() == "Workflow node rejected execution_id=exec-31"
+    assert not warning.exc_info
+
+
+def test_parallel_error_preserves_other_branch_and_private_visited_sets(engine, caplog):
+    error = ValueError(PRIVATE)
+    paths = {}
+
+    def branch(node_id, inputs, visited, timeout):
+        paths[node_id] = visited
+        visited.add(node_id)
+        if node_id == "bad":
+            raise error
+        return {"success": True, "data": inputs, "timeout": timeout}
+
+    engine._execute_node_recursive = branch
+    result = engine._execute_parallel_nodes(["bad", "ok"], {"text": "hello"}, 10)
+    assert paths == {"bad": {"bad"}, "ok": {"ok"}}
+    assert result["bad"] == {"success": False, "node_id": "bad", "error": PRIVATE}
+    assert result["ok"] == {"success": True, "data": {"text": "hello"}, "timeout": 5}
+    assert_failure(caplog, "parallel_node", error)
+
+
+def test_linear_cycle_skips_repeated_node(engine, caplog):
+    engine._get_node_executor = Mock(return_value=Mock(execute=Mock(return_value={})))
+    engine._get_next_nodes = Mock(side_effect=[["second"], [PRIVATE]])
+    chain = engine._execute_node_chain(PRIVATE, {}, 4)
+    assert chain["next_nodes"]["second"]["next_nodes"][PRIVATE] == {"success": True, "message": f"节点 {PRIVATE} 已访问，跳过执行"}
+    assert engine.execution_order == 2
+    (warning,) = caplog.records
+    assert warning.msg == "Workflow cycle skipped execution_id=%s"
+    assert warning.args == ("exec-31",)
+    assert warning.getMessage() == "Workflow cycle skipped execution_id=exec-31"
+    assert not warning.exc_info
+
+
+def test_parallel_branches_can_visit_same_successor(engine):
+    successors = {"root": ["left", "right"], "left": ["shared"], "right": ["shared"]}
+    engine._get_next_nodes = lambda key, result: successors.get(key, [])
+    engine._execute_single_node = lambda key, inputs: {"success": True, "node_id": key, "data": {"previous": key, "received": inputs}}
+    branches = engine._execute_node_chain("root", {}, 10)["next_nodes"]
+    for key in ("left", "right"):
+        shared = branches[key]["next_nodes"]["shared"]
+        assert shared["data"]["received"]["previous"] == key
