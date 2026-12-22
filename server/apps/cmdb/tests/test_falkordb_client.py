@@ -1327,3 +1327,14 @@ def test_lite_topology_reverse_path_uses_connection_and_preserves_association_na
     child = tree["children"][0]
     assert (child["_id"], child["inst_name"], child["asst_name"]) == (2, "10.0.0.2", "关联")
     assert child["has_more"] is True
+
+
+@pytest.mark.parametrize("method", ["create_node", "create_node_lite"])
+def test_topology_children_keep_edge_order_and_first_duplicate_entity(method):
+    root = {"_id": 1, "inst_name": "root"}
+    entities = [root, {"_id": 2, "inst_name": "first"}, {"_id": 3, "inst_name": "other"}, {"_id": 2, "inst_name": "last"}]
+    edges = [{"src_inst_id": 1, "dst_inst_id": i} for i in [3, 2, 3]]
+
+    tree = getattr(_client(), method)(root, edges, entities)
+
+    assert [child["inst_name"] for child in tree["children"]] == ["other", "first", "other"]

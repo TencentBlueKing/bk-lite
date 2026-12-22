@@ -656,10 +656,10 @@ class Neo4jClient(GraphWriteMixin, GraphTopologyMixin):
     def format_topo_lite(self, start_id, objs, entity_is_src=True, depth: int = 3, exclude_ids=None):
         if objs.peek() is None:
             return {}
-        entities, edges = self._topology_parts(objs, start_id, exclude_ids)
+        entities, edges = self._topology_parts(objs, start_id, entity_is_src, exclude_ids)
         if start_id not in entities:
             return {}
-        return self.create_node_lite(entities[start_id], edges, list(entities.values()), entity_is_src, level=1, max_depth=depth)
+        return self.create_node_lite(entities[start_id], edges, entities, entity_is_src, level=1, max_depth=depth)
 
     @staticmethod
     def _lite_node(entity):
@@ -770,8 +770,8 @@ class Neo4jClient(GraphWriteMixin, GraphTopologyMixin):
     def format_topo(self, start_id, objs, entity_is_src=True):
         if objs.peek() is None:
             return {}
-        entities, edges = self._topology_parts(objs, start_id)
-        return self.create_node(entities[start_id], edges, list(entities.values()), entity_is_src, level=1)
+        entities, edges = self._topology_parts(objs, start_id, entity_is_src)
+        return self.create_node(entities[start_id], edges, entities, entity_is_src, level=1)
 
     def create_node(
         self,
@@ -794,7 +794,7 @@ class Neo4jClient(GraphWriteMixin, GraphTopologyMixin):
         else:
             entity_key, child_entity_key = "dst", "src"
 
-        for edge in edges:
+        for edge in self._edges_for(edges, node["_id"]):
             if edge[f"{entity_key}_inst_id"] == entity["_id"]:
                 child_id = edge[f"{child_entity_key}_inst_id"]
                 child_entity = self.find_entity_by_id(child_id, entities)
