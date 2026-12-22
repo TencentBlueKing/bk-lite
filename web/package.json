@@ -99,6 +99,7 @@
     "test:monitor-strategy-detail-logic": "pnpm exec tsx scripts/monitor-strategy-detail-logic-test.ts",
     "test:monitor-table-change-handler": "pnpm exec tsx scripts/monitor-table-change-handler-test.ts",
     "test:monitor-asset-batch-delete": "pnpm exec tsx scripts/monitor-asset-batch-delete-test.ts",
+    "test:monitor-asset-page-reset": "pnpm exec tsx scripts/monitor-asset-page-reset-test.ts",
     "test:monitor-host-deployment-option": "pnpm exec tsx scripts/monitor-host-deployment-option-test.ts",
     "test:monitor-view-column-preference": "pnpm exec tsx scripts/monitor-view-column-preference-test.ts",
     "test:monitor-config-contract": "pnpm exec tsx scripts/monitor-config-contract-test.ts",
