@@ -84,3 +84,16 @@ def test_require_feature_other_app_admin_still_denied():
     with pytest.raises(CMDBOpenAPIError) as exc:
         ctx.require_feature("model_management-View")
     assert exc.value.code == "cmdb.permission.denied"
+
+
+@pytest.mark.parametrize("teams", [[None, "invalid"], [1, 2], [999]])
+def test_gateway_rejects_non_unique_active_teams_before_loading_user(teams):
+    with (
+        patch("apps.system_mgmt.utils.group_utils.GroupUtils.active_queryset") as groups,
+        patch("apps.base.models.User.objects.get") as lookup,
+        pytest.raises(CMDBOpenAPIError) as error,
+    ):
+        groups.return_value.values_list.return_value = [team for team in teams if team in (1, 2)]
+        CMDBOpenAPIContext.from_gateway(user_info={"user": "viewer"}, team_ids=teams)
+    assert (error.value.code, error.value.status_code) == ("cmdb.auth.invalid_team", 400)
+    lookup.assert_not_called()
