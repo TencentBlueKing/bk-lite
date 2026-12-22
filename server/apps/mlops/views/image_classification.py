@@ -1,5 +1,3 @@
-import os
-
 import requests
 from rest_framework import status
 from rest_framework.decorators import action
@@ -22,7 +20,6 @@ from apps.mlops.models.image_classification import (
     ImageClassificationTrainData,
     ImageClassificationTrainJob,
 )
-from apps.mlops.predict_response import map_predict_upstream_status
 from apps.mlops.predict_url_builder import build_predict_url
 from apps.mlops.serializers.image_classification import (
     ImageClassificationDatasetReleaseSerializer,
@@ -36,6 +33,7 @@ from apps.mlops.views.algorithm_config import BaseAlgorithmConfigViewSet
 from apps.mlops.views.base import TeamModelViewSet
 from apps.mlops.views.dataset import BaseDatasetReleaseViewSet, BaseImageTrainDataViewSet
 from apps.mlops.views.image_serving import BaseImageServingViewSet
+from apps.mlops.views.prediction import predict_batch
 from apps.mlops.views.training import BaseImageTrainJobViewSet
 from config.drf.pagination import CustomPageNumberPagination
 
@@ -349,82 +347,21 @@ class ImageClassificationServingViewSet(BaseImageServingViewSet):
         """
         try:
             serving = self.get_object()
-
-            images = request.data.get("images")
-            config = request.data.get("config")
-
-            if not images:
-                return Response({"error": mlops_message(request, "error.predict_input_required", field="images")}, status=status.HTTP_400_BAD_REQUEST)
-
-            if not isinstance(images, list):
-                return Response(
-                    {"error": mlops_message(request, "error.predict_input_must_be_array", field="images")}, status=status.HTTP_400_BAD_REQUEST
-                )
-
-            max_image_batch_size = int(os.getenv("MLOPS_PREDICT_MAX_IMAGE_BATCH_SIZE", "100"))
-            if len(images) > max_image_batch_size:
-                return Response(
-                    {"error": mlops_message(request, "error.predict_batch_limit_exceeded", limit=max_image_batch_size, count=len(images))},
-                    status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                )
-            max_image_bytes = int(os.getenv("MLOPS_PREDICT_MAX_IMAGE_BYTES", str(10 * 1024 * 1024)))
-            for item in images:
-                if isinstance(item, str) and len(item) > max_image_bytes:
-                    return Response(
-                        {"error": mlops_message(request, "error.image_base64_too_large", limit=max_image_bytes)},
-                        status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                    )
-
-            try:
-                predict_url = build_predict_url(
-                    serving_id=f"ImageClassification_Serving_{serving.id}",
-                    container_info=serving.container_info,
-                )
-            except ValueError as e:
-                return Response(
-                    {"error": mlops_message(request, str(e))},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            # 构建请求体
-            payload = {"images": images}
-            if config is not None:
-                payload["config"] = config
-
-            # 发起 HTTP POST 请求
-            response = requests.post(
-                predict_url,
-                json=payload,
-                timeout=60,
-                headers={"Content-Type": "application/json"},
-            )
-
-            # 处理响应
-            if response.status_code == 200:
-                result = response.json()
-                return Response(result)
-            else:
-                error_msg = mlops_message(request, "error.serving_prediction_service_error", status_code=response.status_code)
-                logger.error(f"{error_msg}, serving_id={serving.id}")
-                return Response(
-                    {"error": error_msg, "detail": response.text},
-                    status=map_predict_upstream_status(response.status_code),
-                )
-
-        except requests.exceptions.Timeout:
-            logger.error(f"预测请求超时: serving_id={serving.id}")
+            return predict_batch(self, request, serving, field="images", build_url=build_predict_url, post=requests.post)
+        except requests.exceptions.Timeout as e:
+            self._log_failure("predict_timeout", e, serving.id)
             return Response(
                 {"error": mlops_message(request, "error.serving_prediction_timeout")},
                 status=status.HTTP_504_GATEWAY_TIMEOUT,
             )
         except requests.exceptions.ConnectionError as e:
-            logger.error(f"无法连接到预测服务: {str(e)}, serving_id={serving.id}")
+            self._log_failure("predict_connect", e, serving.id)
             return Response(
                 {"error": mlops_message(request, "error.serving_prediction_connection_failed", detail=str(e))},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
         except Exception as e:
-            logger.error(f"预测调用失败: {str(e)}", exc_info=True)
+            self._log_failure("predict", e, kwargs.get("pk"))
             return Response(
                 {"error": mlops_message(request, "error.serving_prediction_request_failed", detail=str(e))},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,

@@ -1,5 +1,3 @@
-import os
-
 import requests
 from rest_framework import status
 from rest_framework.decorators import action
@@ -36,6 +34,7 @@ from apps.mlops.views.algorithm_config import BaseAlgorithmConfigViewSet
 from apps.mlops.views.base import TeamModelViewSet
 from apps.mlops.views.dataset import BaseDatasetReleaseViewSet, BaseImageTrainDataViewSet
 from apps.mlops.views.image_serving import BaseImageServingViewSet
+from apps.mlops.views.prediction import validate_batch
 from apps.mlops.views.training import BaseImageTrainJobViewSet
 from config.drf.pagination import CustomPageNumberPagination
 
@@ -348,27 +347,9 @@ class ObjectDetectionServingViewSet(BaseImageServingViewSet):
             )
         images = request.data.get("images")
         config = request.data.get("config")
-        if not images:
-            return Response({"error": mlops_message(request, "error.predict_input_required", field="images")}, status=status.HTTP_400_BAD_REQUEST)
-
-        if not isinstance(images, list):
-            return Response(
-                {"error": mlops_message(request, "error.predict_input_must_be_array", field="images")}, status=status.HTTP_400_BAD_REQUEST
-            )
-
-        max_image_batch_size = int(os.getenv("MLOPS_PREDICT_MAX_IMAGE_BATCH_SIZE", "100"))
-        if len(images) > max_image_batch_size:
-            return Response(
-                {"error": mlops_message(request, "error.predict_batch_limit_exceeded", limit=max_image_batch_size, count=len(images))},
-                status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            )
-        max_image_bytes = int(os.getenv("MLOPS_PREDICT_MAX_IMAGE_BYTES", str(10 * 1024 * 1024)))
-        for item in images:
-            if isinstance(item, str) and len(item) > max_image_bytes:
-                return Response(
-                    {"error": mlops_message(request, "error.image_base64_too_large", limit=max_image_bytes)},
-                    status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                )
+        invalid = validate_batch(request, "images", images)
+        if invalid is not None:
+            return invalid
 
         try:
             payload = {"images": images}

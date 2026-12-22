@@ -1,12 +1,9 @@
-import os
-
 import requests
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
-from apps.core.logger import mlops_logger as logger
 from apps.mlops.filters.anomaly_detection import (
     AnomalyDetectionDatasetFilter,
     AnomalyDetectionDatasetReleaseFilter,
@@ -22,7 +19,6 @@ from apps.mlops.models.anomaly_detection import (
     AnomalyDetectionTrainData,
     AnomalyDetectionTrainJob,
 )
-from apps.mlops.predict_response import map_predict_upstream_status
 from apps.mlops.predict_url_builder import build_predict_url
 from apps.mlops.serializers.anomaly_detection import (
     AnomalyDetectionDatasetReleaseSerializer,
@@ -36,6 +32,7 @@ from apps.mlops.views.algorithm_config import BaseAlgorithmConfigViewSet
 from apps.mlops.views.base import TeamModelViewSet
 from apps.mlops.views.dataset import BaseDatasetReleaseViewSet, DatasetChildViewSet
 from apps.mlops.views.model_serving import BaseModelServingViewSet
+from apps.mlops.views.prediction import predict_batch
 from apps.mlops.views.training import BaseTrainJobViewSet
 from config.drf.pagination import CustomPageNumberPagination
 
@@ -312,101 +309,27 @@ class AnomalyDetectionServingViewSet(BaseModelServingViewSet):
         """
         try:
             serving = self.get_object()
-
-            # 获取参数
-            data = request.data.get("data")
-
-            # 参数校验
-            if not data:
-                return Response({"error": mlops_message(request, "error.predict_input_required", field="data")}, status=status.HTTP_400_BAD_REQUEST)
-
-            if not isinstance(data, list):
-                return Response(
-                    {"error": mlops_message(request, "error.predict_input_must_be_array", field="data")}, status=status.HTTP_400_BAD_REQUEST
-                )
-
-            max_batch_size = int(os.getenv("MLOPS_PREDICT_MAX_BATCH_SIZE", "10000"))
-            if len(data) > max_batch_size:
-                return Response(
-                    {"error": mlops_message(request, "error.predict_batch_limit_exceeded", limit=max_batch_size, count=len(data))},
-                    status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                )
-
-            try:
-                predict_url = build_predict_url(
-                    serving_id=f"AnomalyDetection_Serving_{serving.id}",
-                    container_info=serving.container_info,
-                )
-            except ValueError as e:
-                return Response(
-                    {"error": mlops_message(request, str(e))},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            # 构建请求体
-            payload = {"data": data}
-
-            logger.info(f"调用预测服务: serving_id={serving.id}, url={predict_url}, data_size={len(data)}")
-
-            # 发起 HTTP POST 请求
-            response = requests.post(
-                predict_url,
-                json=payload,
-                timeout=60,
-                headers={"Content-Type": "application/json"},
-            )
-
-            # 处理响应
-            if response.status_code == 200:
-                result = response.json()
-
-                # 检查业务层面的 success 状态
-                if result.get("success") is False:
-                    # 预测服务返回失败
-                    error_info = result.get("error") or {}
-                    error_code = error_info.get("code", "UNKNOWN")
-                    error_message = error_info.get("message") or mlops_message(request, "error.prediction_failed")
-
-                    logger.error(f"预测服务返回失败: serving_id={serving.id}, code={error_code}, message={error_message}")
-                    return Response(
-                        {
-                            "error": error_message,
-                            "error_code": error_code,
-                            "details": error_info.get("details"),
-                        },
-                        status=status.HTTP_400_BAD_REQUEST,
-                    )
-
-                # 预测成功
-                return Response(result)
-            else:
-                error_msg = mlops_message(request, "error.serving_prediction_service_error", status_code=response.status_code)
-                logger.error(f"{error_msg}, serving_id={serving.id}")
-                return Response(
-                    {"error": error_msg, "detail": response.text},
-                    status=map_predict_upstream_status(response.status_code),
-                )
-
-        except requests.exceptions.Timeout:
-            logger.error(f"预测超时: serving_id={serving.id}, url={predict_url}")
+            return predict_batch(self, request, serving, field="data", build_url=build_predict_url, post=requests.post)
+        except requests.exceptions.Timeout as e:
+            self._log_failure("predict_timeout", e, serving.id)
             return Response(
                 {"error": mlops_message(request, "error.serving_prediction_timeout_exceeded", seconds=60)},
                 status=status.HTTP_504_GATEWAY_TIMEOUT,
             )
         except requests.exceptions.ConnectionError as e:
-            logger.error(f"预测连接失败: serving_id={serving.id}, url={predict_url}, error={e}")
+            self._log_failure("predict_connect", e, serving.id)
             return Response(
                 {"error": mlops_message(request, "error.serving_prediction_connection_failed", detail=str(e))},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
         except requests.exceptions.RequestException as e:
-            logger.error(f"预测请求异常: serving_id={serving.id}, error={e}", exc_info=True)
+            self._log_failure("predict_request", e, serving.id)
             return Response(
                 {"error": mlops_message(request, "error.serving_prediction_request_failed", detail=str(e))},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
         except Exception as e:
-            logger.error(f"预测失败: serving_id={serving.id}, error={str(e)}", exc_info=True)
+            self._log_failure("predict", e, serving.id)
             return Response(
                 {"error": mlops_message(request, "error.serving_prediction_failed", detail=str(e))},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
