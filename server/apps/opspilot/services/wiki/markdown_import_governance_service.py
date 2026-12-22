@@ -688,7 +688,6 @@ def _folder_structure_plan(knowledge_base, inspected, options):  # noqa: C901
         root_parent = {"id": target.pk, "key": target.key}
     else:
         root_parent = None
-    path_mappings = {}
     folders = set()
     for document in inspected.documents:
         folder = _folder_path(document)
@@ -808,18 +807,6 @@ def _folder_structure_plan(knowledge_base, inspected, options):  # noqa: C901
         folders,
         key=lambda value: (len(PurePosixPath(value).parts), value.casefold()),
     ):
-        mapped = path_mappings.get(folder)
-        if mapped not in (None, ""):
-            directory = _resolve_existing_directory(
-                knowledge_base,
-                mapped,
-                field=f"path_mappings.{folder}",
-            )
-            anchor = {"id": directory.pk, "key": directory.key}
-            anchors[folder] = anchor
-            directory_bindings[folder] = {"kind": "existing", **anchor}
-            continue
-
         if okf_align_structure:
             parent, remainder = _align_okf_folder_parts(
                 PurePosixPath(folder).parts,
