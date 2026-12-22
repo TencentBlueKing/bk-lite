@@ -109,6 +109,25 @@ import {
 import ScreenTextLinkFields from './screenTextLinkFields';
 
 const GEOMETRY_MIN = 1;
+const geometryFields = [
+  { key: 'x', label: 'opsAnalysis.screen.geometry.x' },
+  { key: 'y', label: 'opsAnalysis.screen.geometry.y' },
+  { key: 'w', label: 'opsAnalysis.screen.geometry.w' },
+  { key: 'h', label: 'opsAnalysis.screen.geometry.h' },
+] as const;
+
+const decorationPresets = {
+  panelFrame: SCREEN_PANEL_FRAME_PRESETS,
+  divider: SCREEN_DIVIDER_PRESETS,
+};
+
+const hasDecorationPresets = (type: ScreenDecorationType) =>
+  type === 'panelFrame' || type === 'divider';
+
+const widgetFrames = [
+  { frame: 'panel', label: 'opsAnalysis.screen.widgetFramePanel', Icon: BorderOuterOutlined },
+  { frame: 'bare', label: 'opsAnalysis.screen.widgetFrameBare', Icon: BorderOutlined },
+] as const;
 
 const palettePreviewStyle = {
   ...getScreenTheme('screen-dark').variables,
@@ -201,11 +220,8 @@ const CompactGeometryGrid: React.FC<{
 }> = ({ item, viewport, onChange }) => {
   const { t } = useTranslation();
 
-  const patch = (
-    patchValue: Partial<Pick<ScreenItem, 'x' | 'y' | 'w' | 'h'>>,
-    editedKey: ScreenGeometryField,
-  ) => {
-    const next = { ...item, ...patchValue };
+  const patch = (editedKey: ScreenGeometryField, value: number) => {
+    const next = { ...item, [editedKey]: value };
     const w = Math.max(GEOMETRY_MIN, Math.min(next.w, viewport.width - next.x));
     const h = Math.max(GEOMETRY_MIN, Math.min(next.h, viewport.height - next.y));
     onChange({
@@ -257,64 +273,23 @@ const CompactGeometryGrid: React.FC<{
       }
     >
       <div className="grid grid-cols-2 gap-2">
-        <label className="flex flex-col gap-1 text-[11px] text-(--color-text-3)">
-          <span>{t('opsAnalysis.screen.geometry.x')}</span>
-          <InputNumber
-            className="w-full text-xs"
-            precision={0}
-            controls={false}
-            prefix={<span className="text-[10px] font-semibold text-(--color-text-3)">X</span>}
-            suffix={<span className="text-[10px] text-(--color-text-3)">px</span>}
-            value={item.x}
-            onChange={(val) => {
-              if (typeof val === 'number') patch({ x: val }, 'x');
-            }}
-          />
-        </label>
-        <label className="flex flex-col gap-1 text-[11px] text-(--color-text-3)">
-          <span>{t('opsAnalysis.screen.geometry.y')}</span>
-          <InputNumber
-            className="w-full text-xs"
-            precision={0}
-            controls={false}
-            prefix={<span className="text-[10px] font-semibold text-(--color-text-3)">Y</span>}
-            suffix={<span className="text-[10px] text-(--color-text-3)">px</span>}
-            value={item.y}
-            onChange={(val) => {
-              if (typeof val === 'number') patch({ y: val }, 'y');
-            }}
-          />
-        </label>
-        <label className="flex flex-col gap-1 text-[11px] text-(--color-text-3)">
-          <span>{t('opsAnalysis.screen.geometry.w')}</span>
-          <InputNumber
-            className="w-full text-xs"
-            precision={0}
-            controls={false}
-            min={GEOMETRY_MIN}
-            prefix={<span className="text-[10px] font-semibold text-(--color-text-3)">W</span>}
-            suffix={<span className="text-[10px] text-(--color-text-3)">px</span>}
-            value={item.w}
-            onChange={(val) => {
-              if (typeof val === 'number') patch({ w: val }, 'w');
-            }}
-          />
-        </label>
-        <label className="flex flex-col gap-1 text-[11px] text-(--color-text-3)">
-          <span>{t('opsAnalysis.screen.geometry.h')}</span>
-          <InputNumber
-            className="w-full text-xs"
-            precision={0}
-            controls={false}
-            min={GEOMETRY_MIN}
-            prefix={<span className="text-[10px] font-semibold text-(--color-text-3)">H</span>}
-            suffix={<span className="text-[10px] text-(--color-text-3)">px</span>}
-            value={item.h}
-            onChange={(val) => {
-              if (typeof val === 'number') patch({ h: val }, 'h');
-            }}
-          />
-        </label>
+        {geometryFields.map(({ key, label }) => (
+          <label key={key} className="flex flex-col gap-1 text-[11px] text-(--color-text-3)">
+            <span>{t(label)}</span>
+            <InputNumber
+              className="w-full text-xs"
+              precision={0}
+              controls={false}
+              min={key === 'w' || key === 'h' ? GEOMETRY_MIN : undefined}
+              prefix={<span className="text-[10px] font-semibold text-(--color-text-3)">{key.toUpperCase()}</span>}
+              suffix={<span className="text-[10px] text-(--color-text-3)">px</span>}
+              value={item[key]}
+              onChange={(val) => {
+                if (typeof val === 'number') patch(key, val);
+              }}
+            />
+          </label>
+        ))}
       </div>
     </InspectorSection>
   );
@@ -604,44 +579,22 @@ export const ScreenElementPalette: React.FC<ScreenElementPaletteProps> = ({
         </div>
       );
     }
-    if (paletteGroup === 'frame') {
+    if (paletteGroup === 'frame' || paletteGroup === 'divider') {
+      const decorationType = paletteGroup === 'frame' ? 'panelFrame' : 'divider';
       return (
         <div className="grid grid-cols-2 gap-2">
-          {SCREEN_PANEL_FRAME_PRESETS.map((preset) => (
+          {decorationPresets[decorationType].map((preset) => (
             <PaletteThumb
-            stagePreviewBackground={stagePreviewBackground}
+              stagePreviewBackground={stagePreviewBackground}
               key={preset}
-              heightClass="h-16"
-              label={t(`opsAnalysis.screen.panelFrame.${preset}`)}
-              dragPayload={{ kind: 'decoration', decorationType: 'panelFrame', preset }}
+              heightClass={decorationType === 'panelFrame' ? 'h-16' : 'h-10'}
+              label={t(`opsAnalysis.screen.${decorationType}.${preset}`)}
+              dragPayload={{ kind: 'decoration', decorationType, preset }}
               onDragStart={beginCatalogDrag}
-            onDragEnd={endCatalogDrag}
-              onClick={() => place(() => onAddDecoration('panelFrame', preset))}
+              onDragEnd={endCatalogDrag}
+              onClick={() => place(() => onAddDecoration(decorationType, preset))}
             >
-              <DecorationSkin item={{ decorationType: 'panelFrame', preset }} />
-            </PaletteThumb>
-          ))}
-        </div>
-      );
-    }
-    if (paletteGroup === 'divider') {
-      return (
-        <div className="grid grid-cols-2 gap-2">
-          {SCREEN_DIVIDER_PRESETS.map((preset) => (
-            <PaletteThumb
-            stagePreviewBackground={stagePreviewBackground}
-              key={preset}
-              heightClass="h-10"
-              label={t(`opsAnalysis.screen.divider.${preset}`)}
-              dragPayload={{ kind: 'decoration', decorationType: 'divider', preset }}
-              onDragStart={beginCatalogDrag}
-            onDragEnd={endCatalogDrag}
-              onClick={() => place(() => onAddDecoration('divider', preset))}
-            >
-              <DecorationSkin
-                item={{ decorationType: 'divider', preset }}
-                preview
-              />
+              <DecorationSkin item={{ decorationType, preset }} preview={decorationType === 'divider'} />
             </PaletteThumb>
           ))}
         </div>
@@ -1801,30 +1754,21 @@ export const ScreenStyleInspector: React.FC<ScreenStyleInspectorProps> = ({
           icon={<BlockOutlined />}
         >
           <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => patchAppearance({ ...appearance, frame: 'panel' })}
-              className={`flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-lg border p-2.5 text-xs transition-all ${
-                appearance.frame !== 'bare'
-                  ? 'border-(--color-primary) bg-(--color-primary)/10 font-semibold text-(--color-primary)'
-                  : 'border-(--color-border-1) bg-(--color-bg-1) text-(--color-text-2) hover:border-(--color-border-2)'
-              }`}
-            >
-              <BorderOuterOutlined className="text-base" />
-              <span>{t('opsAnalysis.screen.widgetFramePanel')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => patchAppearance({ ...appearance, frame: 'bare' })}
-              className={`flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-lg border p-2.5 text-xs transition-all ${
-                appearance.frame === 'bare'
-                  ? 'border-(--color-primary) bg-(--color-primary)/10 font-semibold text-(--color-primary)'
-                  : 'border-(--color-border-1) bg-(--color-bg-1) text-(--color-text-2) hover:border-(--color-border-2)'
-              }`}
-            >
-              <BorderOutlined className="text-base" />
-              <span>{t('opsAnalysis.screen.widgetFrameBare')}</span>
-            </button>
+            {widgetFrames.map(({ frame, label, Icon }) => (
+              <button
+                key={frame}
+                type="button"
+                onClick={() => patchAppearance({ ...appearance, frame })}
+                className={`flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-lg border p-2.5 text-xs transition-all ${
+                  appearance.frame === frame
+                    ? 'border-(--color-primary) bg-(--color-primary)/10 font-semibold text-(--color-primary)'
+                    : 'border-(--color-border-1) bg-(--color-bg-1) text-(--color-text-2) hover:border-(--color-border-2)'
+                }`}
+              >
+                <Icon className="text-base" />
+                <span>{t(label)}</span>
+              </button>
+            ))}
           </div>
         </InspectorSection>
 
@@ -2062,7 +2006,7 @@ export const ScreenStyleInspector: React.FC<ScreenStyleInspectorProps> = ({
             }
             badge={`${t('opsAnalysis.screen.elementPanelFrame')} · ${item.preset}`}
             extra={
-              item.decorationType === 'panelFrame' || item.decorationType === 'divider' ? (
+              hasDecorationPresets(item.decorationType) ? (
                 <Button
                   size="small"
                   type="link"
@@ -2074,13 +2018,16 @@ export const ScreenStyleInspector: React.FC<ScreenStyleInspectorProps> = ({
               ) : null
             }
           />
-          {changingDecoPreset && item.decorationType === 'panelFrame' && (
+          {changingDecoPreset && hasDecorationPresets(item.decorationType) && (
             <InspectorSection
               title={t('opsAnalysis.screen.changePreset')}
               icon={<PictureOutlined />}
             >
-              <div className="grid grid-cols-3 gap-1.5">
-                {SCREEN_PANEL_FRAME_PRESETS.map((preset) => {
+              <div className={item.decorationType === 'panelFrame'
+                ? 'grid grid-cols-3 gap-1.5'
+                : 'grid grid-cols-2 gap-1.5'
+              }>
+                {decorationPresets[item.decorationType].map((preset) => {
                   const isCur = item.preset === preset;
                   return (
                     <button
@@ -2094,47 +2041,16 @@ export const ScreenStyleInspector: React.FC<ScreenStyleInspectorProps> = ({
                       }`}
                     >
                       <div
-                        className="h-10 w-full overflow-hidden rounded-[2px]"
+                        className={item.decorationType === 'panelFrame'
+                          ? 'h-10 w-full overflow-hidden rounded-[2px]'
+                          : 'flex h-8 w-full items-center justify-center overflow-hidden rounded-[2px] px-1'
+                        }
                         style={{ backgroundColor: stagePreviewBackground }}
                       >
-                        <DecorationSkin item={{ decorationType: 'panelFrame', preset }} preview />
+                        <DecorationSkin item={{ decorationType: item.decorationType, preset }} preview />
                       </div>
                       <span className={`mt-1 truncate text-[10px] ${isCur ? 'font-medium text-(--color-primary)' : 'text-(--color-text-2)'}`}>
-                        {t(`opsAnalysis.screen.panelFrame.${preset}`)}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </InspectorSection>
-          )}
-          {changingDecoPreset && item.decorationType === 'divider' && (
-            <InspectorSection
-              title={t('opsAnalysis.screen.changePreset')}
-              icon={<PictureOutlined />}
-            >
-              <div className="grid grid-cols-2 gap-1.5">
-                {SCREEN_DIVIDER_PRESETS.map((preset) => {
-                  const isCur = item.preset === preset;
-                  return (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => onChange({ ...item, preset })}
-                      className={`flex cursor-pointer flex-col items-center overflow-hidden rounded border p-1 text-center transition-all ${
-                        isCur
-                          ? 'border-(--color-primary) bg-(--color-primary)/10 ring-1 ring-(--color-primary)'
-                          : 'border-(--color-border-1) bg-(--color-bg-1) hover:border-(--color-border-2)'
-                      }`}
-                    >
-                      <div
-                        className="flex h-8 w-full items-center justify-center overflow-hidden rounded-[2px] px-1"
-                        style={{ backgroundColor: stagePreviewBackground }}
-                      >
-                        <DecorationSkin item={{ decorationType: 'divider', preset }} preview />
-                      </div>
-                      <span className={`mt-1 truncate text-[10px] ${isCur ? 'font-medium text-(--color-primary)' : 'text-(--color-text-2)'}`}>
-                        {t(`opsAnalysis.screen.divider.${preset}`)}
+                        {t(`opsAnalysis.screen.${item.decorationType}.${preset}`)}
                       </span>
                     </button>
                   );

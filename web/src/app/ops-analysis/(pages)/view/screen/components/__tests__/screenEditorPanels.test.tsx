@@ -312,6 +312,20 @@ describe('ScreenStyleInspector for Widgets', () => {
     expect(screen.queryByText('dashboard.singleStyleAlign')).toBeNull();
   });
 
+  it.each([
+    ['x', 1900, { x: 1900, w: 20 }],
+    ['y', 1050, { y: 1050, h: 30 }],
+    ['w', 1920, { x: 100, w: 1820 }],
+    ['h', 1080, { y: 200, h: 880 }],
+  ] as const)('constrains %s to the stage and preserves the edited history key', (key, value, expected) => {
+    const item = { ...createScreenWidgetItem('line', []), x: 100, y: 200, w: 400, h: 300 };
+    const onChange = vi.fn();
+    render(<ScreenStyleInspector item={item} viewport={defaultViewport} onChange={onChange} />);
+    const label = screen.getByText(`opsAnalysis.screen.geometry.${key}`).closest('label');
+    fireEvent.change(label!.querySelector('input')!, { target: { value: String(value) } });
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining(expected), key);
+  });
+
   it('supports horizontal centering shortcut', () => {
     const widget = {
       ...createScreenWidgetItem('single', []),
