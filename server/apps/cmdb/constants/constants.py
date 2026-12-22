@@ -4,6 +4,9 @@ from enum import Enum
 
 from apps.cmdb.utils.time_util import parse_cmdb_time
 
+# 旧版运营分析仍从这里读取限额，数值由 RPC 契约维护。
+from apps.rpc.topology_limits import NETWORK_STATUS_TOPOLOGY_DEFAULT_NODES, NETWORK_STATUS_TOPOLOGY_MAX_NODES  # noqa: F401
+
 
 class BaseEnum(str, Enum):
     """

@@ -25,3 +25,13 @@ def test_builtin_model_id_does_not_default_unknown_to_host():
     assert builtin_model_id("Host") == "host"
     assert builtin_model_id("Weblogic") is None
     assert builtin_model_id("") is None
+
+
+def test_topology_limits_remain_importable_by_older_operation_analysis():
+    from apps.cmdb.constants.constants import NETWORK_STATUS_TOPOLOGY_DEFAULT_NODES, NETWORK_STATUS_TOPOLOGY_MAX_NODES
+    from apps.monitor.services.display_metric_snapshot import DISPLAY_METRICS_INSTANCE_CAP
+    from apps.rpc import topology_limits
+
+    assert NETWORK_STATUS_TOPOLOGY_DEFAULT_NODES == topology_limits.NETWORK_STATUS_TOPOLOGY_DEFAULT_NODES == 100
+    assert NETWORK_STATUS_TOPOLOGY_MAX_NODES == topology_limits.NETWORK_STATUS_TOPOLOGY_MAX_NODES == 200
+    assert DISPLAY_METRICS_INSTANCE_CAP == topology_limits.DISPLAY_METRICS_INSTANCE_CAP == 50
