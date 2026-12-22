@@ -3903,6 +3903,13 @@
       "template": "max(docker_n_containers_stopped{__$labels__})"
     },
     {
+      "id": "dashboard:v1:79849e8e",
+      "object_names": [
+        "Process"
+      ],
+      "template": "((floor((((avg(clamp_max(net_response_result_code_value{instance_type=\"process\", collect_type=\"http\", config_type=\"process\", __$labels__}, 1) == bool 0) by (instance_id, process_name)) or (avg(clamp_max(net_response_result_code_value{instance_type=\"process\", collect_type=\"http\", config_type=\"windows_wmi\", __$labels__}, 1) == bool 0) by (instance_id, process_name)) or (avg(clamp_max(net_response_result_code_value{instance_type=\"process\", collect_type=\"http\", config_type=\"net_response\", __$labels__}, 1) == bool 0) by (instance_id, process_name)) or (avg(clamp_max(net_response_result_code{instance_type=\"process\", collect_type=\"host\", __$labels__}, 1) == bool 0) by (instance_id, process_name))) or process_port_alive{instance_type=\"process\", __$labels__})) + ceil((((avg(clamp_max(net_response_result_code_value{instance_type=\"process\", collect_type=\"http\", config_type=\"process\", __$labels__}, 1) == bool 0) by (instance_id, process_name)) or (avg(clamp_max(net_response_result_code_value{instance_type=\"process\", collect_type=\"http\", config_type=\"windows_wmi\", __$labels__}, 1) == bool 0) by (instance_id, process_name)) or (avg(clamp_max(net_response_result_code_value{instance_type=\"process\", collect_type=\"http\", config_type=\"net_response\", __$labels__}, 1) == bool 0) by (instance_id, process_name)) or (avg(clamp_max(net_response_result_code{instance_type=\"process\", collect_type=\"host\", __$labels__}, 1) == bool 0) by (instance_id, process_name))) or process_port_alive{instance_type=\"process\", __$labels__}))) / 2)"
+    },
+    {
       "id": "dashboard:v1:799bc026",
       "object_names": [
         "Tomcat"
@@ -4233,13 +4240,6 @@
         "K3SCluster"
       ],
       "template": "count(prometheus_remote_write_kube_daemonset_status_number_unavailable{instance_type=\"k3s\",__$labels__} > 0)"
-    },
-    {
-      "id": "dashboard:v1:83cd9c88",
-      "object_names": [
-        "Process"
-      ],
-      "template": "((floor((((avg(clamp_max(net_response_result_code_value{instance_type=\"process\", collect_type=\"http\", __$labels__}, 1) == bool 0) by (instance_id, process_name)) or (avg(clamp_max(net_response_result_code{instance_type=\"process\", collect_type=\"host\", __$labels__}, 1) == bool 0) by (instance_id, process_name))) or process_port_alive{instance_type=\"process\", __$labels__})) + ceil((((avg(clamp_max(net_response_result_code_value{instance_type=\"process\", collect_type=\"http\", __$labels__}, 1) == bool 0) by (instance_id, process_name)) or (avg(clamp_max(net_response_result_code{instance_type=\"process\", collect_type=\"host\", __$labels__}, 1) == bool 0) by (instance_id, process_name))) or process_port_alive{instance_type=\"process\", __$labels__}))) / 2)"
     },
     {
       "id": "dashboard:v1:83e89d25",

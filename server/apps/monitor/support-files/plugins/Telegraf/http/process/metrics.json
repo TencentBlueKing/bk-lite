@@ -238,7 +238,7 @@
     {
       "metric_group": "Status",
       "name": "process_port_alive",
-      "query": "((floor(((avg(clamp_max(net_response_result_code_value{instance_type=\"process\", collect_type=\"http\", __$labels__}, 1) == bool 0) by (instance_id, process_name)) or process_port_alive{instance_type=\"process\", __$labels__})) + ceil(((avg(clamp_max(net_response_result_code_value{instance_type=\"process\", collect_type=\"http\", __$labels__}, 1) == bool 0) by (instance_id, process_name)) or process_port_alive{instance_type=\"process\", __$labels__}))) / 2)",
+      "query": "((floor(((avg(clamp_max(net_response_result_code_value{instance_type=\"process\", collect_type=\"http\", config_type=\"process\", __$labels__}, 1) == bool 0) by (instance_id, process_name)) or process_port_alive{instance_type=\"process\", __$labels__})) + ceil(((avg(clamp_max(net_response_result_code_value{instance_type=\"process\", collect_type=\"http\", config_type=\"process\", __$labels__}, 1) == bool 0) by (instance_id, process_name)) or process_port_alive{instance_type=\"process\", __$labels__}))) / 2)",
       "display_name": "Port Liveness",
       "data_type": "Enum",
       "unit": "[{\"name\":\"失活\",\"id\":0,\"color\":\"#ff4d4f\"},{\"name\":\"部分失活\",\"id\":0.5,\"color\":\"#faad14\"},{\"name\":\"存活\",\"id\":1,\"color\":\"#1ac44a\"}]",

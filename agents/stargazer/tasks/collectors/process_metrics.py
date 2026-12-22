@@ -408,7 +408,6 @@ def process_result_to_prometheus(
             continue
         port_labels = {
             **{key: value for key, value in base_labels.items() if key != "pattern"},
-            "config_type": "net_response",
             "port": port,
         }
         result_code = int(item.get("result_code") if item.get("result_code") is not None else 2)
