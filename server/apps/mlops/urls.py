@@ -51,196 +51,72 @@ from apps.mlops.views.timeseries_predict import (
 
 router = routers.DefaultRouter()
 
-# 异常检测
-router.register(
-    r"anomaly_detection_algorithm_configs",
-    AnomalyDetectionAlgorithmConfigViewSet,
-    basename="anomaly_detection_algorithm_configs",
-)
-router.register(
-    r"anomaly_detection_datasets",
-    AnomalyDetectionDatasetViewSet,
-    basename="anomaly_detection_datasets",
-)
-router.register(
-    r"anomaly_detection_train_data",
-    AnomalyDetectionTrainDataViewSet,
-    basename="anomaly_detection_train_data",
-)
-router.register(
-    r"anomaly_detection_train_jobs",
-    AnomalyDetectionTrainJobViewSet,
-    basename="anomaly_detection_train_jobs",
-)
-router.register(
-    r"anomaly_detection_dataset_releases",
-    AnomalyDetectionDatasetReleaseViewSet,
-    basename="anomaly_detection_dataset_releases",
-)
-router.register(
-    r"anomaly_detection_servings",
-    AnomalyDetectionServingViewSet,
-    basename="anomaly_detection_servings",
+
+def _register(prefix, **resources):
+    """按各算法现有的 API 根目录顺序注册。路径同时作为反向解析的 basename。"""
+    for resource, viewset in resources.items():
+        name = f"{prefix}_{resource}"
+        router.register(name, viewset, basename=name)
+
+
+_register(
+    "anomaly_detection",
+    algorithm_configs=AnomalyDetectionAlgorithmConfigViewSet,
+    datasets=AnomalyDetectionDatasetViewSet,
+    train_data=AnomalyDetectionTrainDataViewSet,
+    train_jobs=AnomalyDetectionTrainJobViewSet,
+    dataset_releases=AnomalyDetectionDatasetReleaseViewSet,
+    servings=AnomalyDetectionServingViewSet,
 )
 
-# 时间序列预测
-router.register(
-    r"timeseries_predict_algorithm_configs",
-    TimeSeriesPredictAlgorithmConfigViewSet,
-    basename="timeseries_predict_algorithm_configs",
-)
-router.register(
-    r"timeseries_predict_datasets",
-    TimeSeriesPredictDatasetViewSet,
-    basename="timeseries_predict_datasets",
-)
-router.register(
-    r"timeseries_predict_train_data",
-    TimeSeriesPredictTrainDataViewSet,
-    basename="timeseries_predict_train_data",
-)
-router.register(
-    r"timeseries_predict_train_jobs",
-    TimeSeriesPredictTrainJobViewSet,
-    basename="timeseries_predict_train_jobs",
-)
-router.register(
-    r"timeseries_predict_servings",
-    TimeSeriesPredictServingViewSet,
-    basename="timeseries_predict_servings",
-)
-router.register(
-    r"timeseries_predict_dataset_releases",
-    TimeSeriesPredictDatasetReleaseViewSet,
-    basename="timeseries_predict_dataset_releases",
+_register(
+    "timeseries_predict",
+    algorithm_configs=TimeSeriesPredictAlgorithmConfigViewSet,
+    datasets=TimeSeriesPredictDatasetViewSet,
+    train_data=TimeSeriesPredictTrainDataViewSet,
+    train_jobs=TimeSeriesPredictTrainJobViewSet,
+    servings=TimeSeriesPredictServingViewSet,
+    dataset_releases=TimeSeriesPredictDatasetReleaseViewSet,
 )
 
-# 分类任务
-router.register(
-    r"classification_algorithm_configs",
-    ClassificationAlgorithmConfigViewSet,
-    basename="classification_algorithm_configs",
-)
-router.register(
-    r"classification_datasets",
-    ClassificationDatasetViewSet,
-    basename="classification_datasets",
-)
-router.register(
-    r"classification_train_data",
-    ClassificationTrainDataViewSet,
-    basename="classification_train_data",
-)
-router.register(
-    r"classification_train_jobs",
-    ClassificationTrainJobViewSet,
-    basename="classification_train_jobs",
-)
-router.register(
-    r"classification_dataset_releases",
-    ClassificationDatasetReleaseViewSet,
-    basename="classification_dataset_releases",
-)
-router.register(
-    r"classification_servings",
-    ClassificationServingViewSet,
-    basename="classification_servings",
+_register(
+    "classification",
+    algorithm_configs=ClassificationAlgorithmConfigViewSet,
+    datasets=ClassificationDatasetViewSet,
+    train_data=ClassificationTrainDataViewSet,
+    train_jobs=ClassificationTrainJobViewSet,
+    dataset_releases=ClassificationDatasetReleaseViewSet,
+    servings=ClassificationServingViewSet,
 )
 
-# 图片分类任务
-router.register(
-    r"image_classification_algorithm_configs",
-    ImageClassificationAlgorithmConfigViewSet,
-    basename="image_classification_algorithm_configs",
-)
-router.register(
-    r"image_classification_datasets",
-    ImageClassificationDatasetViewSet,
-    basename="image_classification_datasets",
-)
-router.register(
-    r"image_classification_train_data",
-    ImageClassificationTrainDataViewSet,
-    basename="image_classification_train_data",
-)
-router.register(
-    r"image_classification_dataset_releases",
-    ImageClassificationDatasetReleaseViewSet,
-    basename="image_classification_dataset_releases",
-)
-router.register(
-    r"image_classification_train_jobs",
-    ImageClassificationTrainJobViewSet,
-    basename="image_classification_train_jobs",
-)
-router.register(
-    r"image_classification_servings",
-    ImageClassificationServingViewSet,
-    basename="image_classification_servings",
+_register(
+    "image_classification",
+    algorithm_configs=ImageClassificationAlgorithmConfigViewSet,
+    datasets=ImageClassificationDatasetViewSet,
+    train_data=ImageClassificationTrainDataViewSet,
+    dataset_releases=ImageClassificationDatasetReleaseViewSet,
+    train_jobs=ImageClassificationTrainJobViewSet,
+    servings=ImageClassificationServingViewSet,
 )
 
-# 目标检测
-router.register(
-    r"object_detection_algorithm_configs",
-    ObjectDetectionAlgorithmConfigViewSet,
-    basename="object_detection_algorithm_configs",
-)
-router.register(
-    r"object_detection_datasets",
-    ObjectDetectionDatasetViewSet,
-    basename="object_detection_datasets",
-)
-router.register(
-    r"object_detection_train_data",
-    ObjectDetectionTrainDataViewSet,
-    basename="object_detection_train_data",
-)
-router.register(
-    r"object_detection_dataset_releases",
-    ObjectDetectionDatasetReleaseViewSet,
-    basename="object_detection_dataset_releases",
-)
-router.register(
-    r"object_detection_train_jobs",
-    ObjectDetectionTrainJobViewSet,
-    basename="object_detection_train_jobs",
-)
-router.register(
-    r"object_detection_servings",
-    ObjectDetectionServingViewSet,
-    basename="object_detection_servings",
+_register(
+    "object_detection",
+    algorithm_configs=ObjectDetectionAlgorithmConfigViewSet,
+    datasets=ObjectDetectionDatasetViewSet,
+    train_data=ObjectDetectionTrainDataViewSet,
+    dataset_releases=ObjectDetectionDatasetReleaseViewSet,
+    train_jobs=ObjectDetectionTrainJobViewSet,
+    servings=ObjectDetectionServingViewSet,
 )
 
-# 日志聚类
-router.register(
-    r"log_clustering_algorithm_configs",
-    LogClusteringAlgorithmConfigViewSet,
-    basename="log_clustering_algorithm_configs",
-)
-router.register(
-    r"log_clustering_datasets",
-    LogClusteringDatasetViewSet,
-    basename="log_clustering_datasets",
-)
-router.register(
-    r"log_clustering_train_data",
-    LogClusteringTrainDataViewSet,
-    basename="log_clustering_train_data",
-)
-router.register(
-    r"log_clustering_train_jobs",
-    LogClusteringTrainJobViewSet,
-    basename="log_clustering_train_jobs",
-)
-router.register(
-    r"log_clustering_dataset_releases",
-    LogClusteringDatasetReleaseViewSet,
-    basename="log_clustering_dataset_releases",
-)
-router.register(
-    r"log_clustering_servings",
-    LogClusteringServingViewSet,
-    basename="log_clustering_servings",
+_register(
+    "log_clustering",
+    algorithm_configs=LogClusteringAlgorithmConfigViewSet,
+    datasets=LogClusteringDatasetViewSet,
+    train_data=LogClusteringTrainDataViewSet,
+    train_jobs=LogClusteringTrainJobViewSet,
+    dataset_releases=LogClusteringDatasetReleaseViewSet,
+    servings=LogClusteringServingViewSet,
 )
 
 urlpatterns = router.urls
