@@ -11,7 +11,7 @@ import {
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import FilterToolbar from '@/components/filter-toolbar';
-import RefreshIconButton from '@/app/alarm/components/refresh-icon-button';
+import RefreshIconButton from '@/components/refresh-icon-button';
 import SearchActionBar from '@/components/search-action-bar';
 import SearchCombination from '@/components/search-combination';
 import SearchCombinationToolbar from '@/components/search-combination-toolbar';

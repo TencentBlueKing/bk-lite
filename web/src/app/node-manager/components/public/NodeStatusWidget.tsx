@@ -1,11 +1,9 @@
 'use client';
 
+import { RefreshAction } from '@/components/refresh-icon-button';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, Spin, Table, Tag, Tooltip } from 'antd';
-import {
-  DesktopOutlined,
-  ReloadOutlined,
-} from '@ant-design/icons';
+import { DesktopOutlined } from '@ant-design/icons';
 import CompactEmptyState from '@/components/compact-empty-state';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import { useTranslation } from '@/utils/i18n';
@@ -355,13 +353,12 @@ const NodeStatusWidget = ({ nodeId }: NodeStatusWidgetProps) => {
           </div>
 
           <div className="flex items-center gap-2">
-            <Tooltip title={t('common.refresh')}>
-              <Button
-                size="small"
-                icon={<ReloadOutlined spin={loading} />}
-                onClick={() => setReloadKey((current) => current + 1)}
-              />
-            </Tooltip>
+            <RefreshAction
+              label={t('common.refresh')}
+              size="small"
+              loading={loading}
+              onClick={() => setReloadKey((current) => current + 1)}
+            />
           </div>
         </div>
       </div>

@@ -1,5 +1,6 @@
 'use client';
 
+import { RefreshAction } from '@/components/refresh-icon-button';
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, Dropdown, Tag, Tooltip } from 'antd';
 import type { MenuProps } from 'antd';
@@ -389,16 +390,16 @@ const AssetListToolbar: React.FC<AssetListToolbarProps> = ({
               {renderAdvanced(collapsed.has('advanced'))}
             </Tooltip>
             {!collapsed.has('saved') && <SavedFiltersMenu items={savedItems} />}
-            <Tooltip title={t('common.refresh')} trigger={['hover', 'focus']}>
-              <Button
-                type="text"
-                className="size-7! shrink-0"
-                aria-label={t('common.refresh')}
-                icon={<ReloadOutlined spin={loading} />}
-                disabled={loading}
-                onClick={onRefresh}
-              />
-            </Tooltip>
+            <RefreshAction
+              label={t('common.refresh')}
+              trigger={['hover', 'focus']}
+              type="text"
+              className="size-7! shrink-0"
+              aria-label={t('common.refresh')}
+              loading={loading}
+              disabled={loading}
+              onClick={onRefresh}
+            />
           </div>
           <div ref={fit.buttonsRef} className="flex shrink-0 items-center gap-2 @max-[1200px]/asset-toolbar:gap-1.5">
             {!collapsed.has('transfer') && (
