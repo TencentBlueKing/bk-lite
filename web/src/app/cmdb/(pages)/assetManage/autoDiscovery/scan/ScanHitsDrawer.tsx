@@ -26,6 +26,7 @@ import PermissionWrapper from '@/components/permission';
 import { useOidApi, usePortFingerprintApi, useScanApi } from '@/app/cmdb/api';
 import { getNetworkDeviceOptions } from '@/app/cmdb/constants/professCollection';
 import { useTranslation } from '@/utils/i18n';
+import { buildHitColumns } from './scanHitColumns';
 import { isScanExecutionBusy } from './scanExecutionStatus';
 import { SCAN_FAMILIES } from './ScanTaskDrawer';
 import ScanDeviceTypePicker from './ScanDeviceTypePicker';
@@ -36,7 +37,6 @@ import {
   DEFAULT_SCAN_MANAGED_FILTER,
   EMPTY_SOID_KEY,
   GROUP_PAGE_SIZE,
-  HIT_FETCH_SIZE,
   SCAN_CONFIDENCE_LEVELS,
   SCAN_MANAGED_FILTERS,
   SCAN_PERMISSION_PATH,
@@ -45,21 +45,15 @@ import {
   TERMINAL_STATUSES,
   countHitsByConfidence,
   countHitsByManaged,
-  displayValue,
   filterHitsByConfidence,
   filterHitsByManaged,
   groupDbUnmatchedByFamily,
   groupNetworkUnmatchedBySoid,
   hitHasCmdbInstance,
   hitHasCollectCredential,
-  hitIsCmdbManaged,
-  hitIsMonitorManaged,
-  hitSoid,
   isLinkMonitorFamilyTab,
-  isScanMiddlewareType,
   oidLibraryUrl,
   portLibraryUrl,
-  snapshotText,
   sortedMatchedFamilies,
   type ScanConfidenceLevel,
   type ScanExecutionSummary,
@@ -312,12 +306,6 @@ const ScanHitsDrawer: React.FC<ScanHitsDrawerProps> = ({ open, execution, onClos
     setDbGroupPage(1);
   };
 
-  const confidenceLabel = (level: ScanConfidenceLevel) => {
-    if (level === 'high') return t('Scan.confidenceHigh');
-    if (level === 'medium') return t('Scan.confidenceMedium');
-    return t('Scan.confidenceLow');
-  };
-
   const managedLabel = (key: ScanManagedFilter) => {
     if (key === 'cmdb_managed') return t('Scan.cmdbManaged');
     if (key === 'cmdb_unmanaged') return t('Scan.cmdbUnmanaged');
@@ -325,34 +313,9 @@ const ScanHitsDrawer: React.FC<ScanHitsDrawerProps> = ({ open, execution, onClos
     return t('Scan.monitorUnmanaged');
   };
 
-  const renderManagedFlag = (managed: boolean) => (
-    <Tag
-      className={`!m-0 !rounded !border-0 !px-1.5 !text-xs ${
-        managed
-          ? '!bg-[color-mix(in_srgb,var(--color-success)_14%,transparent)] !text-[var(--color-success)]'
-          : '!bg-[var(--color-fill-2)] !text-[var(--color-text-3)]'
-      }`}
-    >
-      {managed ? t('Scan.managed') : t('Scan.unmanaged')}
-    </Tag>
-  );
-
-  const managedColumns = useMemo(
-    () => [
-      {
-        title: t('Scan.cmdbManagedCol'),
-        key: 'cmdb_managed',
-        width: 96,
-        render: (_: unknown, record: ScanHitItem) => renderManagedFlag(hitIsCmdbManaged(record)),
-      },
-      {
-        title: t('Scan.monitorManagedCol'),
-        key: 'monitor_managed',
-        width: 96,
-        render: (_: unknown, record: ScanHitItem) => renderManagedFlag(hitIsMonitorManaged(record)),
-      },
-    ],
-    [t]
+  const { confidenceLabels, matchedColumns, networkUnmatchedColumns, dbUnmatchedColumns } = useMemo(
+    () => buildHitColumns(t, familyTab, familyLabel),
+    [t, familyTab, familyLabel]
   );
 
   const renderManagedFilterBar = (counts: ReturnType<typeof countHitsByManaged>) => (
@@ -604,256 +567,6 @@ const ScanHitsDrawer: React.FC<ScanHitsDrawerProps> = ({ open, execution, onClos
     }
   };
 
-  const renderHost = (_: unknown, record: ScanHitItem) => (
-    <span className="font-mono font-medium text-[var(--color-text-1)]">{record.host || '--'}</span>
-  );
-
-  const renderCredential = (_: unknown, record: ScanHitItem) => {
-    const label = record.credential_label || record.credential_id;
-    if (!label) return '--';
-    return (
-      <Tag className="!m-0 !rounded !border-[var(--color-border-2)] !bg-[var(--color-fill-1)] !px-1.5 !text-xs !text-[var(--color-text-2)]">
-        {label}
-      </Tag>
-    );
-  };
-
-  const matchedColumns = useMemo(() => {
-    const hostCol = { title: t('Scan.host'), dataIndex: 'host', key: 'host', render: renderHost };
-    const confidenceCol = {
-      title: t('Scan.confidence'),
-      key: 'confidence',
-      render: (_: unknown, record: ScanHitItem) => {
-        const value = String(record.confidence || 'low');
-        const label =
-          value === 'high' ? t('Scan.confidenceHigh') : value === 'medium' ? t('Scan.confidenceMedium') : t('Scan.confidenceLow');
-        return (
-          <Tag className="!m-0 !rounded !border-[var(--color-border-2)] !bg-[var(--color-fill-1)] !px-1.5 !text-xs !text-[var(--color-text-2)]">
-            {label}
-          </Tag>
-        );
-      },
-    };
-    const credentialCol = {
-      title: t('Scan.credential'),
-      key: 'credential',
-      render: renderCredential,
-    };
-    if (familyTab === 'host') {
-      return [
-        hostCol,
-        {
-          title: t('Scan.hostname'),
-          key: 'hostname',
-          render: (_: unknown, record: ScanHitItem) => snapshotText(record, ['hostname']),
-        },
-        {
-          title: t('Scan.osType'),
-          key: 'osType',
-          render: (_: unknown, record: ScanHitItem) => snapshotText(record, ['os_type']),
-        },
-        {
-          title: t('Scan.osName'),
-          key: 'osName',
-          render: (_: unknown, record: ScanHitItem) => snapshotText(record, ['os_name']),
-        },
-        {
-          title: t('Scan.osVersion'),
-          key: 'osVersion',
-          render: (_: unknown, record: ScanHitItem) => snapshotText(record, ['os_version']),
-        },
-        confidenceCol,
-        ...managedColumns,
-        credentialCol,
-      ];
-    }
-    if (familyTab === 'physcial_server') {
-      return [
-        hostCol,
-        {
-          title: t('Scan.serialNumber'),
-          key: 'serial',
-          render: (_: unknown, record: ScanHitItem) => snapshotText(record, ['serial_number']),
-        },
-        {
-          title: t('Scan.uuid'),
-          key: 'uuid',
-          render: (_: unknown, record: ScanHitItem) => snapshotText(record, ['uuid']),
-        },
-        {
-          title: t('Scan.model'),
-          dataIndex: 'cmdb_model_id',
-          key: 'cmdb_model_id',
-          render: (value: string) => value || '--',
-        },
-        confidenceCol,
-        ...managedColumns,
-        credentialCol,
-      ];
-    }
-    if (familyTab === 'network') {
-      return [
-        hostCol,
-        {
-          title: t('Scan.sysname'),
-          key: 'sysname',
-          render: (_: unknown, record: ScanHitItem) => snapshotText(record, ['sysname', 'inst_name']),
-        },
-        {
-          title: t('Scan.deviceType'),
-          key: 'deviceType',
-          render: (_: unknown, record: ScanHitItem) => (
-            <Tag className="!m-0 !rounded !border-0 !bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] !px-1.5 !text-xs !text-[var(--color-primary)]">
-              {record.cmdb_model_id || snapshotText(record, ['device_type'])}
-            </Tag>
-          ),
-        },
-        {
-          title: t('Scan.brand'),
-          key: 'brand',
-          render: (_: unknown, record: ScanHitItem) => snapshotText(record, ['brand']),
-        },
-        {
-          title: t('Scan.modelName'),
-          key: 'modelName',
-          render: (_: unknown, record: ScanHitItem) => snapshotText(record, ['model']),
-        },
-        {
-          title: t('Scan.soid'),
-          key: 'soid',
-          render: (_: unknown, record: ScanHitItem) => {
-            const val = hitSoid(record);
-            return val ? <span className="font-mono text-xs text-[var(--color-text-2)]">{val}</span> : '--';
-          },
-        },
-        confidenceCol,
-        ...managedColumns,
-        credentialCol,
-      ];
-    }
-    if (familyTab === 'middleware' || isScanMiddlewareType(familyTab)) {
-      return [
-        hostCol,
-        {
-          title: t('Scan.port'),
-          key: 'port',
-          render: (_: unknown, record: ScanHitItem) => displayValue(record.port || record.snapshot?.port),
-        },
-        {
-          title: t('Scan.version'),
-          key: 'version',
-          render: (_: unknown, record: ScanHitItem) => snapshotText(record, ['version']),
-        },
-        {
-          title: t('Scan.model'),
-          dataIndex: 'cmdb_model_id',
-          key: 'cmdb_model_id',
-          render: (value: string) => value || '--',
-        },
-        {
-          title: t('Scan.middlewarePath'),
-          key: 'middlewarePath',
-          render: (_: unknown, record: ScanHitItem) =>
-            snapshotText(record, ['conf_path', 'config_path', 'install_path', 'bin_path', 'nginx_path']),
-        },
-        confidenceCol,
-        ...managedColumns,
-        credentialCol,
-      ];
-    }
-    return [
-      hostCol,
-      {
-        title: t('Scan.port'),
-        key: 'port',
-        render: (_: unknown, record: ScanHitItem) => displayValue(record.port || record.snapshot?.port),
-      },
-      {
-        title: t('Scan.version'),
-        key: 'version',
-        render: (_: unknown, record: ScanHitItem) => snapshotText(record, ['version', 'db_version']),
-      },
-      {
-        title: t('Scan.model'),
-        dataIndex: 'cmdb_model_id',
-        key: 'cmdb_model_id',
-        render: (value: string) => value || '--',
-      },
-      confidenceCol,
-      ...managedColumns,
-      credentialCol,
-    ];
-  }, [familyTab, managedColumns, t]);
-
-  const networkUnmatchedColumns = [
-    { title: t('Scan.host'), dataIndex: 'host', key: 'host', render: renderHost },
-    {
-      title: t('Scan.sysname'),
-      key: 'sysname',
-      render: (_: unknown, record: ScanHitItem) => snapshotText(record, ['sysname', 'inst_name']),
-    },
-    {
-      title: t('Scan.soid'),
-      key: 'soid',
-      render: (_: unknown, record: ScanHitItem) => {
-        const val = hitSoid(record);
-        return val ? <span className="font-mono text-xs text-[var(--color-text-2)]">{val}</span> : '--';
-      },
-    },
-    {
-      title: t('Scan.credential'),
-      key: 'credential',
-      render: renderCredential,
-    },
-    ...managedColumns,
-    {
-      title: t('Scan.unmatchReason'),
-      key: 'reason',
-      render: (_: unknown, record: ScanHitItem) => {
-        const isEmpty = record.unmatch_reason === 'empty_soid';
-        return (
-          <Tag
-            className={`!m-0 !rounded !border-0 !px-1.5 !text-xs ${
-              isEmpty
-                ? '!bg-[var(--color-fill-2)] !text-[var(--color-text-3)]'
-                : '!bg-[color-mix(in_srgb,var(--color-warning)_14%,transparent)] !text-[var(--color-warning)]'
-            }`}
-          >
-            {isEmpty ? t('Scan.emptySoid') : t('Scan.unknownSoid')}
-          </Tag>
-        );
-      },
-    },
-  ];
-
-  const dbUnmatchedColumns = [
-    { title: t('Scan.host'), dataIndex: 'host', key: 'host', render: renderHost },
-    {
-      title: t('Scan.port'),
-      key: 'port',
-      render: (_: unknown, record: ScanHitItem) => displayValue(record.port || record.snapshot?.port),
-    },
-    {
-      title: t('Scan.model'),
-      key: 'model',
-      render: (_: unknown, record: ScanHitItem) => (
-        <Tag className="!m-0 !rounded !border-0 !bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] !px-1.5 !text-xs !text-[var(--color-primary)]">
-          {familyLabel(record.family_model_id || '') || record.family_model_id}
-        </Tag>
-      ),
-    },
-    ...managedColumns,
-    {
-      title: t('Scan.unmatchReason'),
-      key: 'reason',
-      render: () => (
-        <Tag className="!m-0 !rounded !border-0 !bg-[color-mix(in_srgb,var(--color-warning)_14%,transparent)] !px-1.5 !text-xs !text-[var(--color-warning)]">
-          {t('Scan.credentialFailed')}
-        </Tag>
-      ),
-    },
-  ];
-
   const selectedHits = useMemo(
     () => hits.filter((item) => selectedHitIds.includes(item.id)),
     [hits, selectedHitIds]
@@ -1059,7 +772,7 @@ const ScanHitsDrawer: React.FC<ScanHitsDrawerProps> = ({ open, execution, onClos
                           onChange={(checked) => toggleConfidence(level, checked)}
                           className="!mr-0 !rounded-md !border !border-[var(--color-border-2)] !px-2.5 !py-0.5 !text-xs"
                         >
-                          {confidenceLabel(level)}
+                          {confidenceLabels[level]}
                           <span className="ml-1 font-mono">{confidenceCounts[level]}</span>
                         </Tag.CheckableTag>
                       ))}
