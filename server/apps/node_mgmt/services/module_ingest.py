@@ -145,7 +145,7 @@ class NodeModuleIngestService:
         *,
         aliases: list[str] | None = None,
     ) -> Node | None:
-        from apps.cmdb.services.instance_identity import expand_cmdb_id_lookup_candidates
+        from apps.module_link.instance_identity import expand_cmdb_id_lookup_candidates
 
         candidates = expand_cmdb_id_lookup_candidates(cmdb_id, aliases)
         if not candidates:

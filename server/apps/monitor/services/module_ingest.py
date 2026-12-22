@@ -15,6 +15,7 @@ from django.db import transaction
 
 from apps.core.logger import monitor_logger as logger
 from apps.core.module_push_contract import EVENT_LIFECYCLE, EVENT_UPSERT, LINK_CONFLICT, IngestResult
+from apps.module_link.instance_identity import expand_cmdb_id_lookup_candidates
 from apps.module_link.monitor_catalog import CMDB_MODEL_TO_MONITOR_OBJECT
 from apps.monitor.models import CollectConfig, MonitorInstance, MonitorInstanceOrganization, MonitorObject
 from apps.monitor.utils.dimension import normalize_instance_identity
@@ -364,8 +365,6 @@ class MonitorModuleIngestService:
 
     @classmethod
     def _release_inactive_cmdb_id(cls, cmdb_id: str | None, *, aliases: list[str] | None, keep_id: str) -> None:
-        from apps.cmdb.services.instance_identity import expand_cmdb_id_lookup_candidates
-
         candidates = expand_cmdb_id_lookup_candidates(cmdb_id, aliases)
         if not candidates:
             return
@@ -1198,8 +1197,6 @@ class MonitorModuleIngestService:
         aliases: list[str] | None = None,
         active_only: bool = False,
     ) -> MonitorInstance | None:
-        from apps.cmdb.services.instance_identity import expand_cmdb_id_lookup_candidates
-
         candidates = expand_cmdb_id_lookup_candidates(cmdb_id, aliases)
         if not candidates:
             return None

@@ -1,10 +1,10 @@
 """仪表盘场景组件轻量权限检查（不拉取拓扑正文）。"""
 
 from apps.cmdb.services.instance import InstanceManage
-from apps.cmdb.services.instance_identity import normalize_inst_uuid
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import operation_analysis_logger as logger
 from apps.core.logger import safe_exception_info
+from apps.module_link.instance_identity import normalize_inst_uuid
 from apps.operation_analysis.common.get_nats_source_data import build_nats_user_info
 
 _SCENE_PERMISSION_DEGRADED = "event=dashboard_scene_permission_degraded failed_stage=%s error_type=%s inst_uuid=%s"

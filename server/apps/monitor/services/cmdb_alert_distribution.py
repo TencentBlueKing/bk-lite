@@ -91,7 +91,7 @@ def fetch_cmdb_monitor_mappings(uuids: list[str], user_info) -> list[dict]:
 
 def select_mapped_monitor_ids(uuids: list[str], mappings: list[dict]) -> list[str]:
     """按 uuid 取已关联的监控实例标识。对不上、无权限或未关联监控的跳过。"""
-    from apps.cmdb.services.instance_identity import optional_inst_uuid
+    from apps.module_link.instance_identity import optional_inst_uuid
 
     by_uuid: dict[str, dict] = {}
     for item in mappings:
