@@ -101,7 +101,7 @@
     {
       "metric_group": "Resource",
       "name": "process_cpu_usage",
-      "query": "sum(procstat_cpu_usage_value{instance_type=\"process\", config_type=\"windows_wmi\", __$labels__}) by (instance_id, process_name)",
+      "query": "max(procstat_cpu_usage_value{instance_type=\"process\", config_type=\"windows_wmi\", __$labels__}) by (instance_id, process_name)",
       "display_name": "Process CPU Usage",
       "data_type": "Number",
       "unit": "percent",
@@ -120,7 +120,7 @@
     {
       "metric_group": "Resource",
       "name": "process_mem_usage",
-      "query": "sum(procstat_memory_usage_value{instance_type=\"process\", config_type=\"windows_wmi\", __$labels__}) by (instance_id, process_name)",
+      "query": "max(procstat_memory_usage_value{instance_type=\"process\", config_type=\"windows_wmi\", __$labels__}) by (instance_id, process_name)",
       "display_name": "Process Memory Usage",
       "data_type": "Number",
       "unit": "percent",
@@ -139,7 +139,7 @@
     {
       "metric_group": "Resource",
       "name": "process_memory_rss",
-      "query": "sum(procstat_memory_rss_value{instance_type=\"process\", config_type=\"windows_wmi\", __$labels__}) by (instance_id, process_name)",
+      "query": "max(procstat_memory_rss_value{instance_type=\"process\", config_type=\"windows_wmi\", __$labels__}) by (instance_id, process_name)",
       "display_name": "Process Memory RSS",
       "data_type": "Number",
       "unit": "bytes",
@@ -158,7 +158,7 @@
     {
       "metric_group": "Resource",
       "name": "process_num_threads",
-      "query": "sum(procstat_num_threads_value{instance_type=\"process\", config_type=\"windows_wmi\", __$labels__}) by (instance_id, process_name)",
+      "query": "max(procstat_num_threads_value{instance_type=\"process\", config_type=\"windows_wmi\", __$labels__}) by (instance_id, process_name)",
       "display_name": "Process Thread Count",
       "data_type": "Number",
       "unit": "short",
@@ -177,7 +177,7 @@
     {
       "metric_group": "Resource",
       "name": "process_num_fds",
-      "query": "sum(procstat_num_fds_value{instance_type=\"process\", config_type=\"windows_wmi\", __$labels__}) by (instance_id, process_name)",
+      "query": "max(procstat_num_fds_value{instance_type=\"process\", config_type=\"windows_wmi\", __$labels__}) by (instance_id, process_name)",
       "display_name": "Process Open File Descriptors",
       "data_type": "Number",
       "unit": "short",
@@ -196,7 +196,7 @@
     {
       "metric_group": "Status",
       "name": "process_alive",
-      "query": "clamp_max(sum(procstat_lookup_pid_count_value{instance_type=\"process\", config_type=\"windows_wmi\", result=\"success\", __$labels__}) by (instance_id, process_name), 1)",
+      "query": "clamp_max(max(procstat_lookup_pid_count_value{instance_type=\"process\", config_type=\"windows_wmi\", result=\"success\", __$labels__}) by (instance_id, process_name), 1)",
       "display_name": "Process Alive",
       "data_type": "Enum",
       "unit": "[{\"name\":\"失活\",\"id\":0,\"color\":\"#ff4d4f\"},{\"name\":\"存活\",\"id\":1,\"color\":\"#1ac44a\"}]",
@@ -215,7 +215,7 @@
     {
       "metric_group": "Status",
       "name": "process_matched_count",
-      "query": "(sum(procstat_lookup_pid_count_value{instance_type=\"process\", collect_type=\"http\", config_type=\"windows_wmi\", result=\"success\", __$labels__}) by (instance_id, process_name, pattern) unless on (instance_id, process_name) (max(tlast_over_time(procstat_lookup_result_code_value{instance_type=\"process\", collect_type=\"http\", config_type=\"windows_wmi\", result=\"lookup_error\", __$labels__}[20m])) by (instance_id, process_name) > max(tlast_over_time(procstat_lookup_pid_count_value{instance_type=\"process\", collect_type=\"http\", config_type=\"windows_wmi\", result=\"success\", __$labels__}[20m])) by (instance_id, process_name))) or on (instance_id, process_name) (max((procstat_lookup_result_code_value{instance_type=\"process\", collect_type=\"http\", config_type=\"windows_wmi\", result=\"lookup_error\", __$labels__} >= bool 0) * -1) by (instance_id, process_name) unless on (instance_id, process_name) (max(tlast_over_time(procstat_lookup_pid_count_value{instance_type=\"process\", collect_type=\"http\", config_type=\"windows_wmi\", result=\"success\", __$labels__}[20m])) by (instance_id, process_name) >= max(tlast_over_time(procstat_lookup_result_code_value{instance_type=\"process\", collect_type=\"http\", config_type=\"windows_wmi\", result=\"lookup_error\", __$labels__}[20m])) by (instance_id, process_name)))",
+      "query": "(max(procstat_lookup_pid_count_value{instance_type=\"process\", collect_type=\"http\", config_type=\"windows_wmi\", result=\"success\", __$labels__}) by (instance_id, process_name, pattern) unless on (instance_id, process_name) (max(tlast_over_time(procstat_lookup_result_code_value{instance_type=\"process\", collect_type=\"http\", config_type=\"windows_wmi\", result=\"lookup_error\", __$labels__}[20m])) by (instance_id, process_name) > max(tlast_over_time(procstat_lookup_pid_count_value{instance_type=\"process\", collect_type=\"http\", config_type=\"windows_wmi\", result=\"success\", __$labels__}[20m])) by (instance_id, process_name))) or on (instance_id, process_name) (max((procstat_lookup_result_code_value{instance_type=\"process\", collect_type=\"http\", config_type=\"windows_wmi\", result=\"lookup_error\", __$labels__} >= bool 0) * -1) by (instance_id, process_name) unless on (instance_id, process_name) (max(tlast_over_time(procstat_lookup_pid_count_value{instance_type=\"process\", collect_type=\"http\", config_type=\"windows_wmi\", result=\"success\", __$labels__}[20m])) by (instance_id, process_name) >= max(tlast_over_time(procstat_lookup_result_code_value{instance_type=\"process\", collect_type=\"http\", config_type=\"windows_wmi\", result=\"lookup_error\", __$labels__}[20m])) by (instance_id, process_name)))",
       "display_name": "Matched Process Count",
       "data_type": "Enum",
       "unit": "[{\"name\":\"查找失败\",\"id\":-1,\"color\":\"#8c8c8c\"}]",
