@@ -224,3 +224,25 @@ class TestGraphAnalysisView:
         assert data["insights"]["edge_count"] >= 1
         assert "signal_weights" in data["insights"]
         assert data["insights"]["edge_prune"]["drop_pure_same_type"] is True
+
+
+@pytest.mark.django_db
+def test_legacy_graph_counts_distinct_shared_materials_and_tags(wiki_factory):
+    from apps.opspilot.services.wiki.active_generation_query_service import ActiveGenerationReadScope
+    from apps.opspilot.services.wiki.graph_service import analyze_graph
+    from apps.opspilot.tests.wiki.factories import create_unsafe_legacy_page_without_version
+
+    kb = wiki_factory.knowledge_base()
+    scope = ActiveGenerationReadScope(kb.pk, None, None, {})
+    left = create_unsafe_legacy_page_without_version(knowledge_base=kb, title="Alpha", tags=["a", "a", "b"])
+    right = create_unsafe_legacy_page_without_version(knowledge_base=kb, title="Beta", tags=["b", "a", "a"])
+    create_unsafe_legacy_page_without_version(knowledge_base=kb, title="Other")
+    for material in (_material(kb, "one"), _material(kb, "two")):
+        _evi(left, material)
+        _evi(left, material)
+        _evi(right, material)
+
+    (edge,) = analyze_graph(kb, read_scope=scope)["edges"]
+    assert (edge["from"], edge["to"]) == (left.pk, right.pk)
+    assert edge["signals"] == {"shared_source": 2, "shared_tags": 2, "same_type": 1}
+    assert edge["weight"] == 3.5

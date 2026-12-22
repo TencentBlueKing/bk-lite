@@ -21,10 +21,8 @@ from apps.opspilot.services.wiki.active_generation_query_service import (
 from apps.opspilot.services.wiki.relation_service import LINK_RE, normalize_wikilink_key
 from apps.opspilot.services.wiki.title_service import canonical_title
 
-# 4 信号关联度权重(共享资料 / 共享标签 / 正文引用 / 同类型)。Louvain 用无外部依赖的标签传播替代。
+# 4 信号关联度权重(共享资料 / 共享标签 / 正文引用 / 同类型)。
 SIGNAL_WEIGHTS = {"shared_source": 1.0, "shared_tags": 0.6, "reference": 0.8, "same_type": 0.3}
-# 仅 same_type 不单独成边(易形成稠密团);展示层再按每节点 Top-K 剪枝,控制前端渲染规模。
-_STRUCTURAL_SIGNALS = frozenset({"shared_source", "shared_tags", "reference"})
 ANALYSIS_EDGE_MAX_PER_NODE = 8
 ANALYSIS_EDGE_MIN_WEIGHT = 0.0
 ANALYSIS_EDGE_MAX_TOTAL = 2500
@@ -216,7 +214,7 @@ def _canonical_graph_nodes(knowledge_base, pages, include_contribution=False):
 
 def _canonical_representative(pages, display_title):
     exact = [page for page in pages if (page.title or "").strip() == display_title]
-    return sorted(exact or pages, key=lambda item: item.id)[0]
+    return min(exact or pages, key=lambda item: item.id)
 
 
 def _canonical_alias_titles(pages, display_title):
@@ -434,6 +432,48 @@ def _shared_significant_words(title_a, title_b):
     return len(_significant_words(title_a) & _significant_words(title_b))
 
 
+def _add_shared_signals(signals, name, memberships):
+    """同一资料或标签内按页面去重，只在组内配对。"""
+    groups = defaultdict(set)
+    for page_id, value in memberships:
+        groups[value].add(page_id)
+    for group in groups.values():
+        for pair in combinations(sorted(group), 2):
+            edge = signals[pair]
+            edge[name] = edge.get(name, 0) + 1
+
+
+def _analysis_edges(knowledge_base, scope, by_id):
+    """只给真实共享资料、标签或引用的页面对计分。同类型只能给已有边加分。"""
+    signals = defaultdict(dict)
+    references = set()
+    if scope.generation_id is None:
+        evidence = PageEvidence.objects.filter(page_id__in=by_id).values_list("page_id", "material_id")
+        _add_shared_signals(signals, "shared_source", evidence)
+    else:
+        for relation in relation_queryset(knowledge_base, read_scope=scope).values("from_page_id", "to_page_id", "relation_type", "weight"):
+            source, target = relation["from_page_id"], relation["to_page_id"]
+            if source == target or source not in by_id or target not in by_id:
+                continue
+            if relation["relation_type"] == "shared_source":
+                signals[tuple(sorted((source, target)))]["shared_source"] = max(1, round(float(relation["weight"] or 0)))
+            elif relation["relation_type"] == "reference":
+                references.add((source, target))
+
+    _add_shared_signals(signals, "shared_tags", ((page.id, tag) for page in by_id.values() for tag in page.tags or []))
+    for source, target in references | _reference_pairs(by_id.values()):
+        signals[tuple(sorted((source, target)))]["reference"] = 1
+
+    # 保持原始页面 ID 对顺序，保证合并同义标题后同权边的排序和展示剪枝稳定。
+    for left, right in sorted(signals):
+        values = signals.pop((left, right))
+        if by_id[left].page_type == by_id[right].page_type:
+            values["same_type"] = 1
+        weight = sum(SIGNAL_WEIGHTS[name] * count for name, count in values.items())
+        if weight > 0:
+            yield {"from": left, "to": right, "weight": round(weight, 3), "signals": values}
+
+
 def analyze_graph(
     knowledge_base,
     *,
@@ -454,56 +494,10 @@ def analyze_graph(
         read_scope=read_scope,
     )
     by_id = {p.id: p for p in pages}
-    raw_node_ids = set(by_id)
     graph_nodes = _canonical_graph_nodes(knowledge_base, pages)
-    raw_to_node = graph_nodes["raw_to_node"]
-    node_ids = {node["id"] for node in graph_nodes["nodes"]}
     nodes = graph_nodes["nodes"]
-
-    tags = {pid: set(by_id[pid].tags or []) for pid in raw_node_ids}
-    shared_sources = {}
-    references = set()
-    if scope.generation_id is None:
-        material_ids = {page_id: set(PageEvidence.objects.filter(page_id=page_id).values_list("material_id", flat=True)) for page_id in raw_node_ids}
-        for left, right in combinations(sorted(raw_node_ids), 2):
-            shared_sources[(left, right)] = len(material_ids[left] & material_ids[right])
-        references = _reference_pairs(pages)
-    else:
-        for relation in relation_queryset(knowledge_base, read_scope=scope).values("from_page_id", "to_page_id", "relation_type", "weight"):
-            source = relation["from_page_id"]
-            target = relation["to_page_id"]
-            if source not in raw_node_ids or target not in raw_node_ids:
-                continue
-            if relation["relation_type"] == "shared_source":
-                shared_sources[tuple(sorted((source, target)))] = max(1, int(round(float(relation["weight"] or 0))))
-            elif relation["relation_type"] == "reference":
-                references.add((source, target))
-        # 正文 [[引用]] 现算并入,与入库 reference 取并集,避免分析漏连
-        references |= _reference_pairs(pages)
-
-    raw_edges = []
-    for a, b in combinations(sorted(raw_node_ids), 2):
-        signals, weight = {}, 0.0
-        sc = shared_sources.get((a, b), 0)
-        if sc:
-            signals["shared_source"] = sc
-            weight += SIGNAL_WEIGHTS["shared_source"] * sc
-        tc = len(tags[a] & tags[b])
-        if tc:
-            signals["shared_tags"] = tc
-            weight += SIGNAL_WEIGHTS["shared_tags"] * tc
-        if (a, b) in references or (b, a) in references:
-            signals["reference"] = 1
-            weight += SIGNAL_WEIGHTS["reference"]
-        if by_id[a].page_type == by_id[b].page_type:
-            signals["same_type"] = 1
-            weight += SIGNAL_WEIGHTS["same_type"]
-        # 纯 same_type 不成边,避免同类型页面两两全连导致万级边
-        if weight > 0 and (signals.keys() & _STRUCTURAL_SIGNALS):
-            weight = round(weight, 3)
-            raw_edges.append({"from": a, "to": b, "weight": weight, "signals": signals})
-
-    analysis_edges = _collapse_analysis_edges(raw_edges, raw_to_node)
+    node_ids = {node["id"] for node in nodes}
+    analysis_edges = _collapse_analysis_edges(_analysis_edges(knowledge_base, scope, by_id), graph_nodes["raw_to_node"])
     wadj = _weighted_adjacency(analysis_edges)
 
     communities = _louvain(node_ids, wadj)
@@ -580,6 +574,10 @@ def _prune_display_edges(
 
 
 def _collapse_analysis_edges(edges, raw_to_node):
+    # 页面边已按 ID 排序且每对唯一，没有别名折叠时可以直接使用。
+    if all(raw and raw == node for raw, node in raw_to_node.items()):
+        return list(edges)
+
     collapsed = {}
     for edge in edges:
         a = raw_to_node.get(edge["from"])
@@ -593,17 +591,10 @@ def _collapse_analysis_edges(edges, raw_to_node):
         collapsed[key]["weight"] += float(edge["weight"] or 0)
         for signal, value in (edge.get("signals") or {}).items():
             collapsed[key]["signals"][signal] += value
-    result = []
     for edge in collapsed.values():
-        result.append(
-            {
-                "from": edge["from"],
-                "to": edge["to"],
-                "weight": round(edge["weight"], 3),
-                "signals": dict(edge["signals"]),
-            }
-        )
-    return result
+        edge["weight"] = round(edge["weight"], 3)
+        edge["signals"] = dict(edge["signals"])
+    return list(collapsed.values())
 
 
 def _weighted_adjacency(edges):
@@ -615,60 +606,34 @@ def _weighted_adjacency(edges):
     return wadj
 
 
-def _page_match_keys(page):
-    keys = {normalize_wikilink_key(page.title)}
-    canonical = canonical_title(page.knowledge_base, page.title)
-    if canonical:
-        keys.add(normalize_wikilink_key(canonical))
-    return {key for key in keys if key}
-
-
-def _target_match_keys(knowledge_base, title):
-    keys = {normalize_wikilink_key(title)}
+def _reference_keys(knowledge_base, title):
     canonical = canonical_title(knowledge_base, title)
-    if canonical:
-        keys.add(normalize_wikilink_key(canonical))
-    return {key for key in keys if key}
-
-
-def _reference_lookups(pages):
-    by_title = defaultdict(list)
-    by_key = defaultdict(list)
-    for page in pages:
-        by_title[(page.title or "").strip()].append(page)
-        for key in _page_match_keys(page):
-            by_key[key].append(page)
-    return by_title, by_key
-
-
-def _reference_target_id(by_title, by_key, knowledge_base, title, source_id):
-    exact = by_title.get((title or "").strip()) or []
-    candidates = exact[:]
-    if not candidates:
-        seen = set()
-        for key in _target_match_keys(knowledge_base, title):
-            for page in by_key.get(key, []):
-                if page.id in seen:
-                    continue
-                candidates.append(page)
-                seen.add(page.id)
-    candidates = [page for page in candidates if page.id != source_id]
-    if len(candidates) != 1:
-        return None
-    return candidates[0].id
+    return {normalize_wikilink_key(title), normalize_wikilink_key(canonical)} - {""}
 
 
 def _reference_pairs(pages):
-    """从各页面当前正文解析 [[标题]],返回有向引用对集合 {(from_id, to_id)}。"""
-    by_title, by_key = _reference_lookups(pages)
+    """正文 [[标题]] 先精确匹配，只有不存在同名页时才匹配别名。排除自身后仍有歧义则不连边。"""
+    by_title = defaultdict(set)
+    by_key = defaultdict(set)
+    for page in pages:
+        by_title[(page.title or "").strip()].add(page.id)
+        for key in _reference_keys(page.knowledge_base, page.title):
+            by_key[key].add(page.id)
+
     pairs = set()
-    for p in pages:
-        body = p.current_version.body if p.current_version_id else ""
+    for page in pages:
+        body = page.current_version.body if page.current_version_id else ""
         for match in LINK_RE.finditer(body or ""):
             title = match.group(1).strip()
-            tid = _reference_target_id(by_title, by_key, p.knowledge_base, title, p.id)
-            if tid and tid != p.id:
-                pairs.add((p.id, tid))
+            candidates = by_title.get(title)
+            if not candidates:
+                keys = _reference_keys(page.knowledge_base, title)
+                candidates = {target for key in keys for target in by_key.get(key, ())}
+            targets = candidates - {page.id}
+            if len(targets) == 1:
+                target = targets.pop()
+                if target:
+                    pairs.add((page.id, target))
     return pairs
 
 
