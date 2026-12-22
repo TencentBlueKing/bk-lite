@@ -2515,3 +2515,30 @@ def test_agui_allocates_distinct_runs_without_a_thread_even_in_same_millisecond(
     first = stream_agui_chat({}, "test", {}, "127.0.0.1", "test")
     second = stream_agui_chat({}, "test", {}, "127.0.0.1", "test")
     assert first["X-Execution-ID"] != second["X-Execution-ID"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["runtime", "pending", "chain_end", "model_end", "legacy"])
+async def test_tool_arguments_are_masked_without_changing_execution_input(source):
+    graph = _FakeBasicGraph([])
+    encoder = EventEncoder()
+    calls = {}
+    args = {"password": "SENTINEL_SECRET", "options": [{"token": "SENTINEL_TOKEN", "name": "网络"}]}
+    call = {"name": "lookup", "id": "pending-1", "args": args}
+    if source in {"runtime", "pending"}:
+        if source == "pending":
+            calls["pending-1"] = {"name": "lookup", "started": True, "args": args}
+        events = graph._handle_tool_start_event({"name": "lookup", "run_id": "lookup"}, {"input": args}, encoder, "parent", calls)
+    elif source == "legacy":
+        events = [event async for event in graph._handle_tool_calls([call], encoder, "parent", calls)]
+    elif source == "model_end":
+        events = graph._handle_chat_model_end_event({"output": AIMessage(content="", tool_calls=[call])}, encoder, "parent", calls)
+    else:
+        messages = [AIMessage(content="", tool_calls=[call]), ToolMessage(content="ok", tool_call_id="pending-1", name="lookup")]
+        events = graph._handle_chain_end_messages({"output": {"messages": Overwrite(messages)}}, encoder, calls, include_text=False)
+
+    [payload] = [event for event in _parse_sse_payloads(events) if event["type"] == "TOOL_CALL_ARGS"]
+    assert payload["toolCallId"] == ("tool_lookup" if source == "runtime" else "pending-1")
+    assert json.loads(payload["delta"]) == {"password": "***", "options": [{"token": "***", "name": "网络"}]}
+    assert "SENTINEL" not in "".join(events)
+    assert args == {"password": "SENTINEL_SECRET", "options": [{"token": "SENTINEL_TOKEN", "name": "网络"}]}

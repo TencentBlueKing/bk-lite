@@ -363,6 +363,19 @@ def _mask_sensitive_data(data: Any) -> Any:
         return data
 
 
+def _encode_tool_args(encoder: EventEncoder, tool_call_id: str, args: Any) -> str:
+    """只脱敏事件里的工具参数，保留原值用于执行和匹配。"""
+    masked = _mask_sensitive_data(args) if isinstance(args, dict) else args
+    return encoder.encode(
+        ToolCallArgsEvent(
+            type=EventType.TOOL_CALL_ARGS,
+            tool_call_id=tool_call_id,
+            delta=json.dumps(masked, ensure_ascii=False) if isinstance(masked, dict) else str(masked),
+            timestamp=int(time.time() * 1000),
+        )
+    )
+
+
 def agui_run_deadline_seconds() -> float | None:
     """整轮 SSE 墙钟上限；默认关闭。
 
@@ -1054,6 +1067,30 @@ class BasicGraph(ABC):
                 )
         return events
 
+    def _pending_tool_call_id(
+        self,
+        current_tool_calls: Dict[str, Dict],
+        tool_name: str,
+        normalized_input: str,
+        step_index: int | None,
+    ) -> str | None:
+        """同一步内优先匹配工具名，再匹配包装工具参数，最后只认领唯一候选。"""
+        pending = []
+        for call_id, info in current_tool_calls.items():
+            if info.get("ended") or info.get("tool_started"):
+                continue
+            pending_step = info.get("step_index")
+            if step_index is not None and pending_step is not None and pending_step != step_index:
+                continue
+            if info.get("name") == tool_name:
+                return call_id
+            pending.append(call_id)
+        if normalized_input:
+            for call_id in pending:
+                if self._normalize_tool_match_payload(current_tool_calls[call_id].get("args")) == normalized_input:
+                    return call_id
+        return pending[0] if len(pending) == 1 else None
+
     def _handle_tool_start_event(
         self,
         event: Dict[str, Any],
@@ -1074,63 +1111,13 @@ class BasicGraph(ABC):
         normalized_tool_input = self._normalize_tool_match_payload(tool_input)
         step_index = self._planned_step_index_from_event(event, "")
 
-        def _same_step(tinfo: Dict) -> bool:
-            # 有步骤号时只认领同一步的待执行卡，避免跨步吞掉 START。
-            if step_index is None:
-                return True
-            pending_step = tinfo.get("step_index")
-            return pending_step is None or pending_step == step_index
-
-        # 查找已存在的相同工具名的未结束调用
-        existing_tool_call_id = None
-        for tid, tinfo in current_tool_calls.items():
-            if tinfo.get("name") == tool_name and not tinfo.get("ended") and not tinfo.get("tool_started") and _same_step(tinfo):
-                existing_tool_call_id = tid
-                tinfo["tool_started"] = True
-                tinfo["run_id"] = run_id_from_event
-                if step_index is not None:
-                    tinfo["step_index"] = step_index
-                break
-
-        # LangGraph 实际工具事件名可能是 RunnableCallable 等包装名，而模型 tool_call 名仍是 execute。
-        # 此时按参数匹配，把实际执行结果绑定回模型声明的工具调用，避免前端看到“未收到结果事件”。
-        if not existing_tool_call_id and normalized_tool_input:
-            for tid, tinfo in current_tool_calls.items():
-                if tinfo.get("ended") or tinfo.get("tool_started") or not _same_step(tinfo):
-                    continue
-                if self._normalize_tool_match_payload(tinfo.get("args")) == normalized_tool_input:
-                    existing_tool_call_id = tid
-                    tinfo["tool_started"] = True
-                    tinfo["run_id"] = run_id_from_event
-                    if step_index is not None:
-                        tinfo["step_index"] = step_index
-                    break
-
-        if not existing_tool_call_id:
-            pending_tool_call_ids = [
-                tid for tid, tinfo in current_tool_calls.items() if not tinfo.get("ended") and not tinfo.get("tool_started") and _same_step(tinfo)
-            ]
-            if len(pending_tool_call_ids) == 1:
-                existing_tool_call_id = pending_tool_call_ids[0]
-                current_tool_calls[existing_tool_call_id]["tool_started"] = True
-                current_tool_calls[existing_tool_call_id]["run_id"] = run_id_from_event
-                if step_index is not None:
-                    current_tool_calls[existing_tool_call_id]["step_index"] = step_index
-
-        if existing_tool_call_id:
-            if tool_input:
-                # Mask sensitive data (password, token, etc.) for SSE output only
-                masked_input = _mask_sensitive_data(tool_input) if isinstance(tool_input, dict) else tool_input
-                events.append(
-                    encoder.encode(
-                        ToolCallArgsEvent(
-                            type=EventType.TOOL_CALL_ARGS,
-                            tool_call_id=existing_tool_call_id,
-                            delta=json.dumps(masked_input, ensure_ascii=False) if isinstance(masked_input, dict) else str(masked_input),
-                            timestamp=int(time.time() * 1000),
-                        )
-                    )
-                )
+        tool_call_id = self._pending_tool_call_id(current_tool_calls, tool_name, normalized_tool_input, step_index)
+        if tool_call_id:
+            info = current_tool_calls[tool_call_id]
+            info["tool_started"] = True
+            info["run_id"] = run_id_from_event
+            if step_index is not None:
+                info["step_index"] = step_index
         else:
             tool_call_id = f"tool_{run_id_from_event}" if run_id_from_event else f"tool_{uuid.uuid4()}"
             current_tool_calls[tool_call_id] = {
@@ -1152,19 +1139,8 @@ class BasicGraph(ABC):
                     )
                 )
             )
-            if tool_input:
-                # Mask sensitive data (password, token, etc.) for SSE output only
-                masked_input = _mask_sensitive_data(tool_input) if isinstance(tool_input, dict) else tool_input
-                events.append(
-                    encoder.encode(
-                        ToolCallArgsEvent(
-                            type=EventType.TOOL_CALL_ARGS,
-                            tool_call_id=tool_call_id,
-                            delta=json.dumps(masked_input, ensure_ascii=False) if isinstance(masked_input, dict) else str(masked_input),
-                            timestamp=int(time.time() * 1000),
-                        )
-                    )
-                )
+        if tool_input:
+            events.append(_encode_tool_args(encoder, tool_call_id, tool_input))
         return events
 
     def _planned_step_index_from_event(
@@ -1367,9 +1343,6 @@ class BasicGraph(ABC):
         step_index = self._planned_step_index_from_event(None, tool_call_id, allow_holder=False)
         if self._claim_runtime_tool_call(current_tool_calls, tool_name, tool_call_id, step_index):
             return []
-        # 无步骤号时仍按同名认领运行时卡，避免 chain_end 再开一张重复卡
-        if step_index is None and self._claim_runtime_tool_call(current_tool_calls, tool_name, tool_call_id, None):
-            return []
         current_tool_calls[tool_call_id] = {
             "name": tool_name,
             "started": True,
@@ -1388,17 +1361,7 @@ class BasicGraph(ABC):
             )
         ]
         if tool_args not in (None, "", {}, []):
-            masked_args = _mask_sensitive_data(tool_args) if isinstance(tool_args, dict) else tool_args
-            events.append(
-                encoder.encode(
-                    ToolCallArgsEvent(
-                        type=EventType.TOOL_CALL_ARGS,
-                        tool_call_id=tool_call_id,
-                        delta=json.dumps(masked_args, ensure_ascii=False) if isinstance(masked_args, dict) else str(masked_args),
-                        timestamp=int(time.time() * 1000),
-                    )
-                )
-            )
+            events.append(_encode_tool_args(encoder, tool_call_id, tool_args))
         return events
 
     def _emit_tool_result_events_from_messages(
@@ -1499,6 +1462,8 @@ class BasicGraph(ABC):
         encoder: EventEncoder,
         current_tool_calls: Dict[str, Dict],
         include_text: bool = True,
+        *,
+        emitted_text_signatures: Optional[set[str]] = None,
     ) -> list[str]:
         """把节点结束时返回的 LangChain messages 补成 AG-UI 事件。
 
@@ -1525,71 +1490,15 @@ class BasicGraph(ABC):
             current_tool_calls,
         )
 
-        if include_text and latest_ai_message_after_tool_result is not None:
-            for ev in self._handle_chat_model_end_event(
-                {"output": latest_ai_message_after_tool_result},
-                encoder,
-                None,
-                current_tool_calls,
-                message_started=False,
-                allow_non_streaming_text=True,
-            ):
-                events.append(ev)
-
-        return events
-
-    def _handle_chain_end_tool_results_only(
-        self,
-        event_data: Dict[str, Any],
-        encoder: EventEncoder,
-        current_tool_calls: Dict[str, Dict],
-    ) -> list[str]:
-        """只回填 chain_end 里的 ToolMessage 结果,不重发 AI 文本。
-
-        当本轮 on_chat_model_end 已经 emit 过非流式 AI 文本时,需要这个变体
-        避免链尾再把同一份文本推一遍;但 ToolMessage 仍要补成 TOOL_CALL_RESULT,
-        否则前端的 tool_call 会停留在"未收到结果"。
-        """
-        return self._handle_chain_end_messages(event_data, encoder, current_tool_calls, include_text=False)
-
-    def _handle_chain_end_messages_dedup(
-        self,
-        event_data: Dict[str, Any],
-        encoder: EventEncoder,
-        current_tool_calls: Dict[str, Dict],
-        emitted_text_signatures: set[str],
-    ) -> list[str]:
-        """_handle_chain_end_messages 的去重包装:跳过已发过同内容的 AI 文本。
-
-        emit 顺序:ToolMessage 补发照常;最新的 AI 文本若在 emitted_text_signatures
-        里就跳过,避免 on_chat_model_end 已经发过的最终回答被父/子图的 chain_end
-        重复 emit。
-        """
-        output = event_data.get("output")
-        messages = []
-        if isinstance(output, dict):
-            messages = output.get("messages") or []
-        elif hasattr(output, "get"):
-            messages = output.get("messages") or []
-        elif hasattr(output, "messages"):
-            messages = getattr(output, "messages") or []
-
-        messages = self._unwrap_overwrite_messages(messages)
-        if not messages:
-            return []
-
-        events, _, latest_ai_message_after_tool_result = self._emit_tool_result_events_from_messages(
-            messages,
-            encoder,
-            current_tool_calls,
-        )
-
-        if latest_ai_message_after_tool_result is not None:
+        if not include_text or latest_ai_message_after_tool_result is None:
+            return events
+        if emitted_text_signatures is not None:
+            # 父图与子图可能都带有最终正文，先按原文去重，再由 model_end 处理清洗后的正文。
             content = str(getattr(latest_ai_message_after_tool_result, "content", "") or "")
-            # 关键:若这份文本 chat_model_end 或更早的 chain_end 已经发过,跳过 emit
             if content and content in emitted_text_signatures:
                 return events
-            for ev in self._handle_chat_model_end_event(
+        events.extend(
+            self._handle_chat_model_end_event(
                 {"output": latest_ai_message_after_tool_result},
                 encoder,
                 None,
@@ -1597,9 +1506,8 @@ class BasicGraph(ABC):
                 message_started=False,
                 allow_non_streaming_text=True,
                 emitted_text_signatures=emitted_text_signatures,
-            ):
-                events.append(ev)
-
+            )
+        )
         return events
 
     def _handle_chat_model_end_event(
@@ -1660,9 +1568,6 @@ class BasicGraph(ABC):
                 if self._claim_runtime_tool_call(current_tool_calls, tool_name, tool_call_id, step_index):
                     current_tool_calls[tool_call_id]["args"] = tool_args
                     continue
-                if step_index is None and self._claim_runtime_tool_call(current_tool_calls, tool_name, tool_call_id, None):
-                    current_tool_calls[tool_call_id]["args"] = tool_args
-                    continue
                 current_tool_calls[tool_call_id] = {"name": tool_name, "started": True, "args": tool_args, "step_index": step_index}
                 events.append(
                     encoder.encode(
@@ -1676,17 +1581,7 @@ class BasicGraph(ABC):
                     )
                 )
                 if tool_args:
-                    masked_args = _mask_sensitive_data(tool_args) if isinstance(tool_args, dict) else tool_args
-                    events.append(
-                        encoder.encode(
-                            ToolCallArgsEvent(
-                                type=EventType.TOOL_CALL_ARGS,
-                                tool_call_id=tool_call_id,
-                                delta=json.dumps(masked_args, ensure_ascii=False) if isinstance(masked_args, dict) else str(masked_args),
-                                timestamp=int(time.time() * 1000),
-                            )
-                        )
-                    )
+                    events.append(_encode_tool_args(encoder, tool_call_id, tool_args))
             else:
                 current_tool_calls[tool_call_id]["args"] = tool_args
         return events
@@ -2130,23 +2025,16 @@ class BasicGraph(ABC):
                 elif event_type == "on_chain_end":
                     # add_chat_history_node 结束时 last=上一轮助手，不得当成本轮直答。
                     # 仍回填 ToolMessage（若有），但不 emit 文本。
-                    if str(event.get("name") or "") == "add_chat_history_node" or _assistant_text_hidden(
+                    hide_text = str(event.get("name") or "") == "add_chat_history_node" or _assistant_text_hidden(
                         request, _chain_end_assistant_text(event_data)
-                    ):
-                        chain_events = self._handle_chain_end_tool_results_only(
-                            event_data,
-                            encoder,
-                            current_tool_calls,
-                        )
-                    else:
-                        # DeepAgent 父/子图会多次触发 on_chain_end,output.messages 都带同一份
-                        # 最终 AI 文本。先用已发过的文本指纹去重,避免重复 emit 整段回答。
-                        chain_events = self._handle_chain_end_messages_dedup(
-                            event_data,
-                            encoder,
-                            current_tool_calls,
-                            emitted_text_signatures,
-                        )
+                    )
+                    chain_events = self._handle_chain_end_messages(
+                        event_data,
+                        encoder,
+                        current_tool_calls,
+                        include_text=not hide_text,
+                        emitted_text_signatures=emitted_text_signatures,
+                    )
                     # 把本次 chain_end emit 的文本也加入指纹(含拆段全文),防止后续 chain_end 再发一遍
                     if _record_emitted_text_signatures(chain_events, emitted_text_signatures):
                         emitted_any_text_this_run = True
@@ -2302,16 +2190,7 @@ class BasicGraph(ABC):
 
                 # 发送工具参数
                 if tool_args:
-                    # Mask sensitive data (password, token, etc.) for SSE output only
-                    masked_args = _mask_sensitive_data(tool_args) if isinstance(tool_args, dict) else tool_args
-                    yield encoder.encode(
-                        ToolCallArgsEvent(
-                            type=EventType.TOOL_CALL_ARGS,
-                            tool_call_id=tool_call_id,
-                            delta=json.dumps(masked_args, ensure_ascii=False) if isinstance(masked_args, dict) else str(masked_args),
-                            timestamp=int(time.time() * 1000),
-                        )
-                    )
+                    yield _encode_tool_args(encoder, tool_call_id, tool_args)
 
                 # 发送 TOOL_CALL_END
                 yield encoder.encode(
