@@ -17,7 +17,7 @@ import { formatPercent, formatUnit, latestPreferCount, metricSettled } from './r
 import classic from '../index.module.scss';
 import styles from './layered.module.scss';
 
-const PROCESS_LIST_SCOPE_TIP = '列表仅展示 Telegraf `procstat` 已配置监控的进程；主机上未纳入采集的进程不会出现。';
+const PROCESS_LIST_SCOPE_TIP = '列表展示已配置本机、远程或 WMI 进程监控的进程；主机上未纳入采集的进程不会出现。';
 
 const numberOrNull = (value: number | null | undefined) => (
   value == null || !Number.isFinite(value) ? null : value

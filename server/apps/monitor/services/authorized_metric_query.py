@@ -263,6 +263,11 @@ def _union_process_metric_template(metric: Metric) -> str:
         return metric.query or ""
     if len(templates) == 1:
         return templates[0]
+    # 远程存活/匹配数在未命中时仍返回 0；直接 or 会挡住本机已命中的序列。
+    if metric.name in {"process_alive", "process_matched_count"}:
+        tagged = [f'label_replace(({template}), "bk_process_src", "{index}", "", "")' for index, template in enumerate(templates)]
+        grouping = "instance_id, process_name, pattern" if metric.name == "process_matched_count" else "instance_id, process_name"
+        return f"max by ({grouping}) ({' or '.join(tagged)})"
     return " or ".join(f"({template})" for template in templates)
 
 

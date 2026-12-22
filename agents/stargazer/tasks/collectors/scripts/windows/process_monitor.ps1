@@ -55,9 +55,17 @@ function Get-ExcludedProcessIds {
     return $excluded
 }
 
+function New-ProcessRegex([string]$Pattern) {
+    # ECMAScript 让 \d \w \b 按 ASCII 口径匹配，与本机 Telegraf 使用的 Go 正则一致。
+    return New-Object System.Text.RegularExpressions.Regex(
+        $Pattern,
+        [System.Text.RegularExpressions.RegexOptions]::ECMAScript
+    )
+}
+
 function Test-PatternValid([string]$Pattern) {
     try {
-        [void](New-Object System.Text.RegularExpressions.Regex -ArgumentList $Pattern)
+        [void](New-ProcessRegex $Pattern)
         return $true
     } catch {
         return $false
@@ -67,7 +75,7 @@ function Test-PatternValid([string]$Pattern) {
 function Test-ProcessMatch([string]$Name, [string]$CommandLine, [string]$Pattern) {
     # 与本机 Telegraf procstat 的 pattern 一致：只匹配命令行，空命令行也参与匹配。
     if ($null -eq $CommandLine) { $CommandLine = "" }
-    if ($CommandLine -cmatch $Pattern) { return $true }
+    if ((New-ProcessRegex $Pattern).IsMatch($CommandLine)) { return $true }
     return $false
 }
 

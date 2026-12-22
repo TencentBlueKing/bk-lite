@@ -64,7 +64,7 @@ def compile_process_pattern(pattern: Any) -> re.Pattern[str]:
     if not expr:
         raise ValueError("process match pattern is required")
     try:
-        return re.compile(expr)
+        return re.compile(expr, re.ASCII)
     except re.error as error:
         raise ValueError(f"invalid process match pattern: {error}") from error
 
@@ -179,6 +179,11 @@ _ERE_NONWORD_NOT_NL = f"[^{_ERE_WORD}\n]"
 _ERE_NEVER = "a^"
 
 
+def _ascii_word_char(char: str) -> bool:
+    # 本机 Telegraf 使用 Go 正则，单词字符只含 ASCII 字母、数字和下划线。
+    return bool(char) and char.isascii() and (char.isalnum() or char == "_")
+
+
 def _classify_ere_side(text: str, index: int, *, previous: bool) -> str:
     """判断 ``\\b`` / ``\\B`` 一侧是单词、非单词，还是无法静态判断。"""
     if previous:
@@ -197,9 +202,9 @@ def _classify_ere_side(text: str, index: int, *, previous: bool) -> str:
                 return "end"
             if escape in _LITERAL_ESCAPES:
                 lit = _LITERAL_ESCAPES[escape]
-                return "word" if lit.isalnum() or lit == "_" else "nonword"
+                return "word" if _ascii_word_char(lit) else "nonword"
             if escape in _ERE_SPECIAL or not escape.isalnum():
-                return "word" if escape.isalnum() or escape == "_" else "nonword"
+                return "word" if _ascii_word_char(escape) else "nonword"
             return "unknown"
         if char == "^":
             return "anchor"
@@ -209,7 +214,7 @@ def _classify_ere_side(text: str, index: int, *, previous: bool) -> str:
             return "end"
         if char in ".[*+?{":
             return "unknown"
-        return "word" if char.isalnum() or char == "_" else "nonword"
+        return "word" if _ascii_word_char(char) else "nonword"
     if index >= len(text):
         return "end"
     char = text[index]
@@ -223,15 +228,15 @@ def _classify_ere_side(text: str, index: int, *, previous: bool) -> str:
             return "end" if escape == "Z" else "anchor"
         if escape in _LITERAL_ESCAPES:
             lit = _LITERAL_ESCAPES[escape]
-            return "word" if lit.isalnum() or lit == "_" else "nonword"
+            return "word" if _ascii_word_char(lit) else "nonword"
         if escape in _ERE_SPECIAL or (escape and not escape.isalnum()):
-            return "word" if escape.isalnum() or escape == "_" else "nonword"
+            return "word" if _ascii_word_char(escape) else "nonword"
         return "unknown"
     if char in "$)|":
         return "end"
     if char in ".^([*+?{":
         return "unknown"
-    return "word" if char.isalnum() or char == "_" else "nonword"
+    return "word" if _ascii_word_char(char) else "nonword"
 
 
 def _side_is_word(kind: str) -> bool | None:
@@ -570,6 +575,16 @@ def python_regex_to_ere(pattern: str) -> tuple[str, bool]:
     """
     compile_process_pattern(pattern)
     text, nocase, dotall, multiline = _consume_ere_flags(str(pattern).strip())
+    star_boundary = {
+        r"\b.*": _ERE_WORD_CHAR,
+        r"\b.+": _ERE_WORD_CHAR,
+        r".*\b": _ERE_WORD_CHAR,
+        r".+\b": _ERE_WORD_CHAR,
+        r"\B.*": _standalone_nonboundary(),
+        r".*\B": _standalone_nonboundary(),
+    }
+    if text in star_boundary:
+        return star_boundary[text], nocase
 
     out: list[str] = []
     index = 0
