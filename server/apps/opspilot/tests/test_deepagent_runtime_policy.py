@@ -2936,3 +2936,20 @@ async def test_planner_without_history_still_treats_bare_confirmation_as_empty()
 
     plan = await ToolExecutionPlanner(FakeLLM()).plan("确认", tools)
     assert plan.steps == []
+
+
+def test_compact_deployment_keeps_the_longest_issue_prefix_that_fits():
+    from apps.opspilot.metis.llm.agent.tool_execution_planner import compact_analyze_deployment_tool_content
+
+    issues = [{"issue": f'探针 "{index}"', "count": 4, "workloads": ["a", "b", "c", "d"]} for index in range(12)]
+    source = json.dumps({"issues_detail": issues, "deployments": ["large" * 1000]}, ensure_ascii=False)
+    sample = json.loads(compact_analyze_deployment_tool_content(source, 800))
+    assert sample["issues_detail_truncated"]
+    sample["issues_detail"] = sample["issues_detail"][:2]
+    expected = json.dumps(sample, ensure_ascii=False)
+    assert len(sample["issues_detail"]) == 2
+    assert compact_analyze_deployment_tool_content(source, len(expected)) == expected
+    smaller = json.loads(compact_analyze_deployment_tool_content(source, len(expected) - 1))
+    assert smaller["issues_detail"] == sample["issues_detail"][:1]
+    assert smaller["issues_detail"][0]["workloads"] == ["a", "b", "c"]
+    assert smaller["issues_detail"][0]["workloads_truncated"] is True

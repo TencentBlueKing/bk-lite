@@ -15,6 +15,13 @@ from pydantic import BaseModel, Field
 
 from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.metis.llm.agent.stage_timing import elapsed_ms, log_stage_timing, monotonic_ms
+from apps.opspilot.metis.llm.agent.tool_result_compaction import (
+    compact_analyze_deployment_tool_content,
+    compact_kubernetes_pod_log_content,
+    compact_pod_restart_evidence_content,
+    compact_skill_ok_json_tool_content,
+    truncate_text as _truncate_text,
+)
 from apps.opspilot.metis.llm.common.anthropic_compatible_adapter import AnthropicCompatibleError
 from apps.opspilot.metis.llm.common.job_target_choice import INVENTORY_TOOLS
 from apps.opspilot.metis.llm.common.llm_error_diagnostics import append_exception_content, provider_error_message
@@ -400,15 +407,12 @@ _DEFAULT_PLANNED_TOOL_RESULT_CHARS = 1500
 _DEFAULT_PLANNED_AI_TEXT_CHARS = 1000
 _PLANNED_COMPACT_BASELINE_WORKING_TOKENS = 6800  # derive_llm_working_budget(8000, scene_output_default=4000)
 _PLANNED_COMPACT_SINGLE_MESSAGE_RATIO = 20
-_TRUNCATION_SUFFIX = "\n...(truncated)"
 _K8S_POD_LOG_TOOLS = frozenset(
     {
         "get_kubernetes_pod_logs",
         "get_kubernetes_previous_pod_logs",
     }
 )
-_POD_LOG_COMPACT_HINT = "【日志已按 RCA 压缩，禁止为获取更多行再次调用本工具。】\n"
-_POD_LOG_EARLIER_OMITTED = "...(earlier logs omitted)\n"
 
 _FENCE_RE = re.compile(r"```(?:json|JSON)?\s*([\s\S]*?)```", re.MULTILINE)
 _EMPTY_MESSAGE_REPLY_RE = re.compile(
@@ -570,269 +574,6 @@ def planned_execution_compact_limits_for_request(graph_request: Any) -> tuple[in
     )
 
 
-def _truncate_text(text: str, max_chars: int) -> str:
-    if max_chars <= 0 or len(text) <= max_chars:
-        return text
-    keep = max(0, max_chars - len(_TRUNCATION_SUFFIX))
-    return text[:keep] + _TRUNCATION_SUFFIX
-
-
-def compact_kubernetes_pod_log_content(content: str, max_chars: int) -> str:
-    """日志压缩保留尾部错误，避免头部截断诱使模型降低 lines 重拉。"""
-    if max_chars <= 0 or len(content) <= max_chars:
-        return content
-    prefix = _POD_LOG_COMPACT_HINT
-    omitted = _POD_LOG_EARLIER_OMITTED
-    budget = max_chars - len(prefix) - len(omitted)
-    if budget <= 0:
-        return content[-max_chars:]
-    return prefix + omitted + content[-budget:]
-
-
-def compact_pod_restart_evidence_content(content: str, max_chars: int) -> str:
-    """取证包优先保住 clock / last_state / previous_tail，避免头截断丢掉死前日志。"""
-    if max_chars <= 0 or len(content) <= max_chars:
-        return content
-    try:
-        parsed = json.loads(content)
-    except Exception:
-        return compact_kubernetes_pod_log_content(content, max_chars)
-    if not isinstance(parsed, dict):
-        return compact_kubernetes_pod_log_content(content, max_chars)
-    logs = parsed.get("logs") if isinstance(parsed.get("logs"), dict) else {}
-    previous = logs.get("previous_tail") if isinstance(logs.get("previous_tail"), dict) else {}
-    raw_previous = str(previous.get("content") or "")
-    events = (parsed.get("events") or [])[:5] if isinstance(parsed.get("events"), list) else []
-
-    def _serialized(prev_budget: int, event_items: list) -> str:
-        compact = {
-            "pod_name": parsed.get("pod_name"),
-            "namespace": parsed.get("namespace"),
-            "container": parsed.get("container"),
-            "phase": parsed.get("phase"),
-            "ready": parsed.get("ready"),
-            "restart_count": parsed.get("restart_count"),
-            "clock": parsed.get("clock"),
-            "last_state": parsed.get("last_state"),
-            "events": event_items,
-            "logs": {
-                "previous_tail": {
-                    "role": "previous_tail",
-                    "available": previous.get("available"),
-                    "skipped": previous.get("skipped"),
-                    "why": previous.get("why"),
-                    "content": compact_kubernetes_pod_log_content(raw_previous, prev_budget) if prev_budget else "",
-                },
-                "current_tail": {"skipped": True, "why": "压缩时省略；未就绪对照以 last_state/事件为准"},
-                "current_head": {"skipped": True, "why": "重启取证默认不取当前轮开头"},
-            },
-            "missing": parsed.get("missing") or [],
-            "_compacted": True,
-        }
-        return json.dumps(compact, ensure_ascii=False)
-
-    for event_items, budget in (
-        (events, max(200, max_chars // 2)),
-        (events[:1], max(200, max_chars // 3)),
-        ([], 200),
-        ([], 80),
-        ([], 0),
-    ):
-        serialized = _serialized(budget, event_items)
-        if len(serialized) <= max_chars:
-            return serialized
-    return serialized
-
-
-def compact_analyze_deployment_tool_content(content: str, max_chars: int) -> str:
-    """把配置分析结果压成仍可 JSON 解析的摘要，避免中段截断破坏修复闭环语义。
-
-    模型侧只需要统计与问题类型；完整 workload 明细已在 execution 缓存中，
-    由后端确定性修复工作流消费，不应因 8K 窗口压缩而诱使模型重跑 analyze。
-    """
-    if max_chars <= 0 or len(content) <= max_chars:
-        return content
-    try:
-        parsed = json.loads(content)
-    except Exception:
-        return _truncate_text(content, max_chars)
-    if not isinstance(parsed, dict):
-        return _truncate_text(content, max_chars)
-
-    issues = parsed.get("issues_detail")
-    compact_issues: list[dict[str, Any]] = []
-    if isinstance(issues, list):
-        for item in issues:
-            if not isinstance(item, dict):
-                continue
-            workloads = item.get("workloads") or []
-            workload_list = list(workloads) if isinstance(workloads, list) else []
-            compact_issues.append(
-                {
-                    "severity": item.get("severity"),
-                    "issue": item.get("issue"),
-                    "count": item.get("count"),
-                    "workloads": workload_list[:3],
-                    "workloads_truncated": len(workload_list) > 3,
-                }
-            )
-
-    compact: dict[str, Any] = {
-        key: parsed.get(key)
-        for key in (
-            "cluster_name",
-            "scope",
-            "total",
-            "healthy",
-            "problematic",
-            "offset",
-            "limit",
-            "returned",
-            "has_more",
-            "_report_emitted_capability",
-        )
-        if key in parsed
-    }
-    compact["issues_detail"] = compact_issues
-    compact["_deployments_full_omitted"] = True
-    hint = str(parsed.get("_next_step_hint") or "").strip()
-    compact["_next_step_hint"] = (
-        (hint + " " if hint else "") + "完整明细已由后端缓存；结构化报告与修复展示方式由后端自动推进。"
-        "不要因 workloads 列表缩短而重跑 analyze_deployment_configurations，"
-        "也不要声称 issues_detail 被截断导致无法继续。"
-    )
-
-    serialized = json.dumps(compact, ensure_ascii=False)
-    if len(serialized) <= max_chars:
-        return serialized
-
-    # 仍超限时继续砍 issues 条目，始终保持合法 JSON。
-    while compact_issues and len(serialized) > max_chars:
-        compact_issues.pop()
-        compact["issues_detail"] = compact_issues
-        compact["issues_detail_truncated"] = True
-        serialized = json.dumps(compact, ensure_ascii=False)
-    if len(serialized) <= max_chars:
-        return serialized
-
-    minimal = {
-        "cluster_name": compact.get("cluster_name"),
-        "total": compact.get("total"),
-        "healthy": compact.get("healthy"),
-        "problematic": compact.get("problematic"),
-        "issues_detail": [
-            {
-                "severity": item.get("severity"),
-                "issue": item.get("issue"),
-                "count": item.get("count"),
-                "workloads": [],
-                "workloads_truncated": True,
-            }
-            for item in compact_issues[:5]
-        ],
-        "_deployments_full_omitted": True,
-        "_report_emitted_capability": compact.get("_report_emitted_capability"),
-        "_next_step_hint": ("分析已完成且结构化报告已由界面展示；完整明细在后端缓存。" "不要重跑 analyze，不要输出 Markdown 报告正文；等待后端推进修复展示。"),
-    }
-    serialized = json.dumps(minimal, ensure_ascii=False)
-    return serialized if len(serialized) <= max_chars else _truncate_text(serialized, max_chars)
-
-
-def compact_skill_ok_json_tool_content(content: str, max_chars: int) -> str:
-    """压缩技能包 ``{"ok":true,"data":{"entries":[...]}}`` 结果,优先保住全部条目。
-
-    分步执行默认只留约 1500 字;完整 AD 属性会把列表砍在半截,模型就输出「第 N 条截断」。
-    """
-    if max_chars <= 0 or len(content) <= max_chars:
-        return content
-
-    text = content.strip()
-    # LocalShellBackend 非 0 退出会追加 "Exit code: N"
-    for marker in ("\n\nExit code:", "\nExit code:"):
-        if marker in text:
-            text = text.split(marker, 1)[0].strip()
-
-    try:
-        payload = json.loads(text)
-    except Exception:
-        return _truncate_text(content, max_chars)
-    if not isinstance(payload, dict) or payload.get("ok") is not True:
-        return _truncate_text(content, max_chars)
-
-    data = payload.get("data")
-    if not isinstance(data, dict):
-        return _truncate_text(content, max_chars)
-    entries = data.get("entries")
-    if not isinstance(entries, list):
-        return _truncate_text(content, max_chars)
-
-    preferred_keys = (
-        "sAMAccountName",
-        "cn",
-        "displayName",
-        "mail",
-        "distinguishedName",
-        "userPrincipalName",
-        "operatingSystem",
-        "objectClass",
-        "userAccountControl",
-        "description",
-    )
-
-    def _slim(entry: Any, keys: tuple[str, ...] | None = None) -> Any:
-        if not isinstance(entry, dict):
-            return entry
-        if keys is None:
-            return {k: entry.get(k) for k in preferred_keys if k in entry and entry.get(k) not in (None, "", [])}
-        return {k: entry.get(k) for k in keys if k in entry and entry.get(k) not in (None, "", [])}
-
-    candidates = [
-        [{**_slim(item)} for item in entries],
-        [_slim(item, ("sAMAccountName", "cn", "displayName", "mail")) for item in entries],
-        [
-            (
-                item.get("sAMAccountName") or item.get("cn") or item.get("displayName") or item.get("distinguishedName")
-                if isinstance(item, dict)
-                else item
-            )
-            for item in entries
-        ],
-    ]
-    for slim_entries in candidates:
-        compact = {
-            "ok": True,
-            "data": {
-                "type": data.get("type"),
-                "query": data.get("query"),
-                "base_dn": data.get("base_dn"),
-                "count": data.get("count", len(entries)),
-                "entries": slim_entries,
-                "_entries_compacted": True,
-            },
-        }
-        serialized = json.dumps(compact, ensure_ascii=False, separators=(",", ":"))
-        if len(serialized) <= max_chars:
-            return serialized
-    return _truncate_text(
-        json.dumps(
-            {
-                "ok": True,
-                "data": {
-                    "type": data.get("type"),
-                    "query": data.get("query"),
-                    "count": data.get("count", len(entries)),
-                    "entries": candidates[-1][: max(1, max_chars // 40)],
-                    "_entries_compacted": True,
-                    "_truncated": True,
-                },
-            },
-            ensure_ascii=False,
-            separators=(",", ":"),
-        ),
-        max_chars,
-    )
-
-
 def compact_planned_execution_messages(
     messages: Sequence[Any],
     *,
@@ -844,36 +585,27 @@ def compact_planned_execution_messages(
     compacted: list[Any] = []
     for message in messages or []:
         if isinstance(message, ToolMessage):
-            if preserve_tool_results:
+            if preserve_tool_results or message.content is None:
                 compacted.append(message)
                 continue
             content = message.content
-            tool_name = getattr(message, "name", None) or ""
             if isinstance(content, str):
-                if tool_name == "analyze_deployment_configurations":
-                    new_content = compact_analyze_deployment_tool_content(content, max_tool_chars)
-                elif tool_name in {"execute", "shell"}:
-                    new_content = compact_skill_ok_json_tool_content(content, max_tool_chars)
-                elif tool_name in _K8S_POD_LOG_TOOLS:
-                    new_content = compact_kubernetes_pod_log_content(content, max_tool_chars)
-                elif tool_name == _K8S_POD_RESTART_EVIDENCE_TOOL:
-                    new_content = compact_pod_restart_evidence_content(content, max_tool_chars)
-                else:
-                    new_content = _truncate_text(content, max_tool_chars)
-            elif content is None:
-                new_content = content
+                text = content
+            elif isinstance(content, (dict, list)):
+                text = json.dumps(content, ensure_ascii=False)
             else:
-                serialized = json.dumps(content, ensure_ascii=False) if isinstance(content, (dict, list)) else str(content)
-                if tool_name == "analyze_deployment_configurations":
-                    new_content = compact_analyze_deployment_tool_content(serialized, max_tool_chars)
-                elif tool_name in {"execute", "shell"}:
-                    new_content = compact_skill_ok_json_tool_content(serialized, max_tool_chars)
-                elif tool_name in _K8S_POD_LOG_TOOLS:
-                    new_content = compact_kubernetes_pod_log_content(serialized, max_tool_chars)
-                elif tool_name == _K8S_POD_RESTART_EVIDENCE_TOOL:
-                    new_content = compact_pod_restart_evidence_content(serialized, max_tool_chars)
-                else:
-                    new_content = _truncate_text(serialized, max_tool_chars)
+                text = str(content)
+            tool_name = getattr(message, "name", None) or ""
+            if tool_name == "analyze_deployment_configurations":
+                new_content = compact_analyze_deployment_tool_content(text, max_tool_chars)
+            elif tool_name in {"execute", "shell"}:
+                new_content = compact_skill_ok_json_tool_content(text, max_tool_chars)
+            elif tool_name in _K8S_POD_LOG_TOOLS:
+                new_content = compact_kubernetes_pod_log_content(text, max_tool_chars)
+            elif tool_name == _K8S_POD_RESTART_EVIDENCE_TOOL:
+                new_content = compact_pod_restart_evidence_content(text, max_tool_chars)
+            else:
+                new_content = _truncate_text(text, max_tool_chars)
             if new_content is content or new_content == content:
                 compacted.append(message)
                 continue
