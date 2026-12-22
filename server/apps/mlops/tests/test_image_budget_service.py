@@ -1,8 +1,10 @@
 import json
+import logging
 import time
 from unittest.mock import Mock
 
 import pytest
+import requests
 from rest_framework import status
 
 from apps.base.tests.factories import UserFactory
@@ -17,6 +19,7 @@ from apps.mlops.tests.test_views_actions_param import (
     _call,
     _make_serving,
     _patch_mlflow,
+    _serving_config_module,
     _view_module,
     factory,
 )
@@ -123,8 +126,9 @@ def _prepare_update(monkeypatch, suffix, model_module, basename):
     )
     module = _view_module(suffix)
     _patch_mlflow(monkeypatch, suffix)
-    monkeypatch.setattr(module, "get_mlflow_tracking_uri", lambda: "http://mlflow.local")
-    monkeypatch.setattr(module, "get_image_by_prefix", lambda prefix, algorithm: "repo/serve:1")
+    config = _serving_config_module(suffix)
+    monkeypatch.setattr(config, "get_mlflow_tracking_uri", lambda: "http://mlflow.local")
+    monkeypatch.setattr(config, "get_image_by_prefix", lambda prefix, algorithm: "repo/serve:1")
     view = getattr(module, f"{basename}ServingViewSet").as_view({"put": "update"})
     request = factory.put(
         f"/{suffix}_servings/{serving.id}/",
@@ -387,3 +391,59 @@ def test_serializer_failure_after_claim_clears_transition_token(
     assert "_image_update_token" not in serving.container_info
     remove.assert_not_called()
     serve.assert_not_called()
+
+
+@pytest.mark.parametrize("suffix,model_module,basename", IMAGE_SERVINGS)
+def test_image_serving_routes_reject_other_algorithm_permissions(
+    mlops_api_client, mlops_user, monkeypatch, suffix, model_module, basename
+):
+    serving = _make_serving(model_module, basename, container_info={"state": "running"}, port=9000)
+    other = "object_detection" if suffix == "image_classification" else "image_classification"
+    mlops_user.permission["mlops"] = {f"{other}-{op}" for op in ("View", "Add", "Edit", "Delete", "Start", "Stop", "Remove", "Predict")}
+    remote = Mock(side_effect=AssertionError("unexpected webhook"))
+    monkeypatch.setattr(WebhookClient, "_request", staticmethod(remote))
+    base = f"/api/v1/mlops/{suffix}_servings/"
+    detail = f"{base}{serving.id}/"
+    for method, url in [("get", base), ("post", base), ("get", detail), ("patch", detail), ("put", detail), ("delete", detail)]:
+        assert getattr(mlops_api_client, method)(url).status_code == status.HTTP_403_FORBIDDEN
+    for action in ("start", "stop", "remove", "predict"):
+        assert mlops_api_client.post(f"{detail}{action}/").status_code == status.HTTP_403_FORBIDDEN
+    remote.assert_not_called()
+    serving.refresh_from_db()
+    assert serving.container_info == {"state": "running"}
+
+
+@pytest.mark.parametrize("suffix,model_module,basename", IMAGE_SERVINGS)
+@pytest.mark.parametrize("transport_error,mapped", [
+    (requests.Timeout, "WebhookTimeoutError"),
+    (requests.ConnectionError, "WebhookConnectionError"),
+    (requests.RequestException, "WebhookError"),
+])
+def test_image_serving_stop_owns_one_sanitized_error(
+    monkeypatch, superuser, caplog, suffix, model_module, basename, transport_error, mapped
+):
+    serving = _make_serving(model_module, basename, container_info={"state": "running"}, port=9000)
+    sentinel = "image-serving-sensitive-value"
+    monkeypatch.setenv("WEBHOOK_SERVER_URL", f"http://example.invalid/{sentinel}/")
+    error = transport_error(sentinel)
+    post = Mock(side_effect=error)
+    monkeypatch.setattr(requests, "post", post)
+    view = getattr(_view_module(suffix), f"{basename}ServingViewSet").as_view({"post": "stop"})
+    with caplog.at_level(logging.ERROR, logger="mlops"):
+        response = _call(view, factory.post("/stop/"), superuser, pk=serving.id)
+
+    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    assert response.data["error"] and sentinel not in response.data["error"]
+    post.assert_called_once()
+    assert post.call_args.kwargs["json"]["id"] == f"{basename}_Serving_{serving.id}"
+    serving.refresh_from_db()
+    assert serving.container_info == {"state": "running"}
+    record, = [item for item in caplog.records if item.name == "mlops" and item.levelno >= logging.ERROR]
+    assert record.msg == "event=image_serving_failed prefix=%s serving_id=%s failed_stage=%s error_type=%s"
+    assert record.args == (basename, str(serving.id), "stop", mapped)
+    assert record.getMessage() == f"event=image_serving_failed prefix={basename} serving_id={serving.id} failed_stage=stop error_type={mapped}"
+    assert record.exc_info[2] is not None
+    assert record.exc_info[1] is not error
+    assert error.args == (sentinel,)
+    assert sentinel not in repr(record.args)
+    assert sentinel not in logging.Formatter().format(record)

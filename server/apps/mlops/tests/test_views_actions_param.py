@@ -79,6 +79,10 @@ def _view_module(suffix):
     return importlib.import_module(f"apps.mlops.views.{suffix}")
 
 
+def _serving_config_module(suffix):
+    return _view_module("image_serving" if suffix in {"image_classification", "object_detection"} else suffix)
+
+
 def _model(model_module, basename, kind):
     mod = importlib.import_module(f"apps.mlops.models.{model_module}")
     return getattr(mod, f"{basename}{kind}")
@@ -1020,9 +1024,9 @@ def test_serving_start_config_error(monkeypatch, superuser, suffix, prefix, mode
         def boom():
             raise ConfigurationError("no uri")
 
-        monkeypatch.setattr(mod, "get_mlflow_tracking_uri", boom)
+        monkeypatch.setattr(_serving_config_module(suffix), "get_mlflow_tracking_uri", boom)
     else:
-        monkeypatch.setattr(mod, "get_mlflow_tracking_uri", lambda: "")
+        monkeypatch.setattr(_serving_config_module(suffix), "get_mlflow_tracking_uri", lambda: "")
 
     view = getattr(mod, f"{basename}ServingViewSet").as_view({"post": "start"})
     request = factory.post(f"/{suffix}_servings/x/start/")
@@ -1130,9 +1134,9 @@ def test_serving_create_config_error_keeps_record(monkeypatch, superuser, suffix
     if suffix == "anomaly_detection":
         def cfg():
             raise ConfigurationError("missing")
-        monkeypatch.setattr(mod, "get_mlflow_tracking_uri", cfg)
+        monkeypatch.setattr(_serving_config_module(suffix), "get_mlflow_tracking_uri", cfg)
     else:
-        monkeypatch.setattr(mod, "get_mlflow_tracking_uri", lambda: "")
+        monkeypatch.setattr(_serving_config_module(suffix), "get_mlflow_tracking_uri", lambda: "")
 
     Serving = _model(model_module, basename, "Serving")
     view = getattr(mod, f"{basename}ServingViewSet").as_view({"post": "create"})
@@ -1156,8 +1160,8 @@ def test_serving_create_serve_error_keeps_record(monkeypatch, superuser, suffix,
     train_job = _make_train_job(model_module, basename, status_value=TrainJobStatus.COMPLETED)
     mod = _view_module(suffix)
     _patch_mlflow(monkeypatch, suffix)
-    monkeypatch.setattr(mod, "get_mlflow_tracking_uri", lambda: "http://mlflow.local")
-    monkeypatch.setattr(mod, "get_image_by_prefix", lambda p, algo: "repo/serve:1")
+    monkeypatch.setattr(_serving_config_module(suffix), "get_mlflow_tracking_uri", lambda: "http://mlflow.local")
+    monkeypatch.setattr(_serving_config_module(suffix), "get_image_by_prefix", lambda p, algo: "repo/serve:1")
 
     def serve_err(*a, **k):
         raise WebhookError("serve failed", code="OTHER")
@@ -1189,8 +1193,8 @@ def test_serving_update_restarts_running_container(monkeypatch, superuser, suffi
     )
     mod = _view_module(suffix)
     _patch_mlflow(monkeypatch, suffix)
-    monkeypatch.setattr(mod, "get_mlflow_tracking_uri", lambda: "http://mlflow.local")
-    monkeypatch.setattr(mod, "get_image_by_prefix", lambda p, algo: "repo/serve:1")
+    monkeypatch.setattr(_serving_config_module(suffix), "get_mlflow_tracking_uri", lambda: "http://mlflow.local")
+    monkeypatch.setattr(_serving_config_module(suffix), "get_image_by_prefix", lambda p, algo: "repo/serve:1")
     monkeypatch.setattr(mod.WebhookClient, "remove", staticmethod(Mock()))
     serve_mock = Mock(return_value={"status": "success", "state": "running", "port": "9000"})
     monkeypatch.setattr(mod.WebhookClient, "serve", staticmethod(serve_mock))
@@ -1245,8 +1249,8 @@ def test_serving_create_autostarts_container(monkeypatch, superuser, suffix, pre
     train_job = _make_train_job(model_module, basename, status_value=TrainJobStatus.COMPLETED)
     mod = _view_module(suffix)
     _patch_mlflow(monkeypatch, suffix)
-    monkeypatch.setattr(mod, "get_mlflow_tracking_uri", lambda: "http://mlflow.local")
-    monkeypatch.setattr(mod, "get_image_by_prefix", lambda p, algo: "repo/serve:1")
+    monkeypatch.setattr(_serving_config_module(suffix), "get_mlflow_tracking_uri", lambda: "http://mlflow.local")
+    monkeypatch.setattr(_serving_config_module(suffix), "get_image_by_prefix", lambda p, algo: "repo/serve:1")
     serve_mock = Mock(return_value={"status": "success", "state": "running", "port": "9100"})
     monkeypatch.setattr(mod.WebhookClient, "serve", staticmethod(serve_mock))
     # permission rules used by AuthSerializer team validation
@@ -1278,8 +1282,8 @@ def test_serving_start_success(monkeypatch, superuser, suffix, prefix, model_mod
     serving = _make_serving(model_module, basename)
     mod = _view_module(suffix)
     _patch_mlflow(monkeypatch, suffix)
-    monkeypatch.setattr(mod, "get_mlflow_tracking_uri", lambda: "http://mlflow.local")
-    monkeypatch.setattr(mod, "get_image_by_prefix", lambda prefix_, algo: "repo/img:1")
+    monkeypatch.setattr(_serving_config_module(suffix), "get_mlflow_tracking_uri", lambda: "http://mlflow.local")
+    monkeypatch.setattr(_serving_config_module(suffix), "get_image_by_prefix", lambda prefix_, algo: "repo/img:1")
     serve_mock = Mock(return_value={"status": "success", "state": "running", "port": "9001"})
     monkeypatch.setattr(mod.WebhookClient, "serve", staticmethod(serve_mock))
     view = getattr(mod, f"{basename}ServingViewSet").as_view({"post": "start"})
@@ -1301,8 +1305,8 @@ def test_serving_start_container_already_exists_syncs(monkeypatch, superuser, su
     serving = _make_serving(model_module, basename)
     mod = _view_module(suffix)
     _patch_mlflow(monkeypatch, suffix)
-    monkeypatch.setattr(mod, "get_mlflow_tracking_uri", lambda: "http://mlflow.local")
-    monkeypatch.setattr(mod, "get_image_by_prefix", lambda p, algo: "repo/serve:1")
+    monkeypatch.setattr(_serving_config_module(suffix), "get_mlflow_tracking_uri", lambda: "http://mlflow.local")
+    monkeypatch.setattr(_serving_config_module(suffix), "get_image_by_prefix", lambda p, algo: "repo/serve:1")
 
     def serve_conflict(*a, **k):
         raise WebhookError("exists", code="CONTAINER_ALREADY_EXISTS")
@@ -1328,8 +1332,8 @@ def test_serving_start_generic_webhook_error(monkeypatch, superuser, suffix, pre
     serving = _make_serving(model_module, basename)
     mod = _view_module(suffix)
     _patch_mlflow(monkeypatch, suffix)
-    monkeypatch.setattr(mod, "get_mlflow_tracking_uri", lambda: "http://mlflow.local")
-    monkeypatch.setattr(mod, "get_image_by_prefix", lambda p, algo: "repo/serve:1")
+    monkeypatch.setattr(_serving_config_module(suffix), "get_mlflow_tracking_uri", lambda: "http://mlflow.local")
+    monkeypatch.setattr(_serving_config_module(suffix), "get_image_by_prefix", lambda p, algo: "repo/serve:1")
 
     def serve_err(*a, **k):
         raise WebhookError("boom", code="OTHER")
