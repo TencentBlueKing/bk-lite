@@ -391,6 +391,54 @@ def test_agui_stream_show_think_false_retracts_long_narration_before_tools(monke
     assert any(p.get("name") == "assistant_text_retract" for p in payloads if p["type"] == "CUSTOM")
 
 
+def test_mixed_text_and_multiple_inline_thoughts_preserve_event_order():
+    graph = _FakeBasicGraph([])
+    chunk = SimpleNamespace(content="甲<think>一</think>乙<think>二</think>丙")
+    lines, message_id, started, thinking, buffered = graph._handle_chat_model_stream_content(
+        chunk, EventEncoder(), "run", None, False, True, False
+    )
+    events = _parse_sse_payloads(lines)
+    assert started and not thinking and not buffered
+    assert [item["type"] for item in events] == [
+        "TEXT_MESSAGE_START",
+        "TEXT_MESSAGE_CONTENT",
+        "THINKING_TEXT_MESSAGE_START",
+        "THINKING_TEXT_MESSAGE_CONTENT",
+        "THINKING_TEXT_MESSAGE_END",
+        "TEXT_MESSAGE_CONTENT",
+        "THINKING_TEXT_MESSAGE_START",
+        "THINKING_TEXT_MESSAGE_CONTENT",
+        "THINKING_TEXT_MESSAGE_END",
+        "TEXT_MESSAGE_CONTENT",
+    ]
+    assert [item["delta"] for item in events if "delta" in item] == ["甲", "一", "乙", "二", "丙"]
+    assert all(item["messageId"] == message_id for item in events if item["type"].startswith("TEXT_"))
+
+
+@pytest.mark.asyncio
+async def test_agui_late_tool_retracts_only_its_turn_and_preserves_truncation_warning(monkeypatch):
+    async def uninterrupted(_execution_id):
+        return False
+
+    monkeypatch.setattr("apps.opspilot.metis.llm.chain.graph.is_interrupt_requested_async", uninterrupted)
+    narration = "准备查询" * 35
+    tool = {"id": "q", "name": "lookup", "args": {}}
+    graph = _FakeBasicGraph([
+        {"event": "on_chat_model_stream", "data": {"chunk": SimpleNamespace(content=narration)}},
+        {"event": "on_chat_model_end", "data": {"output": SimpleNamespace(content=narration, tool_calls=[tool])}},
+        {"event": "on_chat_model_end", "data": {"output": AIMessage(content="最终答案", response_metadata={"finish_reason": "length"})}},
+    ])
+    request = BasicLLMRequest(thread_id="turn-test", extra_config={"wiki_budget": 20})
+    events = _parse_sse_payloads([line async for line in graph.agui_stream(request)])
+    retractions = [event for event in events if event.get("name") == "assistant_text_retract"]
+    starts = [event["messageId"] for event in events if event["type"] == "TEXT_MESSAGE_START"]
+    ends = [event["messageId"] for event in events if event["type"] == "TEXT_MESSAGE_END"]
+    assert starts == ends
+    assert [event["value"] for event in retractions] == [{"message_id": starts[0], "reason": "tool_call"}]
+    deltas = [event["delta"] for event in events if event["type"] == "TEXT_MESSAGE_CONTENT"]
+    assert "".join(deltas) == narration + "最终答案\n\n> 回答已达到输出 token 上限，内容可能被截断"
+
+
 def test_agui_stream_show_think_false_streams_plain_answer(monkeypatch):
     """show_think=False 的纯文本轮：多个正文 chunk 后实时开播，chat_model_end 不重复整段。"""
 

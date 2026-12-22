@@ -5,6 +5,7 @@ import time
 import uuid
 from abc import ABC, abstractmethod
 from contextlib import aclosing
+from dataclasses import dataclass
 from typing import Any, AsyncGenerator, Callable, Dict, List, Optional
 
 from ag_ui.core import (
@@ -157,6 +158,25 @@ INTERRUPT_WATCH_INTERVAL_SECONDS = float(os.getenv("INTERRUPT_WATCH_INTERVAL_SEC
 OWNED_EVENT_LATENCY_DEBUG_MS = 500.0
 
 
+@dataclass
+class _TurnText:
+    """单次模型调用的正文。工具调用一旦出现，后续文字均按旁白丢弃。"""
+
+    pending: str = ""
+    emitted: str = ""
+    chunks: int = 0
+    has_tools: bool = False
+
+    def ready(self) -> bool:
+        return bool(self.emitted) or self.chunks >= _AGUI_PLAIN_TEXT_LIVE_AFTER_CHUNKS or len(self.pending) >= _AGUI_PLAIN_TEXT_LIVE_AFTER_CHARS
+
+    def take_delta(self) -> str:
+        text = self.pending
+        self.emitted += text
+        self.pending = ""
+        return text
+
+
 def _split_text_deltas(text: str, max_chars: int = _AGUI_LIVE_DELTA_CHARS) -> list[str]:
     """把长文本拆成多段 delta；不按模型名分支。"""
     value = str(text or "")
@@ -165,6 +185,26 @@ def _split_text_deltas(text: str, max_chars: int = _AGUI_LIVE_DELTA_CHARS) -> li
     if max_chars <= 0 or len(value) <= max_chars:
         return [value]
     return [value[i : i + max_chars] for i in range(0, len(value), max_chars)]
+
+
+def _text_start(encoder: EventEncoder, message_id: str) -> str:
+    return encoder.encode(TextMessageStartEvent(message_id=message_id, role="assistant", timestamp=int(time.time() * 1000)))
+
+
+def _text_delta(encoder: EventEncoder, message_id: str, delta: str) -> str:
+    return encoder.encode(TextMessageContentEvent(message_id=message_id, delta=delta, timestamp=int(time.time() * 1000)))
+
+
+def _text_end(encoder: EventEncoder, message_id: str) -> str:
+    return encoder.encode(TextMessageEndEvent(message_id=message_id, timestamp=int(time.time() * 1000)))
+
+
+def _retract_tool_narration(encoder: EventEncoder, message_id: str) -> str:
+    return encoder.encode(CustomEvent(name="assistant_text_retract", value={"message_id": message_id, "reason": "tool_call"}))
+
+
+def _thinking_end(encoder: EventEncoder) -> str:
+    return encoder.encode(ThinkingTextMessageEndEvent(timestamp=int(time.time() * 1000)))
 
 
 def encode_stream_keepalive(encoder: EventEncoder, phase: str) -> str:
@@ -771,37 +811,11 @@ class BasicGraph(ABC):
         if not text:
             return []
         msg_id = str(uuid.uuid4())
-        events = [
-            encoder.encode(
-                TextMessageStartEvent(
-                    type=EventType.TEXT_MESSAGE_START,
-                    message_id=msg_id,
-                    role="assistant",
-                    timestamp=int(time.time() * 1000),
-                )
-            )
+        return [
+            _text_start(encoder, msg_id),
+            *(_text_delta(encoder, msg_id, piece) for piece in _split_text_deltas(text)),
+            _text_end(encoder, msg_id),
         ]
-        for piece in _split_text_deltas(text):
-            events.append(
-                encoder.encode(
-                    TextMessageContentEvent(
-                        type=EventType.TEXT_MESSAGE_CONTENT,
-                        message_id=msg_id,
-                        delta=piece,
-                        timestamp=int(time.time() * 1000),
-                    )
-                )
-            )
-        events.append(
-            encoder.encode(
-                TextMessageEndEvent(
-                    type=EventType.TEXT_MESSAGE_END,
-                    message_id=msg_id,
-                    timestamp=int(time.time() * 1000),
-                )
-            )
-        )
-        return events
 
     def _emit_live_text_delta(
         self,
@@ -820,27 +834,8 @@ class BasicGraph(ABC):
         if not message_started or not message_id:
             message_id = f"msg_{run_id}_{int(time.time() * 1000)}"
             message_started = True
-            events.append(
-                encoder.encode(
-                    TextMessageStartEvent(
-                        type=EventType.TEXT_MESSAGE_START,
-                        message_id=message_id,
-                        role="assistant",
-                        timestamp=int(time.time() * 1000),
-                    )
-                )
-            )
-        for piece in _split_text_deltas(text):
-            events.append(
-                encoder.encode(
-                    TextMessageContentEvent(
-                        type=EventType.TEXT_MESSAGE_CONTENT,
-                        message_id=message_id,
-                        delta=piece,
-                        timestamp=int(time.time() * 1000),
-                    )
-                )
-            )
+            events.append(_text_start(encoder, message_id))
+        events.extend(_text_delta(encoder, message_id, piece) for piece in _split_text_deltas(text))
         return events, message_id, message_started
 
     def _handle_chat_model_stream_content(
@@ -915,28 +910,19 @@ class BasicGraph(ABC):
         if not chunk.content and not thinking_delta:
             return events, current_message_id, message_started, thinking_started, buffered_text
 
-        # 处理 thinking 内容（Anthropic 格式 / vLLM reasoning-parser 格式）
+        # 原生推理事件有时间戳；内联 <think> 的内容事件沿用旧协议，不带时间戳。
         if thinking_delta and show_think:
             if not thinking_started:
                 thinking_started = True
                 events.append(
                     encoder.encode(
                         ThinkingTextMessageStartEvent(
-                            type=EventType.THINKING_TEXT_MESSAGE_START,
                             message_id=f"think_{run_id}_{int(time.time() * 1000)}",
                             timestamp=int(time.time() * 1000),
                         )
                     )
                 )
-            events.append(
-                encoder.encode(
-                    ThinkingTextMessageContentEvent(
-                        type=EventType.THINKING_TEXT_MESSAGE_CONTENT,
-                        delta=thinking_delta,
-                        timestamp=int(time.time() * 1000),
-                    )
-                )
-            )
+            events.append(encoder.encode(ThinkingTextMessageContentEvent(delta=thinking_delta, timestamp=int(time.time() * 1000))))
 
         # 如果没有文本内容，直接返回
         if not content_delta:
@@ -952,88 +938,27 @@ class BasicGraph(ABC):
             if not message_started:
                 current_message_id = f"msg_{run_id}_{int(time.time() * 1000)}"
                 message_started = True
-                events.append(
-                    encoder.encode(
-                        TextMessageStartEvent(
-                            type=EventType.TEXT_MESSAGE_START,
-                            message_id=current_message_id,
-                            role="assistant",
-                            timestamp=int(time.time() * 1000),
-                        )
-                    )
-                )
-            events.append(
-                encoder.encode(
-                    TextMessageContentEvent(
-                        type=EventType.TEXT_MESSAGE_CONTENT,
-                        message_id=current_message_id,
-                        delta=plain,
-                        timestamp=int(time.time() * 1000),
-                    )
-                )
-            )
+                events.append(_text_start(encoder, current_message_id))
+            events.append(_text_delta(encoder, current_message_id, plain))
 
-        if show_think:
-            remaining_content = content_delta
-            while remaining_content:
-                think_start = remaining_content.find("<think>")
-                if think_start == -1:
-                    _append_plain_text(remaining_content)
+        if not show_think:
+            _append_plain_text(content_delta)
+        else:
+            remaining = content_delta
+            while remaining:
+                plain, opening, tail = remaining.partition("<think>")
+                _append_plain_text(plain)
+                if not opening:
                     break
-
-                plain_prefix = remaining_content[:think_start]
-                _append_plain_text(plain_prefix)
-
-                remaining_content = remaining_content[think_start + len("<think>") :]
-                think_end = remaining_content.find("</think>")
-
                 if not thinking_started:
                     thinking_started = True
-                    events.append(
-                        encoder.encode(
-                            ThinkingTextMessageStartEvent(
-                                type=EventType.THINKING_TEXT_MESSAGE_START,
-                                timestamp=int(time.time() * 1000),
-                            )
-                        )
-                    )
-
-                if think_end == -1:
-                    if remaining_content:
-                        events.append(
-                            encoder.encode(
-                                ThinkingTextMessageContentEvent(
-                                    type=EventType.THINKING_TEXT_MESSAGE_CONTENT,
-                                    delta=remaining_content,
-                                )
-                            )
-                        )
-                    remaining_content = ""
-                else:
-                    think_content = remaining_content[:think_end]
-                    if think_content:
-                        events.append(
-                            encoder.encode(
-                                ThinkingTextMessageContentEvent(
-                                    type=EventType.THINKING_TEXT_MESSAGE_CONTENT,
-                                    delta=think_content,
-                                )
-                            )
-                        )
-                    events.append(
-                        encoder.encode(
-                            ThinkingTextMessageEndEvent(
-                                type=EventType.THINKING_TEXT_MESSAGE_END,
-                                timestamp=int(time.time() * 1000),
-                            )
-                        )
-                    )
+                    events.append(encoder.encode(ThinkingTextMessageStartEvent(timestamp=int(time.time() * 1000))))
+                thought, closing, remaining = tail.partition("</think>")
+                if thought:
+                    events.append(encoder.encode(ThinkingTextMessageContentEvent(delta=thought)))
+                if closing:
+                    events.append(_thinking_end(encoder))
                     thinking_started = False
-                    remaining_content = remaining_content[think_end + len("</think>") :]
-
-            return events, current_message_id, message_started, thinking_started, buffered_text
-
-        _append_plain_text(content_delta)
         return events, current_message_id, message_started, thinking_started, buffered_text
 
     def _handle_tool_call_chunks(
@@ -1623,15 +1548,7 @@ class BasicGraph(ABC):
         message_started = False
         thinking_started = False
         tool_result_seen_since_model_end = False
-        # 本轮模型输出的正文缓冲：
-        # - 见 tool_call 前先缓冲；一旦出现 tool_call 则丢弃（旁白不进正文）
-        # - 连续多个正文 chunk 仍无 tool_call → 判定为纯文本轮，开始实时推送
-        # - 仅 1 个短 chunk 后就 tool_call 的旁白轮：全程不推正文
-        pending_turn_text = ""
-        turn_saw_tool_call_chunks = False
-        turn_plain_text_chunks = 0
-        turn_text_live = False
-        live_turn_emitted_text = ""
+        turn = _TurnText()
         pending_turn_strip_key = "__pending_turn__"
         output_truncated = False
         # 跨 streaming chunk 的 phantom tool call strip buffer。
@@ -1805,28 +1722,12 @@ class BasicGraph(ABC):
                     tool_chunk_events = self._handle_tool_call_chunks(chunk, encoder, current_message_id, current_tool_calls)
                     if tool_chunk_events:
                         # 若旁白已提前开播，先撤回再发工具事件。
-                        if live_turn_emitted_text and current_message_id:
-                            yield encoder.encode(
-                                CustomEvent(
-                                    type=EventType.CUSTOM,
-                                    name="assistant_text_retract",
-                                    value={"message_id": current_message_id, "reason": "tool_call"},
-                                )
-                            )
+                        if turn.emitted and current_message_id:
+                            yield _retract_tool_narration(encoder, current_message_id)
                             if message_started:
-                                yield encoder.encode(
-                                    TextMessageEndEvent(
-                                        type=EventType.TEXT_MESSAGE_END,
-                                        message_id=current_message_id,
-                                        timestamp=int(time.time() * 1000),
-                                    )
-                                )
+                                yield _text_end(encoder, current_message_id)
                                 message_started = False
-                        turn_saw_tool_call_chunks = True
-                        pending_turn_text = ""
-                        turn_plain_text_chunks = 0
-                        turn_text_live = False
-                        live_turn_emitted_text = ""
+                        turn = _TurnText(has_tools=True)
                     for ev in tool_chunk_events:
                         yield ev
 
@@ -1845,37 +1746,20 @@ class BasicGraph(ABC):
                     for ev in content_events:
                         yield ev
 
-                    if turn_saw_tool_call_chunks:
-                        # 本轮已确定走工具：丢弃旁白，不再累积/推送正文。
-                        pending_turn_text = ""
-                    elif text_piece:
-                        pending_turn_text += text_piece
-                        turn_plain_text_chunks += 1
-                        hide_step_text = _assistant_text_hidden(request, pending_turn_text)
-                        if hide_step_text:
-                            # 不进气泡，但必须有 data 帧，否则工具结束后模型仍在吐字时 HTTP 空闲断连。
+                    if text_piece and not turn.has_tools:
+                        turn.pending += text_piece
+                        turn.chunks += 1
+                        if _assistant_text_hidden(request, turn.pending):
+                            # 隐藏正文仍需发送数据帧，避免工具结束后 HTTP 空闲断连。
                             yield encode_hidden_step_text(encoder, text_piece)
-                        # 短旁白继续缓冲；连续 chunk 或足够长再开播。之后若出现 tool_call 则撤回。
-                        should_go_live = (not hide_step_text) and (
-                            turn_text_live
-                            or turn_plain_text_chunks >= _AGUI_PLAIN_TEXT_LIVE_AFTER_CHUNKS
-                            or len(pending_turn_text) >= _AGUI_PLAIN_TEXT_LIVE_AFTER_CHARS
-                        )
-                        if should_go_live and pending_turn_text:
+                        elif turn.ready():
                             live_events, current_message_id, message_started = self._emit_live_text_delta(
-                                encoder,
-                                run_id,
-                                pending_turn_text,
-                                message_id=current_message_id,
-                                message_started=message_started,
+                                encoder, run_id, turn.take_delta(), message_id=current_message_id, message_started=message_started
                             )
                             for ev in live_events:
                                 yield ev
                             if _record_emitted_text_signatures(live_events, emitted_text_signatures):
                                 emitted_any_text_this_run = True
-                            live_turn_emitted_text += pending_turn_text
-                            pending_turn_text = ""
-                            turn_text_live = True
 
                 elif event_type == "on_tool_start":
                     for ev in self._handle_tool_start_event(
@@ -1903,88 +1787,43 @@ class BasicGraph(ABC):
                     leftover_strip = text_strip_buffers.pop(pending_turn_strip_key, "")
                     leftover_text = strip_phantom_tool_calls(leftover_strip) if leftover_strip else ""
                     if leftover_text:
-                        pending_turn_text += leftover_text
+                        turn.pending += leftover_text
 
                     output = event_data.get("output")
                     end_tool_calls = getattr(output, "tool_calls", None) or []
-                    turn_has_tools = bool(end_tool_calls) or turn_saw_tool_call_chunks
-                    hide_step_text = _assistant_text_hidden(request, pending_turn_text)
+                    turn_has_tools = bool(end_tool_calls) or turn.has_tools
+                    hide_step_text = _assistant_text_hidden(request, turn.pending)
                     if hide_step_text and leftover_text and not turn_has_tools:
                         yield encode_hidden_step_text(encoder, leftover_text)
                     # 有工具：丢弃本轮旁白缓冲，只补工具事件。
                     # 已实时推送：冲掉剩余缓冲并结束消息，禁止再整段重发。
                     # 未实时推送的短纯文本：chat_model_end 一次性发出。
                     # 分步执行步内正文：只给后续步骤看，不推给用户。
-                    if hide_step_text and not turn_has_tools:
-                        pending_turn_text = ""
+                    if turn_has_tools or hide_step_text:
                         fallback_text = ""
-                        allow_non_streaming_text = False
-                        if message_started and current_message_id is not None:
-                            yield encoder.encode(
-                                TextMessageEndEvent(
-                                    type=EventType.TEXT_MESSAGE_END,
-                                    message_id=current_message_id,
-                                    timestamp=int(time.time() * 1000),
-                                )
-                            )
-                            message_started = False
-                        live_turn_emitted_text = ""
-                        turn_text_live = False
-                    elif turn_has_tools:
-                        pending_turn_text = ""
-                        fallback_text = ""
-                        allow_non_streaming_text = bool(tool_result_seen_since_model_end)
-                        if live_turn_emitted_text and current_message_id:
-                            yield encoder.encode(
-                                CustomEvent(
-                                    type=EventType.CUSTOM,
-                                    name="assistant_text_retract",
-                                    value={"message_id": current_message_id, "reason": "tool_call"},
-                                )
-                            )
-                        if message_started and current_message_id is not None:
-                            yield encoder.encode(
-                                TextMessageEndEvent(
-                                    type=EventType.TEXT_MESSAGE_END,
-                                    message_id=current_message_id,
-                                    timestamp=int(time.time() * 1000),
-                                )
-                            )
-                            message_started = False
-                        live_turn_emitted_text = ""
-                        turn_text_live = False
-                    elif turn_text_live:
-                        if pending_turn_text:
+                        allow_non_streaming_text = turn_has_tools and tool_result_seen_since_model_end
+                        if turn_has_tools and turn.emitted and current_message_id:
+                            yield _retract_tool_narration(encoder, current_message_id)
+                        turn.emitted = ""
+                    elif turn.emitted:
+                        if turn.pending:
                             live_events, current_message_id, message_started = self._emit_live_text_delta(
-                                encoder,
-                                run_id,
-                                pending_turn_text,
-                                message_id=current_message_id,
-                                message_started=message_started,
+                                encoder, run_id, turn.take_delta(), message_id=current_message_id, message_started=message_started
                             )
                             for ev in live_events:
                                 yield ev
-                            if _record_emitted_text_signatures(live_events, emitted_text_signatures):
-                                emitted_any_text_this_run = True
-                            live_turn_emitted_text += pending_turn_text
-                            pending_turn_text = ""
-                        if live_turn_emitted_text:
-                            emitted_text_signatures.add(live_turn_emitted_text)
-                            emitted_any_text_this_run = True
-                        if message_started and current_message_id is not None:
-                            yield encoder.encode(
-                                TextMessageEndEvent(
-                                    type=EventType.TEXT_MESSAGE_END,
-                                    message_id=current_message_id,
-                                    timestamp=int(time.time() * 1000),
-                                )
-                            )
-                            message_started = False
+                            _record_emitted_text_signatures(live_events, emitted_text_signatures)
+                        emitted_text_signatures.add(turn.emitted)
+                        emitted_any_text_this_run = True
                         fallback_text = ""
                         allow_non_streaming_text = False
                     else:
-                        fallback_text = pending_turn_text
+                        fallback_text = turn.pending
                         allow_non_streaming_text = True
+
+                    if message_started and current_message_id is not None:
+                        yield _text_end(encoder, current_message_id)
+                        message_started = False
 
                     model_metadata = dict(getattr(output, "response_metadata", {}) or {})
                     model_reason = str(model_metadata.get("finish_reason") or model_metadata.get("stop_reason") or "").casefold()
@@ -2003,7 +1842,7 @@ class BasicGraph(ABC):
                             current_message_id,
                             current_tool_calls,
                             # 已实时推送过正文时传 True，避免 end 再用 output.content 整段重发。
-                            message_started=turn_text_live,
+                            message_started=bool(turn.emitted),
                             allow_non_streaming_text=allow_non_streaming_text,
                             fallback_text=fallback_text,
                             emitted_text_signatures=emitted_text_signatures,
@@ -2014,11 +1853,7 @@ class BasicGraph(ABC):
                         emitted_any_text_this_run = True
                     for ev in chat_model_end_events:
                         yield ev
-                    pending_turn_text = ""
-                    turn_saw_tool_call_chunks = False
-                    turn_plain_text_chunks = 0
-                    turn_text_live = False
-                    live_turn_emitted_text = ""
+                    turn = _TurnText()
                     message_started = False
                     tool_result_seen_since_model_end = False
 
@@ -2064,46 +1899,14 @@ class BasicGraph(ABC):
             if output_truncated and (request.extra_config or {}).get("wiki_budget") is not None:
                 warning_message_id = current_message_id or str(uuid.uuid4())
                 if not message_started:
-                    yield encoder.encode(
-                        TextMessageStartEvent(
-                            type=EventType.TEXT_MESSAGE_START,
-                            message_id=warning_message_id,
-                            timestamp=int(time.time() * 1000),
-                        )
-                    )
-                yield encoder.encode(
-                    TextMessageContentEvent(
-                        type=EventType.TEXT_MESSAGE_CONTENT,
-                        message_id=warning_message_id,
-                        delta="\n\n> 回答已达到输出 token 上限，内容可能被截断",
-                        timestamp=int(time.time() * 1000),
-                    )
-                )
+                    yield _text_start(encoder, warning_message_id)
+                yield _text_delta(encoder, warning_message_id, "\n\n> 回答已达到输出 token 上限，内容可能被截断")
                 if not message_started:
-                    yield encoder.encode(
-                        TextMessageEndEvent(
-                            type=EventType.TEXT_MESSAGE_END,
-                            message_id=warning_message_id,
-                            timestamp=int(time.time() * 1000),
-                        )
-                    )
-            # 发送消息结束事件
+                    yield _text_end(encoder, warning_message_id)
             if message_started and current_message_id is not None:
-                yield encoder.encode(
-                    TextMessageEndEvent(
-                        type=EventType.TEXT_MESSAGE_END,
-                        message_id=current_message_id,
-                        timestamp=int(time.time() * 1000),
-                    )
-                )
-
+                yield _text_end(encoder, current_message_id)
             if thinking_started:
-                yield encoder.encode(
-                    ThinkingTextMessageEndEvent(
-                        type=EventType.THINKING_TEXT_MESSAGE_END,
-                        timestamp=int(time.time() * 1000),
-                    )
-                )
+                yield _thinking_end(encoder)
 
             if not emitted_any_text_this_run and not message_started:
                 llm_calls = int(getattr(token_usage_accumulator, "call_count", 0) or 0) if token_usage_accumulator else 0
