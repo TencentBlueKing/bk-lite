@@ -164,79 +164,33 @@ def _snapshot_directory_facts(
             )
         by_id[node["id"]] = node
 
-    cache = {}
-    visiting = set()
-
-    def build(node_id):
-        if node_id in cache:
-            return cache[node_id]
-        if node_id in visiting:
-            raise RollbackServiceError(
-                "rollback_structure_cycle",
-                "历史结构快照包含目录循环",
-                details={"directory_id": node_id},
-            )
-        node = by_id.get(node_id)
-        if node is None:
-            raise RollbackServiceError(
-                "rollback_structure_parent_missing",
-                "历史结构快照缺少父目录",
-                details={"directory_id": node_id},
-            )
-        visiting.add(node_id)
-        parent = node.get("parent")
-        if parent is None:
-            key_path = ()
-            display_path = ()
-        elif isinstance(parent, dict) and type(parent.get("id")) is int:
-            parent_key_path, parent_display_path = build(parent["id"])
-            key_path = parent_key_path
-            display_path = parent_display_path
-        else:
-            raise RollbackServiceError(
-                "rollback_structure_snapshot_invalid",
-                "历史结构快照包含非法父目录引用",
-                details={"directory_id": node_id},
-            )
-        visiting.remove(node_id)
-        value = (
-            key_path + (node["key"],),
-            display_path + (node["name"],),
-        )
-        cache[node_id] = value
-        return value
-
-    facts = []
-    for node in nodes:
-        key_path, display_path = build(node["id"])
-        status = node.get("status", "active")
-        facts.append(
-            RollbackDirectorySnapshot(
-                knowledge_base_id=knowledge_base_id,
-                key=node["key"],
-                status=status,
-                accepts_pages=status == "active",
-                key_path=key_path,
-                display_path=display_path,
-            )
-        )
-    return tuple(facts)
+    return _directory_facts(knowledge_base_id, by_id, historical=True)
 
 
 def _live_directory_facts(knowledge_base):
-    rows = list(
+    rows = (
         WikiDirectory.objects.filter(knowledge_base=knowledge_base)
-        .values(
-            "id",
-            "key",
-            "name",
-            "parent_id",
-            "status",
-            "accepts_pages",
-        )
+        .values("id", "key", "name", "parent_id", "status", "accepts_pages")
         .order_by("id")
     )
-    by_id = {row["id"]: row for row in rows}
+    return _directory_facts(knowledge_base.pk, {row["id"]: row for row in rows}, historical=False)
+
+
+def _snapshot_parent_id(node):
+    parent = node.get("parent")
+    if parent is None:
+        return None
+    if not isinstance(parent, dict) or type(parent.get("id")) is not int:
+        raise RollbackServiceError(
+            "rollback_structure_snapshot_invalid",
+            "历史结构快照包含非法父目录引用",
+            details={"directory_id": node["id"]},
+        )
+    return parent["id"]
+
+
+def _directory_facts(knowledge_base_id, by_id, *, historical):
+    """在各自的目录集合内解析父链，避免用当前目录补全历史快照。"""
     cache = {}
     visiting = set()
 
@@ -245,42 +199,39 @@ def _live_directory_facts(knowledge_base):
             return cache[directory_id]
         if directory_id in visiting:
             raise RollbackServiceError(
-                "current_structure_cycle",
-                "当前目录投影包含循环",
+                "rollback_structure_cycle" if historical else "current_structure_cycle",
+                "历史结构快照包含目录循环" if historical else "当前目录投影包含循环",
                 details={"directory_id": directory_id},
             )
-        row = by_id.get(directory_id)
-        if row is None:
+        node = by_id.get(directory_id)
+        if node is None:
             raise RollbackServiceError(
-                "current_structure_parent_missing",
-                "当前目录投影缺少父目录",
+                "rollback_structure_parent_missing" if historical else "current_structure_parent_missing",
+                "历史结构快照缺少父目录" if historical else "当前目录投影缺少父目录",
                 details={"directory_id": directory_id},
             )
         visiting.add(directory_id)
-        if row["parent_id"] is None:
-            key_path = ()
-            display_path = ()
-        else:
-            key_path, display_path = build(row["parent_id"])
+        parent_id = _snapshot_parent_id(node) if historical else node["parent_id"]
+        keys, names = build(parent_id) if parent_id is not None else ((), ())
         visiting.remove(directory_id)
-        value = (
-            key_path + (row["key"],),
-            display_path + (row["name"],),
-        )
-        cache[directory_id] = value
-        return value
+        cache[directory_id] = (keys + (node["key"],), names + (node["name"],))
+        return cache[directory_id]
 
-    return tuple(
-        RollbackDirectorySnapshot(
-            knowledge_base_id=knowledge_base.pk,
-            key=row["key"],
-            status=row["status"],
-            accepts_pages=row["accepts_pages"],
-            key_path=build(row["id"])[0],
-            display_path=build(row["id"])[1],
+    facts = []
+    for directory_id, node in by_id.items():
+        key_path, display_path = build(directory_id)
+        status = node.get("status", "active") if historical else node["status"]
+        facts.append(
+            RollbackDirectorySnapshot(
+                knowledge_base_id=knowledge_base_id,
+                key=node["key"],
+                status=status,
+                accepts_pages=(status == "active") if historical else node["accepts_pages"],
+                key_path=key_path,
+                display_path=display_path,
+            )
         )
-        for row in rows
-    )
+    return tuple(facts)
 
 
 def _compatibility(
@@ -668,13 +619,7 @@ def execute_generation_rollback(
         clone_rollback_snapshot(candidate.pk)
         mark_generation_ready(candidate.pk)
     except GenerationServiceError as error:
-        raise RollbackServiceError(
-            error.code,
-            str(error),
-            status_code=409 if error.retryable else 422,
-            retryable=error.retryable,
-            details=error.details,
-        ) from error
+        raise RollbackServiceError.from_generation_error(error) from error
 
     if decision.create_structure_revision:
         locked.active_structure_revision = active_revision
@@ -698,13 +643,7 @@ def execute_generation_rollback(
             expected_structure_version=(active_revision.revision_no),
         )
     except GenerationServiceError as error:
-        raise RollbackServiceError(
-            error.code,
-            str(error),
-            status_code=409 if error.retryable else 422,
-            retryable=error.retryable,
-            details=error.details,
-        ) from error
+        raise RollbackServiceError.from_generation_error(error) from error
     if activation.outcome != "active":
         raise RollbackServiceError(
             activation.code,

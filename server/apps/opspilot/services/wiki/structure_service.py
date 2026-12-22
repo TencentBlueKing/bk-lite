@@ -49,16 +49,6 @@ class StructureServiceError(WikiGovernanceError):
     """Stable error returned by the structure API without leaking ORM details."""
 
 
-def _generation_error(error):
-    return StructureServiceError(
-        error.code,
-        str(error),
-        status_code=409 if error.retryable else 422,
-        retryable=error.retryable,
-        details=error.details,
-    )
-
-
 def _validate_contract(payload, schema, *, request):
     issues = contract_issues(payload, schema)
     if not issues:
@@ -1067,7 +1057,7 @@ def bootstrap_knowledge_base(knowledge_base, *, operator=""):
     try:
         mark_generation_ready(generation.pk)
     except GenerationServiceError as error:
-        raise _generation_error(error) from error
+        raise StructureServiceError.from_generation_error(error) from error
 
     locked.active_structure_revision = revision
     locked.updated_by = actor
@@ -1086,7 +1076,7 @@ def bootstrap_knowledge_base(knowledge_base, *, operator=""):
             expected_structure_version=revision.revision_no,
         )
     except GenerationServiceError as error:
-        raise _generation_error(error) from error
+        raise StructureServiceError.from_generation_error(error) from error
     if activation.outcome != "active":
         raise StructureServiceError(
             activation.code,
@@ -1221,7 +1211,7 @@ def save_structure(knowledge_base, payload, *, operator=""):
         )
         mark_generation_ready(candidate.pk)
     except GenerationServiceError as error:
-        raise _generation_error(error) from error
+        raise StructureServiceError.from_generation_error(error) from error
 
     locked.active_structure_revision = revision
     locked.updated_by = actor
@@ -1234,7 +1224,7 @@ def save_structure(knowledge_base, payload, *, operator=""):
             expected_structure_version=revision.revision_no,
         )
     except GenerationServiceError as error:
-        raise _generation_error(error) from error
+        raise StructureServiceError.from_generation_error(error) from error
     if activation.outcome != "active":
         raise StructureServiceError(
             activation.code,

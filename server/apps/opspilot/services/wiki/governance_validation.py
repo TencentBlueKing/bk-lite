@@ -11,6 +11,16 @@ class WikiGovernanceError(Exception):
         self.details = dict(details or {})
         super().__init__(message)
 
+    @classmethod
+    def from_generation_error(cls, error):
+        return cls(
+            error.code,
+            str(error),
+            status_code=409 if error.retryable else 422,
+            retryable=error.retryable,
+            details=error.details,
+        )
+
 
 def contract_issues(payload, schema):
     """按路径和错误信息排序后返回前 20 条，根路径为 $。"""

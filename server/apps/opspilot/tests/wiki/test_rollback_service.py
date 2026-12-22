@@ -87,3 +87,52 @@ def test_rollback_target_must_belong_to_same_knowledge_base(wiki_factory):
 
     assert other.pk != knowledge_base.pk
     assert captured.value.code == "rollback_target_not_found"
+
+
+def test_rollback_retains_issue_order_and_prefers_target_blocker_over_current_drift():
+    from apps.opspilot.services.wiki.generation_consistency_contract import (
+        RollbackCompatibility,
+        RollbackDirectorySnapshot,
+        RollbackIssueCode,
+        RollbackStructureFacts,
+        compare_rollback_structure,
+    )
+
+    def snapshot(key, title, status="active"):
+        return RollbackDirectorySnapshot(1, key, status, True, (key,), (title,))
+
+    facts = RollbackStructureFacts(
+        knowledge_base_id=1,
+        target_generation_id=10,
+        target_generation_knowledge_base_id=1,
+        target_generation_status="superseded",
+        target_generation_retained=True,
+        target_structure_revision_id=20,
+        target_structure_version=2,
+        current_structure_revision_id=21,
+        current_structure_version=3,
+        referenced_directory_keys=("b", "a", "b"),
+        target_directories=(snapshot("b", "old"), snapshot("a", "retired", "retired")),
+        current_directories=(snapshot("a", "renamed"), snapshot("b", "new")),
+    )
+    decision = compare_rollback_structure(facts)
+    assert decision.outcome is RollbackCompatibility.BLOCKED
+    assert [(issue.code, issue.directory_key, issue.target_path, issue.current_path, issue.restorable) for issue in decision.issues] == [
+        (RollbackIssueCode.TARGET_DIRECTORY_INACTIVE, "a", ("retired",), (), False),
+        (RollbackIssueCode.DIRECTORY_DISPLAY_CHANGED, "b", ("old",), ("new",), True),
+    ]
+
+
+def test_rollback_preview_rejects_live_directory_cycle(wiki_factory):
+    from apps.opspilot.models import WikiDirectory
+
+    kb, page, target = _edited_kb(wiki_factory)
+    WikiDirectory.objects.filter(pk=page.directory_id).update(parent_id=page.directory_id)
+    request = _payload(kb, target)
+    request.pop("confirm_structure_restore")
+
+    with pytest.raises(RollbackServiceError) as captured:
+        preview_generation_rollback(kb, request)
+
+    assert captured.value.code == "current_structure_cycle"
+    assert captured.value.details == {"directory_id": page.directory_id}
