@@ -21,7 +21,7 @@ import { useCanvasPeriodicRefresh } from '@/app/ops-analysis/hooks/useCanvasPeri
 import { canvasPeriodicRefreshEnabled } from '@/app/ops-analysis/utils/canvasPlaybackRefresh';
 import { useCanvasShareAction } from '@/app/ops-analysis/hooks/useCanvasShareAction';
 import type { ComponentSelectorConfigItem, FilterValue, LayoutItem, UnifiedFilterDefinition, WidgetConfig } from '@/app/ops-analysis/types/dashBoard';
-import type { ReportProps, ReportViewSets } from '@/app/ops-analysis/types/report';
+import type { ReportDetail, ReportProps, ReportViewSets } from '@/app/ops-analysis/types/report';
 import {
   EMPTY_REPORT_VIEW_SETS,
   appendReportSection,
@@ -95,6 +95,11 @@ const createSectionId = () => {
   return `report-widget-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 };
 
+const sectionDataSourceIds = (viewSets: ReportViewSets) =>
+  viewSets.sections
+    .map((section) => section.valueConfig.dataSource)
+    .filter((id): id is string | number => id !== undefined);
+
 const Report = forwardRef<ReportRef, ReportProps>(({
   selectedReport,
   shareMode = false,
@@ -120,9 +125,11 @@ const Report = forwardRef<ReportRef, ReportProps>(({
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(false);
-  const [savedViewSets, setSavedViewSets] = useState<ReportViewSets>(EMPTY_REPORT_VIEW_SETS);
+  const [{ savedViewSets, savedVersion }, setSavedReport] = useState({
+    savedViewSets: EMPTY_REPORT_VIEW_SETS,
+    savedVersion: '',
+  });
   const [draftViewSets, setDraftViewSets] = useState<ReportViewSets>(EMPTY_REPORT_VIEW_SETS);
-  const [savedVersion, setSavedVersion] = useState('');
   const [savedRefreshInterval, setSavedRefreshInterval] = useState(0);
   const [refreshCause, setRefreshCause] = useState<CanvasRuntimeRefreshCause>('initial');
   const [filterValues, setFilterValues] = useState<Record<string, FilterValue>>({});
@@ -155,20 +162,23 @@ const Report = forwardRef<ReportRef, ReportProps>(({
     }),
     [draftViewSets, savedRefreshInterval, selectedReport?.desc, selectedReport?.name],
   );
+  const applyFilters = useCallback((definitions: UnifiedFilterDefinition[], values: Record<string, FilterValue>) => {
+    setFilterValues(values);
+    setAppliedFilterValues(values);
+    setAppliedFilterDefinitions(definitions);
+  }, []);
+
+  const restoreDraft = useCallback((next: ReportViewSets) => {
+    setDraftViewSets(next);
+    applyFilters(next.filters, syncFilterValuesWithDefinitions(next.filters, filterValues));
+  }, [applyFilters, filterValues]);
+
   const applyReportDraftPayload = useCallback(
     (payload: CanvasDraftPayload) => {
       restoreDraftRefreshInterval(payload, setSavedRefreshInterval);
-      const normalized = normalizeReportViewSets(payload.view_sets, t);
-      setDraftViewSets(normalized);
-      const nextFilterValues = syncFilterValuesWithDefinitions(
-        normalized.filters,
-        filterValues,
-      );
-      setFilterValues(nextFilterValues);
-      setAppliedFilterValues(nextFilterValues);
-      setAppliedFilterDefinitions(normalized.filters);
+      restoreDraft(normalizeReportViewSets(payload.view_sets, t));
     },
-    [filterValues, setSavedRefreshInterval, t],
+    [restoreDraft, t],
   );
   const reportDraft = useCanvasDraft({
     resourceType: 'report',
@@ -202,42 +212,34 @@ const Report = forwardRef<ReportRef, ReportProps>(({
 
   const loadCanvasDataSources = dataSourceManager.loadCanvasDataSources;
   const playbackDetail = usePlaybackInitialDetail();
-  const playbackDetailRef = useRef(playbackDetail);
-  playbackDetailRef.current = playbackDetail;
-  const playbackReportReadyRef = useRef(false);
-  useLayoutEffect(() => {
-    if (!playbackMode || !selectedReport?.data_id) {
-      playbackReportReadyRef.current = false;
-      return;
-    }
-    const detail = readPlaybackInitialDetail<{
-      view_sets?: unknown;
-      updated_at?: string;
-      refresh_interval?: unknown;
-    }>(playbackDetail, 'report', selectedReport.data_id);
-    if (!detail) {
-      playbackReportReadyRef.current = false;
-      return;
-    }
+  const playbackReportRef = useRef<ReportViewSets | null>(null);
+
+  const openDocument = useCallback((
+    detail: Partial<ReportDetail>,
+    renderValues?: Record<string, FilterValue>,
+  ) => {
     const normalized = normalizeReportViewSets(detail.view_sets, t);
-    const initialFilterValues = retainOpeningFilterValues(
-      normalized.filters,
-      fillMissingOrganizationFilterValues(
-        normalized.filters,
-        buildResetFilterValues(normalized.filters),
-        shareOrganizationSeed,
-      ),
-    );
-    setSavedViewSets(normalized);
+    const { filters } = normalized;
+    const values = renderValues
+      ? syncFilterValuesWithDefinitions(filters, renderValues)
+      : retainOpeningFilterValues(
+        filters,
+        fillMissingOrganizationFilterValues(filters, buildResetFilterValues(filters), shareOrganizationSeed),
+      );
+    setSavedReport({ savedViewSets: normalized, savedVersion: detail.updated_at || '' });
     setDraftViewSets(normalized);
-    setSavedVersion(detail.updated_at || '');
     setSavedRefreshInterval(normalizeCanvasRefreshInterval(detail.refresh_interval));
-    setFilterValues(initialFilterValues);
-    setAppliedFilterValues(initialFilterValues);
-    setAppliedFilterDefinitions(normalized.filters);
-    setLoading(false);
-    playbackReportReadyRef.current = true;
-  }, [playbackDetail, playbackMode, selectedReport?.data_id, shareOrganizationSeed, t]);
+    applyFilters(filters, values);
+    return normalized;
+  }, [applyFilters, shareOrganizationSeed, t]);
+
+  useLayoutEffect(() => {
+    const detail = playbackMode && selectedReport?.data_id
+      ? readPlaybackInitialDetail<Partial<ReportDetail>>(playbackDetail, 'report', selectedReport.data_id)
+      : null;
+    playbackReportRef.current = detail ? openDocument(detail) : null;
+    if (detail) setLoading(false);
+  }, [openDocument, playbackDetail, playbackMode, selectedReport?.data_id]);
 
   const loadReport = useCallback(async () => {
     detailAbortRef.current?.abort();
@@ -245,36 +247,26 @@ const Report = forwardRef<ReportRef, ReportProps>(({
     detailAbortRef.current = detailController;
     const requestId = beginReportLoad(loadGuardRef.current);
     const reportId = selectedReport?.data_id;
-    if (!reportId) {
-      setSavedViewSets(EMPTY_REPORT_VIEW_SETS);
+    const clearDocument = () => {
+      setSavedReport({ savedViewSets: EMPTY_REPORT_VIEW_SETS, savedVersion: '' });
       setDraftViewSets(EMPTY_REPORT_VIEW_SETS);
-      setSavedVersion('');
       setSavedRefreshInterval(0);
-      setFilterValues({});
-      setAppliedFilterValues({});
-      setAppliedFilterDefinitions([]);
+      applyFilters([], {});
+    };
+    if (!reportId) {
+      clearDocument();
       return;
     }
 
-    if (playbackMode && playbackReportReadyRef.current) {
-      const seeded = readPlaybackInitialDetail<{ view_sets?: unknown }>(
-        playbackDetailRef.current,
-        'report',
-        reportId,
-      );
-      const normalized = normalizeReportViewSets(seeded?.view_sets, t);
-      const seededDataSourceIds = Array.from(new Set([
-        ...normalized.sections
-          .map((section) => section.valueConfig.dataSource)
-          .filter((id): id is string | number => id !== undefined),
-        ...(renderDataSourceIds || []),
-      ]));
+    const loadSources = (report: ReportViewSets) => loadCanvasDataSources(
+      Array.from(new Set([...sectionDataSourceIds(report), ...(renderDataSourceIds || [])])),
+    );
+    // 缓存命中时布局已在首帧提交。沿用该文档加载数据源，不再转换一次。
+    if (playbackMode && playbackReportRef.current) {
       try {
-        await loadCanvasDataSources(seededDataSourceIds);
+        await loadSources(playbackReportRef.current);
       } finally {
-        if (isCurrentReportLoad(loadGuardRef.current, requestId)) {
-          setLoading(false);
-        }
+        if (isCurrentReportLoad(loadGuardRef.current, requestId)) setLoading(false);
       }
       return;
     }
@@ -283,32 +275,8 @@ const Report = forwardRef<ReportRef, ReportProps>(({
     try {
       const detail = await getReportDetailRef.current(reportId, detailController.signal);
       if (!isCurrentReportLoad(loadGuardRef.current, requestId)) return;
-      const normalized = normalizeReportViewSets(detail.view_sets, t);
-      setSavedViewSets(normalized);
-      setDraftViewSets(normalized);
-      setSavedVersion(detail.updated_at || '');
-      setSavedRefreshInterval(normalizeCanvasRefreshInterval(detail.refresh_interval));
-      const restoredValues = renderMode
-        ? syncFilterValuesWithDefinitions(normalized.filters, renderFilterValues ?? {})
-        : retainOpeningFilterValues(
-          normalized.filters,
-          fillMissingOrganizationFilterValues(
-            normalized.filters,
-            buildResetFilterValues(normalized.filters),
-            shareOrganizationSeed,
-          ),
-        );
-      const initialFilterValues = restoredValues;
-      setFilterValues(initialFilterValues);
-      setAppliedFilterValues(initialFilterValues);
-      setAppliedFilterDefinitions(normalized.filters);
-      const dataSourceIds = Array.from(new Set([
-        ...normalized.sections
-          .map((section) => section.valueConfig.dataSource)
-          .filter((id): id is string | number => id !== undefined),
-        ...(renderDataSourceIds || []),
-      ]));
-      await loadCanvasDataSources(dataSourceIds);
+      const normalized = openDocument(detail, renderMode ? renderFilterValues ?? {} : undefined);
+      await loadSources(normalized);
     } catch (error) {
       if (!isCurrentReportLoad(loadGuardRef.current, requestId)) return;
       console.error('Failed to load report:', error);
@@ -316,13 +284,7 @@ const Report = forwardRef<ReportRef, ReportProps>(({
         message.error(t('opsAnalysis.report.loadFailed'));
       }
       setEditing(false);
-      setSavedViewSets(EMPTY_REPORT_VIEW_SETS);
-      setDraftViewSets(EMPTY_REPORT_VIEW_SETS);
-      setSavedVersion('');
-      setSavedRefreshInterval(0);
-      setFilterValues({});
-      setAppliedFilterValues({});
-      setAppliedFilterDefinitions([]);
+      clearDocument();
       if (renderMode && !emittedRenderSignalRef.current) {
         emittedRenderSignalRef.current = true;
         emitDashboardRenderSignal({
@@ -337,7 +299,17 @@ const Report = forwardRef<ReportRef, ReportProps>(({
         setLoading(false);
       }
     }
-  }, [loadCanvasDataSources, playbackMode, renderDataSourceIds, renderFilterValues, renderMode, selectedReport?.data_id, shareOrganizationSeed, t]);
+  }, [
+    applyFilters,
+    loadCanvasDataSources,
+    openDocument,
+    playbackMode,
+    renderDataSourceIds,
+    renderFilterValues,
+    renderMode,
+    selectedReport?.data_id,
+    t,
+  ]);
 
   useEffect(() => {
     setEditing(false);
@@ -396,9 +368,7 @@ const Report = forwardRef<ReportRef, ReportProps>(({
       values,
       shareOrganizationSeed,
     );
-    setFilterValues(nextValues);
-    setAppliedFilterValues(nextValues);
-    setAppliedFilterDefinitions(visibleViewSets.filters);
+    applyFilters(visibleViewSets.filters, nextValues);
     setFilterSearchVersion((previous) => previous + 1);
   };
 
@@ -460,11 +430,7 @@ const Report = forwardRef<ReportRef, ReportProps>(({
   };
 
   const cancelEdit = () => {
-    setDraftViewSets(savedViewSets);
-    const restoredValues = syncFilterValuesWithDefinitions(savedViewSets.filters, filterValues);
-    setFilterValues(restoredValues);
-    setAppliedFilterValues(restoredValues);
-    setAppliedFilterDefinitions(savedViewSets.filters);
+    restoreDraft(savedViewSets);
     setEditing(false);
     setSelectorOpen(false);
     setConfigOpen(false);
@@ -481,13 +447,8 @@ const Report = forwardRef<ReportRef, ReportProps>(({
         expected_updated_at: savedVersion,
       });
       const normalized = normalizeReportViewSets(detail.view_sets, t);
-      setSavedViewSets(normalized);
-      setDraftViewSets(normalized);
-      setSavedVersion(detail.updated_at);
-      const nextFilterValues = syncFilterValuesWithDefinitions(normalized.filters, filterValues);
-      setFilterValues(nextFilterValues);
-      setAppliedFilterValues(nextFilterValues);
-      setAppliedFilterDefinitions(normalized.filters);
+      setSavedReport({ savedViewSets: normalized, savedVersion: detail.updated_at });
+      restoreDraft(normalized);
       setEditing(false);
       message.success(t('opsAnalysis.report.saveSuccess'));
     } catch (error) {
@@ -534,22 +495,20 @@ const Report = forwardRef<ReportRef, ReportProps>(({
     setAppliedFilterDefinitions(filters);
   };
 
-  const confirmComponentConfig = (values: WidgetConfig) => {
-    const confirmedSectionId = addingComponent ? createSectionId() : editingSectionId;
-    if (!confirmedSectionId) return;
-    const withSection = addingComponent
-      ? appendReportSection(draftViewSets, { id: confirmedSectionId, valueConfig: values })
-      : updateReportSection(draftViewSets, confirmedSectionId, values);
-    const synced = syncReportFiltersFromSections(withSection, dataSourceManager.dataSources, confirmedSectionId);
-    const nextIds = withSection.sections
-      .map((section) => section.valueConfig.dataSource)
-      .filter((id): id is string | number => id !== undefined);
+  const closeConfig = () => {
+    setConfigOpen(false);
+    setConfigItem(undefined);
+    setEditingSectionId(undefined);
+    setAddingComponent(false);
+  };
 
+  const applySectionChanges = (nextDraft: ReportViewSets, confirmedSectionId?: string) => {
+    const synced = syncReportFiltersFromSections(nextDraft, dataSourceManager.dataSources, confirmedSectionId);
     setDraftViewSets(synced);
     syncSectionFilters(synced.filters);
 
     const requestCanvasId = selectedReport?.data_id;
-    void loadCanvasDataSources(nextIds).then((loadedDataSources) => {
+    void loadCanvasDataSources(sectionDataSourceIds(nextDraft)).then((loadedDataSources) => {
       setDraftViewSets((previous) => {
         const next = nextReportViewSetsAfterLookup(
           previous,
@@ -562,10 +521,16 @@ const Report = forwardRef<ReportRef, ReportProps>(({
         return next;
       });
     });
-    setConfigOpen(false);
-    setConfigItem(undefined);
-    setEditingSectionId(undefined);
-    setAddingComponent(false);
+  };
+
+  const confirmComponentConfig = (values: WidgetConfig) => {
+    const confirmedSectionId = addingComponent ? createSectionId() : editingSectionId;
+    if (!confirmedSectionId) return;
+    const withSection = addingComponent
+      ? appendReportSection(draftViewSets, { id: confirmedSectionId, valueConfig: values })
+      : updateReportSection(draftViewSets, confirmedSectionId, values);
+    applySectionChanges(withSection, confirmedSectionId);
+    closeConfig();
   };
 
   const copyComponent = (sectionId: string) => {
@@ -574,28 +539,7 @@ const Report = forwardRef<ReportRef, ReportProps>(({
       createId: createSectionId,
     });
     if (withCopy === draftViewSets) return;
-    const synced = syncReportFiltersFromSections(withCopy, dataSourceManager.dataSources);
-    const nextIds = withCopy.sections
-      .map((section) => section.valueConfig.dataSource)
-      .filter((id): id is string | number => id !== undefined);
-
-    setDraftViewSets(synced);
-    syncSectionFilters(synced.filters);
-
-    const requestCanvasId = selectedReport?.data_id;
-    void loadCanvasDataSources(nextIds).then((loadedDataSources) => {
-      setDraftViewSets((previous) => {
-        const next = nextReportViewSetsAfterLookup(
-          previous,
-          loadedDataSources,
-          requestCanvasId,
-          selectedReportIdRef.current,
-        );
-        if (next === previous) return previous;
-        syncSectionFilters(next.filters);
-        return next;
-      });
-    });
+    applySectionChanges(withCopy);
   };
 
   const deleteComponent = (sectionId: string) => {
@@ -953,12 +897,7 @@ const Report = forwardRef<ReportRef, ReportProps>(({
           unifiedFilterValues={appliedFilterValues}
           canRepairOptionSource={hasPermission(['EditChart'])}
           onConfirm={confirmComponentConfig}
-          onClose={() => {
-            setConfigOpen(false);
-            setConfigItem(undefined);
-            setEditingSectionId(undefined);
-            setAddingComponent(false);
-          }}
+          onClose={closeConfig}
         />
         <UnifiedFilterConfigModal
           open={filterConfigOpen}
