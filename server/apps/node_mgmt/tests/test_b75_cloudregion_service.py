@@ -1400,3 +1400,31 @@ def test_get_deploy_script_http200_invalid_body_first_line_success_is_rejected()
 
     assert "echo hello" not in str(exc.value)
     assert "Invalid response from webhook API" in str(exc.value)
+
+
+@pytest.mark.django_db
+def test_partial_leaf_configuration_reports_all_missing_fields_in_order_before_issuing_token(caplog):
+    region = _create_custom_region(name="cr-partial-leaf", proxy_address="6.6.6.6")
+    runtime = {"WEBHOOK_SERVER_URL": "https://example.invalid", "PROXY_NATS_LEAF_PASSWORD": LEAF_PASSWORD_SENTINEL}
+    expected = (
+        "NODE_SERVER_URL, PROXY_NATS_LEAF_URL, PROXY_NATS_LEAF_USERNAME, PROXY_NATS_SOURCE_DOMAIN, "
+        "NATS_INSTALLER_USERNAME, NATS_INSTALLER_PASSWORD, NATS_ADMIN_USERNAME, NATS_ADMIN_PASSWORD, NATS_USERNAME, NATS_PASSWORD"
+    )
+    with (
+        caplog.at_level(logging.ERROR, logger="node"),
+        patch("apps.node_mgmt.services.cloudregion.os.getenv", side_effect=runtime.get),
+        patch("apps.node_mgmt.services.cloudregion.generate_node_token") as issue,
+        patch("apps.node_mgmt.services.cloudregion.requests.post") as post,
+        pytest.raises(BaseAppException) as error,
+    ):
+        RegionService.get_deploy_script({"cloud_region_id": region.id})
+
+    assert error.value.message == f"Cloud region environment configuration is incomplete: {expected}"
+    issue.assert_not_called()
+    post.assert_not_called()
+    [record] = [entry for entry in caplog.records if entry.name == "node"]
+    assert record.msg == "event=proxy_package_failed region=%s failed_stage=%s error_type=%s fields=%s"
+    assert record.args == (region.id, "config", "MissingConfiguration", expected)
+    assert record.getMessage() == f"event=proxy_package_failed region={region.id} failed_stage=config error_type=MissingConfiguration fields={expected}"
+    assert record.exc_info is None
+    assert LEAF_PASSWORD_SENTINEL not in _formatted_caplog(caplog)
