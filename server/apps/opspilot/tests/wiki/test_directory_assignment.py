@@ -310,3 +310,46 @@ def test_delete_nested_directory_rejects_top_level(wiki_factory):
         )
 
     assert exc_info.value.code == "nested_directory_required"
+
+
+@pytest.mark.parametrize("archive", [False, True])
+def test_generation_prepare_failure_keeps_page_and_records_operation_error(wiki_factory, monkeypatch, archive):
+    from apps.opspilot.models import BuildRecord
+    from apps.opspilot.services.wiki import directory_service
+    from apps.opspilot.services.wiki.generation_service import GenerationServiceError
+
+    kb = wiki_factory.bootstrapped_knowledge_base()
+    page = create_manual_page(
+        kb,
+        page_type="concept",
+        title="准备失败",
+        body="旧正文",
+        directory_id=kb.directories.get(key="__unclassified__").pk,
+        created_by="admin",
+    )
+    kb.refresh_from_db()
+    active_id = kb.active_generation_id
+    failure = GenerationServiceError("test_failure", "准备失败", retryable=True)
+
+    def fail_ready(candidate_id):
+        raise failure
+
+    monkeypatch.setattr(directory_service, "mark_generation_ready", fail_ready)
+    operation = archive_pages if archive else restore_pages_auto
+    with pytest.raises(GenerationServiceError if archive else DirectoryServiceError) as exc:
+        operation(kb, page_ids=[page.pk], base_generation_id=active_id, structure_version=kb.active_structure_revision.revision_no)
+
+    kb.refresh_from_db()
+    page.refresh_from_db()
+    assert kb.active_generation_id == active_id
+    assert page.status == "active"
+    assert page.directory_assignment_mode == "manual"
+    assert not PageDirectoryChange.objects.filter(page=page).exists()
+    if archive:
+        assert exc.value is failure
+        record = BuildRecord.objects.get(knowledge_base=kb, trigger="page_archive")
+        assert (record.status, record.stage, record.progress, record.errors) == ("failed", "failed", 100, ["准备失败"])
+    else:
+        assert exc.value.__cause__ is failure
+        assert (exc.value.status_code, exc.value.code, exc.value.retryable) == (409, "test_failure", True)
+        assert WikiGeneration.objects.filter(knowledge_base=kb, base_generation_id=active_id, status="failed").exists()
