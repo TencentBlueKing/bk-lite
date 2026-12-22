@@ -1,8 +1,50 @@
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 import {
-  DEVICE_TEMPERATURE_CHART_GUIDE,
-  DEVICE_TEMPERATURE_KPI_GUIDE
-} from '../common/device-temperature-guide';
+  buildDeviceResources,
+  buildHardwareState,
+  buildTemperaturePanel
+} from '../common/snmp/device-panels';
+import { memoryUsage } from '../common/snmp/memory-usage';
+import { buildDeviceTraffic } from '../common/snmp/traffic';
+
+const traffic = buildDeviceTraffic();
+const resources = buildDeviceResources({
+  cpu: {
+    description: '设备控制平面 CPU 使用率（5 分钟平均），持续偏高说明控制平面过载或异常流量。',
+    query: 'max(device_cpu_usage{__$labels__}) by (instance_id) or max(snmp_device_cpu_usage{__$labels__}) by (instance_id)',
+    guide: '控制平面 CPU 使用率，逼近 100% 说明处理能力将耗尽。'
+  },
+  memory: {
+    description: '设备整体内存使用率（百分比）。品牌自适应，依次回退：①设备直报利用率（华为/Aruba/Juniper）；②已用/(已用+空闲)（思科内存池）；③已用/总量；④(总量-空闲)/总量（Extreme 等 总量+空闲 机型）；⑤标量直采品牌（snmp_ 前缀）的利用率或 (总量-空闲)/总量。',
+    query: [
+      memoryUsage.devicePeak,
+      memoryUsage.deviceAverage,
+      memoryUsage.usedOverUsedAndFree,
+      memoryUsage.usedOverTotal,
+      memoryUsage.totalMinusFree,
+      memoryUsage.snmpPeak,
+      memoryUsage.snmpTotalMinusFree
+    ].join(' or '),
+    guide: '整体内存使用率，持续偏高可能由内存泄漏或表项过大导致。',
+    footer: [{ label: '已用', metric: 'device_memory_used', unit: 'bytes' }]
+  },
+  guide: '对比 CPU 与内存使用率，两者持续高位说明设备负载吃紧。'
+});
+
+const temperature = buildTemperaturePanel({
+  title: '温度趋势',
+  subtitle: '最高传感器温度',
+  description: '设备各温度传感器读数中的最高值（摄氏度）。65535 仅在序列标签 collect_type 为华三交换机或防火墙时视为无传感器，不看实例名。其它品牌哨兵仍由 collect_type 契约注入。',
+  query: 'max(device_temperature_celsius{__$labels__}) by (instance_id) or max(snmp_device_temperature_celsius{__$labels__}) by (instance_id)'
+});
+const fan = buildHardwareState('device_fan_state', {
+  description: '设备风扇的最坏运行状态。非正常状态表示散热故障，应立即排查。',
+  guide: '风扇状态值随时间变化，1 为正常；折线偏离 1（2 告警 / 3 严重 / 6 故障）即出现散热异常，可一眼看出异常时刻。'
+});
+const psu = buildHardwareState('device_psu_state', {
+  description: '设备电源模块的最坏运行状态。非正常状态表示电源冗余缺失或硬件故障。',
+  guide: '电源模块状态值随时间变化，1 为正常；折线偏离 1 即电源冗余缺失或硬件故障，可一眼看出异常时刻。'
+});
 
 export const SWITCH_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   routeKey: 'switch',
@@ -13,32 +55,8 @@ export const SWITCH_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     "count({instance_type='switch', __$labels__}) by (instance_id)",
   metaItems: ['Telegraf', 'snmp'],
   metrics: [
-    {
-      name: 'snmp_uptime',
-      display_name: '运行时长',
-      description: '设备自上次重启以来的持续运行时间，反映设备稳定性。',
-      unit: 's',
-      query: 'sum(snmp_uptime{__$labels__} / 100) by (instance_id)',
-      color: '#597ef7'
-    },
-    {
-      name: 'device_cpu_usage',
-      display_name: 'CPU 使用率',
-      description: '设备控制平面 CPU 使用率（5 分钟平均），持续偏高说明控制平面过载或异常流量。',
-      unit: 'percent',
-      query: 'max(device_cpu_usage{__$labels__}) by (instance_id) or max(snmp_device_cpu_usage{__$labels__}) by (instance_id)',
-      color: '#2f6bff'
-    },
-    {
-      name: 'device_memory_usage',
-      display_name: '内存使用率',
-      description:
-        '设备整体内存使用率（百分比）。品牌自适应，依次回退：①设备直报利用率（华为/Aruba/Juniper）；②已用/(已用+空闲)（思科内存池）；③已用/总量；④(总量-空闲)/总量（Extreme 等 总量+空闲 机型）；⑤标量直采品牌（snmp_ 前缀）的利用率或 (总量-空闲)/总量。',
-      unit: 'percent',
-      query:
-        'max(device_memory_usage{__$labels__}) by (instance_id) or avg(device_memory_usage{__$labels__}) by (instance_id) or (sum(device_memory_used{__$labels__}) by (instance_id) / (sum(device_memory_used{__$labels__}) by (instance_id) + sum(device_memory_free{__$labels__}) by (instance_id)) * 100) or (sum(device_memory_used{__$labels__}) by (instance_id) / sum(device_memory_total{__$labels__}) by (instance_id) * 100) or ((sum(device_memory_total{__$labels__}) by (instance_id) - sum(device_memory_free{__$labels__}) by (instance_id)) / sum(device_memory_total{__$labels__}) by (instance_id) * 100) or max(snmp_device_memory_usage{__$labels__}) by (instance_id) or ((sum(snmp_device_memory_total{__$labels__}) by (instance_id) - sum(snmp_device_memory_free{__$labels__}) by (instance_id)) / sum(snmp_device_memory_total{__$labels__}) by (instance_id) * 100)',
-      color: '#ff8a1f'
-    },
+    traffic.uptime,
+    ...resources.metrics,
     {
       name: 'device_memory_used',
       display_name: '内存已用',
@@ -56,31 +74,9 @@ export const SWITCH_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       query: 'sum(device_memory_free{__$labels__}) by (instance_id) or sum(snmp_device_memory_free{__$labels__}) by (instance_id)',
       color: '#27c274'
     },
-    {
-      name: 'device_temperature_celsius',
-      display_name: '最高温度',
-      description: '设备各温度传感器读数中的最高值（摄氏度）。65535 仅在序列标签 collect_type 为华三交换机或防火墙时视为无传感器，不看实例名。其它品牌哨兵仍由 collect_type 契约注入。',
-      unit: 'celsius',
-      query:
-        'max(device_temperature_celsius{__$labels__}) by (instance_id) or max(snmp_device_temperature_celsius{__$labels__}) by (instance_id)',
-      color: '#f5222d'
-    },
-    {
-      name: 'device_fan_state',
-      display_name: '风扇状态',
-      description: '设备风扇的最坏运行状态。非正常状态表示散热故障，应立即排查。',
-      unit: 'none',
-      query: 'max(device_fan_state{__$labels__}) by (instance_id)',
-      color: '#13c2c2'
-    },
-    {
-      name: 'device_psu_state',
-      display_name: '电源状态',
-      description: '设备电源模块的最坏运行状态。非正常状态表示电源冗余缺失或硬件故障。',
-      unit: 'none',
-      query: 'max(device_psu_state{__$labels__}) by (instance_id)',
-      color: '#722ed1'
-    },
+    temperature.metric,
+    fan.metric,
+    psu.metric,
     {
       name: 'device_fan_speed',
       display_name: '风扇转速',
@@ -113,22 +109,7 @@ export const SWITCH_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       query: 'min(device_optical_tx_power{__$labels__}) by (instance_id)',
       color: '#13c2c2'
     },
-    {
-      name: 'device_total_incoming_traffic',
-      display_name: '入向总流量',
-      description: '设备所有接口入向流量速率之和（字节/秒）。',
-      unit: 'byteps',
-      query: '(sum(rate(interface_ifHCInOctets{__$labels__}[__$window__])) by (instance_id)) or (sum(rate(interface_ifInOctets{__$labels__}[__$window__])) by (instance_id))',
-      color: '#27c274'
-    },
-    {
-      name: 'device_total_outgoing_traffic',
-      display_name: '出向总流量',
-      description: '设备所有接口出向流量速率之和（字节/秒）。',
-      unit: 'byteps',
-      query: '(sum(rate(interface_ifHCOutOctets{__$labels__}[__$window__])) by (instance_id)) or (sum(rate(interface_ifOutOctets{__$labels__}[__$window__])) by (instance_id))',
-      color: '#2f6bff'
-    },
+    ...traffic.rates,
     {
       name: 'device_total_in_errors',
       display_name: '入向错包速率',
@@ -163,114 +144,18 @@ export const SWITCH_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     }
   ],
   summaryCards: [
-    {
-      title: '运行时长',
-      metric: 'snmp_uptime',
-      unit: 's',
-      formatter: 'duration',
-      isUptimeCard: true,
-      icon: 'clock',
-      color: '#597ef7',
-      guide: [{ label: '运行时长', detail: '设备自上次重启后的持续运行时间；期间发生重启会重新计时。' }],
-      footer: [{ label: '启动', metric: 'snmp_uptime', formatter: 'startedAt' }]
-    },
-    {
-      title: 'CPU 使用率',
-      metric: 'device_cpu_usage',
-      unit: 'percent',
-      color: '#2f6bff',
-      icon: 'thunder',
-      compare: true,
-      compareFavorableDirection: 'down',
-      guide: [{ label: 'CPU 使用率', detail: '控制平面 CPU 使用率，逼近 100% 说明处理能力将耗尽。' }]
-    },
-    {
-      title: '内存使用率',
-      metric: 'device_memory_usage',
-      unit: 'percent',
-      color: '#ff8a1f',
-      icon: 'memory',
-      compare: true,
-      compareFavorableDirection: 'down',
-      guide: [{ label: '内存使用率', detail: '整体内存使用率，持续偏高可能由内存泄漏或表项过大导致。' }],
-      footer: [{ label: '已用', metric: 'device_memory_used', unit: 'bytes' }]
-    },
-    {
-      title: '最高温度',
-      metric: 'device_temperature_celsius',
-      unit: 'celsius',
-      color: '#f5222d',
-      icon: 'health',
-      compare: true,
-      compareFavorableDirection: 'down',
-      guide: DEVICE_TEMPERATURE_KPI_GUIDE
-    },
-    {
-      title: '入向总流量',
-      metric: 'device_total_incoming_traffic',
-      unit: 'byteps',
-      color: '#27c274',
-      icon: 'api',
-      guide: [{ label: '入向总流量', detail: '全部接口入向字节速率；突增优先查广播风暴、异常主机与上联拥塞。' }],
-      footer: [{ label: '出向', metric: 'device_total_outgoing_traffic', unit: 'byteps' }]
-    },
-    {
-      title: '出向总流量',
-      metric: 'device_total_outgoing_traffic',
-      unit: 'byteps',
-      color: '#2f6bff',
-      icon: 'api',
-      guide: [{ label: '出向总流量', detail: '全部接口出向字节速率；与入向长期严重不对称时排查路由环路或镜像口。' }]
-    }
+    traffic.uptimeCard,
+    ...resources.cards,
+    temperature.card,
+    traffic.incomingCard,
+    traffic.outgoingCard
   ],
   charts: [
-    {
-      title: 'CPU 与内存使用率趋势',
-      subtitle: 'CPU、内存',
-      metric: 'device_cpu_usage',
-      guide: [{ label: '资源使用率', detail: '对比 CPU 与内存使用率，两者持续高位说明设备负载吃紧。' }],
-      series: [
-        { metric: 'device_cpu_usage', label: 'CPU 使用率', color: '#2f6bff', unit: 'percent' },
-        { metric: 'device_memory_usage', label: '内存使用率', color: '#ff8a1f', unit: 'percent' }
-      ]
-    },
-    {
-      title: '设备收发流量趋势',
-      subtitle: '入向、出向',
-      metric: 'device_total_incoming_traffic',
-      guide: [{ label: '收发流量', detail: '对比入/出向总流量；突增查风暴与上联，持续高水位结合接口错误计数排查。' }],
-      series: [
-        { metric: 'device_total_incoming_traffic', label: '入向', color: '#27c274', unit: 'byteps' },
-        { metric: 'device_total_outgoing_traffic', label: '出向', color: '#2f6bff', unit: 'byteps' }
-      ]
-    },
-    {
-      title: '温度趋势',
-      subtitle: '最高传感器温度',
-      metric: 'device_temperature_celsius',
-      guide: DEVICE_TEMPERATURE_CHART_GUIDE,
-      series: [
-        { metric: 'device_temperature_celsius', label: '最高温度', color: '#f5222d', unit: 'celsius' }
-      ]
-    },
-    {
-      title: '风扇状态',
-      subtitle: '状态值随时间（1=正常）',
-      metric: 'device_fan_state',
-      guide: [{ label: '风扇状态', detail: '风扇状态值随时间变化，1 为正常；折线偏离 1（2 告警 / 3 严重 / 6 故障）即出现散热异常，可一眼看出异常时刻。' }],
-      series: [
-        { metric: 'device_fan_state', label: '风扇状态', color: '#13c2c2', unit: 'none' }
-      ]
-    },
-    {
-      title: '电源状态',
-      subtitle: '状态值随时间（1=正常）',
-      metric: 'device_psu_state',
-      guide: [{ label: '电源状态', detail: '电源模块状态值随时间变化，1 为正常；折线偏离 1 即电源冗余缺失或硬件故障，可一眼看出异常时刻。' }],
-      series: [
-        { metric: 'device_psu_state', label: '电源状态', color: '#722ed1', unit: 'none' }
-      ]
-    },
+    resources.chart,
+    traffic.chart,
+    temperature.chart,
+    fan.chart,
+    psu.chart,
     {
       title: '风扇转速',
       subtitle: '最大风扇转速（RPM）',
