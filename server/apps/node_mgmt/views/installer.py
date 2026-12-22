@@ -34,6 +34,7 @@ from apps.node_mgmt.services.install_page import (
     parse_cloud_region_id,
     parse_install_page_filters,
     parse_page,
+    parse_positive_int,
 )
 from apps.node_mgmt.services.installer import InstallerService
 from apps.node_mgmt.services.module_push import ModulePushService, build_module_push_actor_scope, normalize_push_targets
@@ -88,26 +89,12 @@ def _run_install_page(action):
         return WebUtils.response_success(action())
     except ValidationAppException as exc:
         return WebUtils.response_error(error_message=exc.message)
-    except _InstallPageDenied as exc:
+    except (_InstallPageDenied, BaseAppException) as exc:
         return WebUtils.response_403(exc.message)
-    except BaseAppException as exc:
-        return WebUtils.response_403(exc.message)
-
-
-def _required_positive(value, message):
-    if isinstance(value, bool):
-        raise ValidationAppException(message)
-    try:
-        number = int(value)
-    except (TypeError, ValueError):
-        raise ValidationAppException(message) from None
-    if number < 1:
-        raise ValidationAppException(message)
-    return number
 
 
 def _adjust_success_count(value):
-    number = _required_positive(value, "成功台数不在可选范围内")
+    number = parse_positive_int(value, "成功台数不在可选范围内")
     if number not in ADJUST_SUCCESS_COUNTS:
         raise ValidationAppException("成功台数不在可选范围内")
     return number
@@ -117,11 +104,11 @@ def _page_bulk_batch(request, batch_id, cloud_region_id, scope):
     try:
         parsed_batch_id = int(batch_id)
     except (TypeError, ValueError):
-        return None, "批量命令不存在"
+        raise _InstallPageDenied("批量命令不存在") from None
     batch, error_response = _authorized_bulk_batch(request, parsed_batch_id)
     if error_response or batch is None or batch.cloud_region_id != cloud_region_id or batch.organization_id != scope.current_team:
-        return None, "批量命令不存在"
-    return batch, None
+        raise _InstallPageDenied("批量命令不存在")
+    return batch
 
 
 def _node_rows(nodes):
@@ -155,8 +142,54 @@ def _install_page_scope(request):
     scope = resolve_current_team_data_scope(request)
     cloud_region_id = parse_cloud_region_id(request.query_params.get("cloud_region_id"))
     page, page_size = parse_page(request.query_params.get("page"), request.query_params.get("page_size"))
-    ip = str(request.query_params.get("ip") or "").strip()
-    return scope, cloud_region_id, page, page_size, ip
+    return scope, cloud_region_id, page, page_size
+
+
+def _install_page_list(request, kind, fetch):
+    def load():
+        scope, cloud_region_id, page, page_size = _install_page_scope(request)
+        options = {}
+        if kind == "remote":
+            task_type = str(request.query_params.get("type") or "").strip()
+            if task_type and task_type not in {"install", "uninstall"}:
+                raise ValidationAppException("任务类型不合法")
+            options["task_type"] = task_type
+        return fetch(
+            cloud_region_id=cloud_region_id,
+            organization_id=scope.current_team,
+            page=page,
+            page_size=page_size,
+            filters=parse_install_page_filters(request.query_params, kind=kind),
+            **options,
+        )
+
+    return _run_install_page(load)
+
+
+def _validate_controller_retry(request, *, task_id=None):
+    payload = request.data.copy()
+    if task_id is not None:
+        payload["task_id"] = task_id
+    if "task_node_ids" in payload and not isinstance(payload["task_node_ids"], list):
+        payload["task_node_ids"] = [payload["task_node_ids"]]
+    serializer = ControllerRetryRequestSerializer(data=payload)
+    serializer.is_valid(raise_exception=True)
+    return cast(dict[str, Any], serializer.validated_data)
+
+
+def _dispatch_controller_retry(task_id, data):
+    retry_controller.delay(
+        task_id,
+        data["task_node_ids"],
+        password=data.get("password"),
+        port=data.get("port"),
+        username=data.get("username"),
+        private_key=data.get("private_key"),
+        passphrase=data.get("passphrase"),
+        winrm_scheme=data.get("winrm_scheme"),
+        winrm_transport=data.get("winrm_transport"),
+        winrm_cert_validation=data.get("winrm_cert_validation"),
+    )
 
 
 def _log_install_page_retry(request, task, task_node_ids):
@@ -354,12 +387,7 @@ class InstallerViewSet(ViewSet):
     @action(detail=False, methods=["post"], url_path="controller/retry")
     @HasPermission("cloud_region_node-Edit")
     def controller_retry(self, request):
-        payload = request.data.copy()
-        if "task_node_ids" in payload and not isinstance(payload["task_node_ids"], list):
-            payload["task_node_ids"] = [payload["task_node_ids"]]
-        serializer = ControllerRetryRequestSerializer(data=payload)
-        serializer.is_valid(raise_exception=True)
-        data = cast(dict[str, Any], serializer.validated_data)
+        data = _validate_controller_retry(request)
         scope = resolve_current_team_data_scope(request)
         task_node_ids = data["task_node_ids"]
 
@@ -384,18 +412,7 @@ class InstallerViewSet(ViewSet):
         if any(InstallerService.requires_manual_recovery(task_node.result) for task_node in selected_task_nodes):
             return WebUtils.response_error(error_message="Manual recovery is required before this node can be retried")
 
-        retry_controller.delay(
-            data["task_id"],
-            task_node_ids,
-            password=data.get("password"),
-            port=data.get("port"),
-            username=data.get("username"),
-            private_key=data.get("private_key"),
-            passphrase=data.get("passphrase"),
-            winrm_scheme=data.get("winrm_scheme"),
-            winrm_transport=data.get("winrm_transport"),
-            winrm_cert_validation=data.get("winrm_cert_validation"),
-        )
+        _dispatch_controller_retry(data["task_id"], data)
         retry_name = ""
         if len(selected_task_nodes) == 1:
             retry_name = selected_task_nodes[0].node_name or selected_task_nodes[0].ip or ""
@@ -564,21 +581,7 @@ class InstallerViewSet(ViewSet):
     @action(detail=False, methods=["get"], url_path="controller/install_page/remote")
     @HasPermission("cloud_region_node-View")
     def install_page_remote_tasks(self, request):
-        def action():
-            scope, cloud_region_id, page, page_size, _ip = _install_page_scope(request)
-            task_type = str(request.query_params.get("type") or "").strip()
-            if task_type and task_type not in {"install", "uninstall"}:
-                raise ValidationAppException("任务类型不合法")
-            return InstallPageService.list_remote_tasks(
-                cloud_region_id=cloud_region_id,
-                organization_id=scope.current_team,
-                task_type=task_type,
-                page=page,
-                page_size=page_size,
-                filters=parse_install_page_filters(request.query_params, kind="remote"),
-            )
-
-        return _run_install_page(action)
+        return _install_page_list(request, "remote", InstallPageService.list_remote_tasks)
 
     @action(
         detail=False,
@@ -588,7 +591,7 @@ class InstallerViewSet(ViewSet):
     @HasPermission("cloud_region_node-View")
     def install_page_remote_nodes(self, request, task_id):
         def action():
-            scope, cloud_region_id, page, page_size, _ip = _install_page_scope(request)
+            scope, cloud_region_id, page, page_size = _install_page_scope(request)
             task = InstallPageService.get_visible_remote_task(int(task_id), cloud_region_id, scope.current_team)
             if task is None:
                 raise _InstallPageDenied("远程任务不存在")
@@ -616,13 +619,7 @@ class InstallerViewSet(ViewSet):
             parsed_task_id = int(task_id)
         except (TypeError, ValueError):
             return WebUtils.response_error(error_message="远程任务不存在")
-        payload = request.data.copy()
-        payload["task_id"] = parsed_task_id
-        if "task_node_ids" in payload and not isinstance(payload["task_node_ids"], list):
-            payload["task_node_ids"] = [payload["task_node_ids"]]
-        serializer = ControllerRetryRequestSerializer(data=payload)
-        serializer.is_valid(raise_exception=True)
-        data = cast(dict[str, Any], serializer.validated_data)
+        data = _validate_controller_retry(request, task_id=parsed_task_id)
 
         def action():
             scope = resolve_current_team_data_scope(request)
@@ -638,18 +635,7 @@ class InstallerViewSet(ViewSet):
                     raise _InstallPageDenied("User does not have permission to retry this controller installation")
                 selected.append(node)
             InstallPageService.assert_retryable(task, selected)
-            retry_controller.delay(
-                task.id,
-                data["task_node_ids"],
-                password=data.get("password"),
-                port=data.get("port"),
-                username=data.get("username"),
-                private_key=data.get("private_key"),
-                passphrase=data.get("passphrase"),
-                winrm_scheme=data.get("winrm_scheme"),
-                winrm_transport=data.get("winrm_transport"),
-                winrm_cert_validation=data.get("winrm_cert_validation"),
-            )
+            _dispatch_controller_retry(task.id, data)
             _log_install_page_retry(request, task, data["task_node_ids"])
             return {"task_id": task.id}
 
@@ -658,17 +644,7 @@ class InstallerViewSet(ViewSet):
     @action(detail=False, methods=["get"], url_path="controller/install_page/manual")
     @HasPermission("cloud_region_node-View")
     def install_page_manual_installs(self, request):
-        def action():
-            scope, cloud_region_id, page, page_size, _ip = _install_page_scope(request)
-            return InstallPageService.list_manual_installs(
-                cloud_region_id=cloud_region_id,
-                organization_id=scope.current_team,
-                page=page,
-                page_size=page_size,
-                filters=parse_install_page_filters(request.query_params, kind="manual"),
-            )
-
-        return _run_install_page(action)
+        return _install_page_list(request, "manual", InstallPageService.list_manual_installs)
 
     @action(
         detail=False,
@@ -683,7 +659,7 @@ class InstallerViewSet(ViewSet):
             return WebUtils.response_error(error_message="手动安装记录不存在")
 
         def action():
-            scope, cloud_region_id, page, page_size, _ip = _install_page_scope(request)
+            scope, cloud_region_id, page, page_size = _install_page_scope(request)
             payload = InstallPageService.list_manual_hosts(
                 record_id=parsed_record_id,
                 cloud_region_id=cloud_region_id,
@@ -700,17 +676,7 @@ class InstallerViewSet(ViewSet):
     @action(detail=False, methods=["get"], url_path="controller/install_page/bulk")
     @HasPermission("cloud_region_node-View")
     def install_page_bulk_batches(self, request):
-        def action():
-            scope, cloud_region_id, page, page_size, _ip = _install_page_scope(request)
-            return InstallPageService.list_bulk_batches(
-                cloud_region_id=cloud_region_id,
-                organization_id=scope.current_team,
-                page=page,
-                page_size=page_size,
-                filters=parse_install_page_filters(request.query_params, kind="bulk"),
-            )
-
-        return _run_install_page(action)
+        return _install_page_list(request, "bulk", InstallPageService.list_bulk_batches)
 
     @action(
         detail=False,
@@ -720,10 +686,8 @@ class InstallerViewSet(ViewSet):
     @HasPermission("cloud_region_node-View")
     def install_page_bulk_attempts(self, request, batch_id):
         def action():
-            scope, cloud_region_id, page, page_size, _ip = _install_page_scope(request)
-            batch, error = _page_bulk_batch(request, batch_id, cloud_region_id, scope)
-            if error:
-                raise _InstallPageDenied(error)
+            scope, cloud_region_id, page, page_size = _install_page_scope(request)
+            batch = _page_bulk_batch(request, batch_id, cloud_region_id, scope)
             return InstallPageService.list_bulk_attempts(batch=batch, page=page, page_size=page_size)
 
         return _run_install_page(action)
@@ -738,25 +702,18 @@ class InstallerViewSet(ViewSet):
         def action():
             scope = resolve_current_team_data_scope(request)
             cloud_region_id = parse_cloud_region_id(request.data.get("cloud_region_id"))
-            expires_in_days = _required_positive(request.data.get("expires_in_days"), "到期天数必须在 1 到 1095 之间")
-            batch, error = _page_bulk_batch(request, batch_id, cloud_region_id, scope)
-            if error:
-                raise _InstallPageDenied(error)
+            expires_in_days = parse_positive_int(request.data.get("expires_in_days"), "到期天数必须在 1 到 1095 之间")
+            batch = _page_bulk_batch(request, batch_id, cloud_region_id, scope)
             summary = InstallPageService.adjust_batch(
                 batch,
                 expires_in_days=expires_in_days,
                 max_success_count=_adjust_success_count(request.data.get("max_success_count")),
-                package_id=_required_positive(request.data.get("package_id"), "没有匹配的控制器版本"),
+                package_id=parse_positive_int(request.data.get("package_id"), "没有匹配的控制器版本"),
             )
             _log_install_page_adjust(request, summary)
             return summary
 
         return _run_install_page(action)
-
-    # @action(detail=False, methods=["post"], url_path="controller/restart")
-    # def controller_restart(self, request):
-    #     restart_controller.delay(request.data)
-    #     return WebUtils.response_success()
 
     @action(
         detail=False,
