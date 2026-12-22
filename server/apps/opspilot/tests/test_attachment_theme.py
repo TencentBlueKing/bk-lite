@@ -7,7 +7,8 @@ from docx import Document
 from docx.oxml.ns import qn
 from openpyxl import load_workbook
 
-from apps.opspilot.services.attachment_theme import _TABLE_GAP_PT, inline_text, iter_markdown_blocks, render_document_html
+from apps.opspilot.services.attachment_docx import _TABLE_GAP_PT
+from apps.opspilot.services.attachment_theme import inline_text, iter_markdown_blocks, render_document_html
 from apps.opspilot.services.workflow_attachment_service import build_attachment_bytes
 
 pytestmark = pytest.mark.unit
@@ -133,6 +134,24 @@ def test_docx_list_uses_brand_marker_instead_of_default_bullet():
     assert items[0].text.startswith("• 活动告警")
     assert str(items[0].runs[0].font.color.rgb) == "212121"
     assert items[0].style.name == "Normal"
+
+
+def test_docx_ragged_table_keeps_column_width_and_safe_links_only():
+    content = "| 项目 | 值 |\n| --- | --- |\n| [状态](https://example.test/status) |\n| [本机](file:///tmp/example) | 1 | 其他 |\n"
+    document = Document(BytesIO(build_attachment_bytes(content, "docx", title="巡检")))
+    table = document.tables[0]
+    assert [cell.text for cell in table.rows[1].cells] == ["状态", "", ""]
+    assert [cell.text for cell in table.rows[2].cells] == ["本机", "1", "其他"]
+    assert [rel.target_ref for rel in document.part.rels.values() if rel.is_external] == ["https://example.test/status"]
+
+
+def test_markdown_changes_list_style_at_adjacent_markers():
+    blocks = list(iter_markdown_blocks("- 项目\n* 说明\n1) 步骤\n2. 结束\n- 备注"))
+    assert [(kind, [inline_text(item) for item in items]) for kind, items in blocks] == [
+        ("ul", ["项目", "说明"]),
+        ("ol", ["步骤", "结束"]),
+        ("ul", ["备注"]),
+    ]
 
 
 def test_docx_ignores_excel_merge_arguments():

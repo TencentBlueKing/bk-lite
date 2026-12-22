@@ -42,13 +42,10 @@ def test_nats_api_does_not_import_chat_flow_factory_at_module_level():
 def test_workflow_attachment_service_defers_docx_and_reportlab():
     names = _top_level_imported_modules(_OPSPILOT_ROOT / "services" / "workflow_attachment_service.py")
     theme_names = _top_level_imported_modules(_OPSPILOT_ROOT / "services" / "attachment_theme.py")
-    assert "docx" not in names
-    assert "openpyxl" not in names
-    assert "pptx" not in names
-    assert "docx" not in theme_names
-    assert "openpyxl" not in theme_names
-    assert "playwright" not in theme_names
-    assert not any(name == "reportlab" or name.startswith("reportlab.") for name in names | theme_names)
+    document_names = _top_level_imported_modules(_OPSPILOT_ROOT / "services" / "attachment_document.py")
+    for module in names | theme_names | document_names:
+        assert module != "apps.opspilot.services.attachment_docx"
+        assert module.split(".")[0] not in {"docx", "openpyxl", "pptx", "playwright", "reportlab"}
 
 
 def test_build_attachment_bytes_md_keeps_utf8():
