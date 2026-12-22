@@ -8,9 +8,8 @@ import host from '../../host/layered/layered.module.scss';
 import classic from '../../host/index.module.scss';
 import { BarList } from '../../../shared/widgets';
 import type { BarItem } from '../../../shared/widgets';
-import { buildSearchParams, runWithConcurrency } from '../../../shared/utils';
+import { loadRankings } from '../../common/dashboard-rankings';
 import { MSSQL_TOP_DB_QUERIES } from '../queries';
-import { topDbBars } from '../parse';
 import styles from '../index.module.scss';
 import { mssqlCardFace, mssqlDeferEmpty } from './card-face';
 import { MssqlHint } from './hint';
@@ -90,21 +89,14 @@ export default function IoPane({
     }
     let active = true;
     setRankPhase('loading');
-    runWithConcurrency(MSSQL_TOP_DB_QUERIES, 3, async (query) => (
-      getInstanceQuery(buildSearchParams(
-        query.query,
-        query.unit,
-        idValues,
-        instanceIdKeys,
-        timeValues,
-        undefined,
-        false,
-        minStepSeconds,
-        { monitorObjectId: String(monitorObjectId || ''), instanceId: String(instanceId) }
-      ))
-        .then((result) => [query.key, topDbBars(result, query.unit, query.color)] as const)
-        .catch(() => [query.key, [] as BarItem[]] as const)
-    )).then((entries) => {
+    loadRankings(getInstanceQuery, MSSQL_TOP_DB_QUERIES, {
+      monitorObjectId: String(monitorObjectId || ''),
+      instanceId: String(instanceId),
+      idValues,
+      instanceIdKeys,
+      timeValues,
+      minStepSeconds
+    }).then((entries) => {
       if (!active) return;
       setBars(Object.fromEntries(entries));
       setRankPhase('ready');
