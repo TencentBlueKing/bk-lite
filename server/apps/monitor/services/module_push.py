@@ -6,15 +6,15 @@ from datetime import datetime, timezone
 from typing import Any
 
 from apps.core.logger import monitor_logger as logger
-from apps.core.utils.current_team_scope import build_request_push_actor_scope
-from apps.monitor.models import MonitorInstance, MonitorInstanceOrganization
-from apps.node_mgmt.services.module_push_contract import (
+from apps.core.module_push_contract import (
     EVENT_LIFECYCLE,
-    EVENT_UPSERT,
-    IngestEnvelope,
     actor_scope_with_instance_orgs,
+    build_ingest_payload,
+    causation_id_for,
     ingest_auth_kwargs,
 )
+from apps.core.utils.current_team_scope import build_request_push_actor_scope
+from apps.monitor.models import MonitorInstance, MonitorInstanceOrganization
 from apps.rpc.cmdb import CMDB
 from apps.rpc.node_mgmt import NodeMgmt
 
@@ -42,10 +42,6 @@ MONITOR_OBJECT_TO_CMDB_MODEL = {
 def build_monitor_push_actor_scope(request) -> dict[str, Any]:
     """从请求鉴权上下文构造跨模块推送 actor_scope。"""
     return build_request_push_actor_scope(request)
-
-
-def causation_id_for(source_module: str, source_id: str, target: str) -> str:
-    return f"{source_module}:{source_id}:{target}"
 
 
 def resolve_cmdb_model_id(monitor_object_name: str | None) -> str:
@@ -179,23 +175,8 @@ class MonitorToCmdbPushService:
         if instance.cmdb_id:
             link_ids["cmdb_id"] = instance.cmdb_id
 
-        envelope = IngestEnvelope(
-            source_module=MODULE_NAME,
-            source_id=source_id,
-            event_type=EVENT_UPSERT,
-            occurred_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            raw=raw,
-            link_ids=link_ids,
-            causation_id=causation_id_for(MODULE_NAME, source_id, TARGET_NODE),
-        )
         payload = {
-            "source_module": envelope.source_module,
-            "source_id": envelope.source_id,
-            "event_type": envelope.event_type,
-            "occurred_at": envelope.occurred_at,
-            "raw": envelope.raw,
-            "link_ids": envelope.link_ids,
-            "causation_id": envelope.causation_id,
+            **build_ingest_payload(MODULE_NAME, source_id, raw, link_ids, target=TARGET_NODE),
             "allowed_org_ids": list(actor_scope.get("allowed_org_ids") or []),
             "operator": actor_scope.get("operator") or "",
         }
@@ -235,24 +216,7 @@ class MonitorToCmdbPushService:
             link_ids["cmdb_id"] = instance.cmdb_id
 
         source_id = str(instance.id)
-        envelope = IngestEnvelope(
-            source_module=MODULE_NAME,
-            source_id=source_id,
-            event_type=EVENT_UPSERT,
-            occurred_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            raw=raw,
-            link_ids=link_ids,
-            causation_id=causation_id_for(MODULE_NAME, source_id, TARGET_CMDB),
-        )
-        return {
-            "source_module": envelope.source_module,
-            "source_id": envelope.source_id,
-            "event_type": envelope.event_type,
-            "occurred_at": envelope.occurred_at,
-            "raw": envelope.raw,
-            "link_ids": envelope.link_ids,
-            "causation_id": envelope.causation_id,
-        }
+        return build_ingest_payload(MODULE_NAME, source_id, raw, link_ids, target=TARGET_CMDB)
 
     @classmethod
     def best_effort_notify_on_delete(

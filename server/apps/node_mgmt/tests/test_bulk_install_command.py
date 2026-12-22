@@ -14,6 +14,7 @@ from django.core.cache import cache
 from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
 
+from apps.core.module_push_contract import ingest_auth_kwargs
 from apps.core.utils import current_team_scope
 from apps.node_mgmt.constants.controller import ControllerConstants
 from apps.node_mgmt.constants.installer import InstallerConstants
@@ -24,7 +25,6 @@ from apps.node_mgmt.models.sidecar import Node
 from apps.node_mgmt.services.bulk_install import BulkInstallService, render_bulk_bootstrap_script
 from apps.node_mgmt.services.install_token import InstallTokenService
 from apps.node_mgmt.services.installer import InstallerService
-from apps.node_mgmt.services.module_push_contract import ingest_auth_kwargs
 from apps.node_mgmt.services.sidecar import Sidecar
 from apps.node_mgmt.views import installer as installer_view
 from apps.node_mgmt.views.sidecar import OpenSidecarViewSet

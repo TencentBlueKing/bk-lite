@@ -23,6 +23,7 @@ from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import monitor_logger as monitor_logger
 from apps.core.logger import nats_logger as logger
 from apps.core.logger import safe_exception_info, safe_log_value
+from apps.core.module_push_contract import EVENT_LIFECYCLE
 from apps.core.utils.current_team_scope import _normalize_organization_ids
 from apps.core.utils.loader import LanguageLoader
 from apps.core.utils.permission_utils import (
@@ -152,7 +153,6 @@ from apps.monitor.utils.instance_id_keys import resolve_monitor_object_instance_
 from apps.monitor.utils.metric_enum_locale import localize_metric_enum_unit
 from apps.monitor.utils.victoriametrics_api import VictoriaMetricsAPI
 from apps.monitor.utils.vm_query_batch import run_unique_vm_queries
-from apps.node_mgmt.services.module_push_contract import EVENT_LIFECYCLE
 from apps.rpc.system_mgmt import SystemMgmt
 
 _normalize_bool = normalize_bool

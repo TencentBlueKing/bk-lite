@@ -9,9 +9,9 @@ from __future__ import annotations
 from typing import Any
 
 from apps.core.logger import node_logger as logger
+from apps.core.module_push_contract import EVENT_LIFECYCLE, IngestResult
 from apps.node_mgmt.models.sidecar import Node
 from apps.node_mgmt.services.module_link import NodeAssociationService
-from apps.node_mgmt.services.module_push_contract import EVENT_LIFECYCLE, IngestResult
 
 RECEIVING_MODULE = "node_mgmt"
 

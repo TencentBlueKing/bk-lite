@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
+from apps.core.module_push_contract import LINK_CONFLICT
 from apps.monitor.models import CollectConfig, MonitorInstance, MonitorInstanceOrganization, MonitorObject, MonitorPlugin, MonitorPluginConfigTemplate
 from apps.monitor.services.module_ingest import CMDB_MODEL_TO_MONITOR_OBJECT, DEFAULT_HOST_COLLECT_MODULES, MonitorModuleIngestService
 from apps.monitor.utils.dimension import build_safe_instance_id, normalize_instance_identity
-from apps.node_mgmt.services.module_push_contract import LINK_CONFLICT
 
 
 @pytest.fixture

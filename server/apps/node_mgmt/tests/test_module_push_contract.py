@@ -1,4 +1,4 @@
-from apps.node_mgmt.services.module_push_contract import (
+from apps.core.module_push_contract import (
     IngestResult,
     actor_scope_with_instance_orgs,
     ingest_auth_kwargs,
@@ -73,3 +73,27 @@ def test_actor_scope_with_instance_orgs_fills_only_when_empty():
     assert filled["operator"] == "alice"
     kept = actor_scope_with_instance_orgs({"allowed_org_ids": [1], "operator": "alice"}, [9])
     assert kept["allowed_org_ids"] == [1]
+
+
+def test_node_payload_omits_causation_and_keeps_link_ids():
+    from apps.core.module_push_contract import EVENT_LIFECYCLE, build_ingest_payload
+
+    links = {"node_id": "node-1", "cmdb_id": "asset-1"}
+    payload = build_ingest_payload("node_mgmt", "node-1", {"action": "retire"}, links, event_type=EVENT_LIFECYCLE)
+
+    assert list(payload) == ["source_module", "source_id", "event_type", "occurred_at", "raw", "link_ids"]
+    assert payload["event_type"] == "lifecycle"
+    assert payload["raw"] == {"action": "retire"}
+    assert payload["link_ids"] == links
+
+
+def test_legacy_sender_and_receiver_accept_the_same_payload():
+    from apps.core.module_push_contract import build_ingest_payload
+    from apps.node_mgmt.services import module_push_contract as legacy
+
+    payload = build_ingest_payload("monitor", "id:1", {"ip": "192.0.2.1"}, {}, target="cmdb")
+
+    assert payload["causation_id"] == "monitor:id:1:cmdb"
+    assert payload["event_type"] == "upsert"
+    assert legacy.validate_envelope(payload) == (True, None)
+    assert vars(legacy.IngestEnvelope(**payload)) == payload
