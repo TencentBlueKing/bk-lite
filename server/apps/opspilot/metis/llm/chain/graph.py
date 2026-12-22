@@ -403,6 +403,32 @@ def _mask_sensitive_data(data: Any) -> Any:
         return data
 
 
+def _encode_tool_start(
+    encoder: EventEncoder, tool_call_id: str, tool_call_name: str, parent_message_id: str | None, step_index: int | None, *, source: str
+) -> str:
+    logger.debug(
+        "event=agui_tool_call_start source=%s tool_name=%s step_index=%s",
+        source,
+        tool_call_name,
+        step_index if step_index is not None else "-",
+    )
+    raw_event = {"step_index": step_index} if isinstance(step_index, int) and step_index >= 1 else None
+    return encoder.encode(
+        ToolCallStartEvent(
+            type=EventType.TOOL_CALL_START,
+            tool_call_id=tool_call_id,
+            tool_call_name=tool_call_name,
+            parent_message_id=parent_message_id,
+            timestamp=int(time.time() * 1000),
+            raw_event=raw_event,
+        )
+    )
+
+
+def _encode_tool_end(encoder: EventEncoder, tool_call_id: str) -> str:
+    return encoder.encode(ToolCallEndEvent(type=EventType.TOOL_CALL_END, tool_call_id=tool_call_id, timestamp=int(time.time() * 1000)))
+
+
 def _encode_tool_args(encoder: EventEncoder, tool_call_id: str, args: Any) -> str:
     """只脱敏事件里的工具参数，保留原值用于执行和匹配。"""
     masked = _mask_sensitive_data(args) if isinstance(args, dict) else args
@@ -979,17 +1005,7 @@ class BasicGraph(ABC):
                 tool_name = tool_chunk.get("name", "unknown")
                 step_index = self._planned_step_index_from_event(None, tool_call_id)
                 current_tool_calls[tool_call_id] = {"name": tool_name, "started": True, "step_index": step_index}
-                events.append(
-                    encoder.encode(
-                        self._tool_call_start_event(
-                            tool_call_id=tool_call_id,
-                            tool_call_name=tool_name,
-                            parent_message_id=current_message_id,
-                            step_index=step_index,
-                            source="chunk",
-                        )
-                    )
-                )
+                events.append(_encode_tool_start(encoder, tool_call_id, tool_name, current_message_id, step_index, source="chunk"))
         return events
 
     def _pending_tool_call_id(
@@ -1053,17 +1069,7 @@ class BasicGraph(ABC):
                 "from_runtime": True,
                 "step_index": step_index,
             }
-            events.append(
-                encoder.encode(
-                    self._tool_call_start_event(
-                        tool_call_id=tool_call_id,
-                        tool_call_name=tool_name,
-                        parent_message_id=current_message_id,
-                        step_index=step_index,
-                        source="runtime",
-                    )
-                )
-            )
+            events.append(_encode_tool_start(encoder, tool_call_id, tool_name, current_message_id, step_index, source="runtime"))
         if tool_input:
             events.append(_encode_tool_args(encoder, tool_call_id, tool_input))
         return events
@@ -1088,53 +1094,27 @@ class BasicGraph(ABC):
             return current_planned_step_index(ctx)
         return None
 
-    def _tool_call_start_event(
-        self,
-        *,
-        tool_call_id: str,
-        tool_call_name: str,
-        parent_message_id: Optional[str],
-        step_index: int | None,
-        source: str = "unknown",
-    ) -> ToolCallStartEvent:
-        logger.debug(
-            "event=agui_tool_call_start source=%s tool_name=%s step_index=%s",
-            source,
-            tool_call_name,
-            step_index if step_index is not None else "-",
-        )
-        raw_event = {"step_index": step_index} if isinstance(step_index, int) and step_index >= 1 else None
-        return ToolCallStartEvent(
-            type=EventType.TOOL_CALL_START,
-            tool_call_id=tool_call_id,
-            tool_call_name=tool_call_name,
-            parent_message_id=parent_message_id,
-            timestamp=int(time.time() * 1000),
-            raw_event=raw_event,
-        )
+    @staticmethod
+    def _unbound_runtime_calls(current_tool_calls):
+        """按首次展示顺序匹配本批模型回执，避免每条回执都扫描全部历史卡片。"""
+        pending = {}
+        for call_id, info in current_tool_calls.items():
+            if info.get("from_runtime") and not info.get("model_bound"):
+                pending.setdefault(info.get("name"), []).append((call_id, info))
+        return pending
 
+    @staticmethod
     def _claim_runtime_tool_call(
-        self,
-        current_tool_calls: Dict[str, Dict],
-        tool_name: str,
-        model_tool_call_id: str,
-        step_index: int | None = None,
+        pending: dict, current_tool_calls: dict[str, dict], tool_name: str, model_tool_call_id: str, step_index: int | None
     ) -> str | None:
-        """chain_end 的模型 id 对上已发出的运行时卡片，避免同一调用再开一张。"""
-        matches = [
-            (runtime_id, info)
-            for runtime_id, info in current_tool_calls.items()
-            if info.get("from_runtime") and not info.get("model_bound") and info.get("name") == tool_name
-        ]
-        if step_index is not None:
-            matches = [(runtime_id, info) for runtime_id, info in matches if info.get("step_index") == step_index]
-        if not matches:
-            return None
-        runtime_id, info = matches[0]
-        info["model_bound"] = True
-        info["display_id"] = runtime_id
-        current_tool_calls[model_tool_call_id] = info
-        return runtime_id
+        for runtime_id, info in pending.get(tool_name, ()):
+            if info.get("model_bound") or (step_index is not None and info.get("step_index") != step_index):
+                continue
+            info["model_bound"] = True
+            info["display_id"] = runtime_id
+            current_tool_calls[model_tool_call_id] = info
+            return runtime_id
+        return None
 
     @staticmethod
     def _normalize_tool_match_payload(value: Any) -> str:
@@ -1159,6 +1139,23 @@ class BasicGraph(ABC):
             return str(content_attr or "")
         return str(tool_output)
 
+    def _tool_result_events(self, encoder, call_id, info, tool_name, output):
+        """实时与链结束回填共用结果和作业卡片，编码成功后才标记已发送。"""
+        result = ToolCallResultEvent(
+            type=EventType.TOOL_CALL_RESULT,
+            message_id=f"result_{uuid.uuid4()}",
+            tool_call_id=call_id,
+            content=self._normalize_tool_result_content(output),
+            role="tool",
+            timestamp=int(time.time() * 1000),
+        )
+        events = [encoder.encode(result)]
+        info["result_sent"] = True
+        job_event = encode_job_script_output(encoder, tool_name, output, tool_call_id=call_id)
+        if job_event:
+            events.append(job_event)
+        return events
+
     def _handle_tool_end_event(
         self,
         event: Dict[str, Any],
@@ -1167,55 +1164,20 @@ class BasicGraph(ABC):
         current_tool_calls: Dict[str, Dict],
     ) -> list[str]:
         """处理 on_tool_end 事件"""
-        events = []
         tool_name = event.get("name", "unknown")
-        tool_output = event_data.get("output", "")
-        run_id_from_event = event.get("run_id", "")
-
-        # 优先使用 run_id 匹配
-        tool_call_id = None
-        for tid, tinfo in current_tool_calls.items():
-            if tinfo.get("run_id") == run_id_from_event and not tinfo.get("ended"):
-                tool_call_id = tid
-                tinfo["ended"] = True
-                break
-
-        # 用 tool_name 兜底
-        if not tool_call_id:
-            for tid, tinfo in current_tool_calls.items():
-                if tinfo.get("name") == tool_name and not tinfo.get("ended"):
-                    tool_call_id = tid
-                    tinfo["ended"] = True
+        output = event_data.get("output", "")
+        # 先按运行 ID，缺失时再按工具名匹配最早尚未结束的调用。
+        for field, value in (("run_id", event.get("run_id", "")), ("name", tool_name)):
+            for call_id, info in current_tool_calls.items():
+                if info.get(field) != value or info.get("ended"):
+                    continue
+                info["ended"] = True
+                if not call_id:
                     break
-
-        if tool_call_id:
-            events.append(
-                encoder.encode(
-                    ToolCallEndEvent(
-                        type=EventType.TOOL_CALL_END,
-                        tool_call_id=tool_call_id,
-                        timestamp=int(time.time() * 1000),
-                    )
-                )
-            )
-            events.append(
-                encoder.encode(
-                    ToolCallResultEvent(
-                        type=EventType.TOOL_CALL_RESULT,
-                        message_id=f"result_{uuid.uuid4()}",
-                        tool_call_id=tool_call_id,
-                        content=self._normalize_tool_result_content(tool_output),
-                        role="tool",
-                        timestamp=int(time.time() * 1000),
-                    )
-                )
-            )
-            # 标记已回填，避免后续 on_chain_end 用同一 ToolMessage 再发一遍 RESULT
-            current_tool_calls[tool_call_id]["result_sent"] = True
-            output_event = encode_job_script_output(encoder, tool_name, tool_output, tool_call_id=tool_call_id)
-            if output_event:
-                events.append(output_event)
-        return events
+                events = [_encode_tool_end(encoder, call_id)]
+                events.extend(self._tool_result_events(encoder, call_id, info, tool_name, output))
+                return events
+        return []
 
     @staticmethod
     def _unwrap_overwrite_messages(messages):
@@ -1224,69 +1186,32 @@ class BasicGraph(ABC):
             return messages.value or []
         return messages
 
-    def _resolve_tool_call_meta_from_messages(self, messages: list, tool_call_id: str, tool_message: ToolMessage) -> tuple[str, Any]:
-        """从同批 messages 里的 AIMessage.tool_calls 还原工具名与参数。"""
-        tool_name = str(getattr(tool_message, "name", "") or "").strip() or "unknown"
-        tool_args: Any = None
+    @staticmethod
+    def _tool_call_metadata(messages):
+        """同批工具声明可能晚于结果出现。重复 ID 保留首次声明的名称和参数。"""
+        metadata = {}
         for message in messages:
             if not isinstance(message, AIMessage):
                 continue
-            for tool_call in getattr(message, "tool_calls", None) or []:
-                if hasattr(tool_call, "get"):
-                    tid = tool_call.get("id")
-                    name = tool_call.get("name")
-                    args = tool_call.get("args")
+            for call in getattr(message, "tool_calls", None) or []:
+                if hasattr(call, "get"):
+                    call_id, name, args = call.get("id"), call.get("name"), call.get("args")
                 else:
-                    tid = getattr(tool_call, "id", None)
-                    name = getattr(tool_call, "name", None)
-                    args = getattr(tool_call, "args", None)
-                if tid == tool_call_id:
-                    if name:
-                        tool_name = str(name)
-                    tool_args = args
-                    return tool_name, tool_args
-        return tool_name, tool_args
+                    call_id, name, args = getattr(call, "id", None), getattr(call, "name", None), getattr(call, "args", None)
+                if isinstance(call_id, str) and call_id:
+                    metadata.setdefault(call_id, (name, args))
+        return metadata
 
-    def _ensure_tool_call_events_for_tool_message(
-        self,
-        tool_message: ToolMessage,
-        messages: list,
-        encoder: EventEncoder,
-        current_tool_calls: Dict[str, Dict],
-    ) -> list[str]:
-        """ToolMessage 尚未对应 TOOL_CALL_START 时补发 START/ARGS（DeepAgent 嵌套常见）。"""
-        tool_call_id = str(getattr(tool_message, "tool_call_id", "") or "").strip()
-        if not tool_call_id or tool_call_id in current_tool_calls:
-            return []
-        if _is_replayed_choice_marker(tool_message):
-            return []
-
-        tool_name, tool_args = self._resolve_tool_call_meta_from_messages(messages, tool_call_id, tool_message)
+    def _backfill_tool_start(self, encoder, current_tool_calls, pending, call_id, tool_name, tool_args):
         if _is_hidden_builtin_tool(tool_name):
             return []
-
-        step_index = self._planned_step_index_from_event(None, tool_call_id, allow_holder=False)
-        if self._claim_runtime_tool_call(current_tool_calls, tool_name, tool_call_id, step_index):
+        step_index = self._planned_step_index_from_event(None, call_id, allow_holder=False)
+        if self._claim_runtime_tool_call(pending, current_tool_calls, tool_name, call_id, step_index):
             return []
-        current_tool_calls[tool_call_id] = {
-            "name": tool_name,
-            "started": True,
-            "tool_started": True,
-            "step_index": step_index,
-        }
-        events = [
-            encoder.encode(
-                self._tool_call_start_event(
-                    tool_call_id=tool_call_id,
-                    tool_call_name=tool_name,
-                    parent_message_id=None,
-                    step_index=step_index,
-                    source="chain_end",
-                )
-            )
-        ]
+        current_tool_calls[call_id] = {"name": tool_name, "started": True, "tool_started": True, "step_index": step_index}
+        events = [_encode_tool_start(encoder, call_id, tool_name, None, step_index, source="chain_end")]
         if tool_args not in (None, "", {}, []):
-            events.append(_encode_tool_args(encoder, tool_call_id, tool_args))
+            events.append(_encode_tool_args(encoder, call_id, tool_args))
         return events
 
     def _emit_tool_result_events_from_messages(
@@ -1306,71 +1231,39 @@ class BasicGraph(ABC):
         emitted_tool_result = False
         latest_ai_message_after_tool_result: Optional[AIMessage] = None
         latest_plain_ai_message: Optional[AIMessage] = None
-
+        metadata = None
+        pending = None
         for message in messages:
-            if isinstance(message, AIMessage):
-                if getattr(message, "content", "") or "":
-                    latest_plain_ai_message = message
-                if emitted_tool_result and (getattr(message, "content", "") or ""):
+            if isinstance(message, AIMessage) and getattr(message, "content", ""):
+                latest_plain_ai_message = message
+                if emitted_tool_result:
                     latest_ai_message_after_tool_result = message
                 continue
-
             if not isinstance(message, ToolMessage):
                 continue
 
-            tool_call_id = str(getattr(message, "tool_call_id", "") or "").strip()
-            if not tool_call_id:
+            call_id = str(getattr(message, "tool_call_id", "") or "").strip()
+            if not call_id:
                 continue
+            result_name = str(getattr(message, "name", "") or "")
+            if call_id not in current_tool_calls:
+                if _is_replayed_choice_marker(message):
+                    continue
+                if metadata is None:
+                    metadata = self._tool_call_metadata(messages)
+                    pending = self._unbound_runtime_calls(current_tool_calls)
+                name, args = metadata.get(call_id, (None, None))
+                tool_name = str(name) if name else result_name.strip() or "unknown"
+                events.extend(self._backfill_tool_start(encoder, current_tool_calls, pending, call_id, tool_name, args))
 
-            events.extend(
-                self._ensure_tool_call_events_for_tool_message(
-                    message,
-                    messages,
-                    encoder,
-                    current_tool_calls,
-                )
-            )
-            if tool_call_id not in current_tool_calls:
+            info = current_tool_calls.get(call_id)
+            if info is None or info.get("result_sent"):
                 continue
-
-            tool_info = current_tool_calls[tool_call_id]
-            if tool_info.get("result_sent"):
-                continue
-
-            display_id = str(tool_info.get("display_id") or tool_call_id)
-            if not tool_info.get("ended"):
-                events.append(
-                    encoder.encode(
-                        ToolCallEndEvent(
-                            type=EventType.TOOL_CALL_END,
-                            tool_call_id=display_id,
-                            timestamp=int(time.time() * 1000),
-                        )
-                    )
-                )
-                tool_info["ended"] = True
-
-            events.append(
-                encoder.encode(
-                    ToolCallResultEvent(
-                        type=EventType.TOOL_CALL_RESULT,
-                        message_id=f"result_{uuid.uuid4()}",
-                        tool_call_id=display_id,
-                        content=str(getattr(message, "content", "") or ""),
-                        role="tool",
-                        timestamp=int(time.time() * 1000),
-                    )
-                )
-            )
-            tool_info["result_sent"] = True
-            output_event = encode_job_script_output(
-                encoder,
-                str(getattr(message, "name", "") or ""),
-                message,
-                tool_call_id=display_id,
-            )
-            if output_event:
-                events.append(output_event)
+            display_id = str(info.get("display_id") or call_id)
+            if not info.get("ended"):
+                events.append(_encode_tool_end(encoder, display_id))
+                info["ended"] = True
+            events.extend(self._tool_result_events(encoder, display_id, info, result_name, message))
             emitted_tool_result = True
             latest_ai_message_after_tool_result = None
 
@@ -1474,6 +1367,7 @@ class BasicGraph(ABC):
         if not tool_calls_list:
             return events
 
+        pending = self._unbound_runtime_calls(current_tool_calls)
         for tool_call in tool_calls_list:
             if hasattr(tool_call, "get"):
                 tool_call_id = tool_call.get("id") or f"tool_{uuid.uuid4()}"
@@ -1490,21 +1384,11 @@ class BasicGraph(ABC):
 
             if tool_call_id not in current_tool_calls:
                 step_index = self._planned_step_index_from_event(None, tool_call_id, allow_holder=False)
-                if self._claim_runtime_tool_call(current_tool_calls, tool_name, tool_call_id, step_index):
+                if self._claim_runtime_tool_call(pending, current_tool_calls, tool_name, tool_call_id, step_index):
                     current_tool_calls[tool_call_id]["args"] = tool_args
                     continue
                 current_tool_calls[tool_call_id] = {"name": tool_name, "started": True, "args": tool_args, "step_index": step_index}
-                events.append(
-                    encoder.encode(
-                        self._tool_call_start_event(
-                            tool_call_id=tool_call_id,
-                            tool_call_name=tool_name,
-                            parent_message_id=current_message_id,
-                            step_index=step_index,
-                            source="model_end",
-                        )
-                    )
-                )
+                events.append(_encode_tool_start(encoder, tool_call_id, tool_name, current_message_id, step_index, source="model_end"))
                 if tool_args:
                     events.append(_encode_tool_args(encoder, tool_call_id, tool_args))
             else:
@@ -1981,28 +1865,15 @@ class BasicGraph(ABC):
                 current_tool_calls[tool_call_id] = {"name": tool_name, "started": True}
 
                 # 发送 TOOL_CALL_START
-                yield encoder.encode(
-                    self._tool_call_start_event(
-                        tool_call_id=tool_call_id,
-                        tool_call_name=tool_name,
-                        parent_message_id=parent_message_id,
-                        step_index=self._planned_step_index_from_event(None, tool_call_id, allow_holder=False),
-                        source="legacy",
-                    )
-                )
+                step_index = self._planned_step_index_from_event(None, tool_call_id, allow_holder=False)
+                yield _encode_tool_start(encoder, tool_call_id, tool_name, parent_message_id, step_index, source="legacy")
 
                 # 发送工具参数
                 if tool_args:
                     yield _encode_tool_args(encoder, tool_call_id, tool_args)
 
                 # 发送 TOOL_CALL_END
-                yield encoder.encode(
-                    ToolCallEndEvent(
-                        type=EventType.TOOL_CALL_END,
-                        tool_call_id=tool_call_id,
-                        timestamp=int(time.time() * 1000),
-                    )
-                )
+                yield _encode_tool_end(encoder, tool_call_id)
 
     async def execute(self, request: BasicLLMRequest) -> BasicLLMResponse:
         """执行图并返回完整响应，包含 token 统计"""

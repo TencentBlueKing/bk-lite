@@ -144,6 +144,36 @@ def test_job_receipt_uses_the_same_display_id_as_the_tool_result(monkeypatch, fr
     assert next(event for event in payloads if event.get("name") == "job_script_output")["value"] == {**receipt, "tool_call_id": start_id}
 
 
+def test_chain_backfill_uses_first_model_metadata_and_never_repeats_results(monkeypatch, caplog):
+    from apps.core.logger import opspilot_logger
+
+    monkeypatch.setattr(opspilot_logger, "propagate", True)
+    caplog.set_level("DEBUG", logger=opspilot_logger.name)
+    graph = _FakeBasicGraph([])
+    calls = {}
+    result = ToolMessage(content="成功", tool_call_id="call-1", name="fallback")
+    first = {"id": "call-1", "name": "lookup", "args": {"item": 17, "password": "SENTINEL"}}
+    duplicate = {"id": "call-1", "name": "other", "args": {"item": 23}}
+    messages = [result, AIMessage(content="", tool_calls=[first, duplicate]), result, AIMessage(content="完成")]
+
+    encoded, emitted, last = graph._emit_tool_result_events_from_messages(messages, EventEncoder(), calls)
+
+    assert emitted and last is messages[-1]
+    events = _parse_sse_payloads(encoded)
+    assert [e["type"] for e in events] == ["TOOL_CALL_START", "TOOL_CALL_ARGS", "TOOL_CALL_END", "TOOL_CALL_RESULT"]
+    assert events[0]["toolCallName"] == "lookup"
+    assert json.loads(events[1]["delta"])["item"] == 17
+    assert "SENTINEL" not in "".join(encoded)
+    assert events[-1]["content"] == "成功"
+    assert {e["toolCallId"] for e in events} == {"call-1"}
+    assert graph._emit_tool_result_events_from_messages(messages, EventEncoder(), calls) == ([], False, messages[-1])
+    (record,) = [r for r in caplog.records if "event=agui_tool_call_start" in r.getMessage()]
+    assert record.msg == "event=agui_tool_call_start source=%s tool_name=%s step_index=%s"
+    assert record.args == ("chain_end", "lookup", "-")
+    assert record.getMessage() == "event=agui_tool_call_start source=chain_end tool_name=lookup step_index=-"
+    assert record.exc_info is None and "SENTINEL" not in caplog.text
+
+
 def test_replayed_choice_marker_is_not_shown_as_a_tool_call():
     graph = _FakeBasicGraph([])
     backfill, _, _ = graph._emit_tool_result_events_from_messages(
