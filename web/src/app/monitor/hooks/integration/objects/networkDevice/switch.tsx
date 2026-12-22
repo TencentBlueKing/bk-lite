@@ -1,107 +1,19 @@
+import { metricDisplay, interfaceTable } from '../../metricDisplay';
+
 export const useSwitchConfig = () => {
   return {
     instance_type: 'switch',
-    dashboardDisplay: [
-      {
-        indexId: 'device_cpu_usage',
-        displayType: 'single',
-        sortIndex: 0,
-        displayDimension: [],
-        style: {
-          height: '200px',
-          width: '24%'
-        }
-      },
-      {
-        indexId: 'device_memory_usage',
-        displayType: 'single',
-        sortIndex: 1,
-        displayDimension: [],
-        style: {
-          height: '200px',
-          width: '24%'
-        }
-      },
-      {
-        indexId: 'device_total_incoming_traffic',
-        displayType: 'single',
-        sortIndex: 2,
-        displayDimension: [],
-        style: {
-          height: '200px',
-          width: '24%'
-        }
-      },
-      {
-        indexId: 'device_total_outgoing_traffic',
-        displayType: 'single',
-        sortIndex: 3,
-        displayDimension: [],
-        style: {
-          height: '200px',
-          width: '24%'
-        }
-      },
-      {
-        indexId: 'snmp_uptime',
-        displayType: 'lineChart',
-        sortIndex: 4,
-        displayDimension: [],
-        style: {
-          height: '200px',
-          width: '49%'
-        }
-      },
-      {
-        indexId: 'device_temperature_celsius',
-        displayType: 'lineChart',
-        sortIndex: 5,
-        displayDimension: ['descr'],
-        style: {
-          height: '200px',
-          width: '49%'
-        }
-      },
-      {
-        indexId: 'interfaces',
-        displayType: 'multipleIndexsTable',
-        sortIndex: 6,
-        displayDimension: [
-          'ifOperStatus',
-          'ifHighSpeed',
-          'ifInErrors',
-          'ifOutErrors',
-          'ifInUcastPkts',
-          'ifOutUcastPkts',
-          'ifInOctets',
-          'ifOutOctets'
-        ],
-        style: {
-          height: '400px',
-          width: '100%'
-        }
-      },
-      {
-        indexId: 'device_fan_state',
-        displayType: 'lineChart',
-        sortIndex: 7,
-        displayDimension: ['descr'],
-        style: {
-          height: '200px',
-          width: '49%'
-        }
-      },
-      {
-        indexId: 'device_psu_state',
-        displayType: 'lineChart',
-        sortIndex: 8,
-        displayDimension: ['descr'],
-        style: {
-          height: '200px',
-          width: '49%'
-        }
-      }
-    ],
+    dashboardDisplay: metricDisplay([
+      { indexId: 'device_cpu_usage', displayType: 'single', width: '24%' },
+      { indexId: 'device_memory_usage', displayType: 'single', width: '24%' },
+      { indexId: 'device_total_incoming_traffic', displayType: 'single', width: '24%' },
+      { indexId: 'device_total_outgoing_traffic', displayType: 'single', width: '24%' },
+      { indexId: 'snmp_uptime', displayType: 'lineChart', width: '49%' },
+      { indexId: 'device_temperature_celsius', displayType: 'lineChart', width: '49%', displayDimension: ['descr'] },
+      interfaceTable('detailed'),
+      { indexId: 'device_fan_state', displayType: 'lineChart', width: '49%', displayDimension: ['descr'] },
+      { indexId: 'device_psu_state', displayType: 'lineChart', width: '49%', displayDimension: ['descr'] }
+    ]),
     groupIds: {
       list: ['instance_id'],
       default: ['instance_id']

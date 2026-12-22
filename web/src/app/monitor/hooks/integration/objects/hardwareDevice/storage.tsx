@@ -1,78 +1,17 @@
+import { metricDisplay } from '../../metricDisplay';
+
 export const useStorageConfig = () => {
   return {
     instance_type: 'storage',
-    dashboardDisplay: [
-      {
-        indexId: 'sangfor_eds_cluster_host_num',
-        displayType: 'single',
-        sortIndex: 0,
-        displayDimension: [],
-        style: {
-          height: '200px',
-          width: '24%'
-        }
-      },
-      {
-        indexId: 'sangfor_eds_cluster_physical_usage_percent',
-        displayType: 'single',
-        sortIndex: 1,
-        displayDimension: [],
-        style: {
-          height: '200px',
-          width: '24%'
-        }
-      },
-      {
-        indexId: 'sangfor_eds_cluster_total_physical_bytes',
-        displayType: 'single',
-        sortIndex: 2,
-        displayDimension: [],
-        style: {
-          height: '200px',
-          width: '24%'
-        }
-      },
-      {
-        indexId: 'sangfor_eds_cluster_used_physical_bytes',
-        displayType: 'single',
-        sortIndex: 3,
-        displayDimension: [],
-        style: {
-          height: '200px',
-          width: '24%'
-        }
-      },
-      {
-        indexId: 'sangfor_eds_block_pool_usage_rate',
-        displayType: 'single',
-        sortIndex: 4,
-        displayDimension: [],
-        style: {
-          height: '200px',
-          width: '24%'
-        }
-      },
-      {
-        indexId: 'sangfor_eds_capacity_pool_usage_rate',
-        displayType: 'single',
-        sortIndex: 5,
-        displayDimension: [],
-        style: {
-          height: '200px',
-          width: '24%'
-        }
-      },
-      {
-        indexId: 'sangfor_eds_cluster_abnormal_manage_nic_num',
-        displayType: 'single',
-        sortIndex: 6,
-        displayDimension: [],
-        style: {
-          height: '200px',
-          width: '24%'
-        }
-      }
-    ],
+    dashboardDisplay: metricDisplay([
+      { indexId: 'sangfor_eds_cluster_host_num', displayType: 'single', width: '24%' },
+      { indexId: 'sangfor_eds_cluster_physical_usage_percent', displayType: 'single', width: '24%' },
+      { indexId: 'sangfor_eds_cluster_total_physical_bytes', displayType: 'single', width: '24%' },
+      { indexId: 'sangfor_eds_cluster_used_physical_bytes', displayType: 'single', width: '24%' },
+      { indexId: 'sangfor_eds_block_pool_usage_rate', displayType: 'single', width: '24%' },
+      { indexId: 'sangfor_eds_capacity_pool_usage_rate', displayType: 'single', width: '24%' },
+      { indexId: 'sangfor_eds_cluster_abnormal_manage_nic_num', displayType: 'single', width: '24%' }
+    ]),
     groupIds: {
       list: ['instance_id'],
       default: ['instance_id']

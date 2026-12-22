@@ -1,53 +1,14 @@
+import { metricDisplay, interfaceTable } from '../../metricDisplay';
+
 export const useWirelessConfig = () => {
   return {
     instance_type: 'wireless',
-    dashboardDisplay: [
-      {
-        indexId: 'snmp_uptime',
-        displayType: 'lineChart',
-        sortIndex: 0,
-        displayDimension: [],
-        style: {
-          height: '200px',
-          width: '40%'
-        }
-      },
-      {
-        indexId: 'device_total_incoming_traffic',
-        displayType: 'lineChart',
-        sortIndex: 1,
-        displayDimension: [],
-        style: {
-          height: '200px',
-          width: '30%'
-        }
-      },
-      {
-        indexId: 'device_total_outgoing_traffic',
-        displayType: 'lineChart',
-        sortIndex: 2,
-        displayDimension: [],
-        style: {
-          height: '200px',
-          width: '30%'
-        }
-      },
-      {
-        indexId: 'interfaces',
-        displayType: 'multipleIndexsTable',
-        sortIndex: 3,
-        displayDimension: [
-          'ifOperStatus',
-          'ifHighSpeed',
-          'ifInOctets',
-          'ifOutOctets'
-        ],
-        style: {
-          height: '400px',
-          width: '100%'
-        }
-      }
-    ],
+    dashboardDisplay: metricDisplay([
+      { indexId: 'snmp_uptime', displayType: 'lineChart', width: '40%' },
+      { indexId: 'device_total_incoming_traffic', displayType: 'lineChart', width: '30%' },
+      { indexId: 'device_total_outgoing_traffic', displayType: 'lineChart', width: '30%' },
+      interfaceTable('traffic')
+    ]),
     groupIds: {
       list: ['instance_id'],
       default: ['instance_id']
