@@ -50,7 +50,7 @@ from apps.log.services.policy_condition import (
 from apps.log.services.search import SearchService
 from apps.log.tasks.utils.policy import period_to_seconds
 from apps.log.utils.query_log import VictoriaMetricsAPI
-from apps.monitor.utils.system_mgmt_api import SystemMgmtUtils
+from apps.rpc.system_mgmt import SystemMgmt
 
 
 class LogPolicyScan:
@@ -2046,7 +2046,7 @@ class LogPolicyScan:
         last_result = None
         for attempt in range(1, max_attempts + 1):
             try:
-                result = SystemMgmtUtils.send_msg_with_channel(self.policy.notice_type_id, title, content, self.policy.notice_users)
+                result = SystemMgmt().send_msg_with_channel(self.policy.notice_type_id, title, content, self.policy.notice_users)
                 # 检查发送结果
                 if result.get("result") is False:
                     last_result = result

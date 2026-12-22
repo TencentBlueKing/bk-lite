@@ -5,7 +5,7 @@ from apps.core.logger import log_logger, safe_exception_info
 from apps.log.constants.alert_policy import AlertConstants
 from apps.log.constants.web import WebConstants
 from apps.log.services.alert_notice_format import notice_context
-from apps.monitor.utils.system_mgmt_api import SystemMgmtUtils
+from apps.rpc.system_mgmt import SystemMgmt
 from apps.system_mgmt.models.channel import Channel, ChannelChoices
 
 
@@ -199,7 +199,7 @@ class LogAlertLifecycleNotifier:
 
         for attempt in range(1, max_attempts + 1):
             try:
-                send_result = SystemMgmtUtils.send_msg_with_channel(
+                send_result = SystemMgmt().send_msg_with_channel(
                     channel.id,
                     "",
                     envelope,
@@ -285,7 +285,7 @@ class LogAlertLifecycleNotifier:
         last_result = {"result": False, "message": "Unknown error"}
         for attempt in range(1, max_attempts + 1):
             try:
-                send_result = SystemMgmtUtils.send_msg_with_channel(
+                send_result = SystemMgmt().send_msg_with_channel(
                     channel.id,
                     title,
                     content,
