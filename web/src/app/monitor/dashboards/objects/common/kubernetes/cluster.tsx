@@ -7,6 +7,7 @@ import { useSearchParams, type useRouter } from 'next/navigation';
 import { DatabaseOutlined, CloudServerOutlined, AppstoreOutlined, DeploymentUnitOutlined, PartitionOutlined, ReloadOutlined } from '@ant-design/icons';
 import useViewApi from '@/app/monitor/api/view';
 import useMonitorApi from '@/app/monitor/api';
+import { useDashboardInstances } from '../use-dashboard-instances';
 import MetricViews from '@/app/monitor/components/metric-views';
 import { ChartData, TimeSelectorDefaultValue, TimeValuesProps } from '@/app/monitor/types';
 import {
@@ -20,8 +21,6 @@ import {
   formatCollectionStatusTimelineHint,
   resolveCollectionStatusRange,
   freezeTimeValues,
-  buildInstanceDisplayName,
-  buildInstanceSearchTokens,
   normalizeDisplayText,
   isOpaqueIdentifier,
   resolveDashboardInstanceIdentity,
@@ -31,8 +30,7 @@ import {
   formatMetricValue,
   buildPreviousPeriodTimeValues,
   getPeriodCompare,
-  useLoadSequence,
-  fetchDashboardInstancePages
+  useLoadSequence
 } from '../../../shared/utils';
 import {
   StatCard,
@@ -74,14 +72,6 @@ import {
   bytesDisplay
 } from './parse';
 import styles from './cluster.module.scss';
-
-interface InstanceOption {
-  label: string;
-  value: string;
-  instanceIdValues: string[];
-  searchTokens: string[];
-  interval?: number;
-}
 
 type RawMap = Record<string, any>;
 
@@ -128,10 +118,8 @@ export default function ClusterDashboard({ platform, router, metrics, renderLink
   const searchParams = useSearchParams();
   const { getInstanceQuery } = useViewApi();
   const monitorApi = useMonitorApi();
-  const getInstanceListRef = useRef(monitorApi.getInstanceList);
   const getMonitorObjectRef = useRef(monitorApi.getMonitorObject);
   useEffect(() => {
-    getInstanceListRef.current = monitorApi.getInstanceList;
     getMonitorObjectRef.current = monitorApi.getMonitorObject;
   });
 
@@ -160,8 +148,6 @@ export default function ClusterDashboard({ platform, router, metrics, renderLink
   const [raw, setRaw] = useState<RawMap>({});
   const [previousRaw, setPreviousRaw] = useState<RawMap>({});
   const [queryTimeRange, setQueryTimeRange] = useState<{ startMs: number; endMs: number } | null>(null);
-  const [instanceOptions, setInstanceOptions] = useState<InstanceOption[]>([]);
-  const [instanceLoading, setInstanceLoading] = useState(false);
   const [viewObjects, setViewObjects] = useState<unknown>(null);
   const hasLinks = Boolean(renderLinks);
   const [metricsRefreshSignal, setMetricsRefreshSignal] = useState(0);
@@ -179,44 +165,10 @@ export default function ClusterDashboard({ platform, router, metrics, renderLink
   };
 
   // 实例列表
-  useEffect(() => {
-    if (!monitorObjectId) {
-      setInstanceOptions([]);
-      return;
-    }
-    let active = true;
-    (async () => {
-      try {
-        setInstanceLoading(true);
-        const data = await fetchDashboardInstancePages(
-          getInstanceListRef.current,
-          monitorObjectId
-        );
-        if (!active) return;
-        const map = new Map<string, InstanceOption>();
-        (data?.results || []).forEach((item: any) => {
-          const value = String(item.instance_id || '');
-          if (!value || map.has(value)) return;
-          const label = buildInstanceDisplayName(item);
-          map.set(value, {
-            label,
-            value,
-            instanceIdValues: resolveDashboardInstanceIdValues(item),
-            searchTokens: buildInstanceSearchTokens(item, label),
-            interval: Number(item.interval) || undefined
-          });
-        });
-        setInstanceOptions(Array.from(map.values()));
-      } catch {
-        if (active) setInstanceOptions([]);
-      } finally {
-        if (active) setInstanceLoading(false);
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [monitorObjectId]);
+  const { instanceOptions, instanceLoading } = useDashboardInstances(
+    monitorObjectId,
+    monitorApi.getInstanceList
+  );
 
   useEffect(() => {
     if (!hasLinks) return;

@@ -5,15 +5,17 @@ import dayjs, { Dayjs } from 'dayjs';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ChartData, Dimension, MetricItem, TimeSelectorDefaultValue, TimeValuesProps } from '@/app/monitor/types';
 import useMonitorApi from '@/app/monitor/api';
+import {
+  dashboardInstanceHref,
+  useDashboardInstances,
+  type DashboardInstanceRow
+} from './use-dashboard-instances';
 import useViewApi from '@/app/monitor/api/view';
 import {
   normalizeDisplayText,
   resolveDashboardInstanceIdentity,
   resolveDashboardInstanceIdValues,
-  encodeInstanceIdValuesParam,
   isInstanceOptionForIdentity,
-  buildInstanceDisplayName,
-  buildInstanceSearchTokens,
   formatEnumValue,
   formatMetricValue,
   formatSamplingRate,
@@ -36,8 +38,6 @@ import {
   buildClusterFilterOptions,
   filterInstanceOptionsByCluster,
   selectFirstInstanceInCluster,
-  DashboardInstanceOption,
-  fetchDashboardInstancePages,
   readOptionalInstanceText
 } from '../../shared/utils';
 import {
@@ -97,7 +97,16 @@ export interface MetricSeries extends SimpleMetricConfig {
   loadState: 'success' | 'error';
 }
 
-type InstanceOption = DashboardInstanceOption & { searchTokens: string[] };
+const readInstanceFacts = (item: DashboardInstanceRow) => {
+  const facts = item.summary_facts && typeof item.summary_facts === 'object' ? item.summary_facts : {};
+  return {
+    operatingSystem: String(item.operating_system || '').trim().toLowerCase() || undefined,
+    nodeId: String(item.node_id || '').trim(),
+    ip: readOptionalInstanceText(item.ip || facts['asset.ip']),
+    version: readOptionalInstanceText(item.version ?? facts.version),
+    port: readOptionalInstanceText(item.port ?? facts.port)
+  };
+};
 
 export interface SummaryFieldConfig {
   label: string;
@@ -453,8 +462,6 @@ export function useSimpleDashboardData(
   const [previousSeries, setPreviousSeries] = useState<Record<string, MetricSeries>>({});
   const [collectionStatusMetric, setCollectionStatusMetric] = useState<MetricSeries | null>(null);
   const [queryTimeRange, setQueryTimeRange] = useState<{ startMs: number; endMs: number } | null>(null);
-  const [instanceOptions, setInstanceOptions] = useState<InstanceOption[]>([]);
-  const [instanceLoading, setInstanceLoading] = useState(false);
   const [clusterNameById, setClusterNameById] = useState<Record<string, string>>({});
   const [metricsRefreshSignal, setMetricsRefreshSignal] = useState(0);
   // 每次 loadMetrics(含静默自动刷新)递增,供 bespoke 取数面板(如 ES/PG 的 TopN)
@@ -493,48 +500,11 @@ export function useSimpleDashboardData(
     router.replace(`?${params.toString()}`, { scroll: false });
   }, [router, searchParams]);
 
-  useEffect(() => {
-    if (!monitorObjectId) {
-      setInstanceOptions([]);
-      return;
-    }
-    let active = true;
-    const loadInstances = async () => {
-      try {
-        setInstanceLoading(true);
-        const data = await fetchDashboardInstancePages(getInstanceList, monitorObjectId);
-        if (!active) return;
-        const uniqueOptions = new Map<string, InstanceOption>();
-        (data.results || []).forEach((item: any) => {
-          const value = String(item.instance_id || '');
-          if (!value || uniqueOptions.has(value)) return;
-          const label = buildInstanceDisplayName(item);
-          const facts = item.summary_facts && typeof item.summary_facts === 'object' ? item.summary_facts : {};
-          uniqueOptions.set(value, {
-            label,
-            value,
-            instanceIdValues: resolveDashboardInstanceIdValues(item),
-            searchTokens: buildInstanceSearchTokens(item, label),
-            interval: Number(item.interval) || undefined,
-            operatingSystem: String(item.operating_system || '').trim().toLowerCase() || undefined,
-            nodeId: String(item.node_id || '').trim(),
-            ip: readOptionalInstanceText(item.ip || facts['asset.ip']),
-            version: readOptionalInstanceText(item.version ?? facts.version),
-            port: readOptionalInstanceText(item.port ?? facts.port)
-          });
-        });
-        setInstanceOptions(Array.from(uniqueOptions.values()));
-      } catch {
-        if (active) setInstanceOptions([]);
-      } finally {
-        if (active) setInstanceLoading(false);
-      }
-    };
-    loadInstances();
-    return () => {
-      active = false;
-    };
-  }, [getInstanceList, monitorObjectId]);
+  const { instanceOptions, instanceLoading } = useDashboardInstances(
+    monitorObjectId,
+    getInstanceList,
+    readInstanceFacts
+  );
 
   useEffect(() => {
     if (!config.clusterFilter || !monitorObjectName) {
@@ -1442,16 +1412,10 @@ export function useSimpleDashboardData(
     setTimeValues({ timeRange: [start, end], originValue: 0 });
   };
   const onInstanceChange = (value: string) => {
-    const target = instanceOptions.find((item) => item.value === value);
-    const params = new URLSearchParams(searchParams.toString());
-    params.set('instance_id', value);
-    params.set('instance_name', String(target?.label || normalizedInstanceName || resolvedInstanceName || ''));
-    params.set('instance_id_values', encodeInstanceIdValuesParam(
-      target?.instanceIdValues?.length
-        ? target.instanceIdValues
-        : resolveDashboardInstanceIdValues({ instance_id: value }),
+    router.push(dashboardInstanceHref(
+      config.routeKey, searchParams.toString(), instanceOptions, value,
+      normalizedInstanceName || resolvedInstanceName || ''
     ));
-    router.push(`/monitor/view/dashboard/${config.routeKey}?${params.toString()}`);
   };
   const onClusterFilterChange = (cluster: string) => {
     if (cluster === activeCluster) return;

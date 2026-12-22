@@ -29,11 +29,8 @@ import {
   buildPreviousPeriodTimeValues,
   getPeriodCompare,
   normalizeDisplayText,
-  buildInstanceDisplayName,
-  buildInstanceSearchTokens,
   resolveDashboardInstanceIdentity,
   resolveDashboardInstanceIdValues,
-  encodeInstanceIdValuesParam,
   isInstanceOptionForIdentity,
   buildCollectionStatusTimeline,
   formatCollectionStatusTimelineHint,
@@ -45,12 +42,16 @@ import {
   getCollectionStatus,
   runWithConcurrency,
   formatMetricValue,
-  useLoadSequence,
-  fetchDashboardInstancePages
+  useLoadSequence
 } from '../../shared/utils';
 import useViewApi from '@/app/monitor/api/view';
 import MetricViews from '@/app/monitor/components/metric-views';
 import useMonitorApi from '@/app/monitor/api';
+import {
+  dashboardInstanceHref,
+  useDashboardInstances,
+  type DashboardInstanceRow
+} from '../common/use-dashboard-instances';
 import { useTranslation } from '@/utils/i18n';
 import { ChartData, TimeSelectorDefaultValue, TimeValuesProps } from '@/app/monitor/types';
 import {
@@ -74,19 +75,11 @@ import { MONGODB_CATEGORY_METRICS, MONGODB_CATEGORY_METRIC_NAMES } from './layer
 import { mongoLatest } from './layered/series';
 import styles from './index.module.scss';
 
-interface InstanceOption {
-  label: string;
-  value: string;
-  instanceIdValues: string[];
-  searchTokens: string[];
-  interval?: number;
-  nodeId?: string;
-  ip?: string;
-  databaseRole?: string;
-  nodeType?: string;
-  version?: string;
-  port?: string;
-}
+const readInstanceFacts = (item: DashboardInstanceRow) => ({
+  nodeId: String(item.node_id || '').trim(),
+  ip: String(item.ip || item.summary_facts?.['asset.ip'] || '').trim(),
+  ...readMongoInstanceFacts(item)
+});
 
 const MEBIBYTE = 1024 * 1024;
 
@@ -163,8 +156,6 @@ export default function MongoDashboardPage() {
   const [previousSeries, setPreviousSeries] = useState<Record<string, MetricSeries>>({});
   const [collectionStatusMetric, setCollectionStatusMetric] = useState<MetricSeries | null>(null);
   const [queryTimeRange, setQueryTimeRange] = useState<{ startMs: number; endMs: number } | null>(null);
-  const [instanceOptions, setInstanceOptions] = useState<InstanceOption[]>([]);
-  const [instanceLoading, setInstanceLoading] = useState(false);
   const [metricsRefreshSignal, setMetricsRefreshSignal] = useState(0);
   const loadSequence = useLoadSequence();
 
@@ -187,49 +178,11 @@ export default function MongoDashboardPage() {
     setDisplayMode(resolveObjectDashboardMode('mongodb', new URLSearchParams(modeQuery)));
   }, [modeQuery]);
 
-  useEffect(() => {
-    if (!monitorObjectId) {
-      setInstanceOptions([]);
-      return;
-    }
-    let active = true;
-    const loadInstances = async () => {
-      try {
-        setInstanceLoading(true);
-        const data = await fetchDashboardInstancePages(getInstanceList, monitorObjectId);
-        if (!active) return;
-        const uniqueOptions = new Map<string, InstanceOption>();
-        (data.results || []).forEach((item: any) => {
-          const value = String(item.instance_id || '');
-          if (!value || uniqueOptions.has(value)) return;
-          const label = buildInstanceDisplayName(item);
-          const facts = readMongoInstanceFacts(item);
-          uniqueOptions.set(value, {
-            label,
-            value,
-            instanceIdValues: resolveDashboardInstanceIdValues(item),
-            searchTokens: buildInstanceSearchTokens(item, label),
-            interval: Number(item.interval) || undefined,
-            nodeId: String(item.node_id || '').trim(),
-            ip: String(item.ip || item.summary_facts?.['asset.ip'] || '').trim(),
-            databaseRole: facts.databaseRole,
-            nodeType: facts.nodeType,
-            version: facts.version,
-            port: facts.port
-          });
-        });
-        setInstanceOptions(Array.from(uniqueOptions.values()));
-      } catch {
-        if (active) setInstanceOptions([]);
-      } finally {
-        if (active) setInstanceLoading(false);
-      }
-    };
-    loadInstances();
-    return () => {
-      active = false;
-    };
-  }, [monitorObjectId]);
+  const { instanceOptions, instanceLoading } = useDashboardInstances(
+    monitorObjectId,
+    getInstanceList,
+    readInstanceFacts
+  );
 
   const idValuesKey = JSON.stringify(idValues);
   const currentInstanceCandidates = instanceOptions.filter((item) =>
@@ -609,7 +562,6 @@ export default function MongoDashboardPage() {
     [metricMap.mongodb_resident_megabytes?.viewData, metricMap.mongodb_vsize_megabytes?.viewData]
   );
 
-
   const pageTitle = displayMode === 'metrics' ? `${objectDisplayText} 全量指标` : 'MongoDB 监控仪表盘';
   const proMode = displayMode === 'category';
   const chrome = proMode ? hostChrome : styles;
@@ -667,16 +619,7 @@ export default function MongoDashboardPage() {
 
   const onFrequenceChange = (val: number) => setFrequence(val);
   const onInstanceChange = (value: string) => {
-    const target = instanceOptions.find((item) => item.value === value);
-    const params = new URLSearchParams(searchParams.toString());
-    params.set('instance_id', value);
-    params.set('instance_name', String(target?.label || value));
-    params.set('instance_id_values', encodeInstanceIdValuesParam(
-      target?.instanceIdValues?.length
-        ? target.instanceIdValues
-        : resolveDashboardInstanceIdValues({ instance_id: value }),
-    ));
-    router.push(`/monitor/view/dashboard/mongodb?${params.toString()}`);
+    router.push(dashboardInstanceHref('mongodb', searchParams.toString(), instanceOptions, value));
   };
 
   const getNoDataType = (...metricNames: string[]): 'empty' | 'error' => {

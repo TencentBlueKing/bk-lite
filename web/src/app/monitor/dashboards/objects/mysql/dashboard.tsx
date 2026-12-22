@@ -18,18 +18,18 @@ import styles from './index.module.scss';
 import hostChrome from '../host/index.module.scss';
 import useMonitorApi from '@/app/monitor/api';
 import {
+  dashboardInstanceHref,
+  useDashboardInstances,
+  type DashboardInstanceRow
+} from '../common/use-dashboard-instances';
+import {
   DEFAULT_REFRESH_FREQUENCY_LIST,
-  fetchDashboardInstancePages,
   buildSearchParams,
   buildPreviousPeriodTimeValues,
   runWithConcurrency,
   normalizeDisplayText,
   isOpaqueIdentifier,
-  buildInstanceDisplayName,
-  buildInstanceSearchTokens,
   resolveDashboardInstanceIdentity,
-  resolveDashboardInstanceIdValues,
-  encodeInstanceIdValuesParam,
   isInstanceOptionForIdentity,
   resolveCollectionStatusRange,
   freezeTimeValues,
@@ -63,15 +63,10 @@ import {
 } from './layered/section-loading';
 import MysqlLegacyLayout from './legacy-layout';
 
-interface MysqlInstanceOption {
-  label: string;
-  value: string;
-  instanceIdValues: string[];
-  searchTokens: string[];
-  interval?: number;
-  nodeId?: string;
-  ip?: string;
-}
+const readInstanceFacts = (item: DashboardInstanceRow) => ({
+  nodeId: String(item.node_id || '').trim(),
+  ip: String(item.ip || '').trim()
+});
 
 type MysqlDisplayMode = 'dashboard' | 'metrics' | 'category';
 
@@ -207,9 +202,6 @@ export default function MysqlDashboardPage() {
   const [collectionStatusMetric, setCollectionStatusMetric] = useState<MetricSeries | null>(null);
   const [queryTimeRange, setQueryTimeRange] = useState<{ startMs: number; endMs: number } | null>(null);
   const [proReloadKey, setProReloadKey] = useState(0);
-  const [instanceOptions, setInstanceOptions] = useState<MysqlInstanceOption[]>([]);
-  const [instanceLoading, setInstanceLoading] = useState(false);
-  const [instanceListSettled, setInstanceListSettled] = useState(false);
   const [metricsRefreshSignal, setMetricsRefreshSignal] = useState(0);
   const [settledInstanceKey, setSettledInstanceKey] = useState('');
   const requestedInstanceKeyRef = useRef('');
@@ -234,65 +226,11 @@ export default function MysqlDashboardPage() {
   const isDashboardMode = displayMode === 'dashboard' || displayMode === 'category';
   const normalizedInstanceName = isOpaqueIdentifier(instanceName) ? '' : normalizeDisplayText(instanceName);
 
-  useEffect(() => {
-    if (!monitorObjectId) {
-      setInstanceOptions([]);
-      setInstanceListSettled(true);
-      return;
-    }
-
-    let active = true;
-    setInstanceListSettled(false);
-
-    const loadInstances = async () => {
-      try {
-        setInstanceLoading(true);
-        const data = await fetchDashboardInstancePages(getInstanceList, monitorObjectId);
-        if (!active) {
-          return;
-        }
-
-        const uniqueOptions = new Map<string, MysqlInstanceOption>();
-
-        (data.results || []).forEach((item: any) => {
-          const value = String(item.instance_id || '');
-          if (!value || uniqueOptions.has(value)) {
-            return;
-          }
-
-          const label = buildInstanceDisplayName(item);
-          uniqueOptions.set(value, {
-            label,
-            value,
-            instanceIdValues: resolveDashboardInstanceIdValues(item),
-            searchTokens: buildInstanceSearchTokens(item, label),
-            interval: Number(item.interval) || undefined,
-            nodeId: String(item.node_id || '').trim(),
-            ip: String(item.ip || '').trim()
-          });
-        });
-
-        const results = Array.from(uniqueOptions.values());
-
-        setInstanceOptions(results);
-      } catch {
-        if (active) {
-          setInstanceOptions([]);
-        }
-      } finally {
-        if (active) {
-          setInstanceLoading(false);
-          setInstanceListSettled(true);
-        }
-      }
-    };
-
-    loadInstances();
-
-    return () => {
-      active = false;
-    };
-  }, [monitorObjectId]);
+  const { instanceOptions, instanceLoading, instanceListSettled } = useDashboardInstances(
+    monitorObjectId,
+    getInstanceList,
+    readInstanceFacts
+  );
 
   useEffect(() => () => {
     loadAbortRef.current?.abort();
@@ -752,16 +690,7 @@ export default function MysqlDashboardPage() {
   };
 
   const onInstanceChange = (value: string) => {
-    const target = instanceOptions.find((item) => item.value === value);
-    const params = new URLSearchParams(searchParams.toString());
-    params.set('instance_id', value);
-    params.set('instance_name', String(target?.label || value));
-    params.set('instance_id_values', encodeInstanceIdValuesParam(
-      target?.instanceIdValues?.length
-        ? target.instanceIdValues
-        : resolveDashboardInstanceIdValues({ instance_id: value }),
-    ));
-    router.push(`/monitor/view/dashboard/mysql?${params.toString()}`);
+    router.push(dashboardInstanceHref('mysql', searchParams.toString(), instanceOptions, value));
   };
 
   const proChrome = displayMode === 'category';
