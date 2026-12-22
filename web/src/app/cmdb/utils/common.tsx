@@ -119,41 +119,33 @@ const downloadTableCsv = (
   URL.revokeObjectURL(url);
 };
 
+function tableView(sortedCols: TableColumnSpec[]) {
+  const columns = sortedCols.map((col) => ({
+    title: col.column_name,
+    dataIndex: col.column_id,
+    key: col.column_id,
+    width: col.column_type === 'number' ? 160 : 220,
+    render: (value: unknown) => (
+      <EllipsisWithTooltip
+        text={formatTableCellText(value)}
+        className="block w-full whitespace-nowrap overflow-hidden text-ellipsis"
+      />
+    ),
+  }));
+  return { columns, width: columns.reduce((sum, col) => sum + col.width, 0) };
+}
+
 const TableFieldReadonlyDisplay: React.FC<{
   fieldName: string;
   tableData: TableRowData[];
   tableColumns: TableColumnSpec[];
 }> = ({ fieldName, tableData, tableColumns }) => {
   const { t } = useTranslation();
-
-  const sortedCols = React.useMemo(
-    () => getSortedTableColumns(tableColumns),
-    [tableColumns]
+  const sortedCols = React.useMemo(() => getSortedTableColumns(tableColumns), [tableColumns]);
+  const { columns: viewerColumns, width: tableScrollX } = React.useMemo(
+    () => tableView(sortedCols),
+    [sortedCols],
   );
-
-  const viewerColumns = React.useMemo(
-    () =>
-      sortedCols.map((col) => ({
-        title: col.column_name,
-        dataIndex: col.column_id,
-        key: col.column_id,
-        width: col.column_type === 'number' ? 160 : 220,
-        render: (value: unknown) => (
-          <EllipsisWithTooltip
-            text={formatTableCellText(value)}
-            className="block w-full whitespace-nowrap overflow-hidden text-ellipsis"
-          />
-        ),
-      })),
-    [sortedCols]
-  );
-  const tableScrollX = React.useMemo(() => {
-    const totalColumnWidth = sortedCols.reduce((sum, col) => {
-      return sum + (col.column_type === 'number' ? 160 : 220);
-    }, 0);
-
-    return totalColumnWidth;
-  }, [sortedCols]);
 
   const handleExport = () => {
     try {
@@ -200,30 +192,25 @@ const TableFieldReadonlyDisplay: React.FC<{
 const collectTaskLinkClassName =
   'text-[var(--color-primary)] underline cursor-pointer hover:text-[var(--color-primary-hover,#3a84ff)]';
 
-const renderCollectTaskValue = (value: unknown) => {
-  // Given 实例页需要按任务跳转采集详情，When 拿到 collect_task 值，Then 先解析是否可生成完整路由。
-  const meta = getCollectTaskLinkMeta(value);
-  if (!meta.clickable || !meta.href) {
-    return (
-      <EllipsisWithTooltip
-        className="whitespace-nowrap overflow-hidden text-ellipsis"
-        text={meta.displayText}
-      />
-    );
-  }
+const cellText = (text: React.ReactNode) => (
+  <EllipsisWithTooltip className="whitespace-nowrap overflow-hidden text-ellipsis" text={text} />
+);
 
+function collectTaskLink(meta: { href: string; displayText: string }, context: 'table' | 'detail') {
   return (
     <a
       href={meta.href}
       target="_blank"
       rel="noopener noreferrer"
-      className={`inline-block max-w-full whitespace-nowrap overflow-hidden text-ellipsis ${collectTaskLinkClassName}`}
+      className={context === 'table'
+        ? `inline-block max-w-full whitespace-nowrap overflow-hidden text-ellipsis ${collectTaskLinkClassName}`
+        : collectTaskLinkClassName}
       title={meta.displayText}
     >
       {meta.displayText}
     </a>
   );
-};
+}
 
 type UserDisplayContext = 'table' | 'detail';
 
@@ -359,12 +346,7 @@ export const getOrganizationDisplayText = (value: any, flatGroups: Array<any>) =
 const OrganizationDisplay: React.FC<{ value: any }> = ({ value }) => {
   const { flatGroups } = useUserInfoContext();
 
-  return (
-    <EllipsisWithTooltip
-      className="whitespace-nowrap overflow-hidden text-ellipsis"
-      text={getOrganizationDisplayText(value, flatGroups)}
-    />
-  );
+  return cellText(getOrganizationDisplayText(value, flatGroups));
 };
 
 // 组织字段编辑/显示工具组件
@@ -462,6 +444,120 @@ export const convertArray = (
   return result;
 };
 
+function tablePreview(item: AttrFieldType, value: unknown) {
+  const tableData = parseTableValue(value);
+
+  const tableColumns = (item.option as TableColumnSpec[]) || [];
+
+  if (!tableData.length || !tableColumns.length) return <>--</>;
+
+  const sortedCols = getSortedTableColumns(tableColumns);
+  const firstColId = sortedCols[0]?.column_id;
+
+  if (!firstColId) return <>--</>;
+
+  const firstColValues = tableData.map(row => row[firstColId]).filter(v => v !== undefined && v !== '');
+  const displayValues = firstColValues.slice(0, 2);
+  const remainingCount = firstColValues.length - 2;
+
+  const { columns, width } = tableView(sortedCols);
+  const fullTableContent = (
+    <div className="max-w-[min(600px,calc(100vw-48px))] max-h-[min(400px,calc(100vh-120px))] overflow-auto">
+      <Table
+        dataSource={tableData}
+        columns={columns}
+        pagination={false}
+        size="small"
+        tableLayout="fixed"
+        scroll={{ x: Math.max(width, 720), y: 320 }}
+        rowKey={(_, index) => String(index)}
+      />
+    </div>
+  );
+
+  return (
+    <Popover
+      content={fullTableContent}
+      trigger="hover"
+      placement="bottomLeft"
+    >
+      <div className="flex items-center gap-1 flex-wrap cursor-pointer">
+        {displayValues.map((val, idx) => (
+          <span
+            key={idx}
+            className="inline-block px-2 py-0.5 text-xs rounded bg-[var(--color-bg-4)] text-[var(--color-text-1)]"
+          >
+            {String(val)}
+          </span>
+        ))}
+        {remainingCount > 0 && (
+          <span className="ml-2 text-xs text-[var(--color-primary)]">
+            +{remainingCount}
+          </span>
+        )}
+      </div>
+    </Popover>
+  );
+}
+
+const SORTABLE_ATTR_TYPES = new Set(['int', 'float', 'time', 'bool', 'str']);
+
+function assetCellRenderer(
+  item: AttrFieldType,
+  users?: UserItem[],
+): NonNullable<ColumnItem['render']> {
+  const { attr_id: id, attr_type: type } = item;
+  const dateFormat = type === 'time' && (item.option as TimeAttrOption)?.display_format === 'date'
+    ? 'YYYY-MM-DD'
+    : 'YYYY-MM-DD HH:mm:ss';
+
+  return function renderCell(_, row) {
+    if (type === 'pwd') return <>***</>;
+    const value = row[id];
+    switch (type) {
+      case 'user':
+        return <>{renderUserDisplay(value, users || [], 'table')}</>;
+      case 'organization':
+        return <OrganizationDisplay value={value} />;
+      case 'bool':
+        return <YesNoBadge value={Boolean(value)} />;
+      case 'enum': {
+        const options = enumOptions(item);
+        const values = Array.isArray(value) ? value : (value ? [value] : []);
+        const names = values.map((v) => options.find((opt) => opt.id === v)?.name).filter(Boolean);
+        return <>{names.join(', ') || '--'}</>;
+      }
+      case 'table':
+        return tablePreview(item, value);
+      case 'tag':
+        return <TagCapsuleGroup value={value} maxVisible={2} compact />;
+      case 'time':
+        if (Array.isArray(value)) {
+          return <>{dayjs(value[0]).format(dateFormat)} - {dayjs(value[1]).format(dateFormat)}</>;
+        }
+        return <> {value ? dayjs(value).format(dateFormat) : '--'} </>;
+      case 'attachment':
+      case 'image':
+        return <FileFieldCell value={value} fieldType={type} />;
+      default: {
+        const region = getCloudRegionDisplayName(id, row.model_id, value);
+        if (region !== null) return cellText(region);
+        if (id === 'collect_task') {
+          const meta = getCollectTaskLinkMeta(value);
+          return meta.clickable && meta.href ? collectTaskLink(meta, 'table') : cellText(meta.displayText);
+        }
+        if (id === 'health') return <HealthStatusTag value={value} />;
+        if (id === 'power_state') return cellText(formatPowerState(value));
+        return cellText(value || <span className="table-placeholder">--</span>);
+      }
+    }
+  };
+}
+
+function enumOptions(item: AttrFieldType): EnumList[] {
+  return Array.isArray(item.option) ? item.option as EnumList[] : [];
+}
+
 export const getAssetColumns = (config: {
   attrList: AttrFieldType[];
   userList?: UserItem[];
@@ -474,7 +570,7 @@ export const getAssetColumns = (config: {
   return config.attrList.map((item: AttrFieldType) => {
     const attrType = item.attr_type;
     const attrId = item.attr_id;
-    const columnItem: ColumnItem = {
+    return {
       title: item.attr_name,
       headerTitle: showFieldHint ? (
         <AttrFieldHint
@@ -492,207 +588,12 @@ export const getAssetColumns = (config: {
       ellipsis: {
         showTitle: false,
       },
-      ...(sortable && ['int', 'float', 'time', 'bool', 'str'].includes(attrType)
+      ...(sortable && SORTABLE_ATTR_TYPES.has(attrType)
         ? { sorter: () => 0 }
         : {}),
+      ...(attrType === 'attachment' || attrType === 'image' ? { sorter: false } : {}),
+      render: assetCellRenderer(item, config.userList),
     };
-    switch (attrType) {
-      case 'user':
-        return {
-          ...columnItem,
-          render: (_: unknown, record: any) => (
-            <>{renderUserDisplay(record[attrId], config.userList || [], 'table')}</>
-          ),
-        };
-      case 'pwd':
-        return {
-          ...columnItem,
-          render: () => <>***</>,
-        };
-      case 'organization':
-        return {
-          ...columnItem,
-          render: (_: unknown, record: any) => (
-            <OrganizationDisplay value={record[attrId]} />
-          ),
-        };
-      case 'bool':
-        return {
-          ...columnItem,
-          render: (_: unknown, record: any) => (
-            <YesNoBadge value={Boolean(record[attrId])} />
-          ),
-        };
-      case 'enum':
-        return {
-          ...columnItem,
-          render: (_: unknown, record: any) => {
-            const enumOptions = Array.isArray(item.option) ? (item.option as EnumList[]) : [];
-            const rawValue = record[attrId];
-            const valueArray = Array.isArray(rawValue) ? rawValue : (rawValue ? [rawValue] : []);
-            if (valueArray.length === 0) return <>--</>;
-            const displayNames = valueArray
-              .map((val: string) => enumOptions.find((opt: EnumList) => opt.id === val)?.name)
-              .filter(Boolean);
-            return displayNames.length > 0 ? <>{displayNames.join(', ')}</> : <>--</>;
-          },
-        };
-      case 'table': {
-        return {
-          ...columnItem,
-          render: (_: unknown, record: any) => {
-            const tableData = parseTableValue(record[attrId]);
-            
-            const tableColumns = (item.option as TableColumnSpec[]) || [];
-            
-            if (!tableData.length || !tableColumns.length) return <>--</>;
-            
-            const sortedCols = [...tableColumns].sort((a, b) => a.order - b.order);
-            const firstColId = sortedCols[0]?.column_id;
-            
-            if (!firstColId) return <>--</>;
-            
-            const firstColValues = tableData.map(row => row[firstColId]).filter(v => v !== undefined && v !== '');
-            const displayValues = firstColValues.slice(0, 2);
-            const remainingCount = firstColValues.length - 2;
-            
-            const fullTableContent = (
-              <div className="max-w-[min(600px,calc(100vw-48px))] max-h-[min(400px,calc(100vh-120px))] overflow-auto">
-                <Table
-                  dataSource={tableData}
-                  columns={sortedCols.map(col => ({
-                    title: col.column_name,
-                    dataIndex: col.column_id,
-                    key: col.column_id,
-                    width: col.column_type === 'number' ? 160 : 220,
-                    render: (value: unknown) => (
-                      <EllipsisWithTooltip
-                        text={formatTableCellText(value)}
-                        className="block w-full whitespace-nowrap overflow-hidden text-ellipsis"
-                      />
-                    ),
-                  }))}
-                  pagination={false}
-                  size="small"
-                  tableLayout="fixed"
-                  scroll={{ x: Math.max(sortedCols.reduce((sum, col) => sum + (col.column_type === 'number' ? 160 : 220), 0), 720), y: 320 }}
-                  rowKey={(_, index) => String(index)}
-                />
-              </div>
-            );
-            
-            return (
-              <Popover
-                content={fullTableContent}
-                trigger="hover"
-                placement="bottomLeft"
-              >
-                <div className="flex items-center gap-1 flex-wrap cursor-pointer">
-                  {displayValues.map((val, idx) => (
-                    <span
-                      key={idx}
-                      className="inline-block px-2 py-0.5 text-xs rounded bg-[var(--color-bg-4)] text-[var(--color-text-1)]"
-                    >
-                      {String(val)}
-                    </span>
-                  ))}
-                  {remainingCount > 0 && (
-                    <span className="ml-2 text-xs text-[var(--color-primary)]">
-                      +{remainingCount}
-                    </span>
-                  )}
-                </div>
-              </Popover>
-            );
-          },
-        };
-      }
-      case 'tag':
-        return {
-          ...columnItem,
-          render: (_: unknown, record: any) => {
-            return <TagCapsuleGroup value={record[attrId]} maxVisible={2} compact />;
-          },
-        };
-      case 'time': {
-        const timeOption = item.option as TimeAttrOption | undefined;
-        const dateFormat = timeOption?.display_format === 'date' ? 'YYYY-MM-DD' : 'YYYY-MM-DD HH:mm:ss';
-        return {
-          ...columnItem,
-          render: (_: unknown, record: any) => {
-            const val = record[attrId];
-            if (Array.isArray(val)) {
-              return (
-                <>
-                  {dayjs(val[0]).format(dateFormat)} -{' '}
-                  {dayjs(val[1]).format(dateFormat)}
-                </>
-              );
-            }
-            return (
-              <> {val ? dayjs(val).format(dateFormat) : '--'} </>
-            );
-          },
-        };
-      }
-      case 'attachment':
-      case 'image':
-        return {
-          ...columnItem,
-          sorter: false,
-          render: (_: unknown, record: any) => (
-            <FileFieldCell
-              value={record[attrId]}
-              fieldType={item.attr_type as FileFieldType}
-            />
-          ),
-        };
-      default:
-        return {
-          ...columnItem,
-          render: (_: unknown, record: any) => {
-            const modelId = record.model_id;
-            const displayText = getCloudRegionDisplayName(
-              attrId,
-              modelId,
-              record[attrId],
-            );
-            if (displayText !== null) {
-              return (
-                <EllipsisWithTooltip
-                  className="whitespace-nowrap overflow-hidden text-ellipsis"
-                  text={displayText}
-                ></EllipsisWithTooltip>
-              );
-            }
-
-            if (attrId === 'collect_task') {
-              return renderCollectTaskValue(record[attrId]);
-            }
-
-            if (attrId === 'health') {
-              return <HealthStatusTag value={record[attrId]} />;
-            }
-
-            if (attrId === 'power_state') {
-              const text = formatPowerState(record[attrId]);
-              return (
-                <EllipsisWithTooltip
-                  className="whitespace-nowrap overflow-hidden text-ellipsis"
-                  text={text}
-                ></EllipsisWithTooltip>
-              );
-            }
-
-            return (
-              <EllipsisWithTooltip
-                className="whitespace-nowrap overflow-hidden text-ellipsis"
-                text={record[attrId] || <span className="table-placeholder">--</span>}
-              ></EllipsisWithTooltip>
-            );
-          },
-        };
-    }
   });
 };
 
@@ -722,6 +623,11 @@ const getCloudRegionDisplayName = (
 };
 
 
+function matchesOption(input: string, option: { children?: unknown }) {
+  const text = option?.children;
+  return typeof text !== 'string' || text.toLowerCase().includes(input.toLowerCase());
+}
+
 export const getFieldItem = (config: {
   fieldItem: AttrFieldType;
   userList?: UserItem[];
@@ -746,12 +652,7 @@ export const getFieldItem = (config: {
           showSearch
           disabled={disabled}
           placeholder={placeholder}
-          filterOption={(input, opt: any) => {
-            if (typeof opt?.children === 'string') {
-              return opt.children.toLowerCase().includes(input.toLowerCase());
-            }
-            return true;
-          }}
+          filterOption={matchesOption}
         >
           {cloudOptions.map((opt: any) => (
             <Select.Option key={String(opt.proxy_id)} value={Number(opt.proxy_id)}>
@@ -798,9 +699,7 @@ export const getFieldItem = (config: {
           </Select>
         );
       case 'enum':
-        const enumOpts = Array.isArray(config.fieldItem.option)
-          ? config.fieldItem.option
-          : [];
+        const enumOpts = enumOptions(config.fieldItem);
         const isMultipleEnum = config.fieldItem.enum_select_mode === 'multiple';
         return (
           <Select
@@ -808,14 +707,7 @@ export const getFieldItem = (config: {
             showSearch
             disabled={disabled}
             placeholder={placeholder}
-            filterOption={(input, opt: any) => {
-              if (typeof opt?.children === 'string') {
-                return opt?.children
-                  ?.toLowerCase()
-                  .includes(input.toLowerCase());
-              }
-              return true;
-            }}
+            filterOption={matchesOption}
           >
             {enumOpts.map((opt) => (
               <Select.Option key={opt.id} value={opt.id}>
@@ -939,23 +831,12 @@ export const getFieldItem = (config: {
     case 'bool':
       return config.value ? 'Yes' : 'No';
     case 'enum':
-      const enumOptions = Array.isArray(config.fieldItem.option)
-        ? (config.fieldItem.option as EnumList[])
-        : [];
+      const options = enumOptions(config.fieldItem);
+      const nameFor = (value: unknown) => options.find((opt) => opt.id === value)?.name;
       if (Array.isArray(config.value)) {
-        if (config.value.length === 0) return '--';
-        const enumNames = config.value
-          .map((val: any) => {
-            return enumOptions.find((item: EnumList) => item.id === val)?.name;
-          })
-          .filter((name) => name !== undefined)
-          .join('，');
-        return enumNames || '--';
+        return config.value.map(nameFor).filter((name) => name !== undefined).join('，') || '--';
       }
-      return (
-        enumOptions.find((item: EnumList) => item.id === config.value)?.name ||
-        '--'
-      );
+      return nameFor(config.value) || '--';
     case 'str':
       if (config.modelId) {
         const cloudDisplayName = getCloudRegionDisplayName(
@@ -968,22 +849,10 @@ export const getFieldItem = (config: {
         }
       }
       if (config.fieldItem.attr_id === 'collect_task') {
-        // Given 详情页字段为只读展示，When collect_task 可解析路由，Then 渲染可点击新标签链接。
         const meta = getCollectTaskLinkMeta(config.value);
-        if (config.hideUserAvatar || !meta.clickable || !meta.href) {
-          return meta.displayText;
-        }
-        return (
-          <a
-            href={meta.href}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={collectTaskLinkClassName}
-            title={meta.displayText}
-          >
-            {meta.displayText}
-          </a>
-        );
+        return !config.hideUserAvatar && meta.clickable && meta.href
+          ? collectTaskLink(meta, 'detail')
+          : meta.displayText;
       }
       if (config.fieldItem.attr_id === 'health') {
         if (config.hideUserAvatar) {

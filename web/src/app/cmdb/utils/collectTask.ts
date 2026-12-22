@@ -72,21 +72,6 @@ export const ensureCollectTaskMap = async (
   return map;
 };
 
-export const formatCollectTaskDisplay = (
-  value: unknown,
-  taskMap: CollectTaskMap
-) => {
-  if (value === undefined || value === null || value === '') {
-    return '--';
-  }
-  const id = String(value);
-  const name = taskMap[id];
-  if (name) {
-    return `${name}`;
-  }
-  return `未找到任务(${id})`;
-};
-
 export const buildCollectTaskDetailUrl = (params: {
   taskId: string;
   pluginId: string;
