@@ -9,13 +9,11 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from string import Template
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from apps.core.logger import monitor_logger as logger
 
-_EXECUTE_PLACEHOLDER = re.compile(
-    r"\$(?:(?P<escaped>\$)|(?P<named>[_A-Za-z][_A-Za-z0-9]*)|\{(?P<braced>[_A-Za-z][_A-Za-z0-9]*)\})"
-)
 _JINJA_PLACEHOLDER = re.compile(r"\{\{.*?\}\}")
 _LIST_ASSIGNMENT = re.compile(
     r'(?P<key>urls|servers)\s*=\s*\[\s*"(?P<expr>\{\{\s*[^{}]+?\}\})"\s*,?\s*\]',
@@ -42,15 +40,7 @@ _SENSITIVE_NAME_PARTS = ("password", "token", "secret", "private_key")
 
 def parse_execute_placeholders(execute_parameters) -> list[str]:
     """按 string.Template 的规则取出 ``$NAME`` / ``${NAME}``。``$$`` 是转义，不是变量。"""
-    names: list[str] = []
-    seen: set[str] = set()
-    for match in _EXECUTE_PLACEHOLDER.finditer(execute_parameters or ""):
-        name = match.group("named") or match.group("braced")
-        if not name or name in seen:
-            continue
-        seen.add(name)
-        names.append(name)
-    return names
+    return Template(execute_parameters or "").get_identifiers()
 
 
 def plan_missing_env(placeholders, stored_env, config_id, fields, *, is_child: bool, sibling_envs=None) -> dict:
@@ -806,15 +796,7 @@ def _placeholders_for_names(names) -> list[str]:
     if not wanted:
         return []
     texts = Collector.objects.filter(name__in=wanted).values_list("execute_parameters", flat=True)
-    ordered: list[str] = []
-    seen: set[str] = set()
-    for text in texts:
-        for name in parse_execute_placeholders(text):
-            if name in seen:
-                continue
-            seen.add(name)
-            ordered.append(name)
-    return ordered
+    return list(dict.fromkeys(name for text in texts for name in parse_execute_placeholders(text)))
 
 
 def _ui_fields(config_obj) -> list:

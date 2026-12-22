@@ -187,3 +187,11 @@ def test_missing_child_preserves_ownership_even_when_tag_matches(source, base):
     CollectConfig.objects.create(id="restored", monitor_instance=other, monitor_plugin=source.monitor_plugin, is_child=True)
     assert Update._resolve_missing_child_id(source, template, "bound") == (None, "blocked")
     assert Update._resolve_missing_child_id(source, template, "") == (None, "blocked")
+
+
+def test_launch_arguments_follow_template_identifier_order_and_escaping():
+    from apps.monitor.services.collect_config_rerender import parse_execute_placeholders
+
+    args = "cmd --host=$HOST --port=${PORT} $HOST $$IGNORE $$$include $1bad ${bad.name} ${_a0}"
+    assert parse_execute_placeholders(args) == ["HOST", "PORT", "include", "_a0"]
+    assert parse_execute_placeholders(None) == []
