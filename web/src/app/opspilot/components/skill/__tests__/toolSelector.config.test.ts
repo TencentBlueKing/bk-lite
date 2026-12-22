@@ -23,3 +23,19 @@ describe('toolHasConfigurableFields', () => {
     expect(toolHasConfigurableFields(tool({ rawName: 'kubernetes', kwargs: [] }))).toBe(true);
   });
 });
+
+it.each([
+  'mysql', 'mssql', 'postgres', 'oracle', 'elasticsearch', 'redis', 'kubernetes',
+  'activedirectory', 'jenkins', 'mlops', 'ssh',
+])('uses stable built-in name %s to open its editor without kwargs', (rawName) => {
+  expect(toolHasConfigurableFields(tool({ rawName, kwargs: [] }))).toBe(true);
+  expect(toolHasConfigurableFields(tool({ name: rawName, rawName: 'plugin', kwargs: [] }))).toBe(false);
+});
+
+it.each(['constructor', 'toString', '__proto__', 'MySql', 'kubernetes_data_collection'])(
+  'treats %s as a custom tool',
+  (name) => {
+    expect(toolHasConfigurableFields(tool({ name, kwargs: [] }))).toBe(false);
+    expect(toolHasConfigurableFields(tool({ name, kwargs: [{ key: 'field', value: 1 }] }))).toBe(true);
+  },
+);
