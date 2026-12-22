@@ -7,6 +7,7 @@
 import pytest
 
 from apps.opspilot.enum import ChannelChoices
+from apps.opspilot.models.bot_mgmt import Bot, BotChannel
 from apps.opspilot.models.channel_mgmt import Channel
 
 pytestmark = pytest.mark.django_db
@@ -14,6 +15,28 @@ pytestmark = pytest.mark.django_db
 
 DINGTALK_KEY = "channels.dingtalk_channel.DingTalkChannel"
 GITLAB_KEY = "channels.gitlab_review_channel.GitlabReviewChannel"
+
+
+@pytest.mark.parametrize("model", [Channel, BotChannel])
+def test_wechat_partial_save_keeps_encrypted_configuration(model):
+    key = "channels.enterprise_wechat_channel.EnterpriseWechatChannel"
+    values = {field: f"fixture-{field}" for field in ("secret_token", "aes_key", "secret", "token")}
+    kwargs = {"bot": Bot.objects.create(name="bot", team=[1], usage_team=[1])} if model is BotChannel else {}
+    channel = model.objects.create(
+        name="wechat",
+        channel_type=ChannelChoices.ENTERPRISE_WECHAT,
+        channel_config={key: {**values, "app_id": "app"}},
+        **kwargs,
+    )
+    stored = model.objects.get(pk=channel.pk).channel_config
+    assert all(stored[key][field] != value for field, value in values.items())
+    assert stored[key]["app_id"] == "app"
+
+    channel.enabled = True
+    channel.save(update_fields=["enabled"])
+    saved = model.objects.get(pk=channel.pk)
+    assert saved.enabled and saved.channel_config == stored
+    assert saved.decrypted_channel_config[key] == {**values, "app_id": "app"}
 
 
 class TestChannelEncryption:
