@@ -18,7 +18,7 @@ from apps.operation_analysis.filters.filters import (
     ScreenModelFilter,
     TopologyModelFilter,
 )
-from apps.operation_analysis.models.models import Architecture, Dashboard, Directory, Report, Screen, Topology
+from apps.operation_analysis.models.models import Directory
 from apps.operation_analysis.serializers.directory_serializers import (
     ArchitectureModelSerializer,
     DashboardModelSerializer,
@@ -32,6 +32,7 @@ from apps.operation_analysis.services.architecture_monitor_link import Architect
 from apps.operation_analysis.services.architecture_node_status import ArchitectureNodeStatusService
 from apps.operation_analysis.services.architecture_resource_search import ArchitectureResourceSearchService
 from apps.operation_analysis.services.canvas.copy_service import copy_canvas
+from apps.operation_analysis.services.canvas.registry import CANVAS_TYPE_REGISTRY, CanvasTypeMeta
 from apps.operation_analysis.services.directory_service import DictDirectoryService
 from apps.operation_analysis.services.display_service import (
     DisplayDurationInvalid,
@@ -93,28 +94,6 @@ def _ensure_canvas_partial_update_authorized(instance, request):
     from rest_framework.exceptions import PermissionDenied
 
     raise PermissionDenied(oa_message("messages.canvas_edit_denied", "无权编辑该画布"))
-
-
-def _destroy_subscribable_canvas(viewset, request, *, resource_type: str, log_action: str):
-    """删除画布前终止关联订阅（Dashboard / Screen / Report 共用）。"""
-    from django.db import transaction
-
-    from apps.operation_analysis.services.canvas_report.registry import get_canvas_report_adapter
-
-    instance = viewset.get_object()
-    _raise_if_builtin(instance, "删除")
-    name = instance.name
-    with transaction.atomic():
-        adapter = get_canvas_report_adapter(resource_type)
-        adapter.terminate_subscriptions_on_delete(
-            instance,
-            actor=getattr(request.user, "username", "") or "",
-            actor_domain=getattr(request.user, "domain", "") or "",
-        )
-        viewset.perform_destroy(instance)
-    response = Response(status=204)
-    log_ops_analysis_success(request, response, "delete", log_action.format(name=name))
-    return response
 
 
 def _copy_canvas_response(viewset, request, *, log_action: str):
@@ -394,231 +373,135 @@ class CanvasImportUpdateMixin:
         return _import_update_canvas(self, request)
 
 
-class DashboardModelViewSet(CanvasImportUpdateMixin, BuiltinVisibleMixin, AuthViewSet):
+class CanvasModelViewSet(CanvasImportUpdateMixin, BuiltinVisibleMixin, AuthViewSet):
+    """使用标准画布权限、组织范围和内置保护的五类资源。网络拓扑有独立的实例写权限。"""
+
+    canvas: CanvasTypeMeta
+    ordering_fields = ["id"]
+    ordering = ["id"]
+    pagination_class = CustomPageNumberPagination
+    ORGANIZATION_FIELD = "groups"
+
+    @HasPermission("view-View")
+    def retrieve(self, request, *args, **kwargs):
+        return super(CanvasModelViewSet, self).retrieve(request, *args, **kwargs)
+
+    @HasPermission("view-View")
+    def list(self, request, *args, **kwargs):
+        return super(CanvasModelViewSet, self).list(request, *args, **kwargs)
+
+    @HasPermission("view-AddChart")
+    def create(self, request, *args, **kwargs):
+        response = _execute_with_clean_validation_error(lambda: super(CanvasModelViewSet, self).create(request, *args, **kwargs))
+        name = get_response_name(response, request.data.get("name", ""))
+        log_ops_analysis_success(request, response, "create", f"新增{self.canvas.node_label}: {name}")
+        return response
+
+    @HasPermission("view-EditChart")
+    def update(self, request, *args, **kwargs):
+        instance = self.get_object()
+        _raise_if_builtin(instance, "编辑")
+        response = _execute_with_clean_validation_error(lambda: super(CanvasModelViewSet, self).update(request, *args, **kwargs))
+        name = get_response_name(response, request.data.get("name", instance.name))
+        log_ops_analysis_success(request, response, "update", f"编辑{self.canvas.node_label}: {name}")
+        return response
+
+    @HasPermission("view-EditChart,view-EditCatalogue")
+    def partial_update(self, request, *args, **kwargs):
+        instance = self.get_object()
+        _raise_if_builtin_content_update(instance, request)
+        _ensure_canvas_partial_update_authorized(instance, request)
+        response = _execute_with_clean_validation_error(lambda: _partial_update_with_auth(self, request, *args, **kwargs))
+        name = get_response_name(response, request.data.get("name", instance.name))
+        log_ops_analysis_success(request, response, "update", f"编辑{self.canvas.node_label}: {name}")
+        return response
+
+    @HasPermission("view-DeleteChart")
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        _raise_if_builtin(instance, "删除")
+        name = instance.name
+        response = super(CanvasModelViewSet, self).destroy(request, *args, **kwargs)
+        log_ops_analysis_success(request, response, "delete", f"删除{self.canvas.node_label}: {name}")
+        return response
+
+    @HasPermission("view-View")
+    @action(detail=True, methods=["post"], url_path="share")
+    def share(self, request, *args, **kwargs):
+        return _create_canvas_share_response(
+            self,
+            request,
+            resource_type=self.canvas.object_type,
+            resource_label=self.canvas.node_label,
+        )
+
+    @HasPermission("view-AddChart")
+    @action(detail=True, methods=["post"], url_path="copy")
+    def copy(self, request, *args, **kwargs):
+        return _execute_with_clean_validation_error(
+            lambda: _copy_canvas_response(self, request, log_action=f"复制{self.canvas.node_label}: {{name}}"),
+        )
+
+
+class SubscribableCanvasViewSet(CanvasModelViewSet):
+    """终止订阅和删除画布必须在同一事务中完成。"""
+
+    @HasPermission("view-DeleteChart")
+    def destroy(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        from apps.operation_analysis.services.canvas_report.registry import get_canvas_report_adapter
+
+        instance = self.get_object()
+        _raise_if_builtin(instance, "删除")
+        name = instance.name
+        with transaction.atomic():
+            adapter = get_canvas_report_adapter(self.canvas.object_type)
+            adapter.terminate_subscriptions_on_delete(
+                instance,
+                actor=getattr(request.user, "username", "") or "",
+                actor_domain=getattr(request.user, "domain", "") or "",
+            )
+            self.perform_destroy(instance)
+        response = Response(status=204)
+        log_ops_analysis_success(request, response, "delete", f"删除{self.canvas.node_label}: {name}")
+        return response
+
+
+class DashboardModelViewSet(SubscribableCanvasViewSet):
     """
     仪表盘
     """
 
-    queryset = Dashboard.objects.all()
+    canvas = CANVAS_TYPE_REGISTRY["dashboard"]
+    queryset = canvas.model.objects.all()
+    permission_key = canvas.permission_key
     serializer_class = DashboardModelSerializer
-    ordering_fields = ["id"]
-    ordering = ["id"]
     filterset_class = DashboardModelFilter
-    pagination_class = CustomPageNumberPagination
-    permission_key = "directory.dashboard"
-    ORGANIZATION_FIELD = "groups"  # 使用 groups 字段作为组织字段
-
-    @HasPermission("view-View")
-    def retrieve(self, request, *args, **kwargs):
-        return super(DashboardModelViewSet, self).retrieve(request, *args, **kwargs)
-
-    @HasPermission("view-View")
-    def list(self, request, *args, **kwargs):
-        return super(DashboardModelViewSet, self).list(request, *args, **kwargs)
-
-    @HasPermission("view-AddChart")
-    def create(self, request, *args, **kwargs):
-        response = _execute_with_clean_validation_error(lambda: super(DashboardModelViewSet, self).create(request, *args, **kwargs))
-        name = get_response_name(response, request.data.get("name", ""))
-        log_ops_analysis_success(request, response, "create", f"新增仪表盘: {name}")
-        return response
-
-    @HasPermission("view-EditChart")
-    def update(self, request, *args, **kwargs):
-        instance = self.get_object()
-        _raise_if_builtin(instance, "编辑")
-        response = _execute_with_clean_validation_error(lambda: super(DashboardModelViewSet, self).update(request, *args, **kwargs))
-        name = get_response_name(response, request.data.get("name", instance.name))
-        log_ops_analysis_success(request, response, "update", f"编辑仪表盘: {name}")
-        return response
-
-    @HasPermission("view-EditChart,view-EditCatalogue")
-    def partial_update(self, request, *args, **kwargs):
-        instance = self.get_object()
-        _raise_if_builtin_content_update(instance, request)
-        _ensure_canvas_partial_update_authorized(instance, request)
-        response = _execute_with_clean_validation_error(lambda: _partial_update_with_auth(self, request, *args, **kwargs))
-        name = get_response_name(response, request.data.get("name", instance.name))
-        log_ops_analysis_success(request, response, "update", f"编辑仪表盘: {name}")
-        return response
-
-    @HasPermission("view-DeleteChart")
-    def destroy(self, request, *args, **kwargs):
-        from apps.operation_analysis.services.canvas_report.types import RESOURCE_TYPE_DASHBOARD
-
-        return _destroy_subscribable_canvas(
-            self,
-            request,
-            resource_type=RESOURCE_TYPE_DASHBOARD,
-            log_action="删除仪表盘: {name}",
-        )
-
-    @HasPermission("view-View")
-    @action(detail=True, methods=["post"], url_path="share")
-    def share(self, request, *args, **kwargs):
-        return _create_canvas_share_response(
-            self,
-            request,
-            resource_type="dashboard",
-            resource_label="仪表盘",
-        )
-
-    @HasPermission("view-AddChart")
-    @action(detail=True, methods=["post"], url_path="copy")
-    def copy(self, request, *args, **kwargs):
-        return _execute_with_clean_validation_error(
-            lambda: _copy_canvas_response(self, request, log_action="复制仪表盘: {name}"),
-        )
 
 
-class TopologyModelViewSet(CanvasImportUpdateMixin, BuiltinVisibleMixin, AuthViewSet):
+class TopologyModelViewSet(CanvasModelViewSet):
     """
     拓扑图
     """
 
-    queryset = Topology.objects.all()
+    canvas = CANVAS_TYPE_REGISTRY["topology"]
+    queryset = canvas.model.objects.all()
+    permission_key = canvas.permission_key
     serializer_class = TopologyModelSerializer
-    ordering_fields = ["id"]
-    ordering = ["id"]
     filterset_class = TopologyModelFilter
-    pagination_class = CustomPageNumberPagination
-    permission_key = "directory.topology"
-    ORGANIZATION_FIELD = "groups"  # 使用 groups 字段作为组织字段
-
-    @HasPermission("view-View")
-    def retrieve(self, request, *args, **kwargs):
-        return super(TopologyModelViewSet, self).retrieve(request, *args, **kwargs)
-
-    @HasPermission("view-View")
-    def list(self, request, *args, **kwargs):
-        return super(TopologyModelViewSet, self).list(request, *args, **kwargs)
-
-    @HasPermission("view-AddChart")
-    def create(self, request, *args, **kwargs):
-        response = _execute_with_clean_validation_error(lambda: super(TopologyModelViewSet, self).create(request, *args, **kwargs))
-        name = get_response_name(response, request.data.get("name", ""))
-        log_ops_analysis_success(request, response, "create", f"新增拓扑图: {name}")
-        return response
-
-    @HasPermission("view-EditChart")
-    def update(self, request, *args, **kwargs):
-        instance = self.get_object()
-        _raise_if_builtin(instance, "编辑")
-        response = _execute_with_clean_validation_error(lambda: super(TopologyModelViewSet, self).update(request, *args, **kwargs))
-        name = get_response_name(response, request.data.get("name", instance.name))
-        log_ops_analysis_success(request, response, "update", f"编辑拓扑图: {name}")
-        return response
-
-    @HasPermission("view-EditChart,view-EditCatalogue")
-    def partial_update(self, request, *args, **kwargs):
-        instance = self.get_object()
-        _raise_if_builtin_content_update(instance, request)
-        _ensure_canvas_partial_update_authorized(instance, request)
-        response = _execute_with_clean_validation_error(lambda: _partial_update_with_auth(self, request, *args, **kwargs))
-        name = get_response_name(response, request.data.get("name", instance.name))
-        log_ops_analysis_success(request, response, "update", f"编辑拓扑图: {name}")
-        return response
-
-    @HasPermission("view-DeleteChart")
-    def destroy(self, request, *args, **kwargs):
-        instance = self.get_object()
-        _raise_if_builtin(instance, "删除")
-        name = instance.name
-        response = super(TopologyModelViewSet, self).destroy(request, *args, **kwargs)
-        log_ops_analysis_success(request, response, "delete", f"删除拓扑图: {name}")
-        return response
-
-    @HasPermission("view-View")
-    @action(detail=True, methods=["post"], url_path="share")
-    def share(self, request, *args, **kwargs):
-        return _create_canvas_share_response(
-            self,
-            request,
-            resource_type="topology",
-            resource_label="拓扑图",
-        )
-
-    @HasPermission("view-AddChart")
-    @action(detail=True, methods=["post"], url_path="copy")
-    def copy(self, request, *args, **kwargs):
-        return _execute_with_clean_validation_error(
-            lambda: _copy_canvas_response(self, request, log_action="复制拓扑图: {name}"),
-        )
 
 
-class ArchitectureModelViewSet(CanvasImportUpdateMixin, BuiltinVisibleMixin, AuthViewSet):
+class ArchitectureModelViewSet(CanvasModelViewSet):
     """
     架构图
     """
 
-    queryset = Architecture.objects.all()
+    canvas = CANVAS_TYPE_REGISTRY["architecture"]
+    queryset = canvas.model.objects.all()
+    permission_key = canvas.permission_key
     serializer_class = ArchitectureModelSerializer
-    ordering_fields = ["id"]
-    ordering = ["id"]
     filterset_class = ArchitectureModelFilter
-    pagination_class = CustomPageNumberPagination
-    permission_key = "directory.architecture"
-    ORGANIZATION_FIELD = "groups"  # 使用 groups 字段作为组织字段
-
-    @HasPermission("view-View")
-    def retrieve(self, request, *args, **kwargs):
-        return super(ArchitectureModelViewSet, self).retrieve(request, *args, **kwargs)
-
-    @HasPermission("view-View")
-    def list(self, request, *args, **kwargs):
-        return super(ArchitectureModelViewSet, self).list(request, *args, **kwargs)
-
-    @HasPermission("view-AddChart")
-    def create(self, request, *args, **kwargs):
-        response = _execute_with_clean_validation_error(lambda: super(ArchitectureModelViewSet, self).create(request, *args, **kwargs))
-        name = get_response_name(response, request.data.get("name", ""))
-        log_ops_analysis_success(request, response, "create", f"新增架构图: {name}")
-        return response
-
-    @HasPermission("view-EditChart")
-    def update(self, request, *args, **kwargs):
-        instance = self.get_object()
-        _raise_if_builtin(instance, "编辑")
-        response = _execute_with_clean_validation_error(lambda: super(ArchitectureModelViewSet, self).update(request, *args, **kwargs))
-        name = get_response_name(response, request.data.get("name", instance.name))
-        log_ops_analysis_success(request, response, "update", f"编辑架构图: {name}")
-        return response
-
-    @HasPermission("view-EditChart,view-EditCatalogue")
-    def partial_update(self, request, *args, **kwargs):
-        instance = self.get_object()
-        _raise_if_builtin_content_update(instance, request)
-        _ensure_canvas_partial_update_authorized(instance, request)
-        response = _execute_with_clean_validation_error(lambda: _partial_update_with_auth(self, request, *args, **kwargs))
-        name = get_response_name(response, request.data.get("name", instance.name))
-        log_ops_analysis_success(request, response, "update", f"编辑架构图: {name}")
-        return response
-
-    @HasPermission("view-DeleteChart")
-    def destroy(self, request, *args, **kwargs):
-        instance = self.get_object()
-        _raise_if_builtin(instance, "删除")
-        name = instance.name
-        response = super(ArchitectureModelViewSet, self).destroy(request, *args, **kwargs)
-        log_ops_analysis_success(request, response, "delete", f"删除架构图: {name}")
-        return response
-
-    @HasPermission("view-View")
-    @action(detail=True, methods=["post"], url_path="share")
-    def share(self, request, *args, **kwargs):
-        return _create_canvas_share_response(
-            self,
-            request,
-            resource_type="architecture",
-            resource_label="架构图",
-        )
-
-    @HasPermission("view-AddChart")
-    @action(detail=True, methods=["post"], url_path="copy")
-    def copy(self, request, *args, **kwargs):
-        return _execute_with_clean_validation_error(
-            lambda: _copy_canvas_response(self, request, log_action="复制架构图: {name}"),
-        )
 
     @HasPermission("view-View")
     @action(detail=False, methods=["post"], url_path="node_status")
@@ -654,105 +537,16 @@ class ArchitectureModelViewSet(CanvasImportUpdateMixin, BuiltinVisibleMixin, Aut
         return Response(ArchitectureMonitorLinkService.resolve(request, request.query_params.get("monitor_id")))
 
 
-class CanvasModelViewSet(CanvasImportUpdateMixin, BuiltinVisibleMixin, AuthViewSet):
-    """
-    新增画布类型的轻量共享 ViewSet。
-    现有 Dashboard/Topology/Architecture 保持原样，避免本次变更扩大行为面。
-    """
-
-    ordering_fields = ["id"]
-    ordering = ["id"]
-    pagination_class = CustomPageNumberPagination
-    ORGANIZATION_FIELD = "groups"
-    canvas_label = "画布"
-
-    @HasPermission("view-View")
-    def retrieve(self, request, *args, **kwargs):
-        return super(CanvasModelViewSet, self).retrieve(request, *args, **kwargs)
-
-    @HasPermission("view-View")
-    def list(self, request, *args, **kwargs):
-        return super(CanvasModelViewSet, self).list(request, *args, **kwargs)
-
-    @HasPermission("view-AddChart")
-    def create(self, request, *args, **kwargs):
-        response = _execute_with_clean_validation_error(lambda: super(CanvasModelViewSet, self).create(request, *args, **kwargs))
-        name = get_response_name(response, request.data.get("name", ""))
-        log_ops_analysis_success(request, response, "create", f"新增{self.canvas_label}: {name}")
-        return response
-
-    @HasPermission("view-EditChart")
-    def update(self, request, *args, **kwargs):
-        instance = self.get_object()
-        _raise_if_builtin(instance, "编辑")
-        response = _execute_with_clean_validation_error(lambda: super(CanvasModelViewSet, self).update(request, *args, **kwargs))
-        name = get_response_name(response, request.data.get("name", instance.name))
-        log_ops_analysis_success(request, response, "update", f"编辑{self.canvas_label}: {name}")
-        return response
-
-    @HasPermission("view-EditChart,view-EditCatalogue")
-    def partial_update(self, request, *args, **kwargs):
-        instance = self.get_object()
-        _raise_if_builtin_content_update(instance, request)
-        _ensure_canvas_partial_update_authorized(instance, request)
-        response = _execute_with_clean_validation_error(lambda: _partial_update_with_auth(self, request, *args, **kwargs))
-        name = get_response_name(response, request.data.get("name", instance.name))
-        log_ops_analysis_success(request, response, "update", f"编辑{self.canvas_label}: {name}")
-        return response
-
-    @HasPermission("view-DeleteChart")
-    def destroy(self, request, *args, **kwargs):
-        instance = self.get_object()
-        _raise_if_builtin(instance, "删除")
-        name = instance.name
-        response = super(CanvasModelViewSet, self).destroy(request, *args, **kwargs)
-        log_ops_analysis_success(request, response, "delete", f"删除{self.canvas_label}: {name}")
-        return response
-
-    @HasPermission("view-View")
-    @action(detail=True, methods=["post"], url_path="share")
-    def share(self, request, *args, **kwargs):
-        if not getattr(self, "share_resource_type", None):
-            from rest_framework.exceptions import MethodNotAllowed
-
-            raise MethodNotAllowed("POST")
-        return _create_canvas_share_response(
-            self,
-            request,
-            resource_type=self.share_resource_type,
-            resource_label=self.canvas_label,
-        )
-
-    @HasPermission("view-AddChart")
-    @action(detail=True, methods=["post"], url_path="copy")
-    def copy(self, request, *args, **kwargs):
-        return _execute_with_clean_validation_error(
-            lambda: _copy_canvas_response(self, request, log_action=f"复制{self.canvas_label}: {{name}}"),
-        )
-
-
-class ScreenModelViewSet(CanvasModelViewSet):
+class ScreenModelViewSet(SubscribableCanvasViewSet):
     """
     大屏
     """
 
-    queryset = Screen.objects.all()
+    canvas = CANVAS_TYPE_REGISTRY["screen"]
+    queryset = canvas.model.objects.all()
+    permission_key = canvas.permission_key
     serializer_class = ScreenModelSerializer
     filterset_class = ScreenModelFilter
-    permission_key = "directory.screen"
-    canvas_label = "大屏"
-    share_resource_type = "screen"
-
-    @HasPermission("view-DeleteChart")
-    def destroy(self, request, *args, **kwargs):
-        from apps.operation_analysis.services.canvas_report.types import RESOURCE_TYPE_SCREEN
-
-        return _destroy_subscribable_canvas(
-            self,
-            request,
-            resource_type=RESOURCE_TYPE_SCREEN,
-            log_action="删除大屏: {name}",
-        )
 
     def _display_screen(self, request):
         screen = self.get_object()
@@ -849,25 +643,13 @@ class ScreenModelViewSet(CanvasModelViewSet):
         return Response(serialize_grant(grant))
 
 
-class ReportModelViewSet(CanvasModelViewSet):
+class ReportModelViewSet(SubscribableCanvasViewSet):
     """
     报表
     """
 
-    queryset = Report.objects.all()
+    canvas = CANVAS_TYPE_REGISTRY["report"]
+    queryset = canvas.model.objects.all()
+    permission_key = canvas.permission_key
     serializer_class = ReportModelSerializer
     filterset_class = ReportModelFilter
-    permission_key = "directory.report"
-    canvas_label = "报表"
-    share_resource_type = "report"
-
-    @HasPermission("view-DeleteChart")
-    def destroy(self, request, *args, **kwargs):
-        from apps.operation_analysis.services.canvas_report.types import RESOURCE_TYPE_REPORT
-
-        return _destroy_subscribable_canvas(
-            self,
-            request,
-            resource_type=RESOURCE_TYPE_REPORT,
-            log_action="删除报表: {name}",
-        )
