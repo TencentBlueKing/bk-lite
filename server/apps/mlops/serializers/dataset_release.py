@@ -6,23 +6,17 @@ from rest_framework import serializers
 
 from apps.core.logger import mlops_logger as logger
 from apps.core.logger import safe_exception_info, safe_log_value
-from apps.core.utils.serializers import AuthSerializer
 from apps.mlops.constants import DatasetReleaseStatus
-from apps.mlops.utils.group_scope import assert_team_ownership, get_current_team
+from apps.mlops.serializers.scope import DatasetChildSerializer
 from apps.mlops.utils.i18n import serializer_message
 
 
-class BaseDatasetReleaseSerializer(AuthSerializer):
+class BaseDatasetReleaseSerializer(DatasetChildSerializer):
     """具体模型保留字段、权限和延迟加载的 Celery 任务。"""
 
     default_name = "{dataset}_v{version}"
     default_description = "从数据集文件手动发布: {train}, {val}, {test}"
     include_task_id = False
-
-    def validate_dataset(self, value):
-        request = self.context["request"]
-        assert_team_ownership(value, get_current_team(request), "dataset", request=request)
-        return value
 
     def _versions(self, dataset, version):
         return self.Meta.model.objects.filter(dataset=dataset, version=version)
