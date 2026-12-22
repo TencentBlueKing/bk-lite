@@ -299,10 +299,11 @@ class FileDistributionRunner(ExecutionTaskBaseService):
         result = Executor(node_id).execute_local(command, timeout=timeout, shell="powershell" if windows else "sh")
         ok, _ = FileDistributionRunner.parse_distribution_exec_result(result)
         if not ok:
-            raise ValueError("无法创建源主机子目录")
+            raise ValueError("无法创建目标目录")
 
     @staticmethod
     def download_to_local_target(file_key: str, file_name: str, target_path: str, timeout: int, overwrite: bool, node_id: str):
+        FileDistributionRunner.prepare_node_directory(node_id, target_path, None, timeout)
         executor = Executor(node_id)
         return executor.download_to_local(
             bucket_name=NATS_NAMESPACE,
