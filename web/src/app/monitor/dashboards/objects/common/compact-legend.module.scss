@@ -1,6 +1,6 @@
-@use '../common/simple-dashboard.module.scss';
+@use './simple-dashboard.module.scss';
 
-// sectionLabel 已上收到共享壳（带品牌蓝指示条与现代间距）；此处仅保留进程趋势图高度与图例微调。
+// sectionLabel 已上收到共享壳（带品牌蓝指示条与现代间距）；此处仅保留趋势图高度与图例微调。
 
 .chartLegendHeader {
   justify-content: flex-end;

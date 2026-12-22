@@ -10,7 +10,7 @@ import {
   useFilteredSummaryCards,
   DashboardSectionLabel
 } from '../common/dashboard-components';
-import { TrendChartPanel } from '../../shared/widgets';
+import { renderCompactTrend } from '../common/compact-dashboard';
 import { HARDWARE_SERVER_DASHBOARD_CONFIG } from './config';
 import { HardwareDimensionTables, extractFirmwareLabel } from './dimension-tables';
 import styles from './index.module.scss';
@@ -25,25 +25,6 @@ export default function HardwareServerDashboardPage() {
   const [tempChart, powerChart, fanChart] = charts;
   const firmwareLabel = extractFirmwareLabel(dashboard.chartPanels);
 
-  const renderChart = (chart: (typeof charts)[number], spanClass: string) =>
-    chart ? (
-      <TrendChartPanel
-        key={chart.chart.title}
-        title={chart.chart.title}
-        subtitle={chart.chart.subtitle}
-        guide={chart.chart.guide}
-        legends={chart.legends}
-        data={chart.data}
-        metric={chart.metric}
-        unit={chart.unit}
-        loading={dashboard.loading}
-        seriesStyles={chart.seriesStyles}
-        onXRangeChange={dashboard.onXRangeChange}
-        className={`${spanClass} ${styles.compactTrend}`}
-        styles={styles}
-      />
-    ) : null;
-
   return (
     <DashboardShell
       dashboard={dashboard}
@@ -57,13 +38,13 @@ export default function HardwareServerDashboardPage() {
 
           <DashboardSectionLabel styles={styles}>热与功耗</DashboardSectionLabel>
           <FlexiblePanelSection styles={styles}>
-            {renderChart(tempChart, styles.span6)}
-            {renderChart(powerChart, styles.span6)}
+            {renderCompactTrend(dashboard, styles, tempChart, 6)}
+            {renderCompactTrend(dashboard, styles, powerChart, 6)}
           </FlexiblePanelSection>
 
           <DashboardSectionLabel styles={styles}>风扇</DashboardSectionLabel>
           <FlexiblePanelSection styles={styles}>
-            {renderChart(fanChart, styles.span6)}
+            {renderCompactTrend(dashboard, styles, fanChart, 6)}
             <HardwareDimensionTables charts={dashboard.chartPanels} styles={styles} include={['fan']} />
           </FlexiblePanelSection>
 

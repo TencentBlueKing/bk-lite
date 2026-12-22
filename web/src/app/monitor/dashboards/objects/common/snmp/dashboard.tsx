@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { getBrandLabel } from '@/app/monitor/utils/common';
-import { TrendChartPanel } from '../../../shared/widgets';
+import { renderCompactTrend } from '../compact-dashboard';
 import {
   DashboardSectionLabel,
   DashboardShell,
@@ -11,7 +11,7 @@ import {
   useFilteredSummaryCards
 } from '../dashboard-components';
 import { useSimpleDashboardData, type SimpleDashboardConfig } from '../simple-dashboard-core';
-import styles from './index.module.scss';
+import styles from '../compact-dashboard.module.scss';
 
 export function useSnmpDevice(config: SimpleDashboardConfig) {
   const dashboard = useSimpleDashboardData(config);
@@ -65,23 +65,7 @@ export function SnmpDashboard({
     const panel = dashboard.chartPanels.find(({ chart }) => chart.title === title);
     if (!panel || (isVisible && !isVisible(panel.chart.metric, true))) return null;
 
-    return (
-      <TrendChartPanel
-        key={title}
-        title={title}
-        subtitle={panel.chart.subtitle}
-        guide={panel.chart.guide}
-        legends={panel.legends}
-        data={panel.data}
-        metric={panel.metric}
-        unit={panel.unit}
-        loading={dashboard.loading}
-        seriesStyles={panel.seriesStyles}
-        onXRangeChange={dashboard.onXRangeChange}
-        className={`${styles[`span${span}`]} ${styles.compactTrend}`}
-        styles={styles}
-      />
-    );
+    return renderCompactTrend(dashboard, styles, panel, span);
   };
 
   return (

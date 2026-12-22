@@ -1,106 +1,48 @@
 'use client';
 
 import React from 'react';
-import { useSimpleDashboardData } from '../common/simple-dashboard-core';
-import {
-  DashboardShell,
-  FlexiblePanelSection,
-  KpiSection,
-  useFilteredChartPanels,
-  useFilteredRingPanels,
-  useFilteredSummaryCards,
-} from '../common/dashboard-components';
-import { RingChartPanel, TrendChartPanel } from '../../shared/widgets';
+import { CompactDashboard } from '../common/compact-dashboard';
 import { IIS_DASHBOARD_CONFIG } from './config';
-import styles from './index.module.scss';
+import styles from '../common/compact-dashboard.module.scss';
 
-const SUMMARY_TITLES = ['当前连接', '请求速率', '请求队列', '非运行应用池', '站点探测'];
-const CHART_TITLES = [
-  '连接与吞吐',
-  '请求方法',
-  'HTTP 错误',
-  '应用程序池',
-  '工作进程',
-  'HTTP.sys 队列',
-  '站点探测延迟',
-];
-const RING_TITLES = ['在线用户构成'];
+const IisSectionLabel = ({ children }: { children: string }) => (
+  <div className={styles.sectionLabel}>{children}</div>
+);
 
 export default function IisDashboardPage() {
-  const dashboard = useSimpleDashboardData(IIS_DASHBOARD_CONFIG);
-  const summaryCards = useFilteredSummaryCards(dashboard.summaryCards, SUMMARY_TITLES);
-  const charts = useFilteredChartPanels(dashboard.chartPanels, CHART_TITLES);
-  const rings = useFilteredRingPanels(dashboard.ringPanels, RING_TITLES);
-
-  const [trafficChart, methodChart, errorChart, poolChart, workerChart, queueChart, probeChart] = charts;
-  const [userRing] = rings;
-
-  const renderChart = (chart: (typeof charts)[number] | undefined, spanClass: string) =>
-    chart ? (
-      <TrendChartPanel
-        key={chart.chart.title}
-        title={chart.chart.title}
-        subtitle={chart.chart.subtitle}
-        guide={chart.chart.guide}
-        legends={chart.legends}
-        data={chart.data}
-        metric={chart.metric}
-        unit={chart.unit}
-        loading={dashboard.loading}
-        seriesStyles={chart.seriesStyles}
-        onXRangeChange={dashboard.onXRangeChange}
-        className={`${spanClass} ${styles.compactTrend}`}
-        styles={styles}
-      />
-    ) : null;
-
   return (
-    <DashboardShell
-      dashboard={dashboard}
+    <CompactDashboard
+      config={IIS_DASHBOARD_CONFIG}
       styles={styles}
-      dashboardContent={
-        <>
-          <div className={styles.sectionLabel}>健康概览</div>
-          <KpiSection dashboard={dashboard} summaryCards={summaryCards} kpiCols={6} styles={styles} />
-
-          <div className={styles.sectionLabel}>站点流量</div>
-          <FlexiblePanelSection styles={styles}>
-            {userRing ? (
-              <RingChartPanel
-                key={userRing.panel.title}
-                title={userRing.panel.title}
-                subtitle={userRing.panel.subtitle}
-                guide={userRing.panel.guide}
-                data={userRing.data}
-                centerValue={userRing.centerValue}
-                centerCaption={userRing.panel.centerCaption}
-                isEmpty={userRing.isEmpty}
-                className={styles.span4}
-                styles={styles}
-              />
-            ) : null}
-            {renderChart(trafficChart, styles.span8)}
-            {renderChart(methodChart, styles.span6)}
-            {renderChart(errorChart, styles.span6)}
-          </FlexiblePanelSection>
-
-          <div className={styles.sectionLabel}>应用程序池与工作进程</div>
-          <FlexiblePanelSection styles={styles}>
-            {renderChart(poolChart, styles.span6)}
-            {renderChart(workerChart, styles.span6)}
-          </FlexiblePanelSection>
-
-          <div className={styles.sectionLabel}>HTTP.sys 请求队列</div>
-          <FlexiblePanelSection styles={styles}>
-            {renderChart(queueChart, styles.span12)}
-          </FlexiblePanelSection>
-
-          <div className={styles.sectionLabel}>站点探测</div>
-          <FlexiblePanelSection styles={styles}>
-            {renderChart(probeChart, styles.span12)}
-          </FlexiblePanelSection>
-        </>
-      }
+      SectionLabel={IisSectionLabel}
+      kpiTitles={['当前连接', '请求速率', '请求队列', '非运行应用池', '站点探测']}
+      kpiCols={6}
+      sections={[
+        {
+          title: '站点流量',
+          panels: [
+            { ring: '在线用户构成', span: 4 },
+            { trend: '连接与吞吐', span: 8 },
+            { trend: '请求方法', span: 6 },
+            { trend: 'HTTP 错误', span: 6 }
+          ]
+        },
+        {
+          title: '应用程序池与工作进程',
+          panels: [
+            { trend: '应用程序池', span: 6 },
+            { trend: '工作进程', span: 6 }
+          ]
+        },
+        {
+          title: 'HTTP.sys 请求队列',
+          panels: [{ trend: 'HTTP.sys 队列', span: 12 }]
+        },
+        {
+          title: '站点探测',
+          panels: [{ trend: '站点探测延迟', span: 12 }]
+        }
+      ]}
     />
   );
 }
