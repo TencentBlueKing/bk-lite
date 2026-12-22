@@ -4,7 +4,8 @@ import { ClearOutlined, CloseOutlined, CopyOutlined, LinkOutlined, PlusOutlined 
 import { Alert, App, Button, Form, Input, InputNumber, Radio, Select, Tooltip } from 'antd';
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 
-import useJobApi from '@/app/job/api';
+import useApiClient from '@/utils/request';
+import { getJobTemplate, listJobTemplates } from '@/app/module-link/jobTemplates';
 import ScriptEditor, { type ScriptLang } from '@/components/script-editor';
 import { useTranslation } from '@/utils/i18n';
 import type { DataReferenceOption } from '../lib/data-references';
@@ -326,9 +327,9 @@ export function JobExecuteForm({
 }) {
   const { t } = useTranslation();
   const { message } = App.useApp();
-  const jobApi = useJobApi();
-  const jobApiRef = useRef(jobApi);
-  jobApiRef.current = jobApi;
+  const { get } = useApiClient();
+  const getRef = useRef(get);
+  getRef.current = get;
   const messageRef = useRef(message);
   messageRef.current = message;
   const tRef = useRef(t);
@@ -364,10 +365,7 @@ export function JobExecuteForm({
   useEffect(() => {
     if (contentMode === 'temporary') return undefined;
     let cancelled = false;
-    const load = contentMode === 'script'
-      ? jobApiRef.current.getScriptList({ page: 1, page_size: 100 })
-      : jobApiRef.current.getPlaybookList({ page: 1, page_size: 100 });
-    load
+    listJobTemplates(getRef.current, contentMode, { page: 1, page_size: 100 })
       .then((response) => {
         if (cancelled) return;
         const next = (response.items || []).map((item) => ({ id: item.id, name: item.name }));
@@ -400,10 +398,7 @@ export function JobExecuteForm({
       return undefined;
     }
     let cancelled = false;
-    const load = contentMode === 'script'
-      ? jobApiRef.current.getScriptDetail(selectedTemplateId)
-      : jobApiRef.current.getPlaybookDetail(selectedTemplateId);
-    load
+    getJobTemplate(getRef.current, contentMode, selectedTemplateId)
       .then((detail) => {
         if (cancelled) return;
         setTemplateOptions((current) => current.some((item) => item.id === detail.id) ? current : [{ id: detail.id, name: detail.name }, ...current]);

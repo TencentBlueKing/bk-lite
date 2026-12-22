@@ -28,7 +28,7 @@ import type {
   DashboardSubscription,
   DashboardSubscriptionStatus,
 } from '@/app/ops-analysis/types/dashboardSubscription';
-import { useChannelApi } from '@/app/system-manager/api/channel';
+import { useNotificationChannels } from '@/app/module-link/notificationChannels';
 import { useTranslation } from '@/utils/i18n';
 
 interface DashboardSubscriptionModalProps {
@@ -199,7 +199,7 @@ const DashboardSubscriptionModal = ({
     deleteSubscription,
     executeSubscription,
   } = useDashboardSubscriptionApi();
-  const { getChannelData } = useChannelApi();
+  const { getChannelData } = useNotificationChannels();
   const getChannelDataRef = useRef(getChannelData);
   getChannelDataRef.current = getChannelData;
   const [form] = Form.useForm<SubscriptionFormValues>();

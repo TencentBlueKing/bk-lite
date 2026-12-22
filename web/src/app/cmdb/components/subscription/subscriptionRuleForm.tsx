@@ -15,7 +15,7 @@ import type {
   TriggerConfig,
   TriggerType,
 } from '@/app/cmdb/types/subscription';
-import { useChannelApi } from '@/app/system-manager/api/channel';
+import { useNotificationChannels } from '@/app/module-link/notificationChannels';
 import type { AttrFieldType } from '@/app/cmdb/types/assetManage';
 import { pruneRelationFieldsCache } from '@/app/cmdb/utils/relationFieldsCache';
 import { isInstanceFilterReady, lifecycleNeedsWatchFields } from '@/app/cmdb/utils/subscriptionLifecycle';
@@ -49,7 +49,7 @@ const SubscriptionRuleForm = forwardRef<SubscriptionRuleFormRef, SubscriptionRul
   const { selectedGroup, userId } = useUserInfoContext();
   const common = useCommon();
   const { getModelAttrGroupsFullInfo, getModelAssociations } = useModelApi();
-  const { getChannelData } = useChannelApi();
+  const { getChannelData } = useNotificationChannels();
   const [form] = Form.useForm<SubscriptionRuleCreate>();
   const [triggerTypes, setTriggerTypes] = useState<TriggerType[]>(
     initialValues?.trigger_types || []

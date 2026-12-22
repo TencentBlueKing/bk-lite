@@ -1,4 +1,5 @@
 import { useCallback } from 'react';
+import { getJobTemplate, listJobTemplates, uploadJobFile, type JobTemplateKind } from '@/app/module-link/jobTemplates';
 import useApiClient from '@/utils/request';
 import { AxiosRequestConfig } from 'axios';
 import {
@@ -14,11 +15,9 @@ import {
   OrganizationPreview,
   Target,
   ScriptParams,
-  ScriptListResponse,
   Script,
   ScriptFormData,
   PlaybookParams,
-  PlaybookListResponse,
   Playbook,
   PlaybookFormData,
   PlaybookFilePreview,
@@ -42,8 +41,44 @@ import {
   TargetListItem,
 } from '@/app/job/types';
 
+interface TemplateLibrary {
+  script: { item: Script; params: ScriptParams; comparison: ScriptRevisionCompare };
+  playbook: { item: Playbook; params: PlaybookParams; comparison: PlaybookRevisionCompare };
+}
+
+function useTemplateLibrary<K extends JobTemplateKind>(
+  kind: K,
+  { get, post, del }: ReturnType<typeof useApiClient>,
+) {
+  type Item = TemplateLibrary[K]['item'];
+  type Params = TemplateLibrary[K]['params'];
+  type Comparison = TemplateLibrary[K]['comparison'];
+  const base = `/job_mgmt/api/${kind}/`;
+  const list = useCallback(
+    (params?: Params, config?: AxiosRequestConfig) => listJobTemplates<Item>(get, kind, params, config),
+    [get, kind],
+  );
+  return {
+    list,
+    detail: (id: number, config?: AxiosRequestConfig) => getJobTemplate<Item>(get, kind, id, config),
+    selectionIds: (params: Omit<Params, 'page' | 'page_size'>) =>
+      get<{ ids: number[] }>(`${base}selection_ids/`, { params }),
+    revisions: async (id: number, params: { page?: number; page_size?: number } = {}) =>
+      get<TemplateRevisionList>(`${base}${id}/revisions/`, { params }),
+    compare: async (id: number, revision: number) =>
+      get<Comparison>(`${base}${id}/revisions/${revision}/compare/`),
+    restore: async (id: number, revision: number) =>
+      post<Item>(`${base}${id}/revisions/${revision}/restore/`),
+    remove: async (id: number) => del<void>(`${base}${id}/`),
+    batchDelete: (ids: number[]) => post<{ deleted_count: number }>(`${base}batch_delete/`, { ids }),
+  };
+}
+
 const useJobApi = () => {
-  const { get, post, put, del, patch } = useApiClient();
+  const client = useApiClient();
+  const { get, post, put, del, patch } = client;
+  const scripts = useTemplateLibrary('script', client);
+  const playbooks = useTemplateLibrary('playbook', client);
 
   const getDangerousRuleList = async (
     params: DangerousRuleParams = {},
@@ -260,47 +295,6 @@ const useJobApi = () => {
   };
 
   // Script management
-  const getScriptList = useCallback(async (
-    params: ScriptParams = {},
-    config?: AxiosRequestConfig
-  ): Promise<ScriptListResponse> => {
-    return await get('/job_mgmt/api/script/', {
-      params,
-      ...config,
-    });
-  }, [get]);
-
-  const getScriptSelectionIds = (params: Omit<ScriptParams, 'page' | 'page_size'>): Promise<{ ids: number[] }> =>
-    get('/job_mgmt/api/script/selection_ids/', { params });
-
-  const getScriptDetail = async (
-    id: number,
-    config?: AxiosRequestConfig
-  ): Promise<Script> => {
-    return await get(`/job_mgmt/api/script/${id}/`, config);
-  };
-
-  const getScriptRevisions = async (
-    id: number,
-    params: { page?: number; page_size?: number } = {}
-  ): Promise<TemplateRevisionList> => {
-    return await get(`/job_mgmt/api/script/${id}/revisions/`, { params });
-  };
-
-  const compareScriptRevision = async (
-    id: number,
-    revisionId: number
-  ): Promise<ScriptRevisionCompare> => {
-    return await get(`/job_mgmt/api/script/${id}/revisions/${revisionId}/compare/`);
-  };
-
-  const restoreScriptRevision = async (
-    id: number,
-    revisionId: number
-  ): Promise<Script> => {
-    return await post(`/job_mgmt/api/script/${id}/revisions/${revisionId}/restore/`);
-  };
-
   const createScript = async (
     data: ScriptFormData
   ): Promise<Script> => {
@@ -313,13 +307,6 @@ const useJobApi = () => {
   ): Promise<Script> => {
     return await put(`/job_mgmt/api/script/${id}/`, data);
   };
-
-  const deleteScript = async (id: number): Promise<void> => {
-    return await del(`/job_mgmt/api/script/${id}/`);
-  };
-
-  const batchDeleteScripts = (ids: number[]): Promise<{ deleted_count: number }> =>
-    post('/job_mgmt/api/script/batch_delete/', { ids });
 
   const exportScripts = async (ids: number[]): Promise<Blob> => {
     return await post('/job_mgmt/api/script/export/', { ids }, {
@@ -346,26 +333,6 @@ const useJobApi = () => {
   };
 
   // Playbook management
-  const getPlaybookList = useCallback(async (
-    params: PlaybookParams = {},
-    config?: AxiosRequestConfig
-  ): Promise<PlaybookListResponse> => {
-    return await get('/job_mgmt/api/playbook/', {
-      params,
-      ...config,
-    });
-  }, [get]);
-
-  const getPlaybookSelectionIds = (params: Omit<PlaybookParams, 'page' | 'page_size'>): Promise<{ ids: number[] }> =>
-    get('/job_mgmt/api/playbook/selection_ids/', { params });
-
-  const getPlaybookDetail = async (
-    id: number,
-    config?: AxiosRequestConfig
-  ): Promise<Playbook> => {
-    return await get(`/job_mgmt/api/playbook/${id}/`, config);
-  };
-
   const createPlaybook = async (
     data: FormData
   ): Promise<Playbook> => {
@@ -381,10 +348,6 @@ const useJobApi = () => {
     return await patch(`/job_mgmt/api/playbook/${id}/`, data);
   };
 
-  const deletePlaybook = async (id: number): Promise<void> => {
-    return await del(`/job_mgmt/api/playbook/${id}/`);
-  };
-
   const upgradePlaybook = async (
     id: number,
     data: FormData
@@ -392,27 +355,6 @@ const useJobApi = () => {
     return await post(`/job_mgmt/api/playbook/${id}/upgrade/`, data, {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
-  };
-
-  const getPlaybookRevisions = async (
-    id: number,
-    params: { page?: number; page_size?: number } = {}
-  ): Promise<TemplateRevisionList> => {
-    return await get(`/job_mgmt/api/playbook/${id}/revisions/`, { params });
-  };
-
-  const comparePlaybookRevision = async (
-    id: number,
-    revisionId: number
-  ): Promise<PlaybookRevisionCompare> => {
-    return await get(`/job_mgmt/api/playbook/${id}/revisions/${revisionId}/compare/`);
-  };
-
-  const restorePlaybookRevision = async (
-    id: number,
-    revisionId: number
-  ): Promise<Playbook> => {
-    return await post(`/job_mgmt/api/playbook/${id}/revisions/${revisionId}/restore/`);
   };
 
   const downloadPlaybook = async (id: number): Promise<Blob> => {
@@ -427,10 +369,6 @@ const useJobApi = () => {
     });
   };
 
-  const batchDeletePlaybook = async (ids: number[]): Promise<{ deleted_count: number }> => {
-    return await post('/job_mgmt/api/playbook/batch_delete/', { ids });
-  };
-
   const previewPlaybookFile = async (
     id: number,
     filePath: string,
@@ -443,17 +381,6 @@ const useJobApi = () => {
         ...(revision ? { revision } : {}),
         ...(asOf ? { as_of: asOf } : {}),
       },
-    });
-  };
-
-  // File distribution - upload file first
-  const uploadDistributionFile = async (
-    file: File
-  ): Promise<{ id: number; original_name: string; file_key: string; file_size: number; created_at: string }> => {
-    const formData = new FormData();
-    formData.append('file', file);
-    return await post('/job_mgmt/api/distribution_file/upload/', formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
     });
   };
 
@@ -679,33 +606,33 @@ const useJobApi = () => {
     downloadTargetImportTemplate,
     importTargets,
     queryNodes,
-    getScriptList,
-    getScriptSelectionIds,
-    getScriptDetail,
-    getScriptRevisions,
-    compareScriptRevision,
-    restoreScriptRevision,
+    getScriptList: scripts.list,
+    getScriptSelectionIds: scripts.selectionIds,
+    getScriptDetail: scripts.detail,
+    getScriptRevisions: scripts.revisions,
+    compareScriptRevision: scripts.compare,
+    restoreScriptRevision: scripts.restore,
     createScript,
     updateScript,
-    deleteScript,
-    batchDeleteScripts,
+    deleteScript: scripts.remove,
+    batchDeleteScripts: scripts.batchDelete,
     exportScripts,
     importScripts,
-    getPlaybookList,
-    getPlaybookSelectionIds,
-    getPlaybookDetail,
+    getPlaybookList: playbooks.list,
+    getPlaybookSelectionIds: playbooks.selectionIds,
+    getPlaybookDetail: playbooks.detail,
     createPlaybook,
     updatePlaybook,
-    deletePlaybook,
+    deletePlaybook: playbooks.remove,
     upgradePlaybook,
-    getPlaybookRevisions,
-    comparePlaybookRevision,
-    restorePlaybookRevision,
+    getPlaybookRevisions: playbooks.revisions,
+    comparePlaybookRevision: playbooks.compare,
+    restorePlaybookRevision: playbooks.restore,
     downloadPlaybook,
     downloadPlaybookTemplate,
-    batchDeletePlaybook,
+    batchDeletePlaybook: async (ids: number[]) => playbooks.batchDelete(ids),
     previewPlaybookFile,
-    uploadDistributionFile,
+    uploadDistributionFile: (file: File) => uploadJobFile(post, file),
     createFileDistribution,
     getScheduledTaskList,
     getScheduledTaskDetail,

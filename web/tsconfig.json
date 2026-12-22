@@ -52,6 +52,10 @@
       "@/app/system-manager/api/sensitive_info": [
         "./src/app/system-manager/(enterprise)/api/sensitive_info"
       ],
+      "@/app/alarm/(enterprise)/incidents/im-group": [
+        "./src/app/alarm/(enterprise)/incidents/im-group",
+        "./src/app/alarm/incidentCollaborationStub.ts"
+      ],
       "@/app/alarm/(enterprise)/*": [
         "./src/app/alarm/(enterprise)/*",
         "./src/lib/enterpriseStub.ts"

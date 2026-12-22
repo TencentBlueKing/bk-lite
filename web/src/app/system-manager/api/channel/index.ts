@@ -1,3 +1,4 @@
+import { channelQuery } from '@/app/module-link/notificationChannels';
 import useApiClient from '@/utils/request';
 
 export interface NotificationChannelPackField {
@@ -24,9 +25,7 @@ export interface NotificationChannelPack {
 export const useChannelApi = () => {
   const { get, post, put, del } = useApiClient();
 
-  async function getChannelData(params: any) {
-    return await get('/system_mgmt/channel/', { params });
-  }
+  const getChannelData = channelQuery(get);
 
   async function getNotificationTagCatalog() {
     const pageSize = 500;
