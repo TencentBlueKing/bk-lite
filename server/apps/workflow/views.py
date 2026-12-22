@@ -68,6 +68,7 @@ from apps.workflow.services.atoms import TASK_DEFINITIONS, atom_catalog_payload,
 from apps.workflow.services.capability_profiles import capability_resource_snapshot
 from apps.workflow.services.conductor import ConductorClient, ConductorConflict, ConductorRejected, ConductorUnavailable
 from apps.workflow.services.data_contracts import validate_and_compile_workflow_data_contract, validate_job_execution_param_bindings
+from apps.workflow.services.definition_tasks import iter_task_nodes
 from apps.workflow.services.definitions import (
     DefinitionValidationError,
     build_blank_canvas_metadata,
@@ -232,31 +233,30 @@ def _is_workflow_name_conflict(error: IntegrityError) -> bool:
 
 
 def _contains_atom(definition, atom_name: str) -> bool:
-    return any(task.get("name") == atom_name for task in _walk_definition_tasks(definition.get("tasks") or []))
+    return any(task.get("name") == atom_name for task in iter_task_nodes(definition.get("tasks") or []))
 
 
-def _walk_definition_tasks(tasks):
-    for task in tasks:
-        if not isinstance(task, dict):
-            continue
-        yield task
-        for key in ("loopOver", "defaultCase"):
-            nested = task.get(key)
-            if isinstance(nested, list):
-                yield from _walk_definition_tasks(nested)
-        for branch in (task.get("decisionCases") or {}).values():
-            if isinstance(branch, list):
-                yield from _walk_definition_tasks(branch)
-        for branch in task.get("forkTasks", []) or []:
-            if isinstance(branch, list):
-                yield from _walk_definition_tasks(branch)
+def _validate_draft_metadata(definition, metadata):
+    references = {
+        task.get("taskReferenceName")
+        for task in iter_task_nodes(definition.get("tasks") or [])
+        if isinstance(task.get("taskReferenceName"), str)
+    }
+    return validate_orchestration_metadata(metadata, task_references=references)
+
+
+def _compile_publishable_draft(definition, metadata, catalog):
+    executable = compile_disabled_nodes(compile_canvas_graph(definition, metadata), metadata)
+    compiled, compiled_metadata = validate_and_compile_workflow_data_contract(executable, metadata, atom_catalog=catalog, strict=True)
+    extract_target_fields(compiled_metadata)
+    return compiled, compiled_metadata
 
 
 def _debug_definition(definition, *, task_reference, node_inputs, confirmed, atom_catalog):
     candidate = copy.deepcopy(definition)
     if task_reference:
         task = next(
-            (item for item in _walk_definition_tasks(candidate.get("tasks") or []) if item.get("taskReferenceName") == task_reference),
+            (item for item in iter_task_nodes(candidate.get("tasks") or []) if item.get("taskReferenceName") == task_reference),
             None,
         )
         if task is None or task.get("type") != "SIMPLE":
@@ -782,24 +782,10 @@ class WorkflowViewSet(AuthViewSet):
         workflow = self._scoped_object(request, require_operate=True)
         try:
             draft_definition, draft_metadata, _, _ = self._validated_request_draft(request, workflow)
-            draft_metadata = validate_orchestration_metadata(
-                draft_metadata,
-                task_references={
-                    task.get("taskReferenceName")
-                    for task in _walk_definition_tasks(draft_definition.get("tasks") or [])
-                    if isinstance(task.get("taskReferenceName"), str)
-                },
-            )
+            draft_metadata = _validate_draft_metadata(draft_definition, draft_metadata)
             validate_user_facing_node_titles(draft_definition, draft_metadata)
             catalog = available_atom_catalog(_team_id(request))
-            executable_definition = compile_disabled_nodes(compile_canvas_graph(draft_definition, draft_metadata), draft_metadata)
-            definition, compiled_metadata = validate_and_compile_workflow_data_contract(
-                executable_definition,
-                draft_metadata,
-                atom_catalog=catalog,
-                strict=True,
-            )
-            extract_target_fields(compiled_metadata)
+            definition, compiled_metadata = _compile_publishable_draft(draft_definition, draft_metadata, catalog)
             validate_conductor_definition(
                 definition,
                 atom_catalog=catalog,
@@ -861,23 +847,9 @@ class WorkflowViewSet(AuthViewSet):
         team = _team_id(request)
         catalog = available_atom_catalog(team)
         try:
-            draft_metadata = validate_orchestration_metadata(
-                draft_metadata,
-                task_references={
-                    task.get("taskReferenceName")
-                    for task in _walk_definition_tasks(draft_definition.get("tasks") or [])
-                    if isinstance(task.get("taskReferenceName"), str)
-                },
-            )
+            draft_metadata = _validate_draft_metadata(draft_definition, draft_metadata)
             validate_user_facing_node_titles(draft_definition, draft_metadata)
-            executable_definition = compile_disabled_nodes(compile_canvas_graph(draft_definition, draft_metadata), draft_metadata)
-            compiled_definition, compiled_metadata = validate_and_compile_workflow_data_contract(
-                executable_definition,
-                draft_metadata,
-                atom_catalog=catalog,
-                strict=True,
-            )
-            extract_target_fields(compiled_metadata)
+            compiled_definition, compiled_metadata = _compile_publishable_draft(draft_definition, draft_metadata, catalog)
             definition = freeze_document_templates(
                 prepare_definition_for_publish(
                     compiled_definition,
@@ -911,7 +883,7 @@ class WorkflowViewSet(AuthViewSet):
             "atoms": [],
             "capability_profiles": capability_resource_snapshot(definition, catalog),
         }
-        atom_keys = sorted({task.get("name") for task in _walk_definition_tasks(definition.get("tasks") or []) if task.get("type") == "SIMPLE"})
+        atom_keys = sorted({task.get("name") for task in iter_task_nodes(definition.get("tasks") or []) if task.get("type") == "SIMPLE"})
         resource_snapshot["atoms"] = [{"key": key} for key in atom_keys if key in catalog]
         published_metadata = copy.deepcopy(compiled_metadata)
         published_metadata.pop("node_test_data", None)
@@ -1021,14 +993,7 @@ class WorkflowViewSet(AuthViewSet):
             )
         try:
             draft_definition, draft_metadata, _, _ = self._validated_request_draft(request, workflow)
-            draft_metadata = validate_orchestration_metadata(
-                draft_metadata,
-                task_references={
-                    task.get("taskReferenceName")
-                    for task in _walk_definition_tasks(draft_definition.get("tasks") or [])
-                    if isinstance(task.get("taskReferenceName"), str)
-                },
-            )
+            draft_metadata = _validate_draft_metadata(draft_definition, draft_metadata)
             catalog = available_atom_catalog(_team_id(request))
             executable_definition = compile_disabled_nodes(compile_canvas_graph(draft_definition, draft_metadata), draft_metadata)
             task_reference = str(request.data.get("task_reference") or "")[:100]

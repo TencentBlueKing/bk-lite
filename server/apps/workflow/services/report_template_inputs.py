@@ -10,6 +10,7 @@ from django.core import signing
 from django.core.files.base import ContentFile
 
 from apps.workflow.models import WorkflowExecution
+from apps.workflow.services.definition_tasks import iter_document_tasks
 from apps.workflow.services.object_store import WorkflowObjectStore
 from apps.workflow.services.reports import MAX_TEMPLATE_BYTES, parse_report_template
 
@@ -135,21 +136,6 @@ def snapshot_from_upload_token(token: str) -> dict[str, Any]:
     }
 
 
-def _document_tasks(tasks: Any):
-    if not isinstance(tasks, list):
-        return
-    for task in tasks:
-        if not isinstance(task, dict):
-            continue
-        yield task
-        for key in ("loopOver", "defaultCase"):
-            yield from _document_tasks(task.get(key))
-        for branch in (task.get("decisionCases") or {}).values():
-            yield from _document_tasks(branch)
-        for branch in task.get("forkTasks") or []:
-            yield from _document_tasks(branch)
-
-
 def _valid_template_snapshot(value: Any) -> bool:
     if not isinstance(value, dict):
         return False
@@ -165,7 +151,7 @@ def _valid_template_snapshot(value: Any) -> bool:
 
 
 def freeze_document_templates(definition: dict[str, Any]) -> dict[str, Any]:
-    for task in _document_tasks(definition.get("tasks")):
+    for task in iter_document_tasks(definition):
         if task.get("name") != "bklite_document_render":
             continue
         inputs = task.get("inputParameters")
