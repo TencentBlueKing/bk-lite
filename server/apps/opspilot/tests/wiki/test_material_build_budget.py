@@ -807,3 +807,47 @@ def test_material_build_does_not_attach_unrelated_same_title_to_old_page(monkeyp
     new_page = KnowledgePage.objects.exclude(pk=old_page.pk).get(knowledge_base=knowledge_base, page_type="concept")
     assert new_page.title != old_page.title
     assert "云区域管理" in new_page.current_version.body
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("rebuild", [False, True])
+def test_update_and_rebuild_preserve_budget_failure_and_checkpoint(wiki_factory, monkeypatch, rebuild):
+    from apps.opspilot.models import BuildRecord
+    from apps.opspilot.services.wiki import generation_rebuild_service, update_service
+    from apps.opspilot.services.wiki.build_generation_service import freeze_generation_identity
+    from apps.opspilot.services.wiki.wiki_budget_service import WikiBudgetExceeded
+
+    kb = wiki_factory.bootstrapped_knowledge_base()
+    material = wiki_factory.ready_material(knowledge_base=kb, name="document")
+    identity = freeze_generation_identity(kb, [material])
+    error = WikiBudgetExceeded(
+        "wiki_token_budget_exceeded",
+        "预算不足",
+        details={"scope": "document", "next_stage": "reduce", "partial_map_outputs": ["one"], "map_chunk_count": 3, "completed_map_calls": 1},
+    )
+
+    def fail_stage(*args, **kwargs):
+        raise error
+
+    with pytest.raises(WikiBudgetExceeded) as captured:
+        if rebuild:
+            monkeypatch.setattr(generation_rebuild_service, "_stage_rebuild_candidate", fail_stage)
+            generation_rebuild_service.rebuild_with_generation(kb, generator=lambda _: [], frozen_identity=identity)
+        else:
+            monkeypatch.setattr(update_service, "_base_generation_members_for_material", fail_stage)
+            update_service.propose_update(material, generator=lambda *_: "", frozen_identity=identity)
+
+    assert captured.value is error
+    build = BuildRecord.objects.get(knowledge_base=kb, trigger="rebuild" if rebuild else "material_update")
+    assert build.status == build.stage == "budget_exhausted"
+    assert build.errors == [{"code": error.code, "message": str(error), "details": error.details}]
+    assert build.checkpoint == {
+        "stopped_stage": "reduce",
+        "partial_map_outputs": ["one"],
+        "map_chunk_count": 3,
+        "completed_map_calls": 1,
+        **({"material_scope": "document"} if rebuild else {}),
+    }
+    assert build.generation.status == "failed"
+    kb.refresh_from_db()
+    assert kb.active_generation_id == identity["base_generation_id"]

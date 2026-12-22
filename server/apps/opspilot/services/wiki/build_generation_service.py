@@ -11,6 +11,7 @@ from apps.opspilot.models import BuildRecord, KnowledgePage, PageEvidence, PageV
 from apps.opspilot.services.wiki.okf_export_service import posix_safe_segment
 from apps.opspilot.services.wiki.structure_service import UNCLASSIFIED_DIRECTORY_KEY, StructureServiceError, bootstrap_knowledge_base
 from apps.opspilot.services.wiki.cascade_service import cascade
+from apps.opspilot.services.wiki.generation_consistency_contract import GENERATION_IDENTITY_FIELDS, generation_identity_mismatches
 from apps.opspilot.services.wiki.generation_relation_service import rebuild_generation_relations
 from apps.opspilot.services.wiki.generation_service import (
     activate_generation,
@@ -98,8 +99,13 @@ def freeze_generation_identity(
 ):
     """Capture the complete governance/source identity for a synchronous job."""
 
-    knowledge_base, revision = _ensure_active_generation(knowledge_base)
+    knowledge_base, _ = _ensure_active_generation(knowledge_base)
     source_fingerprints = freeze_source_fingerprints(materials)
+    _require_complete_sources(source_fingerprints, "generation 任务缺少完整资料来源身份")
+    return generation_identity(knowledge_base, source_fingerprints, classification_root_id)
+
+
+def _require_complete_sources(source_fingerprints, message):
     incomplete = [
         fingerprint
         for fingerprint in source_fingerprints
@@ -110,18 +116,49 @@ def freeze_generation_identity(
     if incomplete:
         raise BuildGenerationError(
             "source_identity_incomplete",
-            "generation 任务缺少完整资料来源身份",
+            message,
             details={"source_fingerprints": incomplete},
         )
+
+
+def generation_identity(knowledge_base, source_fingerprints, classification_root_id, *, context=None):
+    revision = knowledge_base.active_structure_revision
     return {
-        "base_generation_id": knowledge_base.active_generation_id,
-        "structure_revision_id": revision.pk,
-        "structure_version": revision.revision_no,
-        "structure_fingerprint": revision.fingerprint,
-        "pipeline_version": PIPELINE_VERSION,
-        "source_fingerprints": source_fingerprints,
+        "base_generation_id": context.base_generation_id if context is not None else knowledge_base.active_generation_id,
+        "structure_revision_id": context.structure_revision_id if context is not None else getattr(revision, "pk", None),
+        "structure_version": context.structure_version if context is not None else getattr(revision, "revision_no", None),
+        "structure_fingerprint": context.structure_fingerprint if context is not None else getattr(revision, "fingerprint", ""),
+        "pipeline_version": context.pipeline_version if context is not None else PIPELINE_VERSION,
+        "source_fingerprints": list(source_fingerprints),
         "classification_root_id": classification_root_id,
     }
+
+
+def validate_frozen_generation_identity(
+    knowledge_base,
+    frozen_identity,
+    *,
+    source_fingerprints,
+    classification_root_id=None,
+    context=None,
+):
+    _require_complete_sources(source_fingerprints, "generation 更新任务缺少完整资料来源身份")
+    if frozen_identity is None:
+        return
+    if not isinstance(frozen_identity, dict):
+        raise ValueError("frozen_identity 必须为对象")
+    missing = [field for field in GENERATION_IDENTITY_FIELDS if field not in frozen_identity]
+    if missing:
+        raise ValueError(f"generation task identity 缺少字段: {', '.join(missing)}")
+    expected = generation_identity(knowledge_base, source_fingerprints, classification_root_id, context=context)
+    mismatches = generation_identity_mismatches(expected, frozen_identity)
+    if mismatches:
+        raise BuildGenerationError(
+            "frozen_generation_identity_mismatch",
+            "任务固定身份与当前 generation 上下文不一致",
+            retryable=True,
+            details={"mismatches": mismatches},
+        )
 
 
 def _frozen_payload(context):
@@ -555,6 +592,8 @@ __all__ = [
     "finalize_build_generation",
     "freeze_generation_identity",
     "freeze_source_fingerprints",
+    "generation_identity",
     "material_fingerprint",
     "stage_ai_page",
+    "validate_frozen_generation_identity",
 ]

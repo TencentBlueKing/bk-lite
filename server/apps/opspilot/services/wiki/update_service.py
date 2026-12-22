@@ -21,7 +21,7 @@ from apps.opspilot.models import (
 )
 from apps.opspilot.services.llm_context_budget import window_tokens_for_model_id
 from apps.opspilot.services.wiki import decision_service
-from apps.opspilot.services.wiki.build_generation_service import BuildGenerationError
+from apps.opspilot.services.wiki.build_generation_service import BuildGenerationError, validate_frozen_generation_identity
 from apps.opspilot.services.wiki.material_build_queue_service import QUEUE_ITEM_TRIGGER
 from apps.opspilot.services.wiki.material_service import load_parsed_markdown
 from apps.opspilot.services.wiki.wiki_budget_service import WikiBudgetExceeded, new_material_call_budget
@@ -239,71 +239,6 @@ def _default_generator(
     ).strip()
 
 
-_GENERATION_IDENTITY_FIELDS = (
-    "base_generation_id",
-    "structure_revision_id",
-    "structure_version",
-    "structure_fingerprint",
-    "pipeline_version",
-    "source_fingerprints",
-    "classification_root_id",
-)
-
-
-def _validate_frozen_generation_identity(
-    knowledge_base,
-    frozen_identity,
-    *,
-    source_fingerprints,
-    classification_root_id=None,
-    context=None,
-):
-    from apps.opspilot.services.wiki.build_generation_service import PIPELINE_VERSION, BuildGenerationError
-
-    incomplete_sources = [
-        fingerprint
-        for fingerprint in source_fingerprints
-        if not fingerprint.get("material_version_id")
-        or not str(fingerprint.get("content_hash") or "").strip()
-        or not str(fingerprint.get("source_identity") or "").strip()
-    ]
-    if incomplete_sources:
-        raise BuildGenerationError(
-            "source_identity_incomplete",
-            "generation 更新任务缺少完整资料来源身份",
-            details={"source_fingerprints": incomplete_sources},
-        )
-    if frozen_identity is None:
-        return
-    if not isinstance(frozen_identity, dict):
-        raise ValueError("frozen_identity 必须为对象")
-    missing = [field for field in _GENERATION_IDENTITY_FIELDS if field not in frozen_identity]
-    if missing:
-        raise ValueError(f"generation task identity 缺少字段: {', '.join(missing)}")
-    revision = knowledge_base.active_structure_revision
-    expected = {
-        "base_generation_id": context.base_generation_id if context is not None else knowledge_base.active_generation_id,
-        "structure_revision_id": context.structure_revision_id if context is not None else getattr(revision, "pk", None),
-        "structure_version": context.structure_version if context is not None else getattr(revision, "revision_no", None),
-        "structure_fingerprint": context.structure_fingerprint if context is not None else getattr(revision, "fingerprint", ""),
-        "pipeline_version": context.pipeline_version if context is not None else PIPELINE_VERSION,
-        "source_fingerprints": list(source_fingerprints),
-        "classification_root_id": classification_root_id,
-    }
-    mismatches = {
-        field: {"expected": expected[field], "actual": frozen_identity.get(field)}
-        for field in _GENERATION_IDENTITY_FIELDS
-        if frozen_identity.get(field) != expected[field]
-    }
-    if mismatches:
-        raise BuildGenerationError(
-            "frozen_generation_identity_mismatch",
-            "任务固定身份与当前 generation 上下文不一致",
-            retryable=True,
-            details={"mismatches": mismatches},
-        )
-
-
 def _base_generation_members_for_material(context, material):
     page_ids = _material_evidence_page_ids(material.pk)
     if not page_ids:
@@ -389,7 +324,7 @@ def _propose_update_generation(
     source_fingerprints = [frozen_material_fingerprint]
     if frozen_identity is not None:
         classification_root_id = frozen_identity.get("classification_root_id")
-    _validate_frozen_generation_identity(
+    validate_frozen_generation_identity(
         kb,
         frozen_identity,
         source_fingerprints=source_fingerprints,
@@ -418,7 +353,7 @@ def _propose_update_generation(
             source_fingerprints=source_fingerprints,
             operator=operator,
         )
-        _validate_frozen_generation_identity(
+        validate_frozen_generation_identity(
             kb,
             frozen_identity,
             source_fingerprints=source_fingerprints,
@@ -671,30 +606,11 @@ def _propose_update_generation(
         build.stage = "budget_exhausted" if is_budget_error else "failed"
         build.status = "budget_exhausted" if is_budget_error else "failed"
         build.budget_trace = budget.trace()
-        build.errors = (
-            [
-                {
-                    "code": exc.code,
-                    "message": str(exc),
-                    "details": exc.details,
-                }
-            ]
-            if is_budget_error
-            else [str(exc)]
-        )
-        build.checkpoint = (
-            {
-                "stopped_stage": exc.details.get("next_stage") or "budget_exhausted",
-                "partial_map_outputs": list(exc.details.get("partial_map_outputs") or []),
-                "map_chunk_count": exc.details.get("map_chunk_count"),
-                "completed_map_calls": exc.details.get(
-                    "completed_map_calls",
-                    0,
-                ),
-            }
-            if is_budget_error
-            else build.checkpoint
-        )
+        if is_budget_error:
+            build.errors = [exc.build_error()]
+            build.checkpoint = exc.checkpoint()
+        else:
+            build.errors = [str(exc)]
         build.save(
             update_fields=[
                 "stage",
@@ -801,7 +717,7 @@ def _handle_material_deletion_generation(
     frozen_evidence_page_ids = _material_evidence_page_ids(material_id)
     if frozen_identity is not None:
         classification_root_id = frozen_identity.get("classification_root_id")
-    _validate_frozen_generation_identity(
+    validate_frozen_generation_identity(
         kb,
         frozen_identity,
         source_fingerprints=source_fingerprints,
@@ -828,7 +744,7 @@ def _handle_material_deletion_generation(
             source_fingerprints=source_fingerprints,
             operator=operator,
         )
-        _validate_frozen_generation_identity(
+        validate_frozen_generation_identity(
             kb,
             frozen_identity,
             source_fingerprints=source_fingerprints,

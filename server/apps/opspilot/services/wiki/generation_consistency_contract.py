@@ -6,6 +6,25 @@ import re
 from dataclasses import dataclass
 from enum import Enum
 
+GENERATION_IDENTITY_FIELDS = (
+    "base_generation_id",
+    "structure_revision_id",
+    "structure_version",
+    "structure_fingerprint",
+    "pipeline_version",
+    "source_fingerprints",
+    "classification_root_id",
+)
+
+
+def generation_identity_mismatches(expected, actual):
+    return {
+        field: {"expected": expected[field], "actual": actual.get(field)}
+        for field in GENERATION_IDENTITY_FIELDS
+        if actual.get(field) != expected[field]
+    }
+
+
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 

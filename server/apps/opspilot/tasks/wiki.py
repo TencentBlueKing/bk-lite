@@ -4,16 +4,8 @@ from celery import shared_task
 from django.db import transaction
 
 from apps.core.logger import opspilot_logger as logger
-
-_WIKI_TASK_IDENTITY_FIELDS = (
-    "base_generation_id",
-    "structure_revision_id",
-    "structure_version",
-    "structure_fingerprint",
-    "pipeline_version",
-    "source_fingerprints",
-    "classification_root_id",
-)
+from apps.opspilot.services.wiki.generation_consistency_contract import GENERATION_IDENTITY_FIELDS as _WIKI_TASK_IDENTITY_FIELDS
+from apps.opspilot.services.wiki.generation_consistency_contract import generation_identity_mismatches
 
 
 def _material_build_is_cancelled(build) -> bool:
@@ -83,14 +75,7 @@ def _resolve_wiki_task_identity(
             "旧 generation 任务缺少固定身份，已拒绝继续",
             details={"missing_fields": missing},
         )
-    mismatches = {
-        field: {
-            "expected": current[field],
-            "actual": task_identity.get(field),
-        }
-        for field in _WIKI_TASK_IDENTITY_FIELDS
-        if task_identity.get(field) != current[field]
-    }
+    mismatches = generation_identity_mismatches(current, task_identity)
     if mismatches:
         raise BuildGenerationError(
             "task_identity_stale",

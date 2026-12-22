@@ -10,6 +10,7 @@ from apps.opspilot.services.wiki.build_generation_service import (
     finalize_build_generation,
     material_fingerprint,
     stage_ai_page,
+    validate_frozen_generation_identity,
 )
 from apps.opspilot.services.wiki.build_service import (
     _canonical_title,
@@ -38,7 +39,6 @@ from apps.opspilot.services.wiki.material_service import load_parsed_markdown
 from apps.opspilot.services.wiki.title_service import retitle_unrelated_page
 from apps.opspilot.services.wiki.title_service import title_alias_terms_for_enrichment as _title_alias_terms_for_enrichment
 from apps.opspilot.services.wiki.title_service import title_identity_key
-from apps.opspilot.services.wiki.update_service import _validate_frozen_generation_identity
 from apps.opspilot.services.wiki.wiki_budget_service import WikiBudgetExceeded, new_material_call_budget
 
 
@@ -135,7 +135,7 @@ def build_material_with_generation(
         material = Material.objects.select_related("knowledge_base", "current_version").get(pk=material.pk)
         knowledge_base = material.knowledge_base
         current_source_fingerprints = [material_fingerprint(material)]
-        _validate_frozen_generation_identity(
+        validate_frozen_generation_identity(
             knowledge_base,
             frozen_identity,
             source_fingerprints=current_source_fingerprints,
@@ -148,7 +148,7 @@ def build_material_with_generation(
             source_fingerprints=frozen_source_fingerprints,
             operator=operator,
         )
-        _validate_frozen_generation_identity(
+        validate_frozen_generation_identity(
             knowledge_base,
             frozen_identity,
             source_fingerprints=current_source_fingerprints,
@@ -419,7 +419,7 @@ def build_material_with_generation(
                 raise MaterialBuildCancelled()
             locked_material = Material.objects.select_for_update().get(pk=material.pk, knowledge_base=locked_kb)
             locked_source_fingerprints = [material_fingerprint(locked_material)]
-            _validate_frozen_generation_identity(
+            validate_frozen_generation_identity(
                 locked_kb,
                 frozen_identity,
                 source_fingerprints=locked_source_fingerprints,
@@ -532,23 +532,14 @@ def build_material_with_generation(
             build.stage = "budget_exhausted"
             build.status = "budget_exhausted"
             build.progress = 100
-            build.errors = [
-                {
-                    "code": exc.code,
-                    "message": str(exc),
-                    "details": exc.details,
-                }
-            ]
+            build.errors = [exc.build_error()]
             build.budget_trace = budget.trace()
             build.checkpoint = {
                 "source_fingerprints": frozen_source_fingerprints,
                 "structure_revision_id": frozen_identity.get("structure_revision_id"),
                 "structure_fingerprint": frozen_identity.get("structure_fingerprint"),
                 "pipeline_version": frozen_identity.get("pipeline_version"),
-                "stopped_stage": exc.details.get("next_stage") or build.stage,
-                "partial_map_outputs": list(exc.details.get("partial_map_outputs") or []),
-                "map_chunk_count": exc.details.get("map_chunk_count"),
-                "completed_map_calls": exc.details.get("completed_map_calls", 0),
+                **exc.checkpoint(),
             }
         else:
             build.stage = "failed"

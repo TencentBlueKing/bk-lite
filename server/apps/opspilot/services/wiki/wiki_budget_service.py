@@ -29,6 +29,18 @@ class WikiBudgetExceeded(RuntimeError):
         self.details = dict(details or {})
         super().__init__(message)
 
+    def build_error(self):
+        return {"code": self.code, "message": str(self), "details": self.details}
+
+    def checkpoint(self, **metadata):
+        return {
+            "stopped_stage": self.details.get("next_stage") or "budget_exhausted",
+            **metadata,
+            "partial_map_outputs": list(self.details.get("partial_map_outputs") or []),
+            "map_chunk_count": self.details.get("map_chunk_count"),
+            "completed_map_calls": self.details.get("completed_map_calls", 0),
+        }
+
 
 @dataclass(frozen=True)
 class WikiBudgetConfig:

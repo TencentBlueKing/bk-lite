@@ -12,8 +12,10 @@ from apps.opspilot.services.wiki.build_generation_service import (
     fail_build_generation,
     finalize_build_generation,
     freeze_source_fingerprints,
+    generation_identity,
     material_fingerprint,
     stage_ai_page,
+    validate_frozen_generation_identity,
 )
 from apps.opspilot.services.wiki.build_service import (
     _canonical_title,
@@ -35,7 +37,6 @@ from apps.opspilot.services.wiki.generation_service import GENERATION_PAGE_ACTIO
 from apps.opspilot.services.wiki.generation_wikilink_enrichment_service import apply_generation_wikilink_trace, enrich_generation_pages_wikilinks
 from apps.opspilot.services.wiki.title_service import title_alias_terms_for_enrichment as _title_alias_terms_for_enrichment
 from apps.opspilot.services.wiki.title_service import title_identity_key
-from apps.opspilot.services.wiki.update_service import _validate_frozen_generation_identity
 from apps.opspilot.services.wiki.wiki_budget_service import WikiBudgetExceeded, new_alias_enrich_call_budget
 
 
@@ -134,15 +135,7 @@ def _current_identity(kb, source_fingerprints, classification_root_id):
             "active_governance_snapshot_missing",
             "知识库缺少 active structure/generation",
         )
-    return {
-        "base_generation_id": kb.active_generation_id,
-        "structure_revision_id": revision.pk,
-        "structure_version": revision.revision_no,
-        "structure_fingerprint": revision.fingerprint,
-        "pipeline_version": PIPELINE_VERSION,
-        "source_fingerprints": list(source_fingerprints),
-        "classification_root_id": classification_root_id,
-    }
+    return generation_identity(kb, source_fingerprints, classification_root_id)
 
 
 def _assert_live_context(kb, context):
@@ -815,7 +808,7 @@ def rebuild_with_generation(
                 source_fingerprints,
                 classification_root_id,
             )
-        _validate_frozen_generation_identity(
+        validate_frozen_generation_identity(
             kb,
             frozen_identity,
             source_fingerprints=source_fingerprints,
@@ -838,7 +831,7 @@ def rebuild_with_generation(
         with transaction.atomic():
             locked_kb, locked_build, materials = _lock_prepared_snapshot(kb, prepared, build)
             source_fingerprints = freeze_source_fingerprints(materials)
-            _validate_frozen_generation_identity(
+            validate_frozen_generation_identity(
                 locked_kb,
                 frozen_identity,
                 source_fingerprints=source_fingerprints,
@@ -852,7 +845,7 @@ def rebuild_with_generation(
                 kind="build",
                 operator=operator,
             )
-            _validate_frozen_generation_identity(
+            validate_frozen_generation_identity(
                 locked_kb,
                 frozen_identity,
                 source_fingerprints=source_fingerprints,
@@ -860,17 +853,21 @@ def rebuild_with_generation(
                 context=context,
             )
 
-        with transaction.atomic():
+        def lock_current_snapshot():
             locked_kb, locked_build, materials = _lock_prepared_snapshot(kb, prepared, build)
             source_fingerprints = freeze_source_fingerprints(materials)
             _assert_live_context(locked_kb, context)
-            _validate_frozen_generation_identity(
+            validate_frozen_generation_identity(
                 locked_kb,
                 frozen_identity,
                 source_fingerprints=source_fingerprints,
                 classification_root_id=classification_root_id,
                 context=context,
             )
+            return locked_kb, locked_build, materials
+
+        with transaction.atomic():
+            locked_kb, locked_build, materials = lock_current_snapshot()
             staged, identity_error = _stage_rebuild_candidate(
                 locked_kb,
                 prepared,
@@ -893,16 +890,7 @@ def rebuild_with_generation(
         )
 
         with transaction.atomic():
-            locked_kb, locked_build, materials = _lock_prepared_snapshot(kb, prepared, build)
-            source_fingerprints = freeze_source_fingerprints(materials)
-            _assert_live_context(locked_kb, context)
-            _validate_frozen_generation_identity(
-                locked_kb,
-                frozen_identity,
-                source_fingerprints=source_fingerprints,
-                classification_root_id=classification_root_id,
-                context=context,
-            )
+            locked_kb, locked_build, materials = lock_current_snapshot()
             result = _finalize_staged_rebuild(
                 locked_kb,
                 locked_build,
@@ -925,32 +913,12 @@ def rebuild_with_generation(
         build.stage = "budget_exhausted" if is_budget_error else "failed"
         build.status = "budget_exhausted" if is_budget_error else "failed"
         build.progress = 100
-        build.errors = (
-            [
-                {
-                    "code": exc.code,
-                    "message": str(exc),
-                    "details": exc.details,
-                }
-            ]
-            if is_budget_error
-            else [f"{getattr(exc, 'code', 'generation_rebuild_failed')}: {exc}"]
-        )
         if is_budget_error:
-            build.budget_trace = {
-                "scope": "wiki_rebuild",
-                "failure": exc.details,
-            }
-            build.checkpoint = {
-                "stopped_stage": exc.details.get("next_stage") or "budget_exhausted",
-                "material_scope": exc.details.get("scope"),
-                "partial_map_outputs": list(exc.details.get("partial_map_outputs") or []),
-                "map_chunk_count": exc.details.get("map_chunk_count"),
-                "completed_map_calls": exc.details.get(
-                    "completed_map_calls",
-                    0,
-                ),
-            }
+            build.errors = [exc.build_error()]
+            build.budget_trace = {"scope": "wiki_rebuild", "failure": exc.details}
+            build.checkpoint = exc.checkpoint(material_scope=exc.details.get("scope"))
+        else:
+            build.errors = [f"{getattr(exc, 'code', 'generation_rebuild_failed')}: {exc}"]
         build.save(
             update_fields=[
                 "stage",
