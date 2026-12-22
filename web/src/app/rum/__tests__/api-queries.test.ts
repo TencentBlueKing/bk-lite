@@ -6,9 +6,10 @@ const post = vi.fn();
 const put = vi.fn();
 const patch = vi.fn();
 const del = vi.fn();
+const client = { get, post, put, patch, del, isLoading: false };
 
 vi.mock('@/utils/request', () => ({
-  default: () => ({ get, post, put, patch, del, isLoading: false }),
+  default: () => client,
 }));
 
 import { useRumQueries } from '@/app/rum/api';
@@ -215,4 +216,28 @@ describe('useRumQueries domain calls', () => {
     expect(detail.trend.map((point) => point.value)).toEqual([null, 0, null, null, null, null, 12.5]);
     expect(get).toHaveBeenCalledWith('/rum/alert-events/a1', undefined);
   });
+});
+
+it('keeps every domain callback stable until the request client changes', async () => {
+  const replacement = vi.fn().mockResolvedValue({ points: [] });
+  const hook = renderHook(() => useRumQueries());
+  const previous = hook.result.current;
+  hook.rerender();
+  for (const [name, value] of Object.entries(previous)) {
+    if (typeof value === 'function') {
+      expect(hook.result.current[name as keyof typeof previous], name).toBe(value);
+    }
+  }
+  expect(hook.result.current).not.toBe(previous);
+  client.get = replacement;
+  try {
+    hook.rerender();
+    expect(hook.result.current.listSessionsTrend).not.toBe(previous.listSessionsTrend);
+    expect(hook.result.current.createMonitor).not.toBe(previous.createMonitor);
+    await hook.result.current.listSessionsTrend({});
+    expect(replacement).toHaveBeenCalledTimes(1);
+  } finally {
+    client.get = get;
+    hook.unmount();
+  }
 });
