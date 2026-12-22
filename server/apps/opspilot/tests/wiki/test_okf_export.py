@@ -233,6 +233,40 @@ def test_export_okf_native_page_uses_display_directory_and_synthesizes_generated
 
 
 @pytest.mark.django_db
+def test_export_shared_image_uses_page_relative_paths_and_skips_code(wiki_factory, monkeypatch):
+    from apps.opspilot.models import WikiDirectory
+    from apps.opspilot.services.wiki.okf_import_service import page_media_locator
+    from apps.opspilot.services.wiki.page_service import create_manual_page
+    from apps.opspilot.services.wiki.structure_service import UNCLASSIFIED_DIRECTORY_KEY, bootstrap_knowledge_base
+
+    saved = _patch_page_media(monkeypatch)
+    kb = wiki_factory.knowledge_base()
+    bootstrap_knowledge_base(kb, operator="admin")
+    kb.refresh_from_db()
+    _add_root_directories(kb, ["图册"])
+    directory = WikiDirectory.objects.get(knowledge_base=kb, name="图册", status="active")
+    digest = hashlib.sha256(PNG_BYTES).hexdigest()
+    locator = page_media_locator(kb.pk, digest, ".png")
+    saved[locator] = PNG_BYTES
+    code = f"~~~~md\n![示例]({locator})\n~~~\n~~~~"
+    body = f'![图]({locator} "标题")\n![图][ref]\n[ref]: {locator}\n{code}'
+    root = kb.directories.get(key=UNCLASSIFIED_DIRECTORY_KEY)
+    create_manual_page(kb, page_type="concept", title="概览", body=body, created_by="u", directory_id=root.pk)
+    create_manual_page(kb, page_type="concept", title="详情", body=body, created_by="u", directory_id=directory.pk)
+
+    content, stats = build_okf_export_zip(kb)
+    assert stats["images"] == 1
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        for title, prefix in [("概览", ""), ("详情", "../")]:
+            name = next(name for name in archive.namelist() if name.endswith(f"-{title}.md"))
+            text = archive.read(name).decode("utf-8")
+            href = f"{prefix}assets/{digest[:16]}.png"
+            assert f'![图]({href} "标题")' in text
+            assert f"[ref]: {href}" in text
+            assert code in text
+
+
+@pytest.mark.django_db
 def test_export_okf_keeps_broken_locator_and_succeeds(wiki_factory, monkeypatch):
     from apps.opspilot.services.wiki.okf_import_service import page_media_locator
     from apps.opspilot.services.wiki.page_service import create_manual_page

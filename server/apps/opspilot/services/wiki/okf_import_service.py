@@ -12,24 +12,29 @@ from xml.etree import ElementTree
 import yaml
 
 from apps.opspilot.services.wiki.markdown_import_service import _title_from_filename, split_front_matter_block
+from apps.opspilot.services.wiki.okf_markdown import (
+    INLINE_IMAGE_RE,
+    MARKDOWN_SUFFIXES,
+    REF_DEF_RE,
+    RESERVED_OKF_FILENAMES,
+    concept_id_from_archive_path,
+    is_reserved_okf_path,
+    iter_body_segments,
+    normalized_image_suffix,
+    rewrite_image_destinations,
+    rewrite_prose,
+    split_markdown_destination,
+)
 from apps.opspilot.services.wiki.purpose_schema_service import is_frozen_root_name
 from apps.opspilot.services.wiki.title_service import InvalidWikiTitle, title_identity_key, validate_display_title
 
 OKF_IMPORT_FORMAT = "okf"
-RESERVED_OKF_FILENAMES = frozenset({"index.md", "log.md"})
 WRAPPER_DIRECTORY_NAMES = frozenset({"assets", "__macosx", ".git"})
 PEELABLE_WRAPPER_DIRECTORIES = frozenset({"wiki", "llm_wiki"})
-MARKDOWN_SUFFIXES = {".md", ".markdown"}
 CONSUMED_FRONTMATTER_KEYS = frozenset({"type", "title", "tags"})
 _LINK_RE = re.compile(r"(?<!!)\[([^\]]+)\]\((?:<([^>\n]*)>|([^)\s]+))(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?\)")
 _SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
-_FENCE_RE = re.compile(r"^(`{3,}|~{3,})")
-_INLINE_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\(([^)\n]+)\)")
 _REF_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\[([^\]]*)\]")
-_REF_DEF_RE = re.compile(
-    r"^ {0,3}\[([^\]]+)\]:\s+(\S+)(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?\s*$",
-    re.MULTILINE,
-)
 _HTML_IMG_RE = re.compile(r"<img\b[^>]*?\bsrc\s*=\s*['\"]([^'\"]+)['\"]", re.IGNORECASE)
 _SVG_EVENT_RE = re.compile(r"\son[a-z]+\s*=", re.IGNORECASE)
 OKF_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg", ".tif", ".tiff"}
@@ -56,17 +61,6 @@ class OkfParseError(ValueError):
 
 def is_okf_import_format(value):
     return str(value or "").strip().casefold() == OKF_IMPORT_FORMAT
-
-
-def is_reserved_okf_path(path):
-    return PurePosixPath(path).name.casefold() in RESERVED_OKF_FILENAMES
-
-
-def concept_id_from_archive_path(path):
-    posix = PurePosixPath(str(path or "").replace("\\", "/"))
-    if posix.suffix.lower() in MARKDOWN_SUFFIXES:
-        posix = posix.with_suffix("")
-    return posix.as_posix().strip("/")
 
 
 def _is_wrapper_name(name):
@@ -405,7 +399,9 @@ def _resolve_link_target(target, current_path):
     return concept_id_from_archive_path(posix)
 
 
-def _rewrite_segment(segment, current_path, titles_by_concept_id, stats):
+def rewrite_okf_links(body, current_path, titles_by_concept_id):
+    stats = {"rewritten": 0, "unresolved": 0}
+
     def replace(match):
         text = match.group(1)
         target = match.group(2) if match.group(2) is not None else match.group(3)
@@ -419,73 +415,7 @@ def _rewrite_segment(segment, current_path, titles_by_concept_id, stats):
         stats["rewritten"] += 1
         return f"[[{title}|{text}]]"
 
-    return _LINK_RE.sub(replace, segment)
-
-
-def _iter_okf_body_segments(body):
-    lines = (body or "").splitlines(keepends=True)
-    pending = []
-    in_fence = False
-    fence_char = ""
-    fence_len = 0
-
-    def flush(in_code):
-        segment = "".join(pending)
-        pending.clear()
-        return segment, in_code
-
-    for line in lines:
-        fence = _FENCE_RE.match(line.lstrip())
-        if fence:
-            marker = fence.group(1)
-            if not in_fence:
-                if pending:
-                    yield flush(False)
-                pending.append(line)
-                in_fence = True
-                fence_char = marker[0]
-                fence_len = len(marker)
-                continue
-            remainder = line.strip().lstrip(fence_char)
-            if marker[0] == fence_char and len(marker) >= fence_len and remainder == "":
-                pending.append(line)
-                yield flush(True)
-                in_fence = False
-                continue
-        pending.append(line)
-    if pending:
-        yield flush(in_fence)
-
-
-def rewrite_okf_links(body, current_path, titles_by_concept_id):
-    stats = {"rewritten": 0, "unresolved": 0}
-    output = []
-    for segment, in_code in _iter_okf_body_segments(body):
-        if in_code:
-            output.append(segment)
-            continue
-        output.append(_rewrite_segment(segment, current_path, titles_by_concept_id, stats))
-    return "".join(output), stats
-
-
-def _split_markdown_destination(raw):
-    text = str(raw or "").strip()
-    title = ""
-    if text.startswith("<") and ">" in text:
-        closing = text.index(">")
-        dest = text[1:closing].strip()
-        rest = text[closing + 1 :].strip()
-        if rest:
-            title = rest
-        return dest, title
-    if len(text) >= 2 and text[0] in "\"'" and text[-1] == text[0]:
-        return text, title
-    for quote in ('"', "'"):
-        padded = f" {quote}"
-        index = text.find(padded)
-        if index > 0:
-            return text[:index].strip(), text[index:].strip()
-    return text, title
+    return rewrite_prose(body, lambda segment: _LINK_RE.sub(replace, segment)), stats
 
 
 def _decode_image_path(path):
@@ -496,7 +426,7 @@ def _decode_image_path(path):
 
 
 def classify_okf_image_target(target, current_path):
-    dest, _title = _split_markdown_destination(target)
+    dest, _title = split_markdown_destination(target)
     dest = dest.strip()
     if not dest or dest.startswith("#"):
         return {"skip": True}
@@ -599,39 +529,27 @@ def _validate_svg_bytes(data):
 
 
 def page_media_locator(knowledge_base_id, digest, suffix):
-    ext = str(suffix or "").casefold()
-    if ext == ".jpeg":
-        ext = ".jpg"
-    elif ext == ".tif":
-        ext = ".tiff"
+    ext = normalized_image_suffix(suffix)
     return f"wiki/media/{int(knowledge_base_id)}/{_PAGE_MEDIA_OWNER}/{digest}{ext}"
 
 
 def collect_okf_image_refs(body, current_path):
     html_unchecked = 0
     refs = []
-    for segment, in_code in _iter_okf_body_segments(body):
+    for segment, in_code in iter_body_segments(body):
         if in_code:
             continue
         html_unchecked += len(_HTML_IMG_RE.findall(segment))
-        definitions = {str(name).strip().casefold(): value for name, value in _REF_DEF_RE.findall(segment) if str(name).strip()}
-        used_refs = set()
+        definitions = {str(name).strip().casefold(): value for name, value in REF_DEF_RE.findall(segment) if str(name).strip()}
         for match in _REF_IMAGE_RE.finditer(segment):
             alt, ref_name = match.group(1), match.group(2)
             key = (ref_name or alt).strip().casefold()
-            used_refs.add(key)
             dest = definitions.get(key)
             classified = classify_okf_image_target(dest, current_path) if dest else {"reason": "not_found", "image_path": "", "target": ""}
             if classified.get("skip"):
                 continue
-            refs.append(
-                {
-                    "kind": "definition",
-                    "ref": key,
-                    **classified,
-                }
-            )
-        for match in _INLINE_IMAGE_RE.finditer(segment):
+            refs.append({"kind": "definition", "ref": key, **classified})
+        for match in INLINE_IMAGE_RE.finditer(segment):
             classified = classify_okf_image_target(match.group(2), current_path)
             if classified.get("skip"):
                 continue
@@ -644,30 +562,11 @@ def rewrite_okf_images(body, current_path, locator_by_path):
     if not locators:
         return body or ""
 
-    def rewrite_segment(segment):
-        def replace_inline(match):
-            dest, title = _split_markdown_destination(match.group(2))
-            classified = classify_okf_image_target(dest, current_path)
-            locator = locators.get(classified.get("image_path") or "")
-            if not locator:
-                return match.group(0)
-            suffix = f" {title}" if title else ""
-            return f"![{match.group(1)}]({locator}{suffix})"
+    def resolve(dest):
+        classified = classify_okf_image_target(dest, current_path)
+        return locators.get(classified.get("image_path") or "")
 
-        def replace_def(match):
-            classified = classify_okf_image_target(match.group(2), current_path)
-            locator = locators.get(classified.get("image_path") or "")
-            if not locator:
-                return match.group(0)
-            return match.group(0).replace(match.group(2), locator, 1)
-
-        updated = _INLINE_IMAGE_RE.sub(replace_inline, segment)
-        return _REF_DEF_RE.sub(replace_def, updated)
-
-    output = []
-    for segment, in_code in _iter_okf_body_segments(body):
-        output.append(segment if in_code else rewrite_segment(segment))
-    return "".join(output)
+    return rewrite_image_destinations(body, resolve)
 
 
 def plan_okf_images(documents, *, knowledge_base_id, read_member):
@@ -682,7 +581,6 @@ def plan_okf_images(documents, *, knowledge_base_id, read_member):
         refs, html_count = collect_okf_image_refs(body, archive_path)
         html_unchecked += html_count
         locator_by_path = {}
-        page_has_image = False
         for ref in refs:
             image_path = ref.get("image_path") or ""
             reason = ref.get("reason")
@@ -692,7 +590,6 @@ def plan_okf_images(documents, *, knowledge_base_id, read_member):
             key = image_path.casefold()
             if key in uploads:
                 locator_by_path[image_path] = uploads[key]["locator"]
-                page_has_image = True
                 continue
             payload = read_member(image_path)
             if payload is None:
@@ -712,8 +609,7 @@ def plan_okf_images(documents, *, knowledge_base_id, read_member):
                 "bytes": len(payload),
             }
             locator_by_path[image_path] = locator
-            page_has_image = True
-        if page_has_image:
+        if locator_by_path:
             pages_with_images += 1
         rewritten.append({**document, "body": rewrite_okf_images(body, archive_path, locator_by_path)})
     unique = list(uploads.values())
@@ -723,20 +619,7 @@ def plan_okf_images(documents, *, knowledge_base_id, read_member):
         "pages": pages_with_images,
         "html_unchecked": html_unchecked,
     }
-    return (
-        rewritten,
-        stats,
-        [
-            {
-                "locator": item["locator"],
-                "relative": item["relative"],
-                "content_type": item["content_type"],
-                "bytes": item["bytes"],
-            }
-            for item in unique
-        ],
-        missing,
-    )
+    return rewritten, stats, unique, missing
 
 
 def bound_okf_image_missing(missing):
