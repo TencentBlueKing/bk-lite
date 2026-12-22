@@ -35,7 +35,7 @@ class DangerousPathCreateSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = DangerousPath
-        fields = [
+        fields = (
             "name",
             "description",
             "pattern",
@@ -43,23 +43,11 @@ class DangerousPathCreateSerializer(serializers.ModelSerializer):
             "level",
             "is_enabled",
             "team",
-        ]
+        )
 
 
-class DangerousPathUpdateSerializer(serializers.ModelSerializer):
+class DangerousPathUpdateSerializer(DangerousPathCreateSerializer):
     """高危路径更新序列化器"""
 
     name = serializers.CharField(required=False)
     pattern = serializers.CharField(required=False)
-
-    class Meta:
-        model = DangerousPath
-        fields = [
-            "name",
-            "description",
-            "pattern",
-            "match_type",
-            "level",
-            "is_enabled",
-            "team",
-        ]
