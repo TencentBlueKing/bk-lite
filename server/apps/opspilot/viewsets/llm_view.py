@@ -1584,164 +1584,88 @@ class SkillToolsViewSet(AuthViewSet):
             message = self.loader.get("error.mcp_server_error") if self.loader else "Error occurred while fetching MCP tools"
             return JsonResponse({"result": False, "message": f"{message}: {str(e)}"})
 
-    @action(methods=["POST"], detail=False)
-    @HasPermission("tool_list-View")
-    def test_redis_connection(self, request):
+    def _open_connection_for_test(self, request, kind):
+        data = request.data
+        if kind == "redis":
+            self._guard_connection_url(data.get("url"))
+            if not data.get("url"):
+                self._guard_connection_host(data.get("host"), data.get("port"))
+        elif kind == "elasticsearch":
+            self._guard_connection_url(data.get("url"))
+        elif kind == "jenkins":
+            self._guard_connection_url(data.get("jenkins_url"))
+        elif kind == "kubernetes":
+            self._guard_kubeconfig(data.get("kubeconfig_data"))
+        else:
+            self._guard_connection_host(data.get("host"), data.get("port"))
+
+        opened = open_for_test(kind, data, VaultActor.from_request(request))
+        if kind == "kubernetes":
+            # 凭据可能替换请求中的 kubeconfig，探测前还要检查解析后的地址。
+            self._guard_kubeconfig(opened.get("kubeconfig_data"))
+        return opened
+
+    def _test_connection(self, request, kind, label, normalize, probe, *, driver_errors=Exception):
+        failure = f"{label} connection test failed"
         try:
-            self._guard_connection_url(request.data.get("url"))
-            if not request.data.get("url"):
-                self._guard_connection_host(request.data.get("host"), request.data.get("port"))
-            opened = open_for_test("redis", request.data, VaultActor.from_request(request))
-            instance = normalize_redis_instance(opened)
-            if test_redis_instance(instance):
+            opened = self._open_connection_for_test(request, kind)
+            if probe(normalize(opened)):
                 return JsonResponse({"result": True, "data": {"success": True}})
         except SSRFError as error:
             return self._ssrf_error_response(error)
         except ValueError as error:
             return JsonResponse({"result": False, "message": str(error)}, status=status.HTTP_400_BAD_REQUEST)
-        except RedisError as error:
-            return JsonResponse({"result": False, "message": f"Redis connection test failed: {error}"}, status=status.HTTP_400_BAD_REQUEST)
-        except TypeError as error:
-            return JsonResponse({"result": False, "message": f"Redis connection test failed: {error}"}, status=status.HTTP_400_BAD_REQUEST)
-        return JsonResponse({"result": False, "message": "Redis connection test failed"}, status=status.HTTP_400_BAD_REQUEST)
+        except driver_errors as error:
+            return JsonResponse({"result": False, "message": f"{failure}: {error}"}, status=status.HTTP_400_BAD_REQUEST)
+        return JsonResponse({"result": False, "message": failure}, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(methods=["POST"], detail=False)
+    @HasPermission("tool_list-View")
+    def test_redis_connection(self, request):
+        return self._test_connection(
+            request, "redis", "Redis", normalize_redis_instance, test_redis_instance, driver_errors=(RedisError, TypeError)
+        )
 
     @action(methods=["POST"], detail=False)
     @HasPermission("tool_list-View")
     def test_mysql_connection(self, request):
-        try:
-            self._guard_connection_host(request.data.get("host"), request.data.get("port"))
-            opened = open_for_test("mysql", request.data, VaultActor.from_request(request))
-            instance = normalize_mysql_instance(opened)
-            if test_mysql_instance(instance):
-                return JsonResponse({"result": True, "data": {"success": True}})
-        except SSRFError as error:
-            return self._ssrf_error_response(error)
-        except ValueError as error:
-            return JsonResponse({"result": False, "message": str(error)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as error:
-            return JsonResponse({"result": False, "message": f"MySQL connection test failed: {error}"}, status=status.HTTP_400_BAD_REQUEST)
-        return JsonResponse({"result": False, "message": "MySQL connection test failed"}, status=status.HTTP_400_BAD_REQUEST)
+        return self._test_connection(request, "mysql", "MySQL", normalize_mysql_instance, test_mysql_instance)
 
     @action(methods=["POST"], detail=False)
     @HasPermission("tool_list-View")
     def test_oracle_connection(self, request):
-        try:
-            self._guard_connection_host(request.data.get("host"), request.data.get("port"))
-            opened = open_for_test("oracle", request.data, VaultActor.from_request(request))
-            instance = normalize_oracle_instance(opened)
-            if test_oracle_instance(instance):
-                return JsonResponse({"result": True, "data": {"success": True}})
-        except SSRFError as error:
-            return self._ssrf_error_response(error)
-        except ValueError as error:
-            return JsonResponse({"result": False, "message": str(error)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as error:
-            return JsonResponse({"result": False, "message": f"Oracle connection test failed: {error}"}, status=status.HTTP_400_BAD_REQUEST)
-        return JsonResponse({"result": False, "message": "Oracle connection test failed"}, status=status.HTTP_400_BAD_REQUEST)
+        return self._test_connection(request, "oracle", "Oracle", normalize_oracle_instance, test_oracle_instance)
 
     @action(methods=["POST"], detail=False)
     @HasPermission("tool_list-View")
     def test_mssql_connection(self, request):
         from apps.opspilot.metis.llm.tools.mssql.connection import normalize_mssql_instance, test_mssql_instance
 
-        try:
-            self._guard_connection_host(request.data.get("host"), request.data.get("port"))
-            opened = open_for_test("mssql", request.data, VaultActor.from_request(request))
-            instance = normalize_mssql_instance(opened)
-            if test_mssql_instance(instance):
-                return JsonResponse({"result": True, "data": {"success": True}})
-        except SSRFError as error:
-            return self._ssrf_error_response(error)
-        except ValueError as error:
-            return JsonResponse({"result": False, "message": str(error)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as error:
-            return JsonResponse({"result": False, "message": f"MSSQL connection test failed: {error}"}, status=status.HTTP_400_BAD_REQUEST)
-        return JsonResponse({"result": False, "message": "MSSQL connection test failed"}, status=status.HTTP_400_BAD_REQUEST)
+        return self._test_connection(request, "mssql", "MSSQL", normalize_mssql_instance, test_mssql_instance)
 
     @action(methods=["POST"], detail=False)
     @HasPermission("tool_list-View")
     def test_postgres_connection(self, request):
-        try:
-            self._guard_connection_host(request.data.get("host"), request.data.get("port"))
-            opened = open_for_test("postgres", request.data, VaultActor.from_request(request))
-            instance = normalize_postgres_instance(opened)
-            if test_postgres_instance(instance):
-                return JsonResponse({"result": True, "data": {"success": True}})
-        except SSRFError as error:
-            return self._ssrf_error_response(error)
-        except ValueError as error:
-            return JsonResponse({"result": False, "message": str(error)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as error:
-            return JsonResponse({"result": False, "message": f"PostgreSQL connection test failed: {error}"}, status=status.HTTP_400_BAD_REQUEST)
-        return JsonResponse({"result": False, "message": "PostgreSQL connection test failed"}, status=status.HTTP_400_BAD_REQUEST)
+        return self._test_connection(request, "postgres", "PostgreSQL", normalize_postgres_instance, test_postgres_instance)
 
     @action(methods=["POST"], detail=False)
     @HasPermission("tool_list-View")
     def test_es_connection(self, request):
-        try:
-            self._guard_connection_url(request.data.get("url"))
-            opened = open_for_test("elasticsearch", request.data, VaultActor.from_request(request))
-            instance = normalize_es_instance(opened)
-            if test_es_instance(instance):
-                return JsonResponse({"result": True, "data": {"success": True}})
-        except SSRFError as error:
-            return self._ssrf_error_response(error)
-        except ValueError as error:
-            return JsonResponse({"result": False, "message": str(error)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as error:
-            return JsonResponse({"result": False, "message": f"Elasticsearch connection test failed: {error}"}, status=status.HTTP_400_BAD_REQUEST)
-        return JsonResponse({"result": False, "message": "Elasticsearch connection test failed"}, status=status.HTTP_400_BAD_REQUEST)
+        return self._test_connection(request, "elasticsearch", "Elasticsearch", normalize_es_instance, test_es_instance)
 
     @action(methods=["POST"], detail=False)
     @HasPermission("tool_list-View")
     def test_jenkins_connection(self, request):
-        try:
-            self._guard_connection_url(request.data.get("jenkins_url"))
-            opened = open_for_test("jenkins", request.data, VaultActor.from_request(request))
-            instance = normalize_jenkins_instance(opened)
-            if test_jenkins_instance(instance):
-                return JsonResponse({"result": True, "data": {"success": True}})
-        except SSRFError as error:
-            return self._ssrf_error_response(error)
-        except ValueError as error:
-            return JsonResponse({"result": False, "message": str(error)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as error:
-            return JsonResponse({"result": False, "message": f"Jenkins connection test failed: {error}"}, status=status.HTTP_400_BAD_REQUEST)
-        return JsonResponse({"result": False, "message": "Jenkins connection test failed"}, status=status.HTTP_400_BAD_REQUEST)
+        return self._test_connection(request, "jenkins", "Jenkins", normalize_jenkins_instance, test_jenkins_instance)
 
     @action(methods=["POST"], detail=False)
     @HasPermission("tool_list-View")
     def test_kubernetes_connection(self, request):
-        try:
-            self._guard_kubeconfig(request.data.get("kubeconfig_data"))
-            opened = open_for_test("kubernetes", request.data, VaultActor.from_request(request))
-            self._guard_kubeconfig(opened.get("kubeconfig_data"))
-            instance = normalize_kubernetes_instance(opened)
-            if test_kubernetes_instance(instance):
-                return JsonResponse({"result": True, "data": {"success": True}})
-        except SSRFError as error:
-            return self._ssrf_error_response(error)
-        except ValueError as error:
-            return JsonResponse({"result": False, "message": str(error)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as error:
-            return JsonResponse({"result": False, "message": f"Kubernetes connection test failed: {error}"}, status=status.HTTP_400_BAD_REQUEST)
-        return JsonResponse({"result": False, "message": "Kubernetes connection test failed"}, status=status.HTTP_400_BAD_REQUEST)
+        return self._test_connection(request, "kubernetes", "Kubernetes", normalize_kubernetes_instance, test_kubernetes_instance)
 
     @action(methods=["POST"], detail=False)
     @HasPermission("tool_list-View")
     def test_ad_connection(self, request):
         from apps.opspilot.metis.llm.tools.activedirectory.connection import normalize_ad_instance, test_ad_instance
 
-        try:
-            self._guard_connection_host(request.data.get("host"), request.data.get("port"))
-            opened = open_for_test("activedirectory", request.data, VaultActor.from_request(request))
-            instance = normalize_ad_instance(opened)
-            if test_ad_instance(instance):
-                return JsonResponse({"result": True, "data": {"success": True}})
-        except SSRFError as error:
-            return self._ssrf_error_response(error)
-        except ValueError as error:
-            return JsonResponse({"result": False, "message": str(error)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as error:
-            return JsonResponse({"result": False, "message": f"Active Directory connection test failed: {error}"}, status=status.HTTP_400_BAD_REQUEST)
-        return JsonResponse({"result": False, "message": "Active Directory connection test failed"}, status=status.HTTP_400_BAD_REQUEST)
+        return self._test_connection(request, "activedirectory", "Active Directory", normalize_ad_instance, test_ad_instance)
