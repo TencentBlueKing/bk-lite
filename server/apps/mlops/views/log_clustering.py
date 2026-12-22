@@ -35,40 +35,22 @@ from apps.mlops.serializers.log_clustering import (
 from apps.mlops.services.builtin_timeseries import builtin_predict_url, exclude_hidden_builtin
 from apps.mlops.utils.i18n import mlops_message
 from apps.mlops.views.algorithm_config import BaseAlgorithmConfigViewSet
-from apps.mlops.views.base import TeamModelViewSet, reject_builtin_mutation
+from apps.mlops.views.base import TeamModelViewSet, algorithm_crud_permissions, reject_builtin_mutation
 from apps.mlops.views.dataset import BaseDatasetReleaseViewSet, DatasetChildViewSet
 from apps.mlops.views.model_serving import BaseModelServingViewSet
 from apps.mlops.views.training import BaseBuiltinTrainJobViewSet
 from config.drf.pagination import CustomPageNumberPagination
 
+_CrudPermissions = algorithm_crud_permissions("log_clustering")
 
-class LogClusteringDatasetViewSet(TeamModelViewSet):
+
+class LogClusteringDatasetViewSet(_CrudPermissions, TeamModelViewSet):
     queryset = LogClusteringDataset.objects.all()
     serializer_class = LogClusteringDatasetSerializer
     pagination_class = CustomPageNumberPagination
     filterset_class = LogClusteringDatasetFilter
     ordering = ("-id",)
     permission_key = "dataset.log_clustering_dataset"
-
-    @HasPermission("log_clustering-View")
-    def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
-
-    @HasPermission("log_clustering-View")
-    def retrieve(self, request, *args, **kwargs):
-        return super().retrieve(request, *args, **kwargs)
-
-    @HasPermission("log_clustering-Delete")
-    def destroy(self, request, *args, **kwargs):
-        return super().destroy(request, *args, **kwargs)
-
-    @HasPermission("log_clustering-Add")
-    def create(self, request, *args, **kwargs):
-        return super().create(request, *args, **kwargs)
-
-    @HasPermission("log_clustering-Edit")
-    def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
 
 
 class LogClusteringTrainJobViewSet(BaseBuiltinTrainJobViewSet):
@@ -189,7 +171,7 @@ class LogClusteringTrainJobViewSet(BaseBuiltinTrainJobViewSet):
         return super().download_model(request, pk=pk, run_id=run_id)
 
 
-class LogClusteringDatasetReleaseViewSet(BaseDatasetReleaseViewSet):
+class LogClusteringDatasetReleaseViewSet(_CrudPermissions, BaseDatasetReleaseViewSet):
     queryset = LogClusteringDatasetRelease.objects.select_related("dataset").all()
     serializer_class = LogClusteringDatasetReleaseSerializer
     pagination_class = CustomPageNumberPagination
@@ -197,26 +179,6 @@ class LogClusteringDatasetReleaseViewSet(BaseDatasetReleaseViewSet):
     ordering = ("-id",)
     permission_key = "dataset.log_clustering_dataset_release"
     mark_archive_description = True
-
-    @HasPermission("log_clustering-View")
-    def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
-
-    @HasPermission("log_clustering-View")
-    def retrieve(self, request, *args, **kwargs):
-        return super().retrieve(request, *args, **kwargs)
-
-    @HasPermission("log_clustering-Delete")
-    def destroy(self, request, *args, **kwargs):
-        return super().destroy(request, *args, **kwargs)
-
-    @HasPermission("log_clustering-Add")
-    def create(self, request, *args, **kwargs):
-        return super().create(request, *args, **kwargs)
-
-    @HasPermission("log_clustering-Edit")
-    def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
 
     @action(detail=True, methods=["get"], url_path="download")
     @HasPermission("log_clustering-View")
@@ -243,33 +205,13 @@ class LogClusteringDatasetReleaseViewSet(BaseDatasetReleaseViewSet):
         return super().unarchive(request, *args, **kwargs)
 
 
-class LogClusteringTrainDataViewSet(DatasetChildViewSet):
+class LogClusteringTrainDataViewSet(_CrudPermissions, DatasetChildViewSet):
     queryset = LogClusteringTrainData.objects.select_related("dataset").all()
     serializer_class = LogClusteringTrainDataSerializer
     pagination_class = CustomPageNumberPagination
     filterset_class = LogClusteringTrainDataFilter
     ordering = ("-id",)
     permission_key = "dataset.log_clustering_train_data"
-
-    @HasPermission("log_clustering-View")
-    def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
-
-    @HasPermission("log_clustering-View")
-    def retrieve(self, request, *args, **kwargs):
-        return super().retrieve(request, *args, **kwargs)
-
-    @HasPermission("log_clustering-Delete")
-    def destroy(self, request, *args, **kwargs):
-        return super().destroy(request, *args, **kwargs)
-
-    @HasPermission("log_clustering-Add")
-    def create(self, request, *args, **kwargs):
-        return super().create(request, *args, **kwargs)
-
-    @HasPermission("log_clustering-Edit")
-    def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
 
 
 def execute_log_clustering_predict(serving, data, config, message):
@@ -488,36 +430,16 @@ class LogClusteringServingViewSet(BaseModelServingViewSet):
         return Response(body, status=http_status)
 
 
-class LogClusteringAlgorithmConfigViewSet(BaseAlgorithmConfigViewSet):
+class LogClusteringAlgorithmConfigViewSet(_CrudPermissions, BaseAlgorithmConfigViewSet):
     """日志聚类算法配置视图集"""
 
     algorithm_type = "log_clustering"
     queryset = AlgorithmConfig.objects.filter(algorithm_type=algorithm_type)
     permission_key = "algorithm.log_clustering_algorithm_config"
 
-    @HasPermission("log_clustering-View")
-    def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
-
-    @HasPermission("log_clustering-View")
-    def retrieve(self, request, *args, **kwargs):
-        return super().retrieve(request, *args, **kwargs)
-
-    @HasPermission("log_clustering-Add")
-    def create(self, request, *args, **kwargs):
-        return super().create(request, *args, **kwargs)
-
-    @HasPermission("log_clustering-Edit")
-    def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
-
     @HasPermission("log_clustering-Edit")
     def partial_update(self, request, *args, **kwargs):
         return super().partial_update(request, *args, **kwargs)
-
-    @HasPermission("log_clustering-Delete")
-    def destroy(self, request, *args, **kwargs):
-        return super().destroy(request, *args, **kwargs)
 
     @action(detail=False, methods=["get"], url_path="by_type")
     @HasPermission("log_clustering-View")

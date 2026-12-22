@@ -4,6 +4,7 @@ from django.shortcuts import get_object_or_404
 from rest_framework import serializers, status
 from rest_framework.response import Response
 
+from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import mlops_logger as logger
 from apps.core.utils.viewset_utils import AuthViewSet
 from apps.mlops.constants import MLflowRunStatus, TrainJobStatus
@@ -11,6 +12,33 @@ from apps.mlops.utils import mlflow_service
 from apps.mlops.utils.group_scope import assert_dataset_version_scope
 from apps.mlops.utils.i18n import mlops_exception_message, mlops_message
 from apps.mlops.utils.webhook_client import WebhookClient, WebhookConnectionError, WebhookError, WebhookTimeoutError
+
+
+def algorithm_crud_permissions(algorithm):
+    """在定义视图时绑定算法权限。只复用原样转发的标准操作，自定义动作在具体视图中授权。"""
+
+    class AlgorithmCrudPermissions:
+        @HasPermission(f"{algorithm}-View")
+        def list(self, request, *args, **kwargs):
+            return super().list(request, *args, **kwargs)
+
+        @HasPermission(f"{algorithm}-View")
+        def retrieve(self, request, *args, **kwargs):
+            return super().retrieve(request, *args, **kwargs)
+
+        @HasPermission(f"{algorithm}-Add")
+        def create(self, request, *args, **kwargs):
+            return super().create(request, *args, **kwargs)
+
+        @HasPermission(f"{algorithm}-Edit")
+        def update(self, request, *args, **kwargs):
+            return super().update(request, *args, **kwargs)
+
+        @HasPermission(f"{algorithm}-Delete")
+        def destroy(self, request, *args, **kwargs):
+            return super().destroy(request, *args, **kwargs)
+
+    return AlgorithmCrudPermissions
 
 
 def reject_builtin_mutation(request, instance):

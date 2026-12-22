@@ -29,41 +29,23 @@ from apps.mlops.serializers.classification import (
 )
 from apps.mlops.utils.i18n import mlops_message
 from apps.mlops.views.algorithm_config import BaseAlgorithmConfigViewSet
-from apps.mlops.views.base import TeamModelViewSet
+from apps.mlops.views.base import TeamModelViewSet, algorithm_crud_permissions
 from apps.mlops.views.dataset import BaseDatasetReleaseViewSet, DatasetChildViewSet
 from apps.mlops.views.model_serving import BaseModelServingViewSet
 from apps.mlops.views.prediction import predict_batch
 from apps.mlops.views.training import BaseTrainJobViewSet
 from config.drf.pagination import CustomPageNumberPagination
 
+_CrudPermissions = algorithm_crud_permissions("classification")
 
-class ClassificationDatasetViewSet(TeamModelViewSet):
+
+class ClassificationDatasetViewSet(_CrudPermissions, TeamModelViewSet):
     queryset = ClassificationDataset.objects.all()
     serializer_class = ClassificationDatasetSerializer
     pagination_class = CustomPageNumberPagination
     filterset_class = ClassificationDatasetFilter
     ordering = ("-id",)
     permission_key = "dataset.classification_dataset"
-
-    @HasPermission("classification-View")
-    def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
-
-    @HasPermission("classification-View")
-    def retrieve(self, request, *args, **kwargs):
-        return super().retrieve(request, *args, **kwargs)
-
-    @HasPermission("classification-Delete")
-    def destroy(self, request, *args, **kwargs):
-        return super().destroy(request, *args, **kwargs)
-
-    @HasPermission("classification-Add")
-    def create(self, request, *args, **kwargs):
-        return super().create(request, *args, **kwargs)
-
-    @HasPermission("classification-Edit")
-    def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
 
 
 class ClassificationServingViewSet(BaseModelServingViewSet):
@@ -153,7 +135,7 @@ class ClassificationServingViewSet(BaseModelServingViewSet):
             )
 
 
-class ClassificationTrainDataViewSet(DatasetChildViewSet):
+class ClassificationTrainDataViewSet(_CrudPermissions, DatasetChildViewSet):
     queryset = ClassificationTrainData.objects.select_related("dataset").all()
     serializer_class = ClassificationTrainDataSerializer
     pagination_class = CustomPageNumberPagination
@@ -161,28 +143,8 @@ class ClassificationTrainDataViewSet(DatasetChildViewSet):
     ordering = ("-id",)
     permission_key = "dataset.classification_train_data"
 
-    @HasPermission("classification-View")
-    def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
 
-    @HasPermission("classification-View")
-    def retrieve(self, request, *args, **kwargs):
-        return super().retrieve(request, *args, **kwargs)
-
-    @HasPermission("classification-Delete")
-    def destroy(self, request, *args, **kwargs):
-        return super().destroy(request, *args, **kwargs)
-
-    @HasPermission("classification-Add")
-    def create(self, request, *args, **kwargs):
-        return super().create(request, *args, **kwargs)
-
-    @HasPermission("classification-Edit")
-    def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
-
-
-class ClassificationTrainJobViewSet(BaseTrainJobViewSet):
+class ClassificationTrainJobViewSet(_CrudPermissions, BaseTrainJobViewSet):
     queryset = ClassificationTrainJob.objects.select_related("dataset_version", "dataset_version__dataset").all()
     serializer_class = ClassificationTrainJobSerializer
     pagination_class = CustomPageNumberPagination
@@ -192,25 +154,9 @@ class ClassificationTrainJobViewSet(BaseTrainJobViewSet):
 
     MLFLOW_PREFIX = "Classification"  # MLflow 命名前缀
 
-    @HasPermission("classification-View")
-    def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
-
-    @HasPermission("classification-View")
-    def retrieve(self, request, *args, **kwargs):
-        return super().retrieve(request, *args, **kwargs)
-
     @HasPermission("classification-Delete")
     def destroy(self, request, *args, **kwargs):
         return self.destroy_train_job_with_runtime_cleanup(request, *args, **kwargs)
-
-    @HasPermission("classification-Add")
-    def create(self, request, *args, **kwargs):
-        return super().create(request, *args, **kwargs)
-
-    @HasPermission("classification-Edit")
-    def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
 
     @action(detail=True, methods=["post"], url_path="train")
     @HasPermission("classification-Train")
@@ -274,7 +220,7 @@ class ClassificationTrainJobViewSet(BaseTrainJobViewSet):
         return super().download_model(request, pk=pk, run_id=run_id)
 
 
-class ClassificationDatasetReleaseViewSet(BaseDatasetReleaseViewSet):
+class ClassificationDatasetReleaseViewSet(_CrudPermissions, BaseDatasetReleaseViewSet):
     """分类数据集发布版本视图集"""
 
     queryset = ClassificationDatasetRelease.objects.select_related("dataset").all()
@@ -283,26 +229,6 @@ class ClassificationDatasetReleaseViewSet(BaseDatasetReleaseViewSet):
     filterset_class = ClassificationDatasetReleaseFilter
     ordering = ("-id",)
     permission_key = "dataset.classification_dataset_release"
-
-    @HasPermission("classification-View")
-    def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
-
-    @HasPermission("classification-View")
-    def retrieve(self, request, *args, **kwargs):
-        return super().retrieve(request, *args, **kwargs)
-
-    @HasPermission("classification-Delete")
-    def destroy(self, request, *args, **kwargs):
-        return super().destroy(request, *args, **kwargs)
-
-    @HasPermission("classification-Add")
-    def create(self, request, *args, **kwargs):
-        return super().create(request, *args, **kwargs)
-
-    @HasPermission("classification-Edit")
-    def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
 
     @action(detail=True, methods=["get"], url_path="download")
     @HasPermission("classification-View")
@@ -325,36 +251,16 @@ class ClassificationDatasetReleaseViewSet(BaseDatasetReleaseViewSet):
         return super().unarchive(request, *args, **kwargs)
 
 
-class ClassificationAlgorithmConfigViewSet(BaseAlgorithmConfigViewSet):
+class ClassificationAlgorithmConfigViewSet(_CrudPermissions, BaseAlgorithmConfigViewSet):
     """文本分类算法配置视图集"""
 
     algorithm_type = "classification"
     queryset = AlgorithmConfig.objects.filter(algorithm_type=algorithm_type)
     permission_key = "algorithm.classification_algorithm_config"
 
-    @HasPermission("classification-View")
-    def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
-
-    @HasPermission("classification-View")
-    def retrieve(self, request, *args, **kwargs):
-        return super().retrieve(request, *args, **kwargs)
-
-    @HasPermission("classification-Add")
-    def create(self, request, *args, **kwargs):
-        return super().create(request, *args, **kwargs)
-
-    @HasPermission("classification-Edit")
-    def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
-
     @HasPermission("classification-Edit")
     def partial_update(self, request, *args, **kwargs):
         return super().partial_update(request, *args, **kwargs)
-
-    @HasPermission("classification-Delete")
-    def destroy(self, request, *args, **kwargs):
-        return super().destroy(request, *args, **kwargs)
 
     @action(detail=False, methods=["get"], url_path="by_type")
     @HasPermission("classification-View")

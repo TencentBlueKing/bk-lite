@@ -30,41 +30,23 @@ from apps.mlops.serializers.image_classification import (
 )
 from apps.mlops.utils.i18n import mlops_message
 from apps.mlops.views.algorithm_config import BaseAlgorithmConfigViewSet
-from apps.mlops.views.base import TeamModelViewSet
+from apps.mlops.views.base import TeamModelViewSet, algorithm_crud_permissions
 from apps.mlops.views.dataset import BaseDatasetReleaseViewSet, BaseImageTrainDataViewSet
 from apps.mlops.views.image_serving import BaseImageServingViewSet
 from apps.mlops.views.prediction import predict_batch
 from apps.mlops.views.training import BaseImageTrainJobViewSet
 from config.drf.pagination import CustomPageNumberPagination
 
+_CrudPermissions = algorithm_crud_permissions("image_classification")
 
-class ImageClassificationDatasetViewSet(TeamModelViewSet):
+
+class ImageClassificationDatasetViewSet(_CrudPermissions, TeamModelViewSet):
     queryset = ImageClassificationDataset.objects.all()
     serializer_class = ImageClassificationDatasetSerializer
     filterset_class = ImageClassificationDatasetFilter
     pagination_class = CustomPageNumberPagination
     ordering = ("-id",)
     permission_key = "dataset.image_classification_dataset"
-
-    @HasPermission("image_classification-View")
-    def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
-
-    @HasPermission("image_classification-View")
-    def retrieve(self, request, *args, **kwargs):
-        return super().retrieve(request, *args, **kwargs)
-
-    @HasPermission("image_classification-Delete")
-    def destroy(self, request, *args, **kwargs):
-        return super().destroy(request, *args, **kwargs)
-
-    @HasPermission("image_classification-Add")
-    def create(self, request, *args, **kwargs):
-        return super().create(request, *args, **kwargs)
-
-    @HasPermission("image_classification-Edit")
-    def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
 
 
 class ImageClassificationTrainDataViewSet(BaseImageTrainDataViewSet):
@@ -136,7 +118,7 @@ class ImageClassificationTrainDataViewSet(BaseImageTrainDataViewSet):
             )
 
 
-class ImageClassificationDatasetReleaseViewSet(BaseDatasetReleaseViewSet):
+class ImageClassificationDatasetReleaseViewSet(_CrudPermissions, BaseDatasetReleaseViewSet):
     """图片分类数据集发布版本视图集"""
 
     queryset = ImageClassificationDatasetRelease.objects.select_related("dataset").all()
@@ -146,26 +128,6 @@ class ImageClassificationDatasetReleaseViewSet(BaseDatasetReleaseViewSet):
     ordering = ("-created_at",)
     permission_key = "dataset.image_classification_dataset_release"
     require_file_name = False
-
-    @HasPermission("image_classification-View")
-    def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
-
-    @HasPermission("image_classification-View")
-    def retrieve(self, request, *args, **kwargs):
-        return super().retrieve(request, *args, **kwargs)
-
-    @HasPermission("image_classification-Delete")
-    def destroy(self, request, *args, **kwargs):
-        return super().destroy(request, *args, **kwargs)
-
-    @HasPermission("image_classification-Add")
-    def create(self, request, *args, **kwargs):
-        return super().create(request, *args, **kwargs)
-
-    @HasPermission("image_classification-Edit")
-    def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
 
     @action(detail=True, methods=["get"], url_path="download")
     @HasPermission("image_classification-View")
@@ -186,7 +148,7 @@ class ImageClassificationDatasetReleaseViewSet(BaseDatasetReleaseViewSet):
         return super().unarchive(request, pk=pk)
 
 
-class ImageClassificationTrainJobViewSet(BaseImageTrainJobViewSet):
+class ImageClassificationTrainJobViewSet(_CrudPermissions, BaseImageTrainJobViewSet):
     """图片分类训练任务视图集"""
 
     queryset = ImageClassificationTrainJob.objects.select_related("dataset_version", "dataset_version__dataset").all()
@@ -199,25 +161,9 @@ class ImageClassificationTrainJobViewSet(BaseImageTrainJobViewSet):
     # MLflow 前缀
     MLFLOW_PREFIX = "ImageClassification"
 
-    @HasPermission("image_classification-View")
-    def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
-
-    @HasPermission("image_classification-View")
-    def retrieve(self, request, *args, **kwargs):
-        return super().retrieve(request, *args, **kwargs)
-
     @HasPermission("image_classification-Delete")
     def destroy(self, request, *args, **kwargs):
         return self.destroy_train_job_with_runtime_cleanup(request, *args, **kwargs)
-
-    @HasPermission("image_classification-Add")
-    def create(self, request, *args, **kwargs):
-        return super().create(request, *args, **kwargs)
-
-    @HasPermission("image_classification-Edit")
-    def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
 
     @action(detail=True, methods=["post"], url_path="train")
     @HasPermission("image_classification-Train")
@@ -368,36 +314,16 @@ class ImageClassificationServingViewSet(BaseImageServingViewSet):
             )
 
 
-class ImageClassificationAlgorithmConfigViewSet(BaseAlgorithmConfigViewSet):
+class ImageClassificationAlgorithmConfigViewSet(_CrudPermissions, BaseAlgorithmConfigViewSet):
     """图片分类算法配置视图集"""
 
     algorithm_type = "image_classification"
     queryset = AlgorithmConfig.objects.filter(algorithm_type=algorithm_type)
     permission_key = "algorithm.image_classification_algorithm_config"
 
-    @HasPermission("image_classification-View")
-    def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
-
-    @HasPermission("image_classification-View")
-    def retrieve(self, request, *args, **kwargs):
-        return super().retrieve(request, *args, **kwargs)
-
-    @HasPermission("image_classification-Add")
-    def create(self, request, *args, **kwargs):
-        return super().create(request, *args, **kwargs)
-
-    @HasPermission("image_classification-Edit")
-    def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
-
     @HasPermission("image_classification-Edit")
     def partial_update(self, request, *args, **kwargs):
         return super().partial_update(request, *args, **kwargs)
-
-    @HasPermission("image_classification-Delete")
-    def destroy(self, request, *args, **kwargs):
-        return super().destroy(request, *args, **kwargs)
 
     @action(detail=False, methods=["get"], url_path="by_type")
     @HasPermission("image_classification-View")

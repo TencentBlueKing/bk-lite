@@ -41,7 +41,7 @@ from apps.mlops.utils.i18n import mlops_exception_message, mlops_message
 from apps.mlops.utils.validators import validate_serving_status_change
 from apps.mlops.utils.webhook_client import WebhookClient, WebhookConnectionError, WebhookError, WebhookTimeoutError
 from apps.mlops.views.algorithm_config import BaseAlgorithmConfigViewSet
-from apps.mlops.views.base import TeamModelViewSet, reject_builtin_mutation
+from apps.mlops.views.base import TeamModelViewSet, algorithm_crud_permissions, reject_builtin_mutation
 from apps.mlops.views.dataset import BaseDatasetReleaseViewSet, DatasetChildViewSet
 from apps.mlops.views.serving import BaseServingViewSet
 from apps.mlops.views.training import BaseBuiltinTrainJobViewSet
@@ -81,33 +81,16 @@ def get_max_recursive_feature_engineering_work() -> int:
     return limit
 
 
-class TimeSeriesPredictDatasetViewSet(TeamModelViewSet):
+_CrudPermissions = algorithm_crud_permissions("timeseries_predict")
+
+
+class TimeSeriesPredictDatasetViewSet(_CrudPermissions, TeamModelViewSet):
     queryset = TimeSeriesPredictDataset.objects.all()
     serializer_class = TimeSeriesPredictDatasetSerializer
     pagination_class = CustomPageNumberPagination
     filterset_class = TimeSeriesPredictDatasetFilter
     ordering = ("-id",)
     permission_key = "dataset.timeseries_predict_dataset"
-
-    @HasPermission("timeseries_predict-View")
-    def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-View")
-    def retrieve(self, request, *args, **kwargs):
-        return super().retrieve(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-Delete")
-    def destroy(self, request, *args, **kwargs):
-        return super().destroy(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-Add")
-    def create(self, request, *args, **kwargs):
-        return super().create(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-Edit")
-    def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
 
 
 class TimeSeriesPredictTrainJobViewSet(BaseBuiltinTrainJobViewSet):
@@ -237,33 +220,13 @@ class TimeSeriesPredictTrainJobViewSet(BaseBuiltinTrainJobViewSet):
         return super().download_model(request, pk=pk, run_id=run_id)
 
 
-class TimeSeriesPredictTrainDataViewSet(DatasetChildViewSet):
+class TimeSeriesPredictTrainDataViewSet(_CrudPermissions, DatasetChildViewSet):
     queryset = TimeSeriesPredictTrainData.objects.select_related("dataset").all()
     serializer_class = TimeSeriesPredictTrainDataSerializer
     pagination_class = CustomPageNumberPagination
     filterset_class = TimeSeriesPredictTrainDataFilter
     ordering = ("-id",)
     permission_key = "dataset.timeseries_predict_train_data"
-
-    @HasPermission("timeseries_predict-View")
-    def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-View")
-    def retrieve(self, request, *args, **kwargs):
-        return super().retrieve(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-Delete")
-    def destroy(self, request, *args, **kwargs):
-        return super().destroy(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-Add")
-    def create(self, request, *args, **kwargs):
-        return super().create(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-Edit")
-    def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
 
 
 def execute_timeseries_predict(serving, data, steps, message):
@@ -1525,7 +1488,7 @@ class TimeSeriesPredictServingViewSet(BaseServingViewSet):
         return Response(body, status=http_status)
 
 
-class TimeSeriesPredictDatasetReleaseViewSet(BaseDatasetReleaseViewSet):
+class TimeSeriesPredictDatasetReleaseViewSet(_CrudPermissions, BaseDatasetReleaseViewSet):
     queryset = TimeSeriesPredictDatasetRelease.objects.select_related("dataset").all()
     serializer_class = TimeSeriesPredictDatasetReleaseSerializer
     pagination_class = CustomPageNumberPagination
@@ -1533,26 +1496,6 @@ class TimeSeriesPredictDatasetReleaseViewSet(BaseDatasetReleaseViewSet):
     ordering = ("-id",)
     permission_key = "dataset.timeseries_predict_dataset_release"
     mark_archive_description = True
-
-    @HasPermission("timeseries_predict-View")
-    def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-View")
-    def retrieve(self, request, *args, **kwargs):
-        return super().retrieve(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-Delete")
-    def destroy(self, request, *args, **kwargs):
-        return super().destroy(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-Add")
-    def create(self, request, *args, **kwargs):
-        return super().create(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-Edit")
-    def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
 
     @action(detail=True, methods=["get"], url_path="download")
     @HasPermission("timeseries_predict-View")
@@ -1580,36 +1523,16 @@ class TimeSeriesPredictDatasetReleaseViewSet(BaseDatasetReleaseViewSet):
         return super().unarchive(request, *args, **kwargs)
 
 
-class TimeSeriesPredictAlgorithmConfigViewSet(BaseAlgorithmConfigViewSet):
+class TimeSeriesPredictAlgorithmConfigViewSet(_CrudPermissions, BaseAlgorithmConfigViewSet):
     """时序预测算法配置视图集"""
 
     algorithm_type = "timeseries_predict"
     queryset = AlgorithmConfig.objects.filter(algorithm_type=algorithm_type)
     permission_key = "algorithm.timeseries_predict_algorithm_config"
 
-    @HasPermission("timeseries_predict-View")
-    def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-View")
-    def retrieve(self, request, *args, **kwargs):
-        return super().retrieve(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-Add")
-    def create(self, request, *args, **kwargs):
-        return super().create(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-Edit")
-    def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
-
     @HasPermission("timeseries_predict-Edit")
     def partial_update(self, request, *args, **kwargs):
         return super().partial_update(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-Delete")
-    def destroy(self, request, *args, **kwargs):
-        return super().destroy(request, *args, **kwargs)
 
     @action(detail=False, methods=["get"], url_path="by_type")
     @HasPermission("timeseries_predict-View")
