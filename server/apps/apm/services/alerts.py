@@ -13,21 +13,15 @@ from apps.apm.models import ApmAlert, ApmAlertOutbox, ApmEvent, ApmEventSnapshot
 from apps.apm.services.contracts import MetricDataState, PolicyQueryResult
 from apps.apm.services.policies import DjangoApmPolicyService, dependency_label
 from apps.core.logger import apm_logger as logger
+from apps.core.services import alert_handlers
+from apps.core.services.alert_handlers import AlertHandlerConflict as AlertHandlerConflict
+from apps.core.services.alert_handlers import AlertHandlerForbidden as AlertHandlerForbidden
+from apps.core.services.alert_handlers import AlertHandlerInvalid as AlertHandlerInvalid
 from apps.core.utils.user_display import build_user_display_map, format_user_identifiers
-from apps.core.utils.user_lookup import find_user, is_int_identifier, resolve_actor_user_id
+from apps.core.utils.user_lookup import resolve_actor_user_id
 from apps.core.utils.viewset_utils import build_json_membership_query
 
-
-class AlertHandlerConflict(Exception):
-    """已有处理人或告警非活跃。"""
-
-
-class AlertHandlerInvalid(Exception):
-    """分派名单校验失败。"""
-
-
-class AlertHandlerForbidden(Exception):
-    """看不见或无操作权限。"""
+_locks = alert_handlers.AlertHandlerLocks(ApmAlert, ApmAlert.Status.ACTIVE, alert_handlers.actor_in_handlers)
 
 
 class DjangoApmAlertService:
@@ -193,7 +187,7 @@ class DjangoApmAlertService:
             locked = ApmAlert.objects.select_for_update().get(id=alert.id)
             if locked.status != ApmAlert.Status.ACTIVE:
                 return locked
-            DjangoApmAlertService._ensure_manual_close_allowed(locked.handlers, actor_user)
+            alert_handlers.ensure_manual_close_allowed(locked.handlers, actor_user)
             state = (
                 ApmPolicyTargetState.objects.select_for_update().filter(policy=locked.policy, active_alert_id=locked.external_id).first()
                 if locked.policy_id
@@ -365,76 +359,11 @@ class DjangoApmAlertService:
                 },
             )
 
-    @staticmethod
-    def current_handler_identifier(actor) -> int | str:
-        return resolve_actor_user_id(actor)
-
-    @staticmethod
-    def handler_match_values(actor) -> list:
-        values = []
-        identifier = DjangoApmAlertService.current_handler_identifier(actor)
-        if identifier not in (None, ""):
-            values.append(identifier)
-        username = getattr(actor, "username", None)
-        if username and username not in values:
-            values.append(username)
-        return values
-
-    @staticmethod
-    def filter_my_handler_alerts(queryset, actor):
-        return queryset.filter(build_json_membership_query(queryset, "handlers", DjangoApmAlertService.handler_match_values(actor)))
-
-    @staticmethod
-    def _lookup_user(identifier):
-        return find_user(identifier)
-
-    @staticmethod
-    def _user_in_organizations(user, organization_ids) -> bool:
-        allowed = {int(item) for item in organization_ids or [] if item not in (None, "")}
-        if not allowed:
-            return False
-        for item in user.group_list or []:
-            group_id = item.get("id") if isinstance(item, dict) else item
-            if group_id in (None, ""):
-                continue
-            try:
-                if int(group_id) in allowed:
-                    return True
-            except (TypeError, ValueError):
-                continue
-        return False
-
-    @staticmethod
-    def _normalize_handlers(identifiers, organization_ids, *, allow_empty: bool, scope_label: str) -> list:
-        if not identifiers:
-            if allow_empty:
-                return []
-            raise AlertHandlerInvalid("至少指定一名处理人")
-        resolved = []
-        seen = set()
-        for raw in identifiers:
-            user = DjangoApmAlertService._lookup_user(raw)
-            if user is None:
-                raise AlertHandlerInvalid("处理人不存在")
-            if user.disabled:
-                raise AlertHandlerInvalid("处理人已禁用")
-            if not DjangoApmAlertService._user_in_organizations(user, organization_ids):
-                raise AlertHandlerInvalid(f"处理人不属于{scope_label}所属组织")
-            if user.id in seen:
-                continue
-            seen.add(user.id)
-            resolved.append(user.id)
-        if not resolved:
-            raise AlertHandlerInvalid("至少指定一名处理人")
-        return resolved
-
-    @staticmethod
-    def normalize_assign_handlers(identifiers, organization_ids) -> list:
-        return DjangoApmAlertService._normalize_handlers(identifiers, organization_ids, allow_empty=False, scope_label="告警")
-
-    @staticmethod
-    def normalize_policy_handlers(identifiers, organization_ids) -> list:
-        return DjangoApmAlertService._normalize_handlers(identifiers, organization_ids, allow_empty=True, scope_label="策略")
+    current_handler_identifier = staticmethod(resolve_actor_user_id)
+    handler_match_values = staticmethod(alert_handlers.handler_match_values)
+    filter_my_handler_alerts = staticmethod(alert_handlers.filter_my_handler_alerts)
+    normalize_assign_handlers = staticmethod(alert_handlers.normalize_assign_handlers)
+    normalize_policy_handlers = staticmethod(alert_handlers.normalize_policy_handlers)
 
     @staticmethod
     def _has_person_channel(policy) -> bool:
@@ -444,58 +373,6 @@ class DjangoApmAlertService:
             delivery_mode=ApmPolicyNotificationTarget.DeliveryMode.MESSAGE,
             recipient_mode=ApmPolicyNotificationTarget.RecipientMode.SYSTEM_USER,
         ).exists()
-
-    @staticmethod
-    def _ensure_manual_close_allowed(handlers, actor) -> None:
-        if list(handlers or []) and not DjangoApmAlertService._actor_in_handlers(handlers, actor):
-            raise AlertHandlerConflict("只有当前处理人可以关闭该告警")
-
-    @staticmethod
-    def _actor_in_handlers(handlers, actor) -> bool:
-        allowed = set()
-        for item in handlers or []:
-            if item in (None, ""):
-                continue
-            allowed.add(item)
-            allowed.add(str(item))
-            if is_int_identifier(item):
-                allowed.add(int(item))
-        for value in DjangoApmAlertService.handler_match_values(actor):
-            if value in allowed or str(value) in allowed:
-                return True
-            if is_int_identifier(value) and int(value) in allowed:
-                return True
-        return False
-
-    @staticmethod
-    def _lock_alert(alert_id, *, operable_qs=None) -> ApmAlert:
-        try:
-            locked = ApmAlert.objects.select_for_update().get(id=alert_id)
-        except ApmAlert.DoesNotExist as exc:
-            raise AlertHandlerForbidden("没有操作该告警的权限") from exc
-        if operable_qs is not None and not operable_qs.filter(pk=locked.pk).exists():
-            raise AlertHandlerForbidden("没有操作该告警的权限")
-        return locked
-
-    @staticmethod
-    def _lock_assignable_alert(alert_id, *, operable_qs=None) -> ApmAlert:
-        locked = DjangoApmAlertService._lock_alert(alert_id, operable_qs=operable_qs)
-        if locked.status != ApmAlert.Status.ACTIVE:
-            raise AlertHandlerConflict("只有空处理人的活跃告警可以认领或分派")
-        if list(locked.handlers or []):
-            raise AlertHandlerConflict("告警已有处理人")
-        return locked
-
-    @staticmethod
-    def _lock_reassignable_alert(alert_id, *, actor, operable_qs=None) -> ApmAlert:
-        locked = DjangoApmAlertService._lock_alert(alert_id, operable_qs=operable_qs)
-        if locked.status != ApmAlert.Status.ACTIVE:
-            raise AlertHandlerConflict("只有活跃告警可以转派")
-        if not list(locked.handlers or []):
-            raise AlertHandlerConflict("告警没有处理人，请先认领或分派")
-        if not DjangoApmAlertService._actor_in_handlers(locked.handlers, actor):
-            raise AlertHandlerConflict("只有当前处理人可以把告警转派给其他人")
-        return locked
 
     @staticmethod
     def _schedule_assign_notification(alert: ApmAlert) -> None:
@@ -582,7 +459,7 @@ class DjangoApmAlertService:
     @staticmethod
     def claim(alert: ApmAlert, *, actor, operable_qs=None) -> ApmAlert:
         with transaction.atomic():
-            locked = DjangoApmAlertService._lock_assignable_alert(alert.id, operable_qs=operable_qs)
+            locked = _locks.assignable(alert.id, operable_qs=operable_qs)
             locked.handlers = [DjangoApmAlertService.current_handler_identifier(actor)]
             locked.save(update_fields=("handlers", "updated_at"))
             DjangoApmAlertService._write_handler_event(locked, action=ApmEvent.Action.CLAIMED, actor=actor)
@@ -592,7 +469,7 @@ class DjangoApmAlertService:
     @staticmethod
     def assign(alert: ApmAlert, *, handlers, actor, operable_qs=None) -> ApmAlert:
         with transaction.atomic():
-            locked = DjangoApmAlertService._lock_assignable_alert(alert.id, operable_qs=operable_qs)
+            locked = _locks.assignable(alert.id, operable_qs=operable_qs)
             locked.handlers = DjangoApmAlertService.normalize_assign_handlers(handlers, locked.organizations)
             locked.save(update_fields=("handlers", "updated_at"))
             DjangoApmAlertService._write_handler_event(locked, action=ApmEvent.Action.ASSIGNED, actor=actor)
@@ -603,7 +480,7 @@ class DjangoApmAlertService:
     @staticmethod
     def reassign(alert: ApmAlert, *, handlers, actor, operable_qs=None) -> ApmAlert:
         with transaction.atomic():
-            locked = DjangoApmAlertService._lock_reassignable_alert(alert.id, actor=actor, operable_qs=operable_qs)
+            locked = _locks.reassignable(alert.id, actor=actor, operable_qs=operable_qs)
             locked.handlers = DjangoApmAlertService.normalize_assign_handlers(handlers, locked.organizations)
             locked.save(update_fields=("handlers", "updated_at"))
             DjangoApmAlertService._write_handler_event(locked, action=ApmEvent.Action.REASSIGNED, actor=actor)
