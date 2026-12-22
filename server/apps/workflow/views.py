@@ -1706,7 +1706,31 @@ class AtomDefinitionViewSet(AuthViewSet):
         )
 
 
-class WorkflowExecutionViewSet(AuthViewSet):
+class _WorkflowResourceViewSet(AuthViewSet):
+    """从所属工作流继承组织与实例权限。历史执行保留可见性，触发器仅关联未删除流程。"""
+
+    workflow_lookup: str
+    include_deleted_workflows: bool
+
+    def _workflow_scope(self, request, *, require_operate):
+        team = self._validate_current_team_permission(request)
+        manager = Workflow.all_objects if self.include_deleted_workflows else Workflow.objects
+        return team, filter_workflow_queryset(request, manager.all(), team, require_operate=require_operate)
+
+    def _scoped_queryset(self, request, *, require_operate=False):
+        _, workflows = self._workflow_scope(request, require_operate=require_operate)
+        return self.get_queryset().filter(**{self.workflow_lookup: workflows.values("pk")})
+
+    def _scoped_object(self, request, *, require_operate=False):
+        return get_object_or_404(
+            self._scoped_queryset(request, require_operate=require_operate),
+            pk=self.kwargs.get("pk"),
+        )
+
+
+class WorkflowExecutionViewSet(_WorkflowResourceViewSet):
+    workflow_lookup = "workflow_id__in"
+    include_deleted_workflows = True
     http_method_names = ["get", "post", "head", "options"]
     queryset = WorkflowExecution.objects.select_related("workflow").prefetch_related(
         "atom_executions",
@@ -1716,22 +1740,6 @@ class WorkflowExecutionViewSet(AuthViewSet):
     serializer_class = WorkflowExecutionSerializer
     ORGANIZATION_FIELD = "team"
     pagination_class = WorkflowPageNumberPagination
-
-    def _scoped_queryset(self, request, *, require_operate=False):
-        team = self._validate_current_team_permission(request)
-        workflows = filter_workflow_queryset(
-            request,
-            Workflow.all_objects.all(),
-            team,
-            require_operate=require_operate,
-        )
-        return self.get_queryset().filter(workflow_id__in=workflows.values("pk"))
-
-    def _scoped_object(self, request, *, require_operate=False):
-        return get_object_or_404(
-            self._scoped_queryset(request, require_operate=require_operate),
-            pk=self.kwargs.get("pk"),
-        )
 
     def _sync_active_execution(self, execution: WorkflowExecution) -> WorkflowExecution:
         if execution.conductor_workflow_id and execution.status in {
@@ -2038,28 +2046,14 @@ class WorkflowExecutionViewSet(AuthViewSet):
         return _launch_execution(request, original.workflow, original=original, serialize=self.get_serializer)
 
 
-class WorkflowInteractionViewSet(AuthViewSet):
+class WorkflowInteractionViewSet(_WorkflowResourceViewSet):
+    workflow_lookup = "execution__workflow_id__in"
+    include_deleted_workflows = True
     http_method_names = ["get", "post", "head", "options"]
     queryset = WorkflowInteraction.objects.select_related("execution", "execution__workflow")
     serializer_class = WorkflowInteractionSerializer
     ORGANIZATION_FIELD = "team"
     pagination_class = WorkflowPageNumberPagination
-
-    def _scoped_queryset(self, request, *, require_operate=False):
-        team = self._validate_current_team_permission(request)
-        workflows = filter_workflow_queryset(
-            request,
-            Workflow.all_objects.all(),
-            team,
-            require_operate=require_operate,
-        )
-        return self.get_queryset().filter(execution__workflow_id__in=workflows.values("pk"))
-
-    def _scoped_object(self, request, *, require_operate=False):
-        return get_object_or_404(
-            self._scoped_queryset(request, require_operate=require_operate),
-            pk=self.kwargs.get("pk"),
-        )
 
     @HasPermission("workflow_execution-View", app_name=APP_NAME)
     def create(self, request, *args, **kwargs):
@@ -2124,37 +2118,17 @@ class WorkflowInteractionViewSet(AuthViewSet):
         return Response(self.get_serializer(decided).data)
 
 
-class WorkflowTriggerViewSet(AuthViewSet):
+class WorkflowTriggerViewSet(_WorkflowResourceViewSet):
+    workflow_lookup = "workflow_id__in"
+    include_deleted_workflows = False
     http_method_names = ["get", "post", "patch", "delete", "head", "options"]
     queryset = WorkflowTrigger.objects.select_related("workflow").filter(workflow__deleted_at__isnull=True)
     serializer_class = WorkflowTriggerSerializer
     ORGANIZATION_FIELD = "team"
     pagination_class = WorkflowPageNumberPagination
 
-    def _scoped_queryset(self, request, *, require_operate=False):
-        team = self._validate_current_team_permission(request)
-        workflows = filter_workflow_queryset(
-            request,
-            Workflow.objects.all(),
-            team,
-            require_operate=require_operate,
-        )
-        return self.get_queryset().filter(workflow_id__in=workflows.values("pk"))
-
-    def _scoped_object(self, request, *, require_operate=False):
-        return get_object_or_404(
-            self._scoped_queryset(request, require_operate=require_operate),
-            pk=self.kwargs.get("pk"),
-        )
-
     def _scoped_workflow(self, request, workflow_id):
-        team = self._validate_current_team_permission(request)
-        workflows = filter_workflow_queryset(
-            request,
-            Workflow.objects.all(),
-            team,
-            require_operate=True,
-        )
+        team, workflows = self._workflow_scope(request, require_operate=True)
         return team, get_object_or_404(workflows, pk=workflow_id)
 
     @staticmethod
@@ -2363,19 +2337,16 @@ def _download_artifact(request, artifact):
     return response
 
 
-class ExecutionArtifactViewSet(AuthViewSet):
+class ExecutionArtifactViewSet(_WorkflowResourceViewSet):
+    workflow_lookup = "execution__workflow_id__in"
+    include_deleted_workflows = True
     queryset = ExecutionArtifact.objects.select_related("execution", "execution__workflow")
     ORGANIZATION_FIELD = "team"
 
     @action(methods=["GET"], detail=True)
     @HasPermission("workflow_execution-View", app_name=APP_NAME)
     def download(self, request, pk=None):
-        team = self._validate_current_team_permission(request)
-        workflows = filter_workflow_queryset(request, Workflow.all_objects.all(), team)
-        artifact = get_object_or_404(
-            self.get_queryset().filter(execution__workflow_id__in=workflows.values("pk")),
-            pk=pk,
-        )
+        artifact = get_object_or_404(self._scoped_queryset(request), pk=pk)
         response = _download_artifact(request, artifact)
         if response.status_code == status.HTTP_200_OK:
             _audit(request, "download", "下载执行附件", target_type="execution_artifact", target_id=artifact.id)

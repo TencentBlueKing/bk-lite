@@ -1,9 +1,16 @@
 import pytest
 from django.contrib.auth import get_user_model
+from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
 
-from apps.workflow.models import Workflow, WorkflowExecution
-from apps.workflow.views import WorkflowExecutionViewSet, WorkflowViewSet
+from apps.workflow.models import ExecutionArtifact, Workflow, WorkflowExecution, WorkflowInteraction, WorkflowTrigger
+from apps.workflow.views import (
+    ExecutionArtifactViewSet,
+    WorkflowExecutionViewSet,
+    WorkflowInteractionViewSet,
+    WorkflowTriggerViewSet,
+    WorkflowViewSet,
+)
 
 
 @pytest.fixture
@@ -104,3 +111,26 @@ def test_execution_visibility_inherits_workflow_data_permission(scoped_user, moc
     assert response.status_code == 200
     assert [item["id"] for item in response.data["items"]] == [str(allowed_execution.id)]
     assert response.data["items"][0]["permission"] == ["View"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("team, granted, visible", [(7, True, True), (7, False, False), (8, True, False)])
+def test_deleted_workflow_keeps_scoped_history_but_hides_triggers(scoped_user, mocker, team, granted, visible):
+    workflow = Workflow.objects.create(name="历史流程", team=[team])
+    execution = WorkflowExecution.objects.create(workflow=workflow, workflow_version=1, team=[team])
+    interaction = WorkflowInteraction.objects.create(execution=execution, interaction_type=WorkflowInteraction.Type.APPROVAL, team=[team])
+    trigger = WorkflowTrigger.objects.create(workflow=workflow, trigger_type=WorkflowTrigger.Type.FORM, team=[team])
+    artifact = ExecutionArtifact.objects.create(execution=execution, size=1, expires_at=timezone.now(), team=[team])
+    Workflow.objects.filter(pk=workflow.pk).update(deleted_at=timezone.now())
+    instances = [{"id": workflow.pk, "permission": ["View"]}] if granted else []
+    mocker.patch("apps.workflow.permissions.get_permission_rules", return_value={"team": [], "instance": instances})
+
+    def get_status(view, item, action="retrieve"):
+        endpoint = view.as_view({"get": action})
+        return endpoint(request(APIRequestFactory(), "get", "/", scoped_user), pk=item.pk).status_code
+
+    assert get_status(WorkflowTriggerViewSet, trigger) == 404
+    assert get_status(WorkflowExecutionViewSet, execution) == (200 if visible else 404)
+    assert get_status(WorkflowInteractionViewSet, interaction) == (200 if visible else 404)
+    # 只有有权查看所属流程的用户才能获知附件已过期。
+    assert get_status(ExecutionArtifactViewSet, artifact, "download") == (410 if visible else 404)
