@@ -38,6 +38,7 @@ export interface BarLineGuideSeries {
 }
 
 export interface BarLineGuideAxis {
+  type?: string;
   min?: number;
   max?: number;
 }

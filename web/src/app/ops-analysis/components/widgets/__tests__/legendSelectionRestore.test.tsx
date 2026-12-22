@@ -65,6 +65,22 @@ afterEach(() => {
   updates.length = 0;
 });
 
+describe('dashboard axis and zoom defaults', () => {
+  it.each([
+    ['line', ComLine, [1, 0], 'dashed', 'line'],
+    ['bar', ComBar, [0, 0], 'solid', 'shadow'],
+  ] as const)('%s preserves its behavior for metrics of different scales', (kind, Chart, indexes, split, pointer) => {
+    render(<Chart rawData={{ ...rawData, mem: [['2026-09-04 09:11', 1000]] }} />);
+    const option = updates.at(-1)!.option;
+    expect(Array.isArray(option.yAxis)).toBe(kind === 'line');
+    const left = Array.isArray(option.yAxis) ? option.yAxis[0] : option.yAxis;
+    expect(left).toMatchObject({ splitLine: { lineStyle: { type: split } } });
+    expect(option.series).toMatchObject(indexes.map((yAxisIndex) => ({ type: kind, yAxisIndex })));
+    expect(option.tooltip).toMatchObject({ axisPointer: { type: pointer } });
+    expect(Boolean(option.dataZoom)).toBe(kind === 'line');
+  });
+});
+
 describe('line and bar legend restore', () => {
   it.each(charts)('%s selects every series again after legend selection returns to empty', (_name, Chart) => {
     const view = render(<Chart rawData={rawData} loading={false} />);
