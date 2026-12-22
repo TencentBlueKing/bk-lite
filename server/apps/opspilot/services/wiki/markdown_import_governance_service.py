@@ -575,56 +575,107 @@ def _folder_parent_token(parent):
     return ("new", parent.get("client_ref"))
 
 
-def _anchor_from_sibling(hit):
-    if "id" in hit:
-        return {"id": hit["id"], "key": hit["key"]}
-    return {"client_ref": hit["client_ref"]}
+class _ImportFolderTree:
+    """本次导入共享的兄弟目录索引。已有节点以 id、新建节点以 client_ref 为锚点。"""
+
+    def __init__(self, directories):
+        self.nodes = [{"kind": "existing", **node} for node in directories]
+        self.existing = {node["id"]: node for node in self.nodes}
+        self.depths = {}
+        self.children = {}
+        self.created = []
+        for node in self.nodes:
+            if node.get("status") != "active" or node.get("key") == MATERIALS_ROOT_KEY:
+                continue
+            parent = node.get("parent")
+            parent_token = ("existing", parent["id"]) if parent else None
+            self.children[parent_token, normalize_folder_name(node["name"])] = {"id": node["id"], "key": node["key"]}
+
+    def _depth(self, parent):
+        if parent is None:
+            return 0
+        if "client_ref" in parent:
+            return self.depths[parent["client_ref"]]
+        visited = set()
+        while parent is not None:
+            directory_id = parent["id"]
+            if directory_id in visited:
+                raise MarkdownImportGovernanceError("directory_cycle", "现有目录父链存在循环", details={"directory_id": directory_id})
+            visited.add(directory_id)
+            if directory_id not in self.existing:
+                raise MarkdownImportGovernanceError("directory_parent_missing", "现有目录父链不完整", details={"directory_id": directory_id})
+            parent = self.existing[directory_id].get("parent")
+        return len(visited)
+
+    def ensure_child(self, parent, name, folder_path):
+        display_name = import_folder_display_name(name, parent_is_root=parent is None)
+        key = (_folder_parent_token(parent), normalize_folder_name(display_name))
+        if key in self.children:
+            return self.children[key]
+
+        client_ref = _folder_client_ref(folder_path)
+        depth = self._depth(parent) + 1
+        if depth > 8:
+            raise MarkdownImportGovernanceError(
+                "directory_depth_exceeded",
+                "从文件夹创建目录后将超过最大深度 8",
+                details={"folder": folder_path, "depth": depth},
+            )
+        node = {
+            "kind": "new",
+            "client_ref": client_ref,
+            "name": display_name,
+            "description": f"由 OKF 归档文件夹 {folder_path} 创建",
+            "order": len(self.nodes),
+            "rules": {"allowed_page_types": [], "default_for_page_types": []},
+            "parent": deepcopy(parent),
+        }
+        self.nodes.append(node)
+        self.depths[client_ref] = depth
+        self.created.append({"folder_path": folder_path, "client_ref": client_ref, "name": display_name})
+        anchor = {"client_ref": client_ref}
+        self.children[key] = anchor
+        return anchor
+
+    def align_path(self, parent, parts):
+        for depth, name in enumerate(parts, start=1):
+            # 合并到知识根时先匹配已有普通知识目录，再考虑保留名「来源」的改名规则。
+            if parent is None and (existing := self.children.get((None, normalize_folder_name(name)))):
+                parent = existing
+            else:
+                parent = self.ensure_child(parent, name, "/".join(parts[:depth]))
+        return parent
 
 
 def _binding_from_anchor(anchor):
-    if "id" in anchor:
-        return {"kind": "existing", "id": anchor["id"], "key": anchor["key"]}
-    return {"kind": "new", "client_ref": anchor["client_ref"]}
+    return {"kind": "existing" if "id" in anchor else "new", **anchor}
 
 
-def _walk_named_folder_children(names, start_parent, sibling_names):
-    parent = start_parent
-    matched = 0
-    for name in names:
-        hit = sibling_names.get((_folder_parent_token(parent), normalize_folder_name(name)))
-        if hit is None:
-            break
-        parent = _anchor_from_sibling(hit)
-        matched += 1
-    return matched, parent
-
-
-def _okf_has_loose_pages(inspected):
-    return any(len(PurePosixPath(document["archive_path"]).parts) == 1 for document in inspected.documents)
-
-
-def _okf_first_level_folders(inspected):
-    folders = []
-    seen = set()
+def _import_folder_paths(inspected, *, explicit_target):
+    folders = set()
+    roots = {}
+    loose = False
     for document in inspected.documents:
-        parts = PurePosixPath(document["archive_path"]).parts
+        path = PurePosixPath(document["archive_path"])
+        parts = path.parts
         if len(parts) < 2:
+            loose = True
             continue
-        name = parts[0]
-        identity = normalize_folder_name(name)
-        if identity in seen:
-            continue
-        seen.add(identity)
-        folders.append(name)
-    return folders
+        if explicit_target:
+            # 手选目标时，所有中间层也要写入绑定表。
+            for end in range(1, len(parts)):
+                folders.add(PurePosixPath(*parts[:end]).as_posix())
+        else:
+            folders.add(path.parent.as_posix())
+            roots.setdefault(normalize_folder_name(parts[0]), parts[0])
 
-
-def _okf_alignment_mode(inspected):
-    if _okf_has_loose_pages(inspected):
-        return "new_root"
-    if any(match_frozen_knowledge_root_name(name) for name in _okf_first_level_folders(inspected)):
-        return "merge"
-    return "new_root"
+    reports = []
+    if not explicit_target and not loose and any(match_frozen_knowledge_root_name(name) for name in roots.values()):
+        for name in roots.values():
+            spec = match_frozen_knowledge_root_name(name)
+            target = spec["name"] if spec else import_folder_display_name(name, parent_is_root=True)
+            reports.append({"folder": name, "action": "merge" if spec else "create", "target": target})
+    return folders, reports
 
 
 def _okf_layer_display_name(inspected, options):
@@ -636,27 +687,7 @@ def _okf_layer_display_name(inspected, options):
     return stem or "imported"
 
 
-def _align_okf_folder_parts(parts, sibling_names, root_parent, *, mode):
-    if mode == "new_root":
-        if not parts:
-            return root_parent, ()
-        matched, parent = _walk_named_folder_children(parts, root_parent, sibling_names)
-        return parent, parts[matched:]
-    if not parts:
-        return None, ()
-    spec = match_frozen_knowledge_root_name(parts[0])
-    if spec is not None:
-        hit = sibling_names.get((None, normalize_folder_name(spec["name"])))
-        if hit is None:
-            return None, parts
-        start = _anchor_from_sibling(hit)
-        matched, parent = _walk_named_folder_children(parts[1:], start, sibling_names)
-        return parent, parts[1 + matched :]
-    matched, parent = _walk_named_folder_children(parts, None, sibling_names)
-    return parent, parts[matched:]
-
-
-def _folder_structure_plan(knowledge_base, inspected, options):  # noqa: C901
+def _folder_structure_plan(knowledge_base, inspected, options):
     if inspected.archive_kind != "okf":
         raise MarkdownImportGovernanceError(
             "folder_structure_requires_okf",
@@ -672,162 +703,32 @@ def _folder_structure_plan(knowledge_base, inspected, options):  # noqa: C901
         )
 
     snapshot = deepcopy(revision.structure_snapshot or {})
-    existing_nodes = []
-    existing_by_id = {}
-    for raw in snapshot.get("directories") or []:
-        node = {"kind": "existing", **deepcopy(raw)}
-        existing_nodes.append(node)
-        existing_by_id[node["id"]] = node
-
-    target = _resolve_existing_directory(
-        knowledge_base,
-        options.get("target_directory_id"),
-        field="target_directory_id",
-    )
-    if target is not None:
-        root_parent = {"id": target.pk, "key": target.key}
-    else:
-        root_parent = None
-    folders = set()
-    for document in inspected.documents:
-        folder = _folder_path(document)
-        if not folder:
-            continue
-        parts = PurePosixPath(folder).parts
-        for index in range(1, len(parts) + 1):
-            folders.add(PurePosixPath(*parts[:index]).as_posix())
-
-    def existing_depth(directory_id, visiting=None):
-        visiting = set(visiting or ())
-        if directory_id in visiting:
-            raise MarkdownImportGovernanceError(
-                "directory_cycle",
-                "现有目录父链存在循环",
-                details={"directory_id": directory_id},
-            )
-        visiting.add(directory_id)
-        node = existing_by_id.get(directory_id)
-        if node is None:
-            raise MarkdownImportGovernanceError(
-                "directory_parent_missing",
-                "现有目录父链不完整",
-                details={"directory_id": directory_id},
-            )
-        parent = node.get("parent")
-        return 1 if parent is None else existing_depth(parent["id"], visiting) + 1
-
-    anchors = {}
+    tree = _ImportFolderTree(snapshot.get("directories") or [])
+    target = _resolve_existing_directory(knowledge_base, options.get("target_directory_id"), field="target_directory_id")
+    folders, alignment_reports = _import_folder_paths(inspected, explicit_target=target is not None)
     directory_bindings = {}
-    new_nodes = []
-    new_depths = {}
-    sibling_names = {}
-    for node in existing_nodes:
-        if node.get("status") != "active":
-            continue
-        if node.get("key") == MATERIALS_ROOT_KEY:
-            continue
-        parent = node.get("parent")
-        parent_token = ("existing", parent["id"]) if parent else None
-        sibling_names[(parent_token, normalize_folder_name(node["name"]))] = {
-            "id": node["id"],
-            "key": node["key"],
-        }
+    if target is not None:
+        alignment_mode = ""
+        root_parent = {"id": target.pk, "key": target.key}
+    elif alignment_reports:
+        alignment_mode = "merge"
+        root_parent = None
+    else:
+        alignment_mode = "new_root"
+        layer_name = _okf_layer_display_name(inspected, options)
+        root_parent = tree.ensure_child(None, layer_name, layer_name)
+        alignment_reports.append({"folder": "", "action": "new_root", "target": layer_name})
+        directory_bindings[""] = _binding_from_anchor(root_parent)
 
-    okf_align_structure = target is None
-    alignment_mode = _okf_alignment_mode(inspected) if okf_align_structure else ""
-    alignment_reports = []
-    created_reports = []
-
-    def ensure_child(parent, name, folder_path):
-        display_name = import_folder_display_name(name, parent_is_root=parent is None)
-        parent_token = _folder_parent_token(parent)
-        collision = sibling_names.get((parent_token, normalize_folder_name(display_name)))
-        if collision is not None:
-            return _anchor_from_sibling(collision)
-        client_ref = _folder_client_ref(folder_path)
-        if parent is None:
-            depth = 1
-        elif "id" in parent:
-            depth = existing_depth(parent["id"]) + 1
+    paths = [(folder, PurePosixPath(folder)) for folder in folders]
+    anchors = {}
+    for folder, path in sorted(paths, key=lambda item: (len(item[1].parts), item[0].casefold())):
+        if target is None:
+            anchor = tree.align_path(root_parent, path.parts)
         else:
-            depth = new_depths[parent["client_ref"]] + 1
-        if depth > 8:
-            raise MarkdownImportGovernanceError(
-                "directory_depth_exceeded",
-                "从文件夹创建目录后将超过最大深度 8",
-                details={"folder": folder_path, "depth": depth},
-            )
-        node = {
-            "kind": "new",
-            "client_ref": client_ref,
-            "name": display_name,
-            "description": f"由 OKF 归档文件夹 {folder_path} 创建",
-            "order": len(existing_nodes) + len(new_nodes),
-            "rules": {
-                "allowed_page_types": [],
-                "default_for_page_types": [],
-            },
-            "parent": deepcopy(parent),
-        }
-        new_nodes.append(node)
-        anchor = {"client_ref": client_ref}
-        new_depths[client_ref] = depth
-        sibling_names[(parent_token, normalize_folder_name(display_name))] = anchor
-        created_reports.append(
-            {
-                "folder_path": folder_path,
-                "client_ref": client_ref,
-                "name": display_name,
-            }
-        )
-        return anchor
-
-    if okf_align_structure:
-        folders = {_folder_path(document) for document in inspected.documents if _folder_path(document)}
-        if alignment_mode == "new_root":
-            layer_name = _okf_layer_display_name(inspected, options)
-            root_parent = ensure_child(None, layer_name, layer_name)
-            alignment_reports.append({"folder": "", "action": "new_root", "target": layer_name})
-            directory_bindings[""] = _binding_from_anchor(root_parent)
-        else:
-            for name in _okf_first_level_folders(inspected):
-                spec = match_frozen_knowledge_root_name(name)
-                if spec is not None:
-                    alignment_reports.append({"folder": name, "action": "merge", "target": spec["name"]})
-                else:
-                    alignment_reports.append(
-                        {
-                            "folder": name,
-                            "action": "create",
-                            "target": import_folder_display_name(name, parent_is_root=True),
-                        }
-                    )
-
-    for folder in sorted(
-        folders,
-        key=lambda value: (len(PurePosixPath(value).parts), value.casefold()),
-    ):
-        if okf_align_structure:
-            parent, remainder = _align_okf_folder_parts(
-                PurePosixPath(folder).parts,
-                sibling_names,
-                root_parent,
-                mode=alignment_mode,
-            )
-            current = parent
-            created = list(PurePosixPath(folder).parts[: len(PurePosixPath(folder).parts) - len(remainder)])
-            for name in remainder:
-                created.append(name)
-                current = ensure_child(current, name, "/".join(created))
-            anchors[folder] = current
-            directory_bindings[folder] = _binding_from_anchor(current)
-            continue
-
-        parent_folder = PurePosixPath(folder).parent.as_posix()
-        parent = anchors.get(parent_folder) if parent_folder != "." else root_parent
-        name = PurePosixPath(folder).name
-        anchor = ensure_child(parent, name, folder)
-        anchors[folder] = anchor
+            parent = path.parent.as_posix()
+            anchor = tree.ensure_child(root_parent if parent == "." else anchors.get(parent), path.name, folder)
+            anchors[folder] = anchor
         directory_bindings[folder] = _binding_from_anchor(anchor)
     return {
         "payload": {
@@ -836,15 +737,39 @@ def _folder_structure_plan(knowledge_base, inspected, options):  # noqa: C901
             "structure": {
                 "format_version": 1,
                 "page_types": list(snapshot.get("page_types") or []),
-                "directories": [*existing_nodes, *new_nodes],
+                "directories": tree.nodes,
             },
         },
         "directory_bindings": directory_bindings,
-        "new_directories": list(created_reports),
+        "new_directories": tree.created,
         "alignment": alignment_reports,
         "alignment_mode": alignment_mode,
         "bundle_root": inspected.bundle_root,
         "import_layer_name": getattr(inspected, "import_layer_name", "") or "",
+    }
+
+
+def _folder_assignment_trace(binding, folder, revision):
+    pending = binding["kind"] == "new"
+    key = None if pending else binding["key"]
+    return {
+        "directory_id": None if pending else binding["id"],
+        "directory_key": "" if pending else key,
+        **({"pending_client_ref": binding["client_ref"]} if pending else {}),
+        "assignment_mode": "auto",
+        "source": "okf_folder_preview" if pending else "okf_folder_existing_directory",
+        "trace": ["okf_folder", folder, binding["client_ref"] if pending else key],
+        "route_reason": "create_manual_directory_from_folder" if pending else "okf_folder_existing_directory",
+        "suggestion": {
+            "key": key,
+            "source": "okf_folder",
+            "reason": folder,
+            "confidence": 1,
+            "schema_mismatch": False,
+            "low_confidence": False,
+        },
+        "redirect_chain": [],
+        "structure_revision": {"id": revision.pk, "revision_no": revision.revision_no, "fingerprint": revision.fingerprint},
     }
 
 
@@ -898,60 +823,10 @@ def build_import_preview(knowledge_base, inspected, options=None):
             row["renamed_from"] = document["renamed_from"]
         if revision is None:
             raise MarkdownImportGovernanceError("active_structure_missing", "知识库缺少 active structure")
-        if creating_folders and folder_plan["directory_bindings"].get(_folder_path(document)):
-            binding = folder_plan["directory_bindings"][_folder_path(document)]
-            folder = _folder_path(document)
-            if binding["kind"] == "new":
-                row["directory"] = {
-                    "directory_id": None,
-                    "directory_key": "",
-                    "pending_client_ref": binding["client_ref"],
-                    "assignment_mode": "auto",
-                    "source": "okf_folder_preview",
-                    "trace": [
-                        "okf_folder",
-                        folder,
-                        binding["client_ref"],
-                    ],
-                    "route_reason": "create_manual_directory_from_folder",
-                    "suggestion": {
-                        "key": None,
-                        "source": "okf_folder",
-                        "reason": folder,
-                        "confidence": 1,
-                        "schema_mismatch": False,
-                        "low_confidence": False,
-                    },
-                    "redirect_chain": [],
-                    "structure_revision": {
-                        "id": revision.pk,
-                        "revision_no": revision.revision_no,
-                        "fingerprint": revision.fingerprint,
-                    },
-                }
-            else:
-                row["directory"] = {
-                    "directory_id": binding["id"],
-                    "directory_key": binding["key"],
-                    "assignment_mode": "auto",
-                    "source": "okf_folder_existing_directory",
-                    "trace": ["okf_folder", folder, binding["key"]],
-                    "route_reason": "okf_folder_existing_directory",
-                    "suggestion": {
-                        "key": binding["key"],
-                        "source": "okf_folder",
-                        "reason": folder,
-                        "confidence": 1,
-                        "schema_mismatch": False,
-                        "low_confidence": False,
-                    },
-                    "redirect_chain": [],
-                    "structure_revision": {
-                        "id": revision.pk,
-                        "revision_no": revision.revision_no,
-                        "fingerprint": revision.fingerprint,
-                    },
-                }
+        folder = _folder_path(document) if creating_folders else ""
+        binding = folder_plan["directory_bindings"].get(folder) if creating_folders else None
+        if binding:
+            row["directory"] = _folder_assignment_trace(binding, folder, revision)
         else:
             assignment = resolve_page_directory(
                 knowledge_base=knowledge_base,

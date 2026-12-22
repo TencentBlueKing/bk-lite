@@ -1390,3 +1390,43 @@ def test_okf_import_triggers_overview_enhance_and_swallows_failure(monkeypatch, 
     assert calls
     assert result["generation_id"]
     assert KnowledgePage.objects.filter(knowledge_base=knowledge_base, title="远程协助").exists()
+
+
+@pytest.mark.django_db
+def test_okf_explicit_target_includes_parent_directories_and_reuses_normalized_paths(wiki_factory):
+    from apps.opspilot.services.wiki.markdown_import_governance_service import preflight_markdown_import
+
+    kb = wiki_factory.bootstrapped_knowledge_base()
+    target = kb.directories.get(name="概念", status="active")
+    archive = _okf_zip(
+        **{
+            "实体/ＦＯＯ/first.md": _okf_page("First", "one"),
+            "实体/foo/second.md": _okf_page("Second", "two"),
+            "来源/bar/third.md": _okf_page("Third", "three"),
+        }
+    )
+    result = preflight_markdown_import(
+        kb, archive, filename="docs.zip", actor="admin", options={"import_format": "okf", "target_directory_id": target.pk}
+    )
+    preview = result["preview"]
+    directories = preview["structure_preview"]["directories"]
+    assert preview["okf"]["alignment_mode"] == ""
+    assert {node["name"] for node in directories} == {"实体", "foo", "来源", "bar"}
+    bindings = {page["title"]: page["directory"]["pending_client_ref"] for page in preview["pages"]}
+    assert bindings["First"] == bindings["Second"] != bindings["Third"]
+
+
+@pytest.mark.django_db
+def test_okf_explicit_target_counts_existing_levels_toward_depth_limit(wiki_factory):
+    from apps.opspilot.services.wiki.markdown_import_governance_service import MarkdownImportGovernanceError, preflight_markdown_import
+
+    kb = wiki_factory.bootstrapped_knowledge_base()
+    target = kb.directories.get(name="概念", status="active")
+    folder = "a/b/c/d/e/f/g/h"
+    archive = _okf_zip(**{f"{folder}/deep.md": _okf_page("Deep", "text")})
+    before = kb.directories.count()
+    with pytest.raises(MarkdownImportGovernanceError) as error:
+        preflight_markdown_import(kb, archive, filename="docs.zip", actor="admin", options={"import_format": "okf", "target_directory_id": target.pk})
+    assert error.value.code == "directory_depth_exceeded"
+    assert error.value.details == {"folder": folder, "depth": 9}
+    assert kb.directories.count() == before
