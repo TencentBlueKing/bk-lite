@@ -117,14 +117,10 @@ class QingCloudPrivate(PrivateCloudManage):
         return {"result": connection_result["result"]}
 
     def list_regions(self, *args, **kwargs):
-        action = "DescribeZones"
-        result = self.getVhost(action, "region", **kwargs)
-        return result
+        return self.getVhost("DescribeZones", "region", **kwargs)
 
     def list_zones(self, *args, **kwargs):
-        action = "DescribeZones"
-        result = self.getVhost(action, "zone", **kwargs)
-        return result
+        return self.getVhost("DescribeZones", "zone", **kwargs)
 
     def create_vm(self, **kwargs):
         # kwargs为参数
@@ -135,60 +131,38 @@ class QingCloudPrivate(PrivateCloudManage):
         if ids:
             for idx, instance_id in enumerate(ids):
                 kwargs[f"instances.{idx+1}"] = instance_id
-        action = "DescribeInstances"
-        result = self.getVhost(action, "server", **kwargs)
-        return result
+        return self.getVhost("DescribeInstances", "server", **kwargs)
 
     def list_images(self, id=None, **kwargs):
         kwargs["provider"] = "system"
-        action = "DescribeImages"
-        result = self.getVhost(action, "image", **kwargs)
-        return result
+        return self.getVhost("DescribeImages", "image", **kwargs)
 
     def list_disks(self, *args, **kwargs):
-        action = "DescribeVolumes"
-        result = self.getVhost(action, "volume", **kwargs)
-        return result
+        return self.getVhost("DescribeVolumes", "volume", **kwargs)
 
     def list_vpcs(self, *args, **kwargs):
-        action = "DescribeRouters"
-        result = self.getVhost(action, "network", **kwargs)
-        return result
+        return self.getVhost("DescribeRouters", "network", **kwargs)
 
     def list_subnets(self, *args, **kwargs):
-        action = "DescribeVxnets"
-        result = self.getVhost(action, "subnet", **kwargs)
-        return result
+        return self.getVhost("DescribeVxnets", "subnet", **kwargs)
 
     def list_security_groups(self, *args, **kwargs):
-        action = "DescribeSecurityGroups"
-        result = self.getVhost(action, "security_group", **kwargs)
-        return result
+        return self.getVhost("DescribeSecurityGroups", "security_group", **kwargs)
 
     def list_security_group_rules(self, *args, **kwargs):
-        action = "DescribeSecurityGroupRules"
-        result = self.getVhost(action, "security_group_rules", **kwargs)
-        return result
+        return self.getVhost("DescribeSecurityGroupRules", "security_group_rules", **kwargs)
 
     def list_mysql(self, *args, **kwargs):
-        action = "DescribeRDBs"
-        result = self.getVhost(action, "MySQL", **kwargs)
-        return result
+        return self.getVhost("DescribeRDBs", "MySQL", **kwargs)
 
     def list_redis(self, *args, **kwargs):
-        action = "DescribeCaches"
-        result = self.getVhost(action, "Redis", **kwargs)
-        return result
+        return self.getVhost("DescribeCaches", "Redis", **kwargs)
 
     def list_load_balancers(self, *args, **kwargs):
-        action = "DescribeLoadBalancers"
-        result = self.getVhost(action, "load_balancer", **kwargs)
-        return result
+        return self.getVhost("DescribeLoadBalancers", "load_balancer", **kwargs)
 
     def list_listeners(self, *args, **kwargs):
-        action = "DescribeLoadBalancerListeners"
-        result = self.getVhost(action, "load_balancer_listener", **kwargs)
-        return result
+        return self.getVhost("DescribeLoadBalancerListeners", "load_balancer_listener", **kwargs)
 
     # *************************** tool *****************************
 
