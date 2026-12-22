@@ -79,7 +79,8 @@ export const useProcessConfig = () => {
     },
     collectTypes: {
       Process: 'host',
-      'Process Remote': 'http'
+      'Process Remote': 'http',
+      'Process WMI': 'http'
     }
   };
 };

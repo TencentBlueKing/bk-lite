@@ -11,8 +11,10 @@ def periodic_report(app, rows, registered):
     for row in rows:
         options = {key: getattr(row, key) for key in ("queue", "exchange", "routing_key") if getattr(row, key)}
         issues = []
-        expected = TASK_ROUTES.get(row.task)
-        if row.task not in registered:
+        # Beat 会自动添加 celery.backend_cleanup。内置任务不在业务清单中，仍须校验实际注册和路由。
+        builtin = row.task.startswith("celery.") and row.task in app.tasks
+        expected = app.conf.task_default_queue if builtin else TASK_ROUTES.get(row.task)
+        if not builtin and row.task not in registered:
             issues.append("unregistered")
         if expected is None:
             issues.append("unmapped")

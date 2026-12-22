@@ -9,7 +9,10 @@ from apps.core.tests.migration_helpers import migrate_to, migrated_from
 
 OLD_TARGET = [("operation_analysis", "0021_datasource_builtin_fields")]
 NEW_TARGET = [("operation_analysis", "0025_execution_guard_constraints")]
-RESTORE_TARGET = [("operation_analysis", "0042_excel_slot_query_snapshot")]
+
+
+def _restore_target():
+    return MigrationExecutor(connection).loader.graph.leaf_nodes("operation_analysis")
 
 
 def _table_columns(table_name):
@@ -20,7 +23,7 @@ def _table_columns(table_name):
 @pytest.mark.integration
 @pytest.mark.django_db(transaction=True)
 def test_existing_share_and_report_execution_data_survives_guard_upgrade_and_rollback():
-    with migrated_from(connection, OLD_TARGET, RESTORE_TARGET) as old_apps:
+    with migrated_from(connection, OLD_TARGET, _restore_target()) as old_apps:
         ShareLink = old_apps.get_model("operation_analysis", "DashboardShareLink")
         Subscription = old_apps.get_model("operation_analysis", "DashboardReportSubscription")
         Execution = old_apps.get_model("operation_analysis", "DashboardReportExecution")
@@ -145,7 +148,7 @@ def test_mysql_duplicate_active_share_preflight_can_be_fixed_and_retried():
     if connection.vendor != "mysql":
         pytest.skip("验证 MySQL 5.7 非事务 DDL 的失败恢复")
 
-    with migrated_from(connection, OLD_TARGET, RESTORE_TARGET) as old_apps:
+    with migrated_from(connection, OLD_TARGET, _restore_target()) as old_apps:
         ShareLink = old_apps.get_model("operation_analysis", "DashboardShareLink")
         identity = {
             "resource_type": "dashboard",
@@ -184,7 +187,7 @@ def test_mysql_duplicate_report_execution_preflight_can_be_fixed_and_retried(dup
         pytest.skip("验证 MySQL 5.7 非事务 DDL 的失败恢复")
 
     share_guard_target = [("operation_analysis", "0023_cross_database_active_share_guard")]
-    with migrated_from(connection, share_guard_target, RESTORE_TARGET) as old_apps:
+    with migrated_from(connection, share_guard_target, _restore_target()) as old_apps:
         Subscription = old_apps.get_model("operation_analysis", "DashboardReportSubscription")
         Execution = old_apps.get_model("operation_analysis", "DashboardReportExecution")
         subscription = Subscription.objects.create(

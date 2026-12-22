@@ -1,0 +1,30 @@
+{%- set probe = (probe_address | default('', true) ~ '') | trim -%}
+{%- set inner = probe -%}
+{%- if probe[:1] == '[' and probe[-1:] == ']' -%}
+{%- set inner = (probe[1:-1] ~ '') | trim -%}
+{%- endif -%}
+{%- if not inner -%}
+{%- set inner = '127.0.0.1' -%}
+{%- endif %}
+{%- set port_header = ports | join(',') -%}
+[[inputs.prometheus]]
+    startup_error_behavior = "retry"
+    urls = ["${STARGAZER_URL}/api/monitor/windows/wmi/process/metrics"]
+    interval = "{{ interval | default(60, true) }}s"
+    timeout = "{{ timeout | default(60, true) }}s"
+    response_timeout = "{{ response_timeout | default(60, true) }}s"
+
+    [inputs.prometheus.http_headers]
+        host = "{{ host }}"
+        username = "{{ username }}"
+        password = "${PASSWORD__{{ config_id }}}"
+        namespace = "{{ namespace | default('root\\cimv2', true) }}"
+        process_name = "{{ process_name }}"
+        pattern = "{{ pattern }}"
+        ports = "{{ port_header }}"
+        probe_address = "{{ inner }}"
+        timeout = "{{ timeout | default(60, true) }}"
+        instance_id = "{{ instance_id }}"
+        instance_type = "process"
+        collect_type = "http"
+        config_type = "windows_wmi"

@@ -835,7 +835,7 @@ export const useConfigRenderer = () => {
                 {options.map((option: any) => (
                   <Checkbox key={option.value} value={option.value}>
                     <span>
-                      <span className="w-[80px] inline-block">
+                      <span className="inline-block min-w-[80px] whitespace-nowrap pr-2">
                         {option.label}
                       </span>
                       {option.description && (

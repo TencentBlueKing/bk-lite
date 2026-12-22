@@ -81,7 +81,7 @@
         {
           "level": "critical",
           "value": 2,
-          "method": "=="
+          "method": "="
         }
       ],
       "group_algorithm": "max"
@@ -96,7 +96,7 @@
         {
           "level": "warning",
           "value": 0,
-          "method": "=="
+          "method": "="
         }
       ],
       "group_algorithm": "min"
@@ -111,7 +111,7 @@
         {
           "level": "critical",
           "value": 0,
-          "method": "=="
+          "method": "="
         }
       ],
       "group_algorithm": "min"

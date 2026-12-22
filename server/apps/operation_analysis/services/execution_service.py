@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
@@ -7,6 +7,7 @@ from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.exceptions import ValidationError as DRFValidationError
 
+from apps.core.celery_runtime.config import render_concurrency
 from apps.core.logger import operation_analysis_logger as logger
 from apps.operation_analysis.models.subscription_models import DashboardReportExecution, DashboardReportExecutionSnapshot, DashboardReportSubscription
 from apps.operation_analysis.services.report_display_time import resolve_creator_timezone
@@ -39,17 +40,37 @@ class DashboardReportExecutionService:
 
     @classmethod
     @transaction.atomic
-    def claim_execution(cls, execution_id: int) -> bool:
+    def claim_execution(cls, execution_id: int, *, render_slot: int | None = None) -> bool:
         now = timezone.now()
         claimed_count = DashboardReportExecution.objects.filter(
             pk=execution_id,
             status=DashboardReportExecution.Status.PENDING,
         ).update(
             status=DashboardReportExecution.Status.RUNNING,
+            render_slot=render_slot,
             started_at=now,
             updated_at=now,
         )
         return claimed_count == 1
+
+    @classmethod
+    def claim_render(cls, execution_id: int, *, time_limit: int) -> bool:
+        executions = DashboardReportExecution.objects
+        # 进程被硬超时终止时不会执行 finally。给退出留一分钟，不能仅凭业务状态释放名额。
+        cutoff = timezone.now() - timedelta(seconds=time_limit + 60)
+        executions.filter(render_slot__isnull=False, started_at__lt=cutoff).update(render_slot=None)
+        occupied = set(executions.filter(render_slot__isnull=False).values_list("render_slot", flat=True))
+        for slot in range(1, render_concurrency() + 1):
+            if slot in occupied:
+                continue
+            try:
+                return cls.claim_execution(execution_id, render_slot=slot)
+            except IntegrityError:
+                # 并发领取同一名额由唯一约束仲裁，失败的 UPDATE 已回滚。
+                continue
+        if executions.filter(pk=execution_id, status=DashboardReportExecution.Status.PENDING).exists():
+            cls._dispatch_render(execution_id, countdown=5)
+        return False
 
     TERMINAL_STATUSES = frozenset(
         {
@@ -89,46 +110,6 @@ class DashboardReportExecutionService:
             )
 
         now = timezone.now()
-        if execution.status == DashboardReportExecution.Status.RUNNING and target_status in cls.TERMINAL_STATUSES:
-            return cls._cas_running_to_terminal(
-                execution,
-                target_status,
-                now=now,
-                failure_stage=failure_stage,
-                error_code=error_code,
-                error_message=error_message,
-            )
-
-        execution.status = target_status
-        update_fields = ["status", "updated_at"]
-        if target_status in cls.TERMINAL_STATUSES:
-            execution.finished_at = now
-            update_fields.append("finished_at")
-        if target_status == DashboardReportExecution.Status.FAILED:
-            execution.failure_stage = failure_stage
-            execution.error_code = error_code
-            execution.error_message = error_message
-            update_fields.extend(["failure_stage", "error_code", "error_message"])
-        elif target_status == DashboardReportExecution.Status.UNKNOWN:
-            execution.failure_stage = failure_stage
-            execution.error_code = error_code or "smtp_result_unknown"
-            execution.error_message = error_message
-            update_fields.extend(["failure_stage", "error_code", "error_message"])
-        execution.save(update_fields=update_fields)
-        return execution
-
-    @classmethod
-    def _cas_running_to_terminal(
-        cls,
-        execution: DashboardReportExecution,
-        target_status: str,
-        *,
-        now,
-        failure_stage: str = "",
-        error_code: str = "",
-        error_message: str = "",
-    ) -> DashboardReportExecution:
-        """仅当 status 仍为 running 时写入终态；冲突则 no-op 并 refresh。"""
         updates = {
             "status": target_status,
             "finished_at": now,
@@ -143,9 +124,10 @@ class DashboardReportExecutionService:
             updates["error_code"] = error_code or "smtp_result_unknown"
             updates["error_message"] = error_message
 
+        # 投递失败时，重复消息可能已经领取了原本等待中的执行。
         updated = DashboardReportExecution.objects.filter(
             pk=execution.pk,
-            status=DashboardReportExecution.Status.RUNNING,
+            status=execution.status,
         ).update(**updates)
         execution.refresh_from_db()
         if updated != 1:
@@ -695,11 +677,14 @@ class DashboardReportExecutionService:
         return CreateScheduledResult(execution=execution, created=True)
 
     @staticmethod
-    def _dispatch_render(execution_id: int) -> None:
+    def _dispatch_render(execution_id: int, *, countdown: int = 0) -> None:
         from apps.operation_analysis.tasks.tasks import render_dashboard_report_task
 
         try:
-            render_dashboard_report_task.delay(execution_id)
+            if countdown:
+                render_dashboard_report_task.apply_async(args=(execution_id,), countdown=countdown)
+            else:
+                render_dashboard_report_task.delay(execution_id)
         except Exception:
             logger.exception(
                 "投递 Dashboard Render Task 失败: execution_id=%s",

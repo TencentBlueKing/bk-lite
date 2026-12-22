@@ -11,7 +11,7 @@ from apps.monitor.services.alert_lifecycle_events import record_lifecycle_events
 from apps.monitor.services.alert_lifecycle_notify import AlertLifecycleNotifier
 from apps.monitor.tasks.utils.policy_calculate import calculate_alerts, vm_to_dataframe
 from apps.monitor.tasks.utils.policy_calculate_multi import calculate_multi_alerts
-from apps.monitor.tasks.utils.policy_multi import is_multi_query
+from apps.monitor.services.policy_multi import is_multi_query
 from apps.monitor.utils.alert_name_variables import overlay_dimension_field_values
 from apps.monitor.utils.dimension import (
     ScopedInstanceMatcher,

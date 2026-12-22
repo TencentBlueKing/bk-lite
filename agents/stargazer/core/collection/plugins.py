@@ -361,10 +361,7 @@ def _probe_service_key(
     )
 
 
-_SCRIPT_NOTE = re.compile(
-    r"^(?:脚本输出不符合解析条件，无法解析(?:。脚本输出：\S.{0,100})?"
-    r"|脚本退出码为 [1-9][0-9]{0,4}(?:。脚本输出：\S.{0,100})?)$"
-)
+_SCRIPT_NOTE = re.compile(r"^(?:脚本输出不符合解析条件，无法解析(?:。脚本输出：\S.{0,100})?" r"|脚本退出码为 [1-9][0-9]{0,4}(?:。脚本输出：\S.{0,100})?)$")
 
 
 def _extract_collection_error(value: Any) -> str:
@@ -469,6 +466,14 @@ def _load_monitor_collector(monitor_type: str):
         from tasks.collectors.host_wmi_collector import WindowsWmiCollector
 
         return WindowsWmiCollector
+    if monitor_type == "process":
+        from tasks.collectors.process_remote_collector import ProcessRemoteCollector
+
+        return ProcessRemoteCollector
+    if monitor_type == "process_wmi":
+        from tasks.collectors.process_wmi_collector import ProcessWmiCollector
+
+        return ProcessWmiCollector
     if monitor_type == "host":
         from tasks.collectors.host_collector import HostCollector
 

@@ -15,6 +15,8 @@ from apps.monitor.services.metric_query_contract import (
 from apps.monitor.services.metrics import Metrics
 from apps.monitor.utils.dimension import normalize_instance_identity, parse_instance_id
 
+PROCESS_PLUGIN_QUERY_ORDER = ("Process Remote", "Process WMI", "Process")
+
 ALLOWED_AGGREGATIONS = {
     # AVG 按实例 + 已声明维度聚合，丢掉 collection_task_id / 采集器 host 等未声明标签。
     # 否则 Host Remote 每轮采集都是短命序列：折线合成一条，断点却按序列并集把整窗涂红。
@@ -220,8 +222,57 @@ def _dimension_matcher_groups(metric: Metric, filters) -> list[list[str]]:
     return [matchers]
 
 
-def _render_metric_query(metric: Metric, matcher_groups: list[list[str]], aggregation, grouping=None) -> str:
-    template = metric.query or ""
+def _host_process_matchers(host_instance_id: str, process_names: list[str]) -> list[str]:
+    host_values = parse_instance_id(host_instance_id)
+    if not host_values or host_values[0] in (None, ""):
+        raise AuthorizedMetricQueryError("主机实例标识无效", code="query_scope_invalid")
+    matchers = [f'instance_id=~"{escape_metric_label_value(re.escape(str(host_values[0])))}"']
+    if process_names:
+        values = "|".join(escape_metric_label_value(re.escape(name)) for name in process_names)
+        matchers.append(f'process_name=~"{values}"')
+    return matchers
+
+
+def _union_process_metric_template(metric: Metric) -> str:
+    """主机下钻进程页只带一个插件的 metric_id，查询要同时覆盖远程、WMI 和本机序列。"""
+    siblings = list(
+        Metric.objects.filter(
+            monitor_object_id=metric.monitor_object_id,
+            name=metric.name,
+        )
+        .exclude(query="")
+        .select_related("monitor_plugin")
+    )
+
+    def sort_key(item: Metric):
+        plugin_name = getattr(item.monitor_plugin, "name", "") or ""
+        try:
+            return (0, PROCESS_PLUGIN_QUERY_ORDER.index(plugin_name), item.id)
+        except ValueError:
+            return (1, 0, item.id)
+
+    templates = []
+    seen = set()
+    for item in sorted(siblings, key=sort_key):
+        query = (item.query or "").strip()
+        if not query or query in seen:
+            continue
+        seen.add(query)
+        templates.append(query)
+    if not templates:
+        return metric.query or ""
+    if len(templates) == 1:
+        return templates[0]
+    # 远程存活/匹配数在未命中时仍返回 0；直接 or 会挡住本机已命中的序列。
+    if metric.name in {"process_alive", "process_matched_count"}:
+        tagged = [f'label_replace(({template}), "bk_process_src", "{index}", "", "")' for index, template in enumerate(templates)]
+        grouping = "instance_id, process_name, pattern" if metric.name == "process_matched_count" else "instance_id, process_name"
+        return f"max by ({grouping}) ({' or '.join(tagged)})"
+    return " or ".join(f"({template})" for template in templates)
+
+
+def _render_metric_query(metric: Metric, matcher_groups: list[list[str]], aggregation, grouping=None, template=None) -> str:
+    template = metric.query or "" if template is None else template
     if "__$labels__" not in template:
         raise AuthorizedMetricQueryError(
             "监控指标不支持受控实例查询",
@@ -305,10 +356,48 @@ def _chunk_metric_range_queries(metric, instance_ids, filters, aggregation, grou
     return _greedy_range_query_chunks(list(instance_ids), render, fits)
 
 
-def _range_query_argument(prepared: AuthorizedMetricQuery, payload: dict):
-    """未超预算时原样返回已渲染的单条查询。超预算时按实例切块。"""
-    if prepared.metric is None or payload.get("scope") is not None:
+def _chunk_host_process_range_queries(prepared: AuthorizedMetricQuery, payload: dict):
+    """主机进程页合并三份模板后，多选进程名可能超查询长度；按进程名切块。"""
+    if _range_query_within_budget(prepared.query, card_budget=prepared.card_budget):
         return prepared.query
+    scope = payload.get("scope") or {}
+    raw_names = scope.get("process_names") or []
+    process_names = sorted({str(name).strip() for name in raw_names if str(name).strip()})
+    if not process_names:
+        raise AuthorizedMetricQueryError(
+            "单个实例的指标查询超过长度上限",
+            code="instance_query_too_long",
+        )
+
+    def render(names) -> str:
+        return _render_metric_query(
+            prepared.metric,
+            [_host_process_matchers(prepared.instance_ids[0], list(names))],
+            payload.get("aggregation"),
+            payload.get("grouping"),
+            template=_union_process_metric_template(prepared.metric),
+        )
+
+    def fits(query: str) -> bool:
+        return _range_query_within_budget(query, card_budget=prepared.card_budget)
+
+    chunks = _greedy_range_query_chunks(process_names, render, fits)
+    if len(chunks) <= 1:
+        return chunks[0] if chunks else prepared.query
+    logger.debug(
+        "event=host_process_query_chunked chunk_count=%s process_count=%s",
+        len(chunks),
+        len(process_names),
+    )
+    return chunks
+
+
+def _range_query_argument(prepared: AuthorizedMetricQuery, payload: dict):
+    """未超预算时原样返回已渲染的单条查询。超预算时按实例或进程名切块。"""
+    if prepared.metric is None:
+        return prepared.query
+    if payload.get("scope") is not None:
+        return _chunk_host_process_range_queries(prepared, payload)
     if _range_query_within_budget(prepared.query, card_budget=prepared.card_budget):
         return prepared.query
     chunks = _chunk_metric_range_queries(
@@ -434,20 +523,13 @@ class AuthorizedMetricQueryService:
         if host_object.name != "Host" or len(host_instance_ids) != 1:
             raise AuthorizedMetricQueryError("主机查询作用域无效", code="query_scope_invalid")
 
-        host_values = parse_instance_id(host_instance_ids[0])
-        if not host_values or host_values[0] in (None, ""):
-            raise AuthorizedMetricQueryError("主机实例标识无效", code="query_scope_invalid")
-        matchers = [f'instance_id=~"{escape_metric_label_value(re.escape(str(host_values[0])))}"']
-
         raw_names = scope.get("process_names") or []
         if not isinstance(raw_names, list) or len(raw_names) > 100:
             raise AuthorizedMetricQueryError("进程筛选范围无效", code="query_scope_invalid")
         process_names = sorted({str(name).strip() for name in raw_names if str(name).strip()})
         if any(len(name) > 200 for name in process_names):
             raise AuthorizedMetricQueryError("进程筛选范围无效", code="query_scope_invalid")
-        if process_names:
-            values = "|".join(escape_metric_label_value(re.escape(name)) for name in process_names)
-            matchers.append(f'process_name=~"{values}"')
+        matchers = _host_process_matchers(host_instance_ids[0], process_names)
         return process_object, host_instance_ids, matchers
 
     def _prepare(self, payload: dict, *, bucket_window: bool = False) -> AuthorizedMetricQuery:
@@ -559,7 +641,13 @@ class AuthorizedMetricQueryService:
             if scope_matchers is not None:
                 if payload.get("filters") not in (None, [], ""):
                     raise AuthorizedMetricQueryError("进程查询不接受额外筛选", code="query_scope_invalid")
-                query = _render_metric_query(metric, [scope_matchers], payload.get("aggregation"), payload.get("grouping"))
+                query = _render_metric_query(
+                    metric,
+                    [scope_matchers],
+                    payload.get("aggregation"),
+                    payload.get("grouping"),
+                    template=_union_process_metric_template(metric),
+                )
             else:
                 query = _build_query(
                     metric,

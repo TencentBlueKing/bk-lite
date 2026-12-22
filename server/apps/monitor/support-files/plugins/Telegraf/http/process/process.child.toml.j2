@@ -1,0 +1,38 @@
+{%- set probe = (probe_address | default('', true) ~ '') | trim -%}
+{%- set inner = probe -%}
+{%- if probe[:1] == '[' and probe[-1:] == ']' -%}
+{%- set inner = (probe[1:-1] ~ '') | trim -%}
+{%- endif -%}
+{%- if not inner -%}
+{%- set inner = '127.0.0.1' -%}
+{%- endif %}
+{%- set port_header = ports | join(',') -%}
+[[inputs.prometheus]]
+    startup_error_behavior = "retry"
+    urls = ["${STARGAZER_URL}/api/monitor/process/metrics"]
+    interval = "{{ interval | default(60, true) }}s"
+    timeout = "{{ timeout | default(60, true) }}s"
+    response_timeout = "{{ response_timeout | default(60, true) }}s"
+
+    [inputs.prometheus.http_headers]
+        host = "{{ host }}"
+        os_type = "{{ os_type | default('linux', true) }}"
+        username = "{{ username }}"
+        password = "${PASSWORD__{{ config_id }}}"
+        private_key_content = "${PRIVATE_KEY_CONTENT__{{ config_id }}}"
+        private_key_passphrase = "${PRIVATE_KEY_PASSPHRASE__{{ config_id }}}"
+        credential_encoding = "{{ credential_encoding | default('url', true) }}"
+        auth_type = "{{ auth_type | default('password', true) }}"
+        port = "{{ port | default('', true) }}"
+        process_name = "{{ process_name }}"
+        pattern = "{{ pattern }}"
+        ports = "{{ port_header }}"
+        probe_address = "{{ inner }}"
+        winrm_scheme = "{{ winrm_scheme | default('https', true) }}"
+        winrm_transport = "{{ winrm_transport | default('ntlm', true) }}"
+        winrm_cert_validation = "{{ winrm_cert_validation | default('false', true) }}"
+        ansible_node_id = "{{ node_id }}"
+        instance_id = "{{ instance_id }}"
+        instance_type = "process"
+        collect_type = "http"
+        config_type = "process"

@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 from django.db import transaction
 from django.http import HttpResponse
-from django_celery_beat.models import CrontabSchedule, IntervalSchedule, PeriodicTask
+from django_celery_beat.models import CrontabSchedule, IntervalSchedule, PeriodicTask, PeriodicTasks
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -34,7 +34,7 @@ from apps.monitor.services.policy_baseline import PolicyBaselineService
 from apps.monitor.services.policy_bulk import build_bulk_policy_payloads, normalize_stored_metric_unit
 from apps.monitor.services.policy_dry_run import PolicyDryRunService
 from apps.monitor.services.policy_preview import PolicyPreviewService
-from apps.monitor.tasks.utils.policy_methods import source_has_dispatch_targets
+from apps.monitor.services.policy_methods import source_has_dispatch_targets
 from apps.monitor.utils.pagination import parse_page_params
 from apps.system_mgmt.models.operation_log import OperationLog
 from config.drf.pagination import CustomPageNumberPagination
@@ -618,6 +618,7 @@ class MonitorPolicyViewSet(viewsets.ModelViewSet):
         policy = MonitorPolicy.objects.filter(id=policy_id).only("source").first()
         dispatch = bool(new_enable) and (policy is None or source_has_dispatch_targets(policy.source))
         PeriodicTask.objects.filter(name=f"scan_policy_task_{policy_id}").update(enabled=dispatch)
+        PeriodicTasks.update_changed()
 
     def format_crontab(self, schedule):
         """

@@ -39,7 +39,7 @@ class TestScanPolicyTask:
 
     def test_disabled_policy_skipped(self, mocker):
         policy = _make_policy(enable=False)
-        scan = mocker.patch("apps.monitor.tasks.monitor_policy.MonitorPolicyScan")
+        scan = mocker.patch("apps.monitor.tasks.services.policy_scan.MonitorPolicyScan")
         out = scan_policy_task(policy.id)
         assert out["success"] is True and out["message"] == "策略未启用"
         scan.assert_not_called()
@@ -50,7 +50,7 @@ class TestScanPolicyTask:
             source={"type": "instance", "values": []},
             last_run_time=watermark,
         )
-        scan = mocker.patch("apps.monitor.tasks.monitor_policy.MonitorPolicyScan")
+        scan = mocker.patch("apps.monitor.tasks.services.policy_scan.MonitorPolicyScan")
         out = scan_policy_task(policy.id)
         assert out["success"] is True and out["message"] == "没有可扫描实例"
         scan.assert_not_called()
@@ -59,7 +59,7 @@ class TestScanPolicyTask:
 
     def test_first_run_records_watermark(self, mocker):
         policy = _make_policy(last_run_time=None)
-        scan = mocker.patch("apps.monitor.tasks.monitor_policy.MonitorPolicyScan")
+        scan = mocker.patch("apps.monitor.tasks.services.policy_scan.MonitorPolicyScan")
         out = scan_policy_task(policy.id)
         assert out["success"] is True
         policy.refresh_from_db()
@@ -69,7 +69,7 @@ class TestScanPolicyTask:
     def test_recent_run_single_scan(self, mocker):
         recent = datetime.now(timezone.utc) - timedelta(seconds=60)
         policy = _make_policy(last_run_time=recent)
-        scan = mocker.patch("apps.monitor.tasks.monitor_policy.MonitorPolicyScan")
+        scan = mocker.patch("apps.monitor.tasks.services.policy_scan.MonitorPolicyScan")
         out = scan_policy_task(policy.id)
         assert out["success"] is True
         # gap < period(300s) → 单次扫描
@@ -81,7 +81,7 @@ class TestScanPolicyTask:
 
         behind = datetime.now(timezone.utc) - timedelta(minutes=5 * 10 + 1)
         policy = _make_policy(last_run_time=behind)
-        scan = mocker.patch("apps.monitor.tasks.monitor_policy.MonitorPolicyScan")
+        scan = mocker.patch("apps.monitor.tasks.services.policy_scan.MonitorPolicyScan")
         with caplog.at_level(logging.INFO, logger="celery"):
             out = scan_policy_task(policy.id)
 
@@ -108,7 +108,7 @@ class TestScanPolicyTask:
     def test_backfill_stops_opening_new_windows_after_soft_time_limit(self, mocker):
         behind = datetime.now(timezone.utc) - timedelta(minutes=5 * 6 + 1)
         policy = _make_policy(last_run_time=behind)
-        scan = mocker.patch("apps.monitor.tasks.monitor_policy.MonitorPolicyScan")
+        scan = mocker.patch("apps.monitor.tasks.services.policy_scan.MonitorPolicyScan")
         clock = iter([0.0, 0.0, 100.0, 100.0, 100.0, 100.0])
         mocker.patch("apps.monitor.tasks.monitor_policy.time.time", side_effect=lambda: next(clock, 100.0))
 
@@ -123,7 +123,7 @@ class TestScanPolicyTask:
     def test_backfill_failure_keeps_watermark_at_last_success(self, mocker):
         behind = datetime.now(timezone.utc) - timedelta(minutes=5 * 6 + 1)
         policy = _make_policy(last_run_time=behind)
-        scan = mocker.patch("apps.monitor.tasks.monitor_policy.MonitorPolicyScan")
+        scan = mocker.patch("apps.monitor.tasks.services.policy_scan.MonitorPolicyScan")
         scan.return_value.run.side_effect = [None, RuntimeError("vm down")]
 
         with pytest.raises(RuntimeError):

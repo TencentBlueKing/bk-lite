@@ -34,6 +34,7 @@ class Command(BaseCommand):
     """
 
     help = "Starts the SNMP trap bridge consumer."
+    requires_system_checks = []
 
     def __init__(self, *args, **kwargs):
         self.nats = Client()

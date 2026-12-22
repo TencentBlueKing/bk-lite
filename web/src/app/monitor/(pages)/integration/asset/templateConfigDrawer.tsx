@@ -469,10 +469,10 @@ const TemplateConfigDrawer = forwardRef<
                                   <div className="flex-1">
                                     <div className="font-medium text-sm mb-1">
                                       {plugin.collector
-                                        ? `${plugin.name || '--'}（${
+                                        ? `${plugin.display_name || plugin.name || '--'}（${
                                           plugin.collector
                                         }）`
-                                        : plugin.name || '--'}
+                                        : plugin.display_name || plugin.name || '--'}
                                     </div>
                                     <Tag
                                       color="blue"
@@ -514,10 +514,10 @@ const TemplateConfigDrawer = forwardRef<
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-sm text-[var(--color-text-2)]">
                       {selectedPlugin.collector
-                        ? `${selectedPlugin.name || '--'}（${
+                        ? `${selectedPlugin.display_name || selectedPlugin.name || '--'}（${
                           selectedPlugin.collector
                         }）`
-                        : selectedPlugin.name || '--'}
+                        : selectedPlugin.display_name || selectedPlugin.name || '--'}
                     </span>
                     <Tag
                       color="blue"

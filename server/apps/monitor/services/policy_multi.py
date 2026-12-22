@@ -1,6 +1,6 @@
 """多指标条件的条件级策略视图。判定与编译只读 queries[]。"""
 
-from apps.monitor.tasks.utils.policy_methods import (
+from apps.monitor.services.policy_methods import (
     compile_existence_query,
     compile_policy_query,
     compile_window_query,

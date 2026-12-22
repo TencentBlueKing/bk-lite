@@ -1,6 +1,6 @@
-# Celery 四池弹性运行手册
+# Celery 弹性运行手册
 
-本变更仅调整公共运行架构。架构设计和待办的真相源为 [OpenSpec](../../openspec/changes/isolate-celery-workload-runtime/design.md)，本手册描述实际运行入口。**当前尚未完成生产版本、Linux 全应用兼容性与整机容量验收，不应直接升级线上镜像。**
+发布前须在目标 Linux 镜像验证实际应用组合、峰值容量和升级重叠。以下默认值针对单副本全模块安装。
 
 ## 1. 配置与启动
 
@@ -14,25 +14,40 @@
 | notification | 1 | 2 |
 | state | 1 | 2 |
 | background | 1 | 4 |
+| job（安装 job_mgmt） | 1 | 2 |
+| opspilot（安装 opspilot） | 1 | 2 |
 
-`CELERY_TOTAL_CONCURRENCY_LIMIT` 默认15：四池MAX合计10，加上既有专用池默认2+2+1。默认常驻执行子进程合计9、峰值15（另有7个worker主进程）。这是有界启动配置，不按CPU数量放大，也不代表现场吞吐或整机内存已验收。
+全装默认 6 个 Worker 主进程，最低 6 个、最高 14 个执行子进程。`CELERY_TOTAL_CONCURRENCY_LIMIT` 默认 15。
+`job` 仅由作业池消费。补丁维护 `patch_maintenance` 由 state 消费，启用通用池时 `dashboard_report_render` 始终由 background 消费。
+保留任务名和队列名。验证补丁超时收敛、报表峰值内存和批处理等待时间后再切流量。
 
 环境变量逐项覆盖默认值；显式空值、非正整数、MIN>MAX或总并发超预算仍报错，不自动放大总预算。旧 `CELERY_CONCURRENCY` 仅记录废弃提示并忽略，不再阻断启动，也不复制到四池。多实例/升级重叠仍须设置副本数、唯一Beat归属和足够的显式总预算；默认15不会随副本数增长。
 
 ```bash
 python -m apps.core.celery_runtime.launcher --check
-# 开发环境分别启动四池；四个进程应使用同一组容量配置。
+# 每行分别在独立终端运行，按已安装模块选择。
 make celery POOL=critical
 make celery POOL=notification
 make celery POOL=state
 make celery POOL=background
+make celery POOL=job
+make celery POOL=opspilot
 ```
 
-release 保留 migrate 失败立即停止与 batch_init 的原有顺序；随后纯本地生成 `$SUPERVISOR_CONF_DIR/celery.conf` 并删除旧独立 beat.conf，再启动 supervisor。生成器不访问外部依赖。关闭 ENABLE_CELERY 只关闭本次管理的四池和 Beat，既有专用 worker 保持上游独立配置；若要全部停用须由部署层同时停用它们。
+release 在初始化后按 `RuntimeConfig` 生成所有 Worker 和 Beat 的配置，清理旧的独立配置文件，随后启动 Supervisor。
+关闭 `ENABLE_CELERY` 仅关闭四个通用池和 Beat，保留独立的补丁、报表及按模块启用的作业、OpsPilot 消费者。
 
-上游既有 OpsPilot、报表渲染、补丁维护专用 worker 均保留，包含其显式队列、任务声明及回收参数。全装时共有7个Celery主进程（四池+三个既有专用池），不是四个。
+`JOB_CELERY_CONCURRENCY` 和 `OPSPILOT_CELERY_CONCURRENCY` 指定各自的最大并发。
+`DASHBOARD_REPORT_RENDER_CONCURRENCY` 默认 2，可调为 1，大于 2 的值按 2 执行。各副本应配置一致。
+共享同一业务库的消费者通过报表执行记录上的唯一名额限制并发。名额从领取保持到渲染和投递结束，覆盖同一次执行内的重试。
+名额已满时记录保持 pending，5 秒后重新入队，不占用子进程等待。正常返回或抛错时立即释放。
+若子进程被强杀，后续领取在任务硬时限加 60 秒后回收遗留名额。硬时限取执行超时与宽限之和，默认 420 + 30 秒。
+检查积压时同时看 pending 等待时间、执行状态和 background 普通任务等待时间。不可仅按业务终态清空名额。
 
-`CELERY_TOTAL_CONCURRENCY_LIMIT` 限制所有同时运行实例的“四池MAX总和 + 报表并发 + 补丁维护1 + 启用OpsPilot时的并发”。报表/补丁worker当前固定安装，即使未启用对应业务模块仍须计入。`CELERY_WORKER_REPLICAS` 包含升级重叠，异构部署另行逐实例求和。预算不是硬内存限制，其他组件和每个子进程依赖副本也要测量。
+升级时先停止旧渲染消费者并等待在途任务结束，再迁移 `operation_analysis` 到 `0047` 并启动新消费者。
+旧版本不写入名额，混跑无法保证上限。回滚前停止新消费者并排空在途任务，回退应用后可保留可空字段。
+需要回退数据库时，先检查 `python manage.py migrate operation_analysis 0046 --plan`，确认没有其他依赖变更再执行。
+所有执行池的 MAX 之和乘以 `CELERY_WORKER_REPLICAS` 必须不超过显式总预算，升级重叠也要计算在内。
 
 多实例必须显式设置 `CELERY_RUN_BEAT`，只让一个实例为 true。它不是分布式锁，唯一性需要部署层保证，不能对所有副本复制相同的 true。每个容器/主机必须有不同 hostname，防止节点名冲突。
 
@@ -42,7 +57,7 @@ release 保留 migrate 失败立即停止与 batch_init 的原有顺序；随后
 
 最新上游已经使用prefork。保留 CELERY_MAX_TASKS_PER_CHILD（默认200）、CELERY_MAX_MEMORY_PER_CHILD（默认512000KiB）、任务软/硬超时及ACK/retry；不会取消既有强制超时或按任务/内存回收行为。阈值回收发生在任务结束后，不限制单个在途任务的瞬时内存。
 
-仍须在目标Linux镜像验证启用应用的连接、模型库、线程和在途行为在四池伸缩下的兼容性。Celery原有Django连接处理保持不变。
+仍须在目标Linux镜像验证启用应用的连接、模型库、线程和在途行为在各池伸缩下的兼容性。Celery原有Django连接处理保持不变。
 
 各池先测到达速率 λ、执行均值 E[S]、长尾和突发量，用 `ceil(λ×E[S]/目标利用率)` 估计保底；需要在 T 秒内消化积压 Q 时，粗略要求 `MAX/E[S] > λ+Q/T`。公式仅用于选择压测起点，最终需验证关键排队 P95/P99、积压下降速率及资源峰值。
 
@@ -90,7 +105,8 @@ python manage.py celery_routes --restore /secure/celery-routes-before.json --app
 2. 选择受控维护窗口。对旧 worker 发送 TERM，等待 active 完成；新旧短暂重叠必须计入最大并发和内存预算，否则串行切换。不能直接 kill 在途远端操作。
 3. 准备新消费者就绪后再切生产者和唯一 Beat。release 启动脚本本身不能替代跨版本滚动编排；若新镜像同时承载 API/Beat，先以消费者单独启动步骤或维护窗口完成顺序控制。
 4. 后台继续排空旧 `celery`，不 purge、不批量重发、不自动清锁或超龄丢弃。新路由不会移动旧消息，历史告警仍可能等待。
-5. 回滚时恢复生产者/数据库路由，继续保留新队列消费者直到存量排空；若使用旧单 worker，必须验证其注册集合并显式消费 `critical,notification,state,background,celery`。仅回退镜像会让新队列无人消费。
+5. 回滚前暂停新任务投递和 Beat，排空新队列并等待在途渲染结束。停止新共享池后，再启动旧版 `dashboard_report_render` 和 `patch_maintenance` 专用消费者，避免新旧版本同时渲染。
+6. 若使用旧单 worker，核对注册集合并显式消费 `critical,notification,state,background,celery`。按安装模块确认作业、OpsPilot 各队列也有消费者，再恢复生产者、数据库路由和唯一 Beat。
 
 supervisor 只向主进程发送 TERM，设置长等待且不向整组发终止信号，以等待子进程完成；容器平台的 termination grace period、运维超时仍可强杀，必须与最长在途任务匹配。异步下发的远端操作是否已安全结束仍由原有业务状态机确认，不能由空队列推断。
 

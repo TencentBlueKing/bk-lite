@@ -193,6 +193,8 @@ TASK_ROUTES = {
     "apps.system_mgmt.tasks.send_initial_password_email_batch": "notification",
     "apps.system_mgmt.tasks.sync_user_and_group_by_login_module": "background",
     "apps.system_mgmt.tasks.write_error_log_async": "background",
+    "apps.workflow.tasks.cleanup_artifacts": "background",
+    "apps.workflow.tasks.run_trigger_scheduler": "state",
     "operation_analysis.cleanup_expired_dashboard_report_executions": "background",
     "operation_analysis.cleanup_expired_dashboard_report_pdf_artifacts": "background",
     "operation_analysis.converge_timed_out_dashboard_report_executions": "state",

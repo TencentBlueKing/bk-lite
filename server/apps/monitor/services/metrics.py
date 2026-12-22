@@ -3,8 +3,6 @@ import math
 import os
 import re
 
-import pandas as pd
-
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import monitor_logger as logger
 from apps.monitor.models.monitor_metrics import Metric
@@ -38,7 +36,7 @@ class Metrics:
         r"^\s*(?:topk|bottomk|limitk)\s*\(\s*(?P<limit>\d+)\s*,",
         re.IGNORECASE,
     )
-    MAX_GAP_DETECTION_POINTS = 50000
+    MAX_GAP_DETECTION_POINTS = 30000
     CARD_QUERY_MAX_SERIES = 200
     CARD_QUERY_MAX_POINTS = 100000
     # 查询本身已带 topk/bottomk/limitk 时的兜底硬上限；超过则截断而非拒绝。
@@ -608,6 +606,8 @@ class Metrics:
                     item.get("values") or [],
                 )
             return
+
+        import pandas as pd
 
         for item in data_list:
             values = item["values"]

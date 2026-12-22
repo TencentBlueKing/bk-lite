@@ -94,6 +94,10 @@ func (jsc *JetStreamClient) downloadToFile(ctx context.Context, fileKey, targetP
 		}
 	}
 
+	if err := os.MkdirAll(targetPath, 0o755); err != nil {
+		return downloaderr.New(downloaderr.KindIO, fmt.Errorf("failed to create target directory %s: %w", targetPath, err))
+	}
+
 	obj, err := jsc.objectStore.Get(fileKey, nats.Context(ctx))
 	if err != nil {
 		kind := downloaderr.KindDependency
