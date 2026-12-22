@@ -97,6 +97,79 @@ def test_ip_range_is_one_row_per_address(mocker):
     assert body["data"]["total_count"] == 4
 
 
+def _accept_access_check(mocker):
+    node = mocker.patch("apps.cmdb.services.collect_access_check_service.NodeMgmt")
+    node.return_value.run_telegraf_child_configs_once.side_effect = lambda **kwargs: {
+        "channels": {kwargs["config_ids"][0]: {"status": "accepted", "task_id": "req-test", "round_key": "round-test"}}
+    }
+    return node
+
+
+def test_mysql_instance_target_uses_instance_ip(mocker):
+    _accept_access_check(mocker)
+    task = _task(
+        name="mysql-instance",
+        ip_range="",
+        instances=[{"inst_uuid": "11111111-1111-4111-8111-111111111111", "ip_addr": "10.0.0.8", "inst_name": "db-a"}],
+        credential=[{"credential_id": "credential-1", "name": "凭据 1", "password": "secret-value"}],
+    )
+
+    response = CollectAccessCheckService.start(task, "admin")
+
+    body = json.loads(response.content)
+    assert response.status_code == 202
+    assert [row["target"] for row in body["data"]["rows"]] == ["10.0.0.8"]
+
+
+def test_cloud_instance_without_endpoint_uses_logical_collect_target(mocker):
+    _accept_access_check(mocker)
+    task = _task(
+        name="aliyun-instance",
+        task_type="cloud",
+        model_id="aliyun_account",
+        ip_range="",
+        instances=[{"inst_uuid": "9099ee81-e550-4fa2-9590-ca9e69411105", "inst_name": "aliyun1", "model_id": "aliyun_account"}],
+        credential=[{"accessKey": "access-key-sentinel", "accessSecret": "access-secret-sentinel", "regions": {"resource_id": "cn-shenzhen"}}],
+    )
+
+    response = CollectAccessCheckService.start(task, "admin")
+
+    body = json.loads(response.content)
+    assert response.status_code == 202, body
+    assert [row["target"] for row in body["data"]["rows"]] == [f"cmdb_{task.id}"]
+    assert "access-key-sentinel" not in response.content.decode()
+    assert "access-secret-sentinel" not in response.content.decode()
+
+
+def test_cloud_instance_with_endpoint_keeps_endpoint_target(mocker):
+    _accept_access_check(mocker)
+    task = _task(
+        name="aliyun-endpoint",
+        task_type="cloud",
+        model_id="aliyun_account",
+        ip_range="",
+        instances=[{"inst_uuid": "9099ee81-e550-4fa2-9590-ca9e69411105", "inst_name": "aliyun1", "endpoint": "ecs.example.com"}],
+        credential=[{"accessKey": "ak", "accessSecret": "sk", "regions": {"resource_id": "cn-shenzhen"}}],
+    )
+
+    response = CollectAccessCheckService.start(task, "admin")
+
+    body = json.loads(response.content)
+    assert response.status_code == 202, body
+    assert [row["target"] for row in body["data"]["rows"]] == ["ecs.example.com"]
+
+
+def test_task_without_ip_range_or_instances_still_has_no_target(mocker):
+    client = _accept_access_check(mocker)
+    task = _task(name="empty-target", ip_range="", instances=[], credential=[{"credential_id": "credential-1", "name": "凭据 1"}])
+
+    response = CollectAccessCheckService.start(task, "admin")
+
+    assert response.status_code == 400
+    assert json.loads(response.content)["message"] == "采集任务没有目标"
+    client.return_value.run_telegraf_child_configs_once.assert_not_called()
+
+
 def test_in_scope_start_keeps_task_status_and_hides_secrets(mocker):
     mocker.patch(
         "apps.cmdb.services.collect_access_check_service.NodeParamsFactory.get_node_params",

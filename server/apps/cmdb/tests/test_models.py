@@ -79,6 +79,9 @@ def test_collect_model_info_property():
     assert info["relation"]["count"] == 1
     assert info["raw_data"]["count"] == 3
     assert info["unresolved"] == {"data": [], "count": 0}
+    assert "all" not in info
+    m.format_data = {**m.format_data, "all": 6}
+    assert m.info["all"] == 6
 
 
 @pytest.mark.django_db

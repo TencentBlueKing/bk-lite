@@ -99,6 +99,19 @@ def disk_used_percent_query(*, labels: bool = False) -> str:
     )
 
 
+def disk_used_bytes_query(*, labels: bool = False) -> str:
+    # Host Remote 写 host_disk_used_bytes，Stargazer WMI 同时写 host_disk_used_bytes_gauge。
+    # Telegraf Agent 与 Unix remote 只有总量和空闲，按同一组标签相减。
+    # Telegraf Windows WMI 写 disk_*_gauge_value，按挂载点相减；调用方再按主机求和。
+    # or 在标签相同（忽略指标名）时保留左边，避免再把相减值加一次。
+    direct = f"host_disk_used_bytes{_sel(OS, labels=labels)}"
+    direct_gauge = f"host_disk_used_bytes_gauge{_sel(OS, labels=labels)}"
+    derived = f"(disk_total{_sel(OS, labels=labels)} - disk_free{_sel(OS, labels=labels)})"
+    derived_gauge = f"(disk_total_gauge{_sel(OS, labels=labels)} - disk_free_gauge{_sel(OS, labels=labels)})"
+    derived_wmi = f"(disk_total_gauge_value{_sel(OS, WMI, labels=labels)}" f" - disk_free_gauge_value{_sel(OS, WMI, labels=labels)})"
+    return f"clamp_min({direct} or {direct_gauge} or {derived} or {derived_gauge} or {derived_wmi}, 0)"
+
+
 def load5_query(*, labels: bool = False) -> str:
     # Windows has no loadavg; do not OR WMI placeholders.
     return (
@@ -191,8 +204,187 @@ def processes_zombies_query(*, labels: bool = False) -> str:
 
 
 def net_packets_recv_query(*, labels: bool = False, window: str = "5m") -> str:
+    return _iface_counter_rate("net_packets_recv", labels=labels, window=window)
+
+
+def net_packets_sent_query(*, labels: bool = False, window: str = "5m") -> str:
+    return _iface_counter_rate("net_packets_sent", labels=labels, window=window)
+
+
+def net_err_in_query(*, labels: bool = False, window: str = "5m") -> str:
+    return _iface_counter_rate("net_err_in", labels=labels, window=window)
+
+
+def net_err_out_query(*, labels: bool = False, window: str = "5m") -> str:
+    return _iface_counter_rate("net_err_out", labels=labels, window=window)
+
+
+def net_drop_in_query(*, labels: bool = False, window: str = "5m") -> str:
+    return _iface_counter_rate("net_drop_in", labels=labels, window=window)
+
+
+def net_drop_out_query(*, labels: bool = False, window: str = "5m") -> str:
+    return _iface_counter_rate("net_drop_out", labels=labels, window=window)
+
+
+def diskio_reads_query(*, labels: bool = False, window: str = "5m") -> str:
     return (
-        f"rate(net_packets_recv{_sel(OS, labels=labels)}[{window}])"
-        f" or rate(net_packets_recv_gauge{_sel(OS, labels=labels)}[{window}])"
-        f" or rate(net_packets_recv_gauge_value{_sel(OS, WMI, labels=labels)}[{window}])"
+        f"rate(diskio_reads{_sel(OS, labels=labels)}[{window}])"
+        f" or rate(diskio_reads_total_gauge{_sel(OS, labels=labels)}[{window}])"
+        f" or rate(diskio_reads_gauge_value{_sel(OS, WMI, labels=labels)}[{window}])"
     )
+
+
+def diskio_writes_query(*, labels: bool = False, window: str = "5m") -> str:
+    return (
+        f"rate(diskio_writes{_sel(OS, labels=labels)}[{window}])"
+        f" or rate(diskio_writes_total_gauge{_sel(OS, labels=labels)}[{window}])"
+        f" or rate(diskio_writes_gauge_value{_sel(OS, WMI, labels=labels)}[{window}])"
+    )
+
+
+def _iface_counter_rate(metric: str, *, labels: bool = False, window: str = "5m") -> str:
+    return (
+        f"rate({metric}{_sel(OS, labels=labels)}[{window}])"
+        f" or rate({metric}_gauge{_sel(OS, labels=labels)}[{window}])"
+        f" or rate({metric}_gauge_value{_sel(OS, WMI, labels=labels)}[{window}])"
+    )
+
+
+def _load_query(metric: str, remote_gauge: str, *, labels: bool = False) -> str:
+    # Windows has no loadavg; do not OR WMI placeholders.
+    return f"{metric}{_sel(OS, labels=labels)}" f" or {metric}_gauge{_sel(OS, labels=labels)}" f" or {remote_gauge}{_sel(OS, labels=labels)}"
+
+
+def load1_query(*, labels: bool = False) -> str:
+    return _load_query("system_load1", "host_cpu_load_1m_gauge", labels=labels)
+
+
+def load15_query(*, labels: bool = False) -> str:
+    return _load_query("system_load15", "host_cpu_load_15m_gauge", labels=labels)
+
+
+def cpu_user_query(*, labels: bool = False) -> str:
+    return _cpu_total_or_gauge("cpu_usage_user", "cpu_usage_user_total_gauge", labels=labels)
+
+
+def cpu_system_query(*, labels: bool = False) -> str:
+    return _cpu_total_or_gauge("cpu_usage_system", "cpu_usage_system_total_gauge", labels=labels)
+
+
+def cpu_irq_query(*, labels: bool = False) -> str:
+    return _cpu_total_or_gauge("cpu_usage_irq", "cpu_usage_irq_total_gauge", labels=labels)
+
+
+def cpu_steal_query(*, labels: bool = False) -> str:
+    return _cpu_total_or_gauge("cpu_usage_steal", "cpu_usage_steal_total_gauge", labels=labels)
+
+
+def _cpu_total_or_gauge(metric: str, gauge: str, *, labels: bool = False) -> str:
+    return f"{metric}{_sel(CPU_TOTAL, OS, labels=labels)} or {gauge}{_sel(OS, labels=labels)}"
+
+
+def uptime_query(*, labels: bool = False) -> str:
+    return (
+        f"system_uptime{_sel(OS, labels=labels)}"
+        f" or system_uptime_gauge{_sel(OS, labels=labels)}"
+        f" or system_uptime_gauge_value{_sel(OS, WMI, labels=labels)}"
+    )
+
+
+def processes_total_query(*, labels: bool = False) -> str:
+    return (
+        f"processes_total{_sel(OS, labels=labels)}"
+        f" or processes_total_gauge{_sel(OS, labels=labels)}"
+        f" or processes_total_gauge_value{_sel(OS, WMI, labels=labels)}"
+    )
+
+
+def processes_running_query(*, labels: bool = False) -> str:
+    return f"processes_running{_sel(OS, labels=labels)} or processes_running_gauge{_sel(OS, labels=labels)}"
+
+
+def processes_sleeping_query(*, labels: bool = False) -> str:
+    return f"processes_sleeping{_sel(OS, labels=labels)} or processes_sleeping_gauge{_sel(OS, labels=labels)}"
+
+
+def mem_total_query(*, labels: bool = False) -> str:
+    remote = 'config_type=~"host_(aix|freebsd|hpux|solaris)_remote"'
+    return (
+        f"mem_total{_sel(OS, labels=labels)}"
+        f" or host_mem_total_bytes_gauge{_sel(OS, labels=labels)}"
+        f" or mem_total_gauge_value{_sel(OS, WMI, labels=labels)}"
+        f" or mem_total_gauge{_sel(OS, remote, labels=labels)}"
+    )
+
+
+def mem_available_query(*, labels: bool = False) -> str:
+    # HP-UX remote does not emit available bytes.
+    remote = 'config_type=~"host_(aix|freebsd|solaris)_remote"'
+    return (
+        f"mem_available{_sel(OS, labels=labels)}"
+        f" or host_mem_available_bytes_gauge{_sel(OS, labels=labels)}"
+        f" or mem_available_gauge_value{_sel(OS, WMI, labels=labels)}"
+        f" or mem_available_gauge{_sel(OS, remote, labels=labels)}"
+    )
+
+
+def mem_buffered_query(*, labels: bool = False) -> str:
+    return f"mem_buffered{_sel(OS, labels=labels)} or mem_buffered_gauge{_sel(OS, labels=labels)}"
+
+
+def mem_cached_query(*, labels: bool = False) -> str:
+    return f"mem_cached{_sel(OS, labels=labels)} or mem_cached_gauge{_sel(OS, labels=labels)}"
+
+
+def mem_shared_query(*, labels: bool = False) -> str:
+    return f"mem_shared{_sel(OS, labels=labels)} or mem_shared_gauge{_sel(OS, labels=labels)}"
+
+
+def mem_used_query(*, labels: bool = False) -> str:
+    # Telegraf 写 mem_used。HTTP 写 host_mem_used_bytes，WMI 写带 _gauge 的同名序列。
+    return (
+        f"mem_used{_sel(OS, labels=labels)}"
+        f" or mem_used_gauge{_sel(OS, labels=labels)}"
+        f" or host_mem_used_bytes{_sel(OS, labels=labels)}"
+        f" or host_mem_used_bytes_gauge{_sel(OS, labels=labels)}"
+    )
+
+
+def _swap_percent(numerator: str, total: str) -> str:
+    return f"((100 * (({numerator}) / ({total}))) and (({total}) > 0))"
+
+
+def swap_used_percent_query(*, labels: bool = False) -> str:
+    # 没有单独的占比序列。有已用字节时用已用/总量，否则用总量减空闲。
+    used = f"host_mem_swap_used_bytes{_sel(OS, labels=labels)}"
+    used_gauge = f"host_mem_swap_used_bytes_gauge{_sel(OS, labels=labels)}"
+    total_http = f"host_mem_swap_total_bytes{_sel(OS, labels=labels)}"
+    total_http_gauge = f"host_mem_swap_total_bytes_gauge{_sel(OS, labels=labels)}"
+    total = f"mem_swap_total{_sel(OS, labels=labels)}"
+    total_gauge = f"mem_swap_total_gauge{_sel(OS, labels=labels)}"
+    free = f"mem_swap_free{_sel(OS, labels=labels)}"
+    free_gauge = f"mem_swap_free_gauge{_sel(OS, labels=labels)}"
+    return _clamp_percent(
+        "("
+        f"{_swap_percent(used, total_http)}"
+        f" or {_swap_percent(used_gauge, total_http_gauge)}"
+        f" or {_swap_percent(f'{total_http} - {free}', total_http)}"
+        f" or {_swap_percent(f'{total_http_gauge} - {free_gauge}', total_http_gauge)}"
+        f" or {_swap_percent(f'{total} - {free}', total)}"
+        f" or {_swap_percent(f'{total_gauge} - {free_gauge}', total_gauge)}"
+        ")"
+    )
+
+
+def swap_total_query(*, labels: bool = False) -> str:
+    return (
+        f"host_mem_swap_total_bytes{_sel(OS, labels=labels)}"
+        f" or host_mem_swap_total_bytes_gauge{_sel(OS, labels=labels)}"
+        f" or mem_swap_total{_sel(OS, labels=labels)}"
+        f" or mem_swap_total_gauge{_sel(OS, labels=labels)}"
+    )
+
+
+def swap_free_query(*, labels: bool = False) -> str:
+    return f"mem_swap_free{_sel(OS, labels=labels)} or mem_swap_free_gauge{_sel(OS, labels=labels)}"

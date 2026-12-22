@@ -253,9 +253,12 @@ def apply(metric):
     [processors.starlark.tagpass]
         brand = ["arista"]
 
+# 1↔3 不是幂等的。tagpass 跨 key 是 OR，只锁 instance_id，避免多台或混品牌反复改写。
 # ---- 风扇状态归一：enabled(3)→1(正常)，unknown(1)→3(未知)，disabled/testing 及其余→2(异常)。----
 [[processors.enum]]
     namepass = ["device_fan"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2
@@ -266,6 +269,8 @@ def apply(metric):
 # ---- 电源状态归一：同 entStateOper；enabled(3)→1(正常)，unknown(1)→3(未知)，其余→2(异常)。----
 [[processors.enum]]
     namepass = ["device_psu"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2
