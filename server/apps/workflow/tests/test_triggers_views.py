@@ -623,3 +623,35 @@ def test_authenticated_trigger_replay_is_bound_to_account_and_execution_team(moc
     replayed, created = invoke("alice", 7)
     assert replayed.pk == original.pk and not created
     conductor.start_workflow.assert_called_once()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("channel", ["nats", "webhook"])
+@pytest.mark.parametrize("scenario, status_code", [("cross_team", 403), ("wrong_channel", 400), ("changed", 400), ("timeout", 408), ("invalid", 400)])
+def test_trigger_listen_rechecks_session_and_current_draft(trigger_admin, mocker, channel, scenario, status_code):
+    from apps.workflow import views
+
+    workflow = _workflow()
+    node = {"id": "event", "trigger_type": channel.upper()}
+    workflow.canvas_metadata = {"trigger_nodes": [node]}
+    workflow.save(update_fields=("canvas_metadata",))
+    other = "webhook" if channel == "nats" else "nats"
+    source = other if scenario == "wrong_channel" else channel
+    create = getattr(views, f"create_{source}_test_session")
+    session = create(team_id=8 if scenario == "cross_team" else 7, workflow_id=workflow.pk, node_key="event")
+    if scenario == "changed":
+        node["trigger_type"] = other.upper()
+        workflow.save(update_fields=("canvas_metadata",))
+
+    timeout = views.NatsTestTimeout if channel == "nats" else views.WebhookTestTimeout
+    invalid = views.NatsTestSessionError if channel == "nats" else views.WebhookTestSessionError
+    wait = mocker.patch(f"apps.workflow.views.wait_for_{channel}_test_event", side_effect=(timeout if scenario == "timeout" else invalid)("test"))
+    listen = WorkflowTriggerViewSet.as_view({"post": f"{channel}_test_listen"})
+    response = listen(_request("post", f"/triggers/{channel}-test-listen/", trigger_admin, {"token": session["token"]}))
+
+    assert response.status_code == status_code
+    assert set(response.data) == {"detail"}
+    if scenario in {"invalid", "timeout"}:
+        wait.assert_called_once_with(session["subject"] if channel == "nats" else session["token"])
+    else:
+        wait.assert_not_called()

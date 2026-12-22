@@ -47,11 +47,9 @@ from apps.workflow.serializers import (
     AtomConfigTemplateSerializer,
     AtomDefinitionSerializer,
     AtomDefinitionSummarySerializer,
-    NatsTestListenRequestSerializer,
-    NatsTestSessionRequestSerializer,
     SchedulePreviewRequestSerializer,
-    WebhookTestListenRequestSerializer,
-    WebhookTestSessionRequestSerializer,
+    TriggerListenRequestSerializer,
+    TriggerSessionRequestSerializer,
     WorkflowDashboardApprovalSerializer,
     WorkflowDuplicateRequestSerializer,
     WorkflowExecutionListSerializer,
@@ -2055,29 +2053,55 @@ class WorkflowTriggerViewSet(_WorkflowResourceViewSet):
         team, workflows = self._workflow_scope(request, require_operate=True)
         return team, get_object_or_404(workflows, pk=workflow_id)
 
-    @staticmethod
-    def _nats_draft_node(workflow, node_key):
+    def _test_trigger(self, request, kind, *, session=None):
+        """创建和监听都校验最新草稿。监听时还要核对已验签会话所属组织。"""
+        if session is None:
+            serializer = TriggerSessionRequestSerializer(data=request.data)
+            serializer.is_valid(raise_exception=True)
+            data = serializer.validated_data
+        else:
+            data = session
+        team, workflow = self._scoped_workflow(request, data["workflow_id"])
+        label = {WorkflowTrigger.Type.NATS: "NATS", WorkflowTrigger.Type.WEBHOOK: "Webhook"}[kind]
+        if session is not None and int(team) != int(session["team_id"]):
+            return None, Response({"detail": render_known_message(request, f"{label} 测试会话不属于当前组织")}, status=status.HTTP_403_FORBIDDEN)
         nodes = workflow.canvas_metadata.get("trigger_nodes") or []
-        return next(
-            (
-                node
-                for node in nodes
-                if isinstance(node, dict) and node.get("id") == node_key and node.get("trigger_type") == WorkflowTrigger.Type.NATS
-            ),
-            None,
-        )
+        for node in nodes:
+            if isinstance(node, dict) and node.get("id") == data["node_key"] and node.get("trigger_type") == kind:
+                return {"team_id": int(team), "workflow_id": workflow.pk, "node_key": data["node_key"]}, None
+        return None, Response({"detail": render_known_message(request, f"{label} 触发节点不存在")}, status=status.HTTP_400_BAD_REQUEST)
 
-    @staticmethod
-    def _webhook_draft_node(workflow, node_key):
-        nodes = workflow.canvas_metadata.get("trigger_nodes") or []
-        return next(
-            (
-                node
-                for node in nodes
-                if isinstance(node, dict) and node.get("id") == node_key and node.get("trigger_type") == WorkflowTrigger.Type.WEBHOOK
-            ),
-            None,
-        )
+    def _start_test_session(self, request, kind, create):
+        scope, error = self._test_trigger(request, kind)
+        if error is not None:
+            return error
+        return Response(create(**scope))
+
+    def _listen_test_session(self, request, kind):
+        serializer = TriggerListenRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        token = serializer.validated_data["token"]
+        if kind == WorkflowTrigger.Type.NATS:
+            read, invalid, timeout = read_nats_test_session, NatsTestSessionError, NatsTestTimeout
+        else:
+            read, invalid, timeout = read_webhook_test_session, WebhookTestSessionError, WebhookTestTimeout
+        try:
+            session = read(token)
+        except invalid as error:
+            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_400_BAD_REQUEST)
+        _, error = self._test_trigger(request, kind, session=session)
+        if error is not None:
+            return error
+        try:
+            if kind == WorkflowTrigger.Type.NATS:
+                result = wait_for_nats_test_event(session["subject"])
+            else:
+                result = wait_for_webhook_test_event(token)
+        except timeout as error:
+            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_408_REQUEST_TIMEOUT)
+        except invalid as error:
+            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(result)
 
     @HasPermission("workflow-View", app_name=APP_NAME)
     def list(self, request, *args, **kwargs):
@@ -2121,68 +2145,22 @@ class WorkflowTriggerViewSet(_WorkflowResourceViewSet):
     @action(methods=["POST"], detail=False, url_path="nats-test-session")
     @HasPermission("workflow-Execute", app_name=APP_NAME)
     def nats_test_session(self, request):
-        request_serializer = NatsTestSessionRequestSerializer(data=request.data)
-        request_serializer.is_valid(raise_exception=True)
-        team, workflow = self._scoped_workflow(request, request_serializer.validated_data["workflow_id"])
-        node_key = request_serializer.validated_data["node_key"]
-        if self._nats_draft_node(workflow, node_key) is None:
-            return Response({"detail": render_known_message(request, "NATS 触发节点不存在")}, status=status.HTTP_400_BAD_REQUEST)
-        return Response(create_nats_test_session(team_id=int(team), workflow_id=workflow.pk, node_key=node_key))
+        return self._start_test_session(request, WorkflowTrigger.Type.NATS, create_nats_test_session)
 
     @action(methods=["POST"], detail=False, url_path="nats-test-listen")
     @HasPermission("workflow-Execute", app_name=APP_NAME)
     def nats_test_listen(self, request):
-        request_serializer = NatsTestListenRequestSerializer(data=request.data)
-        request_serializer.is_valid(raise_exception=True)
-        try:
-            session = read_nats_test_session(request_serializer.validated_data["token"])
-        except NatsTestSessionError as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_400_BAD_REQUEST)
-        team, workflow = self._scoped_workflow(request, session["workflow_id"])
-        if int(team) != int(session["team_id"]):
-            return Response({"detail": render_known_message(request, "NATS 测试会话不属于当前组织")}, status=status.HTTP_403_FORBIDDEN)
-        if self._nats_draft_node(workflow, session["node_key"]) is None:
-            return Response({"detail": render_known_message(request, "NATS 触发节点不存在")}, status=status.HTTP_400_BAD_REQUEST)
-        try:
-            result = wait_for_nats_test_event(session["subject"])
-        except NatsTestTimeout as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_408_REQUEST_TIMEOUT)
-        except NatsTestSessionError as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_400_BAD_REQUEST)
-        return Response(result)
+        return self._listen_test_session(request, WorkflowTrigger.Type.NATS)
 
     @action(methods=["POST"], detail=False, url_path="webhook-test-session")
     @HasPermission("workflow-Execute", app_name=APP_NAME)
     def webhook_test_session(self, request):
-        request_serializer = WebhookTestSessionRequestSerializer(data=request.data)
-        request_serializer.is_valid(raise_exception=True)
-        team, workflow = self._scoped_workflow(request, request_serializer.validated_data["workflow_id"])
-        node_key = request_serializer.validated_data["node_key"]
-        if self._webhook_draft_node(workflow, node_key) is None:
-            return Response({"detail": render_known_message(request, "Webhook 触发节点不存在")}, status=status.HTTP_400_BAD_REQUEST)
-        return Response(create_webhook_test_session(team_id=int(team), workflow_id=workflow.pk, node_key=node_key))
+        return self._start_test_session(request, WorkflowTrigger.Type.WEBHOOK, create_webhook_test_session)
 
     @action(methods=["POST"], detail=False, url_path="webhook-test-listen")
     @HasPermission("workflow-Execute", app_name=APP_NAME)
     def webhook_test_listen(self, request):
-        request_serializer = WebhookTestListenRequestSerializer(data=request.data)
-        request_serializer.is_valid(raise_exception=True)
-        try:
-            session = read_webhook_test_session(request_serializer.validated_data["token"])
-        except WebhookTestSessionError as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_400_BAD_REQUEST)
-        team, workflow = self._scoped_workflow(request, session["workflow_id"])
-        if int(team) != int(session["team_id"]):
-            return Response({"detail": render_known_message(request, "Webhook 测试会话不属于当前组织")}, status=status.HTTP_403_FORBIDDEN)
-        if self._webhook_draft_node(workflow, session["node_key"]) is None:
-            return Response({"detail": render_known_message(request, "Webhook 触发节点不存在")}, status=status.HTTP_400_BAD_REQUEST)
-        try:
-            result = wait_for_webhook_test_event(request_serializer.validated_data["token"])
-        except WebhookTestTimeout as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_408_REQUEST_TIMEOUT)
-        except WebhookTestSessionError as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_400_BAD_REQUEST)
-        return Response(result)
+        return self._listen_test_session(request, WorkflowTrigger.Type.WEBHOOK)
 
     @action(methods=["POST"], detail=True)
     @HasPermission("workflow-Execute", app_name=APP_NAME)
