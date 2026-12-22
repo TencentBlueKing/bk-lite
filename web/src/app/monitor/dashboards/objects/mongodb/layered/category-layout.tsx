@@ -1,15 +1,12 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Tabs } from 'antd';
 import { useRouter, useSearchParams } from 'next/navigation';
-import useMonitorApi from '@/app/monitor/api';
+import { useDatabaseAlerts } from '../../common/use-database-alerts';
 import type { TimeValuesProps } from '@/app/monitor/types';
 import { ProTimeWindowProvider } from '../../host/layered/pro-time-window';
-import { selectProChartWindow } from '../../../shared/utils/pro-chart-window';
 import HostAlertDrawer from '../../host/layered/host-alert-drawer';
-import { hostAlertRailEvents, type HostAlertRailEvent } from '../../host/layered/events-rail';
-import { overviewHostAlertParams, readAlertCount } from '../../host/layered/host-alert-list';
 import host from '../../host/layered/layered.module.scss';
 import pageStyles from '../index.module.scss';
 import OverviewPane from './overview-pane';
@@ -50,39 +47,10 @@ export default function MongoCategoryLayout({
 }: MongoCategoryLayoutProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { getMonitorAlert } = useMonitorApi();
   const requested = searchParams.get('mongodbTab');
   const focusFromUrl = searchParams.get('focus');
   const tabFromUrl = resolveMongoTab(requested, focusFromUrl);
   const [tab, setTab] = useState<MongoTab>(tabFromUrl);
-  const [alertCount, setAlertCount] = useState<number | null>(null);
-  const [alertEvents, setAlertEvents] = useState<HostAlertRailEvent[]>([]);
-  const [eventsPhase, setEventsPhase] = useState<'loading' | 'ready'>('loading');
-  const eventsScopeRef = useRef<string | null>(null);
-  const [alertDrawerOpen, setAlertDrawerOpen] = useState(false);
-  const alertDrawerOpenRef = useRef(false);
-  alertDrawerOpenRef.current = alertDrawerOpen;
-  const [alertRefreshKey, setAlertRefreshKey] = useState(0);
-  const [focusAlertId, setFocusAlertId] = useState('');
-  const instanceKey = String(instanceId || '');
-  const [seenInstance, setSeenInstance] = useState(instanceKey);
-  if (instanceKey !== seenInstance) {
-    setSeenInstance(instanceKey);
-    setAlertCount(null);
-  }
-  const openAlerts = useCallback(() => {
-    setFocusAlertId('');
-    setAlertDrawerOpen(true);
-    setAlertRefreshKey((key) => key + 1);
-  }, []);
-  const chartWindow = useMemo(
-    () => selectProChartWindow(timeValues, queryTimeRange),
-    [queryTimeRange, timeValues]
-  );
-  const chartWindowKey = chartWindow ? `${chartWindow.startSec}|${chartWindow.endSec}` : '';
-  const eventsScope = `${instanceKey}|${
-    chartWindow ? Math.round(chartWindow.endSec - chartWindow.startSec) : ''
-  }`;
 
   useEffect(() => {
     setTab(tabFromUrl);
@@ -119,41 +87,7 @@ export default function MongoCategoryLayout({
     return () => window.cancelAnimationFrame(frame);
   }, [searchParams, tab]);
 
-  useEffect(() => {
-    if (eventsScopeRef.current === eventsScope) return;
-    const first = eventsScopeRef.current == null;
-    eventsScopeRef.current = eventsScope;
-    if (first) return;
-    setAlertEvents([]);
-    setEventsPhase('loading');
-  }, [eventsScope]);
-
-  useEffect(() => {
-    if (tab !== 'overview') return undefined;
-    if (!instanceKey) {
-      setAlertCount(null);
-      setAlertEvents([]);
-      setEventsPhase('ready');
-      return undefined;
-    }
-    let active = true;
-    getMonitorAlert(overviewHostAlertParams(instanceKey))
-      .then((data) => {
-        if (!active) return;
-        setAlertEvents(hostAlertRailEvents(data?.results));
-        setEventsPhase('ready');
-        if (!alertDrawerOpenRef.current) setAlertCount(readAlertCount(data, 0));
-      })
-      .catch(() => {
-        if (!active) return;
-        setAlertEvents([]);
-        setEventsPhase('ready');
-        if (!alertDrawerOpenRef.current) setAlertCount(null);
-      });
-    return () => {
-      active = false;
-    };
-  }, [chartWindowKey, getMonitorAlert, instanceKey, tab]);
+  const alerts = useDatabaseAlerts({ instanceId, tab, timeValues, queryTimeRange });
 
   const replicationBooting = loading && pendingMetricNames.size === 0;
   const replication = useMemo(
@@ -201,17 +135,9 @@ export default function MongoCategoryLayout({
               metricMap={metricMap}
               pendingMetricNames={pendingMetricNames}
               booting={loading && pendingMetricNames.size === 0}
-              alertCount={alertCount}
-              alertsOpen={alertDrawerOpen}
-              alertEvents={alertEvents}
-              eventsLoading={eventsPhase === 'loading'}
-              onOpenAlerts={openAlerts}
+              {...alerts.overview}
+              eventsLoading={alerts.eventsLoading}
               onOpenTarget={selectTab}
-              onFocusAlert={(alertId) => {
-                setFocusAlertId(alertId);
-                setAlertDrawerOpen(true);
-                setAlertRefreshKey((key) => key + 1);
-              }}
             />
           ) : null}
           {tab === 'connections' ? (
@@ -232,13 +158,8 @@ export default function MongoCategoryLayout({
           ) : null}
         </div>
         <HostAlertDrawer
-          open={alertDrawerOpen}
-          refreshKey={alertRefreshKey}
-          instanceId={instanceKey}
+          {...alerts.drawer}
           monitorObjectId={monitorObjectId}
-          focusAlertId={focusAlertId}
-          onClose={() => setAlertDrawerOpen(false)}
-          onCount={setAlertCount}
           title="告警"
           footerHint="这里只列出当前实例尚未恢复的告警。"
           emptyCopy="当前无活跃告警"

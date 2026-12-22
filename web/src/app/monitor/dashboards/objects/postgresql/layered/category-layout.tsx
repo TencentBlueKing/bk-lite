@@ -1,15 +1,12 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Tabs } from 'antd';
 import { useRouter, useSearchParams } from 'next/navigation';
-import useMonitorApi from '@/app/monitor/api';
+import { useDatabaseAlerts } from '../../common/use-database-alerts';
 import type { TimeValuesProps } from '@/app/monitor/types';
 import { ProTimeWindowProvider } from '../../host/layered/pro-time-window';
-import { selectProChartWindow } from '../../../shared/utils/pro-chart-window';
 import HostAlertDrawer from '../../host/layered/host-alert-drawer';
-import { hostAlertRailEvents, type HostAlertRailEvent } from '../../host/layered/events-rail';
-import { overviewHostAlertParams, readAlertCount } from '../../host/layered/host-alert-list';
 import useViewApi from '@/app/monitor/api/view';
 import { asRangeQueryResult, buildSearchParams, toMetricSeries } from '../../../shared/utils';
 import host from '../../host/layered/layered.module.scss';
@@ -71,7 +68,6 @@ export default function PostgresCategoryLayout({
 }: PostgresCategoryLayoutProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { getMonitorAlert } = useMonitorApi();
   const { getInstanceQuery, getInstanceInstantQuery } = useViewApi();
   const [statements, setStatements] = useState<PostgresStatementRow[]>([]);
   const [waits, setWaits] = useState<PostgresWaitRow[]>([]);
@@ -83,34 +79,6 @@ export default function PostgresCategoryLayout({
   const requested = searchParams.get('postgresTab');
   const tabFromUrl = resolvePostgresTab(requested, searchParams.get('focus'));
   const [tab, setTab] = useState<PostgresTab>(tabFromUrl);
-  const [alertCount, setAlertCount] = useState<number | null>(null);
-  const [alertEvents, setAlertEvents] = useState<HostAlertRailEvent[]>([]);
-  const [eventsPhase, setEventsPhase] = useState<'loading' | 'ready'>('loading');
-  const eventsScopeRef = useRef<string | null>(null);
-  const [alertDrawerOpen, setAlertDrawerOpen] = useState(false);
-  const alertDrawerOpenRef = useRef(false);
-  alertDrawerOpenRef.current = alertDrawerOpen;
-  const [alertRefreshKey, setAlertRefreshKey] = useState(0);
-  const [focusAlertId, setFocusAlertId] = useState('');
-  const instanceKey = String(instanceId || '');
-  const [seenInstance, setSeenInstance] = useState(instanceKey);
-  if (instanceKey !== seenInstance) {
-    setSeenInstance(instanceKey);
-    setAlertCount(null);
-  }
-  const openAlerts = useCallback(() => {
-    setFocusAlertId('');
-    setAlertDrawerOpen(true);
-    setAlertRefreshKey((key) => key + 1);
-  }, []);
-  const chartWindow = useMemo(
-    () => selectProChartWindow(timeValues, queryTimeRange),
-    [queryTimeRange, timeValues]
-  );
-  const chartWindowKey = chartWindow ? `${chartWindow.startSec}|${chartWindow.endSec}` : '';
-  const eventsScope = `${instanceKey}|${
-    chartWindow ? Math.round(chartWindow.endSec - chartWindow.startSec) : ''
-  }`;
 
   useEffect(() => {
     setTab(tabFromUrl);
@@ -134,41 +102,7 @@ export default function PostgresCategoryLayout({
     target?.scrollIntoView({ block: 'start' });
   }, [searchParams, tab]);
 
-  useEffect(() => {
-    if (eventsScopeRef.current === eventsScope) return;
-    const first = eventsScopeRef.current == null;
-    eventsScopeRef.current = eventsScope;
-    if (first) return;
-    setAlertEvents([]);
-    setEventsPhase('loading');
-  }, [eventsScope]);
-
-  useEffect(() => {
-    if (tab !== 'overview') return undefined;
-    if (!instanceKey) {
-      setAlertCount(null);
-      setAlertEvents([]);
-      setEventsPhase('ready');
-      return undefined;
-    }
-    let active = true;
-    getMonitorAlert(overviewHostAlertParams(instanceKey))
-      .then((data) => {
-        if (!active) return;
-        setAlertEvents(hostAlertRailEvents(data?.results));
-        setEventsPhase('ready');
-        if (!alertDrawerOpenRef.current) setAlertCount(readAlertCount(data, 0));
-      })
-      .catch(() => {
-        if (!active) return;
-        setAlertEvents([]);
-        setEventsPhase('ready');
-        if (!alertDrawerOpenRef.current) setAlertCount(null);
-      });
-    return () => {
-      active = false;
-    };
-  }, [chartWindowKey, getMonitorAlert, instanceKey, tab]);
+  const alerts = useDatabaseAlerts({ instanceId, tab, timeValues, queryTimeRange });
 
   const digestIdentity = `${idValues.join('\u0001')}::${instanceIdKeys.join('\u0001')}`;
   useEffect(() => {
@@ -319,19 +253,11 @@ export default function PostgresCategoryLayout({
               metricMap={metricMap}
               pendingMetricNames={pendingMetricNames}
               booting={loading && pendingMetricNames.size === 0}
-              alertCount={alertCount}
-              alertsOpen={alertDrawerOpen}
-              alertEvents={alertEvents}
-              eventsLoading={eventsPhase === 'loading'}
-              onOpenAlerts={openAlerts}
+              {...alerts.overview}
+              eventsLoading={alerts.eventsLoading}
               onOpenFocus={(anchor) => {
                 const target = postgresOpenTarget(anchor);
                 selectTab(target.tab, target.anchor);
-              }}
-              onFocusAlert={(alertId) => {
-                setFocusAlertId(alertId);
-                setAlertDrawerOpen(true);
-                setAlertRefreshKey((key) => key + 1);
               }}
             />
           ) : null}
@@ -379,13 +305,8 @@ export default function PostgresCategoryLayout({
           ) : null}
         </div>
         <HostAlertDrawer
-          open={alertDrawerOpen}
-          refreshKey={alertRefreshKey}
-          instanceId={instanceKey}
+          {...alerts.drawer}
           monitorObjectId={monitorObjectId}
-          focusAlertId={focusAlertId}
-          onClose={() => setAlertDrawerOpen(false)}
-          onCount={setAlertCount}
           title="告警"
           footerHint="这里只列出当前实例尚未恢复的告警。"
           emptyCopy="当前无活跃告警"
