@@ -223,6 +223,13 @@ const dashboardSnapshot = (
   definitions: UnifiedFilterDefinition[],
 ) => ({ layout: [...layout], other: { ...other }, definitions: [...definitions] });
 
+const clearCollapsedGroup = (groups: Record<string, true>, id: string) => {
+  if (!groups[id]) return groups;
+  const next = { ...groups };
+  delete next[id];
+  return next;
+};
+
 const Dashboard = forwardRef<DashboardRef, DashboardProps>(
   ({
     selectedDashboard,
@@ -1091,15 +1098,9 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
     const toggleCollapsedGroup = useCallback((groupId: string) => {
       const isExpanding = Boolean(collapsedGroups[groupId]);
 
-      setCollapsedGroups((previous) => {
-        if (previous[groupId]) {
-          const next = { ...previous };
-          delete next[groupId];
-          return next;
-        }
-
-        return { ...previous, [groupId]: true };
-      });
+      setCollapsedGroups((previous) =>
+        previous[groupId] ? clearCollapsedGroup(previous, groupId) : { ...previous, [groupId]: true },
+      );
 
       if (isExpanding) {
         setWidgetReloadVersions((versions) =>
@@ -1108,20 +1109,40 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       }
     }, [collapsedGroups, layout]);
 
+    const prepareLayoutChange = (nextLayout: DashboardLayoutItem[], confirmedWidgetId?: string) => {
+      const nextDefinitions = buildFiltersFromLayout(nextLayout, definitions, confirmedWidgetId);
+      return {
+        syncedLayout: syncLayoutFilterBindings(nextLayout, nextDefinitions),
+        nextDefinitions,
+        nextFilterValues: syncFilterValuesWithDefinitions(nextDefinitions, filterValues),
+        nextAppliedValues: syncFilterValuesWithDefinitions(nextDefinitions, appliedFilterValues),
+      };
+    };
+
+    const commitLayoutChange = (
+      change: ReturnType<typeof prepareLayoutChange>,
+      kind: 'structure' | 'widget',
+    ) => {
+      setLayout(change.syncedLayout);
+      void syncDashboardCanvasResources(change.syncedLayout).then((sources) => {
+        // 组件配置依赖本次资源查询。复制、删除或解组仍按布局快照同步筛选状态。
+        if (kind === 'widget' && sources == null) return;
+        syncFilterStateAfterLayoutChange(
+          change.nextDefinitions,
+          change.nextFilterValues,
+          change.nextAppliedValues,
+        );
+      });
+    };
+
     const canvasActionState = {
       layout,
       isEditMode,
       shareMode,
-      definitions,
-      filterValues,
-      appliedFilterValues,
       editingGroupId,
       t,
-      buildFiltersFromLayout,
-      syncLayoutFilterBindings,
-      syncFilterValuesWithDefinitions,
-      syncDashboardCanvasResources,
-      syncFilterStateAfterLayoutChange,
+      prepareLayoutChange,
+      commitLayoutChange,
     };
     const canvasActionStateRef = useRef(canvasActionState);
     canvasActionStateRef.current = canvasActionState;
@@ -1474,19 +1495,8 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
           pendingNewWidgetGroupId,
         )
         : [...layout, newWidget];
-      const nextDefinitions = buildFiltersFromLayout(nextLayout, definitions, newWidget.i);
-      const syncedLayout = syncLayoutFilterBindings(
-        nextLayout,
-        nextDefinitions,
-      );
-      const nextFilterValues = syncFilterValuesWithDefinitions(
-        nextDefinitions,
-        filterValues,
-      );
-      const nextAppliedValues = syncFilterValuesWithDefinitions(
-        nextDefinitions,
-        appliedFilterValues,
-      );
+      const { syncedLayout, nextDefinitions, nextFilterValues, nextAppliedValues } =
+        prepareLayoutChange(nextLayout, newWidget.i);
 
       recordUndoRef.current();
       setLayout(syncedLayout);
@@ -1706,47 +1716,14 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
     }, [handleRedo, handleUndo, isEditMode, shareMode]);
 
     const removeLayoutItems = useCallback((idsToRemove: Set<string>) => {
-      const {
-        layout: currentLayout,
-        definitions: currentDefinitions,
-        filterValues: currentFilterValues,
-        appliedFilterValues: currentAppliedFilterValues,
-        buildFiltersFromLayout: buildFilters,
-        syncLayoutFilterBindings: syncBindings,
-        syncFilterValuesWithDefinitions: syncValues,
-        syncDashboardCanvasResources: syncResources,
-        syncFilterStateAfterLayoutChange: syncFilterState,
-      } = canvasActionStateRef.current;
-      const nextLayout = currentLayout.filter((item) => !idsToRemove.has(item.i));
-      if (nextLayout.length === currentLayout.length) return;
-      const nextDefinitions = buildFilters(nextLayout, currentDefinitions);
-      const syncedLayout = syncBindings(
-        nextLayout,
-        nextDefinitions,
-      );
-      const nextFilterValues = syncValues(
-        nextDefinitions,
-        currentFilterValues,
-      );
-      const nextAppliedValues = syncValues(
-        nextDefinitions,
-        currentAppliedFilterValues,
-      );
+      const current = canvasActionStateRef.current;
+      const nextLayout = current.layout.filter((item) => !idsToRemove.has(item.i));
+      if (nextLayout.length === current.layout.length) return;
 
+      const change = current.prepareLayoutChange(nextLayout);
       recordUndoRef.current();
-      setLayout(syncedLayout);
-      void syncResources(syncedLayout).then(() => {
-        syncFilterState(
-          nextDefinitions,
-          nextFilterValues,
-          nextAppliedValues,
-        );
-      });
+      current.commitLayoutChange(change, 'structure');
     }, []);
-
-    const removeWidget = useCallback((id: string) => {
-      removeLayoutItems(new Set([id]));
-    }, [removeLayoutItems]);
 
     const handleAddGroup = () => {
       setIsCreatingGroupName(true);
@@ -1811,104 +1788,41 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       closeGroupNameModal();
     };
 
-    const handleRemoveGroup = useCallback((groupId: string) => {
+    const confirmGroupRemoval = useCallback((groupId: string, action: 'ungroup' | 'delete') => {
       const { t: translate } = canvasActionStateRef.current;
+      const ungroup = action === 'ungroup';
       Modal.confirm({
-        title: translate('dashboard.unGroup'),
-        content: translate('dashboard.unGroupConfirm'),
+        title: translate(ungroup ? 'dashboard.unGroup' : 'dashboard.deleteEntireGroup'),
+        content: translate(ungroup ? 'dashboard.unGroupConfirm' : 'dashboard.deleteEntireGroupConfirm'),
         okText: translate('common.confirm'),
         cancelText: translate('common.cancel'),
         centered: true,
         onOk: async () => {
-          const {
-            layout: currentLayout,
-            definitions: currentDefinitions,
-            filterValues: currentFilterValues,
-            appliedFilterValues: currentAppliedFilterValues,
-            editingGroupId: currentEditingGroupId,
-            buildFiltersFromLayout: buildFilters,
-            syncLayoutFilterBindings: syncBindings,
-            syncFilterValuesWithDefinitions: syncValues,
-            syncDashboardCanvasResources: syncResources,
-            syncFilterStateAfterLayoutChange: syncFilterState,
-          } = canvasActionStateRef.current;
-          recordUndoRef.current();
-          const nextLayout = removeDashboardGroupHeader(currentLayout, groupId);
-          const nextDefinitions = buildFilters(
-            nextLayout,
-            currentDefinitions,
-          );
-          const syncedLayout = syncBindings(
-            nextLayout,
-            nextDefinitions,
-          );
-          const nextFilterValues = syncValues(
-            nextDefinitions,
-            currentFilterValues,
-          );
-          const nextAppliedValues = syncValues(
-            nextDefinitions,
-            currentAppliedFilterValues,
-          );
-
-          setLayout(syncedLayout);
-          void syncResources(syncedLayout).then(() => {
-            syncFilterState(
-              nextDefinitions,
-              nextFilterValues,
-              nextAppliedValues,
-            );
-          });
-
-          setCollapsedGroups((previous) => {
-            if (!previous[groupId]) {
-              return previous;
-            }
-
-            const next = { ...previous };
-            delete next[groupId];
-            return next;
-          });
-
-          if (currentEditingGroupId === groupId) {
-            closeGroupNameModal();
+          const current = canvasActionStateRef.current;
+          if (ungroup) {
+            recordUndoRef.current();
+            const nextLayout = removeDashboardGroupHeader(current.layout, groupId);
+            current.commitLayoutChange(current.prepareLayoutChange(nextLayout), 'structure');
+          } else {
+            const children = getDashboardGroupWidgetIds(current.layout, groupId);
+            removeLayoutItems(new Set([groupId, ...children]));
           }
-        },
-      });
-    }, [closeGroupNameModal]);
 
-    const handleDeleteEntireGroup = useCallback((groupId: string) => {
-      const { t: translate } = canvasActionStateRef.current;
-      Modal.confirm({
-        title: translate('dashboard.deleteEntireGroup'),
-        content: translate('dashboard.deleteEntireGroupConfirm'),
-        okText: translate('common.confirm'),
-        cancelText: translate('common.cancel'),
-        centered: true,
-        onOk: async () => {
-          const {
-            layout: currentLayout,
-            editingGroupId: currentEditingGroupId,
-          } = canvasActionStateRef.current;
-          removeLayoutItems(
-            new Set([groupId, ...getDashboardGroupWidgetIds(currentLayout, groupId)]),
-          );
-          setCollapsedGroups((previous) => {
-            if (!previous[groupId]) {
-              return previous;
-            }
-
-            const next = { ...previous };
-            delete next[groupId];
-            return next;
-          });
-
-          if (currentEditingGroupId === groupId) {
-            closeGroupNameModal();
-          }
+          setCollapsedGroups((previous) => clearCollapsedGroup(previous, groupId));
+          if (current.editingGroupId === groupId) closeGroupNameModal();
         },
       });
     }, [closeGroupNameModal, removeLayoutItems]);
+
+    const handleRemoveGroup = useCallback(
+      (id: string) => confirmGroupRemoval(id, 'ungroup'),
+      [confirmGroupRemoval],
+    );
+
+    const handleDeleteEntireGroup = useCallback(
+      (id: string) => confirmGroupRemoval(id, 'delete'),
+      [confirmGroupRemoval],
+    );
 
     const handleEdit = useCallback((id: string) => {
       const item = canvasActionStateRef.current.layout.find((i) => i.i === id);
@@ -1978,30 +1892,9 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
           return item;
         });
 
-        const nextDefinitions = buildFiltersFromLayout(nextLayout, definitions, editedWidgetId);
-        const syncedLayout = syncLayoutFilterBindings(
-          nextLayout,
-          nextDefinitions,
-        );
-        const nextFilterValues = syncFilterValuesWithDefinitions(
-          nextDefinitions,
-          filterValues,
-        );
-        const nextAppliedValues = syncFilterValuesWithDefinitions(
-          nextDefinitions,
-          appliedFilterValues,
-        );
-
+        const change = prepareLayoutChange(nextLayout, editedWidgetId);
         recordUndoRef.current();
-        setLayout(syncedLayout);
-        void syncDashboardCanvasResources(syncedLayout).then((canvasDataSources) => {
-          if (canvasDataSources == null) return;
-          syncFilterStateAfterLayoutChange(
-            nextDefinitions,
-            nextFilterValues,
-            nextAppliedValues,
-          );
-        });
+        commitLayoutChange(change, 'widget');
 
         // Only refresh the edited widget, not all widgets
         if (editedWidgetId) {
@@ -2061,48 +1954,12 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
     };
 
     const handleCopy = useCallback((id: string) => {
-      const {
-        layout: currentLayout,
-        isEditMode: currentIsEditMode,
-        shareMode: currentShareMode,
-        definitions: currentDefinitions,
-        filterValues: currentFilterValues,
-        appliedFilterValues: currentAppliedFilterValues,
-        buildFiltersFromLayout: buildFilters,
-        syncLayoutFilterBindings: syncBindings,
-        syncFilterValuesWithDefinitions: syncValues,
-        syncDashboardCanvasResources: syncResources,
-        syncFilterStateAfterLayoutChange: syncFilterState,
-      } = canvasActionStateRef.current;
-      if (!currentIsEditMode || currentShareMode) return;
-      const nextLayout = copyDashboardWidget(currentLayout, id, {
-        t: canvasActionStateRef.current.t,
-      });
-      if (nextLayout === currentLayout) return;
+      const current = canvasActionStateRef.current;
+      if (!current.isEditMode || current.shareMode) return;
+      const nextLayout = copyDashboardWidget(current.layout, id, { t: current.t });
+      if (nextLayout === current.layout) return;
       recordUndoRef.current();
-
-      const nextDefinitions = buildFilters(nextLayout, currentDefinitions);
-      const syncedLayout = syncBindings(
-        nextLayout,
-        nextDefinitions,
-      );
-      const nextFilterValues = syncValues(
-        nextDefinitions,
-        currentFilterValues,
-      );
-      const nextAppliedValues = syncValues(
-        nextDefinitions,
-        currentAppliedFilterValues,
-      );
-
-      setLayout(syncedLayout);
-      void syncResources(syncedLayout).then(() => {
-        syncFilterState(
-          nextDefinitions,
-          nextFilterValues,
-          nextAppliedValues,
-        );
-      });
+      current.commitLayoutChange(current.prepareLayoutChange(nextLayout), 'structure');
     }, []);
 
     const handleDelete = useCallback((id: string) => {
@@ -2116,13 +1973,13 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
         centered: true,
         onOk: async () => {
           try {
-            removeWidget(id);
+            removeLayoutItems(new Set([id]));
           } catch {
             console.error(translate('common.operateFailed'));
           }
         },
       });
-    }, [removeWidget]);
+    }, [removeLayoutItems]);
 
     const handleSplitWidget = useCallback((id: string) => {
       setLayout((current) => splitRecordedChart(current, id, () => recordUndoRef.current(), uuidv4));
