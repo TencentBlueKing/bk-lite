@@ -21,10 +21,10 @@ import { DeleteOutlined, QuestionCircleOutlined } from '@ant-design/icons';
 import useMonitorApi from '@/app/monitor/api';
 import useEventApi from '@/app/monitor/api/event';
 import useIntegrationApi from '@/app/monitor/api/integration';
-import { CardItem, ChannelItem } from '@/app/monitor/types/event';
+import { ChannelItem } from '@/app/monitor/types/event';
 import { UserItem } from '@/app/monitor/types';
 import { useCommon } from '@/app/monitor/context/common';
-import SelectCard from '../strategy/detail/selectCard';
+import ChannelSelect from '../channelSelect';
 import {
   ALERT_CENTER_NATS_METHOD,
   applyPushAlertCenterToNotice,
@@ -86,30 +86,6 @@ const defaultAssetPagination: BulkAssetPaginationState = {
   current: 1,
   pageSize: 8,
   total: 0
-};
-
-const getChannelIcon = (channelType: string): string => {
-  const iconMap: Record<string, string> = {
-    email: 'youjian',
-    enterprise_wechat_bot: 'qiwei2',
-    feishu_bot: 'feishu',
-    dingtalk_bot: 'dingding',
-    custom_webhook: 'webhook',
-    nats: 'dongzuo1'
-  };
-  return iconMap[channelType] || 'jiqiren3';
-};
-
-const getChannelTypeKey = (channelType: string): string => {
-  const keyMap: Record<string, string> = {
-    email: 'monitor.events.channelTypeEmail',
-    enterprise_wechat_bot: 'monitor.events.channelTypeWechatBot',
-    feishu_bot: 'monitor.events.channelTypeFeishuBot',
-    dingtalk_bot: 'monitor.events.channelTypeDingtalkBot',
-    custom_webhook: 'monitor.events.channelTypeCustomWebhook',
-    nats: 'monitor.events.channelTypeNats'
-  };
-  return keyMap[channelType] || '';
 };
 
 const getCollectionTemplateText = (asset: BulkAssetItem) => {
@@ -277,20 +253,6 @@ const BulkApplyModal: React.FC<BulkApplyModalProps> = ({
   const previewScopeFull = useMemo(
     () => selectedAssets.map((asset) => displayAssetName(asset)).filter(Boolean).join('、') || '--',
     [selectedAssets]
-  );
-
-  const channelCardData: CardItem[] = useMemo(
-    () =>
-      channelList.map((item) => ({
-        icon: getChannelIcon(item.channel_type),
-        title: item.name,
-        tag: getChannelTypeKey(item.channel_type)
-          ? t(getChannelTypeKey(item.channel_type))
-          : item.channel_type,
-        description: item.description,
-        value: item.id
-      })),
-    [channelList, t]
   );
 
   const loadNotificationOptions = async () => {
@@ -850,8 +812,8 @@ const BulkApplyModal: React.FC<BulkApplyModalProps> = ({
                               name="notice_type_ids"
                               rules={[{ required: true, message: t('monitor.events.selectNotificationChannel', '请选择通知渠道') }]}
                             >
-                              <SelectCard
-                                data={channelCardData}
+                              <ChannelSelect
+                                channels={channelList}
                                 onChange={handleChannelChange}
                                 cardWidth={180}
                                 showCheckbox

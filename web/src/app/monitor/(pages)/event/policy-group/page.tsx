@@ -33,7 +33,7 @@ import { MODULE_OBJECT_QUERY_PARAM, resolveMonitorObjectQueryId, resolveMonitorO
 import { buildMonitorObjectSidebarTree } from '@/app/monitor/utils/monitorObject';
 import assetStyle from '../strategy/index.module.scss';
 import ScanResultDrawer from '@/app/monitor/components/scanResultDrawer';
-import SelectCard from '../strategy/detail/selectCard';
+import ChannelSelect from '../channelSelect';
 import {
   readPolicyGroupFocus,
   stripPolicyGroupFocus,
@@ -140,15 +140,6 @@ const candidateLabel = (item: InstanceCandidate) => {
   return name;
 };
 
-const CHANNEL_ICON: Record<string, string> = {
-  email: 'youjian',
-  enterprise_wechat_bot: 'qiwei2',
-  feishu_bot: 'feishu',
-  dingtalk_bot: 'dingding',
-  custom_webhook: 'webhook',
-  nats: 'dongzuo1',
-};
-
 const NAME_COLUMN_WIDTH = 280;
 const COMPACT_COLUMN_WIDTH = 120;
 const ACTION_COLUMN_WIDTH = 260;
@@ -160,15 +151,6 @@ const noticeSnapshot = (
   userIds: string[],
   handlers: string[]
 ) => JSON.stringify({ enabled, typeIds, userIds, handlers });
-
-const CHANNEL_TYPE_KEY: Record<string, string> = {
-  email: 'monitor.events.channelTypeEmail',
-  enterprise_wechat_bot: 'monitor.events.channelTypeWechatBot',
-  feishu_bot: 'monitor.events.channelTypeFeishuBot',
-  dingtalk_bot: 'monitor.events.channelTypeDingtalkBot',
-  custom_webhook: 'monitor.events.channelTypeCustomWebhook',
-  nats: 'monitor.events.channelTypeNats',
-};
 
 const PolicyGroupPage: React.FC = () => {
   const { t } = useTranslation();
@@ -1580,14 +1562,8 @@ const PolicyGroupPage: React.FC = () => {
                       <div className="mb-4">
                         <div className="mb-1 font-medium text-[var(--color-text-2)]">通知方式</div>
                         {noticeChannels.length ? (
-                          <SelectCard
-                            data={noticeChannels.map((item) => ({
-                              icon: CHANNEL_ICON[item.channel_type] || 'jiqiren3',
-                              title: item.name,
-                              tag: CHANNEL_TYPE_KEY[item.channel_type] ? t(CHANNEL_TYPE_KEY[item.channel_type]) : item.channel_type,
-                              description: item.description,
-                              value: item.id,
-                            }))}
+                          <ChannelSelect
+                            channels={noticeChannels}
                             value={noticeTypeIds}
                             onChange={(ids) => setNoticeTypeIds(ids.map((item) => Number(item)))}
                           />

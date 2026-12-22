@@ -1,26 +1,37 @@
 import React from 'react';
 import { Checkbox, Tag } from 'antd';
 import Icon from '@/components/icon';
-import { CardItem, SelectCardProps } from '@/app/monitor/types/event';
+import { useTranslation } from '@/utils/i18n';
+import type { ChannelItem } from '@/app/monitor/types/event';
 
-const getColorWithOpacity = (cssVar: string, opacity: number): string => {
-  return `color-mix(in srgb, var(${cssVar}) ${opacity * 100}%, transparent)`;
+interface ChannelSelectProps {
+  channels: ChannelItem[];
+  value?: (string | number)[];
+  onChange?: (value: (string | number)[]) => void;
+  cardWidth?: number;
+  showCheckbox?: boolean;
+}
+
+const CHANNEL_TYPES: Record<string, { icon: string; label: string }> = {
+  email: { icon: 'youjian', label: 'monitor.events.channelTypeEmail' },
+  enterprise_wechat_bot: { icon: 'qiwei2', label: 'monitor.events.channelTypeWechatBot' },
+  feishu_bot: { icon: 'feishu', label: 'monitor.events.channelTypeFeishuBot' },
+  dingtalk_bot: { icon: 'dingding', label: 'monitor.events.channelTypeDingtalkBot' },
+  custom_webhook: { icon: 'webhook', label: 'monitor.events.channelTypeCustomWebhook' },
+  nats: { icon: 'dongzuo1', label: 'monitor.events.channelTypeNats' }
 };
 
-const SelectCard: React.FC<SelectCardProps> = ({
-  data = [],
+const ChannelSelect: React.FC<ChannelSelectProps> = ({
+  channels,
   value = [],
   onChange,
   cardWidth,
   showCheckbox = false
 }) => {
-  const handleCardClick = (item: CardItem) => {
-    const currentValue = value || [];
-    const exists = currentValue.includes(item.value);
-    const newValue = exists
-      ? currentValue.filter((v) => v !== item.value)
-      : [...currentValue, item.value];
-    onChange?.(newValue);
+  const { t } = useTranslation();
+  const selected = value || [];
+  const toggle = (id: number) => {
+    onChange?.(selected.includes(id) ? selected.filter((v) => v !== id) : [...selected, id]);
   };
 
   return (
@@ -33,16 +44,18 @@ const SelectCard: React.FC<SelectCardProps> = ({
           : {})
       }}
     >
-      {data.map((item, index) => {
-        const isSelected = (value || []).includes(item.value);
+      {channels.map((item, index) => {
+        const isSelected = selected.includes(item.id);
+        const type = CHANNEL_TYPES[item.channel_type];
+        const tag = type?.label ? t(type.label) : item.channel_type;
         return (
           <div
             key={index}
-            onClick={() => handleCardClick(item)}
+            onClick={() => toggle(item.id)}
             style={{
               width: cardWidth ? `${cardWidth}px` : undefined,
               backgroundColor: isSelected
-                ? getColorWithOpacity('--color-primary', 0.04)
+                ? 'color-mix(in srgb, var(--color-primary) 4%, transparent)'
                 : undefined
             }}
             className={`relative bg-[var(--color-bg-1)] border-2 ${
@@ -58,23 +71,21 @@ const SelectCard: React.FC<SelectCardProps> = ({
               />
             ) : null}
             <div className={`flex gap-3 h-full ${showCheckbox ? 'pr-6' : ''}`}>
-              {item.icon && (
-                <Icon
-                  type={item.icon}
-                  className="text-2xl flex-shrink-0 mt-1"
-                />
-              )}
+              <Icon
+                type={type?.icon || 'jiqiren3'}
+                className="text-2xl flex-shrink-0 mt-1"
+              />
               <div className="flex-1 min-w-0 flex flex-col">
                 <h2
                   className="text-[14px] font-bold m-0 truncate"
-                  title={item.title}
+                  title={item.name}
                 >
-                  {item.title}
+                  {item.name}
                 </h2>
-                {item.tag && (
+                {tag && (
                   <div className="mt-1">
                     <Tag color="blue" className="text-[12px]">
-                      {item.tag}
+                      {tag}
                     </Tag>
                   </div>
                 )}
@@ -93,4 +104,4 @@ const SelectCard: React.FC<SelectCardProps> = ({
   );
 };
 
-export default SelectCard;
+export default ChannelSelect;
