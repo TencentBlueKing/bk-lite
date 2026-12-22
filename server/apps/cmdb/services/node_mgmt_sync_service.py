@@ -70,6 +70,17 @@ class NodeMgmtSyncError(RuntimeError):
         self.source_reported = source_reported
 
 
+# 旧区域任务的原始数据量从实际行重算。完整快照另外汇总各区域保留和丢弃的计数。
+_CHANGE_COUNTERS = (
+    "all", "add", "update", "delete", "association",
+    "add_error", "add_success", "update_error", "update_success",
+    "delete_error", "delete_success", "association_error", "association_success",
+)
+_RAW_COUNTERS = ("raw_total", "raw_host", "raw_process", "raw_dropped", "raw_retained")
+_DISPLAY_COUNTERS = _CHANGE_COUNTERS + _RAW_COUNTERS
+_DETAIL_BUCKETS = ("add", "update", "delete", "relation", "raw_data")
+
+
 class NodeMgmtSyncService:
     ACTIVE_SCOPE = "node_mgmt_sync"
     COLLECT_ACTIVE_SCOPE = "node_mgmt_collect"
@@ -160,39 +171,12 @@ class NodeMgmtSyncService:
 
     @staticmethod
     def _empty_display_message() -> dict[str, Any]:
-        return {
-            "all": 0,
-            "add": 0,
-            "update": 0,
-            "delete": 0,
-            "association": 0,
-            "add_error": 0,
-            "add_success": 0,
-            "update_error": 0,
-            "update_success": 0,
-            "delete_error": 0,
-            "delete_success": 0,
-            "association_error": 0,
-            "association_success": 0,
-            "raw_total": 0,
-            "raw_host": 0,
-            "raw_process": 0,
-            "raw_dropped": 0,
-            "raw_retained": 0,
-            "raw_truncated": False,
-            "message": "",
-        }
+        return {**dict.fromkeys(_DISPLAY_COUNTERS, 0), "raw_truncated": False, "message": ""}
 
     @staticmethod
     def _empty_display_detail() -> dict[str, Any]:
-        return {
-            "add": {"data": [], "count": 0},
-            "update": {"data": [], "count": 0},
-            "delete": {"data": [], "count": 0},
-            "relation": {"data": [], "count": 0},
-            "raw_data": {"data": [], "count": 0},
-            "todo": [],
-        }
+        buckets = {key: {"data": [], "count": 0} for key in _DETAIL_BUCKETS}
+        return {**buckets, "todo": []}
 
     @staticmethod
     def _safe_count(value: Any) -> int:
@@ -255,7 +239,7 @@ class NodeMgmtSyncService:
             message["message"] = str(present_collect_digest(summary).get("message") or "")
         if summary.get("last_time"):
             message["last_time"] = str(summary.get("last_time") or "")
-        for key in ("raw_total", "raw_host", "raw_process", "raw_dropped", "raw_retained"):
+        for key in _RAW_COUNTERS:
             message[key] = cls._safe_count(summary.get(key))
         message["raw_truncated"] = summary.get("raw_truncated") is True
         if summary.get("source_unchanged") is True:
@@ -350,9 +334,7 @@ class NodeMgmtSyncService:
     @classmethod
     def _has_display_data(cls, detail: dict[str, Any] | None) -> bool:
         detail = detail or {}
-        return any(cls._safe_count((detail.get(key) or {}).get("count")) for key in ("add", "update", "delete", "relation", "raw_data")) or bool(
-            detail.get("todo")
-        )
+        return any(cls._safe_count((detail.get(key) or {}).get("count")) for key in _DETAIL_BUCKETS) or bool(detail.get("todo"))
 
     @staticmethod
     def _merge_detail_bucket(target: dict[str, Any], bucket: dict[str, Any]) -> None:
@@ -2187,7 +2169,7 @@ class NodeMgmtSyncService:
             task_digest = collect_task.collect_digest if isinstance(collect_task.collect_digest, dict) else {}
             task_instances = collect_task.instances if isinstance(collect_task.instances, list) else []
 
-            for key in ("add", "update", "delete", "relation", "raw_data"):
+            for key in _DETAIL_BUCKETS:
                 bucket = task_info.get(key, {"data": [], "count": 0})
                 cls._merge_detail_bucket(detail[key], cls._normalize_detail_bucket(bucket))
 
@@ -2197,21 +2179,7 @@ class NodeMgmtSyncService:
                 if fallback_rows:
                     cls._merge_detail_bucket(detail["raw_data"], {"data": fallback_rows, "count": len(fallback_rows)})
 
-            for key in (
-                "all",
-                "add",
-                "update",
-                "delete",
-                "association",
-                "add_error",
-                "add_success",
-                "update_error",
-                "update_success",
-                "delete_error",
-                "delete_success",
-                "association_error",
-                "association_success",
-            ):
+            for key in _CHANGE_COUNTERS:
                 message[key] += cls._safe_count(task_digest.get(key))
             if task_digest.get("last_time"):
                 collect_times.append(task_digest["last_time"])
@@ -2270,34 +2238,6 @@ class NodeMgmtSyncService:
             "run": run,
         }
 
-    @classmethod
-    def _display_payload_from_collect_task(cls, task: CollectModels, source: str) -> dict[str, Any]:
-        message = cls._normalize_display_message(task.collect_digest if isinstance(task.collect_digest, dict) else {})
-        detail = cls._normalize_display_detail(task.info if isinstance(task.info, dict) else {})
-        # Legacy safety net for already-persisted tasks that predate raw_data backfilling.
-        if detail["raw_data"]["count"] == 0 and message.get("all"):
-            fallback_rows = cls._fallback_collect_raw_data(task)
-            detail["raw_data"] = {"data": fallback_rows, "count": len(fallback_rows)}
-        return {
-            "display_source": source,
-            "display_schema": "host_collect",
-            "message": message,
-            "summary": message,
-            "detail": detail,
-            "run": {
-                "id": task.id,
-                "task_id": cls.get_task().id,
-                "run_type": NodeMgmtSyncRun.RUN_TYPE_COLLECT,
-                "status": cls._collect_status_to_text(task.exec_status),
-                "started_at": cls._serialize_dt(task.exec_time),
-                "finished_at": cls._serialize_dt(task.updated_at),
-                "message": message,
-                "summary": message,
-                "detail": detail,
-                "error_message": (task.collect_digest or {}).get("message", "") if isinstance(task.collect_digest, dict) else "",
-            },
-        }
-
     @staticmethod
     def _collect_status_to_text(status: int | None) -> str:
         status_map = {
@@ -2347,23 +2287,6 @@ class NodeMgmtSyncService:
         return max(parsed_values).strftime("%Y-%m-%d %H:%M:%S%z")
 
     @classmethod
-    def _list_collect_items(cls) -> list[dict[str, Any]]:
-        items: list[dict[str, Any]] = []
-        for task in cls._list_region_collect_tasks():
-            info = task.info if isinstance(task.info, dict) else {}
-            for bucket in ("add", "update", "delete"):
-                bucket_data = (info.get(bucket) or {}).get("data", []) if isinstance(info.get(bucket), dict) else []
-                for item in bucket_data if isinstance(bucket_data, list) else []:
-                    if not isinstance(item, dict):
-                        continue
-                    payload = dict(item)
-                    payload.setdefault("model_id", "host")
-                    payload.setdefault("_status", cls._collect_status_to_text(task.exec_status))
-                    payload.setdefault("_error", "")
-                    items.append(payload)
-        return items
-
-    @classmethod
     def _display_payload_from_sync_run(cls, run: NodeMgmtSyncRun, source: str) -> dict[str, Any]:
         message = cls._normalize_display_message(run.summary_json or {})
         detail = cls._normalize_display_detail(run.detail_json or {})
@@ -2392,7 +2315,15 @@ class NodeMgmtSyncService:
     @classmethod
     def get_display_payload(cls) -> dict[str, Any]:
         task = cls.get_task()
-        if task.auto_collect_enabled:
+        payload = cls._select_display_payload(task)
+        payload["task"] = cls.serialize_task(task)
+        return payload
+
+    @classmethod
+    def _select_display_payload(cls, task: NodeMgmtSyncConfig) -> dict[str, Any]:
+        auto_collect = task.auto_collect_enabled
+        pending_collect = None
+        if auto_collect:
             latest_complete_run = (
                 NodeMgmtSyncRun.objects.filter(
                     task=task,
@@ -2405,46 +2336,26 @@ class NodeMgmtSyncService:
                 .first()
             )
             if latest_complete_run is not None:
-                payload = cls._display_payload_from_sync_run(
-                    latest_complete_run,
-                    cls.DISPLAY_SOURCE_COLLECT,
-                )
-                payload["task"] = cls.serialize_task(task)
-                return payload
-            collect_payload = cls._build_collect_display_payload(cls.DISPLAY_SOURCE_COLLECT)
-            collect_has_data = bool(collect_payload and cls._has_display_data(collect_payload.get("detail")))
-            collect_status = (collect_payload.get("run") or {}).get("status") if collect_payload else None
-            if collect_has_data and collect_status != "unexecuted":
-                payload = collect_payload
-                payload["task"] = cls.serialize_task(task)
-                return payload
-            latest_collect_run = cls.get_latest_run(NodeMgmtSyncRun.RUN_TYPE_COLLECT, task=task)
-            if latest_collect_run and (latest_collect_run.detail_json or latest_collect_run.summary_json):
-                payload = cls._display_payload_from_sync_run(latest_collect_run, cls.DISPLAY_SOURCE_COLLECT)
-                payload["task"] = cls.serialize_task(task)
-                return payload
-            latest_sync_run = cls.get_latest_run(NodeMgmtSyncRun.RUN_TYPE_SYNC, task=task)
-            if latest_sync_run:
-                payload = cls._display_payload_from_sync_run(latest_sync_run, cls.DISPLAY_SOURCE_SYNC_FALLBACK)
-                payload["task"] = cls.serialize_task(task)
-                return payload
-            if collect_has_data:
-                payload = collect_payload
-                payload["task"] = cls.serialize_task(task)
-                return payload
-            payload = cls._build_empty_display_payload(cls.DISPLAY_SOURCE_COLLECT)
-            payload["task"] = cls.serialize_task(task)
-            return payload
+                return cls._display_payload_from_sync_run(latest_complete_run, cls.DISPLAY_SOURCE_COLLECT)
 
-        latest_sync_run = cls.get_latest_run(NodeMgmtSyncRun.RUN_TYPE_SYNC, task=task)
-        if latest_sync_run:
-            payload = cls._display_payload_from_sync_run(latest_sync_run, cls.DISPLAY_SOURCE_SYNC)
-            payload["task"] = cls.serialize_task(task)
-            return payload
+            collect = cls._build_collect_display_payload(cls.DISPLAY_SOURCE_COLLECT)
+            if collect and cls._has_display_data(collect.get("detail")):
+                if (collect.get("run") or {}).get("status") != "unexecuted":
+                    return collect
+                # 未执行的区域任务也可能保存主机列表，仅在两类历史结果均不可用时展示。
+                pending_collect = collect
 
-        payload = cls._build_empty_display_payload(cls.DISPLAY_SOURCE_SYNC)
-        payload["task"] = cls.serialize_task(task)
-        return payload
+            latest_collect = cls.get_latest_run(NodeMgmtSyncRun.RUN_TYPE_COLLECT, task=task)
+            if latest_collect and (latest_collect.detail_json or latest_collect.summary_json):
+                return cls._display_payload_from_sync_run(latest_collect, cls.DISPLAY_SOURCE_COLLECT)
+
+        latest_sync = cls.get_latest_run(NodeMgmtSyncRun.RUN_TYPE_SYNC, task=task)
+        if latest_sync:
+            source = cls.DISPLAY_SOURCE_SYNC_FALLBACK if auto_collect else cls.DISPLAY_SOURCE_SYNC
+            return cls._display_payload_from_sync_run(latest_sync, source)
+        if pending_collect:
+            return pending_collect
+        return cls._build_empty_display_payload(cls.DISPLAY_SOURCE_COLLECT if auto_collect else cls.DISPLAY_SOURCE_SYNC)
 
     @classmethod
     def get_snapshot_rows(
@@ -2736,7 +2647,7 @@ class NodeMgmtSyncService:
                 detail["todo"].append({"operation": "relation", "error": f"RELATION_RECONCILE_FAILED: {type(relation_exc).__name__}"})
                 logger.error("[NodeMgmtSync] 关联对账调度失败, error_type=%s", type(relation_exc).__name__)
 
-        for key in ("add", "update", "delete", "relation", "raw_data"):
+        for key in _DETAIL_BUCKETS:
             detail[key]["count"] = len(detail[key]["data"])
         message["all"] = detail["raw_data"]["count"]
         message["delete_success"] = message["delete"]
@@ -3279,26 +3190,7 @@ class NodeMgmtSyncService:
         errors = []
         for snapshot in snapshots:
             summary = snapshot.summary_json if isinstance(snapshot.summary_json, dict) else {}
-            for key in (
-                "all",
-                "add",
-                "update",
-                "delete",
-                "association",
-                "add_error",
-                "add_success",
-                "update_error",
-                "update_success",
-                "delete_error",
-                "delete_success",
-                "association_error",
-                "association_success",
-                "raw_total",
-                "raw_host",
-                "raw_process",
-                "raw_dropped",
-                "raw_retained",
-            ):
+            for key in _DISPLAY_COUNTERS:
                 message[key] += cls._safe_count(summary.get(key))
             message["raw_truncated"] = message["raw_truncated"] or summary.get("raw_truncated") is True
             if summary.get("last_time"):
