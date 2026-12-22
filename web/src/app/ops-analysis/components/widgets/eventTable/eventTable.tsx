@@ -1,31 +1,21 @@
 import React, {
-  useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from 'react';
 import { Tooltip } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import type { DatasourceItem } from '@/app/ops-analysis/types/dataSource';
 import type {
-  ScreenRenderContext,
   TableColumnConfigItem,
-  ValueConfig,
 } from '@/app/ops-analysis/types/dashBoard';
 import { useTranslation } from '@/utils/i18n';
-import { fullscreenPopupContainer } from '@/utils/fullscreenPopupContainer';
-import CustomTable from '@/components/custom-table';
 import {
-  getOpsChartThemeByMode,
-  isScreenChartThemeMode,
-} from '@/app/ops-analysis/utils/chartTheme';
+  WidgetTableFrame,
+  type WidgetTableProps,
+  type WidgetTableRow,
+} from '../shared/tableFrame';
 import { EventTableDetail } from './eventTableDetail';
 import { useTableServerQuery } from '@/app/ops-analysis/utils/useTableServerQuery';
-import { useTableBodyScrollY } from '../shared/useTableBodyScrollY';
-import { rowScrollRead, watchTableAutoScroll } from '@/app/ops-analysis/utils/rowAutoScroll';
-import { getScreenWidgetScale } from '../shared/screenMetrics';
-import styles from '../comTable.module.scss';
 import WidgetState from '@/app/ops-analysis/components/widget-state';
 import { useInteractionSurface } from '@/app/ops-analysis/context/interactionSurface';
 import { InteractionActionCell, useWidgetDataLink } from '@/app/ops-analysis/components/interactionTitleIcon';
@@ -39,21 +29,7 @@ import {
 } from '@/app/ops-analysis/utils/interactionLink';
 const DEFAULT_CELL_MAX_WIDTH = 260;
 
-interface EventTableProps {
-  rawData: unknown;
-  loading?: boolean;
-  onReady?: (ready: boolean) => void;
-  config?: ValueConfig;
-  dataSource?: DatasourceItem;
-  screenRenderContext?: ScreenRenderContext;
-  onQueryChange?: (params: Record<string, any>) => void;
-}
-
-interface EventTableRow {
-  [key: string]: any;
-}
-
-const EventTable: React.FC<EventTableProps> = ({
+const EventTable: React.FC<WidgetTableProps> = ({
   rawData,
   loading = false,
   onReady,
@@ -68,68 +44,18 @@ const EventTable: React.FC<EventTableProps> = ({
   const dataLink = readWidgetInteraction(config);
   const dataLinkName = dataLink?.kind === 'data' ? dataLink.name : '';
   const [expandedRowKeys, setExpandedRowKeys] = useState<React.Key[]>([]);
-  const {
-    rows,
-    pagination,
-    isPaginated,
-    handleTableChange,
-  } = useTableServerQuery<EventTableRow>({
+  const query = useTableServerQuery<WidgetTableRow>({
     rawData,
     sourceParams: dataSource?.params,
     savedParams: config?.dataSourceParams,
     onQueryChange,
   });
-  const usesScreenTheme = isScreenChartThemeMode(config?.chartThemeMode);
-  const screenTableTheme = getOpsChartThemeByMode(config?.chartThemeMode);
-  const widgetScale = getScreenWidgetScale(screenRenderContext);
-  const screenTableStyle = useMemo(() => {
-    if (!usesScreenTheme) return undefined;
-
-    return {
-      '--ops-screen-table-bg': screenTableTheme.panelBg,
-      '--ops-screen-table-subtle-bg': screenTableTheme.panelSubtleBg,
-      '--ops-screen-table-border': screenTableTheme.panelBorderColor,
-      '--ops-screen-table-text': screenTableTheme.axisLabelColor,
-      '--ops-screen-table-heading': screenTableTheme.panelTitleColor,
-      '--ops-screen-table-muted': screenTableTheme.singleValueMetaColor,
-      '--ops-screen-table-accent': screenTableTheme.pieValueColor,
-      '--ops-screen-table-row-bg': screenTableTheme.panelBg,
-      '--ops-screen-table-row-alt-bg': screenTableTheme.panelSubtleBg,
-      '--ops-screen-table-row-hover-bg': screenTableTheme.legendHoverBg,
-      '--ops-screen-table-control-bg': screenTableTheme.panelBg,
-      '--ops-screen-table-scrollbar-thumb': screenTableTheme.axisPointerColor,
-      '--ops-screen-table-scrollbar-track': screenTableTheme.panelSubtleBg,
-      '--ops-screen-table-header-font-size': `${Math.round(14 * widgetScale)}px`,
-      '--ops-screen-table-body-font-size': `${Math.round(13 * widgetScale)}px`,
-      '--ops-screen-table-line-height': `${Math.round(20 * widgetScale)}px`,
-      '--ops-screen-table-cell-padding-y': `${Math.round(7 * widgetScale)}px`,
-      '--ops-screen-table-cell-padding-x': `${Math.round(10 * widgetScale)}px`,
-      '--ops-screen-table-pagination-font-size': `${Math.round(12 * widgetScale)}px`,
-      '--ops-screen-table-pagination-gap': `${Math.round(6 * widgetScale)}px`,
-      '--ops-screen-table-scrollbar-size': `${Math.round(8 * widgetScale)}px`,
-    } as React.CSSProperties;
-  }, [screenTableTheme, usesScreenTheme, widgetScale]);
-
-  const tableSlotNodeRef = useRef<HTMLDivElement | null>(null);
-  const { slotRef: setTableSlot, tableScrollY } = useTableBodyScrollY({
-    hasPagination: isPaginated,
-  });
-  const tableSlotRef = useCallback((node: HTMLDivElement | null) => {
-    tableSlotNodeRef.current = node;
-    setTableSlot(node);
-  }, [setTableSlot]);
+  const { rows } = query;
   const configuredColumns = useMemo<TableColumnConfigItem[]>(() => {
     return (config?.tableConfig?.columns || [])
       .filter((col) => col.visible)
       .sort((a, b) => a.order - b.order);
   }, [config?.tableConfig?.columns]);
-
-  useEffect(() => {
-    return watchTableAutoScroll(
-      tableSlotNodeRef.current,
-      () => rowScrollRead(config, screenRenderContext?.enabled === true),
-    );
-  }, [config, rows, screenRenderContext?.enabled, tableScrollY]);
 
   useEffect(() => {
     setExpandedRowKeys([]);
@@ -151,14 +77,14 @@ const EventTable: React.FC<EventTableProps> = ({
     });
   }, [configuredColumns, dataLink, surface, t]);
 
-  const columns = useMemo((): ColumnsType<EventTableRow> => {
+  const columns = useMemo((): ColumnsType<WidgetTableRow> => {
     return columnConfigs.map((col, columnIndex) => {
       const column: any = {
         title: col.title,
         dataIndex: col.key,
         key: col.key,
         ellipsis: { showTitle: false },
-        render: (text: any, record: EventTableRow) => {
+        render: (text: any, record: WidgetTableRow) => {
           if (col.columnType === 'actions') {
             return (
               <InteractionActionCell
@@ -195,67 +121,30 @@ const EventTable: React.FC<EventTableProps> = ({
     });
   }, [columnConfigs, dataLink, dataLinkName, openPoint, surface, t]);
 
-  if (!configuredColumns.length) {
-    return (
-      <WidgetState
-        description={t('dashboard.configureDisplayFieldsFirst')}
-      />
-    );
-  }
-
   return (
-    <div
-      className={`ops-analysis-event-table flex h-full min-h-0 flex-col pt-2 ${
-        usesScreenTheme ? styles.screenDarkRoot : ''
-      }`}
-      style={screenTableStyle}
-    >
-      <div
-        ref={tableSlotRef}
-        className={`${styles.opsTableScroll} flex-1 min-h-0 overflow-hidden ${
-          usesScreenTheme ? styles.screenDarkTableWrap : ''
-        }`}
-      >
-        <CustomTable
-          className={usesScreenTheme ? styles.screenDarkTable : undefined}
-          columns={columns}
-          dataSource={rows}
-          loading={loading}
-          rowKey={(record, index) =>
-            record.id || record.key || index?.toString() || '0'
-          }
-          size="small"
-          pagination={
-            isPaginated
-              ? {
-                current: pagination.current,
-                pageSize: pagination.pageSize,
-                total: pagination.total,
-                showSizeChanger: {
-                  getPopupContainer: fullscreenPopupContainer,
-                },
-                showQuickJumper: true,
-                showTotal: (total) =>
-                    `${t('common.total')} ${total} ${t('common.items')}`,
-              }
-              : false
-          }
-          onChange={isPaginated ? handleTableChange : undefined}
-          scroll={{
-            x: 'max-content',
-            y: tableScrollY,
-          }}
-          expandable={{
-            expandedRowKeys,
-            onExpandedRowsChange: (keys) => {
-              const latest = keys[keys.length - 1];
-              setExpandedRowKeys(latest ? [latest] : []);
-            },
-            expandedRowRender: (record) => <EventTableDetail record={record} />,
-          }}
-        />
-      </div>
-    </div>
+    <WidgetTableFrame
+      className="ops-analysis-event-table"
+      config={config}
+      screenRenderContext={screenRenderContext}
+      query={query}
+      rows={rows}
+      columns={columns}
+      loading={loading}
+      placeholder={!configuredColumns.length ? (
+        <WidgetState description={t('dashboard.configureDisplayFieldsFirst')} />
+      ) : undefined}
+      rowKey={(record, index) =>
+        record.id || record.key || index?.toString() || '0'
+      }
+      expandable={{
+        expandedRowKeys,
+        onExpandedRowsChange: (keys) => {
+          const latest = keys[keys.length - 1];
+          setExpandedRowKeys(latest ? [latest] : []);
+        },
+        expandedRowRender: (record) => <EventTableDetail record={record} />,
+      }}
+    />
   );
 };
 
