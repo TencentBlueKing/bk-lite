@@ -22,6 +22,7 @@ from apps.opspilot.models import BuildRecord, KnowledgePage, LLMModel, PageEvide
 from apps.opspilot.services.llm_context_budget import derive_llm_working_budget, window_tokens_for_model_id, working_budget_for_model
 from apps.opspilot.services.wiki.check_service import create_candidate
 from apps.opspilot.services.wiki.colloquial_alias_service import COLLOQUIAL_ALIAS_CONTRACT, ground_aliases, seed_aliases_from_tags
+from apps.opspilot.services.wiki.material_contacts import MaterialContacts
 from apps.opspilot.services.wiki.text_utils import split_text_by_estimated_tokens, split_text_for_llm
 from apps.opspilot.services.wiki.title_service import canonical_title as _canonical_title
 from apps.opspilot.services.wiki.wiki_budget_service import TokenEstimate, WikiBudgetExceeded, estimate_tokens
@@ -85,15 +86,6 @@ _TITLE_SCOPE_RULES = (
     "标题必须来自当前资料中的章节或对象名；" "现有页面清单只用于当前资料确实在讲同一对象时复用。" "不得套用现有页面清单中当前资料未出现的标题；" "若现有标题未在当前资料正文中出现，existing_page_id 必须为 null，并改用资料内章节名。\n"
 )
 _HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.+)$", re.MULTILINE)
-_CONTACT_LABEL_RE = re.compile(
-    r"(?P<label>联系人|联系电话|电话|手机|内线|分机|邮箱|E-?mail|Email)\s*[:：]?\s*"
-    r"(?P<value>.+?)"
-    r"(?=(?:\s{1,6}(?:联系人|联系电话|电话|手机|内线|分机|邮箱|E-?mail|Email)\s*[:：])|$)",
-    re.IGNORECASE,
-)
-_PHONE_RE = re.compile(r"(?<!\d)(?:\+?86[-\s]?)?1[3-9]\d{9}(?!\d)|(?<!\d)0\d{2,3}-?\d{7,8}(?!\d)")
-_CONTACT_SECTION_TITLE = "## 联系方式"
-_CONTACT_TARGET_HINTS = ("联系", "指引", "管理", "安全", "通讯", "值班", "热线")
 
 
 class BuildOutputInvalid(ValueError):
@@ -480,189 +472,16 @@ def _ground_page_aliases(page, *, extra_keep=None):
     return page
 
 
-def _normalize_contact_token(value):
-    return re.sub(r"\s+", "", str(value or "").strip().casefold())
-
-
-def _extract_contact_facts(source_text):
-    """从原文抽取联系方式类可核验事实（姓名/电话/内线等）。"""
-    text = str(source_text or "")
-    if not text.strip():
-        return []
-    facts = []
-    seen = set()
-
-    def add_fact(kind, value, *, line=""):
-        cleaned = str(value or "").strip().strip("。.;；,，")
-        if not cleaned:
-            return
-        key = (kind, _normalize_contact_token(cleaned))
-        if not key[1] or key in seen:
-            return
-        seen.add(key)
-        facts.append({"kind": kind, "value": cleaned, "line": (line or "").strip()})
-
-    for raw_line in text.splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
-        for match in _CONTACT_LABEL_RE.finditer(line):
-            label = (match.group("label") or "").casefold()
-            value = (match.group("value") or "").strip()
-            if "联系人" in label:
-                # 同行可能还有电话/内线，先取姓名片段
-                name = re.split(r"[；;|,，\s]{2,}|\s{2,}|联系电话|电话|内线|分机", value, maxsplit=1)[0].strip()
-                add_fact("name", name or value, line=line)
-            elif "内线" in label or "分机" in label:
-                add_fact("extension", value, line=line)
-            elif "邮箱" in label or "mail" in label:
-                add_fact("email", value, line=line)
-            else:
-                add_fact("phone", value, line=line)
-        for phone in _PHONE_RE.findall(line):
-            add_fact("phone", phone, line=line)
-        # 形如：联系人：张三  联系电话：0757-xxx   内线：3013
-        if "联系人" in line and ("电话" in line or "内线" in line or "分机" in line):
-            add_fact("line", line, line=line)
-    return facts
-
-
-def _contact_facts_missing(pages, facts):
-    bodies = "\n".join(str((page or {}).get("body") or "") for page in pages or [])
-    normalized_body = _normalize_contact_token(bodies)
-    missing = []
-    for fact in facts or []:
-        token = _normalize_contact_token(fact.get("value"))
-        if token and token not in normalized_body:
-            missing.append(fact)
-    return missing
-
-
-def _pick_contact_target_page(pages):
-    pages = [page for page in (pages or []) if isinstance(page, dict)]
-    if not pages:
-        return None
-    scored = []
-    for index, page in enumerate(pages):
-        title = str(page.get("title") or "")
-        body = str(page.get("body") or "")
-        page_type = str(page.get("page_type") or "")
-        score = 0
-        blob = f"{title}\n{body}"
-        for hint in _CONTACT_TARGET_HINTS:
-            if hint in blob:
-                score += 3
-        if page_type == "source":
-            score += 1
-        if page_type in {"concept", "entity"}:
-            score += 2
-        scored.append((score, index, page))
-    scored.sort(key=lambda item: (-item[0], item[1]))
-    return scored[0][2]
-
-
-def _format_contact_section(facts):
-    lines_by_key = []
-    seen_lines = set()
-    for fact in facts or []:
-        line = str(fact.get("line") or "").strip()
-        value = str(fact.get("value") or "").strip()
-        content = line or value
-        key = _normalize_contact_token(content)
-        if not content or key in seen_lines:
-            continue
-        seen_lines.add(key)
-        lines_by_key.append(f"- {content}")
-    if not lines_by_key:
-        return ""
-    return "\n".join([_CONTACT_SECTION_TITLE, "", *lines_by_key, ""])
-
-
-def _insert_contact_section(body, section):
-    """把联系方式小节插到正文靠前位置，避免仅出现在页末被检索摘录截断。"""
-    section = (section or "").strip()
-    if not section:
-        return body
-    text = str(body or "").rstrip()
-    if not text:
-        return section + "\n"
-    lines = text.splitlines()
-    if lines and lines[0].lstrip().startswith("#"):
-        rest = "\n".join(lines[1:]).lstrip("\n")
-        if rest:
-            return f"{lines[0]}\n\n{section}\n\n{rest}\n"
-        return f"{lines[0]}\n\n{section}\n"
-    return f"{section}\n\n{text}\n"
-
-
-def _append_contact_facts_to_page(page, missing_facts):
-    """把缺失联系方式幂等追加到单页正文。"""
-    section = _format_contact_section(missing_facts)
-    if not section:
-        return False
-    body = str(page.get("body") or "").rstrip()
-    if _CONTACT_SECTION_TITLE in body and all(
-        _normalize_contact_token(fact.get("value")) in _normalize_contact_token(body) for fact in missing_facts if fact.get("value")
-    ):
-        return False
-    if _CONTACT_SECTION_TITLE in body:
-        existing = _normalize_contact_token(body)
-        extra_lines = []
-        for fact in missing_facts:
-            content = str(fact.get("line") or fact.get("value") or "").strip()
-            token = _normalize_contact_token(content)
-            if content and token and token not in existing:
-                extra_lines.append(f"- {content}")
-        if not extra_lines:
-            return False
-        page["body"] = f"{body}\n" + "\n".join(extra_lines) + "\n"
-        return True
-    page["body"] = _insert_contact_section(body, section)
-    return True
-
-
 def ensure_contact_facts_preserved(source_text, pages):
-    """若生成页缺失原文联系方式，幂等追加到主题页与 source 页。
-
-    主题页可能因冲突进入待审批而不生效；source 页通常会直接入库，
-    因此两边都补，避免检索只能看到无联系方式的生效页。
-    """
-    page_list = [dict(page) for page in (pages or []) if isinstance(page, dict)]
-    facts = _extract_contact_facts(source_text)
-    if not facts or not page_list:
-        return page_list
-
-    targets = []
-    best = _pick_contact_target_page(page_list)
-    if best is not None:
-        targets.append(best)
-    for page in page_list:
-        if page.get("page_type") == "source" and page not in targets:
-            targets.append(page)
-    if not targets:
-        return page_list
-
-    for target in targets:
-        missing = _contact_facts_missing([target], facts)
-        if missing:
-            _append_contact_facts_to_page(target, missing)
-    return page_list
+    return MaterialContacts(source_text).preserve(pages)
 
 
 def prepare_page_data_with_contact_facts(source_text, page_data):
-    """入库/候选写入前，确保单页正文保留原文联系方式。
-
-    生成定稿阶段已做一次全量补漏；这里再按「即将写入的单页」补一次，
-    防止主题页进待审批后，唯一生效的 source 页仍然缺少联系方式。
-    """
-    page = dict(page_data or {})
-    return ensure_contact_facts_preserved(source_text, [page])[0]
+    return MaterialContacts(source_text).prepare(page_data)
 
 
 def published_pages_missing_contact_facts(source_text, pages):
-    """返回已准备写入的页面集合中，仍缺失的联系方式事实。"""
-    page_list = [dict(page) for page in (pages or []) if isinstance(page, dict)]
-    return _contact_facts_missing(page_list, _extract_contact_facts(source_text))
+    return MaterialContacts(source_text).missing_from(pages)
 
 
 def _knowledge_root_directory_key(structure_revision, page_type):
@@ -1477,63 +1296,50 @@ def _source_chunks_with_offsets(text):
     return result
 
 
-def _locator_score(chunk_text, page_data):
-    chunk = (chunk_text or "").lower()
-    if not chunk:
-        return 0
-    score = 0
-    title = (page_data.get("title") or "").strip().lower()
-    if title and title in chunk:
-        score += 50
-    for tag in page_data.get("tags", []) or []:
-        tag = (tag or "").strip().lower()
-        if tag and tag in chunk:
-            score += 10
-    body = page_data.get("body", "") or ""
-    for line in body.splitlines():
-        line = line.strip().lower()
-        if len(line) < 8:
-            continue
-        if line in chunk:
-            score += max(5, min(len(line), 80))
-            continue
-        for part in _locator_text_parts(line):
-            part = part.strip()
-            if len(part) >= 8 and part in chunk:
-                score += max(5, min(len(part), 40))
-    return score
+def _locator_parts(line):
+    for separator in ("。", ".", "，", ",", "；", ";", "：", ":", " ", "\t"):
+        line = line.replace(separator, "\n")
+    return [part.strip() for part in line.splitlines() if len(part.strip()) >= 8]
 
 
-def _locator_terms(page_data):
-    terms = []
+def _best_source_chunk(chunks, page_data):
+    """每页只拆一次匹配条件。评分按出现次数加权，摘录按原文词长稳定选取。"""
     title = (page_data.get("title") or "").strip()
-    if title:
-        terms.append(title)
-    terms.extend((tag or "").strip() for tag in page_data.get("tags", []) or [] if (tag or "").strip())
-    body = page_data.get("body", "") or ""
-    for line in body.splitlines():
-        line = line.strip()
+    tags = [(tag or "").strip() for tag in page_data.get("tags") or []]
+    terms = [term for term in (title, *tags) if term]
+    weighted = [(title.lower(), 50)] if title else []
+    weighted.extend((tag.lower(), 10) for tag in tags if tag)
+    lines = []
+    for raw_line in (page_data.get("body") or "").splitlines():
+        line = raw_line.strip()
         if len(line) >= 8:
             terms.append(line)
-        for part in _locator_text_parts(line):
-            part = part.strip()
-            if len(part) >= 8:
-                terms.append(part)
-    return list(dict.fromkeys(term for term in terms if term))
+            terms.extend(_locator_parts(line))
+        # 小写化可能改变 Unicode 长度，评分和摘录各自按原来的顺序判断长度。
+        lowered = line.lower()
+        if len(lowered) >= 8:
+            lines.append((lowered, _locator_parts(lowered)))
+
+    def score(item):
+        text = (item["text"] or "").lower()
+        points = sum(weight for token, weight in weighted if token in text)
+        for line, parts in lines:
+            if line in text:
+                points += min(len(line), 80)
+            else:
+                for part in parts:
+                    if part in text:
+                        points += min(len(part), 40)
+        return points, item["index"] == 0
+
+    return max(chunks, key=score), terms
 
 
-def _locator_text_parts(text):
-    normalized = text
-    for separator in ("。", ".", "，", ",", "；", ";", "：", ":", " ", "\t"):
-        normalized = normalized.replace(separator, "\n")
-    return normalized.splitlines()
-
-
-def _locator_snippet(chunk_text, page_data):
+def _locator_snippet(chunk_text, terms):
     chunk = chunk_text or ""
     lowered = chunk.lower()
     match_at = 0
-    for term in sorted(_locator_terms(page_data), key=len, reverse=True):
+    for term in sorted(dict.fromkeys(terms), key=len, reverse=True):
         pos = lowered.find(term.lower())
         if pos != -1:
             match_at = pos
@@ -1587,7 +1393,7 @@ def _source_locator_for_page(material, source_text, page_data, chunks=None):
     chunks = chunks if chunks is not None else _source_chunks_with_offsets(source_text)
     if not chunks:
         return ""
-    best = max(chunks, key=lambda item: (_locator_score(item["text"], page_data), item["index"] == 0))
+    best, terms = _best_source_chunk(chunks, page_data)
     locator = {
         "kind": "material_chunk",
         "material_version_id": material.current_version_id,
@@ -1596,7 +1402,7 @@ def _source_locator_for_page(material, source_text, page_data, chunks=None):
         "chunk_count": len(chunks),
         "start": best["start"],
         "end": best["end"],
-        "snippet": _locator_snippet(best["text"], page_data),
+        "snippet": _locator_snippet(best["text"], terms),
     }
     return json.dumps(locator, ensure_ascii=False)
 

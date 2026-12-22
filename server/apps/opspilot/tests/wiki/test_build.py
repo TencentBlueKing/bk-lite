@@ -1553,3 +1553,34 @@ def test_wiki_topic_promotion_and_empty_results_do_not_log_titles(caplog):
     assert "wiki_build_promoted_source_to_topic kb_id=18 count=1" in caplog.text
     assert "wiki_build_finalize_empty_pages kb_id=18 source_candidates=0" in caplog.text
     assert secret not in caplog.text
+
+
+def test_contact_target_ties_and_existing_section_preserve_input_pages():
+    from apps.opspilot.services.wiki import build_service
+
+    source = "邮箱: oncall@example.invalid"
+    topic = {"title": "值班", "body": "# 值班\n正文", "page_type": "concept"}
+    appendix = {"title": "其他", "body": "## 联系方式\n- 原有", "page_type": "source"}
+    pages = [topic, dict(topic), appendix]
+    first, second, last = build_service.ensure_contact_facts_preserved(source, pages)
+    assert first["body"].startswith("# 值班\n\n## 联系方式\n\n- 邮箱: oncall@example.invalid")
+    assert second == topic
+    assert last["body"] == "## 联系方式\n- 原有\n- 邮箱: oncall@example.invalid\n"
+    assert pages[0]["body"] == "# 值班\n正文"
+    assert appendix["body"] == "## 联系方式\n- 原有"
+
+
+def test_source_locator_preserves_duplicate_tag_weights_and_first_chunk_on_ties():
+    import json
+    from types import SimpleNamespace
+
+    from apps.opspilot.services.wiki import build_service
+
+    material = SimpleNamespace(current_version_id=None)
+    page = {"title": "topic", "tags": ["alpha"] * 5, "body": "a short"}
+    chunks = [{"index": 1, "text": "ALPHA", "start": 6, "end": 11}, {"index": 0, "text": "Topic", "start": 0, "end": 5}]
+    locator = json.loads(build_service._source_locator_for_page(material, "", page, chunks=chunks))
+    assert (locator["chunk_index"], locator["snippet"]) == (0, "Topic")
+    page["tags"].append("alpha")
+    locator = json.loads(build_service._source_locator_for_page(material, "", page, chunks=chunks))
+    assert (locator["chunk_index"], locator["snippet"]) == (1, "ALPHA")
