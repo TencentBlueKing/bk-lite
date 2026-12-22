@@ -1,3 +1,4 @@
+import { rawMetric } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 export const DOCKER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
@@ -8,30 +9,21 @@ export const DOCKER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   collectionStatusQuery: "count({instance_type='docker', collect_type='docker', __$labels__}) by (instance_id)",
   metaItems: ['Telegraf', 'docker'],
   metrics: [
-    {
-      name: 'docker_n_containers_running',
-      display_name: '运行容器数',
+    rawMetric('docker_n_containers_running', '运行容器数', {
       description: 'Docker 主机上当前处于运行状态的容器数量。',
       unit: 'counts',
-      query: 'docker_n_containers_running{__$labels__}',
       color: '#27c274'
-    },
-    {
-      name: 'docker_n_containers',
-      display_name: '总容器数',
+    }),
+    rawMetric('docker_n_containers', '总容器数', {
       description: 'Docker 主机上的容器总数量。',
       unit: 'counts',
-      query: 'docker_n_containers{__$labels__}',
       color: '#2f6bff'
-    },
-    {
-      name: 'docker_n_containers_stopped',
-      display_name: '停止容器数',
+    }),
+    rawMetric('docker_n_containers_stopped', '停止容器数', {
       description: 'Docker 主机上当前停止的容器数量。',
       unit: 'counts',
-      query: 'docker_n_containers_stopped{__$labels__}',
       color: '#ff8a1f'
-    },
+    }),
     {
       name: 'docker_stopped_pct',
       display_name: '停止容器占比',

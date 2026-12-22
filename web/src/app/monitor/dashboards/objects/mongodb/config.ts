@@ -1,57 +1,40 @@
+import { rawMetric, rateMetric } from '../common/metric-config';
 import { MongoMetricConfig, TrendLegendItem } from './types';
 
 export const MONGODB_COLLECTION_STATUS_QUERY =
   "count({instance_type='mongodb', collect_type='database', __$labels__}) by (instance_id)";
 
 export const DASHBOARD_METRICS: MongoMetricConfig[] = [
-  {
-    name: 'mongodb_uptime_ns',
-    display_name: '运行时长',
+  rawMetric('mongodb_uptime_ns', '运行时长', {
     description: 'MongoDB 实例自上次启动后的持续运行时间。',
     unit: 'ns',
-    query: 'mongodb_uptime_ns{__$labels__}',
     color: '#5b8ff9'
-  },
-  {
-    name: 'mongodb_connections_current',
-    display_name: '当前连接数',
+  }),
+  rawMetric('mongodb_connections_current', '当前连接数', {
     description: '当前活跃客户端连接数量。',
     unit: 'counts',
-    query: 'mongodb_connections_current{__$labels__}',
     color: '#2f6bff'
-  },
-  {
-    name: 'mongodb_connections_available',
-    display_name: '可用连接数',
+  }),
+  rawMetric('mongodb_connections_available', '可用连接数', {
     description: '当前仍可使用的连接槽位数量。',
     unit: 'counts',
-    query: 'mongodb_connections_available{__$labels__}',
     color: '#8a5cff'
-  },
-  {
-    name: 'mongodb_open_connections',
-    display_name: '打开连接数',
+  }),
+  rawMetric('mongodb_open_connections', '打开连接数', {
     description: '当前打开连接总数，包括活跃和空闲连接。',
     unit: 'counts',
-    query: 'mongodb_open_connections{__$labels__}',
     color: '#13c2c2'
-  },
-  {
-    name: 'mongodb_commands_rate',
-    display_name: '命令吞吐',
+  }),
+  rateMetric('mongodb_commands_rate', '命令吞吐', {
     description: 'MongoDB 每秒处理命令的速率。',
     unit: 'cps',
-    query: 'rate(mongodb_commands{__$labels__}[__$window__])',
     color: '#2f6bff'
-  },
-  {
-    name: 'mongodb_queries_rate',
-    display_name: '查询吞吐',
+  }),
+  rateMetric('mongodb_queries_rate', '查询吞吐', {
     description: 'MongoDB 每秒查询请求的速率。',
     unit: 'cps',
-    query: 'rate(mongodb_queries{__$labels__}[__$window__])',
     color: '#13c2c2'
-  },
+  }),
   {
     name: 'mongodb_write_ops_rate',
     display_name: '写入吞吐',
@@ -77,94 +60,61 @@ export const DASHBOARD_METRICS: MongoMetricConfig[] = [
     query: 'rate(mongodb_latency_commands{__$labels__}[__$window__])/clamp_min(rate(mongodb_latency_commands_count{__$labels__}[__$window__]), 1e-6) / 1e6',
     color: '#8a5cff'
   },
-  {
-    name: 'mongodb_page_faults_rate',
-    display_name: '缺页频率',
+  rateMetric('mongodb_page_faults_rate', '缺页频率', {
     description: '缺页中断的发生速率，通常反映内存压力或工作集不匹配。',
     unit: 'cps',
-    query: 'rate(mongodb_page_faults{__$labels__}[__$window__])',
     color: '#ff4d4f'
-  },
-  {
-    name: 'mongodb_active_reads',
-    display_name: '活跃读操作',
+  }),
+  rawMetric('mongodb_active_reads', '活跃读操作', {
     description: '当前正在执行的读操作数量。',
     unit: 'counts',
-    query: 'mongodb_active_reads{__$labels__}',
     color: '#2f6bff'
-  },
-  {
-    name: 'mongodb_active_writes',
-    display_name: '活跃写操作',
+  }),
+  rawMetric('mongodb_active_writes', '活跃写操作', {
     description: '当前正在执行的写操作数量。',
     unit: 'counts',
-    query: 'mongodb_active_writes{__$labels__}',
     color: '#27c274'
-  },
-  {
-    name: 'mongodb_queued_reads',
-    display_name: '排队读操作',
+  }),
+  rawMetric('mongodb_queued_reads', '排队读操作', {
     description: '当前等待执行的读操作数量。',
     unit: 'counts',
-    query: 'mongodb_queued_reads{__$labels__}',
     color: '#5b8ff9'
-  },
-  {
-    name: 'mongodb_queued_writes',
-    display_name: '排队写操作',
+  }),
+  rawMetric('mongodb_queued_writes', '排队写操作', {
     description: '当前等待执行的写操作数量。',
     unit: 'counts',
-    query: 'mongodb_queued_writes{__$labels__}',
     color: '#ff9f43'
-  },
-  {
-    name: 'mongodb_resident_megabytes',
-    display_name: '常驻内存',
+  }),
+  rawMetric('mongodb_resident_megabytes', '常驻内存', {
     description: 'MongoDB 进程实际驻留在物理内存中的大小。',
     unit: 'mebibytes',
-    query: 'mongodb_resident_megabytes{__$labels__}',
     color: '#2f6bff'
-  },
-  {
-    name: 'mongodb_vsize_megabytes',
-    display_name: '虚拟内存',
+  }),
+  rawMetric('mongodb_vsize_megabytes', '虚拟内存', {
     description: 'MongoDB 进程申请的虚拟内存空间大小。',
     unit: 'mebibytes',
-    query: 'mongodb_vsize_megabytes{__$labels__}',
     color: '#9aa9bf'
-  },
-  {
-    name: 'mongodb_tcmalloc_current_allocated_bytes',
-    display_name: '已分配内存',
+  }),
+  rawMetric('mongodb_tcmalloc_current_allocated_bytes', '已分配内存', {
     description: '当前由 tcmalloc 分配并仍在使用的内存。',
     unit: 'bytes',
-    query: 'mongodb_tcmalloc_current_allocated_bytes{__$labels__}',
     color: '#13c2c2'
-  },
-  {
-    name: 'mongodb_wtcache_current_bytes',
-    display_name: '缓存已用',
+  }),
+  rawMetric('mongodb_wtcache_current_bytes', '缓存已用', {
     description: 'WiredTiger 当前已占用的缓存大小。',
     unit: 'bytes',
-    query: 'mongodb_wtcache_current_bytes{__$labels__}',
     color: '#2f6bff'
-  },
-  {
-    name: 'mongodb_wtcache_max_bytes_configured',
-    display_name: '缓存上限',
+  }),
+  rawMetric('mongodb_wtcache_max_bytes_configured', '缓存上限', {
     description: 'WiredTiger 配置的缓存容量上限。',
     unit: 'bytes',
-    query: 'mongodb_wtcache_max_bytes_configured{__$labels__}',
     color: '#9aa9bf'
-  },
-  {
-    name: 'mongodb_wtcache_tracked_dirty_bytes',
-    display_name: '脏数据',
+  }),
+  rawMetric('mongodb_wtcache_tracked_dirty_bytes', '脏数据', {
     description: 'WiredTiger 缓存中已修改但尚未落盘的数据量。',
     unit: 'bytes',
-    query: 'mongodb_wtcache_tracked_dirty_bytes{__$labels__}',
     color: '#ff9f43'
-  },
+  }),
   {
     name: 'mongodb_wtcache_usage_ratio',
     display_name: '缓存使用率',
@@ -183,38 +133,26 @@ export const DASHBOARD_METRICS: MongoMetricConfig[] = [
       'clamp_max(100 * max by (instance_id) (mongodb_wtcache_tracked_dirty_bytes{__$labels__}) / on(instance_id) clamp_min(max by (instance_id) (mongodb_wtcache_current_bytes{__$labels__}), 1), 100)',
     color: '#ff9f43'
   },
-  {
-    name: 'mongodb_net_in_bytes_count_rate',
-    display_name: '网络入流量',
+  rateMetric('mongodb_net_in_bytes_count_rate', '网络入流量', {
     description: 'MongoDB 接收网络数据的速率。',
     unit: 'byteps',
-    query: 'rate(mongodb_net_in_bytes_count{__$labels__}[__$window__])',
     color: '#2f6bff'
-  },
-  {
-    name: 'mongodb_net_out_bytes_count_rate',
-    display_name: '网络出流量',
+  }),
+  rateMetric('mongodb_net_out_bytes_count_rate', '网络出流量', {
     description: 'MongoDB 返回网络数据的速率。',
     unit: 'byteps',
-    query: 'rate(mongodb_net_out_bytes_count{__$labels__}[__$window__])',
     color: '#27c274'
-  },
-  {
-    name: 'mongodb_cursor_timed_out_count',
-    display_name: '游标超时数',
+  }),
+  rawMetric('mongodb_cursor_timed_out_count', '游标超时数', {
     description: '累计游标超时数量，用于观察长查询或游标管理问题。',
     unit: 'counts',
-    query: 'mongodb_cursor_timed_out_count{__$labels__}',
     color: '#faad14'
-  },
-  {
-    name: 'mongodb_assert_user',
-    display_name: '用户断言',
+  }),
+  rawMetric('mongodb_assert_user', '用户断言', {
     description: '累计用户断言数量，用于发现应用逻辑或数据异常信号。',
     unit: 'counts',
-    query: 'mongodb_assert_user{__$labels__}',
     color: '#ff4d4f'
-  }
+  })
 ];
 
 export const DEFAULT_METRIC_COLORS = [

@@ -1,3 +1,4 @@
+import { rawMetric, rateMetric } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 /** MSSQL 监控高对比鲜活科技色板 */
@@ -20,14 +21,11 @@ export const MSSQL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   collectionStatusQuery: "count({instance_type='mssql', collect_type='database', __$labels__}) by (instance_id)",
   metaItems: ['Telegraf', 'database'],
   metrics: [
-    {
-      name: 'sqlserver_server_properties_uptime',
-      display_name: '运行时长',
+    rawMetric('sqlserver_server_properties_uptime', '运行时长', {
       description: 'SQL Server 实例自上次启动以来的持续运行时间。',
       unit: 's',
-      query: 'sqlserver_server_properties_uptime{__$labels__}',
       color: MSSQL_PALETTE.indigo
-    },
+    }),
     {
       name: 'sqlserver_cpu_sqlserver_process_cpu_avg',
       display_name: '进程 CPU 使用率',
@@ -76,14 +74,11 @@ export const MSSQL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       query: 'sum without (database) (rate(sqlserver_database_io_writes{__$labels__}[__$window__]))',
       color: MSSQL_PALETTE.emerald
     },
-    {
-      name: 'sqlserver_memory_clerks_size_kb',
-      display_name: '内存 Clerk 大小',
+    rawMetric('sqlserver_memory_clerks_size_kb', '内存 Clerk 大小', {
       description: 'SQL Server 内部内存 Clerk 分配大小。',
       unit: 'kibibytes',
-      query: 'sqlserver_memory_clerks_size_kb{__$labels__}',
       color: MSSQL_PALETTE.indigo
-    },
+    }),
     {
       name: 'sqlserver_performance_value_rate',
       display_name: '批量请求速率',
@@ -228,22 +223,16 @@ export const MSSQL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       query: 'rate(sqlserver_performance_value{counter="Lock Waits/sec", __$labels__}[__$window__])',
       color: MSSQL_PALETTE.orange
     },
-    {
-      name: 'sqlserver_schedulers_active_workers_count',
-      display_name: '活跃工作线程数',
+    rawMetric('sqlserver_schedulers_active_workers_count', '活跃工作线程数', {
       description: '调度器上当前执行任务的活跃工作线程数。',
       unit: 'counts',
-      query: 'sqlserver_schedulers_active_workers_count{__$labels__}',
       color: MSSQL_PALETTE.blue
-    },
-    {
-      name: 'sqlserver_schedulers_runnable_tasks_count',
-      display_name: '可运行任务数',
+    }),
+    rawMetric('sqlserver_schedulers_runnable_tasks_count', '可运行任务数', {
       description: '就绪等待 CPU 执行的任务数。',
       unit: 'counts',
-      query: 'sqlserver_schedulers_runnable_tasks_count{__$labels__}',
       color: MSSQL_PALETTE.amber
-    },
+    }),
     {
       name: 'sqlserver_waitstats_waiting_tasks_count',
       display_name: '等待任务发生率',
@@ -252,38 +241,26 @@ export const MSSQL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       query: 'rate(sqlserver_waitstats_waiting_tasks_count{__$labels__}[__$window__])',
       color: MSSQL_PALETTE.rose
     },
-    {
-      name: 'sqlserver_requests_cpu_time_ms_rate',
-      display_name: '请求 CPU 时间速率',
+    rateMetric('sqlserver_requests_cpu_time_ms_rate', '请求 CPU 时间速率', {
       description: '请求消耗 CPU 时间的速率（ms/s）。',
       unit: 'msps',
-      query: 'rate(sqlserver_requests_cpu_time_ms{__$labels__}[__$window__])',
       color: MSSQL_PALETTE.blue
-    },
-    {
-      name: 'sqlserver_requests_logical_reads_rate',
-      display_name: '请求逻辑读速率',
+    }),
+    rateMetric('sqlserver_requests_logical_reads_rate', '请求逻辑读速率', {
       description: '请求逻辑读操作速率。',
       unit: 'cps',
-      query: 'rate(sqlserver_requests_logical_reads{__$labels__}[__$window__])',
       color: MSSQL_PALETTE.cyan
-    },
-    {
-      name: 'sqlserver_requests_total_elapsed_time_ms_rate',
-      display_name: '请求总耗时速率',
+    }),
+    rateMetric('sqlserver_requests_total_elapsed_time_ms_rate', '请求总耗时速率', {
       description: '请求总执行时间速率（ms/s）。',
       unit: 'msps',
-      query: 'rate(sqlserver_requests_total_elapsed_time_ms{__$labels__}[__$window__])',
       color: MSSQL_PALETTE.indigo
-    },
-    {
-      name: 'sqlserver_requests_wait_time_ms_rate',
-      display_name: '请求等待时间速率',
+    }),
+    rateMetric('sqlserver_requests_wait_time_ms_rate', '请求等待时间速率', {
       description: '请求等待资源时间速率（ms/s）。',
       unit: 'msps',
-      query: 'rate(sqlserver_requests_wait_time_ms{__$labels__}[__$window__])',
       color: MSSQL_PALETTE.orange
-    },
+    }),
     {
       name: 'sqlserver_waitstats_resource_wait_ms',
       display_name: '资源等待速率',
@@ -292,22 +269,16 @@ export const MSSQL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       query: 'rate(sqlserver_waitstats_resource_wait_ms{__$labels__}[__$window__])',
       color: MSSQL_PALETTE.cyan
     },
-    {
-      name: 'sqlserver_waitstats_wait_time_ms_rate',
-      display_name: '等待时间速率',
+    rateMetric('sqlserver_waitstats_wait_time_ms_rate', '等待时间速率', {
       description: 'SQL Server 各类等待类型累计等待时间速率（ms/s）。',
       unit: 'msps',
-      query: 'rate(sqlserver_waitstats_wait_time_ms{__$labels__}[__$window__])',
       color: MSSQL_PALETTE.indigo
-    },
-    {
-      name: 'sqlserver_waitstats_signal_wait_time_ms_rate',
-      display_name: '信号等待速率',
+    }),
+    rateMetric('sqlserver_waitstats_signal_wait_time_ms_rate', '信号等待速率', {
       description: '等待 CPU 调度器的时间速率（ms/s）。',
       unit: 'msps',
-      query: 'rate(sqlserver_waitstats_signal_wait_time_ms{__$labels__}[__$window__])',
       color: MSSQL_PALETTE.orange
-    },
+    }),
     {
       name: 'sqlserver_volume_space_available_space_bytes',
       display_name: '卷可用空间',

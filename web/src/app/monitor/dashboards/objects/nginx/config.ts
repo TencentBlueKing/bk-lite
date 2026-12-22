@@ -1,3 +1,4 @@
+import { rawMetric, rateMetric } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 export const NGINX_DASHBOARD_CONFIG: SimpleDashboardConfig = {
@@ -8,62 +9,41 @@ export const NGINX_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   collectionStatusQuery: "count({instance_type='nginx', collect_type='middleware', __$labels__}) by (instance_id)",
   metaItems: ['Telegraf', 'middleware'],
   metrics: [
-    {
-      name: 'nginx_active',
-      display_name: '活跃连接数',
+    rawMetric('nginx_active', '活跃连接数', {
       description: '当前活跃的客户端连接数。',
       unit: 'counts',
-      query: 'nginx_active{__$labels__}',
       color: '#2f6bff'
-    },
-    {
-      name: 'nginx_reading',
-      display_name: '读取连接数',
+    }),
+    rawMetric('nginx_reading', '读取连接数', {
       description: '正在读取请求头的连接数。',
       unit: 'counts',
-      query: 'nginx_reading{__$labels__}',
       color: '#27c274'
-    },
-    {
-      name: 'nginx_writing',
-      display_name: '写入连接数',
+    }),
+    rawMetric('nginx_writing', '写入连接数', {
       description: '正在写入响应的连接数。',
       unit: 'counts',
-      query: 'nginx_writing{__$labels__}',
       color: '#ff8a1f'
-    },
-    {
-      name: 'nginx_waiting',
-      display_name: '等待连接数',
+    }),
+    rawMetric('nginx_waiting', '等待连接数', {
       description: '空闲等待请求的连接数。',
       unit: 'counts',
-      query: 'nginx_waiting{__$labels__}',
       color: '#8a5cff'
-    },
-    {
-      name: 'nginx_requests_rate',
-      display_name: '请求速率',
+    }),
+    rateMetric('nginx_requests_rate', '请求速率', {
       description: 'Nginx 处理请求的速率。',
       unit: 'cps',
-      query: 'rate(nginx_requests{__$labels__}[__$window__])',
       color: '#27c274'
-    },
-    {
-      name: 'nginx_accepts_rate',
-      display_name: '连接接受速率',
+    }),
+    rateMetric('nginx_accepts_rate', '连接接受速率', {
       description: 'Nginx 接受新连接的速率。',
       unit: 'cps',
-      query: 'rate(nginx_accepts{__$labels__}[__$window__])',
       color: '#13c2c2'
-    },
-    {
-      name: 'nginx_handled_rate',
-      display_name: '连接处理速率',
+    }),
+    rateMetric('nginx_handled_rate', '连接处理速率', {
       description: 'Nginx 处理连接的速率。',
       unit: 'cps',
-      query: 'rate(nginx_handled{__$labels__}[__$window__])',
       color: '#597ef7'
-    },
+    }),
     {
       name: 'nginx_busy_connection_ratio',
       display_name: '繁忙连接占比',

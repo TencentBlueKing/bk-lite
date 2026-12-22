@@ -1,3 +1,4 @@
+import { rawMetric, rateMetric } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 export const APACHE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
@@ -8,46 +9,31 @@ export const APACHE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   collectionStatusQuery: "count({instance_type='apache', collect_type='middleware', __$labels__}) by (instance_id)",
   metaItems: ['Telegraf', 'middleware'],
   metrics: [
-    {
-      name: 'apache_ServerUptimeSeconds',
-      display_name: '运行时长',
+    rawMetric('apache_ServerUptimeSeconds', '运行时长', {
       description: 'Apache 实例自上次启动后的持续运行时间(秒)。',
       unit: 's',
-      query: 'apache_ServerUptimeSeconds{__$labels__}',
       color: '#597ef7'
-    },
-    {
-      name: 'apache_ReqPerSec',
-      display_name: '请求处理速率',
+    }),
+    rawMetric('apache_ReqPerSec', '请求处理速率', {
       description: 'Apache 每秒处理请求数量。',
       unit: 'cps',
-      query: 'apache_ReqPerSec{__$labels__}',
       color: '#2f6bff'
-    },
-    {
-      name: 'apache_BytesPerSec',
-      display_name: '数据传输速率',
+    }),
+    rawMetric('apache_BytesPerSec', '数据传输速率', {
       description: 'Apache 每秒传输数据量。',
       unit: 'kibyteps',
-      query: 'apache_BytesPerSec{__$labels__}',
       color: '#13c2c2'
-    },
-    {
-      name: 'apache_BusyWorkers',
-      display_name: '忙碌 Worker',
+    }),
+    rawMetric('apache_BusyWorkers', '忙碌 Worker', {
       description: '当前正在处理请求的 Apache Worker 数量。',
       unit: 'counts',
-      query: 'apache_BusyWorkers{__$labels__}',
       color: '#ff8a1f'
-    },
-    {
-      name: 'apache_IdleWorkers',
-      display_name: '空闲 Worker',
+    }),
+    rawMetric('apache_IdleWorkers', '空闲 Worker', {
       description: '当前空闲可接收请求的 Apache Worker 数量。',
       unit: 'counts',
-      query: 'apache_IdleWorkers{__$labels__}',
       color: '#27c274'
-    },
+    }),
     {
       name: 'apache_worker_saturation_pct',
       display_name: 'Worker 饱和度',
@@ -56,94 +42,61 @@ export const APACHE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       query: '100 * (apache_BusyWorkers{__$labels__} / clamp_min(apache_BusyWorkers{__$labels__} + apache_IdleWorkers{__$labels__}, 1))',
       color: '#ff8a1f'
     },
-    {
-      name: 'apache_Load1',
-      display_name: '1 分钟负载',
+    rawMetric('apache_Load1', '1 分钟负载', {
       description: '系统 1 分钟平均负载。',
       unit: 'none',
-      query: 'apache_Load1{__$labels__}',
       color: '#2f6bff'
-    },
-    {
-      name: 'apache_Load5',
-      display_name: '5 分钟负载',
+    }),
+    rawMetric('apache_Load5', '5 分钟负载', {
       description: '系统 5 分钟平均负载。',
       unit: 'none',
-      query: 'apache_Load5{__$labels__}',
       color: '#13c2c2'
-    },
-    {
-      name: 'apache_Load15',
-      display_name: '15 分钟负载',
+    }),
+    rawMetric('apache_Load15', '15 分钟负载', {
       description: '系统 15 分钟平均负载。',
       unit: 'none',
-      query: 'apache_Load15{__$labels__}',
       color: '#9aa9bf'
-    },
-    {
-      name: 'apache_TotalAccesses_rate',
-      display_name: '请求变化速率',
+    }),
+    rateMetric('apache_TotalAccesses_rate', '请求变化速率', {
       description: 'Apache 总访问次数变化速率。',
       unit: 'cps',
-      query: 'rate(apache_TotalAccesses{__$labels__}[__$window__])',
       color: '#27c274'
-    },
-    {
-      name: 'apache_scboard_open',
-      display_name: 'Open 连接',
+    }),
+    rawMetric('apache_scboard_open', 'Open 连接', {
       description: 'Apache scoreboard 中 open 状态连接数量。',
       unit: 'counts',
-      query: 'apache_scboard_open{__$labels__}',
       color: '#9aa9bf'
-    },
-    {
-      name: 'apache_scboard_waiting',
-      display_name: 'Waiting 连接',
+    }),
+    rawMetric('apache_scboard_waiting', 'Waiting 连接', {
       description: 'Apache scoreboard 中 waiting 状态连接数量。',
       unit: 'counts',
-      query: 'apache_scboard_waiting{__$labels__}',
       color: '#27c274'
-    },
-    {
-      name: 'apache_scboard_reading',
-      display_name: 'Reading 连接',
+    }),
+    rawMetric('apache_scboard_reading', 'Reading 连接', {
       description: 'Apache scoreboard 中 reading 状态连接数量。',
       unit: 'counts',
-      query: 'apache_scboard_reading{__$labels__}',
       color: '#2f6bff'
-    },
-    {
-      name: 'apache_scboard_sending',
-      display_name: 'Sending 连接',
+    }),
+    rawMetric('apache_scboard_sending', 'Sending 连接', {
       description: 'Apache scoreboard 中 sending 状态连接数量。',
       unit: 'counts',
-      query: 'apache_scboard_sending{__$labels__}',
       color: '#d48806'
-    },
-    {
-      name: 'apache_scboard_open_rate',
-      display_name: 'Open 连接变化速率',
+    }),
+    rateMetric('apache_scboard_open_rate', 'Open 连接变化速率', {
       description: 'Apache scoreboard open 状态连接变化速率。',
       unit: 'cps',
-      query: 'rate(apache_scboard_open{__$labels__}[__$window__])',
       color: '#9aa9bf'
-    },
-    {
-      name: 'apache_CacheCurrentEntries',
-      display_name: '缓存当前条目',
+    }),
+    rawMetric('apache_CacheCurrentEntries', '缓存当前条目', {
       description: 'Apache 当前缓存条目数量。',
       unit: 'counts',
-      query: 'apache_CacheCurrentEntries{__$labels__}',
       color: '#2f6bff'
-    },
-    {
-      name: 'apache_ParentServerConfigGeneration',
-      display_name: '配置重载次数',
+    }),
+    rawMetric('apache_ParentServerConfigGeneration', '配置重载次数', {
       description: 'Apache 父进程配置重载次数，每次 reload 递增。突增通常对应变更事件或故障重启。',
       unit: 'counts',
-      query: 'apache_ParentServerConfigGeneration{__$labels__}',
       color: '#faad14'
-    }
+    })
   ],
   summaryCards: [
     {

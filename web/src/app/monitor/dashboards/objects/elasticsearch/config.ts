@@ -1,3 +1,4 @@
+import { rawMetric, rateMetric } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 /** Elasticsearch 监控高对比鲜活科技色板 */
@@ -19,30 +20,21 @@ export const ELASTICSEARCH_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   collectionStatusQuery: "count({instance_type='elasticsearch', collect_type='database', __$labels__}) by (instance_id)",
   metaItems: ['Telegraf', 'database'],
   metrics: [
-    {
-      name: 'elasticsearch_cluster_health_status_code',
-      display_name: '集群健康状态',
+    rawMetric('elasticsearch_cluster_health_status_code', '集群健康状态', {
       description: '集群健康状态编码，1 正常、2 警告、3 严重。',
       unit: 'counts',
-      query: 'elasticsearch_cluster_health_status_code{__$labels__}',
       color: ES_PALETTE.emerald
-    },
-    {
-      name: 'elasticsearch_cluster_health_active_primary_shards',
-      display_name: '活跃主分片数',
+    }),
+    rawMetric('elasticsearch_cluster_health_active_primary_shards', '活跃主分片数', {
       description: '集群中活跃主分片数量。',
       unit: 'counts',
-      query: 'elasticsearch_cluster_health_active_primary_shards{__$labels__}',
       color: ES_PALETTE.blue
-    },
-    {
-      name: 'elasticsearch_cluster_health_unassigned_shards',
-      display_name: '未分配分片数',
+    }),
+    rawMetric('elasticsearch_cluster_health_unassigned_shards', '未分配分片数', {
       description: '未分配分片数量，非零需排查。',
       unit: 'counts',
-      query: 'elasticsearch_cluster_health_unassigned_shards{__$labels__}',
       color: ES_PALETTE.rose
-    },
+    }),
     {
       name: 'elasticsearch_shard_assignment_ratio',
       display_name: '主分片分配率',
@@ -51,94 +43,61 @@ export const ELASTICSEARCH_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       query: '100 * elasticsearch_cluster_health_active_primary_shards{__$labels__} / clamp_min(elasticsearch_cluster_health_active_primary_shards{__$labels__} + elasticsearch_cluster_health_unassigned_shards{__$labels__}, 1)',
       color: ES_PALETTE.blue
     },
-    {
-      name: 'elasticsearch_jvm_mem_heap_used_percent',
-      display_name: 'JVM 堆内存使用率',
+    rawMetric('elasticsearch_jvm_mem_heap_used_percent', 'JVM 堆内存使用率', {
       description: 'JVM 堆内存使用百分比。',
       unit: 'percent',
-      query: 'elasticsearch_jvm_mem_heap_used_percent{__$labels__}',
       color: ES_PALETTE.blue
-    },
-    {
-      name: 'elasticsearch_jvm_gc_collectors_young_collection_time_in_millis_rate',
-      display_name: '新生代 GC 耗时速率',
+    }),
+    rateMetric('elasticsearch_jvm_gc_collectors_young_collection_time_in_millis_rate', '新生代 GC 耗时速率', {
       description: '新生代 GC 每秒累计耗时（ms/s）；升高表示 GC 占用墙钟时间增多。',
       unit: 'ms',
-      query: 'rate(elasticsearch_jvm_gc_collectors_young_collection_time_in_millis{__$labels__}[__$window__])',
       color: ES_PALETTE.orange
-    },
-    {
-      name: 'elasticsearch_fs_data_0_available_in_bytes',
-      display_name: '节点可用磁盘空间',
+    }),
+    rawMetric('elasticsearch_fs_data_0_available_in_bytes', '节点可用磁盘空间', {
       description: '节点数据目录可用磁盘空间。',
       unit: 'bytes',
-      query: 'elasticsearch_fs_data_0_available_in_bytes{__$labels__}',
       color: ES_PALETTE.cyan
-    },
-    {
-      name: 'elasticsearch_process_cpu_percent',
-      display_name: '进程 CPU 使用率',
+    }),
+    rawMetric('elasticsearch_process_cpu_percent', '进程 CPU 使用率', {
       description: 'Elasticsearch 进程 CPU 使用率。',
       unit: 'percent',
-      query: 'elasticsearch_process_cpu_percent{__$labels__}',
       color: ES_PALETTE.orange
-    },
-    {
-      name: 'elasticsearch_process_open_file_descriptors',
-      display_name: '打开文件描述符数',
+    }),
+    rawMetric('elasticsearch_process_open_file_descriptors', '打开文件描述符数', {
       description: '进程已打开文件描述符数量。',
       unit: 'counts',
-      query: 'elasticsearch_process_open_file_descriptors{__$labels__}',
       color: ES_PALETTE.indigo
-    },
-    {
-      name: 'elasticsearch_breakers_fielddata_tripped_rate',
-      display_name: 'Fielddata 熔断速率',
+    }),
+    rateMetric('elasticsearch_breakers_fielddata_tripped_rate', 'Fielddata 熔断速率', {
       description: 'Fielddata 熔断触发速率。',
       unit: 'cps',
-      query: 'rate(elasticsearch_breakers_fielddata_tripped{__$labels__}[__$window__])',
       color: ES_PALETTE.rose
-    },
-    {
-      name: 'elasticsearch_breakers_request_tripped_rate',
-      display_name: '请求熔断速率',
+    }),
+    rateMetric('elasticsearch_breakers_request_tripped_rate', '请求熔断速率', {
       description: '请求级熔断触发速率。',
       unit: 'cps',
-      query: 'rate(elasticsearch_breakers_request_tripped{__$labels__}[__$window__])',
       color: ES_PALETTE.amber
-    },
-    {
-      name: 'elasticsearch_http_current_open',
-      display_name: 'HTTP 当前连接数',
+    }),
+    rawMetric('elasticsearch_http_current_open', 'HTTP 当前连接数', {
       description: 'HTTP 服务当前打开连接数。',
       unit: 'counts',
-      query: 'elasticsearch_http_current_open{__$labels__}',
       color: ES_PALETTE.indigo
-    },
-    {
-      name: 'elasticsearch_http_total_opened_rate',
-      display_name: 'HTTP 新建连接速率',
+    }),
+    rateMetric('elasticsearch_http_total_opened_rate', 'HTTP 新建连接速率', {
       description: 'HTTP 服务新建连接速率。',
       unit: 'cps',
-      query: 'rate(elasticsearch_http_total_opened{__$labels__}[__$window__])',
       color: ES_PALETTE.emerald
-    },
-    {
-      name: 'elasticsearch_thread_pool_write_queue',
-      display_name: '写线程池队列',
+    }),
+    rawMetric('elasticsearch_thread_pool_write_queue', '写线程池队列', {
       description: '写线程池待处理队列长度。',
       unit: 'counts',
-      query: 'elasticsearch_thread_pool_write_queue{__$labels__}',
       color: ES_PALETTE.blue
-    },
-    {
-      name: 'elasticsearch_thread_pool_search_queue',
-      display_name: '搜索线程池队列',
+    }),
+    rawMetric('elasticsearch_thread_pool_search_queue', '搜索线程池队列', {
       description: '搜索线程池待处理队列长度。',
       unit: 'counts',
-      query: 'elasticsearch_thread_pool_search_queue{__$labels__}',
       color: ES_PALETTE.orange
-    }
+    })
   ],
   summaryCards: [
     {

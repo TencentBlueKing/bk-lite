@@ -1,4 +1,14 @@
+import { rawMetric, rateMetric } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
+
+function queueMetric(...args: Parameters<typeof rawMetric>) {
+  const metric = rawMetric(...args);
+  return {
+    ...metric,
+    query: `sum by (queue, vhost) (${metric.query})`,
+    dimensions: [{ name: 'queue', description: '队列' }, { name: 'vhost', description: 'vhost' }]
+  };
+}
 
 const RABBITMQ_RUNNING_ENUM = {
   0: { label: '静止', color: '#ff4d4f' },
@@ -14,14 +24,11 @@ export const RABBITMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   metaItems: ['Telegraf', 'middleware'],
   metrics: [
     // ── KPI (phase 1) ──
-    {
-      name: 'rabbitmq_node_running',
-      display_name: '节点运行状态',
+    rawMetric('rabbitmq_node_running', '节点运行状态', {
       description: 'RabbitMQ 节点是否处于运行中状态。',
       unit: 'none',
-      query: 'rabbitmq_node_running{__$labels__}',
       color: '#27c274'
-    },
+    }),
     {
       name: 'rabbitmq_node_mem_used_pct',
       display_name: '内存使用率',
@@ -38,38 +45,26 @@ export const RABBITMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       query: '100 * (rabbitmq_overview_messages_unacked{__$labels__} / clamp_min(rabbitmq_overview_messages{__$labels__}, 1))',
       color: '#faad14'
     },
-    {
-      name: 'rabbitmq_overview_messages_ready',
-      display_name: 'Ready 消息',
+    rawMetric('rabbitmq_overview_messages_ready', 'Ready 消息', {
       description: '等待消费的 ready 消息数量，持续升高表示消费压力。',
       unit: 'counts',
-      query: 'rabbitmq_overview_messages_ready{__$labels__}',
       color: '#ff8a1f'
-    },
-    {
-      name: 'rabbitmq_overview_messages_published_rate',
-      display_name: '消息发布速率',
+    }),
+    rateMetric('rabbitmq_overview_messages_published_rate', '消息发布速率', {
       description: 'RabbitMQ 消息发布速率，反映生产侧写入压力。',
       unit: 'cps',
-      query: 'rate(rabbitmq_overview_messages_published{__$labels__}[__$window__])',
       color: '#27c274'
-    },
-    {
-      name: 'rabbitmq_overview_messages_delivered_rate',
-      display_name: '消息投递速率',
+    }),
+    rateMetric('rabbitmq_overview_messages_delivered_rate', '消息投递速率', {
       description: '消息投递速率。',
       unit: 'cps',
-      query: 'rate(rabbitmq_overview_messages_delivered{__$labels__}[__$window__])',
       color: '#13c2c2'
-    },
-    {
-      name: 'rabbitmq_overview_messages_acked_rate',
-      display_name: '消息确认速率',
+    }),
+    rateMetric('rabbitmq_overview_messages_acked_rate', '消息确认速率', {
       description: '消息确认速率。',
       unit: 'cps',
-      query: 'rate(rabbitmq_overview_messages_acked{__$labels__}[__$window__])',
       color: '#8a5cff'
-    },
+    }),
     // ── Diagnostics (phase 2) ──
     {
       name: 'rabbitmq_node_uptime',
@@ -79,22 +74,16 @@ export const RABBITMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       query: 'rabbitmq_node_uptime{__$labels__} / 1000',
       color: '#27c274'
     },
-    {
-      name: 'rabbitmq_node_mem_used',
-      display_name: '节点内存已用',
+    rawMetric('rabbitmq_node_mem_used', '节点内存已用', {
       description: 'RabbitMQ 节点当前内存使用量。',
       unit: 'bytes',
-      query: 'rabbitmq_node_mem_used{__$labels__}',
       color: '#8a5cff'
-    },
-    {
-      name: 'rabbitmq_node_mem_limit',
-      display_name: '节点内存上限',
+    }),
+    rawMetric('rabbitmq_node_mem_limit', '节点内存上限', {
       description: 'RabbitMQ 节点内存限制。',
       unit: 'bytes',
-      query: 'rabbitmq_node_mem_limit{__$labels__}',
       color: '#9aa9bf'
-    },
+    }),
     {
       name: 'rabbitmq_node_mem_free',
       display_name: '节点内存剩余',
@@ -103,138 +92,86 @@ export const RABBITMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       query: 'clamp_min(rabbitmq_node_mem_limit{__$labels__} - rabbitmq_node_mem_used{__$labels__}, 0)',
       color: '#e8f0fe'
     },
-    {
-      name: 'rabbitmq_node_disk_free',
-      display_name: '磁盘剩余空间',
+    rawMetric('rabbitmq_node_disk_free', '磁盘剩余空间', {
       description: 'RabbitMQ 节点磁盘剩余空间。',
       unit: 'bytes',
-      query: 'rabbitmq_node_disk_free{__$labels__}',
       color: '#27c274'
-    },
-    {
-      name: 'rabbitmq_overview_messages',
-      display_name: '总消息数',
+    }),
+    rawMetric('rabbitmq_overview_messages', '总消息数', {
       description: 'RabbitMQ 当前总消息数量。',
       unit: 'counts',
-      query: 'rabbitmq_overview_messages{__$labels__}',
       color: '#2f6bff'
-    },
-    {
-      name: 'rabbitmq_overview_messages_unacked',
-      display_name: '未确认消息',
+    }),
+    rawMetric('rabbitmq_overview_messages_unacked', '未确认消息', {
       description: '已投递但尚未确认的消息数量。',
       unit: 'counts',
-      query: 'rabbitmq_overview_messages_unacked{__$labels__}',
       color: '#faad14'
-    },
-    {
-      name: 'rabbitmq_overview_connections',
-      display_name: '连接数',
+    }),
+    rawMetric('rabbitmq_overview_connections', '连接数', {
       description: 'RabbitMQ 当前活跃客户端连接数。',
       unit: 'counts',
-      query: 'rabbitmq_overview_connections{__$labels__}',
       color: '#2f6bff'
-    },
-    {
-      name: 'rabbitmq_overview_channels',
-      display_name: '通道数',
+    }),
+    rawMetric('rabbitmq_overview_channels', '通道数', {
       description: 'RabbitMQ 当前打开通道数。',
       unit: 'counts',
-      query: 'rabbitmq_overview_channels{__$labels__}',
       color: '#13c2c2'
-    },
-    {
-      name: 'rabbitmq_overview_consumers',
-      display_name: '消费者数',
+    }),
+    rawMetric('rabbitmq_overview_consumers', '消费者数', {
       description: 'RabbitMQ 当前活跃消费者数量。',
       unit: 'counts',
-      query: 'rabbitmq_overview_consumers{__$labels__}',
       color: '#27c274'
-    },
-    {
-      name: 'rabbitmq_overview_queues',
-      display_name: '队列数',
+    }),
+    rawMetric('rabbitmq_overview_queues', '队列数', {
       description: 'RabbitMQ 当前定义队列数量。',
       unit: 'counts',
-      query: 'rabbitmq_overview_queues{__$labels__}',
       color: '#8a5cff'
-    },
-    {
-      name: 'rabbitmq_node_run_queue',
-      display_name: '运行队列',
+    }),
+    rawMetric('rabbitmq_node_run_queue', '运行队列', {
       description: 'Erlang 运行队列长度，反映节点 CPU 处理压力。',
       unit: 'counts',
-      query: 'rabbitmq_node_run_queue{__$labels__}',
       color: '#ff8a1f'
-    },
-    {
-      name: 'rabbitmq_node_mnesia_disk_tx_count_rate',
-      display_name: 'Mnesia 磁盘事务速率',
+    }),
+    rateMetric('rabbitmq_node_mnesia_disk_tx_count_rate', 'Mnesia 磁盘事务速率', {
       description: 'RabbitMQ Mnesia 数据库磁盘事务速率。',
       unit: 'cps',
-      query: 'rate(rabbitmq_node_mnesia_disk_tx_count{__$labels__}[__$window__])',
       color: '#13c2c2'
-    },
-    {
-      name: 'rabbitmq_node_fd_used',
-      display_name: '文件描述符使用数',
+    }),
+    rawMetric('rabbitmq_node_fd_used', '文件描述符使用数', {
       description: 'RabbitMQ 节点当前使用文件描述符数量。',
       unit: 'counts',
-      query: 'rabbitmq_node_fd_used{__$labels__}',
       color: '#2f6bff'
-    },
-    {
-      name: 'rabbitmq_node_sockets_used',
-      display_name: 'Socket 使用数',
+    }),
+    rawMetric('rabbitmq_node_sockets_used', 'Socket 使用数', {
       description: 'RabbitMQ 节点当前使用 Socket 数量。',
       unit: 'counts',
-      query: 'rabbitmq_node_sockets_used{__$labels__}',
       color: '#13c2c2'
-    },
-    {
-      name: 'rabbitmq_node_proc_used',
-      display_name: '进程使用数',
+    }),
+    rawMetric('rabbitmq_node_proc_used', '进程使用数', {
       description: 'RabbitMQ 节点当前 Erlang 进程使用数量。',
       unit: 'counts',
-      query: 'rabbitmq_node_proc_used{__$labels__}',
       color: '#8a5cff'
-    },
-    {
-      name: 'rabbitmq_queue_messages',
-      display_name: '队列深度',
+    }),
+    queueMetric('rabbitmq_queue_messages', '队列深度', {
       description: '按队列统计的消息总数。',
       unit: 'counts',
-      query: 'sum by (queue, vhost) (rabbitmq_queue_messages{__$labels__})',
-      color: '#2f6bff',
-      dimensions: [{ name: 'queue', description: '队列' }, { name: 'vhost', description: 'vhost' }]
-    },
-    {
-      name: 'rabbitmq_queue_messages_ready',
-      display_name: '队列就绪',
+      color: '#2f6bff'
+    }),
+    queueMetric('rabbitmq_queue_messages_ready', '队列就绪', {
       description: '按队列统计的就绪消息。',
       unit: 'counts',
-      query: 'sum by (queue, vhost) (rabbitmq_queue_messages_ready{__$labels__})',
-      color: '#ff8a1f',
-      dimensions: [{ name: 'queue', description: '队列' }, { name: 'vhost', description: 'vhost' }]
-    },
-    {
-      name: 'rabbitmq_queue_messages_unack',
-      display_name: '队列未确认',
+      color: '#ff8a1f'
+    }),
+    queueMetric('rabbitmq_queue_messages_unack', '队列未确认', {
       description: '按队列统计的未确认消息。',
       unit: 'counts',
-      query: 'sum by (queue, vhost) (rabbitmq_queue_messages_unack{__$labels__})',
-      color: '#faad14',
-      dimensions: [{ name: 'queue', description: '队列' }, { name: 'vhost', description: 'vhost' }]
-    },
-    {
-      name: 'rabbitmq_queue_consumers',
-      display_name: '队列消费者',
+      color: '#faad14'
+    }),
+    queueMetric('rabbitmq_queue_consumers', '队列消费者', {
       description: '按队列统计的消费者数。',
       unit: 'counts',
-      query: 'sum by (queue, vhost) (rabbitmq_queue_consumers{__$labels__})',
-      color: '#27c274',
-      dimensions: [{ name: 'queue', description: '队列' }, { name: 'vhost', description: 'vhost' }]
-    }
+      color: '#27c274'
+    })
   ],
   summaryCards: [
     {

@@ -1,3 +1,4 @@
+import { rawMetric, rateMetric } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 export const TOMCAT_DASHBOARD_CONFIG: SimpleDashboardConfig = {
@@ -9,150 +10,96 @@ export const TOMCAT_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   metaItems: ['Telegraf', 'middleware'],
   metrics: [
     // ── Raw metrics ──
-    {
-      name: 'tomcat_connector_request_count',
-      display_name: '请求处理总量',
+    rawMetric('tomcat_connector_request_count', '请求处理总量', {
       description: 'Tomcat Connector 累计处理请求数量。',
       unit: 'counts',
-      query: 'tomcat_connector_request_count{__$labels__}',
       color: '#2f6bff'
-    },
-    {
-      name: 'tomcat_connector_error_count',
-      display_name: '错误请求总量',
+    }),
+    rawMetric('tomcat_connector_error_count', '错误请求总量', {
       description: 'Tomcat Connector 累计错误请求数量。',
       unit: 'counts',
-      query: 'tomcat_connector_error_count{__$labels__}',
       color: '#ff4d4f'
-    },
-    {
-      name: 'tomcat_connector_bytes_received',
-      display_name: '接收字节总量',
+    }),
+    rawMetric('tomcat_connector_bytes_received', '接收字节总量', {
       description: 'Tomcat Connector 累计接收字节数。',
       unit: 'bytes',
-      query: 'tomcat_connector_bytes_received{__$labels__}',
       color: '#13c2c2'
-    },
-    {
-      name: 'tomcat_connector_bytes_sent',
-      display_name: '发送字节总量',
+    }),
+    rawMetric('tomcat_connector_bytes_sent', '发送字节总量', {
       description: 'Tomcat Connector 累计发送字节数。',
       unit: 'bytes',
-      query: 'tomcat_connector_bytes_sent{__$labels__}',
       color: '#27c274'
-    },
-    {
-      name: 'tomcat_connector_processing_time',
-      display_name: '累计处理耗时',
+    }),
+    rawMetric('tomcat_connector_processing_time', '累计处理耗时', {
       description: 'Tomcat Connector 累计请求处理耗时。',
       unit: 'ms',
-      query: 'tomcat_connector_processing_time{__$labels__}',
       color: '#8a5cff'
-    },
-    {
-      name: 'tomcat_connector_max_time',
-      display_name: '最大处理耗时',
+    }),
+    rawMetric('tomcat_connector_max_time', '最大处理耗时', {
       description: 'Tomcat Connector 单次请求最大处理耗时。',
       unit: 'ms',
-      query: 'tomcat_connector_max_time{__$labels__}',
       color: '#722ed1'
-    },
-    {
-      name: 'tomcat_connector_current_thread_count',
-      display_name: '当前线程数',
+    }),
+    rawMetric('tomcat_connector_current_thread_count', '当前线程数', {
       description: 'Tomcat Connector 当前线程数量。',
       unit: 'counts',
-      query: 'tomcat_connector_current_thread_count{__$labels__}',
       color: '#2f6bff'
-    },
-    {
-      name: 'tomcat_connector_current_threads_busy',
-      display_name: '忙碌线程数',
+    }),
+    rawMetric('tomcat_connector_current_threads_busy', '忙碌线程数', {
       description: 'Tomcat Connector 当前忙碌线程数量。',
       unit: 'counts',
-      query: 'tomcat_connector_current_threads_busy{__$labels__}',
       color: '#ff8a1f'
-    },
-    {
-      name: 'tomcat_connector_max_threads',
-      display_name: '最大线程数',
+    }),
+    rawMetric('tomcat_connector_max_threads', '最大线程数', {
       description: 'Tomcat Connector 最大线程数量。',
       unit: 'counts',
-      query: 'tomcat_connector_max_threads{__$labels__}',
       color: '#9aa9bf'
-    },
-    {
-      name: 'tomcat_jvm_memory_free',
-      display_name: 'JVM 空闲内存',
+    }),
+    rawMetric('tomcat_jvm_memory_free', 'JVM 空闲内存', {
       description: 'Tomcat JVM 当前空闲内存大小。',
       unit: 'bytes',
-      query: 'tomcat_jvm_memory_free{__$labels__}',
       color: '#27c274'
-    },
-    {
-      name: 'tomcat_jvm_memory_total',
-      display_name: 'JVM 已分配内存',
+    }),
+    rawMetric('tomcat_jvm_memory_total', 'JVM 已分配内存', {
       description: 'Tomcat JVM 当前已分配内存大小。',
       unit: 'bytes',
-      query: 'tomcat_jvm_memory_total{__$labels__}',
       color: '#2f6bff'
-    },
-    {
-      name: 'tomcat_jvm_memory_max',
-      display_name: 'JVM 最大内存',
+    }),
+    rawMetric('tomcat_jvm_memory_max', 'JVM 最大内存', {
       description: 'Tomcat JVM 最大可用内存。',
       unit: 'bytes',
-      query: 'tomcat_jvm_memory_max{__$labels__}',
       color: '#9aa9bf'
-    },
-    {
-      name: 'tomcat_jvm_memorypool_used',
-      display_name: 'MemoryPool 已用',
+    }),
+    rawMetric('tomcat_jvm_memorypool_used', 'MemoryPool 已用', {
       description: 'Tomcat JVM MemoryPool 已用内存。',
       unit: 'bytes',
-      query: 'tomcat_jvm_memorypool_used{__$labels__}',
       color: '#8a5cff'
-    },
-    {
-      name: 'tomcat_jvm_memorypool_committed',
-      display_name: 'MemoryPool 已提交',
+    }),
+    rawMetric('tomcat_jvm_memorypool_committed', 'MemoryPool 已提交', {
       description: 'Tomcat JVM MemoryPool 已提交内存。',
       unit: 'bytes',
-      query: 'tomcat_jvm_memorypool_committed{__$labels__}',
       color: '#2f6bff'
-    },
-    {
-      name: 'tomcat_jvm_memorypool_max',
-      display_name: 'MemoryPool 最大',
+    }),
+    rawMetric('tomcat_jvm_memorypool_max', 'MemoryPool 最大', {
       description: 'Tomcat JVM MemoryPool 最大内存。',
       unit: 'bytes',
-      query: 'tomcat_jvm_memorypool_max{__$labels__}',
       color: '#9aa9bf'
-    },
-    {
-      name: 'tomcat_connector_request_count_rate',
-      display_name: '请求处理速率',
+    }),
+    rateMetric('tomcat_connector_request_count_rate', '请求处理速率', {
       description: 'Tomcat Connector 请求处理速率。',
       unit: 'cps',
-      query: 'rate(tomcat_connector_request_count{__$labels__}[__$window__])',
       color: '#2f6bff'
-    },
-    {
-      name: 'tomcat_connector_error_count_rate',
-      display_name: '错误请求速率',
+    }),
+    rateMetric('tomcat_connector_error_count_rate', '错误请求速率', {
       description: 'Tomcat Connector 错误请求速率。',
       unit: 'cps',
-      query: 'rate(tomcat_connector_error_count{__$labels__}[__$window__])',
       color: '#ff4d4f'
-    },
-    {
-      name: 'tomcat_connector_bytes_sent_rate',
-      display_name: '数据发送速率',
+    }),
+    rateMetric('tomcat_connector_bytes_sent_rate', '数据发送速率', {
       description: 'Tomcat Connector 数据发送速率。',
       unit: 'byteps',
-      query: 'rate(tomcat_connector_bytes_sent{__$labels__}[__$window__])',
       color: '#27c274'
-    },
+    }),
     {
       name: 'tomcat_connector_current_thread_utilization',
       display_name: '线程池利用率',

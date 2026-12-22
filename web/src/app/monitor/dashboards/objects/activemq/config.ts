@@ -1,3 +1,4 @@
+import { rawMetric } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 export const ACTIVEMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
@@ -8,38 +9,26 @@ export const ACTIVEMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   collectionStatusQuery: "count({instance_type='activemq', collect_type='middleware', __$labels__}) by (instance_id)",
   metaItems: ['Telegraf', 'middleware', 'Topic'],
   metrics: [
-    {
-      name: 'activemq_topics_consumer_count',
-      display_name: 'Topic 消费者数',
+    rawMetric('activemq_topics_consumer_count', 'Topic 消费者数', {
       description: '当前 Topic 消费者连接数量，反映消息消费能力。',
       unit: 'counts',
-      query: 'activemq_topics_consumer_count{__$labels__}',
       color: '#2f6bff'
-    },
-    {
-      name: 'activemq_topics_dequeue_count',
-      display_name: 'Topic 出队总量',
+    }),
+    rawMetric('activemq_topics_dequeue_count', 'Topic 出队总量', {
       description: 'Topic 累计出队消息数量。',
       unit: 'counts',
-      query: 'activemq_topics_dequeue_count{__$labels__}',
       color: '#27c274'
-    },
-    {
-      name: 'activemq_topics_enqueue_count',
-      display_name: 'Topic 入队总量',
+    }),
+    rawMetric('activemq_topics_enqueue_count', 'Topic 入队总量', {
       description: 'Topic 累计入队消息数量。',
       unit: 'counts',
-      query: 'activemq_topics_enqueue_count{__$labels__}',
       color: '#2f6bff'
-    },
-    {
-      name: 'activemq_topics_size',
-      display_name: 'Topic 当前积压',
+    }),
+    rawMetric('activemq_topics_size', 'Topic 当前积压', {
       description: 'Topic 当前存储消息数量，反映积压状态。',
       unit: 'counts',
-      query: 'activemq_topics_size{__$labels__}',
       color: '#ff8a1f'
-    },
+    }),
     {
       name: 'activemq_topics_dequeue_rate',
       display_name: 'Topic 出队速率',
