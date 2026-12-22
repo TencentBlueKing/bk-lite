@@ -1,13 +1,13 @@
 """补丁目标 Excel 导入：按行校验和落库，不走手动创建接口。"""
 
-import ipaddress
-
 from django.db import transaction
 
 from apps.core.logger import patch_mgmt_logger as logger
 from apps.core.logger import safe_exception_info
 from apps.core.utils.module_scope import client_id_from_module
+from apps.core.utils.target_import_fields import TargetImportFields
 from apps.core.utils.target_import_scope import TargetImportScope
+from apps.core.utils.target_workbook import read_target_upload
 from apps.module_link.cloud_regions import cloud_region_ids_by_name
 from apps.patch_mgmt.constants import ConnectivityStatus, OSType, PatchTargetSource, SSHCredentialType, WinRMScheme
 from apps.patch_mgmt.models import PatchTarget
@@ -15,14 +15,11 @@ from apps.patch_mgmt.services.target_import_excel import (
     COL_ID,
     COL_IP,
     COL_NAME,
-    COL_ORG,
     COL_OS,
-    COL_PORT,
     COL_REGION,
     COL_SCHEME,
     COL_SSH_TYPE,
     COL_USER,
-    MAX_FILE_BYTES,
     TargetImportFileError,
     load_target_import_rows,
 )
@@ -43,31 +40,11 @@ def _column(header: str, message: str) -> TargetImportRowError:
     return TargetImportRowError(f"「{header}」{message}")
 
 
-def _positive_int(text: str):
-    if not text or not text.isdecimal():
-        return None
-    value = int(text)
-    return value if value > 0 else None
+_FIELDS = TargetImportFields(_column)
 
 
 def _targets_for_id(target_id):
     return list(PatchTarget.objects.filter(pk=target_id)[:2])
-
-
-def _optional_target_id(raw_id):
-    if not raw_id:
-        return None
-    target_id = _positive_int(raw_id)
-    if target_id is None:
-        raise _column(COL_ID, "目标编号必须是正整数")
-    return target_id
-
-
-def _require_name(name):
-    if not name:
-        raise _column(COL_NAME, "目标名称必填")
-    if len(name) > 128:
-        raise _column(COL_NAME, "目标名称最长 128 个字符")
 
 
 def _require_os(raw_os):
@@ -75,42 +52,6 @@ def _require_os(raw_os):
     if os_type is None:
         raise _column(COL_OS, "操作系统只能填写 Linux 或 Windows")
     return os_type
-
-
-def _require_ip(ip_text):
-    if not ip_text:
-        raise _column(COL_IP, "IP 必填")
-    try:
-        ipaddress.ip_address(ip_text)
-    except ValueError as exc:
-        raise _column(COL_IP, "IP 地址不合法") from exc
-
-
-def _one_organization(org_name, organizations, writable_org_ids):
-    matched = organizations.get(org_name) or []
-    if not matched:
-        raise _column(COL_ORG, f"找不到组织「{org_name}」")
-    distinct = list(dict.fromkeys(matched))
-    if len(distinct) != 1:
-        raise _column(COL_ORG, "组织名称不唯一")
-    org_id = distinct[0]
-    if writable_org_ids is not None and org_id not in writable_org_ids:
-        raise _column(COL_ORG, f"无权使用组织「{org_name}」")
-    return org_id
-
-
-def _require_organizations(raw_orgs, organizations, writable_org_ids):
-    if "，" in raw_orgs:
-        raise _column(COL_ORG, "所属组织请使用英文逗号分隔")
-    org_names = [part.strip() for part in raw_orgs.split(",")] if raw_orgs else []
-    if not org_names or any(not part for part in org_names):
-        raise _column(COL_ORG, "所属组织必填")
-    org_ids = []
-    for org_name in org_names:
-        org_id = _one_organization(org_name, organizations, writable_org_ids)
-        if org_id not in org_ids:
-            org_ids.append(org_id)
-    return org_ids
 
 
 def _require_region_name(cloud_region_name):
@@ -129,13 +70,6 @@ def _require_scheme(os_type, raw_scheme):
     if scheme is None:
         raise _column(COL_SCHEME, "协议只能填写 HTTP 或 HTTPS")
     return scheme
-
-
-def _require_port(raw_port):
-    port = _positive_int(raw_port)
-    if port is None or port > 65535:
-        raise _column(COL_PORT, "端口必须是 1 到 65535 的整数")
-    return port
 
 
 def _require_ssh_type(os_type, raw_ssh_type):
@@ -158,9 +92,10 @@ def _require_username(username):
         raise _column(COL_USER, "用户名最长 64 个字符")
 
 
-def _resolve_row(values, *, organizations, writable_org_ids):
+def _resolve_row(values, *, seen_ids, organizations, writable_org_ids):
+    target_id = _FIELDS.target_id(values[0], seen_ids)
     (
-        raw_id,
+        _,
         name,
         raw_os,
         cloud_region_name,
@@ -171,14 +106,15 @@ def _resolve_row(values, *, organizations, writable_org_ids):
         username,
         raw_ssh_type,
     ) = values
-    target_id = _optional_target_id(raw_id)
-    _require_name(name)
+    _FIELDS.require_name(name)
     os_type = _require_os(raw_os)
     _require_region_name(cloud_region_name)
-    _require_ip(ip_text)
-    org_ids = _require_organizations(raw_orgs, organizations, writable_org_ids)
+    if not ip_text:
+        raise _column(COL_IP, "IP 必填")
+    _FIELDS.require_ip(ip_text)
+    org_ids = _FIELDS.organization_ids(raw_orgs, organizations, writable_org_ids)
     scheme = _require_scheme(os_type, raw_scheme)
-    port = _require_port(raw_port)
+    port = _FIELDS.port(raw_port)
     _require_username(username)
     ssh_type = _require_ssh_type(os_type, raw_ssh_type)
     return {
@@ -300,15 +236,7 @@ def _region_id(name, regions):
 
 def import_target_workbook(upload, request, *, can_add: bool, can_edit: bool, assert_can_update):
     """导入一个 xlsx。文件级错误抛 TargetImportFileError；行级错误写入 failed。"""
-    if upload is None:
-        raise TargetImportFileError("请上传 xlsx 文件")
-    filename = str(getattr(upload, "name", "") or "")
-    if not filename.lower().endswith(".xlsx"):
-        raise TargetImportFileError("仅支持 .xlsx 文件")
-    size = getattr(upload, "size", None)
-    if isinstance(size, int) and size > MAX_FILE_BYTES:
-        raise TargetImportFileError("文件超过 5MB 上限，未导入任何数据")
-    content = upload.read()
+    content = read_target_upload(upload, TargetImportFileError)
     rows = load_target_import_rows(content)
 
     user = request.user
@@ -323,15 +251,7 @@ def import_target_workbook(upload, request, *, can_add: bool, can_edit: bool, as
     seen_ids = set()
     for row_number, values in rows:
         try:
-            raw_id = values[0]
-            if raw_id:
-                target_number = _positive_int(raw_id)
-                if target_number is None:
-                    raise _column(COL_ID, "目标编号必须是正整数")
-                if target_number in seen_ids:
-                    raise _column(COL_ID, "表格内目标编号重复")
-                seen_ids.add(target_number)
-            parsed = _resolve_row(values, organizations=organizations, writable_org_ids=writable_org_ids)
+            parsed = _resolve_row(values, seen_ids=seen_ids, organizations=organizations, writable_org_ids=writable_org_ids)
             parsed["cloud_region_id"] = _region_id(parsed["cloud_region_name"], regions)
             if parsed["id"] is None:
                 if not allow_add:

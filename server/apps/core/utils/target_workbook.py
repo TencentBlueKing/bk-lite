@@ -20,6 +20,18 @@ _FIRST_DATA_ROW = _HEADER_ROW + 1
 _LAST_DATA_ROW = _HEADER_ROW + MAX_DATA_ROWS
 
 
+def read_target_upload(upload, error: type[Exception]) -> bytes:
+    if upload is None:
+        raise error("请上传 xlsx 文件")
+    filename = str(getattr(upload, "name", "") or "")
+    if not filename.lower().endswith(".xlsx"):
+        raise error("仅支持 .xlsx 文件")
+    size = getattr(upload, "size", None)
+    if isinstance(size, int) and size > MAX_FILE_BYTES:
+        raise error("文件超过 5MB 上限，未导入任何数据")
+    return upload.read()
+
+
 def _save(workbook: Workbook) -> bytes:
     buffer = BytesIO()
     workbook.save(buffer)
