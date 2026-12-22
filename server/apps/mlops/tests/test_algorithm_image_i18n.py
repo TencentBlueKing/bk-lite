@@ -332,6 +332,7 @@ def test_serving_creation_and_update_response_messages_use_i18n():
     for module in (
         "anomaly_detection.py",
         "classification.py",
+        "model_serving.py",
         "log_clustering.py",
         "timeseries_predict.py",
         "image_classification.py",
@@ -349,6 +350,7 @@ def test_webhook_and_config_errors_do_not_passthrough_str_e():
         "timeseries_predict.py",
         "log_clustering.py",
         "classification.py",
+        "model_serving.py",
         "image_classification.py",
         "object_detection.py",
         "base.py",
@@ -362,27 +364,19 @@ def test_webhook_and_config_errors_do_not_passthrough_str_e():
 
 def test_mlflow_and_container_logs_use_stable_templates():
     views_dir = Path(__file__).resolve().parents[1] / "views"
-    secret = "smtp_pwd=super-secret-value"
-    template = "previous container removed, container_id=%s"
-    rendered = template % ("ctr-1",)
-    assert rendered == "previous container removed, container_id=ctr-1"
-    assert secret not in rendered
-    assert "%s" in template
-
     for module in (
         "classification.py",
         "timeseries_predict.py",
         "image_classification.py",
         "object_detection.py",
+        "log_clustering.py",
+        "model_serving.py",
     ):
         source = (views_dir / module).read_text(encoding="utf-8")
-        if module in {"classification.py", "timeseries_predict.py"}:
+        if module == "timeseries_predict.py":
             assert 'logger.error("MLFLOW_TRACKER_URL is not configured")' in source, module
-        assert secret not in source
-
-    clustering = (views_dir / "log_clustering.py").read_text(encoding="utf-8")
-    assert 'logger.warning("previous container removed, container_id=%s", container_id)' in clustering
-    assert "旧容器已删除" not in clustering
+        assert "smtp_pwd=super-secret-value" not in source
+        assert "旧容器已删除" not in source
 
 
 @pytest.mark.parametrize("suffix,prefix", [("image_classification", "ImageClassification"), ("object_detection", "ObjectDetection")])
@@ -411,3 +405,100 @@ def test_image_serving_missing_tracking_uri_logs_stable_event(monkeypatch, suffi
     assert record.getMessage() == f"event=mlops_serving_failed prefix={prefix} serving_id=17 failed_stage=tracking_uri error_type=MissingConfig"
     assert record.exc_info is None
     assert secret not in logging.Formatter().format(record)
+
+
+@pytest.mark.parametrize(
+    "suffix,prefix",
+    [
+        ("classification", "Classification"),
+        ("anomaly_detection", "AnomalyDetection"),
+        ("log_clustering", "LogClustering"),
+    ],
+)
+@pytest.mark.parametrize(
+    "action,permission,stage",
+    [
+        ("create", "Add", "create_container"),
+        ("update", "Edit", "restart"),
+        ("start", "Start", "start_container"),
+        ("create", "Add", "create_tracker"),
+        ("start", "Start", "start_tracker"),
+    ],
+)
+def test_model_lifecycle_logs_safe_failures_and_preserves_response(monkeypatch, suffix, prefix, action, permission, stage):
+    import logging
+    from importlib import import_module
+    from unittest.mock import Mock
+
+    from rest_framework.response import Response
+
+    from apps.mlops.views import model_serving
+
+    view = getattr(import_module(f"apps.mlops.views.{suffix}"), f"{prefix}ServingViewSet")()
+    request = SimpleNamespace(user=SimpleNamespace(locale="en", permission={"mlops": {f"{suffix}-{permission}"}}), data={"model_version": "2"})
+    instance = SimpleNamespace(
+        id=17,
+        is_builtin=False,
+        port=9000,
+        train_job=SimpleNamespace(id=4, algorithm="train"),
+        model_version="latest",
+        container_info={"state": "running"},
+        refresh_from_db=Mock(),
+        save=Mock(),
+    )
+    view.get_object = lambda: instance
+    view._resolve_model_uri = lambda obj: "model"
+    monkeypatch.setattr(view.queryset.model.objects, "get", Mock(return_value=instance))
+    monkeypatch.setattr(model_serving.BaseServingViewSet, "create", Mock(return_value=Response({"id": 17}, status=201)))
+    monkeypatch.setattr(model_serving.BaseServingViewSet, "update", Mock(return_value=Response({"id": 17})))
+
+    def tracker():
+        if stage.endswith("_tracker"):
+            if suffix == "anomaly_detection":
+                raise model_serving.ConfigurationError("PRIVATE_GUARD_SENTINEL")
+            return ""
+        return "PRIVATE_TRACKING_SENTINEL"
+
+    monkeypatch.setattr(model_serving, "get_mlflow_tracking_uri", tracker)
+    monkeypatch.setattr(model_serving, "get_image_by_prefix", lambda *_: "image")
+    failure = model_serving.WebhookError("PRIVATE_SERVE_SENTINEL")
+    serve = Mock(side_effect=failure)
+    remove = Mock(side_effect=model_serving.WebhookError("PRIVATE_REMOVE_SENTINEL"))
+    monkeypatch.setattr(model_serving.WebhookClient, "serve", serve)
+    monkeypatch.setattr(model_serving.WebhookClient, "remove", remove)
+    records = []
+    monkeypatch.setattr(model_serving.logger, "handle", records.append)
+
+    result = getattr(view, action)(request)
+
+    assert "PRIVATE_" not in str(result.data)
+    assert all("PRIVATE_" not in logging.Formatter().format(record) for record in records)
+    (error,) = [record for record in records if record.levelno == logging.ERROR]
+    kind = "MissingConfig" if stage.endswith("_tracker") else "WebhookError"
+    assert error.msg == "event=mlops_serving_failed prefix=%s serving_id=%s failed_stage=%s error_type=%s"
+    assert error.args == (prefix, "17", stage, kind)
+    assert error.getMessage() == f"event=mlops_serving_failed prefix={prefix} serving_id=17 failed_stage={stage} error_type={kind}"
+    if stage.endswith("_tracker"):
+        serve.assert_not_called()
+        assert error.exc_info is None
+    else:
+        serve.assert_called_once()
+        assert error.exc_info[1] is not failure
+        assert error.exc_info[2] is failure.__traceback__ is not None
+    if action == "start" or (stage == "create_tracker" and suffix == "log_clustering"):
+        assert result.status_code == 500
+        assert result.data["error"]
+        instance.save.assert_not_called()
+    else:
+        assert result.status_code == (201 if action == "create" else 200)
+        assert result.data["container_info"]["status"] == "error"
+        instance.save.assert_called_once_with(update_fields=["container_info"])
+    if action == "update":
+        remove.assert_called_once_with(f"{prefix}_Serving_17")
+        (warning,) = [record for record in records if record.levelno == logging.WARNING]
+        assert warning.msg == "event=mlops_serving_remove_skipped prefix=%s serving_id=%s error_type=%s"
+        assert warning.args == (prefix, 17, "WebhookError")
+        assert warning.getMessage() == f"event=mlops_serving_remove_skipped prefix={prefix} serving_id=17 error_type=WebhookError"
+        assert warning.exc_info is None
+    else:
+        remove.assert_not_called()

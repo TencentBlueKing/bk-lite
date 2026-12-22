@@ -81,7 +81,11 @@ def _view_module(suffix):
 
 
 def _serving_config_module(suffix):
-    return _view_module("image_serving" if suffix in {"image_classification", "object_detection"} else suffix)
+    if suffix in {"image_classification", "object_detection"}:
+        return _view_module("image_serving")
+    if suffix in {"anomaly_detection", "classification", "log_clustering"}:
+        return _view_module("model_serving")
+    return _view_module(suffix)
 
 
 def _model(model_module, basename, kind):

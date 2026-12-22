@@ -32,14 +32,12 @@ from apps.mlops.serializers.log_clustering import (
     LogClusteringTrainDataSerializer,
     LogClusteringTrainJobSerializer,
 )
-from apps.mlops.services import get_image_by_prefix, get_mlflow_tracking_uri
 from apps.mlops.services.builtin_timeseries import builtin_predict_url, exclude_hidden_builtin
-from apps.mlops.utils.i18n import mlops_exception_message, mlops_message
-from apps.mlops.utils.webhook_client import WebhookClient, WebhookError
+from apps.mlops.utils.i18n import mlops_message
 from apps.mlops.views.algorithm_config import BaseAlgorithmConfigViewSet
 from apps.mlops.views.base import TeamModelViewSet, reject_builtin_mutation
 from apps.mlops.views.dataset import BaseDatasetReleaseViewSet, DatasetChildViewSet
-from apps.mlops.views.serving import BaseServingViewSet
+from apps.mlops.views.model_serving import BaseModelServingViewSet
 from apps.mlops.views.training import BaseBuiltinTrainJobViewSet
 from config.drf.pagination import CustomPageNumberPagination
 
@@ -410,7 +408,7 @@ def execute_log_clustering_predict(serving, data, config, message):
         )
 
 
-class LogClusteringServingViewSet(BaseServingViewSet):
+class LogClusteringServingViewSet(BaseModelServingViewSet):
     queryset = LogClusteringServing.objects.select_related("train_job", "train_job__dataset_version", "train_job__dataset_version__dataset").all()
     serializer_class = LogClusteringServingSerializer
     pagination_class = CustomPageNumberPagination
@@ -419,6 +417,11 @@ class LogClusteringServingViewSet(BaseServingViewSet):
     permission_key = "serving.log_clustering_serving"
 
     MLFLOW_PREFIX = "LogClustering"  # MLflow 命名前缀
+    builtin_guard = staticmethod(reject_builtin_mutation)
+    start_transport_errors = ()
+
+    def _missing_create_config(self, request, response, serving):
+        return Response({"error": mlops_message(request, "error.system_configuration_error")}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     def get_queryset(self):
         return exclude_hidden_builtin(super().get_queryset())
@@ -444,317 +447,16 @@ class LogClusteringServingViewSet(BaseServingViewSet):
 
     @HasPermission("log_clustering-Add")
     def create(self, request, *args, **kwargs):
-        """
-        创建 serving 服务并自动启动容器
-        """
-        # 创建 serving 记录
-        response = super().create(request, *args, **kwargs)
-        serving_id = response.data["id"]
-
-        try:
-            # 获取创建的 serving 对象
-            serving = LogClusteringServing.objects.get(id=serving_id)
-
-            # 获取 MLflow tracking URI
-            mlflow_tracking_uri = get_mlflow_tracking_uri()
-            if not mlflow_tracking_uri:
-                logger.error("MLflow tracking URI not configured")
-                return Response(
-                    {"error": mlops_message(request, "error.system_configuration_error")},
-                    status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                )
-
-            # 解析 model_uri
-            try:
-                model_uri = self._resolve_model_uri(serving)
-            except ValueError as e:
-                logger.error(f"解析 model URI 失败: {e}")
-                serving.container_info = {
-                    "status": "error",
-                    "message": mlops_exception_message(request, e),
-                }
-                serving.save(update_fields=["container_info"])
-                response.data["container_info"] = serving.container_info
-                response.data["message"] = mlops_message(request, "message.serving_created_start_failed", detail=mlops_exception_message(request, e))
-                return response
-
-            # 构建 serving ID
-            container_id = f"LogClustering_Serving_{serving.id}"
-
-            try:
-                # 动态获取训练镜像
-                train_image = get_image_by_prefix(self.MLFLOW_PREFIX, serving.train_job.algorithm)
-                logger.info(f"  Train Image: {train_image}")
-
-                # 调用 WebhookClient 启动服务
-                result = WebhookClient.serve(
-                    container_id,
-                    mlflow_tracking_uri,
-                    model_uri,
-                    port=serving.port,
-                    train_image=train_image,
-                )
-
-                # 启动成功，更新容器信息
-                serving.container_info = result
-                serving.port = int(result.get("port", 0)) if result.get("port") else serving.port
-                serving.save(update_fields=["container_info", "port"])
-
-                response.data["container_info"] = result
-                response.data["message"] = mlops_message(request, "message.serving_created_and_started")
-
-            except WebhookError as e:
-                error_msg = str(e)
-                logger.error(f"自动启动 serving 失败: {error_msg}")
-
-                # 处理容器已存在的情况
-                if e.code == "CONTAINER_ALREADY_EXISTS":
-                    try:
-                        result = WebhookClient.get_status([container_id])
-                        container_info = (
-                            result[0]
-                            if result
-                            else {
-                                "status": "error",
-                                "id": container_id,
-                                "message": mlops_message(request, "error.container_status_query_failed"),
-                            }
-                        )
-
-                        serving.container_info = container_info
-                        serving.save(update_fields=["container_info"])
-
-                        response.data["container_info"] = container_info
-                        response.data["message"] = mlops_message(request, "message.serving_created_existing_container_synced")
-                        response.data["warning"] = mlops_message(request, "message.container_already_exists_synced")
-                    except WebhookError:
-                        serving.container_info = {
-                            "status": "error",
-                            "message": mlops_message(request, "error.serving_container_sync_failed", detail=mlops_exception_message(request, e)),
-                        }
-                        serving.save(update_fields=["container_info"])
-                        response.data["container_info"] = serving.container_info
-                        response.data["message"] = mlops_message(request, "message.serving_created_start_failed_generic")
-                else:
-                    # 其他错误
-                    serving.container_info = {"status": "error", "message": mlops_exception_message(request, e)}
-                    serving.save(update_fields=["container_info"])
-                    response.data["container_info"] = serving.container_info
-                    response.data["message"] = mlops_message(
-                        request, "message.serving_created_start_failed", detail=mlops_exception_message(request, e)
-                    )
-
-        except Exception as e:
-            logger.error(f"自动启动 serving 异常: {str(e)}", exc_info=True)
-            response.data["message"] = mlops_message(request, "message.serving_created_start_exception", detail=mlops_exception_message(request, e))
-
-        return response
+        return super().create(request, *args, **kwargs)
 
     @HasPermission("log_clustering-Edit")
     def update(self, request, *args, **kwargs):
-        """
-        更新 serving 配置，自动检测并重启容器
-        """
-        instance = self.get_object()
-        if not (instance.is_builtin and set(request.data.keys()) == {"team"}):
-            denied = reject_builtin_mutation(request, instance)
-            if denied is not None:
-                return denied
-
-        # 保存旧值用于判断变更
-        old_port = instance.port
-        old_model_version = instance.model_version
-        old_train_job_id = instance.train_job.id
-
-        # 检测是否更新了影响容器的字段
-        model_version_changed = "model_version" in request.data and str(request.data["model_version"]) != str(old_model_version)
-        train_job_changed = "train_job" in request.data and int(request.data["train_job"]) != old_train_job_id
-        port_changed = "port" in request.data and request.data.get("port") != old_port
-
-        container_id = f"LogClustering_Serving_{instance.id}"
-
-        # 获取容器实际状态，防御性处理 container_info 为空的情况
-        container_info = instance.container_info or {}
-        container_state = container_info.get("state")
-        container_port = container_info.get("port")
-
-        # 更新数据库
-        response = super().update(request, *args, **kwargs)
-        instance.refresh_from_db()
-
-        # 只有容器在运行时才考虑重启
-        if container_state != "running":
-            return response
-
-        # 决策：是否需要重启
-        need_restart = False
-
-        if model_version_changed or train_job_changed:
-            need_restart = True
-        elif port_changed:
-            new_port = instance.port
-            if new_port is None and old_port is not None:
-                need_restart = False
-            elif new_port is not None and old_port is None:
-                need_restart = True
-            elif new_port is not None and old_port is not None:
-                if container_port and str(new_port) != str(container_port):
-                    need_restart = True
-
-        # 重启容器
-        if need_restart:
-            try:
-                logger.warning(f"配置变更需要重启，删除旧容器: {container_id}")
-                WebhookClient.remove(container_id)
-                logger.warning("previous container removed, container_id=%s", container_id)
-            except WebhookError as e:
-                logger.warning(f"删除旧容器失败（可能已不存在）: {e}")
-
-            try:
-                mlflow_tracking_uri = get_mlflow_tracking_uri()
-                if not mlflow_tracking_uri:
-                    raise ValueError("error.mlflow_tracker_url_not_configured")
-
-                model_uri = self._resolve_model_uri(instance)
-
-                # 动态获取训练镜像
-                train_image = get_image_by_prefix(self.MLFLOW_PREFIX, instance.train_job.algorithm)
-
-                result = WebhookClient.serve(
-                    container_id,
-                    mlflow_tracking_uri,
-                    model_uri,
-                    port=instance.port,
-                    train_image=train_image,
-                )
-
-                instance.container_info = result
-                instance.port = int(result.get("port", 0)) if result.get("port") else instance.port
-                instance.save(update_fields=["container_info", "port"])
-
-                response.data["container_info"] = result
-                response.data["message"] = mlops_message(request, "message.serving_updated_and_restarted")
-
-            except Exception as e:
-                logger.error(f"自动重启失败: {str(e)}", exc_info=True)
-
-                instance.container_info = {
-                    "status": "error",
-                    "message": mlops_message(request, "message.serving_updated_restart_failed", detail=mlops_exception_message(request, e)),
-                }
-                instance.save(update_fields=["container_info"])
-
-                response.data["container_info"] = instance.container_info
-                response.data["message"] = mlops_message(
-                    request, "message.serving_updated_restart_failed", detail=mlops_exception_message(request, e)
-                )
-                response.data["warning"] = mlops_message(request, "message.serving_restart_manually")
-
-        return response
+        return super().update(request, *args, **kwargs)
 
     @action(detail=True, methods=["post"], url_path="start")
     @HasPermission("log_clustering-Start")
     def start(self, request, *args, **kwargs):
-        """
-        启动 serving 服务
-        """
-        try:
-            serving = self.get_object()
-            denied = reject_builtin_mutation(request, serving)
-            if denied is not None:
-                return denied
-
-            mlflow_tracking_uri = get_mlflow_tracking_uri()
-            if not mlflow_tracking_uri:
-                return Response(
-                    {"error": mlops_message(request, "error.mlflow_tracker_url_not_configured")},
-                    status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                )
-
-            try:
-                model_uri = self._resolve_model_uri(serving)
-            except ValueError as e:
-                return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_400_BAD_REQUEST)
-
-            serving_id = f"LogClustering_Serving_{serving.id}"
-
-            try:
-                # 动态获取训练镜像
-                train_image = get_image_by_prefix(self.MLFLOW_PREFIX, serving.train_job.algorithm)
-
-                result = WebhookClient.serve(
-                    serving_id,
-                    mlflow_tracking_uri,
-                    model_uri,
-                    port=serving.port,
-                    train_image=train_image,
-                )
-
-                # 正常启动成功，更新容器信息
-                serving.container_info = result
-                serving.port = int(result.get("port", 0)) if result.get("port") else serving.port
-                serving.save(update_fields=["container_info", "port"])
-
-                return Response(
-                    {
-                        "message": mlops_message(request, "message.service_started"),
-                        "serving_id": serving_id,
-                        "container_info": result,
-                    }
-                )
-
-            except WebhookError as e:
-                error_msg = str(e)
-
-                if e.code == "CONTAINER_ALREADY_EXISTS":
-                    logger.warning(f"检测到容器已存在，同步容器信息: {serving_id}")
-                    try:
-                        result = WebhookClient.get_status([serving_id])
-                        container_info = (
-                            result[0]
-                            if result
-                            else {
-                                "status": "error",
-                                "id": serving_id,
-                                "message": mlops_message(request, "error.container_status_query_failed"),
-                            }
-                        )
-
-                        serving.container_info = container_info
-                        serving.save(update_fields=["container_info"])
-
-                        return Response(
-                            {
-                                "message": mlops_message(request, "message.container_already_exists_status_synced"),
-                                "container_info": container_info,
-                                "warning": mlops_message(request, "message.container_already_exists"),
-                            }
-                        )
-                    except WebhookError as sync_error:
-                        logger.error(f"同步容器状态失败: {sync_error}")
-                        return Response(
-                            {
-                                "error": mlops_message(
-                                    request,
-                                    "error.serving_container_sync_failed",
-                                    detail=mlops_exception_message(request, sync_error),
-                                )
-                            },
-                            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                        )
-                else:
-                    logger.error(f"启动 serving 失败: {error_msg}")
-                    return Response(
-                        {"error": mlops_exception_message(request, e)},
-                        status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    )
-
-        except Exception as e:
-            logger.error(f"启动 serving 服务失败: {str(e)}", exc_info=True)
-            return Response(
-                {"error": mlops_message(request, "error.serving_start_failed", detail=mlops_exception_message(request, e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        return super().start(request, *args, **kwargs)
 
     @action(detail=True, methods=["post"], url_path="stop")
     @HasPermission("log_clustering-Stop")
