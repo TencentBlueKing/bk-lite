@@ -61,6 +61,21 @@ def _prepare_file(uploaded_file):
         raise serializers.ValidationError({"file": str(exc)}) from exc
 
 
+def _store_prepared_package(save, patch, uploaded_file, prepared, declared_dotnet_version) -> Patch:
+    try:
+        save(
+            patch,
+            uploaded_file,
+            prepared=prepared,
+            declared_dotnet_version=declared_dotnet_version,
+        )
+    except WindowsPackageStorageError as exc:
+        raise ManualWindowsPatchStorageFailure(patch, str(exc)) from exc
+    except WindowsPackageError as exc:
+        raise PatchBusinessError(exc.code, exc.default, params=exc.params, field="file") from exc
+    return patch
+
+
 def create_manual_windows_patch(*, metadata, uploaded_file, context) -> Patch:
     """校验元数据和文件后创建补丁，成功返回已就绪记录。"""
     if uploaded_file is None:
@@ -74,18 +89,7 @@ def create_manual_windows_patch(*, metadata, uploaded_file, context) -> Patch:
     serializer = _validated_serializer(metadata=metadata, context=context)
     prepared = _prepare_file(uploaded_file)
     patch = serializer.save(pkg_status=PackageStatus.DOWNLOADING)
-    try:
-        store_windows_package(
-            patch,
-            uploaded_file,
-            prepared=prepared,
-            declared_dotnet_version=declared_dotnet_version,
-        )
-    except WindowsPackageStorageError as exc:
-        raise ManualWindowsPatchStorageFailure(patch, str(exc)) from exc
-    except WindowsPackageError as exc:
-        raise PatchBusinessError(exc.code, exc.default, params=exc.params, field="file") from exc
-    return patch
+    return _store_prepared_package(store_windows_package, patch, uploaded_file, prepared, declared_dotnet_version)
 
 
 def update_manual_windows_patch(
@@ -123,15 +127,4 @@ def update_manual_windows_patch(
     if uploaded_file is None:
         return patch
 
-    try:
-        replace_failed_windows_package(
-            patch,
-            uploaded_file,
-            prepared=prepared,
-            declared_dotnet_version=declared_dotnet_version,
-        )
-    except WindowsPackageStorageError as exc:
-        raise ManualWindowsPatchStorageFailure(patch, str(exc)) from exc
-    except WindowsPackageError as exc:
-        raise PatchBusinessError(exc.code, exc.default, params=exc.params, field="file") from exc
-    return patch
+    return _store_prepared_package(replace_failed_windows_package, patch, uploaded_file, prepared, declared_dotnet_version)
