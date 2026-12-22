@@ -204,7 +204,7 @@ def test_invoke_isolated_openai_roles_and_model_extras(monkeypatch):
 
     other = SimpleNamespace(type="assistant", content="prev")
     text = LLMClientFactory.invoke_isolated(
-        _request(model="Qwen2.5"),
+        _request(model="Qwen2.5", extra_config={}),
         [HumanMessage(content="q"), {"role": "user", "content": "dict"}, other],
     )
     assert text == "ok"
@@ -219,12 +219,12 @@ def test_invoke_isolated_openai_roles_and_model_extras(monkeypatch):
         "chat_template_kwargs": {"enable_thinking": False},
     }
 
-    LLMClientFactory.invoke_isolated(_request(model="deepseek-v3"), [HumanMessage(content="x")])
+    LLMClientFactory.invoke_isolated(_request(model="deepseek-v3", extra_config={}), [HumanMessage(content="x")])
     assert openai_cls.return_value.chat.completions.create.call_args.kwargs["extra_body"] == {
         "enable_thinking": False,
         "thinking": {"type": "disabled"},
     }
-    LLMClientFactory.invoke_isolated(_request(model="gemma-3"), [HumanMessage(content="x")])
+    LLMClientFactory.invoke_isolated(_request(model="gemma-3", extra_config={}), [HumanMessage(content="x")])
     assert openai_cls.return_value.chat.completions.create.call_args.kwargs["extra_body"]["chat_template_kwargs"] == {"enable_thinking": False}
 
 
@@ -289,3 +289,63 @@ def test_openai_client_reconnects_after_the_event_loop_closes():
         assert asyncio.run(fetch(second.root_async_client._client)) == 200
     finally:
         server.shutdown()
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_isolated_openai_only_retries_response_format_once(monkeypatch, streaming):
+    client = MagicMock()
+    monkeypatch.setattr(LLMClientFactory, "_create_isolated_openai_client", lambda request: client)
+    create = client.chat.completions.create
+    failure = RuntimeError("unsupported response_format")
+    create.side_effect = [RuntimeError("unsupported response_format"), failure]
+    request = _request(model="Qwen3", extra_config={"show_think": True, "response_format": {"type": "json_object"}})
+
+    with pytest.raises(RuntimeError) as caught:
+        if streaming:
+            list(LLMClientFactory.stream_isolated(request, []))
+        else:
+            LLMClientFactory.invoke_isolated(request, [])
+
+    assert caught.value is failure
+    first, second = [call.kwargs for call in create.call_args_list]
+    assert first == {**second, "response_format": {"type": "json_object"}}
+    assert ("stream" in second) is streaming
+    assert second["extra_body"]["enable_thinking"] is True
+
+
+@pytest.mark.parametrize("protocol", ["anthropic", "openai"])
+@pytest.mark.parametrize("cancel", [False, True])
+def test_isolated_stream_only_records_usage_after_completion(monkeypatch, protocol, cancel):
+    client = MagicMock()
+    monkeypatch.setattr(LLMClientFactory, f"_create_isolated_{protocol}_client", lambda request: client)
+    request = _request(protocol_type=protocol)
+    if protocol == "anthropic":
+        expected = {"input_tokens": 4, "output_tokens": 2}
+        manager = client.messages.stream.return_value
+        stream = manager.__enter__.return_value
+        stream.text_stream = ["answer", ""]
+        stream.get_final_message.return_value = SimpleNamespace(stop_reason="max_tokens", usage=SimpleNamespace(**expected))
+    else:
+        expected = {"prompt_tokens": 4, "completion_tokens": 2}
+        delta = SimpleNamespace(content="answer")
+        client.chat.completions.create.return_value = [
+            SimpleNamespace(choices=[SimpleNamespace(finish_reason="max_tokens", delta=delta)]),
+            SimpleNamespace(choices=[], usage=SimpleNamespace(**expected)),
+        ]
+
+    output = LLMClientFactory.stream_isolated(request, [HumanMessage(content="test")])
+    assert next(output) == "answer"
+    assert request.extra_config == {"show_think": True}
+    if cancel:
+        output.close()
+        assert request.extra_config == {"show_think": True}
+    else:
+        assert list(output) == []
+        assert request.extra_config == {
+            "show_think": True,
+            "_isolated_finish_reason": "max_tokens",
+            "_isolated_output_truncated": True,
+            "_isolated_usage": expected,
+        }
+    if protocol == "anthropic":
+        manager.__exit__.assert_called_once()
