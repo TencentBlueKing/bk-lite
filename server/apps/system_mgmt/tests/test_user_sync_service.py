@@ -141,7 +141,7 @@ def test_reconcile_deletes_stale_users_instead_of_disabling_them():
     with patch("apps.system_mgmt.services.user_sync_service.User.objects", UserManager(stale_users)), patch(
         "apps.system_mgmt.services.user_sync_service.Group.objects.filter", return_value=EmptyGroups()
     ), patch("apps.system_mgmt.services.user_sync_service.clear_users_permission_cache"), patch(
-        "apps.system_mgmt.services.user_sync_service._supports_user_sync_row_locks", return_value=False
+        "apps.system_mgmt.services.sync_run_lease.supports_row_locks", return_value=False
     ), patch(
         "apps.system_mgmt.services.user_sync_service.transaction.atomic"
     ) as atomic:
