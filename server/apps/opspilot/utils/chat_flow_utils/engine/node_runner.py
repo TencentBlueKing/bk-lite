@@ -140,6 +140,15 @@ class NodeRunnerMixin:
         # 合并结果
         return {"success": True, "current_node": node_result, "next_nodes": next_results}
 
+    def _node_input_value(self, input_key, input_data):
+        """意图路由时前一节点的输出只消费一次，其他情况优先使用全局变量。"""
+        previous = self.variable_manager.get_variable("intent_previous_output")
+        if previous is not None:
+            self.variable_manager.delete_variable("intent_previous_output")
+            return previous
+        value = self.variable_manager.get_variable(input_key)
+        return input_data.get(input_key, "") if value is None else value
+
     def _execute_single_node(self, node_id: str, input_data: Dict[str, Any]) -> Dict[str, Any]:
         """执行单个节点
 
@@ -172,23 +181,7 @@ class NodeRunnerMixin:
             input_key = node_config.get("inputParams", "last_message")
             output_key = node_config.get("outputParams", "last_message")
 
-            # 检查是否是意图分类节点的目标节点（从意图分类节点路由过来的节点）
-            # 如果前一个节点是意图分类节点，使用意图分类节点的前置节点输出
-            intent_previous_output = self.variable_manager.get_variable("intent_previous_output")
-            if intent_previous_output is not None:
-                # 当前节点是意图分类后的目标节点，使用保存的前置节点输出
-                input_value = intent_previous_output
-                # 清除标记，避免影响后续节点
-                self.variable_manager.delete_variable("intent_previous_output")
-            else:
-                # 从全局变量中获取输入值
-                input_value = self.variable_manager.get_variable(input_key)
-                if input_value is None:
-                    # 如果全局变量中没有找到，使用默认值
-                    input_value = input_data.get(input_key, "")
-
-            # 准备节点执行的输入数据
-            node_input_data = {input_key: input_value}
+            node_input_data = {input_key: self._node_input_value(input_key, input_data)}
             # 执行节点
             result = executor.execute(node_id, node, node_input_data)
 
@@ -213,20 +206,12 @@ class NodeRunnerMixin:
                     execution_time=context.end_time - context.start_time,
                 ).to_dict()
 
-            # 处理输出数据到全局变量
             if result and isinstance(result, dict):
-                # 获取节点的实际输出值
                 output_value = result.get(output_key)
-                if output_value is not None:
-                    # 更新全局变量
-                    if output_key == "last_message":
-                        # 特殊处理：condition、branch、intent节点的last_message不更新全局变量
-                        # 避免覆盖前置节点的输出
-                        if node_type not in ["condition", "branch", "intent"]:
-                            self.variable_manager.set_variable("last_message", output_value)
-                    else:
-                        # 非last_message的输出直接设置到全局变量
-                        self.variable_manager.set_variable(output_key, output_value)
+                # 分支和意图路由保留上游消息，但自定义输出仍写入变量。
+                keep_previous = output_key == "last_message" and node_type in ("condition", "branch", "intent")
+                if output_value is not None and not keep_previous:
+                    self.variable_manager.set_variable(output_key, output_value)
 
             # 更新上下文
             context.end_time = time.time()

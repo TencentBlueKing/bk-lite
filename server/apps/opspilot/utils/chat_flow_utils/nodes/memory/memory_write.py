@@ -16,38 +16,12 @@
 from typing import Any, Dict
 
 from apps.core.logger import opspilot_logger as logger
-from apps.opspilot.memory.engines.base import MemoryEntity
+from apps.core.logger import safe_log_value
 from apps.opspilot.memory.engines.registry import MemoryEngineRegistry
 from apps.opspilot.models.memory_mgmt import MemorySpace
 from apps.opspilot.utils.chat_flow_utils.engine.core.base_executor import BaseNodeExecutor
 
-
-def build_memory_entity(memory_space: MemorySpace, user_id: str, flow_input: dict = None) -> MemoryEntity:
-    """根据记忆空间 scope 构建 MemoryEntity
-
-    Args:
-        memory_space: 记忆空间对象
-        user_id: 用户 ID（格式：username 或 username@domain）
-        flow_input: 可选的 flow_input 上下文，用于覆盖团队记忆的 organization_id
-
-    Returns:
-        MemoryEntity: 记忆实体
-    """
-    if memory_space.scope == MemorySpace.SCOPE_PERSONAL:
-        # 个人记忆：使用 user_id
-        return MemoryEntity(user_id=user_id)
-    else:
-        # 团队记忆：优先使用 flow_input.team（单个组织 ID），回退到 memory_space.team[0]
-        fi_team = (flow_input or {}).get("team") if isinstance(flow_input, dict) else None
-        # 兼容历史的单元素列表写法
-        if isinstance(fi_team, (list, tuple)):
-            fi_team = fi_team[0] if fi_team else None
-        if fi_team is not None and str(fi_team).strip() != "":
-            organization_id = int(fi_team)
-        else:
-            space_teams = memory_space.team or []
-            organization_id = space_teams[0] if space_teams else None
-        return MemoryEntity(organization_id=organization_id)
+from .context import build_memory_entity, log_memory_failure, memory_users
 
 
 class MemoryWriteNode(BaseNodeExecutor):
@@ -80,13 +54,7 @@ class MemoryWriteNode(BaseNodeExecutor):
                 if not user_id:
                     user_id = "system"
 
-                # 当 flow_input.user_ids 非空且为个人记忆时，按干系人逐个写入
-                user_ids = flow_input.get("user_ids") if isinstance(flow_input, dict) else None
-                if memory_space.scope == MemorySpace.SCOPE_PERSONAL and user_ids:
-                    target_users = list(user_ids)
-                else:
-                    target_users = [user_id]
-
+                target_users = memory_users(memory_space, user_id, flow_input)
                 engine = MemoryEngineRegistry.get_engine(memory_space_id)
                 for target_user in target_users:
                     entity = build_memory_entity(memory_space, target_user, flow_input)
@@ -102,15 +70,14 @@ class MemoryWriteNode(BaseNodeExecutor):
                         model_id=model_id,
                     )
                     if not result.success:
-                        logger.warning(f"[MemoryWrite] 节点 {node_id} 写入失败 (user={target_user}): {result.message}")
-            except MemorySpace.DoesNotExist:
-                logger.error(f"[MemoryWrite] 节点 {node_id} 记忆空间不存在: memory_space_id={memory_space_id}")
-            except ValueError as e:
-                logger.error(f"[MemoryWrite] 节点 {node_id} 引擎错误: {e}")
-            except Exception as e:
-                logger.error(f"[MemoryWrite] 节点 {node_id} 触发写入任务失败: {e}", exc_info=True)
+                        logger.warning(
+                            "event=workflow_memory_write_rejected node_id=%s space_id=%s",
+                            safe_log_value(node_id),
+                            safe_log_value(memory_space_id),
+                        )
+            except Exception as error:
+                log_memory_failure("write", node_id, memory_space_id, error)
         else:
-            logger.warning(f"[MemoryWrite] 节点 {node_id} 跳过写入: " f"memory_space_id={memory_space_id}, message_empty={not message}")
+            logger.warning("event=workflow_memory_write_skipped node_id=%s message_empty=%s", safe_log_value(node_id), not message)
 
-        # 透传输入，不影响主流程
         return {output_key: message}

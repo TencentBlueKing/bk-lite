@@ -9,6 +9,7 @@ Scenarios covered:
 
 import inspect
 import json
+import logging
 import sys
 import types
 from datetime import timedelta
@@ -2686,3 +2687,34 @@ class TestWriteRulePromptInjectionGuard:
         assert "&amp; 保留 &lt;nested&gt;" in human_content
         # 提示语中应有说明性文字（固定系统话术）
         assert "格式指导" in human_content or "user_rule" in human_content
+
+
+@pytest.mark.parametrize(("node_type", "operation"), [(MemoryReadNode, "read"), (MemoryWriteNode, "write")])
+def test_legacy_memory_node_engine_failure_is_private_and_passes_input(memory_space_team, node_type, operation, caplog):
+    marker = "workflow-memory-sensitive-sentinel"
+    manager = create_vm_with_flow_input({"user_id": marker, "team": ["42"]})
+    node = node_type(manager)
+    failure = RuntimeError(marker)
+    config = {"memory_space_id": memory_space_team.id, "inputParams": "in", "outputParams": "out"}
+    with patch("apps.opspilot.memory.engines.registry.MemoryEngineRegistry.get_engine") as factory:
+        call = getattr(factory.return_value, operation)
+        call.side_effect = failure
+        with caplog.at_level(logging.INFO, logger="opspilot"):
+            output = node.execute("legacy", {"data": {"config": config}}, {"in": marker})
+
+    assert output == {"out": marker}
+    call.assert_called_once()
+    assert call.call_args.kwargs["entity"].organization_id == 42
+    if operation == "read":
+        manager.set_variable.assert_called_once_with("memory_context", "")
+    record, = [item for item in caplog.records if item.name == "opspilot" and item.levelno == logging.ERROR]
+    assert record.msg == "event=workflow_memory_failed node_id=%s space_id=%s failed_stage=%s error_type=%s"
+    assert record.args == ("legacy", str(memory_space_team.id), operation, "RuntimeError")
+    assert record.getMessage() == (
+        f"event=workflow_memory_failed node_id=legacy space_id={memory_space_team.id} failed_stage={operation} error_type=RuntimeError"
+    )
+    assert record.exc_info[2] is failure.__traceback__
+    assert record.exc_info[1] is not failure
+    assert failure.args == (marker,)
+    assert marker not in repr(record.args)
+    assert marker not in caplog.text

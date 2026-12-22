@@ -14,6 +14,7 @@ from apps.core.logger import opspilot_logger as logger
 from apps.core.logger import safe_exception_info
 from apps.core.utils.safe_template import TemplateSecurityError, safe_render
 from apps.opspilot.enum import SkillTypeChoices
+from apps.opspilot.memory.truncate import truncate_memory_context
 from apps.opspilot.metis.llm.common.llm_client_factory import DEFAULT_CHAT_TEMPERATURE
 from apps.opspilot.metis.llm.common.token_usage import TokenUsageAccumulator
 from apps.opspilot.models import LLMModel, LLMSkill, SkillConversation, SkillConversationMessage, SkillRequestLog, WorkflowAttachmentAsset
@@ -198,45 +199,7 @@ class AgentNode(BaseNodeExecutor):
             return prompt
 
     def _truncate_memory_context(self, memory_context: str, max_chars: int = 8000) -> str:
-        """截断过长的记忆内容，避免超出 token 限制
-
-        Args:
-            memory_context: 记忆内容
-            max_chars: 最大字符数（默认 8000，约 2000-4000 tokens）
-
-        Returns:
-            截断后的记忆内容
-        """
-        if not memory_context or len(memory_context) <= max_chars:
-            return memory_context
-
-        # 按记忆条目分割（每条记忆以 ## 开头）
-        memories = memory_context.split("\n\n## ")
-        if len(memories) <= 1:
-            # 无法按条目分割，直接截断
-            return memory_context[:max_chars] + "\n\n...(记忆内容过长，已截断)"
-
-        # 保留第一条的 ## 前缀
-        if memories[0].startswith("## "):
-            memories[0] = memories[0][3:]
-
-        # 逐条添加，直到达到限制
-        result = []
-        current_length = 0
-        for i, mem in enumerate(memories):
-            mem_with_prefix = f"## {mem}"
-
-            if current_length + len(mem_with_prefix) + 4 > max_chars:  # +4 for "\n\n"
-                if result:
-                    result.append(f"\n\n...(还有 {len(memories) - i} 条记忆未显示)")
-                break
-
-            if result:
-                result.append("\n\n")
-            result.append(mem_with_prefix)
-            current_length += len(mem_with_prefix) + 4
-
-        return "".join(result)
+        return truncate_memory_context(memory_context, max_chars)
 
     def _build_final_message(self, message, node_prompt: str, uploaded_files: list, node_id: str) -> str:
         """构建最终消息

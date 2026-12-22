@@ -629,91 +629,34 @@ class ChatFlowEngine(FlowGraphMixin, NodeRunnerMixin, SSEResponderMixin):
 
         return filtered_output
 
-    def _create_node_execution_context(
-        self,
-        node: Dict[str, Any],
-        input_data: Dict[str, Any],
-        status: NodeStatus = NodeStatus.RUNNING,
-    ) -> NodeExecutionContext:
-        """创建节点执行上下文并注册变量（公共方法）
-
-        Args:
-            node: 节点配置
-            input_data: 输入数据
-            status: 初始状态，默认 RUNNING
-
-        Returns:
-            NodeExecutionContext: 创建的执行上下文
-        """
+    def _register_node_context(self, node, input_data, status) -> NodeExecutionContext:
+        """先注册共享状态，持久化由各调用方按同步或异步边界执行。"""
         node_id = node.get("id")
-        node_type = node.get("type")
-        node_name = node.get("data", {}).get("label", "") or node.get("data", {}).get("name", "") or node_id
-
-        # 创建执行上下文
+        data = node.get("data", {})
         context = NodeExecutionContext(node_id=node_id, flow_id=str(self.instance.id))
         context.start_time = time.time()
         context.status = status
         context.input_data = input_data
-
-        # 保存节点信息到变量管理器
-        self.variable_manager.set_variable(f"node_{node_id}_type", node_type)
-        self.variable_manager.set_variable(f"node_{node_id}_name", node_name)
-
-        # 保存输出参数名（用于失败时也使用用户指定的输出参数名）
-        node_config = node.get("data", {}).get("config", {})
-        output_key = node_config.get("outputParams", "last_message")
+        self.variable_manager.set_variable(f"node_{node_id}_type", node.get("type"))
+        self.variable_manager.set_variable(f"node_{node_id}_name", data.get("label") or data.get("name") or node_id)
+        output_key = data.get("config", {}).get("outputParams", "last_message")
         self.variable_manager.set_variable(f"node_{node_id}_output_key", output_key)
-
-        # 注册到 execution_contexts
         with self._state_lock:
             self.execution_contexts[node_id] = context
-        self._record_node_execution_result(node_id, context)
+        return context
 
+    def _create_node_execution_context(
+        self, node: Dict[str, Any], input_data: Dict[str, Any], status: NodeStatus = NodeStatus.RUNNING
+    ) -> NodeExecutionContext:
+        context = self._register_node_context(node, input_data, status)
+        self._record_node_execution_result(context.node_id, context)
         return context
 
     async def _create_node_execution_context_async(
-        self,
-        node: Dict[str, Any],
-        input_data: Dict[str, Any],
-        status: NodeStatus = NodeStatus.RUNNING,
+        self, node: Dict[str, Any], input_data: Dict[str, Any], status: NodeStatus = NodeStatus.RUNNING
     ) -> NodeExecutionContext:
-        """异步创建节点执行上下文并注册变量（用于 async 上下文）
-
-        与 _create_node_execution_context 功能相同，但使用异步方式记录节点执行结果，
-        避免在异步上下文中直接调用同步数据库操作。
-
-        Args:
-            node: 节点配置
-            input_data: 输入数据
-            status: 初始状态，默认 RUNNING
-
-        Returns:
-            NodeExecutionContext: 创建的执行上下文
-        """
-        node_id = node.get("id")
-        node_type = node.get("type")
-        node_name = node.get("data", {}).get("label", "") or node.get("data", {}).get("name", "") or node_id
-
-        # 创建执行上下文
-        context = NodeExecutionContext(node_id=node_id, flow_id=str(self.instance.id))
-        context.start_time = time.time()
-        context.status = status
-        context.input_data = input_data
-
-        # 保存节点信息到变量管理器
-        self.variable_manager.set_variable(f"node_{node_id}_type", node_type)
-        self.variable_manager.set_variable(f"node_{node_id}_name", node_name)
-
-        # 保存输出参数名（用于失败时也使用用户指定的输出参数名）
-        node_config = node.get("data", {}).get("config", {})
-        output_key = node_config.get("outputParams", "last_message")
-        self.variable_manager.set_variable(f"node_{node_id}_output_key", output_key)
-
-        # 注册到 execution_contexts
-        with self._state_lock:
-            self.execution_contexts[node_id] = context
-        await self._record_node_execution_result_async(node_id, context)
-
+        context = self._register_node_context(node, input_data, status)
+        await self._record_node_execution_result_async(context.node_id, context)
         return context
 
     def _update_node_execution_order(self, node_id: str) -> int:
@@ -798,49 +741,12 @@ class ChatFlowEngine(FlowGraphMixin, NodeRunnerMixin, SSEResponderMixin):
         return temp_engine_data
 
     def _build_agent_input_data(self, agent_node: Dict[str, Any], base_input_data: Dict[str, Any]) -> Dict[str, Any]:
-        """构建 agents 节点的输入数据
-
-        仿照 _execute_single_node 的逻辑，确保 agents 节点获取正确的输入参数，
-        特别是从意图分类节点路由过来时。
-
-        Args:
-            agent_node: agents 节点配置
-            base_input_data: 基础输入数据（来自前置节点执行结果）
-
-        Returns:
-            构建好的 agents 节点输入数据
-        """
-        agent_config = agent_node.get("data", {}).get("config", {})
-        input_key = agent_config.get("inputParams", "last_message")
-
-        # 检查是否是从意图分类节点路由过来的（intent_previous_output）
-        intent_previous_output = self.variable_manager.get_variable("intent_previous_output")
-        if intent_previous_output is not None:
-            # 当前节点是意图分类后的目标节点，使用保存的前置节点输出
-            input_value = intent_previous_output
-            # 清除标记，避免影响后续节点
-            self.variable_manager.delete_variable("intent_previous_output")
-            # 截断日志输出，避免过长
-            log_value = input_value[:100] + "..." if isinstance(input_value, str) and len(input_value) > 100 else input_value
-            logger.info(f"[SSE-Engine] 使用 intent_previous_output: {log_value}")
-        else:
-            # 优先从 variable_manager 获取，其次从 base_input_data 获取
-            input_value = self.variable_manager.get_variable(input_key)
-            if input_value is None:
-                input_value = base_input_data.get(input_key, "")
-
-        # 构建精确的输入数据，确保包含正确的 input_key
-        agent_input_data = {input_key: input_value}
-        # 保留其他必要字段（如 user_id, session_id, flow_input 等），但不覆盖 input_key
-        for k, v in base_input_data.items():
-            if k not in agent_input_data:
-                agent_input_data[k] = v
-
-        # 日志输出
-        log_input = input_value[:100] + "..." if isinstance(input_value, str) and len(input_value) > 100 else input_value
-        logger.info(f"[SSE-Engine] agents输入 keys={list(agent_input_data.keys())}, {input_key}={log_input}")
-
-        return agent_input_data
+        """SSE 入口保留会话信息，输入值与同步节点使用相同的路由规则。"""
+        input_key = agent_node.get("data", {}).get("config", {}).get("inputParams", "last_message")
+        inputs = {input_key: self._node_input_value(input_key, base_input_data)}
+        for key, value in base_input_data.items():
+            inputs.setdefault(key, value)
+        return inputs
 
     async def _execute_subsequent_nodes_async(self, agent_node: Dict[str, Any], agent_output: Any):
         """执行 agents 节点之后的后续节点
