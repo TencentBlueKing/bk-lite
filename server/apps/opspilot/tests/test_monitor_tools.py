@@ -1294,7 +1294,7 @@ def test_monitor_query_metric_data_converts_unix_seconds_to_ms(mocker):
 
 
 def test_builtin_monitor_tool_descriptor_shape():
-    """The builtin descriptor keeps the langchain URL and seven sub-tools."""
+    """监控工具目录同时收录指标查询和策略工具，运行时按会话类型限制策略写入。"""
     from apps.core.utils.loader import LanguageLoader
     from apps.opspilot.services import builtin_tools
 
@@ -1305,9 +1305,18 @@ def test_builtin_monitor_tool_descriptor_shape():
     assert descriptor["name"] == "monitor"
     assert descriptor["is_build_in"] is True
     assert descriptor["params"]["url"] == "langchain:monitor"
-    sub_names = {tool["name"] for tool in descriptor["tools"]}
-    assert "CONSTRUCTOR_PARAMS" not in sub_names
-    assert sub_names == {tool.name for tool in _monitor_tools()}
+    policy_tools = {
+        "monitor_list_policy_groups",
+        "monitor_get_policy_group",
+        "monitor_list_standalone_policies",
+        "monitor_get_standalone_policy",
+        "monitor_get_instance_policy",
+        "monitor_list_condition_metrics",
+        "monitor_preview_policy_change",
+        "monitor_apply_policy_change",
+    }
+    expected = {tool.name for tool in _monitor_tools()} | policy_tools
+    assert sorted(tool["name"] for tool in descriptor["tools"]) == sorted(expected)
 
 
 def test_monitor_list_active_alerts_rejects_non_digit_monitor_obj_id(mocker):
