@@ -134,10 +134,7 @@ const SchedulerRefBinder = ({
   return null;
 };
 
-interface DashboardWidgetCardProps {
-  item: DashboardWidgetLayoutItem;
-  runtimeActive: boolean;
-  runtimePriority?: RuntimeRequestPriority;
+interface DashboardWidgetInputs {
   isEditMode: boolean;
   dashboardId?: number | string;
   chartTheme: {
@@ -147,14 +144,15 @@ interface DashboardWidgetCardProps {
   filterSearchVersion: number;
   namespaceSearchVersion: number;
   dashboardReloadVersion: number;
-  refreshCause: CanvasRuntimeRefreshCause;
-  widgetReloadVersion: number;
-  dataSourceResolver: DashboardCanvasProps['dataSourceResolver'];
+  refreshCause?: CanvasRuntimeRefreshCause;
+  dataSourceResolver: (
+    dataSource?: string | number,
+  ) => DatasourceItem | undefined;
   appliedFilterValues: Record<string, FilterValue>;
   appliedFilterDefinitions: UnifiedFilterDefinition[];
   appliedNamespaceId: number | undefined;
   selectedDashboardLocked?: boolean;
-  shareMode: boolean;
+  shareMode?: boolean;
   isFullscreen?: boolean;
   onEditWidget: (id: string) => void;
   onCopyWidget?: (id: string) => void;
@@ -162,12 +160,24 @@ interface DashboardWidgetCardProps {
   onOpenMerge?: (initiatorId: string) => void;
   mergeHighlightId?: string | null;
   onSplitWidget?: (id: string) => void;
-  onTopologyLayoutChange?: DashboardCanvasProps['onTopologyLayoutChange'];
-  onWidgetRenderStatus?: DashboardCanvasProps['onWidgetRenderStatus'];
+  onTopologyLayoutChange?: (
+    widgetId: string,
+    next: NonNullable<
+      NonNullable<DashboardWidgetLayoutItem['valueConfig']>['networkStatusTopology']
+    >,
+  ) => void;
   renderMode?: boolean;
   pdfExportPreparing?: boolean;
   exportReadinessProbe?: number;
   csvExportHidden?: boolean;
+  onWidgetRenderStatus?: (result: DashboardWidgetRenderResult) => void;
+}
+
+interface DashboardWidgetCardProps extends DashboardWidgetInputs {
+  item: DashboardWidgetLayoutItem;
+  runtimeActive: boolean;
+  runtimePriority?: RuntimeRequestPriority;
+  widgetReloadVersion: number;
 }
 
 const DashboardWidgetCard = React.memo(function DashboardWidgetCard({
@@ -180,14 +190,14 @@ const DashboardWidgetCard = React.memo(function DashboardWidgetCard({
   filterSearchVersion,
   namespaceSearchVersion,
   dashboardReloadVersion,
-  refreshCause,
+  refreshCause = 'manual',
   widgetReloadVersion,
   dataSourceResolver,
   appliedFilterValues,
   appliedFilterDefinitions,
   appliedNamespaceId,
   selectedDashboardLocked,
-  shareMode,
+  shareMode = false,
   isFullscreen = false,
   onEditWidget,
   onCopyWidget,
@@ -350,102 +360,48 @@ const DashboardWidgetCard = React.memo(function DashboardWidgetCard({
   );
 });
 
-interface DashboardCanvasProps {
+interface DashboardCanvasProps extends DashboardWidgetInputs {
   loading: boolean;
-  isEditMode: boolean;
   isDarkTheme: boolean;
-  dashboardId?: number | string;
   layout: DashboardLayoutItem[];
   collapsedGroups: Record<string, true>;
-  chartTheme: {
-    panelBg: string;
-    panelBorderColor: string;
-  };
-  filterSearchVersion: number;
-  namespaceSearchVersion: number;
-  dashboardReloadVersion: number;
-  refreshCause?: CanvasRuntimeRefreshCause;
   widgetReloadVersions: Record<string, number>;
-  dataSourceResolver: (
-    dataSource?: string | number,
-  ) => DatasourceItem | undefined;
-  appliedFilterValues: Record<string, FilterValue>;
-  appliedFilterDefinitions: UnifiedFilterDefinition[];
-  appliedNamespaceId: number | undefined;
-  selectedDashboardLocked?: boolean;
-  shareMode?: boolean;
-  isFullscreen?: boolean;
   onLayoutChange: (newLayout: DashboardLayoutItem[]) => void;
   onOpenAddModal: (groupId?: string) => void;
   onToggleCollapsedGroup: (groupId: string) => void;
   onRenameGroup: (groupId: string) => void;
   onRemoveGroup: (groupId: string) => void;
   onDeleteEntireGroup: (groupId: string) => void;
-  onEditWidget: (id: string) => void;
-  onCopyWidget?: (id: string) => void;
-  onDeleteWidget: (id: string) => void;
-  onOpenMerge?: (initiatorId: string) => void;
-  mergeHighlightId?: string | null;
-  onSplitWidget?: (id: string) => void;
-  onTopologyLayoutChange?: (
-    widgetId: string,
-    next: NonNullable<
-      NonNullable<DashboardWidgetLayoutItem['valueConfig']>['networkStatusTopology']
-    >,
-  ) => void;
-  renderMode?: boolean;
-  pdfExportPreparing?: boolean;
-  exportReadinessProbe?: number;
-  csvExportHidden?: boolean;
   playbackMode?: boolean;
   /** 浅色首页透出系统背景。运营分析模块不走这套。 */
   homepageSurface?: boolean;
   scrollRootRef: RefObject<HTMLDivElement | null>;
-  onWidgetRenderStatus?: (result: DashboardWidgetRenderResult) => void;
 }
 
 const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
   loading,
-  isEditMode,
   isDarkTheme,
-  dashboardId,
   layout,
   collapsedGroups,
-  chartTheme,
-  filterSearchVersion,
-  namespaceSearchVersion,
-  dashboardReloadVersion,
-  refreshCause = 'manual',
   widgetReloadVersions,
-  dataSourceResolver,
-  appliedFilterValues,
-  appliedFilterDefinitions,
-  appliedNamespaceId,
-  selectedDashboardLocked,
-  shareMode = false,
-  isFullscreen = false,
   onOpenAddModal,
   onLayoutChange,
   onToggleCollapsedGroup,
   onRenameGroup,
   onRemoveGroup,
   onDeleteEntireGroup,
-  onEditWidget,
-  onCopyWidget,
-  onDeleteWidget,
-  onOpenMerge,
-  mergeHighlightId,
-  onSplitWidget,
-  onTopologyLayoutChange,
-  renderMode = false,
-  pdfExportPreparing = false,
-  exportReadinessProbe = 0,
-  csvExportHidden = false,
   playbackMode = false,
   homepageSurface = false,
   scrollRootRef,
-  onWidgetRenderStatus,
+  ...widgetInputs
 }) => {
+  const {
+    dashboardId,
+    isEditMode,
+    selectedDashboardLocked,
+    renderMode = false,
+    pdfExportPreparing = false,
+  } = widgetInputs;
   const { t } = useTranslation();
   const parentCsvRegistry = useWidgetCsvExportRegistry();
   const ownedCsvRegistry = useWidgetCsvExportRegistryState();
@@ -947,33 +903,26 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
       );
 
       nextGridStackLayout.topLevelNodes.forEach((node) => {
-        if (node.kind === 'group') {
-          const itemElement = createGroupShell(node);
-          itemElement.dataset.pdfExportBlock = 'true';
-          rootItemElementsRef.current.set(node.id, itemElement);
-          gridRootRef.current?.appendChild(itemElement);
-          return;
-        }
-
-        const itemElement = createWidgetShell(node.id);
+        const itemElement = node.kind === 'group' ? createGroupShell(node) : createWidgetShell(node.id);
         itemElement.dataset.pdfExportBlock = 'true';
         rootItemElementsRef.current.set(node.id, itemElement);
         gridRootRef.current?.appendChild(itemElement);
       });
 
-      restoreGridStackMeasurableMinHeight(gridRootRef.current);
-      const rootGrid = GridStack.init(
-        {
+      const initGridHost = (host: HTMLDivElement) => {
+        restoreGridStackMeasurableMinHeight(host);
+        // 分组子项与根布局共用列数。子网格若使用 auto，GridStack 会回落到 12 列。
+        return GridStack.init({
           column: DASHBOARD_GRID_COLS,
           cellHeight: DASHBOARD_GRID_ROW_HEIGHT,
           margin: DASHBOARD_GRID_MARGIN[0],
           float: false,
           animate: false,
           ...getDashboardGridInteractionOptions(isEditMode),
-        },
-        gridRootRef.current,
-      );
+        }, host);
+      };
 
+      const rootGrid = initGridHost(gridRootRef.current);
       rootGridRef.current = rootGrid;
 
       nextGridStackLayout.topLevelNodes.forEach((node) => {
@@ -1042,21 +991,7 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
           return;
         }
 
-        restoreGridStackMeasurableMinHeight(subGridRoot);
-        const subGrid = GridStack.init(
-          {
-            // 手动 init 时若写 auto，GridStack 会删掉该选项并回落默认 12；
-            // 子项 x/w 已按 DASHBOARD_GRID_COLS 存，必须显式对齐，否则分组内错乱。
-            column: DASHBOARD_GRID_COLS,
-            cellHeight: DASHBOARD_GRID_ROW_HEIGHT,
-            margin: DASHBOARD_GRID_MARGIN[0],
-            float: false,
-            animate: false,
-            ...getDashboardGridInteractionOptions(isEditMode),
-          },
-          subGridRoot,
-        );
-
+        const subGrid = initGridHost(subGridRoot);
         subGridRefs.current.set(node.id, subGrid);
 
         node.children.forEach((child) => {
@@ -1136,15 +1071,13 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
       return;
     }
 
-    rootGrid.updateOptions(getDashboardGridInteractionOptions(isEditMode));
-    rootGrid.enableMove(isEditMode);
-    rootGrid.enableResize(isEditMode);
-
-    subGridRefs.current.forEach((subGrid) => {
-      subGrid.updateOptions(getDashboardGridInteractionOptions(isEditMode));
-      subGrid.enableMove(isEditMode);
-      subGrid.enableResize(isEditMode);
-    });
+    const updateInteractions = (grid: GridStackInstance) => {
+      grid.updateOptions(getDashboardGridInteractionOptions(isEditMode));
+      grid.enableMove(isEditMode);
+      grid.enableResize(isEditMode);
+    };
+    updateInteractions(rootGrid);
+    subGridRefs.current.forEach(updateInteractions);
 
     gridStackLayout.groupNodes.forEach((node) => {
       syncGroupPresentation(node, { preservePosition: true });
@@ -1295,36 +1228,11 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
 
     return createPortal(
       <DashboardWidgetCard
+        {...widgetInputs}
         item={item}
         runtimeActive={runtimeStates[item.i]?.active ?? Boolean(renderMode)}
         runtimePriority={runtimeStates[item.i]?.priority}
-        isEditMode={isEditMode}
-        dashboardId={dashboardId}
-        chartTheme={chartTheme}
-        filterSearchVersion={filterSearchVersion}
-        namespaceSearchVersion={namespaceSearchVersion}
-        dashboardReloadVersion={dashboardReloadVersion}
-        refreshCause={refreshCause}
         widgetReloadVersion={widgetReloadVersions[item.i] || 0}
-        dataSourceResolver={dataSourceResolver}
-        appliedFilterValues={appliedFilterValues}
-        appliedFilterDefinitions={appliedFilterDefinitions}
-        appliedNamespaceId={appliedNamespaceId}
-        selectedDashboardLocked={selectedDashboardLocked}
-        shareMode={shareMode}
-        isFullscreen={isFullscreen}
-        onEditWidget={onEditWidget}
-        onCopyWidget={onCopyWidget}
-        onDeleteWidget={onDeleteWidget}
-        onOpenMerge={onOpenMerge}
-        mergeHighlightId={mergeHighlightId}
-        onSplitWidget={onSplitWidget}
-        onTopologyLayoutChange={onTopologyLayoutChange}
-        onWidgetRenderStatus={onWidgetRenderStatus}
-        renderMode={renderMode}
-        pdfExportPreparing={pdfExportPreparing}
-        exportReadinessProbe={exportReadinessProbe}
-        csvExportHidden={csvExportHidden}
       />,
       host,
       `widget:${id}`,
