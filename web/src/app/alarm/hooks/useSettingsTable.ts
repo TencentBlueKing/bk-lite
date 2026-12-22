@@ -14,36 +14,17 @@ interface Pagination {
   pageSize: number;
 }
 
-interface UseSettingsTableOptions<T> {
+export interface UseSettingsTableOptions<T> {
   fetchList: (params: { page: number; page_size: number; name?: string }) => Promise<{ items: T[]; count: number }>;
   deleteItem: (id: number) => Promise<void>;
   patchItem?: (id: number, data: { is_active: boolean }) => Promise<unknown>;
-}
-
-interface UseSettingsTableReturn<T> {
-  tableLoading: boolean;
-  loadingIds: Record<number, boolean>;
-  operateVisible: boolean;
-  setOperateVisible: (visible: boolean) => void;
-  searchKey: string;
-  setSearchKey: (key: string) => void;
-  dataList: T[];
-  currentRow: T | null;
-  pagination: Pagination;
-  handleEdit: (type: 'add' | 'edit', row?: T) => void;
-  handleDelete: (row: T & { id: number }) => void;
-  handleFilterChange: () => void;
-  handleFilterClear: () => void;
-  handleTableChange: (newPagination: Pagination) => void;
-  handleStatusToggle: (row: T & { id: number }, checked: boolean) => void;
-  refreshList: (params?: { current?: number; pageSize?: number }) => void;
 }
 
 export function useSettingsTable<T>({
   fetchList,
   deleteItem,
   patchItem,
-}: UseSettingsTableOptions<T>): UseSettingsTableReturn<T> {
+}: UseSettingsTableOptions<T>) {
   const { t } = useTranslation();
   const listCount = useRef<number>(0);
   const [requestGuard] = useState(createLatestRequestGuard);
