@@ -1,7 +1,8 @@
 from django.core.management import BaseCommand
-from apps.node_mgmt.management.utils import package_version_upload
+
 from apps.core.logger import node_logger as logger
 from apps.node_mgmt.constants.node import NodeConstants
+from apps.node_mgmt.management.utils import package_version_upload, validate_package_retention_options
 
 
 class Command(BaseCommand):
@@ -40,8 +41,11 @@ class Command(BaseCommand):
             help="CPU架构",
         )
         parser.add_argument("--force-upload", action="store_true", help="即使版本记录已存在也重新上传对象")
+        parser.add_argument("--keep-versions", type=int, default=None, help="上传结束后只保留该组最近 N 个系统版本")
+        parser.add_argument("--dry-run", action="store_true", help="只打印清理计划，必须与 --keep-versions 同时使用")
 
     def handle(self, *args, **options):
+        validate_package_retention_options(options)
         logger.info("controller 文件初始化开始！")
 
         package_version_upload("controller", options)
