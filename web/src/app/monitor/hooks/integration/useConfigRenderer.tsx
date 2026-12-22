@@ -39,9 +39,8 @@ import { useCloudRegionFormState } from './cloudRegionFormContext';
 import { validateCollectionCell } from './tableValidation';
 import { applyTableChangeHandler } from './tableChangeHandler';
 import { isDependencySatisfied } from './formFieldDependency';
+import { findSnmpInterfaceFilter } from './snmpInterfaceFilterMode';
 import {
-  FILTER_MUTEX_PEERS,
-  getSnmpFilterMutexLastKey,
   normalizeIfTypeTags,
   normalizeMutexValues
 } from './snmpFilterMutex';
@@ -449,12 +448,12 @@ export const useConfigRenderer = () => {
     const ltPeerFields = (rules || [])
       .filter((rule: any) => rule?.type === 'lt_field' && rule.field)
       .map((rule: any) => rule.field as string);
-    const mutexPeerField = (FILTER_MUTEX_PEERS[name] ||
-      (rules || []).find((rule: any) => rule?.type === 'mutex_with' && rule.field)?.field) as
-      | string
-      | undefined;
+    const snmpFilter = findSnmpInterfaceFilter(name);
+    const mutexPeerField = snmpFilter
+      ? name === snmpFilter.include ? snmpFilter.exclude : snmpFilter.include
+      : (rules || []).find((rule: any) => rule?.type === 'mutex_with' && rule.field)?.field;
     const mutexPeerFields = mutexPeerField ? [mutexPeerField] : [];
-    const mutexLastKey = mutexPeerField ? getSnmpFilterMutexLastKey(name) : undefined;
+    const mutexLastKey = snmpFilter?.lastKey;
     const mutexPeerLabel = mutexPeerField
       ? t(`monitor.integrations.filterMutexFields.${mutexPeerField}`)
       : '';
@@ -462,8 +461,7 @@ export const useConfigRenderer = () => {
     const mutexPeerOccupiedTip = mutexPeerLabel
       ? t('monitor.integrations.filterMutexPeerOccupied', '', { peer: mutexPeerLabel })
       : '';
-    const isIfTypeFilterField =
-      name === 'iftype_exclude' || name === 'iftype_include';
+    const isIfTypeFilterField = snmpFilter?.tag === 'ifType';
 
     const warningOnlyRules = (rules || []).filter(
       (rule: any) => rule?.warningOnly && rule?.type === 'pattern' && rule.pattern
@@ -684,8 +682,6 @@ export const useConfigRenderer = () => {
               />
             );
           }
-          const allowCustomTags =
-            name === 'iftype_exclude' || name === 'iftype_include';
           const {
             style: widgetStyle,
             show_refresh: showRefresh,
@@ -698,7 +694,7 @@ export const useConfigRenderer = () => {
               resolvedOptionsKey === 'region_option' ||
               name === 'region');
           const regionMultiple = optionControl?.multiple;
-          const selectMode = allowCustomTags
+          const selectMode = isIfTypeFilterField
             ? ('tags' as const)
             : typeof regionMultiple === 'boolean'
               ? regionMultiple
@@ -708,12 +704,12 @@ export const useConfigRenderer = () => {
           const selectProps = {
             ...restSelectProps,
             mode: selectMode,
-            tokenSeparators: allowCustomTags
+            tokenSeparators: isIfTypeFilterField
               ? widget_props.tokenSeparators || [',']
               : widget_props.tokenSeparators,
             disabled: Boolean(locked || widget_props.disabled),
             loading: Boolean(optionControl?.loading),
-            placeholder: allowCustomTags
+            placeholder: isIfTypeFilterField
               ? widget_props.placeholder ||
                 t('monitor.integrations.filterIfTypeTagsPlaceholder')
               : widget_props.placeholder || label,

@@ -19,7 +19,11 @@ import {
   validateWebsiteRequestHeaders
 } from './http-request-config';
 import { applyMinioEditConfig, getMinioEditCompatibilityValues } from './minio-config';
-import { resolveSnmpInterfaceFilterMode } from './snmpInterfaceFilterMode';
+import {
+  findSnmpInterfaceFilter,
+  pruneEmptyInterfaceFilters,
+  resolveSnmpInterfaceFilterMode
+} from './snmpInterfaceFilterMode';
 import useIntegrationApi from '@/app/monitor/api/integration';
 import useApiClient from '@/utils/request';
 import { useTranslation } from '@/utils/i18n';
@@ -153,14 +157,6 @@ export const attachPluginOwnedFieldHelp = (
   };
 };
 
-const INTERFACE_FILTER_FIELD_NAMES = new Set([
-  'interface_filter_mode',
-  'iftype_exclude',
-  'iftype_include',
-  'ifdescr_exclude',
-  'ifdescr_include'
-]);
-
 interface FieldDependency {
   field?: string | string[];
   value?: unknown;
@@ -191,7 +187,9 @@ export const isIfmibFilterAdvancedPanel = (advancedFields: AdvancedFormField[]) 
           (condition) => condition?.equals === true
         ));
       return (
-        (field.section === 'interface_filter' || INTERFACE_FILTER_FIELD_NAMES.has(field.name)) &&
+        (field.section === 'interface_filter' ||
+          field.name === 'interface_filter_mode' ||
+          Boolean(findSnmpInterfaceFilter(field.name))) &&
         dependsOnEnabledIfmib
       );
     }
@@ -783,88 +781,8 @@ export const usePluginFromJson = () => {
                 }
               }
             });
-            // SNMP 接口黑白名单：空数组/空串不得写成 []（会误杀全部接口），改为删除对应键
-            if (
-              String(config.collect_type || '').startsWith('snmp') &&
-              result?.child?.content?.config
-            ) {
-              const snmpFilterNames = new Set(
-                (formFields || [])
-                  .map((field: any) => field?.name)
-                  .filter((name: string) =>
-                    [
-                      'iftype_include',
-                      'iftype_exclude',
-                      'ifdescr_include',
-                      'ifdescr_exclude'
-                    ].includes(name)
-                  )
-              );
-              if (snmpFilterNames.size) {
-                const snmpConfig = result.child.content.config;
-                const pruneFilterKey = (
-                  tableName: 'tagpass' | 'tagdrop',
-                  key: string,
-                  value: any
-                ) => {
-                  const empty =
-                    value == null ||
-                    value === '' ||
-                    (Array.isArray(value) && value.length === 0);
-                  if (!snmpConfig[tableName]) {
-                    return;
-                  }
-                  if (empty) {
-                    delete snmpConfig[tableName][key];
-                    if (Object.keys(snmpConfig[tableName]).length === 0) {
-                      delete snmpConfig[tableName];
-                    }
-                  }
-                };
-                if (snmpFilterNames.has('iftype_include')) {
-                  pruneFilterKey(
-                    'tagpass',
-                    'ifType',
-                    filledFormData.iftype_include
-                  );
-                }
-                if (snmpFilterNames.has('iftype_exclude')) {
-                  pruneFilterKey(
-                    'tagdrop',
-                    'ifType',
-                    filledFormData.iftype_exclude
-                  );
-                }
-                if (snmpFilterNames.has('ifdescr_include')) {
-                  const descrInclude = DataMapper.transformValue(
-                    filledFormData.ifdescr_include,
-                    {
-                      origin_path: 'child.content.config.tagpass.ifDescr',
-                      to_api: { split: ',' }
-                    },
-                    'toApi',
-                    undefined,
-                    filledFormData
-                  );
-                  pruneFilterKey('tagpass', 'ifDescr', descrInclude);
-                }
-                if (snmpFilterNames.has('ifdescr_exclude')) {
-                  const descrExclude = DataMapper.transformValue(
-                    filledFormData.ifdescr_exclude,
-                    {
-                      origin_path: 'child.content.config.tagdrop.ifDescr',
-                      to_api: { split: ',' }
-                    },
-                    'toApi',
-                    undefined,
-                    filledFormData
-                  );
-                  pruneFilterKey('tagdrop', 'ifDescr', descrExclude);
-                }
-                if (!snmpConfig.tagexclude) {
-                  snmpConfig.tagexclude = ['ifType'];
-                }
-              }
+            if (String(config.collect_type || '').startsWith('snmp') && result.child.content.config) {
+              pruneEmptyInterfaceFilters(result.child.content.config, formFields, filledFormData);
             }
             // 处理额外字段（extra_edit_fields）
             if (config.extra_edit_fields) {
