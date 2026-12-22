@@ -86,6 +86,7 @@ fi
 
 res=()
 nocase=()
+utf8=()
 errs=()
 matched=()
 i=0
@@ -94,12 +95,15 @@ while [ "$i" -lt "$count" ]; do
   res[$i]=${!name}
   name="BK_PROCESS_NOCASE_$i"
   nocase[$i]=${!name}
+  name="BK_PROCESS_UTF8_$i"
+  utf8[$i]=${!name}
   matched[$i]=""
   errs[$i]=""
   if [ -z "${res[$i]}" ]; then
     errs[$i]="missing_pattern"
   else
     re=${res[$i]}
+    if [ "${utf8[$i]}" = "1" ]; then export LC_ALL=C.UTF-8 LANG=C.UTF-8; else export LC_ALL=C LANG=C; fi
     [[ "" =~ $re ]]
     [ $? -eq 2 ] && errs[$i]="invalid_pattern"
   fi
@@ -123,6 +127,7 @@ for dir in /proc/[0-9]*; do
   while [ "$i" -lt "$count" ]; do
     if [ -z "${errs[$i]}" ]; then
       re=${res[$i]}
+      if [ "${utf8[$i]}" = "1" ]; then export LC_ALL=C.UTF-8 LANG=C.UTF-8; else export LC_ALL=C LANG=C; fi
       [ "${nocase[$i]}" = "1" ] && shopt -s nocasematch
       hit=0
       # 与本机 Telegraf procstat 的 pattern 一致：只匹配命令行，空命令行也参与匹配。

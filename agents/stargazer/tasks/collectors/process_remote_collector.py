@@ -37,6 +37,7 @@ def build_linux_process_command(payloads: list[dict[str, Any]]) -> str:
     for index, payload in enumerate(payloads):
         assignments.append(f"BK_PROCESS_RE_{index}={shlex.quote(payload['ere'])}")
         assignments.append(f"BK_PROCESS_NOCASE_{index}={'1' if payload['nocase'] else '0'}")
+        assignments.append(f"BK_PROCESS_UTF8_{index}={'1' if payload.get('utf8') else '0'}")
         assignments.append(f"BK_PROCESS_PROBE_{index}={shlex.quote(payload['probe_address'])}")
         assignments.append(f"BK_PROCESS_PORTS_{index}={shlex.quote(','.join(payload.get('ports') or []))}")
     prefix = " ".join(assignments)
@@ -66,6 +67,7 @@ class ProcessRemoteCollector(BaseCollector):
         )
         if self._os_type() == "linux":
             payload["ere"], payload["nocase"] = python_regex_to_ere(payload["pattern"])
+            payload["utf8"] = ("\\p" in str(self.params.get("pattern") or "")) or any(ord(char) > 127 for char in payload["ere"])
         else:
             payload["dotnet_pattern"] = python_regex_to_dotnet(payload["pattern"])
         return payload
