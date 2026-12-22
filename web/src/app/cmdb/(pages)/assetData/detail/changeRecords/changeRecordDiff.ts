@@ -1,10 +1,4 @@
-import {
-  buildTableDiff,
-  formatChangeRecordValue,
-  getTableColumns,
-  inferTableAttribute,
-  valuesEqual,
-} from './tableDiff';
+import { compareFieldValues } from './tableDiff';
 import type {
   ChangeRecordAttribute,
   ChangeRecordDiffRow,
@@ -45,35 +39,17 @@ export const buildChangeRecordDiffRows = (
         option: snapshotAttribute.columns,
       }
       : attrFieldMap[key];
-    const attribute = configuredAttribute || inferTableAttribute(
+    const values = compareFieldValues(
       beforeData[key],
       afterData[key],
-      currentInstance[key]
+      currentInstance[key],
+      configuredAttribute
     );
-    const before = formatChangeRecordValue(beforeData[key], attribute);
-    const after = formatChangeRecordValue(afterData[key], attribute);
-    const current = formatChangeRecordValue(currentInstance[key], attribute);
-
-    const table =
-      attribute?.attr_type === 'table'
-        ? buildTableDiff(
-          beforeData[key],
-          afterData[key],
-          currentInstance[key],
-          getTableColumns(attribute)
-        )
-        : undefined;
-
     return {
       attrId: key,
-      attr: attribute?.attr_name || key,
-      kind: table ? ('table' as const) : ('scalar' as const),
-      before,
-      after,
-      current,
-      changed: !valuesEqual(beforeData[key], afterData[key], attribute),
-      currentDiff: !valuesEqual(afterData[key], currentInstance[key], attribute),
-      table,
+      attr: configuredAttribute?.attr_name || key,
+      kind: values.table ? 'table' : 'scalar',
+      ...values,
     };
   });
 };
