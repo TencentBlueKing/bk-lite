@@ -1,4 +1,5 @@
-from urllib.parse import unquote
+import json
+from urllib.parse import quote, unquote
 
 from django.db import connections, migrations, transaction
 
@@ -7,6 +8,8 @@ from apps.core.utils.crypto.aes_crypto import AESCryptor
 from apps.core.utils.queryset_lock import list_locked_batch
 
 BATCH_SIZE = 100
+_QUOTE_SAFE = "-_.!~*'()"
+_CHECKPOINT_KEY = "node_mgmt.0056_urldecode_header_secret"
 
 
 def _env_names_for_field(field):
@@ -58,8 +61,26 @@ def _plugin_decode_plan(plugin, collect_type, config_type):
     return decode_names
 
 
+def undo_quoted_secret(plaintext):
+    """Return one quote() inverse, or None when the stored value must stay.
+
+    Only a canonical quote(unquote(value), safe="-_.!~*'()") is reversed.
+    A raw password that still contains @, #, + or another character quote()
+    would escape does not match, so a second pass leaves it alone.
+    A restored value that is itself a canonical percent-encoding, such as
+    ``%20``, still matches. The cursor saved in the same transaction keeps
+    that row from being visited again.
+    """
+    if not isinstance(plaintext, str) or not plaintext:
+        return None
+    decoded = unquote(plaintext)
+    if decoded == plaintext or quote(decoded, safe=_QUOTE_SAFE) != plaintext:
+        return None
+    return decoded
+
+
 def urldecode_header_secret_env_config(env_config, cryptor, decode_names):
-    """Decrypt secrets that are no longer URL-encoded, undo encodeURIComponent, re-encrypt."""
+    """Decrypt secrets that are no longer URL-encoded, undo one quote(), re-encrypt."""
     if not isinstance(env_config, dict) or not env_config or not decode_names:
         return env_config, 0
 
@@ -77,12 +98,38 @@ def urldecode_header_secret_env_config(env_config, cryptor, decode_names):
                 type(error).__name__,
             )
             continue
-        decoded = unquote(plaintext)
-        if decoded == plaintext:
+        decoded = undo_quoted_secret(plaintext)
+        if decoded is None:
             continue
         updated[key] = cryptor.encode(decoded)
         rewritten += 1
     return updated, rewritten
+
+
+def _checkpoint_state(raw):
+    try:
+        payload = json.loads(raw or "")
+    except json.JSONDecodeError:
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+    return str(payload.get("cursor") or ""), bool(payload.get("done"))
+
+
+def _lock_checkpoint(model, database_alias):
+    row = model.objects.using(database_alias).select_for_update().filter(key=_CHECKPOINT_KEY).first()
+    if row is None:
+        row = model.objects.using(database_alias).create(
+            key=_CHECKPOINT_KEY,
+            value=json.dumps({"cursor": "", "done": False}),
+        )
+        row = model.objects.using(database_alias).select_for_update().get(pk=row.pk)
+    return row, *_checkpoint_state(row.value)
+
+
+def _save_checkpoint(row, cursor, done):
+    row.value = json.dumps({"cursor": cursor, "done": done})
+    row.save(update_fields=["value"])
 
 
 def urldecode_stored_header_secrets(apps, schema_editor):
@@ -90,27 +137,32 @@ def urldecode_stored_header_secrets(apps, schema_editor):
 
     Host/Hyper-V keep encoded values because collectors still unquote when
     credential_encoding=url. MongoDB/Postgres/MSSQL keep encoded DSN passwords.
-    Literal percent sequences in passwords that were previously encoded remain
-    round-trip safe: ``%40`` was stored as ``%2540``.
+    The keyset cursor is stored in SystemSettings inside the same transaction
+    as each batch. A failed run resumes after the last committed row. A raw
+    password that is not a canonical quote() result is left unchanged.
     """
     database_alias = schema_editor.connection.alias
     cryptor = AESCryptor()
     child_config = apps.get_model("node_mgmt", "ChildConfig")
     collect_config = apps.get_model("monitor", "CollectConfig")
+    settings = apps.get_model("system_mgmt", "SystemSettings")
 
     scanned = 0
     rewritten_rows = 0
     rewritten_fields = 0
-    last_pk = ""
     plan_cache = {}
     while True:
         with transaction.atomic(using=database_alias):
+            checkpoint, last_pk, done = _lock_checkpoint(settings, database_alias)
+            if done:
+                break
             rows = list_locked_batch(
                 child_config.objects.using(database_alias).filter(pk__gt=last_pk).order_by("pk"),
                 BATCH_SIZE,
                 connections[database_alias],
             )
             if not rows:
+                _save_checkpoint(checkpoint, last_pk, True)
                 break
             config_ids = [row.pk for row in rows]
             plugin_by_id = {
@@ -134,7 +186,7 @@ def urldecode_stored_header_secrets(apps, schema_editor):
                     row.save(update_fields=["env_config"], using=database_alias)
                     rewritten_rows += 1
                     rewritten_fields += rewritten
-            last_pk = rows[-1].pk
+            _save_checkpoint(checkpoint, rows[-1].pk, False)
 
     logger.info(
         "event=header_secret_urldecode_completed child_scanned=%s child_rows=%s child_fields=%s",
@@ -150,6 +202,7 @@ class Migration(migrations.Migration):
     dependencies = [
         ("node_mgmt", "0055_alter_collectoractiontask_action"),
         ("monitor", "0089_policy_scan_and_notice_state"),
+        ("system_mgmt", "0003_initial"),
     ]
 
     operations = [
