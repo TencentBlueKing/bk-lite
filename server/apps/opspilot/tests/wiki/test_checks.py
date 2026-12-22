@@ -1064,3 +1064,27 @@ def test_missing_wikilink_groups_pages_and_deduplicates_per_knowledge_base(wiki_
         assert item.related["pages"] == [first.id, second.id]
         assert item.related["suggested_queries"] == ["Router", "Database Router", "Network Router"]
         assert _missing_wikilink_checks(kb, [first, second]) == []
+
+
+@pytest.mark.django_db
+def test_scan_health_distinguishes_incoming_links_and_mixed_source_states(wiki_factory, monkeypatch):
+    from apps.opspilot.models import PageEvidence, PageRelation
+    from apps.opspilot.services.wiki import check_service
+
+    monkeypatch.setattr(check_service, "analyze_graph", lambda kb: {})
+    kb = wiki_factory.bootstrapped_knowledge_base()
+    updated, invalid, incoming = [
+        wiki_factory.page(knowledge_base=kb, title=title, contribution="ai", body="x" * 30) for title in ("updated", "invalid", "incoming")
+    ]
+    PageRelation.objects.create(from_page=updated, to_page=incoming, relation_type="reference")
+    failed = wiki_factory.material(knowledge_base=kb, status="failed")
+    for page, status in [(updated, "updated"), (invalid, "invalid")]:
+        PageEvidence.objects.create(page=page, material=failed)
+        PageEvidence.objects.create(page=page, material=wiki_factory.material(knowledge_base=kb, status=status))
+
+    assert sorted((item.check_type, item.related["pages"]) for item in check_service.scan_health(kb)) == [
+        ("all_sources_invalid", [invalid.id]),
+        ("no_source", [incoming.id]),
+        ("stale", [updated.id]),
+    ]
+    assert check_service.scan_health(kb) == []

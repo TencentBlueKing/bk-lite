@@ -14,6 +14,7 @@ from itertools import combinations
 from typing import Literal
 
 from django.db import transaction
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from apps.core.logger import opspilot_logger as logger
@@ -1949,6 +1950,22 @@ def _identity_groups(by_title, by_canonical_title, canonical_titles):
             yield group, canonical_titles[key]
 
 
+def _health_pages(knowledge_base):
+    """按页面取当前正文和诊断所需的存在性标记，避免为每页单独加载关系和资料。"""
+    page_id = OuterRef("pk")
+    evidence = PageEvidence.objects.filter(page_id=page_id)
+    return (
+        KnowledgePage.objects.filter(knowledge_base=knowledge_base, status="active")
+        .select_related("current_version")
+        .annotate(
+            has_relation=Exists(PageRelation.objects.filter(Q(from_page_id=page_id) | Q(to_page_id=page_id))),
+            has_evidence=Exists(evidence),
+            has_valid_source=Exists(evidence.exclude(material__status__in=("failed", "invalid"))),
+            has_update=Exists(evidence.filter(material__status="updated")),
+        )
+    )
+
+
 def scan_health(knowledge_base):
     """系统检查扫描(spec 4.5):孤立、缺有效来源、来源全部失效、过期、疑似重复、冲突、失效关系、低置信度。
 
@@ -1958,15 +1975,12 @@ def scan_health(knowledge_base):
     """
     created = []
     kb = knowledge_base
-    pages = list(KnowledgePage.objects.filter(knowledge_base=kb, status="active"))
+    pages = list(_health_pages(kb))
     by_title = defaultdict(list)
     by_canonical_title = defaultdict(list)
     canonical_titles = {}
 
     for page in pages:
-        has_relation = page.relations_out.exists() or page.relations_in.exists()
-        evidences = list(PageEvidence.objects.filter(page=page).select_related("material"))
-        has_evidence = bool(evidences)
         by_title[(page.title or "").strip().lower()].append(page)
         canonical = canonical_title(kb, page.title)
         canonical_key = (canonical or "").strip().lower()
@@ -1975,17 +1989,17 @@ def scan_health(knowledge_base):
             canonical_titles[canonical_key] = canonical
 
         # 孤立:既无关系也无证据
-        if not has_relation and not has_evidence:
+        if not page.has_relation and not page.has_evidence:
             created += ensure_check(kb, "orphan", page)
         # 纯 AI 页面无证据 → 缺来源
-        elif page.contribution == "ai" and not has_evidence:
+        elif page.contribution == "ai" and not page.has_evidence:
             created += ensure_check(kb, "no_source", page)
 
         # 来源全部失效:有证据但所有证据资料均失效/解析失败
-        if has_evidence and all(e.material.status in ("failed", "invalid") for e in evidences):
+        if page.has_evidence and not page.has_valid_source:
             created += ensure_check(kb, "all_sources_invalid", page)
         # 过期:证据资料处于「已更新待重建」
-        if any(e.material.status == "updated" for e in evidences):
+        if page.has_update:
             created += ensure_check(kb, "stale", page)
         # 低置信:AI 页面正文过短
         cur = page.current_version
@@ -2051,13 +2065,10 @@ def _missing_wikilink_checks(knowledge_base, pages):
         for match in LINK_RE.finditer(body or ""):
             target = match.group(1).strip()
             canonical = canonical_title(knowledge_base, target)
-            target_keys = {normalize_wikilink_key(target)}
-            if canonical:
-                target_keys.add(normalize_wikilink_key(canonical))
-            target_keys = {key for key in target_keys if key}
+            target_keys = {normalize_wikilink_key(target), normalize_wikilink_key(canonical)} - {""}
             if not target_keys or active_keys & target_keys:
                 continue
-            target_key = sorted(target_keys)[0]
+            target_key = min(target_keys)
             item = missing.setdefault(target_key, {"target": canonical or target, "page_ids": set(), "source_titles": set()})
             item["page_ids"].add(page.id)
             item["source_titles"].add(page.title)
@@ -2066,8 +2077,6 @@ def _missing_wikilink_checks(knowledge_base, pages):
     for target_key, item in sorted(missing.items()):
         page_ids = sorted(item["page_ids"])
         if _close_existing_graph_diagnostic(knowledge_base, "missing", related__target_key=target_key):
-            continue
-        if not page_ids:
             continue
         related = {
             "pages": page_ids,
@@ -2081,74 +2090,52 @@ def _missing_wikilink_checks(knowledge_base, pages):
 
 
 def _missing_suggested_queries(target, source_titles):
-    queries = []
     target = (target or "").strip()
-    if target:
-        queries.append(target)
-    for title in sorted(source_titles or []):
-        title = (title or "").strip()
-        if not title or not target:
-            continue
-        queries.append(f"{title} {target}")
+    if not target:
+        return []
+    queries = [target]
+    queries.extend(f"{title.strip()} {target}" for title in sorted(source_titles or []) if title and title.strip())
     return list(dict.fromkeys(queries))
 
 
 def _graph_insight_checks(knowledge_base):
-    graph = analyze_graph(knowledge_base)
-    insights = graph.get("insights") or {}
-    sparse_page_ids = [page_id for community in insights.get("sparse_communities", []) for page_id in community.get("page_ids", []) if page_id]
-    cross_edge_page_ids = [page_id for edge in insights.get("cross_community_edges", []) for page_id in (edge.get("from"), edge.get("to")) if page_id]
-    pages = {
-        page.id: page
-        for page in KnowledgePage.objects.filter(
-            knowledge_base=knowledge_base,
-            status="active",
-            id__in=[
-                *[item.get("id") for item in insights.get("bridge_nodes", []) if item.get("id")],
-                *sparse_page_ids,
-                *cross_edge_page_ids,
-            ],
-        )
-    }
+    insights = analyze_graph(knowledge_base).get("insights") or {}
+    bridges = insights.get("bridge_nodes", [])
+    sparse = insights.get("sparse_communities", [])
+    cross_edges = insights.get("cross_community_edges", [])
+    # 维持桥接、稀疏社区与跨社区边的活跃页面范围。惊喜链接仅在这个范围内诊断。
+    ids = [item.get("id") for item in bridges if item.get("id")]
+    ids.extend(pid for item in sparse for pid in item.get("page_ids", []) if pid)
+    ids.extend(pid for edge in cross_edges for pid in (edge.get("from"), edge.get("to")) if pid)
+    pages = {page.id: page for page in KnowledgePage.objects.filter(knowledge_base=knowledge_base, status="active", id__in=ids)}
     created = []
-    for item in insights.get("bridge_nodes", []):
-        page = pages.get(item.get("id"))
-        if not page:
-            continue
-        related = {
-            "pages": [page.id],
-            "graph_insight": "bridge_node",
-            "degree": item.get("degree", 0),
-            "component_count_after_removal": item.get("component_count_after_removal", 0),
-        }
-        created += ensure_check(
-            knowledge_base,
-            "bridge_node",
-            page,
-            suggested_actions=["review_graph", "supplement_source", "restructure_page"],
-            related=related,
-        )
-    created += _edge_diagnostics(knowledge_base, pages, insights.get("cross_community_edges", []), "cross_community_edge")
-    for item in insights.get("sparse_communities", []):
-        page_ids = [page_id for page_id in item.get("page_ids", []) if page_id in pages]
-        if not page_ids:
-            continue
-        related = {
-            "pages": page_ids,
-            "graph_insight": "sparse_community",
-            "density": item.get("density", 0),
-            "edge_count": item.get("edge_count", 0),
-            "possible_edges": item.get("possible_edges", 0),
-        }
-        created += ensure_check(
-            knowledge_base,
-            "sparse_community",
-            pages[page_ids[0]],
-            suggested_actions=["review_graph", "supplement_source", "restructure_page"],
-            related=related,
-        )
+    for item in bridges:
+        created += _node_diagnostic(knowledge_base, pages, item, "bridge_node")
+    created += _edge_diagnostics(knowledge_base, pages, cross_edges, "cross_community_edge")
+    for item in sparse:
+        created += _node_diagnostic(knowledge_base, pages, item, "sparse_community")
     created += _edge_diagnostics(knowledge_base, pages, insights.get("surprise_links", []), "surprise_link")
     return created
+
+
+def _node_diagnostic(knowledge_base, pages, item, check_type):
+    if check_type == "bridge_node":
+        candidate_ids = [item.get("id")]
+        metrics = ("degree", "component_count_after_removal")
+    else:
+        candidate_ids = item.get("page_ids", [])
+        metrics = ("density", "edge_count", "possible_edges")
+    page_ids = [page_id for page_id in candidate_ids if page_id in pages]
+    if not page_ids:
+        return []
+    related = {"pages": page_ids, "graph_insight": check_type, **{key: item.get(key, 0) for key in metrics}}
+    return ensure_check(
+        knowledge_base,
+        check_type,
+        pages[page_ids[0]],
+        suggested_actions=["review_graph", "supplement_source", "restructure_page"],
+        related=related,
+    )
 
 
 def _edge_diagnostics(knowledge_base, pages, edges, check_type):
