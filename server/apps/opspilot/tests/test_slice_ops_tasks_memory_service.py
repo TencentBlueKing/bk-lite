@@ -132,7 +132,7 @@ class TestProcessMemoryWriteNoModel:
                 first_reads_done.wait(timeout=5)
             return memory
 
-        mocker.patch.object(tasks, "_get_memory_for_target", side_effect=synchronized_get_memory)
+        mocker.patch("apps.opspilot.tasks.memory._get_memory_for_target", side_effect=synchronized_get_memory)
 
         def write(content):
             tasks.process_memory_write(
@@ -349,7 +349,7 @@ class TestProcessMemoryWriteWithModel:
 class TestProcessMemoryWriteCache:
     def test_缺workflow回退直接写入(self, mocker):
         sp = _make_space()
-        direct = mocker.patch.object(tasks, "process_memory_write")
+        direct = mocker.patch("apps.opspilot.tasks.memory.process_memory_write")
         tasks.process_memory_write_cache(memory_space_id=sp.id, title="T", content="c", owner_username="u", owner_domain="d", workflow_id=None)
         direct.assert_called_once()
         # 没有创建缓存
@@ -364,7 +364,7 @@ class TestProcessMemoryWriteCache:
 
     def test_未达阈值仅缓存不flush(self, mocker):
         sp = _make_space()
-        flush = mocker.patch.object(tasks, "_flush_memory_write_cache_group")
+        flush = mocker.patch("apps.opspilot.tasks.memory._flush_memory_write_cache_group")
         tasks.process_memory_write_cache(
             memory_space_id=sp.id,
             title="T",
@@ -381,7 +381,7 @@ class TestProcessMemoryWriteCache:
 
     def test_达阈值触发flush(self, mocker):
         sp = _make_space()
-        flush = mocker.patch.object(tasks, "_flush_memory_write_cache_group", return_value=True)
+        flush = mocker.patch("apps.opspilot.tasks.memory._flush_memory_write_cache_group", return_value=True)
         # batch_size=2，先放一条
         MemoryWriteCache.objects.create(workflow_id=1, node_id="n", memory_target_id="u@d", content="pre")
         tasks.process_memory_write_cache(
@@ -511,7 +511,7 @@ class TestFlushOrchestration:
         sp = _make_space()
         MemoryWriteCache.objects.create(workflow_id=3, node_id="n", memory_target_id="u1@d", content="X")
         MemoryWriteCache.objects.create(workflow_id=3, node_id="n", memory_target_id="u2@d", content="Y")
-        flush = mocker.patch.object(tasks, "_flush_memory_write_cache_group", return_value=True)
+        flush = mocker.patch("apps.opspilot.tasks.memory._flush_memory_write_cache_group", return_value=True)
         tasks.flush_memory_write_cache_for_node(workflow_id=3, node_id="n", memory_space_id=sp.id)
         # 两个不同 target 各触发一次
         assert flush.call_count == 2
@@ -519,7 +519,7 @@ class TestFlushOrchestration:
         assert targets == {"u1@d", "u2@d"}
 
     def test_all_pending无待处理直接返回(self, mocker):
-        flush = mocker.patch.object(tasks, "flush_memory_write_cache_for_node")
+        flush = mocker.patch("apps.opspilot.tasks.memory.flush_memory_write_cache_for_node")
         tasks.flush_all_pending_memory_write_cache()
         flush.assert_not_called()
 
@@ -531,7 +531,7 @@ class TestFlushOrchestration:
             flow_json={"nodes": [{"id": "mw1", "type": "memory_write", "data": {"config": {"memorySpace": sp.id, "title": "记忆"}}}]},
         )
         MemoryWriteCache.objects.create(workflow_id=wf.id, node_id="mw1", memory_target_id="u@d", content="Z")
-        flush = mocker.patch.object(tasks, "flush_memory_write_cache_for_node")
+        flush = mocker.patch("apps.opspilot.tasks.memory.flush_memory_write_cache_for_node")
         tasks.flush_all_pending_memory_write_cache()
         flush.assert_called_once()
         assert flush.call_args.kwargs["node_id"] == "mw1"
@@ -667,5 +667,5 @@ class TestChatFlowCeleryTasks:
 # ===========================================================================
 class TestCleanupTask:
     def test_返回清理数量(self, mocker):
-        mocker.patch.object(tasks, "cleanup_expired_workflow_attachments", return_value=5)
+        mocker.patch("apps.opspilot.tasks.memory.cleanup_expired_workflow_attachments", return_value=5)
         assert tasks.cleanup_expired_workflow_attachments_task() == 5
