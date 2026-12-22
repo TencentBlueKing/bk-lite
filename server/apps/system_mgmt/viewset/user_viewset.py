@@ -293,6 +293,12 @@ def _validate_local_user_group_changes(groups, existing_groups=None, loader=None
     return None
 
 
+def _add_user_rules(rule_ids, **user_identity):
+    if rule_ids:
+        rules = [UserRule(group_rule_id=rule_id, **user_identity) for rule_id in rule_ids]
+        UserRule.objects.bulk_create(rules, batch_size=100)
+
+
 class UserViewSet(ViewSetUtils):
     """用户 ViewSet - 禁用所有内置 CRUD 接口，仅使用自定义 action
 
@@ -323,6 +329,25 @@ class UserViewSet(ViewSetUtils):
             message = loader.get("error.no_permission_access_group", "无权访问该组织")
             return JsonResponse({"result": False, "message": message}, status=403)
         return None
+
+    def _resolve_user_groups(self, request, submitted, loader, privileged, target_user=None):
+        """保存时保留历史归档关系，只对本次提交且可编辑的组织校验授权。"""
+        if target_user is not None and target_user.sync_source_id is not None:
+            groups, scope_ids, error = _resolve_synced_user_groups(target_user, submitted, loader, privileged)
+            if error:
+                return None, error
+        else:
+            if not privileged or submitted:
+                message = _validate_selected_groups(submitted, loader)
+                if message:
+                    return None, JsonResponse({"result": False, "message": message})
+            scope_ids, _ = _normalize_group_ids(submitted)
+            existing = target_user.group_list if target_user is not None else None
+            groups = _merge_retained_archived_groups(scope_ids, existing) if target_user is not None else scope_ids
+            message = _validate_local_user_group_changes(groups, existing, loader=loader)
+            if message:
+                return None, JsonResponse({"result": False, "message": message})
+        return groups, self._validate_group_scope_for_request(request, scope_ids, loader)
 
     def _validate_target_user_permission(self, request, target_user):
         """校验当前用户是否有权限访问目标用户
@@ -579,22 +604,9 @@ class UserViewSet(ViewSetUtils):
         if not can_assign_platform_identities(request.user) and requested_identity != "normal":
             return JsonResponse({"result": False, "message": loader.get("error.platform_identity_grant_forbidden")}, status=403)
 
-        groups = kwargs.get("groups", [])
-        if not privileged:
-            group_validation_error = _validate_selected_groups(groups, loader)
-            if group_validation_error:
-                return JsonResponse({"result": False, "message": group_validation_error})
-        elif groups:
-            group_validation_error = _validate_selected_groups(groups, loader)
-            if group_validation_error:
-                return JsonResponse({"result": False, "message": group_validation_error})
-        groups, _ = _normalize_group_ids(groups)
-        synced_group_error = _validate_local_user_group_changes(groups, loader=loader)
-        if synced_group_error:
-            return JsonResponse({"result": False, "message": synced_group_error})
-        group_scope_error = self._validate_group_scope_for_request(request, groups, loader)
-        if group_scope_error:
-            return group_scope_error
+        groups, group_error = self._resolve_user_groups(request, kwargs.get("groups", []), loader, privileged)
+        if group_error:
+            return group_error
 
         # 校验 roles ID 是否真实存在
         roles = kwargs.get("roles", [])
@@ -698,9 +710,7 @@ class UserViewSet(ViewSetUtils):
                     **profile_fields,
                 )
                 save_custom_values(user, custom_writes)
-                if rules:
-                    add_rule = [UserRule(username=kwargs["username"], group_rule_id=i) for i in rules]
-                    UserRule.objects.bulk_create(add_rule, batch_size=100)
+                _add_user_rules(rules, username=kwargs["username"])
 
                 if initial_password_active:
                     from apps.system_mgmt.services.password_init_email import send_local_user_initial_password_email
@@ -1060,29 +1070,9 @@ class UserViewSet(ViewSetUtils):
         existing_identity = identity_kind_from_role_ids(target_user.role_list, admin_role_id, auditor_role_id)
         if not can_assign_platform_identities(request.user) and requested_identity != existing_identity:
             return JsonResponse({"result": False, "message": loader.get("error.platform_identity_grant_forbidden")}, status=403)
-        if is_synced_user:
-            groups, scope_group_ids, group_error = _resolve_synced_user_groups(target_user, params.get("groups", []), loader, privileged)
-            if group_error:
-                return group_error
-        else:
-            submitted_groups = params.get("groups", [])
-            if not privileged:
-                group_validation_error = _validate_selected_groups(submitted_groups, loader)
-                if group_validation_error:
-                    return JsonResponse({"result": False, "message": group_validation_error})
-            elif submitted_groups:
-                group_validation_error = _validate_selected_groups(submitted_groups, loader)
-                if group_validation_error:
-                    return JsonResponse({"result": False, "message": group_validation_error})
-            submitted_ids, _ = _normalize_group_ids(submitted_groups)
-            groups = _merge_retained_archived_groups(submitted_ids, target_user.group_list)
-            synced_group_error = _validate_local_user_group_changes(groups, target_user.group_list, loader=loader)
-            if synced_group_error:
-                return JsonResponse({"result": False, "message": synced_group_error})
-            scope_group_ids = submitted_ids
-        group_scope_error = self._validate_group_scope_for_request(request, scope_group_ids, loader)
-        if group_scope_error:
-            return group_scope_error
+        groups, group_error = self._resolve_user_groups(request, params.get("groups", []), loader, privileged, target_user)
+        if group_error:
+            return group_error
         params["groups"] = groups
         if "email" in params:
             email_value = params.get("email")
@@ -1124,16 +1114,7 @@ class UserViewSet(ViewSetUtils):
                 domain=target_user.domain,
             ).delete()
             # 更新用户信息
-            if rules:
-                add_rule = [
-                    UserRule(
-                        username=target_user.username,
-                        domain=target_user.domain,
-                        group_rule_id=i,
-                    )
-                    for i in rules
-                ]
-                UserRule.objects.bulk_create(add_rule, batch_size=100)
+            _add_user_rules(rules, username=target_user.username, domain=target_user.domain)
             update_fields = {
                 "locale": params.get("locale"),
                 "timezone": params.get("timezone"),
