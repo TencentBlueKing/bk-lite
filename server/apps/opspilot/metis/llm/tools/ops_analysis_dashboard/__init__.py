@@ -134,7 +134,7 @@ def _rpc():
 
 
 def _run_dashboard_rpc(method: str, **kwargs):
-    from apps.operation_analysis.nats.auth import sign_dashboard_request
+    from apps.rpc.operation_analysis_auth import sign_dashboard_request
 
     kwargs["_internal_auth"] = sign_dashboard_request(kwargs.get("team_id"), method, kwargs.get("user_info"))
 

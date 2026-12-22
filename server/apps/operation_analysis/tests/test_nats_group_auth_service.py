@@ -257,7 +257,7 @@ def test_operation_analysis_rpc_signature_is_accepted_by_handler(monkeypatch):
 
 
 def test_dashboard_handlers_require_a_token_bound_to_team_and_action(monkeypatch):
-    from apps.operation_analysis.nats.auth import sign_dashboard_request
+    from apps.rpc.operation_analysis_auth import sign_dashboard_request
 
     seen = {}
 
@@ -410,7 +410,7 @@ def test_dashboard_handlers_require_a_token_bound_to_team_and_action(monkeypatch
 
 
 def test_prepare_attaches_origin_facts_for_bound_sources(monkeypatch):
-    from apps.operation_analysis.nats.auth import sign_dashboard_request
+    from apps.rpc.operation_analysis_auth import sign_dashboard_request
 
     captured = {}
 

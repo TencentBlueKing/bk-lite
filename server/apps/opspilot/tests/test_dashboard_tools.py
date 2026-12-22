@@ -1638,7 +1638,7 @@ def test_dashboard_rpc_can_run_inside_a_live_event_loop(monkeypatch):
 
     monkeypatch.setattr(tools, "_rpc", lambda: _Rpc())
     monkeypatch.setattr(
-        "apps.operation_analysis.nats.auth.sign_dashboard_request",
+        "apps.rpc.operation_analysis_auth.sign_dashboard_request",
         lambda team_id, method, user_info=None: {"team_id": team_id, "method": method},
     )
 
