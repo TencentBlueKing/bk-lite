@@ -8,7 +8,6 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.test import APIRequestFactory, force_authenticate
 
-from apps.cmdb.constants.constants import NETWORK_STATUS_TOPOLOGY_DEFAULT_NODES
 from apps.core.utils.open_base import login_exempt
 from apps.core.utils.user_group import normalize_user_group_ids
 from apps.operation_analysis.common.get_nats_source_data import is_organization_param_spec
@@ -60,6 +59,7 @@ from apps.operation_analysis.services.share_throttle import (
 )
 from apps.operation_analysis.services.user_messages import oa_message
 from apps.operation_analysis.views.datasource_view import DataSourceAPIModelViewSet
+from apps.rpc.topology_limits import NETWORK_STATUS_TOPOLOGY_DEFAULT_NODES
 from apps.system_mgmt.nats.auth import build_user_authorization_context
 
 

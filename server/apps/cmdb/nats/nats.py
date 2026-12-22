@@ -74,6 +74,7 @@ from apps.core.utils.permission_utils import get_permission_rules
 from apps.core.utils.time_util import parse_rfc3339_utc
 from apps.core.utils.trend_granularity import resolve_trend_group_by_from_range
 from apps.module_link.monitored_host import build_monitored_host_row
+from apps.rpc.topology_limits import NETWORK_STATUS_TOPOLOGY_DEFAULT_NODES, NETWORK_STATUS_TOPOLOGY_MAX_NODES
 from apps.system_mgmt.models import Group, User
 from apps.system_mgmt.models.role import Role
 from apps.system_mgmt.utils.group_utils import GroupUtils
@@ -1907,7 +1908,6 @@ def get_room_list(user_info=None, **kwargs):
 
 @nats_client.register
 def get_monitor_ids_by_inst_uuids(inst_uuids=None, user_info=None, **kwargs):
-    from apps.cmdb.constants.constants import NETWORK_STATUS_TOPOLOGY_MAX_NODES
     from apps.cmdb.services.instance_identity import normalize_inst_uuid
 
     raw = inst_uuids if inst_uuids is not None else kwargs.get("inst_uuids")
@@ -2143,7 +2143,6 @@ def _network_topology_closed_set_failure(message=_NETWORK_TOPOLOGY_CLOSED_SET_ER
 
 @nats_client.register
 def network_topology_among_uuids(inst_uuids=None, user_info=None, **kwargs):
-    from apps.cmdb.constants.constants import NETWORK_STATUS_TOPOLOGY_MAX_NODES
     from apps.cmdb.services.instance_identity import normalize_inst_uuid
     from apps.core.exceptions.base_app_exception import BaseAppException
 
@@ -2233,7 +2232,6 @@ def incident_impact_topology(inst_uuids=None, user_info=None, **kwargs):
 @nats_client.register
 def network_topology_by_uuid(inst_uuid=None, depth=1, node_limit=None, user_info=None, **kwargs):
     """单中心按跳数展开接口直连；嵌入固定 depth=1，调用方不传模型 ID。"""
-    from apps.cmdb.constants.constants import NETWORK_STATUS_TOPOLOGY_DEFAULT_NODES, NETWORK_STATUS_TOPOLOGY_MAX_NODES
     from apps.cmdb.services.instance_identity import normalize_inst_uuid
     from apps.cmdb.services.topology_theme import is_network_device_model
     from apps.core.exceptions.base_app_exception import BaseAppException

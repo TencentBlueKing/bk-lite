@@ -6,8 +6,6 @@
 from apps.monitor.utils.dimension import normalize_instance_identity
 from apps.monitor.utils.display_fields_metrics import display_field_key, is_field_display_column
 
-DISPLAY_METRICS_INSTANCE_CAP = 50
-
 
 def localize_metric_column_names(columns, object_name, translations, customized=False) -> list[dict]:
     """默认列用当前语言的指标译名。用户改过的列名保持原样。"""

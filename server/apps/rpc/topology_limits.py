@@ -1,0 +1,6 @@
+"""运营分析、CMDB 和监控共同遵循的拓扑查询上限。"""
+
+# 运营分析网络状态拓扑闭集：默认勾选上限与系统硬顶（不改变编辑页 BFS 的 100）
+NETWORK_STATUS_TOPOLOGY_DEFAULT_NODES = 100
+NETWORK_STATUS_TOPOLOGY_MAX_NODES = 200
+DISPLAY_METRICS_INSTANCE_CAP = 50

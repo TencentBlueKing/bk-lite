@@ -2,7 +2,6 @@ from typing import Any
 
 from rest_framework.exceptions import ValidationError
 
-from apps.cmdb.constants.constants import NETWORK_STATUS_TOPOLOGY_MAX_NODES
 from apps.core.logger import operation_analysis_logger as logger
 from apps.core.logger import safe_exception_info
 from apps.module_link.instance_identity import optional_inst_uuid
@@ -11,6 +10,7 @@ from apps.operation_analysis.services.monitor_batches import chunks
 from apps.operation_analysis.services.user_messages import oa_message
 from apps.rpc.cmdb import CMDB
 from apps.rpc.monitor import Monitor
+from apps.rpc.topology_limits import NETWORK_STATUS_TOPOLOGY_MAX_NODES
 
 MAX_INST_UUIDS = 500
 _CHUNK_SIZE = NETWORK_STATUS_TOPOLOGY_MAX_NODES

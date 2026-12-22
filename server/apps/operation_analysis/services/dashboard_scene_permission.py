@@ -1,6 +1,7 @@
 """仪表盘场景组件轻量权限检查（不拉取拓扑正文）。"""
 
-from apps.cmdb.services.instance import InstanceManage
+from django.apps import apps
+
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import operation_analysis_logger as logger
 from apps.core.logger import safe_exception_info
@@ -33,6 +34,11 @@ def _topology_permission_code(request, inst_uuid: str, *, require_application_sy
         normalized = normalize_inst_uuid(raw)
     except BaseAppException:
         return "visible"
+
+    if not apps.is_installed("apps.cmdb"):
+        return "permission_denied"
+
+    from apps.cmdb.services.instance import InstanceManage
 
     try:
         instance = InstanceManage.query_entity_by_uuid(normalized)

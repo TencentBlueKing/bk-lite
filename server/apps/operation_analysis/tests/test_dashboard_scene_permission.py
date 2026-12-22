@@ -75,7 +75,7 @@ def test_query_failure_stays_visible_and_logs_once_without_payload(monkeypatch, 
         raise RuntimeError(sentinel)
 
     monkeypatch.setattr(
-        "apps.operation_analysis.services.dashboard_scene_permission.InstanceManage.query_entity_by_uuid",
+        "apps.cmdb.services.instance.InstanceManage.query_entity_by_uuid",
         boom,
     )
 
@@ -126,3 +126,13 @@ def test_check_related_topology_permission_denied_matches_topology_gate(monkeypa
     )
 
     assert check_related_topology_permission(request, CENTER_UUID) == "permission_denied"
+
+
+def test_bound_scene_cannot_grant_permission_without_cmdb(monkeypatch):
+    request = APIRequestFactory().post("/")
+    request.user = _request_user()
+    request.COOKIES["current_team"] = "1"
+    monkeypatch.setattr("django.apps.apps.is_installed", lambda name: name != "apps.cmdb")
+    for check in (check_related_topology_permission, check_application_topology_permission):
+        assert check(request, CENTER_UUID) == "permission_denied"
+        assert check(request, "") == "visible"

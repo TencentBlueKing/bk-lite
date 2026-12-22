@@ -69,7 +69,6 @@ from apps.monitor.services.cmdb_relation_alerts import (
     normalize_relation_alert_limit,
 )
 from apps.monitor.services.display_metric_snapshot import (
-    DISPLAY_METRICS_INSTANCE_CAP,
     display_metric_lookup_keys,
     localize_metric_column_names,
     metric_display_columns,
@@ -148,6 +147,7 @@ from apps.monitor.utils.metric_enum_locale import localize_metric_enum_unit
 from apps.monitor.utils.victoriametrics_api import VictoriaMetricsAPI
 from apps.monitor.utils.vm_query_batch import run_unique_vm_queries
 from apps.rpc.system_mgmt import SystemMgmt
+from apps.rpc.topology_limits import DISPLAY_METRICS_INSTANCE_CAP
 
 _normalize_bool = normalize_bool
 
