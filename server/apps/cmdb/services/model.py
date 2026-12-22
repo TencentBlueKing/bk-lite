@@ -86,6 +86,37 @@ MODEL_ATTR_USER_OPTION_CACHE_KEY = "cmdb:model_attr_options:user"
 ENUM_DISPLAY_BACKFILL_CHECKPOINT_TTL = 24 * 60 * 60
 
 
+def _query_display_page(ag, model_id: str, cursor):
+    params = [{"field": "model_id", "type": "str=", "value": model_id}]
+    if cursor is not None:
+        params.append({"field": "id", "type": "id>", "value": cursor})
+    instances, _ = ag.query_entity(
+        INSTANCE,
+        params,
+        page={"skip": 0, "limit": MAX_BATCH_UPDATE_PROPERTY_VALUES},
+        include_count=False,
+    )
+    return instances
+
+
+class _DisplayBatches:
+    """跳过空字段后跨页组批，尾批由调用方在扫描完成时写入。"""
+
+    def __init__(self, attr_id: str, convert: Callable):
+        self.attr_id = attr_id
+        self.convert = convert
+        self.pending = []
+
+    def full_batches(self, instances):
+        for instance in instances:
+            if self.attr_id not in instance or not instance[self.attr_id]:
+                continue
+            self.pending.append({"id": instance["_id"], "value": self.convert(instance[self.attr_id])})
+            if len(self.pending) == MAX_BATCH_UPDATE_PROPERTY_VALUES:
+                batch, self.pending = self.pending, []
+                yield batch
+
+
 class ModelManage(object):
     @staticmethod
     def _enum_display_backfill_checkpoint(model_id: str, attr_id: str, new_options: list) -> tuple[str, str]:
@@ -1126,80 +1157,37 @@ class ModelManage(object):
                 )
                 if not checkpoint_available:
                     raise RuntimeError("枚举显示字段回填断点不可用，已安全跳过本轮图写")
-                property_values = []
-                while True:
-                    query_params = [{"field": "model_id", "type": "str=", "value": model_id}]
-                    if scan_cursor is not None:
-                        query_params.append(
-                            {
-                                "field": "id",
-                                "type": "id>",
-                                "value": scan_cursor,
-                            }
-                        )
-                    instances, _ = ag.query_entity(
-                        INSTANCE,
-                        query_params,
-                        page={"skip": 0, "limit": MAX_BATCH_UPDATE_PROPERTY_VALUES},
-                        include_count=False,
-                    )
-                    if not instances:
-                        if property_values:
-                            updated_count += ModelManage._write_enum_display_batch(
-                                ag,
-                                display_field_id,
-                                property_values,
-                            )
-                            checkpoint_available = (
-                                ModelManage._save_enum_display_backfill_checkpoint(
-                                    checkpoint_key,
-                                    options_digest,
-                                    property_values[-1]["id"],
-                                )
-                                and checkpoint_available
-                            )
-                        ModelManage._clear_enum_display_backfill_checkpoint(checkpoint_key)
-                        break
 
+                def save_progress(cursor):
+                    nonlocal checkpoint_available
+                    saved = ModelManage._save_enum_display_backfill_checkpoint(checkpoint_key, options_digest, cursor)
+                    checkpoint_available = saved and checkpoint_available
+
+                def convert(value):
+                    return DisplayFieldConverter.convert_enum(value, new_options)
+
+                def write_batch(values):
+                    written = ModelManage._write_enum_display_batch(ag, display_field_id, values)
+                    save_progress(values[-1]["id"])
+                    return written
+
+                batches = _DisplayBatches(attr_id, convert)
+                while instances := _query_display_page(ag, model_id, scan_cursor):
                     next_instance_id = int(instances[-1]["_id"])
                     if scan_cursor is not None and next_instance_id <= scan_cursor:
                         raise RuntimeError(f"枚举显示字段回填游标未推进: cursor={scan_cursor}, next_cursor={next_instance_id}")
 
-                    for instance in instances:
-                        if attr_id not in instance or not instance[attr_id]:
-                            continue
-                        property_values.append(
-                            {
-                                "id": instance["_id"],
-                                "value": DisplayFieldConverter.convert_enum(instance[attr_id], new_options),
-                            }
-                        )
-                        if len(property_values) == MAX_BATCH_UPDATE_PROPERTY_VALUES:
-                            updated_count += ModelManage._write_enum_display_batch(
-                                ag,
-                                display_field_id,
-                                property_values,
-                            )
-                            checkpoint_available = (
-                                ModelManage._save_enum_display_backfill_checkpoint(
-                                    checkpoint_key,
-                                    options_digest,
-                                    property_values[-1]["id"],
-                                )
-                                and checkpoint_available
-                            )
-                            property_values = []
+                    for batch in batches.full_batches(instances):
+                        updated_count += write_batch(batch)
 
+                    # 短页仍需续扫。只有本页没有待写值时，才可跳过尾部空字段。
                     scan_cursor = next_instance_id
-                    if not property_values:
-                        checkpoint_available = (
-                            ModelManage._save_enum_display_backfill_checkpoint(
-                                checkpoint_key,
-                                options_digest,
-                                scan_cursor,
-                            )
-                            and checkpoint_available
-                        )
+                    if not batches.pending:
+                        save_progress(scan_cursor)
+
+                if batches.pending:
+                    updated_count += write_batch(batches.pending)
+                ModelManage._clear_enum_display_backfill_checkpoint(checkpoint_key)
 
                 if not checkpoint_available:
                     logger.warning(
@@ -1243,56 +1231,21 @@ class ModelManage(object):
 
         try:
             with GraphClient() as ag:
+                def write_batch(values):
+                    ag.batch_update_node_property_values(INSTANCE, display_field_id, values)
+                    return len(values)
+
                 last_instance_id = None
-                property_values = []
-                while True:
-                    query_params = [{"field": "model_id", "type": "str=", "value": model_id}]
-                    if last_instance_id is not None:
-                        query_params.append(
-                            {
-                                "field": "id",
-                                "type": "id>",
-                                "value": last_instance_id,
-                            }
-                        )
-                    instances, _ = ag.query_entity(
-                        INSTANCE,
-                        query_params,
-                        page={"skip": 0, "limit": MAX_BATCH_UPDATE_PROPERTY_VALUES},
-                        include_count=False,
-                    )
-                    if not instances:
-                        break
-
-                    for instance in instances:
-                        if attr_id not in instance or not instance[attr_id]:
-                            continue
-                        property_values.append(
-                            {
-                                "id": instance["_id"],
-                                "value": DisplayFieldConverter.convert_file(instance[attr_id]),
-                            }
-                        )
-                        if len(property_values) == MAX_BATCH_UPDATE_PROPERTY_VALUES:
-                            ag.batch_update_node_property_values(
-                                INSTANCE,
-                                display_field_id,
-                                property_values,
-                            )
-                            updated_count += len(property_values)
-                            property_values = []
-
+                batches = _DisplayBatches(attr_id, DisplayFieldConverter.convert_file)
+                while instances := _query_display_page(ag, model_id, last_instance_id):
+                    for batch in batches.full_batches(instances):
+                        updated_count += write_batch(batch)
                     if len(instances) < MAX_BATCH_UPDATE_PROPERTY_VALUES:
                         break
                     last_instance_id = instances[-1]["_id"]
 
-                if property_values:
-                    ag.batch_update_node_property_values(
-                        INSTANCE,
-                        display_field_id,
-                        property_values,
-                    )
-                    updated_count += len(property_values)
+                if batches.pending:
+                    updated_count += write_batch(batches.pending)
 
                 if updated_count > 0:
                     logger.info(f"[rebuild_file_instances_display] 已回填 {updated_count} 个实例的 {display_field_id} 字段, " f"模型: {model_id}, 字段: {attr_id}")
