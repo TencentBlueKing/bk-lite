@@ -7,25 +7,29 @@
       "alert_name": "TERRA头端${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 TERRA sti440 头端接收机的 CPU 负载，当持续高于阈值时触发告警，提示可能存在转码或接收业务过载。",
       "metric_name": "device_cpu_usage",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
-          "value": 95,
+          "value": 90,
           "method": ">"
         },
         {
           "level": "error",
-          "value": 85,
+          "value": 80,
           "method": ">"
         },
         {
           "level": "warning",
-          "value": 80,
+          "value": 70,
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "TERRA头端温度过高",
