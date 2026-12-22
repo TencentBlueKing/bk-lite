@@ -436,18 +436,12 @@ def match_process_configurations(config_obj, node_ids, collector_names, sibling_
     挂在这份进程上且打着本实例标签的子配置，都不需要进程上已经有待补的裸键。
     对上多份时只用非地址的已存值缩小到一份。缩不到一份就不选。主机地址可能多个实例共用，不能单独用来认进程。
     """
+    from apps.module_link.collect_config_bindings import process_candidates
     from apps.monitor.models import CollectConfig
-    from apps.node_mgmt.models.sidecar import ChildConfig, CollectorConfiguration
 
     names = [str(name).strip() for name in collector_names or [] if str(name or "").strip()]
     nodes = [node_id for node_id in node_ids or [] if node_id]
-    if not names or not nodes:
-        return []
-    rows = list(
-        CollectorConfiguration.objects.filter(nodes__id__in=nodes, collector__name__in=names)
-        .select_related("collector")
-        .distinct()
-    )
+    rows = process_candidates(nodes, names)
     if not rows:
         return []
     instance = getattr(config_obj, "monitor_instance", None)
@@ -464,20 +458,8 @@ def match_process_configurations(config_obj, node_ids, collector_names, sibling_
             ).values_list("id", flat=True)
         )
     row_ids = [row.id for row in rows]
-    owners = {
-        config_id: owner
-        for config_id, owner in CollectConfig.objects.filter(id__in=row_ids).values_list("id", "monitor_instance_id")
-    }
-    attached = set()
-    if instance_id:
-        for config_id, content in (
-            ChildConfig.objects.filter(collector_config_id__in=row_ids, content__contains=str(instance_id)).values_list(
-                "collector_config_id", "content"
-            )
-        ):
-            if content_tags_instance(content, instance_id):
-                attached.add(config_id)
-    claimed = _process_ids_claimed_by_others(rows, instance_id, nodes, names, owners, plugin_id)
+    owners = dict(CollectConfig.objects.filter(id__in=row_ids).values_list("id", "monitor_instance_id"))
+    attached, claimed = _process_claims(rows, instance_id, nodes, names, owners, plugin_id)
     chosen = select_process_rows(
         rows,
         instance_id,
@@ -499,63 +481,34 @@ def select_process_rows(rows, instance_id, collector_names, sibling_envs, *, bas
     rows = list(rows or [])
     if not rows:
         return []
-    owned = [row for row in rows if _row_id(row) in set(base_ids or [])]
-    if owned:
-        return _one_process_row(owned, collector_names, sibling_envs, ())
-    linked = [row for row in rows if str(owners.get(_row_id(row)) or "") == str(instance_id or "")]
-    if linked:
-        return _one_process_row(linked, collector_names, sibling_envs, ())
-    attached = [row for row in rows if _row_id(row) in set(attached_ids or [])]
-    if attached:
-        return _one_process_row(attached, collector_names, sibling_envs, claimed_ids)
-    content_hits = [row for row in rows if content_tags_instance(getattr(row, "config_template", "") or "", instance_id)]
-    if content_hits:
-        return _one_process_row(content_hits, collector_names, sibling_envs, claimed_ids)
-    eligible = _usable_process_rows(rows, collector_names, sibling_envs, claimed_ids)
+    bases = set(base_ids or ())
+    preferred = [row for row in rows if _row_id(row) in bases]
+    if not preferred:
+        preferred = [row for row in rows if str(owners.get(_row_id(row)) or "") == str(instance_id or "")]
+
+    # 监控侧明确归属优先。只有标签或启动参数时，排除别的实例已占用的进程。
+    claimed = set()
+    if not preferred:
+        claimed = set(claimed_ids or ())
+        attached = set(attached_ids or ())
+        preferred = [row for row in rows if _row_id(row) in attached]
+        if not preferred:
+            preferred = [row for row in rows if content_tags_instance(getattr(row, "config_template", ""), instance_id)]
+
+    pool = [row for row in preferred or rows if _row_id(row) not in claimed]
+    if preferred and len(pool) <= 1:
+        return pool
+    placeholders = {name.upper() for name in _placeholders_for_names(collector_names)}
+    usable = [row for row in pool if not _row_contradicts_sources(row, placeholders, sibling_envs)]
+    if preferred and len(usable) <= 1:
+        return usable
     return rows_matching_placeholder_values(
-        eligible,
-        collector_names,
-        sibling_envs,
-        ignore_names=_ADDRESS_BARE_NAMES,
+        usable, collector_names, sibling_envs, ignore_names=_ADDRESS_BARE_NAMES, placeholders=placeholders
     )
 
 
-def _one_process_row(candidates, collector_names, sibling_envs, claimed_ids):
-    """肯定关联只有一份就用它。多于一份时，只用非地址的已存值缩到一份。缩不到就放弃这一组。"""
-    claimed = set(claimed_ids or [])
-    pool = [row for row in candidates or [] if _row_id(row) not in claimed]
-    if len(pool) == 1:
-        return pool
-    usable = _usable_process_rows(pool, collector_names, sibling_envs, ())
-    if len(usable) == 1:
-        return usable
-    if len(usable) > 1:
-        narrowed = rows_matching_placeholder_values(
-            usable,
-            collector_names,
-            sibling_envs,
-            ignore_names=_ADDRESS_BARE_NAMES,
-        )
-        if len(narrowed) == 1:
-            return narrowed
-    return []
-
-
-def _usable_process_rows(candidates, collector_names, sibling_envs, claimed_ids):
-    claimed = set(claimed_ids or [])
-    usable = []
-    for row in candidates or []:
-        if _row_id(row) in claimed:
-            continue
-        if _row_contradicts_sources(row, collector_names, sibling_envs):
-            continue
-        usable.append(row)
-    return usable
-
-
-def _row_contradicts_sources(row, collector_names, sibling_envs) -> bool:
-    """进程上已经有的启动值和子配置里存的不同，就不能把这份进程算给该实例。缺键不算矛盾。"""
-    placeholders = {name.upper() for name in _placeholders_for_names(collector_names)}
+def _row_contradicts_sources(row, placeholders, sibling_envs) -> bool:
+    """进程上已有启动值与子配置冲突时排除。缺键不算矛盾。"""
     env = _row_env(row)
     for _config_id, source in sibling_envs or []:
         if not isinstance(source, dict):
@@ -571,11 +524,12 @@ def _row_contradicts_sources(row, collector_names, sibling_envs) -> bool:
     return False
 
 
-def _process_ids_claimed_by_others(rows, instance_id, node_ids, collector_names, owners, plugin_id):
-    """别的实例已经占用的进程。监控侧没有 CollectConfig 时，正文标签和同插件子配置上的已存值也算占用。"""
+def _process_claims(rows, instance_id, node_ids, collector_names, owners, plugin_id):
+    """一次检查子配置标签。同一进程的不同子配置可分别命中本实例和外部占用。"""
+    from apps.module_link.collect_config_bindings import node_child_sources, process_child_contents
     from apps.monitor.models import MonitorPluginConfigTemplate
-    from apps.node_mgmt.models.sidecar import ChildConfig
 
+    attached = set()
     claimed = set()
     wanted = str(instance_id or "")
     for row in rows:
@@ -586,9 +540,11 @@ def _process_ids_claimed_by_others(rows, instance_id, node_ids, collector_names,
         if tags and wanted not in tags:
             claimed.add(_row_id(row))
     row_ids = [_row_id(row) for row in rows]
-    for config_id, content in ChildConfig.objects.filter(collector_config_id__in=row_ids).values_list("collector_config_id", "content"):
+    for config_id, content in process_child_contents(row_ids):
         tags = instance_ids_in_content(content or "")
-        if tags and wanted not in tags:
+        if wanted and wanted in tags:
+            attached.add(config_id)
+        elif tags:
             claimed.add(config_id)
     child_types = []
     if plugin_id:
@@ -596,18 +552,18 @@ def _process_ids_claimed_by_others(rows, instance_id, node_ids, collector_names,
             MonitorPluginConfigTemplate.objects.filter(plugin_id=plugin_id, config_type="child").values_list("type", flat=True)
         )
     if not node_ids or not child_types:
-        return claimed
-    foreign_children = ChildConfig.objects.filter(
-        collector_config__nodes__id__in=node_ids,
-        config_type__in=child_types,
-    ).exclude(collector_config_id__in=row_ids)
-    for child_id, content, env in foreign_children.values_list("id", "content", "env_config"):
+        return attached, claimed
+    foreign_children = node_child_sources(node_ids, child_types, exclude_base_ids=row_ids)
+    placeholders = None
+    for child_id, content, env in foreign_children:
         tags = instance_ids_in_content(content or "")
         if not tags or wanted in tags:
             continue
-        for hit in rows_matching_placeholder_values(rows, collector_names, [(child_id, env if isinstance(env, dict) else {})]):
+        if placeholders is None:
+            placeholders = {name.upper() for name in _placeholders_for_names(collector_names)}
+        for hit in rows_matching_placeholder_values(rows, collector_names, [(child_id, env)], placeholders=placeholders):
             claimed.add(_row_id(hit))
-    return claimed
+    return attached, claimed
 
 
 _INSTANCE_TAG = re.compile(r'(?m)^\s*instance_id\s*=\s*"(?P<id>[^"]*)"\s*$')
@@ -708,14 +664,15 @@ def env_matches_instance(env, instance) -> bool:
     return False
 
 
-def rows_matching_placeholder_values(rows, collector_names, sibling_envs, *, ignore_names=()):
+def rows_matching_placeholder_values(rows, collector_names, sibling_envs, *, ignore_names=(), placeholders=None):
     """用子配置里已经存着的非空启动参数值对上进程配置。
 
     数字和字符串都参与。空串不参与：开关默认关闭时存的就是空串，进程上又还没有这个裸键。
     只接受能唯一区分的值。大家都有的同一个值不能用来选中某一份。多个参数指向不同进程时也不猜。
     ``ignore_names`` 里的键不参与选择。地址相同不能用来认进程。
     """
-    placeholders = {name.upper() for name in _placeholders_for_names(collector_names)}
+    if placeholders is None:
+        placeholders = {name.upper() for name in _placeholders_for_names(collector_names)}
     ignored = {str(name).upper() for name in ignore_names or ()}
     if not placeholders:
         return []
@@ -764,18 +721,15 @@ def matching_process_rows(instance, collector_names=None, node_ids=None):
 
     必须落在这个实例已经关联的节点上。没有节点就不做全库地址匹配。
     """
-    from apps.node_mgmt.models.sidecar import CollectorConfiguration
+    from apps.module_link.collect_config_bindings import process_candidates
 
     host = _recover_host(instance)
     nodes = [node_id for node_id in node_ids or [] if node_id]
     if not host or not nodes:
         return []
     _host, port = _recover_endpoint(instance)
-    query = CollectorConfiguration.objects.select_related("collector").filter(nodes__id__in=nodes, env_config__icontains=host)
     names = [str(name).strip() for name in collector_names or [] if str(name or "").strip()]
-    if names:
-        query = query.filter(collector__name__in=names)
-    candidates = [row for row in query.distinct() if env_matches_instance(row.env_config, instance)]
+    candidates = [row for row in process_candidates(nodes, names, host=host) if env_matches_instance(row.env_config, instance)]
     if port:
         port_hits = [row for row in candidates if _env_bare_value(row.env_config, "PORT") == str(port)]
         if len(port_hits) == 1:

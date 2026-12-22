@@ -131,3 +131,59 @@ def test_recovery_ignores_ambiguous_plugins_and_base_templates(instance, base):
     assert Update._plugins_tagged_on_instances([instance.id]) == []
     assert Update._adopt_tagged_rows(instance.id, plugin) == []
     assert not CollectConfig.objects.filter(monitor_instance=instance).exists()
+
+
+@pytest.fixture
+def source(instance, base):
+    base.collector.execute_parameters = "--host=$HOST --port=$PORT"
+    base.collector.save()
+    base.env_config = {"HOST": "192.0.2.8", "PORT": "9200"}
+    base.save()
+    bind(base, "bound")
+    plugin = MonitorPlugin.objects.create(name="cpu", collector=base.collector.name, collect_type="metric")
+    MonitorPluginConfigTemplate.objects.create(plugin=plugin, type="cpu", config_type="child")
+    return SimpleNamespace(monitor_instance=instance, monitor_plugin=plugin, monitor_plugin_id=plugin.pk, collect_type="metric")
+
+
+def process_ids(source, env=None, nodes=("bound",)):
+    from apps.monitor.services.collect_config_rerender import match_process_configurations
+
+    targets = match_process_configurations(source, nodes, [" Telegraf "], [("sample", env or {})])
+    return [target["id"] for target in targets]
+
+
+def test_redispatch_matches_only_unambiguous_process_on_selected_nodes(source, base):
+    assert process_ids(source, base.env_config, nodes=[]) == []
+    assert process_ids(source, base.env_config, nodes=["other"]) == []
+    assert process_ids(source, {"HOST": "192.0.2.8"}) == []
+    assert process_ids(source, {"ENV_PORT__sample": 9200}) == [base.id]
+    child(base, "other", source.monitor_instance.id + "23")
+    assert process_ids(source, base.env_config) == []
+    child(base, "mine", source.monitor_instance.id)
+    assert process_ids(source, base.env_config) == []
+
+    CollectConfig.objects.create(id=base.id, monitor_instance=source.monitor_instance, monitor_plugin=source.monitor_plugin, is_child=False)
+    assert process_ids(source, {"PORT": "conflicting"}) == [base.id]
+
+
+def test_foreign_children_reserve_process_only_for_the_same_plugin_type(source, base):
+    alternate = Collector.objects.create(id="receiver", name="Other", node_operating_system="linux", cpu_architecture="x86_64")
+    other = CollectorConfiguration.objects.create(id="other", name="other", collector=alternate, cloud_region=base.cloud_region)
+    other.nodes.add(Node.objects.get(pk="bound"))
+    row = child(other, "foreign", "elsewhere")
+    row.env_config = {"PORT": 9200}
+    row.save()
+    assert process_ids(source, base.env_config) == []
+    row.config_type = "different"
+    row.save()
+    assert process_ids(source, base.env_config) == [base.id]
+
+
+def test_missing_child_preserves_ownership_even_when_tag_matches(source, base):
+    template = MonitorPluginConfigTemplate.objects.get(plugin=source.monitor_plugin)
+    child(base, "restored", source.monitor_instance.id)
+    assert Update._resolve_missing_child_id(source, template, "bound") == ("restored", "adopt")
+    other = MonitorInstance.objects.create(id="other", name="owner", monitor_object=source.monitor_instance.monitor_object)
+    CollectConfig.objects.create(id="restored", monitor_instance=other, monitor_plugin=source.monitor_plugin, is_child=True)
+    assert Update._resolve_missing_child_id(source, template, "bound") == (None, "blocked")
+    assert Update._resolve_missing_child_id(source, template, "") == (None, "blocked")

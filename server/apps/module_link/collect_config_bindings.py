@@ -54,3 +54,29 @@ def child_template_candidates(marker, *, with_collector=False):
 
 def base_template_candidates(marker):
     return CollectorConfiguration.objects.filter(config_template__contains=str(marker)).values_list("id", "collector__name", "config_template")
+
+
+def process_candidates(node_ids, collector_names, *, host=None):
+    """仅在关联节点上按采集器或地址匹配，不做全库地址扫描。"""
+    if not node_ids or not (collector_names or host):
+        return []
+    rows = CollectorConfiguration.objects.filter(nodes__id__in=node_ids)
+    if host:
+        rows = rows.filter(env_config__icontains=host)
+    if collector_names:
+        rows = rows.filter(collector__name__in=collector_names)
+    return list(rows.select_related("collector").only("id", "collector__name", "config_template", "env_config").distinct())
+
+
+def process_child_contents(base_ids):
+    return ChildConfig.objects.filter(collector_config_id__in=base_ids).values_list("collector_config_id", "content")
+
+
+def node_child_sources(node_ids, config_types, *, collect_type=None, exclude_base_ids=()):
+    """在指定节点、模板类型范围内查找子配置。归属由监控侧判定。"""
+    rows = ChildConfig.objects.filter(collector_config__nodes__id__in=node_ids, config_type__in=config_types)
+    if collect_type:
+        rows = rows.filter(collect_type=collect_type)
+    if exclude_base_ids:
+        rows = rows.exclude(collector_config_id__in=exclude_base_ids)
+    return rows.values_list("id", "content", "env_config")

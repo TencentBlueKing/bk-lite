@@ -544,25 +544,22 @@ class CollectConfigUpdateService:
     @staticmethod
     def _resolve_missing_child_id(source, template, node_id):
         """子配置的监控行丢了时，先挂回节点上已有的那一份，不再另建一份。"""
+        from apps.module_link.collect_config_bindings import node_child_sources
         from apps.monitor.services.collect_config_rerender import _recover_endpoint, _recover_host, choose_missing_child
-        from apps.node_mgmt.models.sidecar import ChildConfig
 
         if not node_id:
             return None, "blocked"
         instance = getattr(source, "monitor_instance", None)
         instance_id = getattr(source, "monitor_instance_id", None) or getattr(instance, "id", None)
-        rows = ChildConfig.objects.filter(collector_config__nodes__id=node_id, config_type=template.type)
-        if getattr(source, "collect_type", None):
-            rows = rows.filter(collect_type=source.collect_type)
-        row_list = list(rows)
-        owner_rows = CollectConfig.objects.filter(id__in=[row.id for row in row_list]).values_list(
+        rows = list(node_child_sources([node_id], [template.type], collect_type=getattr(source, "collect_type", None)))
+        owner_rows = CollectConfig.objects.filter(id__in=[key for key, _, _ in rows]).values_list(
             "id", "monitor_instance_id", "monitor_plugin_id"
         )
         other_plugin_ids = {config_id for config_id, _owner, plugin_id in owner_rows if plugin_id != source.monitor_plugin_id}
         owners = {config_id: owner for config_id, owner, _plugin_id in owner_rows}
         # 已归别的插件的子配置不能挂回，也不能当成本插件已有。
         candidates = [
-            (row.id, row.content, row.env_config, owners.get(row.id)) for row in row_list if row.id not in other_plugin_ids
+            (key, content, env, owners.get(key)) for key, content, env in rows if key not in other_plugin_ids
         ]
         host = _recover_host(instance)
         _host, port = _recover_endpoint(instance)
