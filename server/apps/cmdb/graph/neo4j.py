@@ -10,14 +10,14 @@ from apps.cmdb.constants.constants import INSTANCE, ModelConstraintKey
 from apps.cmdb.display_field import ExcludeFieldsCache
 from apps.cmdb.graph.format_type import FORMAT_TYPE_PARAMS, ParameterCollector, apply_node_alias, attr_values_equal, coerce_cloud_id_properties
 from apps.cmdb.graph.validators import CQLValidator, group_property_maps
-from apps.cmdb.services.unique_rule import raise_unique_rule_conflict_if_needed
+from apps.cmdb.graph.writes import GraphWriteMixin, validate_instance_fields
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import cmdb_logger as logger
 
 load_dotenv()
 
 
-class Neo4jClient:
+class Neo4jClient(GraphWriteMixin):
     # 与 FalkorDBClient 对齐：全文检索权限条件走参数化 Cypher。
     ENABLE_PARAMETERIZATION = True
 
@@ -83,21 +83,6 @@ class Neo4jClient:
         properties_str += "}"
         return properties_str
 
-    def create_entity(
-        self,
-        label: str,
-        properties: dict,
-        check_attr_map: dict,
-        exist_items: list,
-        operator: str = None,
-        attrs: list = None,
-    ):
-        """
-        快速创建一个实体
-        """
-        result = self._create_entity(label, properties, check_attr_map, exist_items, operator, attrs)
-        return result
-
     @staticmethod
     def check_unique_attr(item, check_attr_map, exist_items, is_update=False):
         """校验唯一属性"""
@@ -119,46 +104,6 @@ class Neo4jClient:
 
         raise BaseAppException(message)
 
-    @staticmethod
-    def check_unique_rules(
-        items,
-        unique_rules,
-        exist_items,
-        attrs_by_id,
-        exclude_instance_ids=None,
-    ):
-        raise_unique_rule_conflict_if_needed(
-            unique_rules=unique_rules,
-            items=items,
-            exist_items=exist_items,
-            attrs_by_id=attrs_by_id,
-            exclude_instance_ids=exclude_instance_ids,
-        )
-
-    def check_required_attr(self, item, check_attr_map, is_update=False):
-        """校验必填属性"""
-        not_required_attr = set()
-
-        check_attrs = [i for i in check_attr_map.keys() if i in item] if is_update else check_attr_map.keys()
-
-        for attr in check_attrs:
-            if not item.get(attr):
-                not_required_attr.add(attr)
-
-        if not not_required_attr:
-            return
-
-        message = ""
-        for attr in not_required_attr:
-            # 记录必填项目为空
-            message += f"{check_attr_map[attr]} is empty；"
-
-        raise BaseAppException(message)
-
-    def get_editable_attr(self, item, check_attr_map):
-        """取可编辑属性"""
-        return {k: v for k, v in item.items() if k in check_attr_map}
-
     def _create_entity(
         self,
         label: str,
@@ -172,26 +117,7 @@ class Neo4jClient:
         if not label:
             raise BaseAppException("label is empty")
 
-        if attrs:
-            from apps.cmdb.validators import FieldValidator
-
-            validation_errors = FieldValidator.validate_instance_data(properties, attrs)
-            if validation_errors:
-                error_msg = "; ".join([f"{err['field_name']}: {err['error']}" for err in validation_errors])
-                raise BaseAppException(f"字段校验失败: {error_msg}", log=False)
-
-        # 校验唯一属性
-        self.check_unique_attr(properties, check_attr_map.get("is_only", {}), exist_items)
-
-        self.check_unique_rules(
-            [properties],
-            check_attr_map.get("unique_rules", []),
-            exist_items,
-            check_attr_map.get("attrs_by_id", {}),
-        )
-
-        # 校验必填项
-        self.check_required_attr(properties, check_attr_map.get("is_required", {}))
+        self._validate_new_entity(properties, check_attr_map, exist_items, attrs)
 
         # 补充创建人
         if operator:
@@ -202,22 +128,6 @@ class Neo4jClient:
         entity = self.session.run(f"CREATE (n:{label} {properties_str}) RETURN n").single()
 
         return self.entity_to_dict(entity)
-
-    def create_edge(
-        self,
-        label: str,
-        a_id: int,
-        a_label: str,
-        b_id: int,
-        b_label: str,
-        properties: dict,
-        check_asst_key: str,
-    ):
-        """
-        快速创建一条边
-        """
-        result = self._create_edge(label, a_id, a_label, b_id, b_label, properties, check_asst_key)
-        return result
 
     def _create_edge(
         self,
@@ -256,52 +166,6 @@ class Neo4jClient:
         ).single()
 
         return self.edge_to_dict(edge)
-
-    def batch_create_entity(
-        self,
-        label: str,
-        properties_list: list,
-        check_attr_map: dict,
-        exist_items: list,
-        operator: str = None,
-        attrs: list = None,
-    ):
-        """批量创建实体"""
-        results = []
-        for index, properties in enumerate(properties_list):
-            result = {}
-            try:
-                entity = self._create_entity(label, properties, check_attr_map, exist_items, operator, attrs)
-                result.update(data=entity, success=True, message="")
-                exist_items.append(entity)
-            except Exception as e:
-                message = f"article {index + 1} data, {e}"
-                result.update(message=message, success=False, data=properties)
-            results.append(result)
-        return results
-
-    def batch_create_edge(
-        self,
-        label: str,
-        a_label: str,
-        b_label: str,
-        edge_list: list,
-        check_asst_key: str,
-    ):
-        """批量创建边"""
-        results = []
-        for index, edge_info in enumerate(edge_list):
-            result = {}
-            try:
-                a_id = edge_info["src_id"]
-                b_id = edge_info["dst_id"]
-                edge = self._create_edge(label, a_id, a_label, b_id, b_label, edge_info, check_asst_key)
-                result.update(data=edge, success=True)
-            except Exception as e:
-                message = f"article {index + 1} data, {e}"
-                result.update(message=message, success=False)
-            results.append(result)
-        return results
 
     def format_search_params(
         self,
@@ -606,12 +470,7 @@ class Neo4jClient:
             properties = self.get_editable_attr(properties, check_attr_map.get("editable", {}))
 
         if label == INSTANCE and attrs:
-            from apps.cmdb.validators import FieldValidator
-
-            validation_errors = FieldValidator.validate_instance_data(properties, attrs)
-            if validation_errors:
-                error_msg = "; ".join([f"{err['field_name']}: {err['error']}" for err in validation_errors])
-                raise BaseAppException(f"字段校验失败: {error_msg}", log=False)
+            validate_instance_fields(properties, attrs)
 
         nodes = self.batch_update_node_properties(label, entity_ids, properties)
         return self.entity_to_list(nodes)
