@@ -12,7 +12,7 @@ import hashlib
 import json
 from collections import defaultdict
 from dataclasses import dataclass, field
-from functools import partial
+from functools import cache, partial
 from typing import Any, Iterable, Mapping
 
 from django.utils import timezone
@@ -56,6 +56,8 @@ DISPLAY_MIRROR_FIELDS = (
     "contribution",
     "update_method",
 )
+_PAGE_FIELDS = ("knowledge_base_id", *DISPLAY_MIRROR_FIELDS, "status", "directory_id", "directory_assignment_mode", "current_version_id")
+_DIRECTORY_FIELDS = ("knowledge_base_id", "key", "name", "parent_id", "status", "accepts_pages")
 
 
 @dataclass(frozen=True)
@@ -206,36 +208,22 @@ def _issue(
     )
 
 
+def _rows_by_id(model, ids, *fields):
+    """审计只读取所需字段，保留跨库引用以单独报告越界与缺失。"""
+    return {row["id"]: row for row in model.objects.filter(id__in=ids).values("id", *fields)}
+
+
 def _audit_pages(
     *,
     knowledge_base: WikiKnowledgeBase,
     issues: list[ReadinessIssue],
-) -> tuple[list[dict[str, Any]], dict[int, dict[str, Any]]]:
-    page_rows = list(
-        KnowledgePage.objects.filter(knowledge_base_id=knowledge_base.pk)
-        .values(
-            "id",
-            "knowledge_base_id",
-            "title",
-            "page_type",
-            "tags",
-            "contribution",
-            "update_method",
-            "status",
-            "directory_id",
-            "directory_assignment_mode",
-            "current_version_id",
-        )
-        .order_by("id")
-    )
+) -> dict[int, dict[str, Any]]:
+    page_rows = list(KnowledgePage.objects.filter(knowledge_base_id=knowledge_base.pk).values("id", *_PAGE_FIELDS).order_by("id"))
     title_groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
     directory_ids = {row["directory_id"] for row in page_rows if row["directory_id"] is not None}
-    directory_rows = {
-        row["id"]: row
-        for row in WikiDirectory.objects.filter(id__in=directory_ids).values("id", "knowledge_base_id", "key", "status", "accepts_pages")
-    }
+    directory_rows = _rows_by_id(WikiDirectory, directory_ids, "knowledge_base_id", "key", "status", "accepts_pages")
     current_version_ids = {row["current_version_id"] for row in page_rows if row["current_version_id"] is not None}
-    current_versions = {row["id"]: row for row in PageVersion.objects.filter(id__in=current_version_ids).values("id", "page_id")}
+    current_versions = _rows_by_id(PageVersion, current_version_ids, "page_id")
 
     for row in page_rows:
         page_id = row["id"]
@@ -343,7 +331,7 @@ def _audit_pages(
             details={"identity_key": identity_key, "pages": conflict_pages},
         )
 
-    return page_rows, {row["id"]: row for row in page_rows}
+    return {row["id"]: row for row in page_rows}
 
 
 def _audit_directory_links(
@@ -370,18 +358,7 @@ def _audit_directory_links(
     )
     rows_by_id = {row["id"]: row for row in rows}
     referenced_ids = {related_id for row in rows for related_id in (row["parent_id"], row["merged_into_id"]) if related_id is not None}
-    referenced = {
-        row["id"]: row
-        for row in WikiDirectory.objects.filter(id__in=referenced_ids).values(
-            "id",
-            "knowledge_base_id",
-            "key",
-            "name",
-            "parent_id",
-            "status",
-            "accepts_pages",
-        )
-    }
+    referenced = _rows_by_id(WikiDirectory, referenced_ids, *_DIRECTORY_FIELDS)
 
     for row in rows:
         directory_issue = partial(_issue, issues, entity_type="directory", entity_id=row["id"])
@@ -786,11 +763,9 @@ def _audit_running_builds(
         .order_by("id")
     )
     revision_ids = {row["structure_revision_id"] for row in generations if row["structure_revision_id"] is not None}
-    revisions = {row["id"]: row for row in WikiStructureRevision.objects.filter(id__in=revision_ids).values("id", "knowledge_base_id", "fingerprint")}
+    revisions = _rows_by_id(WikiStructureRevision, revision_ids, "knowledge_base_id", "fingerprint")
     base_generation_ids = {row["base_generation_id"] for row in generations if row["base_generation_id"] is not None}
-    base_generations = {
-        row["id"]: row for row in WikiGeneration.objects.filter(id__in=base_generation_ids).values("id", "knowledge_base_id", "status")
-    }
+    base_generations = _rows_by_id(WikiGeneration, base_generation_ids, "knowledge_base_id", "status")
     by_build: dict[int, list[dict[str, Any]]] = defaultdict(list)
     for generation in generations:
         by_build[generation["build_record_id"]].append(generation)
@@ -1075,6 +1050,47 @@ def _projected_directory_breadcrumb(
     return breadcrumb
 
 
+def _audit_member_mirrors(member, page, member_issue):
+    """展示快照类型总要校验。只有本库的活跃代次才和当前页面逐字段比对。"""
+    display = member["page_display_snapshot"]
+    if not isinstance(display, dict):
+        member_issue(
+            "generation_member_page_display_snapshot_invalid",
+            "Generation member page display snapshot must be an object.",
+        )
+    elif page is not None:
+        mismatches = {
+            name: {"generation": display.get(name, "<missing>"), "mirror": page[name]}
+            for name in DISPLAY_MIRROR_FIELDS
+            if name not in display or display[name] != page[name]
+        }
+        if mismatches:
+            member_issue(
+                "generation_member_display_mirror_mismatch",
+                "Page display mirror differs from the active generation snapshot.",
+                details={"mismatches": mismatches, "page_id": member["page_id"]},
+            )
+
+    if page is None:
+        return
+    mismatches = {
+        name: {"generation": member[field], "mirror": page[name]}
+        for name, field in (
+            ("current_version_id", "page_version_id"),
+            ("directory_id", "directory_id"),
+            ("directory_assignment_mode", "assignment_mode"),
+            ("status", "page_status"),
+        )
+        if page[name] != member[field]
+    }
+    if mismatches:
+        member_issue(
+            "generation_member_compatibility_mirror_mismatch",
+            "Page compatibility mirror differs from the active generation member snapshot.",
+            details={"mismatches": mismatches, "page_id": member["page_id"]},
+        )
+
+
 def _audit_generation_members(  # noqa: C901
     *,
     knowledge_base: WikiKnowledgeBase,
@@ -1119,49 +1135,20 @@ def _audit_generation_members(  # noqa: C901
                 },
             )
 
-    page_rows = dict(page_rows_by_id)
-    missing_page_ids = member_page_ids.difference(page_rows)
+    missing_page_ids = member_page_ids.difference(page_rows_by_id)
+    page_rows = page_rows_by_id
     if missing_page_ids:
-        page_rows.update(
-            {
-                row["id"]: row
-                for row in KnowledgePage.objects.filter(id__in=missing_page_ids).values(
-                    "id",
-                    "knowledge_base_id",
-                    "title",
-                    "page_type",
-                    "tags",
-                    "contribution",
-                    "update_method",
-                    "status",
-                    "directory_id",
-                    "directory_assignment_mode",
-                    "current_version_id",
-                )
-            }
-        )
+        page_rows = {**page_rows_by_id, **_rows_by_id(KnowledgePage, missing_page_ids, *_PAGE_FIELDS)}
 
     version_ids = {row["page_version_id"] for row in member_rows}
-    versions = {row["id"]: row for row in PageVersion.objects.filter(id__in=version_ids).values("id", "page_id", "created_in_generation_id")}
-    directory_ids = {row["directory_id"] for row in member_rows}
-    directories = dict(directory_rows_by_id)
-    missing_directory_ids = directory_ids.difference(directories)
+    versions = _rows_by_id(PageVersion, version_ids, "page_id", "created_in_generation_id")
+    missing_directory_ids = {row["directory_id"] for row in member_rows}.difference(directory_rows_by_id)
+    directories = directory_rows_by_id
     if missing_directory_ids:
-        directories.update(
-            {
-                row["id"]: row
-                for row in WikiDirectory.objects.filter(id__in=missing_directory_ids).values(
-                    "id",
-                    "knowledge_base_id",
-                    "key",
-                    "name",
-                    "parent_id",
-                    "status",
-                    "accepts_pages",
-                )
-            }
-        )
+        directories = {**directory_rows_by_id, **_rows_by_id(WikiDirectory, missing_directory_ids, *_DIRECTORY_FIELDS)}
 
+    # 同一目录下多个成员复用本次审计的路径。补查的跨库目录不属于当前投影。
+    project_breadcrumb = cache(partial(_projected_directory_breadcrumb, directories=directory_rows_by_id))
     for member in member_rows:
         member_id = member["id"]
         member_issue = partial(_issue, issues, entity_type="generation_member", entity_id=member_id)
@@ -1237,17 +1224,14 @@ def _audit_generation_members(  # noqa: C901
                         "directory_key_snapshot": member["directory_key_snapshot"],
                     },
                 )
-            projected_breadcrumb = _projected_directory_breadcrumb(
-                directory["id"],
-                directory_rows_by_id,
-            )
+            projected_breadcrumb = project_breadcrumb(directory["id"])
             if projected_breadcrumb is not None and member["directory_breadcrumb_snapshot"] != projected_breadcrumb:
                 member_issue(
                     "generation_member_breadcrumb_snapshot_mismatch",
                     "Generation member breadcrumb differs from the active directory projection.",
                     details={
                         "directory_id": directory["id"],
-                        "projection": projected_breadcrumb,
+                        "projection": [dict(part) for part in projected_breadcrumb],
                         "snapshot": member["directory_breadcrumb_snapshot"],
                     },
                 )
@@ -1276,63 +1260,8 @@ def _audit_generation_members(  # noqa: C901
                 "Generation member breadcrumb snapshot must be a list.",
             )
 
-        display_snapshot = member["page_display_snapshot"]
-        if not isinstance(display_snapshot, dict):
-            member_issue(
-                "generation_member_page_display_snapshot_invalid",
-                "Generation member page display snapshot must be an object.",
-            )
-        elif is_active_truth and page is not None and page["knowledge_base_id"] == knowledge_base.pk:
-            display_mismatches: dict[str, dict[str, Any]] = {}
-            for field_name in DISPLAY_MIRROR_FIELDS:
-                mirror_value = page[field_name]
-                if field_name not in display_snapshot:
-                    display_mismatches[field_name] = {
-                        "generation": "<missing>",
-                        "mirror": mirror_value,
-                    }
-                elif display_snapshot[field_name] != mirror_value:
-                    display_mismatches[field_name] = {
-                        "generation": display_snapshot[field_name],
-                        "mirror": mirror_value,
-                    }
-            if display_mismatches:
-                member_issue(
-                    "generation_member_display_mirror_mismatch",
-                    "Page display mirror differs from the active generation snapshot.",
-                    details={
-                        "mismatches": display_mismatches,
-                        "page_id": member["page_id"],
-                    },
-                )
-
-        if is_active_truth and page is not None and page["knowledge_base_id"] == knowledge_base.pk:
-            mismatches: dict[str, dict[str, Any]] = {}
-            for field_name, mirror_value, snapshot_value in (
-                (
-                    "current_version_id",
-                    page["current_version_id"],
-                    member["page_version_id"],
-                ),
-                ("directory_id", page["directory_id"], member["directory_id"]),
-                (
-                    "directory_assignment_mode",
-                    page["directory_assignment_mode"],
-                    member["assignment_mode"],
-                ),
-                ("status", page["status"], member["page_status"]),
-            ):
-                if mirror_value != snapshot_value:
-                    mismatches[field_name] = {
-                        "generation": snapshot_value,
-                        "mirror": mirror_value,
-                    }
-            if mismatches:
-                member_issue(
-                    "generation_member_compatibility_mirror_mismatch",
-                    "Page compatibility mirror differs from the active generation member snapshot.",
-                    details={"mismatches": mismatches, "page_id": member["page_id"]},
-                )
+        compare_page = is_active_truth and page is not None and page["knowledge_base_id"] == knowledge_base.pk
+        _audit_member_mirrors(member, page if compare_page else None, member_issue)
     return len(member_rows)
 
 
@@ -1353,7 +1282,7 @@ def audit_knowledge_base_readiness(
 
     issues: list[ReadinessIssue] = []
 
-    page_rows, page_rows_by_id = _audit_pages(
+    page_rows_by_id = _audit_pages(
         knowledge_base=knowledge_base,
         issues=issues,
     )
@@ -1392,7 +1321,7 @@ def audit_knowledge_base_readiness(
         scanned={
             "directory_count": len(directory_rows_by_id),
             "generation_member_count": member_count,
-            "page_count": len(page_rows),
+            "page_count": len(page_rows_by_id),
             "running_build_count": running_build_count,
         },
     )

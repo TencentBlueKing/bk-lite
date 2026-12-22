@@ -325,3 +325,27 @@ def test_readiness_keeps_separate_page_and_knowledge_base_findings(wiki_factory)
     with pytest.raises(WikiDirectoryNotReady) as exc:
         require_directory_enable_readiness(kb)
     assert exc.value.result.to_dict() == report.to_dict()
+
+
+def test_readiness_reports_display_and_compatibility_mirrors_independently(wiki_factory):
+    from apps.opspilot.services.wiki.directory_readiness_service import audit_knowledge_base_readiness
+
+    kb = wiki_factory.bootstrapped_knowledge_base()
+    page = wiki_factory.page(knowledge_base=kb, title="Original")
+    kb.refresh_from_db()
+    member = WikiGenerationPage.objects.get(generation_id=kb.active_generation_id, page=page)
+    snapshot = dict(member.page_display_snapshot)
+    del snapshot["title"]
+    WikiGenerationPage.objects.filter(pk=member.pk).update(page_display_snapshot=snapshot)
+    KnowledgePage.objects.filter(pk=page.pk).update(title="<missing>", status="archived")
+
+    report = audit_knowledge_base_readiness(kb)
+    findings = {issue.code: issue.details for issue in report.issues if issue.entity_type == "generation_member" and issue.entity_id == member.pk}
+    assert findings["generation_member_display_mirror_mismatch"] == {
+        "mismatches": {"title": {"generation": "<missing>", "mirror": "<missing>"}},
+        "page_id": page.pk,
+    }
+    assert findings["generation_member_compatibility_mirror_mismatch"] == {
+        "mismatches": {"status": {"generation": "active", "mirror": "archived"}},
+        "page_id": page.pk,
+    }
