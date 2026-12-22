@@ -398,19 +398,17 @@ class TestChatServiceUnit:
 
         with patch("apps.opspilot.services.skill_channel_chat_service.stream_agui_chat") as mock_stream:
             mock_stream.return_value = StreamingHttpResponse(gen(), content_type="text/event-stream")
-            with patch(
-                "apps.opspilot.services.skill_channel_chat_service.capture_caller_identity",
-                return_value={"username": "stream_u"},
-            ):
-                resp = chat_svc.stream_skill_channel_chat(
-                    channel=ch,
-                    user_message="hi",
-                    request=request,
-                    external_user_id="u@domain.com",
-                    session_id="sess-stream",
-                )
-                assert resp["Content-Type"].startswith("text/event-stream")
-                mock_stream.assert_called_once()
+            request.COOKIES["current_team"] = "1"
+            resp = chat_svc.stream_skill_channel_chat(
+                channel=ch,
+                user_message="hi",
+                request=request,
+                external_user_id="u@domain.com",
+                session_id="sess-stream",
+            )
+            assert resp["Content-Type"].startswith("text/event-stream")
+            mock_stream.assert_called_once()
+            assert mock_stream.call_args.args[0]["caller_identity"]["team_id"] == 1
         assert SkillConversation.objects.filter(session_id="sess-stream").exists()
         assert SkillConversationMessage.objects.filter(role="user", content="hi").exists()
 
@@ -652,7 +650,7 @@ class TestViewsAndTask:
         req2.user = user
         assert opspilot_views.execute_skill_channel_chat(req2, ch.id)["Content-Type"].startswith("text/event-stream")
 
-        with patch("apps.opspilot.views.stream_skill_channel_chat") as mock_stream:
+        with patch("apps.opspilot.views.skill_channel.stream_skill_channel_chat") as mock_stream:
             mock_stream.return_value = StreamingHttpResponse(iter([b"data: ok\n\n"]), content_type="text/event-stream")
             req3 = factory.post("/", {"message": "hi", "session_id": "s"}, format="json")
             req3.user = user

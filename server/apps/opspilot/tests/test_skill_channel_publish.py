@@ -574,11 +574,8 @@ class TestPlatformListAndEmbeddedGate:
                 yield b"data: [DONE]\n\n"
 
             mock_stream.return_value = StreamingHttpResponse(gen(), content_type="text/event-stream")
-            with patch(
-                "apps.opspilot.services.skill_channel_chat_service.capture_caller_identity",
-                return_value={"username": "apiuser", "domain": "domain.com", "group": 1},
-            ):
-                resp = opspilot_views.execute_skill_embedded_chat(request, skill.id, ch.id)
+            resp = opspilot_views.execute_skill_embedded_chat(request, skill.id, ch.id)
+            assert mock_stream.call_args.args[0]["caller_identity"]["team_id"] == 1
             assert resp.status_code == 200
             mock_stream.assert_called_once()
         assert SkillConversation.objects.filter(channel=ch).exists()
@@ -655,11 +652,8 @@ class TestPlatformListAndEmbeddedGate:
                 yield b"data: [DONE]\n\n"
 
             mock_stream.return_value = StreamingHttpResponse(gen(), content_type="text/event-stream")
-            with patch(
-                "apps.opspilot.services.skill_channel_chat_service.capture_caller_identity",
-                return_value={"username": "apiuser", "domain": "domain.com", "group": 1},
-            ):
-                resp = opspilot_views.execute_skill_embedded_chat(request, skill.id, ch.id)
+            resp = opspilot_views.execute_skill_embedded_chat(request, skill.id, ch.id)
+            assert mock_stream.call_args.args[0]["caller_identity"]["team_id"] == 1
             assert resp.status_code == 200
             mock_stream.assert_called_once()
         conv = SkillConversation.objects.get(channel=ch)
@@ -923,18 +917,15 @@ class TestPublishedWebSkillApis:
         )
         request.user = user
         request.COOKIES["current_team"] = "1"
-        with patch("apps.opspilot.views.stream_agui_chat") as mock_stream:
+        with patch("apps.opspilot.views.skill_channel.stream_agui_chat") as mock_stream:
             from django.http import StreamingHttpResponse
 
             mock_stream.return_value = StreamingHttpResponse(iter([b"data: ok\n\n"]), content_type="text/event-stream")
-            with patch(
-                "apps.opspilot.views.capture_caller_identity",
-                return_value={"username": user.username, "domain": user.domain, "group": 1},
-            ):
-                resp = opspilot_views.execute_published_web_skill_chat(request, skill.id)
+            resp = opspilot_views.execute_published_web_skill_chat(request, skill.id)
             assert resp.status_code == 200
             mock_stream.assert_called_once()
             params = mock_stream.call_args.args[0]
+        assert params["caller_identity"]["team_id"] == 1
         assert params["conversation_window_size"] == 2
         assert [item["message"] for item in params["chat_history"]] == ["m3", "m4"]
         assert params["user_message"] == "最新问题"
@@ -970,38 +961,46 @@ class TestPublishedWebSkillApis:
         content = b"".join(chunks).decode()
         assert "无权" in content or "未发布" in content
 
-    def test_skill_approval_and_choice_allow_local_agui_nodes(self):
+    @pytest.mark.parametrize("foreign_execution", [False, True])
+    def test_skill_approval_and_choice_allow_local_agui_nodes(self, foreign_execution):
         from types import SimpleNamespace
 
         factory = APIRequestFactory()
         user = SimpleNamespace(username="alice", domain="d", team=1, locale="en")
         qs_mock = MagicMock()
         qs_mock.order_by.return_value.first.return_value = None
-        qs_mock.exists.return_value = False
+        qs_mock.exists.return_value = foreign_execution
         with (
-            patch.object(opspilot_views, "validate_openai_token", return_value=(True, user)),
-            patch.object(opspilot_views, "extract_api_token", return_value="tok"),
-            patch.object(opspilot_views.WorkFlowTaskResult.objects, "filter", return_value=qs_mock),
+            patch.object(UserAPISecret, "find_by_api_secret", return_value=user),
+            patch("apps.opspilot.models.WorkFlowTaskResult.objects.filter", return_value=qs_mock) as lookup,
             patch("apps.opspilot.services.approval.submit_approval_decision") as submit_approval,
-            patch.object(opspilot_views, "request_interrupt") as interrupt,
+            patch("apps.opspilot.views.chat_flow.request_interrupt") as interrupt,
         ):
             approval_req = factory.post(
                 "/bot_mgmt/submit_approval/",
                 {"execution_id": "exec-skill", "node_id": "skill_test", "tool_call_id": "t1", "decision": "approve"},
                 format="json",
             )
+            approval_req.META["HTTP_AUTHORIZATION"] = "Bearer local-fixture"
             approval_resp = opspilot_views.submit_approval(approval_req)
-            assert approval_resp.status_code == 200
-            submit_approval.assert_called_once()
+            lookup.assert_any_call(execution_id="exec-skill", bot_work_flow__bot__team__contains=1)
+            lookup.reset_mock()
 
             interrupt_req = factory.post(
                 "/bot_mgmt/interrupt_chat_flow_execution/",
                 {"execution_id": "exec-skill", "reason": "user_manual"},
                 format="json",
             )
+            interrupt_req.META["HTTP_AUTHORIZATION"] = "Bearer local-fixture"
             interrupt_resp = opspilot_views.interrupt_chat_flow_execution(interrupt_req)
-            assert interrupt_resp.status_code == 200
-            interrupt.assert_called_once()
+            lookup.assert_any_call(execution_id="exec-skill", bot_work_flow__bot__team__contains=1)
+            assert approval_resp.status_code == interrupt_resp.status_code == (404 if foreign_execution else 200)
+            if foreign_execution:
+                submit_approval.assert_not_called()
+                interrupt.assert_not_called()
+            else:
+                submit_approval.assert_called_once()
+                interrupt.assert_called_once_with("exec-skill", reason="user_manual")
 
 
 class TestSyncHelper:
