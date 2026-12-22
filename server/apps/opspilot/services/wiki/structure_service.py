@@ -11,7 +11,6 @@ from copy import deepcopy
 
 from django.db import transaction
 from django.db.models import Max
-from jsonschema import Draft202012Validator
 
 from apps.opspilot.models import (
     BuildRecord,
@@ -25,6 +24,7 @@ from apps.opspilot.models import (
 )
 from apps.opspilot.services.wiki.generation_service import GenerationServiceError, activate_generation, clone_base_snapshot, mark_generation_ready
 from apps.opspilot.services.wiki.governance_api_schemas import SchemaName, get_schema
+from apps.opspilot.services.wiki.governance_validation import WikiGovernanceError, contract_issues
 from apps.opspilot.services.wiki.purpose_schema_service import (
     FROZEN_ROOT_BY_KEY,
     FROZEN_ROOT_KEYS,
@@ -45,40 +45,18 @@ BOOTSTRAP_SOURCE_FINGERPRINTS = [
 NATIVE_DIRECTORY_KEY_RE = re.compile(r"^(?:[A-Za-z][A-Za-z0-9._:-]{0,63}|__unclassified__)$")
 
 
-class StructureServiceError(Exception):
+class StructureServiceError(WikiGovernanceError):
     """Stable error returned by the structure API without leaking ORM details."""
-
-    def __init__(self, code, message, *, status_code=422, retryable=False, details=None):
-        self.code = str(code)
-        self.status_code = int(status_code)
-        self.retryable = bool(retryable)
-        self.details = dict(details or {})
-        super().__init__(message)
-
-
-def _schema_path(error):
-    return ".".join(str(part) for part in error.absolute_path) or "$"
 
 
 def _validate_contract(payload, schema, *, request):
-    errors = sorted(
-        Draft202012Validator(schema).iter_errors(payload),
-        key=lambda error: (tuple(str(part) for part in error.absolute_path), error.message),
-    )
-    if not errors:
+    issues = contract_issues(payload, schema)
+    if not issues:
         return
-    issues = [{"path": _schema_path(error), "message": error.message} for error in errors[:20]]
-    if request:
-        raise StructureServiceError(
-            "structure_request_invalid",
-            "目录结构请求不符合版本化契约",
-            status_code=400,
-            details={"issues": issues},
-        )
     raise StructureServiceError(
-        "structure_response_contract_invalid",
-        "服务端目录结构快照不符合版本化契约",
-        status_code=500,
+        "structure_request_invalid" if request else "structure_response_contract_invalid",
+        "目录结构请求不符合版本化契约" if request else "服务端目录结构快照不符合版本化契约",
+        status_code=400 if request else 500,
         details={"issues": issues},
     )
 

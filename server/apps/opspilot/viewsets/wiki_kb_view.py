@@ -50,6 +50,7 @@ from apps.opspilot.services.wiki.title_service import canonical_title, compact_t
 from apps.opspilot.services.wiki.wiki_budget_service import WikiBudgetExceeded
 from apps.opspilot.services.wiki.wiki_context_service import build_context
 from apps.opspilot.utils.user_message import user_message
+from apps.opspilot.viewsets.wiki_errors import service_error_response
 from apps.opspilot.viewsets.wiki_team_scope import WikiTeamScopeMixin
 from apps.system_mgmt.utils.operation_log_utils import log_operation
 from config.drf.renderers import CustomRenderer, EventStreamRenderer
@@ -94,19 +95,6 @@ def _governance_error(error, status=409):
             "details": dict(getattr(error, "details", {}) or {}),
         },
         status=status,
-    )
-
-
-def _rollback_error(error):
-    return JsonResponse(
-        {
-            "result": False,
-            "message": str(error),
-            "code": error.code,
-            "retryable": error.retryable,
-            "details": error.details,
-        },
-        status=error.status_code,
     )
 
 
@@ -187,7 +175,7 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
                 request.data,
             )
         except RollbackServiceError as error:
-            return _rollback_error(error)
+            return service_error_response(error)
         return JsonResponse({"result": True, "data": data})
 
     @HasPermission("wiki_list-Edit")
@@ -202,7 +190,7 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
                 operator=operator,
             )
         except RollbackServiceError as error:
-            return _rollback_error(error)
+            return service_error_response(error)
         log_operation(
             request,
             "execute",

@@ -9,7 +9,6 @@ from copy import deepcopy
 
 from django.db import transaction
 from django.db.models import Max
-from jsonschema import Draft202012Validator
 
 from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.models import BuildRecord, WikiDirectory, WikiGeneration, WikiKnowledgeBase, WikiStructureRevision
@@ -31,6 +30,7 @@ from apps.opspilot.services.wiki.generation_service import (
     mark_generation_ready,
 )
 from apps.opspilot.services.wiki.governance_api_schemas import SchemaName, get_schema
+from apps.opspilot.services.wiki.governance_validation import WikiGovernanceError, contract_issues
 
 PREVIEW_REQUEST_SCHEMA = get_schema(SchemaName.GENERATION_ROLLBACK_PREVIEW_REQUEST)
 PREVIEW_RESPONSE_SCHEMA = get_schema(SchemaName.GENERATION_ROLLBACK_PREVIEW_RESPONSE)
@@ -40,52 +40,19 @@ ROLLBACK_PIPELINE_VERSION = "wiki-generation-rollback-v1"
 SUCCESSFUL_GENERATION_STATUSES = {"active", "superseded"}
 
 
-class RollbackServiceError(Exception):
+class RollbackServiceError(WikiGovernanceError):
     """Stable rollback error suitable for API responses."""
-
-    def __init__(
-        self,
-        code,
-        message,
-        *,
-        status_code=422,
-        retryable=False,
-        details=None,
-    ):
-        self.code = str(code)
-        self.status_code = int(status_code)
-        self.retryable = bool(retryable)
-        self.details = dict(details or {})
-        super().__init__(message)
-
-
-def _schema_path(error):
-    return ".".join(str(part) for part in error.absolute_path) or "$"
 
 
 def _validate_contract(payload, schema, *, request):
-    errors = sorted(
-        Draft202012Validator(schema).iter_errors(payload),
-        key=lambda error: (
-            tuple(str(part) for part in error.absolute_path),
-            error.message,
-        ),
-    )
-    if not errors:
+    issues = contract_issues(payload, schema)
+    if not issues:
         return
     raise RollbackServiceError(
         ("generation_rollback_request_invalid" if request else "generation_rollback_response_invalid"),
         ("Generation 回退请求不符合版本化契约" if request else "Generation 回退响应不符合版本化契约"),
         status_code=400 if request else 500,
-        details={
-            "issues": [
-                {
-                    "path": _schema_path(error),
-                    "message": error.message,
-                }
-                for error in errors[:20]
-            ]
-        },
+        details={"issues": issues},
     )
 
 

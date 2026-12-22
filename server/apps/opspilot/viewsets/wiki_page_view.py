@@ -38,6 +38,7 @@ from apps.opspilot.services.wiki.material_build_queue_service import (
 )
 from apps.opspilot.services.wiki.page_service import PageServiceError, create_manual_page, diff_versions, edit_page, restore_version, save_answer_page
 from apps.opspilot.utils.user_message import BUILD_CONFLICT_CODE, BUILD_CONFLICT_RETRY, build_conflict_message, queue_error_message, user_message
+from apps.opspilot.viewsets.wiki_errors import active_generation_conflict, service_error_response
 from apps.opspilot.viewsets.wiki_team_scope import WikiTeamScopeMixin
 from apps.system_mgmt.utils.operation_log_utils import log_operation
 
@@ -100,18 +101,6 @@ def _page_list_metadata(page_items, knowledge_base):
     }
 
 
-def _active_generation_conflict(error):
-    return JsonResponse(
-        {
-            "result": False,
-            "message": str(error),
-            "code": error.code,
-            "details": error.details,
-        },
-        status=409,
-    )
-
-
 def _directory_service_error(error, request=None, loader=None):
     message = str(error)
     if getattr(error, "code", None) == BUILD_CONFLICT_CODE:
@@ -122,29 +111,7 @@ def _directory_service_error(error, request=None, loader=None):
             code=error.code,
             variant=getattr(error, "conflict_variant", None),
         )
-    return JsonResponse(
-        {
-            "result": False,
-            "message": message,
-            "code": error.code,
-            "retryable": error.retryable,
-            "details": error.details,
-        },
-        status=error.status_code,
-    )
-
-
-def _build_generation_error(error):
-    return JsonResponse(
-        {
-            "result": False,
-            "message": str(error),
-            "code": error.code,
-            "retryable": error.retryable,
-            "details": error.details,
-        },
-        status=409 if error.retryable else 422,
-    )
+    return service_error_response(error, message=message)
 
 
 @transaction.atomic
@@ -863,7 +830,7 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
             )
             data = serializer.data
         except ActiveGenerationReadError as error:
-            return _active_generation_conflict(error)
+            return active_generation_conflict(error)
         return JsonResponse({"result": True, "data": {"count": total, "items": data}})
 
     @HasPermission("wiki_list-View")
@@ -888,7 +855,7 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
             )
             data = serializer.data
         except ActiveGenerationReadError as error:
-            return _active_generation_conflict(error)
+            return active_generation_conflict(error)
         return JsonResponse({"result": True, "data": data})
 
     def _parse_ids(self, request):
@@ -1440,7 +1407,7 @@ class WikiBuildRecordViewSet(WikiTeamScopeMixin, AuthViewSet):
         except DirectoryServiceError as service_error:
             return _directory_service_error(service_error, request, self.loader)
         except BuildGenerationError as error:
-            return _build_generation_error(error)
+            return service_error_response(error, status=409 if error.retryable else 422)
 
         if enqueue_retry_material is not None:
             unstick_material_for_cancelled_build(record)

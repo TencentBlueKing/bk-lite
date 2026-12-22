@@ -10,6 +10,7 @@ from apps.opspilot.services.wiki.directory_operation_service import execute_dire
 from apps.opspilot.services.wiki.directory_service import DirectoryServiceError, delete_nested_directory
 from apps.opspilot.services.wiki.frozen_structure_migration_service import ensure_frozen_structure_if_needed
 from apps.opspilot.services.wiki.structure_service import StructureServiceError, get_structure, save_structure
+from apps.opspilot.viewsets.wiki_errors import active_generation_conflict, service_error_response
 from apps.opspilot.viewsets.wiki_team_scope import WikiTeamScopeMixin
 
 UNCLASSIFIED_DIRECTORY_KEY = "__unclassified__"
@@ -37,31 +38,6 @@ def _log_structure_conflict(knowledge_base, error):
             error.code,
             error.retryable,
         )
-
-
-def _active_generation_conflict(error):
-    return JsonResponse(
-        {
-            "result": False,
-            "message": str(error),
-            "code": error.code,
-            "details": error.details,
-        },
-        status=409,
-    )
-
-
-def _directory_operation_error(error):
-    return JsonResponse(
-        {
-            "result": False,
-            "message": str(error),
-            "code": error.code,
-            "retryable": error.retryable,
-            "details": error.details,
-        },
-        status=error.status_code,
-    )
 
 
 class WikiDirectoryViewSet(WikiTeamScopeMixin, AuthViewSet):
@@ -105,16 +81,7 @@ class WikiDirectoryViewSet(WikiTeamScopeMixin, AuthViewSet):
             data = get_structure(knowledge_base)
         except StructureServiceError as error:
             _log_structure_conflict(knowledge_base, error)
-            return JsonResponse(
-                {
-                    "result": False,
-                    "message": str(error),
-                    "code": error.code,
-                    "retryable": error.retryable,
-                    "details": error.details,
-                },
-                status=error.status_code,
-            )
+            return service_error_response(error)
 
         return JsonResponse({"result": True, "data": data})
 
@@ -134,16 +101,7 @@ class WikiDirectoryViewSet(WikiTeamScopeMixin, AuthViewSet):
             )
         except StructureServiceError as error:
             _log_structure_conflict(knowledge_base, error)
-            return JsonResponse(
-                {
-                    "result": False,
-                    "message": str(error),
-                    "code": error.code,
-                    "retryable": error.retryable,
-                    "details": error.details,
-                },
-                status=error.status_code,
-            )
+            return service_error_response(error)
 
         return JsonResponse({"result": True, "data": data})
 
@@ -162,19 +120,10 @@ class WikiDirectoryViewSet(WikiTeamScopeMixin, AuthViewSet):
                 operator=(getattr(request.user, "username", "") or ""),
             )
         except DirectoryServiceError as error:
-            return _directory_operation_error(error)
+            return service_error_response(error)
         except StructureServiceError as error:
             _log_structure_conflict(knowledge_base, error)
-            return JsonResponse(
-                {
-                    "result": False,
-                    "message": str(error),
-                    "code": error.code,
-                    "retryable": error.retryable,
-                    "details": error.details,
-                },
-                status=error.status_code,
-            )
+            return service_error_response(error)
         return JsonResponse({"result": True, "data": data})
 
     @HasPermission("wiki_list-Edit")
@@ -189,7 +138,7 @@ class WikiDirectoryViewSet(WikiTeamScopeMixin, AuthViewSet):
                 request.data,
             )
         except DirectoryServiceError as error:
-            return _directory_operation_error(error)
+            return service_error_response(error)
         return JsonResponse({"result": True, "data": data})
 
     @HasPermission("wiki_list-Edit")
@@ -205,7 +154,7 @@ class WikiDirectoryViewSet(WikiTeamScopeMixin, AuthViewSet):
                 operator=(getattr(request.user, "username", "") or ""),
             )
         except DirectoryServiceError as error:
-            return _directory_operation_error(error)
+            return service_error_response(error)
         return JsonResponse({"result": True, "data": data})
 
     @HasPermission("wiki_list-View")
@@ -247,7 +196,7 @@ class WikiDirectoryViewSet(WikiTeamScopeMixin, AuthViewSet):
         try:
             direct_counts = directory_page_counts(knowledge_base, statuses=("active",))
         except ActiveGenerationReadError as error:
-            return _active_generation_conflict(error)
+            return active_generation_conflict(error)
 
         nodes = {}
         unclassified_directory_id = None

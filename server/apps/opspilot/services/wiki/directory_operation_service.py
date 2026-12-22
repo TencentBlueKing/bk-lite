@@ -20,7 +20,6 @@ from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Max
 from django.utils import timezone
-from jsonschema import Draft202012Validator
 
 from apps.opspilot.models import PageDirectoryChange, WikiDirectory, WikiGeneration, WikiGenerationPage, WikiKnowledgeBase, WikiStructureRevision
 from apps.opspilot.services.wiki.directory_service import DirectoryServiceError, _active_pair, _generation_error
@@ -32,6 +31,7 @@ from apps.opspilot.services.wiki.generation_service import (
     put_generation_member,
 )
 from apps.opspilot.services.wiki.governance_api_schemas import SchemaName, get_schema
+from apps.opspilot.services.wiki.governance_validation import contract_issues
 
 PREVIEW_REQUEST_SCHEMA = get_schema(SchemaName.DIRECTORY_OPERATION_PREVIEW_REQUEST)
 PREVIEW_RESPONSE_SCHEMA = get_schema(SchemaName.DIRECTORY_OPERATION_PREVIEW_RESPONSE)
@@ -43,27 +43,10 @@ OPERATION_PIPELINE_VERSION = "wiki-directory-operation-v1"
 UNCLASSIFIED_DIRECTORY_KEY = "__unclassified__"
 
 
-def _schema_path(error):
-    return ".".join(str(part) for part in error.absolute_path) or "$"
-
-
 def _validate_contract(payload, schema, *, request):
-    errors = sorted(
-        Draft202012Validator(schema).iter_errors(payload),
-        key=lambda error: (
-            tuple(str(part) for part in error.absolute_path),
-            error.message,
-        ),
-    )
-    if not errors:
+    issues = contract_issues(payload, schema)
+    if not issues:
         return
-    issues = [
-        {
-            "path": _schema_path(error),
-            "message": error.message,
-        }
-        for error in errors[:20]
-    ]
     raise DirectoryServiceError(
         ("directory_operation_request_invalid" if request else "directory_operation_response_invalid"),
         ("目录操作请求不符合版本化契约" if request else "目录操作响应不符合版本化契约"),

@@ -31,6 +31,7 @@ from apps.opspilot.services.wiki.cascade_service import cascade
 from apps.opspilot.services.wiki.colloquial_alias_service import enrich_generation_colloquial_aliases_safely
 from apps.opspilot.services.wiki.directory_assignment_service import resolve_page_directory
 from apps.opspilot.services.wiki.generation_navigation_service import enhance_generation_overviews
+from apps.opspilot.services.wiki.governance_validation import WikiGovernanceError
 from apps.opspilot.services.wiki.markdown_import_service import parse_markdown_document
 from apps.opspilot.services.wiki.material_build_queue_service import kb_has_user_build_in_progress
 from apps.opspilot.services.wiki.okf_import_service import (
@@ -72,13 +73,8 @@ _MARKDOWN_SUFFIXES = {".md", ".markdown"}
 _ERROR_DETAIL_TEXT_LIMIT = 160
 
 
-class MarkdownImportGovernanceError(Exception):
-    def __init__(self, code, message, *, status_code=422, retryable=False, details=None):
-        self.code = str(code)
-        self.status_code = int(status_code)
-        self.retryable = bool(retryable)
-        self.details = dict(details or {})
-        super().__init__(message)
+class MarkdownImportGovernanceError(WikiGovernanceError):
+    """Markdown 导入预检或执行失败。"""
 
 
 def _bounded_text_details(field, value):

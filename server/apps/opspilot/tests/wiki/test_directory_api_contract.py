@@ -658,3 +658,30 @@ def test_import_execute_response_returns_accepted_build_and_generation():
         "generation": {"id": 42, "status": "preparing"},
     }
     _validate(SchemaName.IMPORT_EXECUTE_RESPONSE, payload)
+
+
+@pytest.mark.parametrize("request_side", [True, False])
+@pytest.mark.parametrize(
+    "service, exception, request_code, response_code",
+    [
+        ("structure_service", "StructureServiceError", "structure_request_invalid", "structure_response_contract_invalid"),
+        ("directory_operation_service", "DirectoryServiceError", "directory_operation_request_invalid", "directory_operation_response_invalid"),
+        ("rollback_service", "RollbackServiceError", "generation_rollback_request_invalid", "generation_rollback_response_invalid"),
+    ],
+)
+def test_governance_contract_preserves_issue_order_and_limits(service, exception, request_code, response_code, request_side):
+    from importlib import import_module
+
+    module = import_module(f"apps.opspilot.services.wiki.{service}")
+    schema = {"type": "array", "items": {"type": "integer"}}
+    with pytest.raises(getattr(module, exception)) as caught:
+        module._validate_contract(["item"] * 25, schema, request=request_side)
+    error = caught.value
+    assert error.code == (request_code if request_side else response_code)
+    assert error.status_code == (400 if request_side else 500)
+    assert error.retryable is False
+    assert [issue["path"] for issue in error.details["issues"]] == sorted(str(i) for i in range(25))[:20]
+
+    with pytest.raises(getattr(module, exception)) as root_error:
+        module._validate_contract(None, schema, request=request_side)
+    assert root_error.value.details["issues"][0]["path"] == "$"
