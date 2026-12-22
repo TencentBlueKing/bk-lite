@@ -385,14 +385,9 @@ class TimeSeriesPredictServingViewSet(BaseServingViewSet):
     @classmethod
     def _next_runtime_container_info(cls, instance, runtime_container_info):
         """运行时所有者每次变更都递增 generation，避免状态值 ABA。"""
-        current_info = instance.container_info if isinstance(instance.container_info, dict) else {}
-        try:
-            current_generation = int(current_info.get(cls.RUNTIME_GENERATION_KEY, 0))
-        except (TypeError, ValueError):
-            current_generation = 0
         return {
             **(runtime_container_info or {}),
-            cls.RUNTIME_GENERATION_KEY: current_generation + 1,
+            cls.RUNTIME_GENERATION_KEY: cls._runtime_status_generation(instance.container_info) + 1,
         }
 
     @classmethod
@@ -421,82 +416,50 @@ class TimeSeriesPredictServingViewSet(BaseServingViewSet):
         """仅接受目标 ID 明确匹配且包含 state 的运行时状态。"""
         return cls._runtime_status_map(runtime_statuses, [serving_id]).get(serving_id)
 
+    @staticmethod
+    def _write_matching_statuses(changes):
+        """认领与写回，都只更新仍匹配完整旧快照的行。"""
+        matching = Q(pk__in=[])
+        cases = []
+        for pk, expected, updated in changes:
+            condition = Q(pk=pk, container_info=expected)
+            matching |= condition
+            cases.append(When(condition, then=Value(updated, output_field=JSONField())))
+        if cases:
+            TimeSeriesPredictServing.objects.filter(matching).update(
+                container_info=Case(*cases, default=F("container_info"), output_field=JSONField())
+            )
+
     @classmethod
     def _reserve_runtime_status_sync(cls, observed_statuses):
-        """查询 runtime 前批量认领 generation；并发查询只允许最新认领者写回。"""
-        if not observed_statuses:
-            return {}
-
-        reserve_filter = Q(pk__in=[])
-        reserve_cases = []
-        claims_by_id = {}
-        for instance_id, observed_container_info in observed_statuses:
-            condition = Q(pk=instance_id, container_info=observed_container_info)
-            observed_info = observed_container_info if isinstance(observed_container_info, dict) else {}
+        """查询前推进代次，用独立令牌区分同一快照的并发认领。"""
+        claims = {}
+        changes = []
+        for pk, observed in observed_statuses or ():
+            info = observed if isinstance(observed, dict) else {}
             claim = {
-                **observed_info,
-                cls.RUNTIME_GENERATION_KEY: cls._runtime_status_generation(observed_info) + 1,
+                **info,
+                cls.RUNTIME_GENERATION_KEY: cls._runtime_status_generation(info) + 1,
                 cls.RUNTIME_QUERY_TOKEN_KEY: uuid4().hex,
             }
-            reserve_filter |= condition
-            reserve_cases.append(
-                When(
-                    condition,
-                    then=Value(claim, output_field=JSONField()),
-                )
-            )
-            claims_by_id[instance_id] = claim
-
-        TimeSeriesPredictServing.objects.filter(reserve_filter).update(
-            container_info=Case(
-                *reserve_cases,
-                default=F("container_info"),
-                output_field=JSONField(),
-            )
-        )
-        return claims_by_id
+            changes.append((pk, observed, claim))
+            claims[pk] = claim
+        cls._write_matching_statuses(changes)
+        return claims
 
     @classmethod
     def _finalize_runtime_status_sync(cls, claims_by_id, runtime_info_by_id):
-        """仅当前查询 token 仍有效时批量写回，并容忍记录已并发删除。"""
-        if claims_by_id and runtime_info_by_id:
-            finalize_filter = Q(pk__in=[])
-            finalize_cases = []
-            for instance_id, runtime_container_info in runtime_info_by_id.items():
-                claim = claims_by_id.get(instance_id)
-                if claim is None:
-                    continue
-                condition = Q(pk=instance_id, container_info=claim)
-                versioned_runtime_info = {
-                    **runtime_container_info,
-                    cls.RUNTIME_GENERATION_KEY: claim[cls.RUNTIME_GENERATION_KEY],
-                }
-                finalize_filter |= condition
-                finalize_cases.append(
-                    When(
-                        condition,
-                        then=Value(versioned_runtime_info, output_field=JSONField()),
-                    )
-                )
-
-            if finalize_cases:
-                TimeSeriesPredictServing.objects.filter(finalize_filter).update(
-                    container_info=Case(
-                        *finalize_cases,
-                        default=F("container_info"),
-                        output_field=JSONField(),
-                    )
-                )
-
-        instance_ids = list(claims_by_id)
-        if not instance_ids:
+        """并发变更优先，读取最终状态时允许部分记录已删除。"""
+        if not claims_by_id:
             return {}
-        return dict(
-            TimeSeriesPredictServing.objects.filter(pk__in=instance_ids).values_list(
-                "pk",
-                "container_info",
-            )
-        )
+        changes = []
+        for pk, info in (runtime_info_by_id or {}).items():
+            claim = claims_by_id.get(pk)
+            if claim is not None:
+                versioned = {**info, cls.RUNTIME_GENERATION_KEY: claim[cls.RUNTIME_GENERATION_KEY]}
+                changes.append((pk, claim, versioned))
+        cls._write_matching_statuses(changes)
+        return dict(TimeSeriesPredictServing.objects.filter(pk__in=list(claims_by_id)).values_list("pk", "container_info"))
 
     @classmethod
     def _claim_runtime_transition(cls, instance, transition, request=None):
@@ -616,110 +579,42 @@ class TimeSeriesPredictServingViewSet(BaseServingViewSet):
         """列表查询，实时同步容器状态"""
         response = super().list(request, *args, **kwargs)
 
-        if isinstance(response.data, dict):
-            servings = response.data.get("items", [])
-        else:
-            servings = response.data
-
-        if not servings:
-            return response
-
-        servings = [serving_data for serving_data in servings if not serving_data.get("is_builtin")]
-        if not servings:
-            return response
-
-        serving_ids = [f"TimeseriesPredict_Serving_{s['id']}" for s in servings]
-        claims_by_id = self._reserve_runtime_status_sync([(serving_data["id"], serving_data.get("container_info")) for serving_data in servings])
-
-        try:
-            # 批量查询
-            result = WebhookClient.get_status(serving_ids)
-            status_map = self._runtime_status_map(result, serving_ids)
-
-            runtime_info_by_id = {}
-            for serving_data in servings:
-                serving_id = f"TimeseriesPredict_Serving_{serving_data['id']}"
-                container_info = status_map.get(serving_id)
-
-                if container_info:
-                    runtime_info_by_id[serving_data["id"]] = container_info
-                else:
-                    # webhookd 没返回这个容器的状态（不应该发生）
-                    serving_data["container_info"] = {
-                        "status": "error",
-                        "state": "unknown",
-                        "message": mlops_message(request, "error.webhookd_container_status_missing"),
-                    }
-
-            current_info_by_id = self._finalize_runtime_status_sync(claims_by_id, runtime_info_by_id) if runtime_info_by_id else {}
-            for serving_data in servings:
-                instance_id = serving_data["id"]
-                if instance_id in runtime_info_by_id:
-                    # 并发 DELETE 时记录已不存在，保留本次已取得的运行时快照。
-                    serving_data["container_info"] = current_info_by_id.get(
-                        instance_id,
-                        runtime_info_by_id[instance_id],
-                    )
-
-        except WebhookError as e:
-            logger.error(f"查询容器状态失败: {e}")
-            # 降级：使用数据库中的旧值，添加错误标记
-            for serving_data in servings:
-                old_info = serving_data.get("container_info") or {}
-                serving_data["container_info"] = {
-                    **old_info,
-                    "status": "error",
-                    "_query_failed": True,
-                    "_error": mlops_exception_message(request, e),
-                }
-
+        rows = response.data.get("items", []) if isinstance(response.data, dict) else response.data
+        self._sync_runtime_statuses(request, [row for row in rows or () if not row.get("is_builtin")], detail=False)
         return response
 
     @HasPermission("timeseries_predict-View")
     def retrieve(self, request, *args, **kwargs):
         """详情查询，实时同步容器状态"""
         response = super().retrieve(request, *args, **kwargs)
-        if response.data.get("is_builtin"):
-            return response
-
-        serving_id = f"TimeseriesPredict_Serving_{response.data['id']}"
-        claims_by_id = self._reserve_runtime_status_sync([(response.data["id"], response.data.get("container_info"))])
-
-        try:
-            result = WebhookClient.get_status([serving_id])
-            container_info = self._matching_runtime_status(result, serving_id)
-
-            if container_info:
-                current_info_by_id = self._finalize_runtime_status_sync(
-                    claims_by_id,
-                    {response.data["id"]: container_info},
-                )
-                # 详情已在请求开始时形成快照；并发 DELETE 时返回已取得的运行时状态，
-                # 不把正常竞争转换成 500。
-                response.data["container_info"] = current_info_by_id.get(
-                    response.data["id"],
-                    container_info,
-                )
-            else:
-                # webhookd 没返回状态
-                response.data["container_info"] = {
-                    "status": "error",
-                    "state": "unknown",
-                    "message": mlops_message(request, "error.webhookd_container_status_unavailable"),
-                }
-
-        except WebhookError as e:
-            logger.error(f"查询容器状态失败: {e}")
-            # 降级：使用数据库中的旧值，添加错误标记
-            old_info = response.data.get("container_info") or {}
-            response.data["container_info"] = {
-                **old_info,
-                "status": "error",
-                "_query_failed": True,
-                "_error": mlops_exception_message(request, e),
-            }
-
+        if not response.data.get("is_builtin"):
+            self._sync_runtime_statuses(request, [response.data], detail=True)
         return response
+
+    def _sync_runtime_statuses(self, request, rows, *, detail):
+        if not rows:
+            return
+        ids = [self._container_id(row["id"]) for row in rows]
+        claims = self._reserve_runtime_status_sync([(row["id"], row.get("container_info")) for row in rows])
+        missing_key = "error.webhookd_container_status_unavailable" if detail else "error.webhookd_container_status_missing"
+        try:
+            statuses = self._runtime_status_map(WebhookClient.get_status(ids), ids)
+            observed = {}
+            for row, container_id in zip(rows, ids, strict=True):
+                if container_id in statuses:
+                    observed[row["id"]] = statuses[container_id]
+                else:
+                    row["container_info"] = {"status": "error", "state": "unknown", "message": mlops_message(request, missing_key)}
+            if observed:
+                current = self._finalize_runtime_status_sync(claims, observed)
+                for row in rows:
+                    pk = row["id"]
+                    if pk in observed:
+                        # 查询期间被删除的记录保留本次已取得的运行时快照。
+                        row["container_info"] = current.get(pk, observed[pk])
+        except WebhookError as error:
+            self._log_failure("retrieve" if detail else "list", error, rows[0]["id"])
+            self._status_unavailable(request, rows, error)
 
     @HasPermission("timeseries_predict-Delete")
     @transaction.atomic
@@ -1349,61 +1244,7 @@ class TimeSeriesPredictServingViewSet(BaseServingViewSet):
         """
         停止 serving 服务（停止并删除容器）
         """
-        serving = None
-        serving_id = None
-        try:
-            serving = self._get_runtime_locked_object()
-            denied = reject_builtin_mutation(request, serving)
-            if denied is not None:
-                return denied
-
-            # 构建 serving ID
-            serving_id = f"TimeseriesPredict_Serving_{serving.id}"
-
-            # 调用 WebhookClient 停止服务（默认删除容器）
-            self._claim_runtime_transition(serving, "stop", request)
-            result = WebhookClient.stop(serving_id)
-
-            # Kubernetes stop 使用异步删除并可能返回 terminating；必须保留
-            # webhookd 的真实状态，不能提前宣称资源已 removed。
-            self._assign_runtime_container_info(
-                serving,
-                {
-                    **result,
-                    "id": result.get("id", serving_id),
-                },
-            )
-            serving.save(update_fields=["container_info"])
-
-            return Response(
-                {
-                    "message": mlops_message(request, "message.service_stopped_and_deleted"),
-                    "serving_id": serving_id,
-                    "webhook_response": result,
-                }
-            )
-
-        except WebhookTimeoutError as e:
-            if serving is not None and serving_id is not None:
-                self._reconcile_runtime_transition(serving, serving_id, "stop", e, request)
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        except WebhookConnectionError as e:
-            if serving is not None and serving_id is not None:
-                self._reconcile_runtime_transition(serving, serving_id, "stop", e, request)
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        except WebhookError as e:
-            logger.error(f"停止 serving 失败: {e}")
-            if serving is not None and serving_id is not None:
-                self._reconcile_runtime_transition(serving, serving_id, "stop", e, request)
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        except Exception as e:
-            logger.error(f"停止 serving 服务失败: {str(e)}", exc_info=True)
-            if serving is not None and serving_id is not None:
-                self._reconcile_runtime_transition(serving, serving_id, "stop", e, request)
-            return Response(
-                {"error": mlops_message(request, "error.serving_stop_failed", detail=mlops_exception_message(request, e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        return self._end_runtime(request, remove=False)
 
     @action(detail=True, methods=["post"], url_path="remove")
     @HasPermission("timeseries_predict-Remove")
@@ -1412,62 +1253,41 @@ class TimeSeriesPredictServingViewSet(BaseServingViewSet):
         """
         删除 serving 容器（可处理运行中的容器）
         """
-        serving = None
-        serving_id = None
+        return self._end_runtime(request, remove=True)
+
+    def _end_runtime(self, request, *, remove):
+        """锁内认领，远端结果不确定时对账。停止可能仍在 terminating，只有删除能确认 removed。"""
+        action = "remove" if remove else "stop"
+        serving = serving_id = None
         try:
             serving = self._get_runtime_locked_object()
             denied = reject_builtin_mutation(request, serving)
             if denied is not None:
                 return denied
 
-            # 构建 serving ID
-            serving_id = f"TimeseriesPredict_Serving_{serving.id}"
-
-            # 调用 WebhookClient 删除容器
-            self._claim_runtime_transition(serving, "remove", request)
-            result = WebhookClient.remove(serving_id)
-
-            # 更新容器信息（status 由用户控制，不修改）
-            self._assign_runtime_container_info(
-                serving,
-                {
-                    "status": "success",
-                    "id": serving_id,
-                    "state": "removed",
-                    "message": mlops_message(request, "message.container_deleted"),
-                },
-            )
+            serving_id = self._container_id(serving.id)
+            self._claim_runtime_transition(serving, action, request)
+            if remove:
+                result = WebhookClient.remove(serving_id)
+                message = "message.container_deleted"
+                info = {"status": "success", "id": serving_id, "state": "removed", "message": mlops_message(request, message)}
+            else:
+                result = WebhookClient.stop(serving_id)
+                message = "message.service_stopped_and_deleted"
+                info = {**result, "id": result.get("id", serving_id)}
+            self._assign_runtime_container_info(serving, info)
             serving.save(update_fields=["container_info"])
-
-            return Response(
-                {
-                    "message": mlops_message(request, "message.container_deleted"),
-                    "serving_id": serving_id,
-                    "webhook_response": result,
-                }
-            )
-
-        except WebhookTimeoutError as e:
+            return Response({"message": mlops_message(request, message), "serving_id": serving_id, "webhook_response": result})
+        except Exception as error:
+            if not isinstance(error, (WebhookTimeoutError, WebhookConnectionError)):
+                self._log_failure(action, error, getattr(serving, "id", None))
             if serving is not None and serving_id is not None:
-                self._reconcile_runtime_transition(serving, serving_id, "remove", e, request)
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        except WebhookConnectionError as e:
-            if serving is not None and serving_id is not None:
-                self._reconcile_runtime_transition(serving, serving_id, "remove", e, request)
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        except WebhookError as e:
-            logger.error(f"删除容器失败: {e}")
-            if serving is not None and serving_id is not None:
-                self._reconcile_runtime_transition(serving, serving_id, "remove", e, request)
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        except Exception as e:
-            logger.error(f"删除 serving 容器失败: {str(e)}", exc_info=True)
-            if serving is not None and serving_id is not None:
-                self._reconcile_runtime_transition(serving, serving_id, "remove", e, request)
-            return Response(
-                {"error": mlops_message(request, "error.serving_container_delete_failed", detail=mlops_exception_message(request, e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+                self._reconcile_runtime_transition(serving, serving_id, action, error, request)
+            detail = mlops_exception_message(request, error)
+            if not isinstance(error, WebhookError):
+                key = "error.serving_container_delete_failed" if remove else "error.serving_stop_failed"
+                detail = mlops_message(request, key, detail=detail)
+            return Response({"error": detail}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     @action(detail=True, methods=["post"], url_path="predict")
     @HasPermission("timeseries_predict-Predict")
