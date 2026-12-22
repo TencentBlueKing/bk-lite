@@ -14,12 +14,18 @@ PRIVATE = "private-prompt-01"
 AGENT = {"id": "chat", "type": "agents", "data": {"config": {"outputParams": "reply"}}}
 
 
-@pytest.fixture
-def engine(caplog, monkeypatch):
+@pytest.fixture(autouse=True)
+def workflow_logs(caplog, monkeypatch):
     # 收集经生产 logger 完整格式化的异常，避免依赖测试环境的日志传播设置。
     monkeypatch.setattr(logger, "handlers", [caplog.handler])
     monkeypatch.setattr(logger, "propagate", False)
     caplog.set_level(logging.INFO, logger=logger.name)
+    yield
+    assert PRIVATE not in caplog.text
+
+
+@pytest.fixture
+def engine():
     flow = SimpleNamespace(id=31, flow_json={"nodes": [], "edges": []}, bot=SimpleNamespace(name="demo"), bot_id=5)
     workflow = ChatFlowEngine(flow, execution_id="exec-31")
     workflow.nodes = [AGENT]
@@ -37,8 +43,7 @@ def engine(caplog, monkeypatch):
     workflow._record_execution_result_async = AsyncMock()
     workflow.set_start_node_variable = Mock(side_effect=lambda data, _: data)
     workflow._find_target_agent_node = Mock(return_value=(AGENT, []))
-    yield workflow
-    assert PRIVATE not in caplog.text
+    return workflow
 
 
 def assert_failure(caplog, stage, error):
@@ -273,3 +278,49 @@ def test_parallel_branches_can_visit_same_successor(engine):
     for key in ("left", "right"):
         shared = branches[key]["next_nodes"]["shared"]
         assert shared["data"]["received"]["previous"] == key
+
+
+def test_route_preserves_order_duplicates_and_intent_precedence(caplog):
+    caplog.set_level(logging.DEBUG, logger=logger.name)
+    start = {"id": "question", "type": "branch"}
+    first = {"id": "first", "type": "agents", "data": {"config": {"agentName": PRIVATE}}}
+    nodes = [start, first, AGENT]
+    handles = [(PRIVATE, "first"), ("True", "chat"), (PRIVATE, "chat"), ("false", "first"), (PRIVATE, "first")]
+    edges = [{"source": "question", "target": target, "sourceHandle": handle} for handle, target in handles]
+    workflow = ChatFlowEngine(SimpleNamespace(id=31, flow_json={"nodes": nodes, "edges": edges}), execution_id="exec-31")
+
+    assert workflow._find_agent_by_intent("question", PRIVATE) == first
+    assert workflow._get_next_nodes("question", {"data": {"intent_result": PRIVATE, "condition_result": True}}) == ["first", "chat", "first"]
+    route = caplog.records[-1]
+    assert route.msg == "Workflow route execution_id=%s targets=%s named_targets=%s"
+    assert route.args == ("exec-31", 3, 2)
+    assert route.getMessage() == "Workflow route execution_id=exec-31 targets=3 named_targets=2"
+    assert workflow._get_next_nodes("question", {"data": {"condition_result": True}}) == ["first", "chat", "chat", "first"]
+    assert workflow._get_next_nodes("question", {}) == ["first", "chat", "first"]
+    warnings = [record for record in caplog.records if record.levelno == logging.WARNING]
+    assert len(warnings) == 2
+    for warning in warnings:
+        assert warning.msg == "Workflow branch condition missing execution_id=%s"
+        assert warning.args == ("exec-31",)
+        assert warning.getMessage() == "Workflow branch condition missing execution_id=exec-31"
+        assert not warning.exc_info
+
+
+def test_bfs_stops_at_intent_and_ignores_unreachable_cycles(caplog):
+    caplog.set_level(logging.DEBUG, logger=logger.name)
+    start = {"id": "start", "type": "openai"}
+    intent = {"id": PRIVATE, "type": "intent_classification"}
+    loop = {"id": "loop", "type": PRIVATE}
+    nodes = [start, intent, loop, AGENT]
+    edges = [{"source": "start", "target": PRIVATE}, {"source": "start", "target": "chat"}, {"source": "loop", "target": "loop"}]
+    workflow = ChatFlowEngine(SimpleNamespace(id=31, flow_json={"nodes": nodes, "edges": edges}), execution_id="exec-31")
+
+    assert workflow._find_agent_node_via_bfs(start) == (None, [intent])
+    assert workflow._find_agent_by_intent(PRIVATE, PRIVATE) is None
+    assert workflow._find_agent_node_via_bfs(loop) == (None, [])
+    unmatched, unreachable = caplog.records
+    assert unmatched.msg == "Workflow intent unmatched execution_id=%s"
+    assert unreachable.msg == "Workflow agent unreachable execution_id=%s"
+    assert unmatched.args == unreachable.args == ("exec-31",)
+    assert unmatched.getMessage() == "Workflow intent unmatched execution_id=exec-31"
+    assert unreachable.getMessage() == "Workflow agent unreachable execution_id=exec-31"

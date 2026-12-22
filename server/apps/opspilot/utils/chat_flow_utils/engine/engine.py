@@ -60,8 +60,12 @@ class ChatFlowEngine(FlowGraphMixin, NodeRunnerMixin, SSEResponderMixin):
         self.nodes = self._parse_nodes(execution_flow_json)
         self.edges = self._parse_edges(execution_flow_json)
 
-        # 构建节点ID到节点的映射字典（用于 O(1) 查找）
+        # 引擎只索引本次执行的流程快照，出边保持原始顺序，允许重复目标。
         self._node_map: Dict[str, Dict[str, Any]] = {node.get("id"): node for node in self.nodes if node.get("id")}
+
+        self._outgoing_edges: dict[str, list[dict]] = {}
+        for edge in self.edges:
+            self._outgoing_edges.setdefault(edge["source"], []).append(edge)
 
         # 识别所有入口节点（没有父节点的节点）
         self.entry_nodes = self._identify_entry_nodes()
