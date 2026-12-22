@@ -255,6 +255,10 @@ const get = async (url: string, config?: AxiosRequestConfig) => {
 };
 
 const post = async (url: string, data?: Record<string, unknown>) => {
+  if (url === '/node_mgmt/api/node/search/?page=1&page_size=100') {
+    return { items: [{ id: 'node-1', name: '采集节点' }, { id: 'node-2' }] };
+  }
+
   if (url.includes('/monitor/api/monitor_instance/') && url.includes('/search/')) {
     const key = inferObjectKey(url.replace('/search/', '/list/'));
     return { results: objectInstances[key] || [] };

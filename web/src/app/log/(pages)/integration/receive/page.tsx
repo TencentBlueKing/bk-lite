@@ -31,7 +31,7 @@ import { useCommon } from '@/app/log/context/common';
 import { useAssetMenuItems } from '@/app/log/hooks/integration/common/other';
 import { showGroupName } from '@/app/log/utils/common';
 import EditConfig from './updateConfig';
-import ReassignCollectorModal from './reassignCollectorModal';
+import ReassignCollectorModal from '@/components/reassign-collector-modal';
 import EditK8sConfig from './updateK8sConfig';
 import EditInstance from './editInstance';
 import Permission from '@/components/permission';

@@ -79,7 +79,7 @@ import {
 import { useAssetInstanceDeepLink } from './assetInstanceDeepLink';
 import PluginTooltipContent, { PluginTooltipTrigger } from './pluginTooltip';
 import { CollectorNodeColumn } from './collectorNodes';
-import ReassignCollectorModal from './reassignCollectorModal';
+import ReassignCollectorModal from '@/components/reassign-collector-modal';
 import { getAssetSearchPlaceholderKey } from '@/app/monitor/utils/assetSearchPlaceholder';
 
 type TableRowSelection<T extends object = object> =
