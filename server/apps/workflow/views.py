@@ -310,6 +310,146 @@ def _manual_target(target):
     }
 
 
+def _launch_plan_response(request, workflow, version, *, original=None):
+    username, domain = _identity(request)
+    try:
+        target_fields = extract_target_fields(version.canvas_metadata)
+    except ValueError as error:
+        return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_409_CONFLICT)
+    return Response(
+        build_launch_plan(
+            workflow_id=workflow.pk if original is None else original.workflow_id,
+            workflow_name=workflow.name,
+            workflow_version=version.version,
+            canvas_metadata=version.canvas_metadata,
+            team=_team_id(request),
+            username=username,
+            domain=domain,
+            target_fields=target_fields,
+            **({"parent_execution_id": str(original.id)} if original is not None else {}),
+        )
+    )
+
+
+def _target_error_response(request, error):
+    response_status = status.HTTP_403_FORBIDDEN if "不存在或无权访问" in str(error) else status.HTTP_400_BAD_REQUEST
+    return Response({"detail": render_workflow_error(request, error)}, status=response_status)
+
+
+def _launch_inputs(request, team, version):
+    try:
+        inputs = validate_workflow_inputs(
+            copy.deepcopy(request.data.get("inputs") or {}),
+            version.canvas_metadata.get("input_schema") or {},
+        )
+        target_fields = extract_target_fields(version.canvas_metadata)
+        target_snapshot = {}
+        if target_fields:
+            resolution = resolve_target_fields(
+                inputs,
+                target_fields,
+                gateway=RpcTargetGateway(
+                    team=team,
+                    permission_data=_permission_data(request, team),
+                    node_client=NodeMgmt(is_local_client=True),
+                    job_client=JobMgmt(is_local_client=True),
+                ),
+            )
+            if resolution.offline_targets and request.data.get("offline_confirmed") is not True:
+                return Response(
+                    {
+                        "detail": render_known_message(request, f"{len(resolution.offline_targets)} 台主机当前离线，需要二次确认"),
+                        "code": "OFFLINE_CONFIRMATION_REQUIRED",
+                        "offline_targets": resolution.offline_targets,
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
+            inputs = resolution.inputs
+            target_snapshot = resolution.snapshot
+            target_snapshot["offline_confirmed"] = bool(resolution.offline_targets)
+    except TargetResolutionError as error:
+        return _target_error_response(request, error)
+    except ValueError as error:
+        return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_400_BAD_REQUEST)
+    except TargetDependencyUnavailable as error:
+        return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+    return inputs, target_snapshot
+
+
+def _launch_execution(request, workflow, *, serialize, original=None):
+    """验证调用者和版本，再用本次请求的授权范围解析目标并启动。"""
+    team = _team_id(request)
+    username, domain = _identity(request)
+    launch_token = request.data.get("launch_token")
+    try:
+        launch_context = verify_launch_token(
+            launch_token,
+            workflow_id=workflow.pk if original is None else original.workflow_id,
+            team=team,
+            username=username,
+            domain=domain,
+        )
+    except LaunchPlanTokenError as error:
+        return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_409_CONFLICT)
+    if original is None:
+        if launch_context.get("parent_execution_id") is not None:
+            return Response({"detail": render_known_message(request, "重新执行凭证不能用于流程列表执行")}, status=status.HTTP_409_CONFLICT)
+        if workflow.current_version != launch_context["workflow_version"]:
+            return Response({"detail": render_known_message(request, "流程生效版本已变化，请重新打开执行窗口")}, status=status.HTTP_409_CONFLICT)
+        version_number = launch_context["workflow_version"]
+        missing = "启动凭证对应的流程版本不存在"
+    else:
+        if launch_context.get("parent_execution_id") != str(original.id):
+            return Response({"detail": render_known_message(request, "启动凭证与原执行不匹配")}, status=status.HTTP_409_CONFLICT)
+        if launch_context["workflow_version"] != original.workflow_version:
+            return Response({"detail": render_known_message(request, "启动凭证与原执行版本不匹配")}, status=status.HTTP_409_CONFLICT)
+        version_number = original.workflow_version
+        missing = "原执行对应的流程版本不存在"
+
+    version = WorkflowVersion.objects.filter(workflow=workflow, version=version_number).first()
+    if version is None:
+        return Response({"detail": render_known_message(request, missing)}, status=status.HTTP_409_CONFLICT)
+    resolved = _launch_inputs(request, team, version)
+    if isinstance(resolved, Response):
+        return resolved
+    inputs, target_snapshot = resolved
+
+    try:
+        execution = start_execution(
+            workflow,
+            inputs=inputs,
+            started_by=username,
+            domain=domain,
+            locale=request_execution_locale(request),
+            caller_identity=_workflow_caller_identity(request),
+            client=ConductorClient(),
+            version_number=version.version if original is None else original.workflow_version,
+            **({"parent_execution": original} if original is not None else {}),
+            launch_token_hash=launch_token_digest(launch_token),
+            target_snapshot=target_snapshot,
+        )
+    except (ValueError, WorkflowVersion.DoesNotExist) as error:
+        # 首次执行启动冲突返回 409，重新执行沿用原有的参数/授权错误。
+        if original is not None and isinstance(error, TargetResolutionError):
+            return _target_error_response(request, error)
+        response_status = status.HTTP_409_CONFLICT if original is None else status.HTTP_400_BAD_REQUEST
+        return Response({"detail": render_workflow_error(request, error)}, status=response_status)
+    except TargetDependencyUnavailable as error:
+        if original is None:
+            raise
+        return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+    except ConductorRejected as error:
+        return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_400_BAD_REQUEST)
+    except ConductorUnavailable as error:
+        return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+    reused = bool(getattr(execution, "_launch_reused", False))
+    if not reused:
+        action_type, summary = ("execute", "启动已发布流程") if original is None else ("rerun", "重新执行冻结流程版本")
+        _audit(request, action_type, summary, target_type="execution", target_id=execution.id)
+    return Response(serialize(execution).data, status=status.HTTP_200_OK if reused else status.HTTP_201_CREATED)
+
+
 class WorkflowViewSet(AuthViewSet):
     http_method_names = ["get", "post", "patch", "delete", "head", "options"]
     queryset = Workflow.objects.all()
@@ -986,23 +1126,7 @@ class WorkflowViewSet(AuthViewSet):
         version = WorkflowVersion.objects.filter(workflow=workflow, version=workflow.current_version).first()
         if version is None:
             return Response({"detail": render_known_message(request, "当前生效版本不存在")}, status=status.HTTP_409_CONFLICT)
-        username, domain = _identity(request)
-        try:
-            target_fields = extract_target_fields(version.canvas_metadata)
-        except ValueError as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_409_CONFLICT)
-        return Response(
-            build_launch_plan(
-                workflow_id=workflow.pk,
-                workflow_name=workflow.name,
-                workflow_version=version.version,
-                canvas_metadata=version.canvas_metadata,
-                team=_team_id(request),
-                username=username,
-                domain=domain,
-                target_fields=target_fields,
-            )
-        )
+        return _launch_plan_response(request, workflow, version)
 
     @action(methods=["POST"], detail=True, url_path="agent-knowledge-upload")
     @HasPermission("workflow-Edit", app_name=APP_NAME)
@@ -1133,91 +1257,8 @@ class WorkflowViewSet(AuthViewSet):
         workflow = self._scoped_object(request, require_operate=True)
         if not workflow.enabled:
             return Response({"detail": render_known_message(request, "流程已停用")}, status=status.HTTP_409_CONFLICT)
-        team = _team_id(request)
-        username, domain = _identity(request)
-        launch_token = request.data.get("launch_token")
-        try:
-            launch_context = verify_launch_token(
-                launch_token,
-                workflow_id=workflow.pk,
-                team=team,
-                username=username,
-                domain=domain,
-            )
-        except LaunchPlanTokenError as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_409_CONFLICT)
-        if launch_context.get("parent_execution_id") is not None:
-            return Response({"detail": render_known_message(request, "重新执行凭证不能用于流程列表执行")}, status=status.HTTP_409_CONFLICT)
-        if workflow.current_version != launch_context["workflow_version"]:
-            return Response({"detail": render_known_message(request, "流程生效版本已变化，请重新打开执行窗口")}, status=status.HTTP_409_CONFLICT)
-        version = WorkflowVersion.objects.filter(
-            workflow=workflow,
-            version=launch_context["workflow_version"],
-        ).first()
-        if version is None:
-            return Response({"detail": render_known_message(request, "启动凭证对应的流程版本不存在")}, status=status.HTTP_409_CONFLICT)
-        try:
-            inputs = validate_workflow_inputs(
-                copy.deepcopy(request.data.get("inputs") or {}),
-                version.canvas_metadata.get("input_schema") or {},
-            )
-            target_fields = extract_target_fields(version.canvas_metadata)
-            target_snapshot = {}
-            if target_fields:
-                resolution = resolve_target_fields(
-                    inputs,
-                    target_fields,
-                    gateway=RpcTargetGateway(
-                        team=team,
-                        permission_data=_permission_data(request, team),
-                        node_client=NodeMgmt(is_local_client=True),
-                        job_client=JobMgmt(is_local_client=True),
-                    ),
-                )
-                if resolution.offline_targets and request.data.get("offline_confirmed") is not True:
-                    return Response(
-                        {
-                            "detail": render_known_message(request, f"{len(resolution.offline_targets)} 台主机当前离线，需要二次确认"),
-                            "code": "OFFLINE_CONFIRMATION_REQUIRED",
-                            "offline_targets": resolution.offline_targets,
-                        },
-                        status=status.HTTP_409_CONFLICT,
-                    )
-                inputs = resolution.inputs
-                target_snapshot = resolution.snapshot
-                target_snapshot["offline_confirmed"] = bool(resolution.offline_targets)
-        except TargetResolutionError as error:
-            response_status = status.HTTP_403_FORBIDDEN if "不存在或无权访问" in str(error) else status.HTTP_400_BAD_REQUEST
-            return Response({"detail": render_workflow_error(request, error)}, status=response_status)
-        except ValueError as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_400_BAD_REQUEST)
-        except TargetDependencyUnavailable as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
-        try:
-            execution = start_execution(
-                workflow,
-                inputs=inputs,
-                started_by=username,
-                domain=domain,
-                locale=request_execution_locale(request),
-                caller_identity=_workflow_caller_identity(request),
-                client=ConductorClient(),
-                version_number=version.version,
-                launch_token_hash=launch_token_digest(launch_token),
-                target_snapshot=target_snapshot,
-            )
-        except (ValueError, WorkflowVersion.DoesNotExist) as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_409_CONFLICT)
-        except ConductorRejected as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_400_BAD_REQUEST)
-        except ConductorUnavailable as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
-        reused = bool(getattr(execution, "_launch_reused", False))
-        if not reused:
-            _audit(request, "execute", "启动已发布流程", target_type="execution", target_id=execution.id)
-        return Response(
-            WorkflowExecutionSerializer(execution, context={"request": request}).data,
-            status=status.HTTP_200_OK if reused else status.HTTP_201_CREATED,
+        return _launch_execution(
+            request, workflow, serialize=lambda execution: WorkflowExecutionSerializer(execution, context={"request": request})
         )
 
     @action(methods=["GET"], detail=True)
@@ -2021,24 +2062,7 @@ class WorkflowExecutionViewSet(AuthViewSet):
         ).first()
         if version is None:
             return Response({"detail": render_known_message(request, "原执行对应的流程版本不存在")}, status=status.HTTP_409_CONFLICT)
-        username, domain = _identity(request)
-        try:
-            target_fields = extract_target_fields(version.canvas_metadata)
-        except ValueError as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_409_CONFLICT)
-        return Response(
-            build_launch_plan(
-                workflow_id=original.workflow_id,
-                workflow_name=original.workflow.name,
-                workflow_version=version.version,
-                canvas_metadata=version.canvas_metadata,
-                team=_team_id(request),
-                username=username,
-                domain=domain,
-                target_fields=target_fields,
-                parent_execution_id=str(original.id),
-            )
-        )
+        return _launch_plan_response(request, original.workflow, version, original=original)
 
     @action(methods=["POST"], detail=True)
     @HasPermission("workflow_execution-Execute", app_name=APP_NAME)
@@ -2046,90 +2070,7 @@ class WorkflowExecutionViewSet(AuthViewSet):
         original = self._scoped_object(request, require_operate=True)
         if not self._rerunnable(original):
             return Response({"detail": render_known_message(request, "只能重新执行已结束的正式版本")}, status=status.HTTP_409_CONFLICT)
-        team = _team_id(request)
-        username, domain = _identity(request)
-        launch_token = request.data.get("launch_token")
-        try:
-            launch_context = verify_launch_token(
-                launch_token,
-                workflow_id=original.workflow_id,
-                team=team,
-                username=username,
-                domain=domain,
-            )
-        except LaunchPlanTokenError as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_409_CONFLICT)
-        if launch_context.get("parent_execution_id") != str(original.id):
-            return Response({"detail": render_known_message(request, "启动凭证与原执行不匹配")}, status=status.HTTP_409_CONFLICT)
-        if launch_context["workflow_version"] != original.workflow_version:
-            return Response({"detail": render_known_message(request, "启动凭证与原执行版本不匹配")}, status=status.HTTP_409_CONFLICT)
-        version = WorkflowVersion.objects.filter(
-            workflow=original.workflow,
-            version=original.workflow_version,
-        ).first()
-        if version is None:
-            return Response({"detail": render_known_message(request, "原执行对应的流程版本不存在")}, status=status.HTTP_409_CONFLICT)
-        try:
-            inputs = validate_workflow_inputs(
-                copy.deepcopy(request.data.get("inputs") or {}),
-                version.canvas_metadata.get("input_schema") or {},
-            )
-            target_fields = extract_target_fields(version.canvas_metadata)
-            target_snapshot = {}
-            if target_fields:
-                resolution = resolve_target_fields(
-                    inputs,
-                    target_fields,
-                    gateway=RpcTargetGateway(
-                        team=team,
-                        permission_data=_permission_data(request, team),
-                        node_client=NodeMgmt(is_local_client=True),
-                        job_client=JobMgmt(is_local_client=True),
-                    ),
-                )
-                if resolution.offline_targets and request.data.get("offline_confirmed") is not True:
-                    return Response(
-                        {
-                            "detail": render_known_message(request, f"{len(resolution.offline_targets)} 台主机当前离线，需要二次确认"),
-                            "code": "OFFLINE_CONFIRMATION_REQUIRED",
-                            "offline_targets": resolution.offline_targets,
-                        },
-                        status=status.HTTP_409_CONFLICT,
-                    )
-                inputs = resolution.inputs
-                target_snapshot = resolution.snapshot
-                target_snapshot["offline_confirmed"] = bool(resolution.offline_targets)
-            execution = start_execution(
-                original.workflow,
-                inputs=inputs,
-                started_by=username,
-                domain=domain,
-                locale=request_execution_locale(request),
-                caller_identity=_workflow_caller_identity(request),
-                client=ConductorClient(),
-                version_number=original.workflow_version,
-                parent_execution=original,
-                launch_token_hash=launch_token_digest(launch_token),
-                target_snapshot=target_snapshot,
-            )
-        except TargetResolutionError as error:
-            response_status = status.HTTP_403_FORBIDDEN if "不存在或无权访问" in str(error) else status.HTTP_400_BAD_REQUEST
-            return Response({"detail": render_workflow_error(request, error)}, status=response_status)
-        except (ValueError, WorkflowVersion.DoesNotExist) as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_400_BAD_REQUEST)
-        except TargetDependencyUnavailable as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
-        except ConductorRejected as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_400_BAD_REQUEST)
-        except ConductorUnavailable as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
-        reused = bool(getattr(execution, "_launch_reused", False))
-        if not reused:
-            _audit(request, "rerun", "重新执行冻结流程版本", target_type="execution", target_id=execution.id)
-        return Response(
-            self.get_serializer(execution).data,
-            status=status.HTTP_200_OK if reused else status.HTTP_201_CREATED,
-        )
+        return _launch_execution(request, original.workflow, original=original, serialize=self.get_serializer)
 
 
 class WorkflowInteractionViewSet(AuthViewSet):
