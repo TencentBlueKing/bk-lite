@@ -428,30 +428,19 @@ def test_generation_rollback_execute_creates_new_active_row_and_freezes_restore_
     _assert_invalid(SchemaName.GENERATION_ROLLBACK_EXECUTE_REQUEST, forged_snapshot)
 
 
-@pytest.mark.parametrize("action", ["retire", "archive"])
-def test_directory_operation_preview_allows_target_only_for_merge(action):
-    merge = {
+@pytest.mark.parametrize("action", ["merge", "retire", "archive"])
+def test_directory_operation_preview_requires_target_only_for_migration(action):
+    payload = {
         "structure_version": 3,
         "base_generation_id": 41,
-        "action": "merge",
+        "action": action,
         "source": _directory_ref(12, "dir_source"),
-        "target": _directory_ref(13, "dir_target"),
     }
-    _validate(SchemaName.DIRECTORY_OPERATION_PREVIEW_REQUEST, merge)
-
-    missing_target = deepcopy(merge)
-    missing_target.pop("target")
-    _assert_invalid(SchemaName.DIRECTORY_OPERATION_PREVIEW_REQUEST, missing_target)
-
-    non_merge = deepcopy(merge)
-    non_merge["action"] = action
-    _assert_invalid(SchemaName.DIRECTORY_OPERATION_PREVIEW_REQUEST, non_merge)
-    non_merge.pop("target")
-    _validate(SchemaName.DIRECTORY_OPERATION_PREVIEW_REQUEST, non_merge)
-
-    injected_kb = deepcopy(merge)
-    injected_kb["knowledge_base_id"] = 7
-    _assert_invalid(SchemaName.DIRECTORY_OPERATION_PREVIEW_REQUEST, injected_kb)
+    with_target = {**payload, "target": _directory_ref(13, "dir_target")}
+    valid, invalid = (payload, with_target) if action == "archive" else (with_target, payload)
+    _validate(SchemaName.DIRECTORY_OPERATION_PREVIEW_REQUEST, valid)
+    _assert_invalid(SchemaName.DIRECTORY_OPERATION_PREVIEW_REQUEST, invalid)
+    _assert_invalid(SchemaName.DIRECTORY_OPERATION_PREVIEW_REQUEST, {**valid, "knowledge_base_id": 7})
 
 
 def test_directory_operation_preview_response_echoes_complete_single_use_binding():

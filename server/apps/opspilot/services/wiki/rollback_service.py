@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import unicodedata
 from copy import deepcopy
 
 from django.db import transaction
-from django.db.models import Max
 
 from apps.core.logger import opspilot_logger as logger
-from apps.opspilot.models import BuildRecord, WikiDirectory, WikiGeneration, WikiKnowledgeBase, WikiStructureRevision
+from apps.opspilot.models import BuildRecord, WikiDirectory, WikiGeneration, WikiKnowledgeBase
 from apps.opspilot.services.wiki.generation_consistency_contract import (
     RollbackCompatibility,
     RollbackDirectorySnapshot,
@@ -31,6 +28,7 @@ from apps.opspilot.services.wiki.generation_service import (
 )
 from apps.opspilot.services.wiki.governance_api_schemas import SchemaName, get_schema
 from apps.opspilot.services.wiki.governance_validation import WikiGovernanceError, contract_issues
+from apps.opspilot.services.wiki.structure_projection import create_structure_revision, snapshot_fingerprint
 
 PREVIEW_REQUEST_SCHEMA = get_schema(SchemaName.GENERATION_ROLLBACK_PREVIEW_REQUEST)
 PREVIEW_RESPONSE_SCHEMA = get_schema(SchemaName.GENERATION_ROLLBACK_PREVIEW_RESPONSE)
@@ -409,16 +407,6 @@ def preview_generation_rollback(
     return _preview_response(target, compatibility)
 
 
-def _snapshot_fingerprint(snapshot):
-    canonical = json.dumps(
-        snapshot,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return hashlib.sha256(canonical).hexdigest()
-
-
 def _restore_structure_projection(
     knowledge_base,
     target_revision,
@@ -426,7 +414,7 @@ def _restore_structure_projection(
     operator,
 ):
     snapshot = deepcopy(target_revision.structure_snapshot or {})
-    fingerprint = _snapshot_fingerprint(snapshot)
+    fingerprint = snapshot_fingerprint(snapshot)
     if fingerprint != target_revision.fingerprint:
         raise RollbackServiceError(
             "rollback_structure_fingerprint_mismatch",
@@ -527,15 +515,7 @@ def _restore_structure_projection(
                 ]
             )
 
-    revision_no = (WikiStructureRevision.objects.filter(knowledge_base=knowledge_base).aggregate(value=Max("revision_no"))["value"] or 0) + 1
-    return WikiStructureRevision.objects.create(
-        knowledge_base=knowledge_base,
-        revision_no=revision_no,
-        structure_snapshot=snapshot,
-        fingerprint=fingerprint,
-        created_by=actor,
-        updated_by=actor,
-    )
+    return create_structure_revision(knowledge_base, snapshot, fingerprint, actor)
 
 
 def _rollback_build_record(

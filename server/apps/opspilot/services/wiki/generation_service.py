@@ -24,6 +24,7 @@ from apps.opspilot.models import (
 )
 from apps.opspilot.services.wiki.generation_consistency_contract import ActivationFacts, ActivationOutcome, decide_activation
 from apps.opspilot.services.wiki.generation_navigation_service import navigation_validation_issues, rebuild_generation_navigation
+from apps.opspilot.services.wiki.structure_projection import directory_breadcrumb
 from apps.opspilot.services.wiki.title_service import title_identity_key
 
 ACTIVE_GENERATION_PAGE_STATUS = "active"
@@ -89,34 +90,6 @@ def _require_candidate_status(candidate, *statuses):
                 "allowed": list(statuses),
             },
         )
-
-
-def _directory_breadcrumb(directory):
-    rows = {
-        row["id"]: row for row in WikiDirectory.objects.filter(knowledge_base_id=directory.knowledge_base_id).values("id", "key", "name", "parent_id")
-    }
-    breadcrumb = []
-    current_id = directory.pk
-    visited = set()
-    while current_id is not None:
-        if current_id in visited:
-            raise GenerationServiceError(
-                "directory_cycle",
-                "目录父链存在循环",
-                details={"directory_id": directory.pk},
-            )
-        visited.add(current_id)
-        row = rows.get(current_id)
-        if row is None:
-            raise GenerationServiceError(
-                "directory_parent_missing",
-                "目录父链不完整",
-                details={"directory_id": directory.pk, "missing_id": current_id},
-            )
-        breadcrumb.append({"id": row["id"], "key": row["key"], "name": row["name"]})
-        current_id = row["parent_id"]
-    breadcrumb.reverse()
-    return breadcrumb
 
 
 def _page_display_snapshot(page, extra=None):
@@ -769,7 +742,7 @@ def put_generation_member(
             "page_version": version,
             "directory": directory,
             "directory_key_snapshot": directory.key,
-            "directory_breadcrumb_snapshot": _directory_breadcrumb(directory),
+            "directory_breadcrumb_snapshot": directory_breadcrumb(directory, error_type=GenerationServiceError, missing_field="missing_id"),
             "assignment_mode": assignment_mode,
             "page_status": requested_page_status,
             "page_display_snapshot": _page_display_snapshot(
