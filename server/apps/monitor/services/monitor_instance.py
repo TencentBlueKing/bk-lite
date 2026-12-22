@@ -921,6 +921,28 @@ class InstanceSearch:
         return f'{key}=~"{joined}"'
 
     @staticmethod
+    def _enum_metric_matched_ids(metric, labels, selected):
+        from apps.monitor.utils.script_series_isolation import isolate_metric_query
+
+        query = isolate_metric_query(InstanceSearch._replace_promql_labels(metric.query, labels), metric)
+        metrics_result = VictoriaMetricsAPI().query(query, step="20m")
+        matched_ids = []
+        instance_id_keys = metric.instance_id_keys or []
+        for metric_info in metrics_result.get("data", {}).get("result", []):
+            metric_labels = metric_info.get("metric") or {}
+            value = metric_info.get("value") or [None, None]
+            raw = value[1]
+            if not InstanceSearch.enum_value_matches(raw, selected):
+                continue
+            if not instance_id_keys:
+                continue
+            parts = [metric_labels.get(key) for key in instance_id_keys]
+            if any(part is None or str(part).strip() == "" for part in parts):
+                continue
+            matched_ids.append(str(tuple(str(part) for part in parts)))
+        return matched_ids
+
+    @staticmethod
     def apply_enum_metric_filters(qs, monitor_object_id, vm_params):
         """按 vm_params 中的 Enum 指标名做多值过滤；多指标 AND，同指标多值 OR。"""
         if not monitor_object_id or not isinstance(vm_params, dict):
@@ -934,16 +956,11 @@ class InstanceSearch:
         )
         from apps.monitor.services.script_attach import is_script_plugin
 
-        seen_names = set()
-        unique_metrics = []
-        # 同名时原生指标优先，脚本指标排在后面。
-        for metric in sorted(metrics, key=lambda item: is_script_plugin(item.monitor_plugin)):
-            if metric.name in seen_names or metric.name in _VM_PARAM_RESERVED_KEYS:
+        grouped = {}
+        for metric in metrics:
+            if metric.name in _VM_PARAM_RESERVED_KEYS or str(metric.name).startswith(FIELD_PARAM_PREFIX):
                 continue
-            if str(metric.name).startswith(FIELD_PARAM_PREFIX):
-                continue
-            seen_names.add(metric.name)
-            unique_metrics.append(metric)
+            grouped.setdefault(metric.name, []).append(metric)
 
         label_parts = []
         instance_clause = InstanceSearch._promql_label_clause("instance_id", vm_params.get("instance_id"))
@@ -954,32 +971,25 @@ class InstanceSearch:
             label_parts.append(node_clause)
         labels = ", ".join(label_parts)
 
-        for metric in unique_metrics:
-            selected = InstanceSearch.normalize_csv_values(vm_params.get(metric.name))
+        for name, group in grouped.items():
+            selected = InstanceSearch.normalize_csv_values(vm_params.get(name))
             if not selected:
                 continue
-            all_ids = InstanceSearch.parse_enum_unit_option_ids(metric.unit)
+            # 同名原生指标都要查。本机和远程进程的查询指向不同序列，只留第一条会滤掉另一类实例。
+            # 已有原生指标时仍不采用脚本指标。
+            native = [metric for metric in group if not is_script_plugin(metric.monitor_plugin)]
+            chosen = native or group
+            all_ids = InstanceSearch.parse_enum_unit_option_ids(chosen[0].unit)
             if all_ids and selected >= all_ids:
                 continue
-
-            from apps.monitor.utils.script_series_isolation import isolate_metric_query
-
-            query = isolate_metric_query(InstanceSearch._replace_promql_labels(metric.query, labels), metric)
-            metrics_result = VictoriaMetricsAPI().query(query, step="20m")
             matched_ids = []
-            instance_id_keys = metric.instance_id_keys or []
-            for metric_info in metrics_result.get("data", {}).get("result", []):
-                metric_labels = metric_info.get("metric") or {}
-                value = metric_info.get("value") or [None, None]
-                raw = value[1]
-                if not InstanceSearch.enum_value_matches(raw, selected):
-                    continue
-                if not instance_id_keys:
-                    continue
-                parts = [metric_labels.get(key) for key in instance_id_keys]
-                if any(part is None or str(part).strip() == "" for part in parts):
-                    continue
-                matched_ids.append(str(tuple(str(part) for part in parts)))
+            seen = set()
+            for metric in chosen:
+                for instance_id in InstanceSearch._enum_metric_matched_ids(metric, labels, selected):
+                    if instance_id in seen:
+                        continue
+                    seen.add(instance_id)
+                    matched_ids.append(instance_id)
             qs = qs.filter(id__in=matched_ids)
         return qs
 

@@ -431,6 +431,13 @@
       "template": "sum by (instance_id) (rate(haproxy_chkfail{svname=\"BACKEND\",__$labels__}[__$window__]))"
     },
     {
+      "id": "dashboard:v1:0bf6ded5",
+      "object_names": [
+        "Host"
+      ],
+      "template": "sum((procstat_cpu_usage{instance_type=\"process\", __$labels__} or procstat_cpu_usage_value{instance_type=\"process\", __$labels__})) by (instance_id, process_name, pattern)"
+    },
+    {
       "id": "dashboard:v1:0c20a1e6",
       "object_names": [
         "Nginx"
@@ -660,6 +667,13 @@
         "Mysql"
       ],
       "template": "clamp_max(100 * max by (instance_id) (mysql_open_files{__$labels__}) / on(instance_id) clamp_min(max by (instance_id) (mysql_variables_open_files_limit{__$labels__}), 1), 100)"
+    },
+    {
+      "id": "dashboard:v1:14019601",
+      "object_names": [
+        "Host"
+      ],
+      "template": "sum((procstat_memory_usage{instance_type=\"process\", __$labels__} or procstat_memory_usage_value{instance_type=\"process\", __$labels__})) by (instance_id, process_name, pattern)"
     },
     {
       "id": "dashboard:v1:1402c33b",
@@ -2948,6 +2962,13 @@
       "template": "count((kafka_consumergroup_lag_gauge{__$labels__} == -1) unless on(instance_id, consumergroup, topic, partition) (kafka_consumergroup_lag_anomaly_gauge{__$labels__} == 1)) or on() vector(0)"
     },
     {
+      "id": "dashboard:v1:579ab0c5",
+      "object_names": [
+        "Host"
+      ],
+      "template": "sum((procstat_num_threads{instance_type=\"process\", __$labels__} or procstat_num_threads_value{instance_type=\"process\", __$labels__})) by (instance_id, process_name, pattern)"
+    },
+    {
       "id": "dashboard:v1:57d70761",
       "object_names": [
         "Etcd"
@@ -3812,13 +3833,6 @@
       "template": "clamp_max(100 * (docker_n_containers_stopped{__$labels__} / clamp_min(docker_n_containers{__$labels__}, 1)), 100)"
     },
     {
-      "id": "dashboard:v1:7561630d",
-      "object_names": [
-        "Host"
-      ],
-      "template": "sum(procstat_cpu_usage{instance_type=\"process\", __$labels__}) by (instance_id, process_name, pattern)"
-    },
-    {
       "id": "dashboard:v1:76ad8f04",
       "object_names": [
         "Nginx"
@@ -4001,13 +4015,6 @@
       "template": "win_exchange_workload_ActiveTasks{instance_type=\"exchange\", __$labels__}"
     },
     {
-      "id": "dashboard:v1:7c7d063d",
-      "object_names": [
-        "Host"
-      ],
-      "template": "sum(procstat_memory_rss{instance_type=\"process\", __$labels__}) by (instance_id, process_name, pattern)"
-    },
-    {
       "id": "dashboard:v1:7cbd0452",
       "object_names": [
         "Node"
@@ -4041,6 +4048,13 @@
         "Postgres"
       ],
       "template": "sum without (db) (rate(postgresql_blks_read{__$labels__}[__$window__]))"
+    },
+    {
+      "id": "dashboard:v1:7e39d1f3",
+      "object_names": [
+        "Host"
+      ],
+      "template": "sum((procstat_memory_rss{instance_type=\"process\", __$labels__} or procstat_memory_rss_value{instance_type=\"process\", __$labels__})) by (instance_id, process_name, pattern)"
     },
     {
       "id": "dashboard:v1:7e4ca59b",
@@ -4170,13 +4184,6 @@
         "K3SNode"
       ],
       "template": "rate(diskio_writes{instance_type=\"k3s\", __$labels__}[__$window__])"
-    },
-    {
-      "id": "dashboard:v1:81a4d1cd",
-      "object_names": [
-        "Host"
-      ],
-      "template": "sum(procstat_num_threads{instance_type=\"process\", __$labels__}) by (instance_id, process_name, pattern)"
     },
     {
       "id": "dashboard:v1:81ca8185",
@@ -4662,13 +4669,6 @@
         "Active Directory"
       ],
       "template": "win_ad_LDAP_Successful_Binds_persec{instance_type=\"active_directory\", __$labels__}"
-    },
-    {
-      "id": "dashboard:v1:91e6f69b",
-      "object_names": [
-        "Host"
-      ],
-      "template": "sum(procstat_num_fds{instance_type=\"process\", __$labels__}) by (instance_id, process_name, pattern)"
     },
     {
       "id": "dashboard:v1:92b77ed7",
@@ -5238,6 +5238,13 @@
       "template": "processes_total{instance_type=\"os\", __$labels__} or processes_total_gauge{instance_type=\"os\", __$labels__} or processes_total_gauge_value{instance_type=\"os\", config_type=\"windows_wmi\", __$labels__}"
     },
     {
+      "id": "dashboard:v1:a33e7705",
+      "object_names": [
+        "Host"
+      ],
+      "template": "sum((procstat_num_fds{instance_type=\"process\", __$labels__} or procstat_num_fds_value{instance_type=\"process\", __$labels__})) by (instance_id, process_name, pattern)"
+    },
+    {
       "id": "dashboard:v1:a3bbb1fe",
       "object_names": [
         "Redis"
@@ -5397,6 +5404,13 @@
         "JVM"
       ],
       "template": "jvm_memory_usage_max_value{type=\"Heap\",__$labels__}"
+    },
+    {
+      "id": "dashboard:v1:a881c14d",
+      "object_names": [
+        "Host"
+      ],
+      "template": "clamp_max(sum((procstat_lookup_pid_count{instance_type=\"process\", result=\"success\", __$labels__} or procstat_lookup_pid_count_value{instance_type=\"process\", result=\"success\", __$labels__})) by (instance_id, process_name, pattern), 1)"
     },
     {
       "id": "dashboard:v1:a882998a",
@@ -5715,13 +5729,6 @@
         "MSSQL"
       ],
       "template": "sqlserver_performance_value{counter=\"Buffer cache hit ratio\", __$labels__}"
-    },
-    {
-      "id": "dashboard:v1:b67a2cb0",
-      "object_names": [
-        "Host"
-      ],
-      "template": "sum(procstat_memory_usage{instance_type=\"process\", __$labels__}) by (instance_id, process_name, pattern)"
     },
     {
       "id": "dashboard:v1:b67b981e",
@@ -6899,13 +6906,6 @@
         "Postgres"
       ],
       "template": "sum without (db) (rate(postgresql_tup_inserted{__$labels__}[__$window__]))"
-    },
-    {
-      "id": "dashboard:v1:da266986",
-      "object_names": [
-        "Host"
-      ],
-      "template": "clamp_max(sum(procstat_lookup_pid_count{instance_type=\"process\", result=\"success\", __$labels__}) by (instance_id, process_name, pattern), 1)"
     },
     {
       "id": "dashboard:v1:da4fbaac",
