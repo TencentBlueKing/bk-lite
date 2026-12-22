@@ -9,7 +9,7 @@ import {
   resolveThirdLoginFlag,
 } from "@/utils/authRedirect";
 import { isScreenModeEnabled, withScreenQuery } from "@/console-layout/screenMode";
-import { isBarePortalHomeTarget } from "@/app/ops-analysis/utils/homepageLanding";
+import { isBarePortalHomeTarget } from "@/app/module-link/homepage/landing";
 import PopupAuthBridge from "./PopupAuthBridge";
 import LegacyThirdLoginAuthorizeBridge from "./LegacyThirdLoginAuthorizeBridge";
 import PostLoginHomepageRedirect from "./PostLoginHomepageRedirect";

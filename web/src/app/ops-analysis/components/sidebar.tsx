@@ -80,7 +80,7 @@ import {
 import { resolveSidebarTreeSelection } from '@/app/ops-analysis/utils/sidebarSelection';
 import {
   useHomepagePreference,
-} from '@/app/ops-analysis/context/homepagePreference';
+} from '@/app/module-link/homepage/preference';
 import {
   homepageDirectoryActionKeys,
   homepageDirectoryLoadingPlaceholderKeys,

@@ -1,8 +1,8 @@
 import {
   effectiveHomepageHref,
   isDashboardHomepagePath,
-} from '@/app/ops-analysis/utils/homepageLanding';
-import type { HomepagePreferenceState } from '@/app/ops-analysis/utils/homepageDirectoryActions';
+} from '@/app/module-link/homepage/landing';
+import type { HomepagePreferenceState } from '@/app/module-link/homepage/api';
 
 export type HomepagePersonalMode = HomepagePreferenceState['personal_mode'];
 

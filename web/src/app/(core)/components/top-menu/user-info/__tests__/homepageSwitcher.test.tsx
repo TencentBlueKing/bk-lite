@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { HomepagePreferenceState } from '@/app/ops-analysis/utils/homepageDirectoryActions';
+import type { HomepagePreferenceState } from '@/app/module-link/homepage/api';
 
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
@@ -50,13 +50,13 @@ vi.mock('@/utils/request', () => ({
   default: () => ({ get: mocks.requestGet }),
 }));
 
-vi.mock('@/app/ops-analysis/api/homepage', () => ({
+vi.mock('@/app/module-link/homepage/api', () => ({
   useHomepageApi: () => ({
     getAccess: mocks.getAccess,
   }),
 }));
 
-vi.mock('@/app/ops-analysis/context/homepagePreference', () => ({
+vi.mock('@/app/module-link/homepage/preference', () => ({
   useHomepagePreference: () => ({
     state: mocks.preferenceState,
     status: mocks.preferenceLoading ? 'loading' : (mocks.preferenceState ? 'ready' : 'idle'),

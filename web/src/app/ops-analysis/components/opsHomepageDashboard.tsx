@@ -8,7 +8,7 @@ import { useUserInfoContext } from '@/context/userInfo';
 import { PORTAL_HOME_PATH } from '@/utils/route';
 import { OpsAnalysisProvider } from '@/app/ops-analysis/context/common';
 import Dashboard from '@/app/ops-analysis/(pages)/view/dashBoard';
-import { useHomepageApi, type HomepageAccess } from '@/app/ops-analysis/api/homepage';
+import { useHomepageApi, type HomepageAccess } from '@/app/module-link/homepage/api';
 import type { DirItem } from '@/app/ops-analysis/types';
 
 interface OpsHomepageDashboardProps {

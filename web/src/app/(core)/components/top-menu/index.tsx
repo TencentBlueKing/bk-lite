@@ -18,7 +18,7 @@ import Notifications from '@/components/notifications';
 import Icon from '@/components/icon';
 import AppTopNav from './appTopNav';
 import { resolveAppDisplayName } from '@/utils/appDisplayName';
-import HomepageBrandLink from '@/app/ops-analysis/components/homepageBrandLink';
+import HomepageBrandLink from '@/app/module-link/homepage/BrandLink';
 
 const TOUR_VIEWED_KEY_PREFIX = 'tour_viewed';
 

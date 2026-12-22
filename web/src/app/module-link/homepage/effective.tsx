@@ -3,8 +3,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import { useUserInfoContext } from '@/context/userInfo';
-import { useHomepageApi } from '@/app/ops-analysis/api/homepage';
-import type { EffectiveHomepageEntry } from '@/app/ops-analysis/utils/homepageLanding';
+import { useHomepageApi } from './api';
+import type { EffectiveHomepageEntry } from './landing';
 
 interface EffectiveHomepageValue {
   entry: EffectiveHomepageEntry | null;

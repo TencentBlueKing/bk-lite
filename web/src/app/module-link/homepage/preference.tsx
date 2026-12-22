@@ -11,9 +11,8 @@ import React, {
 } from 'react';
 import { useSession } from 'next-auth/react';
 import { useUserInfoContext } from '@/context/userInfo';
-import { useHomepageApi } from '@/app/ops-analysis/api/homepage';
-import { useEffectiveHomepage } from '@/app/ops-analysis/context/effectiveHomepage';
-import type { HomepagePreferenceState } from '@/app/ops-analysis/utils/homepageDirectoryActions';
+import { useHomepageApi, type HomepagePreferenceState } from './api';
+import { useEffectiveHomepage } from './effective';
 
 export type HomepagePreferenceStatus = 'idle' | 'loading' | 'ready' | 'error';
 
@@ -23,14 +22,8 @@ interface HomepagePreferenceValue {
   /** 首次加载未完成：菜单应用禁用占位，不能当成「未设置」。 */
   isLoading: boolean;
   reload: () => Promise<void>;
-  applyPersonal: (data: {
-    action: 'set' | 'clear' | 'pin_workbench';
-    dashboard_id?: number;
-  }) => Promise<HomepagePreferenceState>;
-  applyGlobal: (data: {
-    action: 'set' | 'restore';
-    dashboard_id?: number;
-  }) => Promise<HomepagePreferenceState>;
+  applyPersonal: ReturnType<typeof useHomepageApi>['applyPersonal'];
+  applyGlobal: ReturnType<typeof useHomepageApi>['applyGlobal'];
 }
 
 const EMPTY_VALUE: HomepagePreferenceValue = {
@@ -80,35 +73,23 @@ export const HomepagePreferenceProvider = ({ children }: { children: React.React
     }
   }, [getState]);
 
-  const refreshLogoInBackground = useCallback(() => {
-    void refreshEffectiveHomepage().catch(() => {
-      // Logo 目标另刷，不阻塞偏好保存后的操作。
-    });
+  const acceptPreference = useCallback((next: HomepagePreferenceState) => {
+    requestSeq.current += 1;
+    setState(next);
+    setStatus('ready');
+    // Logo 目标另刷，不阻塞偏好保存后的操作。
+    void refreshEffectiveHomepage().catch(() => {});
+    return next;
   }, [refreshEffectiveHomepage]);
 
-  const applyPersonal = useCallback(async (data: {
-    action: 'set' | 'clear' | 'pin_workbench';
-    dashboard_id?: number;
-  }) => {
-    const next = await postPersonal(data);
-    requestSeq.current += 1;
-    setState(next);
-    setStatus('ready');
-    refreshLogoInBackground();
-    return next;
-  }, [postPersonal, refreshLogoInBackground]);
-
-  const applyGlobal = useCallback(async (data: {
-    action: 'set' | 'restore';
-    dashboard_id?: number;
-  }) => {
-    const next = await postGlobal(data);
-    requestSeq.current += 1;
-    setState(next);
-    setStatus('ready');
-    refreshLogoInBackground();
-    return next;
-  }, [postGlobal, refreshLogoInBackground]);
+  const applyPersonal = useCallback<HomepagePreferenceValue['applyPersonal']>(
+    async (data) => acceptPreference(await postPersonal(data)),
+    [postPersonal, acceptPreference],
+  );
+  const applyGlobal = useCallback<HomepagePreferenceValue['applyGlobal']>(
+    async (data) => acceptPreference(await postGlobal(data)),
+    [postGlobal, acceptPreference],
+  );
 
   useEffect(() => {
     // 切账号先清空，避免短暂露出上一个账号的配置。

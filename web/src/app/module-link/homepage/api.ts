@@ -1,6 +1,13 @@
 import { useCallback } from 'react';
 import useApiClient from '@/utils/request';
-import type { HomepagePreferenceState } from '@/app/ops-analysis/utils/homepageDirectoryActions';
+
+export interface HomepagePreferenceState {
+  is_platform_admin: boolean;
+  personal_mode: 'follow' | 'workbench' | 'dashboard';
+  personal_dashboard_id: number | null;
+  global_mode: 'workbench' | 'dashboard';
+  global_dashboard_id: number | null;
+}
 
 export interface HomepageShortcut {
   dashboard_id: number | null;

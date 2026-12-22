@@ -9,23 +9,18 @@ export interface EffectiveHomepageEntry {
   dashboardId?: number | null;
 }
 
-/** 顶栏 Logo：能打开的仪表盘进首页，否则回工作台。 */
-export const effectiveHomepageHref = (entry: EffectiveHomepageEntry | null | undefined): string => {
-  if (entry?.dashboardId) {
-    return `${PORTAL_HOME_PATH}?dashboard_id=${encodeURIComponent(String(entry.dashboardId))}`;
-  }
-  return PORTAL_HOME_PATH;
-};
+const dashboardHref = (id: string | number) =>
+  `${PORTAL_HOME_PATH}?dashboard_id=${encodeURIComponent(String(id))}`;
 
-/** 首次登录提交组织成功后：能进的仪表盘进首页，否则由调用方保持原刷新。 */
+export const effectiveHomepageHref = (entry: EffectiveHomepageEntry | null | undefined): string =>
+  entry?.dashboardId ? dashboardHref(entry.dashboardId) : PORTAL_HOME_PATH;
+
+// 接口返回的 0 是有效值。Logo 和偏好里的数字 0 仍按未配置处理。
 export const hrefAfterOrgInit = (
   resolution: HomepageLandingResolution | null | undefined,
 ): string | null => {
-  const dashboardId = resolution?.dashboard_id;
-  if (dashboardId !== undefined && dashboardId !== null && String(dashboardId).trim()) {
-    return `${PORTAL_HOME_PATH}?dashboard_id=${encodeURIComponent(String(dashboardId))}`;
-  }
-  return null;
+  const id = resolution?.dashboard_id;
+  return id != null && String(id).trim() ? dashboardHref(id) : null;
 };
 
 const FALLBACK_QUERY = 'homepage_fallback';
@@ -55,22 +50,9 @@ const parseTarget = (targetUrl: string, origin?: string): URL | null => {
   }
 };
 
-const dashboardIdFrom = (url: URL) => {
-  const value = url.searchParams.get('dashboard_id');
-  return value && value.trim() ? value.trim() : '';
-};
-
-/** 裸工作台：默认首页路径，且没有有效的 dashboard_id。`/` 视为默认落地。 */
 export const isBarePortalHomeTarget = (targetUrl: string, origin?: string): boolean => {
   const url = parseTarget(targetUrl, origin);
-  if (!url) {
-    return false;
-  }
-  const pathname = normalizePathname(url.pathname);
-  if (pathname !== PORTAL_HOME_PATH && pathname !== '/') {
-    return false;
-  }
-  return !dashboardIdFrom(url);
+  return !!url && isPortalHomePath(url.pathname) && !url.searchParams.get('dashboard_id')?.trim();
 };
 
 export const homepageLandingHref = (
@@ -81,10 +63,8 @@ export const homepageLandingHref = (
   if (!isBarePortalHomeTarget(targetUrl, origin)) {
     return targetUrl;
   }
-  const dashboardId = resolution?.dashboard_id;
-  if (dashboardId !== undefined && dashboardId !== null && String(dashboardId).trim()) {
-    return `${PORTAL_HOME_PATH}?dashboard_id=${encodeURIComponent(String(dashboardId))}`;
-  }
+  const dashboard = hrefAfterOrgInit(resolution);
+  if (dashboard) return dashboard;
   if (resolution?.fallback === 'missing' || resolution?.fallback === 'org') {
     return `${PORTAL_HOME_PATH}?${FALLBACK_QUERY}=${resolution.fallback}`;
   }
@@ -121,19 +101,13 @@ export interface PreferenceLandingState {
 export const preferenceLandingHref = (
   state: PreferenceLandingState | null | undefined,
 ): string => {
-  if (!state) {
-    return PORTAL_HOME_PATH;
-  }
-  if (state.personal_mode === 'workbench') {
-    return PORTAL_HOME_PATH;
-  }
+  if (!state || state.personal_mode === 'workbench') return PORTAL_HOME_PATH;
   if (state.personal_mode === 'dashboard' && state.personal_dashboard_id) {
-    return `${PORTAL_HOME_PATH}?dashboard_id=${encodeURIComponent(String(state.personal_dashboard_id))}`;
+    return dashboardHref(state.personal_dashboard_id);
   }
-  if (state.global_mode === 'dashboard' && state.global_dashboard_id) {
-    return `${PORTAL_HOME_PATH}?dashboard_id=${encodeURIComponent(String(state.global_dashboard_id))}`;
-  }
-  return PORTAL_HOME_PATH;
+  return state.global_mode === 'dashboard' && state.global_dashboard_id
+    ? dashboardHref(state.global_dashboard_id)
+    : PORTAL_HOME_PATH;
 };
 
 const normalizeLocationKey = (pathname: string, search: string): string => {
@@ -160,10 +134,8 @@ export const homepagePreferenceNavigationTarget = (
   }
   const target = preferenceLandingHref(state);
   const current = normalizeLocationKey(pathname || '', search || '');
-  const next = normalizeLocationKey(
-    target.split('?')[0] || PORTAL_HOME_PATH,
-    target.includes('?') ? target.slice(target.indexOf('?')) : '',
-  );
+  const [path, query = ''] = target.split('?');
+  const next = normalizeLocationKey(path, query);
   return current === next ? null : target;
 };
 

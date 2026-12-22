@@ -21,7 +21,7 @@ import {
   useConsoleLayout,
   withScreenQuery,
 } from '@/console-layout';
-import { isDashboardHomepagePath } from '@/app/ops-analysis/utils/homepageLanding';
+import { isDashboardHomepagePath } from '@/app/module-link/homepage/landing';
 import { useMenus } from '@/context/menus';
 import { useClientData } from '@/context/client';
 import { usePermissions } from '@/context/permissions';

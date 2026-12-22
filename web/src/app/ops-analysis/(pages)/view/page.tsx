@@ -34,7 +34,7 @@ import {
   type RecentCanvasRecord,
 } from '@/app/ops-analysis/utils/recentCanvasStorage';
 import { isScreenModeEnabled } from '@/console-layout';
-import { buildOpsAnalysisViewHref } from '@/app/ops-analysis/utils/viewHref';
+import { buildOpsAnalysisViewHref } from '@/app/module-link/homepage/viewHref';
 import {
   buildOpsCarouselViewHref,
   buildOpsDirectoryPanelHref,

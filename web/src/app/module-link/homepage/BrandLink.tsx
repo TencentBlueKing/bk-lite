@@ -4,8 +4,8 @@ import React from 'react';
 import Link from 'next/link';
 import { Tooltip } from 'antd';
 import { useTranslation } from '@/utils/i18n';
-import { useEffectiveHomepage } from '@/app/ops-analysis/context/effectiveHomepage';
-import { effectiveHomepageHref } from '@/app/ops-analysis/utils/homepageLanding';
+import { useEffectiveHomepage } from './effective';
+import { effectiveHomepageHref } from './landing';
 
 interface HomepageBrandLinkProps {
   children: React.ReactNode;
