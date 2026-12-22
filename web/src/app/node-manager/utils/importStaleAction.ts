@@ -1,4 +1,4 @@
-import { buildCollectNeedUpdateAssetUrl } from '@/app/monitor/utils/collectNeedUpdate';
+import { buildCollectNeedUpdateAssetUrl } from '@/app/module-link/monitorAssetLink';
 
 /** 超过 1 个待更新对象时不再铺页脚按钮，改为集成列表入口。 */
 export const IMPORT_STALE_DIRECT_TARGET_LIMIT = 1;

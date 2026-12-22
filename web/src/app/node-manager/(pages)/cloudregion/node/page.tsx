@@ -6,6 +6,7 @@ import React, {
   useMemo,
   useCallback
 } from 'react';
+import { listNodeHostedCollectors } from '@/app/module-link/nodeCollectors';
 import {
   Button,
   message,
@@ -67,15 +68,13 @@ import {
   NodeExportScope
 } from '@/app/node-manager/utils/nodeListExport';
 import {
-  listNodeHostedCollectors,
   listNodeUpgradeableCollectors,
   listCollectorUpdateHints,
   parseCollectorQueryNames,
   isSameCollectorName,
   collectorDisplayName
 } from '@/app/node-manager/utils/collectorConfig';
-import { MODULE_OBJECT_QUERY_PARAM } from '@/app/monitor/utils/monitorObjectQuery';
-import { buildCollectNeedUpdateAssetUrl } from '@/app/monitor/utils/collectNeedUpdate';
+import { MODULE_OBJECT_QUERY_PARAM, buildCollectNeedUpdateAssetUrl } from '@/app/module-link/monitorAssetLink';
 import {
   locatedCollectorDetail,
   nodeLocateFilters,

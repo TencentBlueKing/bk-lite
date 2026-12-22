@@ -1,3 +1,4 @@
+import { listCloudRegions } from '@/app/module-link/cloudRegions';
 import useApiClient from '@/utils/request';
 import type { DeployCloudRegionParams } from '@/app/node-manager/types/cloudregion';
 
@@ -10,7 +11,7 @@ const useCloudRegionApi = () => {
 
   // 获取云区域列表
   const getCloudList = async () => {
-    return await get('/node_mgmt/api/cloud_region/');
+    return await listCloudRegions(get);
   };
 
   // 创建云区域

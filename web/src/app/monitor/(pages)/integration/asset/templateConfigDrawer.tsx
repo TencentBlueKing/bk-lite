@@ -21,7 +21,6 @@ import { useTranslation } from '@/utils/i18n';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import useIntegrationApi from '@/app/monitor/api/integration';
 import { ModalRef } from '@/app/monitor/types';
-import { ModalSuccess } from '@/app/node-manager/types';
 import {
   PluginItem,
   ConfigItem,
@@ -37,14 +36,15 @@ import {
 } from './templateConfigDrawerLogic';
 import { comparePackVersions } from '@/app/monitor/utils/collectNeedUpdate';
 
-type TemplateConfigDrawerProps = ModalSuccess & {
+interface TemplateConfigDrawerProps {
+  onSuccess: () => void;
   onRequestUnbind?: (payload: {
     instanceId: number | string;
     instanceName: string;
     plugin: PluginItem;
     plugins: PluginItem[];
   }) => void;
-};
+}
 
 const TemplateConfigDrawer = forwardRef<
   TemplateDrawerRef,

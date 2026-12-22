@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ObjectItem } from '@/app/monitor/types';
-import { filterVisibleMonitorObjects, isPodMonitorObject } from '@/app/monitor/utils/monitorObject';
+import { filterVisibleMonitorObjects } from '@/app/module-link/monitorVisibility';
+import { isPodMonitorObject } from '@/app/monitor/utils/monitorObject';
 
 const object = (
   overrides: Partial<ObjectItem> & Pick<ObjectItem, 'id' | 'name'>

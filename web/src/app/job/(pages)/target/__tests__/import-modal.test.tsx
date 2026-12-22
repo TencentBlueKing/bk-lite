@@ -26,14 +26,11 @@ vi.mock('@/context/userInfo', () => ({
 vi.mock('@/hooks/usePermissions', () => ({
   default: () => ({ hasPermission: (keys: string[]) => keys.some(key => permissions.has(key)) }),
 }));
-vi.mock('@/utils/request', () => ({ default: () => ({ isLoading: false }) }));
+vi.mock('@/utils/request', () => ({ default: () => ({ isLoading: false, get: async () => [] }) }));
 vi.mock('@/utils/i18n', () => ({
   useTranslation: () => ({
     t: (key: string) => key,
   }),
-}));
-vi.mock('@/app/node-manager/api/useCloudRegionApi', () => ({
-  default: () => ({ getCloudList: async () => [] }),
 }));
 vi.mock('@/components/operate-modal', async (importOriginal) => {
   const { default: OperateModal } = await importOriginal<typeof import('@/components/operate-modal')>();

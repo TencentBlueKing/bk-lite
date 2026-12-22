@@ -11,7 +11,7 @@ import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import { useTranslation } from '@/utils/i18n';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import useNodeApi from '@/app/node-manager/api/useNodeApi';
-import { listNodeHostedCollectors } from '@/app/node-manager/utils/collectorConfig';
+import { listNodeHostedCollectors } from '@/app/module-link/nodeCollectors';
 import {
   collectorStatusI18nKey,
   collectorStatusTagColor,

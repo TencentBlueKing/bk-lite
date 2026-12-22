@@ -8,7 +8,7 @@ import {
   InstanceParam,
   MetricItem
 } from '@/app/monitor/types';
-import { filterVisibleMonitorObjects } from '@/app/monitor/utils/monitorObject';
+import { useMonitorObjects } from '@/app/module-link/useMonitorObjects';
 import {
   demoMonitorAlerts,
   withMonitorUiDemoFallback,
@@ -83,23 +83,7 @@ const useMonitorApi = () => {
     );
   }, [getMetricCatalogPage]);
 
-  const getMonitorObject = useCallback(async (
-    params: {
-      name?: string;
-      add_instance_count?: boolean;
-      add_policy_count?: boolean;
-      include_invisible?: boolean;
-    } = {}
-  ) => {
-    const { include_invisible, ...queryParams } = params;
-    const result = await get('/monitor/api/monitor_object/', {
-      params: queryParams
-    });
-    if (!include_invisible && Array.isArray(result)) {
-      return filterVisibleMonitorObjects(result);
-    }
-    return result;
-  }, [get]);
+  const getMonitorObject = useMonitorObjects(get);
 
   const getMonitorAlert = useCallback(async (
     params: {

@@ -19,7 +19,7 @@ import PermissionWrapper from '@/components/permission';
 import { useCollectorMenuItem } from '@/app/node-manager/hooks/collector';
 import { useCommon } from '@/app/node-manager/context/common';
 import { buildCollectorPackStatusTag } from '@/app/node-manager/utils/collectorConfig';
-import { buildCollectNeedUpdateAssetUrl } from '@/app/monitor/utils/collectNeedUpdate';
+import { buildCollectNeedUpdateAssetUrl } from '@/app/module-link/monitorAssetLink';
 import { cloneDeep } from 'lodash';
 import type { MoreActionsDropdownItem } from '@/components/more-actions-dropdown';
 const { Search } = Input;

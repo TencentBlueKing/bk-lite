@@ -1,5 +1,6 @@
 'use client';
 
+import { listCloudRegions } from '@/app/module-link/cloudRegions';
 import React, { useEffect, useState } from 'react';
 import CollectionTaskForm, { type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
 import styles from '../index.module.scss';
@@ -40,7 +41,7 @@ const K8sTaskForm: React.FC<K8sTaskFormProps> = (props) => {
     (async () => {
       try {
         // 复用 node_mgmt 的云区域接口（CMDB 与 monitor 同一基础设施来源）
-        const data = await get('/node_mgmt/api/cloud_region/');
+        const data = await listCloudRegions(get);
         if (!cancelled) {
           setCloudRegions(Array.isArray(data) ? data : data?.results || []);
         }

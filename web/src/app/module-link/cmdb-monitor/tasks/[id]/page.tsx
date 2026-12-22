@@ -6,7 +6,8 @@ import type { ColumnsType } from 'antd/es/table';
 import { useParams } from 'next/navigation';
 import { applySameOriginNavigation } from '@/console-layout';
 import { useTranslation } from '@/utils/i18n';
-import useMonitorApi from '@/app/monitor/api';
+import useApiClient from '@/utils/request';
+import { useMonitorObjects } from '@/app/module-link/useMonitorObjects';
 import MonitorCmdbBindModal from '@/app/module-link/MonitorCmdbBindModal';
 import {
   useModuleLinkApi,
@@ -30,7 +31,8 @@ const CmdbMonitorTaskPage = () => {
   const taskId = String(params?.id || '');
   const { getCmdbMonitorTask, cancelCmdbMonitorTask, assignCmdbMonitorObject } =
     useModuleLinkApi();
-  const { getMonitorObject } = useMonitorApi();
+  const { get } = useApiClient();
+  const getMonitorObject = useMonitorObjects(get);
   const [task, setTask] = useState<CmdbMonitorTask | null>(null);
   const [loading, setLoading] = useState(false);
   const [objects, setObjects] = useState<Array<{ id: number; name: string }>>([]);

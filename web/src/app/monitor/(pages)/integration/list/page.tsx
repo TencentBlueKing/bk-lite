@@ -63,7 +63,7 @@ import {
   buildIntegrationConfigureUrl,
   resolveIntegrationEntryContext
 } from '@/app/monitor/utils/integrationEntryContext';
-import { buildCollectNeedUpdateAssetUrl } from '@/app/monitor/utils/collectNeedUpdate';
+import { buildCollectNeedUpdateAssetUrl } from '@/app/module-link/monitorAssetLink';
 import {
   resolveCustomTemplateTypeKey,
   resolvePluginSourceBadge,

@@ -24,7 +24,7 @@ import OperateModal from '@/components/operate-modal';
 import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
 import useJobApi from '@/app/job/api';
-import useCloudRegionApi from '@/app/node-manager/api/useCloudRegionApi';
+import { listCloudRegions } from '@/app/module-link/cloudRegions';
 import type { TablePaginationConfig, UploadFile } from 'antd';
 import { useUserInfoContext } from '@/context/userInfo';
 import usePermissions from '@/hooks/usePermissions';
@@ -75,7 +75,7 @@ const TargetPage = () => {
 
 const TargetWorkspace = () => {
   const { t } = useTranslation();
-  const { isLoading: isApiLoading } = useApiClient();
+  const { get, isLoading: isApiLoading } = useApiClient();
   const {
     getTargetList,
     getTargetSelectionIds,
@@ -88,7 +88,6 @@ const TargetWorkspace = () => {
     downloadTargetImportTemplate,
     importTargets,
   } = useJobApi();
-  const { getCloudList } = useCloudRegionApi();
 
   const [form] = Form.useForm<TargetEditor>();
   const [data, setData] = useState<Target[]>([]);
@@ -199,7 +198,7 @@ const TargetWorkspace = () => {
 
   const fetchCloudRegions = useCallback(async () => {
     try {
-      const res = await getCloudList();
+      const res = await listCloudRegions(get);
       setCloudRegions(Array.isArray(res) ? res : []);
     } catch {
       // error handled by interceptor
