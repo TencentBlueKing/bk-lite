@@ -18,7 +18,7 @@ from apps.opspilot.services.wiki.active_generation_query_service import (
     relation_queryset,
 )
 from apps.opspilot.services.wiki.relation_service import LINK_RE, normalize_wikilink_key, shared_page_pairs
-from apps.opspilot.services.wiki.title_service import canonical_title
+from apps.opspilot.services.wiki.title_service import TitleResolver
 
 # 4 信号关联度权重(共享资料 / 共享标签 / 正文引用 / 同类型)。
 SIGNAL_WEIGHTS = {"shared_source": 1.0, "shared_tags": 0.6, "reference": 0.8, "same_type": 0.3}
@@ -177,8 +177,9 @@ def build_graph(
 def _canonical_graph_nodes(knowledge_base, pages, include_contribution=False):
     groups = defaultdict(list)
     canonical_titles = {}
+    titles = TitleResolver(knowledge_base)
     for page in sorted(pages, key=lambda item: item.id):
-        canonical = (canonical_title(knowledge_base, page.title) or page.title or "").strip()
+        canonical = (titles.canonical(page.title) or page.title or "").strip()
         key = canonical.lower() or f"__page_{page.id}"
         groups[key].append(page)
         canonical_titles.setdefault(key, canonical or page.title or "")
@@ -600,18 +601,22 @@ def _weighted_adjacency(edges):
     return wadj
 
 
-def _reference_keys(knowledge_base, title):
-    canonical = canonical_title(knowledge_base, title)
+def _reference_keys(titles, title):
+    canonical = titles.canonical(title)
     return {normalize_wikilink_key(title), normalize_wikilink_key(canonical)} - {""}
 
 
 def _reference_pairs(pages):
     """正文 [[标题]] 先精确匹配，只有不存在同名页时才匹配别名。排除自身后仍有歧义则不连边。"""
+    if not pages:
+        return set()
+    # 页面来自同一知识库的单次查询，引用仍使用查询时加载的规则。
+    titles = TitleResolver(next(iter(pages)).knowledge_base)
     by_title = defaultdict(set)
     by_key = defaultdict(set)
     for page in pages:
         by_title[(page.title or "").strip()].add(page.id)
-        for key in _reference_keys(page.knowledge_base, page.title):
+        for key in _reference_keys(titles, page.title):
             by_key[key].add(page.id)
 
     pairs = set()
@@ -621,7 +626,7 @@ def _reference_pairs(pages):
             title = match.group(1).strip()
             candidates = by_title.get(title)
             if not candidates:
-                keys = _reference_keys(page.knowledge_base, title)
+                keys = _reference_keys(titles, title)
                 candidates = {target for key in keys for target in by_key.get(key, ())}
             targets = candidates - {page.id}
             if len(targets) == 1:

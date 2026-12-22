@@ -7,7 +7,7 @@ from django.db import transaction
 
 from apps.opspilot.models import PageEvidence, PageRelation, WikiGeneration, WikiKnowledgeBase
 from apps.opspilot.services.wiki.relation_service import LINK_RE, shared_page_pairs
-from apps.opspilot.services.wiki.title_service import canonical_title
+from apps.opspilot.services.wiki.title_service import TitleResolver
 
 
 class GenerationRelationError(Exception):
@@ -17,8 +17,8 @@ class GenerationRelationError(Exception):
         super().__init__(message)
 
 
-def _link_key(knowledge_base, value):
-    normalized = canonical_title(knowledge_base, value) or (value or "").strip()
+def _link_key(titles, value):
+    normalized = titles.canonical(value) or (value or "").strip()
     return "".join(char for char in normalized.casefold() if not char.isspace() and char not in "-_\\/")
 
 
@@ -73,6 +73,7 @@ def rebuild_generation_relations(
             details={"generation_id": candidate.pk, "status": candidate.status},
         )
 
+    titles = TitleResolver(knowledge_base)
     bodies = {}
     by_exact = defaultdict(list)
     by_key = defaultdict(list)
@@ -81,7 +82,7 @@ def rebuild_generation_relations(
         title = (display.get("title") or member.page.title or "").strip()
         bodies[member.page_id] = member.page_version.body or ""
         by_exact[title].append(member.page_id)
-        by_key[_link_key(knowledge_base, title)].append(member.page_id)
+        by_key[_link_key(titles, title)].append(member.page_id)
 
     relations = _shared_sources(candidate, bodies.keys(), pending_material_ids_by_page, replace_material_ids_for_pages)
     issues = []
@@ -89,7 +90,7 @@ def rebuild_generation_relations(
         seen_targets = set()
         for match in LINK_RE.finditer(body):
             title = match.group(1).strip()
-            matches = by_exact.get(title) or by_key.get(_link_key(knowledge_base, title), ())
+            matches = by_exact.get(title) or by_key.get(_link_key(titles, title), ())
             candidates = [target for target in matches if target != source_id]
             if len(candidates) != 1:
                 issues.append(

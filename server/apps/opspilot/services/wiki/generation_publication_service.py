@@ -6,12 +6,13 @@ from itertools import chain
 from apps.opspilot.services.wiki.build_service import generation_publish_status, generation_skip_checkpoint
 from apps.opspilot.services.wiki.colloquial_alias_service import enrich_generation_colloquial_aliases_safely
 from apps.opspilot.services.wiki.generation_wikilink_enrichment_service import apply_generation_wikilink_trace, enrich_generation_pages_wikilinks
-from apps.opspilot.services.wiki.title_service import canonical_title, title_alias_terms_for_enrichment
+from apps.opspilot.services.wiki.title_service import TitleResolver
 from apps.opspilot.services.wiki.wiki_budget_service import new_alias_enrich_call_budget
 
 
 def enrich_staged_pages(knowledge_base, context, build, *, page_ids, page_actions, source_trace, operator, llm_model_id, invoke_llm, budget=None):
     # 同一次发布的候选页面共享标题规则，缓存仅存活于本次调用。
+    titles = TitleResolver(knowledge_base)
     results = enrich_generation_pages_wikilinks(
         context.candidate_generation_id,
         page_ids,
@@ -19,8 +20,8 @@ def enrich_staged_pages(knowledge_base, context, build, *, page_ids, page_action
         invoke_llm,
         build_record=build,
         operator=operator,
-        canonicalize=cache(lambda value: canonical_title(knowledge_base, value)),
-        alias_terms_resolver=cache(lambda value: title_alias_terms_for_enrichment(knowledge_base, value)),
+        canonicalize=cache(titles.canonical),
+        alias_terms_resolver=cache(titles.terms),
     )
     # 全量重建按资料记录来源，单资料构建和更新直接记录在根上。一次建索引回写全部轨迹。
     traces = source_trace.get("materials", (source_trace,))
