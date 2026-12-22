@@ -2909,7 +2909,8 @@ class TestBuildDeepagentNodes:
             ],
         )
 
-    def test_unresolved_k8s_target_skips_namespace_required_followup_without_replan(self):
+    @pytest.mark.parametrize("attachment_ready", [True, False])
+    def test_unresolved_k8s_target_skips_namespace_required_followup_without_replan(self, attachment_ready):
         node = ToolsNodes()
         node.all_tools = [
             _tool("resolve_k8s_target_from_alert"),
@@ -2933,6 +2934,7 @@ class TestBuildDeepagentNodes:
             ensure_ascii=False,
         )
 
+        receipt = json.dumps({"filename": "report.md", "file_url": "https://example.org/report.md"})
         with patch.object(ToolsNodes, "_build_knowledge_retrieve_tool", return_value=None):
             self._run_wrapper(
                 node,
@@ -2962,17 +2964,16 @@ class TestBuildDeepagentNodes:
                         "name": "resolve_k8s_target_from_alert",
                     }
                 },
+                agent_step_tool_results={2: ("generate_attachment_file", receipt)} if attachment_ready else None,
                 agent_reply="当前集群无法定位该对象。",
             )
 
-        _assert_visible_tool_steps(
-            captured["visible_tool_calls"],
-            [
-                ["resolve_k8s_target_from_alert"],
-                ["generate_attachment_file"],
-                [],
-            ],
-        )
+        expected = [["resolve_k8s_target_from_alert"], ["generate_attachment_file"]]
+        if not attachment_ready:
+            # 文本说明不等于文件回执，附件步骤只提醒重试一次。
+            expected.append(["generate_attachment_file"])
+            assert "本步还没有生成新文件" in captured["ainvoke_messages"][2][-1].content
+        _assert_visible_tool_steps(captured["visible_tool_calls"], [*expected, []])
         assert len(captured["planner_calls"]) == 1
 
     def test_unresolved_k8s_target_still_runs_alert_rca_summary(self):
