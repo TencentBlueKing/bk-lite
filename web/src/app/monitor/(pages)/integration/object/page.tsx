@@ -46,7 +46,6 @@ const ObjectPage = () => {
   const {
     getObjectTypes,
     getObjects,
-    updateObjectTypeOrder,
     updateObjectOrder,
     updateObjectVisibility,
     deleteObject,
@@ -356,7 +355,7 @@ const ObjectPage = () => {
     try {
       // sortData 格式: [{ type: 类型ID, object_list: [] }, ...]
       // 唯一「云」叶展开回 Tencent Cloud / Aliyun Cloud / Cloud 原 id
-      await updateObjectTypeOrder(
+      await updateObjectOrder(
         expandCloudFamilyTypeSortData(
           sortData,
           typeList.map((item) => item.id)

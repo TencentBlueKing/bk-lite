@@ -1,19 +1,20 @@
 import useApiClient from '@/utils/request';
+import type { MetricCatalogPage } from '@/app/monitor/api';
+import {
+  METRIC_CATALOG_PAGE_SIZE,
+  readMetricCatalogPage
+} from '@/app/monitor/api/fetchMetricCatalogPages';
 import {
   MonitorObjectType,
   MonitorObjectItem,
   GetObjectsParams,
   ObjectTypeFormData,
   ObjectFormData,
+  ChildObject,
   DisplayColumn,
   PluginOption,
   MetricOption
 } from './types';
-
-export interface MetricCatalogPage<T> {
-  count: number;
-  items: T[];
-}
 
 interface ObjectMetricQuery {
   signal?: AbortSignal;
@@ -22,13 +23,11 @@ interface ObjectMetricQuery {
   name_in?: string;
 }
 
-const isMetricCatalogPage = <T,>(value: unknown): value is MetricCatalogPage<T> => (
-  typeof value === 'object'
-  && value !== null
-  && 'count' in value
-  && 'items' in value
-  && Array.isArray(value.items)
-);
+const normalizeObject = (item: MonitorObjectItem): MonitorObjectItem => ({
+  ...item,
+  type_id: item.type,
+  display_name: item.display_name || item.name
+});
 
 const useObjectApi = () => {
   const { get, post, patch, del } = useApiClient();
@@ -72,13 +71,6 @@ const useObjectApi = () => {
     return await del(`/monitor/api/monitor_object_type/${id}/`);
   };
 
-  // 更新对象类型排序（通过监控对象排序接口实现）
-  const updateObjectTypeOrder = async (
-    orderData: { type: string; object_list: string[] }[]
-  ): Promise<void> => {
-    return await post('/monitor/api/monitor_object/order/', orderData);
-  };
-
   // ============ 对象 API ============
 
   // 获取对象列表
@@ -86,45 +78,21 @@ const useObjectApi = () => {
     params: GetObjectsParams = {},
     signal?: AbortSignal
   ): Promise<{ results: MonitorObjectItem[]; count: number }> => {
-    const queryParams: Record<string, any> = {
-      parent_only: true
-    };
-
-    if (params.type_id) {
-      queryParams.type = params.type_id;
-    }
-    if (params.name) {
-      queryParams.name = params.name;
-    }
-    if (params.page) {
-      queryParams.page = params.page;
-    }
-    if (params.page_size) {
-      queryParams.page_size = params.page_size;
-    }
-
     const res = await get('/monitor/api/monitor_object/', {
-      params: queryParams,
+      params: {
+        parent_only: true,
+        ...(params.type_id ? { type: params.type_id } : {}),
+        ...(params.name ? { name: params.name } : {}),
+        ...(params.page ? { page: params.page } : {}),
+        ...(params.page_size ? { page_size: params.page_size } : {})
+      },
       signal
     });
 
-    // 后端返回的是数组，转换为分页格式
-    if (Array.isArray(res)) {
-      // 转换数据格式以匹配前端期望的字段
-      const results = res.map((item: any) => ({
-        ...item,
-        type_id: item.type,
-        display_name: item.display_name || item.name
-        // children_count 由后端返回，不要覆盖
-      }));
-
-      return {
-        results,
-        count: results.length
-      };
-    }
-
-    return res;
+    // 兼容旧数组接口；分页结果已经包含展示字段。
+    if (!Array.isArray(res)) return res;
+    const results = res.map(normalizeObject);
+    return { results, count: results.length };
   };
 
   // 获取单个对象详情
@@ -133,20 +101,16 @@ const useObjectApi = () => {
     signal?: AbortSignal
   ): Promise<MonitorObjectItem> => {
     const res = await get(`/monitor/api/monitor_object/${id}/`, { signal });
-    return {
-      ...res,
-      type_id: res.type,
-      display_name: res.display_name || res.name
-    };
+    return normalizeObject(res);
   };
 
   // 获取对象的子对象列表
-  const getObjectChildren = async (parentId: number): Promise<any[]> => {
+  const getObjectChildren = async (parentId: number): Promise<ChildObject[]> => {
     const res = await get('/monitor/api/monitor_object/', {
       params: { parent: parentId }
     });
     const items = Array.isArray(res) ? res : res?.results || [];
-    return items.map((item: any) => ({
+    return items.map((item: MonitorObjectItem) => ({
       id: item.name,
       name: item.display_name || item.name,
       _isExisting: true // 标记为已存在的子对象
@@ -163,11 +127,7 @@ const useObjectApi = () => {
       signal
     });
     const items: MonitorObjectItem[] = Array.isArray(res) ? res : res?.results || [];
-    return items.map((item) => ({
-      ...item,
-      type_id: item.type,
-      display_name: item.display_name || item.name
-    }));
+    return items.map(normalizeObject);
   };
 
   // 创建对象（支持同时创建子对象）
@@ -240,7 +200,7 @@ const useObjectApi = () => {
     });
   };
 
-  // 更新对象排序
+  // 类型和对象排序都按类型提交对象 ID 列表。
   const updateObjectOrder = async (
     orderData: { type: string; object_list: string[] }[]
   ): Promise<void> => {
@@ -281,14 +241,11 @@ const useObjectApi = () => {
         page: query.page || 1,
         ...(query.keyword ? { keyword: query.keyword } : {}),
         ...(query.name_in ? { name_in: query.name_in } : {}),
-        page_size: 100
+        page_size: METRIC_CATALOG_PAGE_SIZE
       },
       signal: query.signal
     });
-    if (!isMetricCatalogPage<MetricOption>(response)) {
-      return { count: 0, items: [] };
-    }
-    return response;
+    return readMetricCatalogPage<MetricOption>(response);
   };
 
   const getMetricVmFields = async (
@@ -304,7 +261,6 @@ const useObjectApi = () => {
     createObjectType,
     updateObjectType,
     deleteObjectType,
-    updateObjectTypeOrder,
     // 对象
     getObjects,
     getObjectDetail,

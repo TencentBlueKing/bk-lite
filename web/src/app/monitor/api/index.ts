@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
 import useApiClient from '@/utils/request';
+import { METRIC_CATALOG_PAGE_SIZE, readMetricCatalogPage } from './fetchMetricCatalogPages';
 import React from 'react';
 import { AxiosRequestConfig } from 'axios';
 import {
@@ -41,14 +42,6 @@ export interface MetricCatalogGroup extends GroupInfo {
   is_pre?: boolean;
 }
 
-const isMetricCatalogPage = <T,>(value: unknown): value is MetricCatalogPage<T> => (
-  typeof value === 'object'
-  && value !== null
-  && 'count' in value
-  && 'items' in value
-  && Array.isArray(value.items)
-);
-
 const useMonitorApi = () => {
   const { get, patch, post } = useApiClient();
 
@@ -62,13 +55,10 @@ const useMonitorApi = () => {
       params: {
         ...params,
         page: params.page ?? 1,
-        page_size: params.page_size ?? 100
+        page_size: params.page_size ?? METRIC_CATALOG_PAGE_SIZE
       }
     });
-    if (!isMetricCatalogPage<T>(response)) {
-      return { count: 0, items: [] };
-    }
-    return response;
+    return readMetricCatalogPage<T>(response);
   }, [get]);
 
   const getMonitorMetrics = useCallback(async (
