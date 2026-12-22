@@ -1,4 +1,5 @@
-import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
+import { procstatReading, type ProcstatMetric } from '../common/procstat';
+import type { SimpleDashboardConfig, SimpleMetricConfig } from '../common/simple-dashboard-core';
 import type { MetricEnumMap } from '../../shared/types';
 
 /** 进程监控鲜活科技色板：高对比度、呼吸感强、与全局规范保持一致 */
@@ -23,6 +24,28 @@ const PROCESS_PORT_ALIVE_ENUM: MetricEnumMap = {
   1: { label: '存活', color: PROCESS_PALETTE.emerald }
 };
 
+function processMetric(
+  name: ProcstatMetric,
+  display_name: string,
+  { description, color }: Pick<SimpleMetricConfig, 'description' | 'color'>
+): SimpleMetricConfig {
+  return { name, display_name, description, ...procstatReading(name, 'process'), color };
+}
+
+function portAvailability() {
+  const successRatio = (selector: string) =>
+    `(avg(clamp_max(${selector}, 1) == bool 0) by (instance_id, process_name))`;
+  const sources = [
+    ...['process', 'windows_wmi', 'net_response'].map((config) =>
+      successRatio(`net_response_result_code_value{instance_type="process", collect_type="http", config_type="${config}", __$labels__}`)
+    ),
+    successRatio('net_response_result_code{instance_type="process", collect_type="host", __$labels__}')
+  ];
+  const ratio = `((${sources.join(' or ')}) or process_port_alive{instance_type="process", __$labels__})`;
+  // 端口部分存活统一显示为 0.5。
+  return `((floor(${ratio}) + ceil(${ratio})) / 2)`;
+}
+
 export const PROCESS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   routeKey: 'process',
   pageTitle: '进程监控仪表盘',
@@ -32,69 +55,38 @@ export const PROCESS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     "count({instance_type='process', collect_type=~'host|http', __$labels__}) by (instance_id, process_name)",
   metaItems: ['OS', 'process'],
   metrics: [
-    {
-      name: 'process_alive',
-      display_name: '进程存活',
+    processMetric('process_alive', '进程存活', {
       description: '是否至少有一个匹配进程正在上报指标。',
-      unit: 'none',
-      query:
-        'clamp_max(sum((procstat_lookup_pid_count{instance_type="process", result="success", __$labels__} or procstat_lookup_pid_count_value{instance_type="process", result="success", __$labels__})) by (instance_id, process_name), 1)',
       color: PROCESS_PALETTE.emerald
-    },
+    }),
     {
       name: 'process_port_alive',
       display_name: '端口存活',
       description: '已配置端口的存活状态：1=全部存活，0=全部失活，0.5=部分失活；无系列表示未采集端口。',
       unit: 'none',
-      query:
-        '((floor((((avg(clamp_max(net_response_result_code_value{instance_type="process", collect_type="http", config_type="process", __$labels__}, 1) == bool 0) by (instance_id, process_name)) or (avg(clamp_max(net_response_result_code_value{instance_type="process", collect_type="http", config_type="windows_wmi", __$labels__}, 1) == bool 0) by (instance_id, process_name)) or (avg(clamp_max(net_response_result_code_value{instance_type="process", collect_type="http", config_type="net_response", __$labels__}, 1) == bool 0) by (instance_id, process_name)) or (avg(clamp_max(net_response_result_code{instance_type="process", collect_type="host", __$labels__}, 1) == bool 0) by (instance_id, process_name))) or process_port_alive{instance_type="process", __$labels__})) + ceil((((avg(clamp_max(net_response_result_code_value{instance_type="process", collect_type="http", config_type="process", __$labels__}, 1) == bool 0) by (instance_id, process_name)) or (avg(clamp_max(net_response_result_code_value{instance_type="process", collect_type="http", config_type="windows_wmi", __$labels__}, 1) == bool 0) by (instance_id, process_name)) or (avg(clamp_max(net_response_result_code_value{instance_type="process", collect_type="http", config_type="net_response", __$labels__}, 1) == bool 0) by (instance_id, process_name)) or (avg(clamp_max(net_response_result_code{instance_type="process", collect_type="host", __$labels__}, 1) == bool 0) by (instance_id, process_name))) or process_port_alive{instance_type="process", __$labels__}))) / 2)',
+      query: portAvailability(),
       color: PROCESS_PALETTE.amber
     },
-    {
-      name: 'process_cpu_usage',
-      display_name: '进程 CPU 使用率',
+    processMetric('process_cpu_usage', '进程 CPU 使用率', {
       description: '匹配进程的 CPU 使用率合计（按 process_name 聚合）。',
-      unit: 'percent',
-      query:
-        '(max(procstat_cpu_usage_value{instance_type="process", config_type="process", __$labels__}) by (instance_id, process_name)) or (max(procstat_cpu_usage_value{instance_type="process", config_type="windows_wmi", __$labels__}) by (instance_id, process_name)) or (sum(procstat_cpu_usage{instance_type="process", __$labels__}) by (instance_id, process_name))',
       color: PROCESS_PALETTE.blue
-    },
-    {
-      name: 'process_mem_usage',
-      display_name: '应用内存使用率',
+    }),
+    processMetric('process_mem_usage', '应用内存使用率', {
       description: '匹配进程相对系统内存的使用率合计（按 process_name 聚合）。',
-      unit: 'percent',
-      query:
-        '(max(procstat_memory_usage_value{instance_type="process", config_type="process", __$labels__}) by (instance_id, process_name)) or (max(procstat_memory_usage_value{instance_type="process", config_type="windows_wmi", __$labels__}) by (instance_id, process_name)) or (sum(procstat_memory_usage{instance_type="process", __$labels__}) by (instance_id, process_name))',
       color: PROCESS_PALETTE.emerald
-    },
-    {
-      name: 'process_memory_rss',
-      display_name: '内存 RSS',
+    }),
+    processMetric('process_memory_rss', '内存 RSS', {
       description: '匹配进程常驻集大小合计（字节）。',
-      unit: 'bytes',
-      query:
-        '(max(procstat_memory_rss_value{instance_type="process", config_type="process", __$labels__}) by (instance_id, process_name)) or (max(procstat_memory_rss_value{instance_type="process", config_type="windows_wmi", __$labels__}) by (instance_id, process_name)) or (sum(procstat_memory_rss{instance_type="process", __$labels__}) by (instance_id, process_name))',
       color: PROCESS_PALETTE.cyan
-    },
-    {
-      name: 'process_num_threads',
-      display_name: '线程数',
+    }),
+    processMetric('process_num_threads', '线程数', {
       description: '匹配进程的线程数合计。',
-      unit: 'counts',
-      query:
-        '(max(procstat_num_threads_value{instance_type="process", config_type="process", __$labels__}) by (instance_id, process_name)) or (max(procstat_num_threads_value{instance_type="process", config_type="windows_wmi", __$labels__}) by (instance_id, process_name)) or (sum(procstat_num_threads{instance_type="process", __$labels__}) by (instance_id, process_name))',
       color: PROCESS_PALETTE.indigo
-    },
-    {
-      name: 'process_num_fds',
-      display_name: '打开文件数',
+    }),
+    processMetric('process_num_fds', '打开文件数', {
       description: '匹配进程打开的文件描述符数量合计；可能需要提升权限才能采集。',
-      unit: 'counts',
-      query:
-        '(max(procstat_num_fds_value{instance_type="process", config_type="process", __$labels__}) by (instance_id, process_name)) or (max(procstat_num_fds_value{instance_type="process", config_type="windows_wmi", __$labels__}) by (instance_id, process_name)) or (sum(procstat_num_fds{instance_type="process", __$labels__}) by (instance_id, process_name))',
       color: PROCESS_PALETTE.orange
-    }
+    })
   ],
   summaryCards: [
     {

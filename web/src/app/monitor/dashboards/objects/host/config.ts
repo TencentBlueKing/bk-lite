@@ -1,4 +1,5 @@
-import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
+import { diskByteRate, diskUsage, gpuSeries, hostGauge, networkRate } from './metric-sources';
+import type { SimpleDashboardConfig, SimpleMetricConfig } from '../common/simple-dashboard-core';
 
 /** 主机仪表盘色板：高对比、鲜活通透的现代监控色系，告别暗淡沉闷 */
 export const HOST_PALETTE = {
@@ -48,6 +49,39 @@ export const hostThresholdColor = (value: number) => {
   return HOST_THRESHOLD_COLOR.ok;
 };
 
+type HostDisplay = Pick<SimpleMetricConfig, 'description' | 'color' | 'linuxOnly'>;
+
+function cpuShare(
+  name: `cpu_usage_${string}_total`,
+  display_name: string,
+  { description, color, ...visibility }: HostDisplay
+): SimpleMetricConfig {
+  const field = name.slice(0, -'_total'.length);
+  const query = `${field}{cpu="cpu-total", instance_type="os", __$labels__} or ${name}_gauge{instance_type="os", __$labels__}`;
+  return { name, display_name, description, unit: 'percent', query, color, ...visibility };
+}
+
+function loadAverage(minutes: 1 | 5 | 15): SimpleMetricConfig {
+  const name = `system_load${minutes}`;
+  return {
+    name,
+    display_name: `${minutes} 分钟负载`,
+    description: `主机最近 ${minutes} 分钟平均负载。`,
+    unit: 'none',
+    query: `${hostGauge(name)} or host_cpu_load_${minutes}m_gauge{instance_type="os", __$labels__}`,
+    color: HOST_SERIES_COLOR[`load${minutes}`],
+    linuxOnly: true
+  };
+}
+
+function gaugeMetric(
+  name: string,
+  display_name: string,
+  { description, unit, color, ...visibility }: HostDisplay & Pick<SimpleMetricConfig, 'unit'>
+): SimpleMetricConfig {
+  return { name, display_name, description, unit, query: hostGauge(name), color, ...visibility };
+}
+
 export const HOST_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   routeKey: 'host',
   pageTitle: '主机监控仪表盘',
@@ -66,57 +100,33 @@ export const HOST_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       query: '(100 - cpu_usage_idle{cpu="cpu-total", instance_type="os", __$labels__}) or host_cpu_usage_percent_gauge{instance_type="os", __$labels__} or cpu_usage_total_gauge_value{instance_type="os", config_type="windows_wmi", __$labels__} or cpu_usage_total_gauge{instance_type="os", config_type=~"host_(aix|freebsd|hpux|solaris)_remote", __$labels__}',
       color: HOST_SERIES_COLOR.cpu
     },
-    {
-      name: 'cpu_usage_user_total',
-      display_name: '用户态 CPU 占比',
+    cpuShare('cpu_usage_user_total', '用户态 CPU 占比', {
       description: 'CPU 在用户态消耗的时间占比（Linux/部分远程采集；Windows WMI 可能无此分解）。',
-      unit: 'percent',
-      query: 'cpu_usage_user{cpu="cpu-total", instance_type="os", __$labels__} or cpu_usage_user_total_gauge{instance_type="os", __$labels__}',
       color: HOST_PALETTE.cyan
-    },
-    {
-      name: 'cpu_usage_system_total',
-      display_name: '内核态 CPU 占比',
+    }),
+    cpuShare('cpu_usage_system_total', '内核态 CPU 占比', {
       description: 'CPU 在内核态消耗的时间占比（Linux/部分远程采集；Windows WMI 可能无此分解）。',
-      unit: 'percent',
-      query: 'cpu_usage_system{cpu="cpu-total", instance_type="os", __$labels__} or cpu_usage_system_total_gauge{instance_type="os", __$labels__}',
       color: HOST_PALETTE.indigo
-    },
-    {
-      name: 'cpu_usage_iowait_total',
-      display_name: 'I/O Wait 占比',
+    }),
+    cpuShare('cpu_usage_iowait_total', 'I/O Wait 占比', {
       description: 'CPU 等待 I/O 的时间占比（主要适用于 Linux；Windows 通常无对等语义）。',
-      unit: 'percent',
-      query: 'cpu_usage_iowait{cpu="cpu-total", instance_type="os", __$labels__} or cpu_usage_iowait_total_gauge{instance_type="os", __$labels__}',
       color: HOST_PALETTE.orange,
       linuxOnly: true
-    },
-    {
-      name: 'cpu_usage_irq_total',
-      display_name: 'IRQ 占比',
+    }),
+    cpuShare('cpu_usage_irq_total', 'IRQ 占比', {
       description: 'CPU 处理硬件中断的时间占比。没有序列时不画。',
-      unit: 'percent',
-      query: 'cpu_usage_irq{cpu="cpu-total", instance_type="os", __$labels__} or cpu_usage_irq_total_gauge{instance_type="os", __$labels__}',
       color: HOST_PALETTE.indigo
-    },
-    {
-      name: 'cpu_usage_softirq_total',
-      display_name: 'Softirq 占比',
+    }),
+    cpuShare('cpu_usage_softirq_total', 'Softirq 占比', {
       description: 'CPU 处理软中断的时间占比。没有序列时不画。',
-      unit: 'percent',
-      query: 'cpu_usage_softirq{cpu="cpu-total", instance_type="os", __$labels__} or cpu_usage_softirq_total_gauge{instance_type="os", __$labels__}',
       color: HOST_PALETTE.cyan,
       linuxOnly: true
-    },
-    {
-      name: 'cpu_usage_steal_total',
-      display_name: 'Steal 占比',
+    }),
+    cpuShare('cpu_usage_steal_total', 'Steal 占比', {
       description: '虚拟化环境中被宿主机抢占的 CPU 时间占比。没有序列时不画。',
-      unit: 'percent',
-      query: 'cpu_usage_steal{cpu="cpu-total", instance_type="os", __$labels__} or cpu_usage_steal_total_gauge{instance_type="os", __$labels__}',
       color: HOST_PALETTE.rose,
       linuxOnly: true
-    },
+    }),
     {
       name: 'cpu_usage_other_total',
       display_name: '其他 CPU 占比',
@@ -125,33 +135,9 @@ export const HOST_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       query: 'clamp_min(100 - cpu_usage_idle{cpu="cpu-total", instance_type="os", __$labels__} - cpu_usage_user{cpu="cpu-total", instance_type="os", __$labels__} - cpu_usage_system{cpu="cpu-total", instance_type="os", __$labels__} - cpu_usage_iowait{cpu="cpu-total", instance_type="os", __$labels__}, 0) or clamp_min(host_cpu_usage_percent_gauge{instance_type="os", __$labels__} - cpu_usage_user_total_gauge{instance_type="os", __$labels__} - cpu_usage_system_total_gauge{instance_type="os", __$labels__} - cpu_usage_iowait_total_gauge{instance_type="os", __$labels__}, 0) or clamp_min(cpu_usage_total_gauge{instance_type="os", config_type=~"host_(aix|freebsd|hpux|solaris)_remote", __$labels__} - cpu_usage_user_total_gauge{instance_type="os", config_type=~"host_(aix|freebsd|hpux|solaris)_remote", __$labels__} - cpu_usage_system_total_gauge{instance_type="os", config_type=~"host_(aix|freebsd|hpux|solaris)_remote", __$labels__} - cpu_usage_iowait_total_gauge{instance_type="os", config_type=~"host_(aix|freebsd|hpux|solaris)_remote", __$labels__}, 0)',
       color: HOST_PALETTE.neutral
     },
-    {
-      name: 'system_load1',
-      display_name: '1 分钟负载',
-      description: '主机最近 1 分钟平均负载。',
-      unit: 'none',
-      query: 'system_load1{instance_type="os", __$labels__} or system_load1_gauge{instance_type="os", __$labels__} or host_cpu_load_1m_gauge{instance_type="os", __$labels__}',
-      color: HOST_SERIES_COLOR.load1,
-      linuxOnly: true
-    },
-    {
-      name: 'system_load5',
-      display_name: '5 分钟负载',
-      description: '主机最近 5 分钟平均负载。',
-      unit: 'none',
-      query: 'system_load5{instance_type="os", __$labels__} or system_load5_gauge{instance_type="os", __$labels__} or host_cpu_load_5m_gauge{instance_type="os", __$labels__}',
-      color: HOST_SERIES_COLOR.load5,
-      linuxOnly: true
-    },
-    {
-      name: 'system_load15',
-      display_name: '15 分钟负载',
-      description: '主机最近 15 分钟平均负载。',
-      unit: 'none',
-      query: 'system_load15{instance_type="os", __$labels__} or system_load15_gauge{instance_type="os", __$labels__} or host_cpu_load_15m_gauge{instance_type="os", __$labels__}',
-      color: HOST_SERIES_COLOR.load15,
-      linuxOnly: true
-    },
+    loadAverage(1),
+    loadAverage(5),
+    loadAverage(15),
     {
       name: 'cpu_n',
       display_name: 'CPU 核数',
@@ -183,7 +169,7 @@ export const HOST_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       description: '主机各挂载点磁盘使用率中的最大值（最满分区）。',
       unit: 'percent',
       // ①Telegraf host 按挂载点；②HTTP Remote；③Windows WMI。取 max 作为主机级容量压力信号。
-      query: 'max by (instance_id) (disk_used_percent{instance_type="os", __$labels__} or host_disk_used_percent_gauge{instance_type="os", __$labels__} or disk_used_percent_gauge_value{instance_type="os", config_type="windows_wmi", __$labels__} or disk_used_percent_gauge{instance_type="os", config_type=~"host_(aix|freebsd|hpux|solaris)_remote", __$labels__})',
+      query: `max by (instance_id) (${diskUsage})`,
       color: HOST_SERIES_COLOR.diskUsed
     },
     {
@@ -202,57 +188,42 @@ export const HOST_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       query: 'mem_total{instance_type="os", __$labels__} or host_mem_total_bytes_gauge{instance_type="os", __$labels__} or mem_total_gauge_value{instance_type="os", config_type="windows_wmi", __$labels__} or mem_total_gauge{instance_type="os", config_type=~"host_(aix|freebsd|hpux|solaris)_remote", __$labels__}',
       color: HOST_PALETTE.neutral
     },
-    {
-      name: 'mem_free',
-      display_name: '空闲内存',
+    gaugeMetric('mem_free', '空闲内存', {
       description: '主机当前空闲的物理内存。有页缓存分解时，内存构成的进程占用按总量、空闲、页缓存和缓冲对齐得到，不用总量减可用顶替。',
       unit: 'bytes',
-      query: 'mem_free{instance_type="os", __$labels__} or mem_free_gauge{instance_type="os", __$labels__}',
       color: HOST_PALETTE.neutral,
       linuxOnly: true
-    },
-    {
-      name: 'mem_used',
-      display_name: '已用内存',
+    }),
+    gaugeMetric('mem_used', '已用内存', {
       description: '主机已用内存字节。有页缓存分解时，内存构成的进程占用不使用本序列，也不用总量减可用顶替。',
       unit: 'bytes',
-      query: 'mem_used{instance_type="os", __$labels__} or mem_used_gauge{instance_type="os", __$labels__}',
       color: HOST_SERIES_COLOR.memUsed,
       linuxOnly: true
-    },
-    {
-      name: 'mem_cached',
-      display_name: '页缓存',
+    }),
+    gaugeMetric('mem_cached', '页缓存', {
       description: '用于文件缓存、可在内存紧张时回收的内存。',
       unit: 'bytes',
-      query: 'mem_cached{instance_type="os", __$labels__} or mem_cached_gauge{instance_type="os", __$labels__}',
       color: HOST_PALETTE.cyan,
       linuxOnly: true
-    },
-    {
-      name: 'mem_buffered',
-      display_name: '缓冲',
+    }),
+    gaugeMetric('mem_buffered', '缓冲', {
       description: '块设备 I/O 缓冲占用的内存。',
       unit: 'bytes',
-      query: 'mem_buffered{instance_type="os", __$labels__} or mem_buffered_gauge{instance_type="os", __$labels__}',
       color: HOST_PALETTE.amber,
       linuxOnly: true
-    },
-    {
-      name: 'mem_shared',
-      display_name: '共享内存',
+    }),
+    gaugeMetric('mem_shared', '共享内存', {
       description: '多个进程共享的内存。',
       unit: 'bytes',
-      query: 'mem_shared{instance_type="os", __$labels__} or mem_shared_gauge{instance_type="os", __$labels__}',
       color: HOST_PALETTE.indigo,
       linuxOnly: true
-    },
+    }),
     {
       name: 'nvidia_smi_utilization_gpu',
       display_name: 'GPU 利用率',
       description: 'GPU 计算单元使用率。多卡时取最高。没有采集时性能页不保留空的 GPU 分区。',
       unit: 'percent',
-      query: 'max by (instance_id) (nvidia_smi_utilization_gpu{instance_type="os", __$labels__})',
+      query: `max by (instance_id) (${gpuSeries('nvidia_smi_utilization_gpu')})`,
       color: HOST_PALETTE.emerald
     },
     {
@@ -268,7 +239,7 @@ export const HOST_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       display_name: 'GPU 显存已用',
       description: 'GPU 已用显存。采集单位是 MiB。多卡时取最高已用。',
       unit: 'mebibytes',
-      query: 'max by (instance_id) (nvidia_smi_memory_used{instance_type="os", __$labels__})',
+      query: `max by (instance_id) (${gpuSeries('nvidia_smi_memory_used')})`,
       color: HOST_PALETTE.blue
     },
     {
@@ -276,7 +247,7 @@ export const HOST_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       display_name: 'GPU 显存总量',
       description: 'GPU 显存总量。采集单位是 MiB。多卡时取最高总量。',
       unit: 'mebibytes',
-      query: 'max by (instance_id) (nvidia_smi_memory_total{instance_type="os", __$labels__})',
+      query: `max by (instance_id) (${gpuSeries('nvidia_smi_memory_total')})`,
       color: HOST_PALETTE.blue
     },
     {
@@ -284,17 +255,14 @@ export const HOST_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       display_name: 'GPU 温度',
       description: 'GPU 核心温度。多卡时取最高。',
       unit: 'celsius',
-      query: 'max by (instance_id) (nvidia_smi_temperature_gpu{instance_type="os", __$labels__})',
+      query: `max by (instance_id) (${gpuSeries('nvidia_smi_temperature_gpu')})`,
       color: HOST_PALETTE.orange
     },
-    {
-      name: 'host_mem_swap_used_bytes',
-      display_name: '交换已用',
+    gaugeMetric('host_mem_swap_used_bytes', '交换已用', {
       description: '主机已用交换空间。',
       unit: 'bytes',
-      query: 'host_mem_swap_used_bytes{instance_type="os", __$labels__} or host_mem_swap_used_bytes_gauge{instance_type="os", __$labels__}',
       color: HOST_PALETTE.neutral
-    },
+    }),
     {
       name: 'host_mem_swap_total_bytes',
       display_name: '交换总量',
@@ -303,32 +271,23 @@ export const HOST_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       query: 'host_mem_swap_total_bytes{instance_type="os", __$labels__} or host_mem_swap_total_bytes_gauge{instance_type="os", __$labels__} or mem_swap_total{instance_type="os", __$labels__} or mem_swap_total_gauge{instance_type="os", __$labels__}',
       color: HOST_PALETTE.neutral
     },
-    {
-      name: 'mem_swap_free',
-      display_name: '交换空闲',
+    gaugeMetric('mem_swap_free', '交换空闲', {
       description: '主机空闲交换空间。没有已用字节时，用总量减空闲推算交换已用占比。',
       unit: 'bytes',
-      query: 'mem_swap_free{instance_type="os", __$labels__} or mem_swap_free_gauge{instance_type="os", __$labels__}',
       color: HOST_PALETTE.neutral
-    },
-    {
-      name: 'processes_blocked',
-      display_name: '阻塞进程数',
+    }),
+    gaugeMetric('processes_blocked', '阻塞进程数', {
       description: '当前处于不可中断等待（常与慢 I/O 相关）的进程数量。',
       unit: 'counts',
-      query: 'processes_blocked{instance_type="os", __$labels__} or processes_blocked_gauge{instance_type="os", __$labels__}',
       color: HOST_PALETTE.orange,
       linuxOnly: true
-    },
-    {
-      name: 'processes_zombies',
-      display_name: '僵尸进程数',
+    }),
+    gaugeMetric('processes_zombies', '僵尸进程数', {
       description: '当前处于僵尸状态的进程数量。',
       unit: 'counts',
-      query: 'processes_zombies{instance_type="os", __$labels__} or processes_zombies_gauge{instance_type="os", __$labels__}',
       color: HOST_PALETTE.rose,
       linuxOnly: true
-    },
+    }),
     {
       name: 'processes_total',
       display_name: '进程总数',
@@ -337,29 +296,23 @@ export const HOST_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       query: 'processes_total{instance_type="os", __$labels__} or processes_total_gauge{instance_type="os", __$labels__} or processes_total_gauge_value{instance_type="os", config_type="windows_wmi", __$labels__}',
       color: HOST_PALETTE.neutral
     },
-    {
-      name: 'processes_running',
-      display_name: '运行中进程数',
+    gaugeMetric('processes_running', '运行中进程数', {
       description: '当前处于运行状态的进程数量（Linux Telegraf processes）。',
       unit: 'counts',
-      query: 'processes_running{instance_type="os", __$labels__} or processes_running_gauge{instance_type="os", __$labels__}',
       color: HOST_PALETTE.neutral
-    },
-    {
-      name: 'processes_sleeping',
-      display_name: '休眠进程数',
+    }),
+    gaugeMetric('processes_sleeping', '休眠进程数', {
       description: '当前处于休眠或等待状态的进程数量。',
       unit: 'counts',
-      query: 'processes_sleeping{instance_type="os", __$labels__} or processes_sleeping_gauge{instance_type="os", __$labels__}',
       color: HOST_PALETTE.neutral,
       linuxOnly: true
-    },
+    }),
     {
       name: 'net_bytes_recv_rate',
       display_name: '网络入流量',
       description: '主机所有网卡接收字节速率合计。计算窗口与时间选择器一致。',
       unit: 'byteps',
-      query: 'sum by (instance_id) (rate(net_bytes_recv{instance_type="os", __$labels__}[__$window__]) or rate(net_bytes_recv_gauge{instance_type="os", __$labels__}[__$window__]) or rate(net_bytes_recv_gauge_value{instance_type="os", config_type="windows_wmi", __$labels__}[__$window__]))',
+      query: `sum by (instance_id) (${networkRate('net_bytes_recv')})`,
       color: HOST_SERIES_COLOR.netIn
     },
     {
@@ -367,7 +320,7 @@ export const HOST_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       display_name: '网络出流量',
       description: '主机所有网卡发送字节速率合计。计算窗口与时间选择器一致。',
       unit: 'byteps',
-      query: 'sum by (instance_id) (rate(net_bytes_sent{instance_type="os", __$labels__}[__$window__]) or rate(net_bytes_sent_gauge{instance_type="os", __$labels__}[__$window__]) or rate(net_bytes_sent_gauge_value{instance_type="os", config_type="windows_wmi", __$labels__}[__$window__]))',
+      query: `sum by (instance_id) (${networkRate('net_bytes_sent')})`,
       color: HOST_SERIES_COLOR.netOut
     },
     {
@@ -375,7 +328,7 @@ export const HOST_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       display_name: '网络接收错误速率',
       description: '主机所有网卡接收错误包速率合计。计算窗口与时间选择器一致。',
       unit: 'cps',
-      query: 'sum by (instance_id) (rate(net_err_in{instance_type="os", __$labels__}[__$window__]) or rate(net_err_in_gauge{instance_type="os", __$labels__}[__$window__]) or rate(net_err_in_gauge_value{instance_type="os", config_type="windows_wmi", __$labels__}[__$window__]))',
+      query: `sum by (instance_id) (${networkRate('net_err_in')})`,
       color: HOST_PALETTE.orange
     },
     {
@@ -383,7 +336,7 @@ export const HOST_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       display_name: '网络发送错误速率',
       description: '主机所有网卡发送错误包速率合计。计算窗口与时间选择器一致。',
       unit: 'cps',
-      query: 'sum by (instance_id) (rate(net_err_out{instance_type="os", __$labels__}[__$window__]) or rate(net_err_out_gauge{instance_type="os", __$labels__}[__$window__]) or rate(net_err_out_gauge_value{instance_type="os", config_type="windows_wmi", __$labels__}[__$window__]))',
+      query: `sum by (instance_id) (${networkRate('net_err_out')})`,
       color: HOST_PALETTE.rose
     },
     {
@@ -391,7 +344,7 @@ export const HOST_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       display_name: '磁盘读吞吐',
       description: '主机所有磁盘设备读取字节速率合计。计算窗口与时间选择器一致。',
       unit: 'byteps',
-      query: 'sum by (instance_id) (rate(diskio_read_bytes{instance_type="os", __$labels__}[__$window__]) or rate(diskio_read_bytes_total_gauge{instance_type="os", config_type!~"host_(aix|freebsd|hpux|solaris)_remote", __$labels__}[__$window__]) or rate(diskio_read_bytes_gauge_value{instance_type="os", config_type="windows_wmi", __$labels__}[__$window__]) or diskio_read_bytes_gauge{instance_type="os", config_type=~"host_(aix|freebsd|hpux|solaris)_remote", __$labels__})',
+      query: `sum by (instance_id) (${diskByteRate('read')})`,
       color: HOST_SERIES_COLOR.diskRead
     },
     {
@@ -399,7 +352,7 @@ export const HOST_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       display_name: '磁盘写吞吐',
       description: '主机所有磁盘设备写入字节速率合计。计算窗口与时间选择器一致。',
       unit: 'byteps',
-      query: 'sum by (instance_id) (rate(diskio_write_bytes{instance_type="os", __$labels__}[__$window__]) or rate(diskio_write_bytes_total_gauge{instance_type="os", config_type!~"host_(aix|freebsd|hpux|solaris)_remote", __$labels__}[__$window__]) or rate(diskio_write_bytes_gauge_value{instance_type="os", config_type="windows_wmi", __$labels__}[__$window__]) or diskio_write_bytes_gauge{instance_type="os", config_type=~"host_(aix|freebsd|hpux|solaris)_remote", __$labels__})',
+      query: `sum by (instance_id) (${diskByteRate('write')})`,
       color: HOST_SERIES_COLOR.diskWrite
     }
   ],
