@@ -210,3 +210,22 @@ def log_operation(
     except Exception as exc:
         record_operation_log_failure(exc)
         return None
+
+
+def success_logger_for(app):
+    """绑定页面所属应用。写入与脱敏仍由 log_operation 负责，调用方只提交业务字段。"""
+
+    def record(request, action_type, summary, *, target_type="", target_id="", target_name="", detail=None):
+        log_operation(
+            request,
+            action_type,
+            app,
+            summary,
+            target_type=target_type,
+            target_id="" if target_id is None else target_id,
+            target_name=target_name or "",
+            detail=detail,
+            outcome=OperationLog.OUTCOME_SUCCESS,
+        )
+
+    return record

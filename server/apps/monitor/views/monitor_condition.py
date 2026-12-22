@@ -3,6 +3,7 @@ from rest_framework import status, viewsets
 from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.operation_log import OperationAction
 from apps.core.utils.current_team_scope import resolve_current_team_data_scope, scope_permission_queryset, validate_assignable_organizations
 from apps.core.utils.permission_utils import get_permission_rules
 from apps.core.utils.team_utils import get_current_team
@@ -14,7 +15,6 @@ from apps.monitor.models.monitor_condition import MonitorCondition, MonitorCondi
 from apps.monitor.operation_log import log_monitor, log_saved
 from apps.monitor.serializers.monitor_condition import MonitorConditionSerializer
 from apps.monitor.utils.pagination import parse_page_params
-from apps.system_mgmt.models.operation_log import OperationLog
 from config.drf.pagination import CustomPageNumberPagination
 
 
@@ -111,7 +111,7 @@ class MonitorConditionViewSet(viewsets.ModelViewSet):
             condition_id = response.data["id"]
             organizations = request.data.get("organizations", [])
             self.update_condition_organizations(condition_id, organizations)
-            log_saved(request, response, OperationLog.ACTION_CREATE, "新增监控条件", target_type="monitor_condition")
+            log_saved(request, response, OperationAction.CREATE, "新增监控条件", target_type="monitor_condition")
             return response
 
     @HasPermission("search-View")
@@ -127,7 +127,7 @@ class MonitorConditionViewSet(viewsets.ModelViewSet):
             response = super().update(request, *args, **kwargs)
             organizations = request.data.get("organizations")
             self.update_condition_organizations(condition_id, organizations)
-            log_saved(request, response, OperationLog.ACTION_UPDATE, "编辑监控条件", target_type="monitor_condition", target_id=condition_id)
+            log_saved(request, response, OperationAction.UPDATE, "编辑监控条件", target_type="monitor_condition", target_id=condition_id)
             return response
 
     @HasPermission("search-View")
@@ -142,7 +142,7 @@ class MonitorConditionViewSet(viewsets.ModelViewSet):
             organizations = request.data.get("organizations")
             if "organizations" in request.data:
                 self.update_condition_organizations(condition_id, organizations)
-            log_saved(request, response, OperationLog.ACTION_UPDATE, "编辑监控条件", target_type="monitor_condition", target_id=condition_id)
+            log_saved(request, response, OperationAction.UPDATE, "编辑监控条件", target_type="monitor_condition", target_id=condition_id)
             return response
 
     @HasPermission("search-View")
@@ -155,7 +155,7 @@ class MonitorConditionViewSet(viewsets.ModelViewSet):
             condition.delete()
             log_monitor(
                 request,
-                OperationLog.ACTION_DELETE,
+                OperationAction.DELETE,
                 "删除监控条件",
                 target_type="monitor_condition",
                 target_id=condition_id,

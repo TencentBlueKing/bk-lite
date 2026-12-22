@@ -8,6 +8,7 @@ from rest_framework import viewsets
 from rest_framework.decorators import action
 
 from apps.core.exceptions.base_app_exception import BaseAppException
+from apps.core.operation_log import OperationAction
 from apps.core.utils.current_team_scope import _normalize_organization_ids, validate_assignable_organizations
 from apps.core.utils.permission_utils import (
     check_instance_permission,
@@ -38,7 +39,6 @@ from apps.log.services.alert_handlers import (
 )
 from apps.log.services.alert_lifecycle_notify import LogAlertLifecycleNotifier, deliver_log_alert_lifecycle
 from apps.log.services.policy_dry_run import LogPolicyDryRunService, is_dry_run_response
-from apps.system_mgmt.models.operation_log import OperationLog
 from config.drf.pagination import CustomPageNumberPagination
 
 
@@ -406,7 +406,7 @@ class PolicyViewSet(viewsets.ModelViewSet):
         instance = Policy.objects.get(id=policy_id)
         log_log(
             request,
-            OperationLog.ACTION_CREATE,
+            OperationAction.CREATE,
             "新增日志策略",
             target_type="log_policy",
             target_id=instance.id,
@@ -460,7 +460,7 @@ class PolicyViewSet(viewsets.ModelViewSet):
         instance.refresh_from_db()
         log_log(
             request,
-            OperationLog.ACTION_UPDATE,
+            OperationAction.UPDATE,
             "编辑日志策略",
             target_type="log_policy",
             target_id=instance.id,
@@ -544,7 +544,7 @@ class PolicyViewSet(viewsets.ModelViewSet):
                 )
             log_log(
                 request,
-                OperationLog.ACTION_DELETE,
+                OperationAction.DELETE,
                 "删除日志策略",
                 target_type="log_policy",
                 target_id=policy_id,
@@ -640,7 +640,7 @@ class PolicyViewSet(viewsets.ModelViewSet):
 
             log_log(
                 request,
-                OperationLog.ACTION_EXECUTE,
+                OperationAction.EXECUTE,
                 "启用日志策略" if enabled else "停用日志策略",
                 target_type="log_policy",
                 target_id=policy.id,

@@ -91,9 +91,9 @@ from apps.apm.utils.locale_text import public_detail, request_text
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import apm_logger as logger
+from apps.core.operation_log import OperationAction
 from apps.core.utils.user_group import normalize_user_group_ids
 from apps.rpc.node_mgmt import NodeMgmt
-from apps.system_mgmt.models.operation_log import OperationLog
 
 MAX_CATALOG_KEYWORD_TOKENS = 8
 MAX_METRIC_BATCH_TARGETS = 40
@@ -305,7 +305,7 @@ class ApmApplicationViewSet(viewsets.GenericViewSet):
         )
         log_apm(
             request,
-            OperationLog.ACTION_CREATE,
+            OperationAction.CREATE,
             "新增 APM 应用",
             target_type="apm_application",
             target_id=application.id,
@@ -334,7 +334,7 @@ class ApmApplicationViewSet(viewsets.GenericViewSet):
         )
         log_apm(
             request,
-            OperationLog.ACTION_UPDATE,
+            OperationAction.UPDATE,
             "编辑 APM 应用",
             target_type="apm_application",
             target_id=updated.id,
@@ -357,7 +357,7 @@ class ApmApplicationViewSet(viewsets.GenericViewSet):
             raise ValidationError({"detail": str(exc)}) from exc
         log_apm(
             request,
-            OperationLog.ACTION_DELETE,
+            OperationAction.DELETE,
             "删除 APM 应用",
             target_type="apm_application",
             target_id=target_id,
@@ -543,7 +543,7 @@ class ApmServiceViewSet(viewsets.ReadOnlyModelViewSet):
         )
         log_apm(
             request,
-            OperationLog.ACTION_UPDATE,
+            OperationAction.UPDATE,
             "修改 APM 服务组织",
             target_type="apm_service",
             target_id=service.id,
@@ -563,7 +563,7 @@ class ApmServiceViewSet(viewsets.ReadOnlyModelViewSet):
         )
         log_apm(
             request,
-            OperationLog.ACTION_UPDATE,
+            OperationAction.UPDATE,
             "归档 APM 服务",
             target_type="apm_service",
             target_id=service.id,
@@ -579,7 +579,7 @@ class ApmServiceViewSet(viewsets.ReadOnlyModelViewSet):
         restored = self.catalog.restore_service(service.id, actor=request.user.username)
         log_apm(
             request,
-            OperationLog.ACTION_UPDATE,
+            OperationAction.UPDATE,
             "恢复 APM 服务",
             target_type="apm_service",
             target_id=service.id,
@@ -876,7 +876,7 @@ class ApmServiceInstanceViewSet(viewsets.ReadOnlyModelViewSet):
         )
         log_apm(
             request,
-            OperationLog.ACTION_UPDATE,
+            OperationAction.UPDATE,
             "修改 APM 服务实例组织",
             target_type="apm_service_instance",
             target_id=instance.id,
@@ -955,7 +955,7 @@ class ApmSloViewSet(viewsets.GenericViewSet):
         )
         log_apm(
             request,
-            OperationLog.ACTION_CREATE,
+            OperationAction.CREATE,
             "新增 SLO",
             target_type="apm_slo",
             target_id=slo.id,
@@ -978,7 +978,7 @@ class ApmSloViewSet(viewsets.GenericViewSet):
         slo.save()
         log_apm(
             request,
-            OperationLog.ACTION_UPDATE,
+            OperationAction.UPDATE,
             "编辑 SLO",
             target_type="apm_slo",
             target_id=slo.id,
@@ -1005,7 +1005,7 @@ class ApmSloViewSet(viewsets.GenericViewSet):
             slo.delete()
         log_apm(
             request,
-            OperationLog.ACTION_DELETE,
+            OperationAction.DELETE,
             "删除 SLO",
             target_type="apm_slo",
             target_id=slo_id,
@@ -1021,7 +1021,7 @@ class ApmSloViewSet(viewsets.GenericViewSet):
         slo.save(update_fields=("is_enabled", "updated_by", "updated_at"))
         log_apm(
             request,
-            OperationLog.ACTION_EXECUTE,
+            OperationAction.EXECUTE,
             "启用 SLO" if enabled else "停用 SLO",
             target_type="apm_slo",
             target_id=slo.id,
@@ -1269,7 +1269,7 @@ class ApmPolicyViewSet(viewsets.GenericViewSet):
             self._service().save_policy(policy)
         log_apm(
             request,
-            OperationLog.ACTION_CREATE,
+            OperationAction.CREATE,
             "新增 APM 策略",
             target_type="apm_policy",
             target_id=policy.id,
@@ -1310,7 +1310,7 @@ class ApmPolicyViewSet(viewsets.GenericViewSet):
             policy.target_states.all().delete()
         log_apm(
             request,
-            OperationLog.ACTION_UPDATE,
+            OperationAction.UPDATE,
             "编辑 APM 策略",
             target_type="apm_policy",
             target_id=policy.id,
@@ -1332,7 +1332,7 @@ class ApmPolicyViewSet(viewsets.GenericViewSet):
         policy.delete()
         log_apm(
             request,
-            OperationLog.ACTION_DELETE,
+            OperationAction.DELETE,
             "删除 APM 策略",
             target_type="apm_policy",
             target_id=policy_id,
@@ -1350,7 +1350,7 @@ class ApmPolicyViewSet(viewsets.GenericViewSet):
         policy.save(update_fields=("is_enabled", "updated_by", "updated_at"))
         log_apm(
             request,
-            OperationLog.ACTION_EXECUTE,
+            OperationAction.EXECUTE,
             "启用 APM 策略",
             target_type="apm_policy",
             target_id=policy.id,
@@ -1368,7 +1368,7 @@ class ApmPolicyViewSet(viewsets.GenericViewSet):
         policy.save(update_fields=("is_enabled", "updated_by", "updated_at"))
         log_apm(
             request,
-            OperationLog.ACTION_EXECUTE,
+            OperationAction.EXECUTE,
             "停用 APM 策略",
             target_type="apm_policy",
             target_id=policy.id,

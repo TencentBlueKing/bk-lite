@@ -3,6 +3,7 @@ from rest_framework.decorators import action
 from rest_framework.viewsets import ViewSet
 
 from apps.core.logger import monitor_logger as logger
+from apps.core.operation_log import OperationAction
 from apps.core.utils.current_team_scope import resolve_current_team_data_scope
 from apps.core.utils.module_scope import client_id_from_request
 from apps.core.utils.team_utils import get_current_team
@@ -15,7 +16,6 @@ from apps.monitor.services.node_mgmt import InstanceConfigService
 from apps.monitor.utils.node_selector import merge_node_query_with_selector
 from apps.monitor.utils.pagination import parse_page_params
 from apps.rpc.node_mgmt import NodeMgmt
-from apps.system_mgmt.models.operation_log import OperationLog
 
 
 def _build_actor_context(request):
@@ -109,7 +109,7 @@ class NodeMgmtView(ViewSet):
             detail["credential_id"] = ref
         log_monitor(
             request,
-            OperationLog.ACTION_CREATE,
+            OperationAction.CREATE,
             "创建监控接入",
             target_type="monitor_instance",
             target_id=created_ids[0] if len(created_ids) == 1 else "",
@@ -168,7 +168,7 @@ class NodeMgmtView(ViewSet):
             detail["instance_id"] = instance_ref
         if ref not in ("", None):
             detail["credential_id"] = ref
-        log_monitor(request, OperationLog.ACTION_UPDATE, "修改采集配置", target_type="monitor_instance", target_id=instance_ref or "", detail=detail)
+        log_monitor(request, OperationAction.UPDATE, "修改采集配置", target_type="monitor_instance", target_id=instance_ref or "", detail=detail)
         return WebUtils.response_success()
 
     @action(methods=["post"], detail=False, url_path="update_collect_template_configs")
@@ -188,7 +188,7 @@ class NodeMgmtView(ViewSet):
             instance_ids = []
         log_monitor(
             request,
-            OperationLog.ACTION_UPDATE,
+            OperationAction.UPDATE,
             "按模板更新采集配置",
             target_type="monitor_instance",
             detail={

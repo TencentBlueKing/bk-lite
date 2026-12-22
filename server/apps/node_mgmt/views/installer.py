@@ -6,6 +6,7 @@ from rest_framework.viewsets import ViewSet
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.exceptions.base_app_exception import BaseAppException, ValidationAppException
 from apps.core.logger import node_mgmt_logger as logger
+from apps.core.operation_log import OperationAction, OperationOutcome
 from apps.core.utils.current_team_scope import _normalize_organization_ids, resolve_current_team_data_scope, validate_assignable_organizations
 from apps.core.utils.web_utils import WebUtils
 from apps.node_mgmt.constants.installer import InstallerConstants
@@ -38,7 +39,6 @@ from apps.node_mgmt.services.module_push import ModulePushService, build_module_
 from apps.node_mgmt.tasks.installer import install_collector, install_controller, retry_controller, uninstall_collector, uninstall_controller
 from apps.node_mgmt.utils.permission import authorize_node_ids, get_authorized_node_queryset
 from apps.node_mgmt.utils.task_result_schema import normalize_task_result_for_read, project_task_status_from_summary
-from apps.system_mgmt.models.operation_log import OperationLog
 from apps.system_mgmt.utils.operation_log_utils import log_operation
 
 ASSIGN_ORGANIZATION_DENIED = "User does not have permission to assign nodes to these organizations"
@@ -72,9 +72,9 @@ def _validate_install_target_organizations(request, nodes):
 
 
 _BULK_LOG_SUMMARIES = {
-    OperationLog.ACTION_CREATE: "生成批量安装命令",
-    OperationLog.ACTION_EXECUTE: "复制批量安装命令",
-    OperationLog.ACTION_UPDATE: "撤销批量安装命令",
+    OperationAction.CREATE: "生成批量安装命令",
+    OperationAction.EXECUTE: "复制批量安装命令",
+    OperationAction.UPDATE: "撤销批量安装命令",
 }
 
 
@@ -136,7 +136,7 @@ def _log_controller_task(request, summary, task_id, data):
         name = nodes[0].get("node_name") or nodes[0].get("ip") or ""
     log_node(
         request,
-        OperationLog.ACTION_EXECUTE,
+        OperationAction.EXECUTE,
         summary,
         target_type="controller_task",
         target_id="" if len(nodes) != 1 else task_id,
@@ -163,7 +163,7 @@ def _log_install_page_retry(request, task, task_node_ids):
     logger.info(RETRY_LOG, task.id, len(task_node_ids))
     log_operation(
         request,
-        OperationLog.ACTION_EXECUTE,
+        OperationAction.EXECUTE,
         "node",
         "重试远程安装",
         target_type="controller_task",
@@ -173,7 +173,7 @@ def _log_install_page_retry(request, task, task_node_ids):
             "task_node_ids": list(task_node_ids),
             "cloud_region_id": task.cloud_region_id,
         },
-        outcome=OperationLog.OUTCOME_SUCCESS,
+        outcome=OperationOutcome.SUCCESS,
     )
 
 
@@ -181,7 +181,7 @@ def _log_install_page_adjust(request, summary):
     package = PackageVersion.objects.filter(id=summary["package_version_id"]).only("os").first()
     log_operation(
         request,
-        OperationLog.ACTION_UPDATE,
+        OperationAction.UPDATE,
         "node",
         "调整批量安装命令",
         target_type="controller_bulk_batch",
@@ -195,7 +195,7 @@ def _log_install_page_adjust(request, summary):
             "package_version_id": summary["package_version_id"],
             "status": summary["status"],
         },
-        outcome=OperationLog.OUTCOME_SUCCESS,
+        outcome=OperationOutcome.SUCCESS,
     )
 
 
@@ -216,7 +216,7 @@ def _log_bulk_batch(request, action_type, batch_id):
             "cloud_region_id": batch.cloud_region_id,
             "os": package.os if package is not None else "",
         },
-        outcome=OperationLog.OUTCOME_SUCCESS,
+        outcome=OperationOutcome.SUCCESS,
     )
 
 
@@ -401,7 +401,7 @@ class InstallerViewSet(ViewSet):
             retry_name = selected_task_nodes[0].node_name or selected_task_nodes[0].ip or ""
         log_node(
             request,
-            OperationLog.ACTION_EXECUTE,
+            OperationAction.EXECUTE,
             "重试控制器安装",
             target_type="controller_task",
             target_id=data["task_id"] if len(selected_task_nodes) == 1 else "",
@@ -505,7 +505,7 @@ class InstallerViewSet(ViewSet):
             )
         except ValidationAppException as exc:
             return WebUtils.response_error(error_message=exc.message)
-        _log_bulk_batch(request, OperationLog.ACTION_CREATE, payload["batch_id"])
+        _log_bulk_batch(request, OperationAction.CREATE, payload["batch_id"])
         return WebUtils.response_success(payload)
 
     @action(detail=False, methods=["get"], url_path="controller/bulk_install/(?P<batch_id>[^/.]+)")
@@ -530,7 +530,7 @@ class InstallerViewSet(ViewSet):
             payload = BulkInstallService.revoke(batch=batch, username=getattr(request.user, "username", ""))
         except ValidationAppException as exc:
             return WebUtils.response_error(error_message=exc.message)
-        _log_bulk_batch(request, OperationLog.ACTION_UPDATE, batch.id)
+        _log_bulk_batch(request, OperationAction.UPDATE, batch.id)
         return WebUtils.response_success(payload)
 
     @action(detail=False, methods=["post"], url_path="controller/bulk_install/(?P<batch_id>[^/.]+)/copy")
@@ -543,7 +543,7 @@ class InstallerViewSet(ViewSet):
             payload = BulkInstallService.copy_batch(batch=batch)
         except ValidationAppException as exc:
             return WebUtils.response_error(error_message=exc.message)
-        _log_bulk_batch(request, OperationLog.ACTION_EXECUTE, batch.id)
+        _log_bulk_batch(request, OperationAction.EXECUTE, batch.id)
         return WebUtils.response_success(payload)
 
     @action(detail=False, methods=["get"], url_path="controller/bulk_install/(?P<batch_id>[^/.]+)/bootstrap")
@@ -791,7 +791,7 @@ class InstallerViewSet(ViewSet):
         install_collector.delay(task_id)
         log_node(
             request,
-            OperationLog.ACTION_EXECUTE,
+            OperationAction.EXECUTE,
             "安装采集器",
             target_type="collector_task",
             target_id="" if len(node_ids) != 1 else task_id,
@@ -818,7 +818,7 @@ class InstallerViewSet(ViewSet):
         uninstall_collector.delay(task_id)
         log_node(
             request,
-            OperationLog.ACTION_EXECUTE,
+            OperationAction.EXECUTE,
             "卸载采集器",
             target_type="collector_task",
             target_id="" if len(node_ids) != 1 else task_id,
@@ -915,7 +915,7 @@ class InstallerViewSet(ViewSet):
         )
         log_node(
             request,
-            OperationLog.ACTION_EXECUTE,
+            OperationAction.EXECUTE,
             "生成控制器安装命令",
             target_type="node",
             target_id=data["node_id"],

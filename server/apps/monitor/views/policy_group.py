@@ -6,6 +6,7 @@ from rest_framework.decorators import action
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.exceptions.base_app_exception import BaseAppException, ValidationAppException
+from apps.core.operation_log import OperationAction
 from apps.core.utils.current_team_scope import resolve_current_team_data_scope
 from apps.core.utils.web_utils import WebUtils
 from apps.monitor.constants.alert_policy import AlertConstants
@@ -23,7 +24,6 @@ from apps.monitor.serializers.monitor_policy import MonitorPolicySerializer
 from apps.monitor.services.policy_group import PolicyGroupService, group_detection_state, no_data_carrier_rule_ids
 from apps.monitor.utils.pagination import parse_page_params
 from apps.system_mgmt.models import Group
-from apps.system_mgmt.models.operation_log import OperationLog
 from apps.system_mgmt.utils.operation_log_utils import log_operation
 
 
@@ -301,7 +301,7 @@ class PolicyGroupViewSet(viewsets.ViewSet):
         )
         log_monitor(
             request,
-            OperationLog.ACTION_CREATE,
+            OperationAction.CREATE,
             "新建策略组",
             target_type="policy_group",
             target_id=group.id,
@@ -567,7 +567,7 @@ class PolicyGroupViewSet(viewsets.ViewSet):
         )
         log_monitor(
             request,
-            OperationLog.ACTION_UPDATE,
+            OperationAction.UPDATE,
             "修改策略组通知",
             target_type="policy_group",
             target_id=group.id,
@@ -604,7 +604,7 @@ class PolicyGroupViewSet(viewsets.ViewSet):
         copied = PolicyGroupService.copy_group(group, name=request.data.get("name") or f"{group.name} 副本", operator=_operator(scope))
         log_monitor(
             request,
-            OperationLog.ACTION_CREATE,
+            OperationAction.CREATE,
             "复制策略组",
             target_type="policy_group",
             target_id=copied.id,
@@ -621,7 +621,7 @@ class PolicyGroupViewSet(viewsets.ViewSet):
         PolicyGroupService.set_default(group, operator=_operator(scope))
         log_monitor(
             request,
-            OperationLog.ACTION_UPDATE,
+            OperationAction.UPDATE,
             "设置默认策略组",
             target_type="policy_group",
             target_id=group.id,
@@ -662,7 +662,7 @@ class PolicyGroupViewSet(viewsets.ViewSet):
         policy = PolicyGroupService.create_standalone(instance=instance, template=template, operator=_operator(scope), organization=organization)
         log_monitor(
             request,
-            OperationLog.ACTION_CREATE,
+            OperationAction.CREATE,
             "新建独立策略",
             target_type="monitor_policy",
             target_id=policy.id,

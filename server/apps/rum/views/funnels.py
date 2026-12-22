@@ -5,12 +5,12 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.operation_log import OperationAction
 from apps.rum.operation_log import log_rum
 from apps.rum.services.control import ControlError
 from apps.rum.services.funnels import FunnelsService
 from apps.rum.services.validation import ValidationError
 from apps.rum.views.http import actor_from_request, control_error_response
-from apps.system_mgmt.models.operation_log import OperationLog
 
 
 def _service() -> FunnelsService:
@@ -30,7 +30,7 @@ class RumFunnelViewSet(viewsets.ViewSet):
             saved = _service().create_funnel(actor_from_request(request), request.data)
             log_rum(
                 request,
-                OperationLog.ACTION_CREATE,
+                OperationAction.CREATE,
                 "新增漏斗",
                 target_type="rum_funnel",
                 target_id=(saved or {}).get("id"),
@@ -49,7 +49,7 @@ class RumFunnelViewSet(viewsets.ViewSet):
             saved = _service().update_funnel(actor_from_request(request), pk, request.data)
             log_rum(
                 request,
-                OperationLog.ACTION_UPDATE,
+                OperationAction.UPDATE,
                 "编辑漏斗",
                 target_type="rum_funnel",
                 target_id=pk,
@@ -68,7 +68,7 @@ class RumFunnelViewSet(viewsets.ViewSet):
             _service().delete_funnel(pk)
             log_rum(
                 request,
-                OperationLog.ACTION_DELETE,
+                OperationAction.DELETE,
                 "删除漏斗",
                 target_type="rum_funnel",
                 target_id=pk,

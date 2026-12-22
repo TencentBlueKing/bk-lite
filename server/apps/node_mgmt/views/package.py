@@ -6,6 +6,7 @@ from rest_framework.viewsets import GenericViewSet
 
 from apps.core.exceptions.base_app_exception import BaseAppException, ValidationAppException
 from apps.core.logger import node_logger as logger
+from apps.core.operation_log import OperationAction
 from apps.core.utils.web_utils import WebUtils
 from apps.node_mgmt.constants.node import NodeConstants
 from apps.node_mgmt.constants.package import PackageConstants
@@ -18,7 +19,6 @@ from apps.node_mgmt.services.collector_release.errors import PACK_TOO_LARGE, iss
 from apps.node_mgmt.services.collector_release.service import CollectorReleaseService
 from apps.node_mgmt.services.package import PackageService
 from apps.node_mgmt.utils.package_permission import require_package_write_permission
-from apps.system_mgmt.models.operation_log import OperationLog
 from config.drf.pagination import CustomPageNumberPagination
 
 
@@ -66,7 +66,7 @@ class PackageMgmtView(
         self.perform_destroy(obj)
         log_node(
             request,
-            OperationLog.ACTION_DELETE,
+            OperationAction.DELETE,
             "删除安装包",
             target_type="package",
             target_id=package_id,
@@ -188,7 +188,7 @@ class PackageMgmtView(
             return WebUtils.response_error(response_data=exc.data or {}, error_message=exc.message)
         except BaseAppException as exc:
             return WebUtils.response_error(response_data=exc.data or {}, error_message=exc.message)
-        log_node(request, OperationLog.ACTION_EXECUTE, "应用安装包发布", target_type="collector_release", detail={})
+        log_node(request, OperationAction.EXECUTE, "应用安装包发布", target_type="collector_release", detail={})
         return WebUtils.response_success(result)
 
     @action(detail=False, methods=["post"], url_path="release/discard")
@@ -198,7 +198,7 @@ class PackageMgmtView(
         if not token:
             return WebUtils.response_error(error_message="缺少 preview token")
         result = CollectorReleaseService.discard_staging(token)
-        log_node(request, OperationLog.ACTION_EXECUTE, "丢弃安装包发布", target_type="collector_release", detail={})
+        log_node(request, OperationAction.EXECUTE, "丢弃安装包发布", target_type="collector_release", detail={})
         return WebUtils.response_success(result)
 
     @action(detail=False, methods=["post"], url_path="release/restore")
@@ -216,7 +216,7 @@ class PackageMgmtView(
             return WebUtils.response_error(response_data=exc.data or {}, error_message=exc.message)
         log_node(
             request,
-            OperationLog.ACTION_EXECUTE,
+            OperationAction.EXECUTE,
             "恢复安装包发布",
             target_type="collector",
             target_id=collector,
@@ -230,7 +230,7 @@ def _package_created(request, payload):
     data = payload if isinstance(payload, dict) else {}
     log_node(
         request,
-        OperationLog.ACTION_CREATE,
+        OperationAction.CREATE,
         "新增安装包",
         target_type="package",
         target_id=data.get("id") or "",

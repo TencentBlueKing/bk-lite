@@ -4,12 +4,12 @@ from rest_framework import status, viewsets
 from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.operation_log import OperationAction
 from apps.rum.operation_log import log_rum
 from apps.rum.services.compliance import ComplianceService
 from apps.rum.services.control import ControlError
 from apps.rum.services.validation import ValidationError
 from apps.rum.views.http import actor_from_request, control_error_response, with_revision
-from apps.system_mgmt.models.operation_log import OperationLog
 
 
 def _service() -> ComplianceService:
@@ -34,7 +34,7 @@ class RumComplianceViewSet(viewsets.ViewSet):
             application = request.data.get("application")
             log_rum(
                 request,
-                OperationLog.ACTION_EXECUTE,
+                OperationAction.EXECUTE,
                 "创建 RUM 合规擦除任务",
                 target_type="rum_compliance",
                 target_id=ledger.get("id") or application,

@@ -8,12 +8,12 @@ from rest_framework.throttling import SimpleRateThrottle
 from rest_framework.views import APIView
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.operation_log import OperationAction
 from apps.rum.operation_log import log_rum
 from apps.rum.services.control import ControlError
 from apps.rum.services.releases import ReleasesService
 from apps.rum.services.validation import ValidationError
 from apps.rum.views.http import actor_from_request, control_error_response
-from apps.system_mgmt.models.operation_log import OperationLog
 
 
 def _service() -> ReleasesService:
@@ -39,7 +39,7 @@ class RumReleaseViewSet(viewsets.ViewSet):
             saved = _service().put_baseline(actor_from_request(request), application, request.data)
             log_rum(
                 request,
-                OperationLog.ACTION_UPDATE,
+                OperationAction.UPDATE,
                 "设置 RUM 发布基线",
                 target_type="rum_release",
                 target_id=application,
@@ -84,7 +84,7 @@ class RumSourcemapView(APIView):
             saved = _service().upload_sourcemap(actor_from_request(request), form, raw)
             log_rum(
                 request,
-                OperationLog.ACTION_CREATE,
+                OperationAction.CREATE,
                 "上传 RUM sourcemap",
                 target_type="rum_sourcemap",
                 target_id=form.get("application"),
@@ -104,7 +104,7 @@ class RumSourcemapCredentialRotateView(APIView):
             saved = _service().rotate_credential(actor_from_request(request), application)
             log_rum(
                 request,
-                OperationLog.ACTION_EXECUTE,
+                OperationAction.EXECUTE,
                 "轮换 RUM sourcemap 凭据",
                 target_type="rum_application",
                 target_id=application,

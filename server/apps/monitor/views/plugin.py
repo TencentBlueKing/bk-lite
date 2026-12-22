@@ -6,6 +6,7 @@ from rest_framework.decorators import action
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.exceptions.base_app_exception import BaseAppException, ValidationAppException
 from apps.core.logger import monitor_logger as logger
+from apps.core.operation_log import OperationAction
 from apps.core.utils.loader import LanguageLoader
 from apps.core.utils.web_utils import WebUtils
 from apps.monitor.constants.language import LanguageConstants
@@ -26,7 +27,6 @@ from apps.monitor.services.user_query_slots import with_user_query_slot
 from apps.monitor.utils.pagination import parse_page_params
 from apps.monitor.utils.plugin_source import is_built_in_plugin, is_custom_plugin_template
 from apps.monitor.views.node_mgmt import _build_actor_context
-from apps.system_mgmt.models.operation_log import OperationLog
 from config.drf.pagination import CustomPageNumberPagination
 
 
@@ -72,12 +72,12 @@ class MonitorPluginViewSet(viewsets.ModelViewSet):
 
     @HasPermission("integration_configure-Add")
     def create(self, request, *args, **kwargs):
-        return log_saved(request, super().create(request, *args, **kwargs), OperationLog.ACTION_CREATE, "新增监控插件", target_type="monitor_plugin")
+        return log_saved(request, super().create(request, *args, **kwargs), OperationAction.CREATE, "新增监控插件", target_type="monitor_plugin")
 
     @HasPermission("integration_list-Setting")
     def update(self, request, *args, **kwargs):
         self._ensure_modifiable(self.get_object())
-        return log_saved(request, super().update(request, *args, **kwargs), OperationLog.ACTION_UPDATE, "编辑监控插件", target_type="monitor_plugin")
+        return log_saved(request, super().update(request, *args, **kwargs), OperationAction.UPDATE, "编辑监控插件", target_type="monitor_plugin")
 
     @HasPermission("integration_list-Setting")
     def partial_update(self, request, *args, **kwargs):
@@ -344,7 +344,7 @@ class MonitorPluginViewSet(viewsets.ModelViewSet):
                 raise
             log_monitor(
                 request,
-                OperationLog.ACTION_DELETE,
+                OperationAction.DELETE,
                 "删除监控插件",
                 target_type="monitor_plugin",
                 target_id=plugin_id,
@@ -355,7 +355,7 @@ class MonitorPluginViewSet(viewsets.ModelViewSet):
         response = super().destroy(request, *args, **kwargs)
         log_monitor(
             request,
-            OperationLog.ACTION_DELETE,
+            OperationAction.DELETE,
             "删除监控插件",
             target_type="monitor_plugin",
             target_id=plugin_id,
@@ -403,7 +403,7 @@ class MonitorPluginViewSet(viewsets.ModelViewSet):
         plugin_name = data.get("name") if isinstance(data, dict) else ""
         log_monitor(
             request,
-            OperationLog.ACTION_CREATE,
+            OperationAction.CREATE,
             "导入监控插件",
             target_type="monitor_plugin",
             target_name=plugin_name or "",
@@ -426,7 +426,7 @@ class MonitorPluginViewSet(viewsets.ModelViewSet):
         )
         log_monitor(
             request,
-            OperationLog.ACTION_UPDATE,
+            OperationAction.UPDATE,
             "恢复内置插件",
             target_type="monitor_plugin",
             target_id=plugin.id,
@@ -594,7 +594,7 @@ class MonitorPluginViewSet(viewsets.ModelViewSet):
         )
         log_monitor(
             request,
-            OperationLog.ACTION_UPDATE,
+            OperationAction.UPDATE,
             "保存采集模板",
             target_type="monitor_plugin",
             target_id=plugin.id,

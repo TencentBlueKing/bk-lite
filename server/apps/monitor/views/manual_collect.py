@@ -7,6 +7,7 @@ from rest_framework import viewsets
 from rest_framework.decorators import action
 
 from apps.core.exceptions.base_app_exception import ValidationAppException
+from apps.core.operation_log import OperationAction
 from apps.core.utils.k8s_daemonset_tolerations import TOLERATIONS_UNSET, extract_request_tolerations
 from apps.core.utils.web_utils import WebUtils
 from apps.monitor.operation_log import log_monitor
@@ -15,7 +16,6 @@ from apps.monitor.services.flow_onboarding import FlowOnboardingService
 from apps.monitor.services.manual_collect import ManualCollectService
 from apps.monitor.views.monitor_instance import _build_actor_context, _ensure_operate_instances, _ensure_target_organizations
 from apps.rpc.node_mgmt import NodeMgmt
-from apps.system_mgmt.models.operation_log import OperationLog
 
 FLOW_ASSET_REQUIRED_FIELDS = {"monitor_object_id", "protocol", "cloud_region_id", "ip", "name"}
 FLOW_ASSET_OPTIONAL_FIELDS = {"organizations", "instance_id", "fallback_sampling_rate"}
@@ -205,7 +205,7 @@ class ManualCollect(viewsets.ViewSet):
         instance_id = data.get("instance_id") or data.get("id") if isinstance(data, dict) else ""
         log_monitor(
             request,
-            OperationLog.ACTION_CREATE,
+            OperationAction.CREATE,
             "新建集群采集实例",
             target_type="monitor_instance",
             target_id=instance_id or "",
@@ -261,7 +261,7 @@ class ManualCollect(viewsets.ViewSet):
         instance_id = payload.get("instance_id") or (data.get("instance_id") if isinstance(data, dict) else "")
         log_monitor(
             request,
-            OperationLog.ACTION_CREATE,
+            OperationAction.CREATE,
             "新建流量资产",
             target_type="monitor_instance",
             target_id=instance_id or "",
@@ -296,7 +296,7 @@ class ManualCollect(viewsets.ViewSet):
         )
         log_monitor(
             request,
-            OperationLog.ACTION_UPDATE,
+            OperationAction.UPDATE,
             "编辑流量资产",
             target_type="monitor_instance",
             target_id=payload["instance_id"],
@@ -361,7 +361,7 @@ class ManualCollect(viewsets.ViewSet):
         )
         log_monitor(
             request,
-            OperationLog.ACTION_EXECUTE,
+            OperationAction.EXECUTE,
             "生成集群安装命令",
             target_type="monitor_instance",
             target_id=instance_id,

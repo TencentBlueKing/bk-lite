@@ -4,8 +4,7 @@
 名称放进 target_name，数量放进 detail。只有页面上的单对象或批量动作才把名称、数量写进摘要。
 """
 
-from apps.system_mgmt.models.operation_log import OperationLog
-from apps.system_mgmt.utils.operation_log_utils import log_operation
+from apps.system_mgmt.utils.operation_log_utils import success_logger_for
 
 APP = "node"
 
@@ -21,18 +20,7 @@ def batch_summary(base, count):
     return f"{base}: {int(count)} 个"
 
 
-def log_node(request, action_type, summary, *, target_type="", target_id="", target_name="", detail=None):
-    log_operation(
-        request,
-        action_type,
-        APP,
-        summary,
-        target_type=target_type,
-        target_id="" if target_id is None else target_id,
-        target_name=target_name or "",
-        detail=detail,
-        outcome=OperationLog.OUTCOME_SUCCESS,
-    )
+log_node = success_logger_for(APP)
 
 
 def succeeded(response):

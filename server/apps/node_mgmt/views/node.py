@@ -10,6 +10,7 @@ from rest_framework.decorators import action
 from rest_framework.viewsets import GenericViewSet
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.operation_log import OperationAction
 from apps.core.utils.loader import LanguageLoader
 from apps.core.utils.web_utils import WebUtils
 from apps.node_mgmt.constants.cloudregion_service import CloudRegionServiceConstants
@@ -61,7 +62,6 @@ from apps.node_mgmt.utils.permission import (
     get_node_permission,
 )
 from apps.node_mgmt.utils.task_result_schema import normalize_task_result_for_read, project_task_status_from_summary
-from apps.system_mgmt.models.operation_log import OperationLog
 from config.drf.pagination import CustomPageNumberPagination
 
 
@@ -508,7 +508,7 @@ class NodeViewSet(mixins.DestroyModelMixin, GenericViewSet):
         self.perform_destroy(instance)
         log_node(
             request,
-            OperationLog.ACTION_DELETE,
+            OperationAction.DELETE,
             "删除节点",
             target_type="node",
             target_id=node_id,
@@ -548,7 +548,7 @@ class NodeViewSet(mixins.DestroyModelMixin, GenericViewSet):
 
         log_node(
             request,
-            OperationLog.ACTION_UPDATE,
+            OperationAction.UPDATE,
             "编辑节点",
             target_type="node",
             target_id=node.id,
@@ -600,7 +600,7 @@ class NodeViewSet(mixins.DestroyModelMixin, GenericViewSet):
             )
             log_node(
                 request,
-                OperationLog.ACTION_UPDATE,
+                OperationAction.UPDATE,
                 batch_summary("批量修改节点组织", len(nodes)),
                 target_type="node",
                 detail={"node_ids": [str(node.id) for node in nodes], "total": len(nodes)},
@@ -637,7 +637,7 @@ class NodeViewSet(mixins.DestroyModelMixin, GenericViewSet):
         )
         log_node(
             request,
-            OperationLog.ACTION_EXECUTE,
+            OperationAction.EXECUTE,
             "下发节点模块",
             target_type="node",
             target_id=nodes[0].id,
@@ -719,7 +719,7 @@ class NodeViewSet(mixins.DestroyModelMixin, GenericViewSet):
         if result:
             log_node(
                 request,
-                OperationLog.ACTION_EXECUTE,
+                OperationAction.EXECUTE,
                 "绑定采集配置",
                 target_type="collector_configuration",
                 target_id=collector_configuration_id if len(node_ids) == 1 else "",
@@ -754,7 +754,7 @@ class NodeViewSet(mixins.DestroyModelMixin, GenericViewSet):
         )
         log_node(
             request,
-            OperationLog.ACTION_EXECUTE,
+            OperationAction.EXECUTE,
             "操作采集器",
             target_type="collector_task",
             target_id="" if len(node_ids) != 1 else task_id,

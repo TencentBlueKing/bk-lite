@@ -1,7 +1,6 @@
 """监控操作日志。页面和网关同一动作用同一句摘要。"""
 
-from apps.system_mgmt.models.operation_log import OperationLog
-from apps.system_mgmt.utils.operation_log_utils import log_operation
+from apps.system_mgmt.utils.operation_log_utils import success_logger_for
 
 APP = "monitor"
 
@@ -10,18 +9,7 @@ def batch_summary(base, count):
     return f"{base}: {int(count)} 个"
 
 
-def log_monitor(request, action_type, summary, *, target_type="", target_id="", target_name="", detail=None):
-    log_operation(
-        request,
-        action_type,
-        APP,
-        summary,
-        target_type=target_type,
-        target_id="" if target_id is None else target_id,
-        target_name=target_name or "",
-        detail=detail,
-        outcome=OperationLog.OUTCOME_SUCCESS,
-    )
+log_monitor = success_logger_for(APP)
 
 
 def succeeded(response):

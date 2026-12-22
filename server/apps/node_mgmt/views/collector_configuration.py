@@ -1,6 +1,7 @@
 from rest_framework.decorators import action
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.operation_log import OperationAction
 from apps.core.utils.viewset_utils import MaintainerViewSet
 from apps.core.utils.web_utils import WebUtils
 from apps.node_mgmt.filters.collector_configuration import CollectorConfigurationFilter
@@ -20,7 +21,6 @@ from apps.node_mgmt.utils.permission import (
     get_authorized_node_queryset,
     get_mutable_collector_configuration_queryset,
 )
-from apps.system_mgmt.models.operation_log import OperationLog
 
 
 class CollectorConfigurationViewSet(MaintainerViewSet):
@@ -98,7 +98,7 @@ class CollectorConfigurationViewSet(MaintainerViewSet):
         self.serializer_class = CollectorConfigurationCreateSerializer
         response = super().create(request, *args, **kwargs)
         if succeeded(response):
-            _log_configuration(request, OperationLog.ACTION_CREATE, "新增采集配置", getattr(response, "data", None))
+            _log_configuration(request, OperationAction.CREATE, "新增采集配置", getattr(response, "data", None))
         return response
 
     @HasPermission("cloud_region_node-EditMainConfiguration")
@@ -115,7 +115,7 @@ class CollectorConfigurationViewSet(MaintainerViewSet):
         if succeeded(response):
             log_node(
                 request,
-                OperationLog.ACTION_DELETE,
+                OperationAction.DELETE,
                 "删除采集配置",
                 target_type="collector_configuration",
                 target_id=config_id,
@@ -129,7 +129,7 @@ class CollectorConfigurationViewSet(MaintainerViewSet):
         self.serializer_class = CollectorConfigurationUpdateSerializer
         response = super().update(request, *args, **kwargs)
         if succeeded(response):
-            _log_configuration(request, OperationLog.ACTION_UPDATE, "编辑采集配置", getattr(response, "data", None))
+            _log_configuration(request, OperationAction.UPDATE, "编辑采集配置", getattr(response, "data", None))
         return response
 
     @HasPermission("cloud_region_node-View,cloud_region_node-EditMainConfiguration")
@@ -148,7 +148,7 @@ class CollectorConfigurationViewSet(MaintainerViewSet):
         CollectorConfiguration.objects.filter(id__in=[config.id for config in configurations]).delete()
         log_node(
             request,
-            OperationLog.ACTION_DELETE,
+            OperationAction.DELETE,
             batch_summary("批量删除采集配置", len(configurations)),
             target_type="collector_configuration",
             detail={"ids": [config.id for config in configurations], "total": len(configurations)},
@@ -187,7 +187,7 @@ class CollectorConfigurationViewSet(MaintainerViewSet):
         if applied:
             log_node(
                 request,
-                OperationLog.ACTION_EXECUTE,
+                OperationAction.EXECUTE,
                 "应用采集配置",
                 target_type="collector_configuration",
                 detail={"items": applied, "total": len(applied)},
@@ -211,7 +211,7 @@ class CollectorConfigurationViewSet(MaintainerViewSet):
             config.nodes.remove(node)
             log_node(
                 request,
-                OperationLog.ACTION_EXECUTE,
+                OperationAction.EXECUTE,
                 "取消应用采集配置",
                 target_type="collector_configuration",
                 target_id=config.id,

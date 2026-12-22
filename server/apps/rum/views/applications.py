@@ -6,12 +6,12 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.operation_log import OperationAction
 from apps.rum.operation_log import log_rum
 from apps.rum.services.applications import ApplicationsService
 from apps.rum.services.control import ControlError, get_control_plane
 from apps.rum.services.validation import ValidationError
 from apps.rum.views.http import actor_from_request, control_error_response, with_revision
-from apps.system_mgmt.models.operation_log import OperationLog
 
 
 def _service() -> ApplicationsService:
@@ -39,7 +39,7 @@ class RumApplicationViewSet(viewsets.ViewSet):
             application = data.get("application") if isinstance(data, dict) else ""
             log_rum(
                 request,
-                OperationLog.ACTION_CREATE,
+                OperationAction.CREATE,
                 "新增 RUM 应用",
                 target_type="rum_application",
                 target_id=application,
@@ -67,7 +67,7 @@ class RumApplicationViewSet(viewsets.ViewSet):
             revision, data = _service().update_application(actor_from_request(request), pk, request.data)
             log_rum(
                 request,
-                OperationLog.ACTION_UPDATE,
+                OperationAction.UPDATE,
                 "编辑 RUM 应用",
                 target_type="rum_application",
                 target_id=pk,
@@ -87,7 +87,7 @@ class RumApplicationViewSet(viewsets.ViewSet):
             revision, data = _service().reissue_key(actor_from_request(request), pk)
             log_rum(
                 request,
-                OperationLog.ACTION_EXECUTE,
+                OperationAction.EXECUTE,
                 "重新签发 RUM 应用密钥",
                 target_type="rum_application",
                 target_id=pk,
@@ -107,7 +107,7 @@ class RumApplicationViewSet(viewsets.ViewSet):
             revision, data = _service().disable_application(actor_from_request(request), pk)
             log_rum(
                 request,
-                OperationLog.ACTION_EXECUTE,
+                OperationAction.EXECUTE,
                 "停用 RUM 应用",
                 target_type="rum_application",
                 target_id=pk,

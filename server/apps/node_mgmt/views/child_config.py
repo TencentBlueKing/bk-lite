@@ -2,6 +2,7 @@ from rest_framework import status
 from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.operation_log import OperationAction
 from apps.core.utils.viewset_utils import MaintainerViewSet
 from apps.node_mgmt.filters.child_config import ChildConfigFilter
 from apps.node_mgmt.models import ChildConfig
@@ -13,7 +14,6 @@ from apps.node_mgmt.utils.permission import (
     get_authorized_child_config_queryset,
     get_mutable_child_config_queryset,
 )
-from apps.system_mgmt.models.operation_log import OperationLog
 
 
 class ChildConfigViewSet(MaintainerViewSet):
@@ -36,7 +36,7 @@ class ChildConfigViewSet(MaintainerViewSet):
             return error_response
         self.perform_create(serializer)
         headers = self.get_success_headers(serializer.data)
-        _log_child_config(request, OperationLog.ACTION_CREATE, "新增子配置", serializer.data)
+        _log_child_config(request, OperationAction.CREATE, "新增子配置", serializer.data)
         return Response(serializer.data, status=status.HTTP_201_CREATED, headers=headers)
 
     @HasPermission("cloud_region_node-EditMainConfiguration")
@@ -60,7 +60,7 @@ class ChildConfigViewSet(MaintainerViewSet):
         if succeeded(response):
             log_node(
                 request,
-                OperationLog.ACTION_DELETE,
+                OperationAction.DELETE,
                 "删除子配置",
                 target_type="child_config",
                 target_id=child_id,
@@ -84,7 +84,7 @@ class ChildConfigViewSet(MaintainerViewSet):
         if getattr(instance, "_prefetched_objects_cache", None):
             instance._prefetched_objects_cache = {}
 
-        _log_child_config(request, OperationLog.ACTION_UPDATE, "编辑子配置", serializer.data)
+        _log_child_config(request, OperationAction.UPDATE, "编辑子配置", serializer.data)
         return Response(serializer.data)
 
 

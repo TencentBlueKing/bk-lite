@@ -8,6 +8,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.viewsets import ModelViewSet, ViewSet
 
 from apps.core.exceptions.base_app_exception import BaseAppException
+from apps.core.operation_log import OperationAction
 from apps.core.utils.current_team_scope import (
     assert_unassigned_catalog_access,
     is_persisted_superuser,
@@ -34,7 +35,6 @@ from apps.log.services.collector_node_exit import LogCollectorNodeExit
 from apps.log.services.log_extractor.publication import mark_dirty
 from apps.log.services.search import SearchService, respond_log_scan
 from apps.rpc.node_mgmt import NodeMgmt
-from apps.system_mgmt.models.operation_log import OperationLog
 
 
 def should_hide_collect_type_entry(result: dict) -> bool:
@@ -683,7 +683,7 @@ class CollectInstanceViewSet(ViewSet):
             instances = []
         log_log(
             request,
-            OperationLog.ACTION_CREATE,
+            OperationAction.CREATE,
             "新建日志采集实例",
             target_type="collect_instance",
             detail={"total": len(instances), "collect_type_id": request.data.get("collect_type_id") if isinstance(request.data, dict) else None},
@@ -720,7 +720,7 @@ class CollectInstanceViewSet(ViewSet):
                 mark_dirty()
         log_log(
             request,
-            OperationLog.ACTION_DELETE,
+            OperationAction.DELETE,
             "移除日志采集实例",
             target_type="collect_instance",
             detail={"instance_ids": list(instance_ids or []), "total": len(instance_ids or [])},
@@ -736,7 +736,7 @@ class CollectInstanceViewSet(ViewSet):
         LogCollectorNodeExit.clear(instances[0].id)
         log_log(
             request,
-            OperationLog.ACTION_DELETE,
+            OperationAction.DELETE,
             "清理已移除采集器",
             target_type="collect_instance",
             target_id=instances[0].id,
@@ -764,7 +764,7 @@ class CollectInstanceViewSet(ViewSet):
         )
         log_log(
             request,
-            OperationLog.ACTION_UPDATE,
+            OperationAction.UPDATE,
             "调整采集节点",
             target_type="collect_instance",
             target_id=instances[0].id,
@@ -795,7 +795,7 @@ class CollectInstanceViewSet(ViewSet):
         )
         log_log(
             request,
-            OperationLog.ACTION_UPDATE,
+            OperationAction.UPDATE,
             "编辑日志采集实例",
             target_type="collect_instance",
             target_id=instance_id,
@@ -820,7 +820,7 @@ class CollectInstanceViewSet(ViewSet):
         CollectTypeService.set_instances_organizations(instance_ids, organizations)
         log_log(
             request,
-            OperationLog.ACTION_UPDATE,
+            OperationAction.UPDATE,
             "修改采集实例组织",
             target_type="collect_instance",
             detail={"instance_ids": list(instance_ids), "total": len(instance_ids)},
@@ -965,7 +965,7 @@ class CollectConfigViewSet(ViewSet):
         )
         log_log(
             request,
-            OperationLog.ACTION_UPDATE,
+            OperationAction.UPDATE,
             "修改日志采集配置",
             target_type="collect_instance",
             target_id=instance_id,

@@ -5,12 +5,12 @@ from rest_framework import viewsets
 from rest_framework.decorators import action
 
 from apps.core.exceptions.base_app_exception import ValidationAppException
+from apps.core.operation_log import OperationAction
 from apps.core.utils.open_base import OpenAPIViewSet
 from apps.core.utils.web_utils import WebUtils
 from apps.monitor.operation_log import log_monitor
 from apps.monitor.services.k3s_onboarding import K3SOnboardingService
 from apps.monitor.views.monitor_instance import _build_actor_context, _ensure_operate_instances, _ensure_target_organizations
-from apps.system_mgmt.models.operation_log import OperationLog
 
 
 def _payload(data, *, required, optional=()):
@@ -47,7 +47,7 @@ class K3SOnboardingViewSet(viewsets.ViewSet):
         result = K3SOnboardingService.create_instance(**data, actor_context=actor_context)
         log_monitor(
             request,
-            OperationLog.ACTION_CREATE,
+            OperationAction.CREATE,
             "新建集群采集实例",
             target_type="monitor_instance",
             target_id=data["instance_id"],
@@ -71,7 +71,7 @@ class K3SOnboardingViewSet(viewsets.ViewSet):
         result = K3SOnboardingService.generate_install_commands(**data)
         log_monitor(
             request,
-            OperationLog.ACTION_EXECUTE,
+            OperationAction.EXECUTE,
             "生成集群安装命令",
             target_type="monitor_instance",
             target_id=data["instance_id"],
