@@ -784,7 +784,9 @@
     "shieldStrategyMessage": "通过屏蔽策略，您可以更加高效地管理告警信息的发送，提高告警系统的效率和用户体验。",
     "shieldStrategyForm": {
       "editTitle": "编辑屏蔽策略",
-      "addTitle": "新增屏蔽策略"
+      "addTitle": "新增屏蔽策略",
+      "addEffectiveTime": "添加生效时间",
+      "removeEffectiveTime": "删除"
     },
     "shieldDisplay": {
       "creator": "创建人",
@@ -796,7 +798,10 @@
       "runtimeShielding": "屏蔽中",
       "runtimeNotStarted": "未开始",
       "runtimeExpired": "已结束",
-      "runtimeOutside": "时段外"
+      "runtimeOutside": "时段外",
+      "moreWindows": "等 {count} 段",
+      "expandWindows": "展开",
+      "collapseWindows": "收起"
     },
     "correlationRulesMessage": "挖掘低层次事件的关联性，从而聚合为高层次事件，在这里您可以定义Event到Alert的聚合规则，以减少需要处理的信息量，提高单个事件的信息价值。",
     "correlationAlertPlaceholder": "Alert 到 Incident 的聚合规则功能开发中，敬请期待...",

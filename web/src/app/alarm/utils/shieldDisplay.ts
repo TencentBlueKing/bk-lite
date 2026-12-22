@@ -9,6 +9,30 @@ export interface SuppressionTimeValue {
   week_month?: ReadonlyArray<number | string>;
 }
 
+export interface SuppressionTimeConfig extends SuppressionTimeValue {
+  windows?: SuppressionTimeValue[];
+}
+
+export const MAX_SHIELD_WINDOWS = 20;
+
+export function suppressionWindows(
+  value: SuppressionTimeConfig | null | undefined,
+): SuppressionTimeValue[] {
+  if (!value || typeof value !== 'object') return [];
+  if (Array.isArray(value.windows)) {
+    return value.windows.filter((item) => item && typeof item === 'object');
+  }
+  if (value.type) return [value];
+  return [];
+}
+
+export function persistSuppressionWindows(
+  windows: SuppressionTimeValue[],
+): SuppressionTimeConfig {
+  if (windows.length <= 1) return windows[0] || {};
+  return { windows };
+}
+
 export type SuppressionLabelTranslate = (key: string, fallback?: string) => string;
 
 const PERIOD_LABEL_KEYS: Record<string, string> = {
@@ -80,10 +104,14 @@ function sortedDays(weekMonth: ReadonlyArray<number | string> | undefined): numb
 }
 
 export function formatSuppressionTime(
-  value: SuppressionTimeValue | null | undefined,
+  value: SuppressionTimeConfig | null | undefined,
   translate?: SuppressionLabelTranslate,
 ): string {
   if (!value || typeof value !== 'object') return '--';
+  const windows = suppressionWindows(value);
+  if (windows.length > 1 || (windows.length === 1 && !value.type)) {
+    return formatSuppressionTime(windows[0], translate);
+  }
   const type = value.type || '';
   const label = suppressionPeriodLabel(type, translate);
   const start = value.start_time || '';

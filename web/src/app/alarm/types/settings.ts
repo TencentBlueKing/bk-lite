@@ -59,10 +59,16 @@ export interface AlertShieldListItem {
         operator: string;
     }>>;
     suppression_time: {
-        type: string;
-        end_time: string;
-        start_time: string;
-        week_month: string[];
+        type?: string;
+        end_time?: string;
+        start_time?: string;
+        week_month?: Array<number | string>;
+        windows?: Array<{
+            type?: string;
+            end_time?: string;
+            start_time?: string;
+            week_month?: Array<number | string>;
+        }>;
     };
     is_active: boolean;
     runtime_status?: string;
