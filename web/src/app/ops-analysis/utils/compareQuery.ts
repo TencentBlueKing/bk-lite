@@ -12,7 +12,7 @@ import {
   chartFieldMissingMessage,
   missingConfiguredField,
 } from '@/app/ops-analysis/utils/chartFieldContract';
-import { readScalarCalc } from '@/app/ops-analysis/utils/scalarReduction';
+import { readScalarCalc, reduceScalarRecords } from '@/app/ops-analysis/utils/scalarReduction';
 import { coerceTopNNumericValue, unwrapTopNData } from '@/app/ops-analysis/utils/topNData';
 import type { DateRangeResolutionContext } from '@/app/ops-analysis/utils/dateRange';
 import { formatOpsRequestTime } from '@/app/ops-analysis/utils/dateTime';
@@ -268,6 +268,25 @@ export const extractComparableValue = (
 
 export const toComparableNumber = (value: number | string | boolean | null): number | null =>
   coerceTopNNumericValue(value);
+
+type ScalarInputConfig = Pick<ValueConfig, 'selectedFields' | 'scalarCalc'>;
+
+export const resolveScalarInput = (data: unknown, config?: ScalarInputConfig | null) => {
+  const calc = readScalarCalc(config?.scalarCalc);
+  const reduction = calc ? reduceScalarRecords(data, calc) : null;
+  const rawValue = reduction
+    ? (reduction.status === 'value' ? reduction.value : null)
+    : extractComparableValue(data, config?.selectedFields?.[0]);
+  return { rawValue, reduction };
+};
+
+export const resolveGaugeInput = (data: unknown, config?: ScalarInputConfig) => {
+  const input = resolveScalarInput(data, config);
+  const numericValue = input.reduction?.status === 'value'
+    ? input.reduction.value
+    : toComparableNumber(input.rawValue);
+  return { ...input, numericValue };
+};
 
 export const validateSingleOrGaugeData = (
   data: unknown,
