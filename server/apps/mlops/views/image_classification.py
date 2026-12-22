@@ -1,15 +1,12 @@
 import os
 
 import requests
-from django.http import FileResponse
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import mlops_logger as logger
-from apps.mlops.constants import DatasetReleaseStatus
-from apps.mlops.filters.algorithm_config import AlgorithmConfigFilter
 from apps.mlops.filters.image_classification import (
     ImageClassificationDatasetFilter,
     ImageClassificationDatasetReleaseFilter,
@@ -27,7 +24,6 @@ from apps.mlops.models.image_classification import (
 )
 from apps.mlops.predict_response import map_predict_upstream_status
 from apps.mlops.predict_url_builder import build_predict_url
-from apps.mlops.serializers.algorithm_config import AlgorithmConfigListSerializer, AlgorithmConfigSerializer
 from apps.mlops.serializers.image_classification import (
     ImageClassificationDatasetReleaseSerializer,
     ImageClassificationDatasetSerializer,
@@ -35,13 +31,13 @@ from apps.mlops.serializers.image_classification import (
     ImageClassificationTrainDataSerializer,
     ImageClassificationTrainJobSerializer,
 )
-from apps.mlops.utils.group_scope import filter_queryset_by_parent_team
 from apps.mlops.utils.i18n import mlops_message
+from apps.mlops.views.algorithm_config import BaseAlgorithmConfigViewSet
 from apps.mlops.views.base import TeamModelViewSet
+from apps.mlops.views.dataset import BaseDatasetReleaseViewSet, BaseImageTrainDataViewSet
 from apps.mlops.views.image_serving import BaseImageServingViewSet
 from apps.mlops.views.training import BaseImageTrainJobViewSet
 from config.drf.pagination import CustomPageNumberPagination
-from config.drf.viewsets import ModelViewSet
 
 
 class ImageClassificationDatasetViewSet(TeamModelViewSet):
@@ -73,7 +69,7 @@ class ImageClassificationDatasetViewSet(TeamModelViewSet):
         return super().update(request, *args, **kwargs)
 
 
-class ImageClassificationTrainDataViewSet(ModelViewSet):
+class ImageClassificationTrainDataViewSet(BaseImageTrainDataViewSet):
     """图片分类训练数据视图集（重构：支持ZIP文件上传）"""
 
     queryset = ImageClassificationTrainData.objects.select_related("dataset").all()
@@ -82,9 +78,6 @@ class ImageClassificationTrainDataViewSet(ModelViewSet):
     filterset_class = ImageClassificationTrainDataFilter
     ordering = ("-id",)
     permission_key = "dataset.image_classification_train_data"
-
-    def get_queryset(self):
-        return filter_queryset_by_parent_team(super().get_queryset(), self.request, "dataset__team")
 
     @HasPermission("image_classification-View")
     def list(self, request, *args, **kwargs):
@@ -99,18 +92,7 @@ class ImageClassificationTrainDataViewSet(ModelViewSet):
         """
         删除训练数据实例，自动删除关联的 MinIO ZIP 文件
         """
-        try:
-            # train_data FileField 会在模型的 save() 方法中自动清理
-            # 删除实例（模型会自动清理文件）
-            super().destroy(request, *args, **kwargs)
-            return Response(status=status.HTTP_204_NO_CONTENT)
-
-        except Exception as e:
-            logger.error(f"删除训练数据失败: {str(e)}", exc_info=True)
-            return Response(
-                {"error": mlops_message(request, "error.training_data_delete_failed", detail=str(e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        return super().destroy(request, *args, **kwargs)
 
     @HasPermission("image_classification-Add")
     def create(self, request, *args, **kwargs):
@@ -130,30 +112,7 @@ class ImageClassificationTrainDataViewSet(ModelViewSet):
     @HasPermission("image_classification-View")
     def download(self, request, pk=None):
         """下载训练数据 ZIP 文件"""
-        try:
-            instance = self.get_object()
-
-            if not instance.train_data:
-                return Response(
-                    {"error": mlops_message(request, "error.training_data_file_not_found")},
-                    status=status.HTTP_404_NOT_FOUND,
-                )
-
-            file = instance.train_data.open("rb")
-            filename = f"{instance.name}_{instance.id}.zip"
-
-            response = FileResponse(file, content_type="application/zip")
-            response["Content-Disposition"] = f'attachment; filename="{filename}"'
-            response["Content-Length"] = instance.train_data.size
-
-            return response
-
-        except Exception as e:
-            logger.error(f"下载训练数据失败: {str(e)}", exc_info=True)
-            return Response(
-                {"error": mlops_message(request, "error.dataset_download_failed", detail=str(e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        return super().download(request, pk=pk)
 
     @action(detail=True, methods=["get"], url_path="download_metadata")
     @HasPermission("image_classification-View")
@@ -179,7 +138,7 @@ class ImageClassificationTrainDataViewSet(ModelViewSet):
             )
 
 
-class ImageClassificationDatasetReleaseViewSet(ModelViewSet):
+class ImageClassificationDatasetReleaseViewSet(BaseDatasetReleaseViewSet):
     """图片分类数据集发布版本视图集"""
 
     queryset = ImageClassificationDatasetRelease.objects.select_related("dataset").all()
@@ -188,9 +147,7 @@ class ImageClassificationDatasetReleaseViewSet(ModelViewSet):
     filterset_class = ImageClassificationDatasetReleaseFilter
     ordering = ("-created_at",)
     permission_key = "dataset.image_classification_dataset_release"
-
-    def get_queryset(self):
-        return filter_queryset_by_parent_team(super().get_queryset(), self.request, "dataset__team")
+    require_file_name = False
 
     @HasPermission("image_classification-View")
     def list(self, request, *args, **kwargs):
@@ -216,76 +173,19 @@ class ImageClassificationDatasetReleaseViewSet(ModelViewSet):
     @HasPermission("image_classification-View")
     def download(self, request, *args, **kwargs):
         """下载数据集发布版本的压缩包"""
-        try:
-            instance = self.get_object()
-
-            if not instance.dataset_file:
-                return Response({"error": mlops_message(request, "error.dataset_file_not_found")}, status=status.HTTP_404_NOT_FOUND)
-
-            file = instance.dataset_file.open("rb")
-            filename = f"{instance.dataset.name}_{instance.version}.zip"
-
-            response = FileResponse(file, content_type="application/zip")
-            response["Content-Disposition"] = f'attachment; filename="{filename}"'
-
-            return response
-
-        except Exception as e:
-            logger.error(f"下载数据集失败: {str(e)}", exc_info=True)
-            return Response(
-                {"error": mlops_message(request, "error.dataset_download_failed", detail=str(e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        return super().download(request, *args, **kwargs)
 
     @action(detail=True, methods=["post"], url_path="archive")
     @HasPermission("image_classification-Edit")
     def archive(self, request, pk=None):
         """归档数据集版本"""
-        try:
-            instance = self.get_object()
-
-            if instance.status == DatasetReleaseStatus.ARCHIVED:
-                return Response(
-                    {"error": mlops_message(request, "error.dataset_release_already_archived")},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            instance.status = DatasetReleaseStatus.ARCHIVED
-            instance.save(update_fields=["status"])
-
-            return Response({"message": mlops_message(request, "message.archive_success"), "release_id": instance.id})
-
-        except Exception as e:
-            logger.error(f"归档数据集版本失败: {str(e)}", exc_info=True)
-            return Response(
-                {"error": mlops_message(request, "error.dataset_release_archive_failed", detail=str(e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        return super().archive(request, pk=pk)
 
     @action(detail=True, methods=["post"], url_path="unarchive")
     @HasPermission("image_classification-Edit")
     def unarchive(self, request, pk=None):
         """恢复归档的数据集版本"""
-        try:
-            instance = self.get_object()
-
-            if instance.status != DatasetReleaseStatus.ARCHIVED:
-                return Response(
-                    {"error": mlops_message(request, "error.dataset_release_not_archived")},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            instance.status = DatasetReleaseStatus.PUBLISHED
-            instance.save(update_fields=["status"])
-
-            return Response({"message": mlops_message(request, "message.unarchive_success"), "release_id": instance.id})
-
-        except Exception as e:
-            logger.error(f"恢复数据集版本失败: {str(e)}", exc_info=True)
-            return Response(
-                {"error": mlops_message(request, "error.dataset_release_unarchive_failed", detail=str(e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        return super().unarchive(request, pk=pk)
 
 
 class ImageClassificationTrainJobViewSet(BaseImageTrainJobViewSet):
@@ -531,20 +431,12 @@ class ImageClassificationServingViewSet(BaseImageServingViewSet):
             )
 
 
-class ImageClassificationAlgorithmConfigViewSet(ModelViewSet):
+class ImageClassificationAlgorithmConfigViewSet(BaseAlgorithmConfigViewSet):
     """图片分类算法配置视图集"""
 
-    queryset = AlgorithmConfig.objects.filter(algorithm_type="image_classification")
-    serializer_class = AlgorithmConfigSerializer
-    filterset_class = AlgorithmConfigFilter
-    pagination_class = CustomPageNumberPagination
-    ordering = ("id",)
+    algorithm_type = "image_classification"
+    queryset = AlgorithmConfig.objects.filter(algorithm_type=algorithm_type)
     permission_key = "algorithm.image_classification_algorithm_config"
-
-    def get_serializer_class(self):
-        if self.action == "list" and not self.request.query_params.get("include_form_config", "false").lower() == "true":
-            return AlgorithmConfigListSerializer
-        return AlgorithmConfigSerializer
 
     @HasPermission("image_classification-View")
     def list(self, request, *args, **kwargs):
@@ -556,7 +448,6 @@ class ImageClassificationAlgorithmConfigViewSet(ModelViewSet):
 
     @HasPermission("image_classification-Add")
     def create(self, request, *args, **kwargs):
-        request.data["algorithm_type"] = "image_classification"
         return super().create(request, *args, **kwargs)
 
     @HasPermission("image_classification-Edit")
@@ -565,51 +456,18 @@ class ImageClassificationAlgorithmConfigViewSet(ModelViewSet):
 
     @HasPermission("image_classification-Edit")
     def partial_update(self, request, *args, **kwargs):
-        instance = self.get_object()
-        is_active_new = request.data.get("is_active")
-        if instance.is_active and is_active_new is False:
-            task_count = ImageClassificationTrainJob.objects.filter(algorithm=instance.name).count()
-            if task_count > 0:
-                return Response(
-                    {
-                        "error": mlops_message(request, "error.algorithm_in_use_cannot_disable", task_count=task_count),
-                        "task_count": task_count,
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
         return super().partial_update(request, *args, **kwargs)
 
     @HasPermission("image_classification-Delete")
     def destroy(self, request, *args, **kwargs):
-        instance = self.get_object()
-        task_count = ImageClassificationTrainJob.objects.filter(algorithm=instance.name).count()
-        if task_count > 0:
-            return Response(
-                {
-                    "error": mlops_message(request, "error.algorithm_in_use_cannot_delete", task_count=task_count),
-                    "task_count": task_count,
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
         return super().destroy(request, *args, **kwargs)
 
     @action(detail=False, methods=["get"], url_path="by_type")
     @HasPermission("image_classification-View")
     def by_type(self, request):
-        queryset = self.get_queryset().filter(is_active=True)
-        serializer = AlgorithmConfigSerializer(queryset, many=True)
-        return Response(serializer.data)
+        return super().by_type(request)
 
     @action(detail=False, methods=["get"], url_path="get_image")
     @HasPermission("image_classification-View")
     def get_image(self, request):
-        name = request.query_params.get("name")
-        if not name:
-            return Response({"error": mlops_message(request, "error.algorithm_name_required")}, status=400)
-        try:
-            config = AlgorithmConfig.objects.get(algorithm_type="image_classification", name=name, is_active=True)
-            return Response({"image": config.image})
-        except AlgorithmConfig.DoesNotExist:
-            return Response(
-                {"error": mlops_message(request, "error.algorithm_config_not_found", algorithm=f"image_classification/{name}")}, status=404
-            )
+        return super().get_image(request)

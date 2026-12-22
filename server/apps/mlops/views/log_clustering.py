@@ -1,7 +1,6 @@
 import os
 
 import requests
-from django.http import FileResponse
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -9,8 +8,6 @@ from rest_framework.response import Response
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import mlops_logger as logger
 from apps.core.logger import safe_exception_info
-from apps.mlops.constants import DatasetReleaseStatus
-from apps.mlops.filters.algorithm_config import AlgorithmConfigFilter
 from apps.mlops.filters.log_clustering import (
     LogClusteringDatasetFilter,
     LogClusteringDatasetReleaseFilter,
@@ -28,7 +25,6 @@ from apps.mlops.models.log_clustering import (
 )
 from apps.mlops.predict_response import map_predict_upstream_status
 from apps.mlops.predict_url_builder import build_predict_url
-from apps.mlops.serializers.algorithm_config import AlgorithmConfigListSerializer, AlgorithmConfigSerializer
 from apps.mlops.serializers.log_clustering import (
     LogClusteringDatasetReleaseSerializer,
     LogClusteringDatasetSerializer,
@@ -38,15 +34,14 @@ from apps.mlops.serializers.log_clustering import (
 )
 from apps.mlops.services import get_image_by_prefix, get_mlflow_tracking_uri
 from apps.mlops.services.builtin_timeseries import builtin_predict_url, exclude_hidden_builtin
-from apps.mlops.utils.group_scope import filter_queryset_by_parent_team
 from apps.mlops.utils.i18n import mlops_exception_message, mlops_message
-from apps.mlops.utils.release_archive import with_archive_description, without_archive_description
 from apps.mlops.utils.webhook_client import WebhookClient, WebhookError
+from apps.mlops.views.algorithm_config import BaseAlgorithmConfigViewSet
 from apps.mlops.views.base import TeamModelViewSet, reject_builtin_mutation
+from apps.mlops.views.dataset import BaseDatasetReleaseViewSet, DatasetChildViewSet
 from apps.mlops.views.serving import BaseServingViewSet
 from apps.mlops.views.training import BaseBuiltinTrainJobViewSet
 from config.drf.pagination import CustomPageNumberPagination
-from config.drf.viewsets import ModelViewSet
 
 
 class LogClusteringDatasetViewSet(TeamModelViewSet):
@@ -196,16 +191,14 @@ class LogClusteringTrainJobViewSet(BaseBuiltinTrainJobViewSet):
         return super().download_model(request, pk=pk, run_id=run_id)
 
 
-class LogClusteringDatasetReleaseViewSet(ModelViewSet):
+class LogClusteringDatasetReleaseViewSet(BaseDatasetReleaseViewSet):
     queryset = LogClusteringDatasetRelease.objects.select_related("dataset").all()
     serializer_class = LogClusteringDatasetReleaseSerializer
     pagination_class = CustomPageNumberPagination
     filterset_class = LogClusteringDatasetReleaseFilter
     ordering = ("-id",)
     permission_key = "dataset.log_clustering_dataset_release"
-
-    def get_queryset(self):
-        return filter_queryset_by_parent_team(super().get_queryset(), self.request, "dataset__team")
+    mark_archive_description = True
 
     @HasPermission("log_clustering-View")
     def list(self, request, *args, **kwargs):
@@ -233,27 +226,7 @@ class LogClusteringDatasetReleaseViewSet(ModelViewSet):
         """
         下载数据集版本的 ZIP 文件
         """
-        try:
-            release = self.get_object()
-
-            if not release.dataset_file or not release.dataset_file.name:
-                return Response({"error": mlops_message(request, "error.dataset_file_not_found")}, status=status.HTTP_404_NOT_FOUND)
-
-            # 获取文件
-            file = release.dataset_file.open("rb")
-            filename = f"{release.dataset.name}_{release.version}.zip"
-
-            response = FileResponse(file, content_type="application/zip")
-            response["Content-Disposition"] = f'attachment; filename="{filename}"'
-
-            return response
-
-        except Exception as e:
-            logger.error(f"下载数据集失败: {str(e)}", exc_info=True)
-            return Response(
-                {"error": mlops_message(request, "error.dataset_download_failed", detail=str(e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        return super().download(request, *args, **kwargs)
 
     @action(detail=True, methods=["post"], url_path="archive")
     @HasPermission("log_clustering-Edit")
@@ -261,27 +234,7 @@ class LogClusteringDatasetReleaseViewSet(ModelViewSet):
         """
         归档数据集版本(将状态改为 archived)
         """
-        try:
-            release = self.get_object()
-
-            if release.status == DatasetReleaseStatus.ARCHIVED:
-                return Response(
-                    {"error": mlops_message(request, "error.dataset_release_already_archived")},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            release.status = DatasetReleaseStatus.ARCHIVED
-            release.description = with_archive_description(release.description)
-            release.save(update_fields=["status", "description"])
-
-            return Response({"message": mlops_message(request, "message.archive_success"), "release_id": release.id})
-
-        except Exception as e:
-            logger.error(f"归档失败: {str(e)}", exc_info=True)
-            return Response(
-                {"error": mlops_message(request, "error.dataset_release_archive_failed", detail=str(e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        return super().archive(request, *args, **kwargs)
 
     @action(detail=True, methods=["post"], url_path="unarchive")
     @HasPermission("log_clustering-Edit")
@@ -289,41 +242,16 @@ class LogClusteringDatasetReleaseViewSet(ModelViewSet):
         """
         恢复已归档的数据集版本(将状态改为 published)
         """
-        try:
-            release = self.get_object()
-
-            if release.status != DatasetReleaseStatus.ARCHIVED:
-                return Response(
-                    {"error": mlops_message(request, "error.dataset_release_not_archived")},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            # 移除归档标记
-            release.description = without_archive_description(release.description)
-
-            release.status = DatasetReleaseStatus.PUBLISHED
-            release.save(update_fields=["status", "description"])
-
-            return Response({"message": mlops_message(request, "message.unarchive_success"), "release_id": release.id})
-
-        except Exception as e:
-            logger.error(f"恢复失败: {str(e)}", exc_info=True)
-            return Response(
-                {"error": mlops_message(request, "error.dataset_release_unarchive_failed", detail=str(e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        return super().unarchive(request, *args, **kwargs)
 
 
-class LogClusteringTrainDataViewSet(ModelViewSet):
+class LogClusteringTrainDataViewSet(DatasetChildViewSet):
     queryset = LogClusteringTrainData.objects.select_related("dataset").all()
     serializer_class = LogClusteringTrainDataSerializer
     pagination_class = CustomPageNumberPagination
     filterset_class = LogClusteringTrainDataFilter
     ordering = ("-id",)
     permission_key = "dataset.log_clustering_train_data"
-
-    def get_queryset(self):
-        return filter_queryset_by_parent_team(super().get_queryset(), self.request, "dataset__team")
 
     @HasPermission("log_clustering-View")
     def list(self, request, *args, **kwargs):
@@ -858,20 +786,12 @@ class LogClusteringServingViewSet(BaseServingViewSet):
         return Response(body, status=http_status)
 
 
-class LogClusteringAlgorithmConfigViewSet(ModelViewSet):
+class LogClusteringAlgorithmConfigViewSet(BaseAlgorithmConfigViewSet):
     """日志聚类算法配置视图集"""
 
-    queryset = AlgorithmConfig.objects.filter(algorithm_type="log_clustering")
-    serializer_class = AlgorithmConfigSerializer
-    filterset_class = AlgorithmConfigFilter
-    pagination_class = CustomPageNumberPagination
-    ordering = ("id",)
+    algorithm_type = "log_clustering"
+    queryset = AlgorithmConfig.objects.filter(algorithm_type=algorithm_type)
     permission_key = "algorithm.log_clustering_algorithm_config"
-
-    def get_serializer_class(self):
-        if self.action == "list" and not self.request.query_params.get("include_form_config", "false").lower() == "true":
-            return AlgorithmConfigListSerializer
-        return AlgorithmConfigSerializer
 
     @HasPermission("log_clustering-View")
     def list(self, request, *args, **kwargs):
@@ -883,7 +803,6 @@ class LogClusteringAlgorithmConfigViewSet(ModelViewSet):
 
     @HasPermission("log_clustering-Add")
     def create(self, request, *args, **kwargs):
-        request.data["algorithm_type"] = "log_clustering"
         return super().create(request, *args, **kwargs)
 
     @HasPermission("log_clustering-Edit")
@@ -892,49 +811,18 @@ class LogClusteringAlgorithmConfigViewSet(ModelViewSet):
 
     @HasPermission("log_clustering-Edit")
     def partial_update(self, request, *args, **kwargs):
-        instance = self.get_object()
-        is_active_new = request.data.get("is_active")
-        if instance.is_active and is_active_new is False:
-            task_count = LogClusteringTrainJob.objects.filter(algorithm=instance.name).count()
-            if task_count > 0:
-                return Response(
-                    {
-                        "error": mlops_message(request, "error.algorithm_in_use_cannot_disable", task_count=task_count),
-                        "task_count": task_count,
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
         return super().partial_update(request, *args, **kwargs)
 
     @HasPermission("log_clustering-Delete")
     def destroy(self, request, *args, **kwargs):
-        instance = self.get_object()
-        task_count = LogClusteringTrainJob.objects.filter(algorithm=instance.name).count()
-        if task_count > 0:
-            return Response(
-                {
-                    "error": mlops_message(request, "error.algorithm_in_use_cannot_delete", task_count=task_count),
-                    "task_count": task_count,
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
         return super().destroy(request, *args, **kwargs)
 
     @action(detail=False, methods=["get"], url_path="by_type")
     @HasPermission("log_clustering-View")
     def by_type(self, request):
-        queryset = self.get_queryset().filter(is_active=True)
-        serializer = AlgorithmConfigSerializer(queryset, many=True)
-        return Response(serializer.data)
+        return super().by_type(request)
 
     @action(detail=False, methods=["get"], url_path="get_image")
     @HasPermission("log_clustering-View")
     def get_image(self, request):
-        name = request.query_params.get("name")
-        if not name:
-            return Response({"error": mlops_message(request, "error.algorithm_name_required")}, status=400)
-        try:
-            config = AlgorithmConfig.objects.get(algorithm_type="log_clustering", name=name, is_active=True)
-            return Response({"image": config.image})
-        except AlgorithmConfig.DoesNotExist:
-            return Response({"error": mlops_message(request, "error.algorithm_config_not_found", algorithm=f"log_clustering/{name}")}, status=404)
+        return super().get_image(request)
