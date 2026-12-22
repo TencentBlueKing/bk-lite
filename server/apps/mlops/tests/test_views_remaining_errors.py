@@ -38,7 +38,6 @@ def test_metrics_list_generic_exception_returns_500(monkeypatch, superuser, suff
     mod = _view_module(suffix)
     _patch_mlflow(
         monkeypatch,
-        suffix,
         get_experiment_by_name=lambda name: types.SimpleNamespace(experiment_id="1"),
         get_experiment_runs=lambda eid, **kw: _runs_frame([{"run_id": "run-1"}]),
         get_run_metrics=Mock(side_effect=RuntimeError("mlflow down")),
@@ -57,7 +56,6 @@ def test_delete_run_generic_exception_returns_500(monkeypatch, superuser, suffix
     mod = _view_module(suffix)
     _patch_mlflow(
         monkeypatch,
-        suffix,
         get_experiment_by_name=lambda name: types.SimpleNamespace(experiment_id="1"),
         get_experiment_runs=lambda eid, **kw: _runs_frame([{"run_id": "run-1", "status": "FINISHED"}]),
         delete_run=Mock(side_effect=RuntimeError("cannot delete")),
@@ -105,7 +103,6 @@ def test_runs_data_list_generic_exception_returns_500(monkeypatch, superuser, su
     mod = _view_module(suffix)
     _patch_mlflow(
         monkeypatch,
-        suffix,
         get_experiment_by_name=Mock(side_effect=RuntimeError("mlflow down")),
     )
     view = getattr(mod, f"{basename}TrainJobViewSet").as_view({"get": "get_run_data_list"})
@@ -120,7 +117,6 @@ def test_run_params_generic_exception_returns_500(monkeypatch, superuser, suffix
     mod = _view_module(suffix)
     _patch_mlflow(
         monkeypatch,
-        suffix,
         get_experiment_by_name=lambda name: types.SimpleNamespace(experiment_id="1"),
         get_experiment_runs=lambda eid, **kw: _runs_frame([{"run_id": "run-1"}]),
         get_run_info=Mock(side_effect=RuntimeError("params down")),
@@ -135,7 +131,7 @@ def test_run_params_generic_exception_returns_500(monkeypatch, superuser, suffix
 def test_model_versions_generic_exception_returns_500(monkeypatch, superuser, suffix, prefix, model_module, basename):
     tj = _make_train_job(model_module, basename)
     mod = _view_module(suffix)
-    _patch_mlflow(monkeypatch, suffix, get_model_versions=Mock(side_effect=RuntimeError("registry down")))
+    _patch_mlflow(monkeypatch, get_model_versions=Mock(side_effect=RuntimeError("registry down")))
     view = getattr(mod, f"{basename}TrainJobViewSet").as_view({"get": "get_model_versions"})
     resp = _call(view, factory.get(f"/{suffix}_train_jobs/x/model_versions/"), superuser, pk=tj.id)
     assert resp.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
@@ -148,7 +144,6 @@ def test_download_model_generic_exception_returns_500(monkeypatch, superuser, su
     mod = _view_module(suffix)
     _patch_mlflow(
         monkeypatch,
-        suffix,
         get_experiment_by_name=lambda name: types.SimpleNamespace(experiment_id="1"),
         get_experiment_runs=lambda eid, **kw: _runs_frame([{"run_id": "run-1"}]),
         get_run_info=Mock(side_effect=RuntimeError("artifact down")),

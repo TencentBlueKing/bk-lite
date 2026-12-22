@@ -76,7 +76,6 @@ def test_train_mlflow_count_and_stop_ignored(monkeypatch, superuser, suffix, pre
     mod = _prep_train(monkeypatch, suffix)
     _patch_mlflow(
         monkeypatch,
-        suffix,
         get_experiment_by_name=lambda name: types.SimpleNamespace(experiment_id="1"),
         get_experiment_runs=lambda eid, **kw: pd.DataFrame({"run_id": ["a", "b"]}),
     )
@@ -102,7 +101,6 @@ def test_train_mlflow_count_exception_falls_back_to_zero(monkeypatch, superuser,
     mod = _prep_train(monkeypatch, suffix)
     _patch_mlflow(
         monkeypatch,
-        suffix,
         get_experiment_by_name=Mock(side_effect=RuntimeError("mlflow down")),
     )
     monkeypatch.setattr(WebhookClient, "stop", staticmethod(Mock()))

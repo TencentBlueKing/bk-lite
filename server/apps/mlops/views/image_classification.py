@@ -1,7 +1,5 @@
 import os
 
-import numpy as np
-import pandas as pd
 import requests
 from django.http import FileResponse
 from rest_framework import status
@@ -37,7 +35,6 @@ from apps.mlops.serializers.image_classification import (
     ImageClassificationTrainDataSerializer,
     ImageClassificationTrainJobSerializer,
 )
-from apps.mlops.utils import mlflow_service
 from apps.mlops.utils.group_scope import filter_queryset_by_parent_team
 from apps.mlops.utils.i18n import mlops_message
 from apps.mlops.views.base import TeamModelViewSet
@@ -346,37 +343,7 @@ class ImageClassificationTrainJobViewSet(BaseImageTrainJobViewSet):
         """
         获取训练任务对应模型的所有版本列表（从MLflow）
         """
-        try:
-            train_job = self.get_object()
-
-            # 构造模型名称：ImageClassification_YOLOv11n_123
-            model_name = mlflow_service.build_model_name(
-                prefix=self.MLFLOW_PREFIX,
-                algorithm=train_job.algorithm,
-                train_job_id=train_job.id,
-            )
-
-            # 查询模型版本
-            version_data = mlflow_service.get_model_versions(model_name)
-
-            if not version_data:
-                logger.warning(f"模型未找到版本: {model_name}")
-                return Response({"model_name": model_name, "versions": [], "total": 0})
-
-            return Response(
-                {
-                    "model_name": model_name,
-                    "total": len(version_data),
-                    "versions": version_data,
-                }
-            )
-
-        except Exception as e:
-            logger.error(f"获取模型版本列表失败: {str(e)}", exc_info=True)
-            return Response(
-                {"error": mlops_message(request, "error.model_versions_fetch_failed", detail=str(e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        return super().get_model_versions(request, pk=pk)
 
     @action(detail=True, methods=["get"], url_path="runs/(?P<run_id>[^/]+)/download_model")
     @HasPermission("image_classification-View")
@@ -387,154 +354,12 @@ class ImageClassificationTrainJobViewSet(BaseImageTrainJobViewSet):
         Args:
             run_id: MLflow run ID
         """
-        try:
-            train_job = self.get_authorized_object_or_none()
-            if train_job is None:
-                return self.run_not_found_response(run_id)
-            if not self.train_job_has_run(train_job, run_id):
-                return self.run_not_found_response(run_id)
-
-            logger.info(f"开始下载模型: run_id={run_id}")
-
-            # 下载模型并打包为 ZIP
-            zip_stream = mlflow_service.download_model_artifact(run_id=run_id, artifact_path="model")
-
-            # 构造文件名
-            filename = f"model_{run_id}.zip"
-
-            # 返回文件响应
-            response = mlflow_service.build_model_download_response(zip_stream, filename)
-
-            logger.info(f"模型下载成功: run_id={run_id}, size={response['Content-Length']} bytes")
-            return response
-
-        except Exception as e:
-            logger.error(f"下载模型失败: {str(e)}", exc_info=True)
-            return Response(
-                {"error": mlops_message(request, "error.model_download_failed", detail=str(e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        return super().download_model(request, pk=pk, run_id=run_id)
 
     @action(detail=True, methods=["get"], url_path="runs_data_list")
     @HasPermission("image_classification-View")
     def get_run_data_list(self, request, pk=None):
-        try:
-            pagination = self.parse_run_list_pagination(request)
-            if pagination is None:
-                return Response({"error": mlops_message(request, "error.pagination_must_be_positive_integer")}, status=status.HTTP_400_BAD_REQUEST)
-            page, page_size, use_pagination = pagination
-
-            # 获取训练任务
-            train_job = self.get_object()
-
-            # 构造实验名称（与训练时保持一致）
-            experiment_name = mlflow_service.build_experiment_name(
-                prefix=self.MLFLOW_PREFIX,
-                algorithm=train_job.algorithm,
-                train_job_id=train_job.id,
-            )
-
-            # 查找实验
-            experiment = mlflow_service.get_experiment_by_name(experiment_name)
-            if not experiment:
-                return Response(
-                    {
-                        "train_job_id": train_job.id,
-                        "train_job_name": train_job.name,
-                        "algorithm": train_job.algorithm,
-                        "job_status": train_job.status,
-                        "message": mlops_message(request, "message.mlflow_experiment_not_found"),
-                        "count": 0,
-                        "items": [],
-                    }
-                )
-
-            # 查找该实验中的运行
-            runs = mlflow_service.get_experiment_runs(experiment.experiment_id)
-
-            if runs.empty:
-                return Response(
-                    {
-                        "train_job_id": train_job.id,
-                        "train_job_name": train_job.name,
-                        "algorithm": train_job.algorithm,
-                        "job_status": train_job.status,
-                        "message": mlops_message(request, "message.training_run_not_found"),
-                        "count": 0,
-                        "items": [],
-                    }
-                )
-
-            # 每次运行信息的耗时和名称
-            run_datas = []
-
-            for idx, row in runs.iterrows():
-                # 处理时间计算，避免产生NaN或Infinity
-                try:
-                    start_time = row["start_time"]
-                    end_time = row["end_time"]
-
-                    # 计算耗时
-                    if pd.notna(start_time):
-                        if pd.notna(end_time):
-                            duration_seconds = (end_time - start_time).total_seconds()
-                        else:
-                            current_time = pd.Timestamp.now(tz=start_time.tz)
-                            duration_seconds = (current_time - start_time).total_seconds()
-                        duration_minutes = duration_seconds / 60
-                    else:
-                        duration_minutes = 0
-
-                    # 获取run_name，处理可能的缺失值
-                    run_name = row.get("tags.mlflow.runName", "")
-                    if pd.isna(run_name):
-                        run_name = ""
-
-                    # 获取状态
-                    run_status = row.get("status", "UNKNOWN")
-
-                    run_data = {
-                        "run_id": str(row["run_id"]),
-                        "run_name": str(run_name),
-                        "status": str(run_status),
-                        "start_time": start_time.isoformat() if pd.notna(start_time) else None,
-                        "end_time": end_time.isoformat() if pd.notna(end_time) else None,
-                        "duration_minutes": float(duration_minutes) if np.isfinite(duration_minutes) else 0,
-                    }
-                    run_datas.append(run_data)
-
-                except Exception as e:
-                    logger.warning(f"解析 run 数据失败: {e}")
-                    continue
-
-            # 标注 run 删除资格
-            self.annotate_run_delete_eligibility(run_datas, train_job.status)
-
-            # 分页处理
-            total_count = len(run_datas)
-            if use_pagination:
-                start_idx = (page - 1) * page_size
-                end_idx = start_idx + page_size
-                paginated_data = run_datas[start_idx:end_idx]
-            else:
-                paginated_data = run_datas
-
-            return Response(
-                {
-                    "train_job_id": train_job.id,
-                    "train_job_name": train_job.name,
-                    "algorithm": train_job.algorithm,
-                    "job_status": train_job.status,
-                    "count": total_count,
-                    "items": paginated_data,
-                }
-            )
-        except Exception as e:
-            logger.error(f"获取训练记录列表失败: {str(e)}", exc_info=True)
-            return Response(
-                {"error": mlops_message(request, "error.training_records_fetch_failed", detail=str(e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        return super().get_run_data_list(request, pk=pk)
 
     @action(detail=True, methods=["delete"], url_path="runs/(?P<run_id>[^/]+)")
     @HasPermission("image_classification-Delete")
@@ -544,23 +369,7 @@ class ImageClassificationTrainJobViewSet(BaseImageTrainJobViewSet):
     @action(detail=True, methods=["get"], url_path="runs/(?P<run_id>[^/]+)/metrics_list")
     @HasPermission("image_classification-View")
     def get_runs_metrics_list(self, request, pk=None, run_id: str = ""):
-        try:
-            train_job = self.get_authorized_object_or_none()
-            if train_job is None:
-                return self.run_not_found_response(run_id)
-            if not self.train_job_has_run(train_job, run_id):
-                return self.run_not_found_response(run_id)
-
-            # 获取运行的指标列表（过滤系统指标）
-            model_metrics = mlflow_service.get_run_metrics(run_id=run_id, filter_system=True)
-
-            return Response({"run_id": run_id, "metrics": model_metrics})
-
-        except Exception as e:
-            return Response(
-                {"error": mlops_message(request, "error.metrics_list_fetch_failed", detail=str(e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        return super().get_runs_metrics_list(request, pk=pk, run_id=run_id)
 
     @action(
         detail=True,

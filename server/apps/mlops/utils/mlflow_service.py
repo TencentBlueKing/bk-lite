@@ -21,6 +21,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 
 from apps.core.logger import mlops_logger as logger
+from apps.core.logger import safe_log_value
 from config.components.mlflow import MLFLOW_TRACKER_URL
 
 # ============ 命名构造工具 ============
@@ -101,19 +102,9 @@ def get_experiment_by_name(experiment_name: str) -> Optional[object]:
     Raises:
         Exception: MLflow 查询失败时抛出
     """
-    try:
-        mlflow.set_tracking_uri(MLFLOW_TRACKER_URL)
-        experiments = mlflow.search_experiments(filter_string=f"name = '{experiment_name}'")
-        result = experiments[0] if experiments else None
-
-        if not result:
-            logger.warning(f"未找到实验: {experiment_name}")
-
-        return result
-
-    except Exception as e:
-        logger.error(f"查询实验失败 [{experiment_name}]: {e}", exc_info=True)
-        raise
+    mlflow.set_tracking_uri(MLFLOW_TRACKER_URL)
+    experiments = mlflow.search_experiments(filter_string=f"name = '{experiment_name}'")
+    return experiments[0] if experiments else None
 
 
 def get_experiment_runs(
@@ -135,19 +126,12 @@ def get_experiment_runs(
     Raises:
         Exception: MLflow 查询失败时抛出
     """
-    try:
-        mlflow.set_tracking_uri(MLFLOW_TRACKER_URL)
-        runs = mlflow.search_runs(
-            experiment_ids=[experiment_id],
-            order_by=[order_by],
-            max_results=max_results,
-        )
-
-        return runs
-
-    except Exception as e:
-        logger.error(f"查询实验运行记录失败 [实验ID: {experiment_id}]: {e}", exc_info=True)
-        raise
+    mlflow.set_tracking_uri(MLFLOW_TRACKER_URL)
+    return mlflow.search_runs(
+        experiment_ids=[experiment_id],
+        order_by=[order_by],
+        max_results=max_results,
+    )
 
 
 # ============ 运行记录查询 ============
@@ -166,14 +150,7 @@ def get_run_info(run_id: str) -> object:
     Raises:
         Exception: MLflow 查询失败时抛出
     """
-    try:
-        client = get_mlflow_client()
-        run = client.get_run(run_id)
-        return run
-
-    except Exception as e:
-        logger.error(f"获取运行信息失败 [run_id: {run_id}]: {e}", exc_info=True)
-        raise
+    return get_mlflow_client().get_run(run_id)
 
 
 def run_belongs_to_experiment(experiment_id: str, run_id: str) -> bool:
@@ -183,10 +160,6 @@ def run_belongs_to_experiment(experiment_id: str, run_id: str) -> bool:
     except MlflowException as e:
         if e.error_code in {"RESOURCE_DOES_NOT_EXIST", "INVALID_PARAMETER_VALUE"}:
             return False
-        logger.error(
-            f"校验运行归属失败 [实验ID: {experiment_id}, run_id: {run_id}]: {e}",
-            exc_info=True,
-        )
         raise
 
     info = getattr(run, "info", None)
@@ -207,19 +180,14 @@ def get_run_metrics(run_id: str, filter_system: bool = True) -> List[str]:
     Raises:
         Exception: MLflow 查询失败时抛出
     """
-    try:
-        client = get_mlflow_client()
-        run = client.get_run(run_id)
-        metrics = list(run.data.metrics.keys())
+    client = get_mlflow_client()
+    run = client.get_run(run_id)
+    metrics = list(run.data.metrics.keys())
 
-        if filter_system:
-            metrics = [m for m in metrics if not str(m).startswith("system")]
+    if filter_system:
+        metrics = [m for m in metrics if not str(m).startswith("system")]
 
-        return metrics
-
-    except Exception as e:
-        logger.error(f"获取运行指标失败 [run_id: {run_id}]: {e}", exc_info=True)
-        raise
+    return metrics
 
 
 def get_metric_history(run_id: str, metric_name: str) -> List[dict]:
@@ -236,55 +204,26 @@ def get_metric_history(run_id: str, metric_name: str) -> List[dict]:
     Returns:
         List[dict]: 格式化的指标历史数据
             - 按 step 排序时：[{"step": int, "value": float, "timestamp": str}]
-            - 按 timestamp 排序时：[{"index": int, "value": float, "timestamp": str}]
+            - 按 timestamp 排序时用序号填充 step：[{"step": int, "value": float, "timestamp": str}]
 
     Raises:
         Exception: MLflow 查询失败时抛出
     """
-    try:
-        client = get_mlflow_client()
-        history = client.get_metric_history(run_id, metric_name)
+    history = get_mlflow_client().get_metric_history(run_id, metric_name)
+    if not history:
+        return []
 
-        if not history:
-            logger.warning(f"指标无历史数据 [run_id: {run_id}, metric: {metric_name}]")
-            return []
-
-        # 检查是否所有 step 都相同
-        all_steps = [m.step for m in history]
-        unique_steps = set(all_steps)
-
-        # 决定排序方式
-        if len(unique_steps) == 1:
-            # 所有 step 相同，按 timestamp 排序
-            sorted_history = sorted(history, key=lambda m: m.timestamp)
-            result = [
-                {
-                    "step": idx,  # 使用索引作为 x 轴
-                    "value": float(m.value) if np.isfinite(m.value) else 0,
-                    "timestamp": m.timestamp,
-                }
-                for idx, m in enumerate(sorted_history)
-            ]
-        else:
-            # 按 step 排序
-            sorted_history = sorted(history, key=lambda m: m.step)
-            result = [
-                {
-                    "step": int(m.step),
-                    "value": float(m.value) if np.isfinite(m.value) else 0,
-                    "timestamp": m.timestamp,
-                }
-                for m in sorted_history
-            ]
-
-        return result
-
-    except Exception as e:
-        logger.error(
-            f"获取指标历史失败 [run_id: {run_id}, metric: {metric_name}]: {e}",
-            exc_info=True,
-        )
-        raise
+    # 只有一个 step 时，按时间排序并以序号作横轴；其他情况使用原 step。
+    use_index = len({point.step for point in history}) == 1
+    ordered = sorted(history, key=lambda point: point.timestamp if use_index else point.step)
+    return [
+        {
+            "step": index if use_index else int(point.step),
+            "value": float(point.value) if np.isfinite(point.value) else 0,
+            "timestamp": point.timestamp,
+        }
+        for index, point in enumerate(ordered)
+    ]
 
 
 def get_run_params(run_id: str) -> dict:
@@ -300,16 +239,7 @@ def get_run_params(run_id: str) -> dict:
     Raises:
         Exception: MLflow 查询失败时抛出
     """
-    try:
-        client = get_mlflow_client()
-        run = client.get_run(run_id)
-        params = dict(run.data.params)
-
-        return params
-
-    except Exception as e:
-        logger.error(f"获取运行参数失败 [run_id: {run_id}]: {e}", exc_info=True)
-        raise
+    return dict(get_mlflow_client().get_run(run_id).data.params)
 
 
 # ============ 模型管理 ============
@@ -333,26 +263,19 @@ def get_model_versions(model_name: str) -> List[dict]:
     Raises:
         Exception: MLflow 查询失败时抛出
     """
-    try:
-        client = get_mlflow_client()
-        versions = client.search_model_versions(filter_string=f"name='{model_name}'")
+    client = get_mlflow_client()
+    versions = client.search_model_versions(filter_string=f"name='{model_name}'")
 
-        result = [
-            {
-                "version": int(v.version),
-                "run_id": v.run_id,
-                "stage": v.current_stage,
-                "status": v.status,
-                "description": v.description or "",
-            }
-            for v in versions
-        ]
-
-        return result
-
-    except Exception as e:
-        logger.error(f"获取模型版本失败 [model: {model_name}]: {e}", exc_info=True)
-        raise
+    return [
+        {
+            "version": int(v.version),
+            "run_id": v.run_id,
+            "stage": v.current_stage,
+            "status": v.status,
+            "description": v.description or "",
+        }
+        for v in versions
+    ]
 
 
 def resolve_model_uri(model_name: str, version: str = "latest") -> str:
@@ -475,13 +398,11 @@ def download_model_artifact(run_id: str, artifact_path: str = "model") -> Binary
 
         # 下载 artifact 到临时目录
         with tempfile.TemporaryDirectory() as temp_dir:
-            logger.info(f"开始下载模型 [run_id: {run_id}, artifact: {artifact_path}]")
             local_path = client.download_artifacts(run_id, artifact_path, dst_path=temp_dir)
             model_dir = Path(local_path)
 
             if not model_dir.exists():
                 error_msg = f"模型文件不存在 [path: {local_path}]"
-                logger.error(error_msg)
                 raise FileNotFoundError(error_msg)
 
             # 打包到磁盘临时文件，避免 ZIP 大小直接叠加到 Web 进程内存。
@@ -499,17 +420,12 @@ def download_model_artifact(run_id: str, artifact_path: str = "model") -> Binary
 
             zip_size = zip_stream.tell()
             zip_stream.seek(0)
-            logger.info(f"模型打包完成 [run_id: {run_id}, size: {zip_size} bytes]")
-
+            logger.info("event=mlops_model_archive_ready run_id=%s size_bytes=%s", safe_log_value(run_id), zip_size)
             return zip_stream
 
-    except Exception as e:
+    except Exception:
         if zip_stream is not None:
             zip_stream.close()
-        logger.error(
-            f"下载模型失败 [run_id: {run_id}, artifact: {artifact_path}]: {e}",
-            exc_info=True,
-        )
         raise
 
 
@@ -585,10 +501,4 @@ def delete_run(run_id: str) -> None:
     Raises:
         Exception: MLflow 删除失败时抛出
     """
-    try:
-        client = get_mlflow_client()
-        client.delete_run(run_id)
-        logger.info(f"已软删除 MLflow run: {run_id}")
-    except Exception as e:
-        logger.error(f"删除 MLflow run 失败 [run_id: {run_id}]: {e}", exc_info=True)
-        raise
+    get_mlflow_client().delete_run(run_id)

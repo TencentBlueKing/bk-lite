@@ -139,10 +139,9 @@ def _make_release(model_module, basename, *, status_value=DatasetReleaseStatus.P
     )
 
 
-def _patch_mlflow(monkeypatch, suffix, **overrides):
-    """Patch the module-level ``mlflow_service`` reference for a view module."""
-    mod = _view_module(suffix)
-    ms = mod.mlflow_service
+def _patch_mlflow(monkeypatch, **overrides):
+    """Patch MLflow at the shared service boundary."""
+    ms = training.mlflow_service
 
     def run_belongs_to_experiment(experiment_id, run_id):
         runs = ms.get_experiment_runs(experiment_id)
@@ -281,7 +280,7 @@ def test_train_happy_path(monkeypatch, superuser, suffix, prefix, model_module, 
         ),
     )
     monkeypatch.setattr(training, "get_image_by_prefix", lambda p, algo: "repo/train:1")
-    _patch_mlflow(monkeypatch, suffix)
+    _patch_mlflow(monkeypatch)
     monkeypatch.setattr(WebhookClient, "stop", staticmethod(Mock()))
     train_mock = Mock(return_value={"ok": True})
     monkeypatch.setattr(WebhookClient, "train", staticmethod(train_mock))
@@ -322,7 +321,7 @@ def test_stop_not_running_rejected(monkeypatch, superuser, suffix, prefix, model
 def test_stop_running_success(monkeypatch, superuser, suffix, prefix, model_module, basename):
     tj = _make_train_job(model_module, basename, status_value=TrainJobStatus.RUNNING)
     mod = _view_module(suffix)
-    _patch_mlflow(monkeypatch, suffix)
+    _patch_mlflow(monkeypatch)
     stop_mock = Mock(return_value={"ok": True})
     monkeypatch.setattr(WebhookClient, "stop", staticmethod(stop_mock))
     view = getattr(mod, f"{basename}TrainJobViewSet").as_view({"post": "stop"})
@@ -340,7 +339,7 @@ def test_stop_running_success(monkeypatch, superuser, suffix, prefix, model_modu
 def test_stop_webhook_error_returns_500(monkeypatch, superuser, suffix, prefix, model_module, basename):
     tj = _make_train_job(model_module, basename, status_value=TrainJobStatus.RUNNING)
     mod = _view_module(suffix)
-    _patch_mlflow(monkeypatch, suffix)
+    _patch_mlflow(monkeypatch)
 
     def raise_err(job_id):
         raise WebhookError("boom")
@@ -360,7 +359,7 @@ def test_stop_webhook_timeout_returns_english_error(monkeypatch, superuser, suff
     superuser.locale = "en"
     tj = _make_train_job(model_module, basename, status_value=TrainJobStatus.RUNNING)
     mod = _view_module(suffix)
-    _patch_mlflow(monkeypatch, suffix)
+    _patch_mlflow(monkeypatch)
 
     def raise_timeout(job_id):
         raise WebhookTimeoutError("请求 webhookd 服务超时，请检查服务是否正常运行")
@@ -379,7 +378,7 @@ def test_stop_webhook_connection_returns_english_error(monkeypatch, superuser, s
     superuser.locale = "en"
     tj = _make_train_job(model_module, basename, status_value=TrainJobStatus.RUNNING)
     mod = _view_module(suffix)
-    _patch_mlflow(monkeypatch, suffix)
+    _patch_mlflow(monkeypatch)
 
     def raise_conn(job_id):
         raise WebhookConnectionError("无法连接到 webhookd 服务: refused")
@@ -402,7 +401,7 @@ def test_stop_webhook_connection_returns_english_error(monkeypatch, superuser, s
 def test_runs_data_list_no_experiment(monkeypatch, superuser, suffix, prefix, model_module, basename):
     tj = _make_train_job(model_module, basename)
     mod = _view_module(suffix)
-    _patch_mlflow(monkeypatch, suffix, get_experiment_by_name=lambda name: None)
+    _patch_mlflow(monkeypatch, get_experiment_by_name=lambda name: None)
     view = getattr(mod, f"{basename}TrainJobViewSet").as_view({"get": "get_run_data_list"})
     request = factory.get(f"/{suffix}_train_jobs/x/runs_data_list/")
     resp = _call(view, request, superuser, pk=tj.id)
@@ -417,7 +416,7 @@ def test_runs_data_list_empty_runs(monkeypatch, superuser, suffix, prefix, model
     tj = _make_train_job(model_module, basename)
     mod = _view_module(suffix)
     _patch_mlflow(
-        monkeypatch, suffix,
+        monkeypatch,
         get_experiment_by_name=lambda name: types.SimpleNamespace(experiment_id="1"),
         get_experiment_runs=lambda eid, **kw: pd.DataFrame({"run_id": []}),
     )
@@ -446,7 +445,7 @@ def test_runs_data_list_with_runs_and_pagination(monkeypatch, superuser, suffix,
         ]
     )
     _patch_mlflow(
-        monkeypatch, suffix,
+        monkeypatch,
         get_experiment_by_name=lambda name: types.SimpleNamespace(experiment_id="1"),
         get_experiment_runs=lambda eid, **kw: runs,
     )
@@ -473,7 +472,7 @@ def test_delete_run_not_found(monkeypatch, superuser, suffix, prefix, model_modu
     tj = _make_train_job(model_module, basename)
     mod = _view_module(suffix)
     _patch_mlflow(
-        monkeypatch, suffix,
+        monkeypatch,
         get_experiment_by_name=lambda name: types.SimpleNamespace(experiment_id="1"),
         get_experiment_runs=lambda eid, **kw: _runs_frame([{"run_id": "other", "status": "FINISHED"}]),
     )
@@ -490,7 +489,7 @@ def test_delete_run_blocked_active_latest(monkeypatch, superuser, suffix, prefix
     tj = _make_train_job(model_module, basename, status_value=TrainJobStatus.RUNNING)
     mod = _view_module(suffix)
     _patch_mlflow(
-        monkeypatch, suffix,
+        monkeypatch,
         get_experiment_by_name=lambda name: types.SimpleNamespace(experiment_id="1"),
         get_experiment_runs=lambda eid, **kw: _runs_frame([{"run_id": "r1", "status": MLflowRunStatus.RUNNING}]),
     )
@@ -508,7 +507,7 @@ def test_delete_run_success(monkeypatch, superuser, suffix, prefix, model_module
     mod = _view_module(suffix)
     delete_calls = []
     _patch_mlflow(
-        monkeypatch, suffix,
+        monkeypatch,
         get_experiment_by_name=lambda name: types.SimpleNamespace(experiment_id="1"),
         get_experiment_runs=lambda eid, **kw: _runs_frame([{"run_id": "r1", "status": "FINISHED"}]),
         delete_run=lambda run_id: delete_calls.append(run_id),
@@ -531,7 +530,7 @@ def test_metrics_list_run_not_found(monkeypatch, superuser, suffix, prefix, mode
     tj = _make_train_job(model_module, basename)
     mod = _view_module(suffix)
     _patch_mlflow(
-        monkeypatch, suffix,
+        monkeypatch,
         get_experiment_by_name=lambda name: types.SimpleNamespace(experiment_id="1"),
         get_experiment_runs=lambda eid, **kw: _runs_frame([{"run_id": "other"}]),
     )
@@ -546,7 +545,7 @@ def test_metrics_list_success(monkeypatch, superuser, suffix, prefix, model_modu
     tj = _make_train_job(model_module, basename)
     mod = _view_module(suffix)
     _patch_mlflow(
-        monkeypatch, suffix,
+        monkeypatch,
         get_experiment_by_name=lambda name: types.SimpleNamespace(experiment_id="1"),
         get_experiment_runs=lambda eid, **kw: _runs_frame([{"run_id": "r1"}]),
         get_run_metrics=lambda run_id, filter_system=True: ["accuracy", "loss"],
@@ -564,7 +563,7 @@ def test_metric_data_empty(monkeypatch, superuser, suffix, prefix, model_module,
     tj = _make_train_job(model_module, basename)
     mod = _view_module(suffix)
     _patch_mlflow(
-        monkeypatch, suffix,
+        monkeypatch,
         get_experiment_by_name=lambda name: types.SimpleNamespace(experiment_id="1"),
         get_experiment_runs=lambda eid, **kw: _runs_frame([{"run_id": "r1"}]),
         get_metric_history=lambda run_id, metric_name: [],
@@ -581,7 +580,7 @@ def test_metric_data_with_points(monkeypatch, superuser, suffix, prefix, model_m
     tj = _make_train_job(model_module, basename)
     mod = _view_module(suffix)
     _patch_mlflow(
-        monkeypatch, suffix,
+        monkeypatch,
         get_experiment_by_name=lambda name: types.SimpleNamespace(experiment_id="1"),
         get_experiment_runs=lambda eid, **kw: _runs_frame([{"run_id": "r1"}]),
         get_metric_history=lambda run_id, metric_name: [{"step": 1, "value": 0.5}, {"step": 2, "value": 0.7}],
@@ -598,7 +597,7 @@ def test_run_params_success(monkeypatch, superuser, suffix, prefix, model_module
     tj = _make_train_job(model_module, basename)
     mod = _view_module(suffix)
     _patch_mlflow(
-        monkeypatch, suffix,
+        monkeypatch,
         get_experiment_by_name=lambda name: types.SimpleNamespace(experiment_id="1"),
         get_experiment_runs=lambda eid, **kw: _runs_frame([{"run_id": "r1"}]),
         get_run_params=lambda run_id: {"lr": "0.01"},
@@ -615,7 +614,7 @@ def test_run_params_success(monkeypatch, superuser, suffix, prefix, model_module
 def test_model_versions_empty(monkeypatch, superuser, suffix, prefix, model_module, basename):
     tj = _make_train_job(model_module, basename)
     mod = _view_module(suffix)
-    _patch_mlflow(monkeypatch, suffix, get_model_versions=lambda name: [])
+    _patch_mlflow(monkeypatch, get_model_versions=lambda name: [])
     view = getattr(mod, f"{basename}TrainJobViewSet").as_view({"get": "get_model_versions"})
     request = factory.get(f"/{suffix}_train_jobs/x/model_versions/")
     resp = _call(view, request, superuser, pk=tj.id)
@@ -628,7 +627,7 @@ def test_model_versions_empty(monkeypatch, superuser, suffix, prefix, model_modu
 def test_model_versions_present(monkeypatch, superuser, suffix, prefix, model_module, basename):
     tj = _make_train_job(model_module, basename)
     mod = _view_module(suffix)
-    _patch_mlflow(monkeypatch, suffix, get_model_versions=lambda name: [{"version": "1"}, {"version": "2"}])
+    _patch_mlflow(monkeypatch, get_model_versions=lambda name: [{"version": "1"}, {"version": "2"}])
     view = getattr(mod, f"{basename}TrainJobViewSet").as_view({"get": "get_model_versions"})
     request = factory.get(f"/{suffix}_train_jobs/x/model_versions/")
     resp = _call(view, request, superuser, pk=tj.id)
@@ -641,7 +640,7 @@ def test_download_model_run_not_found(monkeypatch, superuser, suffix, prefix, mo
     tj = _make_train_job(model_module, basename)
     mod = _view_module(suffix)
     _patch_mlflow(
-        monkeypatch, suffix,
+        monkeypatch,
         get_experiment_by_name=lambda name: types.SimpleNamespace(experiment_id="1"),
         get_experiment_runs=lambda eid, **kw: _runs_frame([{"run_id": "other"}]),
     )
@@ -657,7 +656,7 @@ def test_download_model_success(monkeypatch, superuser, suffix, prefix, model_mo
     mod = _view_module(suffix)
     archive = BytesIO(b"zipdata")
     _patch_mlflow(
-        monkeypatch, suffix,
+        monkeypatch,
         get_experiment_by_name=lambda name: types.SimpleNamespace(experiment_id="1"),
         get_experiment_runs=lambda eid, **kw: _runs_frame([{"run_id": "r1"}]),
         download_model_artifact=lambda run_id, artifact_path=None: archive,
@@ -1129,7 +1128,7 @@ def test_serving_create_config_error_keeps_record(monkeypatch, superuser, suffix
     )
     train_job = _make_train_job(model_module, basename, status_value=TrainJobStatus.COMPLETED)
     mod = _view_module(suffix)
-    _patch_mlflow(monkeypatch, suffix)
+    _patch_mlflow(monkeypatch)
 
     # Either raises ConfigurationError or returns falsy, depending on the view.
     if suffix == "anomaly_detection":
@@ -1160,7 +1159,7 @@ def test_serving_create_serve_error_keeps_record(monkeypatch, superuser, suffix,
     )
     train_job = _make_train_job(model_module, basename, status_value=TrainJobStatus.COMPLETED)
     mod = _view_module(suffix)
-    _patch_mlflow(monkeypatch, suffix)
+    _patch_mlflow(monkeypatch)
     monkeypatch.setattr(_serving_config_module(suffix), "get_mlflow_tracking_uri", lambda: "http://mlflow.local")
     monkeypatch.setattr(_serving_config_module(suffix), "get_image_by_prefix", lambda p, algo: "repo/serve:1")
 
@@ -1193,7 +1192,7 @@ def test_serving_update_restarts_running_container(monkeypatch, superuser, suffi
         port=9000,
     )
     mod = _view_module(suffix)
-    _patch_mlflow(monkeypatch, suffix)
+    _patch_mlflow(monkeypatch)
     monkeypatch.setattr(_serving_config_module(suffix), "get_mlflow_tracking_uri", lambda: "http://mlflow.local")
     monkeypatch.setattr(_serving_config_module(suffix), "get_image_by_prefix", lambda p, algo: "repo/serve:1")
     monkeypatch.setattr(WebhookClient, "remove", staticmethod(Mock()))
@@ -1249,7 +1248,7 @@ def test_serving_create_autostarts_container(monkeypatch, superuser, suffix, pre
     # A train job to attach the serving to.
     train_job = _make_train_job(model_module, basename, status_value=TrainJobStatus.COMPLETED)
     mod = _view_module(suffix)
-    _patch_mlflow(monkeypatch, suffix)
+    _patch_mlflow(monkeypatch)
     monkeypatch.setattr(_serving_config_module(suffix), "get_mlflow_tracking_uri", lambda: "http://mlflow.local")
     monkeypatch.setattr(_serving_config_module(suffix), "get_image_by_prefix", lambda p, algo: "repo/serve:1")
     serve_mock = Mock(return_value={"status": "success", "state": "running", "port": "9100"})
@@ -1282,7 +1281,7 @@ def test_serving_create_autostarts_container(monkeypatch, superuser, suffix, pre
 def test_serving_start_success(monkeypatch, superuser, suffix, prefix, model_module, basename):
     serving = _make_serving(model_module, basename)
     mod = _view_module(suffix)
-    _patch_mlflow(monkeypatch, suffix)
+    _patch_mlflow(monkeypatch)
     monkeypatch.setattr(_serving_config_module(suffix), "get_mlflow_tracking_uri", lambda: "http://mlflow.local")
     monkeypatch.setattr(_serving_config_module(suffix), "get_image_by_prefix", lambda prefix_, algo: "repo/img:1")
     serve_mock = Mock(return_value={"status": "success", "state": "running", "port": "9001"})
@@ -1305,7 +1304,7 @@ def test_serving_start_container_already_exists_syncs(monkeypatch, superuser, su
     superuser.locale = "en"
     serving = _make_serving(model_module, basename)
     mod = _view_module(suffix)
-    _patch_mlflow(monkeypatch, suffix)
+    _patch_mlflow(monkeypatch)
     monkeypatch.setattr(_serving_config_module(suffix), "get_mlflow_tracking_uri", lambda: "http://mlflow.local")
     monkeypatch.setattr(_serving_config_module(suffix), "get_image_by_prefix", lambda p, algo: "repo/serve:1")
 
@@ -1332,7 +1331,7 @@ def test_serving_start_container_already_exists_syncs(monkeypatch, superuser, su
 def test_serving_start_generic_webhook_error(monkeypatch, superuser, suffix, prefix, model_module, basename):
     serving = _make_serving(model_module, basename)
     mod = _view_module(suffix)
-    _patch_mlflow(monkeypatch, suffix)
+    _patch_mlflow(monkeypatch)
     monkeypatch.setattr(_serving_config_module(suffix), "get_mlflow_tracking_uri", lambda: "http://mlflow.local")
     monkeypatch.setattr(_serving_config_module(suffix), "get_image_by_prefix", lambda p, algo: "repo/serve:1")
 

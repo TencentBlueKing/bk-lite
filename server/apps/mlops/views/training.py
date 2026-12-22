@@ -1,12 +1,13 @@
 """六类训练任务共用的状态、调度与 MLflow 动作。路由和权限由具体视图声明。"""
 
+import numpy as np
 import pandas as pd
 from rest_framework import status
 from rest_framework.response import Response
 
 from apps.core.logger import mlops_logger as logger
 from apps.core.logger import safe_exception_info, safe_log_value
-from apps.mlops.constants import TrainJobStatus
+from apps.mlops.constants import MLflowRunStatus, TrainJobStatus
 from apps.mlops.services import ConfigurationError, get_image_by_prefix, get_mlflow_train_config
 from apps.mlops.utils import mlflow_service
 from apps.mlops.utils.i18n import mlops_exception_message, mlops_message
@@ -17,11 +18,7 @@ from apps.mlops.views.base import TeamModelViewSet, reject_builtin_mutation
 class BaseTrainJobViewSet(TeamModelViewSet):
     """训练前核对数据集范围，再原子认领任务。只有成功认领的请求才可恢复原状态。"""
 
-    protect_builtin = False
-
     def _check_builtin(self, request, train_job):
-        if self.protect_builtin:
-            return reject_builtin_mutation(request, train_job)
         return None
 
     def _job_id(self, train_job):
@@ -170,6 +167,146 @@ class BaseTrainJobViewSet(TeamModelViewSet):
             message = mlops_message(request, key, detail=message)
         return Response({"error": message}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    def _run_error(self, request, error, stage, key):
+        self._log_failure(stage, None, error)
+        return Response({"error": mlops_message(request, key, detail=str(error))}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    def _empty_model_versions(self, model_name):
+        return {"model_name": model_name, "versions": [], "total": 0}
+
+    def get_model_versions(self, request, pk=None):
+        try:
+            train_job = self.get_object()
+            denied = self._check_builtin(request, train_job)
+            if denied is not None:
+                return denied
+            model_name = mlflow_service.build_model_name(
+                prefix=self.MLFLOW_PREFIX,
+                algorithm=train_job.algorithm,
+                train_job_id=train_job.id,
+            )
+            versions = mlflow_service.get_model_versions(model_name)
+            if not versions:
+                return Response(self._empty_model_versions(model_name))
+            return Response({"model_name": model_name, "total": len(versions), "versions": versions})
+        except Exception as error:
+            return self._run_error(request, error, "model_versions", "error.model_versions_fetch_failed")
+
+    def _check_run_access(self, request, run_id):
+        train_job = self.get_authorized_object_or_none()
+        if train_job is None:
+            return self.run_not_found_response(run_id)
+        denied = self._check_builtin(request, train_job)
+        if denied is not None:
+            return denied
+        if not self.train_job_has_run(train_job, run_id):
+            return self.run_not_found_response(run_id)
+        return None
+
+    def get_runs_metrics_list(self, request, pk=None, run_id: str = ""):
+        try:
+            denied = self._check_run_access(request, run_id)
+            if denied is not None:
+                return denied
+            metrics = mlflow_service.get_run_metrics(run_id=run_id, filter_system=True)
+            return Response({"run_id": run_id, "metrics": metrics})
+        except Exception as error:
+            return self._run_error(request, error, "metrics_list", "error.metrics_list_fetch_failed")
+
+    def _model_filename(self, run_name, run_id):
+        return f"{self.MLFLOW_PREFIX}_{run_name}_{run_id[:8]}.zip"
+
+    def _model_archive(self, run_id):
+        run = mlflow_service.get_run_info(run_id)
+        run_name = run.data.tags.get("mlflow.runName", run_id)
+        stream = mlflow_service.download_model_artifact(run_id)
+        return stream, self._model_filename(run_name, run_id)
+
+    def download_model(self, request, pk=None, run_id: str = ""):
+        try:
+            denied = self._check_run_access(request, run_id)
+            if denied is not None:
+                return denied
+            stream, filename = self._model_archive(run_id)
+            return mlflow_service.build_model_download_response(stream, filename)
+        except Exception as error:
+            return self._run_error(request, error, "download_model", "error.model_download_failed")
+
+    @staticmethod
+    def _run_row(row):
+        start = row["start_time"]
+        end = row["end_time"]
+        minutes = 0
+        if pd.notna(start):
+            stop = end if pd.notna(end) else pd.Timestamp.now(tz=start.tz)
+            minutes = (stop - start).total_seconds() / 60
+        name = row.get("tags.mlflow.runName", "")
+        return {
+            "run_id": str(row["run_id"]),
+            "run_name": "" if pd.isna(name) else str(name),
+            "status": str(row.get("status", MLflowRunStatus.UNKNOWN)),
+            "start_time": start.isoformat() if pd.notna(start) else None,
+            "end_time": end.isoformat() if pd.notna(end) else None,
+            "duration_minutes": float(minutes) if np.isfinite(minutes) else 0,
+        }
+
+    def _run_summary(self, train_job, count, message):
+        fields = {"job_status": train_job.status}
+        if message is not None:
+            fields["message"] = message
+        return fields
+
+    def _run_page(self, train_job, count, items, message=None):
+        return Response(
+            {
+                "train_job_id": train_job.id,
+                "train_job_name": train_job.name,
+                "algorithm": train_job.algorithm,
+                **self._run_summary(train_job, count, message),
+                "count": count,
+                "items": items,
+            }
+        )
+
+    def get_run_data_list(self, request, pk=None):
+        try:
+            pagination = self.parse_run_list_pagination(request)
+            if pagination is None:
+                return Response({"error": mlops_message(request, "error.pagination_must_be_positive_integer")}, status=status.HTTP_400_BAD_REQUEST)
+            page, page_size, use_pagination = pagination
+            train_job = self.get_object()
+            denied = self._check_builtin(request, train_job)
+            if denied is not None:
+                return denied
+
+            experiment = self._experiment(train_job)
+            if not experiment:
+                return self._run_page(train_job, 0, [], mlops_message(request, "message.mlflow_experiment_not_found"))
+            runs = mlflow_service.get_experiment_runs(experiment.experiment_id)
+            if runs.empty:
+                return self._run_page(train_job, 0, [], mlops_message(request, "message.training_run_not_found"))
+
+            items = []
+            for _, row in runs.iterrows():
+                try:
+                    items.append(self._run_row(row))
+                except Exception as error:
+                    logger.warning(
+                        "event=training_run_skipped train_job_id=%s failed_stage=parse_run error_type=%s",
+                        train_job.id,
+                        type(error).__name__,
+                    )
+
+            # 删除资格依赖完整的运行顺序，需在过滤坏行后、切页前计算。
+            self.annotate_run_delete_eligibility(items, train_job.status)
+            count = len(items)
+            if use_pagination:
+                start = (page - 1) * page_size
+                items = items[start : start + page_size]
+            return self._run_page(train_job, count, items)
+        except Exception as error:
+            return self._run_error(request, error, "list_runs", "error.training_records_fetch_failed")
+
     def delete_run(self, request, pk=None, run_id=None):
         """软删除指定 MLflow run。"""
         try:
@@ -201,7 +338,7 @@ class BaseTrainJobViewSet(TeamModelViewSet):
                 }
             )
         except Exception as e:
-            logger.error(f"删除 run 失败: {str(e)}", exc_info=True)
+            self._log_failure("delete_run", None, e)
             return Response(
                 {
                     "result": False,
@@ -238,18 +375,8 @@ class BaseTrainJobViewSet(TeamModelViewSet):
                     "metric_history": metric_data,
                 }
             )
-        except Exception as e:
-            logger.error(f"获取指标历史数据失败: {str(e)}", exc_info=True)
-            return Response(
-                {
-                    "error": mlops_message(
-                        request,
-                        "error.metric_history_fetch_failed",
-                        detail=str(e),
-                    )
-                },
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        except Exception as error:
+            return self._run_error(request, error, "metric_history", "error.metric_history_fetch_failed")
 
     def get_run_params(self, request, pk=None, run_id: str = ""):
         """获取指定 run 的训练参数与运行元信息。"""
@@ -277,18 +404,8 @@ class BaseTrainJobViewSet(TeamModelViewSet):
                     "params": params,
                 }
             )
-        except Exception as e:
-            logger.error(f"获取运行参数失败: {str(e)}", exc_info=True)
-            return Response(
-                {
-                    "error": mlops_message(
-                        request,
-                        "error.run_params_fetch_failed",
-                        detail=str(e),
-                    )
-                },
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        except Exception as error:
+            return self._run_error(request, error, "run_params", "error.run_params_fetch_failed")
 
 
 class BaseImageTrainJobViewSet(BaseTrainJobViewSet):
@@ -301,3 +418,18 @@ class BaseImageTrainJobViewSet(BaseTrainJobViewSet):
 
     def _started_payload(self, request, train_job, job_id):
         return {**super()._started_payload(request, train_job, job_id), "algorithm": train_job.algorithm}
+
+    def _model_archive(self, run_id):
+        stream = mlflow_service.download_model_artifact(run_id=run_id, artifact_path="model")
+        return stream, f"model_{run_id}.zip"
+
+
+class BaseBuiltinTrainJobViewSet(BaseTrainJobViewSet):
+    """日志聚类和时序预测支持内置任务。内置任务禁止访问远端训练资源。"""
+
+    def _check_builtin(self, request, train_job):
+        return reject_builtin_mutation(request, train_job)
+
+    def _model_filename(self, run_name, run_id):
+        safe_name = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in run_name)
+        return f"mlflow_model_{safe_name}_{run_id[:8]}.zip"

@@ -125,7 +125,7 @@ def _prepare_update(monkeypatch, suffix, model_module, basename):
         port=9000,
     )
     module = _view_module(suffix)
-    _patch_mlflow(monkeypatch, suffix)
+    _patch_mlflow(monkeypatch)
     config = _serving_config_module(suffix)
     monkeypatch.setattr(config, "get_mlflow_tracking_uri", lambda: "http://mlflow.local")
     monkeypatch.setattr(config, "get_image_by_prefix", lambda prefix, algorithm: "repo/serve:1")
