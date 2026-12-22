@@ -9,7 +9,13 @@ import {
   HOST_FORM_INITIAL_VALUES,
   PASSWORD_PLACEHOLDER,
 } from '@/app/cmdb/constants/professCollection';
-import { buildCredentialPool, normalizeCredentialPool, trimFormString } from '../hooks/formatTaskValues';
+import {
+  buildCredentialPool,
+  loginFields,
+  normalizeCredentialPool,
+  optionalPort,
+  trimFormString,
+} from '../hooks/formatTaskValues';
 import { Form, Spin, Alert } from 'antd';
 import useAssetManageStore from '@/app/cmdb/store/useAssetManage';
 import CredentialPoolEditor from './credentialPoolEditor';
@@ -53,18 +59,7 @@ const HostTask: React.FC<CollectionTaskProps> = (props) => {
           ...(modelItem.supports_host_discovery ? { target_source: collectType } : {}),
         },
         credential: buildCredentialPool(values.credentialPool, (item) => {
-          const credential: Record<string, any> = {};
-          if (item.credential_id) {
-            credential.credential_id = item.credential_id;
-          }
-          const username = trimFormString(item.username);
-          const password = trimFormString(item.password);
-          if (username !== undefined) {
-            credential.username = username;
-          }
-          if (password && password !== PASSWORD_PLACEHOLDER) {
-            credential.password = password;
-          }
+          const credential = loginFields(item);
           if (modelId === 'redis' || modelId === 'mongodb') {
             const serviceUsername = trimFormString(item.service_username);
             const servicePassword = trimFormString(item.service_password);
@@ -78,10 +73,7 @@ const HostTask: React.FC<CollectionTaskProps> = (props) => {
               credential.auth_source = trimFormString(item.auth_source) || '';
             }
           }
-          if (item.port !== undefined && item.port !== null && item.port !== '') {
-            credential.port = item.port;
-          }
-          return credential;
+          return { ...credential, ...optionalPort(item) };
         }),
       };
     },

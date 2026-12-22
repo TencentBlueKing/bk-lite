@@ -14,7 +14,13 @@ import {
   PASSWORD_PLACEHOLDER,
   validateNetworkConfigCommands,
 } from '@/app/cmdb/constants/professCollection';
-import { buildCredentialPool, normalizeCredentialPool, trimFormString } from '../hooks/formatTaskValues';
+import {
+  buildCredentialPool,
+  loginFields,
+  normalizeCredentialPool,
+  optionalPort,
+  trimFormString,
+} from '../hooks/formatTaskValues';
 import useAssetManageStore from '@/app/cmdb/store/useAssetManage';
 import { useCollectApi } from '@/app/cmdb/api';
 import { resolveCredentialHelp } from './credentialHelp';
@@ -27,6 +33,10 @@ const DEFAULT_BRAND_LABELS = [
   'F5',
   'Fortinet',
 ];
+
+function taskTransport(value?: string) {
+  return String(value || 'ssh').toLowerCase() === 'telnet' ? 'telnet' : 'ssh';
+}
 
 const NetworkConfigFileTask: React.FC<CollectionTaskProps> = (props) => {
   const { modelItem, editId } = props;
@@ -63,30 +73,13 @@ const NetworkConfigFileTask: React.FC<CollectionTaskProps> = (props) => {
         ...baseData,
         ip_range: '',
         instances: selectedData,
-        credential: buildCredentialPool(values.credentialPool, (item) => {
-          const credential: Record<string, any> = {};
-          const username = trimFormString(item.username);
-          const password = trimFormString(item.password);
-          const enablePassword = trimFormString(item.enable_password);
-          if (item.credential_id) {
-            credential.credential_id = item.credential_id;
-          }
-          if (username !== undefined) {
-            credential.username = username;
-          }
-          if (password && password !== PASSWORD_PLACEHOLDER) {
-            credential.password = password;
-          }
+        credential: buildCredentialPool(values.credentialPool, (item) => ({
+          ...loginFields(item),
           // 空串表示清空；编辑占位符交给后端保留原特权密码。
-          credential.enable_password = enablePassword ?? '';
-          if (item.port !== undefined && item.port !== null && item.port !== '') {
-            credential.port = item.port;
-          }
-          credential.transport_protocol = String(item.transport_protocol || 'ssh').toLowerCase() === 'telnet'
-            ? 'telnet'
-            : 'ssh';
-          return credential;
-        }),
+          enable_password: trimFormString(item.enable_password) ?? '',
+          ...optionalPort(item),
+          transport_protocol: taskTransport(item.transport_protocol),
+        })),
         params: {
           ...baseData.params,
           config_name: values.configName?.trim(),
@@ -111,9 +104,7 @@ const NetworkConfigFileTask: React.FC<CollectionTaskProps> = (props) => {
     ...NETWORK_CONFIG_FILE_FORM_INITIAL_VALUES,
     credentialPool: normalizeCredentialPool(values.credential).map((item) => ({
       ...item,
-      transport_protocol: String(item.transport_protocol || 'ssh').toLowerCase() === 'telnet'
-        ? 'telnet'
-        : 'ssh',
+      transport_protocol: taskTransport(item.transport_protocol),
       password: isCopy ? '' : PASSWORD_PLACEHOLDER,
       enable_password: isCopy || !item.enable_password ? '' : PASSWORD_PLACEHOLDER,
     })),

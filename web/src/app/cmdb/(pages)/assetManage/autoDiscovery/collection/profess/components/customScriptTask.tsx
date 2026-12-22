@@ -10,7 +10,7 @@ import {
   HOST_FORM_INITIAL_VALUES,
   PASSWORD_PLACEHOLDER,
 } from '@/app/cmdb/constants/professCollection';
-import { buildCredentialPool, normalizeCredentialPool, trimFormString } from '../hooks/formatTaskValues';
+import { buildCredentialPool, normalizeCredentialPool, sshCredential } from '../hooks/formatTaskValues';
 import useAssetManageStore from '@/app/cmdb/store/useAssetManage';
 import CredentialPoolEditor from './credentialPoolEditor';
 import { buildPCCredentialHelp, resolveCredentialHelp } from './credentialHelp';
@@ -44,24 +44,7 @@ const CustomScriptTask: React.FC<CollectionTaskProps> = (props) => {
       return {
         ...baseData,
         ...instanceData,
-        credential: buildCredentialPool(values.credentialPool, (item) => {
-          const credential: Record<string, any> = {};
-          if (item.credential_id) {
-            credential.credential_id = item.credential_id;
-          }
-          const username = trimFormString(item.username);
-          const password = trimFormString(item.password);
-          if (username !== undefined) {
-            credential.username = username;
-          }
-          if (password && password !== PASSWORD_PLACEHOLDER) {
-            credential.password = password;
-          }
-          if (item.port !== undefined && item.port !== null && item.port !== '') {
-            credential.port = item.port;
-          }
-          return credential;
-        }),
+        credential: buildCredentialPool(values.credentialPool, sshCredential),
         params: {
           ...baseData.params,
           os_type: modelItem.os_type,

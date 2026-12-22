@@ -10,10 +10,6 @@ interface FormatTaskValuesOptions {
   formatCycleValue: (values: any) => any;
 }
 
-interface CredentialConfig {
-  [key: string]: string | ((value: any) => any);
-}
-
 export const trimFormString = (value: any) =>
   typeof value === 'string' ? value.trim() : value;
 
@@ -57,37 +53,25 @@ export const formatTaskValues = ({
   };
 };
 
-/**
- * 构建凭据对象，自动处理密码占位符
- * @param credentialMap 凭据字段映射，key为目标字段名，value为源字段名或处理函数
- * @param values 表单值
- * @returns 处理后的凭据对象
- */
-export const buildCredential = (
-  credentialMap: CredentialConfig,
-  values: any
-): Record<string, any> => {
-  const credential: Record<string, any> = {};
+export function loginFields(
+  item: CredentialPoolItem,
+  userField: 'username' | 'user' = 'username',
+): CredentialPoolItem {
+  const username = trimFormString(userField === 'user' ? item.user || item.username : item.username);
+  const password = trimFormString(item.password);
+  return {
+    ...(username !== undefined ? { [userField]: username } : {}),
+    ...(password && password !== PASSWORD_PLACEHOLDER ? { password } : {}),
+  };
+}
 
-  Object.entries(credentialMap).forEach(([targetKey, sourceConfig]) => {
-    if (typeof sourceConfig === 'function') {
-      const result = trimFormString(sourceConfig(values));
-      if (result !== undefined) {
-        credential[targetKey] = result;
-      }
-    } else {
-      const value = trimFormString(values[sourceConfig]);
+export function optionalPort({ port }: CredentialPoolItem) {
+  return port != null && port !== '' ? { port } : {};
+}
 
-      if (value && value !== PASSWORD_PLACEHOLDER) {
-        credential[targetKey] = value;
-      } else if (value !== PASSWORD_PLACEHOLDER && value !== undefined) {
-        credential[targetKey] = value;
-      }
-    }
-  });
-
-  return credential;
-};
+export function sshCredential(item: CredentialPoolItem): CredentialPoolItem {
+  return { ...loginFields(item), ...optionalPort(item) };
+}
 
 export const normalizeCredentialPool = (
   rawCredential: CredentialPoolItem | CredentialPoolItem[] | null | undefined
@@ -146,20 +130,9 @@ export const buildCredentialPool = (
           delete normalized[key];
         }
       });
-      if (normalized.password === PASSWORD_PLACEHOLDER) {
-        delete normalized.password;
-      }
-      if (normalized.service_password === PASSWORD_PLACEHOLDER) {
-        delete normalized.service_password;
-      }
-      if (normalized.community === PASSWORD_PLACEHOLDER) {
-        delete normalized.community;
-      }
-      if (normalized.authkey === PASSWORD_PLACEHOLDER) {
-        delete normalized.authkey;
-      }
-      if (normalized.privkey === PASSWORD_PLACEHOLDER) {
-        delete normalized.privkey;
+      // enable_password 的占位符由后端识别，不能在这里移除。
+      for (const key of ['password', 'service_password', 'community', 'authkey', 'privkey']) {
+        if (normalized[key] === PASSWORD_PLACEHOLDER) delete normalized[key];
       }
       return normalized;
     })
