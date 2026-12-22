@@ -556,3 +556,17 @@ def test_public_topology_uses_inst_uuid_and_hides_instances_without_one(k8s_grap
     assert any(node["id"] == k8s_graph[20]["inst_uuid"] for node in layer["nodes"])
     assert str(missing["_id"]) not in _public_endpoints(layer)
     assert missing["name"] not in {node["name"] for node in layer["nodes"]}
+
+
+@pytest.mark.unit
+def test_workload_pods_filter_hidden_nodes_and_keep_unmatched_nodes_separate(k8s_graph):
+    k8s_graph[31]["node"] = "not-in-cluster"
+    permissions = {"k8s_node": {"visible_ids": [41]}}
+    result = K8sResourceOverviewService.get_workload_pods(1, 20, permission_maps=permissions)
+
+    assert _inst_uuid(40) not in str(result)
+    assert "node-a" not in str(result)
+    assert [node["id"] for node in result["nodes"] if node["model_id"] == "virtual"] == [
+        "virtual:node-forbidden",
+        "virtual:node-unmatched",
+    ]
