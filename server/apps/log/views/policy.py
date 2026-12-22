@@ -362,15 +362,7 @@ class PolicyViewSet(viewsets.ModelViewSet):
         response = super().create(request, *args, **kwargs)
         policy_id = response.data["id"]
 
-        # 创建组织关联
-        PolicyOrganization.objects.bulk_create(
-            [PolicyOrganization(policy_id=policy_id, organization=org_id) for org_id in organizations],
-            ignore_conflicts=True,
-        )
-
-        schedule = request.data.get("schedule")
-        if schedule:
-            self.update_or_create_task(policy_id, schedule)
+        self._save_policy_relations(request, policy_id, organizations, replace=False)
 
         # 新对象可能只绑定到当前用户可分配、但不属于 current_team 读取范围的组织。
         # 创建响应直接使用本事务内主键回取，序列化时仍按 current_team 投影组织。
@@ -386,39 +378,10 @@ class PolicyViewSet(viewsets.ModelViewSet):
         )
         return self._refresh_response_data(response, instance)
 
-    @transaction.atomic
-    def update(self, request, *args, **kwargs):
-        instance = self.get_object()
-        error_response = self._authorize_policy(request, instance)
-        if error_response:
-            return error_response
-
-        # 补充更新人
-        request.data["updated_by"] = request.user.username
-
-        # 提取organizations数据，不传给serializer
-        # 注意：只有当请求中明确包含organizations时才进行更新
-        organizations = None
-        if "organizations" in request.data:
-            organizations, error_response = self._validate_organizations_payload(request.data.pop("organizations", []))
-            if error_response:
-                return error_response
-
-        effective_collect_type_id = request.data.get("collect_type", instance.collect_type_id)
+    def _save_policy_relations(self, request, policy_id, organizations, *, replace):
         if organizations is not None:
-            error_response = self._authorize_target_organizations(request, organizations, effective_collect_type_id)
-            if error_response:
-                return error_response
-            self._pending_policy_organizations = organizations
-
-        response = super().update(request, *args, **kwargs)
-        policy_id = kwargs["pk"]
-
-        # 只有当明确传递了organizations参数时才更新组织关联
-        if organizations is not None:
-            # 清除旧的组织关联
-            PolicyOrganization.objects.filter(policy_id=policy_id).delete()
-            # 添加新的组织关联
+            if replace:
+                PolicyOrganization.objects.filter(policy_id=policy_id).delete()
             PolicyOrganization.objects.bulk_create(
                 [PolicyOrganization(policy_id=policy_id, organization=org_id) for org_id in organizations],
                 ignore_conflicts=True,
@@ -428,6 +391,35 @@ class PolicyViewSet(viewsets.ModelViewSet):
         if schedule:
             self.update_or_create_task(policy_id, schedule)
 
+    def _prepare_policy_update(self, request, instance):
+        error_response = self._authorize_policy(request, instance)
+        if error_response:
+            return None, error_response
+
+        request.data["updated_by"] = request.user.username
+        # 未传 organizations 时保留原绑定，显式传入则先校验可分配范围。
+        if "organizations" not in request.data:
+            return None, None
+
+        organizations, error_response = self._validate_organizations_payload(request.data.pop("organizations"))
+        if error_response:
+            return None, error_response
+        collect_type_id = request.data.get("collect_type", instance.collect_type_id)
+        error_response = self._authorize_target_organizations(request, organizations, collect_type_id)
+        if error_response:
+            return None, error_response
+        self._pending_policy_organizations = organizations
+        return organizations, None
+
+    @transaction.atomic
+    def update(self, request, *args, **kwargs):
+        instance = self.get_object()
+        organizations, error_response = self._prepare_policy_update(request, instance)
+        if error_response:
+            return error_response
+
+        response = super().update(request, *args, **kwargs)
+        self._save_policy_relations(request, kwargs["pk"], organizations, replace=True)
         instance.refresh_from_db()
         log_log(
             request,
@@ -443,45 +435,13 @@ class PolicyViewSet(viewsets.ModelViewSet):
     @transaction.atomic
     def partial_update(self, request, *args, **kwargs):
         instance = self.get_object()
-        error_response = self._authorize_policy(request, instance)
+        organizations, error_response = self._prepare_policy_update(request, instance)
         if error_response:
             return error_response
 
-        # 补充更新人
-        request.data["updated_by"] = request.user.username
-
-        # 提取organizations数据，不传给serializer
-        # 注意：只有当请求中明确包含organizations时才进行更新
-        organizations = None
-        if "organizations" in request.data:
-            organizations, error_response = self._validate_organizations_payload(request.data.pop("organizations"))
-            if error_response:
-                return error_response
-
-        effective_collect_type_id = request.data.get("collect_type", instance.collect_type_id)
-        if organizations is not None:
-            error_response = self._authorize_target_organizations(request, organizations, effective_collect_type_id)
-            if error_response:
-                return error_response
-            self._pending_policy_organizations = organizations
-
+        # DRF 会再调用 update，由内层记录审计，外层保留 PATCH 提交的组织绑定。
         response = super().partial_update(request, *args, **kwargs)
-        policy_id = kwargs["pk"]
-
-        # 只有当明确传递了organizations参数时才更新组织关联
-        if organizations is not None:
-            # 清除旧的组织关联
-            PolicyOrganization.objects.filter(policy_id=policy_id).delete()
-            # 添加新的组织关联
-            PolicyOrganization.objects.bulk_create(
-                [PolicyOrganization(policy_id=policy_id, organization=org_id) for org_id in organizations],
-                ignore_conflicts=True,
-            )
-
-        schedule = request.data.get("schedule")
-        if schedule:
-            self.update_or_create_task(policy_id, schedule)
-
+        self._save_policy_relations(request, kwargs["pk"], organizations, replace=True)
         instance.refresh_from_db()
         return self._refresh_response_data(response, instance)
 
@@ -791,30 +751,13 @@ class AlertViewSet(viewsets.ModelViewSet):
 
     @action(methods=["post"], detail=True, url_path="assign")
     def assign(self, request, pk=None):
-        alert = self.get_object()
-        auth_error = self._authorize_alert_operate(request, alert)
-        if auth_error:
-            return auth_error
-        serializer = AssignHandlersSerializer(data=request.data, context={"request": request})
-        serializer.is_valid(raise_exception=True)
-        operable_qs = get_visible_log_alert_queryset(request, require_operate=True)
-        try:
-            updated = assign_alert(
-                alert,
-                handlers=serializer.validated_data["handlers"],
-                actor=request.user,
-                operable_qs=operable_qs,
-            )
-        except AlertHandlerForbidden as exc:
-            return WebUtils.response_403(str(exc))
-        except AlertHandlerInvalid as exc:
-            return WebUtils.response_error(str(exc), status_code=400)
-        except AlertHandlerConflict as exc:
-            return WebUtils.response_error(str(exc), status_code=409)
-        return WebUtils.response_success(self.get_serializer(updated).data)
+        return self._assign_handlers(request, assign_alert)
 
     @action(methods=["post"], detail=True, url_path="reassign")
     def reassign(self, request, pk=None):
+        return self._assign_handlers(request, reassign_alert)
+
+    def _assign_handlers(self, request, assign):
         alert = self.get_object()
         auth_error = self._authorize_alert_operate(request, alert)
         if auth_error:
@@ -823,7 +766,7 @@ class AlertViewSet(viewsets.ModelViewSet):
         serializer.is_valid(raise_exception=True)
         operable_qs = get_visible_log_alert_queryset(request, require_operate=True)
         try:
-            updated = reassign_alert(
+            updated = assign(
                 alert,
                 handlers=serializer.validated_data["handlers"],
                 actor=request.user,
