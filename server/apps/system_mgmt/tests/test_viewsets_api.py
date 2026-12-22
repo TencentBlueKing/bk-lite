@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pytest
 from rest_framework.test import APIClient
 
-from apps.system_mgmt.models import CustomMenuGroup, ErrorLog, GroupDataRule, LoginModule, OperationLog
+from apps.system_mgmt.models import CustomMenuGroup, ErrorLog, Group, GroupDataRule, LoginModule, OperationLog
 
 pytestmark = pytest.mark.django_db
 
@@ -384,8 +384,15 @@ def test_login_module_sync_data():
 # ---------------------------------------------------------------------------
 # operation_log (GroupFilterMixin -> needs current_team cookie)
 # ---------------------------------------------------------------------------
-def test_operation_log_list(super_client):
-    resp = super_client.get(f"{V}/operation_log/")
+@pytest.fixture
+def log_client(super_client):
+    group = Group.objects.create(name="日志查询组织", parent_id=0)
+    super_client.cookies["current_team"] = str(group.id)
+    return super_client
+
+
+def test_operation_log_list(log_client):
+    resp = log_client.get(f"{V}/operation_log/")
     assert resp.status_code == 200
 
 
@@ -395,8 +402,8 @@ def test_operation_log_retrieve_disabled(super_client):
     assert resp.status_code == 405
 
 
-def test_operation_log_export_excel(super_client):
-    resp = super_client.post(f"{V}/operation_log/export_excel/", {"selected_ids": []}, format="json")
+def test_operation_log_export_excel(log_client):
+    resp = log_client.post(f"{V}/operation_log/export_excel/", {"selected_ids": []}, format="json")
     assert resp.status_code == 200
     assert "spreadsheetml" in resp["Content-Type"]
 
@@ -404,8 +411,8 @@ def test_operation_log_export_excel(super_client):
 # ---------------------------------------------------------------------------
 # error_log
 # ---------------------------------------------------------------------------
-def test_error_log_list(super_client):
-    resp = super_client.get(f"{V}/error_log/")
+def test_error_log_list(log_client):
+    resp = log_client.get(f"{V}/error_log/")
     assert resp.status_code == 200
 
 
