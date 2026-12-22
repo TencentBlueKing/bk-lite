@@ -395,7 +395,7 @@ class CmdbMonitorTaskService:
         """本团队已配过监控对象映射的模型 id。
 
         这些模型即使没有内置一对一映射，也算「监控中心有对端对象」，
-        CMDB 列表页要保留联动入口（见 cmdb.constants.monitor_link 的可联动目录）。
+        CMDB 列表页要保留联动入口（见 module_link.monitor_catalog 的可联动目录）。
         """
         if team is None:
             return set()

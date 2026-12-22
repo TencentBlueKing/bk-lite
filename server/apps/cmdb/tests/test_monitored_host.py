@@ -3,8 +3,8 @@ import logging
 
 from apps.cmdb.services.host_zombie_whitelist import HOST_ZOMBIE_WHITELIST_ATTR, ensure_host_zombie_whitelist_attr
 from apps.cmdb.services.model import ModelManage
-from apps.cmdb.services.monitored_host import build_monitored_host_row, normalize_zombie_whitelist
 from apps.core.exceptions.base_app_exception import BaseAppException
+from apps.module_link.monitored_host import build_monitored_host_row, normalize_zombie_whitelist
 
 
 def test_drop_host_without_monitor_id():

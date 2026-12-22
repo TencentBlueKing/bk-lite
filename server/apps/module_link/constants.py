@@ -1,7 +1,10 @@
 from datetime import timedelta
 
-from apps.cmdb.constants.monitor_link import builtin_model_id  # noqa: F401  胶水服务与测试从本模块再导出
-from apps.cmdb.constants.monitor_link import CMDB_MODEL_TO_MONITOR_OBJECT, CMDB_MONITOR_SYNC_MODEL_IDS
+from apps.module_link.monitor_catalog import (
+    CMDB_MODEL_TO_MONITOR_OBJECT,
+    CMDB_MONITOR_SYNC_MODEL_IDS,
+    builtin_model_id,  # noqa: F401  胶水服务与测试从本模块再导出
+)
 
 BATCH_LIMIT = 100
 RETAIN_DAYS = 7

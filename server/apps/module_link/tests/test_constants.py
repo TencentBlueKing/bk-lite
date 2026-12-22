@@ -1,5 +1,5 @@
-from apps.cmdb.constants.monitor_link import CMDB_MODEL_TO_MONITOR_OBJECT
 from apps.module_link.constants import builtin_model_id, builtin_object_name, is_builtin_mapped_model, is_platform_tree_model
+from apps.module_link.monitor_catalog import CMDB_MODEL_TO_MONITOR_OBJECT
 
 
 def test_platform_tree_models_are_skipped():

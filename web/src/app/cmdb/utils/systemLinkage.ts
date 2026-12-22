@@ -13,7 +13,7 @@ export {
 
 /**
  * 监控中心确有对端对象的 CMDB 模型（可联动目录）。
- * 与后端 `apps/cmdb/constants/monitor_link.py::CMDB_MODEL_WITH_MONITOR_OBJECT` 一一对应，
+ * 与后端 `apps/module_link/monitor_catalog.py::CMDB_MODEL_WITH_MONITOR_OBJECT` 一一对应，
  * 改一处必须同步另一处。
  */
 export const MONITOR_LINKABLE_MODEL_IDS = new Set([

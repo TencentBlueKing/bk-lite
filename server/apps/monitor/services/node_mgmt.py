@@ -798,7 +798,7 @@ class InstanceConfigService:
 
     @staticmethod
     def _backfill_cmdb_monitor_ids(instances, actor_context=None):
-        """接入带 cmdb_id 的实例后，把监控实例 ID 回写到 CMDB。胶水模块未装入时跳过。"""
+        """接入带 cmdb_id 的实例后，把监控实例 ID 回写到 CMDB。未同时安装 CMDB 与联动模块时跳过。"""
         pairs = []
         for instance in instances or []:
             cmdb_id = str(instance.get("cmdb_id") or "").strip()
@@ -809,7 +809,7 @@ class InstanceConfigService:
             return
         from django.apps import apps as django_apps
 
-        if not django_apps.is_installed("apps.module_link"):
+        if not django_apps.is_installed("apps.module_link") or not django_apps.is_installed("apps.cmdb"):
             return
         from apps.module_link.services.backfill import backfill_monitor_ids
 

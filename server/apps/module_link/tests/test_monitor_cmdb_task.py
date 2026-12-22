@@ -5,10 +5,10 @@ from types import SimpleNamespace
 import pytest
 from django.utils import timezone
 
-from apps.cmdb.constants.monitor_link import CMDB_MODEL_TO_MONITOR_OBJECT
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.module_link.constants import BATCH_LIMIT, ITEM_NOT_FOUND, STATUS_CANCELLED
 from apps.module_link.models import MonitorCmdbTask, MonitorCmdbTaskItem
+from apps.module_link.monitor_catalog import CMDB_MODEL_TO_MONITOR_OBJECT
 from apps.module_link.services.monitor_cmdb import MonitorCmdbTaskService, serialize_task
 from apps.monitor.models import MonitorInstance, MonitorInstanceOrganization, MonitorObject
 from apps.monitor.services.module_push import MonitorToCmdbPushService

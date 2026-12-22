@@ -15,7 +15,6 @@ from apps.cmdb.constants.constants import (
     VIEW,
 )
 from apps.cmdb.constants.field_constraints import TAG_ATTR_ID, TAG_MODE_FREE
-from apps.cmdb.constants.monitor_link import CMDB_MONITOR_SYNC_MODEL_IDS
 from apps.cmdb.display_field import DisplayFieldHandler
 from apps.cmdb.display_field.constants import (
     DISPLAY_FIELD_TYPES,
@@ -70,6 +69,7 @@ from apps.cmdb.validators.field_validator import (
 )
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import cmdb_logger as logger
+from apps.module_link.monitor_catalog import CMDB_MONITOR_SYNC_MODEL_IDS
 
 
 class InstanceBatchError(BaseAppException):

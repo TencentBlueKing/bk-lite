@@ -4,8 +4,8 @@ from typing import Dict, List
 from uuid import UUID
 
 from apps.alerts.enrichment.providers.base import EnrichmentProvider, FetchBatchResult, register_provider
-from apps.cmdb.constants.monitor_link import CMDB_MODEL_TO_MONITOR_OBJECT
 from apps.core.logger import alert_logger as logger
+from apps.module_link.monitor_catalog import MONITOR_OBJECT_TO_CMDB_MODEL
 from apps.rpc.cmdb import CMDB
 
 try:
@@ -17,7 +17,6 @@ except Exception:  # pragma: no cover
 
 
 # 事件 resource_type 是监控对象名（Host、Postgres），查询要用 CMDB 模型 ID（host、postgresql）。
-_MONITOR_OBJECT_TO_CMDB_MODEL = {name: model_id for model_id, name in CMDB_MODEL_TO_MONITOR_OBJECT.items()}
 _CONTEXT_MODEL_ID = {"application": "application", "system": "system"}
 _CONTEXT_SCOPE_PREFIX = {"application": "application.", "system": "system."}
 _CONTEXT_SCOPE_UUID = {"application": "root_uuid", "system": "system_uuid"}
@@ -25,7 +24,7 @@ _CONTEXT_SCOPE_UUID = {"application": "root_uuid", "system": "system_uuid"}
 
 def _resolve_cmdb_model_id(value) -> str:
     text = str(value or "").strip()
-    return _MONITOR_OBJECT_TO_CMDB_MODEL.get(text, text)
+    return MONITOR_OBJECT_TO_CMDB_MODEL.get(text, text)
 
 
 def _index_lookup_keys(keys):

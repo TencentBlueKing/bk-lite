@@ -5,7 +5,6 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from apps.cmdb.constants.monitor_link import CMDB_MONITOR_SYNC_MODEL_IDS
 from apps.cmdb.services.instance import InstanceManage
 from apps.cmdb.services.instance_identity import cmdb_link_identity, optional_inst_uuid
 from apps.core.logger import cmdb_logger as logger
@@ -17,6 +16,7 @@ from apps.core.module_push_contract import (
     ingest_auth_kwargs,
 )
 from apps.core.utils.current_team_scope import build_request_push_actor_scope
+from apps.module_link.monitor_catalog import CMDB_MONITOR_SYNC_MODEL_IDS
 from apps.rpc.monitor import Monitor
 from apps.rpc.node_mgmt import NodeMgmt
 

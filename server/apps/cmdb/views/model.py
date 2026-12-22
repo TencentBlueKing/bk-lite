@@ -2,7 +2,6 @@ from rest_framework import status, viewsets
 from rest_framework.decorators import action
 
 from apps.cmdb.constants.constants import ASSOCIATION_TYPE, OPERATE, OPERATOR_MODEL, PERMISSION_MODEL, VIEW
-from apps.cmdb.constants.monitor_link import CMDB_MODEL_HAS_MONITOR_OBJECT
 from apps.cmdb.language.service import SettingLanguage
 from apps.cmdb.model_ops.extensions import is_file_attr_type
 from apps.cmdb.models import DELETE_INST, UPDATE_INST, FieldGroup
@@ -19,6 +18,7 @@ from apps.core.decorators.api_permission import HasPermission
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import cmdb_logger as logger
 from apps.core.utils.web_utils import WebUtils
+from apps.module_link.monitor_catalog import CMDB_MODEL_HAS_MONITOR_OBJECT
 
 MODEL_ATTR_LIST_BATCH_LIMIT = 50
 

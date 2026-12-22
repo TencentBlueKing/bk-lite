@@ -15,10 +15,6 @@ from django.utils import timezone
 from rest_framework import serializers
 
 import nats_client
-from apps.cmdb.services.application_system import query_association_edges
-from apps.cmdb.services.asset_overview_query import list_model_association_options
-from apps.cmdb.services.instance import InstanceManage
-from apps.cmdb.services.monitored_host import normalize_zombie_whitelist
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import monitor_logger as monitor_logger
 from apps.core.logger import nats_logger as logger
@@ -34,6 +30,7 @@ from apps.core.utils.permission_utils import (
     permission_filter,
 )
 from apps.core.utils.time_util import format_rfc3339_utc, parse_rfc3339_range_utc, rfc3339_to_timestamp
+from apps.module_link.monitored_host import normalize_zombie_whitelist
 from apps.monitor.constants.language import LanguageConstants
 from apps.monitor.constants.permission import PermissionConstants
 from apps.monitor.models import (
@@ -67,9 +64,6 @@ from apps.monitor.services.authorized_metric_query import AuthorizedMetricQueryE
 from apps.monitor.services.cmdb_relation_alerts import (
     RELATION_ALERT_VIEWS,
     build_relation_alert_view,
-    collect_peer_uuids,
-    compose_path_peers,
-    edges_from_peers,
     empty_relation_alert_payload,
     normalize_model_asst_ids,
     normalize_relation_alert_limit,
@@ -2436,7 +2430,6 @@ def get_host_metric_range(*args, **kwargs):
 
 
 _HOST_FLEET_SCOPE = "all_authorized"
-_RELATION_ALERT_PAGE_SIZE = 5000
 
 
 def _host_snapshot_time_range(kwargs):
@@ -2582,76 +2575,6 @@ def _alert_counts_by_cmdb_id(authorized_instances: dict, scope_ids, accessible_p
     return by_cmdb
 
 
-def _matching_relation(language: str, model_id: str, model_asst_id: str, peer_model_id: str):
-    options = list_model_association_options(language, model_id)
-    match = next((item for item in options if str(item.get("model_asst_id") or "") == model_asst_id), None)
-    if match is None:
-        return None, "模型关联不存在，或没有连接到该模型"
-    src_model_id = str(match.get("src_model_id") or "")
-    dst_model_id = str(match.get("dst_model_id") or "")
-    peer = dst_model_id if src_model_id == model_id else src_model_id
-    if peer != peer_model_id:
-        return None, "模型关联的对端不是指定模型"
-    return match, ""
-
-
-def _peer_model_of_association(match: dict, current_model_id: str) -> str:
-    src_model_id = str(match.get("src_model_id") or "")
-    dst_model_id = str(match.get("dst_model_id") or "")
-    if src_model_id == current_model_id:
-        return dst_model_id
-    if dst_model_id == current_model_id:
-        return src_model_id
-    return ""
-
-
-def _resolve_association_path(language: str, source_model_id: str, association_ids: list[str], peer_model_id: str):
-    """校验关联路径，并从关联定义推断中间模型。单跳错误信息与原来一致。"""
-    if len(association_ids) == 1:
-        _match, association_error = _matching_relation(language, source_model_id, association_ids[0], peer_model_id)
-        if association_error:
-            return None, association_error
-        return [(association_ids[0], peer_model_id)], ""
-
-    current_model_id = source_model_id
-    hops: list[tuple[str, str]] = []
-    for index, association_id in enumerate(association_ids):
-        options = list_model_association_options(language, current_model_id)
-        match = next((item for item in options if str(item.get("model_asst_id") or "") == association_id), None)
-        if match is None:
-            return None, f"关联路径第 {index + 1} 跳不存在，或没有连接到上一跳模型"
-        next_model_id = _peer_model_of_association(match, current_model_id)
-        if not next_model_id:
-            return None, f"关联路径第 {index + 1} 跳没有连接到上一跳模型"
-        hops.append((association_id, next_model_id))
-        current_model_id = next_model_id
-    if current_model_id != peer_model_id:
-        return None, "关联路径的最终对端不是指定模型"
-    return hops, ""
-
-
-def _list_relation_source_instances(source_model_id, permission_map):
-    """翻完 CMDB 实例页再汇总，避免超过单页上限时静默截断。"""
-    collected = []
-    page = 1
-    while True:
-        batch, count = InstanceManage.instance_list(
-            model_id=source_model_id,
-            params=[],
-            page=page,
-            page_size=_RELATION_ALERT_PAGE_SIZE,
-            order="inst_name",
-            permission_map=permission_map,
-        )
-        batch = list(batch or [])
-        collected.extend(batch)
-        total = int(count or 0)
-        if len(batch) < _RELATION_ALERT_PAGE_SIZE or len(collected) >= total:
-            break
-        page += 1
-    return collected
-
-
 @nats_client.register
 def get_cmdb_relation_alert_aggregation(
     model_id=None,
@@ -2686,9 +2609,9 @@ def get_cmdb_relation_alert_aggregation(
     except ValueError as exc:
         return {"result": False, "data": empty_relation_alert_payload(view_name), "message": str(exc)}
 
-    from apps.cmdb.nats.nats import _build_nats_permission_map, _resolve_nats_cmdb_language
+    from apps.module_link.services import cmdb_relations
 
-    permission_map = _build_nats_permission_map(user_info, model_id=source_model_id)
+    permission_map = cmdb_relations.permissions(user_info, model_id=source_model_id)
     if permission_map is None:
         return {
             "result": True,
@@ -2701,9 +2624,9 @@ def get_cmdb_relation_alert_aggregation(
     if scope_error:
         return scope_error
 
-    language = _resolve_nats_cmdb_language(actor_user_info)
+    language = cmdb_relations.language(actor_user_info)
     try:
-        hops, association_error = _resolve_association_path(
+        hops, association_error = cmdb_relations.resolve_path(
             language,
             source_model_id,
             association_ids,
@@ -2735,21 +2658,7 @@ def get_cmdb_relation_alert_aggregation(
         return policy_error
 
     try:
-        instances = _list_relation_source_instances(source_model_id, permission_map)
-        source_uuids = [str(item.get("inst_uuid") or "").strip() for item in instances or [] if isinstance(item, dict)]
-        source_ids = [item for item in source_uuids if item]
-        hop_edges = []
-        current_ids = source_ids
-        model_chain = [source_model_id]
-        for association_id, next_model in hops:
-            hop_edges.append(query_association_edges(association_id, current_ids))
-            model_chain.append(next_model)
-            current_ids = collect_peer_uuids(compose_path_peers(hop_edges, source_ids, model_chain))
-        edges = edges_from_peers(
-            compose_path_peers(hop_edges, source_ids, model_chain),
-            source_model_id,
-            peer_model,
-        )
+        instances, peers = cmdb_relations.load_peers(source_model_id, permission_map, hops)
     except Exception as exc:
         return _relation_alert_failure("instances", exc, view_name)
 
@@ -2760,10 +2669,8 @@ def get_cmdb_relation_alert_aggregation(
 
     data = build_relation_alert_view(
         entities=instances or [],
-        edges=edges,
+        peers_by_source=peers,
         alert_count_by_peer=alert_counts,
-        source_model_id=source_model_id,
-        peer_model_id=peer_model,
         view=view_name,
         limit=top_limit,
     )

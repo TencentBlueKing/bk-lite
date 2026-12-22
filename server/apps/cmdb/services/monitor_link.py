@@ -5,12 +5,12 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from apps.cmdb.constants.monitor_link import CMDB_MODEL_TO_MONITOR_OBJECT, CMDB_MONITOR_SYNC_MODEL_IDS
 from apps.cmdb.services.instance import InstanceManage, StaleMonitorBinding
 from apps.cmdb.services.instance_identity import cmdb_link_identity
 from apps.cmdb.services.module_push import MODULE_NAME, TARGET_MONITOR, CmdbToMonitorPushService
 from apps.core.logger import cmdb_logger as logger
 from apps.core.module_push_contract import EVENT_LIFECYCLE, causation_id_for, ingest_auth_kwargs
+from apps.module_link.monitor_catalog import CMDB_MODEL_TO_MONITOR_OBJECT, CMDB_MONITOR_SYNC_MODEL_IDS
 from apps.rpc.monitor import Monitor
 
 BATCH_PUSH_LIMIT = 100
