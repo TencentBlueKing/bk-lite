@@ -37,3 +37,32 @@ def test_body_candidate_uses_base_snapshot_before_live_page(mocker, rebuild, fro
     assert create.call_args.kwargs["conflict_key"].locked_current_version_id == expected
     assert create.call_args.kwargs["generation_id"] == 12
     assert page.current_version_id == 7
+
+
+@pytest.mark.django_db
+def test_material_update_keeps_progress_checkpoint_and_records_committed_action(wiki_factory):
+    from apps.opspilot.models import BuildRecord
+    from apps.opspilot.services.wiki.rebuild_service import rebuild_knowledge_base
+    from apps.opspilot.services.wiki.update_service import propose_update
+
+    kb = wiki_factory.bootstrapped_knowledge_base()
+    material = wiki_factory.ready_material(knowledge_base=kb)
+    # 创建真实的 AI 代次快照，手工页面的贡献者会冻结为 human。
+    initial = rebuild_knowledge_base(kb, generator=lambda _material: [{"title": "告警规则", "body": "原规则", "page_type": "concept"}])
+    (page_id,) = initial.affected_pages
+
+    def generate(_page, _material):
+        BuildRecord.objects.filter(knowledge_base=kb, trigger="material_update", status="running").update(checkpoint={"cursor": 3})
+        return "修订后的规则"
+
+    record = propose_update(material, generator=generate)
+    record.refresh_from_db()
+    assert record.status == "success"
+    assert record.checkpoint == {"cursor": 3}
+    assert record.affected_pages == [page_id]
+    assert record.counts["updated"] == 1
+    (action,) = record.inputs["source_trace"]["page_actions"]
+    assert action["action"] == "update"
+    assert action["page_id"] == page_id
+    assert action["material_id"] == material.pk
+    assert "locator" not in action

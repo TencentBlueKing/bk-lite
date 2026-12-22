@@ -478,24 +478,9 @@ def _stage_rebuild_candidate(
             existing[identity] = page
             generated_ai.add(staged.page_id)
             authoritative_ai_sources.add(staged.page_id)
-            count_key = {
-                "create": "new",
-                "restore": "restored",
-                "update": "updated",
-                "unchanged": "unchanged",
-            }[staged.action]
-            counts[count_key] += 1
+            counts[staged.build_count_key] += 1
             affected.append(staged.page_id)
-            action_item = {
-                "page_id": staged.page_id,
-                "page_version_id": staged.page_version_id,
-                "title": staged.title,
-                "action": staged.action,
-                "material_id": material.pk,
-                "locator": locator,
-                "directory_id": staged.directory_id,
-                "assignment_mode": staged.assignment_mode,
-            }
+            action_item = staged.as_material_action(material.pk, locator=locator)
             page_actions.append(action_item)
             material_trace["page_actions"].append(action_item)
             directory_item = assignment.as_build_trace()

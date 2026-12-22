@@ -36,13 +36,28 @@ def enrich_staged_pages(knowledge_base, context, build, *, page_ids, page_action
     )
 
 
+def material_overview_hook(source_trace, *, llm_model_id, budget, invoke_llm):
+    """构建和更新都在激活前生成概览，沿用本资料的预算和来源轨迹。"""
+
+    def enhance(candidate):
+        from apps.opspilot.services.wiki.generation_navigation_service import enhance_generation_overviews
+
+        source_trace["semantic_overview"] = enhance_generation_overviews(
+            candidate.pk, llm_model_id=llm_model_id, budget=budget, invoke_llm=invoke_llm
+        )
+
+    return enhance
+
+
 def save_published_build(locked_build, *, counts, affected_page_ids, skipped, budget_trace):
     """调用方已在发布事务中锁定记录并填写 inputs 和 maintenance。"""
     locked_build.counts = counts
     locked_build.affected_pages = list(dict.fromkeys(affected_page_ids))
-    locked_build.errors = list(skipped)
+    locked_build.errors = list(skipped or ())
     locked_build.budget_trace = budget_trace
-    locked_build.checkpoint = generation_skip_checkpoint(skipped)
+    # 资料更新没有 map 跳过记录，保留原检查点。构建和重建即使无跳过项也要清空旧检查点。
+    if skipped is not None:
+        locked_build.checkpoint = generation_skip_checkpoint(skipped)
     locked_build.stage = "done"
     locked_build.status = generation_publish_status(skipped)
     locked_build.progress = 100
@@ -54,7 +69,7 @@ def save_published_build(locked_build, *, counts, affected_page_ids, skipped, bu
             "maintenance",
             "errors",
             "budget_trace",
-            "checkpoint",
+            *(["checkpoint"] if skipped is not None else []),
             "stage",
             "status",
             "progress",

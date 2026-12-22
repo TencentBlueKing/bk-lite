@@ -30,7 +30,7 @@ from apps.opspilot.services.wiki.build_service import (
 from apps.opspilot.services.wiki.chat_material_service import is_chat_sourced_material
 from apps.opspilot.services.wiki.conflict_candidate_routing_service import route_material_conflicts
 from apps.opspilot.services.wiki.directory_assignment_service import resolve_generated_page_directory
-from apps.opspilot.services.wiki.generation_publication_service import enrich_staged_pages, save_published_build
+from apps.opspilot.services.wiki.generation_publication_service import enrich_staged_pages, material_overview_hook, save_published_build
 from apps.opspilot.services.wiki.material_build_queue_service import MaterialBuildCancelled
 from apps.opspilot.services.wiki.material_service import load_parsed_markdown
 from apps.opspilot.services.wiki.title_service import retitle_unrelated_page, title_identity_key
@@ -300,31 +300,13 @@ def build_material_with_generation(
                 },
                 okf_sources=[{"resource": material.name, "material_id": material.pk}],
             )
-            existing[title_identity_key(staged.title)] = KnowledgePage.objects.get(pk=staged.page_id)
-            count_key = {
-                "create": "new",
-                "restore": "restored",
-                "update": "updated",
-                "unchanged": "unchanged",
-            }[staged.action]
-            counts[count_key] += 1
+            saved_page = KnowledgePage.objects.get(pk=staged.page_id)
+            existing[title_identity_key(staged.title)] = saved_page
+            counts[staged.build_count_key] += 1
             affected.append(staged.page_id)
-            action_item = {
-                "page_id": staged.page_id,
-                "page_version_id": staged.page_version_id,
-                "title": staged.title,
-                "action": staged.action,
-                "material_id": material.pk,
-                "locator": locator,
-                "directory_id": staged.directory_id,
-                "assignment_mode": staged.assignment_mode,
-            }
+            action_item = staged.as_material_action(material.pk, locator=locator)
             page_actions.append(action_item)
-            trace_item = _page_action_trace(
-                KnowledgePage.objects.get(pk=staged.page_id),
-                count_key if count_key != "restored" else "updated",
-                locator,
-            )
+            trace_item = _page_action_trace(saved_page, staged.action, locator)
             trace_item.update(action_item)
             source_trace["page_actions"].append(trace_item)
             pending_material_ids_by_page.setdefault(staged.page_id, set()).add(material.pk)
@@ -362,17 +344,6 @@ def build_material_with_generation(
         )
 
         published_build = None
-
-        def pre_activation_hook(candidate):
-            from apps.opspilot.services.wiki.generation_navigation_service import enhance_generation_overviews
-
-            result = enhance_generation_overviews(
-                candidate.pk,
-                llm_model_id=llm_model_id,
-                budget=budget,
-                invoke_llm=_invoke_llm,
-            )
-            source_trace["semantic_overview"] = result
 
         def activation_hook(_candidate, locked_kb, relation_result):
             nonlocal published_build
@@ -428,7 +399,7 @@ def build_material_with_generation(
             directory_trace=directory_trace,
             pending_material_ids_by_page=pending_material_ids_by_page,
             evidence_records=evidence_records,
-            pre_activation_hook=pre_activation_hook,
+            pre_activation_hook=material_overview_hook(source_trace, llm_model_id=llm_model_id, budget=budget, invoke_llm=_invoke_llm),
             activation_hook=activation_hook,
         )
         _log_material_build_token_usage(

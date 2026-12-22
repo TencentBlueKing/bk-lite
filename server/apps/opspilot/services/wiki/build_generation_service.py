@@ -53,6 +53,22 @@ class StagedPageResult:
     directory_id: int
     assignment_mode: str
 
+    @property
+    def build_count_key(self) -> str:
+        return {"create": "new", "restore": "restored", "update": "updated", "unchanged": "unchanged"}[self.action]
+
+    def as_material_action(self, material_id, *, locator=None):
+        return {
+            "page_id": self.page_id,
+            "page_version_id": self.page_version_id,
+            "title": self.title,
+            "action": self.action,
+            "material_id": material_id,
+            **({"locator": locator} if locator is not None else {}),
+            "directory_id": self.directory_id,
+            "assignment_mode": self.assignment_mode,
+        }
+
 
 def material_fingerprint(material):
     current_version = getattr(material, "current_version", None)

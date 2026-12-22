@@ -274,7 +274,7 @@ def _propose_update_generation(
     )
     from apps.opspilot.services.wiki.build_service import _invoke_llm
     from apps.opspilot.services.wiki.directory_assignment_service import resolve_page_directory
-    from apps.opspilot.services.wiki.generation_publication_service import enrich_staged_pages
+    from apps.opspilot.services.wiki.generation_publication_service import enrich_staged_pages, material_overview_hook, save_published_build
 
     kb = WikiKnowledgeBase.objects.select_related("active_structure_revision").get(pk=material.knowledge_base_id)
     material = Material.objects.select_related("current_version", "knowledge_base").get(pk=material.pk, knowledge_base=kb)
@@ -380,15 +380,7 @@ def _propose_update_generation(
                 enrichment_page_ids.add(staged.page_id)
                 action = "updated" if staged.action == "update" else "unchanged"
                 counts[action] += 1
-                action_item = {
-                    "page_id": staged.page_id,
-                    "page_version_id": staged.page_version_id,
-                    "title": staged.title,
-                    "action": staged.action,
-                    "material_id": material.pk,
-                    "directory_id": staged.directory_id,
-                    "assignment_mode": staged.assignment_mode,
-                }
+                action_item = staged.as_material_action(material.pk)
                 directory_item = assignment.as_build_trace()
                 directory_item.update(
                     {
@@ -486,8 +478,6 @@ def _propose_update_generation(
                     retryable=True,
                     details={"material_id": material.pk},
                 )
-            locked_build.counts = counts
-            locked_build.affected_pages = list(dict.fromkeys(affected))
             locked_build.inputs = {
                 **(locked_build.inputs or {}),
                 "source_trace": source_trace,
@@ -497,39 +487,10 @@ def _propose_update_generation(
                 **(locked_build.maintenance or {}),
                 "generation_relations": relation_result,
             }
-            locked_build.budget_trace = budget.trace()
-            locked_build.errors = []
-            locked_build.stage = "done"
-            locked_build.status = "success"
-            locked_build.progress = 100
-            locked_build.save(
-                update_fields=[
-                    "counts",
-                    "affected_pages",
-                    "inputs",
-                    "maintenance",
-                    "budget_trace",
-                    "errors",
-                    "stage",
-                    "status",
-                    "progress",
-                    "updated_at",
-                ]
-            )
+            save_published_build(locked_build, counts=counts, affected_page_ids=affected, skipped=None, budget_trace=budget.trace())
             locked_material.status = "built"
             locked_material.save(update_fields=["status", "updated_at"])
             published_build = locked_build
-
-        def pre_activation_hook(candidate):
-            from apps.opspilot.services.wiki.generation_navigation_service import enhance_generation_overviews
-
-            result = enhance_generation_overviews(
-                candidate.pk,
-                llm_model_id=llm_model_id,
-                budget=budget,
-                invoke_llm=_invoke_llm,
-            )
-            source_trace["semantic_overview"] = result
 
         finalize_build_generation(
             context,
@@ -538,7 +499,7 @@ def _propose_update_generation(
             directory_trace=directory_trace,
             pending_material_ids_by_page=pending_material_ids_by_page,
             evidence_records=evidence_records,
-            pre_activation_hook=pre_activation_hook,
+            pre_activation_hook=material_overview_hook(source_trace, llm_model_id=llm_model_id, budget=budget, invoke_llm=_invoke_llm),
             activation_hook=activation_hook,
         )
         return published_build or build
