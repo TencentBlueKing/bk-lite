@@ -13,8 +13,8 @@ from apps.opspilot.services.wiki.build_generation_service import (
     finalize_build_generation,
     freeze_source_fingerprints,
     generation_identity,
-    material_fingerprint,
     stage_ai_page,
+    stage_body_candidate,
     validate_frozen_generation_identity,
 )
 from apps.opspilot.services.wiki.build_service import (
@@ -22,13 +22,11 @@ from apps.opspilot.services.wiki.build_service import (
     _source_chunk_trace,
 )
 from apps.opspilot.services.wiki.candidate_adapter_contract import (
-    CandidateParticipant,
     DjangoKnowledgeCandidateAdapter,
-    body_conflict_key,
     identity_conflict_key,
 )
-from apps.opspilot.services.wiki.decision_service import build_participants_from_page_evidence, compute_schema_fingerprint
-from apps.opspilot.services.wiki.directory_assignment_service import resolve_page_directory
+from apps.opspilot.services.wiki.decision_service import compute_schema_fingerprint
+from apps.opspilot.services.wiki.directory_assignment_service import resolve_generated_page_directory
 from apps.opspilot.services.wiki.generation_publication_service import enrich_staged_pages, save_published_build
 from apps.opspilot.services.wiki.generation_service import GENERATION_PAGE_ACTIONS_KEY, put_generation_member, remove_generation_member
 from apps.opspilot.services.wiki.title_service import title_identity_key
@@ -171,88 +169,6 @@ def _member_display(member, page):
         "created_at": display.get("created_at"),
         "updated_at": display.get("updated_at"),
     }
-
-
-def _confidence(page_data):
-    value = page_data.get("directory_confidence")
-    if value is None:
-        value = page_data.get("confidence")
-    try:
-        return max(0.0, min(1.0, float(value)))
-    except (TypeError, ValueError):
-        return None
-
-
-def _route_directory(
-    kb,
-    revision,
-    directory_rows,
-    page_data,
-    *,
-    assignment_mode,
-    current_directory,
-    classification_root_id,
-):
-    confidence = _confidence(page_data)
-    try:
-        threshold = float((kb.generation_rules or {}).get("directory_confidence_threshold", 0.6))
-    except (TypeError, ValueError):
-        threshold = 0.6
-    return resolve_page_directory(
-        knowledge_base=kb,
-        structure_revision=revision,
-        page_type=page_data.get("page_type") or "concept",
-        assignment_mode=assignment_mode,
-        current_directory=current_directory,
-        suggested_key=page_data.get("directory_key"),
-        suggestion_source="llm",
-        classification_root_id=classification_root_id,
-        confidence=confidence,
-        schema_mismatch=bool(page_data.get("directory_schema_mismatch", False)),
-        suggestion_reason=page_data.get("directory_reason") or "",
-        low_confidence=confidence is not None and confidence < threshold,
-        directory_rows=directory_rows,
-    )
-
-
-def _body_candidate(page, member, material, build, context, body, operator):
-    raw = build_participants_from_page_evidence(
-        page,
-        incoming_snapshot=material_fingerprint(material),
-    )
-    participants = []
-    for item in raw:
-        material_id = item.get("material_id")
-        content_hash = str(item.get("content_hash") or "").strip()
-        if type(material_id) is not int or material_id <= 0 or not content_hash:
-            raise BuildGenerationError(
-                "source_identity_incomplete",
-                "human/mixed 正文候选缺少完整来源身份",
-                details={"page_id": page.pk, "participant": item},
-            )
-        participants.append(CandidateParticipant(material_id=material_id, content_hash=content_hash))
-    locked_version_id = member.page_version_id if member else page.current_version_id
-    if locked_version_id is None:
-        raise BuildGenerationError(
-            "current_page_version_missing",
-            "human/mixed 页面缺少当前正文版本",
-            details={"page_id": page.pk},
-        )
-    conflict = body_conflict_key(
-        knowledge_base_id=page.knowledge_base_id,
-        page_id=page.pk,
-        locked_current_version_id=locked_version_id,
-        content_contract_fingerprint=context.structure_fingerprint,
-        participants=participants,
-    )
-    return DjangoKnowledgeCandidateAdapter().create_body_conflict(
-        conflict_key=conflict,
-        candidate_body=body,
-        build_record_id=build.pk,
-        generation_id=context.candidate_generation_id,
-        reason="全量重建产生不同知识结论，保持当前正文并等待人工决策",
-        created_by=operator or "",
-    )
 
 
 def _persist_identity_failure(kb, build, context, duplicates, operator):
@@ -411,7 +327,7 @@ def _stage_rebuild_candidate(
                     page_status="active",
                     display_snapshot=_member_display(member, page),
                 )
-                handle = _body_candidate(
+                handle = stage_body_candidate(
                     page,
                     member,
                     material,
@@ -419,6 +335,7 @@ def _stage_rebuild_candidate(
                     context,
                     page_data.get("body") or "",
                     operator,
+                    full_rebuild=True,
                 )
                 counts["pending_review"] += 1
                 affected.append(page.pk)
@@ -445,11 +362,11 @@ def _stage_rebuild_candidate(
                 assignment = None
                 directory_changed = False
                 if member is not None:
-                    assignment = _route_directory(
+                    assignment = resolve_generated_page_directory(
                         kb,
                         revision,
-                        directory_rows,
                         {**page_data, "page_type": display["page_type"]},
+                        directory_rows=directory_rows,
                         assignment_mode=member.assignment_mode,
                         current_directory=member.directory,
                         classification_root_id=classification_root_id,
@@ -494,7 +411,7 @@ def _stage_rebuild_candidate(
                         "material_id": material.pk,
                     }
                 else:
-                    handle = _body_candidate(
+                    handle = stage_body_candidate(
                         page,
                         member,
                         material,
@@ -502,6 +419,7 @@ def _stage_rebuild_candidate(
                         context,
                         incoming_body,
                         operator,
+                        full_rebuild=True,
                     )
                     counts["pending_review"] += 1
                     action_item = {
@@ -524,11 +442,11 @@ def _stage_rebuild_candidate(
 
             assignment_mode = member.assignment_mode if member else (page.directory_assignment_mode if page else "auto")
             current_directory = member.directory if member else (page.directory if page else None)
-            assignment = _route_directory(
+            assignment = resolve_generated_page_directory(
                 kb,
                 revision,
-                directory_rows,
                 page_data,
+                directory_rows=directory_rows,
                 assignment_mode=assignment_mode,
                 current_directory=current_directory,
                 classification_root_id=classification_root_id,

@@ -469,6 +469,56 @@ def stage_ai_page(
     )
 
 
+def stage_body_candidate(page, member, material, build, context, body, operator, *, full_rebuild):
+    """人工和混合页面保留原正文，以冻结来源和版本创建待决候选。"""
+    from apps.opspilot.services.wiki.candidate_adapter_contract import CandidateParticipant, DjangoKnowledgeCandidateAdapter, body_conflict_key
+    from apps.opspilot.services.wiki.decision_service import build_participants_from_page_evidence
+
+    sources = build_participants_from_page_evidence(
+        page,
+        incoming_snapshot=material_fingerprint(material),
+    )
+    participants = []
+    for item in sources:
+        material_id = item.get("material_id")
+        content_hash = str(item.get("content_hash") or "").strip()
+        if type(material_id) is not int or material_id <= 0 or not content_hash:
+            raise BuildGenerationError(
+                "source_identity_incomplete",
+                "human/mixed 正文候选缺少完整来源身份",
+                details={"page_id": page.pk, "participant": item},
+            )
+        participants.append(CandidateParticipant(material_id=material_id, content_hash=content_hash))
+    if full_rebuild:
+        # 重建也可能命中上一代快照之外的页面，仍须锁定其当前正文。
+        locked_version_id = member.page_version_id if member else page.current_version_id
+        if locked_version_id is None:
+            raise BuildGenerationError(
+                "current_page_version_missing",
+                "human/mixed 页面缺少当前正文版本",
+                details={"page_id": page.pk},
+            )
+        reason = "全量重建产生不同知识结论，保持当前正文并等待人工决策"
+    else:
+        locked_version_id = member.page_version_id
+        reason = "资料更新产生了不同知识结论，保持当前正文并等待人工决策"
+    conflict = body_conflict_key(
+        knowledge_base_id=page.knowledge_base_id,
+        page_id=page.pk,
+        locked_current_version_id=locked_version_id,
+        content_contract_fingerprint=context.structure_fingerprint,
+        participants=participants,
+    )
+    return DjangoKnowledgeCandidateAdapter().create_body_conflict(
+        conflict_key=conflict,
+        candidate_body=body,
+        build_record_id=build.pk,
+        generation_id=context.candidate_generation_id,
+        reason=reason,
+        created_by=operator or "",
+    )
+
+
 def _write_evidence(evidence_records):
     for record in evidence_records:
         page_id = record["page_id"]
@@ -595,5 +645,6 @@ __all__ = [
     "generation_identity",
     "material_fingerprint",
     "stage_ai_page",
+    "stage_body_candidate",
     "validate_frozen_generation_identity",
 ]

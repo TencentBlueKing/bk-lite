@@ -29,22 +29,12 @@ from apps.opspilot.services.wiki.build_service import (
 )
 from apps.opspilot.services.wiki.chat_material_service import is_chat_sourced_material
 from apps.opspilot.services.wiki.conflict_candidate_routing_service import route_material_conflicts
-from apps.opspilot.services.wiki.directory_assignment_service import resolve_page_directory
+from apps.opspilot.services.wiki.directory_assignment_service import resolve_generated_page_directory
 from apps.opspilot.services.wiki.generation_publication_service import enrich_staged_pages, save_published_build
 from apps.opspilot.services.wiki.material_build_queue_service import MaterialBuildCancelled
 from apps.opspilot.services.wiki.material_service import load_parsed_markdown
 from apps.opspilot.services.wiki.title_service import retitle_unrelated_page, title_identity_key
 from apps.opspilot.services.wiki.wiki_budget_service import WikiBudgetExceeded, new_material_call_budget
-
-
-def _confidence(page_data):
-    value = page_data.get("directory_confidence")
-    if value is None:
-        value = page_data.get("confidence")
-    try:
-        return max(0.0, min(1.0, float(value)))
-    except (TypeError, ValueError):
-        return None
 
 
 def _prompt_source_trace(source_metadata):
@@ -237,20 +227,14 @@ def build_material_with_generation(
             identity_ambiguous = bool(
                 page is not None and comparison is not None and comparison.get("old_page_id") == page.pk and comparison.get("relation") == "unrelated"
             )
-            confidence = _confidence(page_data)
-            assignment = resolve_page_directory(
-                knowledge_base=knowledge_base,
-                structure_revision=revision,
-                page_type=page_data.get("page_type") or "concept",
-                assignment_mode=(page.directory_assignment_mode if page is not None else "auto"),
+            assignment = resolve_generated_page_directory(
+                knowledge_base,
+                revision,
+                page_data,
+                assignment_mode=page.directory_assignment_mode if page is not None else "auto",
                 current_directory=_base_directory(context, page),
-                suggested_key=page_data.get("directory_key"),
-                suggestion_source="llm",
                 classification_root_id=classification_root_id,
-                confidence=confidence,
-                schema_mismatch=bool(page_data.get("directory_schema_mismatch", False)),
-                suggestion_reason=page_data.get("directory_reason") or "",
-                low_confidence=confidence is not None and confidence < threshold,
+                threshold=threshold,
             )
             directory_item = assignment.as_build_trace()
             directory_item.update({"title": title, "material_id": material.pk})

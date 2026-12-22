@@ -244,6 +244,51 @@ def _route_reason(decision: DirectoryRoutingDecision, suggestion_reason: str) ->
     return decision.source.value
 
 
+def _generated_confidence(page_data):
+    value = page_data.get("directory_confidence")
+    if value is None:
+        value = page_data.get("confidence")
+    try:
+        return max(0.0, min(1.0, float(value)))
+    except (TypeError, ValueError):
+        return None
+
+
+def resolve_generated_page_directory(
+    kb,
+    revision,
+    page_data,
+    *,
+    assignment_mode,
+    current_directory,
+    classification_root_id,
+    directory_rows=None,
+    threshold=None,
+):
+    """路由模型建议。单资料构建在遍历前读取阈值，重建遇到无效配置时沿用默认值。"""
+    confidence = _generated_confidence(page_data)
+    if threshold is None:
+        try:
+            threshold = float((kb.generation_rules or {}).get("directory_confidence_threshold", 0.6))
+        except (TypeError, ValueError):
+            threshold = 0.6
+    return resolve_page_directory(
+        knowledge_base=kb,
+        structure_revision=revision,
+        page_type=page_data.get("page_type") or "concept",
+        assignment_mode=assignment_mode,
+        current_directory=current_directory,
+        suggested_key=page_data.get("directory_key"),
+        suggestion_source="llm",
+        classification_root_id=classification_root_id,
+        confidence=confidence,
+        schema_mismatch=bool(page_data.get("directory_schema_mismatch", False)),
+        suggestion_reason=page_data.get("directory_reason") or "",
+        low_confidence=confidence is not None and confidence < threshold,
+        directory_rows=directory_rows,
+    )
+
+
 def resolve_page_directory(
     *,
     knowledge_base,
@@ -339,4 +384,5 @@ __all__ = [
     "DirectoryAssignmentResult",
     "UNCLASSIFIED_DIRECTORY_KEY",
     "resolve_page_directory",
+    "resolve_generated_page_directory",
 ]

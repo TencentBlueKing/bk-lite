@@ -254,47 +254,6 @@ def _base_generation_members_for_material(context, material):
     )
 
 
-def _generation_body_candidate(page, member, material, build, context, candidate_body, operator):
-    from apps.opspilot.services.wiki.build_generation_service import BuildGenerationError, material_fingerprint
-    from apps.opspilot.services.wiki.candidate_adapter_contract import CandidateParticipant, DjangoKnowledgeCandidateAdapter, body_conflict_key
-    from apps.opspilot.services.wiki.decision_service import build_participants_from_page_evidence
-
-    participants = []
-    for item in build_participants_from_page_evidence(
-        page,
-        incoming_snapshot=material_fingerprint(material),
-    ):
-        material_id = item.get("material_id")
-        content_hash = str(item.get("content_hash") or "").strip()
-        if type(material_id) is not int or material_id <= 0 or not content_hash:
-            raise BuildGenerationError(
-                "source_identity_incomplete",
-                "human/mixed 正文候选缺少完整来源身份",
-                details={"page_id": page.pk, "participant": item},
-            )
-        participants.append(
-            CandidateParticipant(
-                material_id=material_id,
-                content_hash=content_hash,
-            )
-        )
-    conflict = body_conflict_key(
-        knowledge_base_id=page.knowledge_base_id,
-        page_id=page.pk,
-        locked_current_version_id=member.page_version_id,
-        content_contract_fingerprint=context.structure_fingerprint,
-        participants=participants,
-    )
-    return DjangoKnowledgeCandidateAdapter().create_body_conflict(
-        conflict_key=conflict,
-        candidate_body=candidate_body,
-        build_record_id=build.pk,
-        generation_id=context.candidate_generation_id,
-        reason="资料更新产生了不同知识结论，保持当前正文并等待人工决策",
-        created_by=operator or "",
-    )
-
-
 def _propose_update_generation(
     material,
     *,
@@ -311,6 +270,7 @@ def _propose_update_generation(
         finalize_build_generation,
         material_fingerprint,
         stage_ai_page,
+        stage_body_candidate,
     )
     from apps.opspilot.services.wiki.build_service import _invoke_llm
     from apps.opspilot.services.wiki.directory_assignment_service import resolve_page_directory
@@ -468,7 +428,7 @@ def _propose_update_generation(
                     }
                 )
             else:
-                handle = _generation_body_candidate(
+                handle = stage_body_candidate(
                     page,
                     member,
                     material,
@@ -476,6 +436,7 @@ def _propose_update_generation(
                     context,
                     new_body,
                     operator,
+                    full_rebuild=False,
                 )
                 action = "pending_review"
                 counts[action] += 1
