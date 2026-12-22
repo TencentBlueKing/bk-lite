@@ -1769,15 +1769,7 @@ const StrategyOperation = () => {
         forecastLookback,
         compareOffsetHours
       });
-      params.compare_mode = compareFields.compare_mode;
-      params.compare_value_kind = compareFields.compare_value_kind;
-      params.compare_offset_hours = compareFields.compare_offset_hours;
-      params.compare_offset_days = compareFields.compare_offset_days;
-      params.compare_baseline_weeks = compareFields.compare_baseline_weeks;
-      params.count_predicate = compareFields.count_predicate;
-      params.forecast_target = compareFields.forecast_target;
-      params.forecast_target_unit = compareFields.forecast_target_unit;
-      params.forecast_lookback = compareFields.forecast_lookback;
+      Object.assign(params, compareFields);
       params.recovery_threshold = resolveRecoveryThresholdForSave({
         isTrap: isTrapPlugin,
         recoveryThreshold
@@ -1813,28 +1805,17 @@ const StrategyOperation = () => {
         ? [...new Set([...enableAlerts, 'no_data'])]
         : enableAlerts.filter((item) => item !== 'no_data');
 
+      const noDataPeriods = resolveNoDataPeriodsForSave({
+        enabled: Boolean(isNoDataEnabled),
+        detectionValue: noDataAlert,
+        detectionUnit: nodataUnit,
+        recoveryValue: noDataRecovery,
+        recoveryUnit: noDataRecoveryUnit
+      });
+      Object.assign(params, noDataPeriods);
       if (isNoDataEnabled) {
-        const noDataPeriods = resolveNoDataPeriodsForSave({
-          enabled: true,
-          detectionValue: noDataAlert,
-          detectionUnit: nodataUnit,
-          recoveryValue: noDataRecovery,
-          recoveryUnit: noDataRecoveryUnit
-        });
-        params.no_data_period = noDataPeriods.no_data_period;
-        params.no_data_recovery_period = noDataPeriods.no_data_recovery_period;
         params.no_data_level = noDataAlertLevel;
         params.no_data_alert_name = noDataAlertName;
-      } else {
-        const noDataPeriods = resolveNoDataPeriodsForSave({
-          enabled: false,
-          detectionValue: noDataAlert,
-          detectionUnit: nodataUnit,
-          recoveryValue: noDataRecovery,
-          recoveryUnit: noDataRecoveryUnit
-        });
-        params.no_data_period = noDataPeriods.no_data_period;
-        params.no_data_recovery_period = noDataPeriods.no_data_recovery_period;
       }
       if (params.notice_type_ids?.length) {
         const firstChannel = channelList.find((item) => item.id === params.notice_type_ids![0]);

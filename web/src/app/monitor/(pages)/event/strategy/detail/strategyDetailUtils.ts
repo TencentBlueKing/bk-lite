@@ -9,7 +9,7 @@ import {
 import { SCHEDULE_UNIT_MAP } from '@/app/monitor/constants/event';
 import { isStringArray } from '@/app/monitor/utils/common';
 import { getMonitorUnitSelectLabel } from '@/app/monitor/components/monitor-shared/unit-label';
-import { MetricExpressionMode } from './formulaExpressionUtils';
+import type { MetricExpressionMode } from './formulaExpressionUtils';
 
 export const FORMULA_DEFAULT_RESULT_UNIT = 'percent';
 
@@ -649,10 +649,8 @@ export const NEW_ALGORITHMS = [
   'p95_over_time',
   'p99_over_time',
   'stddev_over_time',
-  'count_if_over_time',
-  'rate',
-  'changes',
-  'deriv'
+  COUNT_IF_ALGORITHM,
+  ...PER_SERIES_ALGORITHMS
 ];
 
 /** 括号里用第一版下拉的方法全称（大写），方便对上旧策略。 */
@@ -697,48 +695,21 @@ const COMPARE_OFFSET_SECONDS: Record<string, number> = {
   [COMPARE_MODE_OFFSET_30D]: 30 * 86400
 };
 
+const OFFSET_KINDS = [COMPARE_VALUE_KIND_PERCENT, COMPARE_VALUE_KIND_RATIO];
+const BASELINE_KINDS = [COMPARE_VALUE_KIND_DELTA, COMPARE_VALUE_KIND_PERCENT];
+
 export const COMPARE_VALUE_KINDS_BY_MODE: Record<string, string[]> = {
   [COMPARE_MODE_ABSOLUTE]: [''],
-  [COMPARE_MODE_PREVIOUS_WINDOW]: [
-    COMPARE_VALUE_KIND_DELTA,
-    COMPARE_VALUE_KIND_PERCENT
-  ],
-  [COMPARE_MODE_OFFSET_1H]: [
-    COMPARE_VALUE_KIND_PERCENT,
-    COMPARE_VALUE_KIND_RATIO
-  ],
-  [COMPARE_MODE_OFFSET_24H]: [
-    COMPARE_VALUE_KIND_PERCENT,
-    COMPARE_VALUE_KIND_RATIO
-  ],
-  [COMPARE_MODE_OFFSET_HOURS]: [
-    COMPARE_VALUE_KIND_PERCENT,
-    COMPARE_VALUE_KIND_RATIO
-  ],
-  [COMPARE_MODE_OFFSET_DAYS]: [
-    COMPARE_VALUE_KIND_PERCENT,
-    COMPARE_VALUE_KIND_RATIO
-  ],
-  [COMPARE_MODE_BASELINE_DAYS]: [
-    COMPARE_VALUE_KIND_DELTA,
-    COMPARE_VALUE_KIND_PERCENT
-  ],
-  [COMPARE_MODE_OFFSET_7D]: [
-    COMPARE_VALUE_KIND_PERCENT,
-    COMPARE_VALUE_KIND_RATIO
-  ],
-  [COMPARE_MODE_OFFSET_30D]: [
-    COMPARE_VALUE_KIND_PERCENT,
-    COMPARE_VALUE_KIND_RATIO
-  ],
-  [COMPARE_MODE_BASELINE_WEEKS]: [
-    COMPARE_VALUE_KIND_DELTA,
-    COMPARE_VALUE_KIND_PERCENT
-  ],
-  [COMPARE_MODE_BASELINE_4W]: [
-    COMPARE_VALUE_KIND_DELTA,
-    COMPARE_VALUE_KIND_PERCENT
-  ],
+  [COMPARE_MODE_PREVIOUS_WINDOW]: [...BASELINE_KINDS],
+  [COMPARE_MODE_OFFSET_1H]: [...OFFSET_KINDS],
+  [COMPARE_MODE_OFFSET_24H]: [...OFFSET_KINDS],
+  [COMPARE_MODE_OFFSET_HOURS]: [...OFFSET_KINDS],
+  [COMPARE_MODE_OFFSET_DAYS]: [...OFFSET_KINDS],
+  [COMPARE_MODE_BASELINE_DAYS]: [...BASELINE_KINDS],
+  [COMPARE_MODE_OFFSET_7D]: [...OFFSET_KINDS],
+  [COMPARE_MODE_OFFSET_30D]: [...OFFSET_KINDS],
+  [COMPARE_MODE_BASELINE_WEEKS]: [...BASELINE_KINDS],
+  [COMPARE_MODE_BASELINE_4W]: [...BASELINE_KINDS],
   [COMPARE_MODE_TIMELEFT]: [COMPARE_VALUE_KIND_HOURS]
 };
 
@@ -815,13 +786,8 @@ export const compareBaselineFamily = (mode?: string | null): string => {
   return COMPARE_MODE_ABSOLUTE;
 };
 
-const normalizeCompareSpan = (
-  value: number | null | undefined,
-  fallback: number
-): number =>
-  value != null && Number.isFinite(value) && value >= 1
-    ? Math.floor(value)
-    : fallback;
+const normalizeCompareSpan = (value?: number | null): number | null =>
+  value != null && Number.isFinite(value) && value >= 1 ? Math.floor(value) : null;
 
 export const compareOffsetHoursConflict = (
   hours: number | null | undefined,
@@ -1055,31 +1021,15 @@ export const resolveLoadedCompareOffset = ({
   if (mode === COMPARE_MODE_BASELINE_4W) {
     return { mode: COMPARE_MODE_BASELINE_WEEKS, amount: 4 };
   }
-  if (mode === COMPARE_MODE_OFFSET_HOURS) {
-    return {
-      mode: COMPARE_MODE_OFFSET_HOURS,
-      amount: normalizeCompareSpan(hours, 1)
-    };
-  }
-  if (mode === COMPARE_MODE_OFFSET_DAYS) {
-    return {
-      mode: COMPARE_MODE_OFFSET_DAYS,
-      amount: normalizeCompareSpan(days, 7)
-    };
-  }
-  if (mode === COMPARE_MODE_BASELINE_DAYS) {
-    return {
-      mode: COMPARE_MODE_BASELINE_DAYS,
-      amount: normalizeCompareSpan(days, 7)
-    };
-  }
-  if (mode === COMPARE_MODE_BASELINE_WEEKS) {
-    return {
-      mode: COMPARE_MODE_BASELINE_WEEKS,
-      amount: normalizeCompareSpan(weeks, 4)
-    };
-  }
-  return { mode: mode || COMPARE_MODE_ABSOLUTE, amount: 1 };
+  const spec = compareSpanSpec(mode);
+  if (!mode || !spec) return { mode: mode || COMPARE_MODE_ABSOLUTE, amount: 1 };
+  const amount =
+    mode === COMPARE_MODE_OFFSET_HOURS
+      ? hours
+      : mode === COMPARE_MODE_BASELINE_WEEKS
+        ? weeks
+        : days;
+  return { mode, amount: normalizeCompareSpan(amount) ?? spec.fallback };
 };
 
 export const isCompareModeAvailable = (
@@ -1458,18 +1408,7 @@ export const getCompareValueKinds = (mode: string): string[] =>
 export const defaultCompareValueKind = (mode: string): string =>
   getCompareValueKinds(mode)[0] || '';
 
-export const resolveCompareFieldsForSave = ({
-  isTrap,
-  compareMode,
-  compareValueKind,
-  algorithm,
-  countPredicate,
-  forecastTarget,
-  forecastTargetUnit,
-  forecastLookback,
-  compareOffsetHours
-}: {
-  isTrap: boolean;
+export interface CompareInput {
   compareMode?: string | null;
   compareValueKind?: string | null;
   algorithm?: string | null;
@@ -1478,86 +1417,57 @@ export const resolveCompareFieldsForSave = ({
   forecastTargetUnit?: string | null;
   forecastLookback?: { type: string; value: number } | null;
   compareOffsetHours?: number | null;
-}): {
-  compare_mode: string;
-  compare_value_kind: string;
-  count_predicate: Record<string, unknown>;
-  forecast_target: number | null;
-  forecast_target_unit: string;
-  forecast_lookback: Record<string, unknown>;
-  compare_offset_hours: number | null;
-  compare_offset_days: number | null;
-  compare_baseline_weeks: number | null;
-} => {
-  if (isTrap) {
-    return {
-      compare_mode: COMPARE_MODE_ABSOLUTE,
-      compare_value_kind: '',
-      count_predicate: {},
-      forecast_target: null,
-      forecast_target_unit: '',
-      forecast_lookback: {},
-      compare_offset_hours: null,
-      compare_offset_days: null,
-      compare_baseline_weeks: null
-    };
+}
+
+// 预览保留编辑中的值。保存时才限制跨度、纠正对照类型，且只在绝对值模式保存计次数条件。
+export const buildCompareFields = (
+  input: CompareInput,
+  purpose: 'preview' | 'save'
+) => {
+  const mode = input.compareMode || COMPARE_MODE_ABSOLUTE;
+  const absolute = mode === COMPARE_MODE_ABSOLUTE;
+  const forecast = mode === COMPARE_MODE_TIMELEFT;
+  const saving = purpose === 'save';
+  let kind = absolute ? '' : input.compareValueKind || '';
+  let span = normalizeCompareSpan(input.compareOffsetHours);
+  if (saving) {
+    if (!absolute && !getCompareValueKinds(mode).includes(kind)) {
+      kind = defaultCompareValueKind(mode);
+    }
+    const spec = compareSpanSpec(mode);
+    if (spec && span != null) {
+      span = Math.min(spec.max, Math.max(spec.min, span));
+    }
   }
-  const mode = compareMode || COMPARE_MODE_ABSOLUTE;
-  const spanSpec = compareSpanSpec(mode);
-  const span =
-    spanSpec &&
-    compareOffsetHours != null &&
-    Number.isFinite(compareOffsetHours) &&
-    compareOffsetHours >= 1
-      ? Math.min(
-        spanSpec.max,
-        Math.max(spanSpec.min, Math.floor(compareOffsetHours))
-      )
+
+  const predicate =
+    input.algorithm === COUNT_IF_ALGORITHM && (!saving || absolute)
+      ? input.countPredicate
       : null;
-  if (mode === COMPARE_MODE_ABSOLUTE) {
-    return {
-      compare_mode: COMPARE_MODE_ABSOLUTE,
-      compare_value_kind: '',
-      count_predicate:
-        algorithm === COUNT_IF_ALGORITHM && countPredicate?.method
-          ? {
-            method: countPredicate.method,
-            value: countPredicate.value
-          }
-          : {},
-      forecast_target: null,
-      forecast_target_unit: '',
-      forecast_lookback: {},
-      compare_offset_hours: null,
-      compare_offset_days: null,
-      compare_baseline_weeks: null
-    };
-  }
-  const allowed = getCompareValueKinds(mode);
-  const kind =
-    compareValueKind && allowed.includes(compareValueKind)
-      ? compareValueKind
-      : defaultCompareValueKind(mode);
   return {
     compare_mode: mode,
     compare_value_kind: kind,
-    count_predicate: {},
-    forecast_target:
-      mode === COMPARE_MODE_TIMELEFT ? forecastTarget ?? null : null,
-    forecast_target_unit:
-      mode === COMPARE_MODE_TIMELEFT ? forecastTargetUnit || '' : '',
-    forecast_lookback:
-      mode === COMPARE_MODE_TIMELEFT
-        ? forecastLookback || DEFAULT_FORECAST_LOOKBACK
-        : {},
     compare_offset_hours: mode === COMPARE_MODE_OFFSET_HOURS ? span : null,
     compare_offset_days:
       mode === COMPARE_MODE_OFFSET_DAYS || mode === COMPARE_MODE_BASELINE_DAYS
         ? span
         : null,
-    compare_baseline_weeks: mode === COMPARE_MODE_BASELINE_WEEKS ? span : null
+    compare_baseline_weeks: mode === COMPARE_MODE_BASELINE_WEEKS ? span : null,
+    count_predicate: predicate?.method
+      ? { method: predicate.method, value: predicate.value }
+      : {},
+    forecast_target: forecast ? input.forecastTarget ?? null : null,
+    forecast_target_unit: forecast ? input.forecastTargetUnit || '' : '',
+    forecast_lookback: forecast
+      ? input.forecastLookback ||
+        (saving ? DEFAULT_FORECAST_LOOKBACK : { ...DEFAULT_FORECAST_LOOKBACK })
+      : {}
   };
 };
+
+export const resolveCompareFieldsForSave = (
+  input: CompareInput & { isTrap: boolean }
+) => buildCompareFields(input.isTrap ? {} : input, 'save');
 
 export const resolveRecoveryThresholdForSave = ({
   isTrap,
