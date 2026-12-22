@@ -79,11 +79,9 @@ def _stub_generated_pages(monkeypatch, build_service, pages_for_text=_FAKE_PAGES
 
 
 def _patch_parsed_markdown(monkeypatch, text):
-    loader = lambda material: text
-    monkeypatch.setattr("apps.opspilot.services.wiki.build_service.load_parsed_markdown", loader)
     monkeypatch.setattr(
         "apps.opspilot.services.wiki.generation_material_build_service.load_parsed_markdown",
-        loader,
+        lambda material: text,
     )
 
 

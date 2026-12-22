@@ -2,6 +2,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from apps.opspilot.services.wiki.wiki_budget_service import new_material_call_budget
+
 
 def _kb():
     from apps.opspilot.models import WikiKnowledgeBase
@@ -84,72 +86,70 @@ def test_propose_update_all_go_to_review():
     assert human_page.current_version.body == "kept"
 
 
-def test_default_generator_uses_parsed_markdown_and_llm(monkeypatch):
-    from apps.opspilot.services.wiki import update_service
+@pytest.fixture
+def update_prompts(monkeypatch):
+    from apps.opspilot.services.wiki import build_service
 
+    model = SimpleNamespace(openai_api_base="https://fixture.invalid", openai_api_key="fixture", model_name="model", vendor_id=None)
+    monkeypatch.setattr(build_service.LLMModel.objects, "select_related", lambda *args: build_service.LLMModel.objects)
+    monkeypatch.setattr(build_service.LLMModel.objects, "get", lambda id: model)
     prompts = []
-    page = SimpleNamespace(id=1, title="重启服务", current_version_id=1, current_version=SimpleNamespace(body="old body"))
-    material = SimpleNamespace(ai_summary="summary", text_content="text")
-    monkeypatch.setattr(update_service, "load_parsed_markdown", lambda material: "parsed markdown")
-    monkeypatch.setattr(
-        update_service.LLMModel.objects,
-        "get",
-        lambda id: SimpleNamespace(openai_api_base="http://llm", openai_api_key="key", model_name="model"),
-    )
 
     def fake_invoke(request, messages):
         prompts.append(messages[0]["content"])
         return "new body"
 
-    monkeypatch.setattr(update_service.LLMClientFactory, "invoke_isolated", fake_invoke)
-
-    assert update_service._default_generator(page, material, llm_model_id=1) == "new body"
-    assert "parsed markdown" in prompts[0]
-    assert "old body" in prompts[0]
+    monkeypatch.setattr(build_service.LLMClientFactory, "invoke_isolated", fake_invoke)
+    return prompts
 
 
-def test_default_generator_uses_full_current_and_material_text(monkeypatch):
+def test_default_generator_uses_parsed_markdown_and_llm(monkeypatch, update_prompts):
     from apps.opspilot.services.wiki import update_service
 
-    prompts = []
+    page = SimpleNamespace(pk=1, page_type="concept", title="重启服务", current_version_id=1, current_version=SimpleNamespace(body="old body"))
+    material = SimpleNamespace(ai_summary="summary", text_content="text")
+    monkeypatch.setattr(update_service, "load_parsed_markdown", lambda material: "parsed markdown")
+
+    budget = new_material_call_budget(1)
+    assert update_service._default_generator(page, material, llm_model_id=1, budget=budget) == "new body"
+    assert "parsed markdown" in update_prompts[0]
+    assert "old body" in update_prompts[0]
+
+
+def test_default_generator_uses_full_current_and_material_text(monkeypatch, update_prompts):
+    from apps.opspilot.services.wiki import update_service
+
     current_tail = "CURRENT_TAIL_SHOULD_NOT_BE_DROPPED"
     material_tail = "MATERIAL_TAIL_SHOULD_NOT_BE_DROPPED"
     page = SimpleNamespace(
-        id=1,
+        pk=1,
+        page_type="concept",
         title="长文档页面",
         current_version_id=1,
         current_version=SimpleNamespace(body=("current\n" * 900) + current_tail),
     )
     material = SimpleNamespace(ai_summary="", text_content="fallback")
     monkeypatch.setattr(update_service, "load_parsed_markdown", lambda material: ("material\n" * 1200) + material_tail)
-    monkeypatch.setattr(
-        update_service.LLMModel.objects,
-        "get",
-        lambda id: SimpleNamespace(openai_api_base="http://llm", openai_api_key="key", model_name="model"),
-    )
 
-    def fake_invoke(request, messages):
-        prompts.append(messages[0]["content"])
-        return "new body"
-
-    monkeypatch.setattr(update_service.LLMClientFactory, "invoke_isolated", fake_invoke)
-
-    assert update_service._default_generator(page, material, llm_model_id=1) == "new body"
-    assert current_tail in prompts[0]
-    assert material_tail in prompts[0]
+    budget = new_material_call_budget(1)
+    assert update_service._default_generator(page, material, llm_model_id=1, budget=budget) == "new body"
+    assert current_tail in update_prompts[0]
+    assert material_tail in update_prompts[0]
 
 
 def test_default_generator_returns_empty_without_model_or_when_llm_fails(monkeypatch):
-    from apps.opspilot.services.wiki import update_service
+    from apps.opspilot.services.wiki import build_service, update_service
 
-    page = SimpleNamespace(id=1, title="T", current_version_id=None, current_version=None)
+    page = SimpleNamespace(pk=1, page_type="concept", title="T", current_version_id=None, current_version=None)
     material = SimpleNamespace(ai_summary="summary", text_content="text")
-
-    assert update_service._default_generator(page, material, llm_model_id=None) == ""
+    assert update_service._default_generator(page, material, llm_model_id=None, budget=None) == ""
 
     monkeypatch.setattr(update_service, "load_parsed_markdown", lambda material: "")
-    monkeypatch.setattr(update_service.LLMModel.objects, "get", lambda id: (_ for _ in ()).throw(RuntimeError("llm down")))
-    assert update_service._default_generator(page, material, llm_model_id=1) == ""
+    monkeypatch.setattr(build_service.LLMModel.objects, "select_related", lambda *args: build_service.LLMModel.objects)
+    monkeypatch.setattr(build_service.LLMModel.objects, "get", lambda id: (_ for _ in ()).throw(RuntimeError("llm down")))
+    assert update_service._default_generator(page, material, llm_model_id=1, budget=None) == ""
+    with pytest.raises(build_service.BuildOutputInvalid, match="material_update_page:1"):
+        update_service._default_generator(page, material, llm_model_id=1, budget=new_material_call_budget(1))
 
 
 @pytest.mark.django_db
