@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from bisect import bisect_right
+from itertools import accumulate
 from typing import Any
 
 from asgiref.sync import sync_to_async
@@ -777,11 +779,24 @@ def _owned_skill_conversation(*, session_id: str, external_user_id: str) -> Skil
     return conv
 
 
+def _history_events(content: str) -> list | None:
+    if not content.lstrip().startswith("["):
+        return None
+    try:
+        events = json.loads(content)
+    except json.JSONDecodeError:
+        return None
+    return events if isinstance(events, list) else None
+
+
+def _text_events(events):
+    return (event for event in events if isinstance(event, dict) and event.get("type") == "TEXT_MESSAGE_CONTENT")
+
+
 def _locate_joined_offset(bounds: list[int], offset: int) -> tuple[int, int]:
-    for index in range(len(bounds) - 1, -1, -1):
-        if offset >= bounds[index]:
-            return index, offset - bounds[index]
-    return 0, 0
+    # 多个空分片可能共享起点。边界归右侧最后一个分片，末尾的总长不是分片起点。
+    index = bisect_right(bounds, offset, hi=len(bounds) - 1) - 1
+    return index, offset - bounds[index]
 
 
 def refresh_history_message_media(content: str) -> str:
@@ -793,37 +808,18 @@ def refresh_history_message_media(content: str) -> str:
     text = content or ""
     if "wiki_mgmt/media" not in text:
         return text
-    if not text.lstrip().startswith("["):
-        return resign_stored_media_urls(text)
-    try:
-        events = json.loads(text)
-    except json.JSONDecodeError:
-        return resign_stored_media_urls(text)
-    if not isinstance(events, list):
+    events = _history_events(text)
+    if events is None:
         return resign_stored_media_urls(text)
 
-    pieces: list[str] = []
-    owners: list[int] = []
-    for index, event in enumerate(events):
-        if not isinstance(event, dict) or event.get("type") != "TEXT_MESSAGE_CONTENT":
-            continue
-        pieces.append(str(event.get("delta") or ""))
-        owners.append(index)
-    if not pieces:
-        return text
-
-    joined = "".join(pieces)
-    matches = list(_STORED_MEDIA_PROXY_URL_RE.finditer(joined))
+    owners = list(_text_events(events))
+    pieces = [str(event.get("delta") or "") for event in owners]
+    matches = list(_STORED_MEDIA_PROXY_URL_RE.finditer("".join(pieces)))
     if not matches:
         return text
 
-    bounds: list[int] = []
-    cursor = 0
-    for piece in pieces:
-        bounds.append(cursor)
-        cursor += len(piece)
-
-    mutable = list(pieces)
+    # 从后往前更新，不会移动前面尚待处理的偏移量。
+    bounds = list(accumulate(map(len, pieces), initial=0))
     changed = False
     for match in reversed(matches):
         locator = locator_from_stored_media_url(match.group(0))
@@ -832,20 +828,21 @@ def refresh_history_message_media(content: str) -> str:
         fresh = history_media_proxy_url(locator)
         start_index, start_offset = _locate_joined_offset(bounds, match.start())
         end_index, end_offset = _locate_joined_offset(bounds, match.end())
+        prefix = pieces[start_index][:start_offset]
+        suffix = pieces[end_index][end_offset:]
         if start_index == end_index:
-            current = mutable[start_index]
-            mutable[start_index] = current[:start_offset] + fresh + current[end_offset:]
+            pieces[start_index] = prefix + fresh + suffix
         else:
-            mutable[start_index] = mutable[start_index][:start_offset] + fresh
+            pieces[start_index] = prefix + fresh
             for middle in range(start_index + 1, end_index):
-                mutable[middle] = ""
-            mutable[end_index] = mutable[end_index][end_offset:]
+                pieces[middle] = ""
+            pieces[end_index] = suffix
         changed = True
     if not changed:
         return text
 
-    for piece, event_index in zip(mutable, owners):
-        events[event_index]["delta"] = piece
+    for event, piece in zip(owners, pieces):
+        event["delta"] = piece
     return json.dumps(events, ensure_ascii=False)
 
 
@@ -870,11 +867,8 @@ def _history_job_receipts(rows: list[SkillConversationMessage]) -> tuple[dict[in
                 if type(task_id) is int and output and output.get("task_id") == task_id:
                     notes[task_id] = (row.id, output)
         if _JOB_RECEIPT_REFERENCE in content:
-            try:
-                events = json.loads(content)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(events, list):
+            events = _history_events(content)
+            if events is not None:
                 references[row.id] = events
 
     rendered: dict[int, str] = {}
@@ -1147,28 +1141,20 @@ def _generated_attachment_filename(content: Any) -> str:
 
 def _generated_attachment_note(events: list) -> str:
     """本轮成功生成的文件名。下一轮只有可见正文，没有工具结果就无法再出一版。"""
-    names_by_call: dict[str, str] = {}
-    ordered: list[str] = []
+    attachment_calls: set[str] = set()
+    filenames: dict[str, None] = {}
     for event in events:
         if not isinstance(event, dict):
             continue
         if event.get("type") == "TOOL_CALL_START" and event.get("toolCallName") == "generate_attachment_file":
+            attachment_calls.add(str(event.get("toolCallId") or ""))
+        elif event.get("type") == "TOOL_CALL_RESULT":
             call_id = str(event.get("toolCallId") or "")
-            if call_id:
-                names_by_call[call_id] = ""
-            continue
-        if event.get("type") != "TOOL_CALL_RESULT":
-            continue
-        call_id = str(event.get("toolCallId") or "")
-        if call_id and call_id not in names_by_call:
-            continue
-        filename = _generated_attachment_filename(event.get("content") or "")
-        if not filename or filename in ordered:
-            continue
-        ordered.append(filename)
-    if not ordered:
-        return ""
-    return "已生成文件：" + "、".join(ordered)
+            if call_id and call_id not in attachment_calls:
+                continue
+            if filename := _generated_attachment_filename(event.get("content") or ""):
+                filenames[filename] = None
+    return "已生成文件：" + "、".join(filenames) if filenames else ""
 
 
 def visible_assistant_text(content: str) -> str:
@@ -1176,30 +1162,15 @@ def visible_assistant_text(content: str) -> str:
     content = model_visible_text(content)
     if not content:
         return ""
-    stripped = content.strip()
-    if not stripped.startswith("["):
+    events = _history_events(content.strip())
+    if not events or not isinstance(events[0], dict) or not events[0].get("type"):
         return content
-    try:
-        events = json.loads(stripped)
-    except json.JSONDecodeError:
-        return content
-    if not (isinstance(events, list) and events and isinstance(events[0], dict) and events[0].get("type")):
-        return content
-    parts = []
-    for event in events:
-        if not isinstance(event, dict):
-            continue
-        if event.get("type") != "TEXT_MESSAGE_CONTENT":
-            continue
-        delta = event.get("delta") or ""
-        if delta and _looks_like_planned_execution_delta(str(delta)):
-            continue
-        if delta:
-            parts.append(str(delta))
-    text = "".join(parts).strip()
+
+    deltas = (str(event.get("delta") or "") for event in _text_events(events))
+    text = "".join(delta for delta in deltas if delta and not _looks_like_planned_execution_delta(delta)).strip()
     note = _generated_attachment_note(events)
     if note and note.split("：", 1)[-1] not in text:
-        text = f"{text}\n{note}".strip() if text else note
+        return f"{text}\n{note}".strip()
     return text
 
 

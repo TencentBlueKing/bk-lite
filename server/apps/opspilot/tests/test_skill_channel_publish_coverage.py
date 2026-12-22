@@ -523,6 +523,22 @@ class TestChatServiceUnit:
         assert [row["id"] for row in note_only] == [linked.id]
         assert "后台回写的新终态" in note_only[0]["conversation_content"]
 
+    def test_history_media_keeps_event_boundaries_with_empty_deltas(self, monkeypatch):
+        locator = "wiki/media/1/pages/" + "a" * 64 + ".png"
+        prefix = "/api/proxy/opspilot/wiki_mgmt/media/?locator="
+        monkeypatch.setattr(chat_svc, "history_media_proxy_url", lambda path: f"/fresh/{path}")
+
+        def chunk(value):
+            return {"type": "TEXT_MESSAGE_CONTENT", "delta": value}
+
+        tool = {"type": "TOOL_CALL_RESULT", "content": prefix + locator}
+        events = [chunk("开头 "), chunk(""), chunk(prefix), tool, chunk(locator), chunk(""), chunk(" "), chunk(prefix + locator), chunk("")]
+
+        result = chat_svc.refresh_history_message_media(json.dumps(events, ensure_ascii=False))
+
+        fresh = f"/fresh/{locator}"
+        assert json.loads(result) == [chunk("开头 "), chunk(""), chunk(fresh), tool, chunk(""), chunk(""), chunk(" "), chunk(fresh), chunk("")]
+
     def test_agui_persist_helpers_and_history_uses_visible_text(self):
         events = [
             {"type": "CUSTOM", "name": "planned_execution_status", "value": {"phase": "planning"}},
