@@ -1,7 +1,7 @@
 import type {
   ApplicationResourceNode,
   ApplicationResourceTopologyData,
-} from '@/app/cmdb/types/applicationResourceOverview';
+} from '@/components/network-topology/applicationTypes';
 
 export const LAYER_KEYS = [
   'root',

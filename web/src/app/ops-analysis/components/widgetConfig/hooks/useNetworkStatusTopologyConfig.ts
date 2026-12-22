@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Form } from 'antd';
 import type { FormInstance } from 'antd';
-import { useInstanceApi, useModelApi } from '@/app/cmdb/api';
+import { useCmdbTopologyQueries } from '@/app/module-link/cmdbQueries';
 import {
   filterNetworkTopologyModelOptions,
   getNetworkTopologyModelIds,
@@ -88,8 +88,7 @@ export const useNetworkStatusTopologyConfig = ({
   enabled,
   form,
 }: UseNetworkStatusTopologyConfigInput) => {
-  const { getModelList, getModelAssociations } = useModelApi();
-  const { searchInstances } = useInstanceApi();
+  const { getModelList, getModelAssociations, searchInstances } = useCmdbTopologyQueries();
   const [modelOptions, setModelOptions] = useState<
     { label: string; value: string }[]
   >([]);

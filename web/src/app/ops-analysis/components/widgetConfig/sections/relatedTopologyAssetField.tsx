@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Form, Select, Spin } from 'antd';
 import { useTranslation } from '@/utils/i18n';
-import { useInstanceApi, useModelApi } from '@/app/cmdb/api';
+import { useCmdbTopologyQueries } from '@/app/module-link/cmdbQueries';
 import { isValidCmdbInstanceUuid } from '@/app/ops-analysis/utils/cmdbInstanceUuid';
 
 interface ModelOption {
@@ -50,8 +50,7 @@ export const RelatedTopologyAssetField = ({
 }) => {
   const { t } = useTranslation();
   const form = Form.useFormInstance();
-  const { getModelList } = useModelApi();
-  const { searchInstances, getInstanceDetail } = useInstanceApi();
+  const { getModelList, searchInstances, getInstanceDetail } = useCmdbTopologyQueries();
   const getModelListRef = useRef(getModelList);
   const searchInstancesRef = useRef(searchInstances);
   const getInstanceDetailRef = useRef(getInstanceDetail);

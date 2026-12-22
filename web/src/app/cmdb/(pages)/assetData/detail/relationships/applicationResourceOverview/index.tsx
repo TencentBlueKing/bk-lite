@@ -51,12 +51,12 @@ import {
   type LayerBand,
   type LayerKey,
 } from './layerLayout';
-import { resolveLayer, resolveRootNode } from '@/app/cmdb/utils/applicationResourceLayer';
+import { resolveLayer, resolveRootNode } from '@/components/network-topology/applicationResourceLayer';
 import {
   countSameRowPeerLanes,
   peerLaneIndexByPair,
   peerLanePoints,
-} from '@/app/cmdb/utils/applicationTopologyPeerLane';
+} from '@/components/network-topology/applicationTopologyPeerLane';
 import {
   centerTopologyNode,
   filterRelationLinks,

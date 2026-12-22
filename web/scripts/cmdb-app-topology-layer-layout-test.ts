@@ -10,7 +10,7 @@ import {
   packLayeredNodes,
   resolveBandIndex,
 } from '../src/app/cmdb/(pages)/assetData/detail/relationships/applicationResourceOverview/layerLayout';
-import { peerLaneExtra } from '../src/app/cmdb/utils/applicationTopologyPeerLane';
+import { peerLaneExtra } from '../src/components/network-topology/applicationTopologyPeerLane';
 
 assert.equal(columnsForLaneWidth(200), 1);
 assert.equal(columnsForLaneWidth(576), 2);

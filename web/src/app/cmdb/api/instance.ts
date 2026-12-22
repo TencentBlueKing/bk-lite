@@ -1,12 +1,11 @@
 import { useCallback } from 'react';
+import { useCmdbInstanceQueries } from '@/app/module-link/cmdbQueries';
 import useApiClient from '@/utils/request';
 
 export const useInstanceApi = () => {
   const { get, post, patch, del } = useApiClient();
 
-  // 搜索实例
-  const searchInstances = useCallback((params: any) =>
-    post('/cmdb/api/instance/search/', params), [post]);
+  const { searchInstances, getInstanceDetail } = useCmdbInstanceQueries(get, post);
 
   // 全文搜索实例
   const fulltextSearchInstances = (params: any) =>
@@ -117,10 +116,6 @@ export const useInstanceApi = () => {
     { node_uuids: nodeUuids },
     { responseType: 'blob' }
   );
-
-  // 获取实例详情
-  const getInstanceDetail = useCallback((instUuid: string) =>
-    get(`/cmdb/api/instance/${instUuid}/`), [get]);
 
   // 创建实例
   const createInstance = (params: any) =>

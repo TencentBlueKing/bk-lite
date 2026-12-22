@@ -1,4 +1,5 @@
 import { useCallback } from 'react';
+import { useCmdbModelQueries } from '@/app/module-link/cmdbQueries';
 import useApiClient from '@/utils/request';
 import { getStoredLocale } from '@/utils/userPreferences';
 import {
@@ -10,9 +11,7 @@ import {
 export const useModelApi = () => {
   const { get, post, put, del } = useApiClient();
 
-  // 获取模型列表（管理模式时传 includeHidden=true 拉全量）
-  const getModelList = useCallback((includeHidden?: boolean) =>
-    get(`/cmdb/api/model/${includeHidden ? '?include_hidden=true' : ''}`), [get]);
+  const { getModelList, getModelAssociations } = useCmdbModelQueries(get);
 
   // 创建模型
   const createModel = (params: any) =>
@@ -119,10 +118,6 @@ export const useModelApi = () => {
 
   const deleteModelAutoAssociationRule = (modelId: string, modelAsstId: string, ruleId: string) =>
     del(`/cmdb/api/model/${modelId}/auto_association_rules/${modelAsstId}/${ruleId}/`);
-
-  // 获取模型关联列表
-  const getModelAssociations = (modelId: string) =>
-    get(`/cmdb/api/model/${modelId}/association/`);
 
   // 创建模型关联
   const createModelAssociation = (params: any) =>
