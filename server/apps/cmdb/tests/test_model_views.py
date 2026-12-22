@@ -291,6 +291,42 @@ def test_update_ok(superuser, monkeypatch):
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("denied_by", "expected"),
+    [("organization", "抱歉！您没有此模型的权限"), ("object", "抱歉！您没有目标模型的权限")],
+)
+def test_model_association_create_denied_on_destination(superuser, monkeypatch, denied_by, expected):
+    def has_object_permission(**kwargs):
+        return kwargs["model_id"] == "a" or denied_by != "object"
+
+    def organizations(self, request, model):
+        return [] if denied_by == "organization" and model["model_id"] == "b" else [1]
+
+    monkeypatch.setattr(ModelViewSet, "organizations", organizations)
+    monkeypatch.setattr(f"{VIEWS}.CmdbRulesFormatUtil.has_object_permission", has_object_permission)
+    monkeypatch.setattr(f"{VIEWS}.ModelManage.model_association_create", lambda **kw: pytest.fail("unexpected write"))
+    request = _req("post", superuser, data={"src_model_id": "a", "dst_model_id": "b", "asst_id": "c"})
+
+    response = ModelViewSet.as_view({"post": "model_association_create"})(request)
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    assert expected in str(_body(response))
+
+
+@pytest.mark.django_db
+def test_default_group_view_does_not_grant_copy_or_edit(superuser, monkeypatch):
+    monkeypatch.setattr(ModelViewSet, "organizations", lambda *a: [])
+    monkeypatch.setattr(f"{VIEWS}.ModelManage.get_model_auto_relation_rules", lambda model_id: [])
+    monkeypatch.setattr(f"{VIEWS}.ModelManage.save_model_auto_relation_rule", lambda *a, **kw: pytest.fail("unexpected write"))
+    rules = ModelViewSet.as_view({"get": "model_auto_association_rules", "post": "model_auto_association_rules"})
+    copy = ModelViewSet.as_view({"post": "model_copy"})
+
+    assert rules(_req("get", superuser), model_id="host").status_code == status.HTTP_200_OK
+    assert rules(_req("post", superuser, {"model_asst_id": "edge"}), model_id="host").status_code == status.HTTP_403_FORBIDDEN
+    assert copy(_req("post", superuser), model_id="host").status_code == status.HTTP_403_FORBIDDEN
+
+
+@pytest.mark.django_db
 def test_model_association_create_src_missing(superuser, monkeypatch):
     monkeypatch.setattr(f"{VIEWS}.ModelManage.search_model_info", lambda mid: {})
     response = ModelViewSet.as_view({"post": "model_association_create"})(
