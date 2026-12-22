@@ -12,7 +12,6 @@ from apps.opspilot.serializers.wiki_serializers import BuildRecordSerializer, Ma
 from apps.opspilot.services.wiki.build_generation_service import BuildGenerationError
 from apps.opspilot.services.wiki.embedding_service import index_version, reindex_page_chunks
 from apps.opspilot.services.wiki.index_rebuild_service import rebuild_page_indexes
-from apps.opspilot.services.wiki.material_build_queue_service import MaterialBuildQueueError, enqueue_material_builds
 from apps.opspilot.services.wiki.material_file_persist import STORAGE_UNAVAILABLE_MESSAGE, MaterialStorageError, persist_new_material
 from apps.opspilot.services.wiki.material_service import load_parsed_markdown
 from apps.opspilot.services.wiki.material_source_service import MaterialSourceError, source_metadata
@@ -26,7 +25,8 @@ from apps.opspilot.services.wiki.update_service import (
     preview_materials_deletion,
     propose_update,
 )
-from apps.opspilot.utils.user_message import queue_error_message, user_message
+from apps.opspilot.utils.user_message import user_message
+from apps.opspilot.viewsets.wiki_build_dispatch import material_build_in_progress, queue_materials
 from apps.opspilot.viewsets.wiki_team_scope import WikiTeamScopeMixin
 from apps.system_mgmt.utils.operation_log_utils import log_operation
 
@@ -337,43 +337,13 @@ class WikiMaterialViewSet(WikiTeamScopeMixin, AuthViewSet):
         operator = getattr(request.user, "username", "")
         source_status = material.status
         if source_status in {"parsing", "building", "queued"}:
-            return JsonResponse(
-                {
-                    "result": False,
-                    "code": "material_build_in_progress",
-                    "message": user_message(request, "error.material_build_in_progress", "资料正在构建中，请勿重复提交", self.loader),
-                    "retryable": True,
-                },
-                status=409,
-            )
+            return material_build_in_progress(request, self.loader)
         if request.data.get("async"):
-            try:
-                result = enqueue_material_builds(
-                    knowledge_base_id=material.knowledge_base_id,
-                    material_ids=[material.pk],
-                    operator=operator,
-                )
-            except MaterialBuildQueueError as error:
-                return JsonResponse(
-                    {
-                        "result": False,
-                        "code": error.code,
-                        "message": queue_error_message(request, error, self.loader),
-                        "details": error.details,
-                        "retryable": error.status_code >= 500,
-                    },
-                    status=error.status_code,
-                )
-            except Exception:  # noqa: BLE001 - traceback 由 kick 持有
-                return JsonResponse(
-                    {
-                        "result": False,
-                        "code": "task_dispatch_failed",
-                        "message": user_message(request, "error.material_build_dispatch_failed", "知识构建任务投递失败，请稍后重试", self.loader),
-                        "retryable": True,
-                    },
-                    status=503,
-                )
+            result, error_response = queue_materials(
+                request, self.loader, action="build", knowledge_base_id=material.knowledge_base_id, material_ids=[material.pk], operator=operator
+            )
+            if error_response is not None:
+                return error_response
             material.refresh_from_db()
             return JsonResponse(
                 {
@@ -388,15 +358,7 @@ class WikiMaterialViewSet(WikiTeamScopeMixin, AuthViewSet):
         with transaction.atomic():
             material = Material.objects.select_for_update().get(pk=material.pk)
             if material.status in {"parsing", "building", "queued"}:
-                return JsonResponse(
-                    {
-                        "result": False,
-                        "code": "material_build_in_progress",
-                        "message": user_message(request, "error.material_build_in_progress", "资料正在构建中，请勿重复提交", self.loader),
-                        "retryable": True,
-                    },
-                    status=409,
-                )
+                return material_build_in_progress(request, self.loader)
             material.status = "parsing"
             material.error_message = ""
             material.save(update_fields=["status", "error_message", "updated_at"])
@@ -424,32 +386,16 @@ class WikiMaterialViewSet(WikiTeamScopeMixin, AuthViewSet):
             return JsonResponse({"result": False, "message": "knowledge_base 必填"}, status=400)
         if self.accessible_knowledge_base_or_none(kb_id) is None:
             return JsonResponse({"result": False, "message": "知识库不存在或无权限"}, status=404)
-        try:
-            result = enqueue_material_builds(
-                knowledge_base_id=kb_id,
-                material_ids=material_ids,
-                operator=getattr(request.user, "username", ""),
-            )
-        except MaterialBuildQueueError as error:
-            return JsonResponse(
-                {
-                    "result": False,
-                    "code": error.code,
-                    "message": queue_error_message(request, error, self.loader),
-                    "details": error.details,
-                },
-                status=error.status_code,
-            )
-        except Exception:  # noqa: BLE001 - traceback 由 kick 持有
-            return JsonResponse(
-                {
-                    "result": False,
-                    "code": "task_dispatch_failed",
-                    "message": user_message(request, "error.material_build_dispatch_failed", "知识构建任务投递失败，请稍后重试", self.loader),
-                    "retryable": True,
-                },
-                status=503,
-            )
+        result, error_response = queue_materials(
+            request,
+            self.loader,
+            action="batch_build",
+            knowledge_base_id=kb_id,
+            material_ids=material_ids,
+            operator=getattr(request.user, "username", ""),
+        )
+        if error_response is not None:
+            return error_response
         return JsonResponse({"result": True, "data": result})
 
     def _parse_material_batch(self, request):

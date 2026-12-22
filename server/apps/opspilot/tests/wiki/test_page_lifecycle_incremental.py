@@ -901,17 +901,21 @@ def test_build_record_retry_dispatches_rebuild_with_original_record(monkeypatch,
     response = api_client.post(f"/api/v1/opspilot/wiki_mgmt/build_record/{record.id}/retry/")
 
     assert response.status_code == 200, response.content
-    assert delayed == [(kb.id, None, "testuser", record.id)]
     record.refresh_from_db()
+    kb.refresh_from_db()
+    identity = record.inputs["task_identity"]
+    assert delayed == [(kb.id, None, "testuser", record.id, None, identity)]
+    assert identity["source_fingerprints"] == []
+    assert identity["base_generation_id"] == kb.active_generation_id
     assert record.status == "running"
     assert record.stage == "queued"
     assert record.errors == []
 
 
 @pytest.mark.django_db
-def test_build_record_retry_dispatches_material_update_task(monkeypatch, api_client):
+def test_build_record_retry_dispatches_material_update_task(monkeypatch, api_client, wiki_factory):
     kb = _kb()
-    material = Material.objects.create(
+    material = wiki_factory.ready_material(
         knowledge_base=kb,
         name="updated.md",
         material_type="text",
@@ -934,9 +938,50 @@ def test_build_record_retry_dispatches_material_update_task(monkeypatch, api_cli
     response = api_client.post(f"/api/v1/opspilot/wiki_mgmt/build_record/{record.id}/retry/")
 
     assert response.status_code == 200, response.content
-    assert delayed == [(material.id, None, "testuser")]
+    assert len(delayed) == 1
+    assert delayed[0][:4] == (material.id, None, "testuser", material.classification_root_id)
+    assert delayed[0][4]["source_fingerprints"] == [
+        {
+            "material_id": material.id,
+            "material_version_id": material.current_version_id,
+            "content_hash": material.content_hash,
+            "source_identity": material.source_identity,
+        }
+    ]
     material.refresh_from_db()
-    assert material.status == "building"
+    assert material.status == "updated"  # 投递完成时，worker 尚未处理新版本。
+
+
+@pytest.mark.django_db
+def test_build_record_retry_rejects_incomplete_source_identity(api_client, monkeypatch):
+    kb = _kb()
+    material = Material.objects.create(knowledge_base=kb, name="pending.md", material_type="text", status="updated")
+    record = BuildRecord.objects.create(knowledge_base=kb, trigger="material_update", status="failed", inputs={"material_id": material.pk})
+    monkeypatch.setattr("apps.opspilot.tasks.wiki_propose_update_task.delay", lambda *args: pytest.fail("unexpected dispatch"))
+
+    response = api_client.post(f"/api/v1/opspilot/wiki_mgmt/build_record/{record.pk}/retry/")
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "source_identity_incomplete"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("worker_started", [False, True])
+def test_rebuild_retry_dispatch_failure_only_compensates_queued_record(monkeypatch, api_client, worker_started):
+    record = BuildRecord.objects.create(knowledge_base=_kb(), trigger="rebuild", status="failed", stage="failed")
+
+    def fail_dispatch(*args):
+        if worker_started:
+            BuildRecord.objects.filter(pk=record.pk).update(stage="generating")
+        raise RuntimeError("broker unavailable")
+
+    monkeypatch.setattr("apps.opspilot.tasks.wiki_rebuild_kb_task.delay", fail_dispatch)
+    response = api_client.post(f"/api/v1/opspilot/wiki_mgmt/build_record/{record.pk}/retry/")
+
+    assert response.status_code == 503
+    assert response.json()["code"] == "task_dispatch_failed"
+    record.refresh_from_db()
+    assert (record.status, record.stage) == (("running", "generating") if worker_started else ("failed", "failed"))
 
 
 @pytest.mark.django_db

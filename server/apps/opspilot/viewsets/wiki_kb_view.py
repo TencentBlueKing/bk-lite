@@ -8,7 +8,7 @@ from rest_framework.decorators import action
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.utils.viewset_utils import AuthViewSet
 from apps.opspilot import tasks as _opspilot_tasks
-from apps.opspilot.models import BuildRecord, KnowledgePage, Material, WikiKnowledgeBase
+from apps.opspilot.models import BuildRecord, KnowledgePage, WikiKnowledgeBase
 from apps.opspilot.serializers.wiki_serializers import BuildRecordSerializer, WikiKnowledgeBaseSerializer
 from apps.opspilot.services.wiki.active_generation_query_service import ActiveGenerationReadError
 from apps.opspilot.services.wiki.build_generation_service import BuildGenerationError
@@ -37,7 +37,7 @@ from apps.opspilot.services.wiki.material_build_queue_service import has_active_
 from apps.opspilot.services.wiki.okf_export_service import build_okf_export_zip
 from apps.opspilot.services.wiki.overview_service import get_overview
 from apps.opspilot.services.wiki.parsed_media_service import sign_media_locators
-from apps.opspilot.services.wiki.rebuild_service import create_rebuild_record, running_build_record
+from apps.opspilot.services.wiki.rebuild_service import running_build_record
 from apps.opspilot.services.wiki.relation_service import list_relations
 from apps.opspilot.services.wiki.retrieval_service import answer as wiki_answer
 from apps.opspilot.services.wiki.retrieval_service import default_retrieval_mode
@@ -50,6 +50,7 @@ from apps.opspilot.services.wiki.title_service import canonical_title, compact_t
 from apps.opspilot.services.wiki.wiki_budget_service import WikiBudgetExceeded
 from apps.opspilot.services.wiki.wiki_context_service import build_context
 from apps.opspilot.utils.user_message import user_message
+from apps.opspilot.viewsets.wiki_build_dispatch import compensate_rebuild_failure, prepare_rebuild
 from apps.opspilot.viewsets.wiki_errors import service_error_response
 from apps.opspilot.viewsets.wiki_team_scope import WikiTeamScopeMixin
 from apps.system_mgmt.utils.operation_log_utils import log_operation
@@ -666,14 +667,7 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
                         status=400,
                     )
                 release_stale_runner_lease(kb.pk)
-                # 可空 FK 不能和 FOR UPDATE 一起 select_related，PostgreSQL 会拒绝外连接空值边。
-                materials = list(Material.objects.select_for_update().filter(knowledge_base=kb).order_by("id"))
-                task_identity = _opspilot_tasks._freeze_wiki_task_identity(
-                    kb,
-                    materials,
-                )
-                record = create_rebuild_record(kb, operator=operator)
-                _opspilot_tasks._persist_wiki_task_identity(record, task_identity)
+                record, task_args = prepare_rebuild(kb, operator)
         except BuildGenerationError as error:
             return _governance_error(
                 error,
@@ -681,24 +675,9 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
             )
 
         try:
-            _opspilot_tasks.wiki_rebuild_kb_task.delay(
-                kb.id,
-                kb.llm_model_id,
-                operator,
-                record.id,
-                None,
-                task_identity,
-            )
+            _opspilot_tasks.wiki_rebuild_kb_task.delay(*task_args)
         except Exception as error:
-            with transaction.atomic():
-                WikiKnowledgeBase.objects.select_for_update().get(pk=kb.pk)
-                failed = BuildRecord.objects.select_for_update().get(pk=record.pk)
-                _opspilot_tasks._fail_wiki_task_build(
-                    failed,
-                    "task_dispatch_failed",
-                    str(error),
-                    retryable=True,
-                )
+            compensate_rebuild_failure(record, error, retry=False)
             return _governance_error(
                 BuildGenerationError(
                     "task_dispatch_failed",

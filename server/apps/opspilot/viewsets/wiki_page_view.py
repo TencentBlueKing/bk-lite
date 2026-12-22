@@ -32,8 +32,6 @@ from apps.opspilot.services.wiki.maintenance_retry_service import (
 from apps.opspilot.services.wiki.material_build_queue_service import (
     QUEUE_ITEM_TRIGGER,
     RUNNER_TRIGGER,
-    MaterialBuildQueueError,
-    enqueue_material_builds,
     kb_has_user_build_in_progress,
     reconcile_orphaned_material_builds,
     release_idle_runner_lease,
@@ -41,7 +39,14 @@ from apps.opspilot.services.wiki.material_build_queue_service import (
     unstick_material_for_cancelled_build,
 )
 from apps.opspilot.services.wiki.page_service import PageServiceError, create_manual_page, diff_versions, edit_page, restore_version, save_answer_page
-from apps.opspilot.utils.user_message import BUILD_CONFLICT_CODE, BUILD_CONFLICT_RETRY, build_conflict_message, queue_error_message, user_message
+from apps.opspilot.utils.user_message import BUILD_CONFLICT_CODE, BUILD_CONFLICT_RETRY, build_conflict_message, user_message
+from apps.opspilot.viewsets.wiki_build_dispatch import (
+    compensate_rebuild_failure,
+    material_build_in_progress,
+    prepare_rebuild,
+    queue_materials,
+    retry_dispatch_failed,
+)
 from apps.opspilot.viewsets.wiki_errors import active_generation_conflict, service_error_response
 from apps.opspilot.viewsets.wiki_team_scope import WikiTeamScopeMixin
 from apps.system_mgmt.utils.operation_log_utils import log_operation
@@ -1092,41 +1097,9 @@ class WikiBuildRecordViewSet(WikiTeamScopeMixin, AuthViewSet):
                     )
                 release_idle_runner_lease(knowledge_base.pk, operator=operator, kick_if_queued=False)
 
-                task_identity = None
                 if record.trigger == "rebuild":
-                    materials = list(Material.objects.select_for_update().filter(knowledge_base=knowledge_base).order_by("id"))
-                    task_identity = _opspilot_tasks._freeze_wiki_task_identity(
-                        knowledge_base,
-                        materials,
-                    )
-                    record.status = "running"
-                    record.stage = "queued"
-                    record.progress = 0
-                    record.errors = []
-                    record.activation = {}
-                    record.save(
-                        update_fields=[
-                            "status",
-                            "stage",
-                            "progress",
-                            "errors",
-                            "activation",
-                            "updated_at",
-                        ]
-                    )
-                    _opspilot_tasks._persist_wiki_task_identity(
-                        record,
-                        task_identity,
-                    )
+                    record, task_args = prepare_rebuild(knowledge_base, operator, retry_record=record)
                     task = _opspilot_tasks.wiki_rebuild_kb_task
-                    task_args = (
-                        knowledge_base.pk,
-                        knowledge_base.llm_model_id,
-                        operator,
-                        record.pk,
-                        None,
-                        task_identity,
-                    )
                 else:
                     material_id = (record.inputs or {}).get("material_id")
                     # 可空 FK 不能和 FOR UPDATE 一起 select_related，PostgreSQL 会拒绝外连接空值边。
@@ -1174,68 +1147,26 @@ class WikiBuildRecordViewSet(WikiTeamScopeMixin, AuthViewSet):
 
         if enqueue_retry_material is not None:
             unstick_material_for_cancelled_build(record)
-            try:
-                queue_result = enqueue_material_builds(
-                    knowledge_base_id=record.knowledge_base_id,
-                    material_ids=[enqueue_retry_material.pk],
-                    operator=operator,
-                )
-            except MaterialBuildQueueError as error:
-                return JsonResponse(
-                    {
-                        "result": False,
-                        "code": error.code,
-                        "message": queue_error_message(request, error, self.loader),
-                        "details": error.details,
-                        "retryable": error.status_code >= 500,
-                    },
-                    status=error.status_code,
-                )
-            except Exception:  # noqa: BLE001 - traceback 由 kick 持有
-                return JsonResponse(
-                    {
-                        "result": False,
-                        "message": user_message(request, "error.build_task_dispatch_failed", "构建任务下发失败，请重试", self.loader),
-                        "code": "task_dispatch_failed",
-                        "retryable": True,
-                    },
-                    status=503,
-                )
+            queue_result, error_response = queue_materials(
+                request,
+                self.loader,
+                action="retry",
+                knowledge_base_id=record.knowledge_base_id,
+                material_ids=[enqueue_retry_material.pk],
+                operator=operator,
+            )
+            if error_response is not None:
+                return error_response
             if enqueue_retry_material.pk in (queue_result.get("in_progress") or []):
-                return JsonResponse(
-                    {
-                        "result": False,
-                        "code": "material_build_in_progress",
-                        "message": user_message(request, "error.material_build_in_progress", "资料正在构建中，请勿重复提交", self.loader),
-                        "retryable": True,
-                    },
-                    status=409,
-                )
+                return material_build_in_progress(request, self.loader)
             return JsonResponse({"result": True, "data": {"async": True, "queue": queue_result}})
 
         try:
             task.delay(*task_args)
         except Exception as error:
             if record.trigger == "rebuild":
-                with transaction.atomic():
-                    WikiKnowledgeBase.objects.select_for_update().get(pk=record.knowledge_base_id)
-                    failed = BuildRecord.objects.select_for_update().get(pk=record.pk)
-                    if failed.status == "running" and failed.stage == "queued":
-                        _opspilot_tasks._fail_wiki_task_build(
-                            failed,
-                            "task_dispatch_failed",
-                            str(error),
-                            retryable=True,
-                        )
-            return JsonResponse(
-                {
-                    "result": False,
-                    "message": user_message(request, "error.build_task_dispatch_failed", "构建任务下发失败，请重试", self.loader),
-                    "code": "task_dispatch_failed",
-                    "retryable": True,
-                },
-                status=503,
-            )
+                compensate_rebuild_failure(record, error, retry=True)
+            return retry_dispatch_failed(request, self.loader)
         return JsonResponse({"result": True, "data": {"async": True}})
 
     @HasPermission("wiki_list-Edit")
