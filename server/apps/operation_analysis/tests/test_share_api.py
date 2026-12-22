@@ -1001,3 +1001,50 @@ def test_share_query_uses_sharer_runtime_authorization_context(settings, dashboa
     assert response.status_code == 200
     # 查询契约自 902bf359 起是 {data, warnings}。断言写成于 b0fd03ab，当时视图还直接返回列表。
     assert response.data == {"data": [{"region": "east", "count": 1}], "warnings": []}
+
+
+@pytest.mark.parametrize(
+    "endpoint, audit_action",
+    [
+        ("session_detail", "open"),
+        ("query", "query"),
+        ("data_sources", "data_sources"),
+        ("resolve_option_source", "resolve_option_source"),
+        ("display_network_status_topology", "network_status_topology"),
+        ("application3d_wall", "application3d_wall"),
+        ("application3d_application_detail", "application3d_application_detail"),
+        ("application3d_architecture", "application3d_architecture"),
+        ("application3d_alarm_detail", "application3d_alarm_detail"),
+        ("application3d_metric", "application3d_metric"),
+        ("dashboard_scene_permissions", "dashboard_scene_permissions"),
+        ("related_topology", "related_topology"),
+        ("application_topology", "application_topology"),
+        ("room3d_rooms", "room3d_rooms"),
+        ("room3d_layout", "room3d_layout"),
+        ("network_topology_metric_values", "nt_metric_values"),
+        ("network_topology_link_runtime", "nt_link_runtime"),
+    ],
+)
+def test_session_rejection_preserves_endpoint_audit(mocker, endpoint, audit_action):
+    from apps.operation_analysis.views import share_view
+
+    view = share_view.DashboardShareAccessViewSet()
+    request = SimpleNamespace(user=object(), data={})
+    load = mocker.patch.object(view, "_load_principal", side_effect=[share_view.ShareLinkInvalid(), share_view.ShareRateLimited()])
+    audit = mocker.patch.object(share_view, "log_share_access")
+    call = getattr(view, endpoint)
+
+    invalid = call(request, session_id="expired")
+    assert invalid.status_code == 404
+    assert invalid.data == share_view.invalid_share_response()
+    audit.assert_called_once_with(request, action=audit_action, result="reject", reason="invalid")
+
+    audit.reset_mock()
+    throttled = call(request, session_id="limited")
+    assert throttled.status_code == 429
+    assert throttled.data == {"detail": share_view.oa_message("messages.rate_limited", "请求过于频繁")}
+    if endpoint in {"data_sources", "dashboard_scene_permissions"}:
+        audit.assert_not_called()
+    else:
+        audit.assert_called_once_with(request, action=audit_action, result="reject", reason="rate_limited")
+    assert load.call_args_list == [mocker.call(request, "expired"), mocker.call(request, "limited")]

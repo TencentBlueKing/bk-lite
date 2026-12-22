@@ -425,16 +425,22 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
             return resolve_display_request(request)
         return resolve_session(session_id=session_id, visitor=request.user)
 
+    def _session_principal(self, request, session_id, action_name, *, audit_rate_limit=True):
+        try:
+            return self._load_principal(request, session_id), None
+        except ShareRateLimited:
+            if audit_rate_limit:
+                log_share_access(request, action=action_name, result="reject", reason="rate_limited")
+            return None, Response({"detail": oa_message("messages.rate_limited", "请求过于频繁")}, status=status.HTTP_429_TOO_MANY_REQUESTS)
+        except ShareLinkInvalid:
+            log_share_access(request, action=action_name, result="reject", reason="invalid")
+            return None, Response(invalid_share_response(), status=status.HTTP_404_NOT_FOUND)
+
     @action(detail=False, methods=["get"], url_path=r"session/(?P<session_id>[^/.]+)")
     def session_detail(self, request, session_id=None):
-        try:
-            principal = self._load_principal(request, session_id)
-        except ShareRateLimited:
-            log_share_access(request, action="open", result="reject", reason="rate_limited")
-            return Response({"detail": oa_message("messages.rate_limited", "请求过于频繁")}, status=status.HTTP_429_TOO_MANY_REQUESTS)
-        except ShareLinkInvalid:
-            log_share_access(request, action="open", result="reject", reason="invalid")
-            return Response(invalid_share_response(), status=status.HTTP_404_NOT_FOUND)
+        principal, error = self._session_principal(request, session_id, "open")
+        if error is not None:
+            return error
 
         log_share_access(request, action="open", principal=principal, visitor=request.user, result="ok")
         return Response(_serialize_shared_resource(principal, language=request_oa_language(request)))
@@ -445,14 +451,9 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
         url_path=r"session/(?P<session_id>[^/.]+)/query/(?P<data_source_id>\d+)",
     )
     def query(self, request, session_id=None, data_source_id=None):
-        try:
-            principal = self._load_principal(request, session_id)
-        except ShareRateLimited:
-            log_share_access(request, action="query", result="reject", reason="rate_limited")
-            return Response({"detail": oa_message("messages.rate_limited", "请求过于频繁")}, status=status.HTTP_429_TOO_MANY_REQUESTS)
-        except ShareLinkInvalid:
-            log_share_access(request, action="query", result="reject", reason="invalid")
-            return Response(invalid_share_response(), status=status.HTTP_404_NOT_FOUND)
+        principal, error = self._session_principal(request, session_id, "query")
+        if error is not None:
+            return error
 
         if principal.resource_type not in SHARE_DATASOURCE_RESOURCE_TYPES:
             log_share_access(
@@ -517,13 +518,9 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
         url_path=r"session/(?P<session_id>[^/.]+)/data_sources",
     )
     def data_sources(self, request, session_id=None):
-        try:
-            principal = self._load_principal(request, session_id)
-        except ShareRateLimited:
-            return Response({"detail": oa_message("messages.rate_limited", "请求过于频繁")}, status=status.HTTP_429_TOO_MANY_REQUESTS)
-        except ShareLinkInvalid:
-            log_share_access(request, action="data_sources", result="reject", reason="invalid")
-            return Response(invalid_share_response(), status=status.HTTP_404_NOT_FOUND)
+        principal, error = self._session_principal(request, session_id, "data_sources", audit_rate_limit=False)
+        if error is not None:
+            return error
 
         if principal.resource_type not in SHARE_DATASOURCE_RESOURCE_TYPES:
             return Response([])
@@ -574,14 +571,9 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
     )
     def resolve_option_source(self, request, session_id=None):
         """用分享画布所在组织解析选项来源，并且只承认画布已经声明的数据源。"""
-        try:
-            principal = self._load_principal(request, session_id)
-        except ShareRateLimited:
-            log_share_access(request, action="resolve_option_source", result="reject", reason="rate_limited")
-            return Response({"detail": oa_message("messages.rate_limited", "请求过于频繁")}, status=status.HTTP_429_TOO_MANY_REQUESTS)
-        except ShareLinkInvalid:
-            log_share_access(request, action="resolve_option_source", result="reject", reason="invalid")
-            return Response(invalid_share_response(), status=status.HTTP_404_NOT_FOUND)
+        principal, error = self._session_principal(request, session_id, "resolve_option_source")
+        if error is not None:
+            return error
 
         if principal.resource_type not in SHARE_DATASOURCE_RESOURCE_TYPES:
             log_share_access(
@@ -627,21 +619,15 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
         session_id,
         *,
         action_name: str,
-        view_action: str,
         widget_type: str,
         allowed_resource_types: frozenset[str],
         undeclared_reason: str,
         undeclared_detail: str,
         extra_reject: Callable | None = None,
     ):
-        try:
-            principal = self._load_principal(request, session_id)
-        except ShareRateLimited:
-            log_share_access(request, action=action_name, result="reject", reason="rate_limited")
-            return Response({"detail": oa_message("messages.rate_limited", "请求过于频繁")}, status=status.HTTP_429_TOO_MANY_REQUESTS)
-        except ShareLinkInvalid:
-            log_share_access(request, action=action_name, result="reject", reason="invalid")
-            return Response(invalid_share_response(), status=status.HTTP_404_NOT_FOUND)
+        principal, error = self._session_principal(request, session_id, action_name)
+        if error is not None:
+            return error
 
         if principal.resource_type not in allowed_resource_types or not _view_sets_has_scene_widget(
             getattr(principal.resource, "view_sets", None),
@@ -662,6 +648,10 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
             if rejected is not None:
                 return rejected
 
+        return self._forward_scene_widget(request, principal, action_name)
+
+    @staticmethod
+    def _forward_scene_widget(request, principal, action_name):
         factory = APIRequestFactory()
         delegated_request = factory.post("/", request.data or {}, format="json")
         delegated_request.COOKIES["current_team"] = str(principal.space_id)
@@ -670,7 +660,7 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
 
         from apps.operation_analysis.views.scene_widget_view import SceneWidgetViewSet
 
-        response = SceneWidgetViewSet.as_view({"post": view_action})(delegated_request)
+        response = SceneWidgetViewSet.as_view({"post": action_name})(delegated_request)
         log_share_access(
             request,
             action=action_name,
@@ -686,7 +676,6 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
             request,
             session_id,
             action_name="network_status_topology",
-            view_action="network_status_topology",
             widget_type="networkStatusTopology",
             allowed_resource_types=frozenset({"screen"}),
             undeclared_reason="network_status_topology_not_declared",
@@ -757,12 +746,11 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
                 )
         return None
 
-    def _application3d_operation(self, request, session_id, *, action_name: str, view_action: str):
+    def _application3d_operation(self, request, session_id, action_name: str):
         return self._delegated_scene_widget_operation(
             request,
             session_id,
             action_name=action_name,
-            view_action=view_action,
             widget_type="application3D",
             allowed_resource_types=frozenset({"screen"}),
             undeclared_reason="application3d_not_declared",
@@ -794,12 +782,7 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
         url_path=r"session/(?P<session_id>[^/.]+)/application3d/wall",
     )
     def application3d_wall(self, request, session_id=None):
-        return self._application3d_operation(
-            request,
-            session_id,
-            action_name="application3d_wall",
-            view_action="application3d_wall",
-        )
+        return self._application3d_operation(request, session_id, "application3d_wall")
 
     @action(
         detail=False,
@@ -807,12 +790,7 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
         url_path=r"session/(?P<session_id>[^/.]+)/application3d/application_detail",
     )
     def application3d_application_detail(self, request, session_id=None):
-        return self._application3d_operation(
-            request,
-            session_id,
-            action_name="application3d_application_detail",
-            view_action="application3d_application_detail",
-        )
+        return self._application3d_operation(request, session_id, "application3d_application_detail")
 
     @action(
         detail=False,
@@ -820,12 +798,7 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
         url_path=r"session/(?P<session_id>[^/.]+)/application3d/architecture",
     )
     def application3d_architecture(self, request, session_id=None):
-        return self._application3d_operation(
-            request,
-            session_id,
-            action_name="application3d_architecture",
-            view_action="application3d_architecture",
-        )
+        return self._application3d_operation(request, session_id, "application3d_architecture")
 
     @action(
         detail=False,
@@ -833,12 +806,7 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
         url_path=r"session/(?P<session_id>[^/.]+)/application3d/alarm_detail",
     )
     def application3d_alarm_detail(self, request, session_id=None):
-        return self._application3d_operation(
-            request,
-            session_id,
-            action_name="application3d_alarm_detail",
-            view_action="application3d_alarm_detail",
-        )
+        return self._application3d_operation(request, session_id, "application3d_alarm_detail")
 
     @action(
         detail=False,
@@ -846,12 +814,7 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
         url_path=r"session/(?P<session_id>[^/.]+)/application3d/metric",
     )
     def application3d_metric(self, request, session_id=None):
-        return self._application3d_operation(
-            request,
-            session_id,
-            action_name="application3d_metric",
-            view_action="application3d_metric",
-        )
+        return self._application3d_operation(request, session_id, "application3d_metric")
 
     @action(
         detail=False,
@@ -859,13 +822,9 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
         url_path=r"session/(?P<session_id>[^/.]+)/dashboard_scene_permissions",
     )
     def dashboard_scene_permissions(self, request, session_id=None):
-        try:
-            principal = self._load_principal(request, session_id)
-        except ShareRateLimited:
-            return Response({"detail": oa_message("messages.rate_limited", "请求过于频繁")}, status=status.HTTP_429_TOO_MANY_REQUESTS)
-        except ShareLinkInvalid:
-            log_share_access(request, action="dashboard_scene_permissions", result="reject", reason="invalid")
-            return Response(invalid_share_response(), status=status.HTTP_404_NOT_FOUND)
+        principal, error = self._session_principal(request, session_id, "dashboard_scene_permissions", audit_rate_limit=False)
+        if error is not None:
+            return error
 
         if principal.resource_type not in frozenset({"dashboard", "screen"}):
             return Response(
@@ -888,23 +847,7 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        factory = APIRequestFactory()
-        delegated_request = factory.post("/", request.data or {}, format="json")
-        delegated_request.COOKIES["current_team"] = str(principal.space_id)
-        delegated_request.COOKIES["include_children"] = "0"
-        force_authenticate(delegated_request, user=_delegated_sharer_user(principal.user))
-
-        from apps.operation_analysis.views.scene_widget_view import SceneWidgetViewSet
-
-        response = SceneWidgetViewSet.as_view({"post": "dashboard_scene_permissions"})(delegated_request)
-        log_share_access(
-            request,
-            action="dashboard_scene_permissions",
-            principal=principal,
-            visitor=request.user,
-            result="ok" if getattr(response, "status_code", 500) < 400 else "reject",
-        )
-        return response
+        return self._forward_scene_widget(request, principal, "dashboard_scene_permissions")
 
     @action(
         detail=False,
@@ -916,7 +859,6 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
             request,
             session_id,
             action_name="related_topology",
-            view_action="related_topology",
             widget_type="relatedTopology",
             allowed_resource_types=frozenset({"dashboard", "screen"}),
             undeclared_reason="related_topology_not_declared",
@@ -934,19 +876,17 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
             request,
             session_id,
             action_name="application_topology",
-            view_action="application_topology",
             widget_type="applicationTopology",
             allowed_resource_types=frozenset({"dashboard", "screen"}),
             undeclared_reason="application_topology_not_declared",
             undeclared_detail=oa_message("messages.share_application_topology_undeclared", "分享画布未声明应用拓扑组件"),
         )
 
-    def _room3d_operation(self, request, session_id, *, action_name: str, view_action: str):
+    def _room3d_operation(self, request, session_id, action_name: str):
         return self._delegated_scene_widget_operation(
             request,
             session_id,
             action_name=action_name,
-            view_action=view_action,
             widget_type="room3D",
             allowed_resource_types=frozenset({"screen"}),
             undeclared_reason="room3d_not_declared",
@@ -959,12 +899,7 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
         url_path=r"session/(?P<session_id>[^/.]+)/room3d/rooms",
     )
     def room3d_rooms(self, request, session_id=None):
-        return self._room3d_operation(
-            request,
-            session_id,
-            action_name="room3d_rooms",
-            view_action="room3d_rooms",
-        )
+        return self._room3d_operation(request, session_id, "room3d_rooms")
 
     @action(
         detail=False,
@@ -972,22 +907,12 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
         url_path=r"session/(?P<session_id>[^/.]+)/room3d/layout",
     )
     def room3d_layout(self, request, session_id=None):
-        return self._room3d_operation(
-            request,
-            session_id,
-            action_name="room3d_layout",
-            view_action="room3d_layout",
-        )
+        return self._room3d_operation(request, session_id, "room3d_layout")
 
     def _resolve_network_topology_principal(self, request, session_id, *, action_name: str):
-        try:
-            principal = self._load_principal(request, session_id)
-        except ShareRateLimited:
-            log_share_access(request, action=action_name, result="reject", reason="rate_limited")
-            return None, Response({"detail": oa_message("messages.rate_limited", "请求过于频繁")}, status=status.HTTP_429_TOO_MANY_REQUESTS)
-        except ShareLinkInvalid:
-            log_share_access(request, action=action_name, result="reject", reason="invalid")
-            return None, Response(invalid_share_response(), status=status.HTTP_404_NOT_FOUND)
+        principal, error = self._session_principal(request, session_id, action_name)
+        if error is not None:
+            return None, error
 
         if principal.resource_type != "networkTopology":
             log_share_access(
@@ -1010,53 +935,7 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
         url_path=r"session/(?P<session_id>[^/.]+)/network_topology/metric_values",
     )
     def network_topology_metric_values(self, request, session_id=None):
-        principal, error = self._resolve_network_topology_principal(request, session_id, action_name="nt_metric_values")
-        if error is not None:
-            return error
-
-        try:
-            reject_forbidden_topology_body_keys(request.data)
-            serializer = ShareNetworkTopologyMetricValuesSerializer(data=request.data or {})
-            serializer.is_valid(raise_exception=True)
-            items = validate_share_metric_values(
-                view_sets=getattr(principal.resource, "view_sets", None),
-                items=serializer.validated_data.get("items") or [],
-            )
-            from apps.operation_analysis.views.network_topology_view import NetworkTopologyViewSet, _adapter_for
-
-            adapter = _adapter_for(principal.resource)
-            payload = adapter.batch_metric_values(items)
-        except ShareNetworkTopologyRuntimeDenied as exc:
-            log_share_access(
-                request,
-                action="nt_metric_values",
-                principal=principal,
-                visitor=request.user,
-                result="reject",
-                reason="not_in_view_sets",
-            )
-            return Response({"detail": str(exc.detail)}, status=status.HTTP_403_FORBIDDEN)
-        except WeOpsTopologyAdapterError as exc:
-            log_share_access(
-                request,
-                action="nt_metric_values",
-                principal=principal,
-                visitor=request.user,
-                result="reject",
-                reason=getattr(exc, "code", "weops_error"),
-            )
-            from apps.operation_analysis.views.network_topology_view import NetworkTopologyViewSet
-
-            return NetworkTopologyViewSet._adapter_error_response(exc)
-
-        log_share_access(
-            request,
-            action="nt_metric_values",
-            principal=principal,
-            visitor=request.user,
-            result="ok",
-        )
-        return Response(payload)
+        return self._network_query(request, session_id, "nt_metric_values", ShareNetworkTopologyMetricValuesSerializer, self._metric_values)
 
     @action(
         detail=False,
@@ -1064,32 +943,41 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
         url_path=r"session/(?P<session_id>[^/.]+)/network_topology/link_runtime",
     )
     def network_topology_link_runtime(self, request, session_id=None):
-        principal, error = self._resolve_network_topology_principal(request, session_id, action_name="nt_link_runtime")
+        return self._network_query(request, session_id, "nt_link_runtime", ShareNetworkTopologyLinkRuntimeSerializer, self._link_runtime)
+
+    @staticmethod
+    def _metric_values(resource, data):
+        items = validate_share_metric_values(view_sets=getattr(resource, "view_sets", None), items=data.get("items") or [])
+        from apps.operation_analysis.views.network_topology_view import _adapter_for
+
+        return _adapter_for(resource).batch_metric_values(items)
+
+    @staticmethod
+    def _link_runtime(resource, data):
+        link, nodes = validate_share_link_runtime(
+            view_sets=getattr(resource, "view_sets", None),
+            link_payload=data.get("link"),
+            nodes_payload=data.get("nodes"),
+        )
+        from apps.operation_analysis.views.network_topology_view import _adapter_for
+
+        response = NetworkTopologyRuntimeService.build_link_runtime_preview(resource, _adapter_for(resource), link, nodes_payload=nodes)
+        return response.get("data", response) if isinstance(response, dict) else response
+
+    def _network_query(self, request, session_id, action_name, serializer_class, query):
+        principal, error = self._resolve_network_topology_principal(request, session_id, action_name=action_name)
         if error is not None:
             return error
 
         try:
             reject_forbidden_topology_body_keys(request.data)
-            serializer = ShareNetworkTopologyLinkRuntimeSerializer(data=request.data or {})
+            serializer = serializer_class(data=request.data or {})
             serializer.is_valid(raise_exception=True)
-            link_payload, nodes_payload = validate_share_link_runtime(
-                view_sets=getattr(principal.resource, "view_sets", None),
-                link_payload=serializer.validated_data.get("link"),
-                nodes_payload=serializer.validated_data.get("nodes"),
-            )
-            from apps.operation_analysis.views.network_topology_view import NetworkTopologyViewSet, _adapter_for
-
-            adapter = _adapter_for(principal.resource)
-            response = NetworkTopologyRuntimeService.build_link_runtime_preview(
-                principal.resource,
-                adapter,
-                link_payload,
-                nodes_payload=nodes_payload,
-            )
+            payload = query(principal.resource, serializer.validated_data)
         except ShareNetworkTopologyRuntimeDenied as exc:
             log_share_access(
                 request,
-                action="nt_link_runtime",
+                action=action_name,
                 principal=principal,
                 visitor=request.user,
                 result="reject",
@@ -1099,7 +987,7 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
         except WeOpsTopologyAdapterError as exc:
             log_share_access(
                 request,
-                action="nt_link_runtime",
+                action=action_name,
                 principal=principal,
                 visitor=request.user,
                 result="reject",
@@ -1109,12 +997,11 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
 
             return NetworkTopologyViewSet._adapter_error_response(exc)
 
-        data = response.get("data", response) if isinstance(response, dict) else response
         log_share_access(
             request,
-            action="nt_link_runtime",
+            action=action_name,
             principal=principal,
             visitor=request.user,
             result="ok",
         )
-        return Response(data)
+        return Response(payload)
