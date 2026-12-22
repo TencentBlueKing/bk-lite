@@ -494,3 +494,58 @@ def test_host_onboarding_still_rejects_when_only_some_host_configs_are_removed(m
 
     assert MonitorInstance.objects.filter(id=instance.id, is_deleted=False).exists()
     assert CollectConfig.objects.filter(id__in=["partial-cpu", "partial-mem"]).count() == 2
+
+
+@pytest.mark.django_db
+def test_host_uses_first_address_but_placeholder_requires_one_distinct_ip():
+    from apps.monitor.services.monitor_instance import fill_missing_host_container_asset_ips, present_list_asset_ips
+
+    node, child_id = _create_host_topology()
+    instance = _create_live_collect_config(child_id)
+    config = ChildConfig.objects.get(pk=child_id).collector_config
+    extra = Node.objects.create(id="second", ip="10.0.0.2", cloud_region=node.cloud_region)
+    config.nodes.add(extra)
+    items = [
+        {"instance_id": instance.pk, "summary_facts": {"os": "linux"}},
+        {"instance_id": instance.pk, "summary_facts": {"asset.ip": "127.0.0.1"}},
+    ]
+    fill_missing_host_container_asset_ips(items, "Host")
+    present_list_asset_ips(items, "Host")
+    assert items[0]["summary_facts"] == {"os": "linux", "asset.ip": node.ip}
+    assert items[1]["summary_facts"]["asset.ip"] == "127.0.0.1"
+
+    Node.objects.filter(pk=extra.pk).update(ip=node.ip)
+    present_list_asset_ips(items, "Host")
+    assert items[1]["summary_facts"]["asset.ip"] == node.ip
+    instance.refresh_from_db()
+    assert not instance.summary_facts
+
+
+@pytest.mark.django_db
+def test_container_falls_back_to_proxy_for_missing_host_ip():
+    from apps.monitor.services.monitor_instance import fill_missing_host_container_asset_ips
+
+    node, child_id = _create_host_topology()
+    instance = _create_live_collect_config(child_id)
+    CloudRegion.objects.filter(pk=node.cloud_region_id).update(proxy_address="https://10.0.0.8:8443")
+    Node.objects.filter(pk=node.id).update(node_type="container", ip="collector.internal")
+    items = [{"instance_id": instance.pk}]
+    fill_missing_host_container_asset_ips(items, "Mysql")
+    assert "summary_facts" not in items[0]
+    fill_missing_host_container_asset_ips(items, "Host")
+    assert items[0]["summary_facts"] == {"asset.ip": "10.0.0.8"}
+
+
+@pytest.mark.django_db
+def test_jvm_template_supplies_display_ip_only_for_valid_addresses():
+    from apps.monitor.services.monitor_instance import present_list_asset_ips
+
+    _, child_id = _create_host_topology()
+    config = ChildConfig.objects.get(pk=child_id).collector_config
+    instance = _create_live_collect_config(config.pk, object_name="JVM")
+    CollectConfig.objects.filter(pk=config.pk).update(is_child=False, file_type="yaml")
+    for address, expected in (("10.0.0.9", "10.0.0.9"), ("domain", None)):
+        CollectorConfiguration.objects.filter(pk=config.pk).update(config_template=f"jmxUrl: {address}:9090")
+        items = [{"instance_id": instance.pk}]
+        present_list_asset_ips(items, "JVM")
+        assert items[0].get("summary_facts", {}).get("asset.ip") == expected

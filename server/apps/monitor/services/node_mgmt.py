@@ -2,6 +2,7 @@ import ipaddress
 
 from django.db import IntegrityError, models, transaction
 
+from apps.core.constants import CONTAINER_NODE_TYPE
 from apps.core.exceptions.base_app_exception import BaseAppException, UnauthorizedException, ValidationAppException
 from apps.core.logger import monitor_logger as logger
 from apps.core.models.maintainer_info import maintainer_kwargs
@@ -27,7 +28,6 @@ from apps.monitor.utils.config_format import ConfigFormat
 from apps.monitor.utils.dimension import build_safe_instance_id, normalize_instance_identity, parse_instance_id
 from apps.monitor.utils.node_selector import normalize_node_selector
 from apps.monitor.utils.plugin_controller import Controller, drop_blank_oracle_restart_interval
-from apps.node_mgmt.constants.controller import ControllerConstants
 from apps.rpc.node_mgmt import NodeMgmt
 from apps.system_mgmt.models import User
 
@@ -267,7 +267,7 @@ class InstanceConfigService:
             return
 
         if node_selector.get("is_container") is True:
-            invalid_nodes = [str(node.get("id")) for node in nodes if node.get("node_type") != ControllerConstants.NODE_TYPE_CONTAINER]
+            invalid_nodes = [str(node.get("id")) for node in nodes if node.get("node_type") != CONTAINER_NODE_TYPE]
             if invalid_nodes:
                 raise BaseAppException(f"当前插件仅允许选择容器节点: {', '.join(invalid_nodes)}")
 

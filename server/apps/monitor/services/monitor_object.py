@@ -16,8 +16,7 @@ from apps.monitor.models.collect_config import CollectConfig
 from apps.monitor.models.monitor_metrics import Metric
 from apps.monitor.models.monitor_object import MonitorInstance, MonitorInstanceOrganization, MonitorObject, MonitorObjectType
 from apps.monitor.models.plugin import MonitorPlugin
-from apps.monitor.services.host_container_asset_ip import fill_missing_host_container_asset_ips
-from apps.monitor.services.list_asset_ip import present_list_asset_ips
+from apps.monitor.services.list_asset_ip import fill_missing_host_container_asset_ips, present_list_asset_ips
 from apps.monitor.utils.alert_name_variables import summary_facts_with_model_ip
 from apps.monitor.utils.dimension import parse_instance_id
 from apps.monitor.utils.display_fields_metrics import (

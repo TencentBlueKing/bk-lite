@@ -4,3 +4,6 @@ VERIFY_TOKEN_USER_NOT_FOUND_MESSAGE = "User not found"
 VERIFY_TOKEN_USER_NOT_FOUND_CODE = "USER_NOT_FOUND"
 PASSWORD_CHANGED_TOKEN_MESSAGE = "Token has been revoked due to password change"
 PASSWORD_CHANGED_ERROR_CODE = "PASSWORD_CHANGED"
+
+# 节点查询协议 node_type，监控、CMDB 和节点管理共用。
+CONTAINER_NODE_TYPE = "container"

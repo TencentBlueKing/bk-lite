@@ -1,9 +1,9 @@
 import json
 
+from apps.core.constants import CONTAINER_NODE_TYPE
 from apps.core.logger import monitor_logger as logger
 from apps.monitor.models import MonitorInstance
 from apps.monitor.utils.dimension import parse_instance_id
-from apps.node_mgmt.constants.controller import ControllerConstants
 from apps.node_mgmt.models import CollectorConfiguration
 from apps.node_mgmt.services.sidecar import Sidecar
 from apps.node_mgmt.tasks.action_task import converge_collector_action_task_for_node
@@ -75,7 +75,7 @@ class FlowEnvConfigService:
                 collector__name="Telegraf",
                 is_pre=True,
                 nodes__cloud_region_id=cloud_region_id,
-                nodes__node_type=ControllerConstants.NODE_TYPE_CONTAINER,
+                nodes__node_type=CONTAINER_NODE_TYPE,
             )
             .distinct()
             .order_by("id")
@@ -97,11 +97,11 @@ class FlowEnvConfigService:
     def _queue_converge_for_config_nodes(config_obj, *, cloud_region_id):
         nodes = config_obj.nodes.filter(
             cloud_region_id=cloud_region_id,
-            node_type=ControllerConstants.NODE_TYPE_CONTAINER,
+            node_type=CONTAINER_NODE_TYPE,
         ).order_by("id")
         for node in nodes:
             try:
-                Sidecar.create_default_config(node, [ControllerConstants.NODE_TYPE_CONTAINER])
+                Sidecar.create_default_config(node, [CONTAINER_NODE_TYPE])
             except Exception:
                 logger.exception("刷新 Flow Telegraf 基础配置后重建预置配置失败: node_id=%s", node.id)
             try:
