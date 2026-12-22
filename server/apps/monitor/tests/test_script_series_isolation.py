@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from apps.monitor.expression.conditions import compile_filter_to_query
-from apps.monitor.tasks.utils.policy_methods import compile_policy_query
+from apps.monitor.services.policy_methods import compile_policy_query
 from apps.monitor.utils.script_series_isolation import (
     exclude_script_series,
     isolate_metric_query,

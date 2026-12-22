@@ -1,8 +1,6 @@
 import math
 from string import Template
 
-import pandas as pd
-
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.monitor.constants.alert_policy import AlertConstants
 from apps.monitor.constants.unit_converter import UnitConverterConstants
@@ -50,6 +48,8 @@ _DISPLAY_SYMBOL_TO_UNIT = _display_symbol_to_unit()
 
 
 def vm_to_dataframe(vm_data, instance_id_keys=None):
+    import pandas as pd
+
     df = pd.json_normalize(vm_data or [], sep="_")
 
     metric_cols = [col for col in df.columns if col.startswith("metric_")]

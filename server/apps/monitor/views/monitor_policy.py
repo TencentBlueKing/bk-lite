@@ -34,7 +34,7 @@ from apps.monitor.services.policy_baseline import PolicyBaselineService
 from apps.monitor.services.policy_bulk import build_bulk_policy_payloads, normalize_stored_metric_unit
 from apps.monitor.services.policy_dry_run import PolicyDryRunService
 from apps.monitor.services.policy_preview import PolicyPreviewService
-from apps.monitor.tasks.utils.policy_methods import source_has_dispatch_targets
+from apps.monitor.services.policy_methods import source_has_dispatch_targets
 from apps.monitor.utils.pagination import parse_page_params
 from apps.system_mgmt.models.operation_log import OperationLog
 from config.drf.pagination import CustomPageNumberPagination

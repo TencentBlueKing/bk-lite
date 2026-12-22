@@ -4,11 +4,10 @@ from time import monotonic
 
 from kombu import Exchange, Queue
 
-from apps.core.celery_runtime.config import DEDICATED_QUEUES, POOL_IMPLEMENTATION
+from apps.core.celery_runtime.config import POOL_IMPLEMENTATION, QUEUE_NAMES
 from apps.core.celery_runtime.manifest import TASK_ROUTES
 from apps.core.logger import celery_logger as logger
 
-QUEUE_NAMES = ("critical", "notification", "state", "background", "celery", "job", *(q for queues in DEDICATED_QUEUES.values() for q in queues))
 _last_warning = float("-inf")
 
 

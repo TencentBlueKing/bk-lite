@@ -9,7 +9,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django_celery_beat.models import PeriodicTask
 
 from apps.core.celery_runtime import inspect_registry
-from apps.core.celery_runtime.config import DEDICATED_QUEUES, POOL_IMPLEMENTATION, POOL_QUEUES, RuntimeConfig
+from apps.core.celery_runtime.config import POOL_IMPLEMENTATION, RuntimeConfig
 from apps.core.celery_runtime.diagnostics import memory_report, periodic_report, ready_report, worker_report
 from apps.core.celery_runtime.manifest import TASK_ROUTES
 
@@ -69,10 +69,9 @@ class Command(BaseCommand):
             expected_queues = {queue: 0 for queue in workers["queue_consumers"]}
             configured = {}
             if config:
-                for pool in (*config.pools, *config.dedicated):
-                    queues = (POOL_QUEUES | DEDICATED_QUEUES)[pool.name]
-                    configured[pool.name] = (pool, queues, pool in config.dedicated)
-                    for queue in queues:
+                for pool in config.pools:
+                    configured[pool.name] = pool
+                    for queue in pool.queues:
                         expected_queues[queue] = config.replicas
             if workers["unavailable"] or workers["queue_consumers"] != expected_queues:
                 errors.append("worker 回复缺失或消费者数量不符合部署声明")
@@ -81,19 +80,13 @@ class Command(BaseCommand):
                 if expected is None:
                     errors.append("worker 身份不符合配置")
                     continue
-                pool, queues, dedicated = expected
-                capacity_matches = (
-                    worker.get("fixed_capacity") == pool.maximum
-                    if dedicated
-                    else worker["capacity"]["max"] == pool.maximum and worker["capacity"]["min"] == pool.minimum
-                )
-                if not capacity_matches:
+                if worker["capacity"]["max"] != expected.maximum or worker["capacity"]["min"] != expected.minimum:
                     errors.append("worker 实际并发不符合配置")
-                if set(worker["queues"]) != set(queues):
+                if set(worker["queues"]) != set(expected.queues):
                     errors.append("worker 消费队列越过了执行池边界")
                 if worker.get("pool_implementation") != POOL_IMPLEMENTATION:
                     errors.append("worker 未使用上游 prefork 执行池")
-                required = {name for name in registered if TASK_ROUTES.get(name, "celery") in queues}
+                required = {name for name in registered if TASK_ROUTES.get(name, "celery") in expected.queues}
                 if worker["registered"] is None or required - set(worker["registered"]):
                     errors.append("worker 注册集缺少该池目标任务，不能切换生产者路由")
         report["errors"] = errors

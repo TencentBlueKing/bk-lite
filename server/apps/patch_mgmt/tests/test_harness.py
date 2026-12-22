@@ -12,7 +12,6 @@
 """
 
 import importlib
-from pathlib import Path
 
 import pytest
 from django.apps import apps as django_apps
@@ -134,11 +133,13 @@ class TestCeleryBeatScheduleDiscovery:
         ]
         assert "options" not in entry
 
-    def test_release_image_installs_patch_maintenance_worker(self):
-        server_root = Path(__file__).resolve().parents[3]
-        dockerfile = (server_root / "support-files/release/Dockerfile").read_text()
+    def test_state_worker_consumes_patch_maintenance_queue(self):
+        from apps.core.celery_runtime.config import RuntimeConfig
 
-        assert "supervisor/patch_maintenance.conf" in dockerfile
+        config = RuntimeConfig.from_env({"ENABLE_CELERY": "true"})
+        command = config.worker_args("state")
+        assert "patch_maintenance" in command[command.index("-Q") + 1].split(",")
+
 
 # ── 4. Schema 表存在性（依赖 Todo 2 迁移） ───────────────────────────────────
 

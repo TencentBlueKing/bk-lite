@@ -18,7 +18,6 @@ from apps.monitor.models.monitor_object import MonitorInstance, MonitorInstanceO
 from apps.monitor.models.plugin import MonitorPlugin
 from apps.monitor.services.host_container_asset_ip import fill_missing_host_container_asset_ips
 from apps.monitor.services.list_asset_ip import present_list_asset_ips
-from apps.monitor.tasks.grouping_rule import sync_instance_and_group
 from apps.monitor.utils.alert_name_variables import summary_facts_with_model_ip
 from apps.monitor.utils.dimension import parse_instance_id
 from apps.monitor.utils.display_fields_metrics import (
@@ -969,6 +968,8 @@ class MonitorObjectService:
     @staticmethod
     def autodiscover_monitor_instance():
         """同步监控实例数据"""
+        from apps.monitor.tasks.grouping_rule import sync_instance_and_group
+
         sync_instance_and_group.delay()
 
     @staticmethod

@@ -3,8 +3,6 @@ import math
 import os
 import re
 
-import pandas as pd
-
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import monitor_logger as logger
 from apps.monitor.models.monitor_metrics import Metric
@@ -608,6 +606,8 @@ class Metrics:
                     item.get("values") or [],
                 )
             return
+
+        import pandas as pd
 
         for item in data_list:
             values = item["values"]

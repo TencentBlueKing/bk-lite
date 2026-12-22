@@ -32,11 +32,11 @@ def test_launcher_atomically_generates_configuration_and_checks(monkeypatch, tmp
     target.write_text("old")
     monkeypatch.setattr("sys.argv", ["launcher", "--supervisor", str(target)])
     launcher.main()
-    assert target.read_text().count("[program:") == 5
+    assert target.read_text().count("[program:") == 7
     assert list(tmp_path.iterdir()) == [target]
     monkeypatch.setattr("sys.argv", ["launcher", "--check"])
     launcher.main()
-    assert "最大并发=15" in capsys.readouterr().out
+    assert "最大并发=14" in capsys.readouterr().out
 
 
 def test_launcher_rejects_bad_config_without_replacing_file(monkeypatch, tmp_path):
@@ -60,8 +60,8 @@ def test_launcher_reads_dotenv_like_django_without_overriding_exported_values(tm
         [sys.executable, "-m", "apps.core.celery_runtime.launcher", "--check"], cwd=tmp_path, env=env, capture_output=True, text=True
     )
     assert result.returncode == 0
-    assert "执行池数=4" in result.stdout
-    assert "最大并发=15" in result.stdout
+    assert "执行池数=6" in result.stdout
+    assert "最大并发=14" in result.stdout
 
 
 @pytest.mark.parametrize("legacy", [None, "100"])
@@ -81,8 +81,8 @@ def test_launcher_generates_default_workers_without_new_environment_variables(tm
     )
     assert result.returncode == 0, result.stderr
     content = target.read_text()
-    assert content.count("[program:") == 5
-    assert content.count("--autoscale=2,1") == 3
+    assert content.count("[program:") == 7
+    assert content.count("--autoscale=2,1") == 5
     assert "--autoscale=4,1 -Q background,celery" in content
     assert ("CELERY_CONCURRENCY" in result.stderr) == bool(legacy)
 
@@ -203,8 +203,8 @@ def test_route_command_dry_run_apply_and_restore_preserve_beat_schedule(monkeypa
 
 
 @pytest.mark.django_db
-def test_strict_report_accepts_and_validates_existing_dedicated_capacity(monkeypatch):
-    from apps.core.celery_runtime.config import DEDICATED_QUEUES, POOL_QUEUES, RuntimeConfig
+def test_strict_report_validates_all_autoscaling_pools(monkeypatch):
+    from apps.core.celery_runtime.config import RuntimeConfig
     from apps.core.celery_runtime.routing import QUEUE_NAMES, TASK_ROUTES
 
     configure_env(monkeypatch)
@@ -216,9 +216,9 @@ def test_strict_report_accepts_and_validates_existing_dedicated_capacity(monkeyp
     config = RuntimeConfig.from_env()
     registered = list(TASK_ROUTES)
     workers = {}
-    for pool in (*config.pools, *config.dedicated):
+    for pool in config.pools:
         workers[pool.name + "@test"] = {
-            "queues": list((POOL_QUEUES | DEDICATED_QUEUES)[pool.name]),
+            "queues": list(pool.queues),
             "capacity": {"min": pool.minimum, "max": pool.maximum},
             "fixed_capacity": pool.maximum,
             "pool_implementation": POOL_IMPLEMENTATION,
@@ -228,7 +228,7 @@ def test_strict_report_accepts_and_validates_existing_dedicated_capacity(monkeyp
         celery_runtime_report, "worker_report", lambda _: {"workers": workers, "queue_consumers": dict.fromkeys(QUEUE_NAMES, 1), "unavailable": []}
     )
     call_command(celery_runtime_report.Command(), workers=True, strict=True, stdout=io.StringIO())
-    workers["opspilot@test"]["fixed_capacity"] = 20
+    workers["opspilot@test"]["capacity"]["max"] = 20
     with pytest.raises(CommandError, match="未通过"):
         call_command(celery_runtime_report.Command(), workers=True, strict=True, stdout=io.StringIO())
     app.close()

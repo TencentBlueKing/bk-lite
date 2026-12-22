@@ -16,7 +16,6 @@ from apps.mlops.services.external_resource_cleanup import (
     create_mlflow_cleanup_intent,
     create_minio_cleanup_intent,
 )
-from apps.mlops.utils import mlflow_service
 
 
 class MetadataDeleteStrategy:
@@ -272,6 +271,8 @@ def _register_mlflow_cleanup(
         using = kwargs.get("using", "default")
         train_job_id = instance.id
         logger.info(f"[Signal] post_delete 触发: {prefix}TrainJob (MLflow清理), " f"train_job_id={train_job_id}, algorithm={instance.algorithm}")
+
+        from apps.mlops.utils import mlflow_service
 
         experiment_name = mlflow_service.build_experiment_name(
             prefix=prefix,

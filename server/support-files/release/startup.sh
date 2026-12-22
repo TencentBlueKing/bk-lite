@@ -32,27 +32,23 @@ else
     fi
 fi
 
+# batch_init 或独立 init 容器已执行全站检查，Celery 各进程无需再加载 URL。
 # collectstatic 产出的是本副本容器内的静态文件，属于运行期产物，不随 init 拆分。
 python3 manage.py collectstatic --noinput
 
 # 检查是否包含 opspilot 模块
 opspilot_installed=false
 workflow_installed=false
-job_mgmt_installed=false
 if [ -z "$INSTALL_APPS" ]; then
     # 空表示安装所有模块
     opspilot_installed=true
     workflow_installed=true
-    job_mgmt_installed=true
 else
     case ",$INSTALL_APPS," in
         *,opspilot,*) opspilot_installed=true ;;
     esac
     case ",$INSTALL_APPS," in
         *,workflow,*) workflow_installed=true ;;
-    esac
-    case ",$INSTALL_APPS," in
-        *,job_mgmt,*) job_mgmt_installed=true ;;
     esac
 fi
 
@@ -61,16 +57,20 @@ SUPERVISOR_CONF_DIR=${SUPERVISOR_CONF_DIR:-/etc/supervisor/conf.d}
 if [ "$opspilot_installed" = false ]; then
     echo "未安装 opspilot 模块，删除 opspilot 专用 supervisor 配置..."
     rm -f "$SUPERVISOR_CONF_DIR/consumer.conf"
-    rm -f "$SUPERVISOR_CONF_DIR/opspilot_celery.conf"
-    rm -f "$SUPERVISOR_CONF_DIR/opspilot_wecom_aibot_long_connection.conf"
-    rm -f "$SUPERVISOR_CONF_DIR/opspilot_feishu_long_connection.conf"
 fi
 
-# 未安装作业模块时不拉起作业队列 worker。四池不消费 job 队列。
-if [ "$job_mgmt_installed" = false ]; then
-    echo "未安装 job_mgmt 模块，删除作业 Celery supervisor 配置..."
-    rm -f "$SUPERVISOR_CONF_DIR/job_celery.conf"
+# 保留配置文件，容器重启时重新计算可选进程的 autostart。
+if [ "$opspilot_installed" != true ] || [ "${ENABLE_IM_LONG_CONNECTION:-false}" != true ]; then
+    ENABLE_IM_LONG_CONNECTION=false
 fi
+case ",$INSTALL_APPS," in
+    ,,|*,alerts,*) ;;
+    *) ENABLE_SNMP_TRAP_BRIDGE=false ;;
+esac
+if [ "${ENABLE_SNMP_TRAP_BRIDGE:-false}" != true ]; then
+    ENABLE_SNMP_TRAP_BRIDGE=false
+fi
+export ENABLE_IM_LONG_CONNECTION ENABLE_SNMP_TRAP_BRIDGE
 
 # 编排 Worker、触发调度和产物清理由同一配置管理，只在安装编排中心时运行。
 if [ "$workflow_installed" = false ]; then
@@ -84,25 +84,29 @@ export APP_WORKERS=${APP_WORKERS:-8}
 # 子进程回收：任务数或 RSS（KB）超限后退出，仅对 prefork 生效。Beat 不要设置这两项。
 export CELERY_MAX_TASKS_PER_CHILD=${CELERY_MAX_TASKS_PER_CHILD:-200}
 export CELERY_MAX_MEMORY_PER_CHILD=${CELERY_MAX_MEMORY_PER_CHILD:-512000}
-export DASHBOARD_REPORT_RENDER_CONCURRENCY=${DASHBOARD_REPORT_RENDER_CONCURRENCY:-2}
-export OPSPILOT_CELERY_CONCURRENCY=${OPSPILOT_CELERY_CONCURRENCY:-2}
-export JOB_CELERY_CONCURRENCY=${JOB_CELERY_CONCURRENCY:-2}
-export NATS_NUMPROCS=${NATS_NUMPROCS:-4}
+export NATS_NUMPROCS=${NATS_NUMPROCS:-2}
 
-# 校验时使用与专用消费者相同的已导出配置，避免 .env 与 shell 默认值造成预算偏差。
+# 启动器按相同的模块列表生成全部执行池并校验并发预算。
 export INSTALL_APPS
 # 纯本地容量配置校验；避免错误配置启动无界消费者，不访问外部服务。
 python3 -m apps.core.celery_runtime.launcher --supervisor "$SUPERVISOR_CONF_DIR/celery.conf" || exit 1
-rm -f "$SUPERVISOR_CONF_DIR/beat.conf"
+# 升级时清除旧配置，避免 Supervisor 运行两份消费者。
+for legacy in beat job_celery opspilot_celery dashboard_report_render_worker patch_maintenance \
+    opspilot_wecom_aibot_long_connection opspilot_feishu_long_connection; do
+    rm -f "$SUPERVISOR_CONF_DIR/$legacy.conf" || exit 1
+done
+
+# 以启动器加载 .env 后的实际配置为准。非 Beat 副本也由集群唯一的 Beat 调度。
+export WORKFLOW_LOCAL_SCHEDULERS=true
+if grep -Fqx '[program:celery_state]' "$SUPERVISOR_CONF_DIR/celery.conf"; then
+    export WORKFLOW_LOCAL_SCHEDULERS=false
+fi
 
 echo "进程配置:"
 echo "  APP_WORKERS=$APP_WORKERS"
 python3 -m apps.core.celery_runtime.launcher --check || exit 1
 echo "  CELERY_MAX_TASKS_PER_CHILD=$CELERY_MAX_TASKS_PER_CHILD"
 echo "  CELERY_MAX_MEMORY_PER_CHILD=$CELERY_MAX_MEMORY_PER_CHILD"
-echo "  DASHBOARD_REPORT_RENDER_CONCURRENCY=$DASHBOARD_REPORT_RENDER_CONCURRENCY"
-echo "  OPSPILOT_CELERY_CONCURRENCY=$OPSPILOT_CELERY_CONCURRENCY"
-echo "  JOB_CELERY_CONCURRENCY=$JOB_CELERY_CONCURRENCY"
 echo "  NATS_NUMPROCS=$NATS_NUMPROCS"
 
 supervisord -n

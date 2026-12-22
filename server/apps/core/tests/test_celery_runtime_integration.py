@@ -71,10 +71,11 @@ def cluster(tmp_path_factory):
         eventually(ready)
         env = {key: value for key, value in os.environ.items() if not key.startswith("CELERY_")}
         env.pop("DJANGO_SETTINGS_MODULE", None)
-        # 使用产品默认范围启动四池，避免仅验证手写测试配置。
+        # 使用产品默认范围启动六池，避免仅验证手写测试配置。
         env.update(
             CELERY_TEST_BROKER=broker,
             AUTOSCALE_KEEPALIVE="2",
+            CELERY_MAX_TASKS_PER_CHILD="2",
             ENABLE_CELERY="true",
             INSTALL_APPS="",
             DASHBOARD_REPORT_RENDER_CONCURRENCY="2",
@@ -82,7 +83,8 @@ def cluster(tmp_path_factory):
         )
         config = RuntimeConfig.from_env(env)
         root = Path(__file__).resolve().parents[3]
-        for pool in NAMES:
+        for item in config.pools:
+            pool = item.name
             command = config.worker_args(pool)
             command[1] = "apps.core.tests.celery_probe_app"
             log = (directory / f"{pool}.log").open("w")
@@ -96,10 +98,14 @@ def cluster(tmp_path_factory):
                     stderr=subprocess.STDOUT,
                 )
             )
-        app = Celery("test_client", broker=broker, backend=broker, set_as_current=False)
-        configure_routes(app)
-        eventually(lambda: len(app.control.ping(timeout=1)) == 4, timeout=40)
-        yield app, client, directory
+        # Celery 读取环境变量的优先级高于构造参数，探针的生产者也必须使用临时 Redis。
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setenv("CELERY_BROKER_URL", broker)
+            patch.setenv("CELERY_RESULT_BACKEND", broker)
+            app = Celery("test_client", broker=broker, backend=broker, set_as_current=False)
+            configure_routes(app)
+            eventually(lambda: len(app.control.ping(timeout=1)) == 6, timeout=40)
+            yield app, client, directory
     finally:
         if app:
             # 临时 broker 即将销毁，释放订阅引用，避免 AsyncResult 析构时重连已关闭服务。
@@ -120,6 +126,22 @@ def cluster(tmp_path_factory):
             client.close()
         for log in logs:
             log.close()
+
+
+def test_merged_and_isolated_queues_have_exactly_one_live_owner(cluster):
+    app, _, _ = cluster
+    queues = app.control.inspect(timeout=2).active_queues()
+    for queue, owner in (
+        ("patch_maintenance", "state"),
+        ("dashboard_report_render", "background"),
+        ("job", "job"),
+        ("opspilot_wiki", "opspilot"),
+    ):
+        consumers = [node.split("@")[0] for node, active in queues.items() for item in active if item["name"] == queue]
+        assert consumers == [owner]
+        result = app.send_task(NAMES["background"], queue=queue).get(timeout=10)
+        assert result["worker"].startswith(f"{owner}@")
+        assert result["executions"] == 1
 
 
 def test_other_pools_saturation_does_not_take_critical_slot(cluster):

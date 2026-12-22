@@ -202,6 +202,7 @@ def _finalize_atom_failure(*, atom_execution, claim_token, error, task_type, tas
 
 
 class Command(BaseCommand):
+    requires_system_checks = []
     help = "运行编排中心 Conductor 原子 Worker（独立运行，不属于启动依赖）"
 
     def add_arguments(self, parser):
