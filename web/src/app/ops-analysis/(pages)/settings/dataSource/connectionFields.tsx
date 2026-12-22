@@ -4,7 +4,7 @@ import React from "react";
 import { Form, Input, InputNumber, Radio, Select } from "antd";
 import { useTranslation } from "@/utils/i18n";
 import type { DataConnectionItem } from "@/app/ops-analysis/types/dataConnection";
-import { PASSWORD_PLACEHOLDER } from "./operateModalUtils";
+import { PASSWORD_PLACEHOLDER } from "../connectionConfig";
 
 export interface LibraryConnectionProps {
   definitionReadOnly: boolean;

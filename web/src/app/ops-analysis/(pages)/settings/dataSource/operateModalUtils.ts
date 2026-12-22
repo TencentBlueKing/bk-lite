@@ -1,5 +1,14 @@
 import { v4 as uuidv4 } from "uuid";
 import {
+  DATABASE_FIELDS,
+  PASSWORD_PLACEHOLDER,
+  credentialFields,
+  databaseConnectionConfig,
+  elasticsearchInlineConnectionConfig,
+  formatJsonText,
+  parseJsonObject,
+} from "../connectionConfig";
+import {
   DataSourcePreviewResult,
   DataSourceSourceType,
   DatasourceItem,
@@ -131,8 +140,6 @@ export function normalizeTabularChartTypes(chartTypes?: string[]): string[] {
   return supported.length ? supported : [TABLE_CHART_TYPE];
 }
 
-export const PASSWORD_PLACEHOLDER = "******";
-
 export interface TransformConfig {
   enabled: boolean;
   query: string;
@@ -253,30 +260,6 @@ export function prometheusTimeRangeToMinutes(value: unknown): number {
 }
 
 export type SchemaField = ResponseFieldDefinition & { id: string };
-
-export const formatJsonText = (value: unknown) => {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return "";
-  }
-  return JSON.stringify(value, null, 2);
-};
-
-export const parseJsonObject = (
-  value: string | undefined,
-  errorMessage: string,
-) => {
-  const text = (value || "").trim();
-  if (!text) return {};
-  try {
-    const parsed = JSON.parse(text);
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      return parsed;
-    }
-  } catch {
-    // fall through to a unified validation error
-  }
-  throw new Error(errorMessage);
-};
 
 export const createDefaultParam = (): ParamItem => ({
   id: uuidv4(),
@@ -467,27 +450,6 @@ function elasticsearchQueryConfig(
   };
 }
 
-function elasticsearchInlineConnectionConfig(connectionConfig: Record<string, any>) {
-  const authType = connectionConfig.auth_type || "none";
-  const config: Record<string, unknown> = {
-    url: connectionConfig.url,
-    auth_type: authType,
-    timeout_seconds: connectionConfig.timeout_seconds ?? 30,
-    index: connectionConfig.index,
-  };
-  if (String(connectionConfig.ca_cert || "").trim()) {
-    config.ca_cert = connectionConfig.ca_cert;
-  }
-  if (authType === "basic") {
-    config.username = connectionConfig.username;
-    config.password = connectionConfig.password;
-  }
-  if (authType === "api_key") {
-    config.api_key = connectionConfig.api_key;
-  }
-  return config;
-}
-
 export const buildConnectorPayload = (
   values: any,
   options: {
@@ -511,46 +473,26 @@ export const buildConnectorPayload = (
       currentSourceType === SOURCE_TYPE_ELASTICSEARCH);
 
   if (currentSourceType === SOURCE_TYPE_REST_API) {
-    if (useSharedConnection) {
-      return {
-        source_type: currentSourceType,
-        connection: connectionId,
-        connection_overrides: {
-          path: values.connection_overrides?.path || "",
-          method: connectionConfig.method || "GET",
-          timeout: connectionConfig.timeout || 10,
-        },
-        connection_config: {
-          method: connectionConfig.method || "GET",
-          timeout: connectionConfig.timeout || 10,
-        },
-        query_config: {
-          response_path: queryConfig.response_path || "",
-          params: parseJsonObject(
-            queryConfig.paramsText,
-            `${options.t("dataSource.urlParams")}${options.t("dataSource.jsonObjectRequired")}`,
-          ),
-          body: parseJsonObject(
-            queryConfig.bodyText,
-            `${options.t("dataSource.requestBody")}${options.t("dataSource.jsonObjectRequired")}`,
-          ),
-        },
-        transform_config: normalizeTransformConfig(values.transform_config),
-      };
-    }
+    const request = {
+      method: connectionConfig.method || "GET",
+      timeout: connectionConfig.timeout || 10,
+    };
     return {
       source_type: currentSourceType,
-      connection: null,
-      connection_overrides: {},
-      connection_config: {
-        url: connectionConfig.url,
-        method: connectionConfig.method || "GET",
-        timeout: connectionConfig.timeout || 10,
-        headers: parseJsonObject(
-          connectionConfig.headersText,
-          `${options.t("dataSource.headers")}${options.t("dataSource.jsonObjectRequired")}`,
-        ),
-      },
+      connection: useSharedConnection ? connectionId : null,
+      connection_overrides: useSharedConnection
+        ? { path: values.connection_overrides?.path || "", ...request }
+        : {},
+      connection_config: useSharedConnection
+        ? request
+        : {
+          url: connectionConfig.url,
+          ...request,
+          headers: parseJsonObject(
+            connectionConfig.headersText,
+            `${options.t("dataSource.headers")}${options.t("dataSource.jsonObjectRequired")}`,
+          ),
+        },
       query_config: {
         response_path: queryConfig.response_path || "",
         params: parseJsonObject(
@@ -570,34 +512,12 @@ export const buildConnectorPayload = (
     currentSourceType === SOURCE_TYPE_MYSQL ||
     currentSourceType === SOURCE_TYPE_POSTGRESQL
   ) {
-    if (useSharedConnection) {
-      return {
-        source_type: currentSourceType,
-        connection: connectionId,
-        connection_overrides: {
-          ...(values.connection_overrides?.database
-            ? { database: values.connection_overrides.database }
-            : {}),
-        },
-        connection_config: {},
-        query_config: {
-          table: queryConfig.table || "",
-          sql: queryConfig.sql || "",
-        },
-        transform_config: transformConfigForSourceType(currentSourceType, values.transform_config),
-      };
-    }
+    const database = useSharedConnection && values.connection_overrides?.database;
     return {
       source_type: currentSourceType,
-      connection: null,
-      connection_overrides: {},
-      connection_config: {
-        host: connectionConfig.host,
-        port: connectionConfig.port,
-        database: connectionConfig.database,
-        username: connectionConfig.username,
-        password: connectionConfig.password,
-      },
+      connection: useSharedConnection ? connectionId : null,
+      connection_overrides: database ? { database } : {},
+      connection_config: useSharedConnection ? {} : databaseConnectionConfig(connectionConfig),
       query_config: {
         table: queryConfig.table || "",
         sql: queryConfig.sql || "",
@@ -643,22 +563,12 @@ export const buildConnectorPayload = (
 
   if (currentSourceType === SOURCE_TYPE_ELASTICSEARCH) {
     const queryConfigPayload = elasticsearchQueryConfig(queryConfig, options.t);
-    if (useSharedConnection) {
-      const overrideIndex = String(values.connection_overrides?.index || "").trim();
-      return {
-        source_type: currentSourceType,
-        connection: connectionId,
-        connection_overrides: overrideIndex ? { index: overrideIndex } : {},
-        connection_config: {},
-        query_config: queryConfigPayload,
-        transform_config: transformConfigForSourceType(currentSourceType, values.transform_config),
-      };
-    }
+    const overrideIndex = useSharedConnection && String(values.connection_overrides?.index || "").trim();
     return {
       source_type: currentSourceType,
-      connection: null,
-      connection_overrides: {},
-      connection_config: elasticsearchInlineConnectionConfig(connectionConfig),
+      connection: useSharedConnection ? connectionId : null,
+      connection_overrides: overrideIndex ? { index: overrideIndex } : {},
+      connection_config: useSharedConnection ? {} : elasticsearchInlineConnectionConfig(connectionConfig),
       query_config: queryConfigPayload,
       transform_config: transformConfigForSourceType(currentSourceType, values.transform_config),
     };
@@ -771,29 +681,15 @@ export function canExtractConnectionFromDatasourceForm(values: any): boolean {
     return Boolean(String(connectionConfig.url || "").trim());
   }
 
-  if (sourceType === SOURCE_TYPE_MYSQL || sourceType === SOURCE_TYPE_POSTGRESQL) {
-    return ["host", "port", "database", "username", "password"].every((key) => {
-      const value = connectionConfig[key];
-      return value !== undefined && value !== null && String(value).trim() !== "";
-    });
-  }
-
-  if (sourceType === SOURCE_TYPE_ELASTICSEARCH) {
-    const authType = connectionConfig.auth_type || "none";
-    const required = ["url", "index"];
-    if (authType === "basic") {
-      required.push("username", "password");
-    }
-    if (authType === "api_key") {
-      required.push("api_key");
-    }
-    return required.every((key) => {
-      const value = connectionConfig[key];
-      return value !== undefined && value !== null && String(value).trim() !== "";
-    });
-  }
-
-  return false;
+  const required = sourceType === SOURCE_TYPE_ELASTICSEARCH
+    ? ["url", "index", ...credentialFields("elasticsearch", connectionConfig.auth_type)]
+    : sourceType === SOURCE_TYPE_MYSQL || sourceType === SOURCE_TYPE_POSTGRESQL
+      ? DATABASE_FIELDS
+      : null;
+  return !!required && required.every((key) => {
+    const value = connectionConfig[key];
+    return value !== undefined && value !== null && String(value).trim() !== "";
+  });
 }
 
 /** 从数据源表单组装连接库 config / overrides；名称与描述由调用方传入，不做默认填充。 */
@@ -827,6 +723,7 @@ export function buildConnectionLibraryCreateFromDatasourceForm(
   }
   const description = String(options.description || "").trim();
   const groups = Array.isArray(values.groups) ? values.groups : [];
+  const metadata = { name, connection_type: sourceType, description, groups, is_active: true };
 
   if (sourceType === SOURCE_TYPE_REST_API) {
     const url = String(connectionConfig.url || "").trim();
@@ -843,83 +740,28 @@ export function buildConnectionLibraryCreateFromDatasourceForm(
     const method = connectionConfig.method || "GET";
     const timeout = connectionConfig.timeout || 10;
     return {
-      createPayload: {
-        name,
-        connection_type: sourceType,
-        description,
-        groups,
-        is_active: true,
-        config: {
-          base_url: baseUrl,
-          headers,
-          timeout,
-        },
-      },
-      connectionOverrides: {
-        path,
-        method,
-        timeout,
-      },
-      inlineConnectionConfig: {
-        url,
-        method,
-        timeout,
-        headers,
-      },
+      createPayload: { ...metadata, config: { base_url: baseUrl, headers, timeout } },
+      connectionOverrides: { path, method, timeout },
+      inlineConnectionConfig: { url, method, timeout, headers },
     };
   }
 
-  if (sourceType === SOURCE_TYPE_ELASTICSEARCH) {
+  if (
+    sourceType === SOURCE_TYPE_ELASTICSEARCH ||
+    sourceType === SOURCE_TYPE_MYSQL ||
+    sourceType === SOURCE_TYPE_POSTGRESQL
+  ) {
     if (!canExtractConnectionFromDatasourceForm(values)) {
       throw new Error(options.t("common.inputMsg"));
     }
-    const config = elasticsearchInlineConnectionConfig(connectionConfig);
+    const isElastic = sourceType === SOURCE_TYPE_ELASTICSEARCH;
+    const config = isElastic
+      ? elasticsearchInlineConnectionConfig(connectionConfig)
+      : databaseConnectionConfig(connectionConfig);
     return {
-      createPayload: {
-        name,
-        connection_type: sourceType,
-        description,
-        groups,
-        is_active: true,
-        config,
-      },
+      createPayload: { ...metadata, config },
       connectionOverrides: {},
-      inlineConnectionConfig: config,
-    };
-  }
-
-  if (sourceType === SOURCE_TYPE_MYSQL || sourceType === SOURCE_TYPE_POSTGRESQL) {
-    const required = ["host", "port", "database", "username", "password"] as const;
-    const missing = required.filter((key) => {
-      const value = connectionConfig[key];
-      return value === undefined || value === null || String(value).trim() === "";
-    });
-    if (missing.length) {
-      throw new Error(options.t("common.inputMsg"));
-    }
-    return {
-      createPayload: {
-        name,
-        connection_type: sourceType,
-        description,
-        groups,
-        is_active: true,
-        config: {
-          host: connectionConfig.host,
-          port: connectionConfig.port,
-          database: connectionConfig.database,
-          username: connectionConfig.username,
-          password: connectionConfig.password,
-        },
-      },
-      connectionOverrides: {},
-      inlineConnectionConfig: {
-        host: connectionConfig.host,
-        port: connectionConfig.port,
-        database: connectionConfig.database,
-        username: connectionConfig.username,
-        password: connectionConfig.password,
-      },
+      inlineConnectionConfig: isElastic ? config : { ...config },
     };
   }
 
@@ -1056,14 +898,7 @@ export function getPreviewFieldNames(options: {
     if (useSharedConnection) {
       return ["source_type", "connection"];
     }
-    return [
-      "source_type",
-      ["connection_config", "host"],
-      ["connection_config", "port"],
-      ["connection_config", "database"],
-      ["connection_config", "username"],
-      ["connection_config", "password"],
-    ];
+    return ["source_type", ...DATABASE_FIELDS.map((key) => ["connection_config", key])];
   }
   if (sourceType === SOURCE_TYPE_ELASTICSEARCH) {
     const fieldNames: DatasourcePreviewFieldName[] = useSharedConnection
@@ -1074,14 +909,10 @@ export function getPreviewFieldNames(options: {
         ["connection_config", "index"],
         ["query_config", "body"],
       ];
-    if (!useSharedConnection && elasticsearchAuthType === "basic") {
-      fieldNames.push(
-        ["connection_config", "username"],
-        ["connection_config", "password"],
-      );
-    }
-    if (!useSharedConnection && elasticsearchAuthType === "api_key") {
-      fieldNames.push(["connection_config", "api_key"]);
+    if (!useSharedConnection) {
+      for (const key of credentialFields("elasticsearch", elasticsearchAuthType)) {
+        fieldNames.push(["connection_config", key]);
+      }
     }
     return fieldNames;
   }

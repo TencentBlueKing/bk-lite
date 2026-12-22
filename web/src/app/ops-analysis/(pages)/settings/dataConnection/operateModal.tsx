@@ -14,10 +14,13 @@ import {
 } from '@/app/ops-analysis/types/dataConnection';
 import { useDataConnectionApi } from '@/app/ops-analysis/api/dataConnection';
 import {
-  formatJsonText,
-  parseJsonObject,
+  DATABASE_FIELDS,
   PASSWORD_PLACEHOLDER,
-} from '../dataSource/operateModalUtils';
+  credentialFields,
+  formatJsonText,
+  isSensitiveEndpointChanged,
+  libraryConnectionConfig,
+} from '../connectionConfig';
 
 const OperateModal: React.FC<DataConnectionOperateModalProps> = ({
   open,
@@ -79,69 +82,14 @@ const OperateModal: React.FC<DataConnectionOperateModalProps> = ({
     }
   }, [open, currentRow, form, selectedGroup]);
 
-  const handlePasswordFocus = (event: React.FocusEvent<HTMLInputElement>) => {
-    if (!currentRow) return;
-    if (event.target.value === PASSWORD_PLACEHOLDER) {
-      form.setFieldValue('password', '');
-    }
-  };
-
-  const handlePasswordBlur = (event: React.FocusEvent<HTMLInputElement>) => {
-    if (!currentRow) return;
-    if (!event.target.value?.trim()) {
-      form.setFieldValue('password', PASSWORD_PLACEHOLDER);
-    }
-  };
-
-  const isSensitiveEndpointChanged = (
-    type: DataConnectionType,
-    config: Record<string, any>,
-  ) => {
-    if (!currentRow) return false;
-    const prev = currentRow.config || {};
-    if (type === 'rest_api') {
-      const prevBase = String(prev.base_url || prev.url || '');
-      const nextBase = String(config.base_url || '');
-      if (prevBase !== nextBase) return true;
-      return (
-        JSON.stringify(prev.headers || {}) !== JSON.stringify(config.headers || {})
-      );
-    }
-    if (type === 'elasticsearch') {
-      if (String(prev.url ?? '') !== String(config.url ?? '')) return true;
-      if (String(prev.auth_type ?? 'none') !== String(config.auth_type ?? 'none')) return true;
-      if (String(prev.username ?? '') !== String(config.username ?? '')) return true;
-      if (String(prev.index ?? '') !== String(config.index ?? '')) return true;
-      if (String(prev.ca_cert ?? '') !== String(config.ca_cert ?? '')) return true;
-      if (
-        config.password &&
-        config.password !== PASSWORD_PLACEHOLDER &&
-        config.password !== prev.password
-      ) {
-        return true;
-      }
-      if (
-        config.api_key &&
-        config.api_key !== PASSWORD_PLACEHOLDER &&
-        config.api_key !== prev.api_key
-      ) {
-        return true;
-      }
-      return false;
-    }
-    if (String(prev.host ?? '') !== String(config.host ?? '')) return true;
-    if (String(prev.port ?? '') !== String(config.port ?? '')) return true;
-    if (String(prev.database ?? '') !== String(config.database ?? '')) return true;
-    if (String(prev.username ?? '') !== String(config.username ?? '')) return true;
-    if (
-      config.password &&
-      config.password !== PASSWORD_PLACEHOLDER &&
-      config.password !== prev.password
-    ) {
-      return true;
-    }
-    return false;
-  };
+  const secretEvents = (field: 'password' | 'api_key') => ({
+    onFocus: (event: React.FocusEvent<HTMLInputElement>) => {
+      if (currentRow && event.target.value === PASSWORD_PLACEHOLDER) form.setFieldValue(field, '');
+    },
+    onBlur: (event: React.FocusEvent<HTMLInputElement>) => {
+      if (currentRow && !event.target.value?.trim()) form.setFieldValue(field, PASSWORD_PLACEHOLDER);
+    },
+  });
 
   const persist = async (payload: Record<string, any>) => {
     if (currentRow) {
@@ -158,59 +106,15 @@ const OperateModal: React.FC<DataConnectionOperateModalProps> = ({
   const handleTestConnection = async () => {
     try {
       setTestConnectionLoading(true);
-      const connectionFields =
-        connectionType === 'rest_api'
-          ? ['connection_type', 'base_url', 'headersText']
-          : connectionType === 'elasticsearch'
-            ? [
-              'connection_type',
-              'url',
-              'index',
-              'auth_type',
-              ...(authType === 'basic' ? ['username', 'password'] : []),
-              ...(authType === 'api_key' ? ['api_key'] : []),
-            ]
-            : [
-              'connection_type',
-              'host',
-              'port',
-              'database',
-              'username',
-              'password',
-            ];
-      await form.validateFields(connectionFields);
-      const values = form.getFieldsValue(true);
-      const config: Record<string, unknown> =
-        connectionType === 'rest_api'
-          ? {
-            base_url: values.base_url,
-            headers: parseJsonObject(
-              values.headersText,
-              `${t('dataSource.headers')}${t('dataSource.jsonObjectRequired')}`,
-            ),
-          }
-          : connectionType === 'elasticsearch'
-            ? {
-              url: values.url,
-              auth_type: values.auth_type || 'none',
-              timeout_seconds: values.timeout_seconds ?? 30,
-              index: values.index,
-              ...(String(values.ca_cert || '').trim() ? { ca_cert: values.ca_cert } : {}),
-              ...(values.auth_type === 'basic'
-                ? { username: values.username, password: values.password }
-                : {}),
-              ...(values.auth_type === 'api_key' ? { api_key: values.api_key } : {}),
-            }
-            : {
-              host: values.host,
-              port: values.port,
-              database: values.database,
-              username: values.username,
-              password: values.password,
-            };
+      const fields = connectionType === 'rest_api'
+        ? ['base_url', 'headersText']
+        : connectionType === 'elasticsearch'
+          ? ['url', 'index', 'auth_type', ...credentialFields('elasticsearch', authType)]
+          : DATABASE_FIELDS;
+      await form.validateFields(['connection_type', ...fields]);
       const payload: DataConnectionTestPayload = {
         connection_type: connectionType,
-        config,
+        config: libraryConnectionConfig(connectionType, form.getFieldsValue(true), 'test', t),
       };
 
       if (currentRow) {
@@ -244,57 +148,7 @@ const OperateModal: React.FC<DataConnectionOperateModalProps> = ({
     try {
       setLoading(true);
       const type = values.connection_type as DataConnectionType;
-      let config: Record<string, any> = {};
-      if (type === 'rest_api') {
-        config = {
-          base_url: values.base_url,
-          headers: parseJsonObject(
-            values.headersText,
-            `${t('dataSource.headers')}${t('dataSource.jsonObjectRequired')}`,
-          ),
-        };
-      } else if (type === 'elasticsearch') {
-        const esAuth = values.auth_type || 'none';
-        config = {
-          url: values.url,
-          auth_type: esAuth,
-          timeout_seconds: values.timeout_seconds ?? 30,
-          index: values.index,
-        };
-        if (String(values.ca_cert || '').trim()) {
-          config.ca_cert = values.ca_cert;
-        }
-        if (esAuth === 'basic') {
-          config.username = values.username;
-          config.password =
-            currentRow &&
-            (!values.password?.trim() || values.password === PASSWORD_PLACEHOLDER)
-              ? PASSWORD_PLACEHOLDER
-              : values.password;
-        }
-        if (esAuth === 'api_key') {
-          config.api_key =
-            currentRow &&
-            (!values.api_key?.trim() || values.api_key === PASSWORD_PLACEHOLDER)
-              ? PASSWORD_PLACEHOLDER
-              : values.api_key;
-        }
-      } else {
-        config = {
-          host: values.host,
-          port: values.port,
-          database: values.database,
-          username: values.username,
-          password: values.password,
-        };
-        if (
-          currentRow &&
-          (!values.password?.trim() || values.password === PASSWORD_PLACEHOLDER)
-        ) {
-          config.password = PASSWORD_PLACEHOLDER;
-        }
-      }
-
+      const config = libraryConnectionConfig(type, values, currentRow ? 'update' : 'create', t);
       const payload = {
         name: values.name.trim(),
         connection_type: type,
@@ -304,7 +158,7 @@ const OperateModal: React.FC<DataConnectionOperateModalProps> = ({
         config,
       };
 
-      if (currentRow && isSensitiveEndpointChanged(type, config)) {
+      if (currentRow && isSensitiveEndpointChanged(type, currentRow.config || {}, config)) {
         let refCount = currentRow.reference_count || 0;
         try {
           const refs = await getDataConnectionReferences(currentRow.id);
@@ -469,8 +323,7 @@ const OperateModal: React.FC<DataConnectionOperateModalProps> = ({
                 >
                   <Input.Password
                     autoComplete="new-password"
-                    onFocus={handlePasswordFocus}
-                    onBlur={handlePasswordBlur}
+                    {...secretEvents('password')}
                   />
                 </Form.Item>
               </>
@@ -483,18 +336,7 @@ const OperateModal: React.FC<DataConnectionOperateModalProps> = ({
               >
                 <Input.Password
                   autoComplete="new-password"
-                  onFocus={(event) => {
-                    if (!currentRow) return;
-                    if (event.target.value === PASSWORD_PLACEHOLDER) {
-                      form.setFieldValue('api_key', '');
-                    }
-                  }}
-                  onBlur={(event) => {
-                    if (!currentRow) return;
-                    if (!event.target.value?.trim()) {
-                      form.setFieldValue('api_key', PASSWORD_PLACEHOLDER);
-                    }
-                  }}
+                  {...secretEvents('api_key')}
                 />
               </Form.Item>
             ) : null}
@@ -567,8 +409,7 @@ const OperateModal: React.FC<DataConnectionOperateModalProps> = ({
               <Input.Password
                 placeholder={t('common.inputMsg')}
                 autoComplete="new-password"
-                onFocus={handlePasswordFocus}
-                onBlur={handlePasswordBlur}
+                {...secretEvents('password')}
               />
             </Form.Item>
           </>

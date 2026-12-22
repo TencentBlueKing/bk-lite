@@ -6,6 +6,7 @@
  */
 import React, { useEffect } from "react";
 import { v4 as uuidv4 } from "uuid";
+import { DATABASE_FIELDS, PASSWORD_PLACEHOLDER, credentialFields } from "../connectionConfig";
 import { getChartTypeList } from "@/app/ops-analysis/constants/common";
 import { ensurePrometheusQueryRequired } from "@/app/ops-analysis/utils/dataSourceParamContract";
 import {
@@ -60,7 +61,6 @@ import {
   normalizePrometheusTimeRange,
   resolvePreviewParams,
   normalizeTransformConfig,
-  PASSWORD_PLACEHOLDER,
   PROMETHEUS_DEFAULT_CHART_TYPES,
   SchemaField,
   SOURCE_TYPE_ELASTICSEARCH,
@@ -280,29 +280,12 @@ const OperateModal: React.FC<OperateModalProps> = ({
   const openExtractConnectionModal = React.useCallback(async () => {
     const draftAuthType =
       form.getFieldValue(["connection_config", "auth_type"]) || "none";
-    const connectionFields = isRestApiSource
-      ? [["connection_config", "url"]]
+    const keys = isRestApiSource
+      ? ["url"]
       : isElasticsearchSource
-        ? [
-          ["connection_config", "url"],
-          ["connection_config", "index"],
-          ...(draftAuthType === "basic"
-            ? [
-              ["connection_config", "username"],
-              ["connection_config", "password"],
-            ]
-            : []),
-          ...(draftAuthType === "api_key"
-            ? [["connection_config", "api_key"]]
-            : []),
-        ]
-        : [
-          ["connection_config", "host"],
-          ["connection_config", "port"],
-          ["connection_config", "database"],
-          ["connection_config", "username"],
-          ["connection_config", "password"],
-        ];
+        ? ["url", "index", ...credentialFields("elasticsearch", draftAuthType)]
+        : DATABASE_FIELDS;
+    const connectionFields = keys.map((key) => ["connection_config", key]);
 
     try {
       await form.validateFields(connectionFields);
@@ -978,14 +961,8 @@ const OperateModal: React.FC<OperateModalProps> = ({
         "source_type",
         ["connection_config", "url"],
       ];
-      if (authType === "basic") {
-        validateFields.push(
-          ["connection_config", "username"],
-          ["connection_config", "password"],
-        );
-      }
-      if (authType === "bearer") {
-        validateFields.push(["connection_config", "token"]);
+      for (const key of credentialFields("prometheus", authType)) {
+        validateFields.push(["connection_config", key]);
       }
       await form.validateFields(validateFields);
       const values = form.getFieldsValue(true);
