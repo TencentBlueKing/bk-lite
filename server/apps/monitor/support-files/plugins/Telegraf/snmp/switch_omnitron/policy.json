@@ -7,7 +7,7 @@
       "alert_name": "交换机${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 Omnitron iConverter 管理模块的每模块 CPU 使用率（milli-percent 已归一为 0-100），当持续高于阈值时触发告警，提示可能存在控制平面过载或模块异常，避免管理响应变慢。",
       "metric_name": "device_cpu_usage",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -25,7 +25,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "Omnitron交换机温度过高",

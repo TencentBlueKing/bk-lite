@@ -981,6 +981,7 @@ const Asset = () => {
     setIpFilterOptions([]);
     setBaseInstanceOptions([]);
     setStalePluginId('');
+    setPagination((prev) => ({ ...prev, current: 1 }));
     setObjectId(id);
     syncObjectId(id);
   };
@@ -1294,9 +1295,17 @@ const Asset = () => {
     });
   };
 
+  const reloadFromFirstPage = (type?: string) => {
+    if (pagination.current !== 1) {
+      setPagination((prev) => ({ ...prev, current: 1 }));
+      return;
+    }
+    getAssetInsts(objectId, type);
+  };
+
   const clearText = () => {
     setSearchText('');
-    getAssetInsts(objectId, 'clear');
+    reloadFromFirstPage('clear');
   };
 
   const openHandEditedConfig = (record: any) => {
@@ -1720,7 +1729,7 @@ const Asset = () => {
               className="w-full max-w-[420px] min-w-0"
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
-              onPressEnter={() => getAssetInsts(objectId)}
+              onPressEnter={() => reloadFromFirstPage()}
               onClear={clearText}
             />
             <div className="flex shrink-0 items-center gap-3">

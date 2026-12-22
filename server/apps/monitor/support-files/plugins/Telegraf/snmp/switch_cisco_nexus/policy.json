@@ -7,7 +7,7 @@
       "alert_name": "交换机${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 Cisco Nexus（NX-OS）CPU 使用率，当持续高于阈值时触发告警，提示控制平面过载、协议震荡或异常流量。",
       "metric_name": "device_cpu_usage",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -25,14 +25,18 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "Cisco Nexus交换机内存使用率过高",
       "alert_name": "交换机${resource_name} 内存使用率过高，当前 ${value}",
       "description": "监控 Cisco Nexus（NX-OS）内存使用率，当持续高于阈值时触发告警，提示转发表或控制平面内存压力。",
       "metric_name": "device_memory_usage",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -50,7 +54,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "Cisco Nexus交换机风扇异常",

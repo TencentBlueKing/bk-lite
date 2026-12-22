@@ -7,7 +7,7 @@
       "alert_name": "WAN优化${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 Cisco WAAS / WAVE 设备五分钟 CPU 使用率，当持续高于阈值时触发告警，提示可能存在加速或管理负载过重。",
       "metric_name": "device_cpu_usage",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -25,14 +25,18 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "Cisco WAAS内存使用率过高",
       "alert_name": "WAN优化${resource_name} 内存使用率过高，当前 ${value}",
       "description": "监控 Cisco WAAS / WAVE 设备内存使用率（已用/(已用+空闲)），当超过阈值时触发告警，便于及时发现内存压力导致加速效果下降的风险。",
       "metric_name": "device_memory_usage",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -50,7 +54,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "Cisco WAAS TFO负载异常",
