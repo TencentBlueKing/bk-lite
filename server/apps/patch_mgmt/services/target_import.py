@@ -9,17 +9,13 @@ from apps.core.utils.target_import_fields import TargetImportFields
 from apps.core.utils.target_import_scope import TargetImportScope
 from apps.core.utils.target_workbook import read_target_upload
 from apps.module_link.cloud_regions import cloud_region_ids_by_name
-from apps.patch_mgmt.constants import ConnectivityStatus, OSType, PatchTargetSource, SSHCredentialType, WinRMScheme
+from apps.patch_mgmt.constants import ConnectivityStatus, OSType, PatchTargetSource
 from apps.patch_mgmt.models import PatchTarget
 from apps.patch_mgmt.services.target_import_excel import (
     COL_ID,
     COL_IP,
     COL_NAME,
-    COL_OS,
     COL_REGION,
-    COL_SCHEME,
-    COL_SSH_TYPE,
-    COL_USER,
     TargetImportFileError,
     load_target_import_rows,
 )
@@ -27,8 +23,6 @@ from apps.patch_mgmt.services.target_import_excel import (
 _APP = client_id_from_module("apps.patch_mgmt.views.patch_target")
 
 _OS = {"linux": OSType.LINUX, "windows": OSType.WINDOWS}
-_SCHEME = {"http": WinRMScheme.HTTP, "https": WinRMScheme.HTTPS}
-_SSH_TYPE = {"密码": SSHCredentialType.PASSWORD, "密钥": SSHCredentialType.KEY}
 NODE_IMPORT_LOCKED = "节点管理同步来源的目标不能通过导入改写基本信息"
 
 
@@ -47,49 +41,9 @@ def _targets_for_id(target_id):
     return list(PatchTarget.objects.filter(pk=target_id)[:2])
 
 
-def _require_os(raw_os):
-    os_type = _OS.get(raw_os.lower())
-    if os_type is None:
-        raise _column(COL_OS, "操作系统只能填写 Linux 或 Windows")
-    return os_type
-
-
 def _require_region_name(cloud_region_name):
     if not cloud_region_name:
         raise _column(COL_REGION, "云区域必填")
-
-
-def _require_scheme(os_type, raw_scheme):
-    if os_type != OSType.WINDOWS:
-        if raw_scheme:
-            raise _column(COL_SCHEME, "Linux 目标的协议必须留空")
-        return ""
-    if not raw_scheme:
-        raise _column(COL_SCHEME, "Windows 目标必须填写协议")
-    scheme = _SCHEME.get(raw_scheme.lower())
-    if scheme is None:
-        raise _column(COL_SCHEME, "协议只能填写 HTTP 或 HTTPS")
-    return scheme
-
-
-def _require_ssh_type(os_type, raw_ssh_type):
-    if os_type != OSType.LINUX:
-        if raw_ssh_type:
-            raise _column(COL_SSH_TYPE, "SSH 凭据类型必须留空")
-        return ""
-    if not raw_ssh_type:
-        raise _column(COL_SSH_TYPE, "Linux 目标必须填写 SSH 凭据类型")
-    ssh_type = _SSH_TYPE.get(raw_ssh_type)
-    if ssh_type is None:
-        raise _column(COL_SSH_TYPE, "SSH 凭据类型只能填写密码或密钥")
-    return ssh_type
-
-
-def _require_username(username):
-    if not username:
-        raise _column(COL_USER, "用户名必填")
-    if len(username) > 64:
-        raise _column(COL_USER, "用户名最长 64 个字符")
 
 
 def _resolve_row(values, *, seen_ids, organizations, writable_org_ids):
@@ -107,16 +61,21 @@ def _resolve_row(values, *, seen_ids, organizations, writable_org_ids):
         raw_ssh_type,
     ) = values
     _FIELDS.require_name(name)
-    os_type = _require_os(raw_os)
+    os_type = _FIELDS.os_type(raw_os, _OS)
     _require_region_name(cloud_region_name)
     if not ip_text:
         raise _column(COL_IP, "IP 必填")
     _FIELDS.require_ip(ip_text)
     org_ids = _FIELDS.organization_ids(raw_orgs, organizations, writable_org_ids)
-    scheme = _require_scheme(os_type, raw_scheme)
+    scheme = _FIELDS.winrm_scheme(raw_scheme, windows=os_type == OSType.WINDOWS)
     port = _FIELDS.port(raw_port)
-    _require_username(username)
-    ssh_type = _require_ssh_type(os_type, raw_ssh_type)
+    ssh_type = _FIELDS.manual_ssh_type(
+        username,
+        raw_ssh_type,
+        linux=os_type == OSType.LINUX,
+        missing_username="用户名必填",
+        missing_ssh_type="Linux 目标必须填写 SSH 凭据类型",
+    )
     return {
         "id": target_id,
         "name": name,
@@ -127,7 +86,7 @@ def _resolve_row(values, *, seen_ids, organizations, writable_org_ids):
         "scheme": scheme,
         "port": port,
         "username": username,
-        "ssh_type": ssh_type or SSHCredentialType.PASSWORD,
+        "ssh_type": ssh_type,
     }
 
 

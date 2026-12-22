@@ -11,7 +11,7 @@ from apps.core.utils.target_import_fields import TargetImportFields
 from apps.core.utils.target_import_scope import TargetImportScope
 from apps.core.utils.target_workbook import read_target_upload
 from apps.core.utils.team_utils import get_current_team
-from apps.job_mgmt.constants import CredentialSource, ExecutorDriver, OSType, SSHCredentialType, WinRMScheme, WinRMTransport
+from apps.job_mgmt.constants import CredentialSource, ExecutorDriver, OSType, SSHCredentialType, WinRMTransport
 from apps.job_mgmt.models import Target, TargetTeamConcurrentUpdateError
 from apps.job_mgmt.serializers.target import _delete_unreferenced_key
 from apps.job_mgmt.services.target_import_excel import TargetImportFileError, load_target_import_rows
@@ -21,8 +21,6 @@ from apps.system_mgmt.services.credential_service import CredentialServiceError,
 _APP = client_id_from_module("apps.job_mgmt.views.target")
 
 _OS = {"linux": OSType.LINUX, "windows": OSType.WINDOWS}
-_SCHEME = {"http": WinRMScheme.HTTP, "https": WinRMScheme.HTTPS}
-_SSH_TYPE = {"密码": SSHCredentialType.PASSWORD, "密钥": SSHCredentialType.KEY}
 _SOURCE = {"手动录入": CredentialSource.MANUAL, "凭据管理": CredentialSource.CREDENTIAL}
 _CREDENTIAL_TYPE = {OSType.LINUX: "ssh", OSType.WINDOWS: "winrm"}
 
@@ -55,13 +53,6 @@ def _credential_index(request, current_team):
     return grouped
 
 
-def _require_os(raw_os):
-    os_type = _OS.get(raw_os.lower())
-    if os_type is None:
-        raise TargetImportRowError("操作系统只能填写 Linux 或 Windows")
-    return os_type
-
-
 def _one_credential(credential_name, os_type, credentials):
     if not credential_name:
         raise TargetImportRowError("凭据管理时凭据名称必填")
@@ -85,32 +76,6 @@ def _require_credential(raw_source, credential_name, os_type, credentials):
     return credential_source, ""
 
 
-def _require_scheme(os_type, raw_scheme):
-    if os_type != OSType.WINDOWS:
-        if raw_scheme:
-            raise TargetImportRowError("Linux 目标的协议必须留空")
-        return ""
-    if not raw_scheme:
-        raise TargetImportRowError("Windows 目标必须填写协议")
-    scheme = _SCHEME.get(raw_scheme.lower())
-    if scheme is None:
-        raise TargetImportRowError("协议只能填写 HTTP 或 HTTPS")
-    return scheme
-
-
-def _require_ssh_type(os_type, raw_ssh_type):
-    if os_type != OSType.LINUX:
-        if raw_ssh_type:
-            raise TargetImportRowError("SSH 凭据类型必须留空")
-        return SSHCredentialType.PASSWORD
-    if not raw_ssh_type:
-        raise TargetImportRowError("Linux 手动录入时 SSH 凭据类型必填")
-    ssh_type = _SSH_TYPE.get(raw_ssh_type)
-    if ssh_type is None:
-        raise TargetImportRowError("SSH 凭据类型只能填写密码或密钥")
-    return ssh_type
-
-
 def _require_identity(credential_source, os_type, username, raw_ssh_type):
     if credential_source != CredentialSource.MANUAL:
         if username:
@@ -118,11 +83,13 @@ def _require_identity(credential_source, os_type, username, raw_ssh_type):
         if raw_ssh_type:
             raise TargetImportRowError("SSH 凭据类型必须留空")
         return ""
-    if not username:
-        raise TargetImportRowError("手动录入时用户名必填")
-    if len(username) > 64:
-        raise TargetImportRowError("用户名最长 64 个字符")
-    return _require_ssh_type(os_type, raw_ssh_type)
+    return _FIELDS.manual_ssh_type(
+        username,
+        raw_ssh_type,
+        linux=os_type == OSType.LINUX,
+        missing_username="手动录入时用户名必填",
+        missing_ssh_type="Linux 手动录入时 SSH 凭据类型必填",
+    )
 
 
 def _resolve_row(values, *, seen_ids, organizations, credentials, writable_org_ids):
@@ -143,7 +110,7 @@ def _resolve_row(values, *, seen_ids, organizations, credentials, writable_org_i
         raw_ssh_type,
     ) = values
     _FIELDS.require_name(name)
-    os_type = _require_os(raw_os)
+    os_type = _FIELDS.os_type(raw_os, _OS)
     if not cloud_region_name:
         raise TargetImportRowError("云区域对不上")
     _FIELDS.require_ip(ip_text)
@@ -151,7 +118,7 @@ def _resolve_row(values, *, seen_ids, organizations, credentials, writable_org_i
     if raw_driver != "Ansible":
         raise TargetImportRowError("执行驱动只能填写 Ansible")
     credential_source, credential_id = _require_credential(raw_source, credential_name, os_type, credentials)
-    scheme = _require_scheme(os_type, raw_scheme)
+    scheme = _FIELDS.winrm_scheme(raw_scheme, windows=os_type == OSType.WINDOWS)
     port = _FIELDS.port(raw_port)
     ssh_type = _require_identity(credential_source, os_type, username, raw_ssh_type)
     return {

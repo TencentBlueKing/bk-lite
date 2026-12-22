@@ -1,5 +1,7 @@
 """作业管理模块常量定义"""
 
+from apps.core.target_protocols import SSHCredentialType, WinRMScheme, WinRMTransport  # noqa: F401 - 保留 choices 模块的导入路径
+
 
 class TargetSource:
     """目标来源"""
@@ -150,18 +152,6 @@ class CredentialSource:
     )
 
 
-class SSHCredentialType:
-    """SSH凭据类型"""
-
-    PASSWORD = "password"  # 密码
-    KEY = "key"  # 密钥
-
-    CHOICES = (
-        (PASSWORD, "密码"),
-        (KEY, "密钥"),
-    )
-
-
 class OverwriteStrategy:
     """覆盖策略"""
 
@@ -199,32 +189,4 @@ class TriggerSource:
         (MANUAL, "手动执行"),
         (SCHEDULED, "定时任务"),
         (API, "API调用"),
-    )
-
-
-class WinRMScheme:
-    """WinRM 连接协议"""
-
-    HTTP = "http"
-    HTTPS = "https"
-
-    CHOICES = (
-        (HTTP, "HTTP"),
-        (HTTPS, "HTTPS"),
-    )
-
-
-class WinRMTransport:
-    """WinRM 认证传输方式"""
-
-    BASIC = "basic"
-    NTLM = "ntlm"
-    KERBEROS = "kerberos"
-    CREDSSP = "credssp"
-
-    CHOICES = (
-        (BASIC, "Basic"),
-        (NTLM, "NTLM"),
-        (KERBEROS, "Kerberos"),
-        (CREDSSP, "CredSSP"),
     )
