@@ -1,10 +1,6 @@
-from io import BytesIO
-
 from django.db.models import Q
-from django.http import HttpResponse
 from django_filters import rest_framework as filters
 from openpyxl import Workbook
-from openpyxl.styles import Alignment, Font, PatternFill
 from rest_framework import permissions
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -13,7 +9,7 @@ from apps.core.decorators.api_permission import HasPermission
 from apps.core.utils.viewset_utils import LanguageViewSet
 from apps.system_mgmt.models import OperationLog
 from apps.system_mgmt.serializers.operation_log_serializer import OperationLogSerializer
-from apps.system_mgmt.utils.audit_log_export import export_limit_rejection
+from apps.system_mgmt.utils.audit_log_export import AuditLogExportMixin, append_aligned_row, excel_download, write_export_header
 from apps.system_mgmt.utils.group_filter_mixin import GroupFilterMixin
 from apps.system_mgmt.utils.operation_log_utils import resolve_app_display_name
 
@@ -91,7 +87,7 @@ class OperationLogFilter(filters.FilterSet):
         return queryset.filter(outcome__in=mapped)
 
 
-class OperationLogViewSet(GroupFilterMixin, LanguageViewSet):
+class OperationLogViewSet(AuditLogExportMixin, GroupFilterMixin, LanguageViewSet):
     """
     操作日志视图集
 
@@ -109,25 +105,6 @@ class OperationLogViewSet(GroupFilterMixin, LanguageViewSet):
     @HasPermission("audit_log-View")
     def list(self, request, *args, **kwargs):
         return super().list(request, *args, **kwargs)
-
-    def _export_label(self, key, fallback):
-        loader = getattr(self, "loader", None)
-        if loader is None:
-            return fallback
-        return loader.get(key) or fallback
-
-    def get_http_method_names(self):
-        """动态返回允许的HTTP方法"""
-        # export_excel action 允许 POST，其他只允许 GET
-        if self.action == "export_excel":
-            return ["post", "options"]
-        return ["get", "head", "options"]
-
-    def http_method_not_allowed(self, request, *args, **kwargs):
-        """检查HTTP方法是否允许"""
-        if request.method.lower() not in self.get_http_method_names():
-            return super().http_method_not_allowed(request, *args, **kwargs)
-        return super().http_method_not_allowed(request, *args, **kwargs)
 
     def retrieve(self, request, *args, **kwargs):
         """禁用详情接口"""
@@ -158,26 +135,7 @@ class OperationLogViewSet(GroupFilterMixin, LanguageViewSet):
 
         返回：Excel文件流
         """
-        # 从POST请求体中获取参数
-        selected_ids = request.data.get("selected_ids", [])
-
-        # 构建queryset
-        queryset = self.get_queryset()
-
-        # 如果指定了 selected_ids，则直接按ID筛选
-        if selected_ids:
-            queryset = queryset.filter(id__in=selected_ids)
-        else:
-            # 否则应用筛选条件
-            filter_params = request.data
-            filterset = self.filterset_class(filter_params, queryset=queryset)
-            if filterset.is_valid():
-                queryset = filterset.qs
-            else:
-                # 如果筛选参数无效，返回错误
-                return Response({"result": False, "message": "Invalid filter parameters", "errors": filterset.errors}, status=400)
-
-        rejection = export_limit_rejection(request, queryset)
+        queryset, rejection = self._export_queryset(request)
         if rejection is not None:
             return rejection
 
@@ -202,24 +160,7 @@ class OperationLogViewSet(GroupFilterMixin, LanguageViewSet):
             self._export_label("export.column_failure_reason", "失败原因"),
         ]
 
-        # 写入表头
-        sheet.append(headers)
-
-        # 设置表头样式
-        header_fill = PatternFill(start_color="366092", end_color="366092", fill_type="solid")
-        header_font = Font(color="FFFFFF", bold=True)
-        header_alignment = Alignment(horizontal="center", vertical="center")
-
-        for col_num, _ in enumerate(headers, 1):
-            cell = sheet.cell(row=1, column=col_num)
-            cell.fill = header_fill
-            cell.font = header_font
-            cell.alignment = header_alignment
-
-        # 设置列宽
-        column_widths = [20, 20, 22, 18, 25, 15, 50, 18, 24, 18, 16, 40]
-        for i, width in enumerate(column_widths, 1):
-            sheet.column_dimensions[sheet.cell(row=1, column=i).column_letter].width = width
+        write_export_header(sheet, headers, [20, 20, 22, 18, 25, 15, 50, 18, 24, 18, 16, 40])
 
         # 获取操作类型显示翻译
         action_type_display_map = {
@@ -254,26 +195,6 @@ class OperationLogViewSet(GroupFilterMixin, LanguageViewSet):
                 outcome_display_map.get(data.get("outcome"), unrecorded_label),
                 data.get("failure_reason") or (unrecorded_label if log.outcome == OperationLog.OUTCOME_FAILURE else "-"),
             ]
-            sheet.append(row_data)
+            append_aligned_row(sheet, row_data)
 
-            # 设置数据行样式
-            row_num = sheet.max_row
-            for col_num in range(1, len(headers) + 1):
-                cell = sheet.cell(row=row_num, column=col_num)
-                cell.alignment = Alignment(horizontal="left", vertical="center")
-
-        # 保存到BytesIO
-        file_stream = BytesIO()
-        workbook.save(file_stream)
-        file_stream.seek(0)
-
-        # 生成文件名
-        from datetime import datetime
-
-        filename = f"{self._export_label('export.operation_log_filename', '用户操作日志')}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
-
-        # 返回Excel文件
-        response = HttpResponse(file_stream.read(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-        response["Content-Disposition"] = f'attachment; filename="{filename}"'
-
-        return response
+        return excel_download(workbook, self._export_label("export.operation_log_filename", "用户操作日志"))
