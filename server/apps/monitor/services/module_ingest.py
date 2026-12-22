@@ -658,18 +658,7 @@ class MonitorModuleIngestService:
     ) -> MonitorInstance:
         """CMDB 带凭据创建：按插件名套用接入页同一条创建函数。失败禁止建空壳。"""
         plugin = cls._require_adapted_plugin(model_id)
-        if model_id == "host":
-            return cls._create_remote_host_instance(
-                raw=raw,
-                node_id=node_id,
-                cmdb_id=cmdb_id,
-                credential=credential,
-                operator=operator,
-                allowed_org_ids=allowed_org_ids,
-                plugin=plugin,
-                actor_context=actor_context,
-            )
-
+        is_host = model_id == "host"
         spec = cls._adapted_collect_spec(model_id)
         ip = cls._extract_ip(raw)
         if not ip:
@@ -694,24 +683,29 @@ class MonitorModuleIngestService:
         instance = cls._find_by_pk(storage_key)
         # 已有空壳（无采集配置）必须补走接入页；否则只会补链路字段，名称/采集都会缺。
         if instance is None or not CollectConfig.objects.filter(monitor_instance_id=instance.id).exists():
+            # 主机接入先校验远程配置，其他插件先解析实例和组织。保留两条路径的首个报错。
+            if is_host:
+                config = spec["build_config"](ip=ip, raw=raw, credential=credential)
             instance_row: dict[str, Any] = {
                 "instance_id": raw_instance_id,
                 "instance_name": cls._extract_name(raw, ip=ip),
                 "node_ids": [collector_node_id],
                 "group_ids": cls._normalize_org_ids(raw, allowed_org_ids),
                 "instance_type": spec["instance_type"],
+                **({"host": ip} if is_host else {}),
                 "ip": ip,
                 "cloud_region_id": cloud,
             }
-            # 与 Host Remote 同因：插件 fact 常绑 host/server，只传 ip 会报「必需实例事实缺失」。
-            cls._fill_instance_fact_ip_fields(instance_row, plugin=plugin, ip=ip)
+            if not is_host:
+                cls._fill_instance_fact_ip_fields(instance_row, plugin=plugin, ip=ip)
+                config = spec["build_config"](ip=ip, raw=raw, credential=credential)
             InstanceConfigService.create_monitor_instance_by_node_mgmt(
                 {
                     "monitor_object_id": monitor_object.id,
                     "collector": plugin.collector or HOST_AGENT_COLLECTOR,
                     "collect_type": plugin.collect_type or spec["collect_type"],
                     "monitor_plugin_id": plugin.id,
-                    "configs": [spec["build_config"](ip=ip, raw=raw, credential=credential)],
+                    "configs": [config],
                     "instances": [instance_row],
                 },
                 actor_context,
@@ -724,6 +718,11 @@ class MonitorModuleIngestService:
         if desired_name and instance.name != desired_name:
             instance.name = desired_name
             update_fields.append("name")
+        if is_host:
+            linked = node_id or cls._best_effort_auto_link_node(monitor_id=instance.id, ip=ip, cloud=cloud)
+            if linked and instance.node_id != linked:
+                instance.node_id = linked
+                update_fields.append("node_id")
         if cmdb_id and instance.cmdb_id != cmdb_id:
             instance.cmdb_id = cmdb_id
             update_fields.append("cmdb_id")
@@ -735,8 +734,9 @@ class MonitorModuleIngestService:
             update_fields.append("cloud_region_id")
         if update_fields:
             instance.save(update_fields=update_fields + ["updated_at"])
-        org_ids = cls._normalize_org_ids(raw, allowed_org_ids)
-        cls._bind_organizations(instance, org_ids, operator=operator)
+        if not is_host:
+            org_ids = cls._normalize_org_ids(raw, allowed_org_ids)
+            cls._bind_organizations(instance, org_ids, operator=operator)
         return instance
 
     @classmethod
@@ -769,6 +769,13 @@ class MonitorModuleIngestService:
 
     @classmethod
     def _adapted_collect_spec(cls, model_id: str) -> dict[str, Any]:
+        if model_id == "host":
+            return {
+                "collect_type": HOST_REMOTE_COLLECT_TYPE,
+                "instance_type": "os",
+                "build_config": cls._build_remote_host_config,
+                "instance_id": lambda *, cloud, ip, raw: f"{cloud}_os_{ip}",
+            }
         if model_id in {"switch", "router", "firewall", "loadbalance"}:
             return {
                 "collect_type": "snmp",
@@ -888,92 +895,6 @@ class MonitorModuleIngestService:
                 return int(default)
             except (TypeError, ValueError):
                 return 0
-
-    @classmethod
-    def _create_remote_host_instance(
-        cls,
-        *,
-        raw: dict[str, Any],
-        node_id: str | None,
-        cmdb_id: str | None,
-        credential: dict[str, Any],
-        operator: str,
-        allowed_org_ids: list[int],
-        plugin,
-        actor_context: dict[str, Any] | None = None,
-    ) -> MonitorInstance:
-        """CMDB 带凭据创建：走 Host Remote 远程采集模板。套用失败则整次失败。"""
-        ip = cls._extract_ip(raw)
-        if not ip:
-            raise ValueError("remote collect requires raw.ip")
-
-        collector_node_id, cloud = cls._pick_container_node(raw, allowed_org_ids)
-        if not collector_node_id:
-            raise ValueError("no container collector node available for remote collect")
-        if cloud is None:
-            cloud = 1
-
-        from apps.monitor.services.node_mgmt import InstanceConfigService
-
-        monitor_object = cls._resolve_monitor_object(raw)
-        raw_instance_id = f"{cloud}_os_{ip}"
-        storage_key = cls._storage_key_after_onboarding(
-            model_id="host",
-            raw_instance_id=raw_instance_id,
-            cloud=cloud,
-            ip=ip,
-        )
-        instance = cls._find_by_pk(storage_key)
-        if instance is None or not CollectConfig.objects.filter(monitor_instance_id=instance.id).exists():
-            InstanceConfigService.create_monitor_instance_by_node_mgmt(
-                {
-                    "monitor_object_id": monitor_object.id,
-                    "collector": plugin.collector or HOST_AGENT_COLLECTOR,
-                    "collect_type": plugin.collect_type or HOST_REMOTE_COLLECT_TYPE,
-                    "monitor_plugin_id": plugin.id,
-                    "configs": [cls._build_remote_host_config(ip=ip, raw=raw, credential=credential)],
-                    "instances": [
-                        {
-                            "instance_id": raw_instance_id,
-                            "instance_name": cls._extract_name(raw, ip=ip),
-                            "node_ids": [collector_node_id],
-                            "group_ids": cls._normalize_org_ids(raw, allowed_org_ids),
-                            "instance_type": "os",
-                            # Host Remote 插件 fact binding 读 host；接入页其它路径也认 ip。
-                            "host": ip,
-                            "ip": ip,
-                            "cloud_region_id": cloud,
-                        }
-                    ],
-                },
-                actor_context,
-            )
-            instance = cls._find_by_pk(storage_key)
-        if instance is None:
-            raise ValueError("remote onboarding did not create instance")
-        update_fields: list[str] = []
-        desired_name = cls._extract_name(raw, ip=ip)
-        if desired_name and instance.name != desired_name:
-            instance.name = desired_name
-            update_fields.append("name")
-        linked = node_id
-        if not linked:
-            linked = cls._best_effort_auto_link_node(monitor_id=instance.id, ip=ip, cloud=cloud)
-        if linked and instance.node_id != linked:
-            instance.node_id = linked
-            update_fields.append("node_id")
-        if cmdb_id and instance.cmdb_id != cmdb_id:
-            instance.cmdb_id = cmdb_id
-            update_fields.append("cmdb_id")
-        if ip and instance.ip != ip:
-            instance.ip = ip
-            update_fields.append("ip")
-        if cloud is not None and instance.cloud_region_id != cloud:
-            instance.cloud_region_id = cloud
-            update_fields.append("cloud_region_id")
-        if update_fields:
-            instance.save(update_fields=update_fields + ["updated_at"])
-        return instance
 
     @staticmethod
     def _fill_instance_fact_ip_fields(
