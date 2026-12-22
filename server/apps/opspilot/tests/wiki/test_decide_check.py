@@ -1799,3 +1799,53 @@ def test_decide_check_keep_all_with_multiple_alternatives_creates_each_page():
     assert any("网络" in title for title in titles)
     assert PageEvidence.objects.filter(material=m1, page_id__in=created_ids).exists()
     assert PageEvidence.objects.filter(material=m2, page_id__in=created_ids).exists()
+
+
+@pytest.mark.django_db
+def test_legacy_incoming_without_alternatives_retains_decision_evidence():
+    from apps.opspilot.models import PageEvidence
+    from apps.opspilot.services.wiki.check_service import decide_check
+
+    _, page, _, _, _, incoming, incoming_version, check = _create_frozen_conflict()
+    check.decision_context.pop("alternatives")
+    check.save(update_fields=["decision_context"])
+
+    rule = decide_check(check, action="use_new", operator="reviewer")
+    page.refresh_from_db()
+    assert page.current_version.body == "candidate"
+    assert check.status == "resolved"
+    assert rule.match_snapshot["incoming"]["material_version_id"] == incoming_version.pk
+    assert [entry["material_id"] for entry in rule.match_snapshot["alternatives"]] == [incoming.pk]
+    assert PageEvidence.objects.filter(page=page, material=incoming, material_version=incoming_version).count() == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("action", ["keep_current", "use_new", "edit_accept", "keep_all"])
+def test_decision_audit_failure_rolls_back_pages_versions_evidence_and_rules(monkeypatch, action):
+    from apps.opspilot.models import KnowledgePage, PageEvidence, PageVersion, WikiDecisionRule
+    from apps.opspilot.services.wiki import check_service
+
+    kb, page, current, _, _, incoming, _, check = _create_frozen_conflict()
+    kb.refresh_from_db()
+    original_generation = kb.active_generation_id
+    versions = set(PageVersion.objects.filter(page=page).values_list("id", flat=True))
+    failure = RuntimeError("audit failed")
+
+    def fail_audit(*args, **kwargs):
+        raise failure
+
+    monkeypatch.setattr(check_service, "_freeze_decision_audit", fail_audit)
+    with pytest.raises(RuntimeError) as raised:
+        check_service.decide_check(check, action=action, operator="reviewer", body="edited")
+
+    assert raised.value is failure
+    page.refresh_from_db()
+    check.refresh_from_db()
+    kb.refresh_from_db()
+    assert check.status == "open"
+    assert page.current_version_id == current.id
+    assert kb.active_generation_id == original_generation
+    assert set(PageVersion.objects.filter(page=page).values_list("id", flat=True)) == versions
+    assert KnowledgePage.objects.filter(knowledge_base=kb).count() == 1
+    assert not PageEvidence.objects.filter(page=page, material=incoming).exists()
+    assert not WikiDecisionRule.objects.filter(source_check=check).exists()

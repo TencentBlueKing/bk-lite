@@ -315,17 +315,21 @@ def _merge_related_material_ids(related, material_ids):
     return related
 
 
+def _alternative_snapshot(alt):
+    return {
+        "material_id": alt.get("material_id"),
+        "material_version_id": alt.get("material_version_id"),
+        "content_hash": (alt.get("content_hash") or "").strip(),
+    }
+
+
 def _participants_covering_alternatives(page, alternatives, *, incoming_snapshot=None):
     participants = build_participants_from_page_evidence(page, incoming_snapshot=incoming_snapshot)
     seen = {(item.get("material_id"), (item.get("content_hash") or "").strip()) for item in participants if isinstance(item, dict)}
     for alt in alternatives or []:
         if not isinstance(alt, dict):
             continue
-        snapshot = {
-            "material_id": alt.get("material_id"),
-            "material_version_id": alt.get("material_version_id"),
-            "content_hash": (alt.get("content_hash") or "").strip(),
-        }
+        snapshot = _alternative_snapshot(alt)
         key = (snapshot["material_id"], snapshot["content_hash"])
         if key[0] in (None, "") or not key[1] or key in seen:
             continue
@@ -475,14 +479,15 @@ def _append_knowledge_conflict_alternative(
     return check
 
 
-def _has_frozen_knowledge_conflict_context(check):
+def _validated_conflict_alternatives(check) -> list[dict] | None:
+    """一次校验冻结上下文并保留规范化结果。None 表示校验失败，旧格式仍按 incoming 验证。"""
     context = check.decision_context if isinstance(check.decision_context, dict) else {}
     participants = context.get("participants")
     page_identity = context.get("page_identity")
     if not isinstance(participants, list) or not is_participant_complete(participants):
-        return False
+        return None
     if not isinstance(page_identity, dict):
-        return False
+        return None
     participant_pairs = {
         (participant.get("material_id"), (participant.get("content_hash") or "").strip())
         for participant in participants
@@ -498,35 +503,37 @@ def _has_frozen_knowledge_conflict_context(check):
         and page_identity.get("page_id") not in (None, "")
     )
     if not base_ok:
-        return False
+        return None
 
     alternatives = _normalize_knowledge_alternatives(check, context)
     if _alternatives_complete(alternatives):
         alt_pairs = {(alt.get("material_id"), (alt.get("content_hash") or "").strip()) for alt in alternatives}
         candidate_ids = {alt.get("candidate_version_id") for alt in alternatives}
-        return bool(alt_pairs and alt_pairs.issubset(participant_pairs) and check.candidate_version_id in candidate_ids)
+        return alternatives if alt_pairs and alt_pairs.issubset(participant_pairs) and check.candidate_version_id in candidate_ids else None
 
     incoming = context.get("incoming")
     if not isinstance(incoming, dict):
-        return False
+        return None
     incoming_pair = (
         incoming.get("material_id"),
         (incoming.get("content_hash") or "").strip(),
     )
-    return bool(
+    if (
         check.decision_key
         and context.get("candidate_version_id") not in (None, "")
         and context.get("candidate_body_hash")
         and incoming_pair[0] not in (None, "")
         and incoming_pair[1]
         and incoming_pair in participant_pairs
-    )
+    ):
+        return alternatives
+    return None
 
 
 def _has_complete_frozen_decision_context(check):
     decision_type = _DECISION_TYPE_BY_CHECK_TYPE.get(check.check_type)
     if decision_type == "knowledge_conflict":
-        return _has_frozen_knowledge_conflict_context(check)
+        return _validated_conflict_alternatives(check) is not None
     if decision_type == "page_identity":
         return _has_frozen_page_identity_context(check)
     return False
@@ -1120,8 +1127,111 @@ def _spawn_pages_for_keep_all(
     return created
 
 
+def _select_conflict_alternative(alternatives, material):
+    if material is None:
+        if len(alternatives) > 1:
+            raise ValueError("存在多个候选时必须指定 material_id")
+        return alternatives[0] if alternatives else None
+    selected = next((alt for alt in alternatives if alt.get("material_id") == material.id), None)
+    if alternatives and selected is None:
+        raise ValueError("提交资料不在候选列表中")
+    return selected
+
+
+def _conflict_stale_reason(context, page, current_version, candidate, selected, *, accepting):
+    locked_version_id = context[_LOCK_KEY]
+    if page.current_version_id != locked_version_id:
+        return f"当前版本已变化: {page.current_version_id} != {locked_version_id}"
+    if accepting:
+        frozen = selected if selected is not None else context
+        expected_id = frozen.get("candidate_version_id")
+        if (selected is not None or expected_id is not None) and candidate.id != expected_id:
+            return "候选版本已变化"
+        expected_hash = frozen.get("body_hash" if selected is not None else "candidate_body_hash")
+        if expected_hash and _body_hash(candidate.body) != expected_hash:
+            return "候选知识正文已变化"
+    if _body_hash(current_version.body if current_version else "") != context["current_body_hash"]:
+        return "当前知识正文已变化"
+    return ""
+
+
+def _lock_conflict_material(check, material_id):
+    return Material.objects.select_for_update().filter(pk=material_id, knowledge_base_id=check.knowledge_base_id).first()
+
+
+def _material_snapshot(material, version):
+    return {
+        "material_id": material.id,
+        "material_version_id": getattr(version, "id", None),
+        "content_hash": getattr(version, "content_hash", "") or material.content_hash or "",
+    }
+
+
+def _lock_current_material_version(material):
+    if not material.current_version_id:
+        return None
+    return MaterialVersion.objects.select_for_update().filter(pk=material.current_version_id, material_id=material.id).first()
+
+
+def _conflict_result_snapshot(action, operator, page, result_version, created_pages, participants, incoming_snapshot, alternative_material_ids):
+    result_body_hash = _body_hash(result_version.body) if result_version else ""
+    rejected_material_ids = alternative_material_ids or {mid for mid in [incoming_snapshot.get("material_id")] if mid not in (None, "")}
+    if action == "keep_current":
+        winner_participants = [dict(item) for item in participants if item.get("material_id") not in rejected_material_ids]
+    elif action == "use_new":
+        winner_participants = [dict(incoming_snapshot)] if incoming_snapshot.get("material_id") not in (None, "") else []
+    else:
+        winner_participants = [dict(item) for item in participants]
+    result_snapshot = {
+        "action": action,
+        "winner_action": action,
+        "operator": operator or "",
+        "body_hash": result_body_hash,
+        "result_page_id": page.id,
+        "result_version_id": getattr(result_version, "id", None),
+        "winner_participants": winner_participants,
+    }
+    if action == "keep_all":
+        result_snapshot["created_page_ids"] = [item.id for item in created_pages]
+        result_snapshot["created_pages"] = [
+            {"page_id": item.id, "title": item.title, "version_id": item.current_version_id} for item in created_pages
+        ]
+    if action == "edit_accept":
+        result_snapshot["adopted_participants"] = winner_participants
+        result_snapshot["edited_result"] = {
+            "result_version_id": getattr(result_version, "id", None),
+            "body_hash": result_body_hash,
+        }
+    return result_snapshot
+
+
+def _record_decision_rule(check, decision_type, action, operator, *, match_snapshot, result_snapshot, page, version):
+    rule = create_rule_if_eligible(
+        knowledge_base=check.knowledge_base,
+        decision_type=decision_type,
+        subject_key=match_snapshot["subject_key"],
+        schema_fingerprint=match_snapshot["schema_fingerprint"],
+        participants=match_snapshot.get("participants", []),
+        action=action,
+        match_snapshot=match_snapshot,
+        result_snapshot=result_snapshot,
+        source_check=check,
+        result_page=page,
+        result_version=version,
+    )
+    if rule is not None and operator:
+        update_fields = ["updated_by", "updated_at"]
+        rule.updated_by = operator
+        if not rule.created_by:
+            rule.created_by = operator
+            update_fields.append("created_by")
+        rule.save(update_fields=update_fields)
+    _freeze_decision_audit(check, decision_type=decision_type, action=action, operator=operator, rule=rule)
+    return rule
+
+
 @transaction.atomic
-def decide_check(  # noqa: C901
+def decide_check(
     check,
     action,
     operator="",
@@ -1162,113 +1272,34 @@ def decide_check(  # noqa: C901
                 "历史页面身份检查缺少冻结上下文",
             )
         return _decide_page_identity(check, action, operator, original_check)
-    if not _has_frozen_knowledge_conflict_context(check):
-        return _auto_resolve_incomplete_decision(
-            check,
-            original_check,
-            "知识冲突检查缺少完整冻结上下文",
-        )
-    if not check.candidate_version_id:
-        return _auto_resolve_stale_decision(
-            check,
-            original_check,
-            "知识冲突检查缺少候选版本",
-        )
+    return _decide_knowledge_conflict(check, action, operator, original_check, body=body, material=material)
 
-    context = dict(check.decision_context or {})
-    alternatives = _normalize_knowledge_alternatives(check, context)
-    selected_alternative = None
-    if action in {"use_new", "edit_accept"}:
-        if material is not None:
-            selected_alternative = next(
-                (alt for alt in alternatives if alt.get("material_id") == material.id),
-                None,
-            )
-            if alternatives and selected_alternative is None:
-                raise ValueError("提交资料不在候选列表中")
-        elif len(alternatives) > 1:
-            raise ValueError("存在多个候选时必须指定 material_id")
-        elif len(alternatives) == 1:
-            selected_alternative = alternatives[0]
 
+def _decide_knowledge_conflict(check, action, operator, original_check, *, body, material):
+    decision_type = "knowledge_conflict"
+    alternatives = _validated_conflict_alternatives(check)
+    if alternatives is None:
+        return _auto_resolve_incomplete_decision(check, original_check, "知识冲突检查缺少完整冻结上下文")
+
+    context = dict(check.decision_context)
+    accepting = action in {"use_new", "edit_accept"}
+    selected_alternative = _select_conflict_alternative(alternatives, material) if accepting else None
     selected_candidate_id = selected_alternative.get("candidate_version_id") if selected_alternative is not None else check.candidate_version_id
-    candidate = (
-        PageVersion.objects.select_for_update()
-        .filter(
-            pk=selected_candidate_id,
-        )
-        .first()
-    )
+    candidate = PageVersion.objects.select_for_update().filter(pk=selected_candidate_id).first()
     if candidate is None:
         return _auto_resolve_stale_decision(check, original_check, "候选版本不存在")
-    page_identity = context.get("page_identity") if isinstance(context.get("page_identity"), dict) else {}
-    page_id = page_identity.get("page_id") or candidate.page_id
-    page = (
-        KnowledgePage.objects.select_for_update()
-        .filter(
-            pk=page_id,
-            knowledge_base_id=check.knowledge_base_id,
-        )
-        .first()
-    )
+    page_id = context["page_identity"].get("page_id") or candidate.page_id
+    page = KnowledgePage.objects.select_for_update().filter(pk=page_id, knowledge_base_id=check.knowledge_base_id).first()
     if page is None:
-        return _auto_resolve_stale_decision(
-            check,
-            original_check,
-            "候选版本页面不存在或不属于当前知识库",
-        )
+        return _auto_resolve_stale_decision(check, original_check, "候选版本页面不存在或不属于当前知识库")
     current_version = PageVersion.objects.select_for_update().filter(pk=page.current_version_id).first() if page.current_version_id else None
-    frozen_participants = context.get("participants")
-    frozen_rule_context_complete = _has_frozen_knowledge_conflict_context(check)
-    locked_version_id = context.get(_LOCK_KEY)
-    if locked_version_id is not None and page.current_version_id != locked_version_id:
-        return _auto_resolve_stale_decision(
-            check,
-            original_check,
-            f"当前版本已变化: {page.current_version_id} != {locked_version_id}",
-        )
-    if action in {"use_new", "edit_accept"}:
-        if selected_alternative is not None:
-            if candidate.id != selected_alternative.get("candidate_version_id"):
-                return _auto_resolve_stale_decision(
-                    check,
-                    original_check,
-                    "候选版本已变化",
-                )
-            frozen_candidate_hash = selected_alternative.get("body_hash") or ""
-        else:
-            frozen_candidate_id = context.get("candidate_version_id")
-            if frozen_candidate_id is not None and candidate.id != frozen_candidate_id:
-                return _auto_resolve_stale_decision(
-                    check,
-                    original_check,
-                    "候选版本已变化",
-                )
-            frozen_candidate_hash = context.get("candidate_body_hash") or ""
-        if frozen_candidate_hash and _body_hash(candidate.body) != frozen_candidate_hash:
-            return _auto_resolve_stale_decision(
-                check,
-                original_check,
-                "候选知识正文已变化",
-            )
-    frozen_current_hash = context.get("current_body_hash")
-    if frozen_current_hash and _body_hash(current_version.body if current_version else "") != frozen_current_hash:
-        return _auto_resolve_stale_decision(
-            check,
-            original_check,
-            "当前知识正文已变化",
-        )
+    stale = _conflict_stale_reason(context, page, current_version, candidate, selected_alternative, accepting=accepting)
+    if stale:
+        return _auto_resolve_stale_decision(check, original_check, stale)
 
-    if selected_alternative is not None:
-        incoming_snapshot = {
-            "material_id": selected_alternative.get("material_id"),
-            "material_version_id": selected_alternative.get("material_version_id"),
-            "content_hash": (selected_alternative.get("content_hash") or "").strip(),
-        }
-    else:
-        incoming_snapshot = context.get("incoming")
-        if not isinstance(incoming_snapshot, dict):
-            incoming_snapshot = {}
+    incoming_snapshot = _alternative_snapshot(selected_alternative) if selected_alternative is not None else context.get("incoming")
+    if not isinstance(incoming_snapshot, dict):
+        incoming_snapshot = {}
     frozen_incoming_id = incoming_snapshot.get("material_id")
     alternative_material_ids = {alt.get("material_id") for alt in alternatives if alt.get("material_id") not in (None, "")}
     if material is not None and alternative_material_ids and material.id not in alternative_material_ids:
@@ -1278,184 +1309,57 @@ def decide_check(  # noqa: C901
 
     evidence_material = None
     evidence_material_version = None
-    if action in {"use_new", "edit_accept"} and frozen_incoming_id:
-        evidence_material = (
-            Material.objects.select_for_update()
-            .filter(
-                pk=frozen_incoming_id,
-                knowledge_base_id=check.knowledge_base_id,
-            )
-            .first()
-        )
+    if accepting and frozen_incoming_id:
+        evidence_material = _lock_conflict_material(check, frozen_incoming_id)
         if evidence_material is None:
-            return _auto_resolve_stale_decision(
-                check,
-                original_check,
-                "冻结的新资料不存在或不属于当前知识库",
-            )
+            return _auto_resolve_stale_decision(check, original_check, "冻结的新资料不存在或不属于当前知识库")
         frozen_version_id = incoming_snapshot.get("material_version_id")
         if frozen_version_id:
-            evidence_material_version = MaterialVersion.objects.filter(
-                pk=frozen_version_id,
-                material_id=evidence_material.id,
-            ).first()
+            evidence_material_version = MaterialVersion.objects.filter(pk=frozen_version_id, material_id=evidence_material.id).first()
             if evidence_material_version is None:
-                return _auto_resolve_stale_decision(
-                    check,
-                    original_check,
-                    "冻结的资料版本不存在或不属于该资料",
-                )
-    elif action in {"use_new", "edit_accept"} and material is not None:
+                return _auto_resolve_stale_decision(check, original_check, "冻结的资料版本不存在或不属于该资料")
+    elif accepting and material is not None:
         evidence_material = material
         evidence_material_version = getattr(material, "current_version", None)
-        incoming_snapshot = {
-            "material_id": material.id,
-            "material_version_id": getattr(evidence_material_version, "id", None),
-            "content_hash": (getattr(evidence_material_version, "content_hash", "") or material.content_hash or ""),
-        }
+        incoming_snapshot = _material_snapshot(material, evidence_material_version)
 
-    frozen_participants = context.get("participants")
-    current_schema_fingerprint = compute_schema_fingerprint(check.knowledge_base)
-    if frozen_rule_context_complete:
-        if current_schema_fingerprint != context["schema_fingerprint"]:
-            return _auto_resolve_stale_decision(
-                check,
-                original_check,
-                "Schema 已发生变化",
-            )
-        if alternatives:
-            live_alternative_snapshots = []
-            for alt in alternatives:
-                alt_material = (
-                    Material.objects.select_for_update()
-                    .filter(
-                        pk=alt.get("material_id"),
-                        knowledge_base_id=check.knowledge_base_id,
-                    )
-                    .first()
-                )
-                if alt_material is None:
-                    return _auto_resolve_stale_decision(
-                        check,
-                        original_check,
-                        "冻结的新资料不存在或不属于当前知识库",
-                    )
-                live_material_version = None
-                if alt_material.current_version_id:
-                    live_material_version = (
-                        MaterialVersion.objects.select_for_update()
-                        .filter(
-                            pk=alt_material.current_version_id,
-                            material_id=alt_material.id,
-                        )
-                        .first()
-                    )
-                live_hash = (getattr(live_material_version, "content_hash", "") or alt_material.content_hash or "").strip()
-                if live_hash != (alt.get("content_hash") or "").strip():
-                    return _auto_resolve_stale_decision(
-                        check,
-                        original_check,
-                        "参与资料或资料内容已发生变化",
-                    )
-                live_alternative_snapshots.append(
-                    {
-                        "material_id": alt_material.id,
-                        "material_version_id": getattr(live_material_version, "id", None),
-                        "content_hash": live_hash,
-                    }
-                )
-            selected_live = None
-            if evidence_material is not None:
-                selected_live = next(
-                    (item for item in live_alternative_snapshots if item["material_id"] == evidence_material.id),
-                    None,
-                )
-            live_participants = _participants_covering_alternatives(
-                page,
-                live_alternative_snapshots,
-                incoming_snapshot=selected_live,
-            )
-            if _participant_counter(live_participants) != _participant_counter(frozen_participants):
-                return _auto_resolve_stale_decision(
-                    check,
-                    original_check,
-                    "参与资料或资料内容已发生变化",
-                )
-            participants = live_participants
-            if selected_live is not None:
-                incoming_snapshot = selected_live
-                evidence_material_version = (
-                    MaterialVersion.objects.filter(
-                        pk=selected_live.get("material_version_id"),
-                        material_id=evidence_material.id,
-                    ).first()
-                    if evidence_material is not None and selected_live.get("material_version_id")
-                    else evidence_material_version
-                )
-            schema_fingerprint = current_schema_fingerprint
-        else:
-            live_material_version = None
-            if evidence_material.current_version_id:
-                live_material_version = (
-                    MaterialVersion.objects.select_for_update()
-                    .filter(
-                        pk=evidence_material.current_version_id,
-                        material_id=evidence_material.id,
-                    )
-                    .first()
-                )
-            live_incoming_snapshot = {
-                "material_id": evidence_material.id,
-                "material_version_id": getattr(live_material_version, "id", None),
-                "content_hash": (getattr(live_material_version, "content_hash", "") or evidence_material.content_hash or ""),
-            }
-            live_participants = build_participants_from_page_evidence(
-                page,
-                incoming_snapshot=live_incoming_snapshot,
-            )
-            if _participant_counter(live_participants) != _participant_counter(frozen_participants):
-                return _auto_resolve_stale_decision(
-                    check,
-                    original_check,
-                    "参与资料或资料内容已发生变化",
-                )
-            participants = live_participants
-            incoming_snapshot = live_incoming_snapshot
-            evidence_material_version = live_material_version
-            schema_fingerprint = current_schema_fingerprint
+    schema_fingerprint = compute_schema_fingerprint(check.knowledge_base)
+    if schema_fingerprint != context["schema_fingerprint"]:
+        return _auto_resolve_stale_decision(check, original_check, "Schema 已发生变化")
+    selected_live = None
+    if alternatives:
+        live_snapshots = []
+        for alt in alternatives:
+            alt_material = _lock_conflict_material(check, alt.get("material_id"))
+            if alt_material is None:
+                return _auto_resolve_stale_decision(check, original_check, "冻结的新资料不存在或不属于当前知识库")
+            live_version = _lock_current_material_version(alt_material)
+            snapshot = _material_snapshot(alt_material, live_version)
+            snapshot["content_hash"] = snapshot["content_hash"].strip()
+            if snapshot["content_hash"] != (alt.get("content_hash") or "").strip():
+                return _auto_resolve_stale_decision(check, original_check, "参与资料或资料内容已发生变化")
+            live_snapshots.append(snapshot)
+            if evidence_material is not None and selected_live is None and alt_material.id == evidence_material.id:
+                selected_live = snapshot
+                if snapshot["material_version_id"]:
+                    evidence_material_version = live_version
+        participants = _participants_covering_alternatives(page, live_snapshots, incoming_snapshot=selected_live)
     else:
-        if isinstance(frozen_participants, list):
-            participants = [dict(item) for item in frozen_participants]
-        else:
-            participants = build_participants_from_page_evidence(page)
-        if evidence_material is not None and not frozen_incoming_id:
-            participant_key = (
-                incoming_snapshot.get("material_id"),
-                incoming_snapshot.get("content_hash"),
-            )
-            existing_keys = {(item.get("material_id"), item.get("content_hash")) for item in participants}
-            if participant_key not in existing_keys:
-                participants.append(dict(incoming_snapshot))
-        schema_fingerprint = context.get("schema_fingerprint") or current_schema_fingerprint
+        evidence_material_version = _lock_current_material_version(evidence_material)
+        incoming_snapshot = _material_snapshot(evidence_material, evidence_material_version)
+        participants = build_participants_from_page_evidence(page, incoming_snapshot=incoming_snapshot)
 
-    subject_key = context.get("subject_key") or subject_key_for_page(
-        page_type=page.page_type or "concept",
-        canonical_title=canonical_title(check.knowledge_base, page.title),
-    )
-    original_body_hash = _body_hash(current_version.body) if current_version else ""
+    if _participant_counter(participants) != _participant_counter(context["participants"]):
+        return _auto_resolve_stale_decision(check, original_check, "参与资料或资料内容已发生变化")
+    if selected_live is not None:
+        incoming_snapshot = selected_live
+
+    subject_key = context["subject_key"]
     selected_candidate_hash = (
         (selected_alternative.get("body_hash") if selected_alternative is not None else "")
         or context.get("candidate_body_hash")
         or _body_hash(candidate.body)
     )
-
-    if action in {"use_new", "edit_accept"} and evidence_material is not None:
-        _add_evidence_for_decision(
-            page,
-            evidence_material,
-            evidence_material_version,
-            source="decide_check",
-        )
 
     created_pages = []
     if action in {"keep_current", "keep_all"}:
@@ -1470,27 +1374,22 @@ def decide_check(  # noqa: C901
                 operator=operator,
             )
     else:
-        accepted_body = candidate.body if action == "use_new" else body
-        contribution = "mixed"
+        # 编辑流程依赖原证据。页面刷新后再次幂等核对，保持原写入顺序。
+        if evidence_material is not None:
+            _add_evidence_for_decision(page, evidence_material, evidence_material_version, source="decide_check")
         result_version = edit_page(
             page,
-            body=accepted_body,
+            body=candidate.body if action == "use_new" else body,
             updated_by=operator,
-            contribution=contribution,
+            contribution="mixed",
             update_method=page.update_method,
             change_type=candidate.change_type if action == "use_new" else "human_edit",
             meta_snapshot=candidate.meta_snapshot,
             build_record=candidate.build_record,
         )
         page.refresh_from_db()
-
-    if action in {"use_new", "edit_accept"} and evidence_material is not None:
-        _add_evidence_for_decision(
-            page,
-            evidence_material,
-            evidence_material_version,
-            source="decide_check",
-        )
+        if evidence_material is not None:
+            _add_evidence_for_decision(page, evidence_material, evidence_material_version, source="decide_check")
 
     # resolve 时用最终 participants 回写 decision_key，open 期允许签名漂移
     if subject_key and is_participant_complete(participants):
@@ -1505,80 +1404,22 @@ def decide_check(  # noqa: C901
     check.status = "resolved"
     check.updated_by = operator or ""
     check.save(update_fields=["status", "decision_key", "updated_by", "updated_at"])
-    result_body_hash = _body_hash(result_version.body) if result_version else ""
     match_snapshot = {
         "participants": participants,
         "schema_fingerprint": schema_fingerprint,
         "policy_version": POLICY_VERSION,
         "subject_key": subject_key,
-        "current_body_hash": context.get("current_body_hash") or original_body_hash,
+        "current_body_hash": context["current_body_hash"],
         "candidate_body_hash": selected_candidate_hash,
         "incoming": incoming_snapshot,
         "alternatives": alternatives,
-        "page_identity": context.get("page_identity")
-        or {
-            "page_id": page.id,
-            "title": page.title,
-            "canonical_title": canonical_title(check.knowledge_base, page.title),
-            "page_type": page.page_type,
-        },
+        "page_identity": context["page_identity"],
     }
-    rejected_material_ids = alternative_material_ids or {mid for mid in [incoming_snapshot.get("material_id")] if mid not in (None, "")}
-    if action == "keep_current":
-        winner_participants = [dict(item) for item in participants if item.get("material_id") not in rejected_material_ids]
-    elif action == "keep_all":
-        winner_participants = [dict(item) for item in participants]
-    elif action == "use_new":
-        winner_participants = [dict(incoming_snapshot)] if incoming_snapshot.get("material_id") not in (None, "") else []
-    else:
-        winner_participants = [dict(item) for item in participants]
-    result_snapshot = {
-        "action": action,
-        "winner_action": action,
-        "operator": operator or "",
-        "body_hash": result_body_hash,
-        "result_page_id": page.id,
-        "result_version_id": getattr(result_version, "id", None),
-        "winner_participants": winner_participants,
-    }
-    if action == "keep_all":
-        result_snapshot["created_page_ids"] = [item.id for item in created_pages]
-        result_snapshot["created_pages"] = [
-            {"page_id": item.id, "title": item.title, "version_id": item.current_version_id} for item in created_pages
-        ]
-    if action == "edit_accept":
-        result_snapshot["adopted_participants"] = winner_participants
-        result_snapshot["edited_result"] = {
-            "result_version_id": getattr(result_version, "id", None),
-            "body_hash": result_body_hash,
-        }
-    rule = create_rule_if_eligible(
-        knowledge_base=check.knowledge_base,
-        decision_type=decision_type,
-        subject_key=subject_key if frozen_rule_context_complete else "",
-        schema_fingerprint=schema_fingerprint,
-        participants=participants,
-        action=action,
-        match_snapshot=match_snapshot,
-        result_snapshot=result_snapshot,
-        source_check=check,
-        result_page=page,
-        result_version=result_version,
+    result_snapshot = _conflict_result_snapshot(
+        action, operator, page, result_version, created_pages, participants, incoming_snapshot, alternative_material_ids
     )
-    if rule is not None and operator:
-        update_fields = ["updated_by", "updated_at"]
-        rule.updated_by = operator
-        if not rule.created_by:
-            rule.created_by = operator
-            update_fields.append("created_by")
-        rule.save(update_fields=update_fields)
-
-    _freeze_decision_audit(
-        check,
-        decision_type=decision_type,
-        action=action,
-        operator=operator,
-        rule=rule,
+    rule = _record_decision_rule(
+        check, decision_type, action, operator, match_snapshot=match_snapshot, result_snapshot=result_snapshot, page=page, version=result_version
     )
     _recount_pending_review(check)
     original_check.status = check.status
@@ -2011,7 +1852,6 @@ def _decide_page_identity(check, action, operator, original_check):
     )
     if stale_reason:
         return _auto_resolve_stale_decision(check, original_check, stale_reason)
-    frozen_rule_context_complete = True
 
     try:
         target = _target_page_from_context(check.knowledge_base, pages, context)
@@ -2066,33 +1906,8 @@ def _decide_page_identity(check, action, operator, original_check):
         "result_page_id": target.id,
         "result_version_id": getattr(result_version, "id", None),
     }
-    rule = create_rule_if_eligible(
-        knowledge_base=check.knowledge_base,
-        decision_type="page_identity",
-        subject_key=context["subject_key"] if frozen_rule_context_complete else "",
-        schema_fingerprint=match_snapshot["schema_fingerprint"],
-        participants=[],
-        action=action,
-        match_snapshot=match_snapshot,
-        result_snapshot=result_snapshot,
-        source_check=check,
-        result_page=target,
-        result_version=result_version,
-    )
-    if rule is not None and operator:
-        update_fields = ["updated_by", "updated_at"]
-        rule.updated_by = operator
-        if not rule.created_by:
-            rule.created_by = operator
-            update_fields.append("created_by")
-        rule.save(update_fields=update_fields)
-
-    _freeze_decision_audit(
-        check,
-        decision_type="page_identity",
-        action=action,
-        operator=operator,
-        rule=rule,
+    rule = _record_decision_rule(
+        check, "page_identity", action, operator, match_snapshot=match_snapshot, result_snapshot=result_snapshot, page=target, version=result_version
     )
     original_check.status = check.status
     original_check.related = check.related
