@@ -35,7 +35,7 @@ export function credentialFields(source: "elasticsearch" | "prometheus", auth?: 
   return [];
 }
 
-export function databaseConnectionConfig(values: Record<string, any>) {
+export function databaseConnectionConfig(values: Record<string, unknown>) {
   return {
     host: values.host,
     port: values.port,
@@ -45,7 +45,7 @@ export function databaseConnectionConfig(values: Record<string, any>) {
   };
 }
 
-export function elasticsearchInlineConnectionConfig(connectionConfig: Record<string, any>) {
+export function elasticsearchInlineConnectionConfig(connectionConfig: Record<string, unknown>) {
   const authType = connectionConfig.auth_type || "none";
   const config: Record<string, unknown> = {
     url: connectionConfig.url,
@@ -66,9 +66,15 @@ export function elasticsearchInlineConnectionConfig(connectionConfig: Record<str
   return config;
 }
 
+type ConnectionFormValues = Record<string, unknown> & {
+  headersText?: string;
+  password?: string | null;
+  api_key?: string | null;
+};
+
 export function libraryConnectionConfig(
   type: DataConnectionType,
-  values: Record<string, any>,
+  values: ConnectionFormValues,
   mode: "test" | "create" | "update",
   t: (key: string) => string,
 ): Record<string, unknown> {
@@ -81,7 +87,7 @@ export function libraryConnectionConfig(
       ),
     };
   }
-  const config: Record<string, any> = type === "elasticsearch"
+  const config: Record<string, unknown> = type === "elasticsearch"
     ? elasticsearchInlineConnectionConfig(values)
     : databaseConnectionConfig(values);
   // 仅编辑保存时将空密文视为保留旧值。测试使用当前草稿，不补占位符。

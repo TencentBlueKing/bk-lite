@@ -236,10 +236,13 @@ const OperateModal: React.FC<OperateModalProps> = ({
     setPreviewInlineError(null);
   }, []);
 
-  const clearProcessInlineErrors = React.useCallback(() => {
+  const resetSourceState = React.useCallback((materialization: ExcelMaterializationState | null) => {
+    clearPreviewState();
     setSourceInlineError(null);
-    setPreviewInlineError(null);
-  }, []);
+    setExcelFile(null);
+    setExcelFileList([]);
+    setExcelMaterialization(materialization);
+  }, [clearPreviewState]);
 
   const refreshExcelMaterialization = React.useCallback(
     async (datasourceId: number) => {
@@ -255,7 +258,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
     [getDataSourceDetail],
   );
 
-  const reloadConnectionOptions = React.useCallback(async () => {
+  const loadConnectionOptions = React.useCallback(async (reason: "open" | "refresh") => {
     if (!supportsSharedConnection) {
       setConnectionList([]);
       return;
@@ -273,7 +276,12 @@ const OperateModal: React.FC<OperateModalProps> = ({
           : [];
       setConnectionList(items);
     } catch (error) {
-      console.error("刷新连接库列表失败:", error);
+      if (reason === "open") {
+        console.error("获取数据连接失败:", error);
+        setConnectionList([]);
+      } else {
+        console.error("刷新连接库列表失败:", error);
+      }
     }
   }, [getDataConnectionList, sourceType, supportsSharedConnection]);
 
@@ -388,7 +396,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
         throw new Error(t("dataConnection.operationFailed"));
       }
 
-      await reloadConnectionOptions();
+      await loadConnectionOptions("refresh");
       form.setFieldsValue({
         connection_mode: "connection",
         connection: connectionId,
@@ -413,7 +421,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
     isElasticsearchSource,
     isRestApiSource,
     onSuccess,
-    reloadConnectionOptions,
+    loadConnectionOptions,
     t,
   ]);
 
@@ -554,11 +562,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
       paramTableRef.current?.clearValidation();
       fieldSchemaTableRef.current?.clearValidation();
       setShowSchemaConfig(true);
-      clearPreviewState();
-      clearProcessInlineErrors();
-      setExcelFile(null);
-      setExcelFileList([]);
-      setExcelMaterialization(row?.excel_materialization || null);
+      resetSourceState(row?.excel_materialization || null);
 
       const targetSourceType = row?.source_type;
       hydratingSourceTypeRef.current = true;
@@ -609,35 +613,17 @@ const OperateModal: React.FC<OperateModalProps> = ({
     refreshNamespaces,
     getTagList,
     getDataSourceDetail,
-    clearPreviewState,
+    resetSourceState,
     t,
   ]);
 
   useEffect(() => {
-    if (!open || !supportsSharedConnection) {
+    if (!open) {
       setConnectionList([]);
       return;
     }
-    const loadConnections = async () => {
-      try {
-        const response = await getDataConnectionList({
-          page_size: -1,
-          connection_type: sourceType,
-          is_active: true,
-        });
-        const items = Array.isArray(response?.items)
-          ? response.items
-          : Array.isArray(response)
-            ? response
-            : [];
-        setConnectionList(items);
-      } catch (error) {
-        console.error("获取数据连接失败:", error);
-        setConnectionList([]);
-      }
-    };
-    void loadConnections();
-  }, [open, supportsSharedConnection, sourceType, getDataConnectionList]);
+    void loadConnectionOptions("open");
+  }, [open, loadConnectionOptions]);
 
   useEffect(() => {
     if (!open || !!currentRow || !isNatsSource || namespaceList.length === 0) {
@@ -656,6 +642,46 @@ const OperateModal: React.FC<OperateModalProps> = ({
     // 只清掉这次程序赋值。命名空间列表可能晚于用户输入到达，不能把整张表单重新标成未改。
     form.setFields([{ name: "namespaces", touched: false }]);
   }, [open, currentRow, isNatsSource, namespaceList, form]);
+
+  // 选择事件先填入可见默认值，useWatch 确认类型切换后才替换旧连接配置。
+  const applySourceDefaults = React.useCallback((
+    type: DataSourceSourceType,
+    phase: "select" | "reset",
+  ) => {
+    if (type === SOURCE_TYPE_NATS) return;
+    if (type === SOURCE_TYPE_PROMETHEUS || type === SOURCE_TYPE_ELASTICSEARCH) {
+      const prometheus = type === SOURCE_TYPE_PROMETHEUS;
+      form.setFieldsValue({
+        chart_type: prometheus ? [...PROMETHEUS_DEFAULT_CHART_TYPES] : [TABLE_CHART_TYPE],
+        connection_config: { auth_type: "none", timeout_seconds: 30 },
+        query_config: prometheus
+          ? { query: "up", query_type: "range", time_range: 60, step: "1m", max_series: 20 }
+          : { body: ELASTICSEARCH_DEFAULT_QUERY_BODY },
+      });
+      setParams(prometheus ? createPrometheusDefaultParams(t) : []);
+      return;
+    }
+
+    const defaults = type === SOURCE_TYPE_MYSQL
+      ? { port: 3306 }
+      : type === SOURCE_TYPE_POSTGRESQL
+        ? { port: 5432 }
+        : type === SOURCE_TYPE_REST_API
+          ? { method: "GET", timeout: 10 }
+          : {};
+    if (phase === "select") {
+      if (defaults.port) {
+        form.setFieldValue(["connection_config", "port"], defaults.port);
+      } else if (type === SOURCE_TYPE_REST_API) {
+        form.setFieldsValue({
+          connection_config: { ...form.getFieldValue("connection_config"), ...defaults },
+        });
+      }
+    }
+    form.setFieldValue("chart_type", [TABLE_CHART_TYPE]);
+    setParams([]);
+    if (phase === "reset") form.setFieldValue("connection_config", defaults);
+  }, [form, t]);
 
   useEffect(() => {
     if (!open) {
@@ -682,72 +708,11 @@ const OperateModal: React.FC<OperateModalProps> = ({
       form.setFieldsValue({
         connection: undefined,
         connection_overrides: {},
-        connection_mode:
-          sourceType === SOURCE_TYPE_MYSQL ||
-          sourceType === SOURCE_TYPE_POSTGRESQL ||
-          sourceType === SOURCE_TYPE_REST_API ||
-          sourceType === SOURCE_TYPE_ELASTICSEARCH
-            ? "inline"
-            : form.getFieldValue("connection_mode"),
+        connection_mode: supportsSharedConnection ? "inline" : form.getFieldValue("connection_mode"),
       });
-      if (sourceType === SOURCE_TYPE_PROMETHEUS) {
-        form.setFieldsValue({
-          chart_type: [...PROMETHEUS_DEFAULT_CHART_TYPES],
-          connection_config: {
-            auth_type: "none",
-            timeout_seconds: 30,
-          },
-          query_config: {
-            query: "up",
-            query_type: "range",
-            time_range: 60,
-            step: "1m",
-            max_series: 20,
-          },
-        });
-        setParams(createPrometheusDefaultParams(t));
-      } else if (sourceType === SOURCE_TYPE_ELASTICSEARCH) {
-        form.setFieldsValue({
-          chart_type: [TABLE_CHART_TYPE],
-          connection_config: {
-            auth_type: "none",
-            timeout_seconds: 30,
-          },
-          query_config: {
-            body: ELASTICSEARCH_DEFAULT_QUERY_BODY,
-          },
-        });
-        setParams([]);
-      } else if (sourceType !== SOURCE_TYPE_NATS) {
-        form.setFieldValue("chart_type", [TABLE_CHART_TYPE]);
-        setParams([]);
-        form.setFieldValue(
-          "connection_config",
-          sourceType === SOURCE_TYPE_MYSQL
-            ? { port: 3306 }
-            : sourceType === SOURCE_TYPE_POSTGRESQL
-              ? { port: 5432 }
-              : sourceType === SOURCE_TYPE_REST_API
-                ? { method: "GET", timeout: 10 }
-                : {},
-        );
-      }
-      if (sourceType === SOURCE_TYPE_REST_API || sourceType === SOURCE_TYPE_EXCEL) {
-        form.setFieldValue(
-          "transform_config",
-          createDefaultTransformConfig(),
-        );
-      } else {
-        form.setFieldValue(
-          "transform_config",
-          createDefaultTransformConfig({ enabled: false }),
-        );
-      }
-      clearPreviewState();
-      clearProcessInlineErrors();
-      setExcelFile(null);
-      setExcelFileList([]);
-      setExcelMaterialization(null);
+      applySourceDefaults(sourceType, "reset");
+      form.setFieldValue("transform_config", createDefaultTransformConfig());
+      resetSourceState(null);
       setSchemaFields([]);
       fieldSchemaTableRef.current?.clearValidation();
       previousSourceTypeRef.current = sourceType;
@@ -756,7 +721,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
         markFormPristine(form);
       }
     }
-  }, [open, sourceType, form, clearPreviewState, clearProcessInlineErrors]);
+  }, [open, sourceType, form, supportsSharedConnection, applySourceDefaults, resetSourceState]);
 
   const handlePreview = async () => {
     if (!sourceType || isNatsSource) return;
@@ -993,62 +958,6 @@ const OperateModal: React.FC<OperateModalProps> = ({
       message.error(error?.message || t("dataSource.testConnectionFailed"));
     } finally {
       setTestConnectionLoading(false);
-    }
-  };
-
-  const handleSourceTypeRadioChange = (nextSourceType: DataSourceSourceType) => {
-    if (nextSourceType === SOURCE_TYPE_MYSQL) {
-      form.setFieldValue(["connection_config", "port"], 3306);
-    }
-    if (nextSourceType === SOURCE_TYPE_POSTGRESQL) {
-      form.setFieldValue(["connection_config", "port"], 5432);
-    }
-    if (nextSourceType === SOURCE_TYPE_REST_API) {
-      form.setFieldsValue({
-        connection_config: {
-          ...form.getFieldValue("connection_config"),
-          method: "GET",
-          timeout: 10,
-        },
-      });
-    }
-    if (nextSourceType === SOURCE_TYPE_PROMETHEUS) {
-      form.setFieldsValue({
-        chart_type: [...PROMETHEUS_DEFAULT_CHART_TYPES],
-        connection_config: {
-          auth_type: "none",
-          timeout_seconds: 30,
-        },
-        query_config: {
-          query: "up",
-          query_type: "range",
-          time_range: 60,
-          step: "1m",
-          max_series: 20,
-        },
-      });
-      setParams(createPrometheusDefaultParams(t));
-    }
-    if (nextSourceType === SOURCE_TYPE_ELASTICSEARCH) {
-      form.setFieldsValue({
-        chart_type: [TABLE_CHART_TYPE],
-        connection_config: {
-          auth_type: "none",
-          timeout_seconds: 30,
-        },
-        query_config: {
-          body: ELASTICSEARCH_DEFAULT_QUERY_BODY,
-        },
-      });
-      setParams([]);
-    }
-    if (
-      nextSourceType !== SOURCE_TYPE_NATS &&
-      nextSourceType !== SOURCE_TYPE_PROMETHEUS &&
-      nextSourceType !== SOURCE_TYPE_ELASTICSEARCH
-    ) {
-      form.setFieldValue("chart_type", [TABLE_CHART_TYPE]);
-      setParams([]);
     }
   };
 
@@ -1350,7 +1259,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
             namespaceList={namespaceList}
             tagsLoading={tagsLoading}
             tagList={tagList}
-            onSourceTypeChange={handleSourceTypeRadioChange}
+            onSourceTypeChange={(type) => applySourceDefaults(type, "select")}
           />
         </FormSection>
 
