@@ -1,4 +1,4 @@
-import { BUILD_IN_MODEL } from '@/app/cmdb/constants/asset';
+import { MODEL_ICON_BY_ID } from '@/app/cmdb/constants/modelIcons';
 import type { ModelIconItem } from '@/app/cmdb/types/assetManage';
 
 export type ModelIconSource = 'icons' | 'icons-realistic';
@@ -131,9 +131,7 @@ export const resolveModelIconReference = (
     : undefined;
   if (configuredReference) return configuredReference;
 
-  const builtInIconKey = BUILD_IN_MODEL.find(
-    (item) => item.key === model.model_id
-  )?.icon;
+  const builtInIconKey = model.model_id ? MODEL_ICON_BY_ID.get(model.model_id) : undefined;
   const builtInReference = builtInIconKey
     ? resolveLegacyReference(builtInIconKey, catalogs)
     : undefined;

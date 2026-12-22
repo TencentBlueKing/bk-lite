@@ -1,3 +1,4 @@
+import { BUILD_IN_MODEL } from '../src/app/cmdb/constants/asset';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -139,5 +140,20 @@ assert.equal(
   `icons-realistic/${DEFAULT_MODEL_ICON_NAME}`,
   '两个目录都找不到时应回退默认图标'
 );
+
+assert.equal(new Set(BUILD_IN_MODEL.map(({ key }) => key)).size, BUILD_IN_MODEL.length);
+for (const { key, icon } of BUILD_IN_MODEL) {
+  const resolve = (model_id: string, icn?: string) =>
+    resolveModelIconReference({ model_id, icn }, standardIcons, realisticIcons);
+  assert.equal(resolve(key), resolve('', icon), key);
+  assert.equal(resolve(key, 'icons/cc-certificate_证书'), 'icons/cc-certificate_证书');
+}
+
+for (const model_id of ['constructor', '__proto__', 'toString']) {
+  assert.equal(
+    resolveModelIconReference({ model_id, icn: undefined }, standardIcons, realisticIcons),
+    resolveModelIconReference({ model_id: '', icn: undefined }, standardIcons, realisticIcons)
+  );
+}
 
 console.log('CMDB model icon tests passed');
