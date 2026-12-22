@@ -17,6 +17,7 @@ import pydantic.root_model  # noqa  预热
 import pytest
 
 from apps.mlops.tasks import image_classification as ic_task
+from apps.mlops.tasks import image_publication
 from apps.mlops.tasks import object_detection as od_task
 from apps.mlops.tasks.image_classification import _reorganize_images
 from apps.mlops.tasks.object_detection import _reorganize_yolo_data, prepare_class_mappings
@@ -359,7 +360,7 @@ class _FakeFieldFile:
         return io.BytesIO(self._bytes)
 
 
-def _patch_minio(monkeypatch, module):
+def _patch_minio(monkeypatch):
     """桩掉模块级 MinioBackend：save 回显路径，url 返回固定 url。"""
     saved = {}
 
@@ -381,7 +382,7 @@ def _patch_minio(monkeypatch, module):
         def url(self, path):
             return f"http://minio/{path}"
 
-    monkeypatch.setattr(module, "MinioBackend", _FakeStorage)
+    monkeypatch.setattr(image_publication, "MinioBackend", _FakeStorage)
     return saved
 
 
@@ -427,7 +428,7 @@ def test_image_classification_publish_happy_path(monkeypatch):
         return obj
 
     monkeypatch.setattr(ImageClassificationTrainData.objects, "get", fake_get)
-    saved = _patch_minio(monkeypatch, ic_task)
+    saved = _patch_minio(monkeypatch)
 
     result = ic_task.publish_dataset_release_async.run(rel.id, train.id, val.id, test.id)
 
@@ -498,7 +499,7 @@ def test_object_detection_publish_happy_path(monkeypatch):
         return obj
 
     monkeypatch.setattr(ObjectDetectionTrainData.objects, "get", fake_get)
-    saved = _patch_minio(monkeypatch, od_task)
+    saved = _patch_minio(monkeypatch)
 
     # 捕获生成的 data.yaml 内容用于断言：拦截 yaml.dump
     dumped = {}
@@ -563,7 +564,7 @@ def test_object_detection_publish_class_conflict_marks_failed(monkeypatch):
         metadata={"classes": ["cat", "dog"], "labels": {}},
     )
 
-    _patch_minio(monkeypatch, od_task)
+    _patch_minio(monkeypatch)
 
     result = od_task.publish_dataset_release_async.run(rel.id, train.id, val.id, test.id)
     assert result["result"] is False

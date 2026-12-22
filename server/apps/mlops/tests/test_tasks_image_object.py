@@ -4,6 +4,7 @@ Covers the pure ``prepare_class_mappings`` class-merging logic for object
 detection plus the cheap early-return branches (already-finished, missing file,
 SoftTimeLimit / generic failure) of both image-heavy publish tasks.
 """
+import logging
 from unittest.mock import Mock
 
 import pydantic.root_model  # noqa
@@ -13,6 +14,7 @@ from django.utils import translation
 
 from apps.mlops.constants import DatasetReleaseStatus
 from apps.mlops.tasks import image_classification as ic_task
+from apps.mlops.tasks import image_publication
 from apps.mlops.tasks import object_detection as od_task
 from apps.mlops.tasks.base import DatasetReleaseBusy
 from apps.mlops.tasks.object_detection import prepare_class_mappings
@@ -238,8 +240,8 @@ def test_image_task_retries_busy_release_without_marking_failed(monkeypatch, tas
     retry_error = RuntimeError("celery retry requested")
     retry_mock = Mock(return_value=retry_error)
     mark_mock = Mock()
-    monkeypatch.setattr(task_module, "claim_dataset_release", busy)
-    monkeypatch.setattr(task_module, "mark_release_as_failed", mark_mock)
+    monkeypatch.setattr(image_publication, "claim_dataset_release", busy)
+    monkeypatch.setattr(image_publication, "mark_release_as_failed", mark_mock)
     monkeypatch.setattr(task_module.publish_dataset_release_async, "retry", retry_mock)
 
     with pytest.raises(RuntimeError, match="celery retry requested"):
@@ -260,10 +262,90 @@ def test_enforce_image_task_does_not_fail_release_before_claim(monkeypatch, task
         raise RuntimeError("claim unavailable")
 
     mark_mock = Mock()
-    monkeypatch.setattr(task_module, "claim_dataset_release", claim_error)
-    monkeypatch.setattr(task_module, "mark_release_as_failed", mark_mock)
+    monkeypatch.setattr(image_publication, "claim_dataset_release", claim_error)
+    monkeypatch.setattr(image_publication, "mark_release_as_failed", mark_mock)
 
     result = task_module.publish_dataset_release_async.run(89, 1, 2, 3)
 
     assert result == {"result": False, "error": "claim unavailable"}
     mark_mock.assert_not_called()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("module", "create_release", "kind"),
+    [(ic_task, _ic_release, "image_classification"), (od_task, _od_release, "object_detection")],
+)
+@pytest.mark.parametrize("timeout", [False, True])
+def test_image_failure_logs_only_one_safe_traceback(monkeypatch, module, create_release, kind, timeout):
+    monkeypatch.setenv("MLOPS_DATASET_RELEASE_EXECUTION_MODE", "shadow")
+    release = create_release(DatasetReleaseStatus.PENDING)
+    release_model, train_model = module._load_models()
+    error = (SoftTimeLimitExceeded if timeout else RuntimeError)("PRIVATE_IMAGE_SENTINEL")
+
+    def fail_lookup(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(train_model.objects, "get", fail_lookup)
+    records = []
+    monkeypatch.setattr(image_publication.logger, "handle", records.append)
+    result = module.publish_dataset_release_async.run(release.id, 1, 2, 3)
+
+    assert result == ({"result": False, "reason": "Task timeout"} if timeout else {"result": False, "error": str(error)})
+    release.refresh_from_db()
+    assert release.status == "failed"
+    assert release.metadata["error"] == ("任务超时" if timeout else str(error))
+    trace, = [record for record in records if record.levelno == logging.ERROR]
+    assert trace.msg == "event=mlops_image_release_failed kind=%s release_id=%s failed_stage=%s error_type=%s"
+    assert trace.args == (kind, release.id, "load_inputs", type(error).__name__)
+    assert trace.getMessage() == f"event=mlops_image_release_failed kind={kind} release_id={release.id} failed_stage=load_inputs error_type={type(error).__name__}"
+    assert trace.exc_info[1] is not error
+    assert trace.exc_info[2] is error.__traceback__ is not None
+    assert "fail_lookup" in logging.Formatter().format(trace)
+    marked, = [record for record in records if record.msg.startswith("event=mlops_release_marked_failed")]
+    assert marked.msg == "event=mlops_release_marked_failed model=%s release_id=%s"
+    assert marked.args == (release_model.__name__, release.id)
+    assert marked.getMessage() == f"event=mlops_release_marked_failed model={release_model.__name__} release_id={release.id}"
+    assert marked.exc_info is None
+    assert all("PRIVATE_IMAGE_SENTINEL" not in logging.Formatter().format(record) for record in records)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("module", "create_release", "kind"),
+    [(ic_task, _ic_release, "image_classification"), (od_task, _od_release, "object_detection")],
+)
+@pytest.mark.parametrize("stale_at", ["upload", "finalize", None])
+def test_image_publish_checks_ownership_before_committing_empty_splits(monkeypatch, module, create_release, kind, stale_at):
+    monkeypatch.setenv("MLOPS_DATASET_RELEASE_EXECUTION_MODE", "shadow")
+    release = create_release(DatasetReleaseStatus.PENDING)
+    _, train_model = module._load_models()
+    inputs = [train_model(name=name, metadata={"classes": ["cat"]}) for name in ("train", "val", "test")]
+    monkeypatch.setattr(train_model.objects, "get", Mock(side_effect=inputs))
+    upload = Mock(return_value=None if stale_at == "upload" else "PRIVATE_PATH_SENTINEL")
+    finalize = Mock(return_value=stale_at is None)
+    monkeypatch.setattr(image_publication, "save_dataset_release_object", upload)
+    monkeypatch.setattr(image_publication, "finalize_uploaded_dataset_release", finalize)
+    records = []
+    monkeypatch.setattr(image_publication.logger, "handle", records.append)
+
+    result = module.publish_dataset_release_async.run(release.id, 1, 2, 3)
+    upload.assert_called_once()
+    assert finalize.call_count == int(stale_at != "upload")
+    event, = [record for record in records if record.msg.startswith("event=mlops_image_release")]
+    assert event.exc_info is None
+    if stale_at:
+        assert result == {"result": False, "reason": "Stale execution"}
+        assert event.levelno == logging.WARNING
+        assert event.msg == "event=mlops_image_release_stale kind=%s release_id=%s failed_stage=%s"
+        assert event.args == (kind, release.id, stale_at)
+        assert event.getMessage() == f"event=mlops_image_release_stale kind={kind} release_id={release.id} failed_stage={stale_at}"
+    else:
+        assert result["result"] is True
+        assert result["metadata"]["splits"] == {}
+        size = finalize.call_args.kwargs["file_size"]
+        assert event.levelno == logging.INFO
+        assert event.msg == "event=mlops_image_released kind=%s release_id=%s bytes=%s"
+        assert event.args == (kind, release.id, size)
+        assert event.getMessage() == f"event=mlops_image_released kind={kind} release_id={release.id} bytes={size}"
+    assert all("PRIVATE_PATH_SENTINEL" not in logging.Formatter().format(record) for record in records)
