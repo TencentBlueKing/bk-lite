@@ -405,33 +405,33 @@ class ToolVisibilityMiddleware(AgentMiddleware):
         self._business_tool_names = {_tool_name(tool) for tool in business_tools if _tool_name(tool)}
         self._active_tools = active_tools
         self._activator = activator
-        self._hidden_tools = frozenset(hidden_tools or ())
-        self._always_visible_tools = frozenset(always_visible_tools or ())
+        self.set_tool_visibility(always_visible_tools=always_visible_tools, hidden_tools=hidden_tools)
         self._allow_unregistered_tools = allow_unregistered_tools
         self.include_always_visible = include_always_visible
         self.prerequisite_tools: set[str] = set()
         self.allowed_tools: frozenset[str] | None = None
 
-    def _excluded(self, name: str) -> bool:
-        return name in self._hidden_tools or (self.allowed_tools is not None and name not in self.allowed_tools)
+    def set_tool_visibility(self, *, always_visible_tools, hidden_tools) -> None:
+        """技能挂载时只更新常驻和隐藏工具，保留当前步骤、作业范围和前置工具约束。"""
+        self._hidden_tools = frozenset(hidden_tools or ())
+        self._always_visible_tools = frozenset(always_visible_tools or ())
+
+    def _visible_business_names(self) -> set[str]:
+        names = {_tool_name(tool) for tool in self._active_tools if _tool_name(tool)}
+        if self._activator is not None:
+            names.add(_tool_name(self._activator))
+        if self.include_always_visible:
+            names.update(self._always_visible_tools)
+        return names
+
+    def _tool_is_visible(self, name: str, visible_names: set[str]) -> bool:
+        if name in self._hidden_tools or (self.allowed_tools is not None and name not in self.allowed_tools):
+            return False
+        return name in visible_names or (self._allow_unregistered_tools and name not in self._business_tool_names)
 
     def _filter_request(self, request: ModelRequest) -> ModelRequest:
-        visible_business_names = {_tool_name(tool) for tool in self._active_tools if _tool_name(tool)}
-        if self._activator is not None:
-            visible_business_names.add(_tool_name(self._activator))
-        if self.include_always_visible:
-            visible_business_names |= self._always_visible_tools
-
-        visible_tools = []
-        for tool in request.tools:
-            name = _tool_name(tool)
-            if self._excluded(name):
-                continue
-            if not self._allow_unregistered_tools and name not in visible_business_names:
-                continue
-            if name in self._business_tool_names and name not in visible_business_names:
-                continue
-            visible_tools.append(tool)
+        names = self._visible_business_names()
+        visible_tools = [tool for tool in request.tools if self._tool_is_visible(_tool_name(tool), names)]
         if self.prerequisite_tools and self.include_always_visible and any(_tool_name(t) in self.prerequisite_tools for t in visible_tools):
             for message in reversed(request.messages):
                 if isinstance(message, HumanMessage):
@@ -441,26 +441,13 @@ class ToolVisibilityMiddleware(AgentMiddleware):
             visible_tools = [t for t in visible_tools if _tool_name(t) in self.prerequisite_tools]
         return request.override(tools=visible_tools)
 
-    def _tool_is_visible(self, name: str) -> bool:
-        if not name or self._excluded(name):
-            return False
-        visible_business_names = {_tool_name(tool) for tool in self._active_tools if _tool_name(tool)}
-        if self._activator is not None:
-            visible_business_names.add(_tool_name(self._activator))
-        if self.include_always_visible:
-            visible_business_names |= self._always_visible_tools
-        if not self._allow_unregistered_tools and name not in visible_business_names:
-            return False
-        if name in self._business_tool_names and name not in visible_business_names:
-            return False
-        return True
-
     def _deny_invisible_tool(self, request: Any) -> ToolMessage | None:
         call = getattr(request, "tool_call", None) or {}
         name = str(call.get("name") or "")
-        if self._tool_is_visible(name):
+        names = self._visible_business_names()
+        if name and self._tool_is_visible(name, names):
             return None
-        if self._tool_is_visible("execute"):
+        if self._tool_is_visible("execute", names):
             next_hint = "不要改调未计划工具或扫文件。" "直接 execute 本步技能脚本；若脚本已返回，把结果告诉用户并结束。"
         else:
             next_hint = "只调用本步骤可见的业务工具。" "不要改调其他工具，不要用文件工具绕过。" "已有结构化结果（含空列表）时直接回答并结束本步，不要因此重规划。"

@@ -3402,6 +3402,42 @@ class TestBuildDeepagentNodes:
         assert "只保留一张表" in str(captured["ainvoke_messages"][1][-1].content)
         assert "事件概述" in str(captured["ainvoke_messages"][1][-1].content)
 
+    @pytest.mark.parametrize("mixed", [False, True])
+    def test_replan_enables_skill_execution_only_for_the_remaining_steps(self, mixed):
+        node = ToolsNodes()
+        node.all_tools = [_tool(name) for name in ("monitor_query_metric_data", "alerts_list_alerts", "report_config_diff", "write_file")]
+        goal = "检查服务指标"
+        steps = [{"objective": "运行技能", "tools": ["__use_skills__"]}]
+        if mixed:
+            steps.append({"objective": "查看告警", "tools": ["alerts_list_alerts"]})
+        captured = {}
+        with (
+            patch.object(ToolsNodes, "_build_knowledge_retrieve_tool", return_value=None),
+            patch.object(ToolsNodes, "_resolve_skill_packages", return_value=[{"name": "sample", "description": "分析指标"}]),
+            patch.object(ToolsNodes, "_build_skill_backend_and_sources", return_value=(MagicMock(), ["/skills/"], None)) as build,
+        ):
+            self._run_wrapper(
+                node,
+                _request(user_message=goal),
+                captured,
+                plan_payloads=[
+                    {"goal": goal, "steps": [{"objective": goal, "tools": ["monitor_query_metric_data"]}]},
+                    {"goal": goal, "steps": steps},
+                ],
+                failing_agent_calls={1},
+                input_messages=[HumanMessage(content=goal)],
+            )
+
+        build.assert_called_once()
+        assert len(captured["planner_calls"]) == 2
+        first, *remaining, summary = captured["visible_tool_calls"]
+        assert "execute" not in first and "write_file" not in first
+        assert remaining and summary == []
+        for names in remaining:
+            assert {"execute", "report_config_diff"} <= set(names)
+            assert ("write_file" in names) is mixed
+            assert not {"write_todos", "task", "monitor_query_metric_data"}.intersection(names)
+
     def test_progressive_disabled_skips_planner_and_binds_all_tools(self, monkeypatch):
         monkeypatch.setenv("OPSPILOT_DEEPAGENT_PROGRESSIVE_TOOLS", "0")
         assert is_progressive_tools_enabled() is False

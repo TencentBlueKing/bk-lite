@@ -161,8 +161,6 @@ from apps.opspilot.metis.llm.middleware.planned_execution_limits import (
 from apps.opspilot.metis.llm.middleware.terminal_user_choice import finalize_job_target_choice, finalize_listed_target_choice, finalize_user_choice
 from apps.opspilot.metis.llm.middleware.tool_runtime import (
     PLANNED_EXECUTION_ALWAYS_ON_BUSINESS_TOOLS,
-    PLANNED_EXECUTION_ALWAYS_VISIBLE_FS_TOOLS,
-    PLANNED_EXECUTION_HIDDEN_DEEPAGENT_TOOLS,
     AttachmentStepFinishMiddleware,
     is_progressive_tools_enabled,
 )
@@ -2098,13 +2096,13 @@ class ToolsNodes(
             )
             missing_params_thread_id = getattr(graph_request, "thread_id", None)
 
-            # 创建系统提示
-            final_system_prompt = TemplateLoader.render_template(
-                "prompts/graph/deepagent_system_message",
-                {"user_system_message": graph_request.system_message_prompt, "additional_system_prompt": additional_system_prompt or ""},
-            )
-            final_system_prompt += auto_instruction
+            def _skill_system_prompt():
+                return TemplateLoader.render_template(
+                    "prompts/graph/deepagent_system_message",
+                    {"user_system_message": graph_request.system_message_prompt, "additional_system_prompt": additional_system_prompt or ""},
+                )
 
+            final_system_prompt = _skill_system_prompt() + auto_instruction
             llm = self.get_llm_client(graph_request)
             enable_nested_token_streaming(llm)
             nested_callbacks = nested_agent_callbacks(config)
@@ -2602,11 +2600,59 @@ class ToolsNodes(
                 await self._run_pending_k8s_repair_workflow(history, config, output_messages=collected if collected else new_messages)
                 return {"messages": new_messages}
 
-            # 紧急关闭：回退全量 Schema + 单次 DeepAgent 调用
-            if not is_progressive_tools_enabled() and not target_operation:
-                backend, skill_sources, sandbox_dir = await asyncio.to_thread(
+            async def _load_skills():
+                return await asyncio.to_thread(
                     self._build_skill_backend_and_sources, graph_request, packages=skill_packages, sandbox=python_sandbox
                 )
+
+            def _agent_kwargs(middleware):
+                return self._build_deep_agent_kwargs(
+                    llm=llm,
+                    registered_tools=registered_tools,
+                    final_system_prompt=final_system_prompt,
+                    runtime_middleware=middleware,
+                    backend=backend,
+                    skill_sources=skill_sources,
+                    interrupt_on=interrupt_on,
+                )
+
+            def _agent_config(*, planned: bool):
+                report_context = self._report_package_context()
+                options = {**config.get("configurable", {})}
+                if planned:
+                    summary = ""
+                    if pending_question:
+                        for message in reversed(original_messages):
+                            if isinstance(message, AIMessage) and message.response_metadata.get(CHOICE_RESOURCE_SUMMARY) is True:
+                                summary = message.content
+                                break
+                    allow_choice = can_ask and not (replay or revise_job)
+                    options[CHOICE_RESOURCE_SUMMARY] = summary
+                    options["_selected_job_target"] = selected_target
+                    options["_unselected_job_targets"] = (pending_question.get("job_target_inventory") or {}).get("targets")
+                    options["_job_target_candidates"] = []
+                    options["_opspilot_require_job_target_choice"] = allow_choice
+                    options["_opspilot_recover_reference"] = allow_choice
+                options["enabled_report_capabilities"] = sorted(self._enabled_report_capabilities())
+                options["report_package_context"] = report_context
+                if planned:
+                    options[DECLARED_CMDB_MODEL_KEY] = extract_declared_cmdb_model(planning_question) or ""
+                options.update(
+                    attachment_versioning=True,
+                    prior_attachment_filenames=prior_attachment_filenames,
+                    attachment_run_token=attachment_run_token,
+                    python_sandbox=python_sandbox,
+                )
+                return {
+                    **config,
+                    "recursion_limit": PPT_AUTHORING_RECURSION_LIMIT if planned and ppt_authoring else 100,
+                    "callbacks": nested_callbacks,
+                    "configurable": options,
+                }
+
+            # 紧急关闭：回退全量 Schema + 单次 DeepAgent 调用
+            if not is_progressive_tools_enabled() and not target_operation:
+                backend, skill_sources, sandbox_dir = await _load_skills()
                 legacy_middleware = self._build_legacy_deep_agent_middleware(token_usage_accumulator, graph_request)
                 if replay or revise_job:
                     from apps.opspilot.metis.llm.middleware.tool_runtime import ToolVisibilityMiddleware
@@ -2619,31 +2665,8 @@ class ToolsNodes(
 
                     legacy_middleware.append(PythonSandboxMiddleware(python_sandbox))
                 backend = build_result_backend(python_sandbox, backend)
-                agent_kwargs = self._build_deep_agent_kwargs(
-                    llm=llm,
-                    registered_tools=registered_tools,
-                    final_system_prompt=final_system_prompt,
-                    runtime_middleware=legacy_middleware,
-                    backend=backend,
-                    skill_sources=skill_sources,
-                    interrupt_on=interrupt_on,
-                )
-                deep_agent = create_deep_agent(**agent_kwargs)
-                report_context = self._report_package_context()
-                deep_config = {
-                    **config,
-                    "recursion_limit": 100,
-                    "callbacks": nested_callbacks,
-                    "configurable": {
-                        **config.get("configurable", {}),
-                        "enabled_report_capabilities": sorted(self._enabled_report_capabilities()),
-                        "report_package_context": report_context,
-                        "attachment_versioning": True,
-                        "prior_attachment_filenames": prior_attachment_filenames,
-                        "attachment_run_token": attachment_run_token,
-                        "python_sandbox": python_sandbox,
-                    },
-                }
+                deep_agent = create_deep_agent(**_agent_kwargs(legacy_middleware))
+                deep_config = _agent_config(planned=False)
                 try:
                     deep_input_messages = await self._prepare_messages_for_llm(
                         without_system_messages(original_messages),
@@ -2805,23 +2828,24 @@ class ToolsNodes(
                 )
 
             def _plan_needs_skill_runtime(candidate_plan) -> bool:
-                return any(USE_SKILLS_TOOL_NAME in (step.tools or []) for step in (getattr(candidate_plan, "steps", None) or []))
+                steps = getattr(candidate_plan, "steps", None) or []
+                return has_skill_packages and any(USE_SKILLS_TOOL_NAME in (step.tools or []) for step in steps)
 
-            needs_skill_runtime = has_skill_packages and _plan_needs_skill_runtime(plan)
-            if needs_skill_runtime:
-                backend, skill_sources, sandbox_dir = await asyncio.to_thread(
-                    self._build_skill_backend_and_sources, graph_request, packages=skill_packages, sandbox=python_sandbox
+            def _plan_visibility(skills_only):
+                return self._build_planned_execution_tool_visibility(
+                    skill_sources=skill_sources,
+                    skills_only_plan=skills_only,
+                    registered_tools=registered_tools,
+                    ppt_authoring=ppt_authoring,
                 )
+
+            if _plan_needs_skill_runtime(plan):
+                backend, skill_sources, sandbox_dir = await _load_skills()
 
             backend = build_result_backend(python_sandbox, backend)
             skills_only_plan = bool(skill_sources) and self._plan_is_skills_only(plan) and not attachments
             active_tools = []
-            always_visible, hidden_tools = self._build_planned_execution_tool_visibility(
-                skill_sources=skill_sources,
-                skills_only_plan=skills_only_plan,
-                registered_tools=registered_tools,
-                ppt_authoring=ppt_authoring,
-            )
+            always_visible, hidden_tools = _plan_visibility(skills_only_plan)
             # 无技能运行时时用短 system，避免 deepagent 技能/沙箱长文案挤爆小上下文模型。
             if not skill_sources:
                 final_system_prompt = TemplateLoader.render_template(
@@ -2860,97 +2884,28 @@ class ToolsNodes(
             final_system_prompt += auto_instruction
 
             def _build_deep_agent():
-                return create_planned_agent(
-                    result_token_limit=result_token_limit_for_request(graph_request),
-                    **self._build_deep_agent_kwargs(
-                        llm=llm,
-                        registered_tools=registered_tools,
-                        final_system_prompt=final_system_prompt,
-                        runtime_middleware=runtime_middleware,
-                        backend=backend,
-                        skill_sources=skill_sources,
-                        interrupt_on=interrupt_on,
-                    ),
-                )
+                return create_planned_agent(result_token_limit=result_token_limit_for_request(graph_request), **_agent_kwargs(runtime_middleware))
 
             deep_agent = _build_deep_agent()
 
             async def _ensure_skill_runtime_for_plan(candidate_plan) -> None:
                 """重规划若新挂上技能运行时，补物化沙箱并重建 DeepAgent。"""
-                nonlocal backend, skill_sources, sandbox_dir, deep_agent, always_visible, final_system_prompt
-                if not has_skill_packages or not _plan_needs_skill_runtime(candidate_plan):
+                nonlocal backend, skill_sources, sandbox_dir, deep_agent, final_system_prompt
+                if skill_sources or not _plan_needs_skill_runtime(candidate_plan):
                     return
-                if skill_sources:
-                    return
-                backend, skill_sources, sandbox_dir = await asyncio.to_thread(
-                    self._build_skill_backend_and_sources, graph_request, packages=skill_packages, sandbox=python_sandbox
-                )
+                backend, skill_sources, sandbox_dir = await _load_skills()
                 backend = build_result_backend(python_sandbox, backend)
-                if skill_sources:
-                    skills_only = self._plan_is_skills_only(candidate_plan) and not ppt_authoring and not attachments
-                    skill_guard.enabled = skills_only
-                    if ppt_authoring:
-                        always_visible |= set(PLANNED_EXECUTION_ALWAYS_VISIBLE_FS_TOOLS)
-                        always_visible.add("execute")
-                        visibility_middleware._hidden_tools = frozenset(
-                            name for name in PLANNED_EXECUTION_HIDDEN_DEEPAGENT_TOOLS if name != "execute"
-                        )
-                    elif skills_only:
-                        always_visible -= set(PLANNED_EXECUTION_ALWAYS_VISIBLE_FS_TOOLS)
-                        always_visible |= {"read_file", "grep"}
-                        always_visible.add("execute")
-                        visibility_middleware._hidden_tools = frozenset(
-                            name for name in PLANNED_EXECUTION_HIDDEN_DEEPAGENT_TOOLS if name != "execute"
-                        )
-                    else:
-                        always_visible |= set(PLANNED_EXECUTION_ALWAYS_VISIBLE_FS_TOOLS)
-                        always_visible.add("execute")
-                        visibility_middleware._hidden_tools = frozenset(
-                            name for name in PLANNED_EXECUTION_HIDDEN_DEEPAGENT_TOOLS if name != "execute"
-                        )
-                    visibility_middleware._always_visible_tools = frozenset(always_visible)
-                    # 技能运行时启用后切回完整 deepagent system（含技能说明）。
-                    final_system_prompt = self._append_planned_execution_step_prompt(
-                        TemplateLoader.render_template(
-                            "prompts/graph/deepagent_system_message",
-                            {
-                                "user_system_message": graph_request.system_message_prompt,
-                                "additional_system_prompt": additional_system_prompt or "",
-                            },
-                        )
-                    )
-                    final_system_prompt += auto_instruction
-                    deep_agent = _build_deep_agent()
+                if not skill_sources:
+                    return
 
-            # DeepAgent 返回 CompiledStateGraph；提高递归限制以容纳复杂任务
-            report_context = self._report_package_context()
-            resumed_resource_summary = ""
-            if pending_question:
-                for message in reversed(original_messages):
-                    if isinstance(message, AIMessage) and message.response_metadata.get(CHOICE_RESOURCE_SUMMARY) is True:
-                        resumed_resource_summary = message.content
-                        break
-            deep_config = {
-                **config,
-                "recursion_limit": PPT_AUTHORING_RECURSION_LIMIT if ppt_authoring else 100,
-                "callbacks": nested_callbacks,
-                "configurable": {
-                    **config.get("configurable", {}),
-                    CHOICE_RESOURCE_SUMMARY: resumed_resource_summary,
-                    "_selected_job_target": selected_target,
-                    "_unselected_job_targets": (pending_question.get("job_target_inventory") or {}).get("targets"),
-                    "_job_target_candidates": [],
-                    "_opspilot_require_job_target_choice": can_ask and not (replay or revise_job),
-                    "_opspilot_recover_reference": can_ask and not (replay or revise_job),
-                    "enabled_report_capabilities": sorted(self._enabled_report_capabilities()),
-                    "report_package_context": report_context,
-                    DECLARED_CMDB_MODEL_KEY: extract_declared_cmdb_model(planning_question) or "",
-                    "attachment_versioning": True,
-                    "prior_attachment_filenames": prior_attachment_filenames,
-                    "attachment_run_token": attachment_run_token,
-                    "python_sandbox": python_sandbox,
-                },
-            }
+                skills_only = self._plan_is_skills_only(candidate_plan) and not ppt_authoring and not attachments
+                skill_guard.enabled = skills_only
+                visible, hidden = _plan_visibility(skills_only)
+                visibility_middleware.set_tool_visibility(always_visible_tools=visible, hidden_tools=hidden)
+                final_system_prompt = self._append_planned_execution_step_prompt(_skill_system_prompt()) + auto_instruction
+                deep_agent = _build_deep_agent()
+
+            deep_config = _agent_config(planned=True)
 
             if any(GENERATE_ATTACHMENT_FILE_TOOL_NAME in (step.tools or []) for step in plan.steps) and not any(
                 getattr(tool, "name", "") == GENERATE_ATTACHMENT_FILE_TOOL_NAME for tool in tools
