@@ -9,12 +9,15 @@ phase 3: 决策中心 API `decide_check` 取代通用 accept/reject,
 
 import hashlib
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from itertools import combinations
+from typing import Literal
 
 from django.db import transaction
 from django.utils import timezone
 
 from apps.core.logger import opspilot_logger as logger
+from apps.core.logger import safe_exception_info
 from apps.opspilot.models import (
     BuildRecord,
     CheckItem,
@@ -593,13 +596,6 @@ def _recount_pending_review(check):
         build.save(update_fields=["counts", "updated_at"])
 
 
-def _log_maintenance_callback_exception(message, *args):
-    try:
-        logger.exception(message, *args)
-    except Exception:
-        pass
-
-
 def _freeze_decision_audit(check, *, decision_type, action, operator, rule):
     processed_at = timezone.now().isoformat()
     related = dict(check.related) if isinstance(check.related, dict) else {}
@@ -635,289 +631,186 @@ def _freeze_decision_audit(check, *, decision_type, action, operator, rule):
     check.save(update_fields=["related", "updated_at"])
 
 
-def _schedule_check_maintenance(
-    check,
-    affected_page_ids,
-    event,
-    *,
-    operator="",
-    deleted_titles=None,
-    source_build_record_id=None,
-):
-    """Persist a retryable maintenance job and run external cascade only after commit."""
-    affected_page_ids = list(dict.fromkeys(affected_page_ids or []))
-    deleted_titles = list(dict.fromkeys(deleted_titles or []))
-    inputs = {
-        "decision_check_id": check.id,
-        "maintenance_event": event,
-    }
-    if source_build_record_id:
-        inputs["source_build_record_id"] = source_build_record_id
-    pending_maintenance = {
-        "status": "pending",
-        "event": event,
-        "affected_page_ids": affected_page_ids,
-        "stages": {},
-    }
-    record = BuildRecord.objects.create(
-        knowledge_base=check.knowledge_base,
+def _maintenance_state(status, event, affected_page_ids, deleted_titles, stages):
+    state = {"status": status, "event": event, "affected_page_ids": affected_page_ids}
+    if deleted_titles is not None:
+        state["deleted_titles"] = deleted_titles
+    state["stages"] = stages
+    return state
+
+
+@dataclass(frozen=True, kw_only=True)
+class _DecisionMaintenance:
+    """事务提交后只凭固定 ID 重查记录，不持有事务中的 ORM 对象。"""
+
+    owner: Literal["check", "rule"]
+    owner_id: int
+    record_id: int
+    knowledge_base_id: int
+    event: str
+    affected_page_ids: list[int]
+    deleted_titles: list[str]
+    source_record_id: int | None = None
+
+    def _log_failure(self, stage, error):
+        try:
+            logger.error(
+                "event=wiki_decision_maintenance_failed kb_id=%s record_id=%s owner=%s owner_id=%s source_record_id=%s failed_stage=%s error_type=%s",
+                self.knowledge_base_id,
+                self.record_id,
+                self.owner,
+                self.owner_id,
+                self.source_record_id or "-",
+                stage,
+                type(error).__name__,
+                exc_info=safe_exception_info(error),
+            )
+        except Exception:
+            # 日志后端错误不能阻止维护结果落库。
+            pass
+
+    def _cascade(self):
+        try:
+            record = BuildRecord.objects.select_related("knowledge_base").get(pk=self.record_id, knowledge_base_id=self.knowledge_base_id)
+            kwargs = {"deleted_titles": self.deleted_titles} if self.deleted_titles else {}
+            result = cascade(record.knowledge_base, self.affected_page_ids, self.event, **kwargs)
+            if not isinstance(result, dict):
+                raise TypeError("cascade must return a maintenance mapping")
+            result = dict(result)
+            if self.owner == "rule":
+                result.setdefault("deleted_titles", self.deleted_titles)
+            return result, ""
+        except Exception as exc:
+            message = humanize_maintenance_error(exc)
+            self._log_failure("cascade", exc)
+            stages = {"cascade": {"status": "failed", "error": message}}
+            deleted_titles = self.deleted_titles if self.owner == "rule" else None
+            return _maintenance_state("partial", self.event, self.affected_page_ids, deleted_titles, stages), message
+
+    def _save_result(self, result, final_status, error):
+        try:
+            record = BuildRecord.objects.get(pk=self.record_id)
+            record.maintenance = result
+            record.status = final_status
+            record.stage = "done"
+            record.progress = 100
+            record.errors = [error] if error else []
+            record.save(update_fields=["maintenance", "status", "stage", "progress", "errors", "updated_at"])
+            return record
+        except Exception as exc:
+            self._log_failure("persist_result", exc)
+            return None
+
+    def _save_check_summary(self, status):
+        try:
+            check = CheckItem.objects.get(pk=self.owner_id)
+            related = dict(check.related) if isinstance(check.related, dict) else {}
+            related["maintenance"] = {"build_record_id": self.record_id, "status": status}
+            check.related = related
+            check.save(update_fields=["related", "updated_at"])
+        except Exception as exc:
+            self._log_failure("check_summary", exc)
+
+    def _mirror_source(self, result, final_status):
+        try:
+            with transaction.atomic():
+                source = BuildRecord.objects.select_for_update().get(pk=self.source_record_id)
+                maintenance = dict(source.maintenance) if isinstance(source.maintenance, dict) else {}
+                children = dict(maintenance.get("decision_children") or {})
+                children[str(self.owner_id)] = {
+                    "check_id": self.owner_id,
+                    "build_record_id": self.record_id,
+                    "status": final_status,
+                    "event": self.event,
+                    "affected_page_ids": list(result.get("affected_page_ids") or self.affected_page_ids),
+                    "maintenance": result,
+                }
+                maintenance["decision_children"] = children
+                source.maintenance = maintenance
+                source.save(update_fields=["maintenance", "updated_at"])
+        except Exception as exc:
+            self._log_failure("source_mirror", exc)
+
+    def run(self):
+        try:
+            result, error = self._cascade()
+            status = result.get("status")
+            final_status = "failed" if error or status == "failed" else "partial" if status == "partial" else "success"
+            record = self._save_result(result, final_status, error)
+            if self.owner == "check" and record is not None:
+                self._save_check_summary(result.get("status") or record.status)
+            # 原始构建记录仍需看到子决策结果，即使决策记录或摘要未能保存。
+            if self.source_record_id:
+                self._mirror_source(result, final_status)
+        except Exception as exc:
+            self._log_failure("callback", exc)
+
+
+def _create_decision_record(knowledge_base, affected_page_ids, event, operator, inputs):
+    maintenance = _maintenance_state("pending", event, affected_page_ids, inputs.get("deleted_titles"), {})
+    return BuildRecord.objects.create(
+        knowledge_base=knowledge_base,
         trigger="decision",
         operator=operator or "",
         inputs=inputs,
         stage="maintenance_pending",
         progress=90,
         affected_pages=affected_page_ids,
-        maintenance=pending_maintenance,
+        maintenance=maintenance,
         status="running",
         created_by=operator or "",
         updated_by=operator or "",
     )
+
+
+def _schedule_check_maintenance(check, affected_page_ids, event, *, operator="", deleted_titles=None, source_build_record_id=None):
+    affected_page_ids = list(dict.fromkeys(affected_page_ids or []))
+    deleted_titles = list(dict.fromkeys(deleted_titles or []))
+    inputs = {"decision_check_id": check.id, "maintenance_event": event}
+    if source_build_record_id:
+        inputs["source_build_record_id"] = source_build_record_id
+    record = _create_decision_record(check.knowledge_base, affected_page_ids, event, operator, inputs)
     related = dict(check.related) if isinstance(check.related, dict) else {}
-    related["maintenance"] = {
-        "build_record_id": record.id,
-        "status": "pending",
-    }
+    related["maintenance"] = {"build_record_id": record.id, "status": "pending"}
     check.related = related
     check.save(update_fields=["related", "updated_at"])
 
-    record_id = record.id
-    check_id = check.id
-    knowledge_base_id = check.knowledge_base_id
-
-    def run_maintenance():
-        try:
-            callback_error = ""
-            try:
-                decision_record = BuildRecord.objects.select_related("knowledge_base").get(
-                    pk=record_id,
-                    knowledge_base_id=knowledge_base_id,
-                )
-                cascade_kwargs = {}
-                if deleted_titles:
-                    cascade_kwargs["deleted_titles"] = deleted_titles
-                result = cascade(
-                    decision_record.knowledge_base,
-                    affected_page_ids,
-                    event,
-                    **cascade_kwargs,
-                )
-                if not isinstance(result, dict):
-                    raise TypeError("cascade must return a maintenance mapping")
-                result = dict(result)
-            except Exception as exc:
-                callback_error = humanize_maintenance_error(exc)
-                result = {
-                    "status": "partial",
-                    "event": event,
-                    "affected_page_ids": affected_page_ids,
-                    "stages": {
-                        "cascade": {
-                            "status": "failed",
-                            "error": callback_error,
-                        }
-                    },
-                }
-                _log_maintenance_callback_exception(
-                    "wiki decision maintenance cascade failed check=%s record=%s",
-                    check_id,
-                    record_id,
-                )
-
-            final_status = (
-                "failed" if callback_error or result.get("status") == "failed" else "partial" if result.get("status") == "partial" else "success"
-            )
-            persisted = False
-            try:
-                decision_record = BuildRecord.objects.get(pk=record_id)
-                decision_record.maintenance = result
-                decision_record.status = final_status
-                decision_record.stage = "done"
-                decision_record.progress = 100
-                decision_record.errors = [callback_error] if callback_error else []
-                decision_record.save(
-                    update_fields=[
-                        "maintenance",
-                        "status",
-                        "stage",
-                        "progress",
-                        "errors",
-                        "updated_at",
-                    ]
-                )
-                persisted = True
-            except Exception:
-                _log_maintenance_callback_exception(
-                    "wiki decision maintenance record persistence failed check=%s record=%s",
-                    check_id,
-                    record_id,
-                )
-
-            if persisted:
-                try:
-                    persisted_check = CheckItem.objects.get(pk=check_id)
-                    persisted_related = dict(persisted_check.related) if isinstance(persisted_check.related, dict) else {}
-                    persisted_related["maintenance"] = {
-                        "build_record_id": record_id,
-                        "status": result.get("status") or decision_record.status,
-                    }
-                    persisted_check.related = persisted_related
-                    persisted_check.save(update_fields=["related", "updated_at"])
-                except Exception:
-                    _log_maintenance_callback_exception(
-                        "wiki decision maintenance check summary persistence failed check=%s record=%s",
-                        check_id,
-                        record_id,
-                    )
-
-            if source_build_record_id:
-                try:
-                    with transaction.atomic():
-                        source_record = BuildRecord.objects.select_for_update().get(pk=source_build_record_id)
-                        source_maintenance = dict(source_record.maintenance) if isinstance(source_record.maintenance, dict) else {}
-                        decision_children = dict(source_maintenance.get("decision_children") or {})
-                        decision_children[str(check_id)] = {
-                            "check_id": check_id,
-                            "build_record_id": record_id,
-                            "status": final_status,
-                            "event": event,
-                            "affected_page_ids": list(result.get("affected_page_ids") or affected_page_ids),
-                            "maintenance": result,
-                        }
-                        source_maintenance["decision_children"] = decision_children
-                        source_record.maintenance = source_maintenance
-                        source_record.save(update_fields=["maintenance", "updated_at"])
-                except Exception:
-                    _log_maintenance_callback_exception(
-                        "wiki decision maintenance source mirror failed check=%s source_record=%s",
-                        check_id,
-                        source_build_record_id,
-                    )
-        except Exception:
-            _log_maintenance_callback_exception(
-                "wiki decision maintenance callback failed unexpectedly check=%s record=%s",
-                check_id,
-                record_id,
-            )
-
-    transaction.on_commit(run_maintenance)
+    job = _DecisionMaintenance(
+        owner="check",
+        owner_id=check.id,
+        record_id=record.id,
+        knowledge_base_id=check.knowledge_base_id,
+        event=event,
+        affected_page_ids=affected_page_ids,
+        deleted_titles=deleted_titles,
+        source_record_id=source_build_record_id,
+    )
+    transaction.on_commit(job.run)
     return record
 
 
-def _schedule_rule_replay_maintenance(
-    rule,
-    affected_page_ids,
-    event,
-    *,
-    operator="decision_replay",
-    deleted_titles=None,
-):
-    """Persist rule-first merge maintenance without creating a transient CheckItem."""
+def _schedule_rule_replay_maintenance(rule, affected_page_ids, event, *, operator="decision_replay", deleted_titles=None):
+    """规则回放不产生临时 CheckItem，删除标题保留在任务输入与维护结果中。"""
     affected_page_ids = list(dict.fromkeys(affected_page_ids or []))
     deleted_titles = list(dict.fromkeys(deleted_titles or []))
-    pending_maintenance = {
-        "status": "pending",
-        "event": event,
-        "affected_page_ids": affected_page_ids,
+    inputs = {
+        "decision_rule_id": rule.id,
+        "decision_reused": True,
+        "decision_action": rule.action,
+        "maintenance_event": event,
         "deleted_titles": deleted_titles,
-        "stages": {},
     }
-    record = BuildRecord.objects.create(
-        knowledge_base=rule.knowledge_base,
-        trigger="decision",
-        operator=operator or "",
-        inputs={
-            "decision_rule_id": rule.id,
-            "decision_reused": True,
-            "decision_action": rule.action,
-            "maintenance_event": event,
-            "deleted_titles": deleted_titles,
-        },
-        stage="maintenance_pending",
-        progress=90,
-        affected_pages=affected_page_ids,
-        maintenance=pending_maintenance,
-        status="running",
-        created_by=operator or "",
-        updated_by=operator or "",
+    record = _create_decision_record(rule.knowledge_base, affected_page_ids, event, operator, inputs)
+    job = _DecisionMaintenance(
+        owner="rule",
+        owner_id=rule.id,
+        record_id=record.id,
+        knowledge_base_id=rule.knowledge_base_id,
+        event=event,
+        affected_page_ids=affected_page_ids,
+        deleted_titles=deleted_titles,
     )
-    record_id = record.id
-    rule_id = rule.id
-    knowledge_base_id = rule.knowledge_base_id
-
-    def run_maintenance():
-        try:
-            callback_error = ""
-            try:
-                decision_record = BuildRecord.objects.select_related("knowledge_base").get(
-                    pk=record_id,
-                    knowledge_base_id=knowledge_base_id,
-                )
-                cascade_kwargs = {}
-                if deleted_titles:
-                    cascade_kwargs["deleted_titles"] = deleted_titles
-                result = cascade(
-                    decision_record.knowledge_base,
-                    affected_page_ids,
-                    event,
-                    **cascade_kwargs,
-                )
-                if not isinstance(result, dict):
-                    raise TypeError("cascade must return a maintenance mapping")
-                result = dict(result)
-                result.setdefault("deleted_titles", deleted_titles)
-            except Exception as exc:
-                callback_error = humanize_maintenance_error(exc)
-                result = {
-                    "status": "partial",
-                    "event": event,
-                    "affected_page_ids": affected_page_ids,
-                    "deleted_titles": deleted_titles,
-                    "stages": {
-                        "cascade": {
-                            "status": "failed",
-                            "error": callback_error,
-                        }
-                    },
-                }
-                _log_maintenance_callback_exception(
-                    "wiki rule replay maintenance cascade failed rule=%s record=%s",
-                    rule_id,
-                    record_id,
-                )
-
-            try:
-                decision_record = BuildRecord.objects.get(pk=record_id)
-                decision_record.maintenance = result
-                decision_record.status = (
-                    "failed" if callback_error or result.get("status") == "failed" else "partial" if result.get("status") == "partial" else "success"
-                )
-                decision_record.stage = "done"
-                decision_record.progress = 100
-                decision_record.errors = [callback_error] if callback_error else []
-                decision_record.save(
-                    update_fields=[
-                        "maintenance",
-                        "status",
-                        "stage",
-                        "progress",
-                        "errors",
-                        "updated_at",
-                    ]
-                )
-            except Exception:
-                _log_maintenance_callback_exception(
-                    "wiki rule replay maintenance persistence failed rule=%s record=%s",
-                    rule_id,
-                    record_id,
-                )
-        except Exception:
-            _log_maintenance_callback_exception(
-                "wiki rule replay maintenance callback failed unexpectedly rule=%s record=%s",
-                rule_id,
-                record_id,
-            )
-
-    transaction.on_commit(run_maintenance)
+    transaction.on_commit(job.run)
     return record
 
 

@@ -1024,3 +1024,80 @@ def test_two_decisions_append_child_summaries_without_overwriting_source_mainten
         assert child["affected_page_ids"] == [page.id]
         assert child_record.inputs["source_build_record_id"] == source_record.id
         assert child_record.inputs["decision_check_id"] == check.id
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("owner", ["check", "rule"])
+def test_decision_after_commit_failure_has_one_safe_traceback(owner, monkeypatch, django_capture_on_commit_callbacks, caplog):
+    import logging
+    from types import SimpleNamespace
+
+    from apps.opspilot.models import CheckItem
+    from apps.opspilot.services.wiki import check_service
+
+    kb = _kb()
+    calls = []
+    error = RuntimeError("maintenance SENTINEL_PRIVATE_TEXT")
+
+    def fail_cascade(knowledge_base, affected_pages, event, **kwargs):
+        calls.append((knowledge_base.pk, affected_pages, event, kwargs))
+        raise error
+
+    monkeypatch.setattr(check_service, "cascade", fail_cascade)
+    with django_capture_on_commit_callbacks(execute=True):
+        if owner == "check":
+            target = CheckItem.objects.create(knowledge_base=kb, check_type="duplicate", status="resolved")
+            schedule = check_service._schedule_check_maintenance
+        else:
+            target = SimpleNamespace(id=7, action="merge", knowledge_base=kb, knowledge_base_id=kb.id)
+            schedule = check_service._schedule_rule_replay_maintenance
+        record = schedule(target, [1, 2, 1], "merge_duplicate", deleted_titles=["标题", "标题"])
+        assert calls == []
+        assert record.status == "running"
+
+    record.refresh_from_db()
+    assert calls == [(kb.id, [1, 2], "merge_duplicate", {"deleted_titles": ["标题"]})]
+    assert record.status == "failed"
+    assert record.progress == 100
+    assert record.errors == ["维护阶段执行失败"]
+    assert record.maintenance["status"] == "partial"
+    if owner == "check":
+        assert "deleted_titles" not in record.maintenance
+        target.refresh_from_db()
+        assert target.related["maintenance"] == {"build_record_id": record.id, "status": "partial"}
+    else:
+        assert record.maintenance["deleted_titles"] == ["标题"]
+        assert not CheckItem.objects.filter(knowledge_base=kb).exists()
+
+    [failure] = [item for item in caplog.records if item.name == "opspilot" and item.levelno == logging.ERROR]
+    assert failure.msg == (
+        "event=wiki_decision_maintenance_failed kb_id=%s record_id=%s owner=%s owner_id=%s source_record_id=%s failed_stage=%s error_type=%s"
+    )
+    assert failure.args == (kb.pk, record.id, owner, target.id, "-", "cascade", "RuntimeError")
+    assert failure.getMessage() == (
+        f"event=wiki_decision_maintenance_failed kb_id={kb.id} record_id={record.id} owner={owner} owner_id={target.id} "
+        "source_record_id=- failed_stage=cascade error_type=RuntimeError"
+    )
+    assert failure.exc_info[2] is error.__traceback__
+    assert "SENTINEL_PRIVATE_TEXT" not in logging.Formatter().format(failure)
+    assert "SENTINEL_PRIVATE_TEXT" not in caplog.text
+
+
+@pytest.mark.django_db
+def test_rolled_back_decision_discards_maintenance_callback(mocker, django_capture_on_commit_callbacks):
+    from django.db import transaction
+
+    from apps.opspilot.models import BuildRecord, CheckItem
+    from apps.opspilot.services.wiki import check_service
+
+    check = CheckItem.objects.create(knowledge_base=_kb(), check_type="duplicate", status="resolved")
+    cascade = mocker.patch.object(check_service, "cascade")
+    with django_capture_on_commit_callbacks(execute=True) as callbacks:
+        with transaction.atomic():
+            record = check_service._schedule_check_maintenance(check, [1], "merge_duplicate")
+            transaction.set_rollback(True)
+    assert not callbacks
+    cascade.assert_not_called()
+    assert not BuildRecord.objects.filter(pk=record.pk).exists()
+    check.refresh_from_db()
+    assert "maintenance" not in check.related
