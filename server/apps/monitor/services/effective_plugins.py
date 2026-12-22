@@ -32,11 +32,12 @@ class MonitorEffectivePluginService:
         if not plugins:
             return []
 
-        configured_plugin_ids = MonitorEffectivePluginService._get_configured_plugin_ids(instance_id)
+        instance_id_keys = MonitorEffectivePluginService._get_instance_id_keys(monitor_object)
+        configured_plugin_ids = MonitorEffectivePluginService._get_configured_plugin_ids(instance_id, instance_id_keys)
         reported_plugin_ids = MonitorEffectivePluginService._get_reported_plugin_ids(
             plugins,
             instance_id,
-            MonitorEffectivePluginService._get_instance_id_keys(monitor_object),
+            instance_id_keys,
         )
         effective_plugin_ids = configured_plugin_ids | reported_plugin_ids
         if not effective_plugin_ids:
@@ -63,12 +64,14 @@ class MonitorEffectivePluginService:
         return data
 
     @staticmethod
-    def _get_configured_plugin_ids(instance_id: str) -> set[int]:
+    def _get_configured_plugin_ids(instance_id: str, instance_id_keys: list[str] | None = None) -> set[int]:
         """Exact instance_id match, plus multi-key child configs sharing the same primary.
 
         Process CollectConfig rows are keyed as ``('host_id', 'process_name')``. Host
         dashboard process metrics call this API with the host storage id
         ``('host_id',)``; without primary-prefix matching those configs never count.
+        A process instance already has the full identity, so it must not inherit
+        another process on the same host.
         """
         plugin_ids = set(
             CollectConfig.objects.filter(
@@ -78,6 +81,9 @@ class MonitorEffectivePluginService:
         )
         parsed = parse_instance_id(instance_id)
         if not parsed:
+            return plugin_ids
+        keys = [str(key) for key in (instance_id_keys or []) if key not in (None, "")]
+        if keys and len(parsed) >= len(keys):
             return plugin_ids
 
         primary = str(parsed[0])
@@ -148,11 +154,36 @@ class MonitorEffectivePluginService:
 
             for metric in response.get("data", {}).get("result", []):
                 labels = metric.get("metric", {})
-                metric_instance_id = str(tuple(labels.get(key) for key in instance_id_keys))
-                if metric_instance_id == instance_id or (target_primary is not None and str(labels.get(primary_key)) == target_primary):
+                if MonitorEffectivePluginService._series_matches_instance(
+                    labels,
+                    instance_id,
+                    instance_id_keys,
+                    parsed,
+                    primary_key,
+                    target_primary,
+                ):
                     reported_plugin_ids.add(plugin.id)
                     break
         return reported_plugin_ids
+
+    @staticmethod
+    def _series_matches_instance(
+        labels: dict,
+        instance_id: str,
+        instance_id_keys: list[str],
+        parsed,
+        primary_key: str,
+        target_primary: str | None,
+    ) -> bool:
+        metric_instance_id = str(tuple(labels.get(key) for key in instance_id_keys))
+        if metric_instance_id == instance_id:
+            return True
+        if target_primary is None or str(labels.get(primary_key) or "") != target_primary:
+            return False
+        # 主机身份查进程插件，或派生序列只带了第一维时，仍按主标签匹配。
+        if parsed and instance_id_keys and len(parsed) < len(instance_id_keys):
+            return True
+        return any(labels.get(key) in (None, "") for key in instance_id_keys[1:])
 
     @staticmethod
     def _get_instance_id_keys(monitor_object: MonitorObject) -> list[str]:

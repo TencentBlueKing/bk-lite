@@ -15,6 +15,8 @@ from apps.monitor.services.metric_query_contract import (
 from apps.monitor.services.metrics import Metrics
 from apps.monitor.utils.dimension import normalize_instance_identity, parse_instance_id
 
+PROCESS_PLUGIN_QUERY_ORDER = ("Process Remote", "Process WMI", "Process")
+
 ALLOWED_AGGREGATIONS = {
     # AVG 按实例 + 已声明维度聚合，丢掉 collection_task_id / 采集器 host 等未声明标签。
     # 否则 Host Remote 每轮采集都是短命序列：折线合成一条，断点却按序列并集把整窗涂红。
@@ -220,8 +222,41 @@ def _dimension_matcher_groups(metric: Metric, filters) -> list[list[str]]:
     return [matchers]
 
 
-def _render_metric_query(metric: Metric, matcher_groups: list[list[str]], aggregation, grouping=None) -> str:
-    template = metric.query or ""
+def _union_process_metric_template(metric: Metric) -> str:
+    """主机下钻进程页只带一个插件的 metric_id，查询要同时覆盖远程、WMI 和本机序列。"""
+    siblings = list(
+        Metric.objects.filter(
+            monitor_object_id=metric.monitor_object_id,
+            name=metric.name,
+        )
+        .exclude(query="")
+        .select_related("monitor_plugin")
+    )
+
+    def sort_key(item: Metric):
+        plugin_name = getattr(item.monitor_plugin, "name", "") or ""
+        try:
+            return (0, PROCESS_PLUGIN_QUERY_ORDER.index(plugin_name), item.id)
+        except ValueError:
+            return (1, 0, item.id)
+
+    templates = []
+    seen = set()
+    for item in sorted(siblings, key=sort_key):
+        query = (item.query or "").strip()
+        if not query or query in seen:
+            continue
+        seen.add(query)
+        templates.append(query)
+    if not templates:
+        return metric.query or ""
+    if len(templates) == 1:
+        return templates[0]
+    return " or ".join(f"({template})" for template in templates)
+
+
+def _render_metric_query(metric: Metric, matcher_groups: list[list[str]], aggregation, grouping=None, template=None) -> str:
+    template = metric.query or "" if template is None else template
     if "__$labels__" not in template:
         raise AuthorizedMetricQueryError(
             "监控指标不支持受控实例查询",
@@ -559,7 +594,13 @@ class AuthorizedMetricQueryService:
             if scope_matchers is not None:
                 if payload.get("filters") not in (None, [], ""):
                     raise AuthorizedMetricQueryError("进程查询不接受额外筛选", code="query_scope_invalid")
-                query = _render_metric_query(metric, [scope_matchers], payload.get("aggregation"), payload.get("grouping"))
+                query = _render_metric_query(
+                    metric,
+                    [scope_matchers],
+                    payload.get("aggregation"),
+                    payload.get("grouping"),
+                    template=_union_process_metric_template(metric),
+                )
             else:
                 query = _build_query(
                     metric,
