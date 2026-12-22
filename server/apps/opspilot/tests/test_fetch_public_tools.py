@@ -13,6 +13,17 @@ from apps.opspilot.metis.llm.tools.fetch import http
 pytestmark = pytest.mark.unit
 
 
+@pytest.fixture(autouse=True)
+def fetch_whitelist():
+    # 使用真实 URL 校验器，只为本文件的模拟响应配置单个测试地址。
+    cache = "apps.system_mgmt.utils.network_whitelist_cache"
+    with (
+        patch(f"{cache}.get_network_whitelist_cidrs", return_value=["93.184.216.34/32"]),
+        patch(f"{cache}.get_network_whitelist_domains", return_value=[]),
+    ):
+        yield
+
+
 class ExternalResponse:
     def __init__(
         self,
@@ -48,6 +59,32 @@ def test_http_get_preserves_error_status_from_unsuccessful_response():
     assert result["success"] is False
     assert result["status_code"] == 503
     assert "503 Server Error" in result["error"]
+
+
+@pytest.mark.parametrize("method", ["get", "post", "put", "delete", "patch"])
+def test_http_methods_preserve_encoding_and_ssl_errors(method):
+    tool = getattr(http, f"http_{method}")
+    request = {"url": "https://93.184.216.34/report"}
+    response = ExternalResponse(content_type="text/plain; charset=gbk")
+    with patch.object(http, f"safe_{method}", side_effect=[response, requests.exceptions.SSLError("invalid chain")]):
+        result = tool.invoke(request)
+        error = tool.invoke(request)
+    assert result["encoding"] == ("gbk" if method == "get" else "utf-8")
+    assert error == {
+        "success": False,
+        "error_type": "Exception" if method == "get" else "SSLError",
+        "error": "SSL证书验证失败: invalid chain" if method == "get" else "invalid chain",
+        "url": request["url"],
+    }
+
+
+@pytest.mark.parametrize("method", ["get", "post", "put", "delete", "patch"])
+def test_unlisted_literal_never_reaches_http_client(method):
+    with patch.object(http, f"safe_{method}") as send:
+        result = getattr(http, f"http_{method}").invoke({"url": "https://93.184.216.35/report"})
+    send.assert_not_called()
+    assert result["success"] is False
+    assert result["error_type"] == "SSRFError"
 
 
 @pytest.mark.parametrize(
@@ -133,12 +170,18 @@ def test_http_get_maps_timeout_and_rejects_private_destination():
                 "timeout": "4",
             }
         )
-    private = http.http_get.invoke({"url": "http://127.0.0.1/secrets"})
+    with patch.object(http, "safe_get") as send:
+        private = http.http_get.invoke({"url": "http://127.0.0.1/secrets"})
+    send.assert_not_called()
 
     assert timeout["success"] is False
     assert timeout["error"] == "请求超时（4秒）"
-    assert private["success"] is False
-    assert "禁止" in private["error"]
+    assert private == {
+        "success": False,
+        "error": "目标 IP 不在白名单: 127.0.0.1",
+        "error_type": "SSRFError",
+        "url": "http://127.0.0.1/secrets",
+    }
 
 
 def test_fetch_html_extracts_main_content_and_truncates():
