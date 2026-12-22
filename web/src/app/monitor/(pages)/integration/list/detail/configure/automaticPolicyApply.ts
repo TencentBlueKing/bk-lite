@@ -1,7 +1,7 @@
 import {
   buildMonitorToCmdbFollowUp,
   type LinkFollowUpOffer,
-} from '@/app/cmdb/utils/systemLinkage';
+} from '@/app/module-link/monitorCmdb';
 import {
   getTemplateKey,
   type PolicyTemplateItem

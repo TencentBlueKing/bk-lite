@@ -49,7 +49,7 @@ import { useUserInfoContext } from '@/context/userInfo';
 import { useClientData } from '@/context/client';
 import { useAssetMenuItems } from '@/app/monitor/hooks/integration/common/assetMenuItems';
 import { useModuleLinkApi } from '@/app/module-link/api';
-import { canOpenCmdbLink } from '@/app/cmdb/utils/systemLinkage';
+import { canOpenCmdbLink } from '@/app/module-link/monitorCmdb';
 import {
   showGroupName,
   getBaseInstanceColumn

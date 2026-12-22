@@ -53,7 +53,7 @@ import {
 import { useUserInfoContext } from '@/context/userInfo';
 import { useClientData } from '@/context/client';
 import { useModuleLinkApi } from '@/app/module-link/api';
-import { monitorToCmdbFollowUpTitleKey } from '@/app/cmdb/utils/systemLinkage';
+import { monitorToCmdbFollowUpTitleKey } from '@/app/module-link/monitorCmdb';
 import Permission from '@/components/permission';
 import { cloneDeep } from 'lodash';
 import { fillOptionalFormFields, usePluginFromJson } from '@/app/monitor/hooks/integration/usePluginFromJson';

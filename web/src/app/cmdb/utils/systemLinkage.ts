@@ -1,34 +1,15 @@
 import type { ClientData } from '@/types';
-import { hasAppAccess } from '@/context/appCapabilities/access';
 import { HandledRequestError } from '@/utils/request';
+import {
+  MONITOR_SYNC_MODEL_IDS, buildLinkFollowUpOffer, hasMonitorCmdbAccess, isPlatformTreeModel,
+  type LinkFollowUpSource,
+} from '@/app/module-link/monitorCmdb';
 
-export const MONITOR_SYNC_MODEL_IDS = new Set([
-  'host',
-  'switch',
-  'router',
-  'firewall',
-  'loadbalance',
-  'physcial_server',
-  'mysql',
-  'postgresql',
-  'mssql',
-  'influxdb',
-  'oracle',
-  'redis',
-  'mongodb',
-  'es',
-  'apache',
-  'tomcat',
-  'nginx',
-  'rabbitmq',
-  'kafka',
-  'zookeeper',
-  'activemq',
-  'minio',
-  'etcd',
-  'haproxy',
-  'docker',
-]);
+export {
+  MONITOR_SYNC_MODEL_IDS, LINK_FOLLOW_UP_LIMIT, buildLinkFollowUpOffer, isPlatformTreeModel,
+  builtinCmdbModelId, canOpenCmdbLink, buildMonitorToCmdbFollowUp, monitorToCmdbFollowUpTitleKey,
+  type LinkFollowUpSource, type LinkFollowUpOffer,
+} from '@/app/module-link/monitorCmdb';
 
 /**
  * 监控中心确有对端对象的 CMDB 模型（可联动目录）。
@@ -102,36 +83,6 @@ export const canSyncMonitor = (modelId: string) => MONITOR_SYNC_MODEL_IDS.has(mo
 /** 该 CMDB 模型在监控中心是否有对端对象（应用系统/应用/模块等台账类模型没有）。 */
 export const hasMonitorObject = (modelId: string) => MONITOR_LINKABLE_MODEL_IDS.has(modelId);
 
-const PLATFORM_MODEL_IDS = new Set([
-  'k8s_cluster',
-  'k8s_namespace',
-  'k8s_workload',
-  'k8s_pod',
-  'k8s_node',
-  'vmware_vc',
-  'aliyun_account',
-  'qcloud',
-  'hwcloud',
-  'fusioninsight',
-  'volcengine_account',
-]);
-const PLATFORM_MODEL_PREFIXES = [
-  'k8s_',
-  'aliyun',
-  'qcloud',
-  'hwcloud',
-  'vmware_',
-  'fusioninsight',
-  'volcengine',
-];
-
-export const isPlatformTreeModel = (modelId: string) => {
-  const text = String(modelId || '').trim();
-  if (!text) return false;
-  if (PLATFORM_MODEL_IDS.has(text)) return true;
-  return PLATFORM_MODEL_PREFIXES.some((prefix) => text.startsWith(prefix));
-};
-
 export interface MonitorLinkCapability {
   /**
    * 后端模型列表下发的联动能力位（含本团队已配置的模型→监控对象映射）。
@@ -146,65 +97,12 @@ export const canOpenMonitorLink = (
   modelId: string,
   capability?: MonitorLinkCapability,
 ) => {
-  if (clientLoading) return false;
-  if (!hasAppAccess(clientData, 'cmdb')) return false;
-  if (!hasAppAccess(clientData, 'monitor')) return false;
+  if (!hasMonitorCmdbAccess(clientData, clientLoading)) return false;
   // 监控中心没有对端对象的模型（应用系统/应用/模块/机柜…）不参与联动
   const linkable = capability?.monitorSyncable ?? hasMonitorObject(modelId);
   if (!linkable) return false;
   return !isPlatformTreeModel(modelId);
 };
-
-const MONITOR_OBJECT_TO_CMDB_MODEL: Record<string, string> = {
-  Host: 'host',
-  Switch: 'switch',
-  Router: 'router',
-  Firewall: 'firewall',
-  Loadbalance: 'loadbalance',
-  'Hardware Server': 'physcial_server',
-  Mysql: 'mysql',
-  Postgres: 'postgresql',
-  MSSQL: 'mssql',
-  InfluxDB: 'influxdb',
-  Oracle: 'oracle',
-  Redis: 'redis',
-  MongoDB: 'mongodb',
-  ElasticSearch: 'es',
-  Apache: 'apache',
-  Tomcat: 'tomcat',
-  Nginx: 'nginx',
-  RabbitMQ: 'rabbitmq',
-  Kafka: 'kafka',
-  Zookeeper: 'zookeeper',
-  ActiveMQ: 'activemq',
-  Minio: 'minio',
-  Etcd: 'etcd',
-  Haproxy: 'haproxy',
-  'Docker Container': 'docker',
-};
-
-export const builtinCmdbModelId = (objectName: string) => {
-  const text = String(objectName || '').trim();
-  if (!text) return null;
-  return MONITOR_OBJECT_TO_CMDB_MODEL[text] || null;
-};
-
-export const canOpenCmdbLink = (
-  clientData: ClientData[] | undefined | null,
-  clientLoading: boolean,
-  objectName: string,
-) => {
-  if (clientLoading) return false;
-  if (!hasAppAccess(clientData, 'cmdb')) return false;
-  if (!hasAppAccess(clientData, 'monitor')) return false;
-  const modelId = builtinCmdbModelId(objectName);
-  if (!modelId) return false;
-  return !isPlatformTreeModel(modelId);
-};
-
-export const LINK_FOLLOW_UP_LIMIT = 100;
-
-export type LinkFollowUpSource = 'selection' | 'created';
 
 export const cmdbToMonitorFollowUpTitleKey = (
   source: LinkFollowUpSource,
@@ -213,45 +111,6 @@ export const cmdbToMonitorFollowUpTitleKey = (
   if (source === 'created' && overflow) return 'Model.systemLinkageFollowUpOverflow';
   if (source === 'created') return 'Model.systemLinkageFollowUpConfirm';
   return 'Model.systemLinkageBatchConfirm';
-};
-
-export const monitorToCmdbFollowUpTitleKey = (
-  source: LinkFollowUpSource,
-  overflow: boolean,
-) => {
-  if (source === 'created' && overflow) return 'monitor.integrations.syncToCmdbFollowUpOverflow';
-  if (source === 'created') return 'monitor.integrations.syncToCmdbFollowUpConfirm';
-  return 'monitor.integrations.syncToCmdbConfirm';
-};
-
-export interface LinkFollowUpOffer {
-  ids: string[];
-  overflow: number;
-}
-
-const asFollowUpId = (value: unknown) => {
-  if (typeof value === 'string') return value.trim();
-  if (value == null || value === '') return '';
-  return String(value).trim();
-};
-
-export const buildLinkFollowUpOffer = (
-  rawIds: unknown[] | undefined | null,
-  createdCount?: number,
-): LinkFollowUpOffer | null => {
-  const unique: string[] = [];
-  const seen = new Set<string>();
-  for (const value of rawIds || []) {
-    const id = asFollowUpId(value);
-    if (!id || seen.has(id)) continue;
-    seen.add(id);
-    unique.push(id);
-  }
-  if (!unique.length) return null;
-  const ids = unique.slice(0, LINK_FOLLOW_UP_LIMIT);
-  const counted = Number(createdCount);
-  const total = Number.isFinite(counted) && counted > unique.length ? counted : unique.length;
-  return { ids, overflow: Math.max(0, total - ids.length) };
 };
 
 export const buildCmdbToMonitorFollowUp = (
@@ -263,17 +122,6 @@ export const buildCmdbToMonitorFollowUp = (
   capability?: MonitorLinkCapability,
 ) => {
   if (!canOpenMonitorLink(clientData, clientLoading, modelId, capability)) return null;
-  return buildLinkFollowUpOffer(rawIds, createdCount);
-};
-
-export const buildMonitorToCmdbFollowUp = (
-  clientData: ClientData[] | undefined | null,
-  clientLoading: boolean,
-  objectName: string,
-  rawIds: unknown[] | undefined | null,
-  createdCount?: number,
-) => {
-  if (!canOpenCmdbLink(clientData, clientLoading, objectName)) return null;
   return buildLinkFollowUpOffer(rawIds, createdCount);
 };
 
