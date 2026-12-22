@@ -26,6 +26,7 @@ from apps.node_mgmt.serializers.installer import (
 )
 from apps.node_mgmt.serializers.node import CollectorUninstallSerializer, TaskNodesQuerySerializer
 from apps.node_mgmt.services.bulk_install import BulkInstallService
+from apps.node_mgmt.services.collector_tasks import collector_task_page
 from apps.node_mgmt.services.install_page import (
     ADJUST_SUCCESS_COUNTS,
     RETRY_LOG,
@@ -38,7 +39,6 @@ from apps.node_mgmt.services.installer import InstallerService
 from apps.node_mgmt.services.module_push import ModulePushService, build_module_push_actor_scope, normalize_push_targets
 from apps.node_mgmt.tasks.installer import install_collector, install_controller, retry_controller, uninstall_collector, uninstall_controller
 from apps.node_mgmt.utils.permission import authorize_node_ids, get_authorized_node_queryset
-from apps.node_mgmt.utils.task_result_schema import normalize_task_result_for_read, project_task_status_from_summary
 from apps.system_mgmt.utils.operation_log_utils import log_operation
 
 ASSIGN_ORGANIZATION_DENIED = "User does not have permission to assign nodes to these organizations"
@@ -835,58 +835,8 @@ class InstallerViewSet(ViewSet):
     def collector_install_nodes(self, request, task_id):
         serializer = TaskNodesQuerySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        validated_data = cast(dict[str, Any], serializer.validated_data)
-
-        queryset = CollectorTaskNode.objects.filter(task_id=task_id).select_related("node").prefetch_related("node__nodeorganization_set")
-        authorized_nodes = get_authorized_node_queryset(request)
-        queryset = queryset.filter(node__in=authorized_nodes)
-        status_list = validated_data.get("status")
-        if status_list:
-            queryset = queryset.filter(status__in=status_list)
-
-        page = validated_data.get("page", 1)
-        page_size = validated_data.get("page_size", 20)
-        start = (page - 1) * page_size
-        end = start + page_size
-
-        total = queryset.count()
-        items = queryset.order_by("id")[start:end]
-        data = [
-            {
-                "node_id": task_node.node_id,
-                "status": task_node.status,
-                "result": normalize_task_result_for_read(task_node.result),
-                "ip": task_node.node.ip,
-                "os": task_node.node.operating_system,
-                "node_name": task_node.node.name,
-                "organizations": [rel.organization for rel in task_node.node.nodeorganization_set.all()],
-                "install_method": task_node.node.install_method,
-            }
-            for task_node in items
-        ]
-
-        summary_queryset = CollectorTaskNode.objects.filter(task_id=task_id).filter(node__in=authorized_nodes)
-        summary = {
-            "total": summary_queryset.count(),
-            "waiting": summary_queryset.filter(status="waiting").count(),
-            "running": summary_queryset.filter(status="running").count(),
-            "success": summary_queryset.filter(status="success").count(),
-            "error": summary_queryset.filter(status="error").count(),
-            "timeout": summary_queryset.filter(result__overall_status="timeout").count(),
-            "cancelled": summary_queryset.filter(result__overall_status="cancelled").count(),
-        }
-
-        return WebUtils.response_success(
-            {
-                "task_id": task_id,
-                "status": project_task_status_from_summary(summary),
-                "summary": summary,
-                "items": data,
-                "count": total,
-                "page": page,
-                "page_size": page_size,
-            }
-        )
+        rows = CollectorTaskNode.objects.filter(task_id=task_id, node__in=get_authorized_node_queryset(request))
+        return WebUtils.response_success(collector_task_page(task_id, rows, serializer.validated_data))
 
     # 获取安装命令
     @action(detail=False, methods=["post"], url_path="get_install_command")

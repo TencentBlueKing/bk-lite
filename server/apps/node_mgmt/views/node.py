@@ -1,8 +1,7 @@
 from datetime import datetime, timedelta
-from typing import Any, cast
 
 from django.db import transaction
-from django.db.models import Count, Exists, OuterRef, Q
+from django.db.models import Exists, OuterRef, Q
 from django.http import HttpResponse
 from django.utils import timezone as dj_timezone
 from rest_framework import mixins
@@ -31,6 +30,7 @@ from apps.node_mgmt.serializers.node import (
     NodeSerializer,
     TaskNodesQuerySerializer,
 )
+from apps.node_mgmt.services.collector_tasks import collector_task_page
 from apps.node_mgmt.services.module_push import ModulePushService, build_module_push_actor_scope
 from apps.node_mgmt.services.node import NodeService
 from apps.node_mgmt.services.node_collection_exit import NodeCollectionExitService, log_collection_exit_failure
@@ -61,7 +61,6 @@ from apps.node_mgmt.utils.permission import (
     get_catalog_node_queryset,
     get_node_permission,
 )
-from apps.node_mgmt.utils.task_result_schema import normalize_task_result_for_read, project_task_status_from_summary
 from config.drf.pagination import CustomPageNumberPagination
 
 
@@ -776,69 +775,9 @@ class NodeViewSet(mixins.DestroyModelMixin, GenericViewSet):
     def collector_action_nodes(self, request, task_id):
         serializer = TaskNodesQuerySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        validated_data = cast(dict[str, Any], serializer.validated_data)
-
         authorized_node_ids = list(get_authorized_node_queryset(request).distinct().values_list("id", flat=True))
-        queryset = (
-            CollectorActionTaskNode.objects.filter(task_id=task_id, node_id__in=authorized_node_ids)
-            .select_related("node")
-            .prefetch_related("node__nodeorganization_set")
-        )
-        status_list = validated_data.get("status")
-        if status_list:
-            queryset = queryset.filter(status__in=status_list)
-
-        page = validated_data.get("page", 1)
-        page_size = validated_data.get("page_size", 20)
-        start = (page - 1) * page_size
-        end = start + page_size
-
-        total = queryset.count()
-        items = queryset.order_by("id")[start:end]
-        data = [
-            {
-                "node_id": obj.node_id,
-                "status": obj.status,
-                "result": normalize_task_result_for_read(obj.result),
-                "ip": obj.node.ip,
-                "os": obj.node.operating_system,
-                "node_name": obj.node.name,
-                "organizations": [rel.organization for rel in obj.node.nodeorganization_set.all()],
-                "install_method": obj.node.install_method,
-            }
-            for obj in items
-        ]
-
-        agg = CollectorActionTaskNode.objects.filter(task_id=task_id, node_id__in=authorized_node_ids).aggregate(
-            total=Count("id"),
-            waiting=Count("id", filter=Q(status="waiting")),
-            running=Count("id", filter=Q(status="running")),
-            success=Count("id", filter=Q(status="success")),
-            error=Count("id", filter=Q(status="error")),
-            timeout=Count("id", filter=Q(result__overall_status="timeout")),
-            cancelled=Count("id", filter=Q(result__overall_status="cancelled")),
-        )
-        summary = {
-            "total": agg["total"],
-            "waiting": agg["waiting"],
-            "running": agg["running"],
-            "success": agg["success"],
-            "error": agg["error"],
-            "timeout": agg["timeout"],
-            "cancelled": agg["cancelled"],
-        }
-
-        return WebUtils.response_success(
-            {
-                "task_id": task_id,
-                "status": project_task_status_from_summary(summary),
-                "summary": summary,
-                "items": data,
-                "count": total,
-                "page": page,
-                "page_size": page_size,
-            }
-        )
+        rows = CollectorActionTaskNode.objects.filter(task_id=task_id, node_id__in=authorized_node_ids)
+        return WebUtils.response_success(collector_task_page(task_id, rows, serializer.validated_data))
 
     @action(detail=False, methods=["post"], url_path="node_config_asso")
     def get_node_config_asso(self, request):

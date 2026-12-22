@@ -1083,6 +1083,34 @@ def test_collector_install_task_status_is_projected_from_current_team_nodes(monk
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("operation", ["install", "action"])
+def test_collector_task_page_summarizes_authorized_nodes_before_status_filter(monkeypatch, django_assert_max_num_queries, operation):
+    _patch_broad_permission(monkeypatch)
+    if operation == "install":
+        task = CollectorTask.objects.create(type="install", status="waiting", package_version_id=1)
+        task_nodes = CollectorTaskNode.objects
+        view = installer_view.InstallerViewSet.as_view({"post": "collector_install_nodes"})
+    else:
+        collector = Collector.objects.create(id="telegraf", name="Telegraf", service_type="exec", node_operating_system="linux")
+        task = CollectorActionTask.objects.create(collector=collector, action="start")
+        task_nodes = CollectorActionTaskNode.objects
+        view = node_view.NodeViewSet.as_view({"post": "collector_action_nodes"})
+
+    for name, team, status in [("queued", 1, "waiting"), ("timeout", 1, "error"), ("cancelled", 1, "error"), ("hidden", 2, "success")]:
+        node = _node(_region(name), name, team)
+        task_nodes.create(task=task, node=node, status=status, result={"overall_status": name})
+
+    request = _request({"page": 2, "page_size": 1, "status": ["error"]}, permissions=("cloud_region_node-OperateCollector",))
+    with django_assert_max_num_queries(6):
+        data = _response_data(view(request, task_id=str(task.id)))
+
+    assert data["count"] == 2
+    assert [item["node_id"] for item in data["items"]] == ["cancelled"]
+    assert data["status"] == "running"
+    assert data["summary"] == {"total": 3, "waiting": 1, "running": 0, "success": 0, "error": 2, "timeout": 1, "cancelled": 1}
+
+
+@pytest.mark.django_db
 def test_collector_action_task_status_is_projected_from_current_team_nodes(monkeypatch):
     region = _region("collector-action-status-projection")
     current_node = _node(region, "collector-action-status-current", 1)
