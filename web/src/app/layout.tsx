@@ -48,7 +48,7 @@ import { isModuleLinkRoute } from '@/utils/route';
 import { useUserInfoContext } from '@/context/userInfo';
 import { OrgScopeContent } from '@/app/(core)/OrgScopeContent';
 import { RouteScopedLayout } from '@/app/routeScopedLayout';
-import RumBootstrap from '@/components/rum-bootstrap';
+import RumBootstrap from '@/app/(core)/components/rum-bootstrap';
 import dynamic from 'next/dynamic';
 
 const GlobalWebchat = dynamic(

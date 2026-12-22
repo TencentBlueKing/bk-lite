@@ -15,7 +15,7 @@ import CloudEventGuide, { isCloudEventGuideSource } from '@/app/alarm/components
 import CustomBreadcrumb from '@/app/alarm/components/customBreadcrumb';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import GroupTreeSelect from '@/components/group-tree-select';
-import RefreshIconButton from '@/components/refresh-icon-button';
+import RefreshIconButton from '@/app/alarm/components/refresh-icon-button';
 import SecretValueDisplay from '@/components/secret-value-display';
 import {
   CheckCircleFilled,

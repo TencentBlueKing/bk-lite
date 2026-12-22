@@ -7,7 +7,7 @@ import CodeSnippet from '@/components/code-snippet';
 import DetailListDrawerShell from '@/components/detail-list-drawer-shell';
 import DetailIntro from '@/components/detail-intro';
 import GuideStepPanel from '@/components/guide-step-panel';
-import Introduction from '@/components/introduction';
+import Introduction from '@/components/introduction-table-workspace-shell/introduction';
 import NoteListPanel from '@/components/note-list-panel';
 import TroubleshootingCard from '@/components/troubleshooting-card';
 

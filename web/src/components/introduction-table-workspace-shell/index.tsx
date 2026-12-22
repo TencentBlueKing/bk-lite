@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import Introduction from '@/components/introduction';
+import Introduction from './introduction';
 import ManagementTableShell from '@/components/management-table-shell';
 
 type ManagementTableShellProps = React.ComponentProps<typeof ManagementTableShell>;
