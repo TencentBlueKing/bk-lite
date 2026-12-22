@@ -758,7 +758,8 @@ async def hyperv_metrics(request):
     )
 
 
-def _aix_os_monitor_params(request, *, config_type: str) -> dict:
+def _unix_os_monitor_params(request, os_type: str) -> dict:
+    config_type = f"host_{os_type}_remote"
     host = request.headers.get("host")
     username = request.headers.get("username")
     password = request.headers.get("password")
@@ -777,11 +778,18 @@ def _aix_os_monitor_params(request, *, config_type: str) -> dict:
         raise ValueError("missing required headers: host, username, password")
     if not ansible_node_id:
         raise ValueError("missing ansible_node_id header")
-    logger.info("event=aix_os_monitor_request host=%s config_type=%s monitor_type=host", host, config_type)
+    if os_type == "aix":
+        logger.info("event=aix_os_monitor_request host=%s config_type=%s monitor_type=host", host, config_type)
+    elif os_type == "freebsd":
+        logger.debug("event=freebsd_os_monitor_request host=%s config_type=%s monitor_type=host", host, config_type)
+    elif os_type == "solaris":
+        logger.debug("event=solaris_os_monitor_request host=%s config_type=%s monitor_type=host", host, config_type)
+    elif os_type == "hpux":
+        logger.debug("event=hpux_os_monitor_request host=%s config_type=%s monitor_type=host", host, config_type)
     return {
         "monitor_type": "host",
         "host": host,
-        "os_type": "aix",
+        "os_type": os_type,
         "username": username,
         "password": password,
         "port": port,
@@ -799,202 +807,42 @@ def _aix_os_monitor_params(request, *, config_type: str) -> dict:
             },
         ),
     }
+
+
+async def _unix_remote_metrics(request, os_type: str, log_name: str):
+    try:
+        params = _unix_os_monitor_params(request, os_type)
+    except ValueError as error:
+        return _monitor_error_response("host", str(error), status=400, host=request.headers.get("host"))
+    return await _run_monitor_handler(
+        request,
+        monitor_type="host",
+        build_params=lambda _req: params,
+        accept_labels=lambda task_params: {"host": task_params.get("host")},
+        error_labels=lambda: {"host": request.headers.get("host")},
+        log_name=log_name,
+        request_log_level="info" if os_type == "aix" else "debug",
+    )
 
 
 @monitor_router.get("/host_aix_remote/metrics")
 async def host_aix_remote_metrics(request):
-    try:
-        params = _aix_os_monitor_params(request, config_type="host_aix_remote")
-    except ValueError as error:
-        return _monitor_error_response("host", str(error), status=400, host=request.headers.get("host"))
-    return await _run_monitor_handler(
-        request,
-        monitor_type="host",
-        build_params=lambda _req: params,
-        accept_labels=lambda task_params: {"host": task_params.get("host")},
-        error_labels=lambda: {"host": request.headers.get("host")},
-        log_name="HostAIXRemote",
-    )
-
-
-def _freebsd_os_monitor_params(request, *, config_type: str) -> dict:
-    host = request.headers.get("host")
-    username = request.headers.get("username")
-    password = request.headers.get("password")
-    auth_type = request.headers.get("auth_type", "password")
-    private_key_content = request.headers.get("private_key_content", "")
-    private_key_passphrase = request.headers.get("private_key_passphrase", "")
-    credential_encoding = request.headers.get("credential_encoding", "url")
-    port = request.headers.get("port", "22")
-    ansible_node_id = request.headers.get("ansible_node_id", "")
-    if not host or not username:
-        raise ValueError("missing required headers: host, username")
-    if auth_type == "private_key":
-        if not private_key_content:
-            raise ValueError("missing required headers: private_key_content")
-    elif not password:
-        raise ValueError("missing required headers: host, username, password")
-    if not ansible_node_id:
-        raise ValueError("missing ansible_node_id header")
-    logger.debug("event=freebsd_os_monitor_request host=%s config_type=%s monitor_type=host", host, config_type)
-    return {
-        "monitor_type": "host",
-        "host": host,
-        "os_type": "freebsd",
-        "username": username,
-        "password": password,
-        "port": port,
-        "ansible_node_id": ansible_node_id,
-        "auth_type": auth_type,
-        "private_key_content": private_key_content,
-        "private_key_passphrase": private_key_passphrase,
-        "credential_encoding": credential_encoding,
-        "tags": _standard_tags(
-            request,
-            defaults={
-                "instance_type": "os",
-                "collect_type": "http",
-                "config_type": config_type,
-            },
-        ),
-    }
+    return await _unix_remote_metrics(request, "aix", "HostAIXRemote")
 
 
 @monitor_router.get("/host_freebsd_remote/metrics")
 async def host_freebsd_remote_metrics(request):
-    try:
-        params = _freebsd_os_monitor_params(request, config_type="host_freebsd_remote")
-    except ValueError as error:
-        return _monitor_error_response("host", str(error), status=400, host=request.headers.get("host"))
-    return await _run_monitor_handler(
-        request,
-        monitor_type="host",
-        build_params=lambda _req: params,
-        accept_labels=lambda task_params: {"host": task_params.get("host")},
-        error_labels=lambda: {"host": request.headers.get("host")},
-        log_name="HostFreeBSDRemote",
-        request_log_level="debug",
-    )
-
-
-def _solaris_os_monitor_params(request, *, config_type: str) -> dict:
-    host = request.headers.get("host")
-    username = request.headers.get("username")
-    password = request.headers.get("password")
-    auth_type = request.headers.get("auth_type", "password")
-    private_key_content = request.headers.get("private_key_content", "")
-    private_key_passphrase = request.headers.get("private_key_passphrase", "")
-    credential_encoding = request.headers.get("credential_encoding", "url")
-    port = request.headers.get("port", "22")
-    ansible_node_id = request.headers.get("ansible_node_id", "")
-    if not host or not username:
-        raise ValueError("missing required headers: host, username")
-    if auth_type == "private_key":
-        if not private_key_content:
-            raise ValueError("missing required headers: private_key_content")
-    elif not password:
-        raise ValueError("missing required headers: host, username, password")
-    if not ansible_node_id:
-        raise ValueError("missing ansible_node_id header")
-    logger.debug("event=solaris_os_monitor_request host=%s config_type=%s monitor_type=host", host, config_type)
-    return {
-        "monitor_type": "host",
-        "host": host,
-        "os_type": "solaris",
-        "username": username,
-        "password": password,
-        "port": port,
-        "ansible_node_id": ansible_node_id,
-        "auth_type": auth_type,
-        "private_key_content": private_key_content,
-        "private_key_passphrase": private_key_passphrase,
-        "credential_encoding": credential_encoding,
-        "tags": _standard_tags(
-            request,
-            defaults={
-                "instance_type": "os",
-                "collect_type": "http",
-                "config_type": config_type,
-            },
-        ),
-    }
+    return await _unix_remote_metrics(request, "freebsd", "HostFreeBSDRemote")
 
 
 @monitor_router.get("/host_solaris_remote/metrics")
 async def host_solaris_remote_metrics(request):
-    try:
-        params = _solaris_os_monitor_params(request, config_type="host_solaris_remote")
-    except ValueError as error:
-        return _monitor_error_response("host", str(error), status=400, host=request.headers.get("host"))
-    return await _run_monitor_handler(
-        request,
-        monitor_type="host",
-        build_params=lambda _req: params,
-        accept_labels=lambda task_params: {"host": task_params.get("host")},
-        error_labels=lambda: {"host": request.headers.get("host")},
-        log_name="HostSolarisRemote",
-        request_log_level="debug",
-    )
-
-
-def _hpux_os_monitor_params(request, *, config_type: str) -> dict:
-    host = request.headers.get("host")
-    username = request.headers.get("username")
-    password = request.headers.get("password")
-    auth_type = request.headers.get("auth_type", "password")
-    private_key_content = request.headers.get("private_key_content", "")
-    private_key_passphrase = request.headers.get("private_key_passphrase", "")
-    credential_encoding = request.headers.get("credential_encoding", "url")
-    port = request.headers.get("port", "22")
-    ansible_node_id = request.headers.get("ansible_node_id", "")
-    if not host or not username:
-        raise ValueError("missing required headers: host, username")
-    if auth_type == "private_key":
-        if not private_key_content:
-            raise ValueError("missing required headers: private_key_content")
-    elif not password:
-        raise ValueError("missing required headers: host, username, password")
-    if not ansible_node_id:
-        raise ValueError("missing ansible_node_id header")
-    logger.debug("event=hpux_os_monitor_request host=%s config_type=%s monitor_type=host", host, config_type)
-    return {
-        "monitor_type": "host",
-        "host": host,
-        "os_type": "hpux",
-        "username": username,
-        "password": password,
-        "port": port,
-        "ansible_node_id": ansible_node_id,
-        "auth_type": auth_type,
-        "private_key_content": private_key_content,
-        "private_key_passphrase": private_key_passphrase,
-        "credential_encoding": credential_encoding,
-        "tags": _standard_tags(
-            request,
-            defaults={
-                "instance_type": "os",
-                "collect_type": "http",
-                "config_type": config_type,
-            },
-        ),
-    }
+    return await _unix_remote_metrics(request, "solaris", "HostSolarisRemote")
 
 
 @monitor_router.get("/host_hpux_remote/metrics")
 async def host_hpux_remote_metrics(request):
-    try:
-        params = _hpux_os_monitor_params(request, config_type="host_hpux_remote")
-    except ValueError as error:
-        return _monitor_error_response("host", str(error), status=400, host=request.headers.get("host"))
-    return await _run_monitor_handler(
-        request,
-        monitor_type="host",
-        build_params=lambda _req: params,
-        accept_labels=lambda task_params: {"host": task_params.get("host")},
-        error_labels=lambda: {"host": request.headers.get("host")},
-        log_name="HostHPUXRemote",
-        request_log_level="debug",
-    )
+    return await _unix_remote_metrics(request, "hpux", "HostHPUXRemote")
 
 
 @monitor_router.get("/cisco_meraki/metrics")
