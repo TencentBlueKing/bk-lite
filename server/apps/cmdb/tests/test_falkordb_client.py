@@ -1338,3 +1338,25 @@ def test_topology_children_keep_edge_order_and_first_duplicate_entity(method):
     tree = getattr(_client(), method)(root, edges, entities)
 
     assert [child["inst_name"] for child in tree["children"]] == ["other", "first", "other"]
+
+
+@pytest.mark.parametrize("method", ["full_text", "full_text_stats", "full_text_by_model"])
+def test_fulltext_scope_and_case_sensitive_match_mode(patch_exclude, method):
+    client = _client()
+    bindings = {"allowed": [8], "label": "host-a"}
+    options = {"model_id": "host", "include_count": False} if method == "full_text_by_model" else {}
+    getattr(client, method)(
+        "Host",
+        permission_params="n.organization IN $allowed",
+        inst_name_params="n.inst_name = $label",
+        created="reader",
+        case_sensitive=True,
+        permission_params_dict=bindings,
+        **options,
+    )
+
+    assert "(n.organization IN $allowed OR n.inst_name = $label) AND n._creator = $created_by" in client._graph.last_query
+    expected = "CONTAINS $search_term" if method == "full_text" else "= $search_term"
+    assert expected in client._graph.last_query
+    assert client._graph.last_params["created_by"] == "reader"
+    assert bindings == {"allowed": [8], "label": "host-a"}

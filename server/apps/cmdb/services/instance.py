@@ -3424,6 +3424,19 @@ class InstanceManage(object):
                 return permission_params, {}
 
     @classmethod
+    def _fulltext_graph_options(cls, search, permission_map, creator, case_sensitive):
+        # 实例名和创建者已限定在对应组织分支，禁止再次作为图查询的全局条件。
+        scope, bindings = cls._build_permission_params(permission_map, creator)
+        return {
+            "search": search,
+            "permission_params": scope,
+            "inst_name_params": "",
+            "created": "",
+            "case_sensitive": case_sensitive,
+            "permission_params_dict": bindings,
+        }
+
+    @classmethod
     def fulltext_search(
         cls,
         search: str,
@@ -3445,17 +3458,9 @@ class InstanceManage(object):
         """
         logger.info(f"[InstanceManage.fulltext_search] 搜索关键词: {search}, 区分大小写: {case_sensitive}")
 
-        permission_params, permission_params_dict = cls._build_permission_params(permission_map, creator)
-
+        options = cls._fulltext_graph_options(search, permission_map, creator, case_sensitive)
         with GraphClient() as ag:
-            data = ag.full_text(
-                search=search,
-                permission_params=permission_params,
-                inst_name_params="",
-                created="",
-                case_sensitive=case_sensitive,
-                permission_params_dict=permission_params_dict,
-            )
+            data = ag.full_text(**options)
 
         logger.info(f"[InstanceManage.fulltext_search] 返回 {len(data)} 条结果")
         return data
@@ -3486,19 +3491,9 @@ class InstanceManage(object):
         """
         logger.info(f"[InstanceManage.fulltext_search_stats] 搜索关键词: {search}, 区分大小写: {case_sensitive}")
 
-        # 构建权限参数（统一逻辑）
-        permission_params, permission_params_dict = cls._build_permission_params(permission_map, creator)
-
+        options = cls._fulltext_graph_options(search, permission_map, creator, case_sensitive)
         with GraphClient() as ag:
-            # 调用新的统计接口
-            result = ag.full_text_stats(
-                search=search,
-                permission_params=permission_params,
-                inst_name_params="",  # 实例名称权限已包含在 permission_params 中
-                created="",  # 创建人权限已包含在 permission_params 中
-                case_sensitive=case_sensitive,
-                permission_params_dict=permission_params_dict,  # 传递参数字典
-            )
+            result = ag.full_text_stats(**options)
 
         logger.info(f"[InstanceManage.fulltext_search_stats] 返回统计: 总数={result.get('total', 0)}, 模型数={len(result.get('model_stats', []))}")
         return result
@@ -3542,23 +3537,9 @@ class InstanceManage(object):
             f"[InstanceManage.fulltext_search_by_model] 搜索关键词: {search}, 模型: {model_id}, " f"页码: {page}, 每页: {page_size}, 区分大小写: {case_sensitive}"
         )
 
-        # 构建权限参数（统一逻辑）
-        permission_params, permission_params_dict = cls._build_permission_params(permission_map, creator)
-
+        options = cls._fulltext_graph_options(search, permission_map, creator, case_sensitive)
         with GraphClient() as ag:
-            # 调用新的分页查询接口
-            result = ag.full_text_by_model(
-                search=search,
-                model_id=model_id,
-                permission_params=permission_params,
-                inst_name_params="",  # 实例名称权限已包含在 permission_params 中
-                created="",  # 创建人权限已包含在 permission_params 中
-                page=page,
-                page_size=page_size,
-                case_sensitive=case_sensitive,
-                permission_params_dict=permission_params_dict,  # 传递参数字典
-                include_count=include_count,
-            )
+            result = ag.full_text_by_model(model_id=model_id, page=page, page_size=page_size, include_count=include_count, **options)
 
         logger.info(
             f"[InstanceManage.fulltext_search_by_model] 返回结果: 模型={model_id}, 总数={result.get('total', 0)}, "

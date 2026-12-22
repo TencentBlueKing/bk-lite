@@ -298,6 +298,41 @@ class FalkorDBClient(GraphWriteMixin, GraphTopologyMixin):
             return f"toString({scalar}) CONTAINS '{escaped_search}'", {}
         return f"toLower(toString({scalar})) CONTAINS toLower('{escaped_search}')", {}
 
+    def _full_text_where(
+        self, search, permission_params, inst_name_params, created, case_sensitive, permission_params_dict, *, model_id=None, legacy=False
+    ) -> tuple[str, dict]:
+        """统计、分页和旧搜索共用范围。区分大小写时只有旧接口保留包含匹配。"""
+        exclude_fields = ExcludeFieldsCache.get_exclude_fields()
+        if legacy:
+            query_params = dict(permission_params_dict or {})
+        else:
+            query_params = permission_params_dict.copy() if permission_params_dict else {}
+
+        conditions = []
+        scope = [clause for clause in (permission_params, inst_name_params) if clause]
+        if scope:
+            conditions.append(f"({' OR '.join(scope)})")
+        if created:
+            if self.ENABLE_PARAMETERIZATION:
+                query_params["created_by"] = created
+                conditions.append("n._creator = $created_by")
+            else:
+                conditions.append(f"n._creator = '{self.escape_cql_string(created)}'")
+        if model_id is not None:
+            if self.ENABLE_PARAMETERIZATION:
+                CQLValidator.validate_field(model_id)
+                query_params["model_id"] = model_id
+                conditions.append("n.model_id = $model_id")
+            else:
+                conditions.append(f"n.model_id = '{self.escape_cql_string(model_id)}'")
+
+        exclude_clause, exclude_params = self._fulltext_exclude_clause(exclude_fields)
+        query_params.update(exclude_params)
+        value_predicate, search_params = self._fulltext_value_predicate(search, case_sensitive=case_sensitive, exact_when_sensitive=not legacy)
+        query_params.update(search_params)
+        conditions.append(self._fulltext_search_condition(exclude_clause, value_predicate))
+        return " AND ".join(conditions), query_params
+
     def format_properties_params(self, properties: dict):
         """
         将属性字典转换为参数化查询的参数
@@ -1908,41 +1943,9 @@ class FalkorDBClient(GraphWriteMixin, GraphTopologyMixin):
         """
         logger.info(f"[全文检索统计] 开始查询，关键词: {search}, 区分大小写: {case_sensitive}")
 
-        # 获取排除字段
-        exclude_fields = ExcludeFieldsCache.get_exclude_fields()
-
-        # 参数化查询参数（合并权限参数）
-        query_params = permission_params_dict.copy() if permission_params_dict else {}
-        conditions = []
-
-        # 权限和实例名称过滤（保持原逻辑）
-        or_filters = []
-        if permission_params:
-            or_filters.append(permission_params)
-        if inst_name_params:
-            or_filters.append(inst_name_params)
-        if or_filters:
-            or_condition = " OR ".join(or_filters)
-            conditions.append(f"({or_condition})")
-
-        # 创建者过滤
-        if created:
-            if self.ENABLE_PARAMETERIZATION:
-                param_name = "created_by"
-                query_params[param_name] = created
-                conditions.append(f"n._creator = ${param_name}")
-            else:
-                validated_created = self.escape_cql_string(created)
-                conditions.append(f"n._creator = '{validated_created}'")
-
-        # 全文检索条件
-        exclude_clause, exclude_params = self._fulltext_exclude_clause(exclude_fields)
-        query_params.update(exclude_params)
-        value_predicate, search_params = self._fulltext_value_predicate(search, case_sensitive=case_sensitive, exact_when_sensitive=True)
-        query_params.update(search_params)
-        conditions.append(self._fulltext_search_condition(exclude_clause, value_predicate))
-
-        where_clause = " AND ".join(conditions) if conditions else "true"
+        where_clause, query_params = self._full_text_where(
+            search, permission_params, inst_name_params, created, case_sensitive, permission_params_dict
+        )
 
         # 执行统计查询
         query = f"MATCH (n:{INSTANCE}) WHERE {where_clause} RETURN n.model_id AS model_id, COUNT(n) AS count ORDER BY count DESC"
@@ -2011,48 +2014,9 @@ class FalkorDBClient(GraphWriteMixin, GraphTopologyMixin):
         if page_size < 1 or page_size > 100:
             raise BaseAppException("page_size must be between 1 and 100")
 
-        # 获取排除字段
-        exclude_fields = ExcludeFieldsCache.get_exclude_fields()
-
-        # 参数化查询参数（合并权限参数）
-        query_params = permission_params_dict.copy() if permission_params_dict else {}
-        conditions = []
-
-        # 权限和实例名称过滤
-        or_filters = []
-        if permission_params:
-            or_filters.append(permission_params)
-        if inst_name_params:
-            or_filters.append(inst_name_params)
-        if or_filters:
-            or_condition = " OR ".join(or_filters)
-            conditions.append(f"({or_condition})")
-
-        # 创建者过滤
-        if created:
-            if self.ENABLE_PARAMETERIZATION:
-                query_params["created_by"] = created
-                conditions.append("n._creator = $created_by")
-            else:
-                validated_created = self.escape_cql_string(created)
-                conditions.append(f"n._creator = '{validated_created}'")
-
-        # 模型ID过滤
-        if self.ENABLE_PARAMETERIZATION:
-            CQLValidator.validate_field(model_id)  # 验证模型ID格式
-            query_params["model_id"] = model_id
-            conditions.append("n.model_id = $model_id")
-        else:
-            escaped_model_id = self.escape_cql_string(model_id)
-            conditions.append(f"n.model_id = '{escaped_model_id}'")
-
-        # 全文检索条件
-        exclude_clause, exclude_params = self._fulltext_exclude_clause(exclude_fields)
-        query_params.update(exclude_params)
-        value_predicate, search_params = self._fulltext_value_predicate(search, case_sensitive=case_sensitive, exact_when_sensitive=True)
-        query_params.update(search_params)
-        conditions.append(self._fulltext_search_condition(exclude_clause, value_predicate))
-        where_clause = " AND ".join(conditions) if conditions else "true"
+        where_clause, query_params = self._full_text_where(
+            search, permission_params, inst_name_params, created, case_sensitive, permission_params_dict, model_id=model_id
+        )
 
         total = None
         if include_count:
@@ -2105,38 +2069,9 @@ class FalkorDBClient(GraphWriteMixin, GraphTopologyMixin):
         """
         logger.info(f"[全文检索] 开始查询（旧接口），关键词: {search}")
 
-        # 获取排除字段
-        exclude_fields = ExcludeFieldsCache.get_exclude_fields()
-
-        query_params = dict(permission_params_dict or {})
-        conditions = []
-
-        # 权限和实例名称过滤
-        or_filters = []
-        if permission_params:
-            or_filters.append(permission_params)
-        if inst_name_params:
-            or_filters.append(inst_name_params)
-        if or_filters:
-            or_condition = " OR ".join(or_filters)
-            conditions.append(f"({or_condition})")
-
-        # 创建者过滤
-        if created:
-            if self.ENABLE_PARAMETERIZATION:
-                query_params["created_by"] = created
-                conditions.append("n._creator = $created_by")
-            else:
-                validated_created = self.escape_cql_string(created)
-                conditions.append(f"n._creator = '{validated_created}'")
-
-        # 全文检索条件
-        exclude_clause, exclude_params = self._fulltext_exclude_clause(exclude_fields)
-        query_params.update(exclude_params)
-        value_predicate, search_params = self._fulltext_value_predicate(search, case_sensitive=case_sensitive, exact_when_sensitive=False)
-        query_params.update(search_params)
-        conditions.append(self._fulltext_search_condition(exclude_clause, value_predicate))
-        where_clause = " AND ".join(conditions) if conditions else "true"
+        where_clause, query_params = self._full_text_where(
+            search, permission_params, inst_name_params, created, case_sensitive, permission_params_dict, legacy=True
+        )
 
         query = f"MATCH (n:{INSTANCE}) WHERE {where_clause} RETURN n"
 

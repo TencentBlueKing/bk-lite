@@ -3505,61 +3505,44 @@ def delete_instance_association_for_llm(params):
     return delete_instance_association(_llm_require_association_endpoints_operate(params))
 
 
-@nats_client.register
-@_accept_legacy_rpc_kwargs
-def fulltext_search(params):
+def _fulltext_options(params, *, by_model=False):
     params = params or {}
     search = str(params.get("search") or "").strip()
     if not search:
         raise ValueError("search is required")
+    if by_model and not params.get("model_id"):
+        raise ValueError("model_id is required")
+
     _user_info, permission_map, user = _llm_require_permission_context(params)
-    result = InstanceManage.fulltext_search(
-        search=search,
-        permission_map=permission_map,
-        creator=getattr(user, "username", "") or "",
-        case_sensitive=bool(params.get("case_sensitive")),
-    )
+    options = {"search": search, "permission_map": permission_map}
+    if by_model:
+        options.update(
+            model_id=params["model_id"],
+            page=max(int(params.get("page") or 1), 1),
+            page_size=min(max(int(params.get("page_size") or 10), 1), 100),
+        )
+    options["creator"] = getattr(user, "username", "") or ""
+    options["case_sensitive"] = bool(params.get("case_sensitive"))
+    return options
+
+
+@nats_client.register
+@_accept_legacy_rpc_kwargs
+def fulltext_search(params):
+    result = InstanceManage.fulltext_search(**_fulltext_options(params))
     return [_serialize_instance_for_transport(item) for item in result]
 
 
 @nats_client.register
 @_accept_legacy_rpc_kwargs
 def fulltext_search_stats(params):
-    params = params or {}
-    search = str(params.get("search") or "").strip()
-    if not search:
-        raise ValueError("search is required")
-    _user_info, permission_map, user = _llm_require_permission_context(params)
-    return InstanceManage.fulltext_search_stats(
-        search=search,
-        permission_map=permission_map,
-        creator=getattr(user, "username", "") or "",
-        case_sensitive=bool(params.get("case_sensitive")),
-    )
+    return InstanceManage.fulltext_search_stats(**_fulltext_options(params))
 
 
 @nats_client.register
 @_accept_legacy_rpc_kwargs
 def fulltext_search_by_model(params):
-    params = params or {}
-    search = str(params.get("search") or "").strip()
-    model_id = params.get("model_id")
-    if not search:
-        raise ValueError("search is required")
-    if not model_id:
-        raise ValueError("model_id is required")
-    _user_info, permission_map, user = _llm_require_permission_context(params)
-    page = max(int(params.get("page") or 1), 1)
-    page_size = min(max(int(params.get("page_size") or 10), 1), 100)
-    result = InstanceManage.fulltext_search_by_model(
-        search=search,
-        model_id=model_id,
-        permission_map=permission_map,
-        creator=getattr(user, "username", "") or "",
-        page=page,
-        page_size=page_size,
-        case_sensitive=bool(params.get("case_sensitive")),
-    )
+    result = InstanceManage.fulltext_search_by_model(**_fulltext_options(params, by_model=True))
     result = dict(result or {})
     result["data"] = [_serialize_instance_for_transport(item) for item in result.get("data") or []]
     return result
