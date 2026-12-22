@@ -108,6 +108,40 @@ def _okf_zip(title, body="正文。"):
     )
 
 
+def _queue_page_import(knowledge_base, title):
+    content = _okf_zip(title)
+    preflight = preflight_markdown_import(
+        knowledge_base,
+        content,
+        filename="okf.zip",
+        actor="admin",
+        options={**OKF_OPTIONS, "create_directories_from_folders": False},
+    )
+    payload, dispatch = enqueue_markdown_import(knowledge_base, preflight["token"], content, filename="okf.zip", actor="admin")
+    return content, preflight, payload, dispatch
+
+
+@pytest.mark.parametrize("create_folders,expected_status", [(False, "consumed"), (True, "active")])
+def test_failure_rolls_back_preflight_only_when_creating_folders(wiki_factory, monkeypatch, create_folders, expected_status):
+    knowledge_base = _ready_kb(wiki_factory)
+    content = _okf_zip("激活失败")
+    preflight = preflight_markdown_import(
+        knowledge_base,
+        content,
+        filename="okf.zip",
+        options={**OKF_OPTIONS, "create_directories_from_folders": create_folders},
+    )
+
+    def fail_generation(*args, **kwargs):
+        raise RuntimeError("stop before activation")
+
+    monkeypatch.setattr("apps.opspilot.services.wiki.markdown_import_governance_service._execute_generation_import", fail_generation)
+    with pytest.raises(RuntimeError, match="stop before activation"):
+        execute_markdown_import(knowledge_base, preflight["token"], content, filename="okf.zip")
+    assert WikiImportPreflight.objects.get(knowledge_base=knowledge_base).status == expected_status
+    assert not KnowledgePage.objects.filter(knowledge_base=knowledge_base).exists()
+
+
 def test_enqueue_markdown_import_does_not_write_pages(wiki_factory, import_storage):
     knowledge_base = _ready_kb(wiki_factory)
     content = _okf_zip("异步导入")
@@ -332,20 +366,7 @@ def test_enqueue_rejects_when_rebuild_is_running(wiki_factory, import_storage):
 
 def test_enqueue_redelivers_when_delay_never_happened(wiki_factory, import_storage):
     knowledge_base = _ready_kb(wiki_factory)
-    content = "# 未投递\n\n正文。".encode("utf-8")
-    preflight = preflight_markdown_import(
-        knowledge_base,
-        content,
-        filename="undelayed.md",
-        actor="admin",
-    )
-    payload, dispatch = enqueue_markdown_import(
-        knowledge_base,
-        preflight["token"],
-        content,
-        filename="undelayed.md",
-        actor="admin",
-    )
+    content, preflight, payload, dispatch = _queue_page_import(knowledge_base, "未投递")
     build = BuildRecord.objects.get(pk=payload["build_record_id"])
     assert not (build.inputs or {}).get("celery_task_id")
 
@@ -353,7 +374,7 @@ def test_enqueue_redelivers_when_delay_never_happened(wiki_factory, import_stora
         knowledge_base,
         preflight["token"],
         content,
-        filename="undelayed.md",
+        filename="okf.zip",
         actor="admin",
     )
     assert again["build_record_id"] == payload["build_record_id"]
@@ -367,27 +388,14 @@ def test_enqueue_redelivers_when_delay_never_happened(wiki_factory, import_stora
 
 def test_enqueue_does_not_redeliver_recorded_celery_task_id(wiki_factory, import_storage):
     knowledge_base = _ready_kb(wiki_factory)
-    content = "# 已投递\n\n正文。".encode("utf-8")
-    preflight = preflight_markdown_import(
-        knowledge_base,
-        content,
-        filename="recorded.md",
-        actor="admin",
-    )
-    payload, first_dispatch = enqueue_markdown_import(
-        knowledge_base,
-        preflight["token"],
-        content,
-        filename="recorded.md",
-        actor="admin",
-    )
+    content, preflight, payload, first_dispatch = _queue_page_import(knowledge_base, "已投递")
     assert persist_markdown_import_celery_task_id(payload["build_record_id"], first_dispatch["celery_task_id"])
 
     again, again_dispatch = enqueue_markdown_import(
         knowledge_base,
         preflight["token"],
         content,
-        filename="recorded.md",
+        filename="okf.zip",
         actor="admin",
     )
     assert again["build_record_id"] == payload["build_record_id"]
@@ -464,20 +472,7 @@ def test_execute_task_skips_stale_celery_identity(wiki_factory, import_storage):
     from apps.opspilot.tasks.wiki import wiki_execute_markdown_import_task
 
     knowledge_base = _ready_kb(wiki_factory)
-    content = "# 过期工人\n\n正文。".encode("utf-8")
-    preflight = preflight_markdown_import(
-        knowledge_base,
-        content,
-        filename="stale-worker.md",
-        actor="admin",
-    )
-    payload, _dispatch = enqueue_markdown_import(
-        knowledge_base,
-        preflight["token"],
-        content,
-        filename="stale-worker.md",
-        actor="admin",
-    )
+    _content, _preflight, payload, _dispatch = _queue_page_import(knowledge_base, "过期工人")
     build = BuildRecord.objects.get(pk=payload["build_record_id"])
     inputs = dict(build.inputs or {})
     inputs["celery_task_id"] = "owner-task"
@@ -543,20 +538,7 @@ def test_reclaim_closes_recorded_id_after_stale_timeout(wiki_factory):
 
 def test_enqueue_retries_after_recorded_id_goes_stale(wiki_factory, import_storage):
     knowledge_base = _ready_kb(wiki_factory)
-    content = "# 超时重投\n\n正文。".encode("utf-8")
-    preflight = preflight_markdown_import(
-        knowledge_base,
-        content,
-        filename="aged.md",
-        actor="admin",
-    )
-    payload, first_dispatch = enqueue_markdown_import(
-        knowledge_base,
-        preflight["token"],
-        content,
-        filename="aged.md",
-        actor="admin",
-    )
+    content, preflight, payload, first_dispatch = _queue_page_import(knowledge_base, "超时重投")
     assert persist_markdown_import_celery_task_id(payload["build_record_id"], first_dispatch["celery_task_id"])
     stale = BuildRecord.objects.get(pk=payload["build_record_id"])
     _age_markdown_import_build(stale)
@@ -565,7 +547,7 @@ def test_enqueue_retries_after_recorded_id_goes_stale(wiki_factory, import_stora
         knowledge_base,
         preflight["token"],
         content,
-        filename="aged.md",
+        filename="okf.zip",
         actor="admin",
     )
     stale.refresh_from_db()
@@ -634,20 +616,7 @@ def test_claimed_worker_ttl_reclaim_does_not_activate_or_write_preflight(wiki_fa
 
     knowledge_base = _ready_kb(wiki_factory)
     bootstrap_generation_id = knowledge_base.active_generation_id
-    content = "# 超时回收不得激活\n\n正文。".encode("utf-8")
-    preflight = preflight_markdown_import(
-        knowledge_base,
-        content,
-        filename="ttl-fence.md",
-        actor="admin",
-    )
-    payload, dispatch = enqueue_markdown_import(
-        knowledge_base,
-        preflight["token"],
-        content,
-        filename="ttl-fence.md",
-        actor="admin",
-    )
+    _content, _preflight, payload, dispatch = _queue_page_import(knowledge_base, "超时回收不得激活")
     assert persist_markdown_import_celery_task_id(payload["build_record_id"], dispatch["celery_task_id"])
 
     def reclaim_then_finalize(*args, **kwargs):
@@ -695,20 +664,7 @@ def test_fenced_worker_does_not_delete_restaged_archive(wiki_factory, import_sto
     from apps.opspilot.tasks.wiki import wiki_execute_markdown_import_task
 
     knowledge_base = _ready_kb(wiki_factory)
-    content = "# 回收后重投不得删归档\n\n正文。".encode("utf-8")
-    preflight = preflight_markdown_import(
-        knowledge_base,
-        content,
-        filename="ttl-keep-staging.md",
-        actor="admin",
-    )
-    payload, dispatch = enqueue_markdown_import(
-        knowledge_base,
-        preflight["token"],
-        content,
-        filename="ttl-keep-staging.md",
-        actor="admin",
-    )
+    content, preflight, payload, dispatch = _queue_page_import(knowledge_base, "回收后重投不得删归档")
     assert persist_markdown_import_celery_task_id(payload["build_record_id"], dispatch["celery_task_id"])
     locator = dispatch["archive_locator"]
 
@@ -722,7 +678,7 @@ def test_fenced_worker_does_not_delete_restaged_archive(wiki_factory, import_sto
             knowledge_base,
             preflight["token"],
             content,
-            filename="ttl-keep-staging.md",
+            filename="okf.zip",
             actor="admin",
         )
         assert again_dispatch is not None
@@ -767,20 +723,7 @@ def test_reclaim_then_old_worker_skips(wiki_factory, import_storage):
     from apps.opspilot.tasks.wiki import wiki_execute_markdown_import_task
 
     knowledge_base = _ready_kb(wiki_factory)
-    content = "# 回收工人\n\n正文。".encode("utf-8")
-    preflight = preflight_markdown_import(
-        knowledge_base,
-        content,
-        filename="reclaim-worker.md",
-        actor="admin",
-    )
-    payload, dispatch = enqueue_markdown_import(
-        knowledge_base,
-        preflight["token"],
-        content,
-        filename="reclaim-worker.md",
-        actor="admin",
-    )
+    _content, _preflight, payload, dispatch = _queue_page_import(knowledge_base, "回收工人")
     build = BuildRecord.objects.get(pk=payload["build_record_id"])
     assert not (build.inputs or {}).get("celery_task_id")
 
@@ -860,20 +803,7 @@ def test_execute_task_skips_failed_build(wiki_factory, import_storage):
     from apps.opspilot.tasks.wiki import wiki_execute_markdown_import_task
 
     knowledge_base = _ready_kb(wiki_factory)
-    content = "# 失败不可复活\n\n正文。".encode("utf-8")
-    preflight = preflight_markdown_import(
-        knowledge_base,
-        content,
-        filename="failed-bind.md",
-        actor="admin",
-    )
-    payload, dispatch = enqueue_markdown_import(
-        knowledge_base,
-        preflight["token"],
-        content,
-        filename="failed-bind.md",
-        actor="admin",
-    )
+    _content, _preflight, payload, dispatch = _queue_page_import(knowledge_base, "失败不可复活")
     build = BuildRecord.objects.get(pk=payload["build_record_id"])
     build.status = "failed"
     build.stage = "failed"

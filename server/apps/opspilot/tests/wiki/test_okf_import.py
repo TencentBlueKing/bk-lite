@@ -262,7 +262,7 @@ def test_plan_okf_images_rewrites_and_dedupes_then_reports_missing():
     rewritten, stats, uploads, missing = plan_okf_images(docs, knowledge_base_id=7, read_member=read_member)
     assert not missing
     assert stats == {"count": 1, "bytes": len(PNG_BYTES), "pages": 2, "html_unchecked": 1}
-    assert uploads == [{"locator": locator, "relative": "assets/x.png", "content_type": "image/png"}]
+    assert uploads == [{"locator": locator, "relative": "assets/x.png", "content_type": "image/png", "bytes": len(PNG_BYTES)}]
     assert f"![a]({locator})" in rewritten[0]["body"]
     assert f"![same]({locator})" in rewritten[1]["body"]
 

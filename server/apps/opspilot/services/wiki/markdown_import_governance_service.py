@@ -10,6 +10,7 @@ import stat
 import unicodedata
 import uuid
 import zipfile
+from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
@@ -406,14 +407,7 @@ def _gc_okf_page_media(knowledge_base, released_locators):
             delete_media_locator(locator)
 
 
-def inspect_markdown_archive(content, filename="", import_format=""):  # noqa: C901
-    if not is_okf_import_format(import_format):
-        raise MarkdownImportGovernanceError(
-            "import_format_unsupported",
-            "批量知识导入仅支持 OKF",
-            status_code=400,
-            details={"import_format": str(import_format or "")},
-        )
+def _archive_bytes(content):
     if not isinstance(content, (bytes, bytearray)):
         raise MarkdownImportGovernanceError("archive_content_invalid", "导入内容必须为 bytes")
     content = bytes(content)
@@ -429,6 +423,18 @@ def inspect_markdown_archive(content, filename="", import_format=""):  # noqa: C
             f"ZIP 超过大小限制（上限 {MAX_ARCHIVE_BYTES // (1024 * 1024)}MB）",
             details={"max_bytes": MAX_ARCHIVE_BYTES, "actual_bytes": len(content)},
         )
+    return content
+
+
+def inspect_markdown_archive(content, filename="", import_format=""):  # noqa: C901
+    if not is_okf_import_format(import_format):
+        raise MarkdownImportGovernanceError(
+            "import_format_unsupported",
+            "批量知识导入仅支持 OKF",
+            status_code=400,
+            details={"import_format": str(import_format or "")},
+        )
+    content = _archive_bytes(content)
     archive_sha256 = hashlib.sha256(content).hexdigest()
     suffix = PurePosixPath(filename or "").suffix.casefold()
     if suffix != ".zip":
@@ -525,9 +531,11 @@ def _reject_structure_restore(options):
         )
 
 
-def _drop_retired_import_options(options):
+def _import_options(options, filename):
     cleaned = dict(options or {})
     cleaned.pop("path_mappings", None)
+    if filename and not cleaned.get("filename"):
+        cleaned["filename"] = filename
     return cleaned
 
 
@@ -1011,34 +1019,54 @@ def _fingerprint(value):
     return hashlib.sha256(payload).hexdigest()
 
 
-@transaction.atomic
-def preflight_markdown_import(knowledge_base, content, *, filename="", actor="", options=None):
-    options = _drop_retired_import_options(options)
-    if filename and not options.get("filename"):
-        options["filename"] = filename
-    inspected = inspect_markdown_archive(content, filename, import_format=options.get("import_format"))
-    knowledge_base = WikiKnowledgeBase.objects.select_for_update().get(pk=knowledge_base.pk)
+def _token_hash(token):
+    return hashlib.sha256(str(token or "").encode("utf-8")).hexdigest()
+
+
+def _prepare_import_preview(knowledge_base, inspected, content, options):
     inspected = _ensure_okf_prepared(knowledge_base, inspected)
     inspected = _attach_okf_images(knowledge_base, inspected, content)
-    preview = build_import_preview(knowledge_base, inspected, options=options)
-    token = secrets.token_urlsafe(32)
+    return inspected, build_import_preview(knowledge_base, inspected, options=options)
+
+
+def _store_import_preflight(knowledge_base, token, *, actor, filename, options, archive_sha256, archive_kind, preview=None):
+    """Direct imports defer inspection to the worker and have no preview fingerprint."""
     WikiImportPreflight.objects.create(
         knowledge_base=knowledge_base,
-        token_hash=hashlib.sha256(token.encode("utf-8")).hexdigest(),
+        token_hash=_token_hash(token),
         actor=str(actor or "")[:150],
-        archive_sha256=inspected.archive_sha256,
+        archive_sha256=archive_sha256,
         filename=PurePosixPath(filename or "import").name[:255],
-        archive_kind=inspected.archive_kind,
+        archive_kind=archive_kind,
         base_generation=knowledge_base.active_generation,
         structure_revision=knowledge_base.active_structure_revision,
         structure_version=getattr(knowledge_base.active_structure_revision, "revision_no", None),
         classification_root_id=options.get("classification_root_id") or None,
         options=options,
-        preview=preview,
-        preview_fingerprint=_fingerprint(preview),
+        preview=preview if preview is not None else {},
+        preview_fingerprint=_fingerprint(preview) if preview is not None else "",
         expires_at=timezone.now() + timedelta(minutes=TOKEN_TTL_MINUTES),
         created_by=str(actor or "")[:32],
         updated_by=str(actor or "")[:32],
+    )
+
+
+@transaction.atomic
+def preflight_markdown_import(knowledge_base, content, *, filename="", actor="", options=None):
+    options = _import_options(options, filename)
+    inspected = inspect_markdown_archive(content, filename, import_format=options.get("import_format"))
+    knowledge_base = WikiKnowledgeBase.objects.select_for_update().get(pk=knowledge_base.pk)
+    inspected, preview = _prepare_import_preview(knowledge_base, inspected, content, options)
+    token = secrets.token_urlsafe(32)
+    _store_import_preflight(
+        knowledge_base,
+        token,
+        actor=actor,
+        filename=filename,
+        options=options,
+        archive_sha256=inspected.archive_sha256,
+        archive_kind=inspected.archive_kind,
+        preview=preview,
     )
     return {
         "token": token,
@@ -1518,23 +1546,31 @@ def _maybe_run_markdown_import_search_enrichment(knowledge_base, result, *, defe
     return result
 
 
+def _check_preflight_owner(record, knowledge_base):
+    if record is None or record.knowledge_base_id != knowledge_base.pk:
+        raise MarkdownImportGovernanceError("preflight_token_invalid", "导入预检 token 无效", status_code=409)
+
+
+def _check_import_binding(record, actor, archive_sha256):
+    if record.actor != str(actor or "")[:150] or record.archive_sha256 != archive_sha256:
+        raise MarkdownImportGovernanceError("preflight_binding_mismatch", "导入归档或操作者与预检不一致", status_code=409)
+
+
 def _claim_preflight(knowledge_base, token, inspected, actor, preview, *, preflight_id=None):
     """Consume a one-shot preflight. Consumed is fail-and-rerequest, not same-id resume."""
-    token_hash = hashlib.sha256(str(token or "").encode("utf-8")).hexdigest()
+    token_hash = _token_hash(token)
     with transaction.atomic():
         current = WikiKnowledgeBase.objects.select_for_update().get(pk=knowledge_base.pk)
         if preflight_id:
             record = WikiImportPreflight.objects.select_for_update().filter(pk=preflight_id, knowledge_base=current).first()
         else:
             record = WikiImportPreflight.objects.select_for_update().filter(token_hash=token_hash).first()
-        if record is None or record.knowledge_base_id != knowledge_base.pk:
-            raise MarkdownImportGovernanceError("preflight_token_invalid", "导入预检 token 无效", status_code=409)
+        _check_preflight_owner(record, knowledge_base)
         if record.status != "active":
             raise MarkdownImportGovernanceError("preflight_token_consumed", "导入预检 token 已使用", status_code=409)
         if record.expires_at <= timezone.now():
             raise MarkdownImportGovernanceError("preflight_token_expired", "导入预检 token 已过期", status_code=409)
-        if record.actor != str(actor or "")[:150] or record.archive_sha256 != inspected.archive_sha256:
-            raise MarkdownImportGovernanceError("preflight_binding_mismatch", "导入归档或操作者与预检不一致", status_code=409)
+        _check_import_binding(record, actor, inspected.archive_sha256)
         if (
             current.active_generation_id != record.base_generation_id
             or current.active_structure_revision_id != record.structure_revision_id
@@ -1779,17 +1815,6 @@ def _accepted_import_payload(build):
     }
 
 
-def _token_hash(token):
-    return hashlib.sha256(str(token or "").encode("utf-8")).hexdigest()
-
-
-def _validate_preflight_for_enqueue(record, knowledge_base, *, actor, archive_sha256):
-    if record is None or record.knowledge_base_id != knowledge_base.pk:
-        raise MarkdownImportGovernanceError("preflight_token_invalid", "导入预检 token 无效", status_code=409)
-    if record.actor != str(actor or "")[:150] or record.archive_sha256 != archive_sha256:
-        raise MarkdownImportGovernanceError("preflight_binding_mismatch", "导入归档或操作者与预检不一致", status_code=409)
-
-
 def accept_markdown_import(
     knowledge_base,
     content,
@@ -1799,47 +1824,22 @@ def accept_markdown_import(
     options=None,
 ):
     """Queue one import. The worker inspects the archive once; the API does not build a preview."""
-    options = _drop_retired_import_options(options)
-    if filename and not options.get("filename"):
-        options["filename"] = filename
-    if not isinstance(content, (bytes, bytearray)):
-        raise MarkdownImportGovernanceError("archive_content_invalid", "导入内容必须为 bytes")
-    content = bytes(content)
-    if not content:
-        raise MarkdownImportGovernanceError(
-            "archive_empty",
-            "导入归档为空",
-            details={"max_bytes": MAX_ARCHIVE_BYTES, "actual_bytes": 0},
-        )
-    if len(content) > MAX_ARCHIVE_BYTES:
-        raise MarkdownImportGovernanceError(
-            "archive_size_exceeded",
-            f"ZIP 超过大小限制（上限 {MAX_ARCHIVE_BYTES // (1024 * 1024)}MB）",
-            details={"max_bytes": MAX_ARCHIVE_BYTES, "actual_bytes": len(content)},
-        )
+    options = _import_options(options, filename)
+    content = _archive_bytes(content)
     archive_sha256 = hashlib.sha256(content).hexdigest()
     token = secrets.token_urlsafe(32)
     with transaction.atomic():
         current = WikiKnowledgeBase.objects.select_for_update().get(pk=knowledge_base.pk)
-        WikiImportPreflight.objects.create(
-            knowledge_base=current,
-            token_hash=_token_hash(token),
-            actor=str(actor or "")[:150],
-            archive_sha256=archive_sha256,
-            filename=PurePosixPath(filename or "import").name[:255],
-            archive_kind="okf" if options.get("import_format") == "okf" else "markdown",
-            base_generation=current.active_generation,
-            structure_revision=current.active_structure_revision,
-            structure_version=getattr(current.active_structure_revision, "revision_no", None),
-            classification_root_id=options.get("classification_root_id") or None,
+        _store_import_preflight(
+            current,
+            token,
+            actor=actor,
+            filename=filename,
             options=options,
-            preview={},
-            preview_fingerprint="",
-            expires_at=timezone.now() + timedelta(minutes=TOKEN_TTL_MINUTES),
-            created_by=str(actor or "")[:32],
-            updated_by=str(actor or "")[:32],
+            archive_sha256=archive_sha256,
+            archive_kind="okf" if options.get("import_format") == "okf" else "markdown",
         )
-    return enqueue_markdown_import(knowledge_base, token, content, filename=filename, actor=actor)
+    return _enqueue_validated_archive(knowledge_base, _token_hash(token), content, archive_sha256, filename=filename, actor=actor)
 
 
 def enqueue_markdown_import(
@@ -1850,25 +1850,16 @@ def enqueue_markdown_import(
     filename="",
     actor="",
 ):
-    if not isinstance(content, (bytes, bytearray)):
-        raise MarkdownImportGovernanceError("archive_content_invalid", "导入内容必须为 bytes")
-    content = bytes(content)
-    if not content:
-        raise MarkdownImportGovernanceError(
-            "archive_empty",
-            "导入归档为空",
-            details={"max_bytes": MAX_ARCHIVE_BYTES, "actual_bytes": 0},
-        )
-    if len(content) > MAX_ARCHIVE_BYTES:
-        raise MarkdownImportGovernanceError(
-            "archive_size_exceeded",
-            f"ZIP 超过大小限制（上限 {MAX_ARCHIVE_BYTES // (1024 * 1024)}MB）",
-            details={"max_bytes": MAX_ARCHIVE_BYTES, "actual_bytes": len(content)},
-        )
+    content = _archive_bytes(content)
     token_hash = _token_hash(token)
     archive_sha256 = hashlib.sha256(content).hexdigest()
+    return _enqueue_validated_archive(knowledge_base, token_hash, content, archive_sha256, filename=filename, actor=actor)
+
+
+def _enqueue_validated_archive(knowledge_base, token_hash, content, archive_sha256, *, filename, actor):
     probe = WikiImportPreflight.objects.filter(token_hash=token_hash, knowledge_base=knowledge_base).first()
-    _validate_preflight_for_enqueue(probe, knowledge_base, actor=actor, archive_sha256=archive_sha256)
+    _check_preflight_owner(probe, knowledge_base)
+    _check_import_binding(probe, actor, archive_sha256)
     replay = _preflight_execution_result(probe)
     if replay is not None:
         return dict(replay), None
@@ -1877,7 +1868,8 @@ def enqueue_markdown_import(
     with transaction.atomic():
         current = WikiKnowledgeBase.objects.select_for_update().get(pk=knowledge_base.pk)
         record = WikiImportPreflight.objects.select_for_update().filter(token_hash=token_hash).first()
-        _validate_preflight_for_enqueue(record, current, actor=actor, archive_sha256=archive_sha256)
+        _check_preflight_owner(record, current)
+        _check_import_binding(record, actor, archive_sha256)
         replay = _preflight_execution_result(record)
         if replay is not None:
             return dict(replay), None
@@ -1946,6 +1938,56 @@ def enqueue_markdown_import(
         return _accepted_import_payload(build), _markdown_import_dispatch(build)
 
 
+def _apply_import_folders(current, inspected, options, actor):
+    folder_plan = _folder_structure_plan(current, inspected, options)
+    structure_result = None
+    if folder_plan["new_directories"]:
+        try:
+            structure_result = save_structure(current, folder_plan["payload"], operator=actor)
+        except StructureServiceError as error:
+            raise MarkdownImportGovernanceError(
+                error.code,
+                str(error),
+                status_code=error.status_code,
+                retryable=error.retryable,
+                details=error.details,
+            ) from error
+
+    current = WikiKnowledgeBase.objects.select_related("active_structure_revision", "active_generation").get(pk=current.pk)
+    routed_options = dict(options or {})
+    routed_options["create_directories_from_folders"] = False
+
+    folder_report = []
+    created_by_ref = {item["client_ref"]: item for item in (structure_result or {}).get("client_ref_map", [])}
+    path_mappings = dict(routed_options.get("path_mappings") or {})
+    for folder, binding in folder_plan["directory_bindings"].items():
+        directory = binding
+        if binding["kind"] != "existing":
+            directory = created_by_ref.get(binding["client_ref"])
+            if directory is None:
+                raise MarkdownImportGovernanceError(
+                    "folder_directory_mapping_missing",
+                    "结构发布后缺少文件夹目录映射",
+                    details={
+                        "folder": folder,
+                        "client_ref": binding["client_ref"],
+                    },
+                )
+        path_mappings[folder] = directory["id"]
+        folder_report.append(
+            {
+                "folder_path": folder,
+                "directory_id": directory["id"],
+                "directory_key": directory["key"],
+                "created": binding["kind"] == "new",
+            }
+        )
+    routed_options["path_mappings"] = path_mappings
+
+    routed_preview = build_import_preview(current, inspected, options=routed_options)
+    return current, routed_preview, folder_report, structure_result
+
+
 def execute_markdown_import(
     knowledge_base,
     token,
@@ -1962,112 +2004,39 @@ def execute_markdown_import(
         probe = WikiImportPreflight.objects.filter(pk=preflight_id, knowledge_base=knowledge_base).first()
     else:
         probe = WikiImportPreflight.objects.filter(
-            token_hash=hashlib.sha256(str(token or "").encode("utf-8")).hexdigest(),
+            token_hash=_token_hash(token),
             knowledge_base=knowledge_base,
         ).first()
-    if probe is None:
-        raise MarkdownImportGovernanceError("preflight_token_invalid", "导入预检 token 无效", status_code=409)
+    _check_preflight_owner(probe, knowledge_base)
     inspected = inspect_markdown_archive(
         content,
         filename,
         import_format=(probe.options or {}).get("import_format"),
     )
-    if probe.actor != str(actor or "")[:150] or probe.archive_sha256 != inspected.archive_sha256:
-        raise MarkdownImportGovernanceError("preflight_binding_mismatch", "导入归档或操作者与预检不一致", status_code=409)
+    _check_import_binding(probe, actor, inspected.archive_sha256)
     replay = _preflight_execution_result(probe)
     if replay is not None:
         return replay
     current = WikiKnowledgeBase.objects.select_related("active_structure_revision", "active_generation").get(pk=knowledge_base.pk)
-    inspected = _ensure_okf_prepared(current, inspected)
-    inspected = _attach_okf_images(current, inspected, content)
-    preview = build_import_preview(current, inspected, options=probe.options)
-    if _create_folders_requested(probe.options):
-        with transaction.atomic():
-            record, current = _claim_preflight(
-                current,
-                token,
-                inspected,
-                actor,
-                preview,
-                preflight_id=probe.pk,
-            )
-            folder_plan = _folder_structure_plan(
-                current,
-                inspected,
-                record.options,
-            )
-            structure_result = None
-            if folder_plan["new_directories"]:
-                try:
-                    structure_result = save_structure(
-                        current,
-                        folder_plan["payload"],
-                        operator=actor,
-                    )
-                except StructureServiceError as error:
-                    raise MarkdownImportGovernanceError(
-                        error.code,
-                        str(error),
-                        status_code=error.status_code,
-                        retryable=error.retryable,
-                        details=error.details,
-                    ) from error
+    inspected, preview = _prepare_import_preview(current, inspected, content, probe.options)
+    create_folders = _create_folders_requested(probe.options)
+    # Folder imports roll back the claim with the generation. A plain import consumes the claim even on failure.
+    with transaction.atomic() if create_folders else nullcontext():
+        record, current = _claim_preflight(current, token, inspected, actor, preview, preflight_id=probe.pk)
+        if create_folders:
+            current, preview, folder_report, structure_result = _apply_import_folders(current, inspected, record.options, actor)
 
-            current = WikiKnowledgeBase.objects.select_related(
-                "active_structure_revision",
-                "active_generation",
-            ).get(pk=current.pk)
-            routed_options = dict(record.options or {})
-            routed_options["create_directories_from_folders"] = False
-
-            folder_report = []
-            created_by_ref = {
-                item["client_ref"]: item for item in (structure_result.get("client_ref_map", []) if structure_result is not None else [])
-            }
-            path_mappings = dict(routed_options.get("path_mappings") or {})
-            for folder, binding in folder_plan["directory_bindings"].items():
-                if binding["kind"] == "existing":
-                    directory_id = binding["id"]
-                    directory_key = binding["key"]
-                else:
-                    created = created_by_ref.get(binding["client_ref"])
-                    if created is None:
-                        raise MarkdownImportGovernanceError(
-                            "folder_directory_mapping_missing",
-                            "结构发布后缺少文件夹目录映射",
-                            details={
-                                "folder": folder,
-                                "client_ref": binding["client_ref"],
-                            },
-                        )
-                    directory_id = created["id"]
-                    directory_key = created["key"]
-                path_mappings[folder] = directory_id
-                folder_report.append(
-                    {
-                        "folder_path": folder,
-                        "directory_id": directory_id,
-                        "directory_key": directory_key,
-                        "created": binding["kind"] == "new",
-                    }
-                )
-            routed_options["path_mappings"] = path_mappings
-
-            routed_preview = build_import_preview(
-                current,
-                inspected,
-                options=routed_options,
-            )
-            result = _execute_generation_import(
-                current,
-                inspected,
-                routed_preview,
-                operator=actor,
-                preflight_record_id=record.pk,
-                completion_build_record_id=completion_build_record_id,
-                existing_build_record_id=existing_build_record_id,
-                archive_content=content,
-            )
+        result = _execute_generation_import(
+            current,
+            inspected,
+            preview,
+            operator=actor,
+            preflight_record_id=record.pk,
+            completion_build_record_id=completion_build_record_id,
+            existing_build_record_id=existing_build_record_id,
+            archive_content=content,
+        )
+        if create_folders:
             result["folder_structure"] = {
                 "created_directory_count": sum(item["created"] for item in folder_report),
                 "directories": folder_report,
@@ -2075,30 +2044,6 @@ def execute_markdown_import(
                 "governance_generation": (structure_result["active_generation"] if structure_result is not None else None),
             }
             _store_preflight_execution_result(record.pk, result)
-        return _maybe_run_markdown_import_search_enrichment(
-            current,
-            result,
-            deferred=defer_search_enrichment,
-        )
-
-    _record, current = _claim_preflight(
-        current,
-        token,
-        inspected,
-        actor,
-        preview,
-        preflight_id=probe.pk,
-    )
-    result = _execute_generation_import(
-        current,
-        inspected,
-        preview,
-        operator=actor,
-        preflight_record_id=_record.pk,
-        completion_build_record_id=completion_build_record_id,
-        existing_build_record_id=existing_build_record_id,
-        archive_content=content,
-    )
     return _maybe_run_markdown_import_search_enrichment(
         current,
         result,
