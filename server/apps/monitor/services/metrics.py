@@ -38,7 +38,7 @@ class Metrics:
         r"^\s*(?:topk|bottomk|limitk)\s*\(\s*(?P<limit>\d+)\s*,",
         re.IGNORECASE,
     )
-    MAX_GAP_DETECTION_POINTS = 50000
+    MAX_GAP_DETECTION_POINTS = 30000
     CARD_QUERY_MAX_SERIES = 200
     CARD_QUERY_MAX_POINTS = 100000
     # 查询本身已带 topk/bottomk/limitk 时的兜底硬上限；超过则截断而非拒绝。
