@@ -4,6 +4,7 @@ import json
 import re
 from datetime import datetime, timezone
 
+from django.apps import apps
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone as django_timezone
@@ -14,8 +15,6 @@ from apps.core.utils.time_util import parse_rfc3339_utc
 from apps.log.constants.victoriametrics import VictoriaLogsConstants
 from apps.log.models.syslog_source_device import SYSLOG_SOURCE_DEVICE_ACTIVE_WINDOW, SYSLOG_SOURCE_DEVICE_DISCOVER_WINDOW, SyslogSourceDevice
 from apps.log.utils.query_log import VictoriaMetricsAPI
-from apps.node_mgmt.constants.language import LanguageConstants
-from apps.node_mgmt.models.cloud_region import CloudRegion
 
 DISCOVER_STARTED = "event=syslog_source_device_discover_started"
 DISCOVER_FINISHED = "event=syslog_source_device_discover_finished region_count=%s written_rows=%s truncated_regions=%s"
@@ -55,10 +54,22 @@ def syslog_source_device_status(last_seen: datetime, now: datetime) -> str:
     return "silent"
 
 
+def _cloud_regions():
+    if not apps.is_installed("apps.node_mgmt"):
+        return None
+    from apps.node_mgmt.models.cloud_region import CloudRegion
+
+    return CloudRegion.objects
+
+
 def discover_syslog_source_devices(*, now=None) -> dict:
     now = now or django_timezone.now()
     logger.info(DISCOVER_STARTED)
-    regions = list(CloudRegion.objects.order_by("id").values_list("id", flat=True))
+    cloud_regions = _cloud_regions()
+    if cloud_regions is None:
+        logger.warning("event=syslog_source_device_discover_skipped reason=%s", "node_mgmt_not_installed")
+        return _discover_result(0, 0, 0, failed=True)
+    regions = list(cloud_regions.order_by("id").values_list("id", flat=True))
     written_rows = 0
     truncated_regions = 0
     skipped_rows = 0
@@ -122,8 +133,11 @@ def list_syslog_source_devices(
     source_ip = (source_ip or "").strip()
     hostname = (hostname or "").strip()
     keyword = (keyword or "").strip()
+    cloud_regions = _cloud_regions()
     if cloud_region_id:
-        named_ids = [str(region_id) for region_id in CloudRegion.objects.filter(name__icontains=cloud_region_id).values_list("id", flat=True)]
+        named_ids = []
+        if cloud_regions is not None:
+            named_ids = [str(region_id) for region_id in cloud_regions.filter(name__icontains=cloud_region_id).values_list("id", flat=True)]
         queryset = queryset.filter(Q(cloud_region_id__contains=cloud_region_id) | Q(cloud_region_id__in=named_ids))
     if source_ip:
         queryset = queryset.filter(source_ip__contains=source_ip)
@@ -140,7 +154,7 @@ def list_syslog_source_devices(
     total = queryset.count()
     start = (page - 1) * page_size
     rows = list(queryset[start : start + page_size])
-    names = _cloud_region_names([row.cloud_region_id for row in rows], locale)
+    names = _cloud_region_names(cloud_regions, [row.cloud_region_id for row in rows], locale)
     search_end = _to_millis(now)
     items = []
     for row in rows:
@@ -352,14 +366,18 @@ def _from_unix_number(value) -> datetime:
     return datetime.fromtimestamp(seconds, tz=timezone.utc)
 
 
-def _cloud_region_names(cloud_region_ids: list[str], locale: str = "") -> dict[str, str]:
+def _cloud_region_names(cloud_regions, cloud_region_ids: list[str], locale: str = "") -> dict[str, str]:
+    if cloud_regions is None:
+        return {}
+    from apps.node_mgmt.constants.language import LanguageConstants
+
     numeric_ids = []
     for cloud_region_id in cloud_region_ids:
         if cloud_region_id.isdigit() and len(cloud_region_id) <= 18:
             numeric_ids.append(int(cloud_region_id))
     stored_names = {}
     if numeric_ids:
-        found = CloudRegion.objects.filter(id__in=numeric_ids).values_list("id", "name")
+        found = cloud_regions.filter(id__in=numeric_ids).values_list("id", "name")
         stored_names = {str(region_id): name for region_id, name in found}
     loader = LanguageLoader(app=LanguageConstants.APP, default_lang=locale or "en")
     names = {}
