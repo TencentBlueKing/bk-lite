@@ -113,6 +113,7 @@ import {
   buildWidgetDraftConfig,
   buildWidgetSubmitConfig,
   type WidgetConfigFormValues,
+  type WidgetSubmitError,
 } from './widgetConfig/utils/submitConfig';
 import {
   availableConfigSections,
@@ -167,6 +168,32 @@ import {
   migrateParamItemsFromStringList,
   normalizeDatasourceItemParams,
 } from '@/app/ops-analysis/utils/stringParamMultipleMigrate';
+
+interface PreviewSnapshot {
+  config: WidgetConfig;
+  dataSource?: DatasourceItem;
+  filterDefinitions: UnifiedFilterDefinition[];
+  namespaceId?: number;
+  signature: string;
+  reloadVersion: number;
+}
+
+const SUBMIT_ERROR_MESSAGES: Record<WidgetSubmitError, string> = {
+  duplicateFieldKey: 'dashboard.duplicateFieldKey',
+  atLeastOneVisibleColumn: 'dashboard.atLeastOneVisibleColumn',
+  multipleComponentSwitchParams: 'dashboard.multipleComponentSwitchParams',
+  cardListTitleRequired: 'dashboard.cardListTitleRequired',
+  cardListLeadingFieldRequired: 'dashboard.cardListLeadingFieldRequired',
+  chartRoleFieldsRequired: 'dashboard.chartRoleFieldsRequired',
+  chartRoleFieldPairRequired: 'dashboard.chartRoleFieldPairRequired',
+  lineBarSeriesFieldConflict: 'dashboard.lineBarSeriesFieldConflict',
+  composedLineBarInvalid: 'dashboard.composedConfigInvalid',
+  relatedTopologyModelIdRequired: 'dashboard.relatedTopologyModelIdRequired',
+  relatedTopologyInstUuidRequired: 'dashboard.relatedTopologyInstUuidRequired',
+  applicationTopologyModelIdRequired: 'dashboard.applicationTopologyModelIdRequired',
+  applicationTopologyModelUnsupported: 'dashboard.applicationTopologyModelUnsupported',
+  applicationTopologyInstUuidRequired: 'dashboard.applicationTopologyInstUuidRequired',
+};
 
 interface PendingSectionScroll {
   section: ConfigSection | null;
@@ -313,29 +340,14 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
   const [editingInputConfigParam, setEditingInputConfigParam] = useState<ParamItem | null>(null);
   const [widgetParamOverrides, setWidgetParamOverrides] = useState<ParamItem[]>([]);
   const [previewOpen, setPreviewOpen] = useState(false);
-  const [previewSnapshotConfig, setPreviewSnapshotConfig] = useState<WidgetConfig | null>(null);
-  const [previewSnapshotDataSource, setPreviewSnapshotDataSource] = useState<
-    DatasourceItem | undefined
-  >(undefined);
-  const [previewSnapshotFilterDefinitions, setPreviewSnapshotFilterDefinitions] =
-    useState<UnifiedFilterDefinition[]>([]);
-  const [previewSnapshotNamespaceId, setPreviewSnapshotNamespaceId] = useState<
-    number | undefined
-  >(undefined);
-  const [previewDataFetchSignature, setPreviewDataFetchSignature] = useState<string | null>(null);
-  const [previewReloadVersion, setPreviewReloadVersion] = useState(0);
+  const [previewSnapshot, setPreviewSnapshot] = useState<PreviewSnapshot | null>(null);
   const [previewRawData, setPreviewRawData] = useState<unknown>(null);
   const [suppliedPreviewRawData, setSuppliedPreviewRawData] = useState<unknown>(undefined);
   const [suppliedPreviewVersion, setSuppliedPreviewVersion] = useState(0);
   const [previewLoading, setPreviewLoading] = useState(false);
   const clearPreviewState = () => {
     setPreviewOpen(false);
-    setPreviewSnapshotConfig(null);
-    setPreviewSnapshotDataSource(undefined);
-    setPreviewSnapshotFilterDefinitions([]);
-    setPreviewSnapshotNamespaceId(undefined);
-    setPreviewDataFetchSignature(null);
-    setPreviewReloadVersion(0);
+    setPreviewSnapshot(null);
     setPreviewRawData(null);
     setSuppliedPreviewRawData(undefined);
     setSuppliedPreviewVersion(0);
@@ -1407,28 +1419,19 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
     ],
   );
 
-  const buildCurrentDraftConfig = useCallback((persistReconcile = false): WidgetConfig | undefined => {
-    const values = hydrateWidgetFormValues(
-      form.getFieldsValue(true) as WidgetConfigFormValues,
-      { persistReconcile },
-    );
-    return buildWidgetDraftConfig({
-      values,
-      chartType,
-      showChartThemeMode,
-      showTableFilterFields,
-      selectedFields: singleValueConfig.selectedFields,
-      thresholdColors: singleValueConfig.thresholdColors,
-      filterBindings,
-      displayColumns: tableConfig.displayColumns,
-      filterFields: tableConfig.filterFields,
-      includeSingleStyle: showSingleValueStyle,
-    });
-  }, [
+  const widgetConfigInputs = useMemo(() => ({
+    chartType,
+    showChartThemeMode,
+    showTableFilterFields,
+    selectedFields: singleValueConfig.selectedFields,
+    thresholdColors: singleValueConfig.thresholdColors,
+    filterBindings,
+    displayColumns: tableConfig.displayColumns,
+    filterFields: tableConfig.filterFields,
+    includeSingleStyle: showSingleValueStyle,
+  }), [
     chartType,
     filterBindings,
-    form,
-    hydrateWidgetFormValues,
     showChartThemeMode,
     showSingleValueStyle,
     showTableFilterFields,
@@ -1437,6 +1440,14 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
     tableConfig.displayColumns,
     tableConfig.filterFields,
   ]);
+
+  const buildCurrentDraftConfig = useCallback((persistReconcile = false): WidgetConfig | undefined => {
+    const values = hydrateWidgetFormValues(
+      form.getFieldsValue(true) as WidgetConfigFormValues,
+      { persistReconcile },
+    );
+    return buildWidgetDraftConfig({ values, ...widgetConfigInputs });
+  }, [form, hydrateWidgetFormValues, widgetConfigInputs]);
 
   const liveDraft = useMemo(() => {
     return buildCurrentDraftConfig();
@@ -1463,13 +1474,11 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
     'new'
   }`;
 
-  const hasDataFetchChanged =
-    previewDataFetchSignature !== null &&
-    liveDataFetchSignature !== previewDataFetchSignature;
-  const previewStale = hasDataFetchChanged;
-  const effectivePreviewConfig = hasDataFetchChanged
-    ? previewSnapshotConfig
-    : liveDraft || previewSnapshotConfig;
+  const previewStale =
+    previewSnapshot !== null && liveDataFetchSignature !== previewSnapshot.signature;
+  const effectivePreviewConfig = previewStale
+    ? previewSnapshot.config
+    : liveDraft || previewSnapshot?.config || null;
   // 大屏编辑预览固定走仪表盘默认亮色，不跟 viewport 的 screen-dark / screen-light。
   // 去掉 chartThemeMode 后，图表渲染与仪表盘预览同一条亮色路径，且不会写进保存。
   const displayedPreviewConfig = useMemo(() => {
@@ -1489,15 +1498,9 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
   ]);
   // 取数签名变了时，配置、数据源、筛选定义必须一起冻住。
   // 只冻 config 会让渲染器用旧参数打新数据源（或反过来），触发「未声明参数」。
-  const previewRequestDataSource = hasDataFetchChanged
-    ? previewSnapshotDataSource
-    : effectiveDataSource;
-  const previewRequestFilterDefinitions = hasDataFetchChanged
-    ? previewSnapshotFilterDefinitions
-    : filterDefinitions;
-  const previewRequestNamespaceId = hasDataFetchChanged
-    ? previewSnapshotNamespaceId
-    : effectiveNamespaceId;
+  const previewRequest = previewStale
+    ? previewSnapshot
+    : { dataSource: effectiveDataSource, filterDefinitions, namespaceId: effectiveNamespaceId };
 
   const formDrawerWidth = isNetworkStatusTopology ? 760 : 680;
   const previewPaneWidth = 480;
@@ -1552,12 +1555,15 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
     }
     if (!validateQueryParams(draft)) return;
     setPreviewLoading(true);
-    setPreviewSnapshotConfig(draft);
-    setPreviewSnapshotDataSource(effectiveDataSource);
-    setPreviewSnapshotFilterDefinitions(filterDefinitions);
-    setPreviewSnapshotNamespaceId(effectiveNamespaceId);
-    setPreviewDataFetchSignature(buildDataFetchSignature(draft));
-    setPreviewReloadVersion((version) => version + 1);
+    const signature = buildDataFetchSignature(draft);
+    setPreviewSnapshot((previous) => ({
+      config: draft,
+      dataSource: effectiveDataSource,
+      filterDefinitions,
+      namespaceId: effectiveNamespaceId,
+      signature,
+      reloadVersion: (previous?.reloadVersion ?? 0) + 1,
+    }));
     setPreviewOpen(true);
   }, [
     buildCurrentDraftConfig,
@@ -1609,82 +1615,20 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
         tableConfig.setDisplayColumnsError('');
       }
 
-      const submitResult = buildWidgetSubmitConfig({
-        values,
-        chartType,
-        showChartThemeMode,
-        showTableFilterFields,
-        selectedFields: singleValueConfig.selectedFields,
-        thresholdColors: singleValueConfig.thresholdColors,
-        filterBindings,
-        displayColumns: tableConfig.displayColumns,
-        filterFields: tableConfig.filterFields,
-        includeSingleStyle: showSingleValueStyle,
-      });
+      const submitResult = buildWidgetSubmitConfig({ values, ...widgetConfigInputs });
 
       if (submitResult.error) {
         setManualDataError(true);
         revealConfigSection('data');
-        if (submitResult.error === 'duplicateFieldKey') {
-          message.error(t('dashboard.duplicateFieldKey'));
-          return;
-        }
+        const key = SUBMIT_ERROR_MESSAGES[submitResult.error] ?? 'common.saveFailed';
+        const text = t(key);
         if (submitResult.error === 'atLeastOneVisibleColumn') {
-          const columnMessage = t('dashboard.atLeastOneVisibleColumn');
-          tableConfig.setDisplayColumnsError(columnMessage);
-          message.error(columnMessage);
-          return;
+          tableConfig.setDisplayColumnsError(text);
         }
-        if (submitResult.error === 'multipleComponentSwitchParams') {
-          message.error(t('dashboard.multipleComponentSwitchParams'));
-          return;
-        }
-        if (submitResult.error === 'cardListTitleRequired') {
-          message.error(t('dashboard.cardListTitleRequired'));
-          return;
-        }
-        if (submitResult.error === 'cardListLeadingFieldRequired') {
-          message.error(t('dashboard.cardListLeadingFieldRequired'));
-          return;
-        }
-        if (submitResult.error === 'chartRoleFieldsRequired') {
-          message.error(t('dashboard.chartRoleFieldsRequired'));
-          return;
-        }
-        if (submitResult.error === 'chartRoleFieldPairRequired') {
-          message.error(t('dashboard.chartRoleFieldPairRequired'));
-          return;
-        }
-        if (submitResult.error === 'lineBarSeriesFieldConflict') {
-          message.error(t('dashboard.lineBarSeriesFieldConflict'));
-          return;
-        }
+        message.error(text);
         if (submitResult.error === 'composedLineBarInvalid') {
-          message.error(t('dashboard.composedConfigInvalid'));
           revealConfigSection('data');
-          return;
         }
-        if (submitResult.error === 'relatedTopologyModelIdRequired') {
-          message.error(t('dashboard.relatedTopologyModelIdRequired'));
-          return;
-        }
-        if (submitResult.error === 'relatedTopologyInstUuidRequired') {
-          message.error(t('dashboard.relatedTopologyInstUuidRequired'));
-          return;
-        }
-        if (submitResult.error === 'applicationTopologyModelIdRequired') {
-          message.error(t('dashboard.applicationTopologyModelIdRequired'));
-          return;
-        }
-        if (submitResult.error === 'applicationTopologyModelUnsupported') {
-          message.error(t('dashboard.applicationTopologyModelUnsupported'));
-          return;
-        }
-        if (submitResult.error === 'applicationTopologyInstUuidRequired') {
-          message.error(t('dashboard.applicationTopologyInstUuidRequired'));
-          return;
-        }
-        message.error(t('common.saveFailed'));
         return;
       }
 
@@ -1781,12 +1725,12 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
         previewed
         stale={previewStale}
         config={displayedPreviewConfig}
-        dataSource={previewRequestDataSource}
+        dataSource={previewRequest.dataSource}
         unifiedFilterValues={unifiedFilterValues}
-        filterDefinitions={previewRequestFilterDefinitions}
-        builtinNamespaceId={previewRequestNamespaceId}
+        filterDefinitions={previewRequest.filterDefinitions}
+        builtinNamespaceId={previewRequest.namespaceId}
         surface={surface}
-        reloadVersion={previewReloadVersion}
+        reloadVersion={previewSnapshot?.reloadVersion ?? 0}
         rawData={previewRawData}
         suppliedRawData={suppliedPreviewRawData}
         suppliedRawDataVersion={suppliedPreviewVersion}
