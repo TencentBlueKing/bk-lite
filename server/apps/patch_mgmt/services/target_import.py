@@ -1,15 +1,13 @@
 """补丁目标 Excel 导入：按行校验和落库，不走手动创建接口。"""
 
 import ipaddress
-from collections import defaultdict
 
 from django.db import transaction
 
 from apps.core.logger import patch_mgmt_logger as logger
 from apps.core.logger import safe_exception_info
 from apps.core.utils.module_scope import client_id_from_module
-from apps.core.utils.platform_scope import bypasses_write_guard, is_readonly_scope
-from apps.core.utils.viewset_utils import user_group_id_set
+from apps.core.utils.target_import_scope import TargetImportScope
 from apps.module_link.cloud_regions import cloud_region_ids_by_name
 from apps.patch_mgmt.constants import ConnectivityStatus, OSType, PatchTargetSource, SSHCredentialType, WinRMScheme
 from apps.patch_mgmt.models import PatchTarget
@@ -28,7 +26,6 @@ from apps.patch_mgmt.services.target_import_excel import (
     TargetImportFileError,
     load_target_import_rows,
 )
-from apps.system_mgmt.utils.group_utils import GroupUtils
 
 _APP = client_id_from_module("apps.patch_mgmt.views.patch_target")
 
@@ -51,78 +48,6 @@ def _positive_int(text: str):
         return None
     value = int(text)
     return value if value > 0 else None
-
-
-def _visible_organizations(user):
-    if getattr(user, "is_superuser", False) or bypasses_write_guard(user, _APP):
-        return list(GroupUtils.active_queryset().values("id", "name"))
-    named = []
-
-    def walk(nodes):
-        for node in nodes or []:
-            if not isinstance(node, dict):
-                continue
-            org_id = node.get("id")
-            try:
-                org_id = int(org_id)
-            except (TypeError, ValueError):
-                org_id = None
-            name = node.get("name")
-            if org_id and isinstance(name, str) and name.strip():
-                named.append({"id": org_id, "name": name.strip()})
-            walk(node.get("subGroups") or node.get("children") or [])
-
-    walk(getattr(user, "group_tree", None) or [])
-    if named:
-        active_ids = set(GroupUtils.active_queryset(id__in=[item["id"] for item in named]).values_list("id", flat=True))
-        return [item for item in named if item["id"] in active_ids]
-    fallback = []
-    bare_ids = []
-    for group in getattr(user, "group_list", None) or []:
-        if isinstance(group, dict):
-            org_id = group.get("id")
-            name = group.get("name")
-        else:
-            org_id, name = group, None
-        try:
-            org_id = int(org_id)
-        except (TypeError, ValueError):
-            continue
-        if isinstance(name, str) and name.strip():
-            fallback.append({"id": org_id, "name": name.strip()})
-        else:
-            bare_ids.append(org_id)
-    if bare_ids:
-        fallback.extend(GroupUtils.active_queryset(id__in=bare_ids).values("id", "name"))
-    return fallback
-
-
-def _organization_index(user):
-    grouped = defaultdict(list)
-    for item in _visible_organizations(user):
-        name = str(item.get("name") or "").strip()
-        if name:
-            grouped[name].append(item["id"])
-    return grouped
-
-
-def _writable_org_ids(user):
-    if bypasses_write_guard(user, _APP):
-        return None
-    if is_readonly_scope(user, _APP):
-        return set()
-    return user_group_id_set(user)
-
-
-def _can(user, permission: str) -> bool:
-    if bypasses_write_guard(user, _APP):
-        return True
-    if is_readonly_scope(user, _APP):
-        return False
-    permissions = getattr(user, "permission", None) or set()
-    if isinstance(permissions, dict):
-        permissions = permissions.get("patch", set())
-    return permission in permissions
 
 
 def _targets_for_id(target_id):
@@ -387,11 +312,12 @@ def import_target_workbook(upload, request, *, can_add: bool, can_edit: bool, as
     rows = load_target_import_rows(content)
 
     user = request.user
-    organizations = _organization_index(user)
-    writable_org_ids = _writable_org_ids(user)
+    scope = TargetImportScope(user, _APP)
+    organizations = scope.organization_index()
+    writable_org_ids = scope.writable_org_ids()
     regions = cloud_region_ids_by_name()
-    allow_add = can_add and _can(user, "patch_target-Add")
-    allow_edit = can_edit and _can(user, "patch_target-Edit")
+    allow_add = can_add and scope.can("patch_target-Add")
+    allow_edit = can_edit and scope.can("patch_target-Edit")
 
     created, updated, failed = [], [], []
     seen_ids = set()
