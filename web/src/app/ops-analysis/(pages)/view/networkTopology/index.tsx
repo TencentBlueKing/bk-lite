@@ -58,7 +58,11 @@ import {
   createNetworkTopologyRuntimeBatcher,
   type NetworkTopologyRuntimePending,
 } from './utils/runtimeUpdateBatcher';
+import { createMetricBatch } from './utils/metricRuntime';
 import {
+  metricRuntimeRequestId,
+  nodeRef,
+  runtimeMetricKey,
   buildLinkDetailPortRows,
   buildLinkInterfaceMetricRows,
   groupLinkMetricRowsByInterface,
@@ -249,19 +253,12 @@ const NetworkTopology = forwardRef<NetworkTopologyRef, NetworkTopologyProps>(
       abortOwnedSignal(draftMetricAbortRef);
       abortOwnedSignal(linkRuntimeAbortRef);
     }, []);
-    const takeRuntimeSignal = useCallback((external?: AbortSignal) => {
-      if (external) return external;
-      return replaceOwnedSignal(runtimeAbortRef);
-    }, []);
     useEffect(() => () => {
       abortOwnedSignal(runtimeAbortRef);
-      abortOwnedSignal(nodeMetricsAbortRef);
-      abortOwnedSignal(draftMetricAbortRef);
-      abortOwnedSignal(linkRuntimeAbortRef);
-    }, []);
+      abortEditReads();
+    }, [abortEditReads]);
     const runtimeRefreshPromiseRef = useRef<{
       canvasId: string;
-      silent: boolean;
       promise: Promise<void>;
     } | null>(null);
     const applyRuntimePending = useCallback((pending: NetworkTopologyRuntimePending) => {
@@ -293,14 +290,9 @@ const NetworkTopology = forwardRef<NetworkTopologyRef, NetworkTopologyProps>(
         }));
       }
     }, []);
-    const applyRuntimePendingRef = useRef(applyRuntimePending);
-    applyRuntimePendingRef.current = applyRuntimePending;
     const runtimeBatcher = useMemo(
-      () =>
-        createNetworkTopologyRuntimeBatcher({
-          apply: (pending) => applyRuntimePendingRef.current(pending),
-        }),
-      [],
+      () => createNetworkTopologyRuntimeBatcher({ apply: applyRuntimePending }),
+      [applyRuntimePending],
     );
     useEffect(() => () => runtimeBatcher.dispose(), [runtimeBatcher]);
     const [graph, setGraph] = useState<X6Graph | null>(null);
@@ -358,7 +350,7 @@ const NetworkTopology = forwardRef<NetworkTopologyRef, NetworkTopologyProps>(
       ): Promise<void> => {
         const runtimeCanvasId = String(id);
         const silent = options?.silent === true;
-        const signal = takeRuntimeSignal(options?.signal);
+        const signal = options?.signal ?? replaceOwnedSignal(runtimeAbortRef);
         const current = runtimeRefreshPromiseRef.current;
         if (silent && shouldSkipIntervalTick(current?.canvasId === runtimeCanvasId)) {
           return Promise.resolve();
@@ -371,69 +363,18 @@ const NetworkTopology = forwardRef<NetworkTopologyRef, NetworkTopologyProps>(
         const nodeTasks = runtimeConfig.nodes
           .filter((node) => node.metrics.length > 0)
           .map((node) => async () => {
-            const metrics = node.metrics;
-            const metricRequests = metrics.map((metric) => {
-              const requestId = buildMetricRuntimeRequestId(node.id, metric);
-              return {
-                request_id: requestId,
-                node_ref: nodeRef(node),
-                metric_ref: {
-                  metric_field: metric.metric_field,
-                  result_table_id: metric.result_table_id,
-                },
-                dimensions: metric.dimensions ?? {},
-                condition_filter: metric.condition_filter ?? [],
-                display_mode:
-                  metric.display_mode ??
-                  ((metric.condition_filter ?? []).length > 0 ||
-                  Object.keys(metric.dimensions ?? {}).length > 0
-                    ? 'dimension'
-                    : 'aggregate'),
-                aggregate_type: metric.aggregate_type ?? 'sum',
-              };
-            });
-            const loadingMetrics = metrics.map((metric, index) =>
-              toRuntimeMetric(
-                {
-                  request_id: metricRequests[index].request_id,
-                  status: 'loading',
-                  value: null,
-                },
-                metric,
-                metricRequests[index].request_id,
-              ),
-            );
+            const batch = createMetricBatch(node, node.metrics);
             if (isCurrent() && !silent) {
-              runtimeBatcher.pushMetrics(node.id, loadingMetrics);
+              runtimeBatcher.pushMetrics(node.id, batch.loading());
             }
             try {
-              const res = await api.getMetricValues(runtimeCanvasId, metricRequests, signal);
+              const res = await api.getMetricValues(runtimeCanvasId, batch.metricRequests, signal);
               if (!isCurrent() || signal.aborted) return;
-              const itemByRequestId = new Map(
-                (res.items ?? []).map((item) => [item.request_id, item]),
-              );
-              const runtimeMetrics = metrics.map((metric, index) => {
-                const requestId = metricRequests[index].request_id;
-                return toRuntimeMetric(itemByRequestId.get(requestId), metric, requestId);
-              });
-              runtimeBatcher.pushMetrics(node.id, runtimeMetrics);
+              runtimeBatcher.pushMetrics(node.id, batch.resolved(res.items));
             } catch (err) {
-              if (signal.aborted || isTransportCanceled(err) || !isCurrent()) return;
-              if (silent) {
-                return;
-              }
-              const errorMetrics = metrics.map((metric, index) =>
-                toRuntimeMetric(
-                  {
-                    request_id: metricRequests[index].request_id,
-                    status: 'error',
-                    error_message: err instanceof Error ? err.message : String(err),
-                  },
-                  metric,
-                  metricRequests[index].request_id,
-                ),
-              );
-              runtimeBatcher.pushMetrics(node.id, errorMetrics);
+              if (signal.aborted || isTransportCanceled(err) || !isCurrent() || silent) return;
+              const message = err instanceof Error ? err.message : String(err);
+              runtimeBatcher.pushMetrics(node.id, batch.failed(message));
             }
           });
 
@@ -468,47 +409,44 @@ const NetworkTopology = forwardRef<NetworkTopologyRef, NetworkTopologyProps>(
           });
         runtimeRefreshPromiseRef.current = {
           canvasId: runtimeCanvasId,
-          silent,
           promise: task,
         };
         return task;
       },
-      [api, runtimeBatcher, takeRuntimeSignal],
+      [api, runtimeBatcher],
     );
 
-    // 加载画布 view_sets(GET /config/ 由后端 network_topology_view 提供,
-    // 失败时降级到空画布,显示「加载画布失败」toast)。
+    // 查看、分享和回放共用画布生命周期，已有回放配置时只补查详情和运行态。
     useEffect(() => {
-      if (!canvasId) {
-        abortOwnedSignal(runtimeAbortRef);
-        abortEditReads();
+      const clearOverrides = () => {
+        setRuntimeMetricOverrides({});
+        setRuntimeLinkOverrides({});
+        setRuntimeInterfaceSummaryOverrides({});
+      };
+      const resetRuntime = () => {
         nodeMetricsRequestGenerationRef.current += 1;
         linkInterfacesRequestGenerationRef.current += 1;
         runtimeLoadGenerationRef.current += 1;
         runtimeRefreshPromiseRef.current = null;
         runtimeBatcher.clear();
+        clearOverrides();
+        setSavedRefreshInterval(0);
+      };
+      if (!canvasId) {
+        abortOwnedSignal(runtimeAbortRef);
+        abortEditReads();
+        resetRuntime();
         setConfig(emptyConfig);
         setSavedConfig(emptyConfig);
-        setRuntimeMetricOverrides({});
-        setRuntimeLinkOverrides({});
-        setRuntimeInterfaceSummaryOverrides({});
         editor.resetConfig(emptyConfig);
-        setSavedRefreshInterval(0);
         return;
       }
+
       const id = canvasId;
       let active = true;
       const detailController = new AbortController();
-      const runtimeSignal = takeRuntimeSignal();
-      nodeMetricsRequestGenerationRef.current += 1;
-      linkInterfacesRequestGenerationRef.current += 1;
-      runtimeLoadGenerationRef.current += 1;
-      runtimeRefreshPromiseRef.current = null;
-      runtimeBatcher.clear();
-      setRuntimeMetricOverrides({});
-      setRuntimeLinkOverrides({});
-      setRuntimeInterfaceSummaryOverrides({});
-      setSavedRefreshInterval(0);
+      const runtimeSignal = replaceOwnedSignal(runtimeAbortRef);
+      resetRuntime();
       const seeded = playbackMode
         ? readPlaybackNetworkViewSets(playbackDetailRef.current, id)
         : undefined;
@@ -516,28 +454,8 @@ const NetworkTopology = forwardRef<NetworkTopologyRef, NetworkTopologyProps>(
         setConfig(seeded);
         setSavedConfig(seeded);
         editor.resetConfig(seeded);
-        setViewSetsLoading(false);
-        api
-          .getNetworkTopologyDetail(id, detailController.signal)
-          .then((detail) => {
-            if (!active || detailController.signal.aborted) return;
-            setSavedRefreshInterval(
-              normalizeCanvasRefreshInterval(detail?.refresh_interval),
-            );
-          })
-          .catch((error: unknown) => {
-            if (!active || detailController.signal.aborted || isTransportCanceled(error)) return;
-            setSavedRefreshInterval(0);
-          });
-        void loadConfiguredRuntime(id, seeded, { signal: runtimeSignal });
-        return () => {
-          active = false;
-          detailController.abort();
-          abortOwnedSignal(runtimeAbortRef);
-          abortEditReads();
-        };
       }
-      setViewSetsLoading(true);
+      setViewSetsLoading(!seeded);
       api
         .getNetworkTopologyDetail(id, detailController.signal)
         .then((detail) => {
@@ -550,29 +468,31 @@ const NetworkTopology = forwardRef<NetworkTopologyRef, NetworkTopologyProps>(
           if (!active || detailController.signal.aborted || isTransportCanceled(error)) return;
           setSavedRefreshInterval(0);
         });
-      api
-        .getViewSets(id, detailController.signal)
-        .then((viewSets) => {
-          if (!active) return;
-          const next = viewSets ?? emptyConfig;
-          setConfig(next);
-          setSavedConfig(next);
-          setRuntimeMetricOverrides({});
-          setRuntimeLinkOverrides({});
-          setRuntimeInterfaceSummaryOverrides({});
-          editor.resetConfig(next);
-          // Phase B-1：分享态通过 session proxy 拉 metric_values / link_runtime。
-          void loadConfiguredRuntime(id, next, { signal: runtimeSignal });
-        })
-        .catch((err: unknown) => {
-          if (!active || detailController.signal.aborted || isTransportCanceled(err)) return;
-          message.error(
-            err instanceof Error
-              ? err.message
-              : t('opsAnalysis.networkTopology.loadFailed'),
-          );
-        })
-        .finally(() => active && setViewSetsLoading(false));
+      if (seeded) {
+        void loadConfiguredRuntime(id, seeded, { signal: runtimeSignal });
+      } else {
+        api
+          .getViewSets(id, detailController.signal)
+          .then((viewSets) => {
+            if (!active) return;
+            const next = viewSets ?? emptyConfig;
+            setConfig(next);
+            setSavedConfig(next);
+            clearOverrides();
+            editor.resetConfig(next);
+            // Phase B-1：分享态通过 session proxy 拉 metric_values / link_runtime。
+            void loadConfiguredRuntime(id, next, { signal: runtimeSignal });
+          })
+          .catch((err: unknown) => {
+            if (!active || detailController.signal.aborted || isTransportCanceled(err)) return;
+            message.error(
+              err instanceof Error
+                ? err.message
+                : t('opsAnalysis.networkTopology.loadFailed'),
+            );
+          })
+          .finally(() => active && setViewSetsLoading(false));
+      }
       return () => {
         active = false;
         detailController.abort();
@@ -580,7 +500,6 @@ const NetworkTopology = forwardRef<NetworkTopologyRef, NetworkTopologyProps>(
         abortEditReads();
       };
       // 故意省略 api/editor 等稳定依赖,避免画布切换以外的因素触发重新拉取。
-       
     }, [canvasId, playbackMode, shareMode]);
 
     const loadNodeModels = useCallback(
@@ -603,11 +522,7 @@ const NetworkTopology = forwardRef<NetworkTopologyRef, NetworkTopologyProps>(
       return mergeNetworkTopologyRuntimeLinks([], runtimeLinkOverrides);
     }, [runtimeLinkOverrides]);
 
-    const nodeById = useMemo(() => {
-      const map = new Map<string, NetworkTopologyNode>();
-      config.nodes.forEach((node) => map.set(node.id, node));
-      return map;
-    }, [config.nodes]);
+    const nodeById = useMemo(() => indexRuntimeNodes(config.nodes), [config.nodes]);
 
     const runtimeNodes: NetworkNodeRuntime[] = useMemo(() => {
       return mergeNetworkTopologyRuntimeNodes(
@@ -622,11 +537,7 @@ const NetworkTopology = forwardRef<NetworkTopologyRef, NetworkTopologyProps>(
       runtimeInterfaceSummaryOverrides,
     ]);
 
-    const runtimeNodeMap = useMemo(() => {
-      const map = new Map<string, NetworkNodeRuntime>();
-      runtimeNodes.forEach((node) => map.set(node.id, node));
-      return map;
-    }, [runtimeNodes]);
+    const runtimeNodeMap = useMemo(() => indexRuntimeNodes(runtimeNodes), [runtimeNodes]);
 
     const configRef = useRef(config);
     configRef.current = config;
@@ -1005,78 +916,27 @@ const NetworkTopology = forwardRef<NetworkTopologyRef, NetworkTopologyProps>(
     const loadDraftMetricRuntime = useCallback(
       async (node: NetworkTopologyNode, metrics: NetworkTopologyMetric[]) => {
         if (!canvasId || metrics.length === 0) return;
-        const metricRequests = metrics.map((metric) => {
-          const requestId = buildMetricRuntimeRequestId(node.id, metric);
-          return {
-            request_id: requestId,
-            node_ref: nodeRef(node),
-            metric_ref: {
-              metric_field: metric.metric_field,
-              result_table_id: metric.result_table_id,
-            },
-            dimensions: metric.dimensions ?? {},
-            condition_filter: metric.condition_filter ?? [],
-            display_mode:
-              metric.display_mode ??
-              ((metric.condition_filter ?? []).length > 0 ||
-              Object.keys(metric.dimensions ?? {}).length > 0
-                ? 'dimension'
-                : 'aggregate'),
-            aggregate_type: metric.aggregate_type ?? 'sum',
-          };
-        });
-        const loadingMetrics = metrics.map((metric, index) =>
-          toRuntimeMetric(
-            {
-              request_id: metricRequests[index].request_id,
-              status: 'loading',
-              value: null,
-            },
-            metric,
-            metricRequests[index].request_id,
-          ),
-        );
-        setRuntimeMetricOverrides((prev) => ({
-          ...prev,
-          [node.id]: mergeNetworkTopologyRuntimeMetrics(prev[node.id] ?? [], loadingMetrics),
-        }));
+        const batch = createMetricBatch(node, metrics);
+        const apply = (values: NetworkMetricRuntime[]) => {
+          setRuntimeMetricOverrides((prev) => ({
+            ...prev,
+            [node.id]: mergeNetworkTopologyRuntimeMetrics(prev[node.id] ?? [], values),
+          }));
+        };
+        apply(batch.loading());
         try {
           const res = await api.getMetricValues(
             String(canvasId),
-            metricRequests,
+            batch.metricRequests,
             replaceOwnedSignal(draftMetricAbortRef),
           );
-          const itemByRequestId = new Map(
-            (res.items ?? []).map((item) => [item.request_id, item]),
-          );
-          const runtimeMetrics = metrics.map((metric, index) => {
-            const requestId = metricRequests[index].request_id;
-            return toRuntimeMetric(itemByRequestId.get(requestId), metric, requestId);
-          });
-          setRuntimeMetricOverrides((prev) => ({
-            ...prev,
-            [node.id]: mergeNetworkTopologyRuntimeMetrics(prev[node.id] ?? [], runtimeMetrics),
-          }));
+          apply(batch.resolved(res.items));
         } catch (err) {
           if (isTransportCanceled(err)) return;
-          const errorMetrics = metrics.map((metric, index) =>
-            toRuntimeMetric(
-              {
-                request_id: metricRequests[index].request_id,
-                status: 'error',
-                error_message:
-                  err instanceof Error
-                    ? err.message
-                    : t('opsAnalysis.networkTopology.node.valueFailed'),
-              },
-              metric,
-              metricRequests[index].request_id,
-            ),
-          );
-          setRuntimeMetricOverrides((prev) => ({
-            ...prev,
-            [node.id]: mergeNetworkTopologyRuntimeMetrics(prev[node.id] ?? [], errorMetrics),
-          }));
+          const message = err instanceof Error
+            ? err.message
+            : t('opsAnalysis.networkTopology.node.valueFailed');
+          apply(batch.failed(message));
         }
       },
       [api, canvasId, t],
@@ -1093,7 +953,7 @@ const NetworkTopology = forwardRef<NetworkTopologyRef, NetworkTopologyProps>(
         }));
         const committedKeys = new Set(
           normalizedMetrics.map(
-            (metric) => buildMetricRuntimeRequestId(nodeId, metric),
+            (metric) => metricRuntimeRequestId(nodeId, metric),
           ),
         );
         setConfig((prev) => ({
@@ -1103,7 +963,7 @@ const NetworkTopology = forwardRef<NetworkTopologyRef, NetworkTopologyProps>(
         setRuntimeMetricOverrides((prev) => ({
           ...prev,
           [nodeId]: (prev[nodeId] ?? []).filter((metric) =>
-            committedKeys.has(metricRuntimeKey(metric)),
+            committedKeys.has(runtimeMetricKey(metric)),
           ),
         }));
         if (node) {
@@ -1943,59 +1803,9 @@ interface NetworkNodeDrawerPropsMetric {
   supported_dimensions?: string[];
 }
 
-function metricRuntimeKey(
-  metric: Pick<NetworkMetricRuntime, 'metric_field' | 'result_table_id' | 'request_id' | 'sort_order'>,
-): string {
-  if (metric.request_id) return metric.request_id;
-  return `${metric.sort_order ?? 0}::${metric.metric_field}::${metric.result_table_id}`;
-}
-
-function buildMetricRuntimeRequestId(
-  nodeId: string,
-  metric: Pick<NetworkTopologyMetric, 'metric_field' | 'result_table_id' | 'sort_order'>,
-): string {
-  return `${nodeId}::${metric.sort_order ?? 0}::${metric.metric_field}::${metric.result_table_id}`;
-}
-
-function toRuntimeMetric(
-  item: Partial<NetworkMetricRuntime> | undefined,
-  metric: NetworkTopologyMetric,
-  requestId?: string,
-): NetworkMetricRuntime {
-  return {
-    request_id: item?.request_id ?? requestId,
-    node_id: item?.node_id,
-    metric_field: metric.metric_field,
-    result_table_id: metric.result_table_id,
-    sort_order: item?.sort_order ?? metric.sort_order,
-    value: item?.value ?? null,
-    unit: item?.unit ?? metric.unit,
-    status: item?.status ?? (item?.error_code ? 'error' : 'ok'),
-    error_code: item?.error_code,
-    error_message: item?.error_message,
-    sample_time: item?.sample_time,
-    stale: item?.stale,
-    freshness_window: item?.freshness_window,
-    display_mode: item?.display_mode ?? metric.display_mode,
-    aggregate_type: item?.aggregate_type ?? metric.aggregate_type,
-    condition_filter: item?.condition_filter ?? metric.condition_filter,
-  };
-}
-
 NetworkTopology.displayName = 'NetworkTopology';
 
 export default NetworkTopology;
-
-// 帮助函数 - 把当前节点组装为 WeOps node_ref
-function nodeRef(node: NetworkTopologyNode): Record<string, unknown> {
-  return {
-    bk_obj_id: node.bk_obj_id,
-    bk_inst_id: node.bk_inst_id,
-    network_collect_task_id: node.network_collect_task_id,
-    network_collect_instance_id: node.network_collect_instance_id,
-    plugin_template_id: node.plugin_template_id,
-  };
-}
 
 function extractInterfaceItems(res: unknown): NetworkInterfaceRef[] {
   return (res as { items?: NetworkInterfaceRef[] })?.items ?? [];
