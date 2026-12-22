@@ -8,6 +8,7 @@ Stage2 生成页面:依据 Purpose 与固定 Structure Schema 从事实生成互
 import json
 import os
 import re
+from functools import partial
 
 import json_repair
 from django.db import transaction
@@ -23,7 +24,7 @@ from apps.opspilot.services.wiki.check_service import create_candidate
 from apps.opspilot.services.wiki.colloquial_alias_service import COLLOQUIAL_ALIAS_CONTRACT, ground_aliases, seed_aliases_from_tags
 from apps.opspilot.services.wiki.text_utils import split_text_by_estimated_tokens, split_text_for_llm
 from apps.opspilot.services.wiki.title_service import canonical_title as _canonical_title
-from apps.opspilot.services.wiki.wiki_budget_service import WikiBudgetExceeded, estimate_tokens
+from apps.opspilot.services.wiki.wiki_budget_service import TokenEstimate, WikiBudgetExceeded, estimate_tokens
 
 _split_text_for_llm = split_text_for_llm
 _WIKI_LLM_TIMEOUT_SECONDS = 300.0
@@ -973,8 +974,13 @@ def _material_map_prompt(chunk, index, total):
     )
 
 
+def _reduce_item(index, value):
+    separator = "\n\n" if index > 1 else ""
+    return f"{separator}## Fact batch {index}\n{value}"
+
+
 def _format_reduce_items(items):
-    return "\n\n".join(f"## Fact batch {index}\n{value}" for index, value in enumerate(items, start=1))
+    return "".join(_reduce_item(index, value) for index, value in enumerate(items, start=1))
 
 
 def _material_compact_prompt(source, round_index, group_index, group_count):
@@ -991,13 +997,15 @@ def _material_compact_prompt(source, round_index, group_index, group_count):
 def _group_reduce_items(items, max_tokens):
     groups = []
     current = []
+    estimate = TokenEstimate()
     for item in items:
-        candidate = [*current, item]
-        if current and estimate_tokens(_format_reduce_items(candidate)) > max_tokens:
+        estimate.add(_reduce_item(len(current) + 1, item))
+        if current and estimate.tokens > max_tokens:
             groups.append(current)
-            current = [item]
-        else:
-            current = candidate
+            current = []
+            estimate = TokenEstimate()
+            estimate.add(_reduce_item(1, item))
+        current.append(item)
     if current:
         groups.append(current)
     return groups
@@ -1013,7 +1021,8 @@ def _compact_mapped_outputs(
 ):
     current = list(mapped)
     round_index = 0
-    while estimate_tokens(_format_reduce_items(current)) > final_source_limit:
+    previous_tokens = estimate_tokens(_format_reduce_items(current))
+    while previous_tokens > final_source_limit:
         round_index += 1
         if round_index > _MATERIAL_MAX_REDUCE_ROUNDS:
             raise WikiBudgetExceeded(
@@ -1032,7 +1041,6 @@ def _compact_mapped_outputs(
             empty_prompt,
         )
         groups = _group_reduce_items(current, compact_source_limit)
-        previous_tokens = estimate_tokens(_format_reduce_items(current))
         compacted = []
         for group_index, group in enumerate(groups, start=1):
             prompt = _material_compact_prompt(
@@ -1047,9 +1055,8 @@ def _compact_mapped_outputs(
                 budget=budget,
                 stage=f"material_reduce_compact_{round_index}_{group_index}",
                 output_reserve=reduce_output,
-                force_json=True,
-                on_budget_exceeded=lambda error: _attach_map_checkpoint(error, current, chunk_count),
-                skip_after_retry=False,
+                mapped=current,
+                chunk_count=chunk_count,
             )
             if output:
                 compacted.append(output)
@@ -1069,6 +1076,7 @@ def _compact_mapped_outputs(
                 ),
             )
         current = compacted
+        previous_tokens = compacted_tokens
     return current
 
 
@@ -1084,9 +1092,8 @@ def _invoke_llm_retryable(
     budget,
     stage,
     output_reserve,
-    force_json=False,
-    on_budget_exceeded=None,
-    skip_after_retry=False,
+    mapped,
+    chunk_count,
     skipped=None,
 ):
     """Retry once on retryable empty/invalid LLM output.
@@ -1103,17 +1110,16 @@ def _invoke_llm_retryable(
                 budget=budget,
                 stage=attempt_stage,
                 output_reserve=output_reserve,
-                force_json=force_json,
+                force_json=True,
             ).strip()
         except WikiBudgetExceeded as error:
-            if on_budget_exceeded is not None:
-                on_budget_exceeded(error)
+            _attach_map_checkpoint(error, mapped, chunk_count)
             raise
         except BuildOutputInvalid as exc:
             if not _is_retryable_build_output_error(exc):
                 raise
             if attempt >= _GENERATE_OUTPUT_MAX_ATTEMPTS:
-                if not skip_after_retry:
+                if skipped is None:
                     raise
                 logger.warning(
                     "wiki_build_llm_skip stage=%s attempt=%s/%s error_type=%s",
@@ -1122,8 +1128,7 @@ def _invoke_llm_retryable(
                     _GENERATE_OUTPUT_MAX_ATTEMPTS,
                     type(exc).__name__,
                 )
-                if skipped is not None:
-                    skipped.append(_map_skip_record(stage, exc))
+                skipped.append(_map_skip_record(stage, exc))
                 return ""
             logger.warning(
                 "wiki_build_llm_retry stage=%s attempt=%s/%s error_type=%s",
@@ -1204,6 +1209,27 @@ def _generate_and_finalize_pages(
     raise last_error
 
 
+def _map_material(source, llm_model_id, *, budget, primary, map_output, skipped):
+    # Keep semantic windows stable across prompt edits while respecting context limits.
+    prompt_limit = _source_token_limit(primary.input_working_tokens, _material_map_prompt("", 99999, 99999))
+    chunks = split_text_by_estimated_tokens(source, max_tokens=min(prompt_limit, primary.build_chunk_tokens))
+    mapped = []
+    for index, chunk in enumerate(chunks, start=1):
+        output = _invoke_llm_retryable(
+            llm_model_id,
+            _material_map_prompt(chunk, index, len(chunks)),
+            budget=budget,
+            stage=f"material_map_{index}",
+            output_reserve=map_output,
+            mapped=mapped,
+            chunk_count=len(chunks),
+            skipped=skipped,
+        )
+        if output:
+            mapped.append(output)
+    return mapped, len(chunks)
+
+
 def generate_material_pages_with_budget(
     kb,
     text,
@@ -1240,120 +1266,54 @@ def generate_material_pages_with_budget(
         return _finish([])
 
     primary, map_output, _reduce_output = _material_window_limits(llm_model_id)
-    empty_generation_prompt = _bounded_generation_prompt(
+    render_prompt = partial(
+        _bounded_generation_prompt,
         kb,
-        "",
         structure_revision=structure_revision,
         classification_root_id=classification_root_id,
         source_metadata=source_metadata,
     )
-    final_source_limit = _source_token_limit(
-        primary.input_working_tokens,
-        empty_generation_prompt,
-    )
-    if estimate_tokens(source) <= final_source_limit:
-        prompt = _bounded_generation_prompt(
-            kb,
-            source,
-            structure_revision=structure_revision,
-            classification_root_id=classification_root_id,
-            source_metadata=source_metadata,
+    final_source_limit = _source_token_limit(primary.input_working_tokens, render_prompt(""))
+    mapped = None
+    source_for_prompt = source
+    if estimate_tokens(source) > final_source_limit:
+        mapped, chunk_count = _map_material(
+            source, llm_model_id, budget=budget, primary=primary, map_output=map_output, skipped=skipped
         )
-        return _finish(
-            _generate_and_finalize_pages(
+        if mapped:
+            mapped = _compact_mapped_outputs(
+                mapped,
                 llm_model_id=llm_model_id,
-                prompt=prompt,
                 budget=budget,
-                stage="material_generate",
-                output_reserve=primary.output_reserve_tokens,
-                kb=kb,
-                structure_revision=structure_revision,
-                source_metadata=source_metadata,
-                source_text=source,
+                final_source_limit=final_source_limit,
+                chunk_count=chunk_count,
             )
-        )
-
-    empty_map_prompt = _material_map_prompt("", 99999, 99999)
-    map_source_limit = _source_token_limit(
-        primary.input_working_tokens,
-        empty_map_prompt,
-    )
-    # Keep semantic source windows stable when prompt wording changes. Context
-    # safety is still enforced above; this cap is based on source size alone.
-    map_source_limit = min(map_source_limit, primary.build_chunk_tokens)
-    chunks = split_text_by_estimated_tokens(
-        source,
-        max_tokens=map_source_limit,
-    )
-    mapped = []
-    for index, chunk in enumerate(chunks, start=1):
-        prompt = _material_map_prompt(chunk, index, len(chunks))
-        output = _invoke_llm_retryable(
-            llm_model_id,
-            prompt,
-            budget=budget,
-            stage=f"material_map_{index}",
-            output_reserve=map_output,
-            force_json=True,
-            on_budget_exceeded=lambda error, mapped=mapped, chunk_count=len(chunks): _attach_map_checkpoint(error, mapped, chunk_count),
-            skip_after_retry=True,
-            skipped=skipped,
-        )
-        if output:
-            mapped.append(output)
-    if not mapped:
-        return _finish(
-            _finalize_material_pages(
-                [],
-                kb=kb,
-                structure_revision=structure_revision,
-                source_metadata=source_metadata,
-                source_text=source,
+        if not mapped:
+            return _finish(
+                _finalize_material_pages(
+                    [], kb=kb, structure_revision=structure_revision, source_metadata=source_metadata, source_text=source
+                )
             )
-        )
+        source_for_prompt = _format_reduce_items(mapped)
 
-    mapped = _compact_mapped_outputs(
-        mapped,
-        llm_model_id=llm_model_id,
-        budget=budget,
-        final_source_limit=final_source_limit,
-        chunk_count=len(chunks),
-    )
-    if not mapped:
-        return _finish(
-            _finalize_material_pages(
-                [],
-                kb=kb,
-                structure_revision=structure_revision,
-                source_metadata=source_metadata,
-                source_text=source,
-            )
-        )
-
-    prompt = _bounded_generation_prompt(
-        kb,
-        _format_reduce_items(mapped),
-        structure_revision=structure_revision,
-        classification_root_id=classification_root_id,
-        source_metadata=source_metadata,
-    )
+    prompt = render_prompt(source_for_prompt)
     try:
-        return _finish(
-            _generate_and_finalize_pages(
-                llm_model_id=llm_model_id,
-                prompt=prompt,
-                budget=budget,
-                stage="material_reduce_generate",
-                output_reserve=primary.output_reserve_tokens,
-                kb=kb,
-                structure_revision=structure_revision,
-                source_metadata=source_metadata,
-                source_text=source,
-            )
+        pages = _generate_and_finalize_pages(
+            llm_model_id=llm_model_id,
+            prompt=prompt,
+            budget=budget,
+            stage="material_generate" if mapped is None else "material_reduce_generate",
+            output_reserve=primary.output_reserve_tokens,
+            kb=kb,
+            structure_revision=structure_revision,
+            source_metadata=source_metadata,
+            source_text=source,
         )
     except WikiBudgetExceeded as error:
-        _attach_map_checkpoint(error, mapped, len(chunks))
+        if mapped is not None:
+            _attach_map_checkpoint(error, mapped, chunk_count)
         raise
+    return _finish(pages)
 
 
 def _log_text_preview(text, *, head=_PARSE_LOG_PREVIEW_CHARS, tail=_PARSE_LOG_PREVIEW_CHARS):

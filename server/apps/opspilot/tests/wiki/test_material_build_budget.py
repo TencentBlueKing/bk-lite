@@ -849,3 +849,34 @@ def test_update_and_rebuild_preserve_budget_failure_and_checkpoint(wiki_factory,
     assert build.generation.status == "failed"
     kb.refresh_from_db()
     assert kb.active_generation_id == identity["base_generation_id"]
+
+
+def test_reduce_groups_match_rendered_prompt_cost_and_restart_numbering():
+    from apps.opspilot.services.wiki import build_service
+    from apps.opspilot.services.wiki.wiki_budget_service import estimate_tokens
+
+    facts = ["中文。a🐴", "abc", "中文"] * 7
+    first = facts[:10]
+    prompt = "\n\n".join(f"## Fact batch {index}\n{fact}" for index, fact in enumerate(first, 1))
+    assert build_service._format_reduce_items(first) == prompt
+    cap = estimate_tokens(prompt)
+    assert build_service._group_reduce_items(facts, cap) == [first, facts[10:20], facts[20:]]
+    assert build_service._group_reduce_items(first, cap - 1) == [first[:-1], first[-1:]]
+    assert build_service._group_reduce_items(facts[:2], 1) == [[facts[0]], [facts[1]]]
+
+
+@pytest.mark.parametrize(
+    ("text", "cap", "expected"),
+    [
+        ("一二三四", 3, ["一二", "三四"]),
+        ("abcdeftail", 2, ["abcdef", "tail"]),
+        ("字a。bcdef", 3, ["字a。bcde", "f"]),
+        ("字ab。cdef", 3, ["字ab。", "cdef"]),
+        ("🐴xyz尾", 1, ["🐴xy", "z", "尾"]),
+        ("文\n\n剩余", 2, ["文", "剩", "余"]),
+    ],
+)
+def test_token_chunks_preserve_rounding_boundaries_and_tails(text, cap, expected):
+    from apps.opspilot.services.wiki.text_utils import split_text_by_estimated_tokens
+
+    assert split_text_by_estimated_tokens(text, max_tokens=cap, overlap_chars=0) == expected

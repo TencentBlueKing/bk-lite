@@ -90,15 +90,44 @@ def load_wiki_budget_config(*, force_reload=False):
         return _cached_config
 
 
+@dataclass
+class TokenEstimate:
+    """Accumulate characters before rounding, so fragments cost the same as their concatenation."""
+
+    cjk: int = 0
+    other: int = 0
+
+    def add(self, text):
+        cjk = sum(1 for char in text if "\u3400" <= char <= "\u9fff")
+        self.cjk += cjk
+        self.other += len(text) - cjk
+
+    @property
+    def tokens(self):
+        if not self.cjk and not self.other:
+            return 0
+        return self.cjk + max(1, (self.other + 2) // 3)
+
+
 def estimate_tokens(text):
     """Conservative dependency-free estimate suitable for a hard preflight."""
+    estimate = TokenEstimate()
+    estimate.add(str(text or ""))
+    return estimate.tokens
 
-    value = str(text or "")
-    if not value:
-        return 0
-    cjk = sum(1 for char in value if "\u3400" <= char <= "\u9fff")
-    other = len(value) - cjk
-    return cjk + max(1, (other + 2) // 3)
+
+def token_prefix_end(text, start, max_tokens):
+    """Take the longest fitting prefix, always advancing by at least one character."""
+    # Each token covers at most three characters. Avoid probing the entire remaining source.
+    low = start + 1
+    high = min(len(text), start + 3 * max_tokens)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if estimate_tokens(text[start:middle]) <= max_tokens:
+            low = middle
+        else:
+            high = middle - 1
+    return low
 
 
 @dataclass
