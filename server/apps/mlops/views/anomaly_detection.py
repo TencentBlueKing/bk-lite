@@ -11,7 +11,7 @@ from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import mlops_logger as logger
-from apps.mlops.constants import DatasetReleaseStatus, MLflowRunStatus, TrainJobStatus
+from apps.mlops.constants import DatasetReleaseStatus, MLflowRunStatus
 from apps.mlops.filters.algorithm_config import AlgorithmConfigFilter
 from apps.mlops.filters.anomaly_detection import (
     AnomalyDetectionDatasetFilter,
@@ -38,14 +38,15 @@ from apps.mlops.serializers.anomaly_detection import (
     AnomalyDetectionTrainDataSerializer,
     AnomalyDetectionTrainJobSerializer,
 )
-from apps.mlops.services import ConfigurationError, get_image_by_prefix, get_mlflow_tracking_uri, get_mlflow_train_config
+from apps.mlops.services import ConfigurationError, get_image_by_prefix, get_mlflow_tracking_uri
 from apps.mlops.utils import mlflow_service
 from apps.mlops.utils.group_scope import filter_queryset_by_parent_team
 from apps.mlops.utils.i18n import mlops_exception_message, mlops_message
 from apps.mlops.utils.release_archive import with_archive_description, without_archive_description
 from apps.mlops.utils.webhook_client import WebhookClient, WebhookConnectionError, WebhookError, WebhookTimeoutError
-from apps.mlops.views.base import BaseTrainJobViewSet, TeamModelViewSet
+from apps.mlops.views.base import TeamModelViewSet
 from apps.mlops.views.serving import BaseServingViewSet
+from apps.mlops.views.training import BaseTrainJobViewSet
 from config.drf.pagination import CustomPageNumberPagination
 from config.drf.viewsets import ModelViewSet
 
@@ -99,122 +100,7 @@ class AnomalyDetectionTrainJobViewSet(BaseTrainJobViewSet):
         """
         启动训练任务
         """
-        train_job = None
-        previous_status = None
-        try:
-            train_job = self.get_object()
-
-            # 检查任务状态
-            if train_job.status == TrainJobStatus.RUNNING:
-                return Response({"error": mlops_message(request, "error.training_task_already_running")}, status=status.HTTP_400_BAD_REQUEST)
-
-            # 获取环境变量配置
-            try:
-                config = get_mlflow_train_config()
-            except ConfigurationError as e:
-                logger.error(str(e))
-                return Response(
-                    {"error": mlops_message(request, "error.system_configuration_error")},
-                    status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                )
-
-            # 检查必要字段
-            if not train_job.dataset_version or not train_job.dataset_version.dataset_file:
-                return Response({"error": mlops_message(request, "error.dataset_file_not_found")}, status=status.HTTP_400_BAD_REQUEST)
-
-            if not train_job.config_url:
-                return Response({"error": mlops_message(request, "error.training_config_file_not_found")}, status=status.HTTP_400_BAD_REQUEST)
-
-            scope_error = self.ensure_train_job_dataset_scope(request, train_job)
-            if scope_error is not None:
-                return scope_error
-
-            # 构建训练任务标识
-            job_id = mlflow_service.build_job_id(
-                prefix=self.MLFLOW_PREFIX,
-                algorithm=train_job.algorithm,
-                train_job_id=train_job.id,
-            )
-
-            # 动态获取训练镜像
-            train_image = get_image_by_prefix(self.MLFLOW_PREFIX, train_job.algorithm)
-
-            # 获取当前 run 数量（在容器启动前查询，避免读到新 run 导致 off-by-one）
-            from apps.mlops.tasks.poll_train_job_status import poll_train_job_status
-
-            expected_run_count = 0
-            try:
-                experiment_name = mlflow_service.build_experiment_name(
-                    prefix=self.MLFLOW_PREFIX,
-                    algorithm=train_job.algorithm,
-                    train_job_id=train_job.id,
-                )
-                experiment = mlflow_service.get_experiment_by_name(experiment_name)
-                current_run_count = 0
-                if experiment:
-                    runs = mlflow_service.get_experiment_runs(experiment.experiment_id)
-                    current_run_count = len(runs) if not runs.empty else 0
-                expected_run_count = current_run_count + 1
-            except Exception:
-                logger.warning(f"查询 MLflow run 数量失败，降级 expected_run_count=0, TrainJob ID={train_job.id}")
-
-            previous_status = self.claim_train_job_running(train_job)
-            if previous_status is None:
-                return Response({"error": mlops_message(request, "error.training_task_already_running")}, status=status.HTTP_400_BAD_REQUEST)
-
-            # 启动前清理可能残留的旧训练容器
-            try:
-                WebhookClient.stop(job_id)
-                logger.info(f"已清理残留的旧训练容器: job_id={job_id}")
-            except (WebhookError, WebhookConnectionError, WebhookTimeoutError):
-                pass  # 容器不存在是正常的
-
-            # 调用 WebhookClient 启动训练
-            WebhookClient.train(
-                job_id=job_id,
-                bucket=config.bucket,
-                dataset=train_job.dataset_version.dataset_file.name,
-                config=train_job.config_url.name,
-                minio_endpoint=config.minio_endpoint,
-                mlflow_tracking_uri=config.mlflow_tracking_uri,
-                minio_access_key=config.minio_access_key,
-                minio_secret_key=config.minio_secret_key,
-                train_image=train_image,
-            )
-
-            # 启动异步轮询训练状态
-            logger.info(f"触发轮询任务: TrainJob ID={train_job.id}, 预期 run 数量: {expected_run_count}")
-            poll_train_job_status.delay(train_job.id, self.MLFLOW_PREFIX, expected_run_count)
-
-            return Response(
-                {
-                    "message": mlops_message(request, "message.training_task_started"),
-                    "job_id": job_id,
-                    "train_job_id": train_job.id,
-                }
-            )
-
-        except WebhookTimeoutError as e:
-            if train_job and previous_status is not None:
-                self.restore_train_job_status(train_job, previous_status)
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        except WebhookConnectionError as e:
-            if train_job and previous_status is not None:
-                self.restore_train_job_status(train_job, previous_status)
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        except WebhookError as e:
-            if train_job and previous_status is not None:
-                self.restore_train_job_status(train_job, previous_status)
-            logger.error(f"启动训练任务失败: {e}")
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        except Exception as e:
-            if train_job and previous_status is not None:
-                self.restore_train_job_status(train_job, previous_status)
-            logger.error(f"启动训练任务失败: {str(e)}", exc_info=True)
-            return Response(
-                {"error": mlops_message(request, "error.training_task_start_failed", detail=mlops_exception_message(request, e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        return self._start_training(request)
 
     @action(detail=True, methods=["post"], url_path="stop")
     @HasPermission("anomaly_detection-Stop")
@@ -222,49 +108,7 @@ class AnomalyDetectionTrainJobViewSet(BaseTrainJobViewSet):
         """
         停止训练任务
         """
-        try:
-            train_job = self.get_object()
-
-            # 检查任务状态
-            if train_job.status != TrainJobStatus.RUNNING:
-                return Response({"error": mlops_message(request, "error.training_task_not_running")}, status=status.HTTP_400_BAD_REQUEST)
-
-            # 构建训练任务标识
-            job_id = mlflow_service.build_job_id(
-                prefix=self.MLFLOW_PREFIX,
-                algorithm=train_job.algorithm,
-                train_job_id=train_job.id,
-            )
-
-            # 调用 WebhookClient 停止任务（默认删除容器）
-            result = WebhookClient.stop(job_id)
-
-            # 更新任务状态
-            train_job.status = TrainJobStatus.PENDING
-            train_job.save(update_fields=["status"])
-
-            return Response(
-                {
-                    "message": mlops_message(request, "message.training_task_stopped"),
-                    "job_id": job_id,
-                    "train_job_id": train_job.id,
-                    "webhook_response": result,
-                }
-            )
-
-        except WebhookTimeoutError as e:
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        except WebhookConnectionError as e:
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        except WebhookError as e:
-            logger.error(f"停止训练任务失败: {e}")
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        except Exception as e:
-            logger.error(f"停止训练任务失败: {str(e)}", exc_info=True)
-            return Response(
-                {"error": mlops_message(request, "error.training_task_stop_failed", detail=mlops_exception_message(request, e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        return self._stop_training(request)
 
     @action(detail=True, methods=["get"], url_path="runs_data_list")
     @HasPermission("anomaly_detection-View")

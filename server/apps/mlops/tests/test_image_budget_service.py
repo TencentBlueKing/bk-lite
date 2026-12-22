@@ -140,17 +140,17 @@ def _prepare_update(monkeypatch, suffix, model_module, basename):
         },
         format="json",
     )
-    return serving, module, view, request
+    return serving, view, request
 
 
 @pytest.mark.parametrize("suffix,model_module,basename", IMAGE_SERVINGS)
 def test_running_update_preflights_budget_before_database_or_container_mutation(
     monkeypatch, superuser, suffix, model_module, basename
 ):
-    serving, module, view, request = _prepare_update(monkeypatch, suffix, model_module, basename)
+    serving, view, request = _prepare_update(monkeypatch, suffix, model_module, basename)
     remove = Mock()
     monkeypatch.setenv("MLOPS_PREDICT_IMAGE_BUDGET_MODE", "disabled")
-    monkeypatch.setattr(module.WebhookClient, "remove", staticmethod(remove))
+    monkeypatch.setattr(WebhookClient, "remove", staticmethod(remove))
 
     response = _call(view, request, superuser, pk=serving.id)
 
@@ -165,7 +165,7 @@ def test_running_update_preflights_budget_before_database_or_container_mutation(
 def test_running_update_restores_old_service_when_new_start_fails(
     monkeypatch, superuser, suffix, model_module, basename
 ):
-    serving, module, view, request = _prepare_update(monkeypatch, suffix, model_module, basename)
+    serving, view, request = _prepare_update(monkeypatch, suffix, model_module, basename)
     remove = Mock()
     serve = Mock(
         side_effect=[
@@ -173,8 +173,8 @@ def test_running_update_restores_old_service_when_new_start_fails(
             {"status": "success", "state": "running", "port": "9000"},
         ]
     )
-    monkeypatch.setattr(module.WebhookClient, "remove", staticmethod(remove))
-    monkeypatch.setattr(module.WebhookClient, "serve", staticmethod(serve))
+    monkeypatch.setattr(WebhookClient, "remove", staticmethod(remove))
+    monkeypatch.setattr(WebhookClient, "serve", staticmethod(serve))
 
     response = _call(view, request, superuser, pk=serving.id)
 
@@ -192,7 +192,7 @@ def test_running_update_restores_old_service_when_new_start_fails(
 def test_running_update_reconciles_remove_timeout_and_restores_deleted_service(
     monkeypatch, superuser, suffix, model_module, basename
 ):
-    serving, module, view, request = _prepare_update(monkeypatch, suffix, model_module, basename)
+    serving, view, request = _prepare_update(monkeypatch, suffix, model_module, basename)
     remove = Mock(side_effect=[WebhookTimeoutError("remove timed out"), None])
     get_status = Mock(
         return_value=[
@@ -204,9 +204,9 @@ def test_running_update_reconciles_remove_timeout_and_restores_deleted_service(
         ]
     )
     serve = Mock(return_value={"status": "success", "state": "running", "port": "9000"})
-    monkeypatch.setattr(module.WebhookClient, "remove", staticmethod(remove))
-    monkeypatch.setattr(module.WebhookClient, "get_status", staticmethod(get_status))
-    monkeypatch.setattr(module.WebhookClient, "serve", staticmethod(serve))
+    monkeypatch.setattr(WebhookClient, "remove", staticmethod(remove))
+    monkeypatch.setattr(WebhookClient, "get_status", staticmethod(get_status))
+    monkeypatch.setattr(WebhookClient, "serve", staticmethod(serve))
 
     response = _call(view, request, superuser, pk=serving.id)
 
@@ -224,7 +224,7 @@ def test_running_update_reconciles_remove_timeout_and_restores_deleted_service(
 def test_failed_update_does_not_overwrite_a_newer_database_update(
     monkeypatch, superuser, suffix, model_module, basename
 ):
-    serving, module, view, request = _prepare_update(monkeypatch, suffix, model_module, basename)
+    serving, view, request = _prepare_update(monkeypatch, suffix, model_module, basename)
     remove = Mock()
     Serving = type(serving)
 
@@ -235,8 +235,8 @@ def test_failed_update_does_not_overwrite_a_newer_database_update(
         )
         raise WebhookError("new service failed")
 
-    monkeypatch.setattr(module.WebhookClient, "remove", staticmethod(remove))
-    monkeypatch.setattr(module.WebhookClient, "serve", staticmethod(fail_after_newer_update))
+    monkeypatch.setattr(WebhookClient, "remove", staticmethod(remove))
+    monkeypatch.setattr(WebhookClient, "serve", staticmethod(fail_after_newer_update))
 
     response = _call(view, request, superuser, pk=serving.id)
 
@@ -251,7 +251,7 @@ def test_failed_update_does_not_overwrite_a_newer_database_update(
 def test_transition_token_rejects_concurrent_update_before_remote_mutation(
     monkeypatch, superuser, suffix, model_module, basename
 ):
-    serving, module, view, request = _prepare_update(monkeypatch, suffix, model_module, basename)
+    serving, view, request = _prepare_update(monkeypatch, suffix, model_module, basename)
     remove = Mock()
     concurrent_responses = []
 
@@ -274,9 +274,9 @@ def test_transition_token_rejects_concurrent_update_before_remote_mutation(
         )
         return {"status": "success", "state": "running", "port": "9000"}
 
-    monkeypatch.setattr(module.WebhookClient, "remove", staticmethod(remove))
+    monkeypatch.setattr(WebhookClient, "remove", staticmethod(remove))
     monkeypatch.setattr(
-        module.WebhookClient, "serve", staticmethod(serve_after_concurrent_attempt)
+        WebhookClient, "serve", staticmethod(serve_after_concurrent_attempt)
     )
 
     response = _call(view, request, superuser, pk=serving.id)
@@ -294,7 +294,7 @@ def test_transition_token_rejects_concurrent_update_before_remote_mutation(
 def test_expired_transition_is_reconciled_and_restarted_with_a_new_owner(
     monkeypatch, superuser, suffix, model_module, basename
 ):
-    serving, module, view, request = _prepare_update(monkeypatch, suffix, model_module, basename)
+    serving, view, request = _prepare_update(monkeypatch, suffix, model_module, basename)
     serving.container_info.update(
         {"_image_update_token": "expired-owner", "_image_update_started_at": 0}
     )
@@ -311,9 +311,9 @@ def test_expired_transition_is_reconciled_and_restarted_with_a_new_owner(
     )
     remove = Mock()
     serve = Mock(return_value={"status": "success", "state": "running", "port": "9000"})
-    monkeypatch.setattr(module.WebhookClient, "get_status", staticmethod(get_status))
-    monkeypatch.setattr(module.WebhookClient, "remove", staticmethod(remove))
-    monkeypatch.setattr(module.WebhookClient, "serve", staticmethod(serve))
+    monkeypatch.setattr(WebhookClient, "get_status", staticmethod(get_status))
+    monkeypatch.setattr(WebhookClient, "remove", staticmethod(remove))
+    monkeypatch.setattr(WebhookClient, "serve", staticmethod(serve))
 
     response = _call(view, request, superuser, pk=serving.id)
 
@@ -331,7 +331,7 @@ def test_expired_transition_is_reconciled_and_restarted_with_a_new_owner(
 def test_expired_transition_recovery_does_not_clear_a_changed_owner(
     monkeypatch, superuser, suffix, model_module, basename
 ):
-    serving, module, view, request = _prepare_update(monkeypatch, suffix, model_module, basename)
+    serving, view, request = _prepare_update(monkeypatch, suffix, model_module, basename)
     serving.container_info.update(
         {"_image_update_token": "expired-owner", "_image_update_started_at": 0}
     )
@@ -347,9 +347,9 @@ def test_expired_transition_recovery_does_not_clear_a_changed_owner(
         Serving.objects.filter(pk=serving.pk).update(container_info=info)
         return [{"id": ids[0], "status": "success", "state": "running", "port": "9000"}]
 
-    monkeypatch.setattr(module.WebhookClient, "get_status", staticmethod(status_after_owner_change))
-    monkeypatch.setattr(module.WebhookClient, "remove", staticmethod(remove))
-    monkeypatch.setattr(module.WebhookClient, "serve", staticmethod(serve))
+    monkeypatch.setattr(WebhookClient, "get_status", staticmethod(status_after_owner_change))
+    monkeypatch.setattr(WebhookClient, "remove", staticmethod(remove))
+    monkeypatch.setattr(WebhookClient, "serve", staticmethod(serve))
 
     response = _call(view, request, superuser, pk=serving.id)
 
@@ -365,13 +365,13 @@ def test_expired_transition_recovery_does_not_clear_a_changed_owner(
 def test_serializer_failure_after_claim_clears_transition_token(
     monkeypatch, superuser, suffix, model_module, basename
 ):
-    serving, module, view, _request = _prepare_update(
+    serving, view, _request = _prepare_update(
         monkeypatch, suffix, model_module, basename
     )
     remove = Mock()
     serve = Mock()
-    monkeypatch.setattr(module.WebhookClient, "remove", staticmethod(remove))
-    monkeypatch.setattr(module.WebhookClient, "serve", staticmethod(serve))
+    monkeypatch.setattr(WebhookClient, "remove", staticmethod(remove))
+    monkeypatch.setattr(WebhookClient, "serve", staticmethod(serve))
     invalid_request = factory.put(
         f"/{suffix}_servings/{serving.id}/",
         {
