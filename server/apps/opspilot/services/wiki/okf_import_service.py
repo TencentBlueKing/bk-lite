@@ -37,7 +37,6 @@ _SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
 _REF_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\[([^\]]*)\]")
 _HTML_IMG_RE = re.compile(r"<img\b[^>]*?\bsrc\s*=\s*['\"]([^'\"]+)['\"]", re.IGNORECASE)
 _SVG_EVENT_RE = re.compile(r"\son[a-z]+\s*=", re.IGNORECASE)
-OKF_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg", ".tif", ".tiff"}
 OKF_IMAGE_MISSING_LIMIT = 50
 _PAGE_MEDIA_OWNER = "pages"
 _SUFFIX_CONTENT_TYPE = {
@@ -51,6 +50,7 @@ _SUFFIX_CONTENT_TYPE = {
     ".tif": "image/tiff",
     ".tiff": "image/tiff",
 }
+OKF_IMAGE_SUFFIXES = set(_SUFFIX_CONTENT_TYPE)
 
 
 class OkfParseError(ValueError):
@@ -73,53 +73,39 @@ def _is_wrapper_name(name):
 
 def _layer_effective_members(members, prefix):
     directories = set()
-    knowledge_md = False
-    prefix = str(prefix or "").strip("/")
+    knowledge_md = has_assets = False
     for raw in members:
         relative = strip_bundle_root(raw, prefix)
         if not relative:
             continue
-        parts = PurePosixPath(relative).parts
-        first = parts[0]
+        path = PurePosixPath(relative)
+        first = path.parts[0]
+        if len(path.parts) > 1 and first.casefold() == "assets":
+            has_assets = True
         if _is_wrapper_name(first):
             continue
-        if len(parts) == 1:
-            if PurePosixPath(relative).suffix.lower() in MARKDOWN_SUFFIXES and not is_reserved_okf_path(relative):
-                knowledge_md = True
-            continue
-        directories.add(first)
-    return directories, knowledge_md
-
-
-def _layer_has_assets_directory(members, prefix):
-    prefix = str(prefix or "").strip("/")
-    for raw in members:
-        relative = strip_bundle_root(raw, prefix)
-        parts = PurePosixPath(relative).parts
-        if len(parts) >= 2 and parts[0].casefold() == "assets":
-            return True
-    return False
+        if len(path.parts) > 1:
+            directories.add(first)
+        elif path.suffix.lower() in MARKDOWN_SUFFIXES and not is_reserved_okf_path(relative):
+            knowledge_md = True
+    return directories, knowledge_md, has_assets
 
 
 def detect_bundle_root(paths):
     """剥掉纯包装层，返回应去掉的路径前缀。"""
     members = [str(path or "").replace("\\", "/").strip("/") for path in paths if str(path or "").strip("/")]
-    if not members:
-        return ""
     prefix_parts = []
-    while True:
+    while len(prefix_parts) < 17:
         prefix = "/".join(prefix_parts)
-        directories, knowledge_md = _layer_effective_members(members, prefix)
+        directories, knowledge_md, has_assets = _layer_effective_members(members, prefix)
         if knowledge_md or len(directories) != 1:
             break
         only = next(iter(directories))
         if is_frozen_root_name(only):
             break
-        if _layer_has_assets_directory(members, prefix) and only.casefold() not in PEELABLE_WRAPPER_DIRECTORIES:
+        if has_assets and only.casefold() not in PEELABLE_WRAPPER_DIRECTORIES:
             break
         prefix_parts.append(only)
-        if len(prefix_parts) > 16:
-            break
     return "/".join(prefix_parts)
 
 
@@ -207,26 +193,20 @@ _OKF_SIMILAR_PAGE_TYPES = (
 )
 
 
+# 稳定排序保留同长度别名的配置优先级。固定别名仅规范化一次。
+_TYPE_ALIASES = sorted(
+    ((_normalize_type_label(alias), canonical) for canonical, aliases in _OKF_SIMILAR_PAGE_TYPES for alias in aliases),
+    key=lambda pair: len(pair[0]),
+    reverse=True,
+)
+
+
 def _similar_page_type(okf_type, lookup):
-    normalized = _normalize_type_label(okf_type)
-    if not normalized:
-        return ""
-    best = ""
-    best_len = -1
-    padded = f" {normalized} "
-    for canonical, aliases in _OKF_SIMILAR_PAGE_TYPES:
-        target = lookup.get(canonical)
-        if not target:
-            continue
-        for alias in aliases:
-            alias_norm = _normalize_type_label(alias)
-            if not alias_norm:
-                continue
-            if normalized == alias_norm or f" {alias_norm} " in padded:
-                if len(alias_norm) > best_len:
-                    best = target
-                    best_len = len(alias_norm)
-    return best
+    padded = f" {_normalize_type_label(okf_type)} "
+    for alias, canonical in _TYPE_ALIASES:
+        if canonical in lookup and f" {alias} " in padded:
+            return lookup[canonical]
+    return ""
 
 
 def map_okf_page_type(okf_type, page_types):
@@ -330,14 +310,12 @@ def parse_okf_document(path, text):
     }
 
 
-def _disambiguate_suffix(archive_path, depth):
-    parts = PurePosixPath(archive_path).parts[:-1]
-    stem = PurePosixPath(archive_path).stem
-    if not parts:
-        return stem
-    if depth <= len(parts):
-        return "/".join(parts[-depth:])
-    return "/".join((*parts, stem))
+def _title_suffixes(archive_path):
+    path = PurePosixPath(archive_path)
+    folders = path.parts[:-1]
+    for start in reversed(range(len(folders))):
+        yield "/".join(folders[start:])
+    yield "/".join((*folders, path.stem))
 
 
 def disambiguate_okf_titles(items):
@@ -354,16 +332,14 @@ def disambiguate_okf_titles(items):
         original = item["title"]
         title = original
         renamed_from = ""
-        depth = 1
-        max_depth = len(PurePosixPath(archive_path).parts) + 1
-        while title_identity_key(title) in used:
+        if title_identity_key(title) in used:
             renamed_from = original
-            suffix = _disambiguate_suffix(archive_path, depth)
-            title = f"{original} ({suffix})"
-            depth += 1
-            if depth > max_depth + 2:
+            for suffix in _title_suffixes(archive_path):
+                title = f"{original} ({suffix})"
+                if title_identity_key(title) not in used:
+                    break
+            else:
                 title = f"{original} ({archive_path})"
-                break
         used.add(title_identity_key(title))
         result_by_path[archive_path] = {
             "archive_path": archive_path,
@@ -478,16 +454,7 @@ def validate_okf_image_bytes(data, suffix):
         return "not_image", ""
     if ext == ".svg":
         return _validate_svg_bytes(payload)
-    expected = {
-        ".png": "image/png",
-        ".jpg": "image/jpeg",
-        ".jpeg": "image/jpeg",
-        ".gif": "image/gif",
-        ".webp": "image/webp",
-        ".bmp": "image/bmp",
-        ".tif": "image/tiff",
-        ".tiff": "image/tiff",
-    }.get(ext)
+    expected = _SUFFIX_CONTENT_TYPE.get(ext)
     detected = _detect_raster_content_type(payload)
     if not expected or detected != expected:
         return "not_image", ""
@@ -675,17 +642,7 @@ def prepare_okf_documents(documents, *, page_types, okf_version="", canonical_ti
             rejected.append({"path": document["archive_path"], "reason": "title_invalid"})
             continue
         normalized.append({**document, "title": title})
-    if not normalized:
-        stats = {
-            "okf_version": okf_version or "",
-            "type_mapping": [],
-            "links": {"rewritten": 0, "unresolved": 0},
-            "renamed_count": 0,
-            "rejected": rejected,
-        }
-        return [], stats
-
-    disambiguated = disambiguate_okf_titles([{"archive_path": document["archive_path"], "title": document["title"]} for document in normalized])
+    disambiguated = disambiguate_okf_titles(normalized)
     by_path = {item["archive_path"]: item for item in disambiguated}
     titles_by_concept_id = {document["concept_id"]: by_path[document["archive_path"]]["title"] for document in normalized}
 
@@ -695,15 +652,10 @@ def prepare_okf_documents(documents, *, page_types, okf_version="", canonical_ti
         item = by_path[document["archive_path"]]
         page_type, matched, extra_tags = map_okf_page_type(document["okf_type"], page_types)
         trust_tier = derive_trust_tier(document.get("verified"))
-        tags = _unique_tags(
-            [
-                *(document.get("tags") or []),
-                *extra_tags,
-                f"okf:{trust_tier}",
-            ]
-        )
+        tags = [*(document.get("tags") or []), *extra_tags, f"okf:{trust_tier}"]
         if str(document.get("okf_status") or "").strip().casefold() == "deprecated":
-            tags = _unique_tags([*tags, "okf:deprecated"])
+            tags.append("okf:deprecated")
+        tags = _unique_tags(tags)
         body, link_stats = rewrite_okf_links(
             document.get("body") or "",
             document["archive_path"],

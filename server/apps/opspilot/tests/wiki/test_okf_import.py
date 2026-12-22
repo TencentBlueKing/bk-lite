@@ -1455,3 +1455,15 @@ def test_import_keeps_only_shared_images_and_valid_pages_after_missing_image(wik
     result = execute_markdown_import(kb, preflight["token"], archive, filename="okf.zip", actor="admin")
     assert result["counts"]["created"] == 2
     assert list(saved.values()) == [PNG_BYTES]
+
+
+def test_alias_order_uses_longest_available_alias_then_first_declared_type():
+    assert map_okf_page_type("user GUIDE query", ["Query", "Concept"]) == ("Concept", False, ["okf:user GUIDE query"])
+    assert map_okf_page_type("guide query", ["Concept", "Query"]) == ("Query", False, ["okf:guide query"])
+    assert map_okf_page_type("user GUIDE query", ["Query"]) == ("Query", False, ["okf:user GUIDE query"])
+
+
+def test_bundle_depth_limit_and_assets_hold_unrecognized_wrappers():
+    assert detect_bundle_root(["repo/assets/a.png", "repo/notes/topic.md"]) == "repo"
+    assert detect_bundle_root(["repo/assets/a.png", "repo/wiki/topic.md"]) == "repo/wiki"
+    assert detect_bundle_root(["p/" * 30 + "topic.md"]) == "/".join(["p"] * 17)
