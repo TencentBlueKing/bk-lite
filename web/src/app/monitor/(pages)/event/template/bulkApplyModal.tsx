@@ -26,6 +26,9 @@ import { UserItem } from '@/app/monitor/types';
 import { useCommon } from '@/app/monitor/context/common';
 import SelectCard from '../strategy/detail/selectCard';
 import {
+  ALERT_CENTER_NATS_METHOD,
+  applyPushAlertCenterToNotice,
+  pickAlertCenterChannelIds,
   buildBulkApplyPayload,
   buildPolicyPreview,
   BulkAssetItem,
@@ -52,11 +55,6 @@ import templateStyle from './index.module.scss';
 import { formatUserName } from '@/utils/userDisplay';
 import { useTranslation } from '@/utils/i18n';
 import { isPodMonitorObject } from '@/app/monitor/utils/monitorObject';
-import {
-  ALERT_CENTER_NATS_METHOD,
-  applyPushAlertCenterToNotice,
-  pickAlertCenterChannelIds
-} from '@/app/monitor/(pages)/integration/list/detail/configure/automaticPolicyApply';
 
 const renderConfigLabel = (text: string, tip: string) => (
   <span className={templateStyle.fieldLabel}>

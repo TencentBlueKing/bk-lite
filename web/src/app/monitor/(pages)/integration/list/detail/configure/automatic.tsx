@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import Cookies from 'js-cookie';
-import { Alert, Form, Button, Input, message, Spin, Dropdown, Modal, Radio, Tag, Select, Switch, Tooltip } from 'antd';
+import { Alert, Form, Button, message, Spin, Dropdown, Modal, Radio, Tag, Select, Switch, Tooltip } from 'antd';
 import { QuestionCircleOutlined } from '@ant-design/icons';
 import type { MenuProps } from 'antd';
 import {
@@ -24,31 +24,26 @@ import useMonitorApi from '@/app/monitor/api';
 import useEventApi from '@/app/monitor/api/event';
 import { fetchAllMonitorMetrics } from '@/app/monitor/api/fetchMetricCatalogPages';
 import useMonitorUserHabitApi from '@/app/monitor/api/userHabit';
-import FieldGuideTip from '@/components/field-guide-tip';
-import type { PolicyTemplateItem } from '@/app/monitor/(pages)/event/template/templateBulkUtils';
-import type { ChannelItem } from '@/app/monitor/types/event';
 import {
-  ALERT_CENTER_NATS_METHOD,
+  COLLECTION_POLICY_NAME_PREFIX,
   COLLECTION_POLICY_ALERT_CENTER_FIELD,
   COLLECTION_POLICY_CONTROL_WIDTH,
   COLLECTION_POLICY_FIELD,
   COLLECTION_POLICY_NAME_PREFIX_FIELD,
-  buildCollectionPolicyApplyPayload,
   collectionPolicyHabitKey,
   collectionPolicyHabitValue,
-  extractCollectInstanceIds,
   resolveAccessCmdbFollowUp,
   isCollectionPolicyUiField,
   omitCollectionPolicyField,
   parseRememberedPushAlertCenter,
   parseRememberedTemplateKeys,
-  pickAlertCenterChannelIds,
-  policyTemplateSelectOptions,
   resolvePolicyTemplateList,
-  resolveRememberedTemplateKeys,
-  selectedPolicyTemplates
+  resolveRememberedTemplateKeys
 } from './automaticPolicyApply';
-import { COLLECTION_POLICY_BULK_CONFIG_DEFAULTS } from '@/app/monitor/(pages)/event/template/templateBulkUtils';
+import {
+  ALERT_CENTER_NATS_METHOD,
+  type PolicyTemplateItem
+} from '@/app/monitor/(pages)/event/template/templateBulkUtils';
 import { policyGroupAccessNotes } from './policyGroupAccessNotes';
 import { TableDataItem } from '@/app/monitor/types';
 import {
@@ -154,14 +149,8 @@ const { confirm } = Modal;
 
 const OVERWRITE_NAME_PREVIEW = 8;
 
-type ScriptMetricWriteMode = ScriptMetricPersistMode;
-
 interface PendingScriptMetricWrite {
   params: Record<string, any>;
-  templatesToApply: PolicyTemplateItem[];
-  namePrefix?: string;
-  pushAlertCenter: boolean;
-  alertCenterChannelIds: Array<string | number>;
   staleDeletes: CatalogMetricRef[];
 }
 
@@ -246,11 +235,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     updateNodeChildConfig,
     getPluginChildConfig
   } = useIntegrationApi();
-  const {
-    getPolicyTemplate,
-    bulkCreatePoliciesFromTemplates,
-    getSystemChannelList
-  } = useEventApi();
+  const { getPolicyTemplate, getSystemChannelList } = useEventApi();
   const { getUserHabit, saveUserHabit } = useMonitorUserHabitApi();
   const { getMonitorMetrics, getInstanceList, getMonitorObject } = useMonitorApi();
   const getMonitorMetricsRef = useRef(getMonitorMetrics);
@@ -304,14 +289,8 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
   const [scriptValuesApplied, setScriptValuesApplied] = useState(false);
   const [currentConfig, setCurrentConfig] = useState<any>(null);
   const [configLoading, setConfigLoading] = useState<boolean>(false);
-  const [policyTemplates, setPolicyTemplates] = useState<PolicyTemplateItem[]>(
-    []
-  );
   const [policyTemplatesLoading, setPolicyTemplatesLoading] =
     useState<boolean>(false);
-  const [alertCenterChannels, setAlertCenterChannels] = useState<ChannelItem[]>(
-    []
-  );
   const [policyGroups, setPolicyGroups] = useState<
     Array<{
       id: number;
@@ -437,15 +416,19 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
   }, [pluginId, jsonConfig.getPluginConfig]);
 
   useEffect(() => {
-    if (isLoading || !pluginId || !objectName) {
-      setPolicyTemplates([]);
-      setPolicyTemplatesLoading(false);
+    const fillPolicyFields = (templates: PolicyTemplateItem[] = [], habit?: unknown) => {
       form.setFieldsValue({
-        [COLLECTION_POLICY_FIELD]: [],
-        [COLLECTION_POLICY_NAME_PREFIX_FIELD]:
-          COLLECTION_POLICY_BULK_CONFIG_DEFAULTS.name_prefix,
-        [COLLECTION_POLICY_ALERT_CENTER_FIELD]: false
+        [COLLECTION_POLICY_FIELD]: resolveRememberedTemplateKeys(
+          templates,
+          parseRememberedTemplateKeys(habit)
+        ),
+        [COLLECTION_POLICY_NAME_PREFIX_FIELD]: COLLECTION_POLICY_NAME_PREFIX,
+        [COLLECTION_POLICY_ALERT_CENTER_FIELD]: parseRememberedPushAlertCenter(habit) === true
       });
+    };
+    if (isLoading || !pluginId || !objectName) {
+      setPolicyTemplatesLoading(false);
+      fillPolicyFields();
       return;
     }
     let cancelled = false;
@@ -462,28 +445,10 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     ])
       .then(([data, habit]) => {
         if (cancelled) return;
-        const templates = resolvePolicyTemplateList(data, pluginId);
-        setPolicyTemplates(templates);
-        form.setFieldsValue({
-          [COLLECTION_POLICY_FIELD]: resolveRememberedTemplateKeys(
-            templates,
-            parseRememberedTemplateKeys(habit)
-          ),
-          [COLLECTION_POLICY_NAME_PREFIX_FIELD]:
-            COLLECTION_POLICY_BULK_CONFIG_DEFAULTS.name_prefix,
-          [COLLECTION_POLICY_ALERT_CENTER_FIELD]:
-            parseRememberedPushAlertCenter(habit) === true
-        });
+        fillPolicyFields(resolvePolicyTemplateList(data, pluginId), habit);
       })
       .catch(() => {
-        if (cancelled) return;
-        setPolicyTemplates([]);
-        form.setFieldsValue({
-          [COLLECTION_POLICY_FIELD]: [],
-          [COLLECTION_POLICY_NAME_PREFIX_FIELD]:
-            COLLECTION_POLICY_BULK_CONFIG_DEFAULTS.name_prefix,
-          [COLLECTION_POLICY_ALERT_CENTER_FIELD]: false
-        });
+        if (!cancelled) fillPolicyFields();
       })
       .finally(() => {
         if (!cancelled) {
@@ -497,27 +462,12 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
   }, [isLoading, pluginId, objectName, form]);
 
   useEffect(() => {
-    if (isLoading) {
-      setAlertCenterChannels([]);
-      return;
-    }
-    let cancelled = false;
-    getSystemChannelList({
+    if (isLoading) return;
+    // 保留接入时的通道查询和请求层错误提示，只有模板批量应用需要通道列表。
+    void getSystemChannelList({
       channel_type: 'nats',
       channel_method: ALERT_CENTER_NATS_METHOD
-    })
-      .then((data) => {
-        if (cancelled) return;
-        setAlertCenterChannels(Array.isArray(data) ? data : []);
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setAlertCenterChannels([]);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+    }).catch(() => undefined);
   }, [isLoading]);
 
   // 获取基础配置（不依赖 dataSource）
@@ -789,7 +739,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
   const [scriptCatalogBlocking, setScriptCatalogBlocking] = useState(false);
   const [scriptCatalogError, setScriptCatalogError] = useState(false);
   const [scriptWriteMode, setScriptWriteMode] =
-    useState<ScriptMetricWriteMode>(SCRIPT_METRIC_PERSIST_MODE_ADD);
+    useState<ScriptMetricPersistMode>(SCRIPT_METRIC_PERSIST_MODE_ADD);
   const [scriptWriteChoice, setScriptWriteChoice] =
     useState<PendingScriptMetricWrite | null>(null);
   const [duplicateDisplayNameWarning, setDuplicateDisplayNameWarning] =
@@ -848,23 +798,6 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     scriptDebugHasBusinessMetrics &&
     !hasReservedScriptError &&
     !selectedScriptMetrics.length;
-
-  const persistSelectedScriptMetrics = async (
-    targetPluginId: string | number,
-    targetObjectId: string | number,
-    metricsToPersist: BusinessMetricItem[],
-    staleDeletes: CatalogMetricRef[] = [],
-    mode: ScriptMetricPersistMode = SCRIPT_METRIC_PERSIST_MODE_ADD
-  ) => {
-    await persistScriptMetrics({
-      pluginId: targetPluginId,
-      objectId: targetObjectId,
-      metrics: excludeSelfMonitorMetrics(metricsToPersist),
-      staleDeletes,
-      mode,
-      client: { get, post, patch, t }
-    });
-  };
 
   const [formSnapshot, setFormSnapshot] = useState<Record<string, any>>({});
   const tableDependencyFields = useMemo(
@@ -2105,10 +2038,6 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
           setScriptWriteMode(SCRIPT_METRIC_PERSIST_MODE_ADD);
           setScriptWriteChoice({
             params,
-            templatesToApply: [],
-            namePrefix: undefined,
-            pushAlertCenter: false,
-            alertCenterChannelIds: [],
             staleDeletes
           });
           return;
@@ -2121,11 +2050,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
   };
 
   const addNodesConfig = async (
-    params: Record<string, any> = {},
-    templatesToApply: PolicyTemplateItem[] = [],
-    namePrefix?: string,
-    pushAlertCenter = false,
-    alertCenterChannelIds: Array<string | number> = [],
+    params: Record<string, any>,
     staleDeletes: CatalogMetricRef[] = [],
     persistMode: ScriptMetricPersistMode = SCRIPT_METRIC_PERSIST_MODE_ADD
   ) => {
@@ -2170,13 +2095,14 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
         scriptDebugHasBusinessMetrics &&
         selectedScriptMetrics.length > 0
       ) {
-        await persistSelectedScriptMetrics(
+        await persistScriptMetrics({
           pluginId,
           objectId,
-          excludeSelfMonitorMetrics(selectedScriptMetrics),
+          metrics: selectedScriptMetrics,
           staleDeletes,
-          persistMode
-        );
+          mode: persistMode,
+          client: { get, post, patch, t }
+        });
         didPersistMetrics = true;
       }
       const goIntegrationList = () => {
@@ -2196,44 +2122,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
           `/monitor/integration/list/detail/metric?${metricSearch.toString()}`
         );
       };
-      if (templatesToApply.length) {
-        const policyPayload = buildCollectionPolicyApplyPayload({
-          monitorObjectId: objectId,
-          templates: templatesToApply,
-          instanceIds: extractCollectInstanceIds(collectResult, params),
-          namePrefix,
-          pushAlertCenter,
-          alertCenterChannelIds
-        });
-        if (!policyPayload) {
-          notifySaved();
-          message.error(
-            t('monitor.integrations.policyCreateFailed', '', {
-              error: t('common.operationFailed')
-            })
-          );
-        } else {
-          try {
-            const result = await bulkCreatePoliciesFromTemplates(policyPayload);
-            notifySaved();
-            message.success(
-              t('monitor.events.bulkCreateSuccess', '', {
-                count: result?.created_count ?? templatesToApply.length
-              })
-            );
-          } catch (policyError: any) {
-            notifySaved();
-            message.error(
-              t('monitor.integrations.policyCreateFailed', '', {
-                error:
-                  policyError?.response?.data?.message ||
-                  policyError?.message ||
-                  t('common.operationFailed')
-              })
-            );
-          }
-        }
-      } else if (didPersistMetrics) {
+      if (didPersistMetrics) {
         message.success(
           t('monitor.integrations.scriptMetricsPersistSuccess', '指标已保存')
         );
@@ -2338,7 +2227,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
       initialValues={{
         [COLLECTION_POLICY_NAME_PREFIX_FIELD]: t(
           'monitor.integrations.collectionNamePrefixDefault',
-          '接入批量'
+          COLLECTION_POLICY_NAME_PREFIX
         ),
         [COLLECTION_POLICY_ALERT_CENTER_FIELD]: false
       }}
@@ -2741,22 +2630,14 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
               ? choice.staleDeletes
               : [];
           setScriptWriteChoice(null);
-          void addNodesConfig(
-            choice.params,
-            choice.templatesToApply,
-            choice.namePrefix,
-            choice.pushAlertCenter,
-            choice.alertCenterChannelIds,
-            staleDeletes,
-            scriptWriteMode
-          );
+          void addNodesConfig(choice.params, staleDeletes, scriptWriteMode);
         }}
       >
         <Radio.Group
           className="flex w-full flex-col gap-3"
           value={scriptWriteMode}
           onChange={(event) =>
-            setScriptWriteMode(event.target.value as ScriptMetricWriteMode)
+            setScriptWriteMode(event.target.value as ScriptMetricPersistMode)
           }
         >
           <Radio value={SCRIPT_METRIC_PERSIST_MODE_ADD} className="whitespace-normal">
