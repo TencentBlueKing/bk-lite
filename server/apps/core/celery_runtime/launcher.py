@@ -6,7 +6,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from apps.core.celery_runtime.config import POOL_QUEUES, RuntimeConfig
+from apps.core.celery_runtime.config import RuntimeConfig
 from apps.core.celery_runtime.environment import load_runtime_environment
 
 
@@ -28,7 +28,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--supervisor", metavar="PATH")
-    action.add_argument("--worker", choices=POOL_QUEUES)
+    action.add_argument("--worker", metavar="POOL")
     action.add_argument("--check", action="store_true")
     args = parser.parse_args()
     try:

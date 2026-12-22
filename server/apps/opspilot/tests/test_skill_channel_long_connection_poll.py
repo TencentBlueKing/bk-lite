@@ -1,19 +1,19 @@
 """长连接轮询在数据库断连后的恢复。不连接真实飞书或企微。"""
 
 import logging
+import runpy
+import sys
 import threading
 import traceback
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from django.db import OperationalError, connection, connections
 
 from apps.core.logger import SafeLogException
-from apps.opspilot.management.commands.run_feishu_long_connection import DB_CLEANUP_FAILED_LOG_TEMPLATE as FEISHU_CLEANUP_TEMPLATE
-from apps.opspilot.management.commands.run_feishu_long_connection import LOOP_FAILED_LOG_TEMPLATE as FEISHU_LOOP_TEMPLATE
-from apps.opspilot.management.commands.run_feishu_long_connection import Command as FeishuCommand
-from apps.opspilot.management.commands.run_wecom_aibot_long_connection import DB_CLEANUP_FAILED_LOG_TEMPLATE as WECOM_CLEANUP_TEMPLATE
-from apps.opspilot.management.commands.run_wecom_aibot_long_connection import LOOP_FAILED_LOG_TEMPLATE as WECOM_LOOP_TEMPLATE
-from apps.opspilot.management.commands.run_wecom_aibot_long_connection import Command as WecomCommand
+from apps.opspilot.management.commands import run_im_long_connection as im
+from apps.opspilot.management.commands.run_im_long_connection import FEISHU_CLEANUP_TEMPLATE, FEISHU_LOOP_TEMPLATE, WECOM_LOOP_TEMPLATE
 from apps.opspilot.services.skill_channel_long_connection_poll import STAGE_LOAD_CHANNELS, STAGE_PUMP, STAGE_RECONCILE, poll_long_connection_once
 
 SECRET_SENTINEL = "db-password-should-not-be-logged"
@@ -178,60 +178,120 @@ def test_cleanup_failure_does_not_replace_the_loop_error(monkeypatch, caplog):
     assert SECRET_SENTINEL not in warnings[0].getMessage()
 
 
-def _run_command_once(monkeypatch, caplog, command_module, command, loop_template):
-    closes = []
-    monkeypatch.setattr(f"{POLL_MODULE}.close_old_connections", lambda: closes.append("close"))
-    monkeypatch.setattr(f"{command_module}.redis_client_from_env", lambda: None)
-    monkeypatch.setattr(f"{command_module}.time.sleep", lambda _seconds: (_ for _ in ()).throw(InterruptedError("stop")))
-    seen = {}
+@pytest.mark.parametrize("failed_platform,template", [("feishu", FEISHU_LOOP_TEMPLATE), ("wecom", WECOM_LOOP_TEMPLATE)])
+def test_both_platforms_poll_independently_after_database_failure(monkeypatch, caplog, failed_platform, template):
+    failed = OperationalError(f"password={SECRET_SENTINEL}")
+    wecom_ready = threading.Event()
+    threads = {}
+    redis = Mock()
+    redis.get.return_value = None
+    monkeypatch.setattr(im, "POLL_SECONDS", 0.01)
+    monkeypatch.setattr(im.wecom, "redis_client_from_env", lambda: redis)
+    monkeypatch.setattr(f"{POLL_MODULE}.close_old_connections", lambda: None)
 
-    def load():
-        exc = OperationalError(f"password={SECRET_SENTINEL}")
-        seen["exc"] = exc
-        raise exc
+    def load_wecom():
+        if "wecom" not in threads:
+            threads["wecom"] = threading.get_ident()
+            if failed_platform == "wecom":
+                raise failed
+        wecom_ready.set()
+        return []
 
-    monkeypatch.setattr(f"{command_module}.load_long_connection_channels", load)
+    def load_feishu():
+        if "feishu" not in threads:
+            threads["feishu"] = threading.get_ident()
+            if failed_platform == "feishu":
+                raise failed
+            return []
+        if not wecom_ready.wait(timeout=3):
+            pytest.fail("企微没有继续轮询")
+        raise KeyboardInterrupt
 
-    class Leader:
-        def __init__(self, *args, **kwargs):
-            return None
+    monkeypatch.setattr(im.feishu, "load_long_connection_channels", load_feishu)
+    monkeypatch.setattr(im.wecom, "load_long_connection_channels", load_wecom)
+    with pytest.raises(KeyboardInterrupt):
+        im.Command().execute(no_color=True, force_color=False)
 
-        def reconcile(self, _channels):
-            raise AssertionError("load failure must not reconcile")
+    assert threads["feishu"] != threads["wecom"]
+    _assert_single_error(caplog, template, STAGE_LOAD_CHANNELS, "OperationalError", failed)
 
-        def pump(self):
-            raise AssertionError("load failure must not pump")
 
-    leader_name = "FeishuLongConnectionLeader" if "feishu" in command_module else "WecomAibotLongConnectionLeader"
-    monkeypatch.setattr(f"{command_module}.{leader_name}", Leader)
-    caplog.set_level(logging.DEBUG, logger="opspilot")
-
-    with pytest.raises(InterruptedError, match="stop"):
+def test_startup_without_sdk_or_redis(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="opspilot")
+    for platform in ("feishu", "aibot"):
+        monkeypatch.setitem(sys.modules, f"apps.opspilot.services.skill_channel_{platform}_long_connection_sdk", None)
+    command = runpy.run_path(im.__file__)["Command"]()
+    monkeypatch.setattr(im.wecom, "redis_client_from_env", lambda: None)
+    monkeypatch.setattr(im.wecom, "load_long_connection_channels", lambda: [])
+    monkeypatch.setattr(im.feishu, "load_long_connection_channels", Mock(side_effect=KeyboardInterrupt))
+    monkeypatch.setattr(f"{POLL_MODULE}.close_old_connections", lambda: None)
+    with pytest.raises(KeyboardInterrupt):
         command.handle()
-
-    assert closes == ["close", "close"]
-    _assert_single_error(caplog, loop_template, STAGE_LOAD_CHANNELS, "OperationalError", seen["exc"])
-
-
-def test_feishu_command_logs_the_load_stage(monkeypatch, caplog):
-    _run_command_once(
-        monkeypatch,
-        caplog,
-        "apps.opspilot.management.commands.run_feishu_long_connection",
-        FeishuCommand(),
-        FEISHU_LOOP_TEMPLATE,
-    )
+    assert [(r.msg, r.args, r.getMessage()) for r in caplog.records if r.name == "opspilot"] == [
+        (template, (), template)
+        for template in (
+            "event=im_long_connection_lock_unavailable failed_stage=lock error_type=RedisUnavailable",
+            "event=im_long_connection_process_started",
+        )
+    ]
 
 
-def test_wecom_command_logs_the_load_stage(monkeypatch, caplog):
-    _run_command_once(
-        monkeypatch,
-        caplog,
-        "apps.opspilot.management.commands.run_wecom_aibot_long_connection",
-        WecomCommand(),
-        WECOM_LOOP_TEMPLATE,
-    )
-    assert WECOM_CLEANUP_TEMPLATE.endswith("failed_stage=db_cleanup error_type=%s")
+def test_both_platforms_connect_after_channels_are_enabled_and_close_on_exit(monkeypatch):
+    redis = Mock()
+    tokens = {}
+    redis.get.side_effect = tokens.get
+    redis.set.side_effect = lambda key, token, **kwargs: tokens.setdefault(key, token)
+    monkeypatch.setattr(im.wecom, "redis_client_from_env", lambda: redis)
+    monkeypatch.setattr(im, "POLL_SECONDS", 0.01)
+    monkeypatch.setattr(f"{POLL_MODULE}.close_old_connections", lambda: None)
+    feishu = Mock()
+    wecom = Mock()
+    feishu.poll.return_value = None
+    wecom.recv_json.side_effect = TimeoutError
+    opened = threading.Event()
+    wecom.send_json.side_effect = lambda frame: opened.set()
+    feishu_sdk = Mock(open_feishu_sdk_transport=Mock(return_value=feishu))
+    wecom_sdk = Mock(open_wecom_sdk_transport=Mock(return_value=wecom))
+    prefix = "apps.opspilot.services.skill_channel_"
+    monkeypatch.setitem(sys.modules, prefix + "feishu_long_connection_sdk", feishu_sdk)
+    monkeypatch.setitem(sys.modules, prefix + "aibot_long_connection_sdk", wecom_sdk)
+    allow = threading.Event()
+    idle = threading.Event()
+    feishu_config = {"connectionMode": "websocket", "app_id": "cli_a", "app_secret": SECRET_SENTINEL}
+    wecom_config = {"connectionMode": "websocket", "websocket": {"botId": "bot", "secret": SECRET_SENTINEL}}
+
+    def load_wecom():
+        if not allow.is_set():
+            idle.set()
+            return []
+        return [SimpleNamespace(enabled=True, id=1, channel_config=wecom_config)]
+
+    rounds = iter(("disabled", "enabled", "stop"))
+
+    def load_feishu():
+        stage = next(rounds)
+        if not idle.wait(timeout=3):
+            pytest.fail("企微未启动")
+        if stage == "disabled":
+            allow.set()
+            return []
+        if stage == "stop":
+            if not opened.wait(timeout=3):
+                pytest.fail("企微未建立连接")
+            raise KeyboardInterrupt
+        return [SimpleNamespace(enabled=True, id=2, channel_config=feishu_config)]
+
+    monkeypatch.setattr(im.feishu, "load_long_connection_channels", load_feishu)
+    monkeypatch.setattr(im.wecom, "load_long_connection_channels", load_wecom)
+    with pytest.raises(KeyboardInterrupt):
+        im.Command().handle()
+
+    assert set(tokens) == {im.wecom.LEADER_LOCK_KEY, im.feishu.LEADER_LOCK_KEY}
+    assert len(set(tokens.values())) == 2
+    feishu_sdk.open_feishu_sdk_transport.assert_called_once_with("cli_a", SECRET_SENTINEL)
+    wecom_sdk.open_wecom_sdk_transport.assert_called_once_with(im.wecom.long_connection_url(), "bot", SECRET_SENTINEL)
+    feishu.close.assert_called_once()
+    wecom.close.assert_called_once()
 
 
 @pytest.mark.django_db

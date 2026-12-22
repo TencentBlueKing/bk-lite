@@ -10,7 +10,6 @@ from django.utils import timezone
 
 from apps.workflow.models import Workflow, WorkflowExecution, WorkflowTrigger, WorkflowVersion
 from apps.workflow.services.atom_registry import available_atom_catalog, ensure_platform_atom, task_definition_from_catalog_item
-from apps.workflow.services.atoms import TASK_DEFINITIONS
 from apps.workflow.services.capability_profiles import capability_resource_snapshot
 from apps.workflow.services.conductor import ConductorClient, ConductorRejected, ConductorUnavailable, ExecutionStartUnknown
 from apps.workflow.services.data_contracts import redact_sensitive_inputs, seal_sensitive_inputs
@@ -72,6 +71,8 @@ def _ensure_engine_definition(conductor: ConductorClient, workflow: Workflow, ve
         for task in _walk_definition_tasks(definition.get("tasks") or [])
         if task.get("type") == "SIMPLE" and isinstance(task.get("name"), str)
     }
+    from apps.workflow.services.atoms import TASK_DEFINITIONS
+
     static_task_names = {item["name"] for item in TASK_DEFINITIONS}
     custom_task_definitions = [
         task_definition_from_catalog_item(catalog[key]) for key in sorted(atom_keys) if key not in static_task_names and key in catalog
@@ -97,18 +98,24 @@ def reconcile_unknown_execution(
         return execution
     conductor = client or ConductorClient()
     workflow_ids = conductor.find_workflow_ids_by_correlation_id(str(execution.id))
-    if len(workflow_ids) != 1:
-        if schedule_backoff:
-            return _schedule_reconcile_backoff(execution)
+    # 查询期间另一轮同步可能已经绑定了引擎实例或推进了终态。
+    with transaction.atomic():
+        current = WorkflowExecution.objects.select_for_update().get(pk=execution.pk)
+        if current.updated_at != execution.updated_at or not _needs_engine_start(current):
+            return current
+        execution = current
+        if len(workflow_ids) != 1:
+            if schedule_backoff:
+                return _schedule_reconcile_backoff(execution)
+            return execution
+        execution.conductor_workflow_id = workflow_ids[0][:100]
+        execution.status = WorkflowExecution.Status.RUNNING
+        execution.error_message = ""
+        execution.failed_stage = ""
+        update_fields = ["conductor_workflow_id", "status", "error_message", "failed_stage", "updated_at"]
+        update_fields.extend(_clear_reconcile_backoff_fields(execution))
+        execution.save(update_fields=update_fields)
         return execution
-    execution.conductor_workflow_id = workflow_ids[0][:100]
-    execution.status = WorkflowExecution.Status.RUNNING
-    execution.error_message = ""
-    execution.failed_stage = ""
-    update_fields = ["conductor_workflow_id", "status", "error_message", "failed_stage", "updated_at"]
-    update_fields.extend(_clear_reconcile_backoff_fields(execution))
-    execution.save(update_fields=update_fields)
-    return execution
 
 
 def _system_context(
@@ -286,14 +293,13 @@ def start_execution(
     if not created:
         # Launch path decides start vs wait; do not burn reconcile backoff here.
         execution = reconcile_unknown_execution(execution, client=conductor, schedule_backoff=False)
-        if execution.conductor_workflow_id:
+        if not _needs_engine_start(execution):
             execution._launch_reused = True
             return execution
         if execution.status == WorkflowExecution.Status.UNKNOWN:
             # Ambiguous prior start: never call start_workflow again; wait for reconcile.
             execution._launch_reused = True
             raise ExecutionStartUnknown(execution, "启动结果仍未知，请等待对账，禁止重复启动")
-    execution._launch_reused = False
     conductor_inputs = {
         **sealed_inputs,
         "execution_id": str(execution.id),
@@ -315,38 +321,57 @@ def start_execution(
         entry_schema=entry_input_schema,
     )
     _ensure_engine_definition(conductor, workflow, version)
-    try:
-        conductor_id = conductor.start_workflow(
-            workflow.engine_name,
-            version=version.version,
-            inputs=conductor_inputs,
-            correlation_id=str(execution.id),
-        )
-    except ConductorRejected as error:
-        execution.status = WorkflowExecution.Status.FAILED
-        execution.error_message = str(error)[:500]
-        execution.failed_stage = "conductor_start"
-        execution.finished_at = timezone.now()
-        update_fields = ["input", "status", "error_message", "failed_stage", "finished_at", "updated_at"]
-        update_fields.extend(_clear_reconcile_backoff_fields(execution))
-        execution.save(update_fields=update_fields)
-        raise
-    except ConductorUnavailable as error:
-        # Response loss after engine accept is indistinguishable from reject; keep UNKNOWN for reconcile.
-        execution.status = WorkflowExecution.Status.UNKNOWN
-        execution.error_message = str(error)[:500]
-        execution.failed_stage = "conductor_start"
-        update_fields = ["input", "status", "error_message", "failed_stage", "updated_at"]
-        update_fields.extend(_clear_reconcile_backoff_fields(execution))
-        execution.save(update_fields=update_fields)
-        raise ExecutionStartUnknown(execution, str(error)) from error
-    execution.conductor_workflow_id = conductor_id
-    execution.status = WorkflowExecution.Status.RUNNING
-    execution.failed_stage = ""
-    update_fields = ["input", "conductor_workflow_id", "status", "failed_stage", "updated_at"]
-    update_fields.extend(_clear_reconcile_backoff_fields(execution))
-    execution.save(update_fields=update_fields)
+    execution = _start_engine(execution, conductor, workflow.engine_name, version.version, conductor_inputs)
+    execution._launch_reused = False
     return execution
+
+
+def _start_engine(
+    execution: WorkflowExecution,
+    conductor: ConductorClient,
+    engine_name: str,
+    version: int,
+    inputs: dict[str, Any],
+) -> WorkflowExecution:
+    conductor_id = None
+    failure = None
+    try:
+        conductor_id = conductor.start_workflow(engine_name, version=version, inputs=inputs, correlation_id=str(execution.id))
+    except (ConductorRejected, ConductorUnavailable) as error:
+        failure = error
+
+    # 引擎已受理但回执仍在路上时，对账可能已绑定实例，甚至推进到终态。
+    with transaction.atomic():
+        current = WorkflowExecution.objects.select_for_update().get(pk=execution.pk)
+        if not _needs_engine_start(current):
+            if "execution_id" not in current.input:
+                current.input = execution.input
+                current.save(update_fields=("input", "updated_at"))
+            return current
+        current.input = execution.input
+        update_fields = ["input", "status", "failed_stage", "error_message", "updated_at"]
+        update_fields.extend(_clear_reconcile_backoff_fields(current))
+        if failure is None:
+            current.conductor_workflow_id = conductor_id
+            current.status = WorkflowExecution.Status.RUNNING
+            current.failed_stage = ""
+            current.error_message = ""
+            update_fields.append("conductor_workflow_id")
+        else:
+            current.status = WorkflowExecution.Status.UNKNOWN
+            current.failed_stage = "conductor_start"
+            current.error_message = str(failure)[:500]
+            if isinstance(failure, ConductorRejected):
+                current.status = WorkflowExecution.Status.FAILED
+                current.finished_at = timezone.now()
+                update_fields.append("finished_at")
+        current.save(update_fields=update_fields)
+
+    if isinstance(failure, ConductorRejected):
+        raise failure
+    if failure is not None:
+        raise ExecutionStartUnknown(current, str(failure)) from failure
+    return current
 
 
 def start_debug_execution(
@@ -437,26 +462,10 @@ def start_debug_execution(
         execution.input = redact_sensitive_inputs(conductor_inputs, canvas_metadata)
         execution.save(update_fields=("input", "updated_at"))
 
+    from apps.workflow.services.atoms import TASK_DEFINITIONS
+
     static_task_names = {item["name"] for item in TASK_DEFINITIONS}
     custom_task_definitions = [task_definition_from_catalog_item(catalog[key]) for key in sorted(atom_keys) if key not in static_task_names]
     conductor.register_task_definitions([*TASK_DEFINITIONS, *custom_task_definitions])
     conductor.register_workflow(definition)
-    try:
-        conductor_id = conductor.start_workflow(debug_name, version=1, inputs=conductor_inputs, correlation_id=str(execution.id))
-    except ConductorRejected as error:
-        execution.status = WorkflowExecution.Status.FAILED
-        execution.error_message = str(error)[:500]
-        execution.failed_stage = "conductor_start"
-        execution.finished_at = timezone.now()
-        execution.save(update_fields=("status", "error_message", "failed_stage", "finished_at", "updated_at"))
-        raise
-    except ConductorUnavailable as error:
-        execution.status = WorkflowExecution.Status.UNKNOWN
-        execution.error_message = str(error)[:500]
-        execution.failed_stage = "conductor_start"
-        execution.save(update_fields=("status", "error_message", "failed_stage", "updated_at"))
-        raise ExecutionStartUnknown(execution, str(error)) from error
-    execution.conductor_workflow_id = conductor_id
-    execution.status = WorkflowExecution.Status.RUNNING
-    execution.save(update_fields=("conductor_workflow_id", "status", "updated_at"))
-    return execution
+    return _start_engine(execution, conductor, debug_name, 1, conductor_inputs)

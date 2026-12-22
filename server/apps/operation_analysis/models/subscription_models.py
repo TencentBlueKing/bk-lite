@@ -465,6 +465,7 @@ class DashboardReportExecution(TimeInfo):
         default=False,
         verbose_name="执行期间源画布被删除",
     )
+    render_slot = models.PositiveSmallIntegerField(null=True, unique=True, editable=False)
     request_guard = models.BooleanField(null=True, default=None, editable=False)
     scheduled_guard = models.BooleanField(null=True, default=None, editable=False)
 

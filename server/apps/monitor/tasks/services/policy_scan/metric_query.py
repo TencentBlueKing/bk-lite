@@ -11,7 +11,7 @@ from apps.monitor.constants.alert_policy import AlertConstants
 from apps.monitor.expression.conditions import compile_filter_to_query
 from apps.monitor.expression.query import build_formula_query
 from apps.monitor.models import Metric
-from apps.monitor.tasks.utils.policy_methods import (
+from apps.monitor.services.policy_methods import (
     COMPARE_MODE_ABSOLUTE,
     COMPARE_MODE_TIMELEFT,
     compile_baseline_query,
@@ -19,9 +19,9 @@ from apps.monitor.tasks.utils.policy_methods import (
     compile_policy_query,
     compile_window_query,
 )
-from apps.monitor.tasks.utils.policy_methods import format_period as format_policy_period
-from apps.monitor.tasks.utils.policy_methods import period_to_seconds, resolve_result_unit
-from apps.monitor.tasks.utils.policy_multi import (
+from apps.monitor.services.policy_methods import format_period as format_policy_period
+from apps.monitor.services.policy_methods import period_to_seconds, resolve_result_unit
+from apps.monitor.services.policy_multi import (
     condition_metric_items,
     condition_policy_like,
     formula_query_condition,

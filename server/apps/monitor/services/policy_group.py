@@ -27,8 +27,8 @@ from apps.monitor.models import (
     PolicyTemplate,
 )
 from apps.monitor.services.policy import PolicyService
-from apps.monitor.tasks.utils.policy_methods import USER_PERIOD_SEC_MAX, USER_PERIOD_SEC_MIN, period_to_seconds, source_has_dispatch_targets
-from apps.monitor.tasks.utils.policy_multi import query_metric_items
+from apps.monitor.services.policy_methods import USER_PERIOD_SEC_MAX, USER_PERIOD_SEC_MIN, period_to_seconds, source_has_dispatch_targets
+from apps.monitor.services.policy_multi import query_metric_items
 from apps.monitor.utils.dimension import normalize_instance_identity, parse_instance_id
 
 _POLICY_CLONE_FIELDS = (

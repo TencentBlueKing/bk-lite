@@ -108,7 +108,9 @@ def _finalize_delivery(interaction_id, token: uuid.UUID) -> WorkflowInteraction:
             )
         )
         execution = interaction.execution
-        if not execution.interactions.filter(status=WorkflowInteraction.Status.PENDING).exclude(pk=interaction.pk).exists():
+        if execution.status == WorkflowExecution.Status.WAITING_APPROVAL and not execution.interactions.filter(
+            status=WorkflowInteraction.Status.PENDING
+        ).exists():
             execution.status = WorkflowExecution.Status.RUNNING
             execution.save(update_fields=("status", "updated_at"))
     return interaction
@@ -262,23 +264,33 @@ def retry_pending_interaction_deliveries(
         .values_list("id", "delivery_token")[: max(1, min(int(limit), 100))]
     )
     summary = {"delivered": 0, "failed": 0, "abandoned": 0}
-    for interaction_id, token in claims:
+    for interaction_id, previous_token in claims:
+        # 只允许一个调度轮次接管已超时的投递。迟到的旧响应不能确认新一轮的结果。
+        token = uuid.uuid4()
+        claimed = WorkflowInteraction.objects.filter(
+            pk=interaction_id,
+            status=WorkflowInteraction.Status.PENDING,
+            delivery_token=previous_token,
+            delivery_started_at__lte=before,
+        ).update(delivery_token=token, delivery_started_at=timezone.now())
+        if not claimed:
+            continue
         try:
             _deliver_intent(interaction_id, token, conductor)
             summary["delivered"] += 1
         except InteractionConflict:
             continue
         except ConductorConflict as error:
-            summary["abandoned"] += 1
-            interaction = WorkflowInteraction.objects.filter(pk=interaction_id, delivery_token=token).first()
-            if interaction is not None:
-                _abandon_delivery(interaction, reason="conductor_conflict", error_type=type(error).__name__)
+            with transaction.atomic():
+                interaction = WorkflowInteraction.objects.select_for_update().filter(pk=interaction_id, delivery_token=token).first()
+                if interaction is not None:
+                    summary["abandoned"] += 1
+                    _abandon_delivery(interaction, reason="conductor_conflict", error_type=type(error).__name__)
         except Exception as error:
             summary["failed"] += 1
-            interaction = WorkflowInteraction.objects.filter(pk=interaction_id, delivery_token=token).first()
-            if interaction is not None:
-                attempts = _bump_delivery_attempt(interaction)
-                if attempts >= MAX_DELIVERY_ATTEMPTS:
+            with transaction.atomic():
+                interaction = WorkflowInteraction.objects.select_for_update().filter(pk=interaction_id, delivery_token=token).first()
+                if interaction is not None and _bump_delivery_attempt(interaction) >= MAX_DELIVERY_ATTEMPTS:
                     summary["abandoned"] += 1
                     _abandon_delivery(interaction, reason="max_attempts", error_type=type(error).__name__)
             safe_error = RuntimeError("workflow interaction delivery retry failed")

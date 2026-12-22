@@ -12,7 +12,6 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
 
 from apps.opspilot.services.wiki import material_service
-from apps.opspilot.services.wiki.parsing import markitdown_parser
 from apps.opspilot.services.wiki.parsing.markitdown_parser import SUPPORTED_FILE_EXTENSIONS, MarkItDownParser
 
 
@@ -91,7 +90,7 @@ def test_markitdown_parser_converts_file_url_and_passes_vision_client(monkeypatc
             )
             return SimpleNamespace(text_content="  parsed markdown  ")
 
-    monkeypatch.setattr(markitdown_parser, "MarkItDown", FakeMarkItDown)
+    monkeypatch.setattr("markitdown.MarkItDown", FakeMarkItDown)
     parser = MarkItDownParser()
 
     assert parser.parse_file(b"raw", "guide.md", vision_client=vision_client, vision_model="vision-model") == "parsed markdown"

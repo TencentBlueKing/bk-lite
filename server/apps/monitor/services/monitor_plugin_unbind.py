@@ -13,7 +13,7 @@ from apps.core.logger import monitor_logger as logger
 from apps.monitor.models import CollectConfig, Metric, MonitorInstance, MonitorPlugin, MonitorPolicy, PolicyGroupRule, PolicyInstanceBaseline
 from apps.monitor.services.monitor_instance_removal import MonitorInstanceRemovalService
 from apps.monitor.services.policy_source_cleanup import PolicySourceCleanupService
-from apps.monitor.tasks.utils.policy_multi import query_metric_items
+from apps.monitor.services.policy_multi import query_metric_items
 from apps.rpc.node_mgmt import NodeMgmt
 
 _LOG_ID_LIMIT = 200

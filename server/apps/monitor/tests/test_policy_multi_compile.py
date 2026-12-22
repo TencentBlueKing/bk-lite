@@ -9,8 +9,8 @@ from apps.monitor.models.monitor_metrics import Metric, MetricGroup
 from apps.monitor.models.monitor_object import MonitorObject
 from apps.monitor.models.plugin import MonitorPlugin
 from apps.monitor.tasks.services.policy_scan.metric_query import MetricQueryService
-from apps.monitor.tasks.utils.policy_methods import compile_existence_query, compile_policy_query
-from apps.monitor.tasks.utils.policy_multi import compile_condition_query, condition_policy_like
+from apps.monitor.services.policy_methods import compile_existence_query, compile_policy_query
+from apps.monitor.services.policy_multi import compile_condition_query, condition_policy_like
 
 pytestmark = pytest.mark.unit
 
