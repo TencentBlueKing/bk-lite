@@ -351,6 +351,25 @@ def test_install_collector_creates_task_and_nodes():
 
 
 @pytest.mark.django_db
+def test_collector_tasks_keep_operation_specific_node_selection():
+    region = CloudRegion.objects.create(name="cr-selection")
+    node = _collector_node(region, "n-col", "linux", "x86_64", "10.0.0.3")
+    package = _collector_package("linux", "x86_64")
+    requested = ["", node.id, None, node.id]
+
+    installed = InstallerService.install_collector(package.id, requested)
+    removed = InstallerService.uninstall_collector("telegraf", requested)
+    assert list(CollectorTaskNode.objects.filter(task_id=installed).values_list("node_id", flat=True)) == [node.id]
+    assert list(CollectorTaskNode.objects.filter(task_id=removed).values_list("node_id", flat=True)) == [node.id, node.id]
+    task = CollectorTask.objects.get(id=removed)
+    assert (task.type, task.status, task.package_version_id, task.collector_id) == ("uninstall", "waiting", 0, "telegraf")
+
+    with pytest.raises(BaseAppException, match="node does not exist"):
+        InstallerService.uninstall_collector("telegraf", [node.id, "missing"])
+    assert CollectorTask.objects.count() == 2
+
+
+@pytest.mark.django_db
 def test_install_collector_rejects_windows_package_for_linux_node():
     region = CloudRegion.objects.create(name="cr-install-mismatch")
     node = _collector_node(region, "n-linux", "linux", "x86_64", "10.90.0.3")
