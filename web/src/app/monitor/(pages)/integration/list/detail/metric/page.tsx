@@ -17,7 +17,7 @@ import {
   Tag,
   Tooltip
 } from 'antd';
-import useApiClient, { HandledRequestError } from '@/utils/request';
+import useApiClient from '@/utils/request';
 import useMonitorApi from '@/app/monitor/api';
 import useIntegrationApi from '@/app/monitor/api/integration';
 import { useCommon } from '@/app/monitor/context/common';
@@ -49,7 +49,7 @@ import {
   getPluginFamilyObjects
 } from '@/app/monitor/utils/monitorObject';
 import { findCascaderPath } from '@/app/monitor/utils/common';
-import { cloneDeep } from 'lodash';
+import { chunk, cloneDeep, groupBy } from 'lodash';
 import {
   buildIfmibMetricView,
   getDefaultMetricGroupOpenState,
@@ -79,14 +79,10 @@ import {
   MetricInlineDraft,
   MetricInlineItemError,
   applySuccessfulItemsToBaseline,
-  chunkMetricBatchItems,
-  collectDirtyBatchItems,
+  collectInlineChanges,
   catalogEditableDimensionNames,
-  countDirtyInlineFields,
   fieldErrorMessage,
   findInlineDimensionIssue,
-  groupErrorsByMetricId,
-  isInlineFieldDirty,
   isMetricInlineReadonly,
   parseMetricBatchUpdateErrors,
   snapshotMetricInlineDraft
@@ -277,7 +273,7 @@ const Configure = () => {
       nextDrafts[id] = snapshotMetricInlineDraft(metric, isScriptPlugin);
     });
     setInlineDrafts(nextDrafts);
-    setInlineBaseline(cloneDeep(nextDrafts));
+    setInlineBaseline(nextDrafts);
     setInlineErrors({});
   };
 
@@ -518,16 +514,7 @@ const Configure = () => {
   };
 
   const confirmIfDirtyThen = (action: () => void) => {
-    const dirtyCount = countDirtyInlineFields(
-      inlineDrafts,
-      inlineBaseline,
-      new Set(
-        metrics
-          .filter((item) => isReadonlyMetric(item))
-          .map((item) => Number(item.id))
-      )
-    );
-    if (!batchEditing || dirtyCount <= 0) {
+    if (!batchEditing || dirtyFieldCount <= 0) {
       action();
       return;
     }
@@ -695,13 +682,7 @@ const Configure = () => {
     pluginID
   ]);
 
-  const operateGroup = () => {
-    getInitData(activeTab, true);
-  };
-
-  const operateMtric = () => {
-    getInitData(activeTab, true);
-  };
+  const reloadCatalog = () => void getInitData(activeTab, true);
 
   const onTabChange = (val: string | number) => {
     confirmIfDirtyThen(() => {
@@ -844,11 +825,11 @@ const Configure = () => {
       ),
     [metrics, templateType]
   );
-  const dirtyFieldCount = countDirtyInlineFields(
-    inlineDrafts,
-    inlineBaseline,
-    readonlyMetricIds
+  const { dirty, count: dirtyFieldCount, items: changedItems } = useMemo(
+    () => collectInlineChanges(inlineDrafts, inlineBaseline, readonlyMetricIds),
+    [inlineDrafts, inlineBaseline, readonlyMetricIds]
   );
+
   const pluginDimensionOptions = useMemo(() => {
     const seen = new Set<string>();
     const options: { label: string; value: string }[] = [];
@@ -869,21 +850,22 @@ const Configure = () => {
 
   const popupContainer = () => document.body;
 
-  const dimensionIssueMessage = (issue: {
-    code: 'reserved' | 'duplicate';
-    name: string;
-  }) =>
-    issue.code === 'reserved'
-      ? t(
-        'monitor.integrations.reservedTagRenameDetail',
-        '保留字段，请换名：{keys}',
-        { keys: issue.name }
-      )
-      : t(
-        'monitor.integrations.metricInlineEditDimensionDuplicate',
-        '维度名重复：{name}',
-        { name: issue.name }
-      );
+  const dimensionError = (
+    id: number,
+    dimensions: string[],
+    name = ''
+  ): MetricInlineItemError | undefined => {
+    const issue = findInlineDimensionIssue(dimensions, isScriptPlugin);
+    if (!issue) return;
+    const message = issue.code === 'reserved'
+      ? t('monitor.integrations.reservedTagRenameDetail', '保留字段，请换名：{keys}', {
+        keys: issue.name
+      })
+      : t('monitor.integrations.metricInlineEditDimensionDuplicate', '维度名重复：{name}', {
+        name: issue.name
+      });
+    return { id, name, field: 'dimensions', message, code: issue.code };
+  };
 
   const clearBatchFilter = () => {
     confirmIfDirtyThen(() => {
@@ -900,10 +882,11 @@ const Configure = () => {
     setInlineGroups(mapGroupOptions(apiGroupList));
   };
 
-  const patchInlineDraft = (
+  const patchInlineDraft = <Field extends keyof MetricInlineDraft,>(
     metricId: number,
-    field: keyof MetricInlineDraft,
-    value: MetricInlineDraft[keyof MetricInlineDraft]
+    field: Field,
+    value: MetricInlineDraft[Field],
+    error?: MetricInlineItemError
   ) => {
     setInlineDrafts((prev) => {
       const current = prev[metricId];
@@ -917,13 +900,10 @@ const Configure = () => {
       return { ...prev, [metricId]: nextDraft };
     });
     setInlineErrors((prev) => {
-      if (!prev[metricId]) {
-        return prev;
-      }
-      const remain = prev[metricId].filter((item) => item.field && item.field !== field);
-      if (remain.length === prev[metricId].length) {
-        return prev;
-      }
+      const previous = prev[metricId] || [];
+      const remain = previous.filter((item) => item.field && item.field !== field);
+      if (error) remain.push(error);
+      if (!error && remain.length === previous.length) return prev;
       const next = { ...prev };
       if (remain.length) {
         next[metricId] = remain;
@@ -934,18 +914,8 @@ const Configure = () => {
     });
   };
 
-  const handleBatchEditCancel = () => {
-    confirmIfDirtyThen(() => {
-      exitBatchEditing();
-    });
-  };
-
   const handleBatchEditSave = async () => {
-    const items = collectDirtyBatchItems(
-      inlineDrafts,
-      inlineBaseline,
-      readonlyMetricIds
-    );
+    const items = changedItems;
     if (!items.length) {
       message.warning(
         t('monitor.integrations.metricInlineEditEmpty', '没有需要保存的修改')
@@ -972,22 +942,9 @@ const Configure = () => {
     }
     const dimensionErrors: Record<number, MetricInlineItemError[]> = {};
     items.forEach((item) => {
-      if (!item.dimensions) {
-        return;
-      }
-      const issue = findInlineDimensionIssue(item.dimensions, isScriptPlugin);
-      if (!issue) {
-        return;
-      }
-      dimensionErrors[item.id] = [
-        {
-          id: item.id,
-          name: '',
-          field: 'dimensions',
-          message: dimensionIssueMessage(issue),
-          code: issue.code
-        }
-      ];
+      if (!item.dimensions) return;
+      const error = dimensionError(item.id, item.dimensions);
+      if (error) dimensionErrors[item.id] = [error];
     });
     if (Object.keys(dimensionErrors).length) {
       setInlineErrors((prev) => ({ ...prev, ...dimensionErrors }));
@@ -996,17 +953,15 @@ const Configure = () => {
     setBatchSaving(true);
     let updated = 0;
     let workingBaseline = inlineBaseline;
-    const remaining = [...items];
     try {
-      const chunks = chunkMetricBatchItems(remaining, METRIC_BATCH_UPDATE_MAX_SIZE);
-      for (const chunk of chunks) {
+      for (const batch of chunk(items, METRIC_BATCH_UPDATE_MAX_SIZE)) {
         try {
           await batchUpdateMonitorMetrics({
             monitor_plugin: +pluginID,
-            items: chunk
+            items: batch
           });
-          updated += chunk.length;
-          const ids = chunk.map((item) => item.id);
+          updated += batch.length;
+          const ids = batch.map((item) => item.id);
           workingBaseline = applySuccessfulItemsToBaseline(
             workingBaseline,
             inlineDrafts,
@@ -1021,31 +976,19 @@ const Configure = () => {
             return next;
           });
         } catch (error: unknown) {
-          const parsed = parseMetricBatchUpdateErrors(error);
-          const grouped = groupErrorsByMetricId(parsed);
-          if (Object.keys(grouped).length) {
-            setInlineErrors((prev) => ({ ...prev, ...grouped }));
-          } else {
-            const fallback =
-              error instanceof HandledRequestError
-                ? error.message
-                : error instanceof Error
-                  ? error.message
-                  : t('common.operationFailed');
-            const chunkErrors: Record<number, MetricInlineItemError[]> = {};
-            chunk.forEach((item) => {
-              chunkErrors[item.id] = [
-                {
-                  id: item.id,
-                  name: '',
-                  field: null,
-                  message: fallback,
-                  code: 'request_failed'
-                }
-              ];
-            });
-            setInlineErrors((prev) => ({ ...prev, ...chunkErrors }));
+          let errors = parseMetricBatchUpdateErrors(error);
+          if (!errors.length) {
+            const fallback = error instanceof Error ? error.message : t('common.operationFailed');
+            errors = batch.map(({ id }) => ({
+              id,
+              name: '',
+              field: null,
+              message: fallback,
+              code: 'request_failed'
+            }));
           }
+          const grouped = groupBy(errors, 'id');
+          setInlineErrors((prev) => ({ ...prev, ...grouped }));
           message.error(
             t(
               'monitor.integrations.metricBatchEditPartialFailed',
@@ -1082,13 +1025,28 @@ const Configure = () => {
       return classes.join(' ');
     }
     const id = Number(record.id);
-    if (isInlineFieldDirty(inlineDrafts[id], inlineBaseline[id], field)) {
+    if (dirty[id]?.[field] !== undefined) {
       classes.push(DIRTY_CELL_CLASS);
     }
     if (fieldErrorMessage(inlineErrors[id], field)) {
       classes.push(ERROR_CELL_CLASS);
     }
     return classes.join(' ');
+  };
+
+  const renderTextField = (id: number, field: 'display_name' | 'description') => {
+    const error = fieldErrorMessage(inlineErrors[id], field);
+    return (
+      <InlineFieldWrap error={error}>
+        <Input
+          size="middle"
+          className={INLINE_CONTROL_CLASS}
+          status={error ? 'error' : undefined}
+          value={inlineDrafts[id]?.[field] ?? ''}
+          onChange={(event) => patchInlineDraft(id, field, event.target.value)}
+        />
+      </InlineFieldWrap>
+    );
   };
 
   const columns: ColumnItem[] = [
@@ -1137,21 +1095,7 @@ const Configure = () => {
             </div>
           );
         }
-        const id = Number(record.id);
-        const error = fieldErrorMessage(inlineErrors[id], 'display_name');
-        return (
-          <InlineFieldWrap error={error}>
-            <Input
-              size="middle"
-              className={INLINE_CONTROL_CLASS}
-              status={error ? 'error' : undefined}
-              value={inlineDrafts[id]?.display_name ?? ''}
-              onChange={(event) =>
-                patchInlineDraft(id, 'display_name', event.target.value)
-              }
-            />
-          </InlineFieldWrap>
-        );
+        return renderTextField(Number(record.id), 'display_name');
       }
     },
     {
@@ -1212,40 +1156,12 @@ const Configure = () => {
                 const dimensionNames = Array.isArray(next)
                   ? next.map((item) => String(item))
                   : [];
-                patchInlineDraft(id, 'dimensions', dimensionNames);
-                const issue = findInlineDimensionIssue(
+                patchInlineDraft(
+                  id,
+                  'dimensions',
                   dimensionNames,
-                  isScriptPlugin
+                  dimensionError(id, dimensionNames, String(record.name || ''))
                 );
-                setInlineErrors((prev) => {
-                  const others = (prev[id] || []).filter(
-                    (item) => item.field !== 'dimensions'
-                  );
-                  if (!issue) {
-                    if (!others.length) {
-                      if (!prev[id]) {
-                        return prev;
-                      }
-                      const nextErrors = { ...prev };
-                      delete nextErrors[id];
-                      return nextErrors;
-                    }
-                    return { ...prev, [id]: others };
-                  }
-                  return {
-                    ...prev,
-                    [id]: [
-                      ...others,
-                      {
-                        id,
-                        name: String(record.name || ''),
-                        field: 'dimensions',
-                        message: dimensionIssueMessage(issue),
-                        code: issue.code
-                      }
-                    ]
-                  };
-                });
               }}
             />
           </InlineFieldWrap>
@@ -1448,21 +1364,7 @@ const Configure = () => {
         if (!batchEditing || isReadonlyMetric(record)) {
           return <>{value || '--'}</>;
         }
-        const id = Number(record.id);
-        const error = fieldErrorMessage(inlineErrors[id], 'description');
-        return (
-          <InlineFieldWrap error={error}>
-            <Input
-              size="middle"
-              className={INLINE_CONTROL_CLASS}
-              status={error ? 'error' : undefined}
-              value={inlineDrafts[id]?.description ?? ''}
-              onChange={(event) =>
-                patchInlineDraft(id, 'description', event.target.value)
-              }
-            />
-          </InlineFieldWrap>
-        );
+        return renderTextField(Number(record.id), 'description');
       }
     },
     {
@@ -1625,7 +1527,7 @@ const Configure = () => {
                   { count: dirtyFieldCount }
                 )}
               </Button>
-              <Button disabled={batchSaving} onClick={handleBatchEditCancel}>
+              <Button disabled={batchSaving} onClick={() => confirmIfDirtyThen(exitBatchEditing)}>
                 {t('common.cancel')}
               </Button>
             </>
@@ -1817,7 +1719,7 @@ const Configure = () => {
         ref={groupRef}
         monitorObject={+activeTab}
         pluginId={+pluginID}
-        onSuccess={operateGroup}
+        onSuccess={reloadCatalog}
       />
       <MetricModal
         ref={metricRef}
@@ -1836,7 +1738,7 @@ const Configure = () => {
             groupId ? [groupId] : []
           );
         }}
-        onSuccess={operateMtric}
+        onSuccess={reloadCatalog}
       />
       <MetricImportModal
         ref={importRef}
