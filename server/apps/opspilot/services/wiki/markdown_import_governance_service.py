@@ -34,7 +34,6 @@ from apps.opspilot.services.wiki.colloquial_alias_service import enrich_generati
 from apps.opspilot.services.wiki.directory_assignment_service import DirectoryBatch, resolve_page_directory
 from apps.opspilot.services.wiki.generation_navigation_service import enhance_generation_overviews
 from apps.opspilot.services.wiki.governance_validation import WikiGovernanceError
-from apps.opspilot.services.wiki.markdown_import_service import parse_markdown_document
 from apps.opspilot.services.wiki.material_build_queue_service import kb_has_user_build_in_progress
 from apps.opspilot.services.wiki.okf_import_service import (
     OkfParseError,
@@ -150,23 +149,6 @@ def _decode_utf8(payload, path):
             "导入文本必须使用 UTF-8 编码",
             details={"path": path},
         ) from error
-
-
-def _document(path, payload, *, metadata=None):
-    text = _decode_utf8(payload, path)
-    parsed = parse_markdown_document(path, text)
-    metadata = dict(metadata or {})
-    return {
-        "archive_path": path,
-        "title": parsed.title,
-        "page_type": parsed.page_type,
-        "tags": parsed.tags,
-        "body": parsed.body,
-        "original_id": parsed.original_id,
-        "directory_key": metadata.get("directory_key") or "",
-        "directory_assignment_mode": metadata.get("directory_assignment_mode") or "auto",
-        "content_sha256": hashlib.sha256(payload).hexdigest(),
-    }
 
 
 def _okf_document(path, payload):

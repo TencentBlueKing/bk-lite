@@ -1,13 +1,10 @@
 """Wiki Markdown import helpers."""
 
-import io
 import json
 import re
-import zipfile
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-_MARKDOWN_EXTENSIONS = {".md", ".markdown"}
 _FRONT_MATTER_BOUNDARY = "---"
 _HEADING_RE = re.compile(r"^\s*#\s+(.+?)\s*$", re.MULTILINE)
 _NUMERIC_PREFIX_RE = re.compile(r"^\d+[-_]+")
@@ -129,38 +126,3 @@ def parse_markdown_document(filename, content):
         tags=_coerce_tags(metadata.get("tags")),
         original_id=str(metadata.get("id") or ""),
     )
-
-
-def _safe_archive_path(value):
-    if not isinstance(value, str) or not value or "\x00" in value or "\\" in value:
-        raise ValueError("压缩包包含非法路径")
-    if value.startswith("/") or re.match(r"^[A-Za-z]:", value):
-        raise ValueError("压缩包包含绝对路径")
-    path = PurePosixPath(value)
-    if any(part in {"", ".", ".."} for part in path.parts):
-        raise ValueError("压缩包包含路径穿越")
-    return path.as_posix()
-
-
-def _iter_markdown_files(content, filename):
-    suffix = PurePosixPath(filename or "").suffix.lower()
-    if suffix in _MARKDOWN_EXTENSIONS:
-        yield PurePosixPath(filename or "import.md").name, content.decode("utf-8")
-        return
-    if suffix != ".zip":
-        raise ValueError("仅支持导入 Markdown 文件或 Markdown zip")
-
-    with zipfile.ZipFile(io.BytesIO(content)) as archive:
-        archive_paths = set()
-        for info in archive.infolist():
-            archive_path = _safe_archive_path(info.filename.rstrip("/"))
-            identity = archive_path.casefold()
-            if identity in archive_paths:
-                raise ValueError("ZIP 存在大小写等价的重复路径")
-            archive_paths.add(identity)
-            if info.is_dir():
-                continue
-            if PurePosixPath(archive_path).suffix.lower() not in _MARKDOWN_EXTENSIONS:
-                yield archive_path, None
-                continue
-            yield archive_path, archive.read(info).decode("utf-8")
