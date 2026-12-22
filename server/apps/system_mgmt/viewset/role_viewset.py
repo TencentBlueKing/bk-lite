@@ -20,6 +20,19 @@ from apps.system_mgmt.utils.operation_log_utils import log_operation
 from apps.system_mgmt.utils.viewset_utils import ViewSetUtils
 
 
+def _record_role_change(request, action_type, summary, role_id, role_name):
+    log_operation(
+        request,
+        action_type,
+        "system-manager",
+        summary,
+        target_type="role",
+        target_id=role_id,
+        target_name=role_name,
+        outcome="success",
+    )
+
+
 class RoleViewSet(LanguageViewSet, ViewSetUtils):
     queryset = Role.objects.exclude(app="")
     serializer_class = RoleSerializer
@@ -154,17 +167,7 @@ class RoleViewSet(LanguageViewSet, ViewSetUtils):
             description=request.data.get("description"),
         )
 
-        # 记录操作日志
-        log_operation(
-            request,
-            "create",
-            "system-manager",
-            f"新增角色: {request.data['name']} (应用: {request.data.get('client_id')})",
-            target_type="role",
-            target_id=role_obj.id,
-            target_name=role_obj.name,
-            outcome="success",
-        )
+        _record_role_change(request, "create", f"新增角色: {request.data['name']} (应用: {request.data.get('client_id')})", role_obj.id, role_obj.name)
 
         return_data = {"id": role_obj.id, "name": role_obj.name, "description": role_obj.description}
         return JsonResponse({"result": True, "data": return_data})
@@ -199,17 +202,7 @@ class RoleViewSet(LanguageViewSet, ViewSetUtils):
             if affected_user_info:
                 clear_users_permission_cache(affected_user_info)
 
-        # 记录操作日志
-        log_operation(
-            request,
-            "delete",
-            "system-manager",
-            f"删除角色: {role_name}",
-            target_type="role",
-            target_id=role_id,
-            target_name=role_name,
-            outcome="success",
-        )
+        _record_role_change(request, "delete", f"删除角色: {role_name}", role_id, role_name)
         return JsonResponse({"result": True})
 
     @action(detail=False, methods=["POST"])
@@ -230,23 +223,24 @@ class RoleViewSet(LanguageViewSet, ViewSetUtils):
             if affected_user_info:
                 clear_users_permission_cache(affected_user_info)
 
-        # 记录操作日志
-        log_operation(
-            request,
-            "update",
-            "system-manager",
-            f"更新角色名称: {role_name}",
-            target_type="role",
-            target_id=role_id,
-            target_name=role_name,
-            outcome="success",
-        )
+        _record_role_change(request, "update", f"更新角色名称: {role_name}", role_id, role_name)
         return JsonResponse({"result": True})
 
     @action(detail=False, methods=["POST"])
     @HasPermission("application_role-Add user")
     def add_user(self, request):
+        return self._change_role_users(request, grant=True)
+
+    @action(detail=False, methods=["POST"])
+    @HasPermission("application_role-Remove user")
+    def delete_user(self, request):
+        return self._change_role_users(request, grant=False)
+
+    def _change_role_users(self, request, *, grant):
         role_id = request.data.get("role_id")
+        if not grant:
+            # 原移除入口先归一化 ID，添加入口保留请求类型参与成员判断。
+            role_id = int(role_id or 0)
         user_ids = request.data.get("user_ids")
         is_superuser = request.data.get("is_superuser") or False
         if is_superuser:
@@ -258,14 +252,14 @@ class RoleViewSet(LanguageViewSet, ViewSetUtils):
             role_id = Role.objects.get(name="admin", app="").id
             role_name = "超级管理员"
         else:
-            role = Role.objects.get(id=role_id)
-            role_name = role.name
-            if is_module_builtin_role(role.name) and not can_assign_module_roles(request.user):
+            role_name = Role.objects.get(id=role_id).name
+            builtin = is_module_builtin_role(role_name)
+            if builtin and not can_assign_module_roles(request.user):
                 return JsonResponse(
                     {"result": False, "message": self._loader(request).get("error.module_role_grant_forbidden")},
                     status=403,
                 )
-            if is_module_builtin_role(role.name):
+            if grant and builtin:
                 platform_role_ids = set(
                     Role.objects.filter(name__in=["admin", "auditor"], app__in=["", "system-manager"]).values_list("id", flat=True)
                 )
@@ -276,102 +270,27 @@ class RoleViewSet(LanguageViewSet, ViewSetUtils):
                         status=400,
                     )
 
-        user_list = User.objects.filter(id__in=user_ids)
-        usernames = []
+        users = User.objects.filter(id__in=user_ids)
         affected_users = []
-        for i in user_list:
-            if role_id not in i.role_list:
-                i.role_list.append(int(role_id))
-                usernames.append(i.username)
-                affected_users.append({"username": i.username, "domain": i.domain})
+        for user in users:
+            if grant and role_id not in user.role_list:
+                user.role_list.append(int(role_id))
+            elif not grant and role_id in user.role_list:
+                user.role_list.remove(role_id)
+            else:
+                continue
+            affected_users.append({"username": user.username, "domain": user.domain})
         with transaction.atomic():
-            User.objects.bulk_update(user_list, ["role_list"], batch_size=100)
+            User.objects.bulk_update(users, ["role_list"], batch_size=100)
             if affected_users:
                 clear_users_permission_cache(affected_users)
 
-        # 记录操作日志
+        names = ", ".join(user["username"] for user in affected_users)
         if is_superuser:
-            log_operation(
-                request,
-                "create",
-                "system-manager",
-                f"新增超级管理员: {', '.join(usernames)}",
-                target_type="role",
-                target_id=role_id,
-                target_name=role_name,
-                outcome="success",
-            )
+            summary = f"新增超级管理员: {names}" if grant else f"删除超级管理员: {names}"
         else:
-            log_operation(
-                request,
-                "create",
-                "system-manager",
-                f"添加用户到角色 {role_name}: {', '.join(usernames)}",
-                target_type="role",
-                target_id=role_id,
-                target_name=role_name,
-                outcome="success",
-            )
-        return JsonResponse({"result": True})
-
-    @action(detail=False, methods=["POST"])
-    @HasPermission("application_role-Remove user")
-    def delete_user(self, request):
-        pk = int(request.data.get("role_id") or 0)
-        user_ids = request.data.get("user_ids")
-        is_superuser = request.data.get("is_superuser") or False
-        if is_superuser:
-            if not can_assign_platform_identities(request.user):
-                return JsonResponse(
-                    {"result": False, "message": self._loader(request).get("error.platform_identity_grant_forbidden")},
-                    status=403,
-                )
-            pk = Role.objects.get(name="admin", app="").id
-            role_name = "超级管理员"
-        else:
-            role_name = Role.objects.get(id=pk).name
-            if is_module_builtin_role(role_name) and not can_assign_module_roles(request.user):
-                return JsonResponse(
-                    {"result": False, "message": self._loader(request).get("error.module_role_grant_forbidden")},
-                    status=403,
-                )
-
-        user_list = User.objects.filter(id__in=user_ids)
-        usernames = []
-        affected_users = []
-        for i in user_list:
-            if pk in i.role_list:
-                i.role_list.remove(pk)
-                usernames.append(i.username)
-                affected_users.append({"username": i.username, "domain": i.domain})
-        with transaction.atomic():
-            User.objects.bulk_update(user_list, ["role_list"], batch_size=100)
-            if affected_users:
-                clear_users_permission_cache(affected_users)
-
-        # 记录操作日志
-        if is_superuser:
-            log_operation(
-                request,
-                "delete",
-                "system-manager",
-                f"删除超级管理员: {', '.join(usernames)}",
-                target_type="role",
-                target_id=pk,
-                target_name=role_name,
-                outcome="success",
-            )
-        else:
-            log_operation(
-                request,
-                "delete",
-                "system-manager",
-                f"从角色 {role_name} 移除用户: {', '.join(usernames)}",
-                target_type="role",
-                target_id=pk,
-                target_name=role_name,
-                outcome="success",
-            )
+            summary = f"添加用户到角色 {role_name}: {names}" if grant else f"从角色 {role_name} 移除用户: {names}"
+        _record_role_change(request, "create" if grant else "delete", summary, role_id, role_name)
         return JsonResponse({"result": True})
 
     @action(detail=False, methods=["POST"])
@@ -395,147 +314,54 @@ class RoleViewSet(LanguageViewSet, ViewSetUtils):
             if affected_users:
                 clear_users_permission_cache(affected_users)
 
-        # 记录操作日志
-        log_operation(
-            request,
-            "update",
-            "system-manager",
-            f"设置角色权限: {role_obj.name} (共{len(menus)}个菜单)",
-            target_type="role",
-            target_id=role_id,
-            target_name=role_obj.name,
-            outcome="success",
-        )
+        _record_role_change(request, "update", f"设置角色权限: {role_obj.name} (共{len(menus)}个菜单)", role_id, role_obj.name)
         return JsonResponse({"result": True})
 
     @action(detail=False, methods=["POST"])
     @HasPermission("application_role-Edit")
     def batch_assign_group_roles(self, request):
-        """
-        批量为组织分配角色
-        """
-        group_ids = request.data.get("group_ids", [])
-        role_id = request.data.get("role_id")
-
-        if not group_ids or not role_id:
-            return JsonResponse(
-                {
-                    "result": False,
-                    "message": self.loader.get("error.group_ids_role_id_required"),
-                }
-            )
-
-        # 验证组织是否存在（仅活动组织；归档与不存在同一错误）
-        groups = GroupUtils.active_queryset(id__in=group_ids)
-        if len(groups) != len(group_ids):
-            return JsonResponse(
-                {
-                    "result": False,
-                    "message": self.loader.get("error.some_groups_not_exist"),
-                }
-            )
-        group_scope_error = self._validate_group_scope_for_request(request, group_ids)
-        if group_scope_error:
-            return group_scope_error
-
-        # 验证角色是否存在
-        try:
-            role = Role.objects.get(id=role_id)
-        except Role.DoesNotExist:
-            return JsonResponse(
-                {
-                    "result": False,
-                    "message": self.loader.get("error.some_roles_not_exist"),
-                }
-            )
-        if is_module_builtin_role(role.name):
-            return JsonResponse({"result": False, "message": self._loader(request).get("error.module_role_locked")}, status=400)
-
-        with transaction.atomic():
-            # 使用ManyToMany关系批量分配角色（从角色侧批量添加，避免N+1）
-            role.group_set.add(*groups)
-
-            affected_users = list(self._get_users_in_group_trees(group_ids).values("username", "domain"))
-            if affected_users:
-                clear_users_permission_cache(affected_users)
-
-        # 记录操作日志
-        group_names = list(groups.values_list("name", flat=True))
-        log_operation(
-            request,
-            "create",
-            "system-manager",
-            f"添加组织到角色 {role.name}: {', '.join(group_names)}",
-            target_type="role",
-            target_id=role.id,
-            target_name=role.name,
-            outcome="success",
-        )
-
-        return JsonResponse({"result": True})
+        """批量为组织分配角色。"""
+        return self._change_role_groups(request, grant=True)
 
     @action(detail=False, methods=["POST"])
     @HasPermission("application_role-Edit")
     def revoke_group_roles(self, request):
-        """
-        回收组织的角色
-        """
+        """回收组织的角色。"""
+        return self._change_role_groups(request, grant=False)
+
+    def _change_role_groups(self, request, *, grant):
         group_ids = request.data.get("group_ids", [])
         role_id = request.data.get("role_id")
-
         if not group_ids or not role_id:
-            return JsonResponse(
-                {
-                    "result": False,
-                    "message": self.loader.get("error.group_ids_role_id_required"),
-                }
-            )
+            return JsonResponse({"result": False, "message": self.loader.get("error.group_ids_role_id_required")})
 
-        # 验证组织是否存在（仅活动组织；归档与不存在同一错误）
+        # 归档与不存在使用同一错误，保留原来的重复 ID 拒绝行为。
         groups = GroupUtils.active_queryset(id__in=group_ids)
         if len(groups) != len(group_ids):
-            return JsonResponse(
-                {
-                    "result": False,
-                    "message": self.loader.get("error.some_groups_not_exist"),
-                }
-            )
+            return JsonResponse({"result": False, "message": self.loader.get("error.some_groups_not_exist")})
         group_scope_error = self._validate_group_scope_for_request(request, group_ids)
         if group_scope_error:
             return group_scope_error
 
-        # 验证角色是否存在
         try:
             role = Role.objects.get(id=role_id)
         except Role.DoesNotExist:
-            return JsonResponse(
-                {
-                    "result": False,
-                    "message": self.loader.get("error.some_roles_not_exist"),
-                }
-            )
+            return JsonResponse({"result": False, "message": self.loader.get("error.some_roles_not_exist")})
+        if grant and is_module_builtin_role(role.name):
+            return JsonResponse({"result": False, "message": self._loader(request).get("error.module_role_locked")}, status=400)
 
         with transaction.atomic():
-            # 使用ManyToMany关系批量回收角色（从角色侧批量移除，避免N+1）
-            role.group_set.remove(*groups)
-
+            if grant:
+                role.group_set.add(*groups)
+            else:
+                role.group_set.remove(*groups)
             affected_users = list(self._get_users_in_group_trees(group_ids).values("username", "domain"))
             if affected_users:
                 clear_users_permission_cache(affected_users)
 
-        # 记录操作日志
-        group_names = list(groups.values_list("name", flat=True))
-        log_operation(
-            request,
-            "delete",
-            "system-manager",
-            f"从角色 {role.name} 移除组织: {', '.join(group_names)}",
-            target_type="role",
-            target_id=role.id,
-            target_name=role.name,
-            outcome="success",
-        )
-
+        names = ", ".join(groups.values_list("name", flat=True))
+        summary = f"添加组织到角色 {role.name}: {names}" if grant else f"从角色 {role.name} 移除组织: {names}"
+        _record_role_change(request, "create" if grant else "delete", summary, role.id, role.name)
         return JsonResponse({"result": True})
 
     @action(detail=False, methods=["GET"])
