@@ -308,6 +308,20 @@ class TestMysqlDynamic:
         assert out["succeeded"] == 1
         assert out["failed"] == 2
 
+    def test_batch_keeps_input_order_and_isolates_invocation_failure(self):
+        queries = ["SELECT * FROM t", "SELECT id FROM t", "SELECT id FROM u", "SELECT id FROM v"]
+        outcomes = [RuntimeError("private-fixture"), {"error": "driver failed"}, {"success": True, "data": []}]
+        with patch.object(dyn, "execute_with_credentials", side_effect=outcomes) as invoke:
+            result = dyn.execute_safe_select_batch.invoke({"queries": queries, "config": CONFIG})
+        assert invoke.call_count == 3
+        assert "private-fixture" not in result
+        batch = json.loads(result)
+        assert (batch["total"], batch["succeeded"], batch["failed"]) == (4, 2, 2)
+        assert [item["input"] for item in batch["results"]] == queries
+        assert [item["ok"] for item in batch["results"]] == [False, False, True, True]
+        # 旧协议中 ok 表示本次调用返回，具体驱动错误仍保留在 data 内。
+        assert batch["results"][2]["data"] == {"error": "driver failed"}
+
 
 # ============================ resources ============================
 class TestMysqlResources:

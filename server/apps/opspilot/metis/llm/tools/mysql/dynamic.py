@@ -8,6 +8,7 @@ from langchain_core.tools import tool
 from mysql.connector import Error
 
 from apps.opspilot.metis.llm.tools.common.credentials import execute_with_credentials
+from apps.opspilot.metis.llm.tools.common.db_batch import run_select_batch
 from apps.opspilot.metis.llm.tools.common.sql_guard import (
     SENSITIVE_COLUMNS,
     detect_select_star,
@@ -322,23 +323,7 @@ def execute_safe_select_batch(
     """批量执行多条安全的 SELECT 查询，每条独立校验安全性，单条失败不中断其他查询。"""
     normalized = build_mysql_normalized_from_runnable(config, instance_name, instance_id)
 
-    results = []
-    succeeded = 0
-    failed = 0
-
-    for query in queries:
-        # 独立安全检查
-        is_safe, error_msg = validate_sql_safety(query)
-        if not is_safe:
-            results.append({"input": query, "ok": False, "error": f"SQL安全检查失败: {error_msg}"})
-            failed += 1
-            continue
-
-        if detect_select_star(query):
-            results.append({"input": query, "ok": False, "error": "安全限制: 禁止使用SELECT *"})
-            failed += 1
-            continue
-
+    def execute(query: str):
         def _executor(item, _query=query):
             conn = get_mysql_connection_from_item(item)
             try:
@@ -363,12 +348,6 @@ def execute_safe_select_batch(
             finally:
                 conn.close()
 
-        try:
-            data = execute_with_credentials(normalized, _executor)
-            results.append({"input": query, "ok": True, "data": data})
-            succeeded += 1
-        except Exception as e:
-            results.append({"input": query, "ok": False, "error": sanitize_db_error(e, "查询执行")})
-            failed += 1
+        return execute_with_credentials(normalized, _executor)
 
-    return safe_json_dumps({"total": len(queries), "succeeded": succeeded, "failed": failed, "results": results})
+    return safe_json_dumps(run_select_batch(queries, validate=validate_sql_safety, execute=execute))
