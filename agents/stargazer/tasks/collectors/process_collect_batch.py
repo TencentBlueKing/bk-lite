@@ -19,6 +19,9 @@ from core.infra.redis_client import get_redis_client
 from core.logger import logger
 
 BATCH_WINDOW_SECONDS = 0.4
+MAX_BATCH_ITEMS = 32
+BATCH_ITEM_SLACK_SECONDS = 5
+BATCH_WAIT_SLACK_SECONDS = 15
 _KEY_PREFIX = "stargazer:process-batch:"
 _RESULT_TTL_SECONDS = 90
 _LEADER_TTL_SECONDS = 30
@@ -27,6 +30,21 @@ _POLL_INITIAL_SECONDS = 0.1
 _POLL_MAX_SECONDS = 1.0
 
 ExecuteBatch = Callable[[list[dict[str, Any]]], Awaitable[list[dict[str, Any]]]]
+
+
+def _batch_flag(value: Any) -> str:
+    if isinstance(value, bool):
+        return "1" if value else "0"
+    return "1" if str(value or "").strip().lower() in {"1", "true", "yes", "on"} else "0"
+
+
+def batch_execute_timeout(base_timeout: int, item_count: int) -> int:
+    return int(base_timeout) + max(int(item_count) - 1, 0) * BATCH_ITEM_SLACK_SECONDS
+
+
+def batch_wait_seconds(base_timeout: int) -> int:
+    """跟随请求要能等到本键允许的最长一批执行完。"""
+    return batch_execute_timeout(base_timeout, MAX_BATCH_ITEMS) + BATCH_WAIT_SLACK_SECONDS + int(BATCH_WINDOW_SECONDS) + 1
 
 
 def process_batch_key(kind: str, params: Mapping[str, Any]) -> str:
@@ -44,6 +62,7 @@ def process_batch_key(kind: str, params: Mapping[str, Any]) -> str:
             str(params.get("namespace") or ""),
             str(params.get("winrm_scheme") or ""),
             str(params.get("winrm_transport") or ""),
+            _batch_flag(params.get("winrm_cert_validation")),
             secret_digest,
         ]
     )
@@ -119,8 +138,8 @@ async def _claim_batch(redis, batch_key: str, request_id: str) -> list[dict[str,
     try:
         await asyncio.sleep(BATCH_WINDOW_SECONDS)
         async with redis.pipeline(transaction=True) as pipe:
-            pipe.lrange(_queue_key(batch_key), 0, -1)
-            pipe.delete(_queue_key(batch_key))
+            pipe.lrange(_queue_key(batch_key), 0, MAX_BATCH_ITEMS - 1)
+            pipe.ltrim(_queue_key(batch_key), MAX_BATCH_ITEMS, -1)
             raw_items, _deleted = await pipe.execute()
     finally:
         if await redis.get(leader_key) == request_id:

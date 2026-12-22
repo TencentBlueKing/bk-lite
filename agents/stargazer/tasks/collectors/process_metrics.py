@@ -131,8 +131,10 @@ def _translate_ere_class(text: str, start: int) -> tuple[str, int]:
         raise ValueError("invalid process match pattern: unterminated character set")
     if specials["^"] and not any(specials[key] for key in "][{-") and not items and not negate:
         return "\\^", index + 1
-    body = ("]" if specials["]"] else "") + "".join(items) + ("^" if specials["^"] else "")
+    # 字面 ^ 不能放在字符集开头，否则会变成取反。放到末尾仍表示字面 ^。
+    body = ("]" if specials["]"] else "") + "".join(items)
     body += ("[" if specials["["] else "") + ("{" if specials["{"] else "") + ("-" if specials["-"] else "")
+    body += "^" if specials["^"] else ""
     return "[" + ("^" if negate else "") + body + "]", index + 1
 
 
@@ -376,7 +378,8 @@ def process_result_to_prometheus(
     success_labels = {**base_labels, "result": "success"}
     lines.append(_metric_line("procstat_lookup_pid_count", success_labels, matched_count, timestamp))
     if matched_count > 0:
-        lines.append(_metric_line("procstat_cpu_usage", base_labels, float(result.get("cpu_usage") or 0), timestamp))
+        if result.get("cpu_usage") is not None:
+            lines.append(_metric_line("procstat_cpu_usage", base_labels, float(result.get("cpu_usage") or 0), timestamp))
         lines.append(_metric_line("procstat_memory_usage", base_labels, float(result.get("memory_usage") or 0), timestamp))
         lines.append(_metric_line("procstat_memory_rss", base_labels, int(result.get("memory_rss") or 0), timestamp))
         lines.append(_metric_line("procstat_num_threads", base_labels, int(result.get("num_threads") or 0), timestamp))
@@ -407,8 +410,11 @@ def aggregate_matched_processes(rows: Iterable[Mapping[str, Any]]) -> dict[str, 
     num_threads = 0
     num_fds = 0
     fd_seen = False
+    cpu_known = False
     for row in matched:
-        cpu_usage += float(row.get("cpu_usage") or 0)
+        if row.get("cpu_usage") is not None:
+            cpu_known = True
+            cpu_usage += float(row.get("cpu_usage") or 0)
         memory_usage += float(row.get("memory_usage") or 0)
         memory_rss += int(row.get("memory_rss") or 0)
         num_threads += int(row.get("num_threads") or 0)
@@ -418,12 +424,13 @@ def aggregate_matched_processes(rows: Iterable[Mapping[str, Any]]) -> dict[str, 
     result = {
         "lookup_ok": True,
         "matched_count": len(matched),
-        "cpu_usage": round(cpu_usage, 4),
         "memory_usage": round(memory_usage, 4),
         "memory_rss": memory_rss,
         "num_threads": num_threads,
         "ports": [],
     }
+    if cpu_known:
+        result["cpu_usage"] = round(cpu_usage, 4)
     if fd_seen:
         result["num_fds"] = num_fds
     return result

@@ -22,7 +22,7 @@ from .host_collector import (
     extract_ansible_failure_summary,
     format_ansible_failure_message,
 )
-from .process_collect_batch import collect_host_batch
+from .process_collect_batch import batch_execute_timeout, batch_wait_seconds, collect_host_batch
 from .process_metrics import build_process_payload, decode_remote_results, process_result_to_prometheus, python_regex_to_dotnet, python_regex_to_ere
 
 logger = logging.getLogger("stargazer.process_remote")
@@ -122,7 +122,7 @@ class ProcessRemoteCollector(BaseCollector):
             self.params,
             payload,
             self._execute_batch,
-            wait_seconds=timeout + 15,
+            wait_seconds=batch_wait_seconds(timeout),
         )
         tags = self.params.get("tags") or {}
         return process_result_to_prometheus(
@@ -139,7 +139,7 @@ class ProcessRemoteCollector(BaseCollector):
         command = build_linux_process_command(payloads) if config["ssh_like"] else build_windows_process_command(payloads)
         module = "raw" if config["ssh_like"] else "win_shell"
         module_args = encode_ansible_raw_module_args(command) if config["ssh_like"] else command
-        timeout = config["execute_timeout"] + max(len(payloads) - 1, 0) * 5
+        timeout = batch_execute_timeout(config["execute_timeout"], len(payloads))
         result = await ansible_adhoc(
             ansible_node_id=config["ansible_node_id"],
             host_credentials=config["host_credentials"],

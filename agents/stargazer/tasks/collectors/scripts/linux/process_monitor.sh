@@ -105,6 +105,8 @@ for dir in /proc/[0-9]*; do
   read_comm "$pid"
   [ -n "$_comm" ] || continue
   read_cmdline "$pid"
+  # 其它并发采集会话的命令行里带着本次规则，不能算成目标进程。
+  case "$_cmd" in *BK_PROCESS_COUNT=*) continue ;; esac
   i=0
   while [ "$i" -lt "$count" ]; do
     if [ -z "${errs[$i]}" ]; then

@@ -10,7 +10,7 @@ from typing import Any
 from .base_collector import BaseCollector
 from .host_wmi.client import WmiClient
 from .host_wmi.errors import classify_wmi_error
-from .process_collect_batch import collect_host_batch
+from .process_collect_batch import batch_wait_seconds, collect_host_batch
 from .process_metrics import (
     aggregate_matched_processes,
     build_process_payload,
@@ -62,7 +62,7 @@ class ProcessWmiCollector(BaseCollector):
             self.params,
             payload,
             self._execute_batch,
-            wait_seconds=timeout + 15,
+            wait_seconds=batch_wait_seconds(timeout),
         )
         tags = dict(self.params.get("tags") or {})
         tags.setdefault("config_type", "windows_wmi")
@@ -128,15 +128,15 @@ class ProcessWmiCollector(BaseCollector):
             perf = snapshot["perf_by_pid"].get(pid) or {}
             rss = _to_int(perf.get("WorkingSet"), _to_int(proc.get("WorkingSetSize")))
             memory_usage = (rss / total_mem * 100) if total_mem else 0.0
-            matched_rows.append(
-                {
-                    "cpu_usage": _to_float(perf.get("PercentProcessorTime")),
-                    "memory_usage": memory_usage,
-                    "memory_rss": rss,
-                    "num_threads": _to_int(perf.get("ThreadCount"), _to_int(proc.get("ThreadCount"))),
-                    "num_fds": _to_int(perf.get("HandleCount"), _to_int(proc.get("HandleCount"))),
-                }
-            )
+            row = {
+                "memory_usage": memory_usage,
+                "memory_rss": rss,
+                "num_threads": _to_int(perf.get("ThreadCount"), _to_int(proc.get("ThreadCount"))),
+                "num_fds": _to_int(perf.get("HandleCount"), _to_int(proc.get("HandleCount"))),
+            }
+            if perf.get("PercentProcessorTime") not in (None, ""):
+                row["cpu_usage"] = _to_float(perf.get("PercentProcessorTime"))
+            matched_rows.append(row)
         result = aggregate_matched_processes(matched_rows)
         result["ports"] = self._ports_for_payload(payload, listening)
         return result

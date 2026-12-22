@@ -96,7 +96,9 @@ function Get-PortResults($Ports, [string]$ProbeAddress) {
 
 try {
     $excluded = Get-ExcludedProcessIds
-    $processes = @(Get-Rows 'Win32_Process' '' | Where-Object { -not $excluded.ContainsKey([int]$_.ProcessId) })
+    $processes = @(Get-Rows 'Win32_Process' '' | Where-Object {
+        -not $excluded.ContainsKey([int]$_.ProcessId) -and ([string]$_.CommandLine) -notlike '*BK_PROCESS_PAYLOAD_B64*'
+    })
 } catch {
     Write-Output '{"error":"process_query_failed"}'
     exit 0
@@ -151,6 +153,7 @@ for ($index = 0; $index -lt $items.Count; $index++) {
 
     $matched = @($matchedByItem[$index])
     $cpuUsage = 0.0
+    $cpuKnown = $false
     $memoryRss = [int64]0
     $memoryUsage = 0.0
     $numThreads = 0
@@ -158,6 +161,7 @@ for ($index = 0; $index -lt $items.Count; $index++) {
     foreach ($proc in $matched) {
         $perfRow = $perfByPid[[int]$proc.ProcessId]
         if ($perfRow) {
+            $cpuKnown = $true
             $cpuUsage += [double]$perfRow.PercentProcessorTime
             $memoryRss += [int64]$perfRow.WorkingSet
             $numThreads += [int]$perfRow.ThreadCount
@@ -172,16 +176,19 @@ for ($index = 0; $index -lt $items.Count; $index++) {
         $memoryUsage = [math]::Round(($memoryRss / $totalMem) * 100, 4)
     }
 
-    $results += @{
+    $result = @{
         lookup_ok = $true
         matched_count = $matched.Count
-        cpu_usage = [math]::Round($cpuUsage, 4)
         memory_usage = $memoryUsage
         memory_rss = $memoryRss
         num_threads = $numThreads
         num_fds = $numFds
         ports = @(Get-PortResults -Ports $item.ports -ProbeAddress $probeAddress)
     }
+    if ($cpuKnown) {
+        $result.cpu_usage = [math]::Round($cpuUsage, 4)
+    }
+    $results += $result
 }
 
 @{ results = $results } | ConvertTo-Json -Compress -Depth 6
