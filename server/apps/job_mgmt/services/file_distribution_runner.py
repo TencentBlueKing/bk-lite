@@ -3,6 +3,7 @@ import shlex
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+from django.apps import apps
 from django.utils import timezone
 
 from apps.core.logger import job_logger as logger
@@ -14,7 +15,6 @@ from apps.job_mgmt.services.execution_timeout_service import ExecutionTimeoutSer
 from apps.job_mgmt.services.source_distribution_plan import split_target_files, write_path
 from apps.job_mgmt.services.source_target_file import is_unresolved_source_file, linux_output
 from apps.job_mgmt.utils.i18n import job_message
-from apps.node_mgmt.models import CloudRegion
 from apps.rpc.ansible import AnsibleExecutor
 from apps.rpc.executor import Executor
 from config.components.nats import NATS_NAMESPACE
@@ -462,6 +462,10 @@ class FileDistributionRunner(ExecutionTaskBaseService):
 
     @staticmethod
     def get_cloud_region_name(cloud_region_id: int) -> str:
+        if not apps.is_installed("apps.node_mgmt"):
+            raise ValueError("云区域查询需要安装节点管理模块")
+        from apps.node_mgmt.models import CloudRegion
+
         region = CloudRegion.objects.filter(id=cloud_region_id).first()
         if not region or not region.name:
             raise ValueError(f"云区域 {cloud_region_id} 不存在或名称为空")

@@ -4,6 +4,7 @@ import hashlib
 import os
 from datetime import timedelta
 
+from django.apps import apps
 from django.db import IntegrityError
 from django.db.models import Q
 from django.utils import timezone
@@ -36,7 +37,6 @@ from apps.job_mgmt.services.target_vault import credential_actor, uses_vault_tar
 from apps.job_mgmt.tasks import distribute_files_task, execute_script_task
 from apps.job_mgmt.utils.i18n import job_message
 from apps.job_mgmt.utils.team_authz import is_team_authorized, normalize_team
-from apps.node_mgmt.models import Node
 from apps.system_mgmt.nats.common import _verify_token
 from apps.system_mgmt.utils.group_utils import GroupUtils
 
@@ -631,6 +631,18 @@ def _run_file_distribute(data: dict, *, trusted_actor=None):
     return {"result": True, "data": {"task_id": execution.id}}
 
 
+def _hosts_authorized(target_source, ids, authorized_team_ids):
+    expected = len(set(ids))
+    if target_source == "manual":
+        targets = list(Target.objects.filter(id__in=ids))
+        return len(targets) == expected and all(is_team_authorized(item.team, authorized_team_ids) for item in targets)
+    if not apps.is_installed("apps.node_mgmt"):
+        return False
+    from apps.node_mgmt.models import Node
+
+    return Node.objects.filter(id__in=ids, nodeorganization__organization__in=authorized_team_ids).distinct().count() == expected
+
+
 def _validate_openapi_target_scope(target_source, target_list, authorized_team_ids):
     """校验网关目标均属于可信身份绑定组织。"""
     id_field = "target_id" if target_source == "manual" else "node_id"
@@ -638,15 +650,7 @@ def _validate_openapi_target_scope(target_source, target_list, authorized_team_i
     if any(not target_id for target_id in target_ids) or len(set(target_ids)) != len(target_ids):
         return f"目标列表必须包含唯一的 {id_field}"
 
-    if target_source == "manual":
-        targets = list(Target.objects.filter(id__in=target_ids))
-        authorized = len(targets) == len(target_ids) and all(is_team_authorized(item.team, authorized_team_ids) for item in targets)
-    else:
-        authorized = Node.objects.filter(
-            id__in=target_ids,
-            nodeorganization__organization__in=authorized_team_ids,
-        ).distinct().count() == len(target_ids)
-    if not authorized:
+    if not _hosts_authorized(target_source, target_ids, authorized_team_ids):
         return "部分目标不存在或无权访问该组织的目标"
     return None
 
@@ -661,17 +665,8 @@ def _validate_openapi_distribute_scope(file_keys, target_source, target_list, au
 
 def _validate_openapi_source_scope(target_source, source_node_ids, source_target_ids, authorized_team_ids):
     """校验源主机属于可信身份绑定组织。缺失与越权使用同一文案。"""
-    if target_source == "manual":
-        source_ids = list(source_target_ids or [])
-        targets = list(Target.objects.filter(id__in=source_ids))
-        authorized = len(targets) == len(set(source_ids)) and all(is_team_authorized(item.team, authorized_team_ids) for item in targets)
-    else:
-        source_ids = list(source_node_ids or [])
-        authorized = Node.objects.filter(
-            id__in=source_ids,
-            nodeorganization__organization__in=authorized_team_ids,
-        ).distinct().count() == len(set(source_ids))
-    if not authorized:
+    source_ids = list((source_target_ids if target_source == "manual" else source_node_ids) or [])
+    if not _hosts_authorized(target_source, source_ids, authorized_team_ids):
         return "部分源目标不存在或无权访问该组织的源目标"
     return None
 
