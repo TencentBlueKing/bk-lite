@@ -1,5 +1,6 @@
-@use '../common/simple-dashboard.module.scss';
+@use '../simple-dashboard.module.scss';
 
+// 区块小标题:给分区加语义标题,提升可扫读性(与 redis/postgresql 同款)
 .sectionLabel {
   margin: 2px 2px 4px;
   padding-bottom: 4px;
@@ -19,6 +20,7 @@
   border-bottom-color: rgba(255, 255, 255, 0.08);
 }
 
+// 紧凑折线:压缩 chartWrap 高度(与 host 同款)
 .compactTrend {
   .chartWrap {
     height: 164px;
