@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import re
+from bisect import insort
 from dataclasses import dataclass
+from functools import cached_property
 
 from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.models import KnowledgePage, PageVersion, WikiGeneration, WikiGenerationIndexEntry
@@ -66,19 +68,27 @@ class ConflictRoutingResult:
     unresolved_incoming_indexes: tuple
 
 
-def _terms(page_data):
-    values = [
-        page_data.get("title") or "",
-        page_data.get("summary") or "",
-        " ".join(page_data.get("tags") or []),
-        " ".join(page_data.get("keywords") or []),
-        " ".join(page_data.get("entities") or []),
-    ]
-    result = {item.casefold() for item in _TOKEN_RE.findall(" ".join(values))}
-    title = str(page_data.get("title") or "").strip().casefold()
-    if title:
-        result.add(title)
-    return result
+@dataclass
+class _IncomingPage:
+    data: dict
+
+    @cached_property
+    def title(self):
+        return title_identity_key(self.data.get("title"))
+
+    @cached_property
+    def is_source(self):
+        return str(self.data.get("page_type") or "").strip() == "source"
+
+    @cached_property
+    def terms(self):
+        values = [self.data.get("title") or "", self.data.get("summary") or ""]
+        values.extend(" ".join(self.data.get(key) or []) for key in ("tags", "keywords", "entities"))
+        result = {item.casefold() for item in _TOKEN_RE.findall(" ".join(values))}
+        title = str(self.data.get("title") or "").strip().casefold()
+        if title:
+            result.add(title)
+        return result
 
 
 def _heading_identity(text):
@@ -147,85 +157,67 @@ def _distinct_subject_pair(page_data, old_title, old_body, *, chat_sourced=False
     return not _subjects_compatible(incoming_subject, old_subject, chat_sourced=chat_sourced)
 
 
-def _candidate_score(page_data, entry):
-    incoming_title = title_identity_key(page_data.get("title"))
+def _matching_pages(entry, incoming):
     aliases = {title_identity_key(item) for item in (entry.aliases or [])}
-    incoming_page_type = str(page_data.get("page_type") or "").strip()
-    if incoming_page_type == "source" or entry.page_type == "source":
-        if incoming_page_type != "source" or entry.page_type != "source":
-            return 0
-        if incoming_title and incoming_title == entry.normalized_title:
-            return 100
-        if incoming_title and incoming_title in aliases:
-            return 90
-        return 0
-    if incoming_title and incoming_title == entry.normalized_title:
-        return 100
-    if incoming_title and incoming_title in aliases:
-        return 90
+    source = entry.page_type == "source"
+    keywords = None
     haystack = entry.search_text or ""
-    terms = _terms(page_data)
-    keywords = {str(item).casefold() for item in (entry.keywords or [])}
-    return sum(5 if term in keywords else 1 for term in terms if term in haystack)
+    for index, page in enumerate(incoming):
+        if source != page.is_source:
+            continue
+        if page.title and page.title == entry.normalized_title:
+            yield 100, index
+        elif page.title and page.title in aliases:
+            yield 90, index
+        elif not source:
+            if keywords is None:
+                keywords = {str(item).casefold() for item in (entry.keywords or [])}
+            score = sum(5 if term in keywords else 1 for term in page.terms if term in haystack)
+            if score:
+                yield score, index
 
 
 def _compact_candidates(base_generation_id, pages_data, *, chat_sourced=False):
-    entries = list(WikiGenerationIndexEntry.objects.filter(generation_id=base_generation_id).order_by("page_id"))
-    candidates = []
-    for incoming_index, page_data in enumerate(pages_data):
-        for entry in entries:
-            score = _candidate_score(page_data, entry)
-            if score <= 0:
-                continue
-            candidates.append(
-                {
-                    "incoming_index": incoming_index,
-                    "old_page_id": entry.page_id,
-                    "old_page_version_id": entry.page_version_id,
-                    "old_title": entry.title,
-                    "score": score,
-                }
-            )
-    candidates.sort(
-        key=lambda item: (
-            -item["score"],
-            item["incoming_index"],
-            item["old_page_id"],
-        )
-    )
-    compact = candidates[:_MAX_COMPACT_CANDIDATES]
+    entries = WikiGenerationIndexEntry.objects.filter(generation_id=base_generation_id).order_by("page_id")
+    incoming = [_IncomingPage(page) for page in pages_data]
+    compact = []
+    overflow = 0
+    # 同代次 page_id 唯一。按原来的分数倒序、输入顺序和页面 ID 升序，仅保留前 20 个匹配。
+    for entry in entries.iterator():
+        for score, index in _matching_pages(entry, incoming):
+            insort(compact, (-score, index, entry.page_id, entry))
+            if len(compact) > _MAX_COMPACT_CANDIDATES:
+                compact.pop()
+                overflow += 1
+
     version_bodies = {
         row["id"]: str(row["body"] or "").strip()
-        for row in PageVersion.objects.filter(id__in={item["old_page_version_id"] for item in compact}).values("id", "body")
+        for row in PageVersion.objects.filter(id__in={entry.page_version_id for _, _, _, entry in compact}).values("id", "body")
     }
     hydrated = []
-    for item in compact:
-        current_body = version_bodies.get(item["old_page_version_id"])
+    for negative_score, index, page_id, entry in compact:
+        current_body = version_bodies.get(entry.page_version_id)
         if current_body is None:
             continue
-        incoming_body = str(pages_data[item["incoming_index"]].get("body") or "").strip()
+        incoming_body = str(pages_data[index].get("body") or "").strip()
         if incoming_body and incoming_body == current_body:
             relation = "unchanged"
-        elif _distinct_subject_pair(
-            pages_data[item["incoming_index"]],
-            item["old_title"],
-            current_body,
-            chat_sourced=chat_sourced,
-        ):
+        elif _distinct_subject_pair(pages_data[index], entry.title, current_body, chat_sourced=chat_sourced):
             relation = "unrelated"
         else:
             relation = None
         hydrated.append(
             {
-                **item,
+                "incoming_index": index,
+                "old_page_id": page_id,
+                "old_page_version_id": entry.page_version_id,
+                "old_title": entry.title,
+                "score": -negative_score,
                 "old_body": current_body,
                 "deterministic_relation": relation,
             }
         )
-    return hydrated, max(
-        len(candidates) - _MAX_COMPACT_CANDIDATES,
-        0,
-    )
+    return hydrated, overflow
 
 
 def _evidence_candidates(compact):
@@ -393,7 +385,11 @@ def _reduce_by_incoming(comparisons, *, chat_sourced=False):
     return by_incoming
 
 
-def _fill_unresolved_incoming(comparisons, compact, *, reason):
+def _unresolved(reason):
+    return {"same_subject": None, "relation": "unresolved", "reason": reason}
+
+
+def _fill_unresolved_incoming(comparisons, compact):
     """Fail closed when the bounded evidence window cannot compare a candidate."""
 
     covered_incoming = {incoming_index for incoming_index, _old_page_id in comparisons}
@@ -401,13 +397,8 @@ def _fill_unresolved_incoming(comparisons, compact, *, reason):
         incoming_index = item["incoming_index"]
         if incoming_index in covered_incoming:
             continue
-        comparisons[(incoming_index, item["old_page_id"])] = {
-            "same_subject": None,
-            "relation": "unresolved",
-            "reason": reason,
-        }
+        comparisons[(incoming_index, item["old_page_id"])] = _unresolved("conflict_evidence_window_exhausted")
         covered_incoming.add(incoming_index)
-    return comparisons
 
 
 def _invoke_conflict_comparison(invoke_llm, llm_model_id, prompt, budget, *, candidate_generation_id):
@@ -467,6 +458,14 @@ def _invoke_conflict_comparison(invoke_llm, llm_model_id, prompt, budget, *, can
     return raw
 
 
+def _conflict_input_limit(budget):
+    limit = _CONFLICT_INPUT_TOKEN_LIMIT
+    for remaining in (budget.remaining_tokens, getattr(budget, "max_context_tokens_per_call", None)):
+        if remaining is not None:
+            limit = min(limit, max(remaining - _CONFLICT_OUTPUT_RESERVE, 0))
+    return limit
+
+
 def route_material_conflicts(
     candidate_generation_id,
     pages_data,
@@ -485,132 +484,57 @@ def route_material_conflicts(
     if base_generation_id is None or not pages_data:
         return ConflictRoutingResult({}, 0, (), 0, 0, False, ())
     compact, overflow = _compact_candidates(base_generation_id, pages_data, chat_sourced=chat_sourced)
-    deterministic = {}
+    comparisons = {}
     for item in compact:
         relation = item.get("deterministic_relation")
         if relation == "unchanged":
-            deterministic[(item["incoming_index"], item["old_page_id"])] = {
+            comparisons[(item["incoming_index"], item["old_page_id"])] = {
                 "same_subject": True,
                 "relation": "unchanged",
                 "reason": "exact_body_match",
             }
         elif relation == "unrelated":
-            deterministic[(item["incoming_index"], item["old_page_id"])] = {
+            comparisons[(item["incoming_index"], item["old_page_id"])] = {
                 "same_subject": False,
                 "relation": "unrelated",
                 "reason": "title_match_different_subject",
             }
     evidence, evidence_page_ids, old_tokens = _evidence_candidates(compact)
-    if not evidence or not llm_model_id:
-        unresolved_pairs = {
-            (item["incoming_index"], item["old_page_id"]): {
-                "same_subject": None,
-                "relation": "unresolved",
-                "reason": "conflict_comparison_unavailable",
-            }
-            for item in evidence
-        }
-        comparisons = _fill_unresolved_incoming(
-            {**deterministic, **unresolved_pairs},
-            compact,
-            reason="conflict_evidence_window_exhausted",
-        )
-        unresolved = tuple(
-            sorted(incoming_index for (incoming_index, _old_page_id), comparison in comparisons.items() if comparison["relation"] == "unresolved")
-        )
-        return ConflictRoutingResult(
-            _reduce_by_incoming(comparisons, chat_sourced=chat_sourced),
-            len(compact),
-            evidence_page_ids,
-            old_tokens,
-            overflow,
-            False,
-            unresolved,
-        )
-    remaining_tokens = budget.remaining_tokens
-    input_token_limit = _CONFLICT_INPUT_TOKEN_LIMIT
-    if remaining_tokens is not None:
-        input_token_limit = min(
-            input_token_limit,
-            max(remaining_tokens - _CONFLICT_OUTPUT_RESERVE, 0),
-        )
-    context_limit = getattr(budget, "max_context_tokens_per_call", None)
-    if context_limit is not None:
-        input_token_limit = min(
-            input_token_limit,
-            max(context_limit - _CONFLICT_OUTPUT_RESERVE, 0),
-        )
-    prompt, prompt_items, selected_page_ids = _bounded_conflict_prompt(
-        evidence,
-        pages_data,
-        input_token_limit,
-    )
-    if not prompt or budget.remaining_calls <= 0:
-        unresolved_pairs = {
-            (item["incoming_index"], item["old_page_id"]): {
-                "same_subject": None,
-                "relation": "unresolved",
-                "reason": "conflict_comparison_budget_unavailable",
-            }
-            for item in evidence
-        }
-        comparisons = _fill_unresolved_incoming(
-            {**deterministic, **unresolved_pairs},
-            compact,
-            reason="conflict_evidence_window_exhausted",
-        )
-        unresolved = tuple(
-            sorted(incoming_index for (incoming_index, _old_page_id), comparison in comparisons.items() if comparison["relation"] == "unresolved")
-        )
-        return ConflictRoutingResult(
-            _reduce_by_incoming(comparisons, chat_sourced=chat_sourced),
-            len(compact),
-            (),
-            0,
-            overflow + len(evidence),
-            False,
-            unresolved,
-        )
-    allowed_pairs = {(item["incoming_index"], item["old_page_id"]) for item in prompt_items}
-    raw = _invoke_conflict_comparison(
-        invoke_llm,
-        llm_model_id,
-        prompt,
-        budget,
-        candidate_generation_id=candidate_generation_id,
-    )
-    comparisons = {**deterministic, **_parse_comparisons(raw, allowed_pairs)}
-    resolved_pairs = set(comparisons)
-    unresolved_pairs = allowed_pairs - resolved_pairs
-    unresolved_incoming = {incoming_index for incoming_index, _old_page_id in unresolved_pairs}
-    missing_reason = "conflict_comparison_llm_empty" if not str(raw or "").strip() else "conflict_comparison_incomplete"
-    comparisons.update(
-        {
-            pair: {
-                "same_subject": None,
-                "relation": "unresolved",
-                "reason": missing_reason,
-            }
-            for pair in unresolved_pairs
-        }
-    )
-    comparisons = _fill_unresolved_incoming(
-        comparisons,
-        compact,
-        reason="conflict_evidence_window_exhausted",
-    )
-    unresolved_incoming.update(
-        incoming_index for (incoming_index, _old_page_id), comparison in comparisons.items() if comparison["relation"] == "unresolved"
-    )
-    by_incoming = _reduce_by_incoming(comparisons, chat_sourced=chat_sourced)
+    called = False
+    unavailable = "conflict_comparison_unavailable"
+    if evidence and llm_model_id:
+        prompt, prompt_items, selected_page_ids = _bounded_conflict_prompt(evidence, pages_data, _conflict_input_limit(budget))
+        if prompt and budget.remaining_calls > 0:
+            allowed_pairs = {(item["incoming_index"], item["old_page_id"]) for item in prompt_items}
+            raw = _invoke_conflict_comparison(invoke_llm, llm_model_id, prompt, budget, candidate_generation_id=candidate_generation_id)
+            called = True
+            comparisons.update(_parse_comparisons(raw, allowed_pairs))
+            reason = "conflict_comparison_llm_empty" if not str(raw or "").strip() else "conflict_comparison_incomplete"
+            for pair in allowed_pairs - set(comparisons):
+                comparisons[pair] = _unresolved(reason)
+            evidence_page_ids = selected_page_ids
+            old_tokens = sum(estimate_tokens(item["old"]["body"]) for item in prompt_items)
+            overflow += len(evidence) - len(prompt_items)
+        else:
+            unavailable = "conflict_comparison_budget_unavailable"
+            evidence_page_ids = ()
+            old_tokens = 0
+            overflow += len(evidence)
+
+    if not called:
+        for item in evidence:
+            comparisons[(item["incoming_index"], item["old_page_id"])] = _unresolved(unavailable)
+    _fill_unresolved_incoming(comparisons, compact)
+    # 未调用模型时，旧轨迹按每对证据保留索引；已调用时按输入页去重。
+    unresolved = [index for (index, _), item in comparisons.items() if item["relation"] == "unresolved"]
     return ConflictRoutingResult(
-        by_incoming,
+        _reduce_by_incoming(comparisons, chat_sourced=chat_sourced),
         len(compact),
-        selected_page_ids,
-        sum(estimate_tokens(item["old"]["body"]) for item in prompt_items),
-        overflow + max(len(evidence) - len(prompt_items), 0),
-        True,
-        tuple(sorted(unresolved_incoming)),
+        evidence_page_ids,
+        old_tokens,
+        overflow,
+        called,
+        tuple(sorted(set(unresolved) if called else unresolved)),
     )
 
 
