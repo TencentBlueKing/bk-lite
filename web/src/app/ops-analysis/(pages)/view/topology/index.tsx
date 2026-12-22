@@ -89,7 +89,6 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
     const canvasContainerRef = useRef<HTMLDivElement>(null);
     const canvasHostRef = useRef<HTMLDivElement>(null);
     const minimapContainerRef = useRef<HTMLDivElement>(null);
-    const refreshTimerRef = useRef<NodeJS.Timeout | null>(null);
     const resizeTimeoutRef = useRef<NodeJS.Timeout | null>(null);
     const [minimapVisible, setMinimapVisible] = useState(true);
     const [filterConfigModalVisible, setFilterConfigModalVisible] =
@@ -177,8 +176,7 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
       startInitialization,
       finishInitialization,
       clearOperationHistory,
-      refreshAllSingleValueNodes,
-      refreshAllChartNodes,
+      refreshDataNodes,
       abortInflightChartRequests,
       abortInflightSingleValueRequests,
       loadChartNodeData,
@@ -288,18 +286,15 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
     }, [namespaceOptions, namespaceDraftId, t]);
 
     const {
-      clearRefreshTimer,
       handleFilterConfigConfirm,
       handleFilterSearch,
       handleRefresh,
       rebuildFiltersFromNodes,
       refreshTopologyNodes,
-      scheduleTopologyInitialization,
       scheduleTopologyPostMutation,
     } = useTopologyRefresh({
       graphInstance: state.graphInstance,
       namespaceOptions,
-      refreshTimerRef,
       dataSources: dataSourceManager.dataSources,
       definitions,
       filterValues,
@@ -313,8 +308,7 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
       setNamespaceDraftId,
       setNodeChangeKey,
       syncTopologyCanvasResources,
-      refreshAllSingleValueNodes,
-      refreshAllChartNodes,
+      refreshDataNodes,
       updateDefinitions,
       organizationId: shareOrganizationSeed,
     });
@@ -536,25 +530,20 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
       state,
       definitions,
       appliedFilterValues,
-      appliedNamespaceId,
       setAppliedFilterValues,
       setAppliedNamespaceId,
       setDefinitions,
       setFilterValues,
       setNamespaceDraftId,
       clearOperationHistory,
-      clearRefreshTimer,
       finishInitialization,
       handleLoadTopology,
       loadCanvasNamespaces,
-      refreshAllSingleValueNodes,
-      refreshAllChartNodes,
+      refreshDataNodes,
       abortInflightDataRequests: () => {
         abortInflightChartRequests();
         abortInflightSingleValueRequests();
       },
-      refreshTopologyNodes,
-      scheduleTopologyInitialization,
       startInitialization,
       syncTopologyCanvasResources,
       toggleEditMode,

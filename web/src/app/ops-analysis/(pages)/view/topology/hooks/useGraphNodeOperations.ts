@@ -11,6 +11,7 @@ import type {
   WidgetConfig,
 } from '@/app/ops-analysis/types/dashBoard';
 import type {
+  DropPosition,
   NodeStyleConfig,
   NodeConfigFormValues,
   TopologyNodeData,
@@ -51,7 +52,7 @@ import {
   showSingleValueFetchError,
   SINGLE_VALUE_ERROR_PLACEHOLDER,
 } from '../utils/singleValueNodeError';
-import { useGraphData } from './useGraphData';
+import { useGraphData, type TopologyNodeRefresh } from './useGraphData';
 import type { useTopologyState } from './useTopologyState';
 
 const LOADING_ANIMATION_INTERVAL = 300;
@@ -456,40 +457,26 @@ export const useGraphNodeOperations = ({
     [graphInstance, getRuntimeSourceDataByApiId, startLoadingAnimation, t],
   );
 
-  const dataOperations = useGraphData(
+  const { refreshAllChartNodes, ...dataOperations } = useGraphData(
     graphInstance,
     startLoadingAnimation,
     handleSave,
   );
 
   const addNewNode = useCallback(
-    (nodeConfig: TopologyNodeData, skipInitialFetch?: boolean) => {
-      if (!graphInstance) {
-        return null;
-      }
-      const nodeData = createNodeByType(nodeConfig);
-      const { valueConfig } = nodeConfig || {};
-      const addedNode = graphInstance.addNode(nodeData);
+    (nodeConfig: TopologyNodeData) => {
+      if (!graphInstance) return null;
+      const addedNode = graphInstance.addNode(createNodeByType(nodeConfig));
       if (nodeConfig.type === 'single-value') {
         adjustSingleValueNodeSize(addedNode, nodeConfig.name || '');
-      }
-      if (
-        !skipInitialFetch &&
-        nodeConfig.type === 'single-value' &&
-        singleValueSourceReady(valueConfig)
-      ) {
-        startLoadingAnimation(addedNode);
-        updateSingleNodeData({ ...nodeConfig, id: addedNode.id });
-      } else if (
-        skipInitialFetch &&
-        nodeConfig.type === 'single-value' &&
-        singleValueSourceReady(valueConfig)
-      ) {
-        startLoadingAnimation(addedNode);
+        // 新增节点的第一次取数由筛选和画布资源同步完成后的回调触发。
+        if (singleValueSourceReady(nodeConfig.valueConfig)) {
+          startLoadingAnimation(addedNode);
+        }
       }
       return addedNode.id;
     },
-    [graphInstance, updateSingleNodeData, startLoadingAnimation],
+    [graphInstance, startLoadingAnimation],
   );
 
   function getUpdatedNodeConfig(
@@ -660,7 +647,7 @@ export const useGraphNodeOperations = ({
   );
 
   const handleAddChartNode = useCallback(
-    async (values: WidgetConfig, skipInitialFetch?: boolean) => {
+    async (values: WidgetConfig, position: DropPosition) => {
       if (!graphInstance) {
         return null;
       }
@@ -670,74 +657,41 @@ export const useGraphNodeOperations = ({
         type: 'chart',
         name: values.name,
         description: values.description || '',
-        position: state.editingNodeData.position,
+        position,
         styleConfig: {},
         valueConfig,
       };
       const nodeId = addNewNode(nodeConfig);
-      if (!skipInitialFetch && nodeConfig.valueConfig?.dataSource && nodeId) {
-        dataOperations.loadChartNodeData(nodeId, nodeConfig.valueConfig);
-      }
       return { nodeId, valueConfig: nodeConfig.valueConfig };
     },
-    [graphInstance, addNewNode, dataOperations],
+    [graphInstance, addNewNode],
   );
 
-  const handleNodeEditClose = useCallback(() => {
-    state.setNodeEditVisible(false);
-    state.setEditingNodeData(null);
-  }, [state]);
-
-  const refreshAllSingleValueNodes = useCallback(
-    (
-      unifiedFilterValues?: Record<string, FilterValue>,
-      filterDefinitions?: UnifiedFilterDefinition[],
-      namespaceId?: number,
-      dataSources?: DatasourceItem[],
-      shouldRefreshNode?: (
-        nodeData: TopologyNodeData,
-        dataSource?: DatasourceItem,
-      ) => boolean,
-      options?: { silent?: boolean },
-    ) => {
+  const refreshDataNodes = useCallback(
+    (request: TopologyNodeRefresh) => {
       if (!graphInstance) return;
-
-      const nodes = graphInstance.getNodes();
-      nodes.forEach((node: Node) => {
-        const nodeData = node.getData();
-        if (
-          nodeData.type === 'single-value' &&
-          singleValueSourceReady(nodeData.valueConfig)
-        ) {
-          const dataSource = dataSources?.find(
-            (source) => source.id === nodeData.valueConfig.dataSource,
-          );
-          if (shouldRefreshNode && !shouldRefreshNode(nodeData, dataSource)) {
-            return;
-          }
-          updateSingleNodeData(
-            nodeData,
-            unifiedFilterValues,
-            filterDefinitions,
-            namespaceId,
-            options,
-            dataSource,
-          );
-        }
+      const { appliedValues, definitions, namespaceId, options, shouldRefreshNode } = request;
+      // 首次加载时，单值节点只读取自身参数快照。后续刷新才附带目录数据源。
+      const sources = request.phase === 'initial' ? undefined : request.dataSources;
+      graphInstance.getNodes().forEach((node: Node) => {
+        const data = node.getData();
+        if (data.type !== 'single-value' || !singleValueSourceReady(data.valueConfig)) return;
+        const source = sources?.find((item) => item.id === data.valueConfig.dataSource);
+        if (shouldRefreshNode && !shouldRefreshNode(data, source)) return;
+        updateSingleNodeData(data, appliedValues, definitions, namespaceId, options, source);
       });
+      refreshAllChartNodes(request);
     },
-    [graphInstance, updateSingleNodeData],
+    [graphInstance, refreshAllChartNodes, updateSingleNodeData],
   );
 
   return {
     addNewNode,
     handleAddChartNode,
-    handleNodeEditClose,
     handleNodeUpdate,
     handleViewConfigConfirm,
-    refreshAllSingleValueNodes,
+    refreshDataNodes,
     abortInflightSingleValueRequests,
-    startLoadingAnimation,
     updateSingleNodeData,
     ...dataOperations,
   };

@@ -39,6 +39,19 @@ import { DirItem } from '@/app/ops-analysis/types';
 import { getEdgeStyleWithLabel } from '../utils/topologyUtils';
 import { createNodeByType } from '../utils/registerNode';
 
+export interface TopologyNodeQuery {
+  definitions: UnifiedFilterDefinition[];
+  appliedValues: Record<string, FilterValue>;
+  dataSources: DatasourceItem[];
+  namespaceId: number | undefined;
+}
+
+export interface TopologyNodeRefresh extends TopologyNodeQuery {
+  phase: 'initial' | 'refresh';
+  shouldRefreshNode?: (nodeData: TopologyNodeData, dataSource?: DatasourceItem) => boolean;
+  options?: { silent?: boolean };
+}
+
 type TableQueryParams = Record<string, unknown>;
 
 const isTableLikeChartType = (chartType?: string) =>
@@ -582,14 +595,14 @@ export const useGraphData = (
     }
   }, [graphInstance, getTopologyDetail, loadTopologyData, playbackDetail]);
 
-  const refreshAllChartNodes = useCallback((
-    unifiedFilterValues?: Record<string, FilterValue>,
-    filterDefinitions?: UnifiedFilterDefinition[],
-    dataSources?: DatasourceItem[],
-    namespaceId?: number,
-    shouldRefreshNode?: (nodeData: TopologyNodeData, dataSource?: DatasourceItem) => boolean,
-    options?: { silent?: boolean },
-  ) => {
+  const refreshAllChartNodes = useCallback(({
+    appliedValues: unifiedFilterValues,
+    definitions: filterDefinitions,
+    dataSources,
+    namespaceId,
+    shouldRefreshNode,
+    options,
+  }: TopologyNodeRefresh) => {
     if (!graphInstance) return;
 
     const tableQueryHandler = createTableQueryHandler(
@@ -644,10 +657,9 @@ export const useGraphData = (
 
   return {
     loading,
-    setLoading,
     handleSaveTopology,
     handleLoadTopology,
-    loadTopologyData: loadTopologyData as (data: TopologyViewSets) => void,
+    loadTopologyData,
     serializeTopologyData,
     loadChartNodeData,
     refreshAllChartNodes,
