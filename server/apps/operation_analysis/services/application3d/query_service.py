@@ -744,11 +744,18 @@ class Application3DQueryService:
 
     @classmethod
     def _visible_model_instances(cls, request, model_id: str, inst_uuids: list[str]) -> list[dict[str, Any]]:
-        if not inst_uuids:
+        return cls._visible_batches(request, model_id, list(dict.fromkeys(inst_uuids or [])))
+
+    @classmethod
+    def _visible_hosts(cls, request, host_ids: list[str]) -> list[dict[str, Any]]:
+        return cls._visible_batches(request, "host", host_ids)
+
+    @staticmethod
+    def _visible_batches(request, model_id: str, ordered: list[str]) -> list[dict[str, Any]]:
+        if not ordered:
             return []
         permission_map = CmdbRulesFormatUtil.format_user_groups_permissions(request=request, model_id=model_id)
         result: list[dict[str, Any]] = []
-        ordered = list(dict.fromkeys(inst_uuids))
         for index in range(0, len(ordered), APPLICATION3D_ENTITY_BATCH_SIZE):
             batch = ordered[index : index + APPLICATION3D_ENTITY_BATCH_SIZE]
             items, _ = InstanceManage.instance_list(
@@ -761,26 +768,6 @@ class Application3DQueryService:
                 creator=request.user.username,
             )
             result.extend(items or [])
-        return result
-
-    @classmethod
-    def _visible_hosts(cls, request, host_ids: list[str]) -> list[dict[str, Any]]:
-        if not host_ids:
-            return []
-        permission_map = CmdbRulesFormatUtil.format_user_groups_permissions(request=request, model_id="host")
-        result = []
-        for index in range(0, len(host_ids), APPLICATION3D_ENTITY_BATCH_SIZE):
-            batch = host_ids[index : index + APPLICATION3D_ENTITY_BATCH_SIZE]
-            hosts, _ = InstanceManage.instance_list(
-                model_id="host",
-                params=[{"field": "inst_uuid", "type": "str[]", "value": batch}],
-                page=1,
-                page_size=APPLICATION3D_ENTITY_BATCH_SIZE,
-                order="",
-                permission_map=permission_map,
-                creator=request.user.username,
-            )
-            result.extend(hosts or [])
         return result
 
     @classmethod
