@@ -9,10 +9,11 @@ import os
 from functools import wraps
 from typing import Any, Dict, List, Optional, Tuple
 
-from apps.cmdb.utils.credential import Credential
-from apps.core.logger import alert_logger as logger
 from cryptography.fernet import InvalidToken
 from django.utils.crypto import get_random_string
+
+from apps.core.logger import alert_logger as logger
+from apps.core.utils.crypto.credential import Credential
 
 DEFAULT_AGGREGATION_WINDOW_SIZE_MINUTES = 10
 MAX_AGGREGATION_WINDOW_SIZE_MINUTES = 1440

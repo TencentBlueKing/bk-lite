@@ -3,17 +3,22 @@ from time import monotonic
 from typing import Dict, List
 from uuid import UUID
 
+from django.apps import apps
+
 from apps.alerts.enrichment.providers.base import EnrichmentProvider, FetchBatchResult, register_provider
 from apps.core.logger import alert_logger as logger
 from apps.module_link.monitor_catalog import MONITOR_OBJECT_TO_CMDB_MODEL
 from apps.rpc.cmdb import CMDB
 
-try:
-    from apps.cmdb.services.ci_context import lookup_ci_context
-except Exception:  # pragma: no cover
 
-    def lookup_ci_context(*args, **kwargs):
+def lookup_ci_context(*args, **kwargs):
+    if not apps.is_installed("apps.cmdb"):
         return {}
+    try:
+        from apps.cmdb.services.ci_context import lookup_ci_context as lookup
+    except Exception:  # pragma: no cover
+        return {}
+    return lookup(*args, **kwargs)
 
 
 # 事件 resource_type 是监控对象名（Host、Postgres），查询要用 CMDB 模型 ID（host、postgresql）。
