@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from typing import Any
 
 from apps.core.logger import monitor_logger as logger
@@ -51,6 +50,28 @@ def resolve_cmdb_model_id(monitor_object_name: str | None) -> str:
     return MONITOR_OBJECT_TO_CMDB_MODEL.get(monitor_object_name, "host")
 
 
+def _link_ids(monitor_id, node_id, cmdb_id):
+    links = {"monitor_id": monitor_id}
+    if node_id:
+        links["node_id"] = node_id
+    if cmdb_id:
+        links["cmdb_id"] = cmdb_id
+    return links
+
+
+def _record_cmdb_result(instance, result):
+    """成功响应含幂等命中可补链路，ignored 与 conflict 不回填。"""
+    if not isinstance(result, dict):
+        result = {"id": result}
+    result_id = result.get("id")
+    if result_id is not None and not result.get("ignored") and not result.get("conflict"):
+        new_cmdb_id = str(result_id)
+        if instance.cmdb_id != new_cmdb_id:
+            instance.cmdb_id = new_cmdb_id
+            instance.save(update_fields=["cmdb_id", "updated_at"])
+    return result
+
+
 class MonitorToCmdbPushService:
     """将监控实例推送到 CMDB（显式或创建钩子）。"""
 
@@ -80,17 +101,7 @@ class MonitorToCmdbPushService:
             allowed_org_ids=allowed_org_ids,
             operator=operator,
         )
-        if not isinstance(result, dict):
-            result = {"id": result}
-
-        # 成功响应回填 cmdb_id（含幂等命中）；ignored/conflict 不回填
-        result_id = result.get("id")
-        if result_id is not None and not result.get("ignored") and not result.get("conflict"):
-            new_cmdb_id = str(result_id)
-            if instance.cmdb_id != new_cmdb_id:
-                instance.cmdb_id = new_cmdb_id
-                instance.save(update_fields=["cmdb_id", "updated_at"])
-
+        result = _record_cmdb_result(instance, result)
         return {
             "monitor_id": instance.id,
             "node_id": instance.node_id,
@@ -134,14 +145,7 @@ class MonitorToCmdbPushService:
                         "operator": scope["operator"],
                     }
                 )
-                if not isinstance(result, dict):
-                    result = {"id": result}
-                result_id = result.get("id")
-                if result_id is not None and not result.get("ignored") and not result.get("conflict"):
-                    new_cmdb_id = str(result_id)
-                    if instance.cmdb_id != new_cmdb_id:
-                        instance.cmdb_id = new_cmdb_id
-                        instance.save(update_fields=["cmdb_id", "updated_at"])
+                _record_cmdb_result(instance, result)
             except Exception:
                 logger.exception("[MonitorIoC] notify cmdb failed monitor_id=%s", instance.id)
         except Exception:
@@ -157,26 +161,9 @@ class MonitorToCmdbPushService:
         *,
         actor_scope: dict[str, Any],
     ) -> dict[str, Any]:
-        org_ids = list(MonitorInstanceOrganization.objects.filter(monitor_instance=instance).values_list("organization", flat=True))
-        raw: dict[str, Any] = {
-            "ip": str(instance.ip) if instance.ip else None,
-            "ip_addr": str(instance.ip) if instance.ip else None,
-            "name": instance.name,
-            "cloud_region_id": instance.cloud_region_id,
-            "cloud": instance.cloud_region_id,
-            "organization_ids": org_ids,
-        }
-        raw = {k: v for k, v in raw.items() if v not in (None, "", [])}
-
         source_id = str(instance.id)
-        link_ids: dict[str, Any] = {"monitor_id": source_id}
-        if instance.node_id:
-            link_ids["node_id"] = instance.node_id
-        if instance.cmdb_id:
-            link_ids["cmdb_id"] = instance.cmdb_id
-
         payload = {
-            **build_ingest_payload(MODULE_NAME, source_id, raw, link_ids, target=TARGET_NODE),
+            **cls._build_envelope(instance, target=TARGET_NODE),
             "allowed_org_ids": list(actor_scope.get("allowed_org_ids") or []),
             "operator": actor_scope.get("operator") or "",
         }
@@ -193,30 +180,21 @@ class MonitorToCmdbPushService:
             return NodeMgmt().ingest_from_source(**payload)
 
     @classmethod
-    def _build_envelope(cls, instance: MonitorInstance) -> dict[str, Any]:
+    def _build_envelope(cls, instance: MonitorInstance, *, target=TARGET_CMDB) -> dict[str, Any]:
         org_ids = list(MonitorInstanceOrganization.objects.filter(monitor_instance=instance).values_list("organization", flat=True))
-        model_id = resolve_cmdb_model_id(getattr(instance.monitor_object, "name", None))
-        raw: dict[str, Any] = {
-            "ip": str(instance.ip) if instance.ip else None,
-            "ip_addr": str(instance.ip) if instance.ip else None,
-            "name": instance.name,
-            "inst_name": instance.name,
-            "cloud_region_id": instance.cloud_region_id,
-            "cloud": instance.cloud_region_id,
-            "organization_ids": org_ids,
-            "organization": org_ids,
-            "model_id": model_id,
-        }
+        ip = str(instance.ip) if instance.ip else None
+        raw = {"ip": ip, "ip_addr": ip, "name": instance.name}
+        if target == TARGET_CMDB:
+            raw["inst_name"] = instance.name
+        raw.update(cloud_region_id=instance.cloud_region_id, cloud=instance.cloud_region_id, organization_ids=org_ids)
+        if target == TARGET_CMDB:
+            raw["organization"] = org_ids
+            raw["model_id"] = resolve_cmdb_model_id(getattr(instance.monitor_object, "name", None))
         raw = {k: v for k, v in raw.items() if v not in (None, "", [])}
 
-        link_ids: dict[str, Any] = {"monitor_id": str(instance.id)}
-        if instance.node_id:
-            link_ids["node_id"] = instance.node_id
-        if instance.cmdb_id:
-            link_ids["cmdb_id"] = instance.cmdb_id
-
         source_id = str(instance.id)
-        return build_ingest_payload(MODULE_NAME, source_id, raw, link_ids, target=TARGET_CMDB)
+        links = _link_ids(source_id, instance.node_id, instance.cmdb_id)
+        return build_ingest_payload(MODULE_NAME, source_id, raw, links, target=target)
 
     @classmethod
     def best_effort_notify_on_delete(
@@ -284,23 +262,10 @@ class MonitorToCmdbPushService:
             "model_id": resolve_cmdb_model_id(object_name),
         }
         raw = {k: v for k, v in raw.items() if v not in (None, "", [])}
-        link_ids: dict[str, Any] = {"monitor_id": monitor_id}
-        if node_id:
-            link_ids["node_id"] = node_id
-        if cmdb_id:
-            link_ids["cmdb_id"] = cmdb_id
-
-        occurred_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        links = _link_ids(monitor_id, node_id, cmdb_id)
+        base = build_ingest_payload(MODULE_NAME, monitor_id, raw, links, event_type=EVENT_LIFECYCLE)
         delete_scope = actor_scope_with_instance_orgs(actor_scope, org_ids)
-        base = {
-            "source_module": MODULE_NAME,
-            "source_id": monitor_id,
-            "event_type": EVENT_LIFECYCLE,
-            "occurred_at": occurred_at,
-            "raw": raw,
-            "link_ids": link_ids,
-            **ingest_auth_kwargs(delete_scope),
-        }
+        base.update(ingest_auth_kwargs(delete_scope))
 
         try:
             from apps.node_mgmt.services.module_ingest import NodeModuleIngestService

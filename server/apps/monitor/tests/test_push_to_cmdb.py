@@ -173,3 +173,45 @@ def test_cmdb_ingest_ignores_echo():
         }
     )
     assert by_causation["ignored"] is True
+
+
+@pytest.mark.parametrize("response, expected", [(INST_UUID, INST_UUID), ({"id": "bad", "ignored": True}, None), ({"id": "bad", "conflict": True}, None)])
+def test_created_host_notifies_node_before_cmdb_with_distinct_fields(mocker, monitor_instance, response, expected):
+    node = mocker.patch("apps.node_mgmt.services.module_ingest.NodeModuleIngestService.ingest", return_value={"id": " node "})
+    cmdb = mocker.patch.object(CmdbModuleIngestService, "ingest", return_value=response)
+    MonitorToCmdbPushService.best_effort_notify_on_host_create(monitor_instance, operator="operator", allowed_org_ids=[3])
+    monitor_instance.refresh_from_db()
+    assert (monitor_instance.node_id, monitor_instance.cmdb_id) == ("node", expected)
+    sent_node = node.call_args.args[0]
+    sent_cmdb = cmdb.call_args.args[0]
+    assert sent_node["raw"] == {
+        "ip": "10.0.0.55", "ip_addr": "10.0.0.55", "name": "mon-host", "cloud_region_id": 1, "cloud": 1, "organization_ids": [1],
+    }
+    assert sent_cmdb["raw"] == {**sent_node["raw"], "inst_name": "mon-host", "organization": [1], "model_id": "host"}
+    assert sent_node["link_ids"] == {"monitor_id": "mon-push-1"}
+    assert sent_cmdb["link_ids"] == {**sent_node["link_ids"], "node_id": "node"}
+    for payload, target in ((sent_node, "node_mgmt"), (sent_cmdb, "cmdb")):
+        assert payload["causation_id"] == f"monitor:mon-push-1:{target}"
+        assert payload["event_type"] == "upsert"
+        assert payload["allowed_org_ids"] == [3]
+        assert payload["operator"] == "operator"
+
+
+@pytest.mark.parametrize("scope", [[], [9]])
+def test_unlink_preserves_scope_and_same_envelope_on_rpc_fallback(mocker, scope):
+    node = mocker.patch("apps.node_mgmt.services.module_ingest.NodeModuleIngestService.ingest", side_effect=RuntimeError)
+    cmdb = mocker.patch.object(CmdbModuleIngestService, "ingest", side_effect=RuntimeError)
+    node_rpc = mocker.patch("apps.monitor.services.module_push.NodeMgmt").return_value.ingest_from_source
+    cmdb_rpc = mocker.patch("apps.monitor.services.module_push.CMDB").return_value.ingest_from_source
+    snapshot = {"id": "m", "node_id": " n ", "cmdb_id": " c ", "organization_ids": [4], "monitor_object_name": "Switch"}
+    MonitorToCmdbPushService.best_effort_notify_on_delete([snapshot], operator="actor", allowed_org_ids=scope)
+    assert node.call_args.args[0]["occurred_at"] == cmdb.call_args.args[0]["occurred_at"]
+    for local, rpc, target in ((node, node_rpc, "node_mgmt"), (cmdb, cmdb_rpc, "cmdb")):
+        payload = local.call_args.args[0]
+        rpc.assert_called_once_with(**payload)
+        assert payload["event_type"] == "lifecycle"
+        assert payload["causation_id"] == f"monitor:m:{target}"
+        assert payload["raw"] == {"action": "unlink", "model_id": "switch", "organization_ids": [4]}
+        assert payload["link_ids"] == {"monitor_id": "m", "node_id": "n", "cmdb_id": "c"}
+        assert payload["allowed_org_ids"] == (scope or [4])
+        assert payload["operator"] == "actor"
