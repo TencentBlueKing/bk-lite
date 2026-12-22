@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useMemo } from 'react';
 import type { Node, Graph as X6Graph } from '@antv/x6';
 import { v4 as uuidv4 } from 'uuid';
 import { requiredParamsMessage } from '@/app/ops-analysis/utils/requiredParams';
@@ -41,11 +41,7 @@ import {
 } from '../utils/topologyUtils';
 import { getRequestErrorMessage } from '@/app/ops-analysis/utils/requestError';
 import { isTransportCanceled } from '@/utils/requestCancellation';
-import {
-  beginMappedOwnerRequest,
-  finishMappedOwnerRequest,
-  isStartedOwnerRequest,
-} from '@/app/ops-analysis/utils/canvasRefreshTimer';
+import { useNodeRequests } from './useNodeRequests';
 import {
   clearSingleValueFetchError,
   resetSingleValueFetchErrorVisual,
@@ -130,29 +126,10 @@ export const useGraphNodeOperations = ({
     () => withRuntimeSourceDataErrorSuppression(getSourceDataByApiId),
     [getSourceDataByApiId],
   );
-  const singleValueFetchGenerationRef = useRef<Map<string, number>>(new Map());
-  const singleValueInflightCountRef = useRef<Map<string, number>>(new Map());
-  const singleValueAbortRef = useRef<Map<string, AbortController>>(new Map());
-  const singleValueAbortLifecycleRef = useRef(0);
-
-  const abortInflightSingleValueRequests = useCallback(() => {
-    singleValueAbortRef.current.forEach((controller) => controller.abort());
-    singleValueAbortRef.current.clear();
-    singleValueFetchGenerationRef.current.forEach((generation, nodeId) => {
-      singleValueFetchGenerationRef.current.set(nodeId, generation + 1);
-    });
-  }, []);
-
-  useEffect(() => {
-    const lifecycle = ++singleValueAbortLifecycleRef.current;
-    return () => {
-      const controllers = Array.from(singleValueAbortRef.current.values());
-      queueMicrotask(() => {
-        if (singleValueAbortLifecycleRef.current !== lifecycle) return;
-        controllers.forEach((controller) => controller.abort());
-      });
-    };
-  }, []);
+  const {
+    beginNodeRequest,
+    abortInflightRequests: abortInflightSingleValueRequests,
+  } = useNodeRequests();
 
   const startLoadingAnimation = useCallback((node: Node) => {
     const loadingStates = ['○ ○ ○', '● ○ ○', '○ ● ○', '○ ○ ●', '○ ○ ○'];
@@ -198,21 +175,8 @@ export const useGraphNodeOperations = ({
 
       const nodeId = nodeConfig.id;
       const silent = options?.silent === true;
-      const gate = beginMappedOwnerRequest(
-        singleValueFetchGenerationRef.current,
-        singleValueInflightCountRef.current,
-        nodeId,
-        silent,
-      );
-      if (!isStartedOwnerRequest(gate)) {
-        return;
-      }
-      const generation = gate.generation;
-      const isCurrent = () =>
-        singleValueFetchGenerationRef.current.get(nodeId) === generation;
-      singleValueAbortRef.current.get(nodeId)?.abort();
-      const controller = new AbortController();
-      singleValueAbortRef.current.set(nodeId, controller);
+      const pending = beginNodeRequest(nodeId, silent);
+      if (!pending) return;
       const previousData = node.getData();
 
       if (!silent) {
@@ -262,9 +226,9 @@ export const useGraphNodeOperations = ({
           ...request,
           dataSourceId: Number(valueConfig.dataSource),
           getSourceDataByApiId: (sourceId, params) =>
-            getRuntimeSourceDataByApiId(sourceId, params, controller.signal),
+            getRuntimeSourceDataByApiId(sourceId, params, pending.signal),
         });
-        if (!isCurrent()) return;
+        if (!pending.isCurrent()) return;
 
         const dataToExtract = compareResult.currentData;
         const scalarCalc = readScalarCalc(valueConfig.scalarCalc);
@@ -401,7 +365,7 @@ export const useGraphNodeOperations = ({
           adjustSingleValueNodeSize(node as Node, nodeText);
         }
       } catch (error) {
-        if (isTransportCanceled(error) || !isCurrent()) return;
+        if (isTransportCanceled(error) || !pending.isCurrent()) return;
         console.error('更新单值节点数据失败:', error);
         if (silent) {
           node.setData(
@@ -443,18 +407,10 @@ export const useGraphNodeOperations = ({
           adjustSingleValueNodeSize(node as Node, SINGLE_VALUE_ERROR_PLACEHOLDER);
         }
       } finally {
-        if (singleValueAbortRef.current.get(nodeId) === controller) {
-          singleValueAbortRef.current.delete(nodeId);
-        }
-        finishMappedOwnerRequest(
-          singleValueFetchGenerationRef.current,
-          singleValueInflightCountRef.current,
-          nodeId,
-          generation,
-        );
+        pending.finish();
       }
     },
-    [graphInstance, getRuntimeSourceDataByApiId, startLoadingAnimation, t],
+    [beginNodeRequest, graphInstance, getRuntimeSourceDataByApiId, startLoadingAnimation, t],
   );
 
   const { refreshAllChartNodes, ...dataOperations } = useGraphData(

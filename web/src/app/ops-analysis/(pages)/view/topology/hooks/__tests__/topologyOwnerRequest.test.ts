@@ -83,6 +83,7 @@ vi.mock('../../utils/registerNode', () => ({
 }));
 
 import { createNodeByType, updateNodeAttributes } from '../../utils/registerNode';
+import { useNodeRequests } from '../useNodeRequests';
 import { useGraphData } from '../useGraphData';
 import { useGraphNodeOperations } from '../useGraphNodeOperations';
 
@@ -123,6 +124,32 @@ afterEach(() => {
   testState.getSourceDataByApiId.mockReset();
   vi.mocked(updateNodeAttributes).mockReset();
   vi.mocked(createNodeByType).mockReset();
+});
+
+describe('topology node requests', () => {
+  it('keeps the newer request cancelable when the old one finishes and separates node types', async () => {
+    const { result, unmount } = renderHook(() => ({
+      chart: useNodeRequests(),
+      single: useNodeRequests(),
+    }));
+    const { chart, single } = result.current;
+    const first = chart.beginNodeRequest('a', false)!;
+    const second = chart.beginNodeRequest('a', false)!;
+    const other = single.beginNodeRequest('a', false)!;
+    expect(first.signal.aborted).toBe(true);
+    first.finish();
+    expect(second.isCurrent()).toBe(true);
+    expect(chart.beginNodeRequest('a', true)).toBeNull();
+    chart.abortInflightRequests();
+    expect(second.signal.aborted).toBe(true);
+    expect(second.isCurrent()).toBe(false);
+    expect(other.signal.aborted).toBe(false);
+    second.finish();
+    unmount();
+    await Promise.resolve();
+    expect(other.signal.aborted).toBe(true);
+    other.finish();
+  });
 });
 
 describe('topology node refresh', () => {
