@@ -248,55 +248,111 @@ def _constrain_dot_for_boundary(kind: str, other_is_word: bool) -> str:
     return _ERE_WORD_CHAR if want_word else _ERE_NONWORD_NOT_NL
 
 
+def _boundary_lookahead_index(text: str, index: int) -> int:
+    """跳过不消耗字符的分组标记，看到边界真正面对的下一项。"""
+    while index < len(text):
+        if text[index] == ")":
+            index += 1
+            continue
+        if text.startswith("(?:", index):
+            index += 3
+            continue
+        if text[index] == "(":
+            index += 1
+            continue
+        break
+    return index
+
+
+def _boundary_next_kind(text: str, slash_index: int) -> str:
+    """边界右侧：模式结束、`$`、单词、非单词或未知。"""
+    index = _boundary_lookahead_index(text, slash_index + 2)
+    if index >= len(text) or text[index] == "|":
+        return "patend"
+    if text[index] == "$" or text.startswith("\\Z", index) or text.startswith("\\z", index):
+        return "endanchor"
+    return _classify_ere_side(text, index, previous=False)
+
+
+def _standalone_nonboundary() -> str:
+    # Go 的 \\B 匹配空串；也匹配开头/结尾非单词，或相邻同类字符。
+    return f"(^$|^{_ERE_NONWORD_CHAR}|{_ERE_NONWORD_CHAR}$|" f"{_ERE_NONWORD_CHAR}{_ERE_NONWORD_CHAR}|{_ERE_WORD_CHAR}{_ERE_WORD_CHAR})"
+
+
 def _translate_ere_boundary(text: str, slash_index: int, kind: str, out: list[str]) -> tuple[str, str | None]:
     """把 ``\\b`` / ``\\B`` 译成 bash 可执行检查，必要时收紧相邻的 ``.``。
 
     返回 (写入当前边界的文本, 若需改写下一项 ``.`` 则给出替换文本)。
+    对照本机 Telegraf 使用的 Go 正则，包含空命令行上的 ``\\B``。
     """
     prev = _classify_ere_side(text, slash_index - 1, previous=True)
-    nxt = _classify_ere_side(text, slash_index + 2, previous=False)
+    nxt = _boundary_next_kind(text, slash_index)
     prev_word = _side_is_word(prev)
-    next_word = _side_is_word(nxt)
+    next_word = _side_is_word(nxt) if nxt not in {"patend", "endanchor"} else False
     prefix = f"(^|{_ERE_NONWORD_CHAR})"
     suffix = f"({_ERE_NONWORD_CHAR}|$)"
-    prev_word_char = _ERE_WORD_CHAR
 
-    def known_holds() -> bool:
-        differs = prev_word != next_word
-        return differs if kind == "b" else (not differs)
+    if prev in {"patstart", "altstart"} and nxt == "patend":
+        return (_ERE_WORD_CHAR if kind == "b" else _standalone_nonboundary()), None
+    if prev in {"patstart", "altstart"} and nxt == "endanchor":
+        # \\b$ 要求末字符是单词；\\B$ 匹配空串或末字符非单词。
+        if kind == "b":
+            return _ERE_WORD_CHAR, None
+        return f"(^$|{_ERE_NONWORD_CHAR})", None
+    if prev == "anchor" and nxt == "patend":
+        if kind == "b":
+            return _ERE_WORD_CHAR, None
+        return f"({_ERE_NONWORD_CHAR}|$)", None
+    if prev == "anchor" and nxt == "endanchor":
+        # ^\\b$ 无法同时满足开头单词边界和立即结束；^\\B$ 只匹配空串。
+        return (_ERE_NEVER if kind == "b" else ""), None
+    if prev_word is True and nxt == "patend":
+        return (suffix if kind == "b" else _ERE_WORD_CHAR), None
+    if prev_word is True and nxt == "endanchor":
+        return ("" if kind == "b" else _ERE_NEVER), None
+    if prev_word is False and prev not in {"patstart", "altstart", "anchor"} and nxt == "patend":
+        return (_ERE_WORD_CHAR if kind == "b" else suffix), None
+    if prev_word is False and prev not in {"patstart", "altstart", "anchor"} and nxt == "endanchor":
+        return (_ERE_NEVER if kind == "b" else ""), None
 
-    # 模式开头的 \\b / \\B 是非锚定搜索，需要可消耗的前缀。
+    if prev in {"patstart", "altstart"} and text[slash_index + 2 : slash_index + 3] == ".":
+        if kind == "b":
+            return prefix, _ERE_WORD_CHAR
+        return (
+            f"((^{_ERE_NONWORD_NOT_NL})|{_ERE_WORD_CHAR}{_ERE_WORD_CHAR}|{_ERE_NONWORD_NOT_NL}{_ERE_NONWORD_NOT_NL})",
+            "",
+        )
     if prev in {"patstart", "altstart"} and next_word is True:
-        return (prefix if kind == "b" else prev_word_char), None
+        return (prefix if kind == "b" else _ERE_WORD_CHAR), None
     if prev in {"patstart", "altstart"} and next_word is False:
-        if nxt == "end" and slash_index + 2 >= len(text):
-            # 单独的 \\b 等价于存在单词字符；单独的 \\B 等价于存在非单词，或相邻两个单词字符。
-            if kind == "b":
-                return _ERE_WORD_CHAR, None
-            return f"({_ERE_NONWORD_CHAR}|{_ERE_WORD_CHAR}{_ERE_WORD_CHAR})", None
-        return (("" if kind == "B" else _ERE_NEVER), None)
+        return (_ERE_WORD_CHAR if kind == "b" else f"(^|{_ERE_NONWORD_CHAR})"), None
     if prev == "anchor" and next_word is True:
         return ("" if kind == "b" else _ERE_NEVER), None
     if prev == "anchor" and next_word is False:
         return (_ERE_NEVER if kind == "b" else ""), None
     if prev_word is not None and next_word is not None:
-        if nxt == "end" and slash_index + 2 >= len(text):
+        differs = prev_word != next_word
+        holds = differs if kind == "b" else (not differs)
+        return ("" if holds else _ERE_NEVER), None
+    if prev == "unknown" and text[slash_index - 1 : slash_index] == "." and nxt == "patend":
+        if out and out[-1] in {".", "[^\n]"}:
             if kind == "b":
-                return (suffix if prev_word else _ERE_WORD_CHAR), None
-            return (f"({_ERE_NONWORD_CHAR}|$)" if not prev_word else _ERE_WORD_CHAR), None
-        return ("" if known_holds() else _ERE_NEVER), None
+                out[-1] = _ERE_WORD_CHAR
+            else:
+                # .\\B 可在末尾非单词成立，也可在相邻同类字符之间成立。
+                out[-1] = f"({_ERE_NONWORD_NOT_NL}$|{_ERE_WORD_CHAR}{_ERE_WORD_CHAR}|" f"{_ERE_NONWORD_NOT_NL}{_ERE_NONWORD_NOT_NL})"
+                return "", None
+            return "", None
+        raise _unsupported(f"\\{kind}")
     if prev == "unknown" and text[slash_index - 1 : slash_index] == "." and next_word is not None:
         if out and out[-1] in {".", "[^\n]"}:
-            out[-1] = _constrain_dot_for_boundary(kind, next_word)
+            out[-1] = _constrain_dot_for_boundary(kind, bool(next_word))
             return "", None
         raise _unsupported(f"\\{kind}")
     if next_word is None and text[slash_index + 2 : slash_index + 3] == "." and prev_word is not None:
         return "", _constrain_dot_for_boundary(kind, prev_word)
-    if prev in {"patstart", "altstart"} and nxt == "unknown" and text[slash_index + 2 : slash_index + 3] == ".":
-        # \\b. 要求被 . 吃掉的字符是单词；\\B. 则要求非单词。
-        if kind == "b":
-            return prefix, _ERE_WORD_CHAR
-        return "", _ERE_NONWORD_NOT_NL
+    if prev == "unknown" and text[slash_index - 1 : slash_index] == "." and text[slash_index + 2 : slash_index + 3] == ".":
+        raise _unsupported(f"\\{kind}")
     raise _unsupported(f"\\{kind}")
 
 
@@ -422,9 +478,42 @@ def python_regex_to_dotnet(pattern: str) -> str:
     return re.sub(r"\(\?P=([A-Za-z_][A-Za-z0-9_]*)\)", r"\\k<\1>", text)
 
 
+def _rewrite_go_boundaries_for_empty(expr: str) -> str:
+    """空命令行上按 Go 口径改写 \\b / \\B：空串上 \\B 成立，\\b 不成立。"""
+    out: list[str] = []
+    index = 0
+    in_class = False
+    while index < len(expr):
+        char = expr[index]
+        if char == "\\" and index + 1 < len(expr):
+            escape = expr[index + 1]
+            if not in_class and escape == "B":
+                out.append("(?:)")
+            elif not in_class and escape == "b":
+                out.append("(?!)")
+            else:
+                out.append(char)
+                out.append(escape)
+            index += 2
+            continue
+        if char == "[" and not in_class:
+            in_class = True
+        elif char == "]" and in_class:
+            in_class = False
+        out.append(char)
+        index += 1
+    return "".join(out)
+
+
 def process_matches(pattern: re.Pattern[str], name: Any, command_line: Any) -> bool:
     # 与本机 Telegraf procstat 的 pattern 一致：只匹配命令行，空命令行也参与匹配。
     text = "" if command_line is None else str(command_line)
+    if text == "":
+        rewritten = _rewrite_go_boundaries_for_empty(pattern.pattern)
+        try:
+            return bool(re.compile(rewritten, pattern.flags).search(""))
+        except re.error:
+            return bool(pattern.search(""))
     return bool(pattern.search(text))
 
 
@@ -531,12 +620,47 @@ def process_result_to_prometheus(
     lines.append(_metric_line("procstat_lookup_pid_count", success_labels, matched_count, timestamp))
     if matched_count > 0:
         if result.get("cpu_usage") is not None:
-            lines.append(_metric_line("procstat_cpu_usage", base_labels, float(result.get("cpu_usage") or 0), timestamp))
-        lines.append(_metric_line("procstat_memory_usage", base_labels, float(result.get("memory_usage") or 0), timestamp))
-        lines.append(_metric_line("procstat_memory_rss", base_labels, int(result.get("memory_rss") or 0), timestamp))
-        lines.append(_metric_line("procstat_num_threads", base_labels, int(result.get("num_threads") or 0), timestamp))
+            lines.append(
+                _metric_line(
+                    "procstat_cpu_usage",
+                    base_labels,
+                    float(result.get("cpu_usage") or 0),
+                    timestamp,
+                )
+            )
+        lines.append(
+            _metric_line(
+                "procstat_memory_usage",
+                base_labels,
+                float(result.get("memory_usage") or 0),
+                timestamp,
+            )
+        )
+        lines.append(
+            _metric_line(
+                "procstat_memory_rss",
+                base_labels,
+                int(result.get("memory_rss") or 0),
+                timestamp,
+            )
+        )
+        lines.append(
+            _metric_line(
+                "procstat_num_threads",
+                base_labels,
+                int(result.get("num_threads") or 0),
+                timestamp,
+            )
+        )
         if result.get("num_fds") is not None:
-            lines.append(_metric_line("procstat_num_fds", base_labels, int(result.get("num_fds") or 0), timestamp))
+            lines.append(
+                _metric_line(
+                    "procstat_num_fds",
+                    base_labels,
+                    int(result.get("num_fds") or 0),
+                    timestamp,
+                )
+            )
 
     for item in result.get("ports") or []:
         if not isinstance(item, Mapping):
