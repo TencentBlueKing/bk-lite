@@ -108,7 +108,9 @@ def _finalize_delivery(interaction_id, token: uuid.UUID) -> WorkflowInteraction:
             )
         )
         execution = interaction.execution
-        if not execution.interactions.filter(status=WorkflowInteraction.Status.PENDING).exclude(pk=interaction.pk).exists():
+        if execution.status == WorkflowExecution.Status.WAITING_APPROVAL and not execution.interactions.filter(
+            status=WorkflowInteraction.Status.PENDING
+        ).exists():
             execution.status = WorkflowExecution.Status.RUNNING
             execution.save(update_fields=("status", "updated_at"))
     return interaction

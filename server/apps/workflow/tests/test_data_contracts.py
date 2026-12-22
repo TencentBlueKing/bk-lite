@@ -534,6 +534,33 @@ def _published_engine_workflow(*, engine_name: str, definition: dict):
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("response_lost", [False, True])
+def test_late_start_response_preserves_reconciled_execution(mocker, response_lost):
+    from apps.workflow.services.executions import sync_active_executions
+
+    workflow = _published_engine_workflow(engine_name="engine-reconciled", definition={"tasks": []})
+    conductor = mocker.Mock()
+    conductor.find_workflow_ids_by_correlation_id.return_value = ["engine-1"]
+    conductor.get_execution.return_value = {"status": "COMPLETED", "output": {"final": True}}
+
+    def reconcile_before_reply(*args, **kwargs):
+        assert sync_active_executions(client=conductor)["synchronized"] == 1
+        if response_lost:
+            raise ConductorUnavailable("timeout after accept")
+        return "engine-1"
+
+    conductor.start_workflow.side_effect = reconcile_before_reply
+    execution = start_execution(workflow, inputs={}, started_by="alice", domain="example.com", client=conductor)
+    assert execution.status == WorkflowExecution.Status.SUCCEEDED
+    execution.refresh_from_db()
+    assert execution.status == WorkflowExecution.Status.SUCCEEDED
+    assert execution.conductor_workflow_id == "engine-1"
+    assert execution.output == {"final": True}
+    assert execution.input["execution_id"] == str(execution.pk)
+    conductor.start_workflow.assert_called_once()
+
+
+@pytest.mark.django_db
 def test_missing_engine_definition_is_registered_before_start(mocker):
     definition = {"name": "engine-missing", "version": 1, "tasks": []}
     workflow = _published_engine_workflow(engine_name="engine-missing", definition=definition)

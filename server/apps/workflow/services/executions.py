@@ -255,15 +255,19 @@ def _after_remote_sync(execution: WorkflowExecution, pending_notifications: list
         WorkflowExecution.Status.TERMINATING,
         WorkflowExecution.Status.TERMINATED,
     }:
-        from apps.workflow.services.execution_job_cancellation import refresh_termination_job_cancels
+        from apps.workflow.services.execution_job_cancellation import merge_termination_cancel_results, refresh_termination_job_cancels
 
-        prior_cancels = (execution.output or {}).get("termination_job_cancels")
         cancels = refresh_termination_job_cancels(execution)
-        if cancels or isinstance(prior_cancels, list):
-            output = dict(execution.output or {})
-            output["termination_job_cancels"] = cancels
-            execution.output = output
-            execution.save(update_fields=("output", "updated_at"))
+        if cancels:
+            # 取消请求返回时，另一轮可能已写入终态输出和成功的取消记录。
+            with transaction.atomic():
+                latest = WorkflowExecution.objects.select_for_update().only("output").get(pk=execution.pk)
+                execution.output = dict(latest.output or {})
+                prior = execution.output.get("termination_job_cancels")
+                merged = merge_termination_cancel_results(prior if isinstance(prior, list) else [], cancels)
+                if merged != prior:
+                    execution.output["termination_job_cancels"] = merged
+                    execution.save(update_fields=("output", "updated_at"))
     if execution.status in TERMINAL_STATUSES:
         from apps.workflow.services.completion_outbox import enqueue_async_callback_safely
 

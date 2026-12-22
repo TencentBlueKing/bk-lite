@@ -252,6 +252,33 @@ def test_remote_terminal_can_finalize_terminating_execution():
 
 
 @pytest.mark.django_db
+def test_late_cancel_result_preserves_newer_terminal_output(mocker):
+    execution = WorkflowExecution.objects.create(
+        workflow=Workflow.objects.create(name="取消回写保护", team=[7], definition={}),
+        workflow_version=1,
+        conductor_workflow_id="conductor-late-cancel",
+        status=WorkflowExecution.Status.TERMINATING,
+        team=[7],
+    )
+    conductor = mocker.Mock()
+    conductor.get_execution.return_value = {"status": "RUNNING", "output": {"partial": True}}
+
+    def finish_before_cancel_returns(current):
+        WorkflowExecution.objects.filter(pk=current.pk).update(
+            status=WorkflowExecution.Status.TERMINATED,
+            output={"final": True, "termination_job_cancels": [{"task_id": 101, "ok": True}]},
+            updated_at=timezone.now(),
+        )
+        return [{"task_id": 101, "ok": False}, {"task_id": 102, "ok": True}]
+
+    mocker.patch("apps.workflow.services.execution_job_cancellation.refresh_termination_job_cancels", side_effect=finish_before_cancel_returns)
+    assert sync_active_executions(client=conductor) == {"synchronized": 1, "failed": 0, "reconciled": 0}
+    execution.refresh_from_db()
+    assert execution.status == WorkflowExecution.Status.TERMINATED
+    assert execution.output == {"final": True, "termination_job_cancels": [{"task_id": 101, "ok": True}, {"task_id": 102, "ok": True}]}
+
+
+@pytest.mark.django_db
 def test_sync_budget_reserves_slots_for_non_unknown_executions(mocker):
     from apps.workflow.services.executions import sync_active_executions
 

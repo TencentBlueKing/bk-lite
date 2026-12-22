@@ -245,6 +245,22 @@ def test_approval_persists_delivery_intent_before_calling_conductor(approver, mo
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("status", [WorkflowExecution.Status.TERMINATING, WorkflowExecution.Status.SUCCEEDED])
+def test_late_approval_does_not_resume_an_execution_that_has_moved_on(mocker, status):
+    from apps.workflow.services.interactions import decide_interaction
+
+    interaction = _pending_approval()
+    conductor = mocker.Mock()
+    conductor.complete_task.side_effect = lambda **kwargs: WorkflowExecution.objects.filter(pk=interaction.execution_id).update(status=status)
+    decide_interaction(interaction.pk, username="alice", domain="example.com", decision="APPROVED", comment="", client=conductor)
+
+    interaction.refresh_from_db()
+    assert interaction.status == WorkflowInteraction.Status.APPROVED
+    assert interaction.delivery_token is None
+    assert interaction.execution.status == status
+
+
+@pytest.mark.django_db
 def test_concurrent_retry_claims_pending_delivery_only_once(mocker):
     from apps.workflow.services.interactions import retry_pending_interaction_deliveries
 

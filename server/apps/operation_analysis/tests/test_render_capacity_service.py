@@ -7,6 +7,7 @@ from django.db import connections
 from django.utils import timezone
 
 from apps.operation_analysis.models.subscription_models import DashboardReportExecution as Execution
+from apps.operation_analysis.services.execution_service import DashboardReportExecutionService
 from apps.operation_analysis.tasks.tasks import render_dashboard_report_task as render
 
 
@@ -48,6 +49,34 @@ def test_shared_workers_defer_excess_reports_without_claiming_them(mocker, monke
         assert render(pk)["claimed"]
         assert not render(pk)["claimed"]
     assert publish.call_count == len(pending)
+
+
+@pytest.mark.django_db
+def test_late_dispatch_failure_cannot_overwrite_a_claimed_report():
+    pending = Execution.objects.create(creator="report-test")
+    assert DashboardReportExecutionService.claim_execution(pending.pk, render_slot=1)
+
+    DashboardReportExecutionService.transition(pending, Execution.Status.FAILED, failure_stage="render")
+
+    pending.refresh_from_db()
+    assert pending.status == Execution.Status.RUNNING
+    assert pending.render_slot == 1
+    assert pending.finished_at is None
+    assert not pending.failure_stage
+
+
+@pytest.mark.django_db
+def test_failed_deferred_dispatch_marks_unclaimed_report_failed(mocker, monkeypatch):
+    monkeypatch.setenv("DASHBOARD_REPORT_RENDER_CONCURRENCY", "1")
+    Execution.objects.create(creator="report-test", render_slot=1, started_at=timezone.now(), status=Execution.Status.RUNNING)
+    waiting = Execution.objects.create(creator="report-test")
+    mocker.patch.object(render, "apply_async", side_effect=RuntimeError("broker unavailable"))
+    assert not render(waiting.pk)["claimed"]
+    waiting.refresh_from_db()
+    assert waiting.status == Execution.Status.FAILED
+    assert waiting.failure_stage == "render"
+    assert waiting.finished_at is not None
+    assert waiting.render_slot is None
 
 
 @pytest.mark.django_db

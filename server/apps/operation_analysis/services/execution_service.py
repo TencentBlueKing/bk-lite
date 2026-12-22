@@ -110,46 +110,6 @@ class DashboardReportExecutionService:
             )
 
         now = timezone.now()
-        if execution.status == DashboardReportExecution.Status.RUNNING and target_status in cls.TERMINAL_STATUSES:
-            return cls._cas_running_to_terminal(
-                execution,
-                target_status,
-                now=now,
-                failure_stage=failure_stage,
-                error_code=error_code,
-                error_message=error_message,
-            )
-
-        execution.status = target_status
-        update_fields = ["status", "updated_at"]
-        if target_status in cls.TERMINAL_STATUSES:
-            execution.finished_at = now
-            update_fields.append("finished_at")
-        if target_status == DashboardReportExecution.Status.FAILED:
-            execution.failure_stage = failure_stage
-            execution.error_code = error_code
-            execution.error_message = error_message
-            update_fields.extend(["failure_stage", "error_code", "error_message"])
-        elif target_status == DashboardReportExecution.Status.UNKNOWN:
-            execution.failure_stage = failure_stage
-            execution.error_code = error_code or "smtp_result_unknown"
-            execution.error_message = error_message
-            update_fields.extend(["failure_stage", "error_code", "error_message"])
-        execution.save(update_fields=update_fields)
-        return execution
-
-    @classmethod
-    def _cas_running_to_terminal(
-        cls,
-        execution: DashboardReportExecution,
-        target_status: str,
-        *,
-        now,
-        failure_stage: str = "",
-        error_code: str = "",
-        error_message: str = "",
-    ) -> DashboardReportExecution:
-        """仅当 status 仍为 running 时写入终态；冲突则 no-op 并 refresh。"""
         updates = {
             "status": target_status,
             "finished_at": now,
@@ -164,9 +124,10 @@ class DashboardReportExecutionService:
             updates["error_code"] = error_code or "smtp_result_unknown"
             updates["error_message"] = error_message
 
+        # 投递失败时，重复消息可能已经领取了原本等待中的执行。
         updated = DashboardReportExecution.objects.filter(
             pk=execution.pk,
-            status=DashboardReportExecution.Status.RUNNING,
+            status=execution.status,
         ).update(**updates)
         execution.refresh_from_db()
         if updated != 1:
