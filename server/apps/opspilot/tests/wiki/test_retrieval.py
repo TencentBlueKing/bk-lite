@@ -510,10 +510,32 @@ class TestRetrievalViews:
         assert "未使用模型" in body
 
 
+def test_generation_ranking_keeps_alias_bonus_field_caps_and_body_coverage():
+    from types import SimpleNamespace
+
+    from apps.opspilot.services.wiki.retrieval_service import BODY_INDEX_SEP, _IndexScorer
+
+    entry = SimpleNamespace(
+        title="abc abc abc",
+        normalized_title="abc abc abc",
+        aliases=["AbC"],
+        tags=["abc"],
+        keywords=["abc"] * 3,
+        entities=["abc"] * 3,
+        headings=["abc"] * 3,
+        summary="abc",
+        page_type="abc abc",
+        search_text=f"navigation{BODY_INDEX_SEP}abc abc abc",
+    )
+    scorer = _IndexScorer(["abc"], "ABC", df={"abc": 1}, n_docs=1)
+    # title 24, alias 10, tags 5, keywords 10, entities 8, headings 6, summary 2, type 2, body 1
+    assert scorer.score(entry) == (168, True)
+
+
 def test_index_score_prefers_term_coverage_over_repeated_tokens():
     from types import SimpleNamespace
 
-    from apps.opspilot.services.wiki.retrieval_service import _index_score, _tokenize
+    from apps.opspilot.services.wiki.retrieval_service import _IndexScorer, _tokenize
 
     query = "服务器分区扩容"
     terms = _tokenize(query)
@@ -545,15 +567,16 @@ def test_index_score_prefers_term_coverage_over_repeated_tokens():
         normalized_title="腾讯云虚拟机手动扩容磁盘",
         search_text="",
     )
-    spam_score, _ = _index_score(spam, terms, query, idf=df, n_docs=n_docs)
-    target_score, _ = _index_score(target, terms, query, idf=df, n_docs=n_docs)
+    scorer = _IndexScorer(terms, query, df=df, n_docs=n_docs)
+    spam_score, _ = scorer.score(spam)
+    target_score, _ = scorer.score(target)
     assert target_score > spam_score
 
 
 def test_index_score_prefers_docs_covering_query_terms():
     from types import SimpleNamespace
 
-    from apps.opspilot.services.wiki.retrieval_service import _index_score, _tokenize
+    from apps.opspilot.services.wiki.retrieval_service import _IndexScorer, _tokenize
 
     query = "VPN使用有什么制度要求？"
     terms = _tokenize(query)
@@ -590,9 +613,10 @@ def test_index_score_prefers_docs_covering_query_terms():
         page_type="Policy",
         normalized_title="嘉为公司账号安全性使用规范",
     )
-    policy_score, _ = _index_score(policy, terms, query)
-    handbook_score, _ = _index_score(handbook, terms, query)
-    account_score, _ = _index_score(account, terms, query)
+    scorer = _IndexScorer(terms, query, df={}, n_docs=0)
+    policy_score, _ = scorer.score(policy)
+    handbook_score, _ = scorer.score(handbook)
+    account_score, _ = scorer.score(account)
     assert policy_score > handbook_score
     assert policy_score > account_score
 

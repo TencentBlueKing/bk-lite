@@ -75,52 +75,31 @@ def _idf_weight(term, df, n_docs):
     return math.log((n_docs + 1) / ((df.get(term, 0) or 0) + 1)) + 1.0
 
 
-def _entry_document_blob(entry, excerpt=""):
-    return "\n".join(
-        [
-            entry.title or "",
-            " ".join(entry.aliases or []),
-            " ".join(entry.tags or []),
-            " ".join(entry.keywords or []),
-            " ".join(entry.headings or []),
-            " ".join(entry.entities or []),
-            entry.summary or "",
-            excerpt or "",
-        ]
-    ).lower()
+def _index_fields(entry):
+    # 字段顺序同时决定浮点加法顺序；page_type 参与评分，但不计入文档频率。
+    return (
+        (entry.title or "", 12),
+        (" ".join(entry.aliases or []), 10),
+        (" ".join(entry.tags or []), 5),
+        (" ".join(entry.keywords or []), 5),
+        (" ".join(entry.entities or []), 4),
+        (" ".join(entry.headings or []), 3),
+        (entry.summary or "", 2),
+    )
 
 
 def _term_document_frequency(entries, terms, loaded_bodies):
-    n_docs = len(entries)
     df = {term: 0 for term in terms if term}
-    if not df or n_docs <= 0:
-        return n_docs, df
+    if not df:
+        return df
     for entry in entries:
-        blob = _entry_document_blob(entry, _body_excerpt_for_entry(entry, loaded_bodies))
+        fields = [text for text, _ in _index_fields(entry)]
+        fields.append(_body_excerpt_for_entry(entry, loaded_bodies))
+        blob = "\n".join(fields).lower()
         for term in df:
             if term in blob:
                 df[term] += 1
-    return n_docs, df
-
-
-def _weighted_field_hits(text, terms, df, n_docs, *, cap=_FIELD_TERM_CAP):
-    text = (text or "").lower()
-    total = 0.0
-    for term in terms:
-        if not term:
-            continue
-        count = text.count(term)
-        if not count:
-            continue
-        total += min(count, cap) * _idf_weight(term, df, n_docs)
-    return total
-
-
-def _weighted_distinct_hits(text, terms, df, n_docs, *, cap=_MAX_BODY_TERM_HITS):
-    text = (text or "").lower()
-    weights = [_idf_weight(term, df, n_docs) for term in terms if term and term in text]
-    weights.sort(reverse=True)
-    return sum(weights[:cap])
+    return df
 
 
 def _matched_terms(terms, *texts):
@@ -280,35 +259,39 @@ def _load_missing_body_excerpts(entries):
     return loaded
 
 
-def _index_score(entry, terms, query, *, body_excerpt="", idf=None, n_docs=0):
-    df = idf or {}
-    title = entry.title or ""
-    aliases = " ".join(entry.aliases or [])
-    tags = " ".join(entry.tags or [])
-    headings = " ".join(entry.headings or [])
-    keywords = " ".join(entry.keywords or [])
-    entities = " ".join(entry.entities or [])
-    summary = entry.summary or ""
-    normalized_query = title_identity_key(query)
-    exact = bool(normalized_query) and normalized_query in {
-        entry.normalized_title,
-        *(title_identity_key(alias) for alias in (entry.aliases or [])),
-    }
-    excerpt = body_excerpt or _body_excerpt_for_entry(entry)
-    score = (
-        _weighted_field_hits(title, terms, df, n_docs) * 12
-        + _weighted_field_hits(aliases, terms, df, n_docs) * 10
-        + _weighted_field_hits(tags, terms, df, n_docs) * 5
-        + _weighted_field_hits(keywords, terms, df, n_docs) * 5
-        + _weighted_field_hits(entities, terms, df, n_docs) * 4
-        + _weighted_field_hits(headings, terms, df, n_docs) * 3
-        + _weighted_field_hits(summary, terms, df, n_docs) * 2
-        + _weighted_field_hits(entry.page_type, terms, df, n_docs)
-        + _weighted_distinct_hits(excerpt, terms, df, n_docs) * _BODY_TOKEN_WEIGHT
-    )
-    if exact:
-        score += 100
-    return score, exact
+class _IndexScorer:
+    """查询级权重只计算一次。元数据按字段计次，正文只取命中词中权重最高的若干项。"""
+
+    def __init__(self, terms, query, *, df, n_docs):
+        self.normalized_query = title_identity_key(query)
+        self.weights = [(term, _idf_weight(term, df, n_docs)) for term in terms if term]
+
+    def _field_hits(self, text):
+        if not text:
+            return 0.0
+        lowered = text.lower()
+        total = 0.0
+        for term, weight in self.weights:
+            count = lowered.count(term)
+            if count:
+                total += min(count, _FIELD_TERM_CAP) * weight
+        return total
+
+    def score(self, entry, loaded_bodies=None):
+        exact = bool(self.normalized_query) and self.normalized_query in {
+            entry.normalized_title,
+            *(title_identity_key(alias) for alias in (entry.aliases or [])),
+        }
+        score = 0.0
+        for text, boost in _index_fields(entry):
+            score += self._field_hits(text) * boost
+        score += self._field_hits(entry.page_type)
+        excerpt = _body_excerpt_for_entry(entry, loaded_bodies).lower()
+        weights = sorted((weight for term, weight in self.weights if term in excerpt), reverse=True)
+        score += sum(weights[:_MAX_BODY_TERM_HITS]) * _BODY_TOKEN_WEIGHT
+        if exact:
+            score += 100
+        return score, exact
 
 
 def _generation_search_cache_key(scope, query, directory_ids, top_k):
@@ -324,6 +307,25 @@ def _generation_search_cache_key(scope, query, directory_ids, top_k):
     ).encode("utf-8")
     digest = hashlib.sha256(payload).hexdigest()
     return f"wiki:generation-index-search:v4:{scope.generation_id}:{digest}"
+
+
+def _page_hit(page, score, *, snippet, confidence, explanation, heading_path=""):
+    """索引条目和活动页快照共用版本与目录字段，证据由各召回路径提供。"""
+    return {
+        "kind": "page",
+        "id": page.page_id,
+        "page_version_id": page.page_version_id,
+        "title": page.title,
+        "snippet": snippet,
+        "score": score,
+        "generation_id": page.generation_id,
+        "directory_id": page.directory_id,
+        "directory_key": page.directory_key,
+        "directory_breadcrumb": list(page.directory_breadcrumb or []),
+        "heading_path": heading_path,
+        "route_confidence": confidence,
+        "explanation": explanation,
+    }
 
 
 def _generation_index_search(scope, terms, *, query, directory_ids, top_k):
@@ -343,17 +345,11 @@ def _generation_index_search(scope, terms, *, query, directory_ids, top_k):
         queryset = queryset.filter(directory_id__in=directory_ids)
     entries = list(queryset.order_by("page_id"))
     loaded_bodies = _load_missing_body_excerpts(entries)
-    n_docs, df = _term_document_frequency(entries, terms, loaded_bodies)
+    df = _term_document_frequency(entries, terms, loaded_bodies)
+    scorer = _IndexScorer(terms, query, df=df, n_docs=len(entries))
     ranked = []
     for entry in entries:
-        score, exact = _index_score(
-            entry,
-            terms,
-            query,
-            body_excerpt=_body_excerpt_for_entry(entry, loaded_bodies),
-            idf=df,
-            n_docs=n_docs,
-        )
+        score, exact = scorer.score(entry, loaded_bodies)
         if score <= 0:
             continue
         ranked.append((score, exact, entry))
@@ -377,26 +373,19 @@ def _generation_index_search(scope, terms, *, query, directory_ids, top_k):
             )
             continue
         results.append(
-            {
-                "kind": "page",
-                "id": entry.page_id,
-                "page_version_id": entry.page_version_id,
-                "title": entry.title,
-                "snippet": _dynamic_snippet(page_version.body, terms),
-                "score": score,
-                "generation_id": scope.generation_id,
-                "directory_id": entry.directory_id,
-                "directory_key": entry.directory_key,
-                "directory_breadcrumb": list(entry.directory_breadcrumb or []),
-                "heading_path": _best_heading_path(entry.headings, terms),
-                "route_confidence": "high" if high_confidence else "low",
-                "explanation": {
+            _page_hit(
+                entry,
+                score,
+                snippet=_dynamic_snippet(page_version.body, terms),
+                heading_path=_best_heading_path(entry.headings, terms),
+                confidence="high" if high_confidence else "low",
+                explanation={
                     **_keyword_explanation(score, terms, entry.search_text),
                     "matched_by": ["generation_index"],
                     "exact_title_or_alias": exact,
                     "index_fingerprint": entry.content_fingerprint,
                 },
-            }
+            )
         )
     cache.set(cache_key, results, timeout=300)
     return results
@@ -422,71 +411,56 @@ def search(
     )
     terms = _tokenize(query)
     if scope.generation_id is not None:
-        results = _generation_index_search(
-            scope,
-            terms,
-            query=query,
-            directory_ids=directory_ids,
-            top_k=top_k,
-        )
-        assert_read_scope_current(scope)
-        return results
+        results = _generation_index_search(scope, terms, query=query, directory_ids=directory_ids, top_k=top_k)
+    else:
+        results = _fallback_search(knowledge_base, scope, terms, directory_ids, top_k)
+    assert_read_scope_current(scope)
+    return results
 
-    results = []
-    pages = page_queryset(
-        knowledge_base,
-        statuses=("active",),
-        directory_ids=directory_ids,
-        read_scope=scope,
-    ).order_by("id")
+
+def _fallback_search(knowledge_base, scope, terms, directory_ids, top_k):
+    # 先按标题和全文计分，只对入选候选截取正文。稳定排序保留同分时页面优先的原顺序。
+    ranked = []
+    pages = page_queryset(knowledge_base, statuses=("active",), directory_ids=directory_ids, read_scope=scope).order_by("id")
     for page in pages:
         snapshot = page_snapshot(page, knowledge_base=knowledge_base)
-        body = snapshot.body
-        title = snapshot.title
-        score = _score(title, terms) * 5 + _score(body, terms)
+        score = _score(snapshot.title, terms) * 5 + _score(snapshot.body, terms)
         if score > 0:
-            results.append(
-                {
-                    "kind": "page",
-                    "id": page.id,
-                    "page_version_id": snapshot.page_version_id,
-                    "title": title,
-                    "snippet": _dynamic_snippet(body, terms),
-                    "score": score,
-                    "generation_id": snapshot.generation_id,
-                    "directory_id": snapshot.directory_id,
-                    "directory_key": snapshot.directory_key,
-                    "directory_breadcrumb": list(snapshot.directory_breadcrumb),
-                    "heading_path": "",
-                    "route_confidence": "direct_fallback",
-                    "explanation": _keyword_explanation(score, terms, title, body),
-                }
-            )
+            ranked.append((score, snapshot, None))
 
     if directory_ids is None:
         for material in Material.objects.filter(knowledge_base=knowledge_base).exclude(ai_summary=""):
             score = _score(material.ai_summary, terms) + _score(material.name, terms) * 2
             if score > 0:
-                results.append(
-                    {
-                        "kind": "material_summary",
-                        "id": material.id,
-                        "title": material.name,
-                        "snippet": _dynamic_snippet(material.ai_summary, terms),
-                        "score": score,
-                        "generation_id": scope.generation_id,
-                        "directory_id": None,
-                        "directory_key": "",
-                        "directory_breadcrumb": [],
-                        "heading_path": "",
-                        "route_confidence": "direct_fallback",
-                        "explanation": _keyword_explanation(score, terms, material.name, material.ai_summary),
-                    }
-                )
+                ranked.append((score, None, material))
 
-    results.sort(key=lambda result: result["score"], reverse=True)
-    results = results[:top_k]
-    assert_read_scope_current(scope)
+    ranked.sort(key=lambda item: item[0], reverse=True)
+    results = []
+    for score, snapshot, material in ranked[:top_k]:
+        if snapshot is not None:
+            hit = _page_hit(
+                snapshot,
+                score,
+                snippet=_dynamic_snippet(snapshot.body, terms),
+                confidence="direct_fallback",
+                explanation=_keyword_explanation(score, terms, snapshot.title, snapshot.body),
+            )
+        else:
+            hit = {
+                "kind": "material_summary",
+                "id": material.id,
+                "title": material.name,
+                "snippet": _dynamic_snippet(material.ai_summary, terms),
+                "score": score,
+                "generation_id": scope.generation_id,
+                "directory_id": None,
+                "directory_key": "",
+                "directory_breadcrumb": [],
+                "heading_path": "",
+                "route_confidence": "direct_fallback",
+                "explanation": _keyword_explanation(score, terms, material.name, material.ai_summary),
+            }
+        results.append(hit)
     return results
 
 
@@ -525,7 +499,7 @@ def _stored_vector_hits(
         vec = getattr(version, "embedding", None) if version is not None else None
         if not vec:
             continue
-        indexed.append((page, snapshot, vec))
+        indexed.append((snapshot, vec))
     if not indexed:
         assert_read_scope_current(scope)
         return []
@@ -536,36 +510,22 @@ def _stored_vector_hits(
         return []
     qv = qvecs[0]
     ranked = []
-    for page, snapshot, vec in indexed:
+    for snapshot, vec in indexed:
         score = cosine(qv, vec)
         if score <= 0:
             continue
-        ranked.append((score, page, snapshot))
-    ranked.sort(key=lambda item: (-item[0], item[1].id))
-    results = []
-    for rank, (score, page, snapshot) in enumerate(ranked[:top_k], start=1):
-        body = snapshot.body or ""
-        results.append(
-            {
-                "kind": "page",
-                "id": page.id,
-                "page_version_id": snapshot.page_version_id,
-                "title": snapshot.title,
-                "snippet": body[:2000],
-                "score": score,
-                "generation_id": snapshot.generation_id,
-                "directory_id": snapshot.directory_id,
-                "directory_key": snapshot.directory_key,
-                "directory_breadcrumb": list(snapshot.directory_breadcrumb),
-                "heading_path": "",
-                "route_confidence": "vector",
-                "explanation": {
-                    "matched_by": ["vector"],
-                    "vector_score": score,
-                    "semantic_rank": rank,
-                },
-            }
+        ranked.append((score, snapshot))
+    ranked.sort(key=lambda item: (-item[0], item[1].page_id))
+    results = [
+        _page_hit(
+            snapshot,
+            score,
+            snippet=(snapshot.body or "")[:2000],
+            confidence="vector",
+            explanation={"matched_by": ["vector"], "vector_score": score, "semantic_rank": rank},
         )
+        for rank, (score, snapshot) in enumerate(ranked[:top_k], start=1)
+    ]
     assert_read_scope_current(scope)
     return results
 
@@ -585,57 +545,32 @@ def hybrid_search(
 
     embed_fn(texts)->List[vector] 只用于查询向量;默认走知识库的 EmbedProvider。
     """
-    kw_candidates = search(
-        knowledge_base,
-        query,
-        top_k=candidate_k,
-        directory_id=directory_id,
-        include_descendants=include_descendants,
-        read_scope=read_scope,
-    )
-    sem_candidates = _stored_vector_hits(
-        knowledge_base,
-        query,
-        candidate_k,
-        embed_fn=embed_fn,
-        directory_id=directory_id,
-        include_descendants=include_descendants,
-        read_scope=read_scope,
-    )
-    if not kw_candidates and not sem_candidates:
-        return []
+    scope_options = {"directory_id": directory_id, "include_descendants": include_descendants, "read_scope": read_scope}
+    kw_candidates = search(knowledge_base, query, top_k=candidate_k, **scope_options)
+    sem_candidates = _stored_vector_hits(knowledge_base, query, candidate_k, embed_fn=embed_fn, **scope_options)
     if not sem_candidates:
         return kw_candidates[:top_k]
 
-    by_key = {}
-    kw_rank = []
-    for candidate in kw_candidates:
-        key = _hit_key(candidate)
-        by_key[key] = dict(candidate)
-        kw_rank.append(key)
-    sem_rank = []
+    kw_rank = [_hit_key(hit) for hit in kw_candidates]
+    sem_rank = [_hit_key(hit) for hit in sem_candidates]
+    by_key = dict(zip(kw_rank, kw_candidates))
     vector_score_by_key = {}
-    for candidate in sem_candidates:
-        key = _hit_key(candidate)
-        sem_rank.append(key)
+    for key, candidate in zip(sem_rank, sem_candidates):
+        by_key.setdefault(key, candidate)
         vector_score_by_key[key] = candidate.get("score") or 0
-        if key not in by_key:
-            by_key[key] = dict(candidate)
-    rank_lists = [kw_rank, sem_rank] if kw_rank else [sem_rank]
-    fused = rrf_fuse(rank_lists, top_k=top_k)
+
+    fused = rrf_fuse([kw_rank, sem_rank] if kw_rank else [sem_rank], top_k=top_k)
     keyword_ranks = {key: rank for rank, key in enumerate(kw_rank, start=1)}
     semantic_ranks = {key: rank for rank, key in enumerate(sem_rank, start=1)}
-    kw_keys = set(kw_rank)
-    sem_keys = set(sem_rank)
 
     results = []
     for key in fused:
         item = dict(by_key[key])
         explanation = dict(item.get("explanation") or {})
         matched_by = [item_name for item_name in (explanation.get("matched_by") or []) if item_name]
-        if key in kw_keys and "keyword" not in matched_by and "generation_index" not in matched_by:
+        if key in keyword_ranks and "keyword" not in matched_by and "generation_index" not in matched_by:
             matched_by.append("keyword")
-        if key in sem_keys and "vector" not in matched_by:
+        if key in semantic_ranks and "vector" not in matched_by:
             matched_by.append("vector")
         explanation.update(
             {
