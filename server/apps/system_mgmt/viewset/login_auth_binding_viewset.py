@@ -3,11 +3,11 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.operation_log import success_logger_for
 from apps.core.utils.viewset_utils import MaintainerViewSet
 from apps.system_mgmt.models import LoginAuthBinding
 from apps.system_mgmt.serializers import LoginAuthBindingSerializer
 from apps.system_mgmt.services.login_auth_binding_service import build_login_auth_redirect
-from apps.system_mgmt.utils.operation_log_utils import success_logger_for
 from config.drf.pagination import CustomPageNumberPagination
 
 _record_login_auth_binding_change = success_logger_for("system-manager", default_target_type="login_auth_binding")

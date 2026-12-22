@@ -3,13 +3,13 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.viewsets import ViewSet
 
 from apps.core.exceptions.base_app_exception import BaseAppException, ValidationAppException
+from apps.core.utils.current_team_scope import get_users_by_organizations
 from apps.core.utils.module_scope import client_id_from_request
 from apps.core.utils.team_utils import get_current_team
 from apps.core.utils.user_group import normalize_user_group_ids
 from apps.core.utils.web_utils import WebUtils
 from apps.log.utils.locale_text import log_text
 from apps.rpc.system_mgmt import SystemMgmt
-from apps.system_mgmt.services.notification_recipients import get_users_by_organizations
 
 
 def _build_actor_context(request, *, require_current_team=False):

@@ -6,6 +6,7 @@ from rest_framework.decorators import action
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import system_mgmt_logger as logger
+from apps.core.operation_log import success_logger_for
 from apps.core.utils.loader import LanguageLoader
 from apps.core.utils.module_scope import client_id_from_request
 from apps.core.utils.permission_cache import clear_users_permission_cache
@@ -30,7 +31,6 @@ from apps.system_mgmt.models import GroupDataRule, UserRule
 from apps.system_mgmt.serializers import GroupDataRuleSerializer
 from apps.system_mgmt.services.data_rule_grants import copy_rule, fill_unadded_types
 from apps.system_mgmt.utils.group_filter_mixin import get_user_group_ids
-from apps.system_mgmt.utils.operation_log_utils import success_logger_for
 
 _record_group_data_rule_change = success_logger_for("system-manager", default_target_type="group_data_rule")
 

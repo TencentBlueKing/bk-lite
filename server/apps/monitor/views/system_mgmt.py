@@ -3,12 +3,12 @@ from rest_framework.viewsets import ViewSet
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.exceptions.base_app_exception import BaseAppException
+from apps.core.utils.current_team_scope import get_users_by_organizations
 from apps.core.utils.module_scope import client_id_from_request
 from apps.core.utils.team_utils import get_current_team
 from apps.core.utils.user_group import normalize_user_group_ids
 from apps.core.utils.web_utils import WebUtils
 from apps.monitor.utils.system_mgmt_api import SystemMgmtUtils
-from apps.system_mgmt.services.notification_recipients import get_users_by_organizations
 
 
 def _build_actor_context(request):

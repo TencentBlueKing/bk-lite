@@ -67,7 +67,8 @@ from apps.system_mgmt.utils.channel_utils import (
     send_nats_message,
     send_wechat,
 )
-from apps.system_mgmt.utils.group_utils import GroupUtils, ancestor_ids, inherited_role_ids
+from apps.core.utils.user_group import ancestor_ids, inherited_role_ids
+from apps.system_mgmt.utils.group_utils import GroupUtils
 from apps.system_mgmt.utils.password_validator import PasswordValidator
 from apps.system_mgmt.utils.pwd_policy_cache import get_pwd_policy_settings as _get_pwd_policy_settings
 from apps.system_mgmt.utils.token_blacklist import blacklist_token, is_blacklisted

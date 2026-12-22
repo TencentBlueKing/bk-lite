@@ -1,6 +1,6 @@
 """日志操作日志。页面和网关同一动作用同一句摘要。"""
 
-from apps.system_mgmt.utils.operation_log_utils import success_logger_for
+from apps.core.operation_log import success_logger_for
 
 APP = "log"
 log_log = success_logger_for(APP)

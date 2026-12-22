@@ -7,6 +7,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.operation_log import success_logger_for
 from apps.core.utils.viewset_utils import MaintainerViewSet
 from apps.system_mgmt.models import IMAccountAssociation, IMNotificationSyncRun
 from apps.system_mgmt.serializers.im_account_association_serializer import IMAccountAssociationSerializer
@@ -16,7 +17,6 @@ from apps.system_mgmt.serializers.im_notification_channel_serializer import (
 )
 from apps.system_mgmt.services.im_notification_service import create_account_association_sync_run
 from apps.system_mgmt.tasks import execute_im_notification_sync_run_task
-from apps.system_mgmt.utils.operation_log_utils import success_logger_for
 from config.drf.pagination import CustomPageNumberPagination
 
 _record_im_account_association_change = success_logger_for("system-manager", default_target_type="im_account_association")

@@ -13,3 +13,24 @@ class OperationOutcome:
     FAILURE = "failure"
     ACCEPTED = "accepted"
     UNRECORDED = ""
+
+
+def success_logger_for(app, *, default_target_type=""):
+    """绑定页面所属应用与默认对象类型。写入与脱敏仍由 log_operation 负责，调用方只提交业务字段。"""
+
+    def record(request, action_type, summary, *, target_type=default_target_type, target_id="", target_name="", detail=None):
+        from apps.system_mgmt.utils.operation_log_utils import log_operation
+
+        log_operation(
+            request,
+            action_type,
+            app,
+            summary,
+            target_type=target_type,
+            target_id="" if target_id is None else target_id,
+            target_name=target_name or "",
+            detail=detail,
+            outcome=OperationOutcome.SUCCESS,
+        )
+
+    return record

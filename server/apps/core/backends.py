@@ -15,12 +15,13 @@ from apps.core.constants import VERIFY_TOKEN_USER_NOT_FOUND_CODE, VERIFY_TOKEN_U
 from apps.core.logger import logger
 from apps.core.utils.custom_error import DoesNotExist
 from apps.core.utils.permission_cache import API_TOKEN_PERMISSION_CACHE_PREFIX, get_user_permission_version, register_api_token_permission_cache_key
+from apps.core.utils.user_group import ancestor_ids, inherited_role_ids
 from apps.rpc.system_mgmt import SystemMgmt
 from apps.system_mgmt.models import Menu, Role
 from apps.system_mgmt.models import User as SystemUser
 from apps.system_mgmt.services.platform_roles import is_platform_admin, is_platform_auditor, view_permission_map
 from apps.system_mgmt.services.user_access import is_account_expired
-from apps.system_mgmt.utils.group_utils import GroupUtils, ancestor_ids, inherited_role_ids
+from apps.system_mgmt.utils.group_utils import GroupUtils
 
 # 常量定义
 DEFAULT_LOCALE = "en"

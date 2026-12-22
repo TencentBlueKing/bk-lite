@@ -35,36 +35,6 @@ def split_group_ids_by_sync_source(group_ids, owner_source_id):
     return own_source_ids, local_ids, foreign_ids
 
 
-def ancestor_ids(seed_ids, rows):
-    """组织树需要完整的活动祖先链，角色继承开关仅在读取角色时判断。"""
-    parents = {row[0]: row[1] for row in rows}
-    result = set()
-    for start in seed_ids:
-        current = start
-        while current in parents and current not in result:
-            result.add(current)
-            current = parents[current]
-            if not current:
-                break
-    return result
-
-
-def inherited_role_ids(seed_ids, groups):
-    """直接组织的角色始终计入。仅当上级允许继承时，才继续沿该路径取角色。"""
-    by_id = {group.id: group for group in groups}
-    visited = set()
-    roles = set()
-    for start in seed_ids:
-        group = by_id.get(start)
-        while group and group.id not in visited:
-            visited.add(group.id)
-            roles.update(role.id for role in group.roles.all())
-            group = by_id.get(group.parent_id) if group.parent_id else None
-            if group and not group.allow_inherit_roles:
-                break
-    return roles
-
-
 class GroupUtils:
     @staticmethod
     def active_queryset(**filters):

@@ -2,6 +2,7 @@ from django.http import JsonResponse
 from rest_framework.decorators import action
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.operation_log import success_logger_for
 from apps.core.utils.loader import LanguageLoader
 from apps.system_mgmt.models.user_field import UserFieldDefinition
 from apps.system_mgmt.services.user_field_catalog import (
@@ -13,7 +14,6 @@ from apps.system_mgmt.services.user_field_catalog import (
     serialize_definition,
     update_definition,
 )
-from apps.system_mgmt.utils.operation_log_utils import success_logger_for
 from apps.system_mgmt.utils.viewset_utils import ViewSetUtils
 
 _record_user_field_change = success_logger_for("system-manager", default_target_type="user_field")

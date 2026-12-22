@@ -8,6 +8,7 @@ from rest_framework.decorators import action
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import system_mgmt_logger as logger
+from apps.core.operation_log import success_logger_for
 from apps.core.utils.loader import LanguageLoader
 from apps.core.utils.permission_cache import clear_users_permission_cache
 from apps.core.utils.platform_scope import has_unrestricted_org_scope
@@ -19,7 +20,6 @@ from apps.system_mgmt.services.archived_group_query import ArchivedGroupQuery
 from apps.system_mgmt.services.group_archive_service import GroupArchiveService
 from apps.system_mgmt.utils.group_filter_mixin import get_user_group_ids
 from apps.system_mgmt.utils.group_utils import GroupUtils
-from apps.system_mgmt.utils.operation_log_utils import success_logger_for
 from apps.system_mgmt.utils.viewset_utils import ViewSetUtils
 
 _record_group_change = success_logger_for("system-manager", default_target_type="group")

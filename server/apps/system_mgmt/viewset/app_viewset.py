@@ -3,12 +3,12 @@ from django.db.models import Q
 from django.http import JsonResponse
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.operation_log import success_logger_for
 from apps.core.utils.permission_cache import clear_users_permission_cache
 from apps.core.utils.viewset_utils import LanguageViewSet
 from apps.system_mgmt.models import App, Group, Role, User
 from apps.system_mgmt.serializers.app_serializer import AppSerializer
 from apps.system_mgmt.utils.group_utils import GroupUtils
-from apps.system_mgmt.utils.operation_log_utils import success_logger_for
 
 _record_app_change = success_logger_for("system-manager", default_target_type="app")
 

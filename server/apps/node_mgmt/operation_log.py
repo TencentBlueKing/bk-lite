@@ -4,7 +4,7 @@
 名称放进 target_name，数量放进 detail。只有页面上的单对象或批量动作才把名称、数量写进摘要。
 """
 
-from apps.system_mgmt.utils.operation_log_utils import success_logger_for
+from apps.core.operation_log import success_logger_for
 
 APP = "node"
 
