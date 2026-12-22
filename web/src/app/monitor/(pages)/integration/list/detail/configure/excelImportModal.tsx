@@ -13,6 +13,10 @@ import type { UploadProps } from 'antd';
 import { CloudUploadOutlined, DownloadOutlined } from '@ant-design/icons';
 import { useOperableGroupTree } from '@/hooks/useOperableGroupTree';
 import { convertGroupTreeToTreeSelectData } from '@/utils/index';
+import {
+  findDuplicateCollectionValue,
+  validateCollectionCell,
+} from '@/app/monitor/hooks/integration/tableValidation';
 import { excelCellToText } from '@/utils/excelCellText';
 import {
   EXCEL_TEMPLATE_DATA_END_ROW,
@@ -118,8 +122,8 @@ const ExcelImportModal = forwardRef<ExcelImportModalRef, ExcelImportModalProps>(
         return;
       }
       // 校验唯一性
-      const uniqueCheckResult = validateUniqueness(parsedData);
-      if (!uniqueCheckResult.isValid) {
+      const uniqueCheckResult = findDuplicateCollectionValue(columns, parsedData);
+      if (uniqueCheckResult) {
         const errorMsg = t('monitor.integrations.duplicateFieldError', '', {
           field: uniqueCheckResult.field || '',
           value: uniqueCheckResult.value || ''
@@ -221,73 +225,13 @@ const ExcelImportModal = forwardRef<ExcelImportModalRef, ExcelImportModalProps>(
       for (let rowIndex = 0; rowIndex < data.length; rowIndex++) {
         const row = data[rowIndex];
         for (const column of columns) {
-          const { name, label, required = false, rules = [] } = column;
-          const value = row[name];
-          // 必填验证
-          if (required) {
-            if (
-              value === undefined ||
-              value === null ||
-              value === '' ||
-              (Array.isArray(value) && value.length === 0)
-            ) {
-              return {
-                isValid: false,
-                errorMsg: `${t('common.row')} ${rowIndex + 1}: ${label} ${t(
-                  'common.required'
-                )}`,
-              };
-            }
-          }
-          // 正则验证（只在有值时验证）
-          if (rules.length > 0) {
-            for (const rule of rules) {
-              if (rule.type === 'pattern') {
-                if (value !== undefined && value !== null && value !== '') {
-                  const stringValue = excelCellToText(value);
-                  const regex = new RegExp(rule.pattern);
-                  if (!regex.test(stringValue)) {
-                    return {
-                      isValid: false,
-                      errorMsg: `${t('common.row')} ${rowIndex + 1}: ${label} ${
-                        rule.message || t('common.required')
-                      }`,
-                    };
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-      return { isValid: true };
-    };
-
-    // 校验唯一性
-    const validateUniqueness = (
-      data: any[]
-    ): { isValid: boolean; field?: string; value?: string } => {
-      // 查找所有需要校验唯一性的字段
-      const uniqueFields = columns.filter((col) => col.is_only === true);
-      for (const field of uniqueFields) {
-        const fieldName = field.name;
-        const fieldLabel = field.label;
-        const valueSet = new Set<string>();
-        for (const row of data) {
-          const value = row[fieldName];
-          // 跳过空值
-          if (value === null || value === undefined || value === '') {
-            continue;
-          }
-          const valueStr = String(value);
-          if (valueSet.has(valueStr)) {
+          const { error } = validateCollectionCell(column, row[column.name], t, 'excel');
+          if (error !== null) {
             return {
               isValid: false,
-              field: fieldLabel,
-              value: valueStr,
+              errorMsg: `${t('common.row')} ${rowIndex + 1}: ${column.label} ${error}`,
             };
           }
-          valueSet.add(valueStr);
         }
       }
       return { isValid: true };

@@ -57,6 +57,11 @@ import { monitorToCmdbFollowUpTitleKey } from '@/app/cmdb/utils/systemLinkage';
 import Permission from '@/components/permission';
 import { cloneDeep } from 'lodash';
 import { fillOptionalFormFields, usePluginFromJson } from '@/app/monitor/hooks/integration/usePluginFromJson';
+import {
+  type CollectionColumn,
+  findDuplicateCollectionValue,
+  validateCollectionCell
+} from '@/app/monitor/hooks/integration/tableValidation';
 import { useConfigRenderer } from '@/app/monitor/hooks/integration/useConfigRenderer';
 import { cloudRegionProviderFromPlugin, useCloudRegionOptions } from '@/app/monitor/hooks/integration/useQcloudRegionOptions';
 import { CloudRegionFormProvider } from '@/app/monitor/hooks/integration/cloudRegionFormContext';
@@ -201,10 +206,7 @@ const ScriptMetricOverwriteContent = ({
   );
 };
 
-interface IntegrationTableColumnConfig {
-  name: string;
-  label: string;
-  is_only?: boolean;
+interface IntegrationTableColumnConfig extends CollectionColumn {
   dependency?: FormFieldDependency;
   [key: string]: unknown;
 }
@@ -1863,69 +1865,26 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
       }
       return result.values as IntegrationMonitoredObject;
     });
-    const newData = [...normalizedData];
-    // 先清除所有字段的错误状态
-    newData.forEach((row, index) => {
-      visibleTableColumns.forEach((column: any) => {
-        const { name } = column;
-        newData[index] = {
-          ...newData[index],
-          [`${name}_error`]: null,
-          [`${name}_warning`]: null
-        };
-      });
+    // 每行只复制一次。先清除旧提示，再按列次序保留本轮错误和警告。
+    const newData = normalizedData.map((row) => {
+      const next = { ...row };
+      for (const { name } of visibleTableColumns) {
+        next[`${name}_error`] = null;
+        next[`${name}_warning`] = null;
+      }
+      return next;
     });
-    // 验证所有字段
-    visibleTableColumns.forEach((column: any) => {
-      const { name, rules = [], required = false } = column;
+    for (const column of visibleTableColumns) {
+      const { name } = column;
       normalizedData.forEach((row, index) => {
-        const value = row[name];
-        let errorMsg: string | null = null;
-        let warningMsg: string | null = null;
-        // 如果字段标记为required，进行必填验证
-        if (required) {
-          if (
-            value === undefined ||
-            value === null ||
-            value === '' ||
-            (typeof value === 'string' && !value.trim()) ||
-            (Array.isArray(value) && value.length === 0)
-          ) {
-            errorMsg = t('common.required');
-          }
-        }
-        // 如果有rules配置，按照rules验证（只支持pattern类型）
-        if (rules.length > 0 && !errorMsg) {
-          for (const rule of rules) {
-            // 正则验证（只在有值时验证）
-            if (rule.type === 'pattern') {
-              if (value !== undefined && value !== null && value !== '') {
-                const regex = new RegExp(rule.pattern);
-                if (!regex.test(String(value))) {
-                  const msg = rule.message || t('common.required');
-                  if (rule.warningOnly) {
-                    warningMsg = warningMsg || msg;
-                  } else {
-                    errorMsg = msg;
-                    break;
-                  }
-                }
-              }
-            }
-          }
-        }
-        if (errorMsg || warningMsg) {
-          if (errorMsg) {
-            hasError = true;
-          }
-          newData[index] = {
-            ...newData[index],
-            [`${name}_error`]: errorMsg,
-            [`${name}_warning`]: warningMsg
-          };
+        const { error, warning } = validateCollectionCell(column, row[name], t);
+        if (error || warning) {
+          if (error) hasError = true;
+          newData[index][`${name}_error`] = error;
+          newData[index][`${name}_warning`] = warning;
         }
       });
-    });
+    }
     // 更新数据源以显示错误状态
     setDataSource(newData);
     if (hasError) {
@@ -2462,40 +2421,10 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
               if (!dataSource.length) {
                 return Promise.reject(new Error(t('common.required')));
               }
-              // 校验值得唯一性
-              if (visibleTableColumns.length) {
-                const uniqueFields = visibleTableColumns.filter(
-                  (col: any) => col.is_only === true
-                );
-                for (const field of uniqueFields) {
-                  const fieldName = field.name;
-                  const fieldLabel = field.label;
-                  const valueSet = new Set<string>();
-                  for (const row of dataSource) {
-                    const value = row[fieldName];
-                    // 跳过空值
-                    if (
-                      value === null ||
-                      value === undefined ||
-                      value === ''
-                    ) {
-                      continue;
-                    }
-                    const valueStr = String(value);
-                    if (valueSet.has(valueStr)) {
-                      const errorMsg = t(
-                        'monitor.integrations.duplicateFieldError',
-                        '',
-                        {
-                          field: fieldLabel,
-                          value: valueStr
-                        }
-                      );
-                      return Promise.reject(new Error(errorMsg));
-                    }
-                    valueSet.add(valueStr);
-                  }
-                }
+              const duplicate = findDuplicateCollectionValue(visibleTableColumns, dataSource);
+              if (duplicate) {
+                const message = t('monitor.integrations.duplicateFieldError', '', duplicate);
+                return Promise.reject(new Error(message));
               }
               return Promise.resolve();
             }

@@ -10,7 +10,6 @@ import {
   Switch,
   Segmented,
   Spin,
-  Alert,
 } from 'antd';
 import {
   ExclamationCircleFilled,
@@ -24,8 +23,7 @@ import {
   ScriptBodyEditor,
   ScriptInterpreterSelect,
   ScriptOsSegmented,
-  ScriptRunAsInput,
-  ScriptWindowsRunAsBanner
+  ScriptRunAsInput
 } from '@/app/monitor/(pages)/integration/list/detail/configure/scriptCollectForm';
 import Password from '@/components/password';
 import {
@@ -38,6 +36,7 @@ import FieldGuideTip from '@/components/field-guide-tip';
 import MonitorNodeSelect from './MonitorNodeSelect';
 import { resolveCollectionFieldHint } from './collectionFieldHints';
 import { useCloudRegionFormState } from './cloudRegionFormContext';
+import { validateCollectionCell } from './tableValidation';
 import { applyTableChangeHandler } from './tableChangeHandler';
 import { isDependencySatisfied } from './formFieldDependency';
 import {
@@ -290,6 +289,24 @@ export const useConfigRenderer = () => {
     )
   });
 
+  // 普通字段仅展示插件自己的说明。间隔、超时和节点列会额外附上采集提示。
+  const getFieldHint = (field: any) => {
+    const { name, guide_short, tooltip, description } = field;
+    if (name === 'interval' || name === 'timeout' || name === 'node_ids') {
+      const hint = resolveCollectionFieldHint(
+        name,
+        { guideShort: guide_short, tooltip, description },
+        collectionHintCopy()
+      );
+      return { ...hint, showInlineDescription: Boolean(hint.inlineDescription) };
+    }
+    return {
+      guideTip: guide_short || tooltip || description,
+      inlineDescription: '',
+      showInlineDescription: fieldShowsInlineDescription(field)
+    };
+  };
+
   const renderFormField = (
     fieldConfig: any,
     mode?: string,
@@ -308,14 +325,12 @@ export const useConfigRenderer = () => {
       dependency,
       rules = [],
       description,
-      editable,
-      guide_short,
-      tooltip
+      editable
     } = fieldConfig;
     let options = staticOptions || [];
     const resolvedOptionsKey =
       options_key || (name === 'region' ? 'region_option' : undefined);
-    // 空数组 [] 在 JS 中为 falsy，必须用 `in` 判断，否则动态 options 永远回落静态列表。
+    // 显式提供的动态选项即使为空也覆盖静态列表。
     if (
       resolvedOptionsKey &&
       externalOptions &&
@@ -330,29 +345,11 @@ export const useConfigRenderer = () => {
       optionControl?.isWindows ||
       optionControls?.run_as?.isWindows
     );
-    // 帮助文案只使用当前插件字段自身的 description/tooltip/guide_short，
-    // 禁止按 name === "username" 去套 monitor.integrations.usernameDes 或 WMI 文案。
-    // interval / timeout / node_ids 是例外：在字段自己的说明后面补统一提示，没有说明时才用默认引言。
-    const rawGuideTip = guide_short || tooltip || description;
-    const collectionHint = resolveCollectionFieldHint(
-      name,
-      { guideShort: guide_short, tooltip, description },
-      collectionHintCopy()
-    );
-    const usesCollectionHint =
-      name === 'interval' || name === 'timeout' || name === 'node_ids';
-    const guideTip = usesCollectionHint ? collectionHint.guideTip : rawGuideTip;
-    const inlineHintText = usesCollectionHint ? collectionHint.inlineDescription : '';
-    const hasGuideTip = Boolean(guideTip);
-    // 悬浮提示已承载说明时，不再在控件旁重复展示同一段 description；run_as 保留内联灰字说明
-    const showInlineDescription = usesCollectionHint
-      ? Boolean(inlineHintText)
-      : fieldShowsInlineDescription({
-        name,
-        description,
-        guide_short,
-        tooltip
-      });
+    const {
+      guideTip,
+      inlineDescription: inlineHintText,
+      showInlineDescription
+    } = getFieldHint(fieldConfig);
 
     if (type === 'hidden') {
       return (
@@ -607,7 +604,7 @@ export const useConfigRenderer = () => {
     const locked = mode === 'edit' && editable === false;
 
     const renderLabel = () =>
-      hasGuideTip ? (
+      guideTip ? (
         <span className="inline-flex items-center">
           {label}
           <FieldGuideTip
@@ -901,21 +898,6 @@ export const useConfigRenderer = () => {
       </Form.Item>
     );
 
-    const renderFieldBody = () => (
-      <>
-        {name === 'run_as' && fieldConfig.os_driven && <ScriptWindowsRunAsBanner />}
-        {name === 'run_as' && !fieldConfig.os_driven && isWindows && (
-          <Alert
-            message={t('monitor.integrations.runAsWindowsHelper', 'Windows 以服务账号运行，执行用户不可修改')}
-            type="info"
-            showIcon={false}
-            className="mb-2 max-w-[640px] !border-[var(--color-border-2)] !bg-[var(--color-fill-2)] !text-[var(--color-text-1)] text-xs"
-          />
-        )}
-        {renderNamedControl()}
-      </>
-    );
-
     if (name === 'run_as') {
       return (
         <Form.Item
@@ -946,6 +928,18 @@ export const useConfigRenderer = () => {
       );
     }
 
+    const inlineDescription = showInlineDescription && (
+      name === 'interval' || name === 'timeout' ? (
+        <div className="mt-1 max-w-[640px] whitespace-pre-line text-[12px] leading-[18px] text-[var(--color-text-3)]">
+          {inlineHintText}
+        </div>
+      ) : (
+        <span className="align-middle text-[12px] text-[var(--color-text-3)]">
+          {description}
+        </span>
+      )
+    );
+
     if (dependency?.field || mutexPeerField || warningOnlyRules.length) {
       return (
         <Form.Item noStyle shouldUpdate={shouldUpdate} key={name}>
@@ -969,24 +963,14 @@ export const useConfigRenderer = () => {
             );
             return (
               <Form.Item required={required} label={renderLabel()}>
-                {renderFieldBody()}
+                {renderNamedControl()}
                 {showMutexConflict ? (
                   <span className="align-middle text-[12px] leading-[18px] text-[var(--color-fail)]">
                     {mutexPeerOccupiedTip}
                   </span>
                 ) : null}
                 {!showMutexConflict ? renderValueWarning(getFieldValue) : null}
-                {showInlineDescription && !showMutexConflict && (
-                  name === 'interval' || name === 'timeout' ? (
-                    <div className="mt-1 max-w-[640px] whitespace-pre-line text-[12px] leading-[18px] text-[var(--color-text-3)]">
-                      {inlineHintText}
-                    </div>
-                  ) : (
-                    <span className="align-middle text-[12px] text-[var(--color-text-3)]">
-                      {description}
-                    </span>
-                  )
-                )}
+                {!showMutexConflict && inlineDescription}
               </Form.Item>
             );
           }}
@@ -996,22 +980,8 @@ export const useConfigRenderer = () => {
 
     return (
       <Form.Item key={name} required={required} label={renderLabel()}>
-        {renderFieldBody()}
-        {showInlineDescription && (
-          name === 'run_as' ? (
-            <div className="mt-2 text-[12px] text-[var(--color-text-3)] leading-[18px]">
-              {description}
-            </div>
-          ) : name === 'interval' || name === 'timeout' ? (
-            <div className="mt-1 max-w-[640px] whitespace-pre-line text-[12px] leading-[18px] text-[var(--color-text-3)]">
-              {inlineHintText}
-            </div>
-          ) : (
-            <span className="align-middle text-[12px] text-[var(--color-text-3)]">
-              {description}
-            </span>
-          )
-        )}
+        {renderNamedControl()}
+        {inlineDescription}
       </Form.Item>
     );
   };
@@ -1043,6 +1013,19 @@ export const useConfigRenderer = () => {
     return options.filter((opt: any) => !selectedValues.has(opt.value));
   };
 
+  const renderCellHint = (error?: string, warning?: string) => {
+    if (!error && !warning) return null;
+    return (
+      <Tooltip title={error || warning}>
+        <ExclamationCircleFilled
+          className={error
+            ? 'text-[14px] text-[var(--color-fail)]'
+            : 'text-[14px] text-[var(--color-warning)]'}
+        />
+      </Tooltip>
+    );
+  };
+
   const renderTableColumn = (
     columnConfig: any,
     dataSource: any[],
@@ -1066,24 +1049,10 @@ export const useConfigRenderer = () => {
       widget_props = {},
       change_handler,
       options_key,
-      enable_row_filter = false,
-      rules = [],
-      required = false,
-      description,
-      guide_short,
-      tooltip
+      enable_row_filter = false
     } = columnConfig;
     const { width: columnWidth, ...componentProps } = widget_props;
-    const rawGuideTip = guide_short || tooltip || description;
-    const collectionHint = resolveCollectionFieldHint(
-      name,
-      { guideShort: guide_short, tooltip, description },
-      collectionHintCopy()
-    );
-    const guideTip =
-      name === 'node_ids' || name === 'interval' || name === 'timeout'
-        ? collectionHint.guideTip
-        : rawGuideTip;
+    const { guideTip } = getFieldHint(columnConfig);
     const showBatchApply =
       name === 'node_ids' &&
       !enable_row_filter &&
@@ -1116,42 +1085,7 @@ export const useConfigRenderer = () => {
       width: columnWidth || (showBatchApply ? 280 : 200)
     };
 
-    // 验证函数
-    const validateField = (value: any): { error: string | null; warning: string | null } => {
-      let warningMsg: string | null = null;
-      // 如果字段标记为required，进行必填验证
-      if (required) {
-        if (
-          value === undefined ||
-          value === null ||
-          value === '' ||
-          (typeof value === 'string' && !value.trim()) ||
-          (Array.isArray(value) && value.length === 0)
-        ) {
-          return { error: t('common.required'), warning: null };
-        }
-      }
-      // 如果有rules配置，按照rules验证（只支持pattern类型）
-      if (rules.length > 0) {
-        for (const rule of rules) {
-          // 正则验证（只在有值时验证）
-          if (rule.type === 'pattern') {
-            if (value !== undefined && value !== null && value !== '') {
-              const regex = new RegExp(rule.pattern);
-              if (!regex.test(String(value))) {
-                const msg = rule.message || t('common.required');
-                if (rule.warningOnly) {
-                  warningMsg = warningMsg || msg;
-                } else {
-                  return { error: msg, warning: warningMsg };
-                }
-              }
-            }
-          }
-        }
-      }
-      return { error: null, warning: warningMsg };
-    };
+    const validateField = (value: unknown) => validateCollectionCell(columnConfig, value, t);
 
     const handleChange = (value: any, record: any, index: number) => {
       const newData = [...dataSource];
@@ -1193,16 +1127,7 @@ export const useConfigRenderer = () => {
                 className="flex-1"
                 {...componentProps}
               />
-              {errorMsg && (
-                <Tooltip title={errorMsg}>
-                  <ExclamationCircleFilled className="text-[14px] text-[var(--color-fail)]" />
-                </Tooltip>
-              )}
-              {!errorMsg && warningMsg && (
-                <Tooltip title={warningMsg}>
-                  <ExclamationCircleFilled className="text-[14px] text-[var(--color-warning)]" />
-                </Tooltip>
-              )}
+              {renderCellHint(errorMsg, warningMsg)}
             </div>
           );
         };
@@ -1221,11 +1146,7 @@ export const useConfigRenderer = () => {
                 status={errorMsg ? 'error' : ''}
                 {...componentProps}
               />
-              {errorMsg && (
-                <Tooltip title={errorMsg}>
-                  <ExclamationCircleFilled className="text-[14px] text-[var(--color-fail)]" />
-                </Tooltip>
-              )}
+              {renderCellHint(errorMsg)}
             </div>
           );
         };
@@ -1256,6 +1177,22 @@ export const useConfigRenderer = () => {
             return String(option.value) === String(text);
           });
           const selectedLabel = selectedOption?.label || selectedOption?.name;
+
+          const batchApply = showBatchApply && (
+            <Tooltip title={batchApplyLabel}>
+              <span className="inline-flex shrink-0">
+                <Button
+                  type="text"
+                  size="small"
+                  className="px-1 text-[var(--color-text-3)]"
+                  disabled={!hasSelectedNode}
+                  aria-label={batchApplyLabel}
+                  icon={<FormatPainterOutlined />}
+                  onClick={() => columnExtras?.onApplyNodeToEmptyRows?.(text)}
+                />
+              </span>
+            </Tooltip>
+          );
 
           if (name === 'node_ids' && columnExtras?.loadMonitorNodes) {
             const excludedValues = enable_row_filter
@@ -1290,26 +1227,8 @@ export const useConfigRenderer = () => {
                     componentProps={componentProps}
                   />
                 </div>
-                {showBatchApply && (
-                  <Tooltip title={batchApplyLabel}>
-                    <span className="inline-flex shrink-0">
-                      <Button
-                        type="text"
-                        size="small"
-                        className="px-1 text-[var(--color-text-3)]"
-                        disabled={!hasSelectedNode}
-                        aria-label={batchApplyLabel}
-                        icon={<FormatPainterOutlined />}
-                        onClick={() => columnExtras?.onApplyNodeToEmptyRows?.(text)}
-                      />
-                    </span>
-                  </Tooltip>
-                )}
-                {errorMsg && (
-                  <Tooltip title={errorMsg}>
-                    <ExclamationCircleFilled className="text-[14px] text-[var(--color-fail)]" />
-                  </Tooltip>
-                )}
+                {batchApply}
+                {renderCellHint(errorMsg)}
               </div>
             );
           }
@@ -1356,26 +1275,8 @@ export const useConfigRenderer = () => {
                   </Select>
                 </div>
               </Tooltip>
-              {showBatchApply && (
-                <Tooltip title={batchApplyLabel}>
-                  <span className="inline-flex shrink-0">
-                    <Button
-                      type="text"
-                      size="small"
-                      className="px-1 text-[var(--color-text-3)]"
-                      disabled={!hasSelectedNode}
-                      aria-label={batchApplyLabel}
-                      icon={<FormatPainterOutlined />}
-                      onClick={() => columnExtras?.onApplyNodeToEmptyRows?.(text)}
-                    />
-                  </span>
-                </Tooltip>
-              )}
-              {errorMsg && (
-                <Tooltip title={errorMsg}>
-                  <ExclamationCircleFilled className="text-[14px] text-[var(--color-fail)]" />
-                </Tooltip>
-              )}
+              {batchApply}
+              {renderCellHint(errorMsg)}
             </div>
           );
         };
@@ -1399,11 +1300,7 @@ export const useConfigRenderer = () => {
                   {...componentProps}
                 />
               </div>
-              {errorMsg && (
-                <Tooltip title={errorMsg}>
-                  <ExclamationCircleFilled className="text-[14px] text-[var(--color-fail)]" />
-                </Tooltip>
-              )}
+              {renderCellHint(errorMsg)}
             </div>
           );
         };
@@ -1425,11 +1322,7 @@ export const useConfigRenderer = () => {
                 className="flex-1"
                 {...componentProps}
               />
-              {errorMsg && (
-                <Tooltip title={errorMsg}>
-                  <ExclamationCircleFilled className="text-[14px] text-[var(--color-fail)]" />
-                </Tooltip>
-              )}
+              {renderCellHint(errorMsg)}
             </div>
           );
         };
