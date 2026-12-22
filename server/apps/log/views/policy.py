@@ -168,20 +168,6 @@ class PolicyViewSet(viewsets.ModelViewSet):
     pagination_class = CustomPageNumberPagination
 
     @staticmethod
-    def _normalize_orgs(values):
-        if not values:
-            return set()
-        if not isinstance(values, list):
-            values = [values]
-        organizations = set()
-        for value in values:
-            try:
-                organizations.add(int(value))
-            except (TypeError, ValueError):
-                continue
-        return organizations
-
-    @staticmethod
     def _validate_organizations_payload(values, required=False):
         if values is None:
             values = []
@@ -246,21 +232,6 @@ class PolicyViewSet(viewsets.ModelViewSet):
             permission_data,
             current_teams,
         )
-
-    def _allowed_organization_scope(self, permission_data, current_teams, collect_type_id=None):
-        allowed = set(current_teams)
-        allowed |= self._normalize_orgs(permission_data.get("all", {}).get("team", []))
-
-        if collect_type_id is not None:
-            type_permission = permission_data.get(str(collect_type_id), {})
-            allowed |= self._normalize_orgs(type_permission.get("team", []))
-        else:
-            for key, type_permission in permission_data.items():
-                if key == "all" or not isinstance(type_permission, dict):
-                    continue
-                allowed |= self._normalize_orgs(type_permission.get("team", []))
-
-        return allowed
 
     def _authorize_policy(self, request, instance, required_permission=OPERATE_PERMISSION):
         permission_data, current_teams = self._get_permission_context(request)

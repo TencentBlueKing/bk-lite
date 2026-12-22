@@ -256,71 +256,32 @@ class CollectTypeViewSet(ModelViewSet):
                 result["display_name"] = lan.get(f"{lan_key}.name") or result.get("name", "")
                 result["display_description"] = lan.get(f"{lan_key}.description") or result.get("description", "")
 
-        # 检查是否需要添加策略数量统计（带权限控制）
-        count_scope = None
-        if request.GET.get("add_policy_count") in ["true", "True"] or request.GET.get("add_instance_count") in ["true", "True"]:
-            try:
-                count_scope = LogAccessScopeService.get_data_scope(request)
-            except ValueError as exc:
-                return WebUtils.response_error(
-                    error_message=str(exc),
-                    status_code=403,
-                )
+        counts = []
+        if request.GET.get("add_policy_count") in ("true", "True"):
+            counts.append(("policy_count", Policy, "policyorganization", PermissionConstants.POLICY_MODULE))
+        if request.GET.get("add_instance_count") in ("true", "True"):
+            counts.append(("instance_count", CollectInstance, "collectinstanceorganization", PermissionConstants.INSTANCE_MODULE))
+        if not counts:
+            return WebUtils.response_success(results)
 
-        if request.GET.get("add_policy_count") in ["true", "True"]:
-            policy_res = (
-                {}
-                if count_scope.is_superuser
-                else get_permissions_rules(
-                    request.user,
-                    count_scope.current_team,
-                    "log",
-                    PermissionConstants.POLICY_MODULE,
-                    include_children=count_scope.include_children,
-                )
-            )
-            policy_permissions = policy_res.get("data", {}) if isinstance(policy_res, dict) else {}
-            cur_team = list(count_scope.data_team_ids)
+        try:
+            scope = LogAccessScopeService.get_data_scope(request)
+        except ValueError as exc:
+            return WebUtils.response_error(error_message=str(exc), status_code=403)
 
-            policy_map = self._get_accessible_count_map(
-                Policy,
-                "policyorganization",
-                policy_permissions,
-                cur_team,
+        for field, model, relation, module in counts:
+            rules = {}
+            if not scope.is_superuser:
+                rules = get_permissions_rules(request.user, scope.current_team, "log", module, include_children=scope.include_children)
+            count_map = self._get_accessible_count_map(
+                model,
+                relation,
+                rules.get("data", {}) if isinstance(rules, dict) else {},
+                list(scope.data_team_ids),
                 (result["id"] for result in results),
             )
-
-            # 添加策略数量到结果中
             for result in results:
-                result["policy_count"] = policy_map.get(result["id"], 0)
-
-        # 检查是否需要添加实例数量统计（带权限控制，参考监控模块实现）
-        if request.GET.get("add_instance_count") in ["true", "True"]:
-            instance_res = (
-                {}
-                if count_scope.is_superuser
-                else get_permissions_rules(
-                    request.user,
-                    count_scope.current_team,
-                    "log",
-                    PermissionConstants.INSTANCE_MODULE,
-                    include_children=count_scope.include_children,
-                )
-            )
-            instance_permissions = instance_res.get("data", {}) if isinstance(instance_res, dict) else {}
-            cur_team = list(count_scope.data_team_ids)
-
-            instance_map = self._get_accessible_count_map(
-                CollectInstance,
-                "collectinstanceorganization",
-                instance_permissions,
-                cur_team,
-                (result["id"] for result in results),
-            )
-
-            # 添加实例数量到结果中
-            for result in results:
-                result["instance_count"] = instance_map.get(result["id"], 0)
+                result[field] = count_map.get(result["id"], 0)
 
         return WebUtils.response_success(results)
 
@@ -445,21 +406,6 @@ class CollectInstanceViewSet(ViewSet):
             permission_data,
             current_teams,
         )
-
-    def _allowed_organization_scope(self, permission_data, current_teams, collect_type_id=None):
-        allowed = set(current_teams)
-        allowed |= self._normalize_orgs(permission_data.get("all", {}).get("team", []))
-
-        if collect_type_id is not None:
-            type_permission = permission_data.get(str(collect_type_id), {})
-            allowed |= self._normalize_orgs(type_permission.get("team", []))
-        else:
-            for key, type_permission in permission_data.items():
-                if key == "all" or not isinstance(type_permission, dict):
-                    continue
-                allowed |= self._normalize_orgs(type_permission.get("team", []))
-
-        return allowed
 
     def _authorize_instances(self, request, instance_ids, required_permission=OPERATE_PERMISSION):
         normalized_ids = self._normalize_ids(instance_ids)
