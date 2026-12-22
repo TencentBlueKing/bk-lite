@@ -2,6 +2,7 @@
 
 import json
 import logging
+import sys
 from unittest.mock import patch
 
 import pytest
@@ -68,6 +69,31 @@ def _patched_stream():
 
 
 class TestInjectPageContext:
+    def test_page_without_dashboard_editing_keeps_working_without_operation_analysis(self, monkeypatch):
+        monkeypatch.setitem(sys.modules, "apps.operation_analysis.services.dashboard_proposal_service", None)
+        params = {"tools": []}
+        chat_svc._remember_dashboard_canvas(params, {"sections": [{"id": "visible-charts", "content": "CPU"}]})
+        assert params == {"tools": []}
+
+    def test_injection_failure_keeps_message_and_logs_only_one_safe_trace(self, caplog):
+        sentinel = "PAGE_PAYLOAD_SENTINEL"
+        message = [{"type": "message", "message": sentinel}]
+        failure = ValueError(sentinel)
+        with patch.object(chat_svc, "_sanitize_page_context", side_effect=failure):
+            assert chat_svc.inject_page_context(message, {"title": sentinel}, conversation_id=83) is message
+        assert chat_svc.inject_page_context(message, {"title": sentinel}, mode=sentinel) is message
+        errors = [record for record in caplog.records if record.exc_info]
+        assert len(errors) == 1
+        record = errors[0]
+        assert record.levelno == logging.ERROR
+        assert record.msg == "event=page_context_skipped conversation_id=%s failed_stage=inject error_type=%s"
+        assert record.args == (83, "ValueError")
+        assert record.exc_info[2] is failure.__traceback__
+        assert "Traceback" in logging.Formatter().format(record)
+        assert "event=page_context_skipped conversation_id=83 failed_stage=inject error_type=ValueError" in caplog.text
+        assert "page_context inject skipped reason=unsupported_mode" in caplog.text
+        assert sentinel not in caplog.text
+
     def test_wraps_text_and_images(self):
         result = chat_svc.inject_page_context(
             "现在几点了",
@@ -777,26 +803,33 @@ class TestPageContextIngestLog:
         assert question not in caplog.text
         assert not any(rec.levelno >= logging.INFO and "page_context absent" in rec.getMessage() for rec in caplog.records)
 
-    def test_emits_summary_at_info_and_details_at_debug(self):
+    def test_emits_summary_at_info_and_details_at_debug(self, caplog):
+        sentinel = "PAGE_INGEST_SENTINEL"
+        context = {
+            "title": sentinel, "app": sentinel, "url": sentinel,
+            "sections": [{"id": sentinel, "label": sentinel, "content": sentinel}],
+            "images": [{"caption": sentinel, "dataUrl": _tiny_png_data_url()}],
+        }
         report = chat_svc.build_page_context_ingest_report(
-            persist_text="现在负载如何",
-            injected_user_message=chat_svc.inject_page_context(
-                "现在负载如何",
-                {"title": "host", "sections": [{"id": "m", "label": "概览", "content": "CPU 42%", "priority": 1}]},
-            ),
-            page_context={"title": "host", "sections": [{"id": "m", "label": "概览", "content": "CPU 42%", "priority": 1}]},
+            persist_text=sentinel,
+            injected_user_message=chat_svc.inject_page_context(sentinel, context),
+            page_context=context,
         )
-        with patch.object(chat_svc.logger, "info") as mock_info, patch.object(chat_svc.logger, "debug") as mock_debug:
+        assert report["user_question"] == sentinel
+        assert sentinel in report["snapshot_text"] and sentinel in report["injected_user_text"]
+        with caplog.at_level(logging.DEBUG, logger="opspilot"):
             chat_svc.log_page_context_ingest(report)
-        info_messages = [" ".join(str(a) for a in call.args) for call in mock_info.call_args_list]
-        debug_messages = [" ".join(str(a) for a in call.args) for call in mock_debug.call_args_list]
-        assert len(info_messages) == 1
-        assert "page_context ingest:" in info_messages[0]
-        assert "现在负载如何" in info_messages[0]
-        assert any("page_context section" in msg for msg in debug_messages)
-        assert any("page_context ingest_total" in msg for msg in debug_messages)
-        assert not any("page_context snapshot_prompt" in msg for msg in info_messages + debug_messages)
-        assert not any("page_context injected_user_prompt" in msg for msg in info_messages + debug_messages)
+        records = [rec for rec in caplog.records if str(rec.msg).startswith("page_context ")]
+        assert [rec.levelno for rec in records] == [logging.INFO, logging.DEBUG, logging.DEBUG, logging.DEBUG]
+        assert records[0].msg == "page_context ingest: sections=%s images=%s estimated_tokens=%s"
+        assert records[0].args == (1, 1, report["estimated_input_tokens"])
+        assert records[1].args == (0, len(sentinel), report["sections"][0]["tokens"])
+        assert records[2].args == (0, len(_tiny_png_data_url()), chat_svc.PAGE_CONTEXT_IMAGE_TOKEN_ESTIMATE)
+        assert "page_context ingest_total" in records[-1].msg
+        formatted = "\n".join(logging.Formatter().format(rec) for rec in records)
+        assert f"sections=1 images=1 estimated_tokens={report['estimated_input_tokens']}" in formatted
+        assert sentinel not in formatted + str([rec.args for rec in records])
+        assert _tiny_png_data_url() not in formatted
 
     def test_stream_stores_ingest_on_request_kwargs(self):
         skill = _skill()
@@ -877,12 +910,12 @@ class TestPageContextMultimodalAndBudget:
             text = msg
         assert "CPU" in text
 
-    def test_single_turn_budget_returns_error_stream(self):
+    def test_single_turn_budget_returns_error_stream(self, caplog):
         skill = _skill()
         ch = _channel(skill)
         user = _superuser("page_ctx_budget")
         page_context = {
-            "title": "host",
+            "title": "BUDGET_TITLE_SENTINEL",
             "sections": [{"id": "obj", "label": "实例", "content": "host-1", "priority": 5}],
             "images": [{"caption": "CPU", "dataUrl": _tiny_png_data_url()}],
         }
@@ -912,6 +945,10 @@ class TestPageContextMultimodalAndBudget:
                         mock_stream.assert_not_called()
                         mock_err.assert_called_once_with(chat_svc.PAGE_CONTEXT_TOO_LARGE_MESSAGE)
         assert isinstance(resp, StreamingHttpResponse)
+        rejected = [record for record in caplog.records if str(record.msg).startswith("page_context rejected:")]
+        assert len(rejected) == 1
+        assert rejected[0].args[:2] == (chat_svc.PAGE_CONTEXT_TOO_LARGE_MESSAGE, SkillConversation.objects.get(session_id="sess-pc-budget").pk)
+        assert "BUDGET_TITLE_SENTINEL" not in caplog.text
 
     def test_session_budget_returns_new_session_hint(self):
         assert (
