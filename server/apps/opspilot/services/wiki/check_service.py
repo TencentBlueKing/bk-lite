@@ -2228,6 +2228,19 @@ def merge_duplicate_check(check, operator=""):
     return result
 
 
+def _identity_groups(by_title, by_canonical_title, canonical_titles):
+    """优先处理同名页面，再补充原始标题不同的同义页面组。"""
+    for title, group in by_title.items():
+        if title and len(group) >= 2:
+            yield group, None
+    for key, group in by_canonical_title.items():
+        if not key or len(group) < 2:
+            continue
+        titles = {(page.title or "").strip().lower() for page in group if (page.title or "").strip()}
+        if len(titles) >= 2:
+            yield group, canonical_titles[key]
+
+
 def scan_health(knowledge_base):
     """系统检查扫描(spec 4.5):孤立、缺有效来源、来源全部失效、过期、疑似重复、冲突、失效关系、低置信度。
 
@@ -2273,44 +2286,17 @@ def scan_health(knowledge_base):
 
     # 页面身份决策始终按唯一二元组生成；诊断类检查仍按页面独立保留。
     seen_identity_pairs = set()
-    for title, group in by_title.items():
-        if not title or len(group) < 2:
-            continue
+    for group, canonical in _identity_groups(by_title, by_canonical_title, canonical_titles):
         for left, right in combinations(sorted(group, key=lambda item: item.id), 2):
             pair_key = (left.id, right.id)
             if pair_key in seen_identity_pairs:
                 continue
             seen_identity_pairs.add(pair_key)
             check_type = "conflict" if left.page_type != right.page_type else "duplicate"
-            created += ensure_check(
-                kb,
-                check_type,
-                left,
-                related={"pages": [left.id, right.id]},
-            )
-
-    # 规范标题成组:标题不同但归一到同一 canonical title → 疑似同义重复。
-    for canonical_key, group in by_canonical_title.items():
-        if not canonical_key or len(group) < 2:
-            continue
-        title_keys = {(p.title or "").strip().lower() for p in group if (p.title or "").strip()}
-        if len(title_keys) < 2:
-            continue
-        for left, right in combinations(sorted(group, key=lambda item: item.id), 2):
-            pair_key = (left.id, right.id)
-            if pair_key in seen_identity_pairs:
-                continue
-            seen_identity_pairs.add(pair_key)
-            check_type = "conflict" if left.page_type != right.page_type else "duplicate"
-            created += ensure_check(
-                kb,
-                check_type,
-                left,
-                related={
-                    "pages": [left.id, right.id],
-                    "canonical_title": canonical_titles[canonical_key],
-                },
-            )
+            related = {"pages": [left.id, right.id]}
+            if canonical is not None:
+                related["canonical_title"] = canonical
+            created += ensure_check(kb, check_type, left, related=related)
 
     # 失效关系:关系指向非 active 页面
     broken = PageRelation.objects.filter(from_page__knowledge_base=kb).exclude(to_page__status="active").select_related("from_page")
@@ -2320,6 +2306,27 @@ def scan_health(knowledge_base):
     created += _missing_wikilink_checks(kb, pages)
     created += _graph_insight_checks(kb)
     return created
+
+
+def _close_existing_graph_diagnostic(knowledge_base, check_type, **lookup):
+    existing = CheckItem.objects.filter(knowledge_base=knowledge_base, check_type=check_type, **lookup).order_by("id").first()
+    if existing is None:
+        return False
+    if existing.status == "open":
+        _close_diagnostic(existing)
+    return True
+
+
+def _create_diagnostic(knowledge_base, check_type, related):
+    return CheckItem.objects.create(
+        knowledge_base=knowledge_base,
+        check_type=check_type,
+        status="auto_resolved",
+        related=_automatic_diagnostic_related(related),
+        suggested_actions=[],
+        created_by="system",
+        updated_by="system",
+    )
 
 
 def _missing_wikilink_checks(knowledge_base, pages):
@@ -2350,18 +2357,7 @@ def _missing_wikilink_checks(knowledge_base, pages):
     created = []
     for target_key, item in sorted(missing.items()):
         page_ids = sorted(item["page_ids"])
-        existing = (
-            CheckItem.objects.filter(
-                knowledge_base=knowledge_base,
-                check_type="missing",
-                related__target_key=target_key,
-            )
-            .order_by("id")
-            .first()
-        )
-        if existing is not None:
-            if existing.status == "open":
-                _close_diagnostic(existing)
+        if _close_existing_graph_diagnostic(knowledge_base, "missing", related__target_key=target_key):
             continue
         if not page_ids:
             continue
@@ -2372,17 +2368,7 @@ def _missing_wikilink_checks(knowledge_base, pages):
             "target_key": target_key,
             "suggested_queries": _missing_suggested_queries(item["target"], item["source_titles"]),
         }
-        created.append(
-            CheckItem.objects.create(
-                knowledge_base=knowledge_base,
-                check_type="missing",
-                status="auto_resolved",
-                related=_automatic_diagnostic_related(related),
-                suggested_actions=[],
-                created_by="system",
-                updated_by="system",
-            )
-        )
+        created.append(_create_diagnostic(knowledge_base, "missing", related))
     return created
 
 
@@ -2434,46 +2420,7 @@ def _graph_insight_checks(knowledge_base):
             suggested_actions=["review_graph", "supplement_source", "restructure_page"],
             related=related,
         )
-    for item in insights.get("cross_community_edges", []):
-        page_ids = sorted(page_id for page_id in [item.get("from"), item.get("to")] if page_id in pages)
-        if len(page_ids) != 2:
-            continue
-        existing = (
-            CheckItem.objects.filter(
-                knowledge_base=knowledge_base,
-                check_type="cross_community_edge",
-                related__pages__contains=page_ids,
-            )
-            .order_by("id")
-            .first()
-        )
-        if existing is not None:
-            if existing.status == "open":
-                _close_diagnostic(existing)
-            continue
-        related = {
-            "pages": page_ids,
-            "graph_insight": "cross_community_edge",
-            "from": item.get("from"),
-            "to": item.get("to"),
-            "from_title": item.get("from_title", ""),
-            "to_title": item.get("to_title", ""),
-            "weight": item.get("weight", 0),
-            "signals": item.get("signals", {}),
-            "from_community": item.get("from_community", -1),
-            "to_community": item.get("to_community", -1),
-        }
-        created.append(
-            CheckItem.objects.create(
-                knowledge_base=knowledge_base,
-                check_type="cross_community_edge",
-                status="auto_resolved",
-                related=_automatic_diagnostic_related(related),
-                suggested_actions=[],
-                created_by="system",
-                updated_by="system",
-            )
-        )
+    created += _edge_diagnostics(knowledge_base, pages, insights.get("cross_community_edges", []), "cross_community_edge")
     for item in insights.get("sparse_communities", []):
         page_ids = [page_id for page_id in item.get("page_ids", []) if page_id in pages]
         if not page_ids:
@@ -2492,27 +2439,21 @@ def _graph_insight_checks(knowledge_base):
             suggested_actions=["review_graph", "supplement_source", "restructure_page"],
             related=related,
         )
-    # 惊奇连接:跨社区强边且两侧标题不共享显著词
-    for item in insights.get("surprise_links", []):
-        page_ids = sorted(page_id for page_id in [item.get("from"), item.get("to")] if page_id in pages)
+    created += _edge_diagnostics(knowledge_base, pages, insights.get("surprise_links", []), "surprise_link")
+    return created
+
+
+def _edge_diagnostics(knowledge_base, pages, edges, check_type):
+    created = []
+    for item in edges:
+        page_ids = sorted(page_id for page_id in (item.get("from"), item.get("to")) if page_id in pages)
         if len(page_ids) != 2:
             continue
-        existing = (
-            CheckItem.objects.filter(
-                knowledge_base=knowledge_base,
-                check_type="surprise_link",
-                related__pages__contains=page_ids,
-            )
-            .order_by("id")
-            .first()
-        )
-        if existing is not None:
-            if existing.status == "open":
-                _close_diagnostic(existing)
+        if _close_existing_graph_diagnostic(knowledge_base, check_type, related__pages__contains=page_ids):
             continue
         related = {
             "pages": page_ids,
-            "graph_insight": "surprise_link",
+            "graph_insight": check_type,
             "from": item.get("from"),
             "to": item.get("to"),
             "from_title": item.get("from_title", ""),
@@ -2522,17 +2463,7 @@ def _graph_insight_checks(knowledge_base):
             "from_community": item.get("from_community", -1),
             "to_community": item.get("to_community", -1),
         }
-        created.append(
-            CheckItem.objects.create(
-                knowledge_base=knowledge_base,
-                check_type="surprise_link",
-                status="auto_resolved",
-                related=_automatic_diagnostic_related(related),
-                suggested_actions=[],
-                created_by="system",
-                updated_by="system",
-            )
-        )
+        created.append(_create_diagnostic(knowledge_base, check_type, related))
     return created
 
 
@@ -2606,14 +2537,4 @@ def ensure_check(knowledge_base, check_type, page, suggested_actions=None, relat
         _close_diagnostic(existing, related_value)
         return []
 
-    return [
-        CheckItem.objects.create(
-            knowledge_base=knowledge_base,
-            check_type=check_type,
-            status="auto_resolved",
-            related=_automatic_diagnostic_related(related_value),
-            suggested_actions=[],
-            created_by="system",
-            updated_by="system",
-        )
-    ]
+    return [_create_diagnostic(knowledge_base, check_type, related_value)]

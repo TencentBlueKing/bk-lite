@@ -1048,3 +1048,19 @@ def test_diagnostic_identity_distinguishes_targets_and_reuses_exact_repeat():
     assert len(diagnostics) == 2
     assert all(item.status == "auto_resolved" for item in diagnostics)
     assert {item.related["target"] for item in diagnostics} == {"目标 A", "目标 B"}
+
+
+@pytest.mark.django_db
+def test_missing_wikilink_groups_pages_and_deduplicates_per_knowledge_base(wiki_factory):
+    from apps.opspilot.services.wiki.check_service import _missing_wikilink_checks
+
+    for _ in range(2):
+        kb = wiki_factory.bootstrapped_knowledge_base()
+        first = wiki_factory.page(knowledge_base=kb, title="Network", body="[[Router]] [[Router]]")
+        second = wiki_factory.page(knowledge_base=kb, title="Database", body="[[Router]] [[Network]]")
+        [item] = _missing_wikilink_checks(kb, [second, first])
+        assert item.check_type == "missing"
+        assert item.status == "auto_resolved"
+        assert item.related["pages"] == [first.id, second.id]
+        assert item.related["suggested_queries"] == ["Router", "Database Router", "Network Router"]
+        assert _missing_wikilink_checks(kb, [first, second]) == []

@@ -317,7 +317,7 @@ def _sparse_communities(node_ids, wadj, by_id, min_size=4, max_density=0.5, limi
     return sorted(sparse, key=lambda item: (item["density"], -item["size"], item["page_ids"]))[:limit]
 
 
-def _cross_community_edges(edges, community_of, by_id, min_weight=1.0, limit=10):
+def _cross_community_edges(edges, community_of, by_id, min_weight=1.0, limit=10, *, surprise_only=False):
     strong_edges = []
     for edge in edges:
         source = edge["from"]
@@ -331,6 +331,13 @@ def _cross_community_edges(edges, community_of, by_id, min_weight=1.0, limit=10)
             continue
         source_page = by_id.get(source)
         target_page = by_id.get(target)
+        if surprise_only:
+            if not source_page or not target_page:
+                continue
+            if not source_page.title.strip() or not target_page.title.strip():
+                continue
+            if _shared_significant_words(source_page.title, target_page.title) > 0:
+                continue
         strong_edges.append(
             {
                 "from": source,
@@ -347,47 +354,8 @@ def _cross_community_edges(edges, community_of, by_id, min_weight=1.0, limit=10)
 
 
 def _surprise_links(edges, community_of, by_id, min_weight=2.0, limit=10):
-    """惊奇连接:跨社区 + 强边 + 标题不共享显著词(暗示语义远但被某种信号强关联)。
-
-    与 _cross_community_edges 的差异:cross_community 是"任何跨社区强边";surprise_link
-    进一步要求两侧标题没有共享显著名词(共用词少于 1),强调"出乎意料"的跨主题关联,
-    通常对应值得人工复核的"惊奇发现"。
-    """
-    surprise = []
-    for edge in edges:
-        source = edge["from"]
-        target = edge["to"]
-        source_community = community_of.get(source, -1)
-        target_community = community_of.get(target, -1)
-        if source_community < 0 or target_community < 0 or source_community == target_community:
-            continue
-        weight = float(edge.get("weight") or 0)
-        if weight < min_weight:
-            continue
-        source_page = by_id.get(source)
-        target_page = by_id.get(target)
-        if not source_page or not target_page:
-            continue
-        from_title = source_page.title
-        to_title = target_page.title
-        # 计算两侧标题的共有"显著词"(去常见停用词)
-        if not from_title.strip() or not to_title.strip():
-            continue
-        if _shared_significant_words(from_title, to_title) > 0:
-            continue
-        surprise.append(
-            {
-                "from": source,
-                "to": target,
-                "from_title": from_title,
-                "to_title": to_title,
-                "weight": round(weight, 3),
-                "signals": dict(edge.get("signals") or {}),
-                "from_community": source_community,
-                "to_community": target_community,
-            }
-        )
-    return sorted(surprise, key=lambda item: (-item["weight"], item["from_title"], item["to_title"]))[:limit]
+    """惊奇连接只保留两侧标题没有共享显著词的跨社区强边。"""
+    return _cross_community_edges(edges, community_of, by_id, min_weight, limit, surprise_only=True)
 
 
 _STOPWORDS = {
