@@ -163,7 +163,7 @@ def test_build_from_material_persists_cascade_maintenance(monkeypatch):
         "_llm_generate_pages",
         lambda *args, **kwargs: [{"page_type": "concept", "title": "Generated", "tags": [], "body": "Body"}],
     )
-    monkeypatch.setattr(build_service, "cascade", lambda *args, **kwargs: maintenance)
+    monkeypatch.setattr("apps.opspilot.services.wiki.build_generation_service.cascade", lambda *args, **kwargs: maintenance)
 
     record = build_service.build_from_material(material, llm_model_id=1)
 
@@ -184,7 +184,7 @@ def test_rebuild_knowledge_base_persists_cascade_maintenance(monkeypatch):
         "stages": {"chunk_embedding": {"status": "success", "count": 3}},
     }
 
-    monkeypatch.setattr(rebuild_service, "cascade", lambda *args, **kwargs: maintenance)
+    monkeypatch.setattr("apps.opspilot.services.wiki.build_generation_service.cascade", lambda *args, **kwargs: maintenance)
 
     record = rebuild_service.rebuild_knowledge_base(
         kb,
@@ -801,7 +801,7 @@ def test_rebuild_retry_maintenance_retries_archived_pages_as_delete(api_client, 
             "indexed_pages": 1,
         }
 
-    monkeypatch.setattr(rebuild_service, "cascade", initial_cascade)
+    monkeypatch.setattr("apps.opspilot.services.wiki.build_generation_service.cascade", initial_cascade)
     record = rebuild_service.rebuild_knowledge_base(
         kb,
         generator=lambda material: [

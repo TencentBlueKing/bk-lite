@@ -611,8 +611,7 @@ def test_rebuild_preserves_all_state_title_identity_after_archive(wiki_factory, 
     )[0]
     rule = decide_check(original_check, "keep_separate", operator="admin")
     monkeypatch.setattr(
-        rebuild_service,
-        "cascade",
+        "apps.opspilot.services.wiki.build_generation_service.cascade",
         lambda knowledge_base, page_ids, event, **kwargs: {
             "status": "success",
             "event": event,
@@ -832,21 +831,22 @@ def test_rebuild_core_apply_failure_rolls_back_all_page_changes_but_keeps_failed
     monkeypatch,
 ):
     from apps.opspilot.models import BuildRecord, KnowledgePage
-    from apps.opspilot.services.wiki import rebuild_service
+    from apps.opspilot.services.wiki import generation_rebuild_service, rebuild_service
 
     kb = _kb(wiki_factory)
     _material(wiki_factory, kb, "source")
     old_page = _page(wiki_factory, kb, "OldAI", "ai")
-    create_page = rebuild_service._create_ai_page
+    kb.refresh_from_db()
+    active_id = kb.active_generation_id
+    create_page = generation_rebuild_service.stage_ai_page
 
     def fail_after_create(*args, **kwargs):
         create_page(*args, **kwargs)
         raise RuntimeError("core apply exploded")
 
-    monkeypatch.setattr(rebuild_service, "_create_ai_page", fail_after_create)
+    monkeypatch.setattr(generation_rebuild_service, "stage_ai_page", fail_after_create)
     monkeypatch.setattr(
-        rebuild_service,
-        "cascade",
+        "apps.opspilot.services.wiki.build_generation_service.cascade",
         lambda *args, **kwargs: pytest.fail("core apply failure must not cascade"),
     )
 
@@ -872,7 +872,9 @@ def test_rebuild_core_apply_failure_rolls_back_all_page_changes_but_keeps_failed
     ).exists()
     assert build.status == "failed"
     assert build.stage == "failed"
-    assert build.errors == ["core apply exploded"]
+    assert build.errors == ["generation_rebuild_failed: core apply exploded"]
+    kb.refresh_from_db()
+    assert kb.active_generation_id == active_id
 
 
 @pytest.mark.django_db
@@ -886,10 +888,8 @@ def test_rebuild_cascade_exception_keeps_core_commit_and_records_retryable_parti
     kb = _kb(wiki_factory)
     _material(wiki_factory, kb, "source")
     old_page = _page(wiki_factory, kb, "OldAI", "ai")
-    monkeypatch.setattr(rebuild_service, "enrich_pages_wikilinks", lambda *args, **kwargs: [])
     monkeypatch.setattr(
-        rebuild_service,
-        "cascade",
+        "apps.opspilot.services.wiki.build_generation_service.cascade",
         lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("cascade exploded")),
     )
 
@@ -928,13 +928,11 @@ def test_rebuild_enrichment_exception_is_partial_after_core_commit(wiki_factory,
     kb = _kb(wiki_factory)
     _material(wiki_factory, kb, "source")
     monkeypatch.setattr(
-        rebuild_service,
-        "enrich_pages_wikilinks",
+        "apps.opspilot.services.wiki.generation_rebuild_service.enrich_generation_pages_wikilinks",
         lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("enrichment exploded")),
     )
     monkeypatch.setattr(
-        rebuild_service,
-        "cascade",
+        "apps.opspilot.services.wiki.build_generation_service.cascade",
         lambda knowledge_base, page_ids, event, **kwargs: {
             "status": "success",
             "event": event,

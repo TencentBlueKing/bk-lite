@@ -261,15 +261,6 @@ def test_same_title_from_different_materials_preserves_existing_body_and_sources
     )
     first_record = build_service.build_from_material(first_material, llm_model_id=1)
 
-    monkeypatch.setattr(
-        build_service,
-        "_classify_page_change",
-        lambda page, page_data, llm_model_id: {
-            "same_subject": True,
-            "relation": "supplement",
-            "reason": "新资料补充了非矛盾信息",
-        },
-    )
     _stub_generated_pages(
         monkeypatch,
         build_service,

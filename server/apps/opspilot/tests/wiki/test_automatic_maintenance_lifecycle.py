@@ -101,7 +101,7 @@ def test_build_from_material_promotes_partial_cascade_to_retryable_build(monkeyp
             "stages": {"relations": {"status": "failed", "error": "relations unavailable"}},
         }
 
-    monkeypatch.setattr(build_service, "cascade", partial_cascade)
+    monkeypatch.setattr("apps.opspilot.services.wiki.build_generation_service.cascade", partial_cascade)
 
     build = build_service.build_from_material(material, llm_model_id=1)
 
@@ -120,8 +120,7 @@ def test_build_from_material_contains_cascade_exception_as_partial(monkeypatch):
     material = _material(kb)
     _stub_new_page_build(monkeypatch, build_service)
     monkeypatch.setattr(
-        build_service,
-        "cascade",
+        "apps.opspilot.services.wiki.build_generation_service.cascade",
         lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("cascade crashed")),
     )
 

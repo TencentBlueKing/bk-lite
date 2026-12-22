@@ -19,10 +19,8 @@ from apps.opspilot.metis.llm.common.llm_client_factory import LLMClientFactory, 
 from apps.opspilot.metis.llm.common.vendor_tls import vendor_skips_ssl_verify
 from apps.opspilot.models import BuildRecord, KnowledgePage, LLMModel, PageEvidence, PageVersion, WikiKnowledgeBase
 from apps.opspilot.services.llm_context_budget import derive_llm_working_budget, window_tokens_for_model_id, working_budget_for_model
-from apps.opspilot.services.wiki.cascade_service import cascade
 from apps.opspilot.services.wiki.check_service import create_candidate
 from apps.opspilot.services.wiki.colloquial_alias_service import COLLOQUIAL_ALIAS_CONTRACT, ground_aliases, seed_aliases_from_tags
-from apps.opspilot.services.wiki.maintenance_errors import humanize_maintenance_error
 from apps.opspilot.services.wiki.text_utils import split_text_by_estimated_tokens, split_text_for_llm
 from apps.opspilot.services.wiki.title_service import canonical_title as _canonical_title
 from apps.opspilot.services.wiki.wiki_budget_service import WikiBudgetExceeded, estimate_tokens
@@ -1579,34 +1577,6 @@ def _next_version_no(page):
     return (last.no + 1) if last else 1
 
 
-def _existing_pages_by_title(kb):
-    pages = KnowledgePage.objects.filter(knowledge_base=kb).select_related("current_version").order_by("id")
-    result = {}
-    for page in pages:
-        key = _title_key(page.title, kb)
-        if key and key not in result:
-            result[key] = page
-    return result
-
-
-def _existing_page_by_id(kb, page_id):
-    try:
-        page_id = int(page_id)
-    except (TypeError, ValueError):
-        return None
-    if page_id <= 0:
-        return None
-    return (
-        KnowledgePage.objects.filter(
-            id=page_id,
-            knowledge_base=kb,
-            status__in=["active", "source_invalid"],
-        )
-        .select_related("current_version")
-        .first()
-    )
-
-
 def _source_chunks_with_offsets(text):
     normalized = (text or "").strip()
     if not normalized:
@@ -1782,30 +1752,6 @@ def _ensure_evidence(page, material, locator="", material_version=_CURRENT_MATER
     return False
 
 
-def _create_ai_page(kb, material, build, page_data, update_method="ai_create", change_type="ai_create", operator="", locator=""):
-    page = KnowledgePage.objects.create(
-        knowledge_base=kb,
-        page_type=page_data.get("page_type", "concept"),
-        title=page_data["title"],
-        tags=page_data.get("tags", []) or [],
-        contribution="ai",
-        update_method=update_method,
-    )
-    version = PageVersion.objects.create(
-        page=page,
-        no=1,
-        body=page_data.get("body", "") or "",
-        change_type=change_type,
-        is_current=True,
-        build_record=build,
-        created_by=operator or "",
-    )
-    page.current_version = version
-    page.save(update_fields=["current_version"])
-    PageEvidence.objects.create(page=page, material=material, material_version=material.current_version, locator=locator or "")
-    return page
-
-
 def _merged_body_for_material(page, material, incoming_body):
     current_body = page.current_version.body if page.current_version_id else ""
     body = (incoming_body or "").strip()
@@ -1819,87 +1765,6 @@ def _merged_body_for_material(page, material, incoming_body):
     if not current_body:
         return body
     return "\n\n".join([current_body, body])
-
-
-def _classify_page_change(page, page_data, llm_model_id):
-    """判断新旧正文是否为同一主题，以及属于无变化、补充还是事实冲突。"""
-    current_body = page.current_version.body if page.current_version_id else ""
-    incoming_body = (page_data.get("body") or "").strip()
-    if not current_body.strip() or not incoming_body:
-        logger.info(
-            "wiki_conflict_compare kb_id=%s page_id=%s model_id=%s status=skipped_empty_body",
-            page.knowledge_base_id,
-            page.id,
-            llm_model_id,
-        )
-        return None
-    if current_body.strip() == incoming_body:
-        logger.info(
-            "wiki_conflict_compare kb_id=%s page_id=%s model_id=%s status=deterministic_equal same_subject=true relation=unchanged",
-            page.knowledge_base_id,
-            page.id,
-            llm_model_id,
-        )
-        return {"same_subject": True, "relation": "unchanged", "reason": ""}
-
-    prompt = (
-        "你是企业知识冲突检测助手。请比较当前知识与新知识，只判断事实结论是否互相矛盾。\n"
-        "同一主题下新增不矛盾的细节属于 supplement；事实结论相同属于 unchanged；"
-        "同一条件下数值、责任人、状态、步骤或规则互斥才属于 conflict。\n"
-        '只输出 JSON：{"same_subject":true或false,"relation":"unchanged|supplement|conflict","reason":"简短原因"}。\n\n'
-        f"# 当前知识\n标题：{page.title}\n正文：\n{current_body}\n\n"
-        f"# 新知识\n标题：{page_data.get('title') or ''}\n正文：\n{incoming_body}\n"
-    )
-    raw = (_invoke_llm(llm_model_id, prompt) or "").strip()
-    start = raw.find("{")
-    end = raw.rfind("}")
-    if start == -1 or end == -1:
-        logger.warning(
-            "wiki_conflict_compare kb_id=%s page_id=%s model_id=%s status=invalid_json output_chars=%s",
-            page.knowledge_base_id,
-            page.id,
-            llm_model_id,
-            len(raw),
-        )
-        return None
-    try:
-        result = json.loads(raw[start : end + 1])
-    except (TypeError, ValueError):
-        logger.warning(
-            "wiki_conflict_compare kb_id=%s page_id=%s model_id=%s status=json_parse_failed output_chars=%s",
-            page.knowledge_base_id,
-            page.id,
-            llm_model_id,
-            len(raw),
-        )
-        return None
-    if not isinstance(result, dict) or not isinstance(result.get("same_subject"), bool):
-        logger.warning(
-            "wiki_conflict_compare kb_id=%s page_id=%s model_id=%s status=invalid_schema output_chars=%s",
-            page.knowledge_base_id,
-            page.id,
-            llm_model_id,
-            len(raw),
-        )
-        return None
-    if result.get("relation") not in {"unchanged", "supplement", "conflict"}:
-        logger.warning(
-            "wiki_conflict_compare kb_id=%s page_id=%s model_id=%s status=invalid_relation output_chars=%s",
-            page.knowledge_base_id,
-            page.id,
-            llm_model_id,
-            len(raw),
-        )
-        return None
-    return {
-        "same_subject": result["same_subject"],
-        "relation": result["relation"],
-        "reason": str(result.get("reason") or "").strip(),
-    }
-
-
-def _has_other_material_source(page, material):
-    return PageEvidence.objects.filter(page=page).exclude(material=material).exists()
 
 
 def _merge_ai_page(page, material, build, page_data, operator="", update_method="ai_merge", change_type="ai_merge", locator=""):
@@ -2060,31 +1925,6 @@ def _create_review_candidate(page, material, build, page_data, operator="", loca
         related={"pages": [page.id], "materials": [material.id]},
         locator=locator,
     )
-
-
-def _maintenance_errors(maintenance):
-    errors = []
-    if maintenance.get("error"):
-        errors.append(maintenance["error"])
-    for stage in (maintenance.get("stages") or {}).values():
-        if isinstance(stage, dict) and stage.get("error"):
-            errors.append(stage["error"])
-    return list(dict.fromkeys(errors))
-
-
-def _run_build_cascade(knowledge_base, affected_page_ids):
-    try:
-        return cascade(knowledge_base, affected_page_ids, "build")
-    except Exception as exc:
-        logger.exception("wiki 构建级联维护异常 kb=%s", knowledge_base.id)
-        error = humanize_maintenance_error(exc)
-        return {
-            "status": "partial",
-            "event": "build",
-            "affected_page_ids": list(affected_page_ids),
-            "stages": {"cascade": {"status": "failed", "error": error}},
-            "error": error,
-        }
 
 
 def build_from_material(
