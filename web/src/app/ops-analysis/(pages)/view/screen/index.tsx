@@ -592,11 +592,15 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
     selectedScreen?.data_id,
   ]);
 
-  useEffect(() => {
-    sessionRef.current = null;
+  const resetScreenHistory = useCallback((document?: ScreenEditDocument) => {
     pendingResizeRef.current = null;
+    sessionRef.current = document ? createScreenEditSession(document) : null;
     setCanUndo(false);
     setCanRedo(false);
+  }, []);
+
+  useEffect(() => {
+    resetScreenHistory();
     const loadDocument = (next: ScreenViewSets) => {
       replaceSavedDocument(next);
       exitEditor();
@@ -657,6 +661,7 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
   }, [
     exitEditor,
     getScreenDetail,
+    resetScreenHistory,
     replaceSavedDocument,
     labelSceneFilters,
     playbackMode,
@@ -802,6 +807,13 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
     }));
   }, [rememberSession, syncedSession]);
 
+  const commitViewSets = useCallback((
+    viewSets: ScreenViewSets,
+    meta?: { itemId?: string; fieldKey?: string | null },
+  ) => {
+    commitDocument({ viewSets, filters: filtersRef.current }, meta);
+  }, [commitDocument]);
+
   historyCommitRef.current = (document) => {
     pendingResizeRef.current = null;
     const committed = commitScreenEdit(syncedSession(), { document });
@@ -810,19 +822,6 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
       screenInspectorAfterReplace(committed.inspector, committed.document),
     ));
   };
-
-  const resetScreenHistory = useCallback((document?: ScreenEditDocument) => {
-    pendingResizeRef.current = null;
-    sessionRef.current = document
-      ? createScreenEditSession(document, {
-        selectedItemId: null,
-        inspectorTab: "style",
-        dataConfigOpen: false,
-      })
-      : null;
-    setCanUndo(false);
-    setCanRedo(false);
-  }, []);
 
   const runAfterDataGuard = useCallback((
     next: () => void,
@@ -946,48 +945,31 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
     (itemId: string, position: { x: number; y: number }) => {
       const armed = pendingResizeRef.current;
       if (armed?.itemId === itemId) {
-        pendingResizeRef.current = null;
-        commitDocument({
-          viewSets: screenViewSetsAfterResizeStop(
-            armed.before,
-            itemId,
-            armed.size,
-            position,
-          ),
-          filters: filtersRef.current,
-        }, { itemId });
+        const next = screenViewSetsAfterResizeStop(armed.before, itemId, armed.size, position);
+        commitViewSets(next, { itemId });
         return;
       }
       if (armed) {
-        pendingResizeRef.current = null;
-        commitDocument({
-          viewSets: resizeScreenItem(armed.before, armed.itemId, armed.size),
-          filters: filtersRef.current,
-        }, { itemId: armed.itemId });
+        const resized = resizeScreenItem(armed.before, armed.itemId, armed.size);
+        commitViewSets(resized, { itemId: armed.itemId });
       }
-      commitDocument({
-        viewSets: moveScreenItem(draftViewSetsRef.current, itemId, position),
-        filters: filtersRef.current,
-      }, { itemId });
+      commitViewSets(moveScreenItem(draftViewSetsRef.current, itemId, position), { itemId });
     },
-    [commitDocument],
+    [commitViewSets],
   );
 
   const handleResizeItem = useCallback(
     (itemId: string, size: { w: number; h: number }) => {
       const before = draftViewSetsRef.current;
       pendingResizeRef.current = { itemId, before, size };
+      // 左边或上边缩放会在同一轮补发移动事件，两者只写入一次历史。
       queueMicrotask(() => {
         const armed = pendingResizeRef.current;
         if (!armed || armed.itemId !== itemId || armed.before !== before) return;
-        pendingResizeRef.current = null;
-        commitDocument({
-          viewSets: resizeScreenItem(before, itemId, size),
-          filters: filtersRef.current,
-        }, { itemId });
+        commitViewSets(resizeScreenItem(before, itemId, size), { itemId });
       });
     },
-    [commitDocument],
+    [commitViewSets],
   );
 
   const handleDeleteItem = useCallback(
@@ -1004,28 +986,15 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
 
   const handleReorderItem = useCallback((itemId: string, toIndex: number) => {
     const current = draftViewSetsRef.current;
-    commitDocument({
-      viewSets: {
-        ...current,
-        items: moveScreenItemToIndex(current.items, itemId, toIndex),
-      },
-      filters: filtersRef.current,
-    }, { itemId });
-  }, [commitDocument]);
+    const items = moveScreenItemToIndex(current.items, itemId, toIndex);
+    commitViewSets({ ...current, items }, { itemId });
+  }, [commitViewSets]);
 
-  const handleLayerAction = useCallback(
-    (itemId: string, action: ScreenLayerAction) => {
-      const current = draftViewSetsRef.current;
-      commitDocument({
-        viewSets: {
-          ...current,
-          items: moveScreenItemLayer(current.items, itemId, action),
-        },
-        filters: filtersRef.current,
-      }, { itemId });
-    },
-    [commitDocument],
-  );
+  const handleLayerAction = useCallback((itemId: string, action: ScreenLayerAction) => {
+    const current = draftViewSetsRef.current;
+    const items = moveScreenItemLayer(current.items, itemId, action);
+    commitViewSets({ ...current, items }, { itemId });
+  }, [commitViewSets]);
 
   useEffect(() => {
     if (!editMode || shareMode) return;
@@ -1171,13 +1140,7 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
   };
 
   const handleConfirmDataVariables = (next: DataVariable[]) => {
-    commitDocument({
-      viewSets: {
-        ...draftViewSetsRef.current,
-        dataVariables: next,
-      },
-      filters: filtersRef.current,
-    });
+    commitViewSets({ ...draftViewSetsRef.current, dataVariables: next });
     message.success(t("common.saveSuccess"));
     setDataVariableDraft(null);
   };
@@ -1188,10 +1151,7 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
     viewport: ScreenViewportConfig;
   }) => {
     const current = draftViewSetsRef.current;
-    commitDocument({
-      viewSets: updateScreenViewport(current, viewport),
-      filters: filtersRef.current,
-    }, {
+    commitViewSets(updateScreenViewport(current, viewport), {
       fieldKey: screenViewportFieldKey(current.viewport, viewport),
     });
   };
@@ -1310,14 +1270,11 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
   ) => {
     const current = draftViewSetsRef.current;
     const previous = current.items.find((item) => item.id === nextItem.id);
-    commitDocument({
-      viewSets: updateScreenItemConfig(current, nextItem.id, nextItem),
-      filters: filtersRef.current,
-    }, {
+    commitViewSets(updateScreenItemConfig(current, nextItem.id, nextItem), {
       itemId: nextItem.id,
       fieldKey: previous ? screenItemFieldKey(previous, nextItem, editedKey) : null,
     });
-  }, [commitDocument]);
+  }, [commitViewSets]);
 
   const handleAddChromeItem = useCallback(
     (factory: (items: ScreenItem[]) => ScreenItem, point?: { x: number; y: number }) => {
@@ -1332,16 +1289,13 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
               : "opsAnalysis.screen.defaultHeroTitle",
           );
         }
-        commitDocument({
-          viewSets: { ...current, items: [...current.items, created] },
-          filters: filtersRef.current,
-        }, { itemId: created.id });
+        commitViewSets({ ...current, items: [...current.items, created] }, { itemId: created.id });
         setPendingConfigItem(null);
         setSelectedItemId(created.id);
         setInspectorTab("style");
       });
     },
-    [commitDocument, runAfterDataGuard, t],
+    [commitViewSets, runAfterDataGuard, t],
   );
 
   const handleDropChrome = useCallback(
