@@ -252,6 +252,21 @@ export interface WidgetWrapperProps {
   suppliedRawDataVersion?: number;
 }
 
+interface WidgetValidation {
+  isValid: boolean;
+  message?: string;
+  errorCode?: string;
+}
+
+function reconcileValidation(next: WidgetValidation | null) {
+  return (previous: WidgetValidation | null) =>
+    next && previous?.isValid === next.isValid
+      && previous.message === next.message
+      && previous.errorCode === next.errorCode
+      ? previous
+      : next;
+}
+
 function forgetOwnedConsumer(ids: string[], consumerId: string) {
   const index = ids.indexOf(consumerId);
   if (index >= 0) {
@@ -298,11 +313,7 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
   const lastTerminalStatusKeyRef = useRef<string | null>(null);
   const previousReadinessProbeRef = useRef(readinessProbeVersion);
   const [tableLoading, setTableLoading] = useState(false);
-  const [dataValidation, setDataValidation] = useState<{
-    isValid: boolean;
-    message?: string;
-    errorCode?: string;
-  } | null>(null);
+  const [dataValidation, setDataValidation] = useState<WidgetValidation | null>(null);
   const [tableQueryParams, setTableQueryParams] = useState<Record<string, any>>(
     () => readExplicitPagePair(config?.dataSourceParams),
   );
@@ -798,28 +809,17 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
   const variableColumns = usesDataVariables && variableRuntime?.ready
     ? variableRuntime.columns
     : undefined;
-  const requestResult = useMemo(() => {
-    if (!requestEnabled) {
-      return null;
-    }
-    if (usesDataVariables && !variableRuntime?.ready) {
-      return null;
-    }
-
-    return resolveWidgetRequest({
-      config,
-      dataSource,
-      extraParams: requestExtraParams,
-      unifiedFilterValues,
-      filterBindings: config?.filterBindings,
-      filterDefinitions,
-      resolutionContext: dateRangeResolutionContext,
-      chartType,
-      dataVariableColumns: usesDataVariables ? variableColumns : undefined,
-      t,
-    });
-  }, [
-    requestEnabled,
+  const requestInput = useMemo(() => ({
+    config,
+    dataSource,
+    extraParams: requestExtraParams,
+    unifiedFilterValues,
+    filterBindings: config?.filterBindings,
+    filterDefinitions,
+    resolutionContext: dateRangeResolutionContext,
+    chartType,
+    dataVariableColumns: variableColumns,
+  }), [
     config,
     dataSource,
     requestExtraParams,
@@ -827,48 +827,21 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
     filterDefinitions,
     dateRangeResolutionContext,
     chartType,
-    t,
-    usesDataVariables,
-    variableRuntime,
     variableColumns,
   ]);
 
+  const { requestResult, requestSignatureParams } = useMemo(() => {
+    if (!requestEnabled || (usesDataVariables && !variableRuntime?.ready)) {
+      return { requestResult: null, requestSignatureParams: null };
+    }
+    // 签名保留相对时间，实际请求按当前画布时钟解析。两者只共享输入。
+    const input = { ...requestInput, t };
+    return {
+      requestResult: resolveWidgetRequest(input),
+      requestSignatureParams: buildWidgetRequestSignatureParams(input),
+    };
+  }, [requestEnabled, requestInput, usesDataVariables, variableRuntime, t]);
   const requestParams = requestResult?.params ?? null;
-  const requestSignatureParams = useMemo(() => {
-    if (!requestEnabled) {
-      return null;
-    }
-
-    if (usesDataVariables && !variableRuntime?.ready) {
-      return null;
-    }
-
-    return buildWidgetRequestSignatureParams({
-      config,
-      dataSource,
-      extraParams: requestExtraParams,
-      unifiedFilterValues,
-      filterBindings: config?.filterBindings,
-      filterDefinitions,
-      resolutionContext: dateRangeResolutionContext,
-      chartType,
-      dataVariableColumns: usesDataVariables ? variableColumns : undefined,
-      t,
-    });
-  }, [
-    requestEnabled,
-    config,
-    dataSource,
-    requestExtraParams,
-    unifiedFilterValues,
-    filterDefinitions,
-    dateRangeResolutionContext,
-    chartType,
-    t,
-    usesDataVariables,
-    variableRuntime,
-    variableColumns,
-  ]);
 
   const singleRequestSignature = useMemo(() => {
     if (isSceneWidget || !normalizedDataSourceId || !requestSignatureParams) {
@@ -1103,18 +1076,7 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
     if (rawData === null || rawData === undefined) {
       return;
     }
-    const next = validateChartData(rawData, chartType);
-    setDataValidation((previous) => {
-      if (
-        previous
-        && previous.isValid === next.isValid
-        && previous.message === next.message
-        && previous.errorCode === undefined
-      ) {
-        return previous;
-      }
-      return next;
-    });
+    setDataValidation(reconcileValidation(validateChartData(rawData, chartType)));
   }, [chartType, isSceneWidget, rawData, requestEnabled, validateChartData]);
 
   const fetchDataRef = useRef<
@@ -1266,15 +1228,7 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
       const data = await fetchCompareData({
         dataSourceId: normalizedDataSourceId,
         getSourceDataByApiId: scheduledSourceData,
-        config,
-        dataSource,
-        extraParams: requestExtraParams,
-        unifiedFilterValues,
-        filterBindings: config?.filterBindings,
-        filterDefinitions,
-        resolutionContext: dateRangeResolutionContext,
-        chartType,
-        dataVariableColumns: usesDataVariables ? variableColumns : undefined,
+        ...requestInput,
       });
 
       // Discard stale response if a newer fetch has started
@@ -1335,13 +1289,9 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
         settledRequestKeyRef.current = requestKey;
         setHasSettledRequest(true);
       }
-      if (isTableLikeChart) {
-        setTableLoading(false);
-        // loading 初始就是 true，表格分支若只清 tableLoading，onRawData 会一直被挡住。
-        setLoading(false);
-      } else {
-        setLoading(false);
-      }
+      if (isTableLikeChart) setTableLoading(false);
+      // 表格也要清初始 loading，否则 onRawData 一直被挡住。
+      setLoading(false);
     }
   };
 
@@ -1398,115 +1348,48 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
   }, [widgetId]);
 
   useEffect(() => {
-    if (isSceneWidget) {
+    const stopQuery = (validation: WidgetValidation | null, waitingForSource = false) => {
       setRawData(null);
-      setBaselineData(null);
-      setLoading(false);
+      setLoading(waitingForSource);
       setTableLoading(false);
-      setDataValidation(null);
-      return;
-    }
+      setDataValidation(reconcileValidation(validation));
+    };
+    const forbidden = (): WidgetValidation => ({
+      isValid: false,
+      message: t("common.noAuth"),
+      errorCode: "widget_data_forbidden",
+    });
 
-    if (composedAllDenied) {
-      setRawData(null);
+    // 单数据源暂缺或无权时保留对比基线。场景、组合图全拒绝和切换阻塞会清空基线。
+    if (isSceneWidget || composedAllDenied) {
       setBaselineData(null);
-      setLoading(false);
-      setTableLoading(false);
-      setDataValidation((previous) => {
-        const next = {
-          isValid: false as const,
-          message: t("common.noAuth"),
-          errorCode: "widget_data_forbidden" as const,
-        };
-        return previous?.isValid === next.isValid
-          && previous.message === next.message
-          && previous.errorCode === next.errorCode
-          ? previous
-          : next;
-      });
-      return;
+      return stopQuery(isSceneWidget ? null : forbidden());
     }
-
     if (!normalizedDataSourceId && !composedFetchReady) {
-      setRawData(null);
-      setLoading(false);
-      setTableLoading(false);
-      setDataValidation(null);
-      return;
+      return stopQuery(null);
     }
-
     if (!dataSource && !composedFetchReady) {
-      setRawData(null);
-      setLoading(widgetDataSourceState === "loading");
-      setTableLoading(false);
-      if (widgetDataSourceState === "loading") {
-        setDataValidation(null);
-      } else {
-        setDataValidation((previous) => {
-          const next = {
-            isValid: false as const,
-            message: t("dashboard.dataFetchFailed"),
-            errorCode: "datasource_missing" as const,
-          };
-          return previous?.isValid === next.isValid
-            && previous.message === next.message
-            && previous.errorCode === next.errorCode
-            ? previous
-            : next;
-        });
-      }
-      return;
-    }
-
-    if (dataSource?.hasAuth === false) {
-      setRawData(null);
-      setLoading(false);
-      setTableLoading(false);
-      setDataValidation((previous) => {
-        const next = {
-          isValid: false as const,
-          message: t("common.noAuth"),
-          errorCode: "widget_data_forbidden" as const,
-        };
-        return previous?.isValid === next.isValid
-          && previous.message === next.message
-          && previous.errorCode === next.errorCode
-          ? previous
-          : next;
+      if (widgetDataSourceState === "loading") return stopQuery(null, true);
+      return stopQuery({
+        isValid: false,
+        message: t("dashboard.dataFetchFailed"),
+        errorCode: "datasource_missing",
       });
-      return;
     }
-
+    if (dataSource?.hasAuth === false) {
+      return stopQuery(forbidden());
+    }
     if (componentSwitchRequestGate === "blocked") {
-      setRawData(null);
       setBaselineData(null);
-      setLoading(false);
-      setTableLoading(false);
       hasSettledRequestRef.current = true;
       setHasSettledRequest(true);
       const optionsLoadErrorMessage = localizeOptionLoadError(
         optionState.status === "error" ? optionState.errorMessage : undefined,
         t,
       );
-      if (optionsLoadErrorMessage) {
-        setDataValidation((previous) => {
-          if (
-            previous
-            && previous.isValid === false
-            && previous.message === optionsLoadErrorMessage
-            && previous.errorCode === undefined
-          ) {
-            return previous;
-          }
-          return { isValid: false, message: optionsLoadErrorMessage };
-        });
-        return;
-      }
-      setDataValidation((previous) => (
-        previous?.isValid === true && previous.message === undefined
-          ? previous
-          : { isValid: true }
-      ));
+      stopQuery(optionsLoadErrorMessage
+        ? { isValid: false, message: optionsLoadErrorMessage }
+        : { isValid: true });
     }
   }, [
     isSceneWidget,
