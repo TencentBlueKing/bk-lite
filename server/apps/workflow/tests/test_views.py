@@ -41,7 +41,8 @@ def _configured_health_definition():
             "timeout_seconds": 600,
         }
     )
-    definition["tasks"][1]["inputParameters"]["template_snapshot"] = {
+    report = next(task for task in definition["tasks"] if task["taskReferenceName"] == "report")
+    report["inputParameters"]["template_snapshot"] = {
         "object_key": "workflow/templates/frozen/health.docx",
         "format": "docx",
         "sha256": "a" * 64,
@@ -781,7 +782,10 @@ def test_publish_and_run_freeze_version_and_authorize_targets(superuser, mocker)
     assert version.resource_snapshot["templates"] == []
     assert version.resource_snapshot["capability_profiles"] == []
     assert "required_metrics" not in version.definition["tasks"][0]["inputParameters"]
-    assert report_inputs["data"] == "${scan.output}"
+    summary_inputs = next(task["inputParameters"] for task in version.definition["tasks"] if task["taskReferenceName"] == "summarize")
+    assert summary_inputs["data"] == "${scan.output}"
+    assert report_inputs["data"] == "${summarize.output}"
+    assert report_inputs["template_snapshot"]["object_key"] == "workflow/templates/frozen/health.docx"
     assert "template" not in report_inputs
     assert run_response.status_code == 201
     assert plan_response.data["target_fields"][0]["key"] == "targets"
