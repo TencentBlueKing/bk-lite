@@ -7,8 +7,10 @@ from apps.core.utils.viewset_utils import MaintainerViewSet
 from apps.system_mgmt.models import LoginAuthBinding
 from apps.system_mgmt.serializers import LoginAuthBindingSerializer
 from apps.system_mgmt.services.login_auth_binding_service import build_login_auth_redirect
-from apps.system_mgmt.utils.operation_log_utils import log_operation
+from apps.system_mgmt.utils.operation_log_utils import success_logger_for
 from config.drf.pagination import CustomPageNumberPagination
+
+_record_login_auth_binding_change = success_logger_for("system-manager", default_target_type="login_auth_binding")
 
 
 class LoginAuthBindingViewSet(MaintainerViewSet):
@@ -29,15 +31,12 @@ class LoginAuthBindingViewSet(MaintainerViewSet):
     def create(self, request, *args, **kwargs):
         response = super().create(request, *args, **kwargs)
         if response.status_code == 201:
-            log_operation(
+            _record_login_auth_binding_change(
                 request,
                 "create",
-                "system-manager",
                 f"新增登录认证源: {response.data.get('name', '')}",
-                target_type="login_auth_binding",
                 target_id=response.data.get("id"),
                 target_name=response.data.get("name", ""),
-                outcome="success",
             )
         return response
 
@@ -45,15 +44,12 @@ class LoginAuthBindingViewSet(MaintainerViewSet):
     def update(self, request, *args, **kwargs):
         response = super().update(request, *args, **kwargs)
         if response.status_code == 200:
-            log_operation(
+            _record_login_auth_binding_change(
                 request,
                 "update",
-                "system-manager",
                 f"编辑登录认证源: {response.data.get('name', '')}",
-                target_type="login_auth_binding",
                 target_id=response.data.get("id"),
                 target_name=response.data.get("name", ""),
-                outcome="success",
             )
         return response
 
@@ -65,16 +61,7 @@ class LoginAuthBindingViewSet(MaintainerViewSet):
         binding_name = obj.name
         response = super().destroy(request, *args, **kwargs)
         if response.status_code == 204:
-            log_operation(
-                request,
-                "delete",
-                "system-manager",
-                f"删除登录认证源: {binding_name}",
-                target_type="login_auth_binding",
-                target_id=obj.id,
-                target_name=binding_name,
-                outcome="success",
-            )
+            _record_login_auth_binding_change(request, "delete", f"删除登录认证源: {binding_name}", target_id=obj.id, target_name=binding_name)
         return response
 
     @action(methods=["POST"], detail=True)

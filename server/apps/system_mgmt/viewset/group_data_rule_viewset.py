@@ -30,7 +30,9 @@ from apps.system_mgmt.models import GroupDataRule, UserRule
 from apps.system_mgmt.serializers import GroupDataRuleSerializer
 from apps.system_mgmt.services.data_rule_grants import copy_rule, fill_unadded_types
 from apps.system_mgmt.utils.group_filter_mixin import get_user_group_ids
-from apps.system_mgmt.utils.operation_log_utils import log_operation
+from apps.system_mgmt.utils.operation_log_utils import success_logger_for
+
+_record_group_data_rule_change = success_logger_for("system-manager", default_target_type="group_data_rule")
 
 
 def _build_actor_context(request, loader=None):
@@ -153,16 +155,7 @@ class GroupDataRuleViewSet(LanguageViewSet):
 
         # 记录操作日志
         if response.status_code == 204:
-            log_operation(
-                request,
-                "delete",
-                "system-manager",
-                f"删除数据权限: {rule_name}",
-                target_type="group_data_rule",
-                target_id=rule_id,
-                target_name=rule_name,
-                outcome="success",
-            )
+            _record_group_data_rule_change(request, "delete", f"删除数据权限: {rule_name}", target_id=rule_id, target_name=rule_name)
 
         return response
 
@@ -180,16 +173,7 @@ class GroupDataRuleViewSet(LanguageViewSet):
         # 记录操作日志
         if response.status_code == 201:
             rule_name = response.data.get("name", "")
-            log_operation(
-                request,
-                "create",
-                "system-manager",
-                f"新增数据权限: {rule_name}",
-                target_type="group_data_rule",
-                target_id=response.data.get("id"),
-                target_name=rule_name,
-                outcome="success",
-            )
+            _record_group_data_rule_change(request, "create", f"新增数据权限: {rule_name}", target_id=response.data.get("id"), target_name=rule_name)
 
         return response
 
@@ -221,16 +205,7 @@ class GroupDataRuleViewSet(LanguageViewSet):
         # 记录操作日志
         if response.status_code == 200:
             rule_name = response.data.get("name", "")
-            log_operation(
-                request,
-                "update",
-                "system-manager",
-                f"编辑数据权限: {rule_name}",
-                target_type="group_data_rule",
-                target_id=rule_id,
-                target_name=rule_name,
-                outcome="success",
-            )
+            _record_group_data_rule_change(request, "update", f"编辑数据权限: {rule_name}", target_id=rule_id, target_name=rule_name)
 
         return response
 

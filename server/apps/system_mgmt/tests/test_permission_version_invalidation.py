@@ -136,7 +136,7 @@ def test_group_data_rule_update_and_delete_advance_bound_user_version():
     UserRule.objects.create(username=user.username, domain=user.domain, group_rule=rule)
     initial_version = get_user_permission_version(user.username, user.domain)
 
-    with patch("apps.system_mgmt.viewset.group_data_rule_viewset.log_operation"):
+    with patch("apps.system_mgmt.utils.operation_log_utils.log_operation"):
         response = client.put(
             f"/api/v1/system_mgmt/group_data_rule/{rule.id}/",
             {
@@ -153,7 +153,7 @@ def test_group_data_rule_update_and_delete_advance_bound_user_version():
     updated_version = get_user_permission_version(user.username, user.domain)
     assert updated_version > initial_version
 
-    with patch("apps.system_mgmt.viewset.group_data_rule_viewset.log_operation"):
+    with patch("apps.system_mgmt.utils.operation_log_utils.log_operation"):
         response = client.delete(f"/api/v1/system_mgmt/group_data_rule/{rule.id}/")
 
     assert response.status_code in {200, 204}

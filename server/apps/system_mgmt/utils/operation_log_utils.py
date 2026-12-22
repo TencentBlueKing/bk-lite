@@ -212,10 +212,10 @@ def log_operation(
         return None
 
 
-def success_logger_for(app):
-    """绑定页面所属应用。写入与脱敏仍由 log_operation 负责，调用方只提交业务字段。"""
+def success_logger_for(app, *, default_target_type=""):
+    """绑定页面所属应用与默认对象类型。写入与脱敏仍由 log_operation 负责，调用方只提交业务字段。"""
 
-    def record(request, action_type, summary, *, target_type="", target_id="", target_name="", detail=None):
+    def record(request, action_type, summary, *, target_type=default_target_type, target_id="", target_name="", detail=None):
         log_operation(
             request,
             action_type,

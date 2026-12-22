@@ -8,7 +8,9 @@ from apps.core.utils.loader import LanguageLoader
 from apps.core.utils.viewset_utils import MaintainerViewSet
 from apps.system_mgmt.models import CustomMenuGroup
 from apps.system_mgmt.serializers.custom_menu_group_serializer import CustomMenuGroupListSerializer, CustomMenuGroupSerializer
-from apps.system_mgmt.utils.operation_log_utils import log_operation
+from apps.system_mgmt.utils.operation_log_utils import success_logger_for
+
+_record_custom_menu_group_change = success_logger_for("system-manager", default_target_type="custom_menu_group")
 
 
 def menu_tree_has_landable_page(menus):
@@ -85,16 +87,7 @@ class CustomMenuGroupViewSet(MaintainerViewSet):
         # 记录操作日志
         if response.status_code == 201:
             menu_name = response.data.get("display_name", "")
-            log_operation(
-                request,
-                "create",
-                "system-manager",
-                f"新增菜单: {menu_name}",
-                target_type="custom_menu_group",
-                target_id=response.data.get("id"),
-                target_name=menu_name,
-                outcome="success",
-            )
+            _record_custom_menu_group_change(request, "create", f"新增菜单: {menu_name}", target_id=response.data.get("id"), target_name=menu_name)
 
         return response
 
@@ -117,16 +110,7 @@ class CustomMenuGroupViewSet(MaintainerViewSet):
         # 记录操作日志
         if response.status_code == 200:
             menu_name = response.data.get("display_name", "")
-            log_operation(
-                request,
-                "update",
-                "system-manager",
-                f"编辑菜单: {menu_name}",
-                target_type="custom_menu_group",
-                target_id=instance.id,
-                target_name=menu_name,
-                outcome="success",
-            )
+            _record_custom_menu_group_change(request, "update", f"编辑菜单: {menu_name}", target_id=instance.id, target_name=menu_name)
 
         return response
 
@@ -160,16 +144,7 @@ class CustomMenuGroupViewSet(MaintainerViewSet):
 
         # 记录操作日志
         if response.status_code == 204:
-            log_operation(
-                request,
-                "delete",
-                "system-manager",
-                f"删除菜单: {menu_name}",
-                target_type="custom_menu_group",
-                target_id=instance.id,
-                target_name=menu_name,
-                outcome="success",
-            )
+            _record_custom_menu_group_change(request, "delete", f"删除菜单: {menu_name}", target_id=instance.id, target_name=menu_name)
 
         return response
 
@@ -211,15 +186,12 @@ class CustomMenuGroupViewSet(MaintainerViewSet):
             message = self.loader.get("success.menu_group_enabled")
 
             # 记录操作日志
-            log_operation(
+            _record_custom_menu_group_change(
                 request,
                 "execute",
-                "system-manager",
                 f"启用菜单: {instance.display_name}",
-                target_type="custom_menu_group",
                 target_id=instance.id,
                 target_name=instance.display_name,
-                outcome="success",
             )
         else:
             # 禁用当前菜单组。同一个应用始终保留一套在用的菜单，没有其它启用组时回到内置组。
@@ -287,15 +259,12 @@ class CustomMenuGroupViewSet(MaintainerViewSet):
         )
 
         # 记录操作日志
-        log_operation(
+        _record_custom_menu_group_change(
             request,
             "create",
-            "system-manager",
             f"复制菜单: {instance.display_name} -> {new_display_name}",
-            target_type="custom_menu_group",
             target_id=new_instance.id,
             target_name=new_display_name,
-            outcome="success",
         )
 
         return JsonResponse(
