@@ -35,6 +35,10 @@
         "./src/app/monitor/navigation.ts",
         "./src/app/module-link/withoutMonitor.ts"
       ],
+      "@/app/*/capability": [
+        "./src/app/*/capability.ts",
+        "./src/context/appCapabilities/unavailable.ts"
+      ],
       "@/*": [
         "./src/*"
       ],
