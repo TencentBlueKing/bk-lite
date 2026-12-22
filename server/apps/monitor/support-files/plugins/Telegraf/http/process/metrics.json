@@ -41,11 +41,67 @@
     "process_port_alive",
     "process_num_threads"
   ],
+  "display_fields": [
+    {
+      "name": "进程存活",
+      "sort_order": 0,
+      "metrics": [
+        {"plugin": "Process Remote", "metric": "process_alive"},
+        {"plugin": "Process WMI", "metric": "process_alive"},
+        {"plugin": "Process", "metric": "process_alive"}
+      ]
+    },
+    {
+      "name": "CPU使用率",
+      "sort_order": 1,
+      "metrics": [
+        {"plugin": "Process Remote", "metric": "process_cpu_usage"},
+        {"plugin": "Process WMI", "metric": "process_cpu_usage"},
+        {"plugin": "Process", "metric": "process_cpu_usage"}
+      ]
+    },
+    {
+      "name": "应用内存使用率",
+      "sort_order": 2,
+      "metrics": [
+        {"plugin": "Process Remote", "metric": "process_mem_usage"},
+        {"plugin": "Process WMI", "metric": "process_mem_usage"},
+        {"plugin": "Process", "metric": "process_mem_usage"}
+      ]
+    },
+    {
+      "name": "端口存活",
+      "sort_order": 3,
+      "metrics": [
+        {"plugin": "Process Remote", "metric": "process_port_alive"},
+        {"plugin": "Process WMI", "metric": "process_port_alive"},
+        {"plugin": "Process", "metric": "process_port_alive"}
+      ]
+    },
+    {
+      "name": "线程数",
+      "sort_order": 4,
+      "metrics": [
+        {"plugin": "Process Remote", "metric": "process_num_threads"},
+        {"plugin": "Process WMI", "metric": "process_num_threads"},
+        {"plugin": "Process", "metric": "process_num_threads"}
+      ]
+    },
+    {
+      "name": "匹配进程数",
+      "sort_order": 5,
+      "metrics": [
+        {"plugin": "Process Remote", "metric": "process_matched_count"},
+        {"plugin": "Process WMI", "metric": "process_matched_count"},
+        {"plugin": "Process", "metric": "process_matched_count"}
+      ]
+    }
+  ],
   "metrics": [
     {
       "metric_group": "Resource",
       "name": "process_cpu_usage",
-      "query": "sum(procstat_cpu_usage_value{instance_type=\"process\", __$labels__}) by (instance_id, process_name)",
+      "query": "sum(procstat_cpu_usage_value{instance_type=\"process\", config_type=\"process\", __$labels__}) by (instance_id, process_name)",
       "display_name": "Process CPU Usage",
       "data_type": "Number",
       "unit": "percent",
@@ -64,7 +120,7 @@
     {
       "metric_group": "Resource",
       "name": "process_mem_usage",
-      "query": "sum(procstat_memory_usage_value{instance_type=\"process\", __$labels__}) by (instance_id, process_name)",
+      "query": "sum(procstat_memory_usage_value{instance_type=\"process\", config_type=\"process\", __$labels__}) by (instance_id, process_name)",
       "display_name": "Process Memory Usage",
       "data_type": "Number",
       "unit": "percent",
@@ -83,7 +139,7 @@
     {
       "metric_group": "Resource",
       "name": "process_memory_rss",
-      "query": "sum(procstat_memory_rss_value{instance_type=\"process\", __$labels__}) by (instance_id, process_name)",
+      "query": "sum(procstat_memory_rss_value{instance_type=\"process\", config_type=\"process\", __$labels__}) by (instance_id, process_name)",
       "display_name": "Process Memory RSS",
       "data_type": "Number",
       "unit": "bytes",
@@ -102,7 +158,7 @@
     {
       "metric_group": "Resource",
       "name": "process_num_threads",
-      "query": "sum(procstat_num_threads_value{instance_type=\"process\", __$labels__}) by (instance_id, process_name)",
+      "query": "sum(procstat_num_threads_value{instance_type=\"process\", config_type=\"process\", __$labels__}) by (instance_id, process_name)",
       "display_name": "Process Thread Count",
       "data_type": "Number",
       "unit": "short",
@@ -121,7 +177,7 @@
     {
       "metric_group": "Resource",
       "name": "process_num_fds",
-      "query": "sum(procstat_num_fds_value{instance_type=\"process\", __$labels__}) by (instance_id, process_name)",
+      "query": "sum(procstat_num_fds_value{instance_type=\"process\", config_type=\"process\", __$labels__}) by (instance_id, process_name)",
       "display_name": "Process Open File Descriptors",
       "data_type": "Number",
       "unit": "short",
@@ -140,7 +196,7 @@
     {
       "metric_group": "Status",
       "name": "process_alive",
-      "query": "clamp_max(sum(procstat_lookup_pid_count_value{instance_type=\"process\", result=\"success\", __$labels__}) by (instance_id, process_name), 1)",
+      "query": "clamp_max(sum(procstat_lookup_pid_count_value{instance_type=\"process\", config_type=\"process\", result=\"success\", __$labels__}) by (instance_id, process_name), 1)",
       "display_name": "Process Alive",
       "data_type": "Enum",
       "unit": "[{\"name\":\"失活\",\"id\":0,\"color\":\"#ff4d4f\"},{\"name\":\"存活\",\"id\":1,\"color\":\"#1ac44a\"}]",
@@ -159,7 +215,7 @@
     {
       "metric_group": "Status",
       "name": "process_matched_count",
-      "query": "(sum(procstat_lookup_pid_count_value{instance_type=\"process\", collect_type=~\"host|http\", result=\"success\", __$labels__}) by (instance_id, process_name, pattern) unless on (instance_id, process_name) (max(tlast_over_time(procstat_lookup_result_code_value{instance_type=\"process\", collect_type=~\"host|http\", result=\"lookup_error\", __$labels__}[20m])) by (instance_id, process_name) > max(tlast_over_time(procstat_lookup_pid_count_value{instance_type=\"process\", collect_type=~\"host|http\", result=\"success\", __$labels__}[20m])) by (instance_id, process_name))) or on (instance_id, process_name) (max((procstat_lookup_result_code_value{instance_type=\"process\", collect_type=~\"host|http\", result=\"lookup_error\", __$labels__} >= bool 0) * -1) by (instance_id, process_name) unless on (instance_id, process_name) (max(tlast_over_time(procstat_lookup_pid_count_value{instance_type=\"process\", collect_type=~\"host|http\", result=\"success\", __$labels__}[20m])) by (instance_id, process_name) >= max(tlast_over_time(procstat_lookup_result_code_value{instance_type=\"process\", collect_type=~\"host|http\", result=\"lookup_error\", __$labels__}[20m])) by (instance_id, process_name)))",
+      "query": "(sum(procstat_lookup_pid_count_value{instance_type=\"process\", collect_type=\"http\", config_type=\"process\", result=\"success\", __$labels__}) by (instance_id, process_name, pattern) unless on (instance_id, process_name) (max(tlast_over_time(procstat_lookup_result_code_value{instance_type=\"process\", collect_type=\"http\", config_type=\"process\", result=\"lookup_error\", __$labels__}[20m])) by (instance_id, process_name) > max(tlast_over_time(procstat_lookup_pid_count_value{instance_type=\"process\", collect_type=\"http\", config_type=\"process\", result=\"success\", __$labels__}[20m])) by (instance_id, process_name))) or on (instance_id, process_name) (max((procstat_lookup_result_code_value{instance_type=\"process\", collect_type=\"http\", config_type=\"process\", result=\"lookup_error\", __$labels__} >= bool 0) * -1) by (instance_id, process_name) unless on (instance_id, process_name) (max(tlast_over_time(procstat_lookup_pid_count_value{instance_type=\"process\", collect_type=\"http\", config_type=\"process\", result=\"success\", __$labels__}[20m])) by (instance_id, process_name) >= max(tlast_over_time(procstat_lookup_result_code_value{instance_type=\"process\", collect_type=\"http\", config_type=\"process\", result=\"lookup_error\", __$labels__}[20m])) by (instance_id, process_name)))",
       "display_name": "Matched Process Count",
       "data_type": "Enum",
       "unit": "[{\"name\":\"查找失败\",\"id\":-1,\"color\":\"#8c8c8c\"}]",
@@ -182,7 +238,7 @@
     {
       "metric_group": "Status",
       "name": "process_port_alive",
-      "query": "((floor(((avg(clamp_max(net_response_result_code_value{instance_type=\"process\", __$labels__}, 1) == bool 0) by (instance_id, process_name)) or process_port_alive{instance_type=\"process\", __$labels__})) + ceil(((avg(clamp_max(net_response_result_code_value{instance_type=\"process\", __$labels__}, 1) == bool 0) by (instance_id, process_name)) or process_port_alive{instance_type=\"process\", __$labels__}))) / 2)",
+      "query": "((floor(((avg(clamp_max(net_response_result_code_value{instance_type=\"process\", collect_type=\"http\", __$labels__}, 1) == bool 0) by (instance_id, process_name)) or process_port_alive{instance_type=\"process\", __$labels__})) + ceil(((avg(clamp_max(net_response_result_code_value{instance_type=\"process\", collect_type=\"http\", __$labels__}, 1) == bool 0) by (instance_id, process_name)) or process_port_alive{instance_type=\"process\", __$labels__}))) / 2)",
       "display_name": "Port Liveness",
       "data_type": "Enum",
       "unit": "[{\"name\":\"失活\",\"id\":0,\"color\":\"#ff4d4f\"},{\"name\":\"部分失活\",\"id\":0.5,\"color\":\"#faad14\"},{\"name\":\"存活\",\"id\":1,\"color\":\"#1ac44a\"}]",

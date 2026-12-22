@@ -47,7 +47,7 @@ export const PROCESS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       description: '已配置端口的存活状态：1=全部存活，0=全部失活，0.5=部分失活；无系列表示未采集端口。',
       unit: 'none',
       query:
-        '((floor(((avg(clamp_max((net_response_result_code{instance_type="process", __$labels__} or net_response_result_code_value{instance_type="process", __$labels__}), 1) == bool 0) by (instance_id, process_name)) or process_port_alive{instance_type="process", __$labels__})) + ceil(((avg(clamp_max((net_response_result_code{instance_type="process", __$labels__} or net_response_result_code_value{instance_type="process", __$labels__}), 1) == bool 0) by (instance_id, process_name)) or process_port_alive{instance_type="process", __$labels__}))) / 2)',
+        '((floor((((avg(clamp_max(net_response_result_code_value{instance_type="process", collect_type="http", __$labels__}, 1) == bool 0) by (instance_id, process_name)) or (avg(clamp_max(net_response_result_code{instance_type="process", collect_type="host", __$labels__}, 1) == bool 0) by (instance_id, process_name))) or process_port_alive{instance_type="process", __$labels__})) + ceil((((avg(clamp_max(net_response_result_code_value{instance_type="process", collect_type="http", __$labels__}, 1) == bool 0) by (instance_id, process_name)) or (avg(clamp_max(net_response_result_code{instance_type="process", collect_type="host", __$labels__}, 1) == bool 0) by (instance_id, process_name))) or process_port_alive{instance_type="process", __$labels__}))) / 2)',
       color: PROCESS_PALETTE.amber
     },
     {
@@ -56,7 +56,7 @@ export const PROCESS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       description: '匹配进程的 CPU 使用率合计（按 process_name 聚合）。',
       unit: 'percent',
       query:
-        '(sum(procstat_cpu_usage_value{instance_type="process", __$labels__}) by (instance_id, process_name)) or (sum(procstat_cpu_usage{instance_type="process", __$labels__}) by (instance_id, process_name))',
+        '(sum(procstat_cpu_usage_value{instance_type="process", config_type="process", __$labels__}) by (instance_id, process_name)) or (sum(procstat_cpu_usage_value{instance_type="process", config_type="windows_wmi", __$labels__}) by (instance_id, process_name)) or (sum(procstat_cpu_usage{instance_type="process", __$labels__}) by (instance_id, process_name))',
       color: PROCESS_PALETTE.blue
     },
     {
@@ -65,7 +65,7 @@ export const PROCESS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       description: '匹配进程相对系统内存的使用率合计（按 process_name 聚合）。',
       unit: 'percent',
       query:
-        '(sum(procstat_memory_usage_value{instance_type="process", __$labels__}) by (instance_id, process_name)) or (sum(procstat_memory_usage{instance_type="process", __$labels__}) by (instance_id, process_name))',
+        '(sum(procstat_memory_usage_value{instance_type="process", config_type="process", __$labels__}) by (instance_id, process_name)) or (sum(procstat_memory_usage_value{instance_type="process", config_type="windows_wmi", __$labels__}) by (instance_id, process_name)) or (sum(procstat_memory_usage{instance_type="process", __$labels__}) by (instance_id, process_name))',
       color: PROCESS_PALETTE.emerald
     },
     {
@@ -74,7 +74,7 @@ export const PROCESS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       description: '匹配进程常驻集大小合计（字节）。',
       unit: 'bytes',
       query:
-        '(sum(procstat_memory_rss_value{instance_type="process", __$labels__}) by (instance_id, process_name)) or (sum(procstat_memory_rss{instance_type="process", __$labels__}) by (instance_id, process_name))',
+        '(sum(procstat_memory_rss_value{instance_type="process", config_type="process", __$labels__}) by (instance_id, process_name)) or (sum(procstat_memory_rss_value{instance_type="process", config_type="windows_wmi", __$labels__}) by (instance_id, process_name)) or (sum(procstat_memory_rss{instance_type="process", __$labels__}) by (instance_id, process_name))',
       color: PROCESS_PALETTE.cyan
     },
     {
@@ -83,7 +83,7 @@ export const PROCESS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       description: '匹配进程的线程数合计。',
       unit: 'counts',
       query:
-        '(sum(procstat_num_threads_value{instance_type="process", __$labels__}) by (instance_id, process_name)) or (sum(procstat_num_threads{instance_type="process", __$labels__}) by (instance_id, process_name))',
+        '(sum(procstat_num_threads_value{instance_type="process", config_type="process", __$labels__}) by (instance_id, process_name)) or (sum(procstat_num_threads_value{instance_type="process", config_type="windows_wmi", __$labels__}) by (instance_id, process_name)) or (sum(procstat_num_threads{instance_type="process", __$labels__}) by (instance_id, process_name))',
       color: PROCESS_PALETTE.indigo
     },
     {
@@ -92,7 +92,7 @@ export const PROCESS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       description: '匹配进程打开的文件描述符数量合计；可能需要提升权限才能采集。',
       unit: 'counts',
       query:
-        '(sum(procstat_num_fds_value{instance_type="process", __$labels__}) by (instance_id, process_name)) or (sum(procstat_num_fds{instance_type="process", __$labels__}) by (instance_id, process_name))',
+        '(sum(procstat_num_fds_value{instance_type="process", config_type="process", __$labels__}) by (instance_id, process_name)) or (sum(procstat_num_fds_value{instance_type="process", config_type="windows_wmi", __$labels__}) by (instance_id, process_name)) or (sum(procstat_num_fds{instance_type="process", __$labels__}) by (instance_id, process_name))',
       color: PROCESS_PALETTE.orange
     }
   ],

@@ -248,31 +248,31 @@ export const HOST_PROCESS_ENTITY_QUERIES: HostEntityMetricQuery[] = [
     key: 'process_cpu_usage',
     unit: 'percent',
     labelKeys: ['process_name', 'pattern'],
-    query: '(sum(procstat_cpu_usage_value{instance_type="process", __$labels__}) by (instance_id, process_name, pattern)) or (sum(procstat_cpu_usage{instance_type="process", __$labels__}) by (instance_id, process_name, pattern))'
+    query: '(sum(procstat_cpu_usage_value{instance_type="process", config_type="process", __$labels__}) by (instance_id, process_name, pattern)) or (sum(procstat_cpu_usage_value{instance_type="process", config_type="windows_wmi", __$labels__}) by (instance_id, process_name, pattern)) or (sum(procstat_cpu_usage{instance_type="process", __$labels__}) by (instance_id, process_name, pattern))'
   },
   {
     key: 'process_mem_usage',
     unit: 'percent',
     labelKeys: ['process_name', 'pattern'],
-    query: '(sum(procstat_memory_usage_value{instance_type="process", __$labels__}) by (instance_id, process_name, pattern)) or (sum(procstat_memory_usage{instance_type="process", __$labels__}) by (instance_id, process_name, pattern))'
+    query: '(sum(procstat_memory_usage_value{instance_type="process", config_type="process", __$labels__}) by (instance_id, process_name, pattern)) or (sum(procstat_memory_usage_value{instance_type="process", config_type="windows_wmi", __$labels__}) by (instance_id, process_name, pattern)) or (sum(procstat_memory_usage{instance_type="process", __$labels__}) by (instance_id, process_name, pattern))'
   },
   {
     key: 'process_memory_rss',
     unit: 'bytes',
     labelKeys: ['process_name', 'pattern'],
-    query: '(sum(procstat_memory_rss_value{instance_type="process", __$labels__}) by (instance_id, process_name, pattern)) or (sum(procstat_memory_rss{instance_type="process", __$labels__}) by (instance_id, process_name, pattern))'
+    query: '(sum(procstat_memory_rss_value{instance_type="process", config_type="process", __$labels__}) by (instance_id, process_name, pattern)) or (sum(procstat_memory_rss_value{instance_type="process", config_type="windows_wmi", __$labels__}) by (instance_id, process_name, pattern)) or (sum(procstat_memory_rss{instance_type="process", __$labels__}) by (instance_id, process_name, pattern))'
   },
   {
     key: 'process_num_threads',
     unit: 'counts',
     labelKeys: ['process_name', 'pattern'],
-    query: '(sum(procstat_num_threads_value{instance_type="process", __$labels__}) by (instance_id, process_name, pattern)) or (sum(procstat_num_threads{instance_type="process", __$labels__}) by (instance_id, process_name, pattern))'
+    query: '(sum(procstat_num_threads_value{instance_type="process", config_type="process", __$labels__}) by (instance_id, process_name, pattern)) or (sum(procstat_num_threads_value{instance_type="process", config_type="windows_wmi", __$labels__}) by (instance_id, process_name, pattern)) or (sum(procstat_num_threads{instance_type="process", __$labels__}) by (instance_id, process_name, pattern))'
   },
   {
     key: 'process_num_fds',
     unit: 'counts',
     labelKeys: ['process_name', 'pattern'],
-    query: '(sum(procstat_num_fds_value{instance_type="process", __$labels__}) by (instance_id, process_name, pattern)) or (sum(procstat_num_fds{instance_type="process", __$labels__}) by (instance_id, process_name, pattern))'
+    query: '(sum(procstat_num_fds_value{instance_type="process", config_type="process", __$labels__}) by (instance_id, process_name, pattern)) or (sum(procstat_num_fds_value{instance_type="process", config_type="windows_wmi", __$labels__}) by (instance_id, process_name, pattern)) or (sum(procstat_num_fds{instance_type="process", __$labels__}) by (instance_id, process_name, pattern))'
   },
   {
     key: 'process_alive',

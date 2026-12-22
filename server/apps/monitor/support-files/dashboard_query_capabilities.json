@@ -284,6 +284,13 @@
       "template": "last_over_time(redis_instantaneous_ops_per_sec{__$labels__}[5m])"
     },
     {
+      "id": "dashboard:v1:0773389c",
+      "object_names": [
+        "Process"
+      ],
+      "template": "(sum(procstat_memory_rss_value{instance_type=\"process\", config_type=\"process\", __$labels__}) by (instance_id, process_name)) or (sum(procstat_memory_rss_value{instance_type=\"process\", config_type=\"windows_wmi\", __$labels__}) by (instance_id, process_name)) or (sum(procstat_memory_rss{instance_type=\"process\", __$labels__}) by (instance_id, process_name))"
+    },
+    {
       "id": "dashboard:v1:077cf7a3",
       "object_names": [
         "Ping"
@@ -1066,6 +1073,13 @@
       "template": "count({instance_type='loadbalance', __$labels__}) by (instance_id)"
     },
     {
+      "id": "dashboard:v1:1ee124e1",
+      "object_names": [
+        "Process"
+      ],
+      "template": "(sum(procstat_memory_usage_value{instance_type=\"process\", config_type=\"process\", __$labels__}) by (instance_id, process_name)) or (sum(procstat_memory_usage_value{instance_type=\"process\", config_type=\"windows_wmi\", __$labels__}) by (instance_id, process_name)) or (sum(procstat_memory_usage{instance_type=\"process\", __$labels__}) by (instance_id, process_name))"
+    },
+    {
       "id": "dashboard:v1:1ee5774a",
       "object_names": [
         "Etcd"
@@ -1270,13 +1284,6 @@
         "K3SNode"
       ],
       "template": "max by (instance_id, node, device) (disk_inodes_used_percent{instance_type=\"k3s\", __$labels__})"
-    },
-    {
-      "id": "dashboard:v1:25dd34d0",
-      "object_names": [
-        "Process"
-      ],
-      "template": "(sum(procstat_memory_rss_value{instance_type=\"process\", __$labels__}) by (instance_id, process_name)) or (sum(procstat_memory_rss{instance_type=\"process\", __$labels__}) by (instance_id, process_name))"
     },
     {
       "id": "dashboard:v1:25ec8096",
@@ -1494,6 +1501,13 @@
         "Postgres"
       ],
       "template": "max by (instance_id, datname, queryid, query_text) (postgresql_statement_calls_total{__$labels__}) and on (instance_id, datname, queryid) topk(20, max by (instance_id, datname, queryid) (postgresql_statement_total_time_seconds{__$labels__}))"
+    },
+    {
+      "id": "dashboard:v1:2da1a742",
+      "object_names": [
+        "Host"
+      ],
+      "template": "(sum(procstat_cpu_usage_value{instance_type=\"process\", config_type=\"process\", __$labels__}) by (instance_id, process_name, pattern)) or (sum(procstat_cpu_usage_value{instance_type=\"process\", config_type=\"windows_wmi\", __$labels__}) by (instance_id, process_name, pattern)) or (sum(procstat_cpu_usage{instance_type=\"process\", __$labels__}) by (instance_id, process_name, pattern))"
     },
     {
       "id": "dashboard:v1:2de6fb29",
@@ -1776,13 +1790,6 @@
       "template": "zookeeper_znode_count{__$labels__}"
     },
     {
-      "id": "dashboard:v1:359c6050",
-      "object_names": [
-        "Host"
-      ],
-      "template": "(sum(procstat_memory_usage_value{instance_type=\"process\", __$labels__}) by (instance_id, process_name, pattern)) or (sum(procstat_memory_usage{instance_type=\"process\", __$labels__}) by (instance_id, process_name, pattern))"
-    },
-    {
       "id": "dashboard:v1:35f32720",
       "object_names": [
         "IIS"
@@ -2023,13 +2030,6 @@
         "Zookeeper"
       ],
       "template": "zookeeper_num_alive_connections{__$labels__}"
-    },
-    {
-      "id": "dashboard:v1:3c017f54",
-      "object_names": [
-        "Process"
-      ],
-      "template": "((floor(((avg(clamp_max((net_response_result_code{instance_type=\"process\", __$labels__} or net_response_result_code_value{instance_type=\"process\", __$labels__}), 1) == bool 0) by (instance_id, process_name)) or process_port_alive{instance_type=\"process\", __$labels__})) + ceil(((avg(clamp_max((net_response_result_code{instance_type=\"process\", __$labels__} or net_response_result_code_value{instance_type=\"process\", __$labels__}), 1) == bool 0) by (instance_id, process_name)) or process_port_alive{instance_type=\"process\", __$labels__}))) / 2)"
     },
     {
       "id": "dashboard:v1:3c7b682f",
@@ -2293,13 +2293,6 @@
       "template": "sum(prometheus_remote_write_kube_node_status_allocatable{instance_type=\"k8s\",resource=\"cpu\", __$labels__})"
     },
     {
-      "id": "dashboard:v1:44fbaca4",
-      "object_names": [
-        "Host"
-      ],
-      "template": "(sum(procstat_num_threads_value{instance_type=\"process\", __$labels__}) by (instance_id, process_name, pattern)) or (sum(procstat_num_threads{instance_type=\"process\", __$labels__}) by (instance_id, process_name, pattern))"
-    },
-    {
       "id": "dashboard:v1:45252c58",
       "object_names": [
         "Loadbalance",
@@ -2547,13 +2540,6 @@
       "template": "rate(mysql_threads_created{__$labels__}[__$window__])"
     },
     {
-      "id": "dashboard:v1:4c228da8",
-      "object_names": [
-        "Host"
-      ],
-      "template": "(sum(procstat_memory_rss_value{instance_type=\"process\", __$labels__}) by (instance_id, process_name, pattern)) or (sum(procstat_memory_rss{instance_type=\"process\", __$labels__}) by (instance_id, process_name, pattern))"
-    },
-    {
       "id": "dashboard:v1:4c6c3c5d",
       "object_names": [
         "Nginx"
@@ -2617,6 +2603,13 @@
         "MSSQL"
       ],
       "template": "rate(sqlserver_requests_wait_time_ms{__$labels__}[__$window__])"
+    },
+    {
+      "id": "dashboard:v1:4df7dd4d",
+      "object_names": [
+        "Host"
+      ],
+      "template": "(sum(procstat_memory_usage_value{instance_type=\"process\", config_type=\"process\", __$labels__}) by (instance_id, process_name, pattern)) or (sum(procstat_memory_usage_value{instance_type=\"process\", config_type=\"windows_wmi\", __$labels__}) by (instance_id, process_name, pattern)) or (sum(procstat_memory_usage{instance_type=\"process\", __$labels__}) by (instance_id, process_name, pattern))"
     },
     {
       "id": "dashboard:v1:4df93ce2",
@@ -3221,13 +3214,6 @@
       "template": "rate(sqlserver_performance_value{counter=\"Number of Deadlocks/sec\", __$labels__}[__$window__])"
     },
     {
-      "id": "dashboard:v1:60a5ea74",
-      "object_names": [
-        "Process"
-      ],
-      "template": "(sum(procstat_num_fds_value{instance_type=\"process\", __$labels__}) by (instance_id, process_name)) or (sum(procstat_num_fds{instance_type=\"process\", __$labels__}) by (instance_id, process_name))"
-    },
-    {
       "id": "dashboard:v1:60a92002",
       "object_names": [
         "Nginx"
@@ -3240,6 +3226,20 @@
         "Cluster"
       ],
       "template": "topk(10, sum by (pod) (prometheus_remote_write_container_memory_working_set_bytes{instance_type=\"k8s\",__$labels__}))"
+    },
+    {
+      "id": "dashboard:v1:60e24b88",
+      "object_names": [
+        "Host"
+      ],
+      "template": "(sum(procstat_num_fds_value{instance_type=\"process\", config_type=\"process\", __$labels__}) by (instance_id, process_name, pattern)) or (sum(procstat_num_fds_value{instance_type=\"process\", config_type=\"windows_wmi\", __$labels__}) by (instance_id, process_name, pattern)) or (sum(procstat_num_fds{instance_type=\"process\", __$labels__}) by (instance_id, process_name, pattern))"
+    },
+    {
+      "id": "dashboard:v1:618a32b2",
+      "object_names": [
+        "Process"
+      ],
+      "template": "(sum(procstat_num_threads_value{instance_type=\"process\", config_type=\"process\", __$labels__}) by (instance_id, process_name)) or (sum(procstat_num_threads_value{instance_type=\"process\", config_type=\"windows_wmi\", __$labels__}) by (instance_id, process_name)) or (sum(procstat_num_threads{instance_type=\"process\", __$labels__}) by (instance_id, process_name))"
     },
     {
       "id": "dashboard:v1:619aab06",
@@ -4214,11 +4214,11 @@
       "template": "mem_shared{instance_type=\"os\", __$labels__} or mem_shared_gauge{instance_type=\"os\", __$labels__}"
     },
     {
-      "id": "dashboard:v1:8366b384",
+      "id": "dashboard:v1:837837c2",
       "object_names": [
         "Host"
       ],
-      "template": "(sum(procstat_num_fds_value{instance_type=\"process\", __$labels__}) by (instance_id, process_name, pattern)) or (sum(procstat_num_fds{instance_type=\"process\", __$labels__}) by (instance_id, process_name, pattern))"
+      "template": "(sum(procstat_num_threads_value{instance_type=\"process\", config_type=\"process\", __$labels__}) by (instance_id, process_name, pattern)) or (sum(procstat_num_threads_value{instance_type=\"process\", config_type=\"windows_wmi\", __$labels__}) by (instance_id, process_name, pattern)) or (sum(procstat_num_threads{instance_type=\"process\", __$labels__}) by (instance_id, process_name, pattern))"
     },
     {
       "id": "dashboard:v1:839d52b6",
@@ -4233,6 +4233,13 @@
         "K3SCluster"
       ],
       "template": "count(prometheus_remote_write_kube_daemonset_status_number_unavailable{instance_type=\"k3s\",__$labels__} > 0)"
+    },
+    {
+      "id": "dashboard:v1:83cd9c88",
+      "object_names": [
+        "Process"
+      ],
+      "template": "((floor((((avg(clamp_max(net_response_result_code_value{instance_type=\"process\", collect_type=\"http\", __$labels__}, 1) == bool 0) by (instance_id, process_name)) or (avg(clamp_max(net_response_result_code{instance_type=\"process\", collect_type=\"host\", __$labels__}, 1) == bool 0) by (instance_id, process_name))) or process_port_alive{instance_type=\"process\", __$labels__})) + ceil((((avg(clamp_max(net_response_result_code_value{instance_type=\"process\", collect_type=\"http\", __$labels__}, 1) == bool 0) by (instance_id, process_name)) or (avg(clamp_max(net_response_result_code{instance_type=\"process\", collect_type=\"host\", __$labels__}, 1) == bool 0) by (instance_id, process_name))) or process_port_alive{instance_type=\"process\", __$labels__}))) / 2)"
     },
     {
       "id": "dashboard:v1:83e89d25",
@@ -4263,13 +4270,6 @@
       "template": "rate(activemq_topics_enqueue_count{__$labels__}[__$window__]) - rate(activemq_topics_dequeue_count{__$labels__}[__$window__])"
     },
     {
-      "id": "dashboard:v1:844a90b8",
-      "object_names": [
-        "Process"
-      ],
-      "template": "(sum(procstat_cpu_usage_value{instance_type=\"process\", __$labels__}) by (instance_id, process_name)) or (sum(procstat_cpu_usage{instance_type=\"process\", __$labels__}) by (instance_id, process_name))"
-    },
-    {
       "id": "dashboard:v1:85357c7e",
       "object_names": [
         "Docker"
@@ -4282,6 +4282,13 @@
         "Docker"
       ],
       "template": "sum(rate(docker_container_net_tx_bytes{__$labels__}[__$window__])) by (instance_id)"
+    },
+    {
+      "id": "dashboard:v1:85906e80",
+      "object_names": [
+        "Host"
+      ],
+      "template": "(sum(procstat_memory_rss_value{instance_type=\"process\", config_type=\"process\", __$labels__}) by (instance_id, process_name, pattern)) or (sum(procstat_memory_rss_value{instance_type=\"process\", config_type=\"windows_wmi\", __$labels__}) by (instance_id, process_name, pattern)) or (sum(procstat_memory_rss{instance_type=\"process\", __$labels__}) by (instance_id, process_name, pattern))"
     },
     {
       "id": "dashboard:v1:859fca8c",
@@ -4447,18 +4454,18 @@
       "template": "histogram_quantile(0.90, sum by (instance_id, le) (label_replace(rate({__name__=~\"sglang:e2e_request_latency_seconds_[0-9.]+\", __$labels__}[5m]) keep_metric_names, \"le\", \"$1\", \"__name__\", \"sglang:e2e_request_latency_seconds_(.+)\") or label_replace(rate({__name__=\"sglang:e2e_request_latency_seconds_+Inf\", __$labels__}[5m]) keep_metric_names, \"le\", \"+Inf\", \"__name__\", \".*\")))"
     },
     {
+      "id": "dashboard:v1:89b03602",
+      "object_names": [
+        "Process"
+      ],
+      "template": "(sum(procstat_cpu_usage_value{instance_type=\"process\", config_type=\"process\", __$labels__}) by (instance_id, process_name)) or (sum(procstat_cpu_usage_value{instance_type=\"process\", config_type=\"windows_wmi\", __$labels__}) by (instance_id, process_name)) or (sum(procstat_cpu_usage{instance_type=\"process\", __$labels__}) by (instance_id, process_name))"
+    },
+    {
       "id": "dashboard:v1:89e2d8b9",
       "object_names": [
         "LlamaServer"
       ],
       "template": "sum(llamacpp:tokens_predicted_total_counter{__$labels__})"
-    },
-    {
-      "id": "dashboard:v1:8a40286a",
-      "object_names": [
-        "Process"
-      ],
-      "template": "(sum(procstat_memory_usage_value{instance_type=\"process\", __$labels__}) by (instance_id, process_name)) or (sum(procstat_memory_usage{instance_type=\"process\", __$labels__}) by (instance_id, process_name))"
     },
     {
       "id": "dashboard:v1:8a6739f8",
@@ -4634,13 +4641,6 @@
         "Router"
       ],
       "template": "topk(10, avg_over_time((sum(netflow_in_bytes{instance_type='router', collect_type='netflow', __$labels__} * label_value(netflow_in_bytes{instance_type='router', collect_type='netflow', __$labels__}, \"effective_sampling_rate\")) by (instance_id, protocol))[__$window__]))"
-    },
-    {
-      "id": "dashboard:v1:90be5934",
-      "object_names": [
-        "Host"
-      ],
-      "template": "(sum(procstat_cpu_usage_value{instance_type=\"process\", __$labels__}) by (instance_id, process_name, pattern)) or (sum(procstat_cpu_usage{instance_type=\"process\", __$labels__}) by (instance_id, process_name, pattern))"
     },
     {
       "id": "dashboard:v1:912f3ab2",
@@ -5701,6 +5701,13 @@
         "Minio"
       ],
       "template": "sum by (instance_id) (minio_api_requests_waiting_total_gauge{__$labels__}) or sum by (instance_id) (minio_s3_requests_waiting_total_gauge{__$labels__})"
+    },
+    {
+      "id": "dashboard:v1:b55b38f0",
+      "object_names": [
+        "Process"
+      ],
+      "template": "(sum(procstat_num_fds_value{instance_type=\"process\", config_type=\"process\", __$labels__}) by (instance_id, process_name)) or (sum(procstat_num_fds_value{instance_type=\"process\", config_type=\"windows_wmi\", __$labels__}) by (instance_id, process_name)) or (sum(procstat_num_fds{instance_type=\"process\", __$labels__}) by (instance_id, process_name))"
     },
     {
       "id": "dashboard:v1:b572dc14",
@@ -7139,13 +7146,6 @@
         "Host"
       ],
       "template": "disk_read_latency{instance_type=\"os\", __$labels__} or disk_read_latency_gauge{instance_type=\"os\", __$labels__} or disk_read_latency_gauge_value{instance_type=\"os\", config_type=\"windows_wmi\", __$labels__} or label_replace(win_logicaldisk_read_latency_ms{instance_type=\"os\", instance=~\"[A-Z]:\", __$labels__}, \"name\", \"$1\", \"instance\", \"(.*)\") or ((rate(diskio_read_time{instance_type=\"os\", __$labels__}[__$window__]) / rate(diskio_reads{instance_type=\"os\", __$labels__}[__$window__])) unless on(instance_id, name) label_replace(win_logicaldisk_read_latency_ms{instance_type=\"os\", instance=~\"[A-Z]:\", __$labels__}, \"name\", \"$1\", \"instance\", \"(.*)\")) or (rate(diskio_read_time_ms_gauge{instance_type=\"os\", __$labels__}[__$window__]) / rate(diskio_reads_total_gauge{instance_type=\"os\", __$labels__}[__$window__]))"
-    },
-    {
-      "id": "dashboard:v1:e1bc6788",
-      "object_names": [
-        "Process"
-      ],
-      "template": "(sum(procstat_num_threads_value{instance_type=\"process\", __$labels__}) by (instance_id, process_name)) or (sum(procstat_num_threads{instance_type=\"process\", __$labels__}) by (instance_id, process_name))"
     },
     {
       "id": "dashboard:v1:e1ec97a8",
