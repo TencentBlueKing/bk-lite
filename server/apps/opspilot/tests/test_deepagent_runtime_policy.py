@@ -1,6 +1,7 @@
 import io
 import json
 import logging
+import sys
 import traceback
 from contextlib import contextmanager
 from types import SimpleNamespace
@@ -1957,6 +1958,35 @@ def test_compact_analyze_deployment_keeps_parseable_issues_detail_under_budget()
     assert compact.get("_deployments_full_omitted") is True
     assert "不要因 workloads 列表缩短而重跑" in compact["_next_step_hint"]
     assert len(out[0].content) <= 1500
+
+
+def test_normalize_without_dashboard_tools_does_not_require_operation_analysis(monkeypatch):
+    monkeypatch.setitem(sys.modules, "apps.operation_analysis.services.dashboard_proposal_service", None)
+    plan = ToolExecutionPlanner(None)._normalize(
+        {"steps": [{"objective": "读取时间", "tools": ["current_time", "search_data_sources"]}]},
+        [_tool("current_time")],
+        user_message="现在几点",
+    )
+    assert [step.tools for step in plan.steps] == [["current_time"]]
+
+
+def test_colocate_predict_keeps_lookup_source_and_mixed_steps():
+    from apps.opspilot.metis.llm.agent.tool_execution_planner import ToolExecutionPlan, ToolExecutionStep, colocate_mlops_predict_with_monitor_query
+
+    query, predict = "monitor_query_metric_data", "mlops_predict_timeseries"
+    plan = ToolExecutionPlan(
+        steps=[
+            ToolExecutionStep(objective="准备", tools=[predict, "current_time"]),
+            ToolExecutionStep(objective="查趋势", tools=[query], needs_lookup_result=True, lookup_source="主机"),
+            ToolExecutionStep(objective="预测", tools=[predict]),
+            ToolExecutionStep(objective="报告", tools=["generate_attachment_file", predict]),
+        ],
+    )
+    fixed = colocate_mlops_predict_with_monitor_query(plan, {query, predict})
+    assert [step.tools for step in fixed.steps] == [["current_time"], [query, predict], ["generate_attachment_file"]]
+    assert fixed.steps[1].needs_lookup_result and fixed.steps[1].lookup_source == "主机"
+    assert plan.steps[1].tools == [query]
+    assert colocate_mlops_predict_with_monitor_query(fixed, {query, predict}) is fixed
 
 
 def test_colocate_mlops_predict_with_monitor_query():

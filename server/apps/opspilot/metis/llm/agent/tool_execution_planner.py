@@ -892,6 +892,20 @@ def compact_planned_execution_messages(
     return compacted
 
 
+def _with_tools(step: ToolExecutionStep, tools: list[str]) -> ToolExecutionStep:
+    return step if tools == step.tools else step.model_copy(update={"tools": tools})
+
+
+def _without_tools(steps: Sequence[ToolExecutionStep], excluded: set[str] | frozenset[str]) -> list[ToolExecutionStep]:
+    """移除禁用工具和空步骤，保留其余步骤的顺序、目标与查询来源。"""
+    kept = []
+    for step in steps:
+        tools = [name for name in step.tools if name not in excluded]
+        if tools:
+            kept.append(_with_tools(step, tools))
+    return kept
+
+
 def enforce_k8s_namespace_lookup_first(
     plan: ToolExecutionPlan,
     available_names: set[str],
@@ -905,33 +919,20 @@ def enforce_k8s_namespace_lookup_first(
     if _K8S_NAMESPACE_RESOLVE_TOOL not in available_names:
         return plan
 
-    anchor_idx: int | None = None
-    for index, step in enumerate(plan.steps):
-        if _K8S_NAMESPACE_RESOLVE_TOOL in step.tools or any(tool in _K8S_NAMESPACE_REQUIRED_TOOLS for tool in step.tools):
-            anchor_idx = index
-            break
-
+    anchor_tools = _K8S_NAMESPACE_REQUIRED_TOOLS | {_K8S_NAMESPACE_RESOLVE_TOOL}
+    anchor = next((i for i, step in enumerate(plan.steps) if not anchor_tools.isdisjoint(step.tools)), None)
+    first_required_idx: int | None = None
     cleaned: list[ToolExecutionStep] = []
     for index, step in enumerate(plan.steps):
-        tools = list(step.tools)
-        if _K8S_NAMESPACE_RESOLVE_TOOL in tools:
+        tools = step.tools
+        if _K8S_NAMESPACE_RESOLVE_TOOL in tools or (anchor is not None and index < anchor):
             tools = [tool for tool in tools if tool not in _K8S_NAMESPACE_SCAN_TOOLS]
-        elif anchor_idx is not None and index < anchor_idx:
-            tools = [tool for tool in tools if tool not in _K8S_NAMESPACE_SCAN_TOOLS]
-        if not tools:
-            continue
-        if tools != list(step.tools):
-            cleaned.append(step.model_copy(update={"tools": tools}))
-        else:
-            cleaned.append(step)
+        elif index == anchor:
+            # 前置扫描可能整步被删，插入位置按保留的步骤计数。
+            first_required_idx = len(cleaned)
+        if tools:
+            cleaned.append(_with_tools(step, tools))
 
-    first_required_idx: int | None = None
-    for index, step in enumerate(cleaned):
-        if _K8S_NAMESPACE_RESOLVE_TOOL in step.tools:
-            return ToolExecutionPlan(goal=plan.goal, steps=cleaned)
-        if any(tool in _K8S_NAMESPACE_REQUIRED_TOOLS for tool in step.tools):
-            first_required_idx = index
-            break
     if first_required_idx is None:
         return ToolExecutionPlan(goal=plan.goal, steps=cleaned)
 
@@ -963,32 +964,6 @@ _DASHBOARD_PREPARE_TOOL = "prepare_dashboard_proposal"
 _DASHBOARD_PREPARE_OBJECTIVE = "只改用户这句话点名的配置，调用 prepare_dashboard_proposal。" "点名的宽度写 w，高度写 h，分组写 groupId，其余配置写进对应字段。" "没点名的图表配置、位置、宽高和分组都不要写。"
 
 
-def _without_dashboard_choice(plan: ToolExecutionPlan) -> list[ToolExecutionStep]:
-    steps: list[ToolExecutionStep] = []
-    for step in plan.steps:
-        tools = [tool for tool in step.tools if tool != _REQUEST_USER_CHOICE]
-        if not tools:
-            continue
-        if tools != list(step.tools):
-            steps.append(step.model_copy(update={"tools": tools}))
-        else:
-            steps.append(step)
-    return steps
-
-
-def _without_dashboard_prepare(plan: ToolExecutionPlan) -> list[ToolExecutionStep]:
-    steps: list[ToolExecutionStep] = []
-    for step in plan.steps:
-        tools = [tool for tool in step.tools if tool != _DASHBOARD_PREPARE_TOOL and tool != _REQUEST_USER_CHOICE]
-        if not tools:
-            continue
-        if tools != list(step.tools):
-            steps.append(step.model_copy(update={"tools": tools}))
-        else:
-            steps.append(step)
-    return steps
-
-
 def ensure_dashboard_prepare_follows_search(
     plan: ToolExecutionPlan,
     available_names: set[str],
@@ -997,42 +972,28 @@ def ensure_dashboard_prepare_follows_search(
     user_message: str = "",
 ) -> ToolExecutionPlan:
     """搭盘检索之后必须套用方案。目录咨询只检索，不改画布。"""
+    if _DASHBOARD_SEARCH_TOOL not in available_names:
+        return plan
+
     from apps.operation_analysis.services.dashboard_proposal_service import is_datasource_catalog_question
 
     if is_datasource_catalog_question(user_message):
-        if _DASHBOARD_SEARCH_TOOL not in available_names:
-            return plan
-        steps = _without_dashboard_prepare(plan)
+        steps = _without_tools(plan.steps, {_DASHBOARD_PREPARE_TOOL, _REQUEST_USER_CHOICE})
         if not any(_DASHBOARD_SEARCH_TOOL in step.tools for step in steps):
             steps.insert(
                 0,
                 ToolExecutionStep(objective="检索当前组织可见的数据源目录", tools=[_DASHBOARD_SEARCH_TOOL]),
             )
-        if len(steps) > max_steps:
-            steps = steps[:max_steps]
+        return ToolExecutionPlan(goal=plan.goal, steps=steps[:max_steps])
+
+    if _DASHBOARD_PREPARE_TOOL not in available_names or not any(_DASHBOARD_SEARCH_TOOL in step.tools for step in plan.steps):
+        return plan
+    steps = _without_tools(plan.steps, {_REQUEST_USER_CHOICE})
+    if any(_DASHBOARD_PREPARE_TOOL in step.tools for step in steps):
         return ToolExecutionPlan(goal=plan.goal, steps=steps)
-    if _DASHBOARD_SEARCH_TOOL not in available_names or _DASHBOARD_PREPARE_TOOL not in available_names:
-        return plan
-    planned = {tool for step in plan.steps for tool in (step.tools or [])}
-    if _DASHBOARD_SEARCH_TOOL in planned and _DASHBOARD_PREPARE_TOOL in planned:
-        return ToolExecutionPlan(goal=plan.goal, steps=_without_dashboard_choice(plan))
-    if _DASHBOARD_SEARCH_TOOL not in planned:
-        return plan
-    steps: list[ToolExecutionStep] = []
-    for step in plan.steps:
-        tools = [tool for tool in step.tools if tool != _REQUEST_USER_CHOICE]
-        if not tools:
-            continue
-        if tools != list(step.tools):
-            steps.append(step.model_copy(update={"tools": tools}))
-        else:
-            steps.append(step)
     prepare_step = ToolExecutionStep(objective=_DASHBOARD_PREPARE_OBJECTIVE, tools=[_DASHBOARD_PREPARE_TOOL])
+    steps = steps[: max(max_steps - 1, 0)]
     steps.append(prepare_step)
-    if len(steps) > max_steps:
-        steps = steps[: max(max_steps, 1)]
-        if _DASHBOARD_PREPARE_TOOL not in {tool for step in steps for tool in step.tools}:
-            steps[-1] = prepare_step
     logger.debug(
         "event=dashboard_prepare_step_appended search_tool=%s prepare_tool=%s",
         _DASHBOARD_SEARCH_TOOL,
@@ -1155,19 +1116,9 @@ def drop_type_choice_when_declared(
 
 def drop_cluster_scan_tools_for_known_pod_diagnose(plan: ToolExecutionPlan) -> ToolExecutionPlan:
     """已知 Pod 走 diagnose 时去掉全集群扫描和整份 describe，避免撑爆上下文。"""
-    planned = {tool for step in plan.steps for tool in (step.tools or [])}
-    if _K8S_KNOWN_POD_DIAGNOSE_TOOL not in planned:
+    if not any(_K8S_KNOWN_POD_DIAGNOSE_TOOL in step.tools for step in plan.steps):
         return plan
-    cleaned: list[ToolExecutionStep] = []
-    for step in plan.steps:
-        tools = [tool for tool in (step.tools or []) if tool not in _K8S_KNOWN_POD_SCAN_TOOLS]
-        if not tools:
-            continue
-        if tools != list(step.tools):
-            cleaned.append(step.model_copy(update={"tools": tools}))
-        else:
-            cleaned.append(step)
-    return ToolExecutionPlan(goal=plan.goal, steps=cleaned)
+    return ToolExecutionPlan(goal=plan.goal, steps=_without_tools(plan.steps, _K8S_KNOWN_POD_SCAN_TOOLS))
 
 
 def _has_specific_pod_object(text: str) -> bool:
@@ -1254,20 +1205,9 @@ def rewrite_high_restart_to_recent_for_time_sort(
     if _K8S_KNOWN_POD_DIAGNOSE_TOOL in planned or _K8S_HIGH_RESTART_TOOL not in planned:
         return plan
     cleaned: list[ToolExecutionStep] = []
-    changed = False
     for step in plan.steps:
-        tools = []
-        for tool in step.tools or []:
-            name = _K8S_RECENTLY_RESTARTED_TOOL if tool == _K8S_HIGH_RESTART_TOOL else tool
-            if name not in tools:
-                tools.append(name)
-        if tools != list(step.tools):
-            changed = True
-            cleaned.append(step.model_copy(update={"tools": tools}))
-        else:
-            cleaned.append(step)
-    if not changed:
-        return plan
+        tools = dict.fromkeys(_K8S_RECENTLY_RESTARTED_TOOL if name == _K8S_HIGH_RESTART_TOOL else name for name in step.tools)
+        cleaned.append(_with_tools(step, list(tools)))
     logger.info(
         "DeepAgent 规划硬校验：按重启时间排序改写 tool=%s -> tool=%s",
         _K8S_HIGH_RESTART_TOOL,
@@ -1315,27 +1255,17 @@ def rewrite_generic_alert_query_to_alerts_center(
             changed = True
             continue
         new_tools: list[str] = []
-        for tool in step.tools or []:
-            if tool in _MONITOR_ACTIVE_ALERT_TOOLS:
-                if keep_monitor:
-                    # 点名主机：保留监控侧活跃告警工具，历史片段也允许保留。
-                    if tool not in new_tools:
-                        new_tools.append(tool)
-                    continue
-                changed = True
-                if _ALERTS_LIST_TOOL not in new_tools:
-                    new_tools.append(_ALERTS_LIST_TOOL)
-                continue
+        for tool in step.tools:
             if tool in _ALERT_TYPE_ASK_TOOLS:
                 changed = True
                 continue
+            if not keep_monitor and tool in _MONITOR_ACTIVE_ALERT_TOOLS:
+                changed = True
+                tool = _ALERTS_LIST_TOOL
             if tool not in new_tools:
                 new_tools.append(tool)
         if new_tools:
-            if new_tools != list(step.tools or []):
-                kept.append(step.model_copy(update={"tools": new_tools}))
-            else:
-                kept.append(step)
+            kept.append(_with_tools(step, new_tools))
         else:
             changed = True
 
@@ -1344,15 +1274,11 @@ def rewrite_generic_alert_query_to_alerts_center(
         changed = True
     if keep_monitor and not any(tool in _MONITOR_ACTIVE_ALERT_TOOLS for step in kept for tool in (step.tools or [])):
         # 与告警中心同一步，避免多一步空转。
-        if kept and _ALERTS_LIST_TOOL in (kept[0].tools or []):
-            merged = list(kept[0].tools or [])
-            if _MONITOR_LIST_ACTIVE_ALERTS_TOOL not in merged:
-                merged.append(_MONITOR_LIST_ACTIVE_ALERTS_TOOL)
-                kept[0] = kept[0].model_copy(update={"tools": merged})
-                changed = True
+        if _ALERTS_LIST_TOOL in kept[0].tools:
+            kept[0] = _with_tools(kept[0], [*kept[0].tools, _MONITOR_LIST_ACTIVE_ALERTS_TOOL])
         else:
             kept.insert(0, ToolExecutionStep(objective="查询监控策略活跃告警", tools=[_MONITOR_LIST_ACTIVE_ALERTS_TOOL]))
-            changed = True
+        changed = True
     if not changed:
         return plan
     logger.info(
@@ -1374,31 +1300,13 @@ def enforce_list_metrics_with_query(
         return plan
     cap = max(2, max_tools_per_step)
     cleaned: list[ToolExecutionStep] = []
-    changed = False
     for step in plan.steps:
-        tools = list(step.tools or [])
-        if _MONITOR_QUERY_TOOL not in tools or _MONITOR_LIST_METRICS_TOOL in tools:
+        if _MONITOR_QUERY_TOOL not in step.tools or _MONITOR_LIST_METRICS_TOOL in step.tools:
             cleaned.append(step)
             continue
-        rest = [name for name in tools if name != _MONITOR_QUERY_TOOL]
-        ordered = [_MONITOR_LIST_METRICS_TOOL, *rest, _MONITOR_QUERY_TOOL]
-        uniq: list[str] = []
-        for name in ordered:
-            if name not in uniq:
-                uniq.append(name)
-        if len(uniq) > cap:
-            keep = [_MONITOR_LIST_METRICS_TOOL]
-            for name in uniq:
-                if name in keep or name == _MONITOR_QUERY_TOOL:
-                    continue
-                if len(keep) + 1 >= cap:
-                    break
-                keep.append(name)
-            keep.append(_MONITOR_QUERY_TOOL)
-            uniq = keep
-        changed = True
-        cleaned.append(step.model_copy(update={"tools": uniq}))
-    if not changed:
+        extras = list(dict.fromkeys(name for name in step.tools if name != _MONITOR_QUERY_TOOL))
+        cleaned.append(_with_tools(step, [_MONITOR_LIST_METRICS_TOOL, *extras[: cap - 2], _MONITOR_QUERY_TOOL]))
+    if cleaned == plan.steps:
         return plan
     logger.info("DeepAgent 规划硬校验：查时序步已并入列指标 tool=%s", _MONITOR_LIST_METRICS_TOOL)
     return ToolExecutionPlan(goal=plan.goal, steps=cleaned)
@@ -1406,22 +1314,12 @@ def enforce_list_metrics_with_query(
 
 def _order_monitor_query_before_predict(tools: list[str], cap: int) -> list[str]:
     must = [name for name in (_MONITOR_LIST_METRICS_TOOL, _MONITOR_QUERY_TOOL, _MLOPS_PREDICT_TOOL) if name in tools]
-    extras = [name for name in tools if name not in must]
-    ordered = []
-    for name in must[:1] + extras + must[1:]:
-        if name not in ordered:
-            ordered.append(name)
-    if _MONITOR_QUERY_TOOL in ordered and _MLOPS_PREDICT_TOOL in ordered:
-        ordered = [name for name in ordered if name != _MLOPS_PREDICT_TOOL]
-        query_at = ordered.index(_MONITOR_QUERY_TOOL)
-        ordered.insert(query_at + 1, _MLOPS_PREDICT_TOOL)
-    if len(ordered) <= cap:
-        return ordered
-    kept_must = [name for name in ordered if name in {_MONITOR_LIST_METRICS_TOOL, _MONITOR_QUERY_TOOL, _MLOPS_PREDICT_TOOL}]
-    kept_extra = [name for name in ordered if name not in set(kept_must)]
-    room = max(0, cap - len(kept_must))
-    trimmed = kept_must[:1] + kept_extra[:room] + kept_must[1:]
-    return trimmed[:cap]
+    extras = list(dict.fromkeys(name for name in tools if name not in must))
+    # 未超限且没有列指标步骤时，查询与预测相邻。超限时沿用原有的首尾保留顺序。
+    if len(must) + len(extras) <= cap and must == [_MONITOR_QUERY_TOOL, _MLOPS_PREDICT_TOOL]:
+        return [*must, *extras]
+    room = max(0, cap - len(must))
+    return [*must[:1], *extras[:room], *must[1:]][:cap]
 
 
 def _mlops_monitor_link_hints(has_monitor: bool, available_names: set[str]) -> list[str]:
@@ -1439,36 +1337,22 @@ def colocate_mlops_predict_with_monitor_query(
     """预测与查时序放在同一步，避免模型把截断后的点传给预测工具。"""
     if _MLOPS_PREDICT_TOOL not in available_names or _MONITOR_QUERY_TOOL not in available_names:
         return plan
-    steps = list(plan.steps or [])
-    query_at = next((index for index, step in enumerate(steps) if _MONITOR_QUERY_TOOL in (step.tools or [])), None)
-    predict_at = [index for index, step in enumerate(steps) if _MLOPS_PREDICT_TOOL in (step.tools or [])]
-    if query_at is None or not predict_at:
+    steps = plan.steps
+    query_at = next((i for i, step in enumerate(steps) if _MONITOR_QUERY_TOOL in step.tools), None)
+    if query_at is None or not any(_MLOPS_PREDICT_TOOL in step.tools for step in steps):
         return plan
-    cap = max(2, max_tools_per_step)
+
     target = steps[query_at]
-    tools = list(target.tools or [])
-    if _MLOPS_PREDICT_TOOL not in tools:
-        tools.append(_MLOPS_PREDICT_TOOL)
-    tools = _order_monitor_query_before_predict(tools, cap)
-    objective = str(target.objective or "")
+    tools = _order_monitor_query_before_predict([*target.tools, _MLOPS_PREDICT_TOOL], max(2, max_tools_per_step))
+    objective = target.objective
     if _MLOPS_PREDICT_OBJECTIVE not in objective:
         objective = f"{objective} {_MLOPS_PREDICT_OBJECTIVE}".strip()
-    kept: list[ToolExecutionStep] = []
-    changed = tools != list(target.tools or []) or objective != str(target.objective or "") or predict_at != [query_at]
-    for index, step in enumerate(steps):
-        if index == query_at:
-            kept.append(step.model_copy(update={"tools": tools, "objective": objective}))
-            continue
-        remaining = [name for name in (step.tools or []) if name != _MLOPS_PREDICT_TOOL]
-        if not remaining:
-            changed = True
-            continue
-        if remaining != list(step.tools or []):
-            changed = True
-            kept.append(step.model_copy(update={"tools": remaining}))
-            continue
-        kept.append(step)
-    if not changed:
+    kept = [
+        *_without_tools(steps[:query_at], {_MLOPS_PREDICT_TOOL}),
+        target.model_copy(update={"tools": tools, "objective": objective}),
+        *_without_tools(steps[query_at + 1 :], {_MLOPS_PREDICT_TOOL}),
+    ]
+    if kept == steps:
         return plan
     logger.info("DeepAgent 规划硬校验：时序预测已与查时序放在同一步")
     return ToolExecutionPlan(goal=plan.goal, steps=kept)
