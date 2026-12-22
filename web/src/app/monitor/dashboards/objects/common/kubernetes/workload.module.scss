@@ -1,6 +1,6 @@
-@use '../common/simple-dashboard.module.scss';
+@use '../simple-dashboard.module.scss';
 
-// 分区标题:与 k3s-cluster 同款(borderless),保证 集群→节点→Pod 下钻视觉一致。
+// 分区标题:与集群同款(borderless),保证 集群→节点→Pod 下钻视觉一致。
 .sectionLabel {
   margin: 6px 2px 2px;
   font-size: 12px;
