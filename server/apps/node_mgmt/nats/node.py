@@ -64,29 +64,19 @@ def _observe_legacy_node_list_callsite(declared_callsite: str) -> None:
     )
 
 
+def _configuration_architectures(node_arch: str | None) -> tuple[str, ...]:
+    # NATS 配置写入时，架构未知的节点同 x86 一样先选明确架构，再选旧版空架构。
+    if normalize_cpu_architecture(node_arch) == NodeConstants.ARM64_ARCH:
+        return (NodeConstants.ARM64_ARCH,)
+    return (NodeConstants.X86_64_ARCH, "")
+
+
+def _parent_architecture(raw: str | None) -> str | None:
+    # 仅真正的空字符串代表历史 x86，不能让未识别的非空值参与兜底。
+    return "" if raw == "" else normalize_cpu_architecture(raw) or None
+
+
 class NatsService:
-    @staticmethod
-    def _allowed_architectures(node_arch: str) -> list[str]:
-        normalized_arch = normalize_cpu_architecture(node_arch)
-        if normalized_arch == NodeConstants.ARM64_ARCH:
-            return [NodeConstants.ARM64_ARCH]
-        if normalized_arch == NodeConstants.X86_64_ARCH:
-            return [NodeConstants.X86_64_ARCH, ""]
-        return ["", NodeConstants.X86_64_ARCH]
-
-    @staticmethod
-    def _resolve_collector_for_node(node: Node, collector_name: str):
-        node_arch = normalize_cpu_architecture(getattr(node, "cpu_architecture", ""))
-        allowed_architectures = NatsService._allowed_architectures(node_arch)
-        collectors = list(
-            Collector.objects.filter(
-                name=collector_name,
-                node_operating_system=node.operating_system,
-                cpu_architecture__in=allowed_architectures,
-            ).order_by("cpu_architecture", "id")
-        )
-        return NatsService._resolve_collector_from_candidates(node, collectors)
-
     def _ensure_parent_configs_for_child_configs(self, configs: list):  # noqa: C901
         if not configs:
             return
@@ -287,65 +277,46 @@ class NatsService:
 
     @staticmethod
     def _resolve_collector_from_candidates(node: Node, collectors: list[Collector]):
-        node_arch = normalize_cpu_architecture(getattr(node, "cpu_architecture", ""))
-        if node_arch == NodeConstants.ARM64_ARCH:
-            return next(
-                (item for item in collectors if normalize_cpu_architecture(item.cpu_architecture) == NodeConstants.ARM64_ARCH),
-                None,
-            )
-
-        x86_match = next(
-            (item for item in collectors if normalize_cpu_architecture(item.cpu_architecture) == NodeConstants.X86_64_ARCH),
-            None,
-        )
-        legacy_x86_match = next((item for item in collectors if item.cpu_architecture == ""), None)
-        return x86_match or legacy_x86_match
+        for arch in _configuration_architectures(getattr(node, "cpu_architecture", "")):
+            for collector in collectors:
+                if _parent_architecture(collector.cpu_architecture) == arch:
+                    return collector
+        return None
 
     @staticmethod
-    def _resolve_child_parent_config_id(base_configs: list[dict], node_id: str, collector_name: str, node_arch: str) -> str:
-        exact_matches = []
-        x86_matches = []
-        legacy_x86_matches = []
-
-        normalized_node_arch = normalize_cpu_architecture(node_arch)
-
-        for item in base_configs:
-            if item["nodes__id"] != node_id or item["collector__name"] != collector_name:
-                continue
-
-            collector_arch = normalize_cpu_architecture(item.get("collector__cpu_architecture"))
-            if normalized_node_arch == NodeConstants.ARM64_ARCH:
-                if collector_arch == NodeConstants.ARM64_ARCH:
-                    exact_matches.append(item["id"])
-                continue
-
-            if collector_arch == NodeConstants.X86_64_ARCH:
-                x86_matches.append(item["id"])
-            elif item.get("collector__cpu_architecture", "") == "":
-                legacy_x86_matches.append(item["id"])
-
-        if len(exact_matches) > 1:
-            raise BaseAppException(
-                f"Ambiguous collector configuration for node {node_id} and collector {collector_name}: multiple exact architecture matches"
+    def _parent_configuration_index(configs: list[dict]) -> dict[tuple[str, str, str], list[str]]:
+        base_configs = (
+            CollectorConfiguration.objects.filter(
+                nodes__id__in=[config["node_id"] for config in configs],
+                collector__name__in=[config["collector_name"] for config in configs],
             )
-        if exact_matches:
-            return exact_matches[0]
+            .values("id", "nodes__id", "collector__name", "collector__cpu_architecture")
+            .distinct()
+        )
 
-        if normalized_node_arch != NodeConstants.ARM64_ARCH:
-            if len(x86_matches) > 1:
-                raise BaseAppException(
-                    f"Ambiguous collector configuration for node {node_id} and collector {collector_name}: multiple x86_64 matches"
-                )
-            if x86_matches:
-                return x86_matches[0]
+        parent_ids = defaultdict(list)
+        for parent in base_configs:
+            arch = _parent_architecture(parent.get("collector__cpu_architecture", ""))
+            if arch is not None:
+                parent_ids[(parent["nodes__id"], parent["collector__name"], arch)].append(parent["id"])
+        return parent_ids
 
-            if len(legacy_x86_matches) > 1:
-                raise BaseAppException(
-                    f"Ambiguous collector configuration for node {node_id} and collector {collector_name}: multiple legacy x86-compatible matches"
-                )
-            if legacy_x86_matches:
-                return legacy_x86_matches[0]
-
+    @staticmethod
+    def _resolve_child_parent_config_id(
+        parent_ids: dict[tuple[str, str, str], list[str]], node_id: str, collector_name: str, node_arch: str | None
+    ) -> str:
+        for arch in _configuration_architectures(node_arch):
+            matches = parent_ids.get((node_id, collector_name, arch))
+            if not matches:
+                continue
+            if len(matches) > 1:
+                label = {
+                    NodeConstants.ARM64_ARCH: "exact architecture",
+                    NodeConstants.X86_64_ARCH: "x86_64",
+                    "": "legacy x86-compatible",
+                }[arch]
+                raise BaseAppException(f"Ambiguous collector configuration for node {node_id} and collector {collector_name}: multiple {label} matches")
+            return matches[0]
         raise BaseAppException(f"Collector configuration not found for node {node_id} and collector {collector_name}")
 
     @staticmethod
@@ -472,21 +443,11 @@ class NatsService:
         conf_objs, node_config_assos = [], []
         for config in configs:
             cloud_region_id, operating_system, cpu_architecture = cloud_region_map[config["node_id"]]
-            normalized_arch = normalize_cpu_architecture(cpu_architecture)
-            if normalized_arch == NodeConstants.ARM64_ARCH:
-                candidate_keys = [(config["collector_name"], operating_system, NodeConstants.ARM64_ARCH)]
-            elif normalized_arch == NodeConstants.X86_64_ARCH:
-                candidate_keys = [
-                    (config["collector_name"], operating_system, NodeConstants.X86_64_ARCH),
-                    (config["collector_name"], operating_system, ""),
-                ]
-            else:
-                candidate_keys = [
-                    (config["collector_name"], operating_system, NodeConstants.X86_64_ARCH),
-                    (config["collector_name"], operating_system, ""),
-                ]
-
-            collector_id = next((collector_map.get(key) for key in candidate_keys if collector_map.get(key)), None)
+            collector_id = None
+            for arch in _configuration_architectures(cpu_architecture):
+                collector_id = collector_map.get((config["collector_name"], operating_system, arch))
+                if collector_id:
+                    break
             if not collector_id:
                 raise BaseAppException(
                     f"Collector {config['collector_name']} not found for {operating_system}/{cpu_architecture or NodeConstants.X86_64_ARCH}"
@@ -542,17 +503,9 @@ class NatsService:
 
         self._ensure_parent_configs_for_child_configs(configs)
 
-        base_configs = list(
-            CollectorConfiguration.objects.filter(
-                nodes__id__in=[config["node_id"] for config in configs],
-                collector__name__in=[config["collector_name"] for config in configs],
-            )
-            .values("id", "nodes__id", "collector__name", "collector__cpu_architecture")
-            .distinct()
-        )
-
+        parent_ids = self._parent_configuration_index(configs)
         node_arch_map = {
-            item["id"]: normalize_cpu_architecture(item.get("cpu_architecture"))
+            item["id"]: item.get("cpu_architecture")
             for item in Node.objects.filter(id__in=[config["node_id"] for config in configs]).values("id", "cpu_architecture")
         }
 
@@ -560,7 +513,7 @@ class NatsService:
         for config in configs:
             node_arch = node_arch_map.get(config["node_id"], "")
             collector_config_id = self._resolve_child_parent_config_id(
-                base_configs=base_configs,
+                parent_ids=parent_ids,
                 node_id=config["node_id"],
                 collector_name=config["collector_name"],
                 node_arch=node_arch,

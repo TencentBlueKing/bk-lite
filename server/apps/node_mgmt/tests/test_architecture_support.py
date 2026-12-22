@@ -4547,6 +4547,34 @@ def test_nats_batch_create_child_configs_rejects_multiple_x86_compatible_parents
 
 
 @pytest.mark.django_db
+def test_nats_batch_create_child_configs_only_checks_ambiguity_in_selected_architecture():
+    region = CloudRegion.objects.create(name="mixed-parent-architectures")
+    first = Node.objects.create(id="first", cloud_region=region, cpu_architecture="amd64")
+    second = Node.objects.create(id="second", cloud_region=region, cpu_architecture="")
+
+    def parent(config_id, arch, nodes):
+        collector, _ = Collector.objects.get_or_create(
+            name="probe", node_operating_system="linux", cpu_architecture=arch, defaults={"id": f"probe-{arch}"}
+        )
+        config = CollectorConfiguration.objects.create(id=config_id, name=config_id, collector=collector, cloud_region=region)
+        config.nodes.add(*nodes)
+
+    parent("legacy", "", [first, second])
+    parent("also-legacy", "", [first])
+    parent("exact", "x86_64", [first])
+    parent("unsupported", "sparc", [second])
+    fields = {"collect_type": "metrics", "type": "input", "content": "", "collector_name": "probe"}
+    NatsService().batch_create_child_configs(
+        [dict(fields, id="a", node_id=first.id), dict(fields, id="b", node_id=second.id), dict(fields, id="c", node_id=first.id)]
+    )
+    assert dict(ChildConfig.objects.filter(id__in=["a", "b", "c"]).values_list("id", "collector_config_id")) == {
+        "a": "exact",
+        "b": "legacy",
+        "c": "exact",
+    }
+
+
+@pytest.mark.django_db
 def test_nats_batch_create_child_configs_rejects_ambiguous_generic_collector_configurations():
     cloud_region = CloudRegion.objects.create(
         name="region-nats-child-ambiguous",
