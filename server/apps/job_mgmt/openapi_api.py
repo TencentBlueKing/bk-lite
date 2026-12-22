@@ -121,6 +121,64 @@ def openapi_target_list_v2(name="", ip="", os_type="", page_size=20, cursor=None
     return result.get("data") or {}
 
 
+# 异步入口可显式传入 None，同步入口必须完全省略回调上下文。
+_SYNC = object()
+_SYNC_SCOPE_REJECTED = "[openapi_script_execute] scope rejected: user=%s domain=%s team=%s target_source=%s target_count=%s target_ids=%s reason=%s"
+_ASYNC_SCOPE_REJECTED = "[openapi_script_execute_async] scope rejected: user=%s domain=%s team=%s target_source=%s target_count=%s target_ids=%s reason=%s"
+
+
+def _submit_script(*, team, user_info, callback_context=_SYNC, **script):
+    authorized_team_id, error = _require_single_active_team(team)
+    if error:
+        return error
+
+    script["target_list"] = script["target_list"] or []
+    script["params"] = script["params"] or []
+    payload, resolve_error = _apply_library_script(script, authorized_team_id)
+    if resolve_error:
+        return resolve_error
+
+    scope_error = _validate_openapi_target_scope(payload["target_source"], payload["target_list"], {authorized_team_id})
+    if scope_error:
+        id_field = "target_id" if payload["target_source"] == "manual" else "node_id"
+        target_ids = [item.get(id_field) for item in payload["target_list"]]
+        logger.warning(
+            _SYNC_SCOPE_REJECTED if callback_context is _SYNC else _ASYNC_SCOPE_REJECTED,
+            (user_info or {}).get("user", ""),
+            (user_info or {}).get("domain", ""),
+            authorized_team_id,
+            payload["target_source"],
+            len(target_ids),
+            target_ids[:20],
+            scope_error,
+        )
+        return {"result": False, "message": scope_error}
+
+    execution = {
+        "name": payload["name"],
+        "target_source": payload["target_source"],
+        "target_list": payload["target_list"],
+        "script_type": payload["script_type"],
+        "script_content": payload["script_content"],
+        "params": payload["params"] or [],
+        "timeout": payload["timeout"],
+        "team": [authorized_team_id],
+        "callback_type": CallbackType.WEB,
+        "callback_url": "",
+    }
+    if callback_context is not _SYNC:
+        execution["async_callback_context"] = callback_context
+    result = _run_script_execute(execution, trusted_actor=user_info)
+    if not result.get("result"):
+        return result
+
+    data = result.get("data") or {}
+    if callback_context is _SYNC:
+        return data
+    id_key = "execution_id" if data.get("accepted") is True else "task_id"
+    return {"accepted": True, "execution_id": str(data.get(id_key) or "")}
+
+
 @openapi_expose(
     path="job-mgmt/script-execute",
     method="POST",
@@ -144,60 +202,18 @@ def openapi_script_execute(
     user_info=None,
 ):
     """经统一网关绑定可信组织后复用脚本执行实现。"""
-    authorized_team_id, error = _require_single_active_team(team)
-    if error:
-        return error
-
-    payload, resolve_error = _apply_library_script(
-        {
-            "name": name,
-            "target_source": target_source,
-            "target_list": target_list or [],
-            "script_type": script_type,
-            "script_content": script_content,
-            "params": params or [],
-            "timeout": timeout,
-            "script_id": script_id,
-        },
-        authorized_team_id,
+    return _submit_script(
+        team=team,
+        user_info=user_info,
+        name=name,
+        target_source=target_source,
+        target_list=target_list,
+        script_type=script_type,
+        script_content=script_content,
+        params=params,
+        timeout=timeout,
+        script_id=script_id,
     )
-    if resolve_error:
-        return resolve_error
-
-    scope_error = _validate_openapi_target_scope(payload["target_source"], payload["target_list"], {authorized_team_id})
-    if scope_error:
-        id_field = "target_id" if payload["target_source"] == "manual" else "node_id"
-        target_ids = [item.get(id_field) for item in payload["target_list"]]
-        logger.warning(
-            "[openapi_script_execute] scope rejected: user=%s domain=%s team=%s " "target_source=%s target_count=%s target_ids=%s reason=%s",
-            (user_info or {}).get("user", ""),
-            (user_info or {}).get("domain", ""),
-            authorized_team_id,
-            payload["target_source"],
-            len(target_ids),
-            target_ids[:20],
-            scope_error,
-        )
-        return {"result": False, "message": scope_error}
-
-    result = _run_script_execute(
-        {
-            "name": payload["name"],
-            "target_source": payload["target_source"],
-            "target_list": payload["target_list"],
-            "script_type": payload["script_type"],
-            "script_content": payload["script_content"],
-            "params": payload["params"] or [],
-            "timeout": payload["timeout"],
-            "team": [authorized_team_id],
-            "callback_type": CallbackType.WEB,
-            "callback_url": "",
-        },
-        trusted_actor=user_info,
-    )
-    if not result.get("result"):
-        return result
-    return result.get("data") or {}
 
 
 @openapi_expose(
@@ -225,64 +241,19 @@ def openapi_script_execute_async(
     user_info=None,
 ):
     """经统一网关绑定可信组织后提交脚本，终态按 callback_context 回传。"""
-    authorized_team_id, error = _require_single_active_team(team)
-    if error:
-        return error
-
-    payload, resolve_error = _apply_library_script(
-        {
-            "name": name,
-            "target_source": target_source,
-            "target_list": target_list or [],
-            "script_type": script_type,
-            "script_content": script_content,
-            "params": params or [],
-            "timeout": timeout,
-            "script_id": script_id,
-        },
-        authorized_team_id,
+    return _submit_script(
+        team=team,
+        user_info=user_info,
+        name=name,
+        target_source=target_source,
+        target_list=target_list,
+        script_type=script_type,
+        script_content=script_content,
+        params=params,
+        timeout=timeout,
+        script_id=script_id,
+        callback_context=callback_context,
     )
-    if resolve_error:
-        return resolve_error
-
-    scope_error = _validate_openapi_target_scope(payload["target_source"], payload["target_list"], {authorized_team_id})
-    if scope_error:
-        id_field = "target_id" if payload["target_source"] == "manual" else "node_id"
-        target_ids = [item.get(id_field) for item in payload["target_list"]]
-        logger.warning(
-            "[openapi_script_execute_async] scope rejected: user=%s domain=%s team=%s " "target_source=%s target_count=%s target_ids=%s reason=%s",
-            (user_info or {}).get("user", ""),
-            (user_info or {}).get("domain", ""),
-            authorized_team_id,
-            payload["target_source"],
-            len(target_ids),
-            target_ids[:20],
-            scope_error,
-        )
-        return {"result": False, "message": scope_error}
-
-    result = _run_script_execute(
-        {
-            "name": payload["name"],
-            "target_source": payload["target_source"],
-            "target_list": payload["target_list"],
-            "script_type": payload["script_type"],
-            "script_content": payload["script_content"],
-            "params": payload["params"] or [],
-            "timeout": payload["timeout"],
-            "team": [authorized_team_id],
-            "callback_type": CallbackType.WEB,
-            "callback_url": "",
-            "async_callback_context": callback_context,
-        },
-        trusted_actor=user_info,
-    )
-    if not result.get("result"):
-        return result
-    data = result.get("data") or {}
-    if data.get("accepted") is True:
-        return {"accepted": True, "execution_id": str(data.get("execution_id") or "")}
-    return {"accepted": True, "execution_id": str(data.get("task_id") or "")}
 
 
 @openapi_expose(
