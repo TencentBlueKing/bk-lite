@@ -22,7 +22,7 @@ vi.mock('@/utils/i18n', () => ({
   }),
 }));
 
-vi.mock('@/app/cmdb/(pages)/assetManage/management/list/selectIcon', () => {
+vi.mock('@/components/model-icons/selectIcon', () => {
   const SelectIcon = React.forwardRef(() => null);
   SelectIcon.displayName = 'SelectIcon';
   return { default: SelectIcon };

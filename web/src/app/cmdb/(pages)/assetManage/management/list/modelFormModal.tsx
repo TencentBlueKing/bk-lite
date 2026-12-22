@@ -5,7 +5,7 @@ import OperateModal from '@/components/operate-modal';
 import ModelIcon from '@/app/cmdb/components/model-icon';
 import type { ClassificationItem, ModelItem } from '@/app/cmdb/types/assetManage';
 import { useTranslation } from '@/utils/i18n';
-import SelectIcon, { type SelectIconRef } from './selectIcon';
+import SelectIcon, { type SelectIconRef } from '@/components/model-icons/selectIcon';
 
 export interface ModelModalProps {
   onSuccess: (info?: unknown) => void;

@@ -1,9 +1,9 @@
-import type { ModelIconItem } from '@/app/cmdb/types/assetManage';
 import {
+  type ModelIconItem,
   createModelIconOptions,
   DEFAULT_MODEL_ICON_NAME,
   resolveModelIconReference,
-} from '@/app/cmdb/utils/modelIconResolver';
+} from './resolver';
 
 declare const require: {
   context: (
@@ -31,10 +31,10 @@ let standardIconList: ReturnType<typeof normalizeSvgIconList> = [];
 let realisticIconList: ReturnType<typeof normalizeSvgIconList> = [];
 try {
   standardIconList = normalizeSvgIconList(
-    require.context('../../../../public/assets/icons', false, /\.svg$/).keys()
+    require.context('../../../public/assets/icons', false, /\.svg$/).keys()
   );
   realisticIconList = normalizeSvgIconList(
-    require.context('../../../../public/assets/icons-realistic', false, /\.svg$/).keys()
+    require.context('../../../public/assets/icons-realistic', false, /\.svg$/).keys()
   );
 } catch {
   standardIconList = [];

@@ -1,5 +1,10 @@
-import { MODEL_ICON_BY_ID } from '@/app/cmdb/constants/modelIcons';
-import type { ModelIconItem } from '@/app/cmdb/types/assetManage';
+import { MODEL_ICON_BY_ID } from './modelIds';
+
+export interface ModelIconItem {
+  icn: string | undefined;
+  model_id: string | undefined;
+  [key: string]: unknown;
+}
 
 export type ModelIconSource = 'icons' | 'icons-realistic';
 

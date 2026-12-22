@@ -1,7 +1,7 @@
 import {
   NETWORK_TOPO_CARD_VISUAL,
   NETWORK_TOPO_VISUAL,
-} from '@/app/cmdb/components/networkTopology/x6Visual';
+} from '@/components/network-topology/x6Visual';
 import type { OpsChartThemeMode } from '@/app/ops-analysis/utils/chartTheme';
 
 export const RELATED_TOPOLOGY_VISUAL = {

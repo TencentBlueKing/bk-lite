@@ -10,8 +10,8 @@ import {
 } from '@ant-design/icons';
 import SelectIcon, {
   type SelectIconRef,
-} from '@/app/cmdb/(pages)/assetManage/management/list/selectIcon';
-import { getModelIconUrl } from '@/app/cmdb/utils/modelIcon';
+} from '@/components/model-icons/selectIcon';
+import { getModelIconUrl } from '@/components/model-icons/catalog';
 import {
   ensureSingleValueIconFileType,
   isSingleValueIconDataUrl,

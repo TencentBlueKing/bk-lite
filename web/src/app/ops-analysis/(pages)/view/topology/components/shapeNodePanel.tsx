@@ -14,12 +14,12 @@ import type {
   NodeConfigFormValues,
   TopologyNodeData,
 } from '@/app/ops-analysis/types/topology';
-import { getModelIconUrl, DEFAULT_MODEL_ICON_URL } from '@/app/cmdb/utils/modelIcon';
+import { getModelIconUrl, DEFAULT_MODEL_ICON_URL } from '@/components/model-icons/catalog';
 import { NODE_DEFAULTS } from '../constants/nodeDefaults';
 import { useTranslation } from '@/utils/i18n';
 import SelectIcon, {
   SelectIconRef,
-} from '@/app/cmdb/(pages)/assetManage/management/list/selectIcon';
+} from '@/components/model-icons/selectIcon';
 import { normalizeColorFields } from '../utils/formColorUtils';
 import {
   Form,

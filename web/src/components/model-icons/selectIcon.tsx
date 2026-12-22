@@ -13,7 +13,7 @@ import CompactEmptyState from '@/components/compact-empty-state';
 import {
   getSelectedModelIconValue,
   iconList,
-} from '@/app/cmdb/utils/modelIcon';
+} from './catalog';
 import selectIconStyle from './selectIcon.module.scss';
 import { useTranslation } from '@/utils/i18n';
 

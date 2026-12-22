@@ -42,7 +42,7 @@ import {
   NETWORK_TOPO_VISUAL,
   buildNetworkTopoPortLabel,
 } from './networkTopo/visualStyles';
-import { NetworkTopologyX6Canvas } from '@/app/cmdb/components/networkTopology';
+import { NetworkTopologyX6Canvas } from '@/components/network-topology';
 import topoStyle from './index.module.scss';
 
 const NODE_WIDTH = NETWORK_TOPO_VISUAL.node.width;

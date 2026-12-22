@@ -14,7 +14,7 @@ import {
   ZoomOutOutlined,
 } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
-import { getIconUrl } from '@/app/cmdb/utils/modelIcon';
+import { getIconUrl } from '@/components/model-icons/catalog';
 import InteractionDataMenu from '@/app/ops-analysis/components/interactionDataMenu';
 import { useWidgetDataLink } from '@/app/ops-analysis/components/interactionTitleIcon';
 import type { ValueConfig } from '@/app/ops-analysis/types/dashBoard';

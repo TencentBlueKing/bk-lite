@@ -52,7 +52,7 @@ import {
   scaleScreenMetric,
   scaleScreenMetricFloat,
 } from './shared/screenMetrics';
-import { getModelIconUrl } from '@/app/cmdb/utils/modelIcon';
+import { getModelIconUrl } from '@/components/model-icons/catalog';
 import {
   readSingleValueStyle,
   resolveSingleValueIconBox,

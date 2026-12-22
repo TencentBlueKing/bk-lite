@@ -28,7 +28,7 @@ import {
   type NetworkTopologyLink as VisualLink,
   type NetworkTopologyNode as VisualNode,
   type NetworkTopologyNodeStatus,
-} from '@/app/cmdb/components/networkTopology';
+} from '@/components/network-topology';
 import CompactEmptyState from '@/components/compact-empty-state';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import { useTranslation } from '@/utils/i18n';

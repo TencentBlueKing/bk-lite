@@ -1,4 +1,4 @@
-import { MODEL_ICON_BY_ID } from './modelIcons';
+import { MODEL_ICON_BY_ID } from '@/components/model-icons/modelIds';
 
 export const BUILD_IN_MODEL = Array.from(MODEL_ICON_BY_ID, ([key, icon]) => ({ key, icon }));
 

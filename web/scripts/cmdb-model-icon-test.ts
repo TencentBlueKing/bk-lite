@@ -7,7 +7,7 @@ import {
   createModelIconOptions,
   DEFAULT_MODEL_ICON_NAME,
   resolveModelIconReference,
-} from '../src/app/cmdb/utils/modelIconResolver';
+} from '../src/components/model-icons/resolver';
 
 const loadIcons = (directory: string) =>
   readdirSync(resolve(process.cwd(), directory))

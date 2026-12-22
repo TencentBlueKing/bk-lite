@@ -5,11 +5,11 @@ import { Empty, Alert, Button, Modal, Spin, Table } from 'antd';
 import type { Graph } from '@antv/x6';
 import {
   NetworkTopologyX6Canvas,
-} from '@/app/cmdb/components/networkTopology';
+} from '@/components/network-topology';
 import type {
   NetworkTopologyLayoutMode,
   NetworkTopologyNode,
-} from '@/app/cmdb/components/networkTopology';
+} from '@/components/network-topology';
 import { useTranslation } from '@/utils/i18n';
 import { fullscreenPopupContainer } from '@/utils/fullscreenPopupContainer';
 import { applySameOriginNavigation } from '@/console-layout';

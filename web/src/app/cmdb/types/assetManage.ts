@@ -91,11 +91,7 @@ export interface AttrFieldType {
   [key: string]: unknown;
 }
 
-export interface ModelIconItem {
-  icn: string | undefined;
-  model_id: string | undefined;
-  [key: string]: unknown;
-}
+export type { ModelIconItem } from '@/components/model-icons/resolver';
 export interface ColumnItem {
   title: string;
   headerTitle?: React.ReactNode;

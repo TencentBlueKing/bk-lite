@@ -10,7 +10,7 @@ import {
   resolveConfiguredNodeSize,
   resolveNodePosition,
 } from './nodeStyleUtils';
-import { getModelIconUrl, DEFAULT_MODEL_ICON_URL } from '@/app/cmdb/utils/modelIcon';
+import { getModelIconUrl, DEFAULT_MODEL_ICON_URL } from '@/components/model-icons/catalog';
 import type {
   TopologyNodeData,
   BaseNodeData,

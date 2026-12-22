@@ -1,4 +1,4 @@
-import { getIconUrl } from '@/app/cmdb/utils/common';
+import { getIconUrl } from '@/components/model-icons/catalog';
 import type {
   NetworkTopologyLink,
   NetworkTopologyPositionedLink,

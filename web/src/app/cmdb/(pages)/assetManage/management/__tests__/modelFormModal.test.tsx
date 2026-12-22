@@ -15,7 +15,7 @@ vi.mock('@/utils/i18n', () => ({ useTranslation: () => ({ t: (key: string) => ke
 vi.mock('@/app/cmdb/utils/common', () => ({ deepClone: structuredClone }));
 vi.mock('@/app/cmdb/components/model-icon', () => ({ default: () => null }));
 vi.mock('@/components/group-tree-select', () => ({ default: () => null }));
-vi.mock('../list/selectIcon', () => ({ default: () => null }));
+vi.mock('@/components/model-icons/selectIcon', () => ({ default: () => null }));
 vi.mock('@/components/operate-modal', () => ({
   default: ({ visible, children, footer }: React.PropsWithChildren<{ visible: boolean; footer: React.ReactNode }>) =>
     visible ? <>{children}{footer}</> : null,

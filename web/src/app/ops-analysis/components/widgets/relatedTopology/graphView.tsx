@@ -9,7 +9,7 @@ import {
   ZoomOutOutlined,
 } from '@ant-design/icons';
 import { Graph } from '@antv/x6';
-import { getIconUrl } from '@/app/cmdb/utils/modelIcon';
+import { getIconUrl } from '@/components/model-icons/catalog';
 import { useTranslation } from '@/utils/i18n';
 import {
   alertBadgeFill,

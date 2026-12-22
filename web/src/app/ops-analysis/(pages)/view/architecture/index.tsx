@@ -13,8 +13,8 @@ import {
 import styles from './index.module.scss';
 import { useTranslation } from '@/utils/i18n';
 import { isTransportCanceled } from '@/utils/requestCancellation';
-import { iconList } from '@/app/cmdb/utils/common';
-import { getModelIconUrl } from '@/app/cmdb/utils/modelIcon';
+import { iconList } from '@/components/model-icons/catalog';
+import { getModelIconUrl } from '@/components/model-icons/catalog';
 import { message, Spin } from 'antd';
 import type {
   DiagramItemHit,

@@ -357,7 +357,7 @@ export const OrganizationField: React.FC<{ value: any; hideUserAvatar?: boolean 
   return getOrganizationDisplayText(value, flatGroups);
 };
 
-export { getIconUrl, iconList } from '@/app/cmdb/utils/modelIcon';
+export { getIconUrl, iconList } from '@/components/model-icons/catalog';
 
 // 深克隆
 export const deepClone = (obj: any, hash = new WeakMap()) => {

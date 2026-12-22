@@ -141,7 +141,7 @@ assert.notDeepEqual(nextFloatingPosition(1), nextFloatingPosition(0));
 {
   const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const visualSrc = fs.readFileSync(
-    path.join(webRoot, 'src/app/cmdb/components/networkTopology/x6Visual.ts'),
+    path.join(webRoot, 'src/components/network-topology/x6Visual.ts'),
     'utf8'
   );
   const topoSrc = fs.readFileSync(
