@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from typing import Any, Iterable, Mapping
 
+from .metric_exposition import escape_prometheus_label_value, group_metric_exposition
+
 CMDB_HOST_FIELDS = (
     "inst_name",
     "resource_id",
@@ -57,52 +59,8 @@ def cmdb_fields_exclude_latency(fields: Iterable[str]) -> list[str]:
     return [name for name in fields if name not in LATENCY_FIELD_NAMES]
 
 
-def _escape(value: Any) -> str:
-    return str(value).replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
-
-
 def _labels(pairs: Mapping[str, Any]) -> str:
-    return ",".join(f'{key}="{_escape(value)}"' for key, value in pairs.items() if value is not None)
-
-
-def _group_metric_exposition(lines: list[str]) -> list[str]:
-    """同一个指标名只写一次 HELP/TYPE，再写全部样本。"""
-    order: list[str] = []
-    grouped: dict[str, dict[str, Any]] = {}
-
-    def slot(name: str) -> dict[str, Any]:
-        found = grouped.get(name)
-        if found is None:
-            found = {"help": None, "type": None, "samples": []}
-            grouped[name] = found
-            order.append(name)
-        return found
-
-    for line in lines:
-        if line.startswith("# HELP "):
-            name, _, _text = line[7:].partition(" ")
-            item = slot(name)
-            if item["help"] is None:
-                item["help"] = line
-            continue
-        if line.startswith("# TYPE "):
-            name, _, _text = line[7:].partition(" ")
-            item = slot(name)
-            if item["type"] is None:
-                item["type"] = line
-            continue
-        if not line:
-            continue
-        name = line.split("{", 1)[0].split(" ", 1)[0]
-        slot(name)["samples"].append(line)
-
-    out: list[str] = []
-    for name in order:
-        item = grouped[name]
-        out.append(item["help"] or f"# HELP {name} {name}")
-        out.append(item["type"] or f"# TYPE {name} gauge")
-        out.extend(item["samples"])
-    return out
+    return ",".join(f'{key}="{escape_prometheus_label_value(value)}"' for key, value in pairs.items() if value is not None)
 
 
 def _gauge(name: str, labels: str, value: Any, help_text: str) -> list[str]:
@@ -167,7 +125,7 @@ def parse_hyperv_metrics_to_prometheus(payload: Mapping[str, Any], tags: Mapping
         )
         lines.extend(_disk_latency_lines(vm.get("disks") or [], vm_labels))
 
-    lines = _group_metric_exposition(lines)
+    lines = group_metric_exposition(lines)
     return "\n".join(lines) + ("\n" if lines else "")
 
 
@@ -179,7 +137,7 @@ def _disk_latency_lines(disks: Iterable[Any], base_labels: str) -> list[str]:
         name = disk.get("name") or disk.get("disk") or ""
         if not name:
             continue
-        labels = f'{base_labels},disk="{_escape(name)}"'
+        labels = f'{base_labels},disk="{escape_prometheus_label_value(name)}"'
         unit = disk.get("unit") or "ms"
         read_ms = latency_to_ms(disk.get("read_latency_ms", disk.get("read_latency")), unit)
         write_ms = latency_to_ms(disk.get("write_latency_ms", disk.get("write_latency")), unit)

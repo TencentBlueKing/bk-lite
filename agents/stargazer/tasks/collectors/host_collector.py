@@ -13,6 +13,13 @@ from core.logger import safe_log_value
 
 from .base_collector import BaseCollector
 from .disk_filter import should_collect_disk
+from .metric_exposition import append_gauge as _append_gauge
+from .metric_exposition import (
+    escape_prometheus_label_value as _escape_prometheus_label_value,  # noqa: F401 - api.collect 仍从这里导入
+)
+from .metric_exposition import format_prometheus_labels as _format_prometheus_labels
+from .metric_exposition import group_metric_exposition
+from .metric_exposition import metric_value as _metric_value
 from .windows_service import select_windows_services, should_collect_windows_service
 
 logger = logging.getLogger("stargazer.host_collector")
@@ -316,73 +323,12 @@ def _metrics_json_failure_message(host: str, stdout: str, err: json.JSONDecodeEr
     return f"Failed to parse metrics JSON from {host}: {err}"
 
 
-def _escape_prometheus_label_value(value: Any) -> str:
-    return str(value).replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
-
-
-def _format_prometheus_labels(**labels: Any) -> str:
-    return ",".join(f'{key}="{_escape_prometheus_label_value(value)}"' for key, value in labels.items())
-
-
 def _as_bool(value: Any, default: bool = False) -> bool:
     if value is None or value == "":
         return default
     if isinstance(value, bool):
         return value
     return str(value).strip().lower() in {"1", "true", "yes", "y", "on"}
-
-
-def _metric_value(data: Dict[str, Any], *keys: str, default: Any = 0) -> Any:
-    for key in keys:
-        if key in data and data[key] is not None:
-            return data[key]
-    return default
-
-
-def _append_gauge(lines: List[str], name: str, labels: str, value: Any, timestamp: int, help_text: str = "") -> None:
-    lines.append(f"# HELP {name} {help_text or name}")
-    lines.append(f"# TYPE {name} gauge")
-    lines.append(f"{name}{{{labels}}} {value} {timestamp}")
-
-
-def _group_metric_exposition(lines: List[str]) -> List[str]:
-    """同一个指标名只写一次 HELP/TYPE，再写全部样本。"""
-    order: List[str] = []
-    grouped: Dict[str, Dict[str, Any]] = {}
-
-    def slot(name: str) -> Dict[str, Any]:
-        found = grouped.get(name)
-        if found is None:
-            found = {"help": None, "type": None, "samples": []}
-            grouped[name] = found
-            order.append(name)
-        return found
-
-    for line in lines:
-        if line.startswith("# HELP "):
-            name, _, _text = line[7:].partition(" ")
-            item = slot(name)
-            if item["help"] is None:
-                item["help"] = line
-            continue
-        if line.startswith("# TYPE "):
-            name, _, _text = line[7:].partition(" ")
-            item = slot(name)
-            if item["type"] is None:
-                item["type"] = line
-            continue
-        if not line:
-            continue
-        name = line.split("{", 1)[0].split(" ", 1)[0]
-        slot(name)["samples"].append(line)
-
-    out: List[str] = []
-    for name in order:
-        item = grouped[name]
-        out.append(item["help"] or f"# HELP {name} {name}")
-        out.append(item["type"] or f"# TYPE {name} gauge")
-        out.extend(item["samples"])
-    return out
 
 
 def _append_gauge_if_present(
@@ -596,7 +542,7 @@ def parse_metrics_to_prometheus(
                 "Windows service running state",
             )
 
-    lines = _group_metric_exposition(lines)
+    lines = group_metric_exposition(lines)
     return "\n".join(lines) + "\n"
 
 
