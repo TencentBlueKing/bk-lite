@@ -613,13 +613,29 @@ def plan_okf_images(documents, *, knowledge_base_id, read_member):
             pages_with_images += 1
         rewritten.append({**document, "body": rewrite_okf_images(body, archive_path, locator_by_path)})
     unique = list(uploads.values())
-    stats = {
-        "count": len(unique),
-        "bytes": sum(item["bytes"] for item in unique),
-        "pages": pages_with_images,
-        "html_unchecked": html_unchecked,
-    }
-    return rewritten, stats, unique, missing
+    return rewritten, _image_stats(unique, pages_with_images, html_unchecked), unique, missing
+
+
+def _image_stats(uploads, pages, html_unchecked):
+    return {"count": len(uploads), "bytes": sum(item["bytes"] for item in uploads), "pages": pages, "html_unchecked": html_unchecked}
+
+
+def retained_okf_images(documents, uploads, html_unchecked):
+    """剔除坏页后，按正文子串核对图片。保留共享内容的多条上传记录和原有次序。"""
+    planned = {item["locator"] for item in uploads}
+    # 同一知识库下路径长度仅受图片后缀影响。按原长度比对，兼容紧接文字或相邻路径。
+    lengths = {len(locator) for locator in planned}
+    referenced = set()
+    pages = 0
+    for document in documents:
+        body = document.get("body") or ""
+        candidates = (body[match.start() : match.start() + length] for match in re.finditer("wiki/media/", body) for length in lengths)
+        used = planned.intersection(candidates)
+        if used:
+            referenced.update(used)
+            pages += 1
+    retained = [item for item in uploads if item["locator"] in referenced]
+    return retained, _image_stats(retained, pages, html_unchecked)
 
 
 def bound_okf_image_missing(missing):
@@ -766,6 +782,7 @@ __all__ = [
     "plan_okf_images",
     "prepare_okf_documents",
     "read_okf_version",
+    "retained_okf_images",
     "rewrite_okf_images",
     "rewrite_okf_links",
     "strip_bundle_root",

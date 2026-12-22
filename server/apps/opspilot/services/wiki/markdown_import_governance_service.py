@@ -10,7 +10,7 @@ import stat
 import unicodedata
 import uuid
 import zipfile
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
@@ -47,6 +47,7 @@ from apps.opspilot.services.wiki.okf_import_service import (
     plan_okf_images,
     prepare_okf_documents,
     read_okf_version,
+    retained_okf_images,
     strip_bundle_root,
 )
 from apps.opspilot.services.wiki.parsed_media_service import (
@@ -222,11 +223,9 @@ def _inspect_okf_archive(payloads, skipped, archive_sha256, member_paths):
     skipped_details = []
     documents = []
     okf_version = ""
-    extra_skipped = 0
     for path, payload in sorted(payloads.items()):
         relative = strip_bundle_root(path, bundle_root)
         if not relative or PurePosixPath(relative).suffix.casefold() not in _MARKDOWN_SUFFIXES:
-            extra_skipped += 1
             continue
         if is_reserved_okf_path(relative):
             if PurePosixPath(relative).as_posix() == "index.md":
@@ -236,16 +235,13 @@ def _inspect_okf_archive(payloads, skipped, archive_sha256, member_paths):
                     if error.code != "archive_text_not_utf8":
                         raise
                     skipped_details.append({"path": relative, "reason": "not_utf8"})
-                    extra_skipped += 1
                     continue
             skipped_details.append({"path": relative, "reason": "reserved"})
-            extra_skipped += 1
             continue
         try:
             documents.append(_okf_document(relative, payload))
         except OkfParseError as error:
             skipped_details.append({"path": relative, "reason": error.reason})
-            extra_skipped += 1
     if not documents:
         raise _okf_no_concepts_error(skipped_details)
     return InspectedArchive(
@@ -253,7 +249,7 @@ def _inspect_okf_archive(payloads, skipped, archive_sha256, member_paths):
         documents=tuple(documents),
         manifest={},
         structure={},
-        skipped_entries=skipped + extra_skipped,
+        skipped_entries=skipped + len(payloads) - len(documents),
         archive_sha256=archive_sha256,
         bundle_root=bundle_root,
         import_layer_name=import_layer_name(bundle_root),
@@ -291,10 +287,19 @@ def _ensure_okf_prepared(knowledge_base, inspected):
     )
 
 
-def _okf_zip_member_index(content, bundle_root):
-    lookup = {}
-    archive = zipfile.ZipFile(io.BytesIO(content))
-    with archive:
+def _missing_images_error(missing):
+    return MarkdownImportGovernanceError(
+        "okf_images_missing",
+        "OKF 归档中有正文引用了缺失或无效的本地图片",
+        details=bound_okf_image_missing(missing),
+    )
+
+
+@contextmanager
+def _okf_image_reader(content, bundle_root, *, required=False):
+    """预检允许按页报告缺图。上传只读已通过预检的清单，任一缺图立即失败。"""
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        lookup = {}
         for info in archive.infolist():
             if info.is_dir():
                 continue
@@ -302,91 +307,62 @@ def _okf_zip_member_index(content, bundle_root):
             relative = strip_bundle_root(name, bundle_root)
             if relative:
                 lookup[relative.casefold()] = info.filename
-    return lookup
+
+        def read_member(relative):
+            name = lookup.get(str(relative or "").replace("\\", "/").casefold())
+            if name:
+                try:
+                    return archive.read(name)
+                except KeyError:
+                    if required:
+                        raise
+            if required:
+                raise _missing_images_error([{"archive_path": "", "image_path": relative, "reason": "not_found"}])
+            return None
+
+        yield read_member
 
 
 def _attach_okf_images(knowledge_base, inspected, content):
     if inspected.archive_kind != "okf":
         return inspected
-    member_index = _okf_zip_member_index(content, inspected.bundle_root)
-    archive = zipfile.ZipFile(io.BytesIO(content))
+    with _okf_image_reader(content, inspected.bundle_root) as read_member:
+        documents, images, uploads, missing = plan_okf_images(inspected.documents, knowledge_base_id=knowledge_base.pk, read_member=read_member)
 
-    def read_member(relative):
-        zip_name = member_index.get(str(relative or "").replace("\\", "/").casefold())
-        if not zip_name:
-            return None
-        try:
-            payload = archive.read(zip_name)
-        except KeyError:
-            return None
-        return payload
-
-    with archive:
-        documents, image_stats, uploads, missing = plan_okf_images(
-            inspected.documents,
-            knowledge_base_id=knowledge_base.pk,
-            read_member=read_member,
-        )
-    if not missing:
-        stats = dict(inspected.okf_stats or {})
-        stats["images"] = image_stats
-        return replace(
-            inspected,
-            documents=tuple(documents),
-            okf_stats=stats,
-            okf_image_uploads=tuple(uploads),
-        )
-    bad_paths = {item["archive_path"] for item in missing if item.get("archive_path")}
-    kept = [document for document in documents if document["archive_path"] not in bad_paths]
-    if not kept:
-        raise MarkdownImportGovernanceError(
-            "okf_images_missing",
-            "OKF 归档中有正文引用了缺失或无效的本地图片",
-            details=bound_okf_image_missing(missing),
-        )
-    kept_uploads = [item for item in uploads if any(item["locator"] in (document.get("body") or "") for document in kept)]
-    skipped = [dict(item) for item in inspected.skipped_details]
-    skipped.extend({"path": path, "reason": "images_missing"} for path in sorted(bad_paths))
-    stats = dict(inspected.okf_stats or {})
-    stats["images"] = {
-        "count": len(kept_uploads),
-        "bytes": sum(item.get("bytes") or 0 for item in kept_uploads),
-        "pages": sum(1 for document in kept if any(item["locator"] in (document.get("body") or "") for item in kept_uploads)),
-        "html_unchecked": image_stats.get("html_unchecked") or 0,
-    }
-    stats["skipped"] = skipped
+    stats = dict(inspected.okf_stats or {}, images=images)
+    skipped = inspected.skipped_details
+    skipped_count = inspected.skipped_entries
+    if missing:
+        bad_paths = {item["archive_path"] for item in missing if item.get("archive_path")}
+        documents = [document for document in documents if document["archive_path"] not in bad_paths]
+        if not documents:
+            raise _missing_images_error(missing)
+        uploads, stats["images"] = retained_okf_images(documents, uploads, images.get("html_unchecked") or 0)
+        skipped = [dict(item) for item in skipped]
+        skipped.extend({"path": path, "reason": "images_missing"} for path in sorted(bad_paths))
+        skipped_count += len(bad_paths)
+        stats["skipped"] = skipped
     return replace(
         inspected,
-        documents=tuple(kept),
+        documents=tuple(documents),
         skipped_details=tuple(skipped),
-        skipped_entries=inspected.skipped_entries + len(bad_paths),
+        skipped_entries=skipped_count,
         okf_stats=stats,
-        okf_image_uploads=tuple(kept_uploads),
+        okf_image_uploads=tuple(uploads),
     )
 
 
 def _upload_okf_page_images(knowledge_base, inspected, archive_content):
-    uploads = list(inspected.okf_image_uploads or ())
-    if not uploads:
+    if not inspected.okf_image_uploads:
         return []
-    member_index = _okf_zip_member_index(archive_content or b"", inspected.bundle_root)
     created = []
-    archive = zipfile.ZipFile(io.BytesIO(archive_content or b""))
     try:
-        with archive:
-            for item in uploads:
-                relative = item["relative"]
-                zip_name = member_index.get(str(relative).replace("\\", "/").casefold())
-                if not zip_name:
-                    raise MarkdownImportGovernanceError(
-                        "okf_images_missing",
-                        "OKF 归档中有正文引用了缺失或无效的本地图片",
-                        details=bound_okf_image_missing([{"archive_path": "", "image_path": relative, "reason": "not_found"}]),
-                    )
-                payload = archive.read(zip_name)
-                _locator, was_new = save_page_media_bytes(knowledge_base.pk, payload, item["content_type"])
+        with _okf_image_reader(archive_content or b"", inspected.bundle_root, required=True) as read_member:
+            for item in inspected.okf_image_uploads:
+                payload = read_member(item["relative"])
+                locator, was_new = save_page_media_bytes(knowledge_base.pk, payload, item["content_type"])
                 if was_new:
-                    created.append(_locator)
+                    created.append(locator)
         return created
     except Exception:
         for locator in created:

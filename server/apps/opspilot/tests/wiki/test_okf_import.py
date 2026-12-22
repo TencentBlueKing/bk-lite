@@ -1430,3 +1430,28 @@ def test_okf_explicit_target_counts_existing_levels_toward_depth_limit(wiki_fact
     assert error.value.code == "directory_depth_exceeded"
     assert error.value.details == {"folder": folder, "depth": 9}
     assert kb.directories.count() == before
+
+
+@pytest.mark.django_db(transaction=True)
+def test_import_keeps_only_shared_images_and_valid_pages_after_missing_image(wiki_factory, monkeypatch):
+    from apps.opspilot.services.wiki.markdown_import_governance_service import execute_markdown_import, preflight_markdown_import
+
+    saved = _patch_page_media(monkeypatch)
+    kb = wiki_factory.bootstrapped_knowledge_base()
+    archive = _okf_zip(
+        **{
+            "guides/a.md": _okf_page("Good", "![A](../assets/a.png)"),
+            "guides/b.md": _okf_page("Missing", "![A](../assets/a.png) ![B](../assets/b.png) ![X](../assets/gone.png)"),
+            "guides/c.md": _okf_page("Another", "![A](../assets/A.PNG)"),
+            "assets/a.png": PNG_BYTES,
+            "assets/b.png": PNG_BYTES + b"unused",
+        }
+    )
+    preflight = preflight_markdown_import(kb, archive, filename="okf.zip", actor="admin", options={"import_format": "okf"})
+    images = preflight["preview"]["okf"]["images"]
+    assert images == {"count": 1, "bytes": len(PNG_BYTES), "pages": 2, "html_unchecked": 0}
+    assert not saved
+
+    result = execute_markdown_import(kb, preflight["token"], archive, filename="okf.zip", actor="admin")
+    assert result["counts"]["created"] == 2
+    assert list(saved.values()) == [PNG_BYTES]
