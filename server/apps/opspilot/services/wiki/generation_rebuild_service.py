@@ -26,7 +26,7 @@ from apps.opspilot.services.wiki.candidate_adapter_contract import (
     identity_conflict_key,
 )
 from apps.opspilot.services.wiki.decision_service import compute_schema_fingerprint
-from apps.opspilot.services.wiki.directory_assignment_service import resolve_generated_page_directory
+from apps.opspilot.services.wiki.directory_assignment_service import DirectoryBatch, resolve_generated_page_directory
 from apps.opspilot.services.wiki.generation_publication_service import enrich_staged_pages, save_published_build
 from apps.opspilot.services.wiki.generation_service import GENERATION_PAGE_ACTIONS_KEY, put_generation_member, remove_generation_member
 from apps.opspilot.services.wiki.title_service import title_identity_key
@@ -249,6 +249,7 @@ def _stage_rebuild_candidate(
         knowledge_base=kb,
     )
     directory_rows = list(WikiDirectory.objects.select_for_update().filter(knowledge_base=kb).select_related("parent", "merged_into").order_by("id"))
+    directory_batch = DirectoryBatch(revision, directory_rows)
     base_members = list(
         WikiGenerationPage.objects.select_for_update()
         .filter(generation_id=context.base_generation_id)
@@ -366,7 +367,7 @@ def _stage_rebuild_candidate(
                         kb,
                         revision,
                         {**page_data, "page_type": display["page_type"]},
-                        directory_rows=directory_rows,
+                        directory_rows=directory_batch,
                         assignment_mode=member.assignment_mode,
                         current_directory=member.directory,
                         classification_root_id=classification_root_id,
@@ -446,7 +447,7 @@ def _stage_rebuild_candidate(
                 kb,
                 revision,
                 page_data,
-                directory_rows=directory_rows,
+                directory_rows=directory_batch,
                 assignment_mode=assignment_mode,
                 current_directory=current_directory,
                 classification_root_id=classification_root_id,

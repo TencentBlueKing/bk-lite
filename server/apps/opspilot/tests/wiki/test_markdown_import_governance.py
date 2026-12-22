@@ -207,3 +207,32 @@ def test_create_folders_preflight_rejects_non_okf_and_accepts_okf(wiki_factory):
     assert okf_on["preview"]["archive_kind"] == "okf"
     assert okf_on["preview"]["structure_preview"]["create_directories_from_folders"] is True
     assert okf_on["preview"]["structure_preview"]["create_directory_count"] >= 1
+
+
+def test_preview_scopes_directory_suggestions_to_the_current_knowledge_base(wiki_factory):
+    first = _ready_kb(wiki_factory)
+    second = _ready_kb(wiki_factory)
+    target = first.directories.filter(accepts_pages=True).first()
+    content = _zip([(f"p{i}.md", _okf_concept(f"Page {i}")) for i in range(3)])
+    options = {"import_format": "okf", "create_directories_from_folders": False, "target_directory_id": target.pk}
+
+    for kb in (first, second, first):
+        preview = preflight_markdown_import(kb, content, filename="batch.zip", actor="admin", options=options)["preview"]
+        assert len(preview["pages"]) == 3
+        for row in preview["pages"]:
+            trace = row["directory"]
+            assert trace["structure_revision"]["id"] == kb.active_structure_revision_id
+            assert trace["suggestion"]["key"] == (target.key if kb == first else None)
+            assert kb.directories.filter(pk=trace["directory_id"]).exists()
+
+
+def test_routing_batch_cannot_be_reused_for_another_revision(wiki_factory):
+    from apps.opspilot.services.wiki.directory_assignment_service import DirectoryAssignmentError, DirectoryBatch, resolve_page_directory
+
+    first = _ready_kb(wiki_factory)
+    second = _ready_kb(wiki_factory)
+    batch = DirectoryBatch(first.active_structure_revision)
+    accepted = resolve_page_directory(knowledge_base=first, structure_revision=first.active_structure_revision, directory_rows=batch, page_type="concept")
+    assert accepted.directory.knowledge_base_id == first.pk
+    with pytest.raises(DirectoryAssignmentError, match="another structure revision"):
+        resolve_page_directory(knowledge_base=second, structure_revision=second.active_structure_revision, directory_rows=batch, page_type="concept")

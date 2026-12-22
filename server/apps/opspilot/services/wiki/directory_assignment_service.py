@@ -8,9 +8,10 @@ caller.  It never creates directories or knowledge candidates.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Any, Iterable
 
-from apps.opspilot.models import WikiDirectory
+from apps.opspilot.models import WikiDirectory, WikiStructureRevision
 from apps.opspilot.services.wiki.directory_routing_contract import (
     AssignmentMode,
     DirectoryReferenceSource,
@@ -163,6 +164,21 @@ def _row_ancestor_keys(row, rows_by_id):
     return tuple(ancestors)
 
 
+@dataclass(frozen=True)
+class DirectoryBatch:
+    """单次预览或重建的目录。仅在首个页面需要路由时解析固定版本。"""
+
+    revision: WikiStructureRevision
+    rows: Iterable | None = None
+
+    @cached_property
+    def projection(self):
+        rows = self.rows
+        if rows is None:
+            rows = WikiDirectory.objects.filter(knowledge_base_id=self.revision.knowledge_base_id).select_related("parent", "merged_into").order_by("id")
+        return _directory_snapshots(self.revision, rows)
+
+
 def _directory_snapshots(revision, rows):
     revision_page_types, nodes = _snapshot_nodes(revision)
     knowledge_base_id = revision.knowledge_base_id
@@ -303,7 +319,7 @@ def resolve_page_directory(
     schema_mismatch: bool = False,
     suggestion_reason: str = "",
     low_confidence: bool = False,
-    directory_rows: Iterable | None = None,
+    directory_rows: Iterable | DirectoryBatch | None = None,
 ) -> DirectoryAssignmentResult:
     """Route one page against a fixed revision and return its ORM directory."""
 
@@ -319,18 +335,10 @@ def resolve_page_directory(
     suggested_key = suggested_key.strip() if isinstance(suggested_key, str) and suggested_key.strip() else None
     suggestion_reason = str(suggestion_reason or "").strip()
     normalized_confidence = _normalized_confidence(confidence)
-    if directory_rows is None:
-        directory_rows = (
-            WikiDirectory.objects.filter(
-                knowledge_base_id=knowledge_base_id,
-            )
-            .select_related("parent", "merged_into")
-            .order_by("id")
-        )
-    revision_page_types, rows_by_id, rows_by_key, snapshots, type_defaults = _directory_snapshots(
-        structure_revision,
-        directory_rows,
-    )
+    batch = directory_rows if isinstance(directory_rows, DirectoryBatch) else DirectoryBatch(structure_revision, directory_rows)
+    if batch.revision is not structure_revision:
+        raise DirectoryAssignmentError("directory batch belongs to another structure revision")
+    revision_page_types, rows_by_id, rows_by_key, snapshots, type_defaults = batch.projection
     current_id = _directory_id(current_directory, "current_directory")
     root_id = _directory_id(classification_root_id, "classification_root_id")
     current_key = rows_by_id[current_id].key if current_id in rows_by_id else None
@@ -381,6 +389,7 @@ def resolve_page_directory(
 
 __all__ = [
     "DirectoryAssignmentError",
+    "DirectoryBatch",
     "DirectoryAssignmentResult",
     "UNCLASSIFIED_DIRECTORY_KEY",
     "resolve_page_directory",

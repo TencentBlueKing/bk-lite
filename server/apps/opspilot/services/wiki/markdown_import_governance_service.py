@@ -14,6 +14,7 @@ from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
+from functools import cache
 from pathlib import PurePosixPath
 
 from django.db import transaction
@@ -30,7 +31,7 @@ from apps.opspilot.services.wiki.build_generation_service import (
 from apps.opspilot.services.wiki.build_service import _invoke_llm
 from apps.opspilot.services.wiki.cascade_service import cascade
 from apps.opspilot.services.wiki.colloquial_alias_service import enrich_generation_colloquial_aliases_safely
-from apps.opspilot.services.wiki.directory_assignment_service import resolve_page_directory
+from apps.opspilot.services.wiki.directory_assignment_service import DirectoryBatch, resolve_page_directory
 from apps.opspilot.services.wiki.generation_navigation_service import enhance_generation_overviews
 from apps.opspilot.services.wiki.governance_validation import WikiGovernanceError
 from apps.opspilot.services.wiki.markdown_import_service import parse_markdown_document
@@ -502,19 +503,14 @@ def _folder_path(document):
     return "" if parent == "." else parent
 
 
-def _path_suggestion(knowledge_base, document, options):
-    explicit_id = options.get("target_directory_id")
-    if explicit_id:
-        directory = knowledge_base.directories.filter(pk=explicit_id).first()
-        return directory.key if directory is not None else None
-    mappings = options.get("path_mappings") or {}
-    folder = _folder_path(document)
-    value = mappings.get(folder)
+def _path_suggestion(document, options, directory_key):
+    if options.get("target_directory_id"):
+        return directory_key()
+    value = (options.get("path_mappings") or {}).get(_folder_path(document))
     if value is None:
         return document.get("directory_key") or None
     if type(value) is int:
-        directory = knowledge_base.directories.filter(pk=value).first()
-        return directory.key if directory is not None else None
+        return directory_key(value)
     return str(value or "").strip() or None
 
 
@@ -782,6 +778,14 @@ def build_import_preview(knowledge_base, inspected, options=None):
     rows = []
     rejected = []
     revision = knowledge_base.active_structure_revision
+    directory_batch = DirectoryBatch(revision)
+
+    @cache
+    def directory_key(mapped_id=None):
+        # 显式目标仍经 ORM 做主键转换，路径映射中仅整数按 ID 查找。
+        target_id = mapped_id if mapped_id is not None else options["target_directory_id"]
+        return knowledge_base.directories.filter(pk=target_id).values_list("key", flat=True).first()
+
     creating_folders = _create_folders_requested(options)
     structure_preview = None
     folder_plan = None
@@ -834,7 +838,8 @@ def build_import_preview(knowledge_base, inspected, options=None):
                 page_type=document["page_type"],
                 assignment_mode=page.directory_assignment_mode if page is not None else "auto",
                 current_directory=page.directory if page is not None else None,
-                suggested_key=_path_suggestion(knowledge_base, document, options),
+                directory_rows=directory_batch,
+                suggested_key=_path_suggestion(document, options, directory_key),
                 suggestion_source="native_import",
                 classification_root_id=options.get("classification_root_id"),
                 suggestion_reason="okf folder alignment",
