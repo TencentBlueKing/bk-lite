@@ -1763,49 +1763,6 @@ class ToolsNodes(
 
             _severity_order = {"critical": 0, "high": 1, "warning": 2, "info": 3}
 
-            def _extract_patch_body(fix_command: str) -> str:
-                """从 kubectl patch 命令中提取 -p 后的 JSON 并转为可读 YAML"""
-                if not fix_command:
-                    return ""
-                import re as _cmd_re
-
-                # 用同类引号匹配：-p '...' (贪婪，因为 JSON 内无单引号)
-                m = _cmd_re.search(r"""(?:-p|--patch)\s+'([^']+)'""", fix_command)
-                if not m:
-                    m = _cmd_re.search(r'''(?:-p|--patch)\s+"([^"]+)"''', fix_command)
-                if not m:
-                    return ""
-                json_str = m.group(1).strip()
-                try:
-                    import json as _pj
-
-                    obj = _pj.loads(json_str)
-                    return _json_to_yaml(obj, indent=0)
-                except Exception:
-                    return json_str[:200]
-
-            def _json_to_yaml(obj, indent=0) -> str:
-                """将 JSON 对象转为简洁的 YAML 风格文本（仅展示叶子节点的关键配置）"""
-                lines = []
-                prefix = "  " * indent
-                if isinstance(obj, dict):
-                    for k, v in obj.items():
-                        if isinstance(v, (dict, list)):
-                            lines.append(f"{prefix}{k}:")
-                            lines.append(_json_to_yaml(v, indent + 1))
-                        else:
-                            lines.append(f"{prefix}{k}: {v}")
-                elif isinstance(obj, list):
-                    for item in obj:
-                        if isinstance(item, dict):
-                            lines.append(f"{prefix}-")
-                            lines.append(_json_to_yaml(item, indent + 1))
-                        else:
-                            lines.append(f"{prefix}- {item}")
-                else:
-                    lines.append(f"{prefix}{obj}")
-                return "\n".join(lines)
-
             def _before_snippet_for_issue(issue: str) -> str:
                 """根据 issue 类型生成有意义的 before 配置片段"""
                 if "资源限制" in issue or "未设置资源限制" in issue:
