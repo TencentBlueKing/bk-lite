@@ -1,3 +1,4 @@
+import type { K8sDaemonSetToleration } from '@/components/k8s-tolerations/tolerations';
 import useApiClient from '@/utils/request';
 import React from 'react';
 import {
@@ -183,9 +184,7 @@ const useIntegrationApi = () => {
     namespace_patterns?: string;
     pod_patterns?: string;
     image_registry_prefix?: string;
-    tolerations?:
-      | { key: string; effect: 'NoSchedule' | 'NoExecute'; value?: string }[]
-      | null;
+    tolerations?: K8sDaemonSetToleration[] | null;
   }) => {
     return await post('/log/k8s_collect/collect_setting/', data);
   };

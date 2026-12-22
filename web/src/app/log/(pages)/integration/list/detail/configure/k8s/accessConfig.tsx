@@ -22,13 +22,8 @@ import {
   DEFAULT_K8S_IMAGE_REGISTRY_PREFIX,
   isValidK8sImageRegistryPrefix
 } from '@/utils/k8sImageRegistry';
-import {
-  K8sDaemonSetTolerationsEditor,
-  createK8sTolerationsEditorCopy,
-  k8sTolerationRuleMessage,
-  toRequestTolerations,
-  validateK8sDaemonSetTolerations
-} from '@/app/monitor/components/k8s-collector-install-step';
+import { K8sTolerationsField } from '@/components/k8s-tolerations';
+import { toRequestTolerations } from '@/components/k8s-tolerations/tolerations';
 
 interface AccessConfigProps {
   onNext: (data?: K8sCommandData) => void;
@@ -454,32 +449,16 @@ const AccessConfig: React.FC<AccessConfigProps> = ({ onNext, commandData }) => {
           />
         </Form.Item>
 
-        <Form.Item
+        <K8sTolerationsField
           label={
             <FieldLabel
               label={t('log.integration.k8s.taintTolerations')}
               detail={t('log.integration.k8s.taintTolerationsDesc')}
             />
           }
-          name="tolerations"
-          rules={[
-            {
-              validator: (_, value) => {
-                const code = validateK8sDaemonSetTolerations(value);
-                if (!code) return Promise.resolve();
-                return Promise.reject(
-                  new Error(
-                    k8sTolerationRuleMessage(t, 'log.integration.k8s', code)
-                  )
-                );
-              }
-            }
-          ]}
-        >
-          <K8sDaemonSetTolerationsEditor
-            copy={createK8sTolerationsEditorCopy(t, 'log.integration.k8s')}
-          />
-        </Form.Item>
+          t={t}
+          prefix="log.integration.k8s"
+        />
 
         <CollectSettingFields
           unknown={settingUnknown}

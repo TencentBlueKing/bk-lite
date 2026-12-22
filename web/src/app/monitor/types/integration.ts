@@ -1,3 +1,4 @@
+import type { K8sDaemonSetToleration } from '@/components/k8s-tolerations/tolerations';
 import { MetricItem } from '@/app/monitor/types';
 import React from 'react';
 
@@ -298,7 +299,7 @@ export interface K8sCommandData {
   cloud_region_id?: number;
   interval?: number;
   image_registry_prefix?: string;
-  tolerations?: { key: string; effect: 'NoSchedule' | 'NoExecute'; value?: string }[] | null;
+  tolerations?: K8sDaemonSetToleration[] | null;
 }
 
 export type K3sSignalStatus = 'success' | 'pending' | 'error';

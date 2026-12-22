@@ -1,3 +1,4 @@
+import type { K8sDaemonSetToleration } from '@/components/k8s-tolerations/tolerations';
 import useApiClient from '@/utils/request';
 
 /**
@@ -10,9 +11,7 @@ export const useK8sSetupApi = () => {
   const generateInstallCommand = (params: {
     collector_cluster_id: string;
     cloud_region_id: number | string;
-    tolerations?:
-      | { key: string; effect: 'NoSchedule' | 'NoExecute'; value?: string }[]
-      | null;
+    tolerations?: K8sDaemonSetToleration[] | null;
   }) => post('/cmdb/api/k8s_setup/install_command/', params);
 
   // 探测采集器是否已上报到 VictoriaMetrics

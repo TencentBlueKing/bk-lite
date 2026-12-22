@@ -1,3 +1,4 @@
+import { K8sTolerationsField } from '@/components/k8s-tolerations';
 import type { Meta, StoryObj } from '@storybook/nextjs';
 import { Button, Form, Input, InputNumber, Radio, Select } from 'antd';
 import IntegrationAccessComplete from '@/components/integration-access-complete';
@@ -51,6 +52,16 @@ const issues = [
 ];
 
 const presetT = createK8sStoryT({
+  'monitor.integrations.k8s.taintTolerationsAdd': 'Add toleration',
+  'monitor.integrations.k8s.taintTolerationsRestore': 'Restore defaults',
+  'monitor.integrations.k8s.taintTolerationsKey': 'Key',
+  'monitor.integrations.k8s.taintTolerationsValueOptional': 'Value (optional)',
+  'monitor.integrations.k8s.taintTolerationsEmptyHint': 'No tolerations',
+  'monitor.integrations.k8s.taintTolerationsDefaultHint': 'Using defaults',
+  'monitor.integrations.k8s.taintTolerationsKeyRequired': 'Enter a key',
+  'monitor.integrations.k8s.taintTolerationsKeyInvalid': 'Invalid key',
+  'monitor.integrations.k8s.taintTolerationsValueInvalid': 'Invalid value',
+  'monitor.integrations.k8s.taintTolerationsPlaceholderReserved': 'Reserved placeholder',
   'monitor.integrations.k8s.accessCompleteSubDesc':
     'Open the discovered assets now or start another onboarding flow.',
   'monitor.integrations.k8s.viewClusterList': 'View assets',
@@ -534,3 +545,16 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Overview: Story = {};
+
+export const Tolerations: Story = {
+  render: () => (
+    <Form layout="vertical">
+      <K8sTolerationsField
+        t={presetT}
+        prefix="monitor.integrations.k8s"
+        label="Taint tolerations"
+      />
+      <Button htmlType="submit">Validate</Button>
+    </Form>
+  ),
+};

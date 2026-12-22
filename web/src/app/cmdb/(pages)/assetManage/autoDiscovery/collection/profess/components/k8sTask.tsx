@@ -16,14 +16,8 @@ import { formatTaskValues } from '../hooks/formatTaskValues';
 import { TreeNode, ModelItem } from '@/app/cmdb/types/autoDiscovery';
 import useAssetManageStore from '@/app/cmdb/store/useAssetManage';
 import useApiClient from '@/utils/request';
-import {
-  K8sDaemonSetTolerationsEditor,
-  createK8sTolerationsEditorCopy,
-  k8sTolerationRuleMessage,
-  toRequestTolerations,
-  validateK8sDaemonSetTolerations,
-  type K8sDaemonSetToleration,
-} from '@/app/monitor/components/k8s-collector-install-step';
+import { K8sTolerationsField } from '@/components/k8s-tolerations';
+import { toRequestTolerations, type K8sDaemonSetToleration } from '@/components/k8s-tolerations/tolerations';
 
 const COLLECTOR_CLUSTER_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
 
@@ -239,32 +233,13 @@ const K8sTaskForm: React.FC<K8sTaskFormProps> = ({
               'On a single-node cluster that keeps the control-plane taint, central Deployments stay Pending. Administrators should remove that taint. Collector Deployments never receive tolerations.'
             }
           />
-          <Form.Item
+          <K8sTolerationsField
             label={t('Collection.k8sTask.taintTolerations') || 'Taint Tolerations'}
-            name="tolerations"
             extra={t('Collection.k8sTask.taintTolerationsDesc')}
-            rules={[
-              {
-                validator: (_, value) => {
-                  const code = validateK8sDaemonSetTolerations(value);
-                  if (!code) return Promise.resolve();
-                  return Promise.reject(
-                    new Error(
-                      k8sTolerationRuleMessage(
-                        t,
-                        'Collection.k8sTask',
-                        code
-                      ) || code
-                    )
-                  );
-                },
-              },
-            ]}
-          >
-            <K8sDaemonSetTolerationsEditor
-              copy={createK8sTolerationsEditorCopy(t, 'Collection.k8sTask')}
-            />
-          </Form.Item>
+            fallbackToCode
+            t={t}
+            prefix="Collection.k8sTask"
+          />
         </BaseTaskForm>
       </Form>
     </Spin>

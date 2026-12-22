@@ -19,13 +19,8 @@ import {
 } from '@/utils/k8sImageRegistry';
 import { parseIntegrationObjectId } from '@/app/monitor/utils/integrationEntryContext';
 import { appendSentence } from '@/app/monitor/hooks/integration/collectionFieldHints';
-import {
-  K8sDaemonSetTolerationsEditor,
-  createK8sTolerationsEditorCopy,
-  k8sTolerationRuleMessage,
-  toRequestTolerations,
-  validateK8sDaemonSetTolerations,
-} from '@/app/monitor/components/k8s-collector-install-step';
+import { K8sTolerationsField } from '@/components/k8s-tolerations';
+import { toRequestTolerations } from '@/components/k8s-tolerations/tolerations';
 
 const AccessConfig: React.FC<AccessConfigProps> = ({ onNext, commandData }) => {
   const { t } = useTranslation();
@@ -374,35 +369,12 @@ const AccessConfig: React.FC<AccessConfigProps> = ({ onNext, commandData }) => {
             </div>
           </div>
         </Form.Item>
-        <Form.Item
+        <K8sTolerationsField
           label={t('monitor.integrations.k8s.taintTolerations')}
-          name="tolerations"
           extra={t('monitor.integrations.k8s.taintTolerationsDesc')}
-          rules={[
-            {
-              validator: (_, value) => {
-                const code = validateK8sDaemonSetTolerations(value);
-                if (!code) return Promise.resolve();
-                return Promise.reject(
-                  new Error(
-                    k8sTolerationRuleMessage(
-                      t,
-                      'monitor.integrations.k8s',
-                      code
-                    )
-                  )
-                );
-              },
-            },
-          ]}
-        >
-          <K8sDaemonSetTolerationsEditor
-            copy={createK8sTolerationsEditorCopy(
-              t,
-              'monitor.integrations.k8s'
-            )}
-          />
-        </Form.Item>
+          t={t}
+          prefix="monitor.integrations.k8s"
+        />
         {/* 上报间隔 */}
         <Form.Item
           label={t('monitor.integrations.k8s.uploadInterval')}
