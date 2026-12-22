@@ -3,7 +3,8 @@
 import pytest
 
 from apps.core.exceptions.base_app_exception import BaseAppException
-from apps.monitor.tasks.utils.policy_calculate import _format_value_with_unit, calculate_alerts, vm_to_dataframe
+from apps.monitor.services.policy_dry_run import PolicyDryRunService
+from apps.monitor.tasks.utils.policy_calculate import _all_meet_threshold, _format_value_with_unit, calculate_alerts, vm_to_dataframe
 
 pytestmark = pytest.mark.unit
 
@@ -137,6 +138,36 @@ def test_calculate_alerts_invalid_threshold_method_raises():
     thresholds = [{"method": "~=", "value": 1, "level": "error"}]
     with pytest.raises(BaseAppException, match="Invalid threshold method"):
         calculate_alerts("x", df, thresholds, {"instance_id_keys": ["instance_id"]}, n=2)
+
+
+def test_equal_threshold_methods_treat_double_equals_as_equals():
+    assert _all_meet_threshold([2.0], "=", 2.0) is True
+    assert _all_meet_threshold([3.0], "=", 2.0) is False
+    assert _all_meet_threshold([2.0], "==", 2.0) is True
+    assert _all_meet_threshold([3.0], "==", 2.0) is False
+
+
+def test_calculate_alerts_double_equals_triggers_like_equals():
+    df = vm_to_dataframe(
+        [
+            {"metric": {"instance_id": "sw1"}, "values": [[1, "2"], [2, "2"]]},
+        ]
+    )
+    ctx = {"instance_id_keys": ["instance_id"]}
+    eq_alerts, eq_infos, eq_holds = calculate_alerts("x", df, [{"method": "=", "value": 2, "level": "critical"}], ctx, n=2)
+    dbl_alerts, dbl_infos, dbl_holds = calculate_alerts("x", df, [{"method": "==", "value": 2, "level": "critical"}], ctx, n=2)
+    assert len(eq_alerts) == 1
+    assert eq_infos == []
+    assert eq_holds == []
+    assert [(item["level"], item["value"]) for item in dbl_alerts] == [(item["level"], item["value"]) for item in eq_alerts]
+    assert dbl_infos == []
+    assert dbl_holds == []
+
+
+def test_dry_run_counts_double_equals_hits_like_equals():
+    values = [2.0, 3.0]
+    assert PolicyDryRunService._count_threshold_hits(values, [{"method": "=", "value": 2}]) == 1
+    assert PolicyDryRunService._count_threshold_hits(values, [{"method": "==", "value": 2}]) == 1
 
 
 def test_calculate_alerts_first_matching_threshold_wins():

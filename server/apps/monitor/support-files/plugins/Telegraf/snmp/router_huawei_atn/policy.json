@@ -59,7 +59,7 @@
       "metric_name": "device_psu_state",
       "algorithm": "last_over_time",
       "threshold": [
-        {"level": "critical", "value": 2, "method": "=="}
+        {"level": "critical", "value": 2, "method": "="}
       ],
       "group_algorithm": "avg"
     }
