@@ -1,20 +1,17 @@
 'use client';
 
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect } from 'react';
 import { Form, Spin } from 'antd';
 
 import { HOST_FORM_INITIAL_VALUES } from '@/app/cmdb/constants/professCollection';
 import useAssetManageStore from '@/app/cmdb/store/useAssetManage';
-import type { CollectTask, ModelItem, TreeNode } from '@/app/cmdb/types/autoDiscovery';
+import type { CollectTask } from '@/app/cmdb/types/autoDiscovery';
 import { useTranslation } from '@/utils/i18n';
 
-import { useCollectionFormLayout } from '../hooks/useCollectionFormLayout';
-import {
-  formatTaskValues,
-  normalizeCredentialPool,
-} from '../hooks/formatTaskValues';
-import { getCleanupFormValues, useTaskForm } from '../hooks/useTaskForm';
-import BaseTaskForm, { BaseTaskRef } from './baseTask';
+import { normalizeCredentialPool } from '../hooks/formatTaskValues';
+import { getCleanupFormValues } from '../hooks/useTaskForm';
+import { formatRangeOrAssets, initializeRangeTask } from '../hooks/taskTargets';
+import CollectionTaskForm, { type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
 import { resolveCredentialHelp } from './credentialHelp';
 import CredentialPoolEditor from './credentialPoolEditor';
 import {
@@ -23,64 +20,23 @@ import {
   restoreRedfishCredential,
 } from './redfishCredential';
 
-interface RedfishTaskFormProps {
-  onClose: () => void;
-  onSuccess?: () => void;
-  selectedNode: TreeNode;
-  modelItem: ModelItem;
-  editId?: number | null;
-}
-
 const REDFISH_FORM_INITIAL_VALUES = {
   ...HOST_FORM_INITIAL_VALUES,
   credentialPool: [createRedfishCredential()],
 };
 
-const RedfishTask: React.FC<RedfishTaskFormProps> = ({
-  onClose,
-  onSuccess,
-  selectedNode,
-  modelItem,
-  editId,
-}) => {
+const RedfishTask: React.FC<CollectionTaskProps> = (props) => {
+  const { modelItem, editId } = props;
   const { t } = useTranslation();
-  const collectionFormLayout = useCollectionFormLayout();
-  const baseRef = useRef<BaseTaskRef>(null!);
   const { copyTaskData } = useAssetManageStore();
   const { model_id: modelId } = modelItem;
 
-  const {
-    form,
-    loading,
-    submitLoading,
-    fetchTaskDetail,
-    formatCycleValue,
-    onFinish,
-  } = useTaskForm({
-    modelId,
-    editId,
+  const task = useCollectionTask(props, {
     initialValues: REDFISH_FORM_INITIAL_VALUES,
-    onSuccess,
-    onClose,
-    formatValues: (values) => {
-      const baseData = formatTaskValues({
-        values,
-        baseRef,
-        selectedNode,
-        modelItem,
-        modelId,
-        formatCycleValue,
-      });
-      const collectType = baseRef.current?.collectionType;
-      const ipRange = values.ipRange?.length ? values.ipRange : undefined;
-      const selectedData = baseRef.current?.selectedData;
-      const instanceData = collectType === 'ip'
-        ? { ip_range: ipRange.join('-'), instances: [] }
-        : { ip_range: '', instances: selectedData || [] };
-
+    formatValues: (values, baseData) => {
       return {
         ...baseData,
-        ...instanceData,
+        ...formatRangeOrAssets(baseRef.current, values),
         params: {
           ...(baseData.params || {}),
           collection_protocol: 'redfish',
@@ -91,6 +47,7 @@ const RedfishTask: React.FC<RedfishTaskFormProps> = ({
       };
     },
   });
+  const { baseRef } = task;
 
   const buildFormValues = (values: CollectTask, isCopy: boolean, ipRange?: string[]) => ({
     ipRange,
@@ -106,61 +63,25 @@ const RedfishTask: React.FC<RedfishTaskFormProps> = ({
   });
 
   useEffect(() => {
-    const initForm = async () => {
-      if (copyTaskData) {
-        const values = copyTaskData;
-        const ipRange = values.ip_range?.split('-');
-        baseRef.current?.initCollectionType(
-          values.ip_range?.length ? ipRange : values.instances,
-          values.ip_range?.length ? 'ip' : 'asset',
-        );
-        form.setFieldsValue(buildFormValues(values, true, ipRange));
-      } else if (editId) {
-        const values = await fetchTaskDetail(editId);
-        const ipRange = values.ip_range?.split('-');
-        baseRef.current?.initCollectionType(
-          values.ip_range?.length ? ipRange : values.instances,
-          values.ip_range?.length ? 'ip' : 'asset',
-        );
-        form.setFieldsValue(buildFormValues(values, false, ipRange));
-      } else {
-        form.setFieldsValue(REDFISH_FORM_INITIAL_VALUES);
-      }
-    };
-    initForm();
+    initializeRangeTask(task, copyTaskData, REDFISH_FORM_INITIAL_VALUES, buildFormValues);
   }, [modelId, copyTaskData, editId]);
 
   return (
-    <Spin spinning={loading}>
-      <Form
-        {...collectionFormLayout}
-        form={form}
-        onFinish={onFinish}
-        initialValues={REDFISH_FORM_INITIAL_VALUES}
+    <Spin spinning={task.loading}>
+      <CollectionTaskForm
+        task={task}
+        instPlaceholder={t('Collection.chooseAsset')}
       >
-        <BaseTaskForm
-          ref={baseRef}
-          nodeId={selectedNode.id}
-          modelItem={modelItem}
-          onClose={onClose}
-          submitLoading={submitLoading}
-          instPlaceholder={t('Collection.chooseAsset')}
-          timeoutProps={{
-            min: 1,
-            addonAfter: t('Collection.k8sTask.second'),
-          }}
-        >
-          <Form.Item name="credentialPool">
-            <CredentialPoolEditor
-              vaultCategory={modelItem.credential_category}
-              vaultTypeKeys={modelItem.credential_type_keys}
-              credentialShape="redfish"
-              credentialHelp={resolveCredentialHelp(modelItem, t)}
-              editMode={Boolean(editId)}
-            />
-          </Form.Item>
-        </BaseTaskForm>
-      </Form>
+        <Form.Item name="credentialPool">
+          <CredentialPoolEditor
+            vaultCategory={modelItem.credential_category}
+            vaultTypeKeys={modelItem.credential_type_keys}
+            credentialShape="redfish"
+            credentialHelp={resolveCredentialHelp(modelItem, t)}
+            editMode={Boolean(editId)}
+          />
+        </Form.Item>
+      </CollectionTaskForm>
     </Spin>
   );
 };

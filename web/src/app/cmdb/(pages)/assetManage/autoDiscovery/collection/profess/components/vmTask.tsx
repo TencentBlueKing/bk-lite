@@ -1,12 +1,9 @@
 'use client';
 
-import React, { useEffect, useRef } from 'react';
-import BaseTaskForm, { BaseTaskRef } from './baseTask';
+import React, { useEffect } from 'react';
+import CollectionTaskForm, { type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
 import { useTranslation } from '@/utils/i18n';
-import { useCollectionFormLayout } from '../hooks/useCollectionFormLayout';
-import { useTaskForm } from '../hooks/useTaskForm';
 import { getCleanupFormValues } from '../hooks/useTaskForm';
-import { TreeNode, ModelItem } from '@/app/cmdb/types/autoDiscovery';
 import { Form, Spin } from 'antd';
 
 import {
@@ -14,55 +11,20 @@ import {
   VM_FORM_INITIAL_VALUES,
   PASSWORD_PLACEHOLDER,
 } from '@/app/cmdb/constants/professCollection';
-import { formatTaskValues, normalizeCredentialPool, trimFormString, withTaskCredentialSource } from '../hooks/formatTaskValues';
+import { normalizeCredentialPool, trimFormString, withTaskCredentialSource } from '../hooks/formatTaskValues';
 import useAssetManageStore from '@/app/cmdb/store/useAssetManage';
 import CredentialPoolEditor from './credentialPoolEditor';
 import { resolveCredentialHelp } from './credentialHelp';
 
-interface VMTaskFormProps {
-  onClose: () => void;
-  onSuccess?: () => void;
-  selectedNode: TreeNode;
-  modelItem: ModelItem;
-  editId?: number | null;
-}
-
-const VMTask: React.FC<VMTaskFormProps> = ({
-  onClose,
-  onSuccess,
-  selectedNode,
-  modelItem,
-  editId,
-}) => {
+const VMTask: React.FC<CollectionTaskProps> = (props) => {
+  const { modelItem, editId } = props;
   const { t } = useTranslation();
-  const collectionFormLayout = useCollectionFormLayout();
-  const baseRef = useRef<BaseTaskRef>(null as any);
   const { copyTaskData, setCopyTaskData } = useAssetManageStore();
   const { model_id: modelId } = modelItem;
 
-  const {
-    form,
-    loading,
-    submitLoading,
-    fetchTaskDetail,
-    formatCycleValue,
-    onFinish,
-  } = useTaskForm({
-    modelId,
-    editId,
+  const task = useCollectionTask(props, {
     initialValues: VM_FORM_INITIAL_VALUES,
-    onSuccess,
-    onClose,
-    formatValues: (values) => {
-      const baseData = formatTaskValues({
-        values,
-        baseRef,
-        selectedNode,
-        modelItem,
-        modelId,
-        formatCycleValue,
-      });
-
+    formatValues: (values, baseData) => {
       const instance = baseRef.current?.instOptions?.find(
         (item) => item.value === values.instUuid
       );
@@ -87,6 +49,7 @@ const VMTask: React.FC<VMTaskFormProps> = ({
       };
     },
   });
+  const { form, fetchTaskDetail, baseRef } = task;
 
   // 构建表单值，用于复制任务和编辑任务中回填表单数据（true:复制任务，false:编辑任务）
   const buildFormValues = (values: any, isCopy: boolean) => {
@@ -149,44 +112,29 @@ const VMTask: React.FC<VMTaskFormProps> = ({
   };
 
   return (
-    <Spin spinning={loading}>
-      <Form
-        {...collectionFormLayout}
-        form={form}
-        onFinish={onFinish}
-        initialValues={VM_FORM_INITIAL_VALUES}
+    <Spin spinning={task.loading}>
+      <CollectionTaskForm
+        task={task}
+        instPlaceholder={`${t('common.select')} ${t('Collection.VMTask.chooseVCenter')}`}
       >
-        <BaseTaskForm
-          ref={baseRef}
-          nodeId={selectedNode.id}
-          modelItem={modelItem}
-          onClose={onClose}
-          submitLoading={submitLoading}
-          instPlaceholder={`${t('common.select')} ${t('Collection.VMTask.chooseVCenter')}`}
-          timeoutProps={{
-            min: 1,
-            addonAfter: t('Collection.k8sTask.second'),
-          }}
+        <Form.Item
+          name="credentialPool"
+          rules={[{ validator: validateCredentialPool }]}
+          validateTrigger={[]}
         >
-          <Form.Item
-            name="credentialPool"
-            rules={[{ validator: validateCredentialPool }]}
-            validateTrigger={[]}
-          >
-            <CredentialPoolEditor
-              vaultCategory={modelItem.credential_category}
-              vaultTypeKeys={modelItem.credential_type_keys}
-              credentialShape="vm"
-              credentialHelp={resolveCredentialHelp(modelItem, t)}
-              editMode={Boolean(editId)}
-              maxCount={1}
-              allowAdd={false}
-              allowRemove={false}
-              showCount={false}
-            />
-          </Form.Item>
-        </BaseTaskForm>
-      </Form>
+          <CredentialPoolEditor
+            vaultCategory={modelItem.credential_category}
+            vaultTypeKeys={modelItem.credential_type_keys}
+            credentialShape="vm"
+            credentialHelp={resolveCredentialHelp(modelItem, t)}
+            editMode={Boolean(editId)}
+            maxCount={1}
+            allowAdd={false}
+            allowRemove={false}
+            showCount={false}
+          />
+        </Form.Item>
+      </CollectionTaskForm>
     </Spin>
   );
 };

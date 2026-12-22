@@ -1,93 +1,38 @@
 'use client';
 
-import React, { useEffect, useRef } from 'react';
-import BaseTaskForm, { BaseTaskRef } from './baseTask';
+import React, { useEffect } from 'react';
+import { formatRangeOrAssets, initializeRangeTask } from '../hooks/taskTargets';
+import CollectionTaskForm, { type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
 import { useTranslation } from '@/utils/i18n';
-import { useCollectionFormLayout } from '../hooks/useCollectionFormLayout';
-import { useTaskForm } from '../hooks/useTaskForm';
 import { getCleanupFormValues } from '../hooks/useTaskForm';
-import { TreeNode, ModelItem, CollectTask } from '@/app/cmdb/types/autoDiscovery';
+import { CollectTask } from '@/app/cmdb/types/autoDiscovery';
 import {
   HOST_FORM_INITIAL_VALUES,
   PASSWORD_PLACEHOLDER,
 } from '@/app/cmdb/constants/professCollection';
-import {
-  buildCredentialPool,
-  formatTaskValues,
-  normalizeCredentialPool,
-  trimFormString,
-} from '../hooks/formatTaskValues';
+import { buildCredentialPool, normalizeCredentialPool, trimFormString } from '../hooks/formatTaskValues';
 import { Form, Spin } from 'antd';
 import useAssetManageStore from '@/app/cmdb/store/useAssetManage';
 import CredentialPoolEditor from './credentialPoolEditor';
 import { resolveCredentialHelp } from './credentialHelp';
-
-interface IPMITaskFormProps {
-  onClose: () => void;
-  onSuccess?: () => void;
-  selectedNode: TreeNode;
-  modelItem: ModelItem;
-  editId?: number | null;
-}
 
 const IPMI_FORM_INITIAL_VALUES = {
   ...HOST_FORM_INITIAL_VALUES,
   credentialPool: [{ port: '623', privilege: 'administrator' }],
 };
 
-const IPMITask: React.FC<IPMITaskFormProps> = ({
-  onClose,
-  onSuccess,
-  selectedNode,
-  modelItem,
-  editId,
-}) => {
+const IPMITask: React.FC<CollectionTaskProps> = (props) => {
+  const { modelItem, editId } = props;
   const { t } = useTranslation();
-  const collectionFormLayout = useCollectionFormLayout();
-  const baseRef = useRef<BaseTaskRef>(null!);
   const { copyTaskData } = useAssetManageStore();
   const { model_id: modelId } = modelItem;
 
-  const {
-    form,
-    loading,
-    submitLoading,
-    fetchTaskDetail,
-    formatCycleValue,
-    onFinish,
-  } = useTaskForm({
-    modelId,
-    editId,
+  const task = useCollectionTask(props, {
     initialValues: IPMI_FORM_INITIAL_VALUES,
-    onSuccess,
-    onClose,
-    formatValues: (values) => {
-      const baseData = formatTaskValues({
-        values,
-        baseRef,
-        selectedNode,
-        modelItem,
-        modelId,
-        formatCycleValue,
-      });
-
-      const collectType = baseRef.current?.collectionType;
-      const ipRange = values.ipRange?.length ? values.ipRange : undefined;
-      const selectedData = baseRef.current?.selectedData;
-      // IPMI 与 SSH 物理机任务共享 BaseTask 的目标选择交互：既支持 IP 段，也支持从现有资产实例中选择。
-      const instanceData = collectType === 'ip'
-        ? {
-          ip_range: ipRange.join('-'),
-          instances: [],
-        }
-        : {
-          ip_range: '',
-          instances: selectedData || [],
-        };
-
+    formatValues: (values, baseData) => {
       return {
         ...baseData,
-        ...instanceData,
+        ...formatRangeOrAssets(baseRef.current, values),
         params: {
           ...(baseData.params || {}),
           collection_protocol: 'ipmi',
@@ -102,6 +47,7 @@ const IPMITask: React.FC<IPMITaskFormProps> = ({
       };
     },
   });
+  const { baseRef } = task;
 
   const buildFormValues = (values: CollectTask, isCopy: boolean, ipRange?: string[]) => ({
     ipRange,
@@ -123,63 +69,25 @@ const IPMITask: React.FC<IPMITaskFormProps> = ({
   });
 
   useEffect(() => {
-    const initForm = async () => {
-      if (copyTaskData) {
-        const values = copyTaskData;
-        const ipRange = values.ip_range?.split('-');
-        if (values.ip_range?.length) {
-          baseRef.current?.initCollectionType(ipRange, 'ip');
-        } else {
-          baseRef.current?.initCollectionType(values.instances, 'asset');
-        }
-        form.setFieldsValue(buildFormValues(values, true, ipRange));
-      } else if (editId) {
-        const values = await fetchTaskDetail(editId);
-        const ipRange = values.ip_range?.split('-');
-        if (values.ip_range?.length) {
-          baseRef.current?.initCollectionType(ipRange, 'ip');
-        } else {
-          baseRef.current?.initCollectionType(values.instances, 'asset');
-        }
-        form.setFieldsValue(buildFormValues(values, false, ipRange));
-      } else {
-        form.setFieldsValue(IPMI_FORM_INITIAL_VALUES);
-      }
-    };
-    initForm();
+    initializeRangeTask(task, copyTaskData, IPMI_FORM_INITIAL_VALUES, buildFormValues);
   }, [modelId, copyTaskData, editId]);
 
   return (
-    <Spin spinning={loading}>
-      <Form
-        {...collectionFormLayout}
-        form={form}
-        onFinish={onFinish}
-        initialValues={IPMI_FORM_INITIAL_VALUES}
+    <Spin spinning={task.loading}>
+      <CollectionTaskForm
+        task={task}
+        instPlaceholder={`${t('Collection.chooseAsset')}`}
       >
-        <BaseTaskForm
-          ref={baseRef}
-          nodeId={selectedNode.id}
-          modelItem={modelItem}
-          onClose={onClose}
-          submitLoading={submitLoading}
-          instPlaceholder={`${t('Collection.chooseAsset')}`}
-          timeoutProps={{
-            min: 1,
-            addonAfter: t('Collection.k8sTask.second'),
-          }}
-        >
-          <Form.Item name="credentialPool">
-            <CredentialPoolEditor
-              vaultCategory={modelItem.credential_category}
-              vaultTypeKeys={modelItem.credential_type_keys}
-              credentialShape="ipmi"
-              credentialHelp={resolveCredentialHelp(modelItem, t)}
-              editMode={Boolean(editId)}
-            />
-          </Form.Item>
-        </BaseTaskForm>
-      </Form>
+        <Form.Item name="credentialPool">
+          <CredentialPoolEditor
+            vaultCategory={modelItem.credential_category}
+            vaultTypeKeys={modelItem.credential_type_keys}
+            credentialShape="ipmi"
+            credentialHelp={resolveCredentialHelp(modelItem, t)}
+            editMode={Boolean(editId)}
+          />
+        </Form.Item>
+      </CollectionTaskForm>
     </Spin>
   );
 };

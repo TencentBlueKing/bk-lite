@@ -1,72 +1,30 @@
 'use client';
 
-import React, { useEffect, useRef } from 'react';
-import BaseTaskForm, { BaseTaskRef } from './baseTask';
+import React, { useEffect } from 'react';
+import { restoreRangeOrAssets } from '../hooks/taskTargets';
+import CollectionTaskForm, { type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
 import { useTranslation } from '@/utils/i18n';
-import { useCollectionFormLayout } from '../hooks/useCollectionFormLayout';
-import { useTaskForm } from '../hooks/useTaskForm';
 import { getCleanupFormValues } from '../hooks/useTaskForm';
-import { TreeNode, ModelItem } from '@/app/cmdb/types/autoDiscovery';
 import {
   HOST_FORM_INITIAL_VALUES,
   PASSWORD_PLACEHOLDER,
 } from '@/app/cmdb/constants/professCollection';
-import {
-  formatTaskValues,
-  buildCredentialPool,
-  normalizeCredentialPool,
-  trimFormString,
-} from '../hooks/formatTaskValues';
+import { buildCredentialPool, normalizeCredentialPool, trimFormString } from '../hooks/formatTaskValues';
 import { Form, Spin, Alert } from 'antd';
 import useAssetManageStore from '@/app/cmdb/store/useAssetManage';
 import CredentialPoolEditor from './credentialPoolEditor';
 import { resolveCredentialHelp } from './credentialHelp';
 import styles from '../index.module.scss';
 
-interface HostTaskFormProps {
-  onClose: () => void;
-  onSuccess?: () => void;
-  selectedNode: TreeNode;
-  modelItem: ModelItem;
-  editId?: number | null;
-}
-
-const HostTask: React.FC<HostTaskFormProps> = ({
-  onClose,
-  onSuccess,
-  selectedNode,
-  modelItem,
-  editId,
-}) => {
+const HostTask: React.FC<CollectionTaskProps> = (props) => {
+  const { modelItem, editId } = props;
   const { t } = useTranslation();
-  const collectionFormLayout = useCollectionFormLayout();
-  const baseRef = useRef<BaseTaskRef>(null as any);
   const { copyTaskData, setCopyTaskData } = useAssetManageStore();
   const { model_id: modelId } = modelItem;
 
-  const {
-    form,
-    loading,
-    submitLoading,
-    fetchTaskDetail,
-    formatCycleValue,
-    onFinish,
-  } = useTaskForm({
-    modelId,
-    editId,
+  const task = useCollectionTask(props, {
     initialValues: HOST_FORM_INITIAL_VALUES,
-    onSuccess,
-    onClose,
-    formatValues: (values) => {
-      const baseData = formatTaskValues({
-        values,
-        baseRef,
-        selectedNode,
-        modelItem,
-        modelId,
-        formatCycleValue,
-      });
-
+    formatValues: (values, baseData) => {
       const collectType = baseRef.current?.collectionType;
       const ipRange = values.ipRange?.length ? values.ipRange : undefined;
       const selectedData = baseRef.current?.selectedData;
@@ -128,6 +86,7 @@ const HostTask: React.FC<HostTaskFormProps> = ({
       };
     },
   });
+  const { form, fetchTaskDetail, baseRef } = task;
 
   // 构建表单值，用于复制任务和编辑任务中回填表单数据（true:复制任务，false:编辑任务）
   const buildFormValues = (
@@ -151,28 +110,11 @@ const HostTask: React.FC<HostTaskFormProps> = ({
 
   useEffect(() => {
     const initForm = async () => {
-      if (copyTaskData) {
-        const values = copyTaskData;
-        const ipRange = values.ip_range?.split('-');
-        if (values.ip_range?.length) {
-          baseRef.current?.initCollectionType(ipRange, 'ip');
-        } else {
-          baseRef.current?.initCollectionType(values.instances, values.params?.target_source === 'host' ? 'host' : 'asset');
-        }
-
-        // 复制任务中回填表单数据（此时任务名称和密码为空，需要用户手动输入）
-        form.setFieldsValue(buildFormValues(values, true, ipRange));
-      } else if (editId) {
-        const values = await fetchTaskDetail(editId);
-        const ipRange = values.ip_range?.split('-');
-        if (values.ip_range?.length) {
-          baseRef.current?.initCollectionType(ipRange, 'ip');
-        } else {
-          baseRef.current?.initCollectionType(values.instances, values.params?.target_source === 'host' ? 'host' : 'asset');
-        }
-
-        // 编辑任务中回填表单数据
-        form.setFieldsValue(buildFormValues(values, false, ipRange));
+      if (copyTaskData || editId) {
+        const values = copyTaskData || await fetchTaskDetail(editId!);
+        const source = values.params?.target_source === 'host' ? 'host' : 'asset';
+        const ipRange = restoreRangeOrAssets(baseRef.current, values, source);
+        form.setFieldsValue(buildFormValues(values, Boolean(copyTaskData), ipRange));
       } else {
         form.setFieldsValue({
           ...HOST_FORM_INITIAL_VALUES,
@@ -184,47 +126,32 @@ const HostTask: React.FC<HostTaskFormProps> = ({
   }, [modelId, copyTaskData, setCopyTaskData]);
 
   return (
-    <Spin spinning={loading}>
-      <Form
-        {...collectionFormLayout}
-        form={form}
-        onFinish={onFinish}
-        initialValues={HOST_FORM_INITIAL_VALUES}
+    <Spin spinning={task.loading}>
+      <CollectionTaskForm
+        task={task}
+        instPlaceholder={`${t('Collection.chooseAsset')}`}
       >
-        <BaseTaskForm
-          ref={baseRef}
-          nodeId={selectedNode.id}
-          modelItem={modelItem}
-          onClose={onClose}
-          submitLoading={submitLoading}
-          instPlaceholder={`${t('Collection.chooseAsset')}`}
-          timeoutProps={{
-            min: 1,
-            addonAfter: t('Collection.k8sTask.second'),
-          }}
-        >
-          {modelItem.type === 'job' && <Alert
-            type="info"
-            showIcon
-            className={`${styles.formFieldHint} mb-4`}
-            message={t(['brocade_fc', 'cisco_fc'].includes(modelId)
-              ? 'Collection.deviceJobCredentialTip'
-              : ['redis', 'mongodb'].includes(modelId)
-                ? 'Collection.serviceCredentialTip'
-                : 'Collection.hostCredentialOptionalTip')}
-          />}
-          <Form.Item name="credentialPool">
-            <CredentialPoolEditor
-              vaultCategory={modelItem.credential_category}
-              vaultTypeKeys={modelItem.credential_type_keys}
-              credentialShape="ssh"
-              collectModelId={modelId}
-              editMode={Boolean(editId)}
-              credentialHelp={modelItem.type === 'job' ? resolveCredentialHelp(modelItem, t) : undefined}
-            />
-          </Form.Item>
-        </BaseTaskForm>
-      </Form>
+        {modelItem.type === 'job' && <Alert
+          type="info"
+          showIcon
+          className={`${styles.formFieldHint} mb-4`}
+          message={t(['brocade_fc', 'cisco_fc'].includes(modelId)
+            ? 'Collection.deviceJobCredentialTip'
+            : ['redis', 'mongodb'].includes(modelId)
+              ? 'Collection.serviceCredentialTip'
+              : 'Collection.hostCredentialOptionalTip')}
+        />}
+        <Form.Item name="credentialPool">
+          <CredentialPoolEditor
+            vaultCategory={modelItem.credential_category}
+            vaultTypeKeys={modelItem.credential_type_keys}
+            credentialShape="ssh"
+            collectModelId={modelId}
+            editMode={Boolean(editId)}
+            credentialHelp={modelItem.type === 'job' ? resolveCredentialHelp(modelItem, t) : undefined}
+          />
+        </Form.Item>
+      </CollectionTaskForm>
     </Spin>
   );
 };

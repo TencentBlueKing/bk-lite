@@ -1,14 +1,12 @@
 import { ENTER_TYPE, PASSWORD_PLACEHOLDER } from '@/app/cmdb/constants/professCollection';
-import { CredentialPoolItem, TreeNode, ModelItem } from '@/app/cmdb/types/autoDiscovery';
+import { CredentialPoolItem, ModelItem } from '@/app/cmdb/types/autoDiscovery';
 import { BaseTaskRef } from '../components/baseTask';
 import { isVaultAuthField } from '../utils/vaultAuthFields';
 
 interface FormatTaskValuesOptions {
   values: any;
   baseRef: React.RefObject<BaseTaskRef>;
-  selectedNode: TreeNode;
   modelItem: ModelItem;
-  modelId: string;
   formatCycleValue: (values: any) => any;
 }
 
@@ -27,7 +25,6 @@ export const formatTaskValues = ({
   values,
   baseRef,
   modelItem,
-  modelId,
   formatCycleValue,
 }: FormatTaskValuesOptions) => {
   const driverType = modelItem.type;
@@ -42,7 +39,7 @@ export const formatTaskValues = ({
     timeout: values.timeout || 60,
     scan_cycle: formatCycleValue(values),
     access_point: accessPoint?.origin && [accessPoint.origin],
-    model_id: modelId,
+    model_id: modelItem.model_id,
     task_type: modelItem.task_type,
     driver_type: driverType,
     accessPointId: values.access_point?.[0]?.id,
