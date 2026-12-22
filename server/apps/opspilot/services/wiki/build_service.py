@@ -139,13 +139,6 @@ def _wiki_llm_timeout():
     return max(timeout, 1.0)
 
 
-def _normalize_wiki_llm_model_id(model_name):
-    name = str(model_name or "").strip().lower()
-    if "/" in name:
-        name = name.rsplit("/", 1)[-1]
-    return name
-
-
 def _wiki_llm_log_flag(value):
     if value is True:
         return "true"

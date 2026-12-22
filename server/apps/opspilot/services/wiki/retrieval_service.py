@@ -64,11 +64,6 @@ def _score(text, terms):
     return sum(min(text.count(t), _FIELD_TERM_CAP) for t in terms if t)
 
 
-def _distinct_term_hits(text, terms):
-    text = (text or "").lower()
-    return sum(1 for term in terms if term and term in text)
-
-
 def _idf_weight(term, df, n_docs):
     if n_docs <= 0:
         return 1.0

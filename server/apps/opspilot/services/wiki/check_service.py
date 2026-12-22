@@ -1412,22 +1412,6 @@ def _body_hash(body: str) -> str:
     return hashlib.sha256(body.encode("utf-8")).hexdigest()[:32]
 
 
-def _create_edited_version(page, body, candidate):
-    """edit_accept:从候选继承 build_record / change_type,创建新当前版本。"""
-    last = page.page_versions.order_by("-no").first()
-    next_no = (last.no + 1) if last else 1
-    return PageVersion.objects.create(
-        page=page,
-        no=next_no,
-        body=body,
-        change_type="human_edit",  # 编辑后采用 = 人工编辑
-        is_current=False,  # 由 caller 置 True
-        build_record=candidate.build_record if candidate else None,
-        created_by="human_edit",
-        meta_snapshot=(candidate.meta_snapshot if candidate else {}),
-    )
-
-
 def _add_evidence_for_decision(page, material, material_version, source=""):
     """按 page + material + frozen version 幂等补齐决策证据。"""
     existing = (
@@ -1447,32 +1431,6 @@ def _add_evidence_for_decision(page, material, material_version, source=""):
         material_version=material_version,
         locator=f"decision:{source}" if source else "",
     )
-
-
-def _participants_from_check(check, material=None) -> list:
-    """从 check.related + 可选 material 构造参与者集合。
-
-    优先取 related.materials(若已存),否则从 candidate_version 反推,再 fallback material。
-    """
-    related = check.related or {}
-    if isinstance(related, dict):
-        mats = related.get("materials") or []
-        participants = []
-        for m in mats:
-            if isinstance(m, dict):
-                mat_id = m.get("id")
-                content_hash = m.get("content_hash") or ""
-            else:
-                mat_id = getattr(m, "id", None)
-                content_hash = getattr(m, "content_hash", "")
-            if mat_id and content_hash:
-                participants.append({"material_id": mat_id, "content_hash": content_hash})
-        if participants:
-            return participants
-    # fallback: 用调用方传入的 material
-    if material is not None and material.id and material.content_hash:
-        return [{"material_id": material.id, "content_hash": material.content_hash}]
-    return []
 
 
 @transaction.atomic
@@ -1612,17 +1570,6 @@ def _target_page_from_context(knowledge_base, pages, context):
         if _identity_matches(target_identity, identity):
             return page
     raise ValueError("页面身份已过期: frozen target identity no longer exists")
-
-
-def _merge_target(check, pages):
-    related = check.related if isinstance(check.related, dict) else {}
-    canonical = (related.get("canonical_title") or "").strip()
-    if canonical:
-        canonical_key = compact_title_key(canonical)
-        for page in pages:
-            if compact_title_key(page.title) == canonical_key:
-                return page, canonical
-    return pages[0], canonical
 
 
 def _merged_duplicate_body(target, sources):

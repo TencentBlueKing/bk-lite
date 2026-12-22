@@ -7,7 +7,6 @@ import os
 import re
 import secrets
 import stat
-import unicodedata
 import uuid
 import zipfile
 from contextlib import contextmanager, nullcontext
@@ -72,22 +71,10 @@ MAX_COMPRESSION_RATIO = 1000
 # 大包二次上传需要时间，但不能无限有效。
 TOKEN_TTL_MINUTES = 120
 _MARKDOWN_SUFFIXES = {".md", ".markdown"}
-_ERROR_DETAIL_TEXT_LIMIT = 160
 
 
 class MarkdownImportGovernanceError(WikiGovernanceError):
     """Markdown 导入预检或执行失败。"""
-
-
-def _bounded_text_details(field, value):
-    text = "" if value is None else str(value)
-    bounded_text = "".join("\ufffd" if unicodedata.category(character) == "Cs" else character for character in text[:_ERROR_DETAIL_TEXT_LIMIT])
-    return {
-        field: bounded_text,
-        f"{field}_length": len(text),
-        f"{field}_sha256": hashlib.sha256(text.encode("utf-8", errors="surrogatepass")).hexdigest(),
-        f"{field}_truncated": len(text) > _ERROR_DETAIL_TEXT_LIMIT,
-    }
 
 
 @dataclass(frozen=True)
