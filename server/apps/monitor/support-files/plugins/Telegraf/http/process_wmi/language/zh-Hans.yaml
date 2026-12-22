@@ -1,5 +1,5 @@
 Process WMI:
-  desc: 通过 Stargazer 以 WMI 在目标 Windows 主机采集指定进程的 CPU、内存、线程、RSS、句柄数，并可检查关联端口在目标机上的监听状态。
+  desc: 仅用于 Windows。通过 WMI 按命令行匹配指定进程，采集 CPU、内存、线程、RSS、句柄数，并可检查关联端口在目标机上的监听状态。
   name: 进程远程采集（WMI）
 monitor_object:
   Process: 进程

@@ -1,6 +1,6 @@
 {
   "plugin": "Process Remote",
-  "plugin_desc": "Remote process metrics collection via SSH/WinRM through Stargazer. Reuses the local process match rules, matched count and optional TCP port probe on the target host.",
+  "plugin_desc": "For Linux and Windows. Linux uses SSH; Windows uses WinRM. Reuses the local process match rules, matched count and optional TCP port probe on the target host.",
   "support_collect_detect": true,
   "status_query": "any({instance_type='process', collect_type='http', config_type='process'}) by (instance_id, process_name)",
   "instance_fact_bindings": [
@@ -27,7 +27,7 @@
   "name": "Process",
   "icon": "mm-process_进程",
   "type": "OS",
-  "description": "Remote process metrics collection via SSH/WinRM through Stargazer. Reuses the local process match rules, matched count and optional TCP port probe on the target host.",
+  "description": "For Linux and Windows. Linux uses SSH; Windows uses WinRM. Reuses the local process match rules, matched count and optional TCP port probe on the target host.",
   "default_metric": "any({instance_type='process'}) by (instance_id, process_name)",
   "instance_id_keys": [
     "instance_id",

@@ -1,5 +1,5 @@
 Process WMI:
-  desc: Collect matched Windows process CPU, memory, threads, RSS, handles and optional port status over WMI through Stargazer.
+  desc: Windows only. Match processes by command line over WMI and collect CPU, memory, threads, RSS, handles and optional port listen status.
   name: Process Remote Collection (WMI)
 monitor_object:
   Process: Process

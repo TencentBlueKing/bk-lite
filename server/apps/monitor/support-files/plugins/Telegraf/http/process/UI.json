@@ -24,8 +24,8 @@
         {
           "label": "进程统计",
           "value": "procstat",
-          "description": "通过 SSH/WinRM 按命令行匹配，采集 CPU、内存等进程统计。",
-          "description_en": "Collect process statistics such as CPU and memory over SSH or WinRM by command line.",
+          "description": "Linux 走 SSH，Windows 走 WinRM。按命令行匹配，采集 CPU、内存等进程统计。",
+          "description_en": "Linux uses SSH; Windows uses WinRM. Match by command line and collect process statistics such as CPU and memory.",
           "label_en": "Process Statistics"
         },
         {

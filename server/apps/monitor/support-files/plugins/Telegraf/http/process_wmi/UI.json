@@ -24,8 +24,8 @@
         {
           "label": "进程统计",
           "value": "procstat",
-          "description": "通过 WMI 按命令行匹配，采集 CPU、内存等进程统计。",
-          "description_en": "Collect process statistics such as CPU and memory over WMI by command line.",
+          "description": "仅用于 Windows。通过 WMI 按命令行匹配，采集 CPU、内存等进程统计。",
+          "description_en": "Windows only. Match by command line over WMI and collect process statistics such as CPU and memory.",
           "label_en": "Process Statistics"
         },
         {

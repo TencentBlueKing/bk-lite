@@ -1,5 +1,5 @@
 Process Remote:
-  desc: 通过 Stargazer 以 SSH/WinRM 在目标机采集指定进程的 CPU、内存、线程、RSS、打开文件数，并可对关联端口做 TCP 存活探测。
+  desc: 用于 Linux 和 Windows。Linux 走 SSH，Windows 走 WinRM。按命令行匹配指定进程，采集 CPU、内存、线程、RSS、打开文件数，并可对关联端口做 TCP 存活探测。
   name: 进程远程采集（SSH/WinRM）
 monitor_object:
   Process: 进程

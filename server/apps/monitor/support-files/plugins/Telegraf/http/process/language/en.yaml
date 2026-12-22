@@ -1,5 +1,5 @@
 Process Remote:
-  desc: Collect matched process CPU, memory, threads, RSS, FDs and optional TCP port liveness over SSH/WinRM through Stargazer.
+  desc: For Linux and Windows. Linux uses SSH; Windows uses WinRM. Match processes by command line and collect CPU, memory, threads, RSS, FDs and optional TCP port liveness.
   name: Process Remote Collection (SSH/WinRM)
 monitor_object:
   Process: Process

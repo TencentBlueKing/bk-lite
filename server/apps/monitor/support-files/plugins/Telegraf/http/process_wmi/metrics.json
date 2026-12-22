@@ -1,6 +1,6 @@
 {
   "plugin": "Process WMI",
-  "plugin_desc": "Remote Windows process metrics collection through WMI/DCOM from Stargazer. Reuses the local process match rules, matched count and optional port probe on the target host.",
+  "plugin_desc": "Windows only. Collect matched process metrics through WMI/DCOM from Stargazer. Reuses the local process match rules, matched count and optional port probe on the target host.",
   "support_collect_detect": true,
   "status_query": "any({instance_type='process', collect_type='http', config_type='windows_wmi'}) by (instance_id, process_name)",
   "instance_fact_bindings": [
@@ -27,7 +27,7 @@
   "name": "Process",
   "icon": "mm-process_进程",
   "type": "OS",
-  "description": "Remote Windows process metrics collection through WMI/DCOM from Stargazer. Reuses the local process match rules, matched count and optional port probe on the target host.",
+  "description": "Windows only. Collect matched process metrics through WMI/DCOM from Stargazer. Reuses the local process match rules, matched count and optional port probe on the target host.",
   "default_metric": "any({instance_type='process'}) by (instance_id, process_name)",
   "instance_id_keys": [
     "instance_id",
