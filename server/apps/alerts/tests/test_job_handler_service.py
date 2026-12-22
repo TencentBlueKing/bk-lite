@@ -350,7 +350,7 @@ def test_execute_early_callback_is_not_treated_as_terminal(mock_target, mock_job
 
     from apps.alerts.models.action import ActionExecution, ActionRule
     from apps.alerts.models.models import Alert
-    from apps.job_mgmt.utils.callback_signer import get_signed_headers
+    from apps.rpc.job_callback import get_signed_headers
 
     mock_target.return_value = {"node_id": "n1", "name": "h", "ip": "10.0.0.5", "os": "linux", "cloud_region_id": 1}
     alert = Alert.objects.create(

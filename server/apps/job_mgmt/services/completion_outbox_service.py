@@ -25,7 +25,7 @@ from apps.job_mgmt.constants import CallbackType, ExecutionStatus
 from apps.job_mgmt.models import JobCompletionOutbox, JobExecution
 from apps.job_mgmt.services.callback_service import build_callback_payload, publish_job_result_to_subject
 from apps.job_mgmt.services.execution_stream_service import publish_done_sentinel
-from apps.job_mgmt.utils.callback_signer import get_signed_headers
+from apps.rpc.job_callback import get_signed_headers
 from apps.rpc.object_store import delete_s3_file
 from apps.rpc.sensitive import sanitize_sensitive_data
 

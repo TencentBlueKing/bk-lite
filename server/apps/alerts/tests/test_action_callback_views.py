@@ -21,7 +21,7 @@ import apps.cmdb.models  # node_mgmt 装入后会加载 monitor，monitor 再引
 import apps.monitor.models  # noqa: F401  # job_mgmt 回调测试会装入 node_mgmt，其路由导入监控模型
 from apps.alerts.models.action import ActionExecution, ActionRule
 from apps.alerts.models.models import Alert
-from apps.job_mgmt.utils.callback_signer import get_signed_headers
+from apps.rpc.job_callback import get_signed_headers
 
 # ---------------------------------------------------------------------------
 # 辅助函数

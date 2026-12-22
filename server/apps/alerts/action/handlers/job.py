@@ -7,6 +7,7 @@ from apps.alerts.action.resolver import resolve_params
 from apps.alerts.action.target_resolver import resolve_effective_team, resolve_node_target
 from apps.alerts.nats.job_result import job_result_subject
 from apps.core.logger import alert_logger as logger
+from apps.rpc.job_callback import CallbackType
 from apps.rpc.job_mgmt import JobMgmt
 
 
@@ -14,8 +15,6 @@ class JobActionHandler(ActionHandler):
     action_type = "job"
 
     def execute(self, rule, alert, execution, param_overrides=None):
-        from apps.job_mgmt.constants import CallbackType
-
         cfg = rule.action_config or {}
         try:
             effective_team = resolve_effective_team(alert.team, rule.team)

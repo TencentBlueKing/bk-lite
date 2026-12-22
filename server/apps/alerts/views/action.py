@@ -35,6 +35,7 @@ from apps.alerts.utils.permission_scope import (
 from apps.alerts.views.itsm import ItsmExecutionMixin, ItsmRuleMixin, error_response
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import alert_logger as logger
+from apps.rpc.job_callback import verify_callback_signature
 from apps.rpc.job_mgmt import JobMgmt
 from config.drf.viewsets import ModelViewSet
 
@@ -62,8 +63,6 @@ def verify_job_signature(request) -> bool:
     except (ValueError, TypeError):
         logger.warning("[callback] 时间戳格式无效: %s", timestamp_str)
         return False
-
-    from apps.job_mgmt.utils.callback_signer import verify_callback_signature
 
     # request.data 已解析为 dict；复用它作为 payload 参与签名验证
     # job_mgmt 签名时传入的就是 payload dict，verify_callback_signature 用 sort_keys=True 序列化

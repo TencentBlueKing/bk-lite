@@ -31,10 +31,15 @@ from apps.alerts.enrichment.providers.cmdb import lookup_ci_context
 from apps.alerts.urls import urlpatterns
 from apps.alerts.utils.util import encode_team_secret, decode_team_secret
 from apps.alerts.views.action import verify_job_signature
+from apps.rpc.job_callback import get_signed_headers
 
 assert urlpatterns
 assert decode_team_secret(encode_team_secret("fixture", 5)) == {"source_secret": "fixture", "team_id": "5"}
 assert not verify_job_signature(SimpleNamespace(META={}))
+payload = {"execution_id": 7}
+meta = {"HTTP_" + k.upper().replace("-", "_"): v for k, v in get_signed_headers(payload).items()}
+assert verify_job_signature(SimpleNamespace(META=meta, data=payload))
+assert not verify_job_signature(SimpleNamespace(META=meta, data={"execution_id": 8}))
 assert lookup_ci_context([5], inst_uuids=[]) == {}
 rule = SimpleNamespace(preset_key=BUILTIN_CMDB_PRESET)
 identity = "63e4a531-b6bb-43cc-9eae-8eb8a09f795e"
