@@ -1,6 +1,6 @@
 """Process/application health for ops-analysis tables.
 
-正常 = 近实时有 procstat_cpu_usage 上报，且该进程实例没有 status=new 的告警。
+正常 = 近实时有进程指标上报，且该进程实例没有 status=new 的告警。
 异常 = 有上报且有未关闭告警。无数据 = 所选进程未上报。
 告警只看进程实例 ID，不把所属主机的告警算进进程健康。
 """
@@ -14,7 +14,11 @@ from apps.monitor.services.host_resource_top import DEFAULT_INTERVAL_SECONDS
 from apps.monitor.utils.dimension import parse_instance_id
 
 PROCESS_OBJECT_NAME = "Process"
-PROCESS_REPORTING_QUERY = 'procstat_cpu_usage{instance_type="process"} or procstat_cpu_usage_value{instance_type="process"}'
+PROCESS_REPORTING_QUERY = (
+    'procstat_cpu_usage{instance_type="process"} or procstat_cpu_usage_value{instance_type="process"}'
+    ' or (procstat_lookup_pid_count{instance_type="process", result="success"} > 0)'
+    ' or (procstat_lookup_pid_count_value{instance_type="process", result="success"} > 0)'
+)
 STATUS_HEALTHY = "正常"
 STATUS_UNHEALTHY = "异常"
 STATUS_NO_DATA = "无数据"

@@ -90,6 +90,23 @@ def _unsupported(construct: str) -> ValueError:
     return ValueError(f"remote Linux match rule does not support {construct}")
 
 
+def _read_ere_class_atom(text: str, index: int) -> tuple[str, int, str | None]:
+    """读取字符集里的一个字符。返回 (字符, 下一位置, 若是 \\d 这类集合则给出展开文本)。"""
+    if index >= len(text):
+        raise ValueError("invalid process match pattern: unterminated character set")
+    char = text[index]
+    if char != "\\":
+        return char, index + 1, None
+    escape = text[index + 1 : index + 2]
+    if not escape:
+        raise ValueError("invalid process match pattern: unterminated character set")
+    if escape in _ERE_CLASS_ESCAPES:
+        return "", index + 2, _ERE_CLASS_ESCAPES[escape]
+    if escape.isalnum() and escape not in _LITERAL_ESCAPES:
+        raise _unsupported(f"\\{escape} in a character set")
+    return _LITERAL_ESCAPES.get(escape, escape), index + 2, None
+
+
 def _translate_ere_class(text: str, start: int) -> tuple[str, int]:
     index = start + 1
     negate = text.startswith("^", index)
@@ -105,24 +122,21 @@ def _translate_ere_class(text: str, start: int) -> tuple[str, int]:
         first = False
         if char == "[" and text[index + 1 : index + 2] in {":", ".", "="}:
             raise _unsupported("nested [: :] sets")
-        if char == "\\":
-            escape = text[index + 1 : index + 2]
-            index += 2
-            if escape in _ERE_CLASS_ESCAPES:
-                items.append(_ERE_CLASS_ESCAPES[escape])
-                continue
-            if escape.isalnum() and escape not in _LITERAL_ESCAPES:
-                raise _unsupported(f"\\{escape} in a character set")
-            char = _LITERAL_ESCAPES.get(escape, escape)
-        elif index + 2 < len(text) and text[index + 1] == "-" and text[index + 2] != "]":
-            high = text[index + 2]
-            if high == "\\" or char in specials or high in specials:
-                raise _unsupported("this character range")
-            items.append(f"{char}-{high}")
-            index += 3
+        atom, next_index, expanded = _read_ere_class_atom(text, index)
+        if expanded is not None:
+            items.append(expanded)
+            index = next_index
             continue
-        else:
-            index += 1
+        if next_index + 1 < len(text) and text[next_index] == "-" and text[next_index + 1] != "]":
+            high, high_index, high_expanded = _read_ere_class_atom(text, next_index + 1)
+            # 连字符可以作为范围端点；] ^ [ { 放进范围会改变字符集含义。
+            if high_expanded is not None or atom in "]^{[}" or high in "]^{[}":
+                raise _unsupported("this character range")
+            items.append(f"{atom}-{high}")
+            index = high_index
+            continue
+        index = next_index
+        char = atom
         if char in specials:
             specials[char] = True
         else:

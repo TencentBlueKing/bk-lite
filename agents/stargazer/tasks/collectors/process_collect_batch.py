@@ -22,6 +22,8 @@ BATCH_WINDOW_SECONDS = 0.4
 MAX_BATCH_ITEMS = 32
 BATCH_ITEM_SLACK_SECONDS = 5
 BATCH_WAIT_SLACK_SECONDS = 15
+# ansible_adhoc 无 callback 时，等待上限是 execute_timeout + 30。
+ANSIBLE_WAIT_SLACK_SECONDS = 30
 _KEY_PREFIX = "stargazer:process-batch:"
 _RESULT_TTL_SECONDS = 90
 _LEADER_TTL_SECONDS = 30
@@ -44,7 +46,9 @@ def batch_execute_timeout(base_timeout: int, item_count: int) -> int:
 
 def batch_wait_seconds(base_timeout: int) -> int:
     """跟随请求要能等到本键允许的最长一批执行完。"""
-    return batch_execute_timeout(base_timeout, MAX_BATCH_ITEMS) + BATCH_WAIT_SLACK_SECONDS + int(BATCH_WINDOW_SECONDS) + 1
+    return (
+        batch_execute_timeout(base_timeout, MAX_BATCH_ITEMS) + ANSIBLE_WAIT_SLACK_SECONDS + BATCH_WAIT_SLACK_SECONDS + int(BATCH_WINDOW_SECONDS) + 1
+    )
 
 
 def process_batch_key(kind: str, params: Mapping[str, Any]) -> str:
