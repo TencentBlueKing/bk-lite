@@ -6,10 +6,16 @@ from apps.node_mgmt.utils.permission import get_authorized_node_queryset
 
 
 class CollectorConfigurationSerializer(serializers.ModelSerializer):
-    collector = serializers.CharField(source='collector.id')
-    collector_name = serializers.CharField(source='collector.name')
+    collector = serializers.CharField(source='collector_id', allow_null=True)
+    collector_name = serializers.SerializerMethodField()
     nodes = serializers.SerializerMethodField()
-    operating_system = serializers.CharField(source='collector.node_operating_system')
+    operating_system = serializers.SerializerMethodField()
+
+    def get_collector_name(self, instance):
+        return instance.collector.name if instance.collector_id else ""
+
+    def get_operating_system(self, instance):
+        return instance.collector.node_operating_system if instance.collector_id else ""
 
     def get_nodes(self, instance):
         authorized_node_ids = self.context.get("authorized_node_ids")

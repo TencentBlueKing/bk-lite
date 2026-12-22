@@ -634,6 +634,120 @@ class Sidecar:
         return {name: collector for name, (_, collector) in selected_collectors.items()}
 
     @staticmethod
+    def default_parent_collector_name(config_name, node_id, collector_name=""):
+        if collector_name:
+            return collector_name
+        suffix = f"-{node_id}"
+        if config_name and str(config_name).endswith(suffix) and len(str(config_name)) > len(suffix):
+            return str(config_name)[: -len(suffix)]
+        return ""
+
+    @staticmethod
+    def collector_architecture_matches_node(collector_cpu_architecture, node_cpu_architecture) -> bool:
+        node_arch = normalize_cpu_architecture(node_cpu_architecture)
+        collector_arch = normalize_cpu_architecture(collector_cpu_architecture)
+        if node_arch == NodeConstants.ARM64_ARCH:
+            return collector_arch == NodeConstants.ARM64_ARCH
+        if node_arch == NodeConstants.X86_64_ARCH:
+            return collector_arch == NodeConstants.X86_64_ARCH or not collector_cpu_architecture
+        return collector_arch != NodeConstants.ARM64_ARCH
+
+    @classmethod
+    def rebind_default_parent_configs(cls, node, collector_names=None):
+        node_arch = normalize_cpu_architecture(getattr(node, "cpu_architecture", ""))
+        result = {"rebound": [], "failed": []}
+        if not node_arch:
+            return result
+
+        selected_collectors = cls._get_default_collectors_for_node(node)
+        configs = CollectorConfiguration.objects.filter(nodes=node, is_pre=True).select_related("collector")
+        unbound = False
+        for config in configs:
+            collector = config.collector
+            collector_name = cls.default_parent_collector_name(
+                config.name,
+                node.id,
+                collector.name if collector else "",
+            )
+            if not collector_name:
+                continue
+            if collector_names is not None and collector_name not in collector_names:
+                continue
+            if config.name != f"{collector_name}-{node.id}":
+                continue
+            if collector and cls.collector_architecture_matches_node(collector.cpu_architecture, node_arch):
+                continue
+
+            desired_collector = selected_collectors.get(collector_name)
+            parent_arch = (collector.cpu_architecture if collector else "") or "none"
+            if not desired_collector:
+                failure = {
+                    "node_id": node.id,
+                    "config_id": config.id,
+                    "collector_name": collector_name,
+                    "collector_id": config.collector_id,
+                    "node_cpu_architecture": node_arch,
+                    "parent_collector_cpu_architecture": parent_arch,
+                }
+                result["failed"].append(failure)
+                logger.warning(
+                    "event=default_parent_rebind_failed node_id=%s collector_name=%s config_id=%s node_cpu_architecture=%s parent_collector_cpu_architecture=%s failed_stage=rebind_default_parent error_type=missing_target_collector",
+                    node.id,
+                    collector_name,
+                    config.id,
+                    node_arch,
+                    parent_arch,
+                )
+                if config.collector_id:
+                    config.collector = None
+                    config.save(update_fields=["collector"])
+                    unbound = True
+                continue
+
+            previous_collector_id = config.collector_id
+            config.collector = desired_collector
+            config.save(update_fields=["collector"])
+            result["rebound"].append(
+                {
+                    "node_id": node.id,
+                    "config_id": config.id,
+                    "collector_name": collector_name,
+                    "previous_collector_id": previous_collector_id,
+                    "collector_id": desired_collector.id,
+                    "previous_collector_cpu_architecture": parent_arch,
+                    "collector_cpu_architecture": desired_collector.cpu_architecture or "legacy",
+                }
+            )
+            logger.debug(
+                "event=default_parent_rebound node_id=%s config_id=%s collector_name=%s previous_collector_id=%s collector_id=%s",
+                node.id,
+                config.id,
+                collector_name,
+                previous_collector_id,
+                desired_collector.id,
+            )
+
+        if result["rebound"] or unbound:
+            invalidate_node_configuration_etags([node.id])
+        if result["rebound"] or result["failed"]:
+            logger.info(
+                "event=default_parent_configs_rebound node_id=%s cpu_architecture=%s rebound_count=%s failed_count=%s",
+                node.id,
+                node_arch,
+                len(result["rebound"]),
+                len(result["failed"]),
+            )
+        return result
+
+    @staticmethod
+    def architecture_mismatch_error(node_id, collector_name, node_cpu_architecture, parent_collector_cpu_architecture):
+        return (
+            f"Collector configuration not found for node {node_id} and collector {collector_name}: "
+            f"node_cpu_architecture={node_cpu_architecture or 'unknown'}, "
+            f"parent_collector_cpu_architecture={parent_collector_cpu_architecture or 'unknown'}"
+        )
+
+    @staticmethod
     def _create_sidecar_node(node_id, request_data):
         """Create a Node only when (cloud_region, ip) is still free."""
         lookup_cloud_region_id = request_data.get("cloud_region_id") or CloudRegionConstants.DEFAULT_CLOUD_REGION_ID
@@ -730,7 +844,12 @@ class Sidecar:
         # 如果缓存的ETag存在且与客户端的相同，则返回304 Not Modified
         if cached_etag and cached_etag == if_none_match:
             updates, node_ip, ip_changed = Sidecar._cached_heartbeat_updates(node_id, node_details)
-            updated_count = Node.objects.filter(id=node_id).update(**updates)
+            with transaction.atomic():
+                updated_count = Node.objects.filter(id=node_id).update(**updates)
+                if updated_count and updates.get("cpu_architecture"):
+                    rebound_node = Node.objects.filter(id=node_id).first()
+                    if rebound_node:
+                        Sidecar.rebind_default_parent_configs(rebound_node)
             if updated_count and ip_changed:
                 invalidate_node_configuration_etags([node_id])
             Sidecar.trigger_converge_tasks_if_needed(node_id, node_ip, updates["status"])
@@ -754,6 +873,7 @@ class Sidecar:
 
         # 更新或创建 Sidecar 信息
         node = Node.objects.filter(id=node_id).first()
+        previous_cpu_architecture = normalize_cpu_architecture(getattr(node, "cpu_architecture", "") if node else "")
         request_data.update(ip=Sidecar._resolve_reported_ip(node_id, request_data.get("ip", ""), existing_node=node))
         request_data.update(
             cpu_architecture=Sidecar._fallback_cpu_architecture(
@@ -803,15 +923,6 @@ class Sidecar:
         if node_types:
             request_data.update(node_type=node_types[0])
 
-        resolved_node_type = request_data.get("node_type") or (node.node_type if node else "")
-        has_existing_cpu_architecture = bool(getattr(node, "cpu_architecture", ""))
-        if (
-            resolved_node_type == ControllerConstants.NODE_TYPE_CONTAINER
-            and not request_data.get("cpu_architecture")
-            and not has_existing_cpu_architecture
-        ):
-            request_data.update(cpu_architecture=NodeConstants.X86_64_ARCH)
-
         created = False
         first_sidecar_contact = bool(node) and not node.status
         if not node:
@@ -825,7 +936,21 @@ class Sidecar:
             if first_sidecar_contact:
                 Sidecar.create_default_config(node, node_types)
                 Sidecar._consume_deferred_module_push(node)
-            Sidecar._refresh_existing_sidecar_node(node, node_id, request_data)
+            with transaction.atomic():
+                Sidecar._refresh_existing_sidecar_node(node, node_id, request_data)
+                refreshed_node = Node.objects.filter(id=node_id).first()
+                current_cpu_architecture = normalize_cpu_architecture(
+                    getattr(refreshed_node, "cpu_architecture", "") if refreshed_node else ""
+                )
+                if refreshed_node and current_cpu_architecture and current_cpu_architecture != previous_cpu_architecture:
+                    Sidecar.rebind_default_parent_configs(refreshed_node)
+        else:
+            refreshed_node = Node.objects.filter(id=node_id).first()
+            current_cpu_architecture = normalize_cpu_architecture(
+                getattr(refreshed_node, "cpu_architecture", "") if refreshed_node else ""
+            )
+            if refreshed_node and current_cpu_architecture and current_cpu_architecture != previous_cpu_architecture:
+                Sidecar.rebind_default_parent_configs(refreshed_node)
 
         Sidecar._notify_collectors_node_returned(node)
 
@@ -937,7 +1062,11 @@ class Sidecar:
 
         # 节点配置信息。暂不下发的采集器留在库里，但不进入这份清单。
         held_collector_ids = set(CollectorDispatchHold.objects.filter(node_id=node_id).values_list("collector_id", flat=True))
-        assignments = [item for item in new_obj.collectorconfiguration_set.all() if item.collector_id not in held_collector_ids]
+        assignments = [
+            item
+            for item in new_obj.collectorconfiguration_set.all()
+            if item.collector_id and item.collector_id not in held_collector_ids
+        ]
         if assignments:
             response_data.update(assignments=[{"collector_id": i.collector_id, "configuration_id": i.id} for i in assignments])
 
@@ -1003,6 +1132,8 @@ class Sidecar:
         host_context = NodeHostMetadataRenderContext.build(node.name, node.ip)
 
         collector = configuration.collector
+        if collector is None:
+            return EncryptedJsonResponse(status=404, data={"error": "Configuration not found"}, request=request)
         section_headers = {}
         if collector.default_config:
             section_headers = collector.default_config.get("config_section", {})
