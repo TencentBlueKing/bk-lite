@@ -362,7 +362,7 @@ class InstanceSearch:
                 {instance_id: obj.created_at for instance_id, obj in objs_map.items()},
             )
         if ordering_key:
-            filled_out_key = apply_ordering_to_instances(
+            filled_out_keys = apply_ordering_to_instances(
                 self.monitor_obj.id,
                 self.obj_metric_map,
                 items,
@@ -370,8 +370,8 @@ class InstanceSearch:
                 order_dir,
                 query_metric_values=MonitorObjectService._query_metric_values,
             )
-            if filled_out_key:
-                skip_out_keys = {filled_out_key}
+            if filled_out_keys:
+                skip_out_keys = set(filled_out_keys)
 
         # 数据合并，取objs和vm_metrics的交集
         page = self.query_data.get("page", 1)

@@ -377,7 +377,7 @@ class MonitorObjectService:
             candidates = [MonitorObjectService._serialize_instance_list_item(obj, instance_map, {}) for obj in all_objs]
             fill_missing_host_container_asset_ips(candidates, monitor_obj.name)
             present_list_asset_ips(candidates, monitor_obj.name)
-            filled_out_key = apply_ordering_to_instances(
+            filled_out_keys = apply_ordering_to_instances(
                 monitor_object_id,
                 obj_metric_map,
                 candidates,
@@ -391,8 +391,8 @@ class MonitorObjectService:
                 start = (page - 1) * page_size
                 end = start + page_size
                 result = candidates[start:end]
-            if filled_out_key:
-                skip_out_keys = {filled_out_key}
+            if filled_out_keys:
+                skip_out_keys = set(filled_out_keys)
             page_ids = [item["instance_id"] for item in result]
             org_objs = MonitorInstanceOrganization.objects.filter(monitor_instance_id__in=page_ids)
             org_objs = MonitorObjectService._filter_visible_organizations(org_objs, visible_organization_ids)

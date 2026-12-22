@@ -43,31 +43,40 @@ def resolve_ordering_spec(monitor_object_id, display_fields, ordering_key: str):
     return spec
 
 
+def _column_metric_bindings(col):
+    bindings = []
+    for item in (col.get("metrics") if isinstance(col, dict) else None) or []:
+        if not isinstance(item, dict):
+            continue
+        metric_name = (item.get("metric") or "").strip()
+        if not metric_name:
+            continue
+        bindings.append(((item.get("plugin") or "").strip(), metric_name))
+    return bindings
+
+
 def _build_numeric_display_ordering_map(monitor_object_id, display_fields):
     """column_key / display_field_key -> metric 排序规格。"""
     metric_cols = []
-    primary_bindings = []
+    column_bindings = []
+    metric_names = set()
     for col in display_fields or []:
         if is_field_display_column(col if isinstance(col, dict) else {}):
             continue
-        metrics = (col.get("metrics") if isinstance(col, dict) else None) or []
-        if not metrics:
-            continue
-        primary = metrics[0] or {}
-        plugin = (primary.get("plugin") or "").strip()
-        metric_name = (primary.get("metric") or "").strip()
-        if not metric_name:
+        bindings = _column_metric_bindings(col)
+        if not bindings:
             continue
         metric_cols.append(col)
-        primary_bindings.append((plugin, metric_name))
+        column_bindings.append(bindings)
+        metric_names.update(name for _, name in bindings)
 
-    if not primary_bindings:
+    if not column_bindings:
         return {}
 
     metric_rows = (
         Metric.objects.filter(
             monitor_object_id=monitor_object_id,
-            name__in=[name for _, name in primary_bindings],
+            name__in=list(metric_names),
         )
         .select_related("monitor_plugin")
         .all()
@@ -83,27 +92,41 @@ def _build_numeric_display_ordering_map(monitor_object_id, display_fields):
             by_name.setdefault(row.name, row)
 
     allowed = {}
-    for col, (plugin, metric_name) in zip(metric_cols, primary_bindings):
-        meta = by_plugin.get((plugin, metric_name)) if plugin else by_name.get(metric_name)
-        if not meta:
+    for col, bindings in zip(metric_cols, column_bindings):
+        resolved = []
+        for plugin, metric_name in bindings:
+            meta = by_plugin.get((plugin, metric_name)) if plugin else by_name.get(metric_name)
+            if not meta:
+                continue
+            resolved.append(
+                {
+                    "plugin": plugin,
+                    "metric": metric_name,
+                    "metric_obj": meta,
+                    "out_key": display_field_key(plugin, metric_name),
+                }
+            )
+        if not resolved:
             continue
-        data_type = (meta.data_type or "").strip()
+        data_type = (resolved[0]["metric_obj"].data_type or "").strip()
         if data_type.lower() == "enum":
             continue
+        primary = resolved[0]
         spec = {
             "kind": "metric",
-            "plugin": plugin,
-            "metric": metric_name,
-            "metric_obj": meta,
-            "out_key": display_field_key(plugin, metric_name),
+            "plugin": primary["plugin"],
+            "metric": primary["metric"],
+            "metric_obj": primary["metric_obj"],
+            "out_key": primary["out_key"],
+            "bindings": resolved,
         }
         column_key = col.get("column_key") if isinstance(col, dict) else None
         if not column_key:
             column_key = build_display_column_key(col)
         allowed[column_key] = spec
         allowed[spec["out_key"]] = spec
-        if not plugin and metric_name not in allowed:
-            allowed[metric_name] = spec
+        if not primary["plugin"] and primary["metric"] not in allowed:
+            allowed[primary["metric"]] = spec
     return allowed
 
 
@@ -116,7 +139,7 @@ def apply_ordering_to_instances(
     *,
     query_metric_values,
 ):
-    """就地排序 instances，返回因排序已写入的展示列 out_key（供本页 fill 跳过）。
+    """就地排序 instances，返回因排序已写入的展示列 out_key 集合（供本页 fill 跳过）。
 
     ``query_metric_values(metric_obj, target_instances)`` 由调用方注入（通常为
     MonitorObjectService._query_metric_values），便于单测替换。
@@ -126,33 +149,49 @@ def apply_ordering_to_instances(
 
     display_fields = obj_metric_map.get("display_fields") or []
     spec = resolve_ordering_spec(monitor_object_id, display_fields, ordering_key)
-    filled_out_key = None
 
     if spec["kind"] == "time":
         _sort_instances(instances, _time_sort_value, order)
         return None
 
-    metric_obj = spec["metric_obj"]
-    out_key = spec["out_key"]
-    plugin = spec["plugin"]
-    eligible = _eligible_instances_for_plugin(instances, plugin)
+    # 与列表格子一致：按展示列绑定顺序取第一个非空值，避免只查主绑定把其它插件实例排到末尾。
+    bindings = spec.get("bindings") or [
+        {
+            "plugin": spec["plugin"],
+            "metric": spec["metric"],
+            "metric_obj": spec["metric_obj"],
+            "out_key": spec["out_key"],
+        }
+    ]
+    sort_values = {}
+    filled_out_keys = set()
     try:
-        value_map = _query_metric_values_batched(query_metric_values, metric_obj, eligible)
+        for binding in bindings:
+            pending = [inst for inst in instances if inst["instance_id"] not in sort_values]
+            if not pending:
+                break
+            eligible = _eligible_instances_for_plugin(pending, binding["plugin"])
+            value_map = _query_metric_values_batched(query_metric_values, binding["metric_obj"], eligible)
+            out_key = binding["out_key"]
+            for inst in pending:
+                if out_key in inst and inst.get(out_key) is not None:
+                    raw = inst.get(out_key)
+                else:
+                    raw = value_map.get(inst["instance_id"])
+                    if raw is not None:
+                        inst[out_key] = raw
+                if raw is None or _numeric_sort_value(raw) is None:
+                    continue
+                sort_values[inst["instance_id"]] = raw
+                filled_out_keys.add(out_key)
     except requests.Timeout as exc:
         raise BaseAppException("Sorting timed out; try again or refine filters") from exc
 
-    for inst in instances:
-        if out_key not in inst or inst.get(out_key) is None:
-            raw = value_map.get(inst["instance_id"])
-            if raw is not None:
-                inst[out_key] = raw
-
     def metric_sort_value(inst):
-        return _numeric_sort_value(inst.get(out_key))
+        return _numeric_sort_value(sort_values.get(inst["instance_id"]))
 
     _sort_instances(instances, metric_sort_value, order)
-    filled_out_key = out_key
-    return filled_out_key
+    return filled_out_keys or None
 
 
 def _eligible_instances_for_plugin(instances, plugin_name):
