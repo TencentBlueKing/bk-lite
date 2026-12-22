@@ -137,6 +137,39 @@ RESOURCE_HANDLE_DICT = {
 }
 
 
+def _monitor_batches(ids, size):
+    # 既有 20 台接口在整批时仍查询空尾批；负载接口则跳过。保留各自请求次数。
+    return [ids[i : i + size] for i in range(0, len(ids) + 1, size)]
+
+
+def _monitor_window(params, *, offset_minutes=0):
+    timestamp_format = "%Y-%m-%dT%H:%M:%S+08:00"
+    end = (datetime.datetime.now() - datetime.timedelta(minutes=5)).strftime(timestamp_format)
+    start = (datetime.datetime.now() - datetime.timedelta(minutes=10)).strftime(timestamp_format)
+    offset = datetime.timedelta(minutes=offset_minutes)
+
+    def format_time(value):
+        return (datetime.datetime.strptime(value, "%Y-%m-%d %H:%M:%S") + offset).strftime(timestamp_format)
+
+    return format_time(params.get("StartTime", start)), format_time(params.get("EndTime", end))
+
+
+def _monitor_instances(ids):
+    return [{"Dimensions": [{"Name": "InstanceId", "Value": resource_id}]} for resource_id in ids]
+
+
+def _cvm_series(driver, ids, start_time, end_time, *, include_load=False):
+    instances = _monitor_instances(ids)
+    metrics = {"cpu_data": "CPUUsage", "memory_data": "MemUsage"}
+    if include_load:
+        metrics["load_data"] = "Cpuloadavg5m"
+    # 先完成同批全部查询，再解析第一份响应，保持异常时的请求顺序。
+    return {
+        field: driver.monitor_data("QCE/CVM", metric, instances, period=300, start_time=start_time, end_time=end_time)["data"]
+        for field, metric in metrics.items()
+    }
+
+
 class CwQcloud(object):
     """
     腾讯云组件类,通过该类创建腾讯云的Client实例，调用腾讯云api接口
@@ -1082,49 +1115,19 @@ class Qcloud(object):
         :return:
         """
         try:
-            now_time = (datetime.datetime.now() + datetime.timedelta(minutes=-5)).strftime("%Y-%m-%dT%H:%M:%S+08:00")
-            hour_time = (datetime.datetime.now() + datetime.timedelta(minutes=-10)).strftime("%Y-%m-%dT%H:%M:%S+08:00")
-            start_time = kwargs.get("StartTime", hour_time)
-            start_time = datetime.datetime.strptime(start_time, "%Y-%m-%d %H:%M:%S").strftime("%Y-%m-%dT%H:%M:%S+08:00")
-            end_time = kwargs.get("EndTime", now_time)
-            end_time = datetime.datetime.strptime(end_time, "%Y-%m-%d %H:%M:%S").strftime("%Y-%m-%dT%H:%M:%S+08:00")
-            namespace = "QCE/CVM"
-            resource_id = kwargs.get("resourceId", "")
-            vm_list_all = resource_id.split(",")
+            start_time, end_time = _monitor_window(kwargs)
             res = {}
-            vm_lists = []
-            # 可能是一次只能拿20个实例的监控数据
-            for i in range(len(vm_list_all) // 20 + 1):
-                vm_lists.append(vm_list_all[i * 20 : (i + 1) * 20])
-            for vm_list in vm_lists:
-                instances = []
-                for i in vm_list:
-                    instances.append({"Dimensions": [{"Name": "InstanceId", "Value": i}]})
-                    res[i] = {}
-                cpu_metric_name = "CPUUsage"
-                memory_metric_name = "MemUsage"
-                cpu_result = self.monitor_data(
-                    namespace, cpu_metric_name, instances, period=300, start_time=start_time, end_time=end_time
-                )["data"]
-                memory_result = self.monitor_data(
-                    namespace, memory_metric_name, instances, period=300, start_time=start_time, end_time=end_time
-                )["data"]
+            for ids in _monitor_batches(kwargs.get("resourceId", "").split(","), 20):
+                res.update({resource_id: {} for resource_id in ids})
+                series = _cvm_series(self, ids, start_time, end_time)
                 disk_data = []
-                for n in cpu_result:
-                    cpu_data = []
-                    vm_id = n["Dimensions"][0]["Value"]
-                    for k, i in enumerate(n["Timestamps"]):
-                        rate = "%.2f" % (n["Values"][k])
-                        cpu_data.append([i, float(rate)])
-                    res[vm_id]["cpu_data"] = cpu_data
-                for n in memory_result:
-                    memory_data = []
-                    vm_id = n["Dimensions"][0]["Value"]
-                    for k, i in enumerate(n["Timestamps"]):
-                        rate = "%.2f" % (n["Values"][k])
-                        memory_data.append([i, float(rate)])
-                    res[vm_id]["memory_data"] = memory_data
-                    res[vm_id]["disk_data"] = disk_data
+                for field, samples in series.items():
+                    for sample in samples:
+                        vm_id = sample["Dimensions"][0]["Value"]
+                        values = [[ts, float("%.2f" % sample["Values"][index])] for index, ts in enumerate(sample["Timestamps"])]
+                        res[vm_id][field] = values
+                        if field == "memory_data":
+                            res[vm_id]["disk_data"] = disk_data
             res["result"] = True
             return res
         except Exception as e:
@@ -1141,63 +1144,16 @@ class Qcloud(object):
             start_time = str(kwargs.get("StartTime", datetime.datetime.now() + datetime.timedelta(minutes=-10)))
             end_time = str(kwargs.get("EndTime", datetime.datetime.now() + datetime.timedelta(minutes=-5)))
 
-            namespace = "QCE/CVM"
-            vm_list_all = list(set(kwargs["resourceId"]))
             res = {}
-            vm_lists = []
-
-            # 一次最多拉取10个实例的监控数据  1台机器4小时最多48条数据
-            for i in range(len(vm_list_all) // 10 + 1):
-                vm_lists.append(vm_list_all[i * 10 : (i + 1) * 10])
-            for vm_list in vm_lists:
-                if not vm_list:
+            for ids in _monitor_batches(list(set(kwargs["resourceId"])), 10):
+                if not ids:
                     continue
-                instances = []
-                for i in vm_list:
-                    instances.append({"Dimensions": [{"Name": "InstanceId", "Value": i}]})
-                    res[i] = {}
-                # 负载维度
-                cpu_metric_name = "CPUUsage"
-                memory_metric_name = "MemUsage"
-                load_metric_name = "Cpuloadavg5m"
-
-                cpu_result = self.monitor_data(
-                    namespace, cpu_metric_name, instances, period=300, start_time=start_time, end_time=end_time
-                )["data"]
-                memory_result = self.monitor_data(
-                    namespace, memory_metric_name, instances, period=300, start_time=start_time, end_time=end_time
-                )["data"]
-                load_result = self.monitor_data(
-                    namespace, load_metric_name, instances, period=300, start_time=start_time, end_time=end_time
-                )["data"]
-                for n in cpu_result:
-                    vm_id = n["Dimensions"][0]["Value"]
-                    res[vm_id]["cpu_data"] = n["Values"]
-
-                for n in memory_result:
-                    vm_id = n["Dimensions"][0]["Value"]
-                    res[vm_id]["memory_data"] = n["Values"]
-
-                for n in load_result:
-                    vm_id = n["Dimensions"][0]["Value"]
-                    res[vm_id]["load_data"] = n["Values"]
-
-                # disk_data = []
-                # for n in cpu_result:
-                #     cpu_data = []
-                #     vm_id = n["Dimensions"][0]["Value"]
-                #     for k, i in enumerate(n["Timestamps"]):
-                #         rate = "%.2f" % (n["Values"][k])
-                #         cpu_data.append([i, float(rate)])
-                #     res[vm_id]["cpu_data"] = cpu_data
-                # for n in memory_result:
-                #     memory_data = []
-                #     vm_id = n["Dimensions"][0]["Value"]
-                #     for k, i in enumerate(n["Timestamps"]):
-                #         rate = "%.2f" % (n["Values"][k])
-                #         memory_data.append([i, float(rate)])
-                #     res[vm_id]["memory_data"] = memory_data
-                #     res[vm_id]["disk_data"] = disk_data
+                res.update({resource_id: {} for resource_id in ids})
+                series = _cvm_series(self, ids, start_time, end_time, include_load=True)
+                for field, samples in series.items():
+                    for sample in samples:
+                        vm_id = sample["Dimensions"][0]["Value"]
+                        res[vm_id][field] = sample["Values"]
             return {"result": True, "data": res}
 
         except Exception as e:
@@ -1211,17 +1167,7 @@ class Qcloud(object):
         :return:
         """
         try:
-            now_time = (datetime.datetime.now() + datetime.timedelta(minutes=-5)).strftime("%Y-%m-%dT%H:%M:%S+08:00")
-            hour_time = (datetime.datetime.now() + datetime.timedelta(minutes=-10)).strftime("%Y-%m-%dT%H:%M:%S+08:00")
-            start_time = kwargs.get("StartTime", hour_time)
-            start_time = (
-                datetime.datetime.strptime(start_time, "%Y-%m-%d %H:%M:%S") + datetime.timedelta(minutes=-1)
-            ).strftime("%Y-%m-%dT%H:%M:%S+08:00")
-            end_time = kwargs.get("EndTime", now_time)
-            end_time = (
-                datetime.datetime.strptime(end_time, "%Y-%m-%d %H:%M:%S") + datetime.timedelta(minutes=-1)
-            ).strftime("%Y-%m-%dT%H:%M:%S+08:00")
-
+            start_time, end_time = _monitor_window(kwargs, offset_minutes=-1)
             period = kwargs.get("Period", 300)
             resource_id = kwargs.get("resourceId", "")
             obj_list_all = resource_id.split(",")
@@ -1235,13 +1181,8 @@ class Qcloud(object):
             metrics = kwargs.get("Metrics", default_metrics) or default_metrics
             if not metrics:
                 return {"result": False, "message": "缺少监控指标"}
-            res = {}
             obj_data = {}
-            obj_lists = []
-            # 可能是一次只能拿20个实例的监控数据
-            for i in range(len(obj_list_all) // 20 + 1):
-                obj_lists.append(obj_list_all[i * 20 : (i + 1) * 20])
-            for obj_list in obj_lists:
+            for obj_list in _monitor_batches(obj_list_all, 20):
                 if namespace == "QCE/TKE2":
                     conditions = [{"Key": "tke_cluster_instance_id", "Operator": "in", "Value": obj_list}]
                     result = self.describe_statistic_data(
@@ -1265,10 +1206,8 @@ class Qcloud(object):
                                     self.rename_metric_key(bk_obj_id, metric), []
                                 ).append([timestamp, float(metric_value)])
                 else:
-                    instances = []
-                    for i in obj_list:
-                        instances.append({"Dimensions": [{"Name": "InstanceId", "Value": i}]})
-                        obj_data[i] = {}
+                    instances = _monitor_instances(obj_list)
+                    obj_data.update({resource_id: {} for resource_id in obj_list})
                     for metric in metrics:
                         new_metric = self.rename_metric_key(bk_obj_id, metric, revert=True)
                         result = self.monitor_data(
@@ -1282,9 +1221,7 @@ class Qcloud(object):
                             for k, i in enumerate(n["Timestamps"]):
                                 rate = "%.2f" % (n["Values"][k])
                                 obj_data[obj_id].setdefault(metric, []).append([i, float(rate)])
-            res["data"] = obj_data
-            res["result"] = True
-            return res
+            return {"data": obj_data, "result": True}
         except Exception as e:
             logger.exception("get_weops_monitor_data")
             return {"result": False, "message": str(e)}
@@ -3489,29 +3426,14 @@ class Qcloud(object):
         return _map.get(bk_obj_id, {}).get(raw_key) or raw_key
 
     def list_all_resources(self, **kwargs):
-        cvm_rsp = self.list_vms(**kwargs)
-        cdb_mysql_rsp = self.list_cdb_mysql(**kwargs)
-        rocketmq_cluster_rsp = self.list_rocketmq_cluster(**kwargs)
-        tke_serverless_cluster_rsp = self.list_tke_serverless_cluster(**kwargs)
-        cvm = []
-        cdb = []
-        rocketmq = []
-        serverless = []
-        if cvm_rsp["result"]:
-            cvm = cvm_rsp["data"]
-        if cdb_mysql_rsp["result"]:
-            cdb = cdb_mysql_rsp["data"]
-        if rocketmq_cluster_rsp["result"]:
-            rocketmq = rocketmq_cluster_rsp["data"]
-        if tke_serverless_cluster_rsp["result"]:
-            serverless = tke_serverless_cluster_rsp["data"]
-        all_data = {
-            "qcloud_cvm": cvm,
-            "qcloud_mysql": cdb,
-            "qcloud_rocketmq": rocketmq,
-            "qcloud_serverless": serverless,
+        responses = {
+            "qcloud_cvm": self.list_vms(**kwargs),
+            "qcloud_mysql": self.list_cdb_mysql(**kwargs),
+            "qcloud_rocketmq": self.list_rocketmq_cluster(**kwargs),
+            "qcloud_serverless": self.list_tke_serverless_cluster(**kwargs),
         }
-        return {"result": True, "data": all_data}
+        data = {key: response["data"] if response["result"] else [] for key, response in responses.items()}
+        return {"result": True, "data": data}
 
 
 # ***********************Common****************************************
