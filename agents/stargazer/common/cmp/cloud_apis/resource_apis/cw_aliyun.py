@@ -256,6 +256,49 @@ def patch_oss_models():
 patch_oss_models()
 
 
+def _monitor_batches(resource_ids):
+    # 保留旧版在空列表和整 40 倍数时发送的最后一个空批次。
+    for start in range(0, len(resource_ids) + 1, 40):
+        yield resource_ids[start : start + 40]
+
+
+def _collect_ecs_metrics(client, resource_ids, params, *, load):
+    for _ in range(5):
+        instances = client._get_vm_list()
+        if isinstance(instances, list):
+            break
+        time.sleep(2)
+    available = set(instances) if resource_ids else set()
+    selected = [item for item in resource_ids if item in available]
+    metrics = {
+        "cpu_data": "cpu_user",
+        "memory_data": "memory_usedutilization",
+    }
+    if load:
+        metrics["load_data"] = "load_5m"
+    else:
+        metrics["disk_data"] = "diskusage_utilization"
+    result = {}
+    for batch in _monitor_batches(selected):
+        for vm_id in batch:
+            result[vm_id] = {key: [] for key in metrics}
+        params["Dimensions"] = json.dumps([{"instanceId": vm_id} for vm_id in batch])
+        # 先发完本批的三次请求，再解析结果，避免坏样本改变请求顺序。
+        responses = {}
+        for key, name in metrics.items():
+            params["MetricName"] = name
+            responses[key] = client.monitor_data(**params)["data"]
+        for key, samples in responses.items():
+            for sample in samples:
+                vm_id = sample["instanceId"]
+                if load:
+                    value = float(round(sample["Average"], 3))
+                else:
+                    value = [sample["timestamp"] / 1000, float("%.2f" % sample["Average"])]
+                result[vm_id][key].append(value)
+    return result
+
+
 class CwAliyun(object):
     """
     阿里云组件类,通过该类创建阿里云的Client实例，调用阿里云api接口
@@ -2014,7 +2057,6 @@ serverless"""
         now_time = (datetime.datetime.now() + datetime.timedelta(minutes=-50)).strftime("%Y-%m-%d %H:%M:%S")
         hour_time = (datetime.datetime.now() + datetime.timedelta(minutes=-60)).strftime("%Y-%m-%d %H:%M:%S")
         data = {}
-        res = {}
         data["Namespace"] = "acs_ecs_dashboard"
         data["Length"] = 1000
         data["Period"] = kwargs.get("Period", "300")  # 时间间隔为5分钟
@@ -2023,44 +2065,7 @@ serverless"""
         resource_id = kwargs.get("resourceId", "")
         resource_id_list = resource_id.split(",")
         try:
-            get_vm_list_count = 0
-            while get_vm_list_count < 5:
-                virtual_machine_list = self._get_vm_list()
-                if isinstance(virtual_machine_list, list):
-                    break
-                time.sleep(2)
-                get_vm_list_count += 1
-            vm_list_all = [x for x in resource_id_list if x in set(virtual_machine_list)]
-            vm_lists = []
-            for i in range(len(vm_list_all) // 40 + 1):
-                vm_lists.append(vm_list_all[i * 40 : (i + 1) * 40])
-            for vm_list in vm_lists:
-                dimensions = []
-                for i in vm_list:
-                    dimensions.append({"instanceId": i})
-                    res[i] = {"cpu_data": [], "memory_data": [], "disk_data": []}
-                data["Dimensions"] = json.dumps(dimensions)
-                data["MetricName"] = "cpu_user"
-                cpu_result = self.monitor_data(**data)["data"]
-                data["MetricName"] = "memory_usedutilization"
-                memory_result = self.monitor_data(**data)["data"]
-                data["MetricName"] = "diskusage_utilization"
-                disk_result = self.monitor_data(**data)["data"]
-                for i in cpu_result:
-                    vm_id = i["instanceId"]
-                    timestamp = i["timestamp"] / 1000
-                    rate = "%.2f" % (i["Average"])
-                    res[vm_id]["cpu_data"].append([timestamp, float(rate)])
-                for i in memory_result:
-                    vm_id = i["instanceId"]
-                    timestamp = i["timestamp"] / 1000
-                    rate = "%.2f" % (i["Average"])
-                    res[vm_id]["memory_data"].append([timestamp, float(rate)])
-                for i in disk_result:
-                    vm_id = i["instanceId"]
-                    timestamp = i["timestamp"] / 1000
-                    rate = "%.2f" % (i["Average"])
-                    res[vm_id]["disk_data"].append([timestamp, float(rate)])
+            res = _collect_ecs_metrics(self, resource_id_list, data, load=False)
             res["result"] = True
             return res
         except Exception as e:
@@ -2078,7 +2083,6 @@ serverless"""
         end_time = str(kwargs.get("EndTime", datetime.datetime.now() + datetime.timedelta(minutes=-50)))
 
         data = {}
-        res = {}
         data["Namespace"] = "acs_ecs_dashboard"
         data["Length"] = 1000
         data["Period"] = kwargs.get("Period", "300")  # 时间间隔为5分钟
@@ -2086,42 +2090,7 @@ serverless"""
         data["EndTime"] = kwargs.get("EndTime", end_time)
         resource_id_list = list(set(kwargs["resourceId"]))
         try:
-            get_vm_list_count = 0
-            while get_vm_list_count < 5:
-                virtual_machine_list = self._get_vm_list()
-                if isinstance(virtual_machine_list, list):
-                    break
-                time.sleep(2)
-                get_vm_list_count += 1
-            vm_list_all = [x for x in resource_id_list if x in set(virtual_machine_list)]
-            vm_lists = []
-            for i in range(len(vm_list_all) // 40 + 1):
-                vm_lists.append(vm_list_all[i * 40 : (i + 1) * 40])
-            for vm_list in vm_lists:
-                dimensions = []
-                for i in vm_list:
-                    dimensions.append({"instanceId": i})
-                    res[i] = {"cpu_data": [], "memory_data": [], "load_data": []}
-                data["Dimensions"] = json.dumps(dimensions)
-                #  指标维度
-                data["MetricName"] = "cpu_user"
-                cpu_result = self.monitor_data(**data)["data"]
-                data["MetricName"] = "memory_usedutilization"
-                memory_result = self.monitor_data(**data)["data"]
-                data["MetricName"] = "load_5m"
-                load_result = self.monitor_data(**data)["data"]
-                for i in cpu_result:
-                    vm_id = i["instanceId"]
-                    rate = round(i["Average"], 3)
-                    res[vm_id]["cpu_data"].append(float(rate))
-                for i in memory_result:
-                    vm_id = i["instanceId"]
-                    rate = round(i["Average"], 3)
-                    res[vm_id]["memory_data"].append(float(rate))
-                for i in load_result:
-                    vm_id = i["instanceId"]
-                    rate = round(i["Average"], 3)
-                    res[vm_id]["load_data"].append(float(rate))
+            res = _collect_ecs_metrics(self, resource_id_list, data, load=True)
             return {"result": True, "data": res}
         except Exception as e:
             logger.exception("get_monitor_data {}".format(resource_id_list))
@@ -2846,77 +2815,27 @@ serverless"""
                 for i in self.obj_map.get(bk_obj_id, {}).get("metric_attr_map", {}).keys():
                     if i in metrics:
                         metrics.remove(i)
-            elif bk_obj_id in ["aliyun_mysql", "aliyun_pgsql"]:
+            elif bk_obj_id in ("aliyun_mysql", "aliyun_pgsql", "aliyun_redis", "aliyun_mongodb"):
                 for resource_id in resource_id_list:
-                    metrics_group = self.obj_map.get(bk_obj_id, {}).get("metric_groups", {})
-                    rds_metrics = self.get_mysql_metric_data(
-                        resource_id,
-                        metrics_group.keys(),
-                        data["StartTime"],
-                        data["EndTime"],
-                        data["Period"],
-                    )
-                    if not rds_metrics:
-                        continue
-                    for metric in rds_metrics:
-                        metric_name = metrics_group.get(metric["key"], {}).get(metric["metric"], "")
-                        if metric_name in metrics:
-                            res.setdefault(resource_id, {}).setdefault(metric_name, []).append(
-                                [metric["timestamp"], metric["value"]]
-                            )
-                return {"result": True, "data": res}
-            elif bk_obj_id == "aliyun_redis":
-                for resource_id in resource_id_list:
-                    metrics_group = self.obj_map.get(bk_obj_id, {}).get("metric_groups", {})
-                    redis_metric = self.get_redis_monitor_data(
-                        resource_id,
-                        metrics_group,
-                        data["StartTime"],
-                        data["EndTime"],
-                        data["Period"],
-                    )
-                    if not redis_metric:
-                        continue
-                    for metric in redis_metric:
-                        metric_name = metrics_group.get(metric["key"], {}).get(metric["metric"], "")
-                        if metric_name in metrics:
-                            res.setdefault(resource_id, {}).setdefault(metric_name, []).append(
-                                [metric["timestamp"], metric["value"]]
-                            )
-                return {"result": True, "data": res}
-            elif bk_obj_id == "aliyun_mongodb":
-                for resource_id in resource_id_list:
-                    metrics_group = self.obj_map.get(bk_obj_id, {}).get("metric_groups", {})
-                    mongodb_metrics = self.get_mongodb_metric_data(
-                        resource_id,
-                        metrics_group.keys(),
-                        data["StartTime"],
-                        data["EndTime"],
-                        data["Period"],
-                    )
-                    if not mongodb_metrics:
-                        continue
-                    for metric in mongodb_metrics:
-                        metric_name = metrics_group.get(metric["key"], {}).get(metric["metric"], "")
-                        if metric_name in metrics:
-                            res.setdefault(resource_id, {}).setdefault(metric_name, []).append(
-                                [metric["timestamp"], metric["value"]]
+                    groups = self.obj_map.get(bk_obj_id, {}).get("metric_groups", {})
+                    window = data["StartTime"], data["EndTime"], data["Period"]
+                    if bk_obj_id == "aliyun_redis":
+                        samples = self.get_redis_monitor_data(resource_id, groups, *window)
+                    elif bk_obj_id == "aliyun_mongodb":
+                        samples = self.get_mongodb_metric_data(resource_id, groups.keys(), *window)
+                    else:
+                        samples = self.get_mysql_metric_data(resource_id, groups.keys(), *window)
+                    for sample in samples or ():
+                        name = groups.get(sample["key"], {}).get(sample["metric"], "")
+                        if name in metrics:
+                            res.setdefault(resource_id, {}).setdefault(name, []).append(
+                                [sample["timestamp"], sample["value"]]
                             )
                 return {"result": True, "data": res}
             data["Namespace"] = self.obj_map.get(bk_obj_id, {}).get("namespace", "")
-            vm_list_all = resource_id_list
-            vm_lists = []
-            for i in range(len(vm_list_all) // 40 + 1):
-                vm_lists.append(vm_list_all[i * 40 : (i + 1) * 40])
-            for vm_list in vm_lists:
-
-                dimensions = []
-                for i in vm_list:
-                    if bk_obj_id == "aliyun_bucket":
-                        dimensions.append({"BucketName": i})
-                    else:
-                        dimensions.append({"instanceId": i})
-                data["Dimensions"] = json.dumps(dimensions)
+            dimension = "BucketName" if bk_obj_id == "aliyun_bucket" else "instanceId"
+            for batch in _monitor_batches(resource_id_list):
+                data["Dimensions"] = json.dumps([{dimension: item} for item in batch])
                 #  指标维度
                 for metric in metrics:
 
