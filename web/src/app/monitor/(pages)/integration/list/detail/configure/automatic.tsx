@@ -107,10 +107,8 @@ import {
   getIfmibDeploymentPatch
 } from './ifmibDeploymentState';
 import { getSnmpInterfaceFilterModePatch } from '@/app/monitor/hooks/integration/snmpInterfaceFilterMode';
-import {
-  countAccessAssets,
-  mergeImportedAssetRows
-} from './automaticAssetCount';
+import { countAccessAssets } from '@/utils/assetRows';
+import { mergeImportedAssetRows } from './automaticAssetCount';
 import {
   applyNodeIdToEmptyRows,
   buildAgentRowsFromNodes,

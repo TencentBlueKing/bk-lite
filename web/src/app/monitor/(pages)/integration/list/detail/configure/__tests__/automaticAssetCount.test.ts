@@ -1,7 +1,7 @@
 // @vitest-environment node
 
 import { describe, expect, it } from 'vitest';
-import { countAccessAssets } from '../automaticAssetCount';
+import { countAccessAssets } from '@/utils/assetRows';
 import en from '@/app/monitor/locales/en.json';
 import zh from '@/app/monitor/locales/zh.json';
 

@@ -60,7 +60,8 @@ import {
   isWinrmSchemePortMismatch,
   type WinrmScheme
 } from '@/app/node-manager/utils/winrm';
-import { countAccessAssets, rowsAfterExcelImport } from './installNodeCount';
+import { countAccessAssets } from '@/utils/assetRows';
+import { rowsAfterExcelImport } from './installNodeCount';
 import {
   BULK_DEFAULT_EXPIRE_COUNT,
   BULK_DEFAULT_EXPIRE_UNIT,

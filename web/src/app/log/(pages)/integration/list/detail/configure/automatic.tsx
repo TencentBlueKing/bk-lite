@@ -21,7 +21,7 @@ import { cloneDeep } from 'lodash';
 import BatchEditModal from './batchEditModal';
 import ExcelImportModal from './excelImportModal';
 import { normalizePasswordWhitespace } from '@/components/password/normalizePasswordWhitespace';
-import { countAccessAssets } from './automaticAccessObjectCount';
+import { countAccessAssets } from '@/utils/assetRows';
 const { confirm } = Modal;
 
 const AutomaticConfiguration: React.FC<IntegrationAccessProps> = () => {

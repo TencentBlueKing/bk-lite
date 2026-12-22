@@ -1,10 +1,8 @@
 // @vitest-environment node
 
 import { describe, expect, it } from 'vitest';
-import {
-  countAccessAssets,
-  rowsAfterExcelImport
-} from '../installNodeCount';
+import { countAccessAssets } from '@/utils/assetRows';
+import { rowsAfterExcelImport } from '../installNodeCount';
 import en from '@/app/node-manager/locales/en.json';
 import zh from '@/app/node-manager/locales/zh.json';
 

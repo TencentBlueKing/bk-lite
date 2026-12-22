@@ -4,7 +4,7 @@ export interface AssetCountColumn {
   is_only?: boolean;
 }
 
-type AssetRow = Record<string, unknown>;
+export type AssetRow = Record<string, unknown>;
 
 const normalizeComparableValue = (value: unknown): unknown => {
   if (typeof value === 'string') {
@@ -33,7 +33,7 @@ const normalizeComparableValue = (value: unknown): unknown => {
   return value === null || value === undefined ? undefined : value;
 };
 
-const areComparableValuesEqual = (left: unknown, right: unknown): boolean => {
+export const areComparableValuesEqual = (left: unknown, right: unknown): boolean => {
   const normalizedLeft = normalizeComparableValue(left);
   const normalizedRight = normalizeComparableValue(right);
   if (Object.is(normalizedLeft, normalizedRight)) return true;
@@ -69,7 +69,7 @@ const areComparableValuesEqual = (left: unknown, right: unknown): boolean => {
 export const hasAssetValue = (value: unknown): boolean =>
   normalizeComparableValue(value) !== undefined;
 
-const getRelevantAssetColumns = (
+export const getRelevantAssetColumns = (
   visibleColumns: AssetCountColumn[]
 ): AssetCountColumn[] => {
   const submissionColumns = visibleColumns.filter(
@@ -78,15 +78,11 @@ const getRelevantAssetColumns = (
   return submissionColumns.length ? submissionColumns : visibleColumns;
 };
 
-export const isCountedAssetRow = (
+const isCountedAssetRow = (
   row: AssetRow,
-  visibleColumns: AssetCountColumn[],
-  placeholderRow: AssetRow = {}
+  relevantColumns: AssetCountColumn[],
+  placeholderRow: AssetRow
 ): boolean => {
-  if (!visibleColumns.length) return false;
-
-  const relevantColumns = getRelevantAssetColumns(visibleColumns);
-
   const isComplete = relevantColumns.every((column) =>
     hasAssetValue(row[column.name])
   );
@@ -102,7 +98,8 @@ export const countAccessAssets = (
   rows: AssetRow[],
   visibleColumns: AssetCountColumn[],
   placeholderRow: AssetRow = {}
-): number =>
-  rows.filter((row) =>
-    isCountedAssetRow(row, visibleColumns, placeholderRow)
-  ).length;
+): number => {
+  if (!visibleColumns.length) return 0;
+  const columns = getRelevantAssetColumns(visibleColumns);
+  return rows.filter((row) => isCountedAssetRow(row, columns, placeholderRow)).length;
+};
