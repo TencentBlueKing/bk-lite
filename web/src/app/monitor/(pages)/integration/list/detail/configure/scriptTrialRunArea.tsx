@@ -13,7 +13,7 @@ import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
 import { useCommon } from '@/app/monitor/context/common';
-import { parseScriptMetrics, BusinessMetricItem, cleanMeasurementName, isReservedScriptMetricId, unionVisibleDimensionNames } from './scriptMetricsParser';
+import { type readScriptTrial, BusinessMetricItem, cleanMeasurementName, isReservedScriptMetricId, unionVisibleDimensionNames } from './scriptMetricsParser';
 import {
   applyDefaultCatalogDrafts,
   buildUnitCascaderOptions,
@@ -285,45 +285,6 @@ const SamplePreviewTable: React.FC<{
   );
 };
 
-export interface TrialRunTaskState {
-  status: 'pending' | 'running' | 'success' | 'failed' | 'warning' | 'stopped';
-  warning_type?: 'no_permission' | 'rate_limit';
-  fingerprint?: string;
-  result?: Record<string, any>;
-  error_message?: string;
-  started_at?: string | null;
-  finished_at?: string | null;
-  debug_timeout?: number;
-  wait_stopped?: boolean;
-}
-
-/** 与失败 Alert 同一判定：未通过则确认不可用。运行中不算失败。 */
-export const scriptTrialBlocksMetricActions = (
-  task?: TrialRunTaskState | null
-): boolean => {
-  if (!task?.status || task.status === 'pending' || task.status === 'running' || task.status === 'stopped') {
-    return false;
-  }
-  const parsed =
-    task.result || task.error_message
-      ? parseScriptMetrics(
-        task.result,
-        task.started_at,
-        task.finished_at,
-        task.error_message
-      )
-      : null;
-  const isNonZeroExit = Boolean(task.result && task.result.exit_code !== 0);
-  return (
-    task.status === 'failed' ||
-    task.status === 'warning' ||
-    Boolean(task.warning_type) ||
-    isNonZeroExit ||
-    Boolean(parsed?.isTimeout) ||
-    Boolean(parsed?.isNodeUnavailable)
-  );
-};
-
 const TrialActionsBlockedNote: React.FC = () => {
   const { t } = useTranslation();
   return (
@@ -336,7 +297,7 @@ const TrialActionsBlockedNote: React.FC = () => {
   );
 };
 
-export function useTrialRemainingSeconds(
+function useTrialRemainingSeconds(
   active: boolean,
   startedAt: string | null | undefined,
   timeoutSeconds: number
@@ -384,58 +345,6 @@ const TrialTimeoutHint: React.FC<{ seconds: number }> = ({ seconds }) => {
   );
 };
 
-const TrialDebugActions: React.FC<{
-  running?: boolean;
-  loading?: boolean;
-  disabled?: boolean;
-  timeoutSeconds: number;
-  debugLabel: string;
-  onDebug: () => void;
-  onStopWaiting?: () => void;
-  primary?: boolean;
-  size?: 'small' | 'middle';
-}> = ({
-  running,
-  loading,
-  disabled,
-  timeoutSeconds,
-  debugLabel,
-  onDebug,
-  onStopWaiting,
-  primary = true,
-  size
-}) => {
-  const { t } = useTranslation();
-  return (
-    <div className="flex items-center gap-2">
-      <Button
-        type={primary ? 'primary' : 'default'}
-        size={size}
-        icon={running ? undefined : <PlayCircleOutlined />}
-        loading={Boolean(loading || running)}
-        disabled={disabled}
-        onClick={onDebug}
-      >
-        {debugLabel}
-      </Button>
-      {running ? (
-        <Tooltip
-          title={t(
-            'monitor.integrations.trialRunStopWaitingTooltip',
-            '脚本将在 {n} 秒超时后自行结束',
-            { n: timeoutSeconds }
-          )}
-        >
-          <Button size={size} onClick={onStopWaiting}>
-            {t('monitor.integrations.trialRunStopWaiting', '停止等待')}
-          </Button>
-        </Tooltip>
-      ) : null}
-      <TrialTimeoutHint seconds={timeoutSeconds} />
-    </div>
-  );
-};
-
 const DurationElapsed: React.FC<{
   durationMs?: number;
   timeoutSeconds: number;
@@ -469,8 +378,7 @@ const DurationElapsed: React.FC<{
 };
 
 interface ScriptTrialRunAreaProps {
-  task?: TrialRunTaskState;
-  spinning?: boolean;
+  trial: ReturnType<typeof readScriptTrial>;
   onTrialRun: () => void;
   onStopWaiting?: () => void;
   timeoutSeconds?: number;
@@ -485,11 +393,10 @@ interface ScriptTrialRunAreaProps {
 }
 
 const ScriptTrialRunArea: React.FC<ScriptTrialRunAreaProps> = ({
-  task,
-  spinning = false,
+  trial,
   onTrialRun,
   onStopWaiting,
-  timeoutSeconds = 59,
+  timeoutSeconds: runTimeoutSeconds = 59,
   nodeSelected = true,
   instanceName,
   pluginId,
@@ -519,9 +426,8 @@ const ScriptTrialRunArea: React.FC<ScriptTrialRunAreaProps> = ({
     [commonContext?.groupedUnitList]
   );
 
-  const isSpinning = spinning || task?.status === 'pending' || task?.status === 'running';
+  const { task, parsedOutput, isSpinning, isNonZeroExit, blocksMetricActions } = trial;
   const trialBusy = isSpinning || trialSubmitting;
-  const runTimeoutSeconds = task?.debug_timeout ?? timeoutSeconds;
   const remainingSeconds = useTrialRemainingSeconds(
     isSpinning,
     task?.started_at,
@@ -540,21 +446,6 @@ const ScriptTrialRunArea: React.FC<ScriptTrialRunAreaProps> = ({
     onTrialRun();
   };
 
-  const parsedOutput = useMemo(() => {
-    if (!task?.result && !task?.error_message) {
-      return null;
-    }
-    return parseScriptMetrics(
-      task.result,
-      task.started_at,
-      task.finished_at,
-      task.error_message
-    );
-  }, [task]);
-
-  // 与失败 Alert 同一判定：只有 status=success 且退出码为 0，且不是超时 / 节点不可用 / 告警，才允许确认。
-  const isNonZeroExit = Boolean(task?.result && task.result.exit_code !== 0);
-  const blocksMetricActions = scriptTrialBlocksMetricActions(task);
   const canFeedScriptMetricActions =
     task?.status === 'success' && !blocksMetricActions;
 
@@ -780,117 +671,116 @@ const ScriptTrialRunArea: React.FC<ScriptTrialRunAreaProps> = ({
     />
   ) : null;
 
+  const idle = !task?.status;
+  const actions = (
+    <div className="flex items-center gap-2">
+      <Button
+        type={idle || isSpinning ? 'primary' : 'default'}
+        size={idle ? undefined : 'small'}
+        icon={isSpinning ? undefined : <PlayCircleOutlined />}
+        loading={trialBusy}
+        disabled={!nodeSelected || trialBusy}
+        onClick={handleTrialClick}
+      >
+        {idle || isSpinning
+          ? t('monitor.integrations.trialRun', '调试')
+          : t('monitor.integrations.reTrialRun', '重新调试')}
+      </Button>
+      {isSpinning && (
+        <Tooltip
+          title={t(
+            'monitor.integrations.trialRunStopWaitingTooltip',
+            '脚本将在 {n} 秒超时后自行结束',
+            { n: runTimeoutSeconds }
+          )}
+        >
+          <Button size="small" onClick={onStopWaiting}>
+            {t('monitor.integrations.trialRunStopWaiting', '停止等待')}
+          </Button>
+        </Tooltip>
+      )}
+      <TrialTimeoutHint seconds={runTimeoutSeconds} />
+    </div>
+  );
+
+  const renderPanel = (
+    body: React.ReactNode,
+    { showMetrics = false } = {}
+  ) => (
+    <div className="mt-4 mb-4 rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg-1)] p-4">
+      <div className="flex items-center justify-between mb-3 border-b border-[var(--color-border-1)] pb-2">
+        <div className="flex items-center gap-2">
+          <DashboardOutlined className="text-[var(--color-primary)] text-[15px]" />
+          <b className="text-[14px] text-[var(--color-text-1)]">
+            {t('monitor.integrations.trialRunAreaTitle', '调试结果')}
+          </b>
+          {instanceName && (
+            <Tag className="ml-1 text-[12px]">{instanceName}</Tag>
+          )}
+          {showMetrics && parsedOutput?.isTruncated && (
+            <Tooltip
+              title={t(
+                'monitor.integrations.trialRunTruncatedDesc',
+                '脚本输出超过大小限制，仅保留部分输出'
+              )}
+            >
+              <Tag color="warning" className="text-[12px]">
+                {t('monitor.integrations.trialRunTruncated', '输出结果已被截断')}
+              </Tag>
+            </Tooltip>
+          )}
+        </div>
+        {!idle && actions}
+      </div>
+      {!showMetrics && catalogErrorAlert}
+      {body}
+    </div>
+  );
+
   // 1. 未运行状态
-  if (!task || !task.status) {
-    return (
-      <div className="mt-4 mb-4 rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg-1)] p-4">
-        <div className="flex items-center justify-between mb-3 border-b border-[var(--color-border-1)] pb-2">
-          <div className="flex items-center gap-2">
-            <DashboardOutlined className="text-[var(--color-primary)] text-[15px]" />
-            <b className="text-[14px] text-[var(--color-text-1)]">
-              {t('monitor.integrations.trialRunAreaTitle', '调试结果')}
-            </b>
-            {instanceName && (
-              <Tag className="ml-1 text-[12px]">{instanceName}</Tag>
-            )}
+  if (idle) {
+    return renderPanel(
+      <div className="flex flex-col items-center justify-center py-6 px-4 rounded-md border border-dashed border-[var(--color-border-2)] bg-[var(--color-bg-2)]">
+        <CompactEmptyState
+          description={t(
+            'monitor.integrations.trialRunEmptyPrompt',
+            '保存前可先调试，验证输出指标'
+          )}
+        >
+          <div className="mt-3">
+            {actions}
           </div>
-        </div>
-        {catalogErrorAlert}
-        <div className="flex flex-col items-center justify-center py-6 px-4 rounded-md border border-dashed border-[var(--color-border-2)] bg-[var(--color-bg-2)]">
-          <CompactEmptyState
-            description={t(
-              'monitor.integrations.trialRunEmptyPrompt',
-              '保存前可先调试，验证输出指标'
-            )}
-          >
-            <div className="mt-3">
-              <TrialDebugActions
-                timeoutSeconds={runTimeoutSeconds}
-                debugLabel={t('monitor.integrations.trialRun', '调试')}
-                loading={trialBusy}
-                disabled={!nodeSelected || trialBusy}
-                onDebug={handleTrialClick}
-              />
-            </div>
-          </CompactEmptyState>
-        </div>
+        </CompactEmptyState>
       </div>
     );
   }
 
   // 2. 运行中状态 (Spin)
   if (isSpinning) {
-    return (
-      <div className="mt-4 mb-4 rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg-1)] p-4">
-        <div className="flex items-center justify-between mb-3 border-b border-[var(--color-border-1)] pb-2">
-          <div className="flex items-center gap-2">
-            <DashboardOutlined className="text-[var(--color-primary)] text-[15px]" />
-            <b className="text-[14px] text-[var(--color-text-1)]">
-              {t('monitor.integrations.trialRunAreaTitle', '调试结果')}
-            </b>
-            {instanceName && (
-              <Tag className="ml-1 text-[12px]">{instanceName}</Tag>
+    return renderPanel(
+      <div className="flex flex-col items-center justify-center py-10 px-4 rounded-md border border-[var(--color-border-1)] bg-[var(--color-bg-2)]">
+        <Spin />
+        <span className="mt-3 whitespace-nowrap text-[13px] font-medium text-[var(--color-text-2)]">
+          {remainingSeconds == null
+            ? t('monitor.integrations.trialRunSpinning', '调试中')
+            : t(
+              'monitor.integrations.trialRunRemaining',
+              '调试中，剩余{n}秒',
+              { n: remainingSeconds }
             )}
-          </div>
-          <TrialDebugActions
-            running
-            size="small"
-            timeoutSeconds={runTimeoutSeconds}
-            debugLabel={t('monitor.integrations.trialRun', '调试')}
-            loading
-            disabled
-            onDebug={handleTrialClick}
-            onStopWaiting={onStopWaiting}
-          />
-        </div>
-        {catalogErrorAlert}
-        <div className="flex flex-col items-center justify-center py-10 px-4 rounded-md border border-[var(--color-border-1)] bg-[var(--color-bg-2)]">
-          <Spin />
-          <span className="mt-3 whitespace-nowrap text-[13px] font-medium text-[var(--color-text-2)]">
-            {remainingSeconds == null
-              ? t('monitor.integrations.trialRunSpinning', '调试中')
-              : t(
-                'monitor.integrations.trialRunRemaining',
-                '调试中，剩余{n}秒',
-                { n: remainingSeconds }
-              )}
-          </span>
-        </div>
+        </span>
       </div>
     );
   }
 
   // 2b. 停止等待（仅停前端轮询，节点上的脚本仍会跑到超时）
   if (task.status === 'stopped' || task.wait_stopped) {
-    return (
-      <div className="mt-4 mb-4 rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg-1)] p-4">
-        <div className="flex items-center justify-between mb-3 border-b border-[var(--color-border-1)] pb-2">
-          <div className="flex items-center gap-2">
-            <DashboardOutlined className="text-[var(--color-primary)] text-[15px]" />
-            <b className="text-[14px] text-[var(--color-text-1)]">
-              {t('monitor.integrations.trialRunAreaTitle', '调试结果')}
-            </b>
-            {instanceName && (
-              <Tag className="ml-1 text-[12px]">{instanceName}</Tag>
-            )}
-          </div>
-          <TrialDebugActions
-            size="small"
-            primary={false}
-            timeoutSeconds={runTimeoutSeconds}
-            debugLabel={t('monitor.integrations.reTrialRun', '重新调试')}
-            loading={trialSubmitting}
-            disabled={!nodeSelected || trialBusy}
-            onDebug={handleTrialClick}
-          />
-        </div>
-        {catalogErrorAlert}
-        <div className="rounded-md border border-dashed border-[var(--color-border-2)] bg-[var(--color-bg-2)] px-4 py-6 text-center text-[12px] text-[var(--color-text-3)]">
-          {t(
-            'monitor.integrations.trialRunWaitStopped',
-            '已停止等待，节点上的脚本仍会运行到超时'
-          )}
-        </div>
+    return renderPanel(
+      <div className="rounded-md border border-dashed border-[var(--color-border-2)] bg-[var(--color-bg-2)] px-4 py-6 text-center text-[12px] text-[var(--color-text-3)]">
+        {t(
+          'monitor.integrations.trialRunWaitStopped',
+          '已停止等待，节点上的脚本仍会运行到超时'
+        )}
       </div>
     );
   }
@@ -905,56 +795,28 @@ const ScriptTrialRunArea: React.FC<ScriptTrialRunAreaProps> = ({
         ? t('monitor.integrations.trialRunNoPermission', '当前账号无权调试该对象/节点')
         : task.error_message || t('monitor.integrations.trialRunWarning', '调试提示');
 
-    return (
-      <div className="mt-4 mb-4 rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg-1)] p-4">
-        <div className="flex items-center justify-between mb-3 border-b border-[var(--color-border-1)] pb-2">
-          <div className="flex items-center gap-2">
-            <DashboardOutlined className="text-[var(--color-primary)] text-[15px]" />
-            <b className="text-[14px] text-[var(--color-text-1)]">
-              {t('monitor.integrations.trialRunAreaTitle', '调试结果')}
-            </b>
-            {instanceName && (
-              <Tag className="ml-1 text-[12px]">{instanceName}</Tag>
-            )}
+    return renderPanel(
+      <Alert
+        type="warning"
+        showIcon
+        icon={<ExclamationCircleFilled />}
+        message={warningMsg}
+        description={
+          <div className="mt-1 space-y-2">
+            {task.error_message && task.error_message !== warningMsg ? (
+              <div className="text-xs text-[var(--color-text-2)]">
+                {task.error_message}
+              </div>
+            ) : null}
+            <TrialActionsBlockedNote />
           </div>
-          <TrialDebugActions
-            size="small"
-            primary={false}
-            timeoutSeconds={runTimeoutSeconds}
-            debugLabel={t('monitor.integrations.reTrialRun', '重新调试')}
-            loading={trialSubmitting}
-            disabled={!nodeSelected || trialBusy}
-            onDebug={handleTrialClick}
-          />
-        </div>
-        {catalogErrorAlert}
-        <Alert
-          type="warning"
-          showIcon
-          icon={<ExclamationCircleFilled />}
-          message={warningMsg}
-          description={
-            <div className="mt-1 space-y-2">
-              {task.error_message && task.error_message !== warningMsg ? (
-                <div className="text-xs text-[var(--color-text-2)]">
-                  {task.error_message}
-                </div>
-              ) : null}
-              <TrialActionsBlockedNote />
-            </div>
-          }
-        />
-      </div>
+        }
+      />
     );
   }
 
   // 4. 失败状态 (Alert error: non-zero exit / timeout / parse fail / truncated / node unavailable)
-  if (
-    task.status === 'failed' ||
-    isNonZeroExit ||
-    parsedOutput?.isTimeout ||
-    parsedOutput?.isNodeUnavailable
-  ) {
+  if (blocksMetricActions) {
     let errorTitle = t('monitor.integrations.trialRunNonZeroExit', '脚本执行失败（退出码 {code}）', {
       code: task.result?.exit_code ?? 1
     });
@@ -988,111 +850,73 @@ const ScriptTrialRunArea: React.FC<ScriptTrialRunAreaProps> = ({
     const stderr = task.result?.stderr || task.error_message;
     const stdout = task.result?.stdout;
 
-    return (
-      <div className="mt-4 mb-4 rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg-1)] p-4">
-        <div className="flex items-center justify-between mb-3 border-b border-[var(--color-border-1)] pb-2">
-          <div className="flex items-center gap-2">
-            <DashboardOutlined className="text-[var(--color-primary)] text-[15px]" />
-            <b className="text-[14px] text-[var(--color-text-1)]">
-              {t('monitor.integrations.trialRunAreaTitle', '调试结果')}
-            </b>
-            {instanceName && (
-              <Tag className="ml-1 text-[12px]">{instanceName}</Tag>
+    return renderPanel(
+      <Alert
+        type="error"
+        showIcon
+        icon={<CloseCircleFilled />}
+        message={errorTitle}
+        description={
+          <div className="mt-2 space-y-2">
+            <div className="text-xs text-[var(--color-text-2)]">{errorDesc}</div>
+            <TrialActionsBlockedNote />
+            {parsedOutput?.isTruncated && (
+              <div className="text-xs text-[var(--color-warning)] font-medium">
+                {t('monitor.integrations.trialRunTruncated', '输出结果已被截断')}
+              </div>
+            )}
+            {stderr && (
+              <div className="mt-1">
+                <div className="text-[11px] font-mono text-[var(--color-text-3)] mb-1">stderr:</div>
+                <pre className="script-debug-terminal m-0 max-h-[200px] overflow-auto rounded p-3 font-mono text-xs leading-5 whitespace-pre-wrap">
+                  {stderr}
+                </pre>
+              </div>
+            )}
+            {stdout && (
+              <div className="mt-1">
+                <div className="text-[11px] font-mono text-[var(--color-text-3)] mb-1">stdout:</div>
+                <pre className="script-debug-terminal m-0 max-h-[200px] overflow-auto rounded p-3 font-mono text-xs leading-5 whitespace-pre-wrap">
+                  {stdout}
+                </pre>
+              </div>
             )}
           </div>
-          <TrialDebugActions
-            size="small"
-            primary={false}
-            timeoutSeconds={runTimeoutSeconds}
-            debugLabel={t('monitor.integrations.reTrialRun', '重新调试')}
-            loading={trialSubmitting}
-            disabled={!nodeSelected || trialBusy}
-            onDebug={handleTrialClick}
-          />
-        </div>
-        {catalogErrorAlert}
-        <Alert
-          type="error"
-          showIcon
-          icon={<CloseCircleFilled />}
-          message={errorTitle}
-          description={
-            <div className="mt-2 space-y-2">
-              <div className="text-xs text-[var(--color-text-2)]">{errorDesc}</div>
-              <TrialActionsBlockedNote />
-              {parsedOutput?.isTruncated && (
-                <div className="text-xs text-[var(--color-warning)] font-medium">
-                  {t('monitor.integrations.trialRunTruncated', '输出结果已被截断')}
-                </div>
-              )}
-              {stderr && (
-                <div className="mt-1">
-                  <div className="text-[11px] font-mono text-[var(--color-text-3)] mb-1">stderr:</div>
-                  <pre className="script-debug-terminal m-0 max-h-[200px] overflow-auto rounded p-3 font-mono text-xs leading-5 whitespace-pre-wrap">
-                    {stderr}
-                  </pre>
-                </div>
-              )}
-              {stdout && (
-                <div className="mt-1">
-                  <div className="text-[11px] font-mono text-[var(--color-text-3)] mb-1">stdout:</div>
-                  <pre className="script-debug-terminal m-0 max-h-[200px] overflow-auto rounded p-3 font-mono text-xs leading-5 whitespace-pre-wrap">
-                    {stdout}
-                  </pre>
-                </div>
-              )}
-            </div>
-          }
-        />
-      </div>
+        }
+      />
     );
   }
 
+  const metricLabel = parsedOutput?.hasMetrics
+    ? 'text-[12px] text-[var(--color-text-3)]'
+    : 'text-[12px] text-[var(--color-text-3)] font-medium';
+  const selfMetrics = (
+    <div className={parsedOutput?.hasMetrics ? 'grid grid-cols-3 gap-3' : 'grid grid-cols-3 gap-3 mb-4'}>
+      <div className="p-3 rounded-md border border-[var(--color-border-1)] bg-[var(--color-bg-2)]">
+        <div className={metricLabel}>up (运行状态)</div>
+        <div className="mt-1 text-[16px] font-bold text-[var(--color-success)] flex items-center gap-1">
+          <CheckCircleFilled className="text-[14px]" /> 1 (正常)
+        </div>
+      </div>
+      <div className="p-3 rounded-md border border-[var(--color-border-1)] bg-[var(--color-bg-2)]">
+        <div className={metricLabel}>duration (执行耗时)</div>
+        <DurationElapsed
+          durationMs={parsedOutput?.selfMetrics?.duration_ms}
+          timeoutSeconds={runTimeoutSeconds}
+        />
+      </div>
+      <div className="p-3 rounded-md border border-[var(--color-border-1)] bg-[var(--color-bg-2)]">
+        <div className={metricLabel}>exit_code (退出码)</div>
+        <div className="mt-1 text-[16px] font-bold text-[var(--color-text-1)] font-mono">0</div>
+      </div>
+    </div>
+  );
+
   // 5. 成功后无指标状态 (Empty after run with no metrics +「重新调试」)
   if (!parsedOutput?.hasMetrics) {
-    return (
-      <div className="mt-4 mb-4 rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg-1)] p-4">
-        <div className="flex items-center justify-between mb-3 border-b border-[var(--color-border-1)] pb-2">
-          <div className="flex items-center gap-2">
-            <DashboardOutlined className="text-[var(--color-primary)] text-[15px]" />
-            <b className="text-[14px] text-[var(--color-text-1)]">
-              {t('monitor.integrations.trialRunAreaTitle', '调试结果')}
-            </b>
-            {instanceName && (
-              <Tag className="ml-1 text-[12px]">{instanceName}</Tag>
-            )}
-          </div>
-          <TrialDebugActions
-            size="small"
-            primary={false}
-            timeoutSeconds={runTimeoutSeconds}
-            debugLabel={t('monitor.integrations.reTrialRun', '重新调试')}
-            loading={trialSubmitting}
-            disabled={!nodeSelected || trialBusy}
-            onDebug={handleTrialClick}
-          />
-        </div>
-        {catalogErrorAlert}
-        {/* 仍展示自身指标概览 */}
-        <div className="grid grid-cols-3 gap-3 mb-4">
-          <div className="p-3 rounded-md border border-[var(--color-border-1)] bg-[var(--color-bg-2)]">
-            <div className="text-[12px] text-[var(--color-text-3)] font-medium">up (运行状态)</div>
-            <div className="mt-1 text-[16px] font-bold text-[var(--color-success)] flex items-center gap-1">
-              <CheckCircleFilled className="text-[14px]" /> 1 (正常)
-            </div>
-          </div>
-          <div className="p-3 rounded-md border border-[var(--color-border-1)] bg-[var(--color-bg-2)]">
-            <div className="text-[12px] text-[var(--color-text-3)] font-medium">duration (执行耗时)</div>
-            <DurationElapsed
-              durationMs={parsedOutput?.selfMetrics?.duration_ms}
-              timeoutSeconds={runTimeoutSeconds}
-            />
-          </div>
-          <div className="p-3 rounded-md border border-[var(--color-border-1)] bg-[var(--color-bg-2)]">
-            <div className="text-[12px] text-[var(--color-text-3)] font-medium">exit_code (退出码)</div>
-            <div className="mt-1 text-[16px] font-bold text-[var(--color-text-1)] font-mono">0</div>
-          </div>
-        </div>
+    return renderPanel(
+      <>
+        {selfMetrics}
         <div className="flex flex-col items-center justify-center py-6 px-4 rounded-md border border-dashed border-[var(--color-border-2)] bg-[var(--color-bg-2)]">
           <CompactEmptyState
             description={t(
@@ -1101,7 +925,7 @@ const ScriptTrialRunArea: React.FC<ScriptTrialRunAreaProps> = ({
             )}
           />
         </div>
-      </div>
+      </>
     );
   }
 
@@ -1110,72 +934,18 @@ const ScriptTrialRunArea: React.FC<ScriptTrialRunAreaProps> = ({
   const selectableMetrics = businessMetrics.filter(
     (m) => !isReservedScriptMetricId(m.name)
   );
-  const allChecked =
-    selectableMetrics.length > 0 &&
-    selectableMetrics.every((m) => selectedMetrics[m.key] !== false);
-  const indeterminate =
-    selectableMetrics.some((m) => selectedMetrics[m.key] !== false) &&
-    !allChecked;
+  const checkedCount = selectableMetrics.filter((m) => selectedMetrics[m.key] !== false).length;
+  const allChecked = checkedCount > 0 && checkedCount === selectableMetrics.length;
+  const indeterminate = checkedCount > 0 && !allChecked;
 
-  return (
-    <div className="mt-4 mb-4 rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg-1)] p-4">
-      <div className="flex items-center justify-between mb-3 border-b border-[var(--color-border-1)] pb-2">
-        <div className="flex items-center gap-2">
-          <DashboardOutlined className="text-[var(--color-primary)] text-[15px]" />
-          <b className="text-[14px] text-[var(--color-text-1)]">
-            {t('monitor.integrations.trialRunAreaTitle', '调试结果')}
-          </b>
-          {instanceName && (
-            <Tag className="ml-1 text-[12px]">{instanceName}</Tag>
-          )}
-          {parsedOutput.isTruncated && (
-            <Tooltip
-              title={t(
-                'monitor.integrations.trialRunTruncatedDesc',
-                '脚本输出超过大小限制，仅保留部分输出'
-              )}
-            >
-              <Tag color="warning" className="text-[12px]">
-                {t('monitor.integrations.trialRunTruncated', '输出结果已被截断')}
-              </Tag>
-            </Tooltip>
-          )}
-        </div>
-        <TrialDebugActions
-          size="small"
-          primary={false}
-          timeoutSeconds={runTimeoutSeconds}
-          debugLabel={t('monitor.integrations.reTrialRun', '重新调试')}
-          loading={trialSubmitting}
-          disabled={!nodeSelected || trialBusy}
-          onDebug={handleTrialClick}
-        />
-      </div>
-
+  return renderPanel(
+    <>
       {/* 自监控指标仅展示，不可勾选落库 */}
       <div className="mb-4" aria-disabled="true">
         <div className="text-[12px] font-medium text-[var(--color-text-3)] mb-2">
           {t('monitor.integrations.trialRunSelfMetrics', '自监控指标')}
         </div>
-        <div className="grid grid-cols-3 gap-3">
-          <div className="p-3 rounded-md border border-[var(--color-border-1)] bg-[var(--color-bg-2)]">
-            <div className="text-[12px] text-[var(--color-text-3)]">up (运行状态)</div>
-            <div className="mt-1 text-[16px] font-bold text-[var(--color-success)] flex items-center gap-1">
-              <CheckCircleFilled className="text-[14px]" /> 1 (正常)
-            </div>
-          </div>
-          <div className="p-3 rounded-md border border-[var(--color-border-1)] bg-[var(--color-bg-2)]">
-            <div className="text-[12px] text-[var(--color-text-3)]">duration (执行耗时)</div>
-            <DurationElapsed
-              durationMs={parsedOutput.selfMetrics.duration_ms}
-              timeoutSeconds={runTimeoutSeconds}
-            />
-          </div>
-          <div className="p-3 rounded-md border border-[var(--color-border-1)] bg-[var(--color-bg-2)]">
-            <div className="text-[12px] text-[var(--color-text-3)]">exit_code (退出码)</div>
-            <div className="mt-1 text-[16px] font-bold text-[var(--color-text-1)] font-mono">0</div>
-          </div>
-        </div>
+        {selfMetrics}
       </div>
 
       {/* Business metrics with trial-run checkboxes */}
@@ -1190,7 +960,7 @@ const ScriptTrialRunArea: React.FC<ScriptTrialRunAreaProps> = ({
             />
             <span className="text-[12px] font-medium text-[var(--color-text-2)]">
               {t('monitor.integrations.trialRunBusinessMetrics', '业务指标')} (
-              {selectableMetrics.filter((m) => selectedMetrics[m.key] !== false).length}/
+              {checkedCount}/
               {selectableMetrics.length})
             </span>
           </div>
@@ -1390,7 +1160,8 @@ const ScriptTrialRunArea: React.FC<ScriptTrialRunAreaProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </>,
+    { showMetrics: true }
   );
 };
 

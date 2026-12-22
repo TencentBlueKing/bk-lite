@@ -86,6 +86,7 @@ import {
   collectDetectAlertType,
   collectDetectMaxRetries,
   CollectDetectMode,
+  type CollectDetectState,
   resolveCollectDetectTimeoutSeconds,
   getCollectDetectOutputBlocks as buildCollectDetectOutputBlocks,
   getCollectDetectResultPresentation,
@@ -121,9 +122,7 @@ import {
   mapCmdbAccessDraftRows,
   projectCmdbDraftRowOntoTable,
 } from '@/app/monitor/utils/cmdbAccessDraft';
-import ScriptTrialRunArea, {
-  scriptTrialBlocksMetricActions
-} from './scriptTrialRunArea';
+import ScriptTrialRunArea from './scriptTrialRunArea';
 import { applyScriptCollectSubmit, isScriptCollectConfig, syncScriptRunAsForOs } from './scriptCollectForm';
 import { scriptTimeoutFromInterval, SCRIPT_DETECT_TIMEOUT_MARGIN_SECONDS } from './scriptCollectTimeout';
 import { hydrateScriptCollectFormValues } from './scriptCollectHydrate';
@@ -150,7 +149,7 @@ import {
   SCRIPT_METRIC_DRAFT_QUERY,
   writeScriptMetricEditCarry
 } from './scriptMetricEditCarry';
-import { BusinessMetricItem } from './scriptMetricsParser';
+import { BusinessMetricItem, readScriptTrial } from './scriptMetricsParser';
 const { confirm } = Modal;
 
 const OVERWRITE_NAME_PREVIEW = 8;
@@ -212,18 +211,6 @@ const ScriptMetricOverwriteContent = ({
     </div>
   );
 };
-
-interface CollectDetectState {
-  status: 'pending' | 'running' | 'success' | 'failed' | 'warning' | 'stopped';
-  warning_type?: 'no_permission' | 'rate_limit';
-  fingerprint?: string;
-  result?: Record<string, any>;
-  error_message?: string;
-  started_at?: string | null;
-  finished_at?: string | null;
-  debug_timeout?: number;
-  wait_stopped?: boolean;
-}
 
 interface IntegrationTableColumnConfig {
   name: string;
@@ -767,8 +754,10 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     return collectDetectTasks[activeRecord.key as string];
   }, [activeRecord, collectDetectTasks]);
 
-  const scriptTrialFailed =
-    isScriptTemplate && scriptTrialBlocksMetricActions(activeTrialTask);
+  const scriptTrial = useMemo(
+    () => readScriptTrial(isScriptTemplate ? activeTrialTask : undefined),
+    [isScriptTemplate, activeTrialTask]
+  );
 
   const activeTrialInstanceName = useMemo(() => {
     if (!activeRecord) return undefined;
@@ -2035,7 +2024,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     if (isScriptTemplate && hasReservedScriptError) {
       return;
     }
-    if (isScriptTemplate && scriptTrialBlocksMetricActions(activeTrialTask)) {
+    if (scriptTrial.blocksMetricActions) {
       return;
     }
     if (
@@ -2635,15 +2624,11 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
       </Form.Item>
       {isScriptTemplate && (
         <ScriptTrialRunArea
-          task={activeTrialTask}
-          spinning={['pending', 'running'].includes(activeTrialTask?.status || '')}
+          trial={scriptTrial}
           onTrialRun={() => {
-            const target =
-              dataSource.find((row) => row.key === activeTrialRowKey) ||
-              dataSource[0];
-            if (target) {
-              setActiveTrialRowKey(target.key as string);
-              handleCollectDetect(target);
+            if (activeRecord) {
+              setActiveTrialRowKey(activeRecord.key as string);
+              handleCollectDetect(activeRecord);
             }
           }}
           onStopWaiting={() => {
@@ -2687,7 +2672,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
                     confirmLoading ||
                     isAnyTrialRunning ||
                     hasReservedScriptError ||
-                    scriptTrialFailed ||
+                    scriptTrial.blocksMetricActions ||
                     scriptCatalogBlocking ||
                     (isScriptTemplate && scriptAttachBlock != null)
                   }
