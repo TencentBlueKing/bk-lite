@@ -3,14 +3,13 @@ from django.contrib.auth import get_user_model
 from django.test import RequestFactory
 from rest_framework.exceptions import PermissionDenied
 
-from apps.rpc.workflow import invoke_nats_workflow
+from apps.rpc.workflow import build_nats_trigger_subject, invoke_nats_workflow
 from apps.system_mgmt.models.channel import Channel
 from apps.system_mgmt.nats.channels import sync_workflow_nats_channels
 from apps.system_mgmt.utils.channel_utils import send_nats_message
 from apps.workflow import nats_api
 from apps.workflow.models import Workflow, WorkflowExecution, WorkflowTrigger, WorkflowVersion
 from apps.workflow.services.definitions import DefinitionValidationError
-from apps.workflow.services.nats_contracts import build_nats_trigger_subject
 from apps.workflow.services.nats_triggers import invoke_nats_trigger
 from apps.workflow.services.triggers import TriggerConflict, sync_published_triggers, validate_trigger_configuration
 

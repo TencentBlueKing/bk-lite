@@ -46,6 +46,7 @@ from django.apps import apps
 from django.urls import get_resolver
 
 sys.modules['apps.' + sys.argv[1]] = None
+sys.modules['apps.workflow'] = None
 if 'node_mgmt' not in sys.argv[3].split(','):
     sys.modules['apps.node_mgmt'] = None
 django.setup()
