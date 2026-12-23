@@ -1,3 +1,4 @@
+import { probeResultRates } from '../common/probe-metrics';
 import { chart } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
@@ -31,6 +32,8 @@ const WEBSITE_PALETTE = {
   crimson: '#E11D48',   // 超时
   ruby: '#991B1B'       // DNS 错误
 } as const;
+
+const resultRate = probeResultRates('http_response_result_code');
 
 export const WEBSITE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   routeKey: 'website',
@@ -73,62 +76,13 @@ export const WEBSITE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       query: 'max by (instance_id) (http_response_response_time{__$labels__})',
       color: WEBSITE_PALETTE.indigo
     },
-    {
-      name: 'website_result_success_rate',
-      display_name: '成功占比',
-      description: 'result_code=0 的探测占比。',
-      unit: 'percent',
-      query: 'avg(http_response_result_code{__$labels__} == bool 0) * 100',
-      color: WEBSITE_PALETTE.emerald
-    },
-    {
-      name: 'website_result_body_mismatch_rate',
-      display_name: '响应内容不匹配占比',
-      description: 'result_code=1 的探测占比。',
-      unit: 'percent',
-      query: 'avg(http_response_result_code{__$labels__} == bool 1) * 100',
-      color: WEBSITE_PALETTE.amber
-    },
-    {
-      name: 'website_result_body_read_fail_rate',
-      display_name: '响应体读取失败占比',
-      description: 'result_code=2 的探测占比。',
-      unit: 'percent',
-      query: 'avg(http_response_result_code{__$labels__} == bool 2) * 100',
-      color: WEBSITE_PALETTE.orange
-    },
-    {
-      name: 'website_result_conn_fail_rate',
-      display_name: '连接失败占比',
-      description: 'result_code=3 的探测占比。',
-      unit: 'percent',
-      query: 'avg(http_response_result_code{__$labels__} == bool 3) * 100',
-      color: WEBSITE_PALETTE.rose
-    },
-    {
-      name: 'website_result_timeout_rate',
-      display_name: '超时占比',
-      description: 'result_code=4 的探测占比。',
-      unit: 'percent',
-      query: 'avg(http_response_result_code{__$labels__} == bool 4) * 100',
-      color: WEBSITE_PALETTE.crimson
-    },
-    {
-      name: 'website_result_dns_fail_rate',
-      display_name: 'DNS错误占比',
-      description: 'result_code=5 的探测占比。',
-      unit: 'percent',
-      query: 'avg(http_response_result_code{__$labels__} == bool 5) * 100',
-      color: WEBSITE_PALETTE.ruby
-    },
-    {
-      name: 'website_result_status_mismatch_rate',
-      display_name: '响应状态码不匹配占比',
-      description: 'result_code=6 的探测占比。',
-      unit: 'percent',
-      query: 'avg(http_response_result_code{__$labels__} == bool 6) * 100',
-      color: WEBSITE_PALETTE.amber
-    },
+    resultRate(0, 'website_result_success_rate', '成功占比', WEBSITE_PALETTE.emerald),
+    resultRate(1, 'website_result_body_mismatch_rate', '响应内容不匹配占比', WEBSITE_PALETTE.amber),
+    resultRate(2, 'website_result_body_read_fail_rate', '响应体读取失败占比', WEBSITE_PALETTE.orange),
+    resultRate(3, 'website_result_conn_fail_rate', '连接失败占比', WEBSITE_PALETTE.rose),
+    resultRate(4, 'website_result_timeout_rate', '超时占比', WEBSITE_PALETTE.crimson),
+    resultRate(5, 'website_result_dns_fail_rate', 'DNS错误占比', WEBSITE_PALETTE.ruby),
+    resultRate(6, 'website_result_status_mismatch_rate', '响应状态码不匹配占比', WEBSITE_PALETTE.amber),
     {
       name: 'website_status_code_2xx_count',
       display_name: '2xx 次数',

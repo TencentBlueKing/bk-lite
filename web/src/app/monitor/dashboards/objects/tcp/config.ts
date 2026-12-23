@@ -1,3 +1,4 @@
+import { probeResultRates } from '../common/probe-metrics';
 import { dashboardMetrics, chart } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
@@ -12,6 +13,8 @@ const TCP_PALETTE = {
   rose: '#EF4444',      // 探测失败率、超时占比
   crimson: '#E11D48'    // 连接失败占比
 } as const;
+
+const resultRate = probeResultRates('net_response_result_code');
 
 const { metrics, card } = dashboardMetrics([
   {
@@ -38,14 +41,7 @@ const { metrics, card } = dashboardMetrics([
     query: 'max(net_response_response_time{__$labels__}) * 1000',
     color: TCP_PALETTE.indigo
   },
-  {
-    name: 'tcp_success_rate',
-    display_name: '连通成功率',
-    description: '结果码为 0（成功）的探测占比。',
-    unit: 'percent',
-    query: 'avg(net_response_result_code{__$labels__} == bool 0) * 100',
-    color: TCP_PALETTE.emerald
-  },
+  resultRate(0, 'tcp_success_rate', '连通成功率', TCP_PALETTE.emerald, '结果码为 0（成功）的探测占比。'),
   {
     name: 'tcp_failure_rate',
     display_name: '探测失败率',
@@ -54,46 +50,11 @@ const { metrics, card } = dashboardMetrics([
     query: 'avg(net_response_result_code{__$labels__} != bool 0) * 100',
     color: TCP_PALETTE.rose
   },
-  {
-    name: 'tcp_result_success_rate',
-    display_name: '成功占比',
-    description: '结果码为成功的探测占比。',
-    unit: 'percent',
-    query: 'avg(net_response_result_code{__$labels__} == bool 0) * 100',
-    color: TCP_PALETTE.emerald
-  },
-  {
-    name: 'tcp_result_timeout_rate',
-    display_name: '超时占比',
-    description: '结果码为超时的探测占比。',
-    unit: 'percent',
-    query: 'avg(net_response_result_code{__$labels__} == bool 1) * 100',
-    color: TCP_PALETTE.rose
-  },
-  {
-    name: 'tcp_result_conn_fail_rate',
-    display_name: '连接失败占比',
-    description: '结果码为连接失败的探测占比。',
-    unit: 'percent',
-    query: 'avg(net_response_result_code{__$labels__} == bool 2) * 100',
-    color: TCP_PALETTE.crimson
-  },
-  {
-    name: 'tcp_result_read_fail_rate',
-    display_name: '读取失败占比',
-    description: '结果码为读取失败的探测占比。',
-    unit: 'percent',
-    query: 'avg(net_response_result_code{__$labels__} == bool 3) * 100',
-    color: TCP_PALETTE.orange
-  },
-  {
-    name: 'tcp_result_mismatch_rate',
-    display_name: '返回不匹配占比',
-    description: '结果码为返回不匹配的探测占比。',
-    unit: 'percent',
-    query: 'avg(net_response_result_code{__$labels__} == bool 4) * 100',
-    color: TCP_PALETTE.amber
-  }
+  resultRate(0, 'tcp_result_success_rate', '成功占比', TCP_PALETTE.emerald, '结果码为成功的探测占比。'),
+  resultRate(1, 'tcp_result_timeout_rate', '超时占比', TCP_PALETTE.rose, '结果码为超时的探测占比。'),
+  resultRate(2, 'tcp_result_conn_fail_rate', '连接失败占比', TCP_PALETTE.crimson, '结果码为连接失败的探测占比。'),
+  resultRate(3, 'tcp_result_read_fail_rate', '读取失败占比', TCP_PALETTE.orange, '结果码为读取失败的探测占比。'),
+  resultRate(4, 'tcp_result_mismatch_rate', '返回不匹配占比', TCP_PALETTE.amber, '结果码为返回不匹配的探测占比。')
 ]);
 
 export const TCP_DASHBOARD_CONFIG: SimpleDashboardConfig = {

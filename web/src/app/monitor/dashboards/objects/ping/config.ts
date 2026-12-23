@@ -1,3 +1,4 @@
+import { probeResultRates } from '../common/probe-metrics';
 import { dashboardMetrics, chart } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
@@ -10,6 +11,8 @@ const PING_PALETTE = {
   emerald: '#10B981',   // 连通成功率、成功占比
   crimson: '#E11D48'    // 无法解析占比
 } as const;
+
+const resultRate = probeResultRates('ping_result_code');
 
 const { metrics, card } = dashboardMetrics([
   {
@@ -52,30 +55,9 @@ const { metrics, card } = dashboardMetrics([
     query: 'clamp_max(100 - avg(ping_percent_packet_loss{__$labels__}), 100)',
     color: PING_PALETTE.emerald
   },
-  {
-    name: 'ping_result_success_rate',
-    display_name: '成功占比',
-    description: 'result_code=0 的探测占比。',
-    unit: 'percent',
-    query: 'avg(ping_result_code{__$labels__} == bool 0) * 100',
-    color: PING_PALETTE.emerald
-  },
-  {
-    name: 'ping_result_error_rate',
-    display_name: '错误占比',
-    description: 'result_code=1 的探测占比。',
-    unit: 'percent',
-    query: 'avg(ping_result_code{__$labels__} == bool 1) * 100',
-    color: PING_PALETTE.rose
-  },
-  {
-    name: 'ping_result_resolve_fail_rate',
-    display_name: '无法解析占比',
-    description: 'result_code=2 的探测占比。',
-    unit: 'percent',
-    query: 'avg(ping_result_code{__$labels__} == bool 2) * 100',
-    color: PING_PALETTE.crimson
-  }
+  resultRate(0, 'ping_result_success_rate', '成功占比', PING_PALETTE.emerald),
+  resultRate(1, 'ping_result_error_rate', '错误占比', PING_PALETTE.rose),
+  resultRate(2, 'ping_result_resolve_fail_rate', '无法解析占比', PING_PALETTE.crimson)
 ]);
 
 export const PING_DASHBOARD_CONFIG: SimpleDashboardConfig = {
