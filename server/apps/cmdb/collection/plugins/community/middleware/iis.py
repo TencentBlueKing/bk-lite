@@ -1,6 +1,7 @@
 from functools import partial
 
 from apps.cmdb.collection.collect_plugin.middleware import MiddlewareCollectMetrics
+from apps.cmdb.collection.plugins.base import direct_fields
 from apps.cmdb.collection.plugins.community.middleware.base import BaseMiddlewareCollectionPlugin
 
 
@@ -17,9 +18,5 @@ class IisCollectionPlugin(BaseMiddlewareCollectionPlugin):
         "configfile": partial(MiddlewareCollectMetrics.pick_value, keys=("configfile", "config_path")),
         "apppool": "apppool",
         "website": partial(MiddlewareCollectMetrics.pick_value, keys=("website", "server_name")),
-        "apppool_count": "apppool_count",
-        "webapp_count": "webapp_count",
-        "phys_path": "phys_path",
-        "server_name": "server_name",
-        "max_concur_connect": "max_concur_connect",
+        **direct_fields("apppool_count", "webapp_count", "phys_path", "server_name", "max_concur_connect"),
     }

@@ -1,4 +1,5 @@
 from apps.cmdb.collection.collect_plugin.middleware import MiddlewareCollectMetrics
+from apps.cmdb.collection.plugins.base import direct_fields
 from apps.cmdb.collection.plugins.community.middleware.base import BaseMiddlewareCollectionPlugin
 
 
@@ -9,14 +10,8 @@ class TuxedoCollectionPlugin(BaseMiddlewareCollectionPlugin):
         "inst_name": MiddlewareCollectMetrics.get_inst_name,
         "ip_addr": "ip_addr",
         "port": MiddlewareCollectMetrics.get_port,
-        "version": "version",
-        "install_path": "install_path",
-        "bin_path": "bin_path",
-        "conf_file": "conf_file",
-        "domainid": "domainid",
-        "ipckey": "ipckey",
-        "lmid": "lmid",
-        "patch_level": "patch_level",
-        "maxdispatchthreads": "maxdispatchthreads",
-        "mindispatchthreads": "mindispatchthreads",
+        **direct_fields(
+            "version", "install_path", "bin_path", "conf_file", "domainid", "ipckey", "lmid", "patch_level", "maxdispatchthreads",
+            "mindispatchthreads",
+        ),
     }

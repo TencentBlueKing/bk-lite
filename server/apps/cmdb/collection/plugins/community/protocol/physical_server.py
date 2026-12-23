@@ -1,7 +1,7 @@
 from apps.cmdb.collection.collect_plugin.host import HostCollectMetrics
 from apps.cmdb.collection.nic_inventory import is_ingestible_nic
 from apps.cmdb.collection.physical_server_identity import normalize_physical_server_ip, resolve_physical_server_inst_name
-from apps.cmdb.collection.plugins.base import bind_collection_mapping
+from apps.cmdb.collection.plugins.base import bind_collection_mapping, direct_fields
 from apps.cmdb.collection.plugins.community.protocol.base import BaseProtocolCollectionPlugin
 
 _SERVER_CPU_ARCH = (
@@ -71,16 +71,10 @@ class PhysicalServerProtocolCollectionPlugin(BaseProtocolCollectionPlugin):
         "psu_info_gauge",
     )
     field_mapping = {
-        "ip_addr": "ip_addr",
-        "serial_number": "serial_number",
-        "model": "model",
-        "brand": "brand",
-        "asset_code": "asset_code",
-        "board_vendor": "board_vendor",
-        "board_model": "board_model",
-        "board_serial": "board_serial",
-        "cpu_vendor": "cpu_vendor",
-        "cpu_model": "cpu_model",
+        **direct_fields(
+            "ip_addr", "serial_number", "model", "brand", "asset_code", "board_vendor", "board_model", "board_serial", "cpu_vendor",
+            "cpu_model",
+        ),
         "cpu_core": (HostCollectMetrics.transform_int, "cpu_cores"),
         "cpu_threads": (HostCollectMetrics.transform_int, "cpu_threads"),
         "cpu_arch": set_redfish_cpu_arch,
@@ -121,11 +115,7 @@ class PhysicalServerProtocolCollectionPlugin(BaseProtocolCollectionPlugin):
         "nic": {
             "inst_name": set_nic_inst_name,
             "self_device": set_physical_server_component_parent,
-            "nic_pci_addr": "nic_pci_addr",
-            "nic_type": "nic_type",
-            "nic_vendor": "nic_vendor",
-            "nic_model": "nic_model",
-            "nic_iface": "nic_iface",
+            **direct_fields("nic_pci_addr", "nic_type", "nic_vendor", "nic_model", "nic_iface"),
             "nic_speed_mbps": (HostCollectMetrics.transform_int, "nic_speed_mbps"),
             "nic_mac": set_nic_mac,
             "assos": set_physical_server_nic_asso_instances,
@@ -133,22 +123,13 @@ class PhysicalServerProtocolCollectionPlugin(BaseProtocolCollectionPlugin):
         "storage_controller": {
             "inst_name": set_physical_server_component_inst_name,
             "self_device": set_physical_server_component_parent,
-            "sc_id": "sc_id",
-            "sc_name": "sc_name",
-            "sc_vendor": "sc_vendor",
-            "sc_model": "sc_model",
-            "sc_sn": "sc_sn",
-            "sc_firmware": "sc_firmware",
-            "health": "health",
+            **direct_fields("sc_id", "sc_name", "sc_vendor", "sc_model", "sc_sn", "sc_firmware", "health"),
             "assos": set_physical_server_asso_instances,
         },
         "psu": {
             "inst_name": set_physical_server_component_inst_name,
             "self_device": set_physical_server_component_parent,
-            "psu_name": "psu_name",
-            "psu_vendor": "psu_vendor",
-            "psu_model": "psu_model",
-            "psu_sn": "psu_sn",
+            **direct_fields("psu_name", "psu_vendor", "psu_model", "psu_sn"),
             "psu_capacity_watts": (HostCollectMetrics.transform_int, "psu_capacity_watts"),
             "health": "health",
             "assos": set_physical_server_asso_instances,

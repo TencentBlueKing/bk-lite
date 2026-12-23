@@ -4,6 +4,10 @@ from apps.cmdb.collection.collect_plugin.base import CollectBase
 from apps.cmdb.collection.plugins.registry import CollectionPluginRegistry
 
 
+def direct_fields(*names):
+    return {name: name for name in names}
+
+
 def _bind_collection_callable(instance, value):
     if inspect.ismethod(value):
         return value
