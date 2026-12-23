@@ -1053,40 +1053,26 @@ export const buildRoomShell = (
   });
 
   [-1, 1].forEach((side) => {
-    const windowPanel = new THREE.Mesh(
-      new THREE.BoxGeometry(1.24, 0.64, 0.032),
-      glassMaterial,
-    );
-    windowPanel.name = "room-window";
-    windowPanel.position.set(
-      side * floorWidth * 0.27,
-      WALL_HEIGHT * 0.55,
-      floorDepth / 2 + 0.035,
-    );
-    shell.add(windowPanel);
-    addFeatureFrame(
-      "room-window-frame",
-      1.3,
-      0.7,
-      new THREE.Vector3(side * floorWidth * 0.27, WALL_HEIGHT * 0.55, floorDepth / 2 + 0.052),
-    );
-    const innerWindowPanel = new THREE.Mesh(
-      new THREE.BoxGeometry(1.24, 0.64, 0.032),
-      glassMaterial,
-    );
-    innerWindowPanel.name = "room-window-inner";
-    innerWindowPanel.position.set(
-      side * floorWidth * 0.27,
-      WALL_HEIGHT * 0.55,
-      floorDepth / 2 - 0.055,
-    );
-    shell.add(innerWindowPanel);
-    addFeatureFrame(
-      "room-window-inner-frame",
-      1.3,
-      0.7,
-      new THREE.Vector3(side * floorWidth * 0.27, WALL_HEIGHT * 0.55, floorDepth / 2 - 0.072),
-    );
+    const x = side * floorWidth * 0.27;
+    const y = WALL_HEIGHT * 0.55;
+    ([
+      ["room-window", 0.035, 0.052],
+      ["room-window-inner", -0.055, -0.072],
+    ] as const).forEach(([name, panelZ, frameZ]) => {
+      const panel = new THREE.Mesh(
+        new THREE.BoxGeometry(1.24, 0.64, 0.032),
+        glassMaterial,
+      );
+      panel.name = name;
+      panel.position.set(x, y, floorDepth / 2 + panelZ);
+      shell.add(panel);
+      addFeatureFrame(
+        `${name}-frame`,
+        1.3,
+        0.7,
+        new THREE.Vector3(x, y, floorDepth / 2 + frameZ),
+      );
+    });
   });
 
   scene.add(shell);
