@@ -1,14 +1,11 @@
 'use client';
 
-import { triggerBlobDownload } from '@/utils/downloadBlob';
-
+import { useAuditLogTable } from '@/app/system-manager/hooks/useAuditLogTable';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState, useEffect, useRef } from 'react';
 import { Input, Select, Button, message, Drawer, Descriptions, Tag } from 'antd';
 import { DownloadOutlined, SearchOutlined, ReloadOutlined } from '@ant-design/icons';
 import ReactDiffViewer from 'react-diff-viewer-continued';
-import dayjs from 'dayjs';
-import type { TableRowSelection } from 'antd/es/table/interface';
 import { useTranslation } from '@/utils/i18n';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import { useClientData } from '@/context/client';
@@ -61,47 +58,27 @@ const OperationLogs: React.FC = () => {
   const { clientData } = useClientData();
   const { selectedGroup } = useUserInfoContext();
   const timeSelectorRef = useRef<any>(null);
-  const [loading, setLoading] = useState(false);
-  const [exporting, setExporting] = useState(false);
-  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
-  const [dataSource, setDataSource] = useState<OperationLog[]>([]);
-  const [pagination, setPagination] = useState({
-    current: 1,
-    pageSize: 20,
-    total: 0,
-  });
+  const table = useAuditLogTable<OperationLog>(20, t);
+  const { pagination, detailRecord } = table;
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [timeRange, setTimeRange] = useState<number[]>([]);
-  const [detailVisible, setDetailVisible] = useState(false);
-  const [detailRecord, setDetailRecord] = useState<OperationLog | null>(null);
 
   const { getOperationLogs, exportOperationLogs } = useSecurityApi();
 
-  const fetchOperationLogs = async (
+  const fetchOperationLogs = (
     page = 1,
     pageSize = pagination.pageSize,
     nextFilters = filters,
     nextTimeRange = timeRange,
-  ) => {
-    setLoading(true);
-    try {
-      const params = buildOperationLogParams(nextFilters, nextTimeRange, page, pageSize);
-
-      const response = await getOperationLogs(params);
-      setDataSource(response.items || []);
-      setPagination(prev => ({
-        ...prev,
-        current: page,
-        pageSize,
-        total: response.count || 0,
-      }));
-    } catch (error) {
+  ) => table.loadPage(
+    page,
+    pageSize,
+    () => getOperationLogs(buildOperationLogParams(nextFilters, nextTimeRange, page, pageSize)),
+    (error) => {
       message.error(t('common.fetchFailed'));
       console.error('Failed to fetch operation logs:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
+    },
+  );
 
   useEffect(() => {
     if (!selectedGroup?.id) {
@@ -134,38 +111,8 @@ const OperationLogs: React.FC = () => {
     return params;
   };
 
-  const handleExport = async () => {
-    try {
-      setExporting(true);
-      const payload =
-        selectedRowKeys.length > 0
-          ? { selected_ids: selectedRowKeys }
-          : buildExportFilters();
-      const blob = await exportOperationLogs(payload);
-      triggerBlobDownload(blob, () => `operation_logs_${dayjs().format('YYYYMMDD_HHmmss')}.xlsx`, 'detached');
-      message.success(t('common.exportSuccess'));
-    } catch (error) {
-      console.error('Export failed:', error);
-      message.error(t('system.security.exportFailed'));
-    } finally {
-      setExporting(false);
-    }
-  };
-
-  const rowSelection: TableRowSelection<OperationLog> = {
-    selectedRowKeys,
-    onChange: (keys: React.Key[]) => setSelectedRowKeys(keys),
-  };
-
-  const handleOpenDetail = (record: OperationLog) => {
-    setDetailRecord(record);
-    setDetailVisible(true);
-  };
-
-  const handleCloseDetail = () => {
-    setDetailVisible(false);
-    setDetailRecord(null);
-  };
+  const handleExport = () =>
+    table.exportRows(exportOperationLogs, buildExportFilters, 'operation_logs');
 
   const formatRecorded = (value: string) =>
     value === UNRECORDED ? t('system.security.outcomeUnrecorded') : value;
@@ -294,7 +241,7 @@ const OperationLogs: React.FC = () => {
       width: 80,
       fixed: 'right' as const,
       render: (_: unknown, record: OperationLog) => (
-        <Button type="link" size="small" onClick={() => handleOpenDetail(record)}>
+        <Button type="link" size="small" onClick={() => table.openDetail(record)}>
           {t('common.detail')}
         </Button>
       ),
@@ -375,7 +322,7 @@ const OperationLogs: React.FC = () => {
           <Button icon={<ReloadOutlined />} onClick={handleReset}>
             {t('common.reset')}
           </Button>
-          <Button icon={<DownloadOutlined />} loading={exporting} onClick={handleExport}>
+          <Button icon={<DownloadOutlined />} loading={table.exporting} onClick={handleExport}>
             {t('common.export')}
           </Button>
         </div>
@@ -384,20 +331,15 @@ const OperationLogs: React.FC = () => {
       <SystemManagerFillTable>
         <CustomTable
           columns={columns}
-          dataSource={dataSource}
-          loading={loading}
+          dataSource={table.rows}
+          loading={table.loading}
           rowKey="id"
-          rowSelection={rowSelection}
+          rowSelection={table.rowSelection}
           pagination={{
-            current: pagination.current,
-            pageSize: pagination.pageSize,
-            total: pagination.total,
-            showSizeChanger: true,
-            showQuickJumper: true,
-            showTotal: (total) => `${t('common.total')} ${total} ${t('common.items')}`,
+            ...pagination,
             onChange: (page: number, pageSize?: number) => {
               const nextPageSize = pageSize || pagination.pageSize;
-              setPagination((prev) => ({ ...prev, current: page, pageSize: nextPageSize }));
+              table.setPage(page, nextPageSize);
               fetchOperationLogs(page, nextPageSize);
             },
           }}
@@ -408,8 +350,8 @@ const OperationLogs: React.FC = () => {
       <Drawer
         title={t('common.detail')}
         width={720}
-        open={detailVisible}
-        onClose={handleCloseDetail}
+        open={detailRecord !== null}
+        onClose={table.closeDetail}
         destroyOnHidden
       >
         {detailRecord && detailView && (
