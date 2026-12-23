@@ -34,17 +34,8 @@ from apps.module_link.dashboard_origin import (
 from apps.module_link.dashboard_origin import specified_origin_matches as specified_origin_matches
 from apps.module_link.dashboard_origin import utterance_selects_source as utterance_selects_source
 from apps.module_link.dashboard_origin import utterance_supplies_origin as utterance_supplies_origin
-
-_CAPABILITY_PATH = Path(__file__).with_name("dashboard_widget_capabilities.json")
-
-
-def load_widget_capabilities() -> dict:
-    with _CAPABILITY_PATH.open(encoding="utf-8") as handle:
-        payload = json.load(handle)
-    if not isinstance(payload, dict):
-        raise ValueError("dashboard widget capabilities must be an object")
-    return payload
-
+from apps.operation_analysis.services.dashboard_widget_capabilities import grid_columns as _proposal_grid_columns
+from apps.operation_analysis.services.dashboard_widget_capabilities import load_widget_capabilities, widget_specs
 
 AI_CHART_TYPES = frozenset(item["type"] for item in load_widget_capabilities().get("widgets") or [] if isinstance(item, dict) and item.get("type"))
 SCENE_CHART_TYPES = frozenset({"networkStatusTopology", "relatedTopology", "applicationTopology", "application3D", "room3D"})
@@ -645,13 +636,6 @@ def _widget_fields(config: dict) -> set[str]:
         if isinstance(leading, dict):
             _add_field_name(names, leading.get("field"))
     return names
-
-
-def _proposal_grid_columns() -> int:
-    raw = load_widget_capabilities().get("gridColumns")
-    if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0:
-        return raw
-    return 24
 
 
 _SCALAR_METHODS = frozenset({"count", "avg", "max", "min", "sum", "latest"})
@@ -3893,14 +3877,6 @@ _ROLE_KEYS = {
     "cardTrailing2": "cardList.trailingSecondaryField",
     "column": "tableConfig.columns",
 }
-
-
-def widget_specs() -> dict[str, dict]:
-    specs = {}
-    for item in load_widget_capabilities().get("widgets") or []:
-        if isinstance(item, dict) and item.get("type"):
-            specs[str(item["type"])] = item
-    return specs
 
 
 _REVISE_RE = _EDIT_RE

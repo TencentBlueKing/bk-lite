@@ -2421,3 +2421,22 @@ def test_catalog_and_source_matching_without_operation_analysis_services(monkeyp
     config = {"configurable": {"extra_config": {"choice_reply_text": "暂时不要新增数据源"}}}
     assert tools.apply_dashboard_origin_turn(config) is None
     assert tools._fixed_range_items({"type": "timeRange"})[0]["value"] == 15
+
+
+def test_full_width_uses_current_grid_without_loading_the_proposal_service(monkeypatch, tmp_path):
+    import sys
+
+    from apps.operation_analysis.services import dashboard_widget_capabilities as capabilities
+    from apps.opspilot.metis.llm.tools import ops_analysis_dashboard as tools
+
+    monkeypatch.setitem(sys.modules, "apps.operation_analysis.services.dashboard_proposal_service", None)
+    path = tmp_path / "widgets.json"
+    monkeypatch.setattr(capabilities, "_CAPABILITY_PATH", path)
+    proposal = _legal_line()
+    proposal["layout"][0]["w"] = 12
+    path.write_text('{"gridColumns": 12}', encoding="utf-8")
+    assert tools._full_width_quote_status("宽占满画布", proposal) == "match"
+    path.write_text('{"gridColumns": true}', encoding="utf-8")
+    assert tools._full_width_quote_status("宽占满画布", proposal) == "conflict"
+    proposal["layout"][0]["w"] = 24
+    assert tools._full_width_quote_status("宽占满画布", proposal) == "match"

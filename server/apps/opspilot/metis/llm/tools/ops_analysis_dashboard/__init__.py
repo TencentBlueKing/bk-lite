@@ -662,9 +662,9 @@ def _full_width_quote_status(quote: str, proposal: dict) -> str:
     """「宽占满画布」写成整行宽度是 match，没写成才是 conflict。"""
     if "占满" not in quote or "宽" not in quote or re.search(r"\d", quote):
         return "ignore"
-    from apps.operation_analysis.services.dashboard_proposal_service import _proposal_grid_columns
+    from apps.operation_analysis.services.dashboard_widget_capabilities import grid_columns
 
-    columns = _proposal_grid_columns()
+    columns = grid_columns()
     _, widths = _layout_sizes(proposal)
     return "match" if columns in widths else "conflict"
 
