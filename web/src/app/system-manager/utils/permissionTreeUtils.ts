@@ -123,7 +123,7 @@ export function listPermissionLeaves(
 
   const walk = (module: string, node: ModuleItem, parents: string[]) => {
     const name = node.display_name || node.name;
-    if (isCatalogGroup(node, parents)) {
+    if (isCatalogGroup(module, node, parents)) {
       node.children?.forEach((child) => walk(module, child, [...parents, name]));
       return;
     }
@@ -180,8 +180,10 @@ export interface PermissionCatalogNode {
   children: PermissionCatalogNode[];
 }
 
-function isCatalogGroup(node: ModuleItem, parents: string[]): boolean {
-  return Array.isArray(node.children) && (node.children.length > 0 || parents.length > 0);
+function isCatalogGroup(module: string, node: ModuleItem, parents: string[]): boolean {
+  // CMDB 实例的第一层是模型分类，日志类型和云区域也会返回空 children，但可直接授权。
+  const isInstanceCategory = module === 'instances' && parents.length === 1;
+  return Array.isArray(node.children) && (node.children.length > 0 || isInstanceCategory);
 }
 
 export function buildPermissionCatalog(
@@ -193,7 +195,7 @@ export function buildPermissionCatalog(
 
   const build = (module: string, node: ModuleItem, parents: string[]): PermissionCatalogNode => {
     const title = node.display_name || node.name;
-    if (isCatalogGroup(node, parents)) {
+    if (isCatalogGroup(module, node, parents)) {
       return {
         key: `${module}:${[...parents, node.name].join('/')}`,
         module,
