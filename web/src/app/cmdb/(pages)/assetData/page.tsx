@@ -1,5 +1,6 @@
 'use client';
 
+import { TooltipIconButton } from '@/components/tooltip-icon-button';
 import { runWithLoading } from '@/utils/runWithLoading';
 import PermissionButton from '@/components/permission/PermissionButton';
 import TransferDrawer from '@/app/cmdb/components/transfer/TransferDrawer';
@@ -1426,26 +1427,18 @@ const AssetDataContent = () => {
                 />
               ) : null}
               <div className="ml-auto flex shrink-0 items-center gap-1">
-                <Tooltip title={t('common.expandAll')}>
-                  <Button
-                    type="text"
-                    size="small"
-                    icon={<PlusSquareOutlined aria-hidden="true" />}
-                    aria-label={t('common.expandAll')}
-                    disabled={modelGroup.length === 0}
-                    onClick={handleExpandAllTreeGroups}
-                  />
-                </Tooltip>
-                <Tooltip title={t('common.collapseAll')}>
-                  <Button
-                    type="text"
-                    size="small"
-                    icon={<MinusSquareOutlined aria-hidden="true" />}
-                    aria-label={t('common.collapseAll')}
-                    disabled={modelGroup.length === 0}
-                    onClick={handleCollapseAllTreeGroups}
-                  />
-                </Tooltip>
+                <TooltipIconButton
+                  label={t('common.expandAll')}
+                  icon={<PlusSquareOutlined aria-hidden="true" />}
+                  disabled={modelGroup.length === 0}
+                  onClick={handleExpandAllTreeGroups}
+                />
+                <TooltipIconButton
+                  label={t('common.collapseAll')}
+                  icon={<MinusSquareOutlined aria-hidden="true" />}
+                  disabled={modelGroup.length === 0}
+                  onClick={handleCollapseAllTreeGroups}
+                />
               </div>
             </div>
           </div>

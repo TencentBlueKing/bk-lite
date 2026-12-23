@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Button, Tooltip } from 'antd';
+
 import {
   FullscreenOutlined,
   ReloadOutlined,
@@ -9,6 +9,7 @@ import {
   ZoomOutOutlined,
 } from '@ant-design/icons';
 import { Graph } from '@antv/x6';
+import { TooltipIconButton } from '@/components/tooltip-icon-button';
 import { getIconUrl } from '@/components/model-icons/catalog';
 import { useTranslation } from '@/utils/i18n';
 import {
@@ -406,43 +407,27 @@ const RelatedTopologyGraphView = ({
       ) : null}
       <div className="pointer-events-none absolute right-2.5 top-2.5 z-20">
         <div className="pointer-events-auto flex items-center gap-1 rounded-lg border border-[var(--color-border-2)] bg-[color-mix(in_srgb,var(--color-bg-1)_92%,transparent)] p-1 shadow-sm">
-          <Tooltip title={t('dashboard.networkTopoZoomOut')}>
-            <Button
-              size="small"
-              type="text"
-              aria-label={t('dashboard.networkTopoZoomOut')}
-              icon={<ZoomOutOutlined />}
-              onClick={() => zoomBy(-ZOOM_STEP)}
-            />
-          </Tooltip>
-          <Tooltip title={t('dashboard.networkTopoZoomIn')}>
-            <Button
-              size="small"
-              type="text"
-              aria-label={t('dashboard.networkTopoZoomIn')}
-              icon={<ZoomInOutlined />}
-              onClick={() => zoomBy(ZOOM_STEP)}
-            />
-          </Tooltip>
-          <Tooltip title={t('topology.fitView')}>
-            <Button
-              size="small"
-              type="text"
-              aria-label={t('topology.fitView')}
-              icon={<FullscreenOutlined />}
-              onClick={() => graphRef.current?.zoomToFit(FIT_VIEW_OPTIONS)}
-            />
-          </Tooltip>
+          <TooltipIconButton
+            label={t('dashboard.networkTopoZoomOut')}
+            icon={<ZoomOutOutlined />}
+            onClick={() => zoomBy(-ZOOM_STEP)}
+          />
+          <TooltipIconButton
+            label={t('dashboard.networkTopoZoomIn')}
+            icon={<ZoomInOutlined />}
+            onClick={() => zoomBy(ZOOM_STEP)}
+          />
+          <TooltipIconButton
+            label={t('topology.fitView')}
+            icon={<FullscreenOutlined />}
+            onClick={() => graphRef.current?.zoomToFit(FIT_VIEW_OPTIONS)}
+          />
           {onRefresh ? (
-            <Tooltip title={t('common.refresh')}>
-              <Button
-                size="small"
-                type="text"
-                aria-label={t('common.refresh')}
-                icon={<ReloadOutlined />}
-                onClick={onRefresh}
-              />
-            </Tooltip>
+            <TooltipIconButton
+              label={t('common.refresh')}
+              icon={<ReloadOutlined />}
+              onClick={onRefresh}
+            />
           ) : null}
         </div>
       </div>

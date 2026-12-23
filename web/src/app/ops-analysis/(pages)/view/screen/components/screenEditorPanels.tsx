@@ -36,6 +36,7 @@ import {
   SwapOutlined,
   UploadOutlined,
 } from '@ant-design/icons';
+import { TooltipIconButton } from '@/components/tooltip-icon-button';
 import { FilterTokenInput } from '@/app/ops-analysis/components/filterTokenInput';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import { ScreenSingleValueStyleSections } from '@/app/ops-analysis/components/widgetConfig/sections/singleValueStyleSection';
@@ -249,26 +250,18 @@ const CompactGeometryGrid: React.FC<{
       icon={<BorderOuterOutlined />}
       extra={
         <div className="flex items-center gap-1">
-          <Tooltip title={t('opsAnalysis.screen.centerHorizontal')}>
-            <Button
-              size="small"
-              type="text"
-              aria-label={t('opsAnalysis.screen.centerHorizontal')}
-              className="h-6 w-6 p-0 text-(--color-text-3) hover:text-(--color-primary)"
-              onClick={centerHorizontal}
-              icon={<ColumnWidthOutlined />}
-            />
-          </Tooltip>
-          <Tooltip title={t('opsAnalysis.screen.centerVertical')}>
-            <Button
-              size="small"
-              type="text"
-              aria-label={t('opsAnalysis.screen.centerVertical')}
-              className="h-6 w-6 p-0 text-(--color-text-3) hover:text-(--color-primary)"
-              onClick={centerVertical}
-              icon={<ColumnHeightOutlined />}
-            />
-          </Tooltip>
+          <TooltipIconButton
+            label={t('opsAnalysis.screen.centerHorizontal')}
+            className="h-6 w-6 p-0 text-(--color-text-3) hover:text-(--color-primary)"
+            onClick={centerHorizontal}
+            icon={<ColumnWidthOutlined />}
+          />
+          <TooltipIconButton
+            label={t('opsAnalysis.screen.centerVertical')}
+            className="h-6 w-6 p-0 text-(--color-text-3) hover:text-(--color-primary)"
+            onClick={centerVertical}
+            icon={<ColumnHeightOutlined />}
+          />
         </div>
       }
     >
@@ -1277,16 +1270,12 @@ export const ScreenCanvasSettings: React.FC<ScreenCanvasSettingsProps> = ({
             <Tag bordered={false} className="mr-0 font-mono text-[10px] text-(--color-text-3)">
               {getAspectRatioText(widthDraft, heightDraft)}
             </Tag>
-            <Tooltip title={t('opsAnalysis.screen.swapWidthHeight')}>
-              <Button
-                size="small"
-                type="text"
-                aria-label={t('opsAnalysis.screen.swapWidthHeight')}
-                className="h-5 w-5 p-0 text-(--color-text-3) hover:text-(--color-primary)"
-                onClick={swapWidthHeight}
-                icon={<SwapOutlined />}
-              />
-            </Tooltip>
+            <TooltipIconButton
+              label={t('opsAnalysis.screen.swapWidthHeight')}
+              className="h-5 w-5 p-0 text-(--color-text-3) hover:text-(--color-primary)"
+              onClick={swapWidthHeight}
+              icon={<SwapOutlined />}
+            />
           </div>
         }
       >

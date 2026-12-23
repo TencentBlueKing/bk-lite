@@ -1,3 +1,4 @@
+import { TooltipIconButton } from '@/components/tooltip-icon-button';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState } from 'react';
 import {
@@ -259,20 +260,16 @@ export const TableSettingsSection: React.FC<TableSettingsSectionProps> = ({
             className="border-none p-1"
           />
           {showColumnCellStyle && (
-            <Tooltip title={t('dashboard.columnCellStyleConfig')}>
-              <Button
-                type="text"
-                size="small"
-                icon={<SettingOutlined aria-hidden />}
-                aria-label={t('dashboard.columnCellStyleConfig')}
-                onClick={() => setStyleColumnId(record.id)}
-                className={`border-none p-1 ${
-                  hasColumnCellStyle(record)
-                    ? 'text-[var(--color-primary)]'
-                    : 'text-[var(--color-text-2)]'
-                }`}
-              />
-            </Tooltip>
+            <TooltipIconButton
+              label={t('dashboard.columnCellStyleConfig')}
+              icon={<SettingOutlined aria-hidden />}
+              onClick={() => setStyleColumnId(record.id)}
+              className={`border-none p-1 ${
+                hasColumnCellStyle(record)
+                  ? 'text-[var(--color-primary)]'
+                  : 'text-[var(--color-text-2)]'
+              }`}
+            />
           )}
         </div>
       ),

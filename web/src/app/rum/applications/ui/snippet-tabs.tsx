@@ -1,9 +1,10 @@
 'use client';
 
 import { useState } from 'react';
-import { Button, Collapse, Tabs, Tooltip } from 'antd';
+import { Collapse, Tabs } from 'antd';
 import { CheckOutlined, CopyOutlined } from '@ant-design/icons';
 
+import { TooltipIconButton } from '@/components/tooltip-icon-button';
 import { RumCodeSkeleton } from '@/app/rum/components/rum-skeleton';
 import { useTranslation } from '@/utils/i18n';
 
@@ -43,16 +44,12 @@ export default function SnippetTabs({
           size="small"
           className="mb-0"
         />
-        <Tooltip title={copyLabel}>
-          <Button
-            type="text"
-            size="small"
-            className="shrink-0 text-[var(--color-text-3)] hover:!text-[var(--color-primary)]"
-            icon={copied ? <CheckOutlined aria-hidden="true" /> : <CopyOutlined aria-hidden="true" />}
-            aria-label={copyLabel}
-            onClick={() => void copy()}
-          />
-        </Tooltip>
+        <TooltipIconButton
+          label={copyLabel}
+          className="shrink-0 text-[var(--color-text-3)] hover:!text-[var(--color-primary)]"
+          icon={copied ? <CheckOutlined aria-hidden="true" /> : <CopyOutlined aria-hidden="true" />}
+          onClick={() => void copy()}
+        />
       </div>
       {code ? (
         <pre className="max-h-[420px] overflow-auto whitespace-pre-wrap rounded-md border border-[var(--color-border-2)] bg-[var(--color-fill-2)] p-3 text-xs leading-relaxed">

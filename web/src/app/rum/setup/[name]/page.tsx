@@ -1,5 +1,6 @@
 'use client';
 
+import { TooltipIconButton } from '@/components/tooltip-icon-button';
 import { copyFields } from '@/utils/copyFields';
 import { useCallback, useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
@@ -373,19 +374,15 @@ export default function ApplicationSetupPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <OriginChips origins={app.origins || []} />
                     <RumPermission resource="applications" action="Operate">
-                      <Tooltip title={t('rum.common.edit', '编辑')}>
-                        <Button
-                          type="text"
-                          size="small"
-                          className="shrink-0 text-[var(--color-text-3)] hover:!text-[var(--color-primary)]"
-                          icon={<EditOutlined aria-hidden="true" />}
-                          aria-label={t('rum.common.edit', '编辑')}
-                          onClick={() => {
-                            setOrigins(app.origins?.slice() || []);
-                            setOriginsEditing(true);
-                          }}
-                        />
-                      </Tooltip>
+                      <TooltipIconButton
+                        label={t('rum.common.edit', '编辑')}
+                        className="shrink-0 text-[var(--color-text-3)] hover:!text-[var(--color-primary)]"
+                        icon={<EditOutlined aria-hidden="true" />}
+                        onClick={() => {
+                          setOrigins(app.origins?.slice() || []);
+                          setOriginsEditing(true);
+                        }}
+                      />
                     </RumPermission>
                   </div>
                 )}

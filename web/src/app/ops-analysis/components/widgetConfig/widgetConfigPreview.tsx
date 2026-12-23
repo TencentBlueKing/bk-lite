@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Spin, message, Segmented, Tooltip } from 'antd';
+import { Button, Spin, message, Segmented } from 'antd';
 import {
   CopyOutlined,
   CheckOutlined,
@@ -9,6 +9,7 @@ import {
   LineChartOutlined,
   CodeOutlined,
 } from '@ant-design/icons';
+import { TooltipIconButton } from '@/components/tooltip-icon-button';
 import { useTranslation } from '@/utils/i18n';
 import type { DatasourceItem } from '@/app/ops-analysis/types/dataSource';
 import type {
@@ -147,18 +148,14 @@ const WidgetConfigPreview: React.FC<WidgetConfigPreviewProps> = ({
                 data-testid="widget-config-preview-refresh"
               />
             ) : (
-              <Tooltip title={t('dashboard.configPreviewRefresh')}>
-                <Button
-                  type="text"
-                  size="small"
-                  className="inline-flex !h-7 !w-7 shrink-0 items-center justify-center text-(--color-text-3) hover:text-(--color-primary)"
-                  icon={<ReloadOutlined aria-hidden spin={loading} />}
-                  aria-label={t('dashboard.configPreviewRefresh')}
-                  onClick={onRefresh}
-                  disabled={loading}
-                  data-testid="widget-config-preview-refresh"
-                />
-              </Tooltip>
+              <TooltipIconButton
+                label={t('dashboard.configPreviewRefresh')}
+                className="inline-flex !h-7 !w-7 shrink-0 items-center justify-center text-(--color-text-3) hover:text-(--color-primary)"
+                icon={<ReloadOutlined aria-hidden spin={loading} />}
+                onClick={onRefresh}
+                disabled={loading}
+                data-testid="widget-config-preview-refresh"
+              />
             )
           ) : null}
           {previewed && stale ? (
