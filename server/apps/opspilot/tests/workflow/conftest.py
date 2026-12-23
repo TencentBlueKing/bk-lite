@@ -6,30 +6,12 @@ injecting fake node executors so the full ChatFlowEngine path
 runs without hitting real LLM / external services.
 """
 
-import sys
-import types
+import json
+from pathlib import Path
 
-# ---------------------------------------------------------------------------
-# Stub out optional C-extension modules that may not be installed in the
-# test environment.  This mirrors the pattern used by existing opspilot tests.
-# ---------------------------------------------------------------------------
-for _mod_name in ("oracledb", "pyodbc"):
-    sys.modules.setdefault(_mod_name, types.ModuleType(_mod_name))
+import pytest
 
-_falkordb = types.ModuleType("falkordb")
-_falkordb.Graph = type("Graph", (), {})
-sys.modules.setdefault("falkordb", _falkordb)
-
-_falkordb_asyncio = types.ModuleType("falkordb.asyncio")
-_falkordb_asyncio.FalkorDB = type("FalkorDB", (), {})
-sys.modules.setdefault("falkordb.asyncio", _falkordb_asyncio)
-
-import json  # noqa: E402
-from pathlib import Path  # noqa: E402
-
-import pytest  # noqa: E402
-
-from apps.opspilot.models.bot_mgmt import Bot, BotWorkFlow  # noqa: E402
+from apps.opspilot.models.bot_mgmt import Bot, BotWorkFlow
 
 FIXTURE_DIR = Path(__file__).parent
 

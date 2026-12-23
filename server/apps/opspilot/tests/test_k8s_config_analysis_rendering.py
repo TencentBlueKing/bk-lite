@@ -1,37 +1,23 @@
 import json
-import sys
-import types
 from types import SimpleNamespace
 
 import pytest
+from langchain_core.messages import SystemMessage, ToolMessage
 
-for _mod_name in ("oracledb", "pyodbc"):
-    sys.modules.setdefault(_mod_name, types.ModuleType(_mod_name))
-
-_falkordb = types.ModuleType("falkordb")
-setattr(_falkordb, "Graph", type("Graph", (), {}))
-sys.modules.setdefault("falkordb", _falkordb)
-
-_falkordb_asyncio = types.ModuleType("falkordb.asyncio")
-setattr(_falkordb_asyncio, "FalkorDB", type("FalkorDB", (), {}))
-sys.modules.setdefault("falkordb.asyncio", _falkordb_asyncio)
-
-from langchain_core.messages import SystemMessage, ToolMessage  # noqa: E402
-
-from apps.opspilot.metis.llm.chain.k8s_report_tools import (  # noqa: E402
+from apps.opspilot.metis.llm.chain.k8s_report_tools import (
     build_config_analysis_report_payload,
     build_config_diff_report_payload,
     should_emit_config_analysis_report,
 )
-from apps.opspilot.metis.llm.chain.node import (  # noqa: E402
+from apps.opspilot.metis.llm.chain.node import (
     ToolsNodes,
     build_a2ui_report_contract,
     build_post_tool_directives,
     build_repair_mode_choice_args,
     downgrade_config_analysis_next_step_hint,
 )
-from apps.opspilot.metis.llm.tools.kubernetes.analysis import analyze_deployment_configurations, build_config_analysis_next_step_hint  # noqa: E402
-from apps.opspilot.utils.pending_question import take_k8s_analysis_details  # noqa: E402
+from apps.opspilot.metis.llm.tools.kubernetes.analysis import analyze_deployment_configurations, build_config_analysis_next_step_hint
+from apps.opspilot.utils.pending_question import take_k8s_analysis_details
 
 
 @pytest.fixture

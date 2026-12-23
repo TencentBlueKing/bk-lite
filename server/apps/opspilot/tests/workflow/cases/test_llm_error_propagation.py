@@ -8,21 +8,6 @@ Verifies that:
 4. OpenAI-compatible API returns HTTP 500 on failure
 """
 
-import sys
-import types
-
-# Stub out optional C-extension modules
-for _mod_name in ("oracledb", "pyodbc"):
-    sys.modules.setdefault(_mod_name, types.ModuleType(_mod_name))
-
-_falkordb = types.ModuleType("falkordb")
-_falkordb.Graph = type("Graph", (), {})
-sys.modules.setdefault("falkordb", _falkordb)
-
-_falkordb_asyncio = types.ModuleType("falkordb.asyncio")
-_falkordb_asyncio.FalkorDB = type("FalkorDB", (), {})
-sys.modules.setdefault("falkordb.asyncio", _falkordb_asyncio)
-
 
 class TestChatServiceErrorPropagation:
     """Tests for ChatService.invoke_chat error handling."""
@@ -253,7 +238,7 @@ class TestOpenAICompatibleAPIErrorPropagation:
 
         # Mock ChatService.invoke_chat to return failure
         mocker.patch(
-            "apps.opspilot.views.ChatService.invoke_chat",
+            "apps.opspilot.views.chat_flow.ChatService.invoke_chat",
             return_value=(
                 {
                     "message": "Agent execution failed: Test error",

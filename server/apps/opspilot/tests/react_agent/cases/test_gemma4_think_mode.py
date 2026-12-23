@@ -16,37 +16,20 @@ Both behaviours are tested in isolation via lightweight stubs so the tests
 run without a live database or LLM connection.
 """
 
-import sys
-import types
 import uuid
 from unittest.mock import MagicMock, patch
 
 import pytest
 from langchain_core.messages import HumanMessage
 
-# ---------------------------------------------------------------------------
-# Minimal module stubs required for importing llm_client_factory without a
-# full Django / LangChain environment.
-# ---------------------------------------------------------------------------
-
-for _mod_name in ("oracledb", "pyodbc"):
-    sys.modules.setdefault(_mod_name, types.ModuleType(_mod_name))
-
-_falkordb = types.ModuleType("falkordb")
-setattr(_falkordb, "Graph", type("Graph", (), {}))
-sys.modules.setdefault("falkordb", _falkordb)
-
-_falkordb_asyncio = types.ModuleType("falkordb.asyncio")
-setattr(_falkordb_asyncio, "FalkorDB", type("FalkorDB", (), {}))
-sys.modules.setdefault("falkordb.asyncio", _falkordb_asyncio)
+from apps.opspilot.metis.llm.chain.entity import BasicLLMRequest
+from apps.opspilot.metis.llm.common import llm_client_factory as llm_client_factory_module
+from apps.opspilot.metis.llm.common.llm_client_factory import LLMClientFactory
 
 # ---------------------------------------------------------------------------
 # Imports
 # ---------------------------------------------------------------------------
 
-from apps.opspilot.metis.llm.chain.entity import BasicLLMRequest  # noqa: E402
-from apps.opspilot.metis.llm.common import llm_client_factory as llm_client_factory_module  # noqa: E402
-from apps.opspilot.metis.llm.common.llm_client_factory import LLMClientFactory  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Shared SSRF bypass fixture (avoids network validation in tests)

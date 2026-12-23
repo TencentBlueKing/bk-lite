@@ -1,26 +1,11 @@
 """从批量修复工具入口校验缓存补全、报告分组、修复建议文本和卡片派发。"""
 
 import json
-import sys
-import types
+from unittest.mock import patch
 
-# node.py 间接依赖重型可选驱动模块，测试环境用空 stub 顶替。
-for _mod_name in ("oracledb", "pyodbc"):
-    sys.modules.setdefault(_mod_name, types.ModuleType(_mod_name))
+import pytest
 
-_falkordb = types.ModuleType("falkordb")
-_falkordb.Graph = type("Graph", (), {})
-sys.modules.setdefault("falkordb", _falkordb)
-
-_falkordb_asyncio = types.ModuleType("falkordb.asyncio")
-_falkordb_asyncio.FalkorDB = type("FalkorDB", (), {})
-sys.modules.setdefault("falkordb.asyncio", _falkordb_asyncio)
-
-from unittest.mock import patch  # noqa: E402
-
-import pytest  # noqa: E402
-
-from apps.opspilot.metis.llm.chain.node import ToolsNodes  # noqa: E402
+from apps.opspilot.metis.llm.chain.node import ToolsNodes
 
 
 def _cache_two_deployments():

@@ -15,28 +15,11 @@ Test categories:
 5. Fetch Tool SSRF Protection - private IPs, cloud metadata blocked
 """
 
-import sys
-import types
+from unittest.mock import MagicMock, patch
 
-# ---------------------------------------------------------------------------
-# Stub out optional C-extension modules
-# ---------------------------------------------------------------------------
-for _mod_name in ("oracledb", "pyodbc"):
-    sys.modules.setdefault(_mod_name, types.ModuleType(_mod_name))
+import pytest
 
-_falkordb = types.ModuleType("falkordb")
-_falkordb.Graph = type("Graph", (), {})
-sys.modules.setdefault("falkordb", _falkordb)
-
-_falkordb_asyncio = types.ModuleType("falkordb.asyncio")
-_falkordb_asyncio.FalkorDB = type("FalkorDB", (), {})
-sys.modules.setdefault("falkordb.asyncio", _falkordb_asyncio)
-
-from unittest.mock import MagicMock, patch  # noqa: E402
-
-import pytest  # noqa: E402
-
-from apps.core.utils.ssrf_validator import SSRFError  # noqa: E402
+from apps.core.utils.ssrf_validator import SSRFError
 
 # ---------------------------------------------------------------------------
 # Fixtures

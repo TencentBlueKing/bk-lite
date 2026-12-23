@@ -10,33 +10,16 @@ Scenarios covered:
 import inspect
 import json
 import logging
-import sys
-import types
 from datetime import timedelta
 from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
-# ---------------------------------------------------------------------------
-# Stub out optional C-extension modules
-# ---------------------------------------------------------------------------
-for _mod_name in ("oracledb", "pyodbc"):
-    sys.modules.setdefault(_mod_name, types.ModuleType(_mod_name))
+import pytest
+from django.utils import timezone
 
-_falkordb = types.ModuleType("falkordb")
-_falkordb.Graph = type("Graph", (), {})
-sys.modules.setdefault("falkordb", _falkordb)
-
-_falkordb_asyncio = types.ModuleType("falkordb.asyncio")
-_falkordb_asyncio.FalkorDB = type("FalkorDB", (), {})
-sys.modules.setdefault("falkordb.asyncio", _falkordb_asyncio)
-
-from unittest.mock import MagicMock, patch  # noqa: E402
-
-import pytest  # noqa: E402
-from django.utils import timezone  # noqa: E402
-
-from apps.opspilot.models.memory_mgmt import Memory, MemorySpace, MemoryWriteCache  # noqa: E402
-from apps.opspilot.utils.chat_flow_utils.nodes.memory.memory_read import MemoryReadNode  # noqa: E402
-from apps.opspilot.utils.chat_flow_utils.nodes.memory.memory_write import MemoryWriteNode  # noqa: E402
+from apps.opspilot.models.memory_mgmt import Memory, MemorySpace, MemoryWriteCache
+from apps.opspilot.utils.chat_flow_utils.nodes.memory.memory_read import MemoryReadNode
+from apps.opspilot.utils.chat_flow_utils.nodes.memory.memory_write import MemoryWriteNode
 
 # ---------------------------------------------------------------------------
 # Fixtures
