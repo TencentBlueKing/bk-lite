@@ -155,25 +155,31 @@ def superseding_kbs(index: dict, update_ids: list[str], required_kb: str = "") -
     reverse = _superseded_by(index)
     updates = index.get("updates") or {}
     required = str(required_kb or "").strip().upper()
-    found: set[str] = set()
-    seen = set(wanted)
-    frontier = set(wanted)
-    while frontier:
-        nxt: set[str] = set()
-        for update_id in frontier:
-            for later_id in reverse.get(update_id, ()):
-                if later_id in seen:
-                    continue
-                seen.add(later_id)
-                nxt.add(later_id)
-                kb = str((updates.get(later_id) or {}).get("kb") or "").strip().upper()
-                if not kb:
-                    continue
-                normalized = kb if kb.startswith("KB") else f"KB{kb}"
-                if normalized != required:
-                    found.add(normalized)
-        frontier = nxt
-    return tuple(sorted(found, key=_kb_sort_key))
+    per_id: list[set[str]] = []
+    for update_id in wanted:
+        found: set[str] = set()
+        seen = {update_id}
+        frontier = {update_id}
+        while frontier:
+            nxt: set[str] = set()
+            for current_id in frontier:
+                for later_id in reverse.get(current_id, ()):
+                    if later_id in seen:
+                        continue
+                    seen.add(later_id)
+                    nxt.add(later_id)
+                    kb = str((updates.get(later_id) or {}).get("kb") or "").strip().upper()
+                    if not kb:
+                        continue
+                    normalized = kb if kb.startswith("KB") else f"KB{kb}"
+                    if normalized != required:
+                        found.add(normalized)
+            frontier = nxt
+        per_id.append(found)
+    if not per_id or any(not item for item in per_id):
+        return ()
+    confirmed = set.intersection(*per_id)
+    return tuple(sorted(confirmed, key=_kb_sort_key))
 
 
 def choose_superseding_kb(candidates: tuple[str, ...], missing: set[str], index: dict) -> str:

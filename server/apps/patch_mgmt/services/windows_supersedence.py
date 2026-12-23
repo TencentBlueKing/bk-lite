@@ -51,11 +51,12 @@ def ensure_update_ids(detail: WindowsPatchDetail, index: dict, *, allow_lookup: 
     if wsus_id:
         current = normalize_update_ids([*current, wsus_id])
     kb = str(getattr(detail, "kb_number", "") or "").strip().upper()
-    catalog_ids = normalize_update_ids((index.get("kb_to_ids") or {}).get(kb) or [])
-    if catalog_ids:
-        current = normalize_update_ids([*current, *catalog_ids])
-    elif allow_lookup and not current and kb:
-        current = lookup_catalog_update_ids(kb)
+    if not current:
+        catalog_ids = normalize_update_ids((index.get("kb_to_ids") or {}).get(kb) or [])
+        if catalog_ids:
+            current = catalog_ids
+        elif allow_lookup and kb:
+            current = lookup_catalog_update_ids(kb)
     if hasattr(detail, "save") and current != normalize_update_ids(getattr(detail, "update_ids", None)):
         detail.update_ids = current
         detail.save(update_fields=["update_ids"])
