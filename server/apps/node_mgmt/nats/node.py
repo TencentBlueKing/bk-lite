@@ -941,16 +941,9 @@ def _collect_task_organization_ids(collect_task_id):
     if task_id <= 0:
         raise BaseAppException("collect_task_id 参数非法")
 
-    from apps.cmdb.models import CollectModels
-    from apps.cmdb.models.scan_model import ScanExecution
+    from apps.cmdb.services.job_host_discovery_policy import job_task_team
 
-    task = CollectModels.objects.filter(id=task_id, driver_type="job").only("team").first()
-    team = task.team if task is not None else None
-    if team is None:
-        execution = ScanExecution.objects.select_related("task").filter(id=task_id).only("id", "task__team").first()
-        if execution is None:
-            raise BaseAppException("Job 采集任务不存在")
-        team = execution.task.team
+    team = job_task_team(task_id)
     if not team:
         raise BaseAppException("Job 采集任务缺少组织范围")
     organization_ids = list(_normalize_organization_ids(team))
