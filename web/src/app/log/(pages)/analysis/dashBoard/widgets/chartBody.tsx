@@ -1,4 +1,5 @@
 import React from 'react';
+import { Spin } from 'antd';
 import ReactEcharts from 'echarts-for-react';
 import ChartEmptyState from '@/components/chart-empty-state';
 
@@ -27,5 +28,17 @@ export function renderLogChart(loading: boolean, primary: string, chartOption: o
       opts={{ renderer: 'canvas' }}
       notMerge
     />
+  );
+}
+
+export function renderChartStatus(
+  loading: boolean,
+  className = 'h-full flex flex-col items-center justify-center'
+) {
+  if (!loading) return <ChartEmptyState compact />;
+  return (
+    <div className={className}>
+      <Spin size="small" />
+    </div>
   );
 }

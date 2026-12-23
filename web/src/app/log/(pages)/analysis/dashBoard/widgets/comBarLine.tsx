@@ -1,74 +1,28 @@
-import React, { useEffect, useState, useRef, useCallback } from 'react';
+import React, { useRef, useState } from 'react';
 import ReactEcharts from 'echarts-for-react';
-import { Spin } from 'antd';
-import ChartEmptyState from '@/components/chart-empty-state';
+import type { DashboardChartProps } from '@/app/log/types';
+import { renderChartStatus } from './chartBody';
+import { useLegendChart } from './useChartReady';
 import { ChartDataTransformer } from '@/app/log/utils/chartDataTransform';
 import ChartLegend from '../components/chartLegend';
 import useChartColors from '@/hooks/useChartColors';
 import { createSoftLineArea, createVerticalBarGradient } from './chartStyle';
 
-const LEGEND_WIDTH_CLASS = 'w-40';
-const LEGEND_WIDTH_PX = 160;
-const LEGEND_GAP_PX = 8;
-const CHART_MIN_WIDTH_PX = 200;
-
-interface ComBarLineProps {
-  rawData: any;
-  loading?: boolean;
-  config?: any;
-  onReady?: (ready: boolean) => void;
-}
-
-const ComBarLine: React.FC<ComBarLineProps> = ({
+const ComBarLine: React.FC<DashboardChartProps> = ({
   rawData,
   loading = false,
   config,
   onReady
 }) => {
-  const [isDataReady, setIsDataReady] = useState(false);
   const [chartInstance, setChartInstance] = useState<any>(null);
-  const [showLegend, setShowLegend] = useState(true);
   const chartRef = useRef<any>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const observerRef = useRef<ResizeObserver | null>(null);
   const colors = useChartColors();
   const chartColors = colors.series;
-
-  const containerCallbackRef = useCallback((node: HTMLDivElement | null) => {
-    if (observerRef.current) {
-      observerRef.current.disconnect();
-      observerRef.current = null;
-    }
-    containerRef.current = node;
-    if (!node) return;
-    const observer = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const containerWidth = entry.contentRect.width;
-        setShowLegend(
-          containerWidth >= CHART_MIN_WIDTH_PX + LEGEND_WIDTH_PX + LEGEND_GAP_PX
-        );
-      }
-    });
-    observer.observe(node);
-    observerRef.current = observer;
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      observerRef.current?.disconnect();
-    };
-  }, []);
 
   const chartConfig = config?.displayMaps || config;
   const chartData = ChartDataTransformer.transformToLineBarData(rawData, chartConfig);
 
-  useEffect(() => {
-    if (!loading) {
-      const hasData = chartData && chartData.categories.length > 0;
-      setIsDataReady(hasData);
-      if (onReady) onReady(hasData);
-    }
-  }, [chartData, loading, onReady]);
+  const { isDataReady, showLegend, containerCallbackRef } = useLegendChart(chartData, loading, onReady);
 
   const barLabel = chartConfig?.barLabel || '数量';
   const lineLabel = chartConfig?.lineLabel || '趋势';
@@ -171,16 +125,8 @@ const ComBarLine: React.FC<ComBarLineProps> = ({
     ];
   }
 
-  if (loading) {
-    return (
-      <div className="h-full flex items-center justify-center">
-        <Spin size="small" />
-      </div>
-    );
-  }
-
-  if (!isDataReady || !chartData || chartData.categories.length === 0) {
-    return <ChartEmptyState compact />;
+  if (loading || !isDataReady || !chartData || chartData.categories.length === 0) {
+    return renderChartStatus(loading, 'h-full flex items-center justify-center');
   }
 
   const seriesData = chartData?.series && chartData.series.length > 1 ? chartData.series : null;
@@ -196,7 +142,7 @@ const ComBarLine: React.FC<ComBarLineProps> = ({
         />
       </div>
       {showLegend && seriesData && (
-        <div className={`ml-2 h-full ${LEGEND_WIDTH_CLASS} flex-shrink-0 min-w-0`}>
+        <div className="ml-2 h-full w-40 flex-shrink-0 min-w-0">
           <ChartLegend
             chart={chartInstance}
             data={seriesData}

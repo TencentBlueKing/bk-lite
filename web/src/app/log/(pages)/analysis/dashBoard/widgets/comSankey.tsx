@@ -1,16 +1,10 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import ReactEcharts from 'echarts-for-react';
-import { Spin } from 'antd';
-import ChartEmptyState from '@/components/chart-empty-state';
+import type { DashboardChartProps } from '@/app/log/types';
+import { renderChartStatus } from './chartBody';
+import { useChartReady } from './useChartReady';
 import { formatNumericValue } from '@/app/log/utils/common';
 import useChartColors from '@/hooks/useChartColors';
-
-interface SankeyProps {
-  rawData: any;
-  loading?: boolean;
-  config?: any;
-  onReady?: (ready: boolean) => void;
-}
 
 interface SankeyNode {
   name: string;
@@ -28,13 +22,12 @@ interface SankeyData {
   links: SankeyLink[];
 }
 
-const Sankey: React.FC<SankeyProps> = ({
+const Sankey: React.FC<DashboardChartProps> = ({
   rawData,
   loading = false,
   config,
   onReady,
 }) => {
-  const [isDataReady, setIsDataReady] = useState(false);
   const [chartInstance, setChartInstance] = useState<any>(null);
   const chartRef = useRef<any>(null);
   const colors = useChartColors();
@@ -155,16 +148,9 @@ const Sankey: React.FC<SankeyProps> = ({
 
   const chartData: SankeyData = transformData(rawData);
 
-  useEffect(() => {
-    if (!loading) {
-      const hasData =
-        chartData && chartData.nodes.length > 0 && chartData.links.length > 0;
-      setIsDataReady(hasData);
-      if (onReady) {
-        onReady(hasData);
-      }
-    }
-  }, [chartData, loading, onReady]);
+  const isDataReady = useChartReady(chartData, loading, onReady, () =>
+    chartData.nodes.length > 0 && chartData.links.length > 0
+  );
 
   const option: any = {
     color: chartColors,
@@ -304,16 +290,8 @@ const Sankey: React.FC<SankeyProps> = ({
     ],
   };
 
-  if (loading) {
-    return (
-      <div className="h-full flex flex-col items-center justify-center">
-        <Spin size="small" />
-      </div>
-    );
-  }
-
-  if (!isDataReady || !chartData || chartData.nodes.length === 0) {
-    return <ChartEmptyState compact />;
+  if (loading || !isDataReady || !chartData || chartData.nodes.length === 0) {
+    return renderChartStatus(loading);
   }
 
   return (

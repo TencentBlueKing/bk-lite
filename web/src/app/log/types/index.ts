@@ -140,7 +140,7 @@ export interface BasicBarChartProps {
   onXRangeChange?: (arr: [Dayjs, Dayjs]) => void;
 }
 
-export interface DashboardBarChartProps {
+export interface DashboardChartProps {
   rawData: any;
   loading?: boolean;
   config?: any;

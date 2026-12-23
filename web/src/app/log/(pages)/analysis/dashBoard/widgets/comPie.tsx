@@ -1,66 +1,25 @@
-import React, { useEffect, useState, useCallback, useRef } from 'react';
+import React, { useCallback, useState } from 'react';
 import ReactEcharts from 'echarts-for-react';
 import ChartLegend from '../components/chartLegend';
-import { Spin } from 'antd';
-import ChartEmptyState from '@/components/chart-empty-state';
+import type { DashboardChartProps } from '@/app/log/types';
+import { renderChartStatus } from './chartBody';
+import { useLegendChart } from './useChartReady';
 import { ChartDataTransformer } from '@/app/log/utils/chartDataTransform';
 import useChartColors from '@/hooks/useChartColors';
 import { createHorizontalBarGradient } from './chartStyle';
 import { useTranslation } from '@/utils/i18n';
 
-const LEGEND_WIDTH_CLASS = 'w-40';
-const LEGEND_WIDTH_PX = 160;
-const LEGEND_GAP_PX = 8;
-const CHART_MIN_WIDTH_PX = 150;
-
-interface OsPieProps {
-  rawData: any;
-  loading?: boolean;
-  config?: any;
-  onReady?: (ready: boolean) => void;
-}
-
-const OsPie: React.FC<OsPieProps> = ({
+const OsPie: React.FC<DashboardChartProps> = ({
   rawData,
   loading = false,
   config,
   onReady
 }) => {
-  const [isDataReady, setIsDataReady] = useState(false);
   const [chartInstance, setChartInstance] = useState<any>(null);
-  const [showLegend, setShowLegend] = useState(true);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const observerRef = useRef<ResizeObserver | null>(null);
   const colors = useChartColors();
   const chartColors = colors.series;
   const { t } = useTranslation();
   const totalLabel = t('log.analysis.total');
-
-  const containerCallbackRef = useCallback((node: HTMLDivElement | null) => {
-    // 清理旧的 observer
-    if (observerRef.current) {
-      observerRef.current.disconnect();
-      observerRef.current = null;
-    }
-    containerRef.current = node;
-    if (!node) return;
-    const observer = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const containerWidth = entry.contentRect.width;
-        setShowLegend(
-          containerWidth >= CHART_MIN_WIDTH_PX + LEGEND_WIDTH_PX + LEGEND_GAP_PX
-        );
-      }
-    });
-    observer.observe(node);
-    observerRef.current = observer;
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      observerRef.current?.disconnect();
-    };
-  }, []);
 
   const onChartReady = useCallback((instance: any) => {
     setChartInstance(instance);
@@ -86,15 +45,7 @@ const OsPie: React.FC<OsPieProps> = ({
   const chartData = transformData(rawData);
   const useBarChart = chartData && chartData.length > 5;
 
-  useEffect(() => {
-    if (!loading) {
-      const hasData = chartData && chartData.length > 0;
-      setIsDataReady(hasData);
-      if (onReady) {
-        onReady(hasData);
-      }
-    }
-  }, [chartData, loading, onReady]);
+  const { isDataReady, showLegend, containerCallbackRef } = useLegendChart(chartData, loading, onReady, 150);
 
   // Sort data descending for bar chart display
   const sortedBarData = useBarChart
@@ -250,16 +201,8 @@ const OsPie: React.FC<OsPieProps> = ({
 
   const option = useBarChart ? barOption : pieOption;
 
-  if (loading) {
-    return (
-      <div className="h-full flex flex-col items-center justify-center">
-        <Spin size="small" />
-      </div>
-    );
-  }
-
-  if (!isDataReady || !chartData || chartData.length === 0) {
-    return <ChartEmptyState compact />;
+  if (loading || !isDataReady || !chartData || chartData.length === 0) {
+    return renderChartStatus(loading);
   }
 
   return (
@@ -278,7 +221,7 @@ const OsPie: React.FC<OsPieProps> = ({
 
       {/* 图例区域 - only for pie/donut */}
       {!useBarChart && showLegend && chartData && chartData.length > 1 && (
-        <div className={`ml-2 ${LEGEND_WIDTH_CLASS} flex-shrink-0 h-full`}>
+        <div className="ml-2 w-40 flex-shrink-0 h-full">
            <ChartLegend
              chart={chartInstance}
              data={chartData.map((item: any) => ({ name: item.name }))}
