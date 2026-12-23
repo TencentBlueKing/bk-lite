@@ -1,3 +1,4 @@
+import { bindPost } from '@/utils/bindRequest';
 import useApiClient from '@/utils/request';
 import { TRAINJOB_MAP } from '@/app/mlops/constants';
 import type {
@@ -73,28 +74,25 @@ const useMlopsTaskApi = () => {
       await get(`/mlops/timeseries_predict_train_jobs/${trainJobId}/runs/${runId}/download_model/`),
 
     // 新建异常检测训练任务
-    addAnomalyTrainTask: async (params: CreateTrainJobParams): Promise<TrainJob> =>
-      await post(`/mlops/anomaly_detection_train_jobs/`, params),
+    addAnomalyTrainTask: bindPost<CreateTrainJobParams, TrainJob>(post, `/mlops/anomaly_detection_train_jobs/`),
 
     // 新建日志聚类训练任务
-    addLogClusteringTrainTask: async (params: CreateTrainJobParams): Promise<TrainJob> =>
-      await post(`/mlops/log_clustering_train_jobs/`, params),
+    addLogClusteringTrainTask: bindPost<CreateTrainJobParams, TrainJob>(post, `/mlops/log_clustering_train_jobs/`),
 
     // 新建时序预测训练任务
-    addTimeSeriesTrainTask: async (params: CreateTrainJobParams): Promise<TrainJob> =>
-      await post(`/mlops/timeseries_predict_train_jobs/`, params),
+    addTimeSeriesTrainTask: bindPost<CreateTrainJobParams, TrainJob>(post, `/mlops/timeseries_predict_train_jobs/`),
 
     // 新建分类任务训练任务
-    addClassificationTrainTask: async (params: CreateTrainJobParams): Promise<TrainJob> =>
-      await post(`/mlops/classification_train_jobs`, params),
+    addClassificationTrainTask: bindPost<CreateTrainJobParams, TrainJob>(post, `/mlops/classification_train_jobs`),
 
     // 新建图片分类训练任务
-    addImageClassificationTrainTask: async (params: CreateTrainJobParams): Promise<TrainJob> =>
-      await post(`/mlops/image_classification_train_jobs/`, params),
+    addImageClassificationTrainTask: bindPost<CreateTrainJobParams, TrainJob>(
+      post,
+      `/mlops/image_classification_train_jobs/`
+    ),
 
     // 新建目标检测训练任务
-    addObjectDetectionTrainTask: async (params: CreateTrainJobParams): Promise<TrainJob> =>
-      await post(`/mlops/object_detection_train_jobs/`, params),
+    addObjectDetectionTrainTask: bindPost<CreateTrainJobParams, TrainJob>(post, `/mlops/object_detection_train_jobs/`),
 
     // 启动训练
     startTrainTask: async (id: number | string, key: DatasetType) =>

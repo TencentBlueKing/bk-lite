@@ -1,3 +1,4 @@
+import { bindPost } from '@/utils/bindRequest';
 import useApiClient from '@/utils/request';
 
 // Storage engine types
@@ -87,8 +88,7 @@ export const useMemoryApi = () => {
       return res.data || res;
     },
 
-    createMemorySpace: async (data: Partial<MemorySpace>): Promise<MemorySpace> =>
-      await post('/opspilot/memory_mgmt/memory_space/', data),
+    createMemorySpace: bindPost<Partial<MemorySpace>, MemorySpace>(post, '/opspilot/memory_mgmt/memory_space/'),
     updateMemorySpace: async (id: number, data: Partial<MemorySpace>): Promise<MemorySpace> =>
       await put(`/opspilot/memory_mgmt/memory_space/${id}/`, data),
     deleteMemorySpace: async (id: number) => await del(`/opspilot/memory_mgmt/memory_space/${id}/`),
@@ -113,8 +113,7 @@ export const useMemoryApi = () => {
       return res.data || res;
     },
 
-    createMemory: async (data: Partial<Memory>): Promise<Memory> =>
-      await post('/opspilot/memory_mgmt/memory/', data),
+    createMemory: bindPost<Partial<Memory>, Memory>(post, '/opspilot/memory_mgmt/memory/'),
     updateMemory: async (
       id: number,
       data: Partial<Memory> & {
@@ -125,13 +124,12 @@ export const useMemoryApi = () => {
     ): Promise<Memory> => await patch(`/opspilot/memory_mgmt/memory/${id}/`, data),
 
     deleteMemory: async (id: number) => await del(`/opspilot/memory_mgmt/memory/${id}/`),
-    testMemoryWrite: async (data: {
+    testMemoryWrite: bindPost<{
       input: string;
       write_rule: string;
       model_id: number;
       reference_memory_id?: number
-    }): Promise<{ result: string }> =>
-      await post('/opspilot/memory_mgmt/memory_space/test_write/', data),
+    }, { result: string }>(post, '/opspilot/memory_mgmt/memory_space/test_write/'),
 
     // Engine APIs
     // Memory Engine APIs

@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
 import { getJobTemplate, listJobTemplates, uploadJobFile, type JobTemplateKind } from '@/app/module-link/jobTemplates';
+import { bindPost } from '@/utils/bindRequest';
 import useApiClient from '@/utils/request';
 import { AxiosRequestConfig } from 'axios';
 import {
@@ -157,9 +158,7 @@ const useJobApi = () => {
     ): Promise<DangerousRule> =>
       await get(`/job_mgmt/api/dangerous_rule/${id}/`, config),
 
-    createDangerousRule: async (
-      data: DangerousRuleFormData
-    ): Promise<DangerousRule> => await post('/job_mgmt/api/dangerous_rule/', data),
+    createDangerousRule: bindPost<DangerousRuleFormData, DangerousRule>(post, '/job_mgmt/api/dangerous_rule/'),
     updateDangerousRule: async (
       id: number,
       data: Partial<DangerousRuleFormData>
@@ -195,9 +194,7 @@ const useJobApi = () => {
     ): Promise<DangerousRule> =>
       await get(`/job_mgmt/api/dangerous_path/${id}/`, config),
 
-    createDangerousPath: async (
-      data: DangerousRuleFormData
-    ): Promise<DangerousRule> => await post('/job_mgmt/api/dangerous_path/', data),
+    createDangerousPath: bindPost<DangerousRuleFormData, DangerousRule>(post, '/job_mgmt/api/dangerous_path/'),
     updateDangerousPath: async (
       id: number,
       data: Partial<DangerousRuleFormData>
@@ -244,8 +241,7 @@ const useJobApi = () => {
     deleteTarget: async (id: number): Promise<void> => await del(`/job_mgmt/api/target/${id}/`),
     batchDeleteTargets: (ids: number[]): Promise<{ deleted_count: number }> =>
       post('/job_mgmt/api/target/batch_delete/', { ids }),
-    syncTargets: async (data: { node_ids?: string[]; team: number[] }): Promise<void> =>
-      await post('/job_mgmt/api/target/sync_from_nodes/', data),
+    syncTargets: bindPost<{ node_ids?: string[]; team: number[] }, void>(post, '/job_mgmt/api/target/sync_from_nodes/'),
     testTargetConnection: async (
       data: FormData
     ): Promise<{ success: boolean; message?: string }> =>
@@ -288,9 +284,7 @@ const useJobApi = () => {
     restoreScriptRevision: scripts.restore,
 
     // Script management
-    createScript: async (
-      data: ScriptFormData
-    ): Promise<Script> => await post('/job_mgmt/api/script/', data),
+    createScript: bindPost<ScriptFormData, Script>(post, '/job_mgmt/api/script/'),
     updateScript: async (
       id: number,
       data: Partial<ScriptFormData>
@@ -376,25 +370,22 @@ const useJobApi = () => {
     uploadDistributionFile: (file: File) => uploadJobFile(post, file),
 
     // File distribution - execute distribution with file IDs
-    createFileDistribution: async (
-      data: {
-        name: string;
-        file_ids?: number[];
-        file_source?: 'upload' | 'target';
-        source_target_id?: number;
-        source_target_ids?: number[];
-        source_node_ids?: string[];
-        group_by_source?: boolean;
-        source_file_path?: string;
-        target_source: ExecutionTargetSource;
-        target_list: TargetListItem[];
-        target_path: string;
-        timeout?: number;
-        overwrite_strategy?: string;
-        team?: number[];
-      }
-    ): Promise<void> =>
-      await post('/job_mgmt/api/execution/file_distribution/', data),
+    createFileDistribution: bindPost<{
+      name: string;
+      file_ids?: number[];
+      file_source?: 'upload' | 'target';
+      source_target_id?: number;
+      source_target_ids?: number[];
+      source_node_ids?: string[];
+      group_by_source?: boolean;
+      source_file_path?: string;
+      target_source: ExecutionTargetSource;
+      target_list: TargetListItem[];
+      target_path: string;
+      timeout?: number;
+      overwrite_strategy?: string;
+      team?: number[];
+    }, void>(post, '/job_mgmt/api/execution/file_distribution/'),
 
     // Scheduled Task management
     getScheduledTaskList: async (
@@ -412,9 +403,7 @@ const useJobApi = () => {
     ): Promise<ScheduledTask & Partial<ScheduledTaskFormData>> =>
       await get(`/job_mgmt/api/scheduled_task/${id}/`, config),
 
-    createScheduledTask: async (
-      data: ScheduledTaskFormData
-    ): Promise<ScheduledTask> => await post('/job_mgmt/api/scheduled_task/', data),
+    createScheduledTask: bindPost<ScheduledTaskFormData, ScheduledTask>(post, '/job_mgmt/api/scheduled_task/'),
     updateScheduledTask: async (
       id: number,
       data: Partial<ScheduledTaskFormData>
@@ -495,7 +484,7 @@ const useJobApi = () => {
       }),
 
     // Quick Execution
-    quickExecute: async (data: {
+    quickExecute: bindPost<{
       name?: string;
       script_id?: number;
       script_type?: string;
@@ -505,9 +494,9 @@ const useJobApi = () => {
       params?: TemplateParamItem[] | AdhocParamItem[];
       timeout?: number;
       team?: number[];
-    }): Promise<any> => await post('/job_mgmt/api/execution/quick_execute/', data),
+    }, any>(post, '/job_mgmt/api/execution/quick_execute/'),
 
-    playbookExecute: async (data: {
+    playbookExecute: bindPost<{
       name?: string;
       playbook_id: number;
       playbook_version?: string;
@@ -517,7 +506,7 @@ const useJobApi = () => {
       params?: TemplateParamItem[];
       timeout?: number;
       team?: number[];
-    }): Promise<any> => await post('/job_mgmt/api/execution/quick_execute/', data),
+    }, any>(post, '/job_mgmt/api/execution/quick_execute/'),
   };
 };
 

@@ -1,3 +1,4 @@
+import { bindPost } from '@/utils/bindRequest';
 import useApiClient from '@/utils/request';
 import type { AxiosResponse } from 'axios';
 import type {
@@ -108,26 +109,25 @@ const useNodeApi = () => {
     }) => await get('/node_mgmt/api/package/', { params }),
 
     // 卸载控制器
-    uninstallController: async (params: {
+    uninstallController: bindPost<{
       cloud_region_id?: number;
       work_node?: number;
       nodes?: NodeItem[];
-    }) => await post('/node_mgmt/api/installer/controller/uninstall/', params),
+    }>(post, '/node_mgmt/api/installer/controller/uninstall/'),
 
     // 安装控制器
-    installController: async (params: ControllerInstallFields) =>
-      await post('/node_mgmt/api/installer/controller/install/', params),
+    installController: bindPost<ControllerInstallFields>(post, '/node_mgmt/api/installer/controller/install/'),
 
     // 安装采集器
-    installCollector: async (params: {
+    installCollector: bindPost<{
       collector_package: number;
       nodes: string[];
-    }) => await post('/node_mgmt/api/installer/collector/install/', params),
+    }>(post, '/node_mgmt/api/installer/collector/install/'),
 
-    uninstallCollector: async (params: {
+    uninstallCollector: bindPost<{
       collector_id: string;
       node_ids: string[];
-    }) => await post('/node_mgmt/api/installer/collector/uninstall/', params),
+    }>(post, '/node_mgmt/api/installer/collector/uninstall/'),
 
     // 获取控制器节点信息
     getControllerNodes: async (params: { taskId: string | number }) => {
@@ -192,15 +192,14 @@ const useNodeApi = () => {
     },
 
     // 批量绑定或更新节点的采集器配置
-    batchBindCollector: async (data: UpdateConfigReq) =>
-      await post('/node_mgmt/api/node/batch_binding_configuration/', data),
+    batchBindCollector: bindPost<UpdateConfigReq>(post, '/node_mgmt/api/node/batch_binding_configuration/'),
 
     // 批量操作节点的采集器（启动、停止、重启）
-    batchOperationCollector: async (data: {
+    batchOperationCollector: bindPost<{
       node_ids?: string[];
       collector_id?: string;
       operation?: string;
-    }) => await post('/node_mgmt/api/node/batch_operate_collector/', data),
+    }>(post, '/node_mgmt/api/node/batch_operate_collector/'),
 
     // 更新节点名称和组织
     updateNode: async (data: NodeParams) => {
@@ -209,13 +208,10 @@ const useNodeApi = () => {
     },
 
     // 为所选节点统一替换所属组织
-    batchUpdateNodeOrganizations: async (
-      data: BatchUpdateNodeOrganizationsParams
-    ) =>
-      await post(
-        '/node_mgmt/api/node/batch_update_organizations/',
-        data
-      ),
+    batchUpdateNodeOrganizations: bindPost<BatchUpdateNodeOrganizationsParams>(
+      post,
+      '/node_mgmt/api/node/batch_update_organizations/'
+    ),
 
     getProbeLog: async (
       nodeId: string,

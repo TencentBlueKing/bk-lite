@@ -1,4 +1,5 @@
 import { channelQuery } from '@/app/module-link/notificationChannels';
+import { bindPost } from '@/utils/bindRequest';
 import useApiClient from '@/utils/request';
 
 export interface NotificationChannelPackField {
@@ -51,9 +52,7 @@ export const useChannelApi = () => {
     return await get(`/system_mgmt/channel/${id}`);
   }
 
-  async function addChannel(params: any) {
-    return await post('/system_mgmt/channel/', params);
-  }
+  const addChannel = bindPost<any>(post, '/system_mgmt/channel/');
 
   async function updateChannel(params: any) {
     return await put(`/system_mgmt/channel/${params.id}/`, params);
@@ -67,9 +66,7 @@ export const useChannelApi = () => {
     return await get("/system_mgmt/channel_template/", { params });
   }
 
-  async function testChannel(params: any) {
-    return await post('/system_mgmt/channel/test_send/', params);
-  }
+  const testChannel = bindPost<any>(post, '/system_mgmt/channel/test_send/');
 
   async function getGroupAccountAssociationOptions(channelType: string) {
     return await get('/system_mgmt/channel/account_association_options/', {

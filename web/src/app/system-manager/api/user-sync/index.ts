@@ -1,3 +1,4 @@
+import { bindPost } from '@/utils/bindRequest';
 import useApiClient from '@/utils/request';
 import type {
   AvailableInstance,
@@ -18,9 +19,7 @@ export const useUserSyncApi = () => {
     return normalizeUserSyncList(response);
   }
 
-  async function createSyncSource(data: Partial<UserSyncSource>): Promise<UserSyncSource> {
-    return await post('/system_mgmt/user_sync_source/', data);
-  }
+  const createSyncSource = bindPost<Partial<UserSyncSource>, UserSyncSource>(post, '/system_mgmt/user_sync_source/');
 
   async function updateSyncSource(id: number, data: Partial<UserSyncSource>): Promise<UserSyncSource> {
     return await put(`/system_mgmt/user_sync_source/${id}/`, data);
@@ -72,9 +71,7 @@ export const useUserSyncApi = () => {
     return await get(`/system_mgmt/user_sync_source/runs/${runId}/`);
   }
 
-  async function previewSyncSource(payload: Record<string, unknown>): Promise<PreviewResult> {
-    return await post('/system_mgmt/user_sync_source/preview/', payload);
-  }
+  const previewSyncSource = bindPost<Record<string, unknown>, PreviewResult>(post, '/system_mgmt/user_sync_source/preview/');
 
   return {
     getSyncSources,

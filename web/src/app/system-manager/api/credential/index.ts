@@ -1,3 +1,4 @@
+import { bindPost } from '@/utils/bindRequest';
 import useApiClient from '@/utils/request';
 import type {
   CredentialCreatePayload,
@@ -42,14 +43,12 @@ export const useCredentialApi = () => {
     return await get(`/system_mgmt/credential_type/${key}/`);
   }
 
-  async function createCredentialType(payload: {
+  const createCredentialType = bindPost<{
     key: string;
     name: string;
     categories: string[];
     fields?: CredentialTypeItem['fields'];
-  }): Promise<CredentialTypeItem> {
-    return await post('/system_mgmt/credential_type/', payload);
-  }
+  }, CredentialTypeItem>(post, '/system_mgmt/credential_type/');
 
   async function updateCredentialType(
     key: string,
@@ -80,9 +79,7 @@ export const useCredentialApi = () => {
     return await get(`/system_mgmt/credential/${credentialId}/`);
   }
 
-  async function createCredential(payload: CredentialCreatePayload): Promise<CredentialItem> {
-    return await post('/system_mgmt/credential/', payload);
-  }
+  const createCredential = bindPost<CredentialCreatePayload, CredentialItem>(post, '/system_mgmt/credential/');
 
   async function updateCredential(
     credentialId: string,

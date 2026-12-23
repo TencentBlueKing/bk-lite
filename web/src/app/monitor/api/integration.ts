@@ -1,4 +1,5 @@
 import type { K8sDaemonSetToleration } from '@/components/k8s-tolerations/tolerations';
+import { bindPost } from '@/utils/bindRequest';
 import useApiClient from '@/utils/request';
 import { useMemo } from 'react';
 import { TreeSortData } from '@/app/monitor/types';
@@ -9,6 +10,7 @@ import {
   FlowAssetPayload,
   FlowDetectParams,
   FlowGuideParams,
+  type FlowAccessGuideDoc,
   FlowIntegrationApi,
   K3sCommandData,
   K3sVerificationResult,
@@ -78,7 +80,7 @@ const useIntegrationApi = () => {
           instance_ids: instanceIds,
         });
       },
-      updatePolicyGroupRule: async (payload: {
+      updatePolicyGroupRule: bindPost<{
         group_id: number;
         rule_id: number;
         threshold?: unknown;
@@ -87,10 +89,8 @@ const useIntegrationApi = () => {
         recovery_condition?: number;
         recovery_threshold?: { method?: string; value?: number | null } | Record<string, never>;
         alert_name?: string;
-      }) => {
-        return await post(`/monitor/api/policy_group/update_rule/`, payload);
-      },
-      updatePolicyGroupDetection: async (payload: {
+      }>(post, `/monitor/api/policy_group/update_rule/`),
+      updatePolicyGroupDetection: bindPost<{
         group_id: number;
         schedule?: { type: string; value: number };
         no_data?: {
@@ -100,19 +100,15 @@ const useIntegrationApi = () => {
           alert_name?: string;
           recovery_period?: { type: string; value: number };
         };
-      }) => {
-        return await post(`/monitor/api/policy_group/update_detection/`, payload);
-      },
-      updatePolicyGroupNotice: async (payload: {
+      }>(post, `/monitor/api/policy_group/update_detection/`),
+      updatePolicyGroupNotice: bindPost<{
         group_id: number;
         notice: boolean;
         notice_type?: string;
         notice_type_ids?: number[];
         notice_users?: Array<string | number>;
         handlers?: Array<string | number>;
-      }) => {
-        return await post(`/monitor/api/policy_group/update_notice/`, payload);
-      },
+      }>(post, `/monitor/api/policy_group/update_notice/`),
       updatePolicyGroupEnable: async (groupId: number, enable: boolean) => {
         return await post(`/monitor/api/policy_group/update_enable/`, {
           group_id: groupId,
@@ -135,12 +131,14 @@ const useIntegrationApi = () => {
           group_id: groupId,
         });
       },
-      createPolicyGroup: async (payload: { name: string; template_ids: number[] }) => {
-        return await post(`/monitor/api/policy_group/create_from_templates/`, payload);
-      },
-      setPolicyGroupTemplates: async (payload: { group_id: number; template_ids: number[] }) => {
-        return await post(`/monitor/api/policy_group/set_templates/`, payload);
-      },
+      createPolicyGroup: bindPost<{ name: string; template_ids: number[] }>(
+        post,
+        `/monitor/api/policy_group/create_from_templates/`
+      ),
+      setPolicyGroupTemplates: bindPost<{ group_id: number; template_ids: number[] }>(
+        post,
+        `/monitor/api/policy_group/set_templates/`
+      ),
       createStandalonePolicy: async (instanceId: string, templateId: number) => {
         return await post(`/monitor/api/policy_group/create_standalone/`, {
           instance_id: instanceId,
@@ -163,31 +161,23 @@ const useIntegrationApi = () => {
           params,
         });
       },
-      getInstanceChildConfig: async (data: {
+      getInstanceChildConfig: bindPost<{
         instance_id?: string | number;
         instance_type?: string;
         collect_type?: string;
         collector?: string;
         monitor_plugin_id?: string | number;
-      }) => {
-        return await post(`/monitor/api/node_mgmt/get_instance_asso_config/`, data);
-      },
-      getMonitorNodeList: async (data: {
+      }>(post, `/monitor/api/node_mgmt/get_instance_asso_config/`),
+      getMonitorNodeList: bindPost<{
         cloud_region_id?: number;
         page?: number;
         page_size?: number;
         is_active?: boolean;
         keyword?: string;
         monitor_plugin_id?: string | number;
-      }) => {
-        return await post('/monitor/api/node_mgmt/nodes/', data);
-      },
-      updateMonitorObject: async (data: TreeSortData[]) => {
-        return await post(`/monitor/api/monitor_object/order/`, data);
-      },
-      importMonitorPlugin: async (data: any) => {
-        return await post(`/monitor/api/monitor_plugin/import/`, data);
-      },
+      }>(post, '/monitor/api/node_mgmt/nodes/'),
+      updateMonitorObject: bindPost<TreeSortData[]>(post, `/monitor/api/monitor_object/order/`),
+      importMonitorPlugin: bindPost<any>(post, `/monitor/api/monitor_plugin/import/`),
       importMonitorMetrics: async (data: {
         monitor_plugin: number;
         monitor_object: number;
@@ -206,12 +196,8 @@ const useIntegrationApi = () => {
       }) => {
         return await get('/monitor/api/metrics/export/', { params });
       },
-      updateMetricsGroup: async (data: OrderParam[]) => {
-        return await post('/monitor/api/metrics_group/set_order/', data);
-      },
-      updateMonitorMetrics: async (data: OrderParam[]) => {
-        return await post('/monitor/api/metrics/set_order/', data);
-      },
+      updateMetricsGroup: bindPost<OrderParam[]>(post, '/monitor/api/metrics_group/set_order/'),
+      updateMonitorMetrics: bindPost<OrderParam[]>(post, '/monitor/api/metrics/set_order/'),
       batchUpdateMonitorMetrics: async (data: {
         monitor_plugin: number;
         items: Array<{
@@ -228,12 +214,7 @@ const useIntegrationApi = () => {
           suppressErrorNotification: true,
         });
       },
-      updateNodeChildConfig: async (data: NodeConfigParam) => {
-        return await post(
-          '/monitor/api/node_mgmt/batch_setting_node_child_config/',
-          data
-        );
-      },
+      updateNodeChildConfig: bindPost<NodeConfigParam>(post, '/monitor/api/node_mgmt/batch_setting_node_child_config/'),
       checkMonitorInstance: async (
         id: string,
         data: {
@@ -254,68 +235,37 @@ const useIntegrationApi = () => {
       ) => {
         return await del(`/monitor/api/organization_rule/${id}/`, { params });
       },
-      deleteMonitorInstance: async (data: {
+      deleteMonitorInstance: bindPost<{
         instance_ids: React.Key[];
         clean_child_config: boolean;
-      }) => {
-        return await post(
-          `/monitor/api/monitor_instance/remove_monitor_instance/`,
-          data
-        );
-      },
-      clearRemovedCollector: async (data: { instance_id: React.Key }) => {
-        return await post(
-          '/monitor/api/monitor_instance/clear_removed_collector/',
-          data
-        );
-      },
-      reassignCollectorNode: async (data: {
+      }>(post, `/monitor/api/monitor_instance/remove_monitor_instance/`),
+      clearRemovedCollector: bindPost<{ instance_id: React.Key }>(
+        post,
+        '/monitor/api/monitor_instance/clear_removed_collector/'
+      ),
+      reassignCollectorNode: bindPost<{
         instance_id: React.Key;
         node_id: string;
-      }) => {
-        return await post(
-          '/monitor/api/monitor_instance/reassign_collector_node/',
-          data
-        );
-      },
-      unbindMonitorPlugin: async (data: {
+      }>(post, '/monitor/api/monitor_instance/reassign_collector_node/'),
+      unbindMonitorPlugin: bindPost<{
         instance_id: React.Key;
         monitor_plugin_id: React.Key;
-      }) => {
-        return await post(
-          `/monitor/api/monitor_instance/unbind_monitor_plugin/`,
-          data
-        );
-      },
+      }>(post, `/monitor/api/monitor_instance/unbind_monitor_plugin/`),
       deleteMonitorMetrics: async (id: string | number) => {
         return await del(`/monitor/api/metrics/${id}/`);
       },
       deleteMetricsGroup: async (id: string | number) => {
         return await del(`/monitor/api/metrics_group/${id}/`);
       },
-      getConfigContent: async (data: { ids: string[] }) => {
-        return await post('/monitor/api/node_mgmt/get_config_content/', data);
-      },
-      getPluginChildConfig: async (data: {
+      getConfigContent: bindPost<{ ids: string[] }>(post, '/monitor/api/node_mgmt/get_config_content/'),
+      getPluginChildConfig: bindPost<{
         monitor_plugin_id: string | number;
-      }) => {
-        return await post('/monitor/api/node_mgmt/get_plugin_child_config/', data);
-      },
-      updateMonitorInstance: async (data: InstanceInfo) => {
-        return await post(
-          '/monitor/api/monitor_instance/update_monitor_instance/',
-          data
-        );
-      },
-      setInstancesGroup: async (data: {
+      }>(post, '/monitor/api/node_mgmt/get_plugin_child_config/'),
+      updateMonitorInstance: bindPost<InstanceInfo>(post, '/monitor/api/monitor_instance/update_monitor_instance/'),
+      setInstancesGroup: bindPost<{
         instance_ids: React.Key[];
         organizations: React.Key[];
-      }) => {
-        return await post(
-          `/monitor/api/monitor_instance/set_instances_organizations/`,
-          data
-        );
-      },
+      }>(post, `/monitor/api/monitor_instance/set_instances_organizations/`),
       getUiTemplate: async (data: { id: React.Key }) => {
         return await get(`/monitor/api/monitor_plugin/${String(data.id)}/ui_template/`);
       },
@@ -337,9 +287,7 @@ const useIntegrationApi = () => {
           `/monitor/api/monitor_plugin/${String(id)}/collector_pack_status/`
         );
       },
-      createCustomTemplate: async (data: Record<string, any>) => {
-        return await post(`/monitor/api/monitor_plugin/`, data);
-      },
+      createCustomTemplate: bindPost<Record<string, any>>(post, `/monitor/api/monitor_plugin/`),
       updateCustomTemplate: async (id: React.Key, data: Record<string, any>) => {
         return await put(`/monitor/api/monitor_plugin/${String(id)}/`, data);
       },
@@ -349,17 +297,12 @@ const useIntegrationApi = () => {
       restoreBuiltinPlugin: async (id: React.Key) => {
         return await post(`/monitor/api/monitor_plugin/${String(id)}/restore_builtin/`);
       },
-      updateCollectTemplateConfigs: async (data: {
+      updateCollectTemplateConfigs: bindPost<{
         instance_ids: React.Key[];
         monitor_plugin_id?: React.Key;
         discard_hand_edited?: boolean;
         force_redispatch?: boolean;
-      }) => {
-        return await post(
-          '/monitor/api/node_mgmt/update_collect_template_configs/',
-          data
-        );
-      },
+      }>(post, '/monitor/api/node_mgmt/update_collect_template_configs/'),
       getUiTemplateByParams: async (params: {
         collector: string;
         collect_type: string;
@@ -444,26 +387,16 @@ const useIntegrationApi = () => {
           params
         );
       },
-      createK3sInstance: async (params: {
+      createK3sInstance: bindPost<{
         organizations: React.Key[];
         instance_id: string;
         name: string;
         monitor_object_id: React.Key;
-      }): Promise<{ instance_id: string }> => {
-        return await post(
-          '/monitor/api/k3s_onboarding/create_instance/',
-          params
-        );
-      },
-      getK3sCommands: async (params: {
+      }, { instance_id: string }>(post, '/monitor/api/k3s_onboarding/create_instance/'),
+      getK3sCommands: bindPost<{
         instance_id: string;
         cloud_region_id: React.Key;
-      }): Promise<Omit<K3sCommandData, 'monitor_object_id' | 'instance_id' | 'cloud_region_id'>> => {
-        return await post(
-          '/monitor/api/k3s_onboarding/install_command/',
-          params
-        );
-      },
+      }, Omit<K3sCommandData, 'monitor_object_id' | 'instance_id' | 'cloud_region_id'>>(post, '/monitor/api/k3s_onboarding/install_command/'),
       verifyK3sReporting: async (
         instanceId: string
       ): Promise<K3sVerificationResult> => {
@@ -471,23 +404,17 @@ const useIntegrationApi = () => {
           params: { instance_id: instanceId },
         });
       },
-      createFlowAsset: async (data: FlowAssetPayload) => {
-        return await post('/monitor/api/manual_collect/flow_asset/', data);
-      },
-      updateFlowAsset: async (
-        data: Partial<FlowAssetPayload> & { instance_id: string }
-      ) => {
-        return await post('/monitor/api/manual_collect/flow_asset/update/', data);
-      },
-      getFlowGuide: async (params: FlowGuideParams) => {
-        return await post('/monitor/api/manual_collect/flow_access_guide/', params);
-      },
-      detectFlowStatus: async (data: FlowDetectParams) => {
-        return await post('/monitor/api/manual_collect/flow_detect_status/', data);
-      },
-      createCollectDetectTask: async (data: Record<string, any>) => {
-        return await post('/monitor/api/collect_detect/', data);
-      },
+      createFlowAsset: bindPost<FlowAssetPayload>(post, '/monitor/api/manual_collect/flow_asset/'),
+      updateFlowAsset: bindPost<Partial<FlowAssetPayload> & { instance_id: string }>(
+        post,
+        '/monitor/api/manual_collect/flow_asset/update/'
+      ),
+      getFlowGuide: bindPost<FlowGuideParams, FlowAccessGuideDoc>(
+        post,
+        '/monitor/api/manual_collect/flow_access_guide/'
+      ),
+      detectFlowStatus: bindPost<FlowDetectParams>(post, '/monitor/api/manual_collect/flow_detect_status/'),
+      createCollectDetectTask: bindPost<Record<string, any>>(post, '/monitor/api/collect_detect/'),
       getCollectDetectTask: async (taskId: React.Key) => {
         return await get(`/monitor/api/collect_detect/${String(taskId)}/`);
       },

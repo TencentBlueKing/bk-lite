@@ -1,4 +1,5 @@
 import type { K8sDaemonSetToleration } from '@/components/k8s-tolerations/tolerations';
+import { bindPost } from '@/utils/bindRequest';
 import useApiClient from '@/utils/request';
 import React from 'react';
 import {
@@ -58,20 +59,19 @@ const useIntegrationApi = () => {
       }),
 
     getDisplayCategoryEnum: async () => await get('/log/collect_types/display_category_enum/'),
-    getLogNodeList: async (data: {
+    getLogNodeList: bindPost<{
       cloud_region_id?: number;
       page?: number;
       page_size?: number;
       os?: 'linux' | 'windows';
       is_active?: boolean;
       is_container?: boolean;
-    }) => await post('/log/node_mgmt/nodes/', data),
+    }>(post, '/log/node_mgmt/nodes/'),
 
-    getCloudRegionProxyAddress: async (data: {
+    getCloudRegionProxyAddress: bindPost<{
       cloud_region_id?: number | string | null;
-    }) => await post('/log/node_mgmt/cloud_region_proxy_address/', data),
-    batchCreateInstances: async (data: NodeConfigParam) =>
-      await post('/log/collect_instances/batch_create/', data),
+    }>(post, '/log/node_mgmt/cloud_region_proxy_address/'),
+    batchCreateInstances: bindPost<NodeConfigParam>(post, '/log/collect_instances/batch_create/'),
     getInstanceList: async (
       data: {
         collect_type_id?: React.Key;
@@ -83,8 +83,7 @@ const useIntegrationApi = () => {
       config?: AxiosRequestConfig
     ) => await post('/log/collect_instances/search/', data, config),
 
-    getCollectInstanceStatus: async (data: { instance_id: string }) =>
-      await post('/log/collect_instances/collect_status/', data),
+    getCollectInstanceStatus: bindPost<{ instance_id: string }>(post, '/log/collect_instances/collect_status/'),
     getCollectInstanceStatusPage: async (
       data: { instance_ids: string[] },
       config?: AxiosRequestConfig
@@ -118,7 +117,7 @@ const useIntegrationApi = () => {
         params: { instance_id: instanceId }
       }),
 
-    saveK8sCollectSetting: async (data: {
+    saveK8sCollectSetting: bindPost<{
       instance_id?: string;
       cloud_region_id?: React.Key;
       runtime_profile?: 'standard' | 'docker' | 'custom';
@@ -128,7 +127,7 @@ const useIntegrationApi = () => {
       pod_patterns?: string;
       image_registry_prefix?: string;
       tolerations?: K8sDaemonSetToleration[] | null;
-    }) => await post('/log/k8s_collect/collect_setting/', data),
+    }>(post, '/log/k8s_collect/collect_setting/'),
 
     checkK8sCollectStatus: async (
       params: {
@@ -136,44 +135,37 @@ const useIntegrationApi = () => {
       } = {}
     ) => await post('/log/k8s_collect/check_collect_status/', params),
 
-    getInstanceChildConfig: async (data: {
+    getInstanceChildConfig: bindPost<{
       instance_id?: string | number;
       instance_type?: string;
-    }) => await post(`/log/api/node_mgmt/get_instance_asso_config/`, data),
+    }>(post, `/log/api/node_mgmt/get_instance_asso_config/`),
 
-    deleteLogInstance: async (data: {
+    deleteLogInstance: bindPost<{
       instance_ids: any;
       clean_child_config: boolean;
-    }) => await post(`/log/collect_instances/remove_collect_instance/`, data),
+    }>(post, `/log/collect_instances/remove_collect_instance/`),
 
-    clearRemovedCollector: async (data: { instance_id: React.Key }) =>
-      await post('/log/collect_instances/clear_removed_collector/', data),
-    reassignCollectorNode: async (data: {
+    clearRemovedCollector: bindPost<{ instance_id: React.Key }>(post, '/log/collect_instances/clear_removed_collector/'),
+    reassignCollectorNode: bindPost<{
       instance_id: React.Key;
       node_id: string;
-    }) => await post('/log/collect_instances/reassign_collector_node/', data),
+    }>(post, '/log/collect_instances/reassign_collector_node/'),
 
-    updateMonitorInstance: async (data: InstanceInfo) =>
-      await post('/log/collect_instances/instance_update/', data),
-    setInstancesGroup: async (data: {
+    updateMonitorInstance: bindPost<InstanceInfo>(post, '/log/collect_instances/instance_update/'),
+    setInstancesGroup: bindPost<{
       instance_ids: React.Key[];
       organizations: React.Key[];
-    }) => await post(`/log/collect_instances/set_organizations/`, data),
+    }>(post, `/log/collect_instances/set_organizations/`),
 
-    getConfigContent: async (data: { ids: React.Key[] }) =>
-      await post('/log/collect_configs/get_config_content/', data),
-    updateInstanceCollectConfig: async (data: {
+    getConfigContent: bindPost<{ ids: React.Key[] }>(post, '/log/collect_configs/get_config_content/'),
+    updateInstanceCollectConfig: bindPost<{
       instance_id?: React.Key;
       collect_type_id?: React.Key;
       child: {
         id: string;
         content_data: any;
       };
-    }) =>
-      await post(
-        `/log/collect_configs/update_instance_collect_config/`,
-        data
-      ),
+    }>(post, `/log/collect_configs/update_instance_collect_config/`),
 
     getLogStreams: async (
       params: {
@@ -187,7 +179,7 @@ const useIntegrationApi = () => {
         params
       }),
 
-    createLogStreams: async (data: GroupInfo) => await post(`/log/log_group/`, data),
+    createLogStreams: bindPost<GroupInfo>(post, `/log/log_group/`),
     updateLogStreams: async (data: GroupInfo) => {
       const params = cloneDeep(data);
       delete params.id;
@@ -248,12 +240,11 @@ const useIntegrationApi = () => {
         { suppressErrorNotification: true }
       ),
 
-    createLogExtractor: async (data: LogExtractorDraft) =>
-      await post<{
-        resource: LogExtractorRule;
-        publication: ExtractorPublicationStatus;
-        generation: number;
-      }>('/log/log_extractors/', data),
+    createLogExtractor: bindPost<LogExtractorDraft, {
+      resource: LogExtractorRule;
+      publication: ExtractorPublicationStatus;
+      generation: number;
+    }>(post, '/log/log_extractors/'),
 
     updateLogExtractor: async (
       id: number,
@@ -280,17 +271,11 @@ const useIntegrationApi = () => {
         publication: ExtractorPublicationStatus;
       }>('/log/log_extractors/reorder/', { ...scope, ids }),
 
-    previewLogExtractor: async (
-      data: LogExtractorScopeQuery & {
-        event: Record<string, unknown>;
-        draft: LogExtractorDraft;
-        rule_id?: number;
-      }
-    ) =>
-      await post<LogExtractorPreviewResult>(
-        '/log/log_extractors/preview/',
-        data
-      ),
+    previewLogExtractor: bindPost<LogExtractorScopeQuery & {
+      event: Record<string, unknown>;
+      draft: LogExtractorDraft;
+      rule_id?: number;
+    }, LogExtractorPreviewResult>(post, '/log/log_extractors/preview/'),
 
     getLogExtractorSamples: async (scope: LogExtractorScopeQuery) =>
       await get<unknown>('/log/log_extractors/samples/', {
@@ -305,13 +290,10 @@ const useIntegrationApi = () => {
         { params: scope }
       ),
 
-    retryLogExtractorPublication: async (
-      scope: LogExtractorScopeQuery
-    ) =>
-      await post<{
-        generation: number;
-        publication: ExtractorPublicationStatus;
-      }>('/log/log_extractors/retry/', scope)
+    retryLogExtractorPublication: bindPost<LogExtractorScopeQuery, {
+      generation: number;
+      publication: ExtractorPublicationStatus;
+    }>(post, '/log/log_extractors/retry/')
   };
 };
 

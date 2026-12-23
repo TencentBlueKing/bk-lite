@@ -1,3 +1,4 @@
+import { bindPost } from '@/utils/bindRequest';
 import useApiClient from '@/utils/request';
 import {
   BulkInstallBatch,
@@ -46,41 +47,28 @@ const useControllerApi = () => {
       }),
 
     // 控制器安装重试
-    retryInstallController: async (params: RetryInstallParams) =>
-      await post('/node_mgmt/api/installer/controller/retry/', params),
+    retryInstallController: bindPost<RetryInstallParams>(post, '/node_mgmt/api/installer/controller/retry/'),
 
     // 控制器手动安装
-    manualInstallController: async (params: ManualInstallController) =>
-      await post(
-        '/node_mgmt/api/installer/controller/manual_install/',
-        params
-      ),
+    manualInstallController: bindPost<ManualInstallController>(post, '/node_mgmt/api/installer/controller/manual_install/'),
 
     // 控制器手动安装的节点状态查询
-    getManualInstallStatus: async (params: {
+    getManualInstallStatus: bindPost<{
       node_ids: React.Key[] | string;
-    }): Promise<ControllerManualInstallStatusItem[]> =>
-      await post(
-        '/node_mgmt/api/installer/controller/manual_install_status/',
-        params
-      ),
+    }, ControllerManualInstallStatusItem[]>(post, '/node_mgmt/api/installer/controller/manual_install_status/'),
 
     // 获取手动安装控制器指令
-    getInstallCommand: async (params: {
+    getInstallCommand: bindPost<{
       package_id?: string;
       cloud_region_id?: number;
       os?: string;
       cpu_architecture?: string;
-    }): Promise<string> =>
-      await post('/node_mgmt/api/installer/get_install_command/', params),
+    }, string>(post, '/node_mgmt/api/installer/get_install_command/'),
 
-    createBulkInstall: async (
-      params: CreateBulkInstallParams
-    ): Promise<BulkInstallBatch> =>
-      await post(
-        '/node_mgmt/api/installer/controller/bulk_install/',
-        params
-      ),
+    createBulkInstall: bindPost<CreateBulkInstallParams, BulkInstallBatch>(
+      post,
+      '/node_mgmt/api/installer/controller/bulk_install/'
+    ),
 
     getBulkInstallProgress: async (
       batchId: number | string
