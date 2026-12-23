@@ -92,6 +92,8 @@ class NodeCollectionExitService:
             child_ids = {child.id for child in children}
             for child in children:
                 parent = child.collector_config
+                if parent.collector is None:
+                    continue
                 if parent.nodes.filter(id=target_node.id).exists() and not cls._parent_has_other_owners(parent, owner_ids):
                     continue
                 replacement = cls._parent_bound_to_node(target_node, parent.collector)

@@ -934,6 +934,8 @@ class CollectConfigUpdateService:
             instance = MonitorInstance.objects.filter(id=instance_id).first()
             node_ids = CollectConfigUpdateService._instance_node_ids(instance_id, instance)
             for row in matching_process_rows(instance, node_ids=node_ids):
+                if not row.collector_id:
+                    continue
                 plugin = CollectConfigUpdateService._plugin_for_collector(row.collector.name)
                 if plugin is not None and plugin.id not in present:
                     found[plugin.id] = plugin
@@ -1048,7 +1050,11 @@ class CollectConfigUpdateService:
         node_ids = CollectConfigUpdateService._instance_node_ids(instance_id, instance)
         base_template = CollectConfigUpdateService._single_base_template(plugin)
         for row in matching_process_rows(instance, collector_names, node_ids):
-            if row.collector.name not in collector_names or CollectConfig.objects.filter(id=row.id).exists():
+            if (
+                not row.collector_id
+                or row.collector.name not in collector_names
+                or CollectConfig.objects.filter(id=row.id).exists()
+            ):
                 continue
             template = base_template
             if template is None:
@@ -1071,7 +1077,7 @@ class CollectConfigUpdateService:
         for row in bases:
             if not content_tags_instance(row.config_template or "", instance_id):
                 continue
-            if row.collector.name not in collector_names:
+            if not row.collector_id or row.collector.name not in collector_names:
                 continue
             if CollectConfig.objects.filter(id=row.id).exists():
                 continue
