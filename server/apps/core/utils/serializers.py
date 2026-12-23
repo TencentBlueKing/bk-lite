@@ -191,8 +191,11 @@ class AuthSerializer(UsernameSerializer):
         return None
 
     def get_permissions(self, instance):
+        explicit = self.rule_map.get(instance.id)
+        if explicit is not None:
+            return list(explicit)
         if hasattr(instance, "team"):
             team_permissions = grant_team_permissions(self.auth_team, instance.team or [])
             if team_permissions:
                 return team_permissions
-        return self.rule_map.get(instance.id, ["View", "Operate"])
+        return ["View", "Operate"]

@@ -133,6 +133,48 @@ class TestPatchPermissionApiBoundaries:
             "Operate",
         ]
 
+    def test_target_list_keeps_named_operate_when_all_instances_are_view_only(self, api_client, authenticated_user, mocker):
+        from apps.patch_mgmt.models import PatchTarget
+
+        operable = PatchTarget.objects.create(name="operable", ip="10.0.0.21", team=[1])
+        view_only = PatchTarget.objects.create(name="view-only", ip="10.0.0.22", team=[1])
+        client = _permission_client(api_client, authenticated_user, {"patch_target-View"})
+        mocker.patch(
+            "apps.core.utils.viewset_utils.get_permission_rules",
+            return_value={
+                "team": [{"id": 1, "permission": ["View"]}],
+                "instance": [{"id": operable.id, "permission": ["View", "Operate"]}],
+            },
+        )
+
+        response = client.get(f"{_BASE}/api/patch_target/")
+
+        assert response.status_code == status.HTTP_200_OK
+        rows = {row["name"]: row["permission"] for row in response.json()["data"]}
+        assert rows[operable.name] == ["View", "Operate"]
+        assert rows[view_only.name] == ["View"]
+
+    def test_target_list_keeps_named_view_when_all_instances_are_operable(self, api_client, authenticated_user, mocker):
+        from apps.patch_mgmt.models import PatchTarget
+
+        view_only = PatchTarget.objects.create(name="named-view", ip="10.0.0.23", team=[1])
+        operable = PatchTarget.objects.create(name="team-operate", ip="10.0.0.24", team=[1])
+        client = _permission_client(api_client, authenticated_user, {"patch_target-View"})
+        mocker.patch(
+            "apps.core.utils.viewset_utils.get_permission_rules",
+            return_value={
+                "team": [{"id": 1, "permission": ["View", "Operate"]}],
+                "instance": [{"id": view_only.id, "permission": ["View"]}],
+            },
+        )
+
+        response = client.get(f"{_BASE}/api/patch_target/")
+
+        assert response.status_code == status.HTTP_200_OK
+        rows = {row["name"]: row["permission"] for row in response.json()["data"]}
+        assert rows[view_only.name] == ["View"]
+        assert rows[operable.name] == ["View", "Operate"]
+
     def test_target_update_requires_edit_operation_permission(self, api_client, authenticated_user, mocker):
         from apps.patch_mgmt.models import PatchTarget
 

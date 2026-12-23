@@ -21,15 +21,8 @@ class PatchPermissionSerializer(TeamSerializer):
         request = self.context.get("request")
         self._permission_teams: set[int] = set()
         self._instance_permissions: dict[int, set[str]] = {}
-        self._is_superuser = bool(
-            request and getattr(request.user, "is_superuser", False)
-        )
-        if (
-            not request
-            or self._is_superuser
-            or self.global_shared
-            or not self.permission_key
-        ):
+        self._is_superuser = bool(request and getattr(request.user, "is_superuser", False))
+        if not request or self._is_superuser or self.global_shared or not self.permission_key:
             return
 
         current_team = get_current_team(request, "0")
@@ -47,20 +40,13 @@ class PatchPermissionSerializer(TeamSerializer):
                 instance_id = int(item["id"])
             except (KeyError, TypeError, ValueError):
                 continue
-            self._instance_permissions.setdefault(instance_id, set()).update(
-                item.get("permission") or []
-            )
+            self._instance_permissions.setdefault(instance_id, set()).update(item.get("permission") or [])
 
     def get_permission(self, instance):
         if self._is_superuser or self.global_shared:
             return ["View", "Operate"]
-        instance_teams = {
-            int(team_id)
-            for team_id in (getattr(instance, "team", []) or [])
-            if str(team_id).isdigit()
-        }
-        team_permissions = grant_team_permissions(self._permission_teams, instance_teams)
-        if team_permissions:
-            return team_permissions
-        permissions = self._instance_permissions.get(instance.id, set())
-        return [name for name in ("View", "Operate") if name in permissions]
+        explicit = self._instance_permissions.get(instance.id)
+        if explicit is not None:
+            return [name for name in ("View", "Operate") if name in explicit]
+        instance_teams = {int(team_id) for team_id in (getattr(instance, "team", []) or []) if str(team_id).isdigit()}
+        return grant_team_permissions(self._permission_teams, instance_teams)
