@@ -48,7 +48,7 @@ export interface InstanceInfo {
   organizations?: (string | number)[];
   organization?: (string | number)[];
   instance_name?: string;
-  instance_id?: string;
+  instance_id?: React.Key;
   id?: React.Key;
   name?: string;
   keys?: React.Key[];
