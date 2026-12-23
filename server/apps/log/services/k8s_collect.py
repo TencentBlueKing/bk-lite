@@ -3,7 +3,6 @@ import re
 import uuid
 from datetime import timedelta
 
-import requests
 from django.db import transaction
 from django.utils import timezone
 
@@ -16,7 +15,7 @@ from apps.core.utils.k8s_daemonset_tolerations import (
     token_tolerations_kwargs,
 )
 from apps.core.utils.k8s_image_registry import build_kubectl_install_command, normalize_k8s_image_registry_prefix
-from apps.core.utils.webhook_tls import get_webhook_tls_verify
+from apps.core.utils.k8s_render import request_kubernetes_yaml
 from apps.log.models import CollectInstance, CollectInstanceOrganization, CollectType, K8sCollectSetting, K8sInstallToken
 from apps.log.services.search import SearchService
 from apps.rpc.node_mgmt import NodeMgmt
@@ -427,28 +426,7 @@ class K8sLogCollectService:
             payload.pop("tolerations", None)
             apply_tolerations_to_payload(payload, normalize_k8s_daemonset_tolerations(tolerations))
 
-        try:
-            response = requests.post(
-                api_url,
-                json=payload,
-                headers={"Content-Type": "application/json"},
-                timeout=cls.REQUEST_TIMEOUT,
-                verify=get_webhook_tls_verify(),
-            )
-            if response.status_code != 200:
-                raise BaseAppException(f"Infra API returned status {response.status_code}: {response.text}")
-
-            response_data = response.json()
-            yaml_content = response_data.get("yaml")
-            if not yaml_content:
-                raise BaseAppException("Invalid response from infra API: missing 'yaml' field")
-            return yaml_content
-        except requests.Timeout as error:
-            raise BaseAppException(f"Infra API request timeout: {error}")
-        except requests.RequestException as error:
-            raise BaseAppException(f"Infra API request failed: {error}")
-        except ValueError as error:
-            raise BaseAppException(f"Failed to parse response from infra API: {error}")
+        return request_kubernetes_yaml(api_url, payload, timeout=cls.REQUEST_TIMEOUT)
 
     @staticmethod
     def check_collect_status(instance_id: str) -> bool:

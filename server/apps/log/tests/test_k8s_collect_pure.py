@@ -158,10 +158,10 @@ def test_generate_install_command_missing_instance(mocker):
 
 def test_render_config_from_cloud_region_success(mocker):
     mocker.patch.object(K8s, "get_cloud_region_envconfig", return_value=dict(_FULL_ENV))
-    mocker.patch("apps.log.services.k8s_collect.get_webhook_tls_verify", return_value=True)
+    mocker.patch("apps.core.utils.k8s_render.get_webhook_tls_verify", return_value=True)
     resp = mocker.MagicMock(status_code=200)
     resp.json.return_value = {"yaml": "apiVersion: v1"}
-    post = mocker.patch("apps.log.services.k8s_collect.requests.post", return_value=resp)
+    post = mocker.patch("requests.post", return_value=resp)
     out = K8s.render_config_from_cloud_region("clusterA", "cr1")
     assert out == "apiVersion: v1"
     assert post.call_args.args[0] == "http://hook/infra/kubernetes"
@@ -170,10 +170,10 @@ def test_render_config_from_cloud_region_success(mocker):
 
 def test_render_config_forwards_custom_image_registry(mocker):
     mocker.patch.object(K8s, "get_cloud_region_envconfig", return_value=dict(_FULL_ENV))
-    mocker.patch("apps.log.services.k8s_collect.get_webhook_tls_verify", return_value=True)
+    mocker.patch("apps.core.utils.k8s_render.get_webhook_tls_verify", return_value=True)
     response = mocker.MagicMock(status_code=200)
     response.json.return_value = {"yaml": "apiVersion: v1"}
-    post = mocker.patch("apps.log.services.k8s_collect.requests.post", return_value=response)
+    post = mocker.patch("requests.post", return_value=response)
 
     K8s.render_config_from_cloud_region("clusterA", "cr1", "harbor.internal/bklite")
 
@@ -182,19 +182,19 @@ def test_render_config_forwards_custom_image_registry(mocker):
 
 def test_render_config_non_200_raises(mocker):
     mocker.patch.object(K8s, "get_cloud_region_envconfig", return_value=dict(_FULL_ENV))
-    mocker.patch("apps.log.services.k8s_collect.get_webhook_tls_verify", return_value=True)
+    mocker.patch("apps.core.utils.k8s_render.get_webhook_tls_verify", return_value=True)
     resp = mocker.MagicMock(status_code=500, text="err")
-    mocker.patch("apps.log.services.k8s_collect.requests.post", return_value=resp)
+    mocker.patch("requests.post", return_value=resp)
     with pytest.raises(BaseAppException, match="status 500"):
         K8s.render_config_from_cloud_region("c", "cr1")
 
 
 def test_render_config_missing_yaml_field(mocker):
     mocker.patch.object(K8s, "get_cloud_region_envconfig", return_value=dict(_FULL_ENV))
-    mocker.patch("apps.log.services.k8s_collect.get_webhook_tls_verify", return_value=True)
+    mocker.patch("apps.core.utils.k8s_render.get_webhook_tls_verify", return_value=True)
     resp = mocker.MagicMock(status_code=200)
     resp.json.return_value = {}
-    mocker.patch("apps.log.services.k8s_collect.requests.post", return_value=resp)
+    mocker.patch("requests.post", return_value=resp)
     with pytest.raises(BaseAppException, match="missing 'yaml' field"):
         K8s.render_config_from_cloud_region("c", "cr1")
 
@@ -203,9 +203,9 @@ def test_render_config_timeout(mocker):
     import requests as real_requests
 
     mocker.patch.object(K8s, "get_cloud_region_envconfig", return_value=dict(_FULL_ENV))
-    mocker.patch("apps.log.services.k8s_collect.get_webhook_tls_verify", return_value=True)
+    mocker.patch("apps.core.utils.k8s_render.get_webhook_tls_verify", return_value=True)
     mocker.patch(
-        "apps.log.services.k8s_collect.requests.post",
+        "requests.post",
         side_effect=real_requests.Timeout("slow"),
     )
     with pytest.raises(BaseAppException, match="timeout"):
@@ -216,9 +216,9 @@ def test_render_config_request_exception(mocker):
     import requests as real_requests
 
     mocker.patch.object(K8s, "get_cloud_region_envconfig", return_value=dict(_FULL_ENV))
-    mocker.patch("apps.log.services.k8s_collect.get_webhook_tls_verify", return_value=True)
+    mocker.patch("apps.core.utils.k8s_render.get_webhook_tls_verify", return_value=True)
     mocker.patch(
-        "apps.log.services.k8s_collect.requests.post",
+        "requests.post",
         side_effect=real_requests.RequestException("boom"),
     )
     with pytest.raises(BaseAppException, match="request failed"):

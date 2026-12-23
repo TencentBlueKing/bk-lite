@@ -1,6 +1,5 @@
 import uuid
 
-import requests
 from django.core.cache import cache
 
 from apps.core.exceptions.base_app_exception import BaseAppException
@@ -12,7 +11,7 @@ from apps.core.utils.k8s_daemonset_tolerations import (
     normalize_k8s_daemonset_tolerations,
 )
 from apps.core.utils.k8s_image_registry import normalize_k8s_image_registry_prefix
-from apps.core.utils.webhook_tls import get_webhook_tls_verify
+from apps.core.utils.k8s_render import request_kubernetes_yaml
 from apps.monitor.constants.infra import InfraConstants
 from apps.rpc.node_mgmt import NodeMgmt
 
@@ -196,34 +195,7 @@ class InfraService:
             raise BaseAppException("Webhook API URL is required")
 
         try:
-            # 使用 requests 调用外部 API
-            response = requests.post(
-                api_url,
-                json=params,
-                headers={"Content-Type": "application/json"},
-                timeout=InfraConstants.REQUEST_TIMEOUT,
-                verify=get_webhook_tls_verify(),
-            )
-
-            # 检查响应状态
-            if response.status_code != 200:
-                raise BaseAppException(f"Infra API returned status {response.status_code}: {response.text}")
-
-            # 解析响应（假设返回的是 {"yaml": "..."} 格式）
-            response_data = response.json()
-            yaml_content = response_data.get("yaml")
-
-            if not yaml_content:
-                raise BaseAppException("Invalid response from infra API: missing 'yaml' field")
-
-            return yaml_content
-
-        except requests.Timeout as e:
-            raise BaseAppException(f"Infra API request timeout: {str(e)}")
-        except requests.RequestException as e:
-            raise BaseAppException(f"Infra API request failed: {str(e)}")
-        except ValueError as e:
-            raise BaseAppException(f"Failed to parse response from infra API: {str(e)}")
+            return request_kubernetes_yaml(api_url, params, timeout=InfraConstants.REQUEST_TIMEOUT)
         except BaseAppException:
             raise
         except Exception as e:
