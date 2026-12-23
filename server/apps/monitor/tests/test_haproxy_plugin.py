@@ -11,22 +11,32 @@ import json
 from pathlib import Path
 
 import pytest
-import yaml
 
 from apps.core.utils.loader import LanguageLoader
 
 SERVER_ROOT = Path(__file__).resolve().parents[3]
-PLUGIN_DIR = (
-    SERVER_ROOT
-    / "apps" / "monitor" / "support-files" / "plugins"
-    / "Telegraf" / "middleware" / "haproxy"
-)
+PLUGIN_DIR = SERVER_ROOT / "apps" / "monitor" / "support-files" / "plugins" / "Telegraf" / "middleware" / "haproxy"
 LANGUAGE_DIR = SERVER_ROOT / "apps" / "monitor" / "language"
 
 # Units supported by the product unit system (apps/monitor/utils/unit_converter.py).
 SUPPORTED_UNITS = {
-    "byteps", "bytes", "counts", "cps", "d", "gibibytes", "h", "kibibytes",
-    "kibyteps", "m", "mebibytes", "ms", "none", "ns", "pebibytes", "percent", "s",
+    "byteps",
+    "bytes",
+    "counts",
+    "cps",
+    "d",
+    "gibibytes",
+    "h",
+    "kibibytes",
+    "kibyteps",
+    "m",
+    "mebibytes",
+    "ms",
+    "none",
+    "ns",
+    "pebibytes",
+    "percent",
+    "s",
 }
 EXPECTED_DIMENSIONS = {"pxname", "svname"}
 
@@ -43,10 +53,7 @@ def policy():
 
 @pytest.fixture(scope="module")
 def languages():
-    return {
-        lang: LanguageLoader("monitor", lang).translations
-        for lang in ("zh-Hans", "en")
-    }
+    return {lang: LanguageLoader("monitor", lang).translations for lang in ("zh-Hans", "en")}
 
 
 @pytest.mark.unit
@@ -57,11 +64,7 @@ def test_all_metric_units_are_supported(metrics):
 
 @pytest.mark.unit
 def test_metrics_carry_pxname_and_svname_dimensions(metrics):
-    missing = [
-        m["name"]
-        for m in metrics["metrics"]
-        if {d["name"] for d in m.get("dimensions", [])} != EXPECTED_DIMENSIONS
-    ]
+    missing = [m["name"] for m in metrics["metrics"] if {d["name"] for d in m.get("dimensions", [])} != EXPECTED_DIMENSIONS]
     assert missing == [], f"metrics missing pxname/svname dimensions: {missing}"
 
 
@@ -102,5 +105,10 @@ def test_plugin_and_object_have_bilingual_translation(languages):
 @pytest.mark.unit
 def test_policy_templates_reference_existing_metrics(metrics, policy):
     known = {m["name"] for m in metrics["metrics"]}
-    bad = [t["metric_name"] for t in policy["templates"] if t["metric_name"] not in known]
+    used = [
+        name
+        for t in policy["templates"]
+        for name in ([t["metric_name"]] if "metric_name" in t else [q["metric_name"] for q in t["query_condition"]["queries"]])
+    ]
+    bad = [name for name in used if name not in known]
     assert bad == [], f"policy references unknown metrics: {bad}"

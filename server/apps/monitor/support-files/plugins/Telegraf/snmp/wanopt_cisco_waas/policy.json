@@ -140,7 +140,7 @@
       "alert_name": "WAN优化${resource_name} 活动优化连接为 0，当前 ${value}",
       "description": "监控 Cisco WAAS / WAVE 设备当前正在优化的 TCP 连接数。在业务应在加速时值为 0，提示加速可能已停止。",
       "metric_name": "tfo_active_opt_conn",
-      "algorithm": "last_over_time",
+      "algorithm": "max_over_time",
       "threshold": [
         {
           "level": "warning",
@@ -148,7 +148,11 @@
           "method": "="
         }
       ],
-      "group_algorithm": "min"
+      "group_algorithm": "min",
+      "period": {
+        "type": "min",
+        "value": 30
+      }
     },
     {
       "name": "Cisco WAAS存在严重告警",

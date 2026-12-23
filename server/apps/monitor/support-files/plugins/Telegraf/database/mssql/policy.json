@@ -7,7 +7,7 @@
       "alert_name": "MSSQL 实例 ${resource_name} 进程 CPU 过高，当前 ${value}",
       "description": "监控 SQL Server 进程 CPU 使用率，持续过高会导致查询变慢并挤占其他负载。需检查高消耗语句、并行度和主机计算资源。",
       "metric_name": "sqlserver_cpu_sqlserver_process_cpu_avg",
-      "algorithm": "max_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -25,64 +25,42 @@
           "method": ">="
         }
       ],
-      "group_algorithm": "max"
-    },
-    {
-      "name": "用户连接数过高",
-      "alert_name": "MSSQL 实例 ${resource_name} 用户连接数过高，当前 ${value}",
-      "description": "监控当前用户连接数，持续过高可能导致资源争用甚至无法建立新会话。默认阈值为通用起步值，需按实例容量调整，并检查连接池、空闲会话和并发负载。",
-      "metric_name": "sqlserver_user_connections_rate",
-      "algorithm": "max_over_time",
-      "threshold": [
-        {
-          "level": "critical",
-          "value": 800,
-          "method": ">="
-        },
-        {
-          "level": "error",
-          "value": 500,
-          "method": ">="
-        },
-        {
-          "level": "warning",
-          "value": 200,
-          "method": ">="
-        }
-      ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "缓冲池命中率低",
       "alert_name": "MSSQL 实例 ${resource_name} 缓冲池命中率下降，当前 ${value}",
       "description": "监控缓冲池命中率，过低表示大量请求需要物理读，查询会明显变慢。需检查内存容量、热点数据和扫描范围过大的语句。",
       "metric_name": "sqlserver_buffer_cache_hit_ratio",
-      "algorithm": "min_over_time",
+      "algorithm": "max_over_time",
       "threshold": [
         {
-          "level": "critical",
-          "value": 90,
-          "method": "<="
-        },
-        {
           "level": "error",
-          "value": 95,
-          "method": "<="
+          "value": 50,
+          "method": "<"
         },
         {
           "level": "warning",
-          "value": 98,
-          "method": "<="
+          "value": 80,
+          "method": "<"
         }
       ],
-      "group_algorithm": "min"
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "死锁速率过高",
       "alert_name": "MSSQL 实例 ${resource_name} 死锁增多，当前 ${value}",
       "description": "监控死锁发生速率，持续出现会导致事务回滚和业务重试增加。需检查事务访问顺序、隔离级别和索引设计。",
       "metric_name": "sqlserver_deadlocks_rate",
-      "algorithm": "max_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -100,7 +78,11 @@
           "method": ">="
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "卷剩余空间不足",
@@ -132,7 +114,7 @@
       "alert_name": "MSSQL 实例 ${resource_name} 阻塞进程过多，当前 ${value}",
       "description": "监控当前被阻塞的进程数，持续阻塞会拖慢业务请求并放大锁等待。需定位阻塞会话、长事务和锁竞争。",
       "metric_name": "sqlserver_processes_blocked",
-      "algorithm": "max_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -150,7 +132,11 @@
           "method": ">="
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "页寿命过短",
@@ -160,23 +146,13 @@
       "algorithm": "max_over_time",
       "period": {
         "type": "min",
-        "value": 10
+        "value": 15
       },
       "threshold": [
         {
-          "level": "critical",
-          "value": 300,
-          "method": "<="
-        },
-        {
           "level": "error",
-          "value": 900,
-          "method": "<="
-        },
-        {
-          "level": "warning",
-          "value": 1800,
-          "method": "<="
+          "value": 300,
+          "method": "<"
         }
       ],
       "group_algorithm": "min"
@@ -186,7 +162,7 @@
       "alert_name": "MSSQL 实例 ${resource_name} 数据库读延迟过高，当前 ${value}",
       "description": "监控数据库文件读取延迟，持续过高会拉长查询响应时间。需检查存储性能、磁盘队列和物理读压力。",
       "metric_name": "sqlserver_database_io_read_latency_ms",
-      "algorithm": "max_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -204,7 +180,35 @@
           "method": ">="
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
+    },
+    {
+      "name": "内存授权等待",
+      "alert_name": "SQL Server 实例 ${resource_name} 有查询在等待内存，当前 ${value}",
+      "description": "等待内存授权的查询数。持续大于 0 说明内存不足，查询被卡住。",
+      "metric_name": "sqlserver_memory_grants_pending",
+      "algorithm": "min_over_time",
+      "threshold": [
+        {
+          "level": "error",
+          "value": 5,
+          "method": ">="
+        },
+        {
+          "level": "warning",
+          "value": 1,
+          "method": ">="
+        }
+      ],
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     }
   ]
 }

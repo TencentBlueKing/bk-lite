@@ -68,7 +68,7 @@
       "algorithm": "last_over_time",
       "threshold": [
         {
-          "level": "warning",
+          "level": "critical",
           "value": 2,
           "method": "="
         }
@@ -83,7 +83,7 @@
       "algorithm": "last_over_time",
       "threshold": [
         {
-          "level": "warning",
+          "level": "critical",
           "value": 2,
           "method": "="
         }
@@ -95,7 +95,7 @@
       "alert_name": "交换机${resource_name} 槽位 ${metric__slot} 温度过高，当前 ${value}",
       "description": "监控 3Com 交换机各槽位温度读数，当温度超过安全阈值时触发告警，提示可能存在风扇故障、散热不良或环境过热。",
       "metric_name": "device_temperature_celsius",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -113,7 +113,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     }
   ]
 }

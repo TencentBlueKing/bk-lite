@@ -7,100 +7,120 @@
       "alert_name": "Redis 实例 ${resource_name} 内存碎片化，当前 ${value}",
       "description": "检测内存碎片比率，过高会导致内存浪费和性能下降。需重启实例或启用内存碎片整理。",
       "metric_name": "redis_mem_fragmentation_ratio",
-      "algorithm": "max_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
-          "level": "critical",
-          "value": 2.0,
+          "level": "error",
+          "value": 2,
           "method": ">="
         },
         {
-          "level": "error",
+          "level": "warning",
           "value": 1.5,
           "method": ">="
-        },
-        {
-          "level": "warning",
-          "value": 1.2,
-          "method": ">="
         }
       ],
-      "group_algorithm": "max"
-    },
-    {
-      "name": "操作吞吐突增",
-      "alert_name": "Redis 实例 ${resource_name} 请求过载，当前 ${value}",
-      "description": "监控每秒操作数，异常增长可能导致CPU饱和。需检查热点key或考虑分片。",
-      "metric_name": "redis_instantaneous_ops_per_sec",
-      "algorithm": "max_over_time",
-      "threshold": [
-        {
-          "level": "critical",
-          "value": 50000,
-          "method": ">="
-        },
-        {
-          "level": "error",
-          "value": 30000,
-          "method": ">="
-        },
-        {
-          "level": "warning",
-          "value": 10000,
-          "method": ">="
-        }
-      ],
-      "group_algorithm": "max"
-    },
-    {
-      "name": "缓存命中率低",
-      "alert_name": "Redis 实例 ${resource_name} 缓存失效，当前 ${value}",
-      "description": "检测key查找未命中次数，高未命中率导致后端压力。需优化缓存策略或预热数据。",
-      "metric_name": "redis_keyspace_misses_rate",
-      "algorithm": "max_over_time",
-      "threshold": [
-        {
-          "level": "critical",
-          "value": 1000,
-          "method": ">="
-        },
-        {
-          "level": "error",
-          "value": 500,
-          "method": ">="
-        },
-        {
-          "level": "warning",
-          "value": 100,
-          "method": ">="
-        }
-      ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 15
+      }
     },
     {
       "name": "数据逐出告警",
       "alert_name": "Redis 实例 ${resource_name} 数据被逐出，当前 ${value}",
       "description": "监控因内存不足被逐出的key数量，突增表明内存压力。需扩容或设置合理淘汰策略。",
       "metric_name": "redis_evicted_keys_rate",
-      "algorithm": "max_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
-        {
-          "level": "critical",
-          "value": 100,
-          "method": ">="
-        },
-        {
-          "level": "error",
-          "value": 50,
-          "method": ">="
-        },
         {
           "level": "warning",
           "value": 10,
           "method": ">="
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
+    },
+    {
+      "name": "内存使用率过高",
+      "alert_name": "Redis 实例 ${resource_name} 内存使用率过高，当前 ${value}",
+      "description": "已用内存占 maxmemory 的比例。达到上限后会逐出数据或拒绝写入。未设置 maxmemory 的实例不告警。",
+      "query_condition": {
+        "type": "formula",
+        "result_name": "内存使用率",
+        "expression": "A / B * 100",
+        "queries": [
+          {
+            "ref": "A",
+            "metric_name": "redis_used_memory",
+            "filter": [],
+            "group_algorithm": "max",
+            "group_by": [
+              "instance_id"
+            ]
+          },
+          {
+            "ref": "B",
+            "metric_name": "redis_maxmemory",
+            "filter": [],
+            "group_algorithm": "max",
+            "group_by": [
+              "instance_id"
+            ]
+          }
+        ]
+      },
+      "algorithm": "min_over_time",
+      "threshold": [
+        {
+          "level": "critical",
+          "value": 95,
+          "method": ">="
+        },
+        {
+          "level": "error",
+          "value": 90,
+          "method": ">="
+        },
+        {
+          "level": "warning",
+          "value": 80,
+          "method": ">="
+        }
+      ],
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id"
+      ],
+      "metric_unit": "percent",
+      "calculation_unit": "percent",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
+    },
+    {
+      "name": "拒绝连接",
+      "alert_name": "Redis 实例 ${resource_name} 正在拒绝连接，当前 ${value}",
+      "description": "连接数达到 maxclients 后，新连接会被直接拒绝。",
+      "metric_name": "redis_rejected_connections_rate",
+      "algorithm": "last_over_time",
+      "threshold": [
+        {
+          "level": "error",
+          "value": 0,
+          "method": ">"
+        }
+      ],
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     }
   ]
 }

@@ -19,54 +19,57 @@
       "key": "服务存活状态"
     },
     {
-      "name": "请求速率突增",
-      "alert_name": "Apache实例 ${resource_name} 请求过载，当前 ${value}",
-      "description": "检测每秒请求数，异常增长可能表明CC攻击或流量激增。需启用限流模块。",
-      "metric_name": "apache_ReqPerSec",
-      "algorithm": "max_over_time",
+      "name": "工作进程使用率过高",
+      "alert_name": "Apache 实例 ${resource_name} 工作进程使用率过高，当前 ${value}",
+      "description": "忙碌进程占全部工作进程的比例。持续过高时新请求会排队，需检查慢请求或调大工作进程上限。",
+      "query_condition": {
+        "type": "formula",
+        "result_name": "工作进程使用率",
+        "expression": "A / (A + B) * 100",
+        "queries": [
+          {
+            "ref": "A",
+            "metric_name": "apache_BusyWorkers",
+            "filter": [],
+            "group_algorithm": "max",
+            "group_by": [
+              "instance_id"
+            ]
+          },
+          {
+            "ref": "B",
+            "metric_name": "apache_IdleWorkers",
+            "filter": [],
+            "group_algorithm": "max",
+            "group_by": [
+              "instance_id"
+            ]
+          }
+        ]
+      },
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
-          "value": 1000,
-          "method": ">="
-        },
-        {
-          "level": "error",
-          "value": 500,
+          "value": 95,
           "method": ">="
         },
         {
           "level": "warning",
-          "value": 200,
-          "method": ">="
-        }
-      ],
-      "group_algorithm": "max"
-    },
-    {
-      "name": "CPU负载过高",
-      "alert_name": "Apache实例 ${resource_name} CPU过载，当前 ${value}",
-      "description": "监控工作进程CPU使用率，持续高负载会导致性能下降。需优化代码或扩容。",
-      "metric_name": "apache_CPULoad",
-      "algorithm": "avg_over_time",
-      "threshold": [
-        {
-          "level": "critical",
-          "value": 90,
-          "method": ">="
-        },
-        {
-          "level": "error",
           "value": 80,
           "method": ">="
-        },
-        {
-          "level": "warning",
-          "value": 70,
-          "method": ">="
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id"
+      ],
+      "metric_unit": "percent",
+      "calculation_unit": "percent",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     }
   ]
 }

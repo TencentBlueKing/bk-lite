@@ -95,7 +95,11 @@
             "method": ">"
           }
         ],
-        "group_algorithm": "avg"
+        "group_algorithm": "avg",
+        "group_by": [
+          "instance_id",
+          "resource_id"
+        ]
       },
       {
         "name": "Aruba Instant AP（子对象）CPU使用率过高",
@@ -124,7 +128,11 @@
         "period": {
           "type": "min",
           "value": 5
-        }
+        },
+        "group_by": [
+          "instance_id",
+          "resource_id"
+        ]
       },
       {
         "name": "Aruba Instant AP（子对象）内存使用率过高",
@@ -153,7 +161,11 @@
         "period": {
           "type": "min",
           "value": 5
-        }
+        },
+        "group_by": [
+          "instance_id",
+          "resource_id"
+        ]
       }
     ]
   }

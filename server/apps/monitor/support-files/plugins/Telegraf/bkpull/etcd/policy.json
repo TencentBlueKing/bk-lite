@@ -26,12 +26,12 @@
       "threshold": [
         {
           "level": "critical",
-          "value": 0.1,
+          "value": 0.03,
           "method": ">="
         },
         {
           "level": "warning",
-          "value": 0.03,
+          "value": 0.01,
           "method": ">="
         }
       ],
@@ -78,21 +78,6 @@
       "group_algorithm": "avg"
     },
     {
-      "name": "Etcd Backend 急需整理",
-      "alert_name": "Etcd ${resource_name} Backend 急需整理",
-      "description": "当 backend 已分配空间达到紧急阈值时触发，提示尽快执行 compact 或 defrag，避免配额耗尽。",
-      "metric_name": "etcd_backend_urgent_defrag",
-      "algorithm": "last_over_time",
-      "threshold": [
-        {
-          "level": "critical",
-          "value": 1,
-          "method": "="
-        }
-      ],
-      "group_algorithm": "avg"
-    },
-    {
       "name": "Etcd Backend 碎片率过高",
       "alert_name": "Etcd ${resource_name} Backend 碎片率过高，当前 ${value}",
       "description": "监控 backend 分配大小与实际使用大小的差异，碎片率过高会浪费存储并放大 defrag 需求。",
@@ -100,13 +85,13 @@
       "algorithm": "last_over_time",
       "threshold": [
         {
-          "level": "critical",
-          "value": 50,
+          "level": "error",
+          "value": 70,
           "method": ">="
         },
         {
           "level": "warning",
-          "value": 30,
+          "value": 50,
           "method": ">="
         }
       ],

@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "虚拟机 Tools 状态异常",
-      "alert_name": "虚拟机${instance_id} VMware Tools 状态异常",
+      "alert_name": "虚拟机${resource_name} VMware Tools 状态异常",
       "description": "采集 guest.toolsStatus：0 toolsOk，1 toolsOld，2 toolsNotInstalled，3 toolsNotRunning。默认对 >= 1 告警。只告警过时时把比较符改成等于 1。",
       "metric_name": "tools_status_gauge",
       "algorithm": "last_over_time",
@@ -15,12 +15,16 @@
           "method": ">="
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "ESXi 宿主机重启",
       "object": "ESXI",
-      "alert_name": "ESXi宿主机${instance_id}发生重启，当前 ${value}",
+      "alert_name": "ESXi宿主机${resource_name}发生重启，当前 ${value}",
       "description": "boot_time 为 Unix 秒。值只有重启才跳。changes(...) >= 1 表示比上次采样更新。第一周期没有前值，不会告警。不要对 uptime_seconds 配 changes。",
       "metric_name": "boot_time_gauge",
       "algorithm": "changes",
@@ -31,11 +35,15 @@
           "method": ">="
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "虚拟机快照占用过大",
-      "alert_name": "虚拟机${instance_id}快照占用过大，当前 ${value}",
+      "alert_name": "虚拟机${resource_name}快照占用过大，当前 ${value}",
       "description": "快照增量盘 + 数据文件 + 内存文件去重后的字节数。默认大于 2GB 告警。",
       "metric_name": "snapshot_storage_bytes_gauge",
       "algorithm": "last_over_time",
@@ -46,11 +54,15 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "虚拟机快照过旧",
-      "alert_name": "虚拟机${instance_id}快照过旧，当前 ${value}",
+      "alert_name": "虚拟机${resource_name}快照过旧，当前 ${value}",
       "description": "现在减去最老快照 createTime 的秒数。默认大于 30 天告警。",
       "metric_name": "oldest_snapshot_age_seconds_gauge",
       "algorithm": "last_over_time",
@@ -61,11 +73,15 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     },
     {
       "name": "虚拟机快照数量过多",
-      "alert_name": "虚拟机${instance_id}快照数量过多，当前 ${value}",
+      "alert_name": "虚拟机${resource_name}快照数量过多，当前 ${value}",
       "description": "快照树张数。默认大于 2 张告警。",
       "metric_name": "snapshot_count_gauge",
       "algorithm": "last_over_time",
@@ -76,7 +92,185 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
+    },
+    {
+      "name": "ESXi CPU 使用率过高",
+      "alert_name": "ESXi宿主机${resource_name} CPU 使用率过高，当前 ${value}",
+      "description": "宿主机 CPU 持续偏高，其上虚拟机会争抢计算资源。",
+      "metric_name": "cpu_usage_average_gauge",
+      "algorithm": "min_over_time",
+      "threshold": [
+        {
+          "level": "critical",
+          "value": 90,
+          "method": ">="
+        },
+        {
+          "level": "warning",
+          "value": 80,
+          "method": ">="
+        }
+      ],
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 15
+      },
+      "object": "ESXI",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
+    },
+    {
+      "name": "ESXi 内存使用率过高",
+      "alert_name": "ESXi宿主机${resource_name} 内存使用率过高，当前 ${value}",
+      "description": "宿主机内存持续偏高，可能触发内存回收或交换，虚拟机会变慢。",
+      "metric_name": "mem_usage_average_gauge",
+      "algorithm": "min_over_time",
+      "threshold": [
+        {
+          "level": "critical",
+          "value": 95,
+          "method": ">="
+        },
+        {
+          "level": "warning",
+          "value": 90,
+          "method": ">="
+        }
+      ],
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 15
+      },
+      "object": "ESXI",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
+    },
+    {
+      "name": "数据存储读延迟过高",
+      "alert_name": "数据存储${resource_name} 读延迟过高，当前 ${value}",
+      "description": "数据存储读延迟持续偏高，其上虚拟机的磁盘操作会变慢。",
+      "metric_name": "datastore_io_read_latency_gauge",
+      "algorithm": "min_over_time",
+      "threshold": [
+        {
+          "level": "error",
+          "value": 50,
+          "method": ">="
+        },
+        {
+          "level": "warning",
+          "value": 20,
+          "method": ">="
+        }
+      ],
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 15
+      },
+      "object": "DataStorage",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
+    },
+    {
+      "name": "数据存储写延迟过高",
+      "alert_name": "数据存储${resource_name} 写延迟过高，当前 ${value}",
+      "description": "数据存储写延迟持续偏高，其上虚拟机的磁盘操作会变慢。",
+      "metric_name": "datastore_io_write_latency_gauge",
+      "algorithm": "min_over_time",
+      "threshold": [
+        {
+          "level": "error",
+          "value": 50,
+          "method": ">="
+        },
+        {
+          "level": "warning",
+          "value": 20,
+          "method": ">="
+        }
+      ],
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 15
+      },
+      "object": "DataStorage",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
+    },
+    {
+      "name": "数据存储使用率过高",
+      "alert_name": "数据存储${resource_name} 使用率过高，当前 ${value}",
+      "description": "数据存储写满后，其上虚拟机会暂停或无法写入。",
+      "metric_name": "disk_used_average_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [
+        {
+          "level": "critical",
+          "value": 95,
+          "method": ">="
+        },
+        {
+          "level": "error",
+          "value": 90,
+          "method": ">="
+        },
+        {
+          "level": "warning",
+          "value": 80,
+          "method": ">="
+        }
+      ],
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 15
+      },
+      "object": "DataStorage",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
+    },
+    {
+      "name": "数据存储断开",
+      "alert_name": "数据存储${resource_name} 已断开",
+      "description": "数据存储不可访问，其上虚拟机会失去磁盘。",
+      "metric_name": "store_accessible_gauge",
+      "algorithm": "last_over_time",
+      "threshold": [
+        {
+          "level": "critical",
+          "value": 0,
+          "method": "="
+        }
+      ],
+      "group_algorithm": "min",
+      "period": {
+        "type": "min",
+        "value": 15
+      },
+      "object": "DataStorage",
+      "group_by": [
+        "instance_id",
+        "resource_id"
+      ]
     }
   ]
 }
