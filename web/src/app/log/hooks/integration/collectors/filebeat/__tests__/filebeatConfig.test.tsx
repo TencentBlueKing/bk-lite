@@ -72,6 +72,34 @@ describe('Filebeat 配置表单', () => {
     }
   });
 
+  it.each(cases)('保留每种采集器三种模式的参数和对象隔离 %#', (useConfig) => {
+    const { result } = renderHook(useConfig);
+    const auto = result.current.getConfig({ mode: 'auto' });
+    const edit = result.current.getConfig({ mode: 'edit' });
+    const manual = result.current.getConfig({ mode: 'manual' });
+    const source = [{ instance_id: 'one', node_ids: 'node', meta: { label: 'first' } }];
+    const child = { instance_id: 'child', env_config: { KEEP: 'yes' } };
+    const autoParams = auto.getParams(auto.defaultForm, { dataSource: source });
+    const editParams = edit.getParams(auto.defaultForm, { child });
+
+    expect(autoParams).toMatchObject({
+      collector: auto.collector,
+      collect_type: auto.collect_type,
+      instances: [{ instance_id: 'one', node_ids: ['node'], meta: { label: 'first' } }]
+    });
+    expect(autoParams.configs).toEqual([editParams.child.content]);
+    expect(autoParams.instances[0]).not.toBe(source[0]);
+    source[0].meta.label = 'changed';
+    expect(autoParams.instances[0]).toMatchObject({ meta: { label: 'first' } });
+    expect(editParams.child).toMatchObject({ instance_id: 'child', env_config: { KEEP: 'yes' } });
+    expect(editParams.child).not.toBe(child);
+    expect(manual.defaultForm).toEqual({});
+    expect(manual.getParams({ instance_name: 'name', instance_id: 'id', other: 1 })).toEqual({
+      instance_name: 'name', instance_id: 'id'
+    });
+    expect(manual.getConfigText()).toBe('--');
+  });
+
   it('保留 Redis 自动密码归一化和编辑态原值', () => {
     const { result } = renderHook(useRedisFilebeatConfig);
     const auto = result.current.getConfig({ mode: 'auto' });

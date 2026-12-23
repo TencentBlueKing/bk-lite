@@ -4,6 +4,7 @@ import type { TableDataItem } from '@/app/log/types';
 import type { IntegrationLogInstance } from '@/app/log/types/integration';
 import { useTranslation } from '@/utils/i18n';
 import { filebeatFormSections, type FilebeatSection, type FormOptions } from './filebeatFormSections';
+import { getAutoParams, getEditParams, getManualConfig } from '../config';
 
 interface Definition {
   collectType: LogCollectType;
@@ -52,15 +53,8 @@ export function createFlatFilebeatConfig(definition: Definition) {
               }
             ])),
             columns: [],
-            getParams: (row: IntegrationLogInstance, config: TableDataItem) => ({
-              collector: pluginConfig.collector,
-              collect_type: pluginConfig.collect_type,
-              configs: [flatten(row, true)],
-              instances: cloneDeep(config.dataSource || []).map((item: TableDataItem) => ({
-                ...item,
-                node_ids: [item.node_ids].flat()
-              }))
-            })
+            getParams: (row: IntegrationLogInstance, config: TableDataItem) =>
+              getAutoParams(pluginConfig, flatten(row, true), config)
           },
           edit: {
             getFormItems: () => getCommonFormItems({
@@ -83,19 +77,10 @@ export function createFlatFilebeatConfig(definition: Definition) {
               });
               return form;
             },
-            getParams: (formData: TableDataItem, configForm: TableDataItem) => ({
-              child: { ...cloneDeep(configForm?.child || {}), content: flatten(formData, false) }
-            })
+            getParams: (formData: TableDataItem, configForm: TableDataItem) =>
+              getEditParams(formData, configForm, (form) => flatten(form, false))
           },
-          manual: {
-            defaultForm: {},
-            formItems: getCommonFormItems(),
-            getParams: (row: TableDataItem) => ({
-              instance_name: row.instance_name,
-              instance_id: row.instance_id
-            }),
-            getConfigText: () => '--'
-          }
+          manual: getManualConfig(getCommonFormItems())
         };
         return { ...pluginConfig, ...configs[extra.mode] };
       }
