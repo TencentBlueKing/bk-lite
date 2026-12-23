@@ -1,3 +1,4 @@
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import CustomTable from "@/components/custom-table"
 import ExecutionStatusBadge from "@/components/execution-status-badge"
 import { ColumnItem } from "@/types";
@@ -36,23 +37,15 @@ const TrainTaskHistory = ({
   const { t } = useTranslation();
   const { convertToLocalizedTime } = useLocalizedTime();
   const columns: ColumnItem[] = [
+    tableColumn('run_name', t(`common.name`)),
     {
-      title: t(`common.name`),
-      dataIndex: 'run_name',
-      key: 'run_name'
-    },
-    {
-      title: t(`mlops-common.createdAt`),
-      dataIndex: 'start_time',
-      key: 'start_time',
+      ...tableColumn('start_time', t(`mlops-common.createdAt`)),
       render: (_, record) => {
         return (<p>{convertToLocalizedTime(record.start_time, 'YYYY-MM-DD HH:mm:ss')}</p>)
       }
     },
     {
-      title: t(`traintask.executionTime`),
-      dataIndex: 'duration_minutes',
-      key: 'duration_minutes',
+      ...tableColumn('duration_minutes', t(`traintask.executionTime`)),
       render: (_, record) => {
         const duration = record?.duration_minutes || 0;
         return (
@@ -77,9 +70,7 @@ const TrainTaskHistory = ({
       }
     },
     {
-      title: t(`common.actions`),
-      dataIndex: 'action',
-      key: 'action',
+      ...tableColumn('action', t(`common.actions`)),
       render: (_, record) => (
         <>
           <PermissionWrapper requiredPermissions={['View']}>

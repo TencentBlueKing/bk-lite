@@ -1,4 +1,5 @@
 'use client';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import './register-metric-pilot';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import { EditOutlined, DeleteOutlined, LockOutlined, QuestionCircleOutlined } from '@ant-design/icons';
@@ -1231,10 +1232,7 @@ const Configure = () => {
         );
       }
     },
-    {
-      title: t('monitor.integrations.dataType'),
-      dataIndex: 'data_type',
-      key: 'data_type',
+    tableColumn('data_type', t('monitor.integrations.dataType'), {
       width: 120,
       onCell: (record: MetricItem) => ({
         className: dirtyCellClass(record, 'data_type')
@@ -1289,7 +1287,7 @@ const Configure = () => {
           </InlineFieldWrap>
         );
       }
-    },
+    }),
     {
       title: t('common.unit'),
       dataIndex: 'unit',
@@ -1351,10 +1349,7 @@ const Configure = () => {
         );
       }
     },
-    {
-      title: t('common.descripition'),
-      dataIndex: 'display_description',
-      key: 'display_description',
+    tableColumn('display_description', t('common.descripition'), {
       width: batchEditing ? 240 : 180,
       minWidth: batchEditing ? 240 : undefined,
       onCell: (record: MetricItem) => ({
@@ -1366,7 +1361,7 @@ const Configure = () => {
         }
         return renderTextField(Number(record.id), 'description');
       }
-    },
+    }),
     {
       title: t('common.action'),
       key: 'action',

@@ -1,3 +1,4 @@
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import React, { useMemo } from 'react';
 import { Table } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -56,10 +57,7 @@ const DockerErrorTable: React.FC<DockerErrorTableProps> = ({
   }, [rawData, config]);
 
   const columns: ColumnsType<ErrorRow> = [
-    {
-      title: t('log.analysis.docker.containerName'),
-      dataIndex: 'container_name',
-      key: 'container_name',
+    recordColumn('container_name', t('log.analysis.docker.containerName'), {
       width: 180,
       ellipsis: true,
       render: (text: string) => (
@@ -67,21 +65,15 @@ const DockerErrorTable: React.FC<DockerErrorTableProps> = ({
           {text}
         </span>
       )
-    },
-    {
-      title: t('log.analysis.docker.image'),
-      dataIndex: 'image',
-      key: 'image',
+    }),
+    recordColumn('image', t('log.analysis.docker.image'), {
       width: 200,
       ellipsis: true,
       render: (text: string) => (
         <span style={{ color: colors.textSecondary }}>{text}</span>
       )
-    },
-    {
-      title: t('log.analysis.docker.errorCount'),
-      dataIndex: 'errcount',
-      key: 'errcount',
+    }),
+    recordColumn('errcount', t('log.analysis.docker.errorCount'), {
       width: 160,
       sorter: (a: ErrorRow, b: ErrorRow) => a.errcount - b.errcount,
       defaultSortOrder: 'descend',
@@ -101,11 +93,8 @@ const DockerErrorTable: React.FC<DockerErrorTableProps> = ({
           </span>
         </div>
       )
-    },
-    {
-      title: t('log.analysis.docker.lastErrorTime'),
-      dataIndex: 'last_time',
-      key: 'last_time',
+    }),
+    recordColumn('last_time', t('log.analysis.docker.lastErrorTime'), {
       width: 170,
       render: (text: string) => {
         if (!text || text === '--') return <span style={{ color: colors.textTertiary }}>--</span>;
@@ -113,7 +102,7 @@ const DockerErrorTable: React.FC<DockerErrorTableProps> = ({
         const formatted = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
         return <span style={{ color: colors.textSecondary }}>{formatted}</span>;
       }
-    }
+    })
   ];
 
   if (!loading && tableData.length === 0) {

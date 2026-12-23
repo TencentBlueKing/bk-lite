@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { Button, Input, Select, Switch, Popconfirm, message, Form, Radio, Tag } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
@@ -261,16 +262,10 @@ const JobDangerousRulePage: React.FC<JobDangerousRulePageProps> = ({
   };
 
   const columns: ColumnItem[] = [
-    {
-      title: t('job.ruleName'),
-      dataIndex: 'name',
-      key: 'name',
+    tableColumn('name', t('job.ruleName'), {
       width: 160,
-    },
-    {
-      title: patternLabel,
-      dataIndex: 'pattern',
-      key: 'pattern',
+    }),
+    tableColumn('pattern', patternLabel, {
       width: 240,
       render: (_: unknown, record: DangerousRule) => (
         <code
@@ -284,13 +279,10 @@ const JobDangerousRulePage: React.FC<JobDangerousRulePageProps> = ({
           {record.pattern}
         </code>
       ),
-    },
+    }),
     ...(matchTypeOptions?.length
       ? [
-          {
-            title: matchTypeLabel || t('job.matchType'),
-            dataIndex: 'match_type',
-            key: 'match_type',
+          tableColumn('match_type', matchTypeLabel || t('job.matchType'), {
             width: 120,
             render: (_: unknown, record: DangerousRule) => (
               <span>
@@ -299,13 +291,10 @@ const JobDangerousRulePage: React.FC<JobDangerousRulePageProps> = ({
                 ) || '-'}
               </span>
             ),
-          } satisfies ColumnItem,
+          }) satisfies ColumnItem,
       ]
       : []),
-    {
-      title: t('job.handleStrategy'),
-      dataIndex: 'level',
-      key: 'level',
+    tableColumn('level', t('job.handleStrategy'), {
       width: 120,
       render: (_: unknown, record: DangerousRule) => {
         const isForbidden = record.level === 'forbidden';
@@ -323,22 +312,16 @@ const JobDangerousRulePage: React.FC<JobDangerousRulePageProps> = ({
           />
         );
       },
-    },
-    {
-      title: t('job.source'),
-      dataIndex: 'is_builtin',
-      key: 'is_builtin',
+    }),
+    tableColumn('is_builtin', t('job.source'), {
       width: 100,
       render: (_: unknown, record: DangerousRule) => (
         <Tag color={record.is_builtin ? 'blue' : 'default'}>
           {record.is_builtin ? t('common.builtIn') : t('job.customRule')}
         </Tag>
       ),
-    },
-    {
-      title: t('job.enableStatus'),
-      dataIndex: 'is_enabled',
-      key: 'is_enabled',
+    }),
+    tableColumn('is_enabled', t('job.enableStatus'), {
       width: 100,
       render: (_: unknown, record: DangerousRule) => (
         <Permission requiredPermissions={['Edit']}>
@@ -351,11 +334,8 @@ const JobDangerousRulePage: React.FC<JobDangerousRulePageProps> = ({
           />
         </Permission>
       ),
-    },
-    {
-      title: t('job.updateTime'),
-      dataIndex: 'updated_at',
-      key: 'updated_at',
+    }),
+    tableColumn('updated_at', t('job.updateTime'), {
       width: 180,
       render: (_: unknown, record: DangerousRule) => {
         if (!record.updated_at) return <span>-</span>;
@@ -367,11 +347,8 @@ const JobDangerousRulePage: React.FC<JobDangerousRulePageProps> = ({
           </span>
         );
       },
-    },
-    {
-      title: t('job.operation'),
-      dataIndex: 'action',
-      key: 'action',
+    }),
+    tableColumn('action', t('job.operation'), {
       width: 120,
       fixed: 'right',
       render: (_: unknown, record: DangerousRule) => (
@@ -407,7 +384,7 @@ const JobDangerousRulePage: React.FC<JobDangerousRulePageProps> = ({
           </Permission>
         </div>
       ),
-    },
+    }),
   ];
 
   return (

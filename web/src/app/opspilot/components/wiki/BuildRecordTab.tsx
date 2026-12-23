@@ -682,14 +682,11 @@ const BuildRecordTab: React.FC<{ kbId: number }> = ({ kbId }) => {
       width: 170,
       render: (v: string) => formatWikiTime(v),
     }),
-    {
-      title: t("wiki.buildTimeEnd"),
-      dataIndex: "updated_at",
-      key: "updated_at",
+    tableColumn("updated_at", t("wiki.buildTimeEnd"), {
       width: 170,
       render: (v: string, record) =>
         record.status === "running" ? "--" : formatWikiTime(v),
-    },
+    }),
     {
       title: t("common.actions"),
       key: "action",

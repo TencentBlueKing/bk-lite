@@ -1,6 +1,6 @@
 'use client';
 
-import { tableColumn } from '@/components/custom-table/tableColumn';
+import { recordColumn, tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import {
   Segmented,
@@ -439,12 +439,9 @@ const JobRecordPage = () => {
       width: 100,
       render: (value: number) => <span>{`#${value}`}</span>,
     }),
-    {
-      title: t('job.jobName'),
-      dataIndex: 'name',
-      key: 'name',
+    tableColumn('name', t('job.jobName'), {
       width: 200,
-    },
+    }),
     {
       title: t('job.jobType'),
       dataIndex: 'job_type_display',
@@ -726,26 +723,17 @@ const JobRecordPage = () => {
               pagination={false}
               size="small"
               columns={[
-                {
-                  title: t('job.parameterName'),
-                  dataIndex: 'name',
-                  key: 'name',
+                recordColumn('name', t('job.parameterName'), {
                   render: (text: string) => (
                     <span className="font-mono text-[var(--color-primary)]">{text}</span>
                   ),
-                },
-                {
-                  title: t('job.defaultVal'),
-                  dataIndex: 'default',
-                  key: 'default',
+                }),
+                recordColumn('default', t('job.defaultVal'), {
                   render: (text: string) => text || '-',
-                },
-                {
-                  title: t('job.paramDesc'),
-                  dataIndex: 'description',
-                  key: 'description',
+                }),
+                recordColumn('description', t('job.paramDesc'), {
                   render: (text: string) => text || '-',
-                },
+                }),
               ]}
             />
           ) : (

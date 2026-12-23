@@ -1319,22 +1319,16 @@ const ProfessionalCollection: React.FC = () => {
         width: 88,
         render: (_, record) => enabledRender(record),
       },
-      {
-        title: t('Collection.table.testSituation'),
-        dataIndex: 'access_check',
-        key: 'access_check',
+      tableColumn('access_check', t('Collection.table.testSituation'), {
         fixed: 'right',
         width: 88,
         render: (_, record) => accessCheckRender(record),
-      },
-      {
-        title: t('Collection.table.actions'),
-        dataIndex: 'action',
-        key: 'action',
+      }),
+      tableColumn('action', t('Collection.table.actions'), {
         fixed: 'right',
         width: 292,
         render: (_, record) => actionRender(record),
-      },
+      }),
     ],
     [t, actionRender, accessCheckRender, enabledRender, categoryList, handleGoToCollectTool, currentExecStatusUI]
   );

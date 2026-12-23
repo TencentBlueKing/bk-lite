@@ -55,9 +55,7 @@ const Grouping = () => {
   const columns: ColumnItem[] = [
     tableColumn('name', t('common.name')),
     {
-      title: t('log.integration.ruleDes'),
-      dataIndex: 'rule',
-      key: 'rule',
+      ...tableColumn('rule', t('log.integration.ruleDes')),
       render: (_, { rule }) => (
         <EllipsisWithTooltip
           className="w-full overflow-hidden text-ellipsis whitespace-nowrap"
@@ -66,9 +64,7 @@ const Grouping = () => {
       )
     },
     {
-      title: t('common.belongingGroup'),
-      dataIndex: 'organizations',
-      key: 'organizations',
+      ...tableColumn('organizations', t('common.belongingGroup')),
       render: (_, { organizations }) => (
         <EllipsisWithTooltip
           className="w-full overflow-hidden text-ellipsis whitespace-nowrap"
@@ -82,9 +78,7 @@ const Grouping = () => {
       }
     }),
     {
-      title: t('common.creator'),
-      dataIndex: 'created_by',
-      key: 'created_by',
+      ...tableColumn('created_by', t('common.creator')),
       render: (_, { created_by }) =>
         created_by ? (
           <UserAvatar {...userAvatarIdentity(created_by, userList)} />

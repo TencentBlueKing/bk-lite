@@ -264,9 +264,7 @@ const Asset = () => {
       render: (_: unknown, record: TableDataItem) => cellsFor(record).lastLogText
     }),
     {
-      title: t('common.belongingGroup'),
-      dataIndex: 'organization',
-      key: 'organization',
+      ...tableColumn('organization', t('common.belongingGroup')),
       render: (_, { organization }) => (
         <EllipsisWithTooltip
           className="w-full overflow-hidden text-ellipsis whitespace-nowrap"

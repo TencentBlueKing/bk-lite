@@ -56,10 +56,7 @@ const EventTable: React.FC<EventTableProps> = ({
 
   const columns: ColumnsType<EventTableItem> = [
     { title: 'ID', dataIndex: 'id', key: 'id', width: 110 },
-    {
-      title: t('alarms.level'),
-      dataIndex: 'level',
-      key: 'level',
+    tableColumn('level', t('alarms.level'), {
       width: 110,
       render: (_: any, { level }) => {
         const target = levelListEvent.find(
@@ -73,7 +70,7 @@ const EventTable: React.FC<EventTableProps> = ({
           />
         );
       },
-    },
+    }),
     {
       title: timeColumnTitle(
         t('alarms.receivedTime'),

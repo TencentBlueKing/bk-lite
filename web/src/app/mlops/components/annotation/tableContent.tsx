@@ -30,9 +30,7 @@ const TableContent = () => {
   const baseColumns: Record<string, ColumnItem[]> = {
     [DatasetType.LOG_CLUSTERING]: [
       {
-        title: t('datasets.logContent'),
-        dataIndex: 'log',
-        key: 'log',
+        ...tableColumn('log', t('datasets.logContent')),
         align: 'center',
         render: (_, record) => { return (<>{record.log}</>) }
       },

@@ -90,9 +90,7 @@ const DataManagement: React.FC = () => {
     tableColumn('name', t('common.name')),
     tableColumn('description', t('system.data.description')),
     {
-      title: t('system.user.form.ruleRange'),
-      dataIndex: 'rangeText',
-      key: 'rangeText',
+      ...tableColumn('rangeText', t('system.user.form.ruleRange')),
       ellipsis: true,
     },
     tableColumn('group_name', t('system.data.group'), {

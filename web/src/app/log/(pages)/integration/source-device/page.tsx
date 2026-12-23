@@ -94,9 +94,7 @@ const SourceDevice = () => {
       render: () => t('log.sourceDevice.syslog')
     }),
     {
-      title: t('log.sourceDevice.cloudRegion'),
-      dataIndex: 'cloud_region_id',
-      key: 'cloud_region_id',
+      ...tableColumn('cloud_region_id', t('log.sourceDevice.cloudRegion')),
       render: (_, record: SyslogSourceDeviceRow) => (
         <EllipsisWithTooltip
           className="w-full overflow-hidden text-ellipsis whitespace-nowrap"

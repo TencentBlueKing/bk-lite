@@ -1,4 +1,5 @@
 'use client';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import './register-strategy-pilot';
 import React, { useEffect, useState, useRef } from 'react';
 import { Button, Checkbox, message, Switch, Popconfirm } from 'antd';
@@ -89,9 +90,7 @@ const Strategy: React.FC = () => {
   const [scanPolicy, setScanPolicy] = useState<TableDataItem | null>(null);
   const columns: ColumnItem[] = [
     {
-      title: t('common.name'),
-      dataIndex: 'name',
-      key: 'name',
+      ...tableColumn('name', t('common.name')),
       render: (_, record) => {
         const monitorObj = objects.find((item) => item.id === record.monitor_object);
         const enriched = {
@@ -115,9 +114,7 @@ const Strategy: React.FC = () => {
       }
     },
     {
-      title: t('monitor.events.monitoringTarget'),
-      dataIndex: 'source',
-      key: 'source',
+      ...tableColumn('source', t('monitor.events.monitoringTarget')),
       render: (_, record) => (
         <Permission
           requiredPermissions={['Edit']}
@@ -135,9 +132,7 @@ const Strategy: React.FC = () => {
       )
     },
     {
-      title: t('common.creator'),
-      dataIndex: 'created_by',
-      key: 'created_by',
+      ...tableColumn('created_by', t('common.creator')),
       render: (_, { created_by }) =>
         created_by ? (
           <UserAvatar {...userAvatarIdentity(created_by, userList)} />
@@ -146,25 +141,19 @@ const Strategy: React.FC = () => {
         )
     },
     {
-      title: t('common.createTime'),
-      dataIndex: 'created_at',
-      key: 'created_at',
+      ...tableColumn('created_at', t('common.createTime')),
       render: (_, { created_at }) => (
         <>{created_at ? convertToLocalizedTime(created_at) : '--'}</>
       )
     },
     {
-      title: t('monitor.events.executionTime'),
-      dataIndex: 'last_run_time',
-      key: 'last_run_time',
+      ...tableColumn('last_run_time', t('monitor.events.executionTime')),
       render: (_, { last_run_time }) => (
         <>{last_run_time ? convertToLocalizedTime(last_run_time) : '--'}</>
       )
     },
     {
-      title: t('monitor.events.lastScan'),
-      dataIndex: 'last_scan_result',
-      key: 'last_scan_result',
+      ...tableColumn('last_scan_result', t('monitor.events.lastScan')),
       width: 220,
       onCell: () => ({
         style: { maxWidth: 220, overflow: 'hidden', whiteSpace: 'normal' }
@@ -210,9 +199,7 @@ const Strategy: React.FC = () => {
       }
     },
     {
-      title: t('monitor.events.effective'),
-      dataIndex: 'effective',
-      key: 'effective',
+      ...tableColumn('effective', t('monitor.events.effective')),
       render: (_, record) => (
         <Permission
           requiredPermissions={['Edit']}

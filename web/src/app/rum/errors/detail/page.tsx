@@ -1,5 +1,6 @@
 'use client';
 
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import { useCallback, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -187,10 +188,7 @@ export default function RumErrorDetailPage() {
 
   const occurrenceColumns: TableColumnsType<RumErrorOccurrence> = useMemo(
     () => [
-      {
-        title: t('rum.sessions.session', '会话'),
-        dataIndex: 'sessionId',
-        key: 'sessionId',
+      recordColumn('sessionId', t('rum.sessions.session', '会话'), {
         ellipsis: true,
         render: (value: string) => (
           <div className="flex min-w-0 items-center gap-1.5 font-mono text-xs">
@@ -204,11 +202,8 @@ export default function RumErrorDetailPage() {
             </Link>
           </div>
         ),
-      },
-      {
-        title: t('rum.sessions.user', '用户'),
-        dataIndex: 'userId',
-        key: 'userId',
+      }),
+      recordColumn('userId', t('rum.sessions.user', '用户'), {
         ellipsis: true,
         render: (value: string) => {
           const user = (value || '').trim();
@@ -221,18 +216,15 @@ export default function RumErrorDetailPage() {
             </div>
           );
         },
-      },
-      {
-        title: t('rum.errors.lastSeen', '最近出现'),
-        dataIndex: 'timestamp',
-        key: 'timestamp',
+      }),
+      recordColumn('timestamp', t('rum.errors.lastSeen', '最近出现'), {
         width: 132,
         render: (value: string) => (
           <span className="whitespace-nowrap text-xs tabular-nums text-[var(--color-text-2)]">
             {formatWhen(value)}
           </span>
         ),
-      },
+      }),
       {
         title: t('rum.common.actions', '操作'),
         key: 'actions',

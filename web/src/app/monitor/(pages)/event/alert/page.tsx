@@ -162,9 +162,7 @@ const Alert: React.FC = () => {
 
   const columns: ColumnItem[] = [
     {
-      title: t('monitor.events.level'),
-      dataIndex: 'level',
-      key: 'level',
+      ...tableColumn('level', t('monitor.events.level')),
       width: 90,
       lockWidth: true,
       render: (_, { level }) => (
@@ -175,9 +173,7 @@ const Alert: React.FC = () => {
       )
     },
     {
-      title: t('common.time'),
-      dataIndex: 'updated_at',
-      key: 'updated_at',
+      ...tableColumn('updated_at', t('common.time')),
       width: 180,
       lockWidth: true,
       sorter: (a: any, b: any) => a.id - b.id,
@@ -189,9 +185,7 @@ const Alert: React.FC = () => {
       width: 220
     }),
     {
-      title: t('monitor.events.alertType'),
-      dataIndex: 'alert_type',
-      key: 'alert_type',
+      ...tableColumn('alert_type', t('monitor.events.alertType')),
       width: 100,
       lockWidth: true,
       render: (_, { alert_type }) => (
@@ -199,9 +193,7 @@ const Alert: React.FC = () => {
       )
     },
     {
-      title: t('monitor.asset'),
-      dataIndex: 'monitor_instance_name',
-      key: 'monitor_instance_name',
+      ...tableColumn('monitor_instance_name', t('monitor.asset')),
       width: 180,
       render: (_, record) => (
         <Button
@@ -225,17 +217,13 @@ const Alert: React.FC = () => {
       )
     },
     {
-      title: t('monitor.events.assetType'),
-      dataIndex: 'assetType',
-      key: 'assetType',
+      ...tableColumn('assetType', t('monitor.events.assetType')),
       width: 120,
       lockWidth: true,
       render: (_, record) => <>{showObjName(record)}</>
     },
     {
-      title: t('monitor.events.state'),
-      dataIndex: 'status',
-      key: 'status',
+      ...tableColumn('status', t('monitor.events.state')),
       width: 130,
       lockWidth: true,
       render: (_, { status }) => (
@@ -243,9 +231,7 @@ const Alert: React.FC = () => {
       )
     },
     {
-      title: t('monitor.events.noticeSetting'),
-      dataIndex: 'notify',
-      key: 'notify',
+      ...tableColumn('notify', t('monitor.events.noticeSetting')),
       width: 100,
       lockWidth: true,
       render: (_, record) => (
@@ -259,9 +245,7 @@ const Alert: React.FC = () => {
       )
     },
     {
-      title: t('monitor.events.noticeResult'),
-      dataIndex: 'notice_result',
-      key: 'notice_result',
+      ...tableColumn('notice_result', t('monitor.events.noticeResult')),
       width: 140,
       render: (_, record) => {
         const result = record.notice_result as

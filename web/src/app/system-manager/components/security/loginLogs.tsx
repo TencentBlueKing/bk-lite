@@ -1,5 +1,6 @@
 'use client';
 
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import React, { useState, useEffect, useRef } from 'react';
 import { message, Select, Button, Tag, Input, Drawer, Descriptions } from 'antd';
 import { SearchOutlined, DownloadOutlined, ReloadOutlined } from '@ant-design/icons';
@@ -180,19 +181,13 @@ const UserLoginLogs: React.FC = () => {
   };
 
   const columns: ColumnsType<UserLoginLog> = [
-    {
-      title: t('system.security.loginTime'),
-      dataIndex: 'login_time',
-      key: 'login_time',
+    recordColumn('login_time', t('system.security.loginTime'), {
       width: 170,
       render: (text: string) => convertToLocalizedTime(text)
-    },
-    {
-      title: t('system.security.loginAccount'),
-      dataIndex: 'username',
-      key: 'username',
+    }),
+    recordColumn('username', t('system.security.loginAccount'), {
       width: 140,
-    },
+    }),
     {
       title: t('system.security.loginMethod'),
       dataIndex: 'login_method_display',
@@ -211,16 +206,10 @@ const UserLoginLogs: React.FC = () => {
           text || [record.os_info, record.browser_info].filter(Boolean).join(' ')
         )
     },
-    {
-      title: t('system.security.loginHost'),
-      dataIndex: 'source_ip',
-      key: 'source_ip',
+    recordColumn('source_ip', t('system.security.loginHost'), {
       width: 140,
-    },
-    {
-      title: t('system.security.loginStatus'),
-      dataIndex: 'status',
-      key: 'status',
+    }),
+    recordColumn('status', t('system.security.loginStatus'), {
       width: 110,
       render: (status: string, record) => {
         return (
@@ -229,7 +218,7 @@ const UserLoginLogs: React.FC = () => {
           </Tag>
         );
       }
-    },
+    }),
     {
       title: t('common.detail'),
       key: 'detail',

@@ -1,5 +1,6 @@
 'use client';
 
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Table } from 'antd';
 import type { TableColumnsType } from 'antd';
@@ -239,30 +240,21 @@ export function KafkaLagRiskTable({ dashboard, styles }: KafkaLagRiskTableProps)
     { title: '消费者组', dataIndex: 'consumerGroup', key: 'consumerGroup', ellipsis: true },
     { title: 'Topic', dataIndex: 'topic', key: 'topic', ellipsis: true },
     { title: '分区', dataIndex: 'partition', key: 'partition', width: 100 },
-    {
-      title: '当前偏移',
-      dataIndex: 'currentOffset',
-      key: 'currentOffset',
+    recordColumn('currentOffset', '当前偏移', {
       align: 'right',
       width: 120,
       render: formatCount,
-    },
-    {
-      title: '最早偏移',
-      dataIndex: 'oldestOffset',
-      key: 'oldestOffset',
+    }),
+    recordColumn('oldestOffset', '最早偏移', {
       align: 'right',
       width: 120,
       render: formatCount,
-    },
-    {
-      title: 'Lag',
-      dataIndex: 'lag',
-      key: 'lag',
+    }),
+    recordColumn('lag', 'Lag', {
       align: 'right',
       width: 100,
       render: (lag: number) => <span className={styles.riskLag}>{formatCount(lag)}</span>,
-    },
+    }),
   ];
 
   return (

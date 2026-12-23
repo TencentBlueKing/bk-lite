@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Button, Tabs, Tag } from 'antd';
@@ -72,10 +73,7 @@ const OpenApiDocsDetail: React.FC<OpenApiDocsDetailProps> = ({
   const schemaColumns = useMemo(() => {
     const allRows = [...requestSchemaRows, ...responseSchemaRows];
     const columns: ColumnsType<OpenAPISchemaFieldRow> = [
-      {
-        title: t('system.settings.openapiDocs.fieldName'),
-        dataIndex: 'name',
-        key: 'name',
+      tableColumn('name', t('system.settings.openapiDocs.fieldName'), {
         width: 176,
         render: (name: string, record) => (
           <div className="min-w-0 py-0.5">
@@ -95,7 +93,7 @@ const OpenApiDocsDetail: React.FC<OpenApiDocsDetailProps> = ({
             ) : null}
           </div>
         ),
-      },
+      }),
       {
         title: t('system.settings.openapiDocs.fieldType'),
         key: 'type',
@@ -112,10 +110,7 @@ const OpenApiDocsDetail: React.FC<OpenApiDocsDetailProps> = ({
           );
         },
       },
-      {
-        title: t('system.settings.openapiDocs.required'),
-        dataIndex: 'required',
-        key: 'required',
+      tableColumn('required', t('system.settings.openapiDocs.required'), {
         width: 52,
         render: (required: boolean) =>
           required ? (
@@ -125,7 +120,7 @@ const OpenApiDocsDetail: React.FC<OpenApiDocsDetailProps> = ({
           ) : (
             <span className="text-xs text-[var(--color-text-3)]">{t('system.settings.openapiDocs.no')}</span>
           ),
-      },
+      }),
     ];
 
     if (allRows.some((row) => fieldHasRange(row.schema))) {

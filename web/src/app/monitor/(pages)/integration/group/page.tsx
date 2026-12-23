@@ -1,4 +1,5 @@
 'use client';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import './register-group-pilot';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import { Button, Popconfirm, Space } from 'antd';
@@ -64,15 +65,9 @@ const GroupPage = () => {
 
   const columns = useMemo(() => {
     const columnItems: ColumnItem[] = [
+      tableColumn('name', t('monitor.integrations.ruleName')),
       {
-        title: t('monitor.integrations.ruleName'),
-        dataIndex: 'name',
-        key: 'name'
-      },
-      {
-        title: t('monitor.integrations.objectType'),
-        dataIndex: 'monitor_object',
-        key: 'monitor_object',
+        ...tableColumn('monitor_object', t('monitor.integrations.objectType')),
         width: 180,
         render: (_, { monitor_object }) => (
           <EllipsisWithTooltip
@@ -82,9 +77,7 @@ const GroupPage = () => {
         )
       },
       {
-        title: t('monitor.integrations.ruleDescription'),
-        dataIndex: 'rule',
-        key: 'rule',
+        ...tableColumn('rule', t('monitor.integrations.ruleDescription')),
         render: (_, record: any) => {
           const count = record.rule?.filter?.length || 0;
           return (
@@ -97,9 +90,7 @@ const GroupPage = () => {
         }
       },
       {
-        title: t('monitor.group'),
-        dataIndex: 'organizations',
-        key: 'organizations',
+        ...tableColumn('organizations', t('monitor.group')),
         render: (_, { organizations }) => (
           <EllipsisWithTooltip
             className="w-full overflow-hidden text-ellipsis whitespace-nowrap"

@@ -1,4 +1,5 @@
 'use client';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useRef } from 'react';
 import { Button, message, Switch, Popconfirm, Modal } from 'antd';
 import SearchActionBar from '@/components/search-action-bar';
@@ -56,15 +57,9 @@ const Strategy: React.FC = () => {
   const [selectedPolicyType, setSelectedPolicyType] =
     useState<LogPolicyType>('keyword');
   const columns: ColumnItem[] = [
+    tableColumn('name', t('common.name')),
     {
-      title: t('common.name'),
-      dataIndex: 'name',
-      key: 'name'
-    },
-    {
-      title: t('log.event.policyType'),
-      dataIndex: 'alert_type',
-      key: 'alert_type',
+      ...tableColumn('alert_type', t('log.event.policyType')),
       render: (val) => (
         <>
           {ALGORITHM_LIST.find((item: ListItem) => item.value === val)?.title ||
@@ -73,9 +68,7 @@ const Strategy: React.FC = () => {
       )
     },
     {
-      title: t('common.creator'),
-      dataIndex: 'created_by',
-      key: 'created_by',
+      ...tableColumn('created_by', t('common.creator')),
       render: (_, { created_by }) =>
         created_by ? (
           <UserAvatar {...userAvatarIdentity(created_by, userList)} />
@@ -84,25 +77,19 @@ const Strategy: React.FC = () => {
         )
     },
     {
-      title: t('common.createTime'),
-      dataIndex: 'created_at',
-      key: 'created_at',
+      ...tableColumn('created_at', t('common.createTime')),
       render: (_, { created_at }) => (
         <>{created_at ? convertToLocalizedTime(created_at) : '--'}</>
       )
     },
     {
-      title: t('log.event.executionTime'),
-      dataIndex: 'last_run_time',
-      key: 'last_run_time',
+      ...tableColumn('last_run_time', t('log.event.executionTime')),
       render: (_, { last_run_time }) => (
         <>{last_run_time ? convertToLocalizedTime(last_run_time) : '--'}</>
       )
     },
     {
-      title: t('log.event.effective'),
-      dataIndex: 'effective',
-      key: 'effective',
+      ...tableColumn('effective', t('log.event.effective')),
       render: (_, record) => (
         <Permission
           requiredPermissions={['Edit']}

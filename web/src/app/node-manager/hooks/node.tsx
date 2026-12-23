@@ -46,10 +46,7 @@ const useColumns = ({
       tableColumn('name', t('node-manager.cloudregion.node.nodeName'), {
         width: 120
       }),
-      {
-        title: t('node-manager.cloudregion.node.group'),
-        dataIndex: 'organization',
-        key: 'organization',
+      tableColumn('organization', t('node-manager.cloudregion.node.group'), {
         width: 120,
         render: (_, { organization }) => (
           <EllipsisWithTooltip
@@ -61,7 +58,7 @@ const useColumns = ({
             }
           />
         )
-      },
+      }),
       tableColumn('updated_at', t('node-manager.cloudregion.node.lastReportTime'), {
         width: 188,
         onCell: () => ({

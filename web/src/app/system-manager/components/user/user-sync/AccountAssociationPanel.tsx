@@ -1,5 +1,6 @@
 'use client';
 
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Drawer, Form, Input, Modal, Select, Tag, TimePicker, Tooltip, message } from 'antd';
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
@@ -557,67 +558,43 @@ const AccountAssociationPanel: React.FC<AccountAssociationPanelProps> = ({
             },
           }}
           columns={[
-            {
-              title: t('common.name'),
-              dataIndex: 'account_association_name',
-              key: 'account_association_name',
+            recordColumn('account_association_name', t('common.name'), {
               width: 160,
               ellipsis: true,
-            },
-            {
-              title: t('system.channel.imNotificationPage.recordColumns.startedAt'),
-              dataIndex: 'started_at',
-              key: 'started_at',
+            }),
+            recordColumn('started_at', t('system.channel.imNotificationPage.recordColumns.startedAt'), {
               width: 180,
               render: (value: string) => convertToLocalizedTime(value, 'YYYY-MM-DD HH:mm:ss'),
-            },
-            {
-              title: t('system.channel.imNotificationPage.recordColumns.triggerMode'),
-              dataIndex: 'trigger_mode',
-              key: 'trigger_mode',
+            }),
+            recordColumn('trigger_mode', t('system.channel.imNotificationPage.recordColumns.triggerMode'), {
               width: 100,
               render: (value: string) => t(`system.channel.imNotificationPage.triggerMode.${value}`, value),
-            },
-            {
-              title: t('system.channel.imNotificationPage.recordColumns.status'),
-              dataIndex: 'status',
-              key: 'status',
+            }),
+            recordColumn('status', t('system.channel.imNotificationPage.recordColumns.status'), {
               width: 110,
               render: (status: string) => (
                 <Tag color={RUN_STATUS_TAG[status] || 'default'}>
                   {t(`system.channel.imNotificationPage.syncRunStatus.${status}`, status)}
                 </Tag>
               ),
-            },
-            {
-              title: t('system.channel.imNotificationPage.recordColumns.matchedCount'),
-              dataIndex: 'matched_count',
-              key: 'matched_count',
+            }),
+            recordColumn('matched_count', t('system.channel.imNotificationPage.recordColumns.matchedCount'), {
               width: 90,
-            },
-            {
-              title: t('system.channel.imNotificationPage.recordColumns.unmatchedCount'),
-              dataIndex: 'unmatched_count',
-              key: 'unmatched_count',
+            }),
+            recordColumn('unmatched_count', t('system.channel.imNotificationPage.recordColumns.unmatchedCount'), {
               width: 100,
-            },
-            {
-              title: t('system.channel.imNotificationPage.recordColumns.conflictCount'),
-              dataIndex: 'conflict_count',
-              key: 'conflict_count',
+            }),
+            recordColumn('conflict_count', t('system.channel.imNotificationPage.recordColumns.conflictCount'), {
               width: 90,
-            },
-            {
-              title: t('system.channel.imNotificationPage.recordColumns.summary'),
-              dataIndex: 'summary',
-              key: 'summary',
+            }),
+            recordColumn('summary', t('system.channel.imNotificationPage.recordColumns.summary'), {
               ellipsis: true,
               render: (summary: string) => (
                 <Tooltip title={summary}>
                   <span>{summary || '--'}</span>
                 </Tooltip>
               ),
-            },
+            }),
           ]}
         />
       </Drawer>

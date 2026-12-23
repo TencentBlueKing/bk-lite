@@ -181,9 +181,7 @@ const CallChainWidget = ({
   const columns = useMemo(
     () => [
       {
-        title: t('apm.common.endpoint'),
-        dataIndex: 'root_span_name',
-        key: 'root_span_name',
+        ...tableColumn('root_span_name', t('apm.common.endpoint')),
         ellipsis: true,
         render: (val: string) => (
           <span
@@ -229,9 +227,7 @@ const CallChainWidget = ({
         ),
       }),
       {
-        title: t('apm.explore.traceId'),
-        dataIndex: 'trace_id',
-        key: 'trace_id',
+        ...tableColumn('trace_id', t('apm.explore.traceId')),
         width: 240,
         ellipsis: true,
         render: (val: string) => (

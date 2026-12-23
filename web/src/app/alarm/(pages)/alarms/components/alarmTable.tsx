@@ -76,10 +76,7 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
   }, [openAlertId, dataSource]);
 
   const columns: ColumnsType<AlarmTableDataItem> = [
-    {
-      title: t('alarms.level'),
-      dataIndex: 'level',
-      key: 'level',
+    tableColumn('level', t('alarms.level'), {
       width: 90,
       fixed: 'left',
       onCell: (record) => getAlarmDetailTriggerCellProps(record, 'level', onOpenDetail),
@@ -95,7 +92,7 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
           />
         );
       },
-    },
+    }),
     tableColumn('first_event_time', t('alarms.firstEventTime'), {
       width: 180,
       render: (_: any, { first_event_time }: AlarmTableDataItem) =>
@@ -111,10 +108,7 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
       render: (_: any, { closed_at }: AlarmTableDataItem) =>
         closed_at ? convertToLocalizedTime(closed_at) : '--',
     }),
-    {
-      title: t('alarms.alertName'),
-      dataIndex: 'title',
-      key: 'title',
+    tableColumn('title', t('alarms.alertName'), {
       width: 280,
       onCell: (record) => getAlarmDetailTriggerCellProps(record, 'title', onOpenDetail),
       render: (title: unknown) => {
@@ -126,17 +120,14 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
           />
         );
       },
-    },
+    }),
     tableColumn('resource_name', t('alarms.alertObject'), {
       width: 180,
       render: (_: unknown, { resource_name }: AlarmTableDataItem) => (
         <EllipsisWithTooltip text={resource_name || '--'} className="block w-full truncate" />
       ),
     }),
-    {
-      title: t('alarms.alertContent'),
-      dataIndex: 'content',
-      key: 'content',
+    tableColumn('content', t('alarms.alertContent'), {
       width: 310,
       onCell: (record) => getAlarmDetailTriggerCellProps(record, 'content', onOpenDetail),
       render: (content: unknown) => {
@@ -148,24 +139,18 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
           />
         );
       },
-    },
+    }),
     tableColumn('incident_name', t('alarms.incidentName'), {
       width: 250,
     }),
-    {
-      title: t('alarms.eventCount'),
-      dataIndex: 'event_count',
-      key: 'event_count',
+    tableColumn('event_count', t('alarms.eventCount'), {
       width: 100,
       onCell: (record) => getAlarmDetailTriggerCellProps(record, 'event_count', onOpenDetail),
       render: (_: any, record: AlarmTableDataItem) => (
         <span className="text-[var(--color-primary)]">{record.event_count}</span>
       ),
-    },
-    {
-      title: t('alarms.state'),
-      dataIndex: 'status',
-      key: 'status',
+    }),
+    tableColumn('status', t('alarms.state'), {
       width: 100,
       onCell: (record) => getAlarmDetailTriggerCellProps(record, 'status', onOpenDetail),
       render: (_: any, record: AlarmTableDataItem) => (
@@ -178,7 +163,7 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
           {record.has_itsm_ticket ? <span className="rounded bg-[var(--color-fill-1)] px-1 text-xs text-[var(--color-primary)]">{t('itsm.linked')}</span> : null}
         </span>
       ),
-    },
+    }),
     tableColumn('duration', t('alarms.duration'), {
       width: 140,
       render: (duration: string) => duration || '--',

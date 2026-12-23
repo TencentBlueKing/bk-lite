@@ -240,9 +240,7 @@ const CredentialListTab: React.FC<CredentialListTabProps> = ({ onGoTypes, active
 
   const columns: ColumnItem[] = [
     {
-      title: t('system.credential.name'),
-      dataIndex: 'name',
-      key: 'name',
+      ...tableColumn('name', t('system.credential.name')),
       width: 220,
       render: (_, record: CredentialItem) => (
         <Button

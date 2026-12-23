@@ -1,4 +1,5 @@
 'use client';
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState } from 'react';
 import { Input, Button, Popconfirm, message, TablePaginationConfig } from 'antd';
 import { SearchOutlined } from '@ant-design/icons';
@@ -124,23 +125,13 @@ const QuotaManagementPage: React.FC = () => {
   };
 
   const columns: ColumnsType<QuotaRecord> = [
-    {
-      title: t('settings.manageQuota.name'),
-      dataIndex: 'name',
-      key: 'name',
-    },
-    {
-      title: t('settings.manageQuota.skill'),
-      dataIndex: 'skill',
-      key: 'skill',
+    recordColumn('name', t('settings.manageQuota.name')),
+    recordColumn('skill', t('settings.manageQuota.skill'), {
       render: (text, record) => record.skill_count,
-    },
-    {
-      title: t('settings.manageQuota.bot'),
-      dataIndex: 'bot',
-      key: 'bot',
+    }),
+    recordColumn('bot', t('settings.manageQuota.bot'), {
       render: (text, record) => record.bot_count,
-    },
+    }),
     {
       title: t('common.actions'),
       render: (text, record) => (

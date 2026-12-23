@@ -1,4 +1,5 @@
 'use client';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, memo, useMemo, useRef } from 'react';
 import chartStyle from './index.module.scss';
 import CustomTable from '@/components/custom-table';
@@ -93,9 +94,7 @@ const DimensionTable: React.FC<DimensionTableProps> = memo(
     const tableColumns = useMemo(() => {
       const _columns: ColumnItem[] = [
         {
-          title: t('monitor.search.min'),
-          dataIndex: 'minValue',
-          key: 'minValue',
+          ...tableColumn('minValue', t('monitor.search.min')),
           width: 70,
           render: (_, { minValue }) => (
             <EllipsisWithTooltip
@@ -105,9 +104,7 @@ const DimensionTable: React.FC<DimensionTableProps> = memo(
           )
         },
         {
-          title: t('monitor.search.max'),
-          dataIndex: 'maxValue',
-          key: 'maxValue',
+          ...tableColumn('maxValue', t('monitor.search.max')),
           width: 70,
           render: (_, { maxValue }) => (
             <EllipsisWithTooltip
@@ -117,9 +114,7 @@ const DimensionTable: React.FC<DimensionTableProps> = memo(
           )
         },
         {
-          title: t('monitor.search.avg'),
-          dataIndex: 'avgValue',
-          key: 'avgValue',
+          ...tableColumn('avgValue', t('monitor.search.avg')),
           width: 70,
           render: (_, { avgValue }) => (
             <EllipsisWithTooltip
@@ -131,17 +126,13 @@ const DimensionTable: React.FC<DimensionTableProps> = memo(
       ];
       if (!details?.value1) return _columns;
       const identifierColumn: ColumnItem = {
-        title: t('monitor.search.identifier'),
-        dataIndex: 'identifier',
-        key: 'identifier',
+        ...tableColumn('identifier', t('monitor.search.identifier')),
         width: 90,
         fixed: 'left'
       };
       return [
         {
-          title: '',
-          dataIndex: 'color',
-          key: 'color',
+          ...tableColumn('color', ''),
           width: 30,
           fixed: 'left',
           render: (_: any, row: TableDataItem) => {

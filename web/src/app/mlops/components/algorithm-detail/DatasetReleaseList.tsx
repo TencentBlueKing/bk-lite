@@ -1,4 +1,5 @@
 'use client';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import { useState, useEffect, useRef } from 'react';
 import { Button, Tag, message, Popconfirm, Space, Drawer } from 'antd';
 import { useSearchParams } from 'next/navigation';
@@ -232,38 +233,28 @@ const DatasetReleaseList: React.FC<DatasetReleaseListProps> = ({ datasetType }) 
 
   const columns: ColumnItem[] = [
     {
-      title: t(`common.version`),
-      dataIndex: 'version',
-      key: 'version',
+      ...tableColumn('version', t(`common.version`)),
       width: 120,
       render: (_, record: DatasetRelease) => (
         <VersionBadge value={record.version} fallback="--" />
       ),
     },
     {
-      title: t(`common.name`),
-      dataIndex: 'name',
-      key: 'name',
+      ...tableColumn('name', t(`common.name`)),
       ellipsis: true,
     },
     {
-      title: t(`datasets.fileSize`),
-      dataIndex: 'file_size',
-      key: 'file_size',
+      ...tableColumn('file_size', t(`datasets.fileSize`)),
       width: 120,
       render: (_, record: DatasetRelease) => <>{formatBytes(record.file_size)}</>,
     },
     {
-      title: t(`mlops-common.status`),
-      dataIndex: 'status',
-      key: 'status',
+      ...tableColumn('status', t(`mlops-common.status`)),
       width: 100,
       render: (_, record: DatasetRelease) => getStatusTag(record.status),
     },
     {
-      title: t(`mlops-common.createdAt`),
-      dataIndex: 'created_at',
-      key: 'created_at',
+      ...tableColumn('created_at', t(`mlops-common.createdAt`)),
       width: 180,
       render: (_, record: DatasetRelease) => <>{convertToLocalizedTime(record.created_at, 'YYYY-MM-DD HH:mm:ss')}</>,
     },

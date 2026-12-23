@@ -1,5 +1,6 @@
 'use client';
 
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Modal, Space, Switch, Tag, Tooltip, Typography, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -200,22 +201,13 @@ export default function TaskTable({
   };
 
   const columns: ColumnsType<CustomReportingTask> = [
-    {
-      title: t('id'),
-      dataIndex: 'id',
-      key: 'id',
+    recordColumn('id', t('id'), {
       width: 80,
-    },
-    {
-      title: t('name'),
-      dataIndex: 'name',
-      key: 'name',
+    }),
+    recordColumn('name', t('name'), {
       width: 220,
-    },
-    {
-      title: t('CustomReporting.teamScope'),
-      dataIndex: 'team',
-      key: 'team',
+    }),
+    recordColumn('team', t('CustomReporting.teamScope'), {
       width: 240,
       render: (team: number[]) => {
         const labels = getGroupLabels(team);
@@ -225,7 +217,7 @@ export default function TaskTable({
           </Space>
         );
       },
-    },
+    }),
     {
       title: t('CustomReporting.mode'),
       key: 'mode',
@@ -253,14 +245,11 @@ export default function TaskTable({
         return t(`CustomReporting.cleanupLabel.${strategy}`);
       },
     },
-    {
-      title: t('CustomReporting.lastReportedAt'),
-      dataIndex: 'last_reported_at',
-      key: 'last_reported_at',
+    recordColumn('last_reported_at', t('CustomReporting.lastReportedAt'), {
       width: 180,
       render: (value: string) =>
         value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '--',
-    },
+    }),
     {
       title: t('CustomReporting.recentBatches24h'),
       key: 'trend',
@@ -298,14 +287,11 @@ export default function TaskTable({
         />
       ),
     },
-    {
-      title: t('updateTime'),
-      dataIndex: 'updated_at',
-      key: 'updated_at',
+    recordColumn('updated_at', t('updateTime'), {
       width: 180,
       render: (value: string) =>
         value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '--',
-    },
+    }),
     {
       title: t('common.actions'),
       key: 'action',

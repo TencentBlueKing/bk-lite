@@ -1,5 +1,6 @@
 'use client';
 
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import React from 'react';
 import {
   ApartmentOutlined,
@@ -202,10 +203,7 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
   };
 
   const changeColumns: ColumnsType<RecentChangeItem> = [
-    {
-      title: t('AssetSearch.operationType'),
-      dataIndex: 'operationLabelKey',
-      key: 'operationLabelKey',
+    recordColumn('operationLabelKey', t('AssetSearch.operationType'), {
       width: 92,
       render: (_: string, record) => (
         <span className={`${assetSearchStyle.operationBadge} ${operationToneClassMap[record.operationTone]}`}>
@@ -213,19 +211,13 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
           {t(record.operationLabelKey)}
         </span>
       ),
-    },
-    {
-      title: t('AssetSearch.object'),
-      dataIndex: 'target',
-      key: 'target',
+    }),
+    recordColumn('target', t('AssetSearch.object'), {
       width: '48%',
       ellipsis: true,
       render: renderChangeTarget,
-    },
-    {
-      title: t('AssetSearch.type'),
-      dataIndex: 'typeLabel',
-      key: 'typeLabel',
+    }),
+    recordColumn('typeLabel', t('AssetSearch.type'), {
       width: 114,
       className: assetSearchStyle.typeCell,
       ellipsis: { showTitle: false },
@@ -234,20 +226,14 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
           <EllipsisWithTooltip text={value} className={assetSearchStyle.typePillText} />
         </span>
       ),
-    },
-    {
-      title: t('AssetSearch.operator'),
-      dataIndex: 'operator',
-      key: 'operator',
+    }),
+    recordColumn('operator', t('AssetSearch.operator'), {
       width: 76,
       ellipsis: true,
-    },
-    {
-      title: t('AssetSearch.time'),
-      dataIndex: 'time',
-      key: 'time',
+    }),
+    recordColumn('time', t('AssetSearch.time'), {
       width: 132,
-    },
+    }),
   ];
 
   return (

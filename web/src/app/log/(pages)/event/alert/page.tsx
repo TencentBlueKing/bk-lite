@@ -133,9 +133,7 @@ const Alert: React.FC = () => {
 
   const columns: ColumnItem[] = [
     {
-      title: t('log.event.level'),
-      dataIndex: 'level',
-      key: 'level',
+      ...tableColumn('level', t('log.event.level')),
       render: (_, { level }) => (
         <Tag icon={<AlertOutlined />} color={LEVEL_MAP[level] as string}>
           {LEVEL_LIST.find((item) => item.value === level)?.label || '--'}
@@ -143,9 +141,7 @@ const Alert: React.FC = () => {
       )
     },
     {
-      title: t('common.time'),
-      dataIndex: 'updated_at',
-      key: 'updated_at',
+      ...tableColumn('updated_at', t('common.time')),
       sorter: (a: any, b: any) => a.id - b.id,
       render: (_, { updated_at }) => (
         <>{updated_at ? convertToLocalizedTime(updated_at) : '--'}</>
@@ -153,9 +149,7 @@ const Alert: React.FC = () => {
     },
     tableColumn('alert_name', t('log.event.alertName')),
     {
-      title: t('log.event.alertType'),
-      dataIndex: 'alert_type',
-      key: 'alert_type',
+      ...tableColumn('alert_type', t('log.event.alertType')),
       render: (_, { alert_type }) => (
         <EllipsisWithTooltip
           className="w-full overflow-hidden text-ellipsis whitespace-nowrap"
@@ -168,9 +162,7 @@ const Alert: React.FC = () => {
       )
     },
     {
-      title: t('log.event.state'),
-      dataIndex: 'status',
-      key: 'status',
+      ...tableColumn('status', t('log.event.state')),
       render: (_, { status }) => (
         <Tag
           color={
@@ -186,9 +178,7 @@ const Alert: React.FC = () => {
       )
     },
     {
-      title: t('log.event.notify'),
-      dataIndex: 'notify',
-      key: 'notify',
+      ...tableColumn('notify', t('log.event.notify')),
       render: (_, record) => (
         <>{t(`log.event.${record.notice ? 'notified' : 'unnotified'}`)}</>
       )

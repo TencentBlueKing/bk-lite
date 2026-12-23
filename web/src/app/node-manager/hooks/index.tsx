@@ -51,9 +51,7 @@ const useDetailColumns = ({
     }),
     tableColumn('created_by', t('common.createdBy')),
     {
-      title: t('common.createdAt'),
-      dataIndex: 'created_at',
-      key: 'created_at',
+      ...tableColumn('created_at', t('common.createdAt')),
       ellipsis: true,
       render: (value, { created_at }) => (
         <>

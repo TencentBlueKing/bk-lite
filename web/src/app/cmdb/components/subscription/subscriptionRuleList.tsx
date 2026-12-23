@@ -1,3 +1,4 @@
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useRef, useState } from 'react';
 import dayjs from 'dayjs';
 import { Button, Popconfirm, Space, Switch, Table, Tooltip } from 'antd';
@@ -86,10 +87,7 @@ const SubscriptionRuleList: React.FC<SubscriptionRuleListProps> = ({
           onChange: onPageChange,
         }}
         columns={[
-          {
-            title: t('subscription.ruleName'),
-            dataIndex: 'name',
-            key: 'name',
+          recordColumn('name', t('subscription.ruleName'), {
             ellipsis: true,
             render: (_, record) => (
               <Tooltip title={record.name}>
@@ -102,11 +100,8 @@ const SubscriptionRuleList: React.FC<SubscriptionRuleListProps> = ({
                 </Button>
               </Tooltip>
             ),
-          },
-          {
-            title: t('subscription.organization'),
-            dataIndex: 'organization',
-            key: 'organization',
+          }),
+          recordColumn('organization', t('subscription.organization'), {
             width: 100,
             ellipsis: true,
             render: (value) => {
@@ -117,18 +112,12 @@ const SubscriptionRuleList: React.FC<SubscriptionRuleListProps> = ({
                 </Tooltip>
               );
             },
-          },
-          {
-            title: t('subscription.targetModel'),
-            dataIndex: 'model_id',
-            key: 'model_id',
+          }),
+          recordColumn('model_id', t('subscription.targetModel'), {
             width: 110,
             ellipsis: true,
-          },
-          {
-            title: t('subscription.status'),
-            dataIndex: 'is_enabled',
-            key: 'is_enabled',
+          }),
+          recordColumn('is_enabled', t('subscription.status'), {
             width: 70,
             render: (_, record) => (
               <Tooltip
@@ -146,14 +135,11 @@ const SubscriptionRuleList: React.FC<SubscriptionRuleListProps> = ({
                 />
               </Tooltip>
             ),
-          },
-          {
-            title: t('subscription.lastTriggeredAt'),
-            dataIndex: 'last_triggered_at',
-            key: 'last_triggered_at',
+          }),
+          recordColumn('last_triggered_at', t('subscription.lastTriggeredAt'), {
             width: 160,
             render: (v) => (v ? dayjs(v).format('YYYY-MM-DD HH:mm:ss') : '-'),
-          },
+          }),
           {
             title: t('common.actions'),
             key: 'actions',

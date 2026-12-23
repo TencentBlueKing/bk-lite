@@ -1,5 +1,5 @@
 'use client';
-import { tableColumn } from '@/components/custom-table/tableColumn';
+import { recordColumn, tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useCallback } from 'react';
 import { Input, Spin, Drawer, Button, Tag, Tooltip, Timeline, Segmented } from 'antd';
 import { ClockCircleOutlined, SyncOutlined, RightOutlined } from '@ant-design/icons';
@@ -580,47 +580,27 @@ const StudioLogsPage: React.FC = () => {
 
   // Columns for regular logs (bot_type !== 3)
   const logColumns: ColumnType<LogRecord>[] = [
-    {
-      title: t('studio.logs.table.title'),
-      dataIndex: 'title',
-      key: 'title',
+    recordColumn('title', t('studio.logs.table.title'), {
       render: (text) => (
         <Tooltip title={text}>
           <div className="line-clamp-3">{text}</div>
         </Tooltip>
       ),
-    },
-    {
-      title: t('studio.logs.table.createdTime'),
-      dataIndex: 'createdTime',
-      key: 'createdTime',
+    }),
+    recordColumn('createdTime', t('studio.logs.table.createdTime'), {
       render: (text) => convertToLocalizedTime(text),
-    },
-    {
-      title: t('studio.logs.table.updatedTime'),
-      dataIndex: 'updatedTime',
-      key: 'updatedTime',
+    }),
+    recordColumn('updatedTime', t('studio.logs.table.updatedTime'), {
       render: (text) => convertToLocalizedTime(text),
-    },
-    {
-      title: t('studio.logs.table.user'),
-      dataIndex: 'user',
-      key: 'user',
-    },
-    {
-      title: t('studio.logs.table.channel'),
-      dataIndex: 'channel',
-      key: 'channel',
+    }),
+    recordColumn('user', t('studio.logs.table.user')),
+    recordColumn('channel', t('studio.logs.table.channel'), {
       filters: channelFilters,
       filteredValue: selectedChannels,
       onFilter: (value) => !!value,
       filterMultiple: true,
-    },
-    {
-      title: t('studio.logs.table.count'),
-      dataIndex: 'count',
-      key: 'count',
-    },
+    }),
+    recordColumn('count', t('studio.logs.table.count')),
     {
       title: t('common.actions'),
       key: 'actions',
@@ -647,10 +627,7 @@ const StudioLogsPage: React.FC = () => {
         );
       },
     }),
-    {
-      title: t('studio.logs.table.status'),
-      dataIndex: 'status',
-      key: 'status',
+    tableColumn('status', t('studio.logs.table.status'), {
       render: (status, record) => {
         const statusText = status === 'success'
           ? t('studio.logs.table.statusSuccess')
@@ -680,7 +657,7 @@ const StudioLogsPage: React.FC = () => {
 
         return <Tag color={statusColor}>{statusText}</Tag>;
       },
-    },
+    }),
     tableColumn('execution_duration', t('studio.logs.table.executionDuration'), {
       render: (duration) => formatDurationMs(duration, t),
     }),

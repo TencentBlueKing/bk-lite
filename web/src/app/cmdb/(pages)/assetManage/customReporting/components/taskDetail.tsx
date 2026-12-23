@@ -1,5 +1,6 @@
 'use client';
 
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Badge, Button, Card, Descriptions, Drawer, Space, Table, Tag, Typography, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -239,19 +240,13 @@ export default function TaskDetail({
           : 'neutral';
 
   const batchColumns: ColumnsType<CustomReportingBatch> = [
-    {
-      title: t('CustomReporting.batchTime'),
-      dataIndex: 'created_at',
-      key: 'created_at',
+    recordColumn('created_at', t('CustomReporting.batchTime'), {
       render: (value: string) =>
         value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '--',
-    },
-    {
-      title: t('CustomReporting.batchId'),
-      dataIndex: 'id',
-      key: 'id',
+    }),
+    recordColumn('id', t('CustomReporting.batchId'), {
       width: 80,
-    },
+    }),
     {
       title: t('CustomReporting.instancesReceived'),
       key: 'instances_received',
@@ -268,17 +263,14 @@ export default function TaskDetail({
       key: 'errors',
       render: (_, batch) => batch.summary?.errors ?? 0,
     },
-    {
-      title: t('CustomReporting.status'),
-      dataIndex: 'status',
-      key: 'status',
+    recordColumn('status', t('CustomReporting.status'), {
       render: (status: string) => (
         <StatusToneBadge
           tone={batchStatusTone(status)}
           label={t(`CustomReporting.statusLabel.${status}`)}
         />
       ),
-    },
+    }),
   ];
 
   return (
@@ -557,12 +549,9 @@ export default function TaskDetail({
                 dataSource={fieldRegs}
                 locale={{ emptyText: t('CustomReporting.noFieldData') }}
                 columns={[
-                  {
-                    title: t('CustomReporting.fieldName'),
-                    dataIndex: 'attr_name',
-                    key: 'attr_name',
+                  recordColumn('attr_name', t('CustomReporting.fieldName'), {
                     render: (value: string, row) => value || row.attr_id,
-                  },
+                  }),
                   {
                     title: t('CustomReporting.recommendedType'),
                     key: 'recommended_type',
@@ -578,13 +567,10 @@ export default function TaskDetail({
                       </Space>
                     ),
                   },
-                  {
-                    title: t('CustomReporting.firstSeenAt'),
-                    dataIndex: 'first_seen_at',
-                    key: 'first_seen_at',
+                  recordColumn('first_seen_at', t('CustomReporting.firstSeenAt'), {
                     render: (value: string) =>
                       value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '--',
-                  },
+                  }),
                 ]}
               />
             </Card>

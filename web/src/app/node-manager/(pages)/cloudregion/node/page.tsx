@@ -1,4 +1,5 @@
 'use client';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, {
   useEffect,
   useRef,
@@ -470,10 +471,7 @@ const Node = () => {
 
   const getCollectors = async () => {
     setActiveColumns([
-      {
-        title: t('node-manager.cloudregion.node.nodeProperties'),
-        dataIndex: 'node_properties',
-        key: 'node_properties',
+      tableColumn('node_properties', t('node-manager.cloudregion.node.nodeProperties'), {
         onCell: () => ({
           style: {
             minWidth: 80
@@ -574,11 +572,8 @@ const Node = () => {
             </div>
           );
         }
-      },
-      {
-        title: t('node-manager.controller.controller'),
-        dataIndex: 'controller',
-        key: 'controller',
+      }),
+      tableColumn('controller', t('node-manager.controller.controller'), {
         onCell: () => ({
           style: {
             minWidth: 100
@@ -598,11 +593,8 @@ const Node = () => {
             </div>
           );
         }
-      },
-      {
-        title: t('node-manager.cloudregion.node.sidecarVersion'),
-        dataIndex: 'version',
-        key: 'version',
+      }),
+      tableColumn('version', t('node-manager.cloudregion.node.sidecarVersion'), {
         onCell: () => ({
           style: {
             minWidth: 100
@@ -636,11 +628,8 @@ const Node = () => {
             </div>
           );
         }
-      },
-      {
-        title: t('node-manager.cloudregion.node.hostedProgram'),
-        dataIndex: 'collectors',
-        key: 'collectors',
+      }),
+      tableColumn('collectors', t('node-manager.cloudregion.node.hostedProgram'), {
         width: 220,
         onCell: () => ({
           style: {
@@ -758,7 +747,7 @@ const Node = () => {
             </div>
           );
         }
-      }
+      })
     ]);
   };
 

@@ -1,5 +1,6 @@
 'use client';
 
+import { recordColumn, tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useRef, useState } from 'react';
 import Cookies from 'js-cookie';
 import { Button, Checkbox, Drawer, Dropdown, Input, InputNumber, Modal, Pagination as AntPagination, Popconfirm, Popover, Segmented, Select, Spin, Switch, Tag, Tooltip, message } from 'antd';
@@ -730,9 +731,7 @@ const PolicyGroupPage: React.FC = () => {
 
   const columns: ColumnItem[] = [
     {
-      title: t('common.name'),
-      dataIndex: 'name',
-      key: 'name',
+      ...tableColumn('name', t('common.name')),
       width: NAME_COLUMN_WIDTH,
       render: (_, record) => {
         const badges = [
@@ -765,16 +764,12 @@ const PolicyGroupPage: React.FC = () => {
       },
     },
     {
-      title: '默认',
-      dataIndex: 'is_default',
-      key: 'is_default',
+      ...tableColumn('is_default', '默认'),
       width: COMPACT_COLUMN_WIDTH,
       render: (_, record) => (record.is_default ? <StatusToneBadge tone="primary" label="默认" /> : <span>--</span>),
     },
     {
-      title: '规则',
-      dataIndex: 'rules',
-      key: 'rules',
+      ...tableColumn('rules', '规则'),
       width: 168,
       render: (_, record) => {
         const rules = record.rules || [];
@@ -837,9 +832,7 @@ const PolicyGroupPage: React.FC = () => {
       },
     },
     {
-      title: '实例',
-      dataIndex: 'member_count',
-      key: 'member_count',
+      ...tableColumn('member_count', '实例'),
       width: COMPACT_COLUMN_WIDTH,
       render: (_, record) => (
         <Button type="link" className="px-0" onClick={() => void openMembers(record as PolicyGroupRow)}>
@@ -848,9 +841,7 @@ const PolicyGroupPage: React.FC = () => {
       ),
     },
     {
-      title: t('monitor.events.effective'),
-      dataIndex: 'enable',
-      key: 'enable',
+      ...tableColumn('enable', t('monitor.events.effective')),
       width: COMPACT_COLUMN_WIDTH,
       render: (_, record) => {
         const mixed = record.enable_uniform === false;
@@ -870,9 +861,7 @@ const PolicyGroupPage: React.FC = () => {
       },
     },
     {
-      title: t('common.action'),
-      dataIndex: 'action',
-      key: 'action',
+      ...tableColumn('action', t('common.action')),
       width: ACTION_COLUMN_WIDTH,
       fixed: 'right',
       render: (_, record) => (
@@ -1279,15 +1268,11 @@ const PolicyGroupPage: React.FC = () => {
               }}
               columns={[
                 {
-                  title: t('common.name'),
-                  dataIndex: 'instance_name',
-                  key: 'instance_name',
+                  ...recordColumn('instance_name', t('common.name')),
                   render: (_, record) => candidateLabel(record),
                 },
                 {
-                  title: '所属策略组',
-                  dataIndex: 'policy_group_name',
-                  key: 'policy_group_name',
+                  ...recordColumn('policy_group_name', '所属策略组'),
                   width: 180,
                   render: (_, record) => {
                     const { label } = joinCandidateState(record);
@@ -1355,9 +1340,7 @@ const PolicyGroupPage: React.FC = () => {
           columns={[
             { title: t('common.name'), dataIndex: 'name', key: 'name', width: 180 },
             {
-              title: '生效模板',
-              dataIndex: 'templates',
-              key: 'templates',
+              ...recordColumn('templates', '生效模板'),
               render: (_, record) => {
                 const plugins = record.plugins || [];
                 const templates = record.templates || [];
@@ -1395,9 +1378,7 @@ const PolicyGroupPage: React.FC = () => {
               },
             },
             {
-              title: t('common.action'),
-              dataIndex: 'action',
-              key: 'action',
+              ...recordColumn('action', t('common.action')),
               width: 120,
               render: (_, record) => {
                 const otherGroups = switchGroups.filter((item) => item.id !== memberGroup?.id);

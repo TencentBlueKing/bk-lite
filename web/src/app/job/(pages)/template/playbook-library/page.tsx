@@ -1,6 +1,6 @@
 'use client';
 
-import { tableColumn } from '@/components/custom-table/tableColumn';
+import { recordColumn, tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState, useMemo } from 'react';
 import {
   Button,
@@ -384,26 +384,17 @@ const PlaybookLibrary = () => {
               pagination={false}
               size="small"
               columns={[
-                {
-                  title: t('job.parameterName'),
-                  dataIndex: 'name',
-                  key: 'name',
+                recordColumn('name', t('job.parameterName'), {
                   render: (text: string) => (
                     <span className="font-mono text-[var(--color-primary)]">{text}</span>
                   ),
-                },
-                {
-                  title: t('job.defaultVal'),
-                  dataIndex: 'default',
-                  key: 'default',
+                }),
+                recordColumn('default', t('job.defaultVal'), {
                   render: (text: string) => text || '-',
-                },
-                {
-                  title: t('job.paramDesc'),
-                  dataIndex: 'description',
-                  key: 'description',
+                }),
+                recordColumn('description', t('job.paramDesc'), {
                   render: (text: string) => text || '-',
-                },
+                }),
               ]}
             />
           ) : (
@@ -437,12 +428,9 @@ const PlaybookLibrary = () => {
   const organizationColumnWidth = getOrganizationColumnWidth(data);
 
   const columns: ColumnItem[] = [
-    {
-      title: t('job.playbookName'),
-      dataIndex: 'name',
-      key: 'name',
+    tableColumn('name', t('job.playbookName'), {
       width: 200,
-    },
+    }),
     tableColumn('team_name', t('job.organization'), {
       width: organizationColumnWidth,
       render: (_: unknown, record: Playbook) => <OrganizationTags names={record.team_name} />,
@@ -458,13 +446,10 @@ const PlaybookLibrary = () => {
       width: 180,
       render: (_: unknown, record: Playbook) => <span>{formatTime(record.updated_at)}</span>,
     }),
-    {
-      title: t('job.playbookDescription'),
-      dataIndex: 'description',
-      key: 'description',
+    tableColumn('description', t('job.playbookDescription'), {
       width: 200,
       ellipsis: true,
-    },
+    }),
     tableColumn('action', t('job.operation'), {
       width: 260,
       fixed: 'right',

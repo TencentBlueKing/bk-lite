@@ -84,9 +84,7 @@ const ServingPage = () => {
       }
     }),
     {
-      title: t(`mlops-common.containerStatus`),
-      dataIndex: 'container_info',
-      key: 'container_info',
+      ...tableColumn('container_info', t(`mlops-common.containerStatus`)),
       width: 80,
       render: (_, record) => {
         if (record.is_builtin) {
@@ -104,9 +102,7 @@ const ServingPage = () => {
       }
     },
     {
-      title: t(`mlops-common.port`),
-      dataIndex: 'port',
-      key: 'port',
+      ...tableColumn('port', t(`mlops-common.port`)),
       width: 80,
       render: (_, record) => {
         const port = record.container_info?.port || '';
@@ -149,9 +145,7 @@ const ServingPage = () => {
       }
     },
     {
-      title: t('mlops-common.organizations'),
-      dataIndex: 'team',
-      key: 'team',
+      ...tableColumn('team', t('mlops-common.organizations')),
       width: 180,
       render: (_, record: TableData) => {
         const organizationText = formatGroupNames(record.team, groupNameDirectory);
@@ -164,9 +158,7 @@ const ServingPage = () => {
       }
     },
     {
-      title: t(`common.actions`),
-      dataIndex: 'action',
-      key: 'action',
+      ...tableColumn('action', t(`common.actions`)),
       width: 240,
       fixed: 'right',
       render: (_, record: TableData) => {

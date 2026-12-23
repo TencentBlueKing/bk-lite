@@ -1,5 +1,6 @@
 'use client';
 
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Card, Select, Space, Spin, Table, Tag, Tooltip, message } from 'antd';
 import CompactEmptyState from '@/components/compact-empty-state';
@@ -190,16 +191,10 @@ const RelatedAlertsPanel = ({ alert, onRefresh }: Props) => {
       : '--';
 
   const columns: ColumnsType<RelatedAlertItem> = [
-    {
-      title: t('alarms.alarmName', '告警名称'),
-      dataIndex: 'title',
-      key: 'title',
+    recordColumn('title', t('alarms.alarmName', '告警名称'), {
       render: (text: string) => <span className="font-medium text-[var(--color-text-1)]">{text}</span>,
-    },
-    {
-      title: t('alarms.level', '级别'),
-      dataIndex: 'level',
-      key: 'level',
+    }),
+    recordColumn('level', t('alarms.level', '级别'), {
       render: (level: string) => {
         const target = levelList.find((item) => item.level_id === Number(level));
 
@@ -211,24 +206,18 @@ const RelatedAlertsPanel = ({ alert, onRefresh }: Props) => {
           />
         );
       },
-    },
-    {
-      title: t('alarms.similarity', '相似度'),
-      dataIndex: 'similarity_score',
-      key: 'similarity_score',
+    }),
+    recordColumn('similarity_score', t('alarms.similarity', '相似度'), {
       render: (score: number) => `${score}%`,
-    },
-    {
-      title: t('alarms.matchReason', '关联原因'),
-      dataIndex: 'match_reason',
-      key: 'match_reason',
+    }),
+    recordColumn('match_reason', t('alarms.matchReason', '关联原因'), {
       render: (reason: string, record: RelatedAlertItem) => (
         <Tooltip title={renderMatchedDimensions(record)}>
           <Tag color={MATCH_REASON_COLORS[reason] || 'default'}>{reason}</Tag>
           <InfoCircleOutlined className="text-xs text-[var(--color-text-2)] ml-1" />
         </Tooltip>
       ),
-    },
+    }),
     {
       title: t('common.actions', '操作'),
       key: 'actions',

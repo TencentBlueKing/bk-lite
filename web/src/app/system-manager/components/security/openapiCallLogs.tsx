@@ -1,5 +1,6 @@
 'use client';
 
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useRef, useState } from 'react';
 import { Button, Descriptions, Drawer, Input, Select, Tag, Typography, message } from 'antd';
 import { DownloadOutlined, SearchOutlined, ReloadOutlined } from '@ant-design/icons';
@@ -199,38 +200,23 @@ const OpenApiCallLogs: React.FC = () => {
   };
 
   const columns: ColumnsType<OpenApiCallLogRow> = [
-    {
-      title: t('system.security.operationTime'),
-      dataIndex: 'created_at',
-      key: 'created_at',
+    recordColumn('created_at', t('system.security.operationTime'), {
       width: 148,
       render: (text: string) => convertToLocalizedTime(text),
-    },
-    {
-      title: t('system.security.callAccount'),
-      dataIndex: 'username',
-      key: 'username',
+    }),
+    recordColumn('username', t('system.security.callAccount'), {
       width: 140,
       render: (text: string) => text || '',
-    },
-    {
-      title: t('system.security.sourceIp'),
-      dataIndex: 'source_ip',
-      key: 'source_ip',
+    }),
+    recordColumn('source_ip', t('system.security.sourceIp'), {
       width: 108,
       render: (text: string) => text || '--',
-    },
-    {
-      title: t('system.security.apiCallMethod'),
-      dataIndex: 'method',
-      key: 'method',
+    }),
+    recordColumn('method', t('system.security.apiCallMethod'), {
       width: 88,
       render: (method: string) => (method ? <HttpMethodBadge method={method} /> : '--'),
-    },
-    {
-      title: t('system.security.apiCallRequest'),
-      dataIndex: 'path',
-      key: 'path',
+    }),
+    recordColumn('path', t('system.security.apiCallRequest'), {
       width: 520,
       ellipsis: true,
       render: (path: string) =>
@@ -245,7 +231,7 @@ const OpenApiCallLogs: React.FC = () => {
         ) : (
           '--'
         ),
-    },
+    }),
     {
       title: t('system.security.apiCallResult'),
       key: 'result',
@@ -256,10 +242,7 @@ const OpenApiCallLogs: React.FC = () => {
         </Tag>
       ),
     },
-    {
-      title: t('system.security.httpStatus'),
-      dataIndex: 'http_status',
-      key: 'http_status',
+    recordColumn('http_status', t('system.security.httpStatus'), {
       width: 120,
       render: (status?: number) =>
         status == null ? (
@@ -267,7 +250,7 @@ const OpenApiCallLogs: React.FC = () => {
         ) : (
           <span className="font-mono text-xs">{status}</span>
         ),
-    },
+    }),
     {
       title: t('system.security.errorCode'),
       key: 'error_code',

@@ -1,5 +1,6 @@
 'use client';
 
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState } from 'react';
 import { Button, Drawer, Spin, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -87,29 +88,20 @@ const AccessCheckDrawer: React.FC<AccessCheckDrawerProps> = ({
 
   const columns: ColumnsType<AccessCheckRow> = [
     { title: t('Collection.accessCheck.target'), dataIndex: 'target', key: 'target' },
-    {
-      title: t('Collection.accessCheck.credential'),
-      dataIndex: 'credential_name',
-      key: 'credential_name',
+    recordColumn('credential_name', t('Collection.accessCheck.credential'), {
       render: (value: string) => value || '--',
-    },
-    {
-      title: t('Collection.accessCheck.conclusion'),
-      dataIndex: 'conclusion',
-      key: 'conclusion',
+    }),
+    recordColumn('conclusion', t('Collection.accessCheck.conclusion'), {
       render: (value: string) => (
         <Tag color={tagColor(value)}>
           {t(`Collection.accessCheck.${value}`, value)}
         </Tag>
       ),
-    },
-    {
-      title: t('Collection.accessCheck.detail'),
-      dataIndex: 'detail_code',
-      key: 'detail_code',
+    }),
+    recordColumn('detail_code', t('Collection.accessCheck.detail'), {
       render: (value: string) =>
         value ? t(`Collection.accessCheck.${value}`, '') : '',
-    },
+    }),
   ];
 
   const summary = () => {

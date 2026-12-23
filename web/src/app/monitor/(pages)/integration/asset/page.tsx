@@ -1,4 +1,5 @@
 'use client';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import './register-asset-pilot';
 import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import {
@@ -400,9 +401,7 @@ const Asset = () => {
   const columns = useMemo(() => {
     const columnItems: ColumnItem[] = [
       {
-        title: t('monitor.integrations.collectionTemplate'),
-        dataIndex: 'plugins',
-        key: 'plugins',
+        ...tableColumn('plugins', t('monitor.integrations.collectionTemplate')),
         onCell: () => ({
           style: {
             overflow: 'hidden'
@@ -519,9 +518,7 @@ const Asset = () => {
         }
       },
       {
-        title: t('monitor.integrations.collectionNode'),
-        dataIndex: 'collector_nodes',
-        key: 'collector_nodes',
+        ...tableColumn('collector_nodes', t('monitor.integrations.collectionNode')),
         onCell: () => ({
           style: {
             overflow: 'hidden'
@@ -558,9 +555,7 @@ const Asset = () => {
         )
       },
       {
-        title: t('monitor.group'),
-        dataIndex: 'organization',
-        key: 'organization',
+        ...tableColumn('organization', t('monitor.group')),
         onCell: () => ({
           style: {
             minWidth: 120
@@ -578,9 +573,7 @@ const Asset = () => {
         )
       },
       {
-        title: t('monitor.views.externalId'),
-        dataIndex: 'external_id',
-        key: 'external_id',
+        ...tableColumn('external_id', t('monitor.views.externalId')),
         width: 80,
         ellipsis: true,
         onHeaderCell: () => ({

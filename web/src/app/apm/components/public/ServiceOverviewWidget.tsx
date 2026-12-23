@@ -1,5 +1,6 @@
 'use client';
 
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Select, Spin, Table, Tag } from 'antd';
 import { ExportOutlined } from '@ant-design/icons';
@@ -340,10 +341,7 @@ const ServiceOverviewWidget = ({
                 pagination={false}
                 dataSource={topEndpoints}
                 columns={[
-                  {
-                    title: t('apm.common.endpoint'),
-                    dataIndex: 'endpoint',
-                    key: 'endpoint',
+                  recordColumn('endpoint', t('apm.common.endpoint'), {
                     ellipsis: true,
                     render: (endpoint: string) => (
                       <span
@@ -353,22 +351,16 @@ const ServiceOverviewWidget = ({
                         {endpoint || '--'}
                       </span>
                     ),
-                  },
-                  {
-                    title: t('apm.common.throughput'),
-                    dataIndex: 'request_rate',
-                    key: 'request_rate',
+                  }),
+                  recordColumn('request_rate', t('apm.common.throughput'), {
                     width: 110,
                     render: (val: number | null) => (
                       <span className="font-mono text-xs tabular-nums text-[var(--color-text-2)]">
                         {formatThroughput(val, false, t)} {t('apm.common.requestsPerSecondUnit')}
                       </span>
                     ),
-                  },
-                  {
-                    title: t('apm.common.errorRate'),
-                    dataIndex: 'error_rate',
-                    key: 'error_rate',
+                  }),
+                  recordColumn('error_rate', t('apm.common.errorRate'), {
                     width: 90,
                     render: (val: number | null) => (
                       <span
@@ -381,29 +373,23 @@ const ServiceOverviewWidget = ({
                         {formatErrorRate(val, false, t)}
                       </span>
                     ),
-                  },
-                  {
-                    title: t('apm.common.p95'),
-                    dataIndex: 'p95_ms',
-                    key: 'p95_ms',
+                  }),
+                  recordColumn('p95_ms', t('apm.common.p95'), {
                     width: 90,
                     render: (val: number | null) => (
                       <span className="font-mono text-xs tabular-nums text-[var(--color-text-2)]">
                         {formatLatency(val, false, t)}
                       </span>
                     ),
-                  },
-                  {
-                    title: t('apm.common.p99'),
-                    dataIndex: 'p99_ms',
-                    key: 'p99_ms',
+                  }),
+                  recordColumn('p99_ms', t('apm.common.p99'), {
                     width: 90,
                     render: (val: number | null) => (
                       <span className="font-mono text-xs tabular-nums text-[var(--color-text-2)]">
                         {formatLatency(val, false, t)}
                       </span>
                     ),
-                  },
+                  }),
                 ]}
                 className="overflow-hidden rounded-md border border-[var(--color-border)]"
               />

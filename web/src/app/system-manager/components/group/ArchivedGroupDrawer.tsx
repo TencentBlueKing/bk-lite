@@ -1,5 +1,6 @@
 'use client';
 
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Drawer, Modal, Tag, Tooltip, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -215,16 +216,10 @@ const ArchivedGroupDrawer: React.FC<ArchivedGroupDrawerProps> = ({
   }, [confirm, onChanged, reloadArchived, t]);
 
   const columns: ColumnsType<ArchivedTableRow> = useMemo(() => [
-    {
-      title: t('system.group.archivedColumns.name'),
-      dataIndex: 'name',
-      key: 'name',
+    recordColumn('name', t('system.group.archivedColumns.name'), {
       width: 240,
-    },
-    {
-      title: t('system.group.archivedColumns.kind'),
-      dataIndex: 'kind',
-      key: 'kind',
+    }),
+    recordColumn('kind', t('system.group.archivedColumns.kind'), {
       width: 150,
       render: (kind: ArchivedGroupKind | undefined) => (
         kind ? (
@@ -233,7 +228,7 @@ const ArchivedGroupDrawer: React.FC<ArchivedGroupDrawerProps> = ({
           </Tag>
         ) : '--'
       ),
-    },
+    }),
     {
       title: t('system.group.archivedColumns.subtreeCount'),
       key: 'subtreeCount',

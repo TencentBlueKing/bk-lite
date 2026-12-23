@@ -1,5 +1,6 @@
 'use client';
 
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import React from 'react';
 import PermissionWrapper from '@/components/permission';
 import EventLevelTag from '@/app/alarm/components/event-level-tag';
@@ -41,17 +42,11 @@ export default function LevelManagementPanel({
     .trim();
 
   const levelColumns: ColumnsType<LevelItem> = [
-    {
-      title: t('settings.globalConfig.levelId'),
-      dataIndex: 'level_id',
-      key: 'level_id',
+    recordColumn('level_id', t('settings.globalConfig.levelId'), {
       width: isCompactLevelView ? 64 : 84,
       align: 'center',
-    },
-    {
-      title: t('settings.globalConfig.levelDisplayEffect'),
-      dataIndex: 'level_display_name',
-      key: 'level_display_name',
+    }),
+    recordColumn('level_display_name', t('settings.globalConfig.levelDisplayEffect'), {
       width: isCompactLevelView ? 140 : 228,
       render: (_value, record) => (
         <EventLevelTag
@@ -74,7 +69,7 @@ export default function LevelManagementPanel({
           }
         />
       ),
-    },
+    }),
     {
       title: t('settings.globalConfig.levelActions'),
       key: 'actions',

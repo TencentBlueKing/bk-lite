@@ -191,14 +191,14 @@ assert.match(tableSource, /ALARM_TABLE_ACTION_COLUMN_KEY/);
 assert.match(tableSource, /DEFAULT_ALARM_TABLE_FIELD_KEYS/);
 const objectColumnIndex = tableSource.indexOf("tableColumn('resource_name',");
 assert.ok(
-  objectColumnIndex >= 0 && objectColumnIndex < tableSource.indexOf("key: 'content'"),
+  objectColumnIndex >= 0 && objectColumnIndex < tableSource.indexOf("tableColumn('content',"),
   '告警对象列定义在告警内容之前'
 );
 assert.match(pageSource, /resource_names/);
-const eventCountColumn = tableSource.slice(
-  tableSource.indexOf("key: 'event_count'"),
-  tableSource.indexOf("key: 'status'")
-);
+const eventCountIndex = tableSource.indexOf("tableColumn('event_count',");
+const statusIndex = tableSource.indexOf("tableColumn('status',");
+assert.ok(eventCountIndex >= 0 && statusIndex > eventCountIndex);
+const eventCountColumn = tableSource.slice(eventCountIndex, statusIndex);
 assert.match(
   eventCountColumn,
   /<span className="text-\[var\(--color-primary\)\]">\{record\.event_count\}<\/span>/,

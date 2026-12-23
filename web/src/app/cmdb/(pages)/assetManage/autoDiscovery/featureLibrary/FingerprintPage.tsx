@@ -1,3 +1,4 @@
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Button, Form, Modal, Select, Switch, message } from 'antd';
 import type { TableColumnsType } from 'antd';
@@ -165,32 +166,23 @@ export default function FingerprintPage({
     }
   };
 
-  const targetColumn = {
-    title: t('OidLibrary.targetType'),
-    dataIndex: 'target_type',
-    key: 'target_type',
+  const targetColumn = tableColumn('target_type', t('OidLibrary.targetType'), {
     render: (type: string) => (
       <div className="flex items-center gap-2">
         <span className="font-medium text-[var(--color-text-1)]">{getTargetTypeLabel(type)}</span>
         <span className="font-mono text-xs text-[var(--color-text-3)]">({type})</span>
       </div>
     ),
-  };
+  });
   const tableColumns: TableColumnsType<FingerprintItem> = [
     ...(isPort ? [...columns, targetColumn] : [targetColumn, ...columns]),
-    {
-      title: t('OidLibrary.builtIn'),
-      dataIndex: 'built_in',
-      key: 'built_in',
+    tableColumn('built_in', t('OidLibrary.builtIn'), {
       width: 140,
       render: (builtIn: boolean) => (
         <SourceOriginBadge kind={builtIn ? 'builtin' : 'custom'} />
       ),
-    },
-    {
-      title: t('OidLibrary.enabled'),
-      dataIndex: 'enabled',
-      key: 'enabled',
+    }),
+    tableColumn('enabled', t('OidLibrary.enabled'), {
       width: 100,
       render: (_: boolean, record: FingerprintItem) => (
         <PermissionWrapper
@@ -207,7 +199,7 @@ export default function FingerprintPage({
           />
         </PermissionWrapper>
       ),
-    },
+    }),
     {
       title: t('common.actions'),
       key: 'operation',

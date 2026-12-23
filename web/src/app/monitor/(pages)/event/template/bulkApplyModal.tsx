@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
@@ -593,21 +594,15 @@ const BulkApplyModal: React.FC<BulkApplyModalProps> = ({
               }}
               columns={[
                 {
-                  title: t('monitor.events.assetName', '资产名称'),
-                  dataIndex: 'instance_name',
-                  key: 'instance_name',
+                  ...tableColumn('instance_name', t('monitor.events.assetName', '资产名称')),
                   render: (_, record) => displayAssetName(record)
                 },
                 {
-                  title: t('monitor.events.assetGroup', '组织'),
-                  dataIndex: 'organization',
-                  key: 'organization',
+                  ...tableColumn('organization', t('monitor.events.assetGroup', '组织')),
                   render: (_, record) => getAssetOrganizationText(record, organizationList)
                 },
                 {
-                  title: t('monitor.events.collectionTemplate', '采集模板'),
-                  dataIndex: 'plugins',
-                  key: 'plugins',
+                  ...tableColumn('plugins', t('monitor.events.collectionTemplate', '采集模板')),
                   render: (_, record) => getCollectionTemplateText(record)
                 }
               ]}

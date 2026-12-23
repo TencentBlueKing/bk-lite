@@ -1,5 +1,6 @@
 'use client';
 
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import React, {
   useState,
   useEffect,
@@ -759,16 +760,8 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
                                   className="mt-3 [&_.ant-table-cell]:!py-1.5"
                                   style={{ width: 'calc(100% - 40px)' }}
                                   columns={[
-                                    {
-                                      title: t('PublicEnumLibrary.optionId'),
-                                      dataIndex: 'id',
-                                      key: 'id',
-                                    },
-                                    {
-                                      title: t('PublicEnumLibrary.optionName'),
-                                      dataIndex: 'name',
-                                      key: 'name',
-                                    },
+                                    recordColumn('id', t('PublicEnumLibrary.optionId')),
+                                    recordColumn('name', t('PublicEnumLibrary.optionName')),
                                   ]}
                                 />
                               );

@@ -159,9 +159,7 @@ const TypeCatalogTab: React.FC = () => {
 
   const columns: ColumnItem[] = [
     {
-      title: t('system.credential.typeName'),
-      dataIndex: 'name',
-      key: 'name',
+      ...tableColumn('name', t('system.credential.typeName')),
       render: (_, record: CredentialTypeItem) => (
         <span className="inline-flex items-center gap-1.5">
           <span>{record.name}</span>

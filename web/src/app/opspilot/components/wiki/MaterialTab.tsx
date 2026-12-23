@@ -1,5 +1,6 @@
 "use client";
 
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert,
@@ -768,28 +769,19 @@ const MaterialTab: React.FC<{ kbId: number }> = ({ kbId }) => {
 
   // 名称列不设 width，吃满剩余宽度；类型/状态/时间/操作固定窄列，避免最小宽加总撑出横向滚动
   const columns: ColumnsType<Material> = [
-    {
-      title: t("wiki.name"),
-      dataIndex: "name",
-      key: "name",
+    recordColumn("name", t("wiki.name"), {
       ellipsis: { showTitle: false },
       render: (name: string) => (
         <div className="min-w-0 truncate" title={name}>
           {name}
         </div>
       ),
-    },
-    {
-      title: t("wiki.materialType"),
-      dataIndex: "material_type",
-      key: "material_type",
+    }),
+    recordColumn("material_type", t("wiki.materialType"), {
       width: 100,
       render: (type: MaterialType) => materialTypeLabel(type),
-    },
-    {
-      title: t("wiki.status"),
-      dataIndex: "status",
-      key: "status",
+    }),
+    recordColumn("status", t("wiki.status"), {
       width: 120,
       render: (s: string) => {
         const meta = MATERIAL_STATUS_META[materialDisplayStatus(s)];
@@ -804,28 +796,19 @@ const MaterialTab: React.FC<{ kbId: number }> = ({ kbId }) => {
           </Tag>
         );
       },
-    },
-    {
-      title: t("wiki.buildStartedAt"),
-      dataIndex: "build_started_at",
-      key: "build_started_at",
+    }),
+    recordColumn("build_started_at", t("wiki.buildStartedAt"), {
       width: 170,
       render: (v: string | null | undefined) => formatWikiTime(v),
-    },
-    {
-      title: t("wiki.buildFinishedAt"),
-      dataIndex: "build_finished_at",
-      key: "build_finished_at",
+    }),
+    recordColumn("build_finished_at", t("wiki.buildFinishedAt"), {
       width: 170,
       render: (v: string | null | undefined) => formatWikiTime(v),
-    },
-    {
-      title: t("wiki.buildDuration"),
-      dataIndex: "build_duration_seconds",
-      key: "build_duration_seconds",
+    }),
+    recordColumn("build_duration_seconds", t("wiki.buildDuration"), {
       width: 110,
       render: (v: number | null | undefined) => formatWikiDuration(v),
-    },
+    }),
     {
       // AI 解读列只做单行预览:自定义 render 绕过 CustomTable 的 EllipsisWithTooltip,
       // 并 showTitle:false 关闭原生提示——超长内容不再 hover 弹出全文撑出滚动条,完整内容见详情页
