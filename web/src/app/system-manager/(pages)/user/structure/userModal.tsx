@@ -9,7 +9,7 @@ import { required } from '@/utils/formRules';
 import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
 import usePermissions from '@/hooks/usePermissions';
-import { ZONEINFO_OPTIONS, LOCALE_OPTIONS } from '@/app/system-manager/constants/userDropdowns';
+import { ZONEINFO_OPTIONS, LOCALE_OPTIONS } from '@/constants/userPreferences';
 import RoleTransfer from '@/app/system-manager/components/user/roleTransfer';
 import { useUserModalData } from '@/app/system-manager/hooks/useUserModalData';
 import {

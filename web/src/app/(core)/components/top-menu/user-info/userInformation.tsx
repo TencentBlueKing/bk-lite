@@ -35,7 +35,7 @@ import ContentFormDrawer from '@/components/content-form-drawer';
 import OperateFormModal from '@/components/operate-form-modal';
 import PasswordModal from './passwordModal';
 import Icon from '@/components/icon';
-import { LOCALE_OPTIONS, ZONEINFO_OPTIONS } from '@/app/(core)/components/user-preferences/options';
+import { LOCALE_OPTIONS, ZONEINFO_OPTIONS } from '@/constants/userPreferences';
 
 /** 抽屉与弹窗默认同层。后打开的抽屉会盖住预先挂载的验证、改邮箱和改密码弹窗。 */
 const USER_INFO_DIALOG_Z_INDEX = 1200;
