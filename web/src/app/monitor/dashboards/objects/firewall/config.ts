@@ -1,4 +1,4 @@
-import { dashboardMetrics } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, palette } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 import { buildDeviceResources } from '../common/snmp/device-panels';
 import { memoryUsage } from '../common/snmp/memory-usage';
@@ -32,35 +32,18 @@ const resources = buildDeviceResources({
 const { metrics, card, chart } = dashboardMetrics([
   traffic.uptime,
   ...resources.metrics,
-  {
-    name: 'firewall_sessions',
-    display_name: '活动会话/连接',
-    description:
-      '防火墙当前活动会话或连接数。品牌自适应回退：活动会话（Fortinet/Palo Alto）→ 当前连接（SonicWall）→ 活动连接（WatchGuard）→ ASQ TCP 连接（Stormshield）。反映负载与会话表压力。',
-    unit: 'counts',
-    query:
-      'firewall_active_sessions{__$labels__} or snmp_firewall_active_sessions{__$labels__} or firewall_current_connections{__$labels__} or snmp_firewall_current_connections{__$labels__} or firewall_active_connections{__$labels__} or firewall_tcp_connections{__$labels__} or firewall_pf_states{__$labels__}',
-    color: '#13c2c2'
-  },
-  {
-    name: 'firewall_session_utilization',
-    display_name: '会话利用率',
-    description:
-      '防火墙会话表利用率（百分比）。品牌自适应：设备直报（Palo Alto panSessionUtilization）→ 活动/上限计算（active_sessions/max_sessions、current_connections/max_sessions、current/max_connections）。逼近 100% 说明会话表将满、新连接会被丢弃。无会话上限 SNMP 指标的品牌显示「--」。',
-    unit: 'percent',
-    query:
-      'firewall_session_utilization{__$labels__} or (firewall_active_sessions{__$labels__} / firewall_max_sessions{__$labels__} * 100) or (firewall_current_connections{__$labels__} / firewall_max_sessions{__$labels__} * 100) or (snmp_firewall_current_connections{__$labels__} / snmp_firewall_max_sessions{__$labels__} * 100) or (firewall_current_connections{__$labels__} / firewall_max_connections{__$labels__} * 100)',
-    color: '#9254de'
-  },
-  {
-    name: 'firewall_vpn_tunnels',
-    display_name: 'VPN 隧道数',
-    description:
-      '防火墙当前 IPsec VPN 隧道数量（Fortinet fgVpnTunEntStatus / Stormshield）。隧道数骤降提示站点到站点 VPN 中断或对端不可达。无 VPN 隧道 SNMP 指标的品牌显示「--」。',
-    unit: 'counts',
-    query: 'firewall_vpn_tunnels{__$labels__}',
-    color: '#f5222d'
-  },
+  formulaMetric('firewall_sessions', '活动会话/连接',
+    display('counts', palette.teal, '防火墙当前活动会话或连接数。品牌自适应回退：活动会话（Fortinet/Palo Alto）→ 当前连接（SonicWall）→ 活动连接（WatchGuard）→ ASQ TCP 连接（Stormshield）。反映负载与会话表压力。'),
+    'firewall_active_sessions{__$labels__} or snmp_firewall_active_sessions{__$labels__} or firewall_current_connections{__$labels__} or snmp_firewall_current_connections{__$labels__} or firewall_active_connections{__$labels__} or firewall_tcp_connections{__$labels__} or firewall_pf_states{__$labels__}'
+  ),
+  formulaMetric('firewall_session_utilization', '会话利用率',
+    display('percent', palette.lavender, '防火墙会话表利用率（百分比）。品牌自适应：设备直报（Palo Alto panSessionUtilization）→ 活动/上限计算（active_sessions/max_sessions、current_connections/max_sessions、current/max_connections）。逼近 100% 说明会话表将满、新连接会被丢弃。无会话上限 SNMP 指标的品牌显示「--」。'),
+    'firewall_session_utilization{__$labels__} or (firewall_active_sessions{__$labels__} / firewall_max_sessions{__$labels__} * 100) or (firewall_current_connections{__$labels__} / firewall_max_sessions{__$labels__} * 100) or (snmp_firewall_current_connections{__$labels__} / snmp_firewall_max_sessions{__$labels__} * 100) or (firewall_current_connections{__$labels__} / firewall_max_connections{__$labels__} * 100)'
+  ),
+  formulaMetric('firewall_vpn_tunnels', 'VPN 隧道数',
+    display('counts', '#f5222d', '防火墙当前 IPsec VPN 隧道数量（Fortinet fgVpnTunEntStatus / Stormshield）。隧道数骤降提示站点到站点 VPN 中断或对端不可达。无 VPN 隧道 SNMP 指标的品牌显示「--」。'),
+    'firewall_vpn_tunnels{__$labels__}'
+  ),
   ...traffic.rates
 ]);
 

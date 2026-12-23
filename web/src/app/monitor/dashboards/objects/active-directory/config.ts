@@ -1,4 +1,4 @@
-import { dashboardMetrics } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, palette } from '../common/metric-config';
 import { windowsCounter } from '../common/windows-counter';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
@@ -105,38 +105,22 @@ const { metrics, series, card, chart } = dashboardMetrics([
     unit: 'ms',
     color: '#ff4d4f',
   }),
-  {
-    name: 'ad_ldap_probe_result_code',
-    display_name: 'LDAP 探测状态',
-    description: '本地 LDAP TCP 探测结果，0 表示成功。',
-    unit: 'none',
-    query: 'net_response_result_code{instance_type="active_directory", endpoint="ldap", __$labels__}',
-    color: '#27c274',
-  },
-  {
-    name: 'ad_ldaps_probe_result_code',
-    display_name: 'LDAPS 探测状态',
-    description: '本地 LDAPS TCP 探测结果，0 表示成功。',
-    unit: 'none',
-    query: 'net_response_result_code{instance_type="active_directory", endpoint="ldaps", __$labels__}',
-    color: '#27c274',
-  },
-  {
-    name: 'ad_ldap_probe_response_time',
-    display_name: 'LDAP 探测耗时',
-    description: 'LDAP TCP 探测响应时间（毫秒）。',
-    unit: 'ms',
-    query: 'net_response_response_time{instance_type="active_directory", endpoint="ldap", __$labels__} * 1000',
-    color: '#ff8a1f',
-  },
-  {
-    name: 'ad_ldaps_probe_response_time',
-    display_name: 'LDAPS 探测耗时',
-    description: 'LDAPS TCP 探测响应时间（毫秒）。',
-    unit: 'ms',
-    query: 'net_response_response_time{instance_type="active_directory", endpoint="ldaps", __$labels__} * 1000',
-    color: '#8a5cff',
-  },
+  formulaMetric('ad_ldap_probe_result_code', 'LDAP 探测状态',
+    display('none', palette.green, '本地 LDAP TCP 探测结果，0 表示成功。'),
+    'net_response_result_code{instance_type="active_directory", endpoint="ldap", __$labels__}'
+  ),
+  formulaMetric('ad_ldaps_probe_result_code', 'LDAPS 探测状态',
+    display('none', palette.green, '本地 LDAPS TCP 探测结果，0 表示成功。'),
+    'net_response_result_code{instance_type="active_directory", endpoint="ldaps", __$labels__}'
+  ),
+  formulaMetric('ad_ldap_probe_response_time', 'LDAP 探测耗时',
+    display('ms', palette.orange, 'LDAP TCP 探测响应时间（毫秒）。'),
+    'net_response_response_time{instance_type="active_directory", endpoint="ldap", __$labels__} * 1000'
+  ),
+  formulaMetric('ad_ldaps_probe_response_time', 'LDAPS 探测耗时',
+    display('ms', palette.violet, 'LDAPS TCP 探测响应时间（毫秒）。'),
+    'net_response_response_time{instance_type="active_directory", endpoint="ldaps", __$labels__} * 1000'
+  ),
 ]);
 
 export const ACTIVE_DIRECTORY_DASHBOARD_CONFIG: SimpleDashboardConfig = {

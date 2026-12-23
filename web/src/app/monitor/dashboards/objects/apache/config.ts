@@ -1,95 +1,29 @@
-import { rawMetric, rateMetric, dashboardMetrics } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, palette, rateMetric, rawMetric } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 const { metrics, series, card, chart } = dashboardMetrics([
-  rawMetric('apache_ServerUptimeSeconds', '运行时长', {
-    description: 'Apache 实例自上次启动后的持续运行时间(秒)。',
-    unit: 's',
-    color: '#597ef7'
-  }),
-  rawMetric('apache_ReqPerSec', '请求处理速率', {
-    description: 'Apache 每秒处理请求数量。',
-    unit: 'cps',
-    color: '#2f6bff'
-  }),
-  rawMetric('apache_BytesPerSec', '数据传输速率', {
-    description: 'Apache 每秒传输数据量。',
-    unit: 'kibyteps',
-    color: '#13c2c2'
-  }),
-  rawMetric('apache_BusyWorkers', '忙碌 Worker', {
-    description: '当前正在处理请求的 Apache Worker 数量。',
-    unit: 'counts',
-    color: '#ff8a1f'
-  }),
-  rawMetric('apache_IdleWorkers', '空闲 Worker', {
-    description: '当前空闲可接收请求的 Apache Worker 数量。',
-    unit: 'counts',
-    color: '#27c274'
-  }),
-  {
-    name: 'apache_worker_saturation_pct',
-    display_name: 'Worker 饱和度',
-    description: '忙碌 Worker 占总 Worker 的比例，反映请求处理容量的使用程度。',
-    unit: 'percent',
-    query: '100 * (apache_BusyWorkers{__$labels__} / clamp_min(apache_BusyWorkers{__$labels__} + apache_IdleWorkers{__$labels__}, 1))',
-    color: '#ff8a1f'
-  },
-  rawMetric('apache_Load1', '1 分钟负载', {
-    description: '系统 1 分钟平均负载。',
-    unit: 'none',
-    color: '#2f6bff'
-  }),
-  rawMetric('apache_Load5', '5 分钟负载', {
-    description: '系统 5 分钟平均负载。',
-    unit: 'none',
-    color: '#13c2c2'
-  }),
-  rawMetric('apache_Load15', '15 分钟负载', {
-    description: '系统 15 分钟平均负载。',
-    unit: 'none',
-    color: '#9aa9bf'
-  }),
-  rateMetric('apache_TotalAccesses_rate', '请求变化速率', {
-    description: 'Apache 总访问次数变化速率。',
-    unit: 'cps',
-    color: '#27c274'
-  }),
-  rawMetric('apache_scboard_open', 'Open 连接', {
-    description: 'Apache scoreboard 中 open 状态连接数量。',
-    unit: 'counts',
-    color: '#9aa9bf'
-  }),
-  rawMetric('apache_scboard_waiting', 'Waiting 连接', {
-    description: 'Apache scoreboard 中 waiting 状态连接数量。',
-    unit: 'counts',
-    color: '#27c274'
-  }),
-  rawMetric('apache_scboard_reading', 'Reading 连接', {
-    description: 'Apache scoreboard 中 reading 状态连接数量。',
-    unit: 'counts',
-    color: '#2f6bff'
-  }),
-  rawMetric('apache_scboard_sending', 'Sending 连接', {
-    description: 'Apache scoreboard 中 sending 状态连接数量。',
-    unit: 'counts',
-    color: '#d48806'
-  }),
-  rateMetric('apache_scboard_open_rate', 'Open 连接变化速率', {
-    description: 'Apache scoreboard open 状态连接变化速率。',
-    unit: 'cps',
-    color: '#9aa9bf'
-  }),
-  rawMetric('apache_CacheCurrentEntries', '缓存当前条目', {
-    description: 'Apache 当前缓存条目数量。',
-    unit: 'counts',
-    color: '#2f6bff'
-  }),
-  rawMetric('apache_ParentServerConfigGeneration', '配置重载次数', {
-    description: 'Apache 父进程配置重载次数，每次 reload 递增。突增通常对应变更事件或故障重启。',
-    unit: 'counts',
-    color: '#faad14'
-  })
+  rawMetric('apache_ServerUptimeSeconds', '运行时长', display('s', palette.indigo, 'Apache 实例自上次启动后的持续运行时间(秒)。')),
+  rawMetric('apache_ReqPerSec', '请求处理速率', display('cps', palette.blue, 'Apache 每秒处理请求数量。')),
+  rawMetric('apache_BytesPerSec', '数据传输速率', display('kibyteps', palette.teal, 'Apache 每秒传输数据量。')),
+  rawMetric('apache_BusyWorkers', '忙碌 Worker', display('counts', palette.orange, '当前正在处理请求的 Apache Worker 数量。')),
+  rawMetric('apache_IdleWorkers', '空闲 Worker', display('counts', palette.green, '当前空闲可接收请求的 Apache Worker 数量。')),
+  formulaMetric('apache_worker_saturation_pct', 'Worker 饱和度',
+    display('percent', palette.orange, '忙碌 Worker 占总 Worker 的比例，反映请求处理容量的使用程度。'),
+    '100 * (apache_BusyWorkers{__$labels__} / clamp_min(apache_BusyWorkers{__$labels__} + apache_IdleWorkers{__$labels__}, 1))'
+  ),
+  rawMetric('apache_Load1', '1 分钟负载', display('none', palette.blue, '系统 1 分钟平均负载。')),
+  rawMetric('apache_Load5', '5 分钟负载', display('none', palette.teal, '系统 5 分钟平均负载。')),
+  rawMetric('apache_Load15', '15 分钟负载', display('none', palette.gray, '系统 15 分钟平均负载。')),
+  rateMetric('apache_TotalAccesses_rate', '请求变化速率', display('cps', palette.green, 'Apache 总访问次数变化速率。')),
+  rawMetric('apache_scboard_open', 'Open 连接', display('counts', palette.gray, 'Apache scoreboard 中 open 状态连接数量。')),
+  rawMetric('apache_scboard_waiting', 'Waiting 连接', display('counts', palette.green, 'Apache scoreboard 中 waiting 状态连接数量。')),
+  rawMetric('apache_scboard_reading', 'Reading 连接', display('counts', palette.blue, 'Apache scoreboard 中 reading 状态连接数量。')),
+  rawMetric('apache_scboard_sending', 'Sending 连接', display('counts', '#d48806', 'Apache scoreboard 中 sending 状态连接数量。')),
+  rateMetric('apache_scboard_open_rate', 'Open 连接变化速率', display('cps', palette.gray, 'Apache scoreboard open 状态连接变化速率。')),
+  rawMetric('apache_CacheCurrentEntries', '缓存当前条目', display('counts', palette.blue, 'Apache 当前缓存条目数量。')),
+  rawMetric('apache_ParentServerConfigGeneration', '配置重载次数',
+    display('counts', palette.gold, 'Apache 父进程配置重载次数，每次 reload 递增。突增通常对应变更事件或故障重启。')
+  )
 ]);
 
 export const APACHE_DASHBOARD_CONFIG: SimpleDashboardConfig = {

@@ -1,4 +1,4 @@
-import { dashboardMetrics } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, palette } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 import { percentileMetric } from '../common/percentile-metric';
 
@@ -18,86 +18,48 @@ const endToEnd = percentileMetric({
 });
 
 const { metrics, series, card, chart } = dashboardMetrics([
-  {
-    name: 'sglang_running_reqs',
-    display_name: '运行中请求数',
-    description: '当前正在处理的请求数量。',
-    unit: 'counts',
-    query: "sum(sglang:num_running_reqs_gauge{__$labels__})",
-    color: '#2f6bff'
-  },
-  {
-    name: 'sglang_queue_reqs',
-    display_name: '排队请求数',
-    description: '当前等待队列中的请求数量。',
-    unit: 'counts',
-    query: "sum(sglang:num_queue_reqs_gauge{__$labels__})",
-    color: '#faad14'
-  },
-  {
-    name: 'sglang_token_usage',
-    display_name: 'Token 用量',
-    description: 'KV/token 用量比例（0–100%）。',
-    unit: 'percent',
-    query: "clamp_max(100 * avg(sglang:token_usage_gauge{__$labels__}), 100)",
-    color: '#ff8a1f'
-  },
-  {
-    name: 'sglang_cache_hit_rate',
-    display_name: '缓存命中率',
-    description: 'Prefix cache 命中率（0–100%）。',
-    unit: 'percent',
-    query: "clamp_max(100 * avg(sglang:cache_hit_rate_gauge{__$labels__}), 100)",
-    color: '#27c274'
-  },
-  {
-    name: 'sglang_prompt_tokens_rate',
-    display_name: 'Prefill Token 速率',
-    description: '最近 5 分钟 prefill token 处理速率。',
-    unit: 'cps',
-    query: "sum(rate(sglang:prompt_tokens_total_counter{__$labels__}[5m]))",
-    color: '#13c2c2'
-  },
-  {
-    name: 'sglang_generation_tokens_rate',
-    display_name: '生成 Token 速率',
-    description: '最近 5 分钟生成 token 速率。',
-    unit: 'cps',
-    query: "sum(rate(sglang:generation_tokens_total_counter{__$labels__}[5m]))",
-    color: '#27c274'
-  },
-  {
-    name: 'sglang_gen_throughput',
-    display_name: '生成吞吐',
-    description: '当前生成吞吐（token/s）。',
-    unit: 'cps',
-    query: "sum(sglang:gen_throughput_gauge{__$labels__})",
-    color: '#597ef7'
-  },
+  formulaMetric('sglang_running_reqs', '运行中请求数',
+    display('counts', palette.blue, '当前正在处理的请求数量。'),
+    "sum(sglang:num_running_reqs_gauge{__$labels__})"
+  ),
+  formulaMetric('sglang_queue_reqs', '排队请求数',
+    display('counts', palette.gold, '当前等待队列中的请求数量。'),
+    "sum(sglang:num_queue_reqs_gauge{__$labels__})"
+  ),
+  formulaMetric('sglang_token_usage', 'Token 用量',
+    display('percent', palette.orange, 'KV/token 用量比例（0–100%）。'),
+    "clamp_max(100 * avg(sglang:token_usage_gauge{__$labels__}), 100)"
+  ),
+  formulaMetric('sglang_cache_hit_rate', '缓存命中率',
+    display('percent', palette.green, 'Prefix cache 命中率（0–100%）。'),
+    "clamp_max(100 * avg(sglang:cache_hit_rate_gauge{__$labels__}), 100)"
+  ),
+  formulaMetric('sglang_prompt_tokens_rate', 'Prefill Token 速率',
+    display('cps', palette.teal, '最近 5 分钟 prefill token 处理速率。'),
+    "sum(rate(sglang:prompt_tokens_total_counter{__$labels__}[5m]))"
+  ),
+  formulaMetric('sglang_generation_tokens_rate', '生成 Token 速率',
+    display('cps', palette.green, '最近 5 分钟生成 token 速率。'),
+    "sum(rate(sglang:generation_tokens_total_counter{__$labels__}[5m]))"
+  ),
+  formulaMetric('sglang_gen_throughput', '生成吞吐',
+    display('cps', palette.indigo, '当前生成吞吐（token/s）。'),
+    "sum(sglang:gen_throughput_gauge{__$labels__})"
+  ),
   firstToken(99, '#597ef7'),
   endToEnd(99, '#ff4d4f'),
   firstToken(50, '#91caff'),
   firstToken(90, '#4096ff'),
-  {
-    name: 'sglang_ttft_avg',
-    display_name: '首 Token 时延均值',
-    description: '最近 5 分钟 TTFT 均值。',
-    unit: 's',
-    query:
-        'sum(rate(sglang:time_to_first_token_seconds_sum{__$labels__}[5m])) / sum(rate(sglang:time_to_first_token_seconds_count{__$labels__}[5m]))',
-    color: '#69b1ff'
-  },
+  formulaMetric('sglang_ttft_avg', '首 Token 时延均值',
+    display('s', '#69b1ff', '最近 5 分钟 TTFT 均值。'),
+    'sum(rate(sglang:time_to_first_token_seconds_sum{__$labels__}[5m])) / sum(rate(sglang:time_to_first_token_seconds_count{__$labels__}[5m]))'
+  ),
   endToEnd(50, '#ffa39e'),
   endToEnd(90, '#ff7875'),
-  {
-    name: 'sglang_e2e_avg',
-    display_name: '端到端时延均值',
-    description: '最近 5 分钟端到端请求时延均值。',
-    unit: 's',
-    query:
-        'sum(rate(sglang:e2e_request_latency_seconds_sum{__$labels__}[5m])) / sum(rate(sglang:e2e_request_latency_seconds_count{__$labels__}[5m]))',
-    color: '#ff9c6e'
-  }
+  formulaMetric('sglang_e2e_avg', '端到端时延均值',
+    display('s', '#ff9c6e', '最近 5 分钟端到端请求时延均值。'),
+    'sum(rate(sglang:e2e_request_latency_seconds_sum{__$labels__}[5m])) / sum(rate(sglang:e2e_request_latency_seconds_count{__$labels__}[5m]))'
+  )
 ]);
 
 export const SGLANG_DASHBOARD_CONFIG: SimpleDashboardConfig = {

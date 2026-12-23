@@ -1,5 +1,5 @@
 import { probeResultRates } from '../common/probe-metrics';
-import { dashboardMetrics } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 /** Ping 拨测监控高对比鲜活色板 */
@@ -15,46 +15,26 @@ const PING_PALETTE = {
 const resultRate = probeResultRates('ping_result_code');
 
 const { metrics, series, card, chart } = dashboardMetrics([
-  {
-    name: 'ping_latency_avg',
-    display_name: '平均延迟',
-    description: 'Ping 探测节点的平均延迟。',
-    unit: 'ms',
-    query: 'avg(ping_average_response_ms{__$labels__})',
-    color: PING_PALETTE.blue
-  },
-  {
-    name: 'ping_latency_min',
-    display_name: '最小延迟',
-    description: 'Ping 探测节点的最小延迟。',
-    unit: 'ms',
-    query: 'min(ping_minimum_response_ms{__$labels__})',
-    color: PING_PALETTE.cyan
-  },
-  {
-    name: 'ping_latency_max',
-    display_name: '最大延迟',
-    description: 'Ping 探测节点的最大延迟。',
-    unit: 'ms',
-    query: 'max(ping_maximum_response_ms{__$labels__})',
-    color: PING_PALETTE.indigo
-  },
-  {
-    name: 'ping_packet_loss_avg',
-    display_name: '平均丢包率',
-    description: 'Ping 探测节点的平均丢包率。',
-    unit: 'percent',
-    query: 'avg(ping_percent_packet_loss{__$labels__})',
-    color: PING_PALETTE.rose
-  },
-  {
-    name: 'ping_success_rate_avg',
-    display_name: '连通成功率',
-    description: '由丢包率换算的连通成功率（100−丢包率）。',
-    unit: 'percent',
-    query: 'clamp_max(100 - avg(ping_percent_packet_loss{__$labels__}), 100)',
-    color: PING_PALETTE.emerald
-  },
+  formulaMetric('ping_latency_avg', '平均延迟',
+    display('ms', PING_PALETTE.blue, 'Ping 探测节点的平均延迟。'),
+    'avg(ping_average_response_ms{__$labels__})'
+  ),
+  formulaMetric('ping_latency_min', '最小延迟',
+    display('ms', PING_PALETTE.cyan, 'Ping 探测节点的最小延迟。'),
+    'min(ping_minimum_response_ms{__$labels__})'
+  ),
+  formulaMetric('ping_latency_max', '最大延迟',
+    display('ms', PING_PALETTE.indigo, 'Ping 探测节点的最大延迟。'),
+    'max(ping_maximum_response_ms{__$labels__})'
+  ),
+  formulaMetric('ping_packet_loss_avg', '平均丢包率',
+    display('percent', PING_PALETTE.rose, 'Ping 探测节点的平均丢包率。'),
+    'avg(ping_percent_packet_loss{__$labels__})'
+  ),
+  formulaMetric('ping_success_rate_avg', '连通成功率',
+    display('percent', PING_PALETTE.emerald, '由丢包率换算的连通成功率（100−丢包率）。'),
+    'clamp_max(100 - avg(ping_percent_packet_loss{__$labels__}), 100)'
+  ),
   resultRate(0, 'ping_result_success_rate', '成功占比', PING_PALETTE.emerald),
   resultRate(1, 'ping_result_error_rate', '错误占比', PING_PALETTE.rose),
   resultRate(2, 'ping_result_resolve_fail_rate', '无法解析占比', PING_PALETTE.crimson)

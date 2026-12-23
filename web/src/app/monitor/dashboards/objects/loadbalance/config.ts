@@ -1,4 +1,4 @@
-import { dashboardMetrics } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, palette } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 import {
   buildDeviceResources,
@@ -45,25 +45,14 @@ const psu = buildHardwareState('device_psu_state', {
 const { metrics, card, chart } = dashboardMetrics([
   traffic.uptime,
   ...resources.metrics,
-  {
-    name: 'device_memory_used',
-    display_name: '内存已用',
-    description: '负载均衡设备各内存池当前已使用的字节数之和（F5 走 sysStatMemoryUsed）。物理/虚拟版均有值。',
-    unit: 'bytes',
-    query:
-      'sum(device_memory_used{__$labels__}) by (instance_id) or sum(snmp_device_memory_used{__$labels__}) by (instance_id)',
-    color: '#ff8a1f'
-  },
-  {
-    name: 'lb_connections',
-    display_name: '当前连接',
-    description:
-      '负载均衡当前客户端连接数。品牌自适应回退：当前客户端连接（F5 sysStatClientCurConns）。反映负载与连接表压力。',
-    unit: 'counts',
-    query:
-      'lb_current_connections{__$labels__} or snmp_lb_current_connections{__$labels__}',
-    color: '#13c2c2'
-  },
+  formulaMetric('device_memory_used', '内存已用',
+    display('bytes', palette.orange, '负载均衡设备各内存池当前已使用的字节数之和（F5 走 sysStatMemoryUsed）。物理/虚拟版均有值。'),
+    'sum(device_memory_used{__$labels__}) by (instance_id) or sum(snmp_device_memory_used{__$labels__}) by (instance_id)'
+  ),
+  formulaMetric('lb_connections', '当前连接',
+    display('counts', palette.teal, '负载均衡当前客户端连接数。品牌自适应回退：当前客户端连接（F5 sysStatClientCurConns）。反映负载与连接表压力。'),
+    'lb_current_connections{__$labels__} or snmp_lb_current_connections{__$labels__}'
+  ),
   temperature.metric,
   fan.metric,
   psu.metric,

@@ -1,4 +1,4 @@
-import { rateMetric, dashboardMetrics } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, rateMetric } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 import {
   POSTGRES_FLUSH_LAG_QUERY,
@@ -27,14 +27,10 @@ export const PG_PALETTE = {
 } as const;
 
 const { metrics, series, card, chart } = dashboardMetrics([
-  {
-    name: 'postgresql_numbackends',
-    display_name: '活跃连接数',
-    description: '活跃数据库会话数量。',
-    unit: 'counts',
-    query: 'sum without (db) (postgresql_numbackends{__$labels__})',
-    color: PG_PALETTE.blue
-  },
+  formulaMetric('postgresql_numbackends', '活跃连接数',
+    display('counts', PG_PALETTE.blue, '活跃数据库会话数量。'),
+    'sum without (db) (postgresql_numbackends{__$labels__})'
+  ),
   databaseRate('postgresql_xact_commit_rate', '事务提交速率', {
     description: '已提交事务的速率。',
     unit: 'cps',
@@ -80,14 +76,10 @@ const { metrics, series, card, chart } = dashboardMetrics([
     unit: 'cps',
     color: PG_PALETTE.orange
   }),
-  {
-    name: 'postgresql_cache_hit_ratio',
-    display_name: '缓存命中率',
-    description: '共享缓冲区缓存命中比例。',
-    unit: 'percent',
-    query: '100 * sum without (db) (rate(postgresql_blks_hit{__$labels__}[__$window__])) / clamp_min(sum without (db) (rate(postgresql_blks_hit{__$labels__}[__$window__])) + sum without (db) (rate(postgresql_blks_read{__$labels__}[__$window__])), 1e-6)',
-    color: PG_PALETTE.emerald
-  },
+  formulaMetric('postgresql_cache_hit_ratio', '缓存命中率',
+    display('percent', PG_PALETTE.emerald, '共享缓冲区缓存命中比例。'),
+    '100 * sum without (db) (rate(postgresql_blks_hit{__$labels__}[__$window__])) / clamp_min(sum without (db) (rate(postgresql_blks_hit{__$labels__}[__$window__])) + sum without (db) (rate(postgresql_blks_read{__$labels__}[__$window__])), 1e-6)'
+  ),
   databaseRate('postgresql_deadlocks_rate', '死锁速率', {
     description: '事务死锁发生速率。',
     unit: 'cps',
@@ -98,22 +90,14 @@ const { metrics, series, card, chart } = dashboardMetrics([
     unit: 'cps',
     color: PG_PALETTE.amber
   }),
-  {
-    name: 'postgresql_deadlocks_count',
-    display_name: '死锁次数',
-    description: '当前统计窗口内发生的事务死锁次数。',
-    unit: 'counts',
-    query: 'sum without (db) (increase(postgresql_deadlocks{__$labels__}[__$window__]))',
-    color: PG_PALETTE.rose
-  },
-  {
-    name: 'postgresql_conflicts_count',
-    display_name: '冲突次数',
-    description: '当前统计窗口内发生的并发冲突次数。',
-    unit: 'counts',
-    query: 'sum without (db) (increase(postgresql_conflicts{__$labels__}[__$window__]))',
-    color: PG_PALETTE.amber
-  },
+  formulaMetric('postgresql_deadlocks_count', '死锁次数',
+    display('counts', PG_PALETTE.rose, '当前统计窗口内发生的事务死锁次数。'),
+    'sum without (db) (increase(postgresql_deadlocks{__$labels__}[__$window__]))'
+  ),
+  formulaMetric('postgresql_conflicts_count', '冲突次数',
+    display('counts', PG_PALETTE.amber, '当前统计窗口内发生的并发冲突次数。'),
+    'sum without (db) (increase(postgresql_conflicts{__$labels__}[__$window__]))'
+  ),
   databaseRate('postgresql_temp_files_rate', '临时文件创建速率', {
     description: '复杂查询创建临时文件的速率。',
     unit: 'cps',
@@ -154,70 +138,38 @@ const { metrics, series, card, chart } = dashboardMetrics([
     unit: 'cps',
     color: PG_PALETTE.indigo
   }),
-  {
-    name: 'postgresql_blk_write_time',
-    display_name: '块写入耗时',
-    description: '块写入累计耗时的变化速率。',
-    unit: 'msps',
-    query: 'sum without (db) (rate(postgresql_blk_write_time{__$labels__}[__$window__]))',
-    color: PG_PALETTE.indigo
-  },
-  {
-    name: 'postgresql_recovery_in_recovery',
-    display_name: '是否处于恢复',
-    description: '0 表示正在接受写入，1 表示备库仍在回放。没有采样时看不出角色。',
-    unit: 'none',
-    query: POSTGRES_RECOVERY_QUERY,
-    color: PG_PALETTE.indigo
-  },
-  {
-    name: 'postgresql_replication_streaming_replicas',
-    display_name: '流复制连接数',
-    description: '当前连着本实例做流复制的对端个数。0 是采到的个数，不是缺失，也不表示延迟。',
-    unit: 'counts',
-    query: POSTGRES_STREAMING_REPLICAS_QUERY,
-    color: PG_PALETTE.blue
-  },
-  {
-    name: 'postgresql_replication_replication_slots',
-    display_name: '复制槽个数',
-    description: '本实例上的复制槽个数，包含暂时没连上的槽。0 是采到的个数，不表示槽积压。',
-    unit: 'counts',
-    query: POSTGRES_REPLICATION_SLOTS_QUERY,
-    color: PG_PALETTE.cyan
-  },
-  {
-    name: 'postgresql_replication_write_lag_seconds',
-    display_name: '写入延迟',
-    description: '副本收到变更后写到本地所花的最长时间。0 是采到的延迟，不是缺失。',
-    unit: 's',
-    query: POSTGRES_WRITE_LAG_QUERY,
-    color: PG_PALETTE.blue
-  },
-  {
-    name: 'postgresql_replication_flush_lag_seconds',
-    display_name: '刷盘延迟',
-    description: '副本把收到的变更落到磁盘所花的最长时间。0 是采到的延迟，不是缺失。',
-    unit: 's',
-    query: POSTGRES_FLUSH_LAG_QUERY,
-    color: PG_PALETTE.cyan
-  },
-  {
-    name: 'postgresql_replication_replay_lag_seconds',
-    display_name: '回放延迟',
-    description: '副本把收到的变更应用到数据上所花的最长时间。0 是采到的延迟，不是缺失。',
-    unit: 's',
-    query: POSTGRES_REPLAY_LAG_QUERY,
-    color: PG_PALETTE.indigo
-  },
-  {
-    name: 'postgresql_replication_slot_restart_lag_bytes',
-    display_name: '复制槽积压',
-    description: '复制槽为了让暂时断开的副本还能接上而留着的数据量。0 是采到的积压，不是缺失。',
-    unit: 'bytes',
-    query: POSTGRES_SLOT_RESTART_LAG_QUERY,
-    color: PG_PALETTE.amber
-  }
+  formulaMetric('postgresql_blk_write_time', '块写入耗时',
+    display('msps', PG_PALETTE.indigo, '块写入累计耗时的变化速率。'),
+    'sum without (db) (rate(postgresql_blk_write_time{__$labels__}[__$window__]))'
+  ),
+  formulaMetric('postgresql_recovery_in_recovery', '是否处于恢复',
+    display('none', PG_PALETTE.indigo, '0 表示正在接受写入，1 表示备库仍在回放。没有采样时看不出角色。'),
+    POSTGRES_RECOVERY_QUERY
+  ),
+  formulaMetric('postgresql_replication_streaming_replicas', '流复制连接数',
+    display('counts', PG_PALETTE.blue, '当前连着本实例做流复制的对端个数。0 是采到的个数，不是缺失，也不表示延迟。'),
+    POSTGRES_STREAMING_REPLICAS_QUERY
+  ),
+  formulaMetric('postgresql_replication_replication_slots', '复制槽个数',
+    display('counts', PG_PALETTE.cyan, '本实例上的复制槽个数，包含暂时没连上的槽。0 是采到的个数，不表示槽积压。'),
+    POSTGRES_REPLICATION_SLOTS_QUERY
+  ),
+  formulaMetric('postgresql_replication_write_lag_seconds', '写入延迟',
+    display('s', PG_PALETTE.blue, '副本收到变更后写到本地所花的最长时间。0 是采到的延迟，不是缺失。'),
+    POSTGRES_WRITE_LAG_QUERY
+  ),
+  formulaMetric('postgresql_replication_flush_lag_seconds', '刷盘延迟',
+    display('s', PG_PALETTE.cyan, '副本把收到的变更落到磁盘所花的最长时间。0 是采到的延迟，不是缺失。'),
+    POSTGRES_FLUSH_LAG_QUERY
+  ),
+  formulaMetric('postgresql_replication_replay_lag_seconds', '回放延迟',
+    display('s', PG_PALETTE.indigo, '副本把收到的变更应用到数据上所花的最长时间。0 是采到的延迟，不是缺失。'),
+    POSTGRES_REPLAY_LAG_QUERY
+  ),
+  formulaMetric('postgresql_replication_slot_restart_lag_bytes', '复制槽积压',
+    display('bytes', PG_PALETTE.amber, '复制槽为了让暂时断开的副本还能接上而留着的数据量。0 是采到的积压，不是缺失。'),
+    POSTGRES_SLOT_RESTART_LAG_QUERY
+  )
 ]);
 
 export const POSTGRESQL_DASHBOARD_CONFIG: SimpleDashboardConfig = {

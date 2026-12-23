@@ -1,24 +1,75 @@
-import { dashboardMetrics } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, palette } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 const { metrics, series, card, chart } = dashboardMetrics([
-  { name: 'heapUsageRatio', display_name: '堆使用率', description: 'JVM 已用堆内存占最大堆内存的比例，不含非堆内存。', unit: 'percent', query: '100 * jvm_memory_usage_used_value{type="Heap",__$labels__} / clamp_min(jvm_memory_usage_max_value{type="Heap",__$labels__}, 1)', color: '#2f6bff' },
-  { name: 'heapUsed', display_name: '堆已用内存', description: 'JVM 当前实际使用的堆内存，不含非堆内存。', unit: 'bytes', query: 'jvm_memory_usage_used_value{type="Heap",__$labels__}', color: '#2f6bff' },
-  { name: 'heapCommitted', display_name: '堆已提交内存', description: 'JVM 已向操作系统申请的堆内存，不含非堆内存。', unit: 'bytes', query: 'jvm_memory_usage_committed_value{type="Heap",__$labels__}', color: '#13c2c2' },
-  { name: 'heapMax', display_name: '最大堆内存', description: 'JVM 配置允许使用的最大堆内存，不含非堆内存。', unit: 'bytes', query: 'jvm_memory_usage_max_value{type="Heap",__$labels__}', color: '#8a5cff' },
-  { name: 'threads', display_name: '当前线程数', description: 'JVM 当前正在运行的线程数。', unit: 'counts', query: 'jvm_threads_count_value{__$labels__}', color: '#ff8a1f' },
-  { name: 'daemonThreads', display_name: '守护线程数', description: 'JVM 当前活跃的守护线程数。', unit: 'counts', query: 'jvm_threads_daemon_count_value{__$labels__}', color: '#13c2c2' },
-  { name: 'peakThreads', display_name: '峰值线程数', description: 'JVM 运行期间达到的线程数峰值。', unit: 'counts', query: 'jvm_threads_peak_count_value{__$labels__}', color: '#8a5cff' },
-  { name: 'totalStartedThreads', display_name: '累计启动线程数', description: 'JVM 启动以来创建并启动的线程总数。', unit: 'counts', query: 'jvm_threads_total_started_count_value{__$labels__}', color: '#597ef7' },
-  { name: 'gcTimeRatio', display_name: 'GC 时间占比', description: '所选时间窗口内 GC 占用运行时间的比例。', unit: 'percent', query: '100 * sum(rate(jvm_gc_collectiontime_seconds_value{__$labels__}[__$window__])) by (instance_id)', color: '#ff4d4f' },
-  { name: 'gcCountRate', display_name: 'GC 频率', description: '所选时间窗口内每秒执行的 GC 次数。', unit: 'cps', query: 'sum(rate(jvm_gc_collectioncount_value{__$labels__}[__$window__])) by (instance_id)', color: '#ff8a1f' },
-  { name: 'memoryPoolUsed', display_name: '内存池累计已用', description: '所有 JVM 内存池当前已用内存的合计。', unit: 'bytes', query: 'sum(jvm_memorypool_usage_used_value{__$labels__}) by (instance_id)', color: '#8a5cff' },
-  { name: 'memoryPoolCommitted', display_name: '内存池累计已提交', description: '所有 JVM 内存池当前已提交内存的合计。', unit: 'bytes', query: 'sum(jvm_memorypool_usage_committed_value{__$labels__}) by (instance_id)', color: '#2f6bff' },
-  { name: 'bufferUsed', display_name: 'NIO 缓冲总已用', description: '所有 Java NIO 缓冲池当前已用内存的合计。', unit: 'bytes', query: 'sum(jvm_bufferpool_memoryused_value{__$labels__}) by (instance_id)', color: '#13c2c2' },
-  { name: 'bufferCapacity', display_name: 'NIO 缓冲总容量', description: '所有 Java NIO 缓冲池总容量的合计。', unit: 'bytes', query: 'sum(jvm_bufferpool_totalcapacity_value{__$labels__}) by (instance_id)', color: '#597ef7' },
-  { name: 'physicalFree', display_name: '宿主可用内存', description: 'JVM 所在宿主机当前可用物理内存。', unit: 'bytes', query: 'jvm_os_memory_physical_free_value{__$labels__}', color: '#27c274' },
-  { name: 'physicalTotal', display_name: '宿主总内存', description: 'JVM 所在宿主机物理内存总量。', unit: 'bytes', query: 'jvm_os_memory_physical_total_value{__$labels__}', color: '#8a5cff' },
-  { name: 'swapFree', display_name: '可用交换空间', description: 'JVM 所在宿主机当前可用交换空间。', unit: 'bytes', query: 'jvm_os_memory_swap_free_value{__$labels__}', color: '#13c2c2' }
+  formulaMetric('heapUsageRatio', '堆使用率',
+    display('percent', palette.blue, 'JVM 已用堆内存占最大堆内存的比例，不含非堆内存。'),
+    '100 * jvm_memory_usage_used_value{type="Heap",__$labels__} / clamp_min(jvm_memory_usage_max_value{type="Heap",__$labels__}, 1)'
+  ),
+  formulaMetric('heapUsed', '堆已用内存',
+    display('bytes', palette.blue, 'JVM 当前实际使用的堆内存，不含非堆内存。'),
+    'jvm_memory_usage_used_value{type="Heap",__$labels__}'
+  ),
+  formulaMetric('heapCommitted', '堆已提交内存',
+    display('bytes', palette.teal, 'JVM 已向操作系统申请的堆内存，不含非堆内存。'),
+    'jvm_memory_usage_committed_value{type="Heap",__$labels__}'
+  ),
+  formulaMetric('heapMax', '最大堆内存',
+    display('bytes', palette.violet, 'JVM 配置允许使用的最大堆内存，不含非堆内存。'),
+    'jvm_memory_usage_max_value{type="Heap",__$labels__}'
+  ),
+  formulaMetric('threads', '当前线程数',
+    display('counts', palette.orange, 'JVM 当前正在运行的线程数。'),
+    'jvm_threads_count_value{__$labels__}'
+  ),
+  formulaMetric('daemonThreads', '守护线程数',
+    display('counts', palette.teal, 'JVM 当前活跃的守护线程数。'),
+    'jvm_threads_daemon_count_value{__$labels__}'
+  ),
+  formulaMetric('peakThreads', '峰值线程数',
+    display('counts', palette.violet, 'JVM 运行期间达到的线程数峰值。'),
+    'jvm_threads_peak_count_value{__$labels__}'
+  ),
+  formulaMetric('totalStartedThreads', '累计启动线程数',
+    display('counts', palette.indigo, 'JVM 启动以来创建并启动的线程总数。'),
+    'jvm_threads_total_started_count_value{__$labels__}'
+  ),
+  formulaMetric('gcTimeRatio', 'GC 时间占比',
+    display('percent', palette.red, '所选时间窗口内 GC 占用运行时间的比例。'),
+    '100 * sum(rate(jvm_gc_collectiontime_seconds_value{__$labels__}[__$window__])) by (instance_id)'
+  ),
+  formulaMetric('gcCountRate', 'GC 频率',
+    display('cps', palette.orange, '所选时间窗口内每秒执行的 GC 次数。'),
+    'sum(rate(jvm_gc_collectioncount_value{__$labels__}[__$window__])) by (instance_id)'
+  ),
+  formulaMetric('memoryPoolUsed', '内存池累计已用',
+    display('bytes', palette.violet, '所有 JVM 内存池当前已用内存的合计。'),
+    'sum(jvm_memorypool_usage_used_value{__$labels__}) by (instance_id)'
+  ),
+  formulaMetric('memoryPoolCommitted', '内存池累计已提交',
+    display('bytes', palette.blue, '所有 JVM 内存池当前已提交内存的合计。'),
+    'sum(jvm_memorypool_usage_committed_value{__$labels__}) by (instance_id)'
+  ),
+  formulaMetric('bufferUsed', 'NIO 缓冲总已用',
+    display('bytes', palette.teal, '所有 Java NIO 缓冲池当前已用内存的合计。'),
+    'sum(jvm_bufferpool_memoryused_value{__$labels__}) by (instance_id)'
+  ),
+  formulaMetric('bufferCapacity', 'NIO 缓冲总容量',
+    display('bytes', palette.indigo, '所有 Java NIO 缓冲池总容量的合计。'),
+    'sum(jvm_bufferpool_totalcapacity_value{__$labels__}) by (instance_id)'
+  ),
+  formulaMetric('physicalFree', '宿主可用内存',
+    display('bytes', palette.green, 'JVM 所在宿主机当前可用物理内存。'),
+    'jvm_os_memory_physical_free_value{__$labels__}'
+  ),
+  formulaMetric('physicalTotal', '宿主总内存',
+    display('bytes', palette.violet, 'JVM 所在宿主机物理内存总量。'),
+    'jvm_os_memory_physical_total_value{__$labels__}'
+  ),
+  formulaMetric('swapFree', '可用交换空间',
+    display('bytes', palette.teal, 'JVM 所在宿主机当前可用交换空间。'),
+    'jvm_os_memory_swap_free_value{__$labels__}'
+  )
 ]);
 
 export const JVM_DASHBOARD_CONFIG: SimpleDashboardConfig = {

@@ -1,4 +1,4 @@
-import { rawMetric, rateMetric, dashboardMetrics } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, rateMetric, rawMetric } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 /** Redis 监控高对比鲜活科技色板 */
@@ -15,155 +15,47 @@ export const REDIS_PALETTE = {
 } as const;
 
 const { metrics, series, card, chart } = dashboardMetrics([
-  rawMetric('redis_uptime', '运行时长', {
-    description: 'Redis 实例持续运行时间，反映服务稳定性。',
-    unit: 's',
-    color: REDIS_PALETTE.indigo
-  }),
-  rawMetric('redis_used_memory', '内存使用量', {
-    description: 'Redis 实例当前占用的总内存，包括数据存储和内部数据结构。',
-    unit: 'bytes',
-    color: REDIS_PALETTE.blue
-  }),
-  rawMetric('redis_maxmemory', '内存上限配置', {
-    description: 'Redis 实例配置的最大可用内存限制。',
-    unit: 'bytes',
-    color: REDIS_PALETTE.neutral
-  }),
-  {
-    name: 'redis_mem_available',
-    display_name: '剩余可用内存',
-    description: '配置上限内尚可使用的内存(上限减去已用),用于环图占比展示。',
-    unit: 'bytes',
-    query: 'clamp_min(max by (instance_id) (redis_maxmemory{__$labels__}) - max by (instance_id) (redis_used_memory{__$labels__}), 0)',
-    color: REDIS_PALETTE.neutralSoft
-  },
-  {
-    name: 'redis_memory_utilization',
-    display_name: '内存使用率',
-    description: '当前内存使用量占配置上限的比例。',
-    unit: 'percent',
-    query: 'clamp_max(100 * max by (instance_id) (redis_used_memory{__$labels__}) / on(instance_id) clamp_min(max by (instance_id) (redis_maxmemory{__$labels__}), 1), 100)',
-    color: REDIS_PALETTE.amber
-  },
-  rawMetric('redis_mem_fragmentation_ratio', '内存碎片率', {
-    description: '操作系统分配内存与 Redis 实际使用内存的比值，高比值表示碎片严重。',
-    unit: 'none',
-    color: REDIS_PALETTE.amber
-  }),
-  rateMetric('redis_total_commands_processed_rate', '命令处理速率', {
-    description: 'Redis 实例处理命令的平均速率。',
-    unit: 'cps',
-    color: REDIS_PALETTE.cyan
-  }),
-  {
-    name: 'redis_instantaneous_ops_per_sec',
-    display_name: '瞬时命令速率',
-    description: 'Redis 当前每秒处理的命令数，反映瞬时负载。查询使用采集侧已有指标名，不是 rate 派生。',
-    unit: 'cps',
-    query: 'last_over_time(redis_instantaneous_ops_per_sec{__$labels__}[5m])',
-    color: REDIS_PALETTE.blue
-  },
-  rateMetric('redis_keyspace_hits_rate', '键命中频率', {
-    description: '键空间成功命中的频率，反映缓存命中效率。',
-    unit: 'cps',
-    color: REDIS_PALETTE.emerald
-  }),
-  rateMetric('redis_keyspace_misses_rate', '键未命中频率', {
-    description: '键空间未命中的频率，高频率可能需要优化缓存策略。',
-    unit: 'cps',
-    color: REDIS_PALETTE.rose
-  }),
-  rawMetric('redis_keyspace_hitrate', '缓存命中率', {
-    description: '键空间命中操作占总操作的比例，核心缓存性能指标。',
-    unit: 'percent',
-    color: REDIS_PALETTE.emerald
-  }),
-  rateMetric('redis_total_net_input_bytes_rate', '网络入流量', {
-    description: 'Redis 实例接收网络数据的速率。',
-    unit: 'byteps',
-    color: REDIS_PALETTE.blue
-  }),
-  rateMetric('redis_total_net_output_bytes_rate', '网络出流量', {
-    description: 'Redis 实例发送网络数据的速率。',
-    unit: 'byteps',
-    color: REDIS_PALETTE.emerald
-  }),
-  rawMetric('redis_clients', '客户端连接数', {
-    description: '当前活跃的客户端连接数量。',
-    unit: 'counts',
-    color: REDIS_PALETTE.blue
-  }),
-  rawMetric('redis_blocked_clients', '阻塞客户端数', {
-    description: '当前处于阻塞等待状态的客户端数量。',
-    unit: 'counts',
-    color: REDIS_PALETTE.orange
-  }),
-  rateMetric('redis_expired_keys_rate', '键过期频率', {
-    description: '键因到期自动删除的频率。',
-    unit: 'cps',
-    color: REDIS_PALETTE.indigo
-  }),
-  rateMetric('redis_evicted_keys_rate', '键驱逐频率', {
-    description: '因内存达到上限而被主动淘汰的键频率，非零说明内存压力大。',
-    unit: 'cps',
-    color: REDIS_PALETTE.rose
-  }),
-  rateMetric('redis_rejected_connections_rate', '连接拒绝频率', {
-    description: '因达到最大连接数而被拒绝的连接请求频率。',
-    unit: 'cps',
-    color: REDIS_PALETTE.rose
-  }),
-  rawMetric('redis_connected_slaves', '副本连接数', {
-    description: '当前连接到本实例的副本数量，用于观察主从拓扑是否完整。',
-    unit: 'counts',
-    color: REDIS_PALETTE.emerald
-  }),
-  rawMetric('redis_master_link_status', '主从链接状态', {
-    description: '副本与主节点之间的链接是否健康。1 为健康，0 为断链。',
-    unit: 'none',
-    color: REDIS_PALETTE.rose
-  }),
-  rawMetric('redis_repl_backlog_active', '复制积压启用', {
-    description: '复制积压是否已启用，便于副本在短暂离线后继续追赶。',
-    unit: 'none',
-    color: REDIS_PALETTE.indigo
-  }),
-  rawMetric('redis_repl_backlog_size', '复制积压大小', {
-    description: '复制积压的容量。过小可能导致离线副本无法增量追赶。',
-    unit: 'bytes',
-    color: REDIS_PALETTE.neutral
-  }),
-  rawMetric('redis_repl_backlog_histlen', '复制积压已用长度', {
-    description: '复制积压中当前已占用的数据长度。',
-    unit: 'bytes',
-    color: REDIS_PALETTE.blue
-  }),
-  rawMetric('redis_master_repl_offset', '主复制偏移', {
-    description: '主节点当前复制进度，用于对照副本追赶情况。',
-    unit: 'counts',
-    color: REDIS_PALETTE.cyan
-  }),
-  rawMetric('redis_slave_repl_offset', '副本复制偏移', {
-    description: '副本当前已追赶的复制进度。',
-    unit: 'counts',
-    color: REDIS_PALETTE.emerald
-  }),
-  rawMetric('redis_mem_replication_backlog', '积压内存', {
-    description: '复制积压占用的内存。',
-    unit: 'bytes',
-    color: REDIS_PALETTE.amber
-  }),
-  rawMetric('redis_cluster_enabled', '集群模式', {
-    description: '实例是否以集群形态运行。1 为已开启。',
-    unit: 'none',
-    color: REDIS_PALETTE.indigo
-  }),
-  rawMetric('redis_cluster_connections', '集群连接数', {
-    description: '集群节点之间的连接数量。',
-    unit: 'counts',
-    color: REDIS_PALETTE.blue
-  })
+  rawMetric('redis_uptime', '运行时长', display('s', REDIS_PALETTE.indigo, 'Redis 实例持续运行时间，反映服务稳定性。')),
+  rawMetric('redis_used_memory', '内存使用量', display('bytes', REDIS_PALETTE.blue, 'Redis 实例当前占用的总内存，包括数据存储和内部数据结构。')),
+  rawMetric('redis_maxmemory', '内存上限配置', display('bytes', REDIS_PALETTE.neutral, 'Redis 实例配置的最大可用内存限制。')),
+  formulaMetric('redis_mem_available', '剩余可用内存',
+    display('bytes', REDIS_PALETTE.neutralSoft, '配置上限内尚可使用的内存(上限减去已用),用于环图占比展示。'),
+    'clamp_min(max by (instance_id) (redis_maxmemory{__$labels__}) - max by (instance_id) (redis_used_memory{__$labels__}), 0)'
+  ),
+  formulaMetric('redis_memory_utilization', '内存使用率',
+    display('percent', REDIS_PALETTE.amber, '当前内存使用量占配置上限的比例。'),
+    'clamp_max(100 * max by (instance_id) (redis_used_memory{__$labels__}) / on(instance_id) clamp_min(max by (instance_id) (redis_maxmemory{__$labels__}), 1), 100)'
+  ),
+  rawMetric('redis_mem_fragmentation_ratio', '内存碎片率',
+    display('none', REDIS_PALETTE.amber, '操作系统分配内存与 Redis 实际使用内存的比值，高比值表示碎片严重。')
+  ),
+  rateMetric('redis_total_commands_processed_rate', '命令处理速率', display('cps', REDIS_PALETTE.cyan, 'Redis 实例处理命令的平均速率。')),
+  formulaMetric('redis_instantaneous_ops_per_sec', '瞬时命令速率',
+    display('cps', REDIS_PALETTE.blue, 'Redis 当前每秒处理的命令数，反映瞬时负载。查询使用采集侧已有指标名，不是 rate 派生。'),
+    'last_over_time(redis_instantaneous_ops_per_sec{__$labels__}[5m])'
+  ),
+  rateMetric('redis_keyspace_hits_rate', '键命中频率', display('cps', REDIS_PALETTE.emerald, '键空间成功命中的频率，反映缓存命中效率。')),
+  rateMetric('redis_keyspace_misses_rate', '键未命中频率', display('cps', REDIS_PALETTE.rose, '键空间未命中的频率，高频率可能需要优化缓存策略。')),
+  rawMetric('redis_keyspace_hitrate', '缓存命中率', display('percent', REDIS_PALETTE.emerald, '键空间命中操作占总操作的比例，核心缓存性能指标。')),
+  rateMetric('redis_total_net_input_bytes_rate', '网络入流量', display('byteps', REDIS_PALETTE.blue, 'Redis 实例接收网络数据的速率。')),
+  rateMetric('redis_total_net_output_bytes_rate', '网络出流量',
+    display('byteps', REDIS_PALETTE.emerald, 'Redis 实例发送网络数据的速率。')
+  ),
+  rawMetric('redis_clients', '客户端连接数', display('counts', REDIS_PALETTE.blue, '当前活跃的客户端连接数量。')),
+  rawMetric('redis_blocked_clients', '阻塞客户端数', display('counts', REDIS_PALETTE.orange, '当前处于阻塞等待状态的客户端数量。')),
+  rateMetric('redis_expired_keys_rate', '键过期频率', display('cps', REDIS_PALETTE.indigo, '键因到期自动删除的频率。')),
+  rateMetric('redis_evicted_keys_rate', '键驱逐频率', display('cps', REDIS_PALETTE.rose, '因内存达到上限而被主动淘汰的键频率，非零说明内存压力大。')),
+  rateMetric('redis_rejected_connections_rate', '连接拒绝频率', display('cps', REDIS_PALETTE.rose, '因达到最大连接数而被拒绝的连接请求频率。')),
+  rawMetric('redis_connected_slaves', '副本连接数', display('counts', REDIS_PALETTE.emerald, '当前连接到本实例的副本数量，用于观察主从拓扑是否完整。')),
+  rawMetric('redis_master_link_status', '主从链接状态', display('none', REDIS_PALETTE.rose, '副本与主节点之间的链接是否健康。1 为健康，0 为断链。')),
+  rawMetric('redis_repl_backlog_active', '复制积压启用', display('none', REDIS_PALETTE.indigo, '复制积压是否已启用，便于副本在短暂离线后继续追赶。')),
+  rawMetric('redis_repl_backlog_size', '复制积压大小', display('bytes', REDIS_PALETTE.neutral, '复制积压的容量。过小可能导致离线副本无法增量追赶。')),
+  rawMetric('redis_repl_backlog_histlen', '复制积压已用长度', display('bytes', REDIS_PALETTE.blue, '复制积压中当前已占用的数据长度。')),
+  rawMetric('redis_master_repl_offset', '主复制偏移', display('counts', REDIS_PALETTE.cyan, '主节点当前复制进度，用于对照副本追赶情况。')),
+  rawMetric('redis_slave_repl_offset', '副本复制偏移', display('counts', REDIS_PALETTE.emerald, '副本当前已追赶的复制进度。')),
+  rawMetric('redis_mem_replication_backlog', '积压内存', display('bytes', REDIS_PALETTE.amber, '复制积压占用的内存。')),
+  rawMetric('redis_cluster_enabled', '集群模式', display('none', REDIS_PALETTE.indigo, '实例是否以集群形态运行。1 为已开启。')),
+  rawMetric('redis_cluster_connections', '集群连接数', display('counts', REDIS_PALETTE.blue, '集群节点之间的连接数量。'))
 ]);
 
 /**

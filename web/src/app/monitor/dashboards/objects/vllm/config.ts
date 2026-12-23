@@ -1,4 +1,4 @@
-import { dashboardMetrics, instanceSum } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, instanceSum, palette } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 import { telegrafHistogramQuantile as histQuantile } from '../../shared/utils/telegrafHistogram';
 import { percentileMetric } from '../common/percentile-metric';
@@ -26,82 +26,46 @@ const generationTokens = percentileMetric({
 });
 
 const { metrics, series, card, chart } = dashboardMetrics([
-  instanceSum('vllm_requests_running', '运行中请求数', {
-    description: '当前正在模型执行批次中的请求数量。',
-    unit: 'counts',
-    color: '#2f6bff'
-  }, 'vllm:num_requests_running_gauge'),
-  instanceSum('vllm_requests_waiting', '排队请求数', {
-    description: '当前等待调度容量的请求数量。',
-    unit: 'counts',
-    color: '#faad14'
-  }, 'vllm:num_requests_waiting_gauge'),
-  {
-    name: 'vllm_kv_cache_usage',
-    display_name: 'KV 缓存占用',
-    description: '已使用 KV cache 块占比（0–100%）。',
-    unit: 'percent',
-    query:
-        'clamp_max(100 * max by (instance_id) (vllm:kv_cache_usage_perc_gauge{__$labels__}), 100)',
-    color: '#ff8a1f'
-  },
-  {
-    name: 'vllm_ttft_p95',
-    display_name: '首 Token 时延 P95',
-    description: '最近 5 分钟 Time-to-First-Token（TTFT）P95。',
-    unit: 's',
-    query: histQuantile('vllm:time_to_first_token_seconds', '0.95'),
-    color: '#597ef7'
-  },
-  {
-    name: 'vllm_tpot_p95',
-    display_name: 'TPOT P95',
-    description: '最近 5 分钟 ITL / TPOT P95（逐 Token 时延）。',
-    unit: 's',
-    query: histQuantile('vllm:inter_token_latency_seconds', '0.95'),
-    color: '#722ed1'
-  },
-  {
-    name: 'vllm_qps',
-    display_name: 'QPS',
-    description: '最近 5 分钟成功完成请求速率。',
-    unit: 'cps',
-    query:
-        'sum by (instance_id) (rate(vllm:request_success_total_counter{__$labels__}[5m]))',
-    color: '#27c274'
-  },
-  {
-    name: 'vllm_queue_p95',
-    display_name: '排队时延 P95',
-    description: '最近 5 分钟请求排队时延 P95。',
-    unit: 's',
-    query: histQuantile('vllm:request_queue_time_seconds', '0.95'),
-    color: '#faad14'
-  },
-  {
-    name: 'vllm_prefill_p95',
-    display_name: 'Prefill 时延 P95',
-    description: '最近 5 分钟 Prefill 时延 P95。',
-    unit: 's',
-    query: histQuantile('vllm:request_prefill_time_seconds', '0.95'),
-    color: '#13c2c2'
-  },
-  {
-    name: 'vllm_decode_p95',
-    display_name: 'Decode 时延 P95',
-    description: '最近 5 分钟 Decode 时延 P95。',
-    unit: 's',
-    query: histQuantile('vllm:request_decode_time_seconds', '0.95'),
-    color: '#9254de'
-  },
-  {
-    name: 'vllm_itl_p99',
-    display_name: '逐 Token 时延 P99',
-    description: '最近 5 分钟 ITL P99。',
-    unit: 's',
-    query: histQuantile('vllm:inter_token_latency_seconds', '0.99'),
-    color: '#531dab'
-  },
+  instanceSum('vllm_requests_running', '运行中请求数',
+    display('counts', palette.blue, '当前正在模型执行批次中的请求数量。'),
+    'vllm:num_requests_running_gauge'
+  ),
+  instanceSum('vllm_requests_waiting', '排队请求数',
+    display('counts', palette.gold, '当前等待调度容量的请求数量。'),
+    'vllm:num_requests_waiting_gauge'
+  ),
+  formulaMetric('vllm_kv_cache_usage', 'KV 缓存占用',
+    display('percent', palette.orange, '已使用 KV cache 块占比（0–100%）。'),
+    'clamp_max(100 * max by (instance_id) (vllm:kv_cache_usage_perc_gauge{__$labels__}), 100)'
+  ),
+  formulaMetric('vllm_ttft_p95', '首 Token 时延 P95',
+    display('s', palette.indigo, '最近 5 分钟 Time-to-First-Token（TTFT）P95。'),
+    histQuantile('vllm:time_to_first_token_seconds', '0.95')
+  ),
+  formulaMetric('vllm_tpot_p95', 'TPOT P95',
+    display('s', palette.purple, '最近 5 分钟 ITL / TPOT P95（逐 Token 时延）。'),
+    histQuantile('vllm:inter_token_latency_seconds', '0.95')
+  ),
+  formulaMetric('vllm_qps', 'QPS',
+    display('cps', palette.green, '最近 5 分钟成功完成请求速率。'),
+    'sum by (instance_id) (rate(vllm:request_success_total_counter{__$labels__}[5m]))'
+  ),
+  formulaMetric('vllm_queue_p95', '排队时延 P95',
+    display('s', palette.gold, '最近 5 分钟请求排队时延 P95。'),
+    histQuantile('vllm:request_queue_time_seconds', '0.95')
+  ),
+  formulaMetric('vllm_prefill_p95', 'Prefill 时延 P95',
+    display('s', palette.teal, '最近 5 分钟 Prefill 时延 P95。'),
+    histQuantile('vllm:request_prefill_time_seconds', '0.95')
+  ),
+  formulaMetric('vllm_decode_p95', 'Decode 时延 P95',
+    display('s', palette.lavender, '最近 5 分钟 Decode 时延 P95。'),
+    histQuantile('vllm:request_decode_time_seconds', '0.95')
+  ),
+  formulaMetric('vllm_itl_p99', '逐 Token 时延 P99',
+    display('s', '#531dab', '最近 5 分钟 ITL P99。'),
+    histQuantile('vllm:inter_token_latency_seconds', '0.99')
+  ),
   endToEnd(95, '#ff7875'),
   endToEnd(99, '#ff4d4f'),
   {
@@ -127,27 +91,17 @@ const { metrics, series, card, chart } = dashboardMetrics([
   promptTokens(50, '#5cdbd3'),
   promptTokens(90, '#13c2c2'),
   promptTokens(99, '#08979c'),
-  {
-    name: 'vllm_prompt_tokens_avg',
-    display_name: '输入 Token 长度均值',
-    description: '最近 5 分钟请求 prompt token 数均值。',
-    unit: 'counts',
-    query:
-        'sum by (instance_id) (rate(vllm:request_prompt_tokens_sum{__$labels__}[5m])) / sum by (instance_id) (rate(vllm:request_prompt_tokens_count{__$labels__}[5m]))',
-    color: '#006d75'
-  },
+  formulaMetric('vllm_prompt_tokens_avg', '输入 Token 长度均值',
+    display('counts', '#006d75', '最近 5 分钟请求 prompt token 数均值。'),
+    'sum by (instance_id) (rate(vllm:request_prompt_tokens_sum{__$labels__}[5m])) / sum by (instance_id) (rate(vllm:request_prompt_tokens_count{__$labels__}[5m]))'
+  ),
   generationTokens(50, '#95de64'),
   generationTokens(90, '#73d13d'),
   generationTokens(99, '#52c41a'),
-  {
-    name: 'vllm_generation_tokens_avg',
-    display_name: '输出 Token 长度均值',
-    description: '最近 5 分钟请求生成 token 数均值。',
-    unit: 'counts',
-    query:
-        'sum by (instance_id) (rate(vllm:request_generation_tokens_sum{__$labels__}[5m])) / sum by (instance_id) (rate(vllm:request_generation_tokens_count{__$labels__}[5m]))',
-    color: '#389e0d'
-  }
+  formulaMetric('vllm_generation_tokens_avg', '输出 Token 长度均值',
+    display('counts', '#389e0d', '最近 5 分钟请求生成 token 数均值。'),
+    'sum by (instance_id) (rate(vllm:request_generation_tokens_sum{__$labels__}[5m])) / sum by (instance_id) (rate(vllm:request_generation_tokens_count{__$labels__}[5m]))'
+  )
 ]);
 
 export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {

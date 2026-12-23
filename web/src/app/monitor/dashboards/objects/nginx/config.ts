@@ -1,66 +1,26 @@
-import { rawMetric, rateMetric, dashboardMetrics } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, palette, rateMetric, rawMetric } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 const { metrics, series, card, chart } = dashboardMetrics([
-  rawMetric('nginx_active', '活跃连接数', {
-    description: '当前活跃的客户端连接数。',
-    unit: 'counts',
-    color: '#2f6bff'
-  }),
-  rawMetric('nginx_reading', '读取连接数', {
-    description: '正在读取请求头的连接数。',
-    unit: 'counts',
-    color: '#27c274'
-  }),
-  rawMetric('nginx_writing', '写入连接数', {
-    description: '正在写入响应的连接数。',
-    unit: 'counts',
-    color: '#ff8a1f'
-  }),
-  rawMetric('nginx_waiting', '等待连接数', {
-    description: '空闲等待请求的连接数。',
-    unit: 'counts',
-    color: '#8a5cff'
-  }),
-  rateMetric('nginx_requests_rate', '请求速率', {
-    description: 'Nginx 处理请求的速率。',
-    unit: 'cps',
-    color: '#27c274'
-  }),
-  rateMetric('nginx_accepts_rate', '连接接受速率', {
-    description: 'Nginx 接受新连接的速率。',
-    unit: 'cps',
-    color: '#13c2c2'
-  }),
-  rateMetric('nginx_handled_rate', '连接处理速率', {
-    description: 'Nginx 处理连接的速率。',
-    unit: 'cps',
-    color: '#597ef7'
-  }),
-  {
-    name: 'nginx_busy_connection_ratio',
-    display_name: '繁忙连接占比',
-    description: '读取和写入中的连接占活跃连接的比例。',
-    unit: 'percent',
-    query: 'clamp_max(100 * (nginx_reading{__$labels__} + nginx_writing{__$labels__}) / clamp_min(nginx_active{__$labels__}, 1), 100)',
-    color: '#ff8a1f'
-  },
-  {
-    name: 'nginx_waiting_connection_ratio',
-    display_name: '等待连接占比',
-    description: '等待连接占活跃连接的比例。',
-    unit: 'percent',
-    query: 'clamp_max(100 * nginx_waiting{__$labels__} / clamp_min(nginx_active{__$labels__}, 1), 100)',
-    color: '#8a5cff'
-  },
-  {
-    name: 'nginx_handled_accept_ratio',
-    display_name: '连接处理完成率',
-    description: '连接处理速率相对接受速率的比例。',
-    unit: 'percent',
-    query: '100 * rate(nginx_handled{__$labels__}[__$window__]) / clamp_min(rate(nginx_accepts{__$labels__}[__$window__]), 1e-6)',
-    color: '#27c274'
-  }
+  rawMetric('nginx_active', '活跃连接数', display('counts', palette.blue, '当前活跃的客户端连接数。')),
+  rawMetric('nginx_reading', '读取连接数', display('counts', palette.green, '正在读取请求头的连接数。')),
+  rawMetric('nginx_writing', '写入连接数', display('counts', palette.orange, '正在写入响应的连接数。')),
+  rawMetric('nginx_waiting', '等待连接数', display('counts', palette.violet, '空闲等待请求的连接数。')),
+  rateMetric('nginx_requests_rate', '请求速率', display('cps', palette.green, 'Nginx 处理请求的速率。')),
+  rateMetric('nginx_accepts_rate', '连接接受速率', display('cps', palette.teal, 'Nginx 接受新连接的速率。')),
+  rateMetric('nginx_handled_rate', '连接处理速率', display('cps', palette.indigo, 'Nginx 处理连接的速率。')),
+  formulaMetric('nginx_busy_connection_ratio', '繁忙连接占比',
+    display('percent', palette.orange, '读取和写入中的连接占活跃连接的比例。'),
+    'clamp_max(100 * (nginx_reading{__$labels__} + nginx_writing{__$labels__}) / clamp_min(nginx_active{__$labels__}, 1), 100)'
+  ),
+  formulaMetric('nginx_waiting_connection_ratio', '等待连接占比',
+    display('percent', palette.violet, '等待连接占活跃连接的比例。'),
+    'clamp_max(100 * nginx_waiting{__$labels__} / clamp_min(nginx_active{__$labels__}, 1), 100)'
+  ),
+  formulaMetric('nginx_handled_accept_ratio', '连接处理完成率',
+    display('percent', palette.green, '连接处理速率相对接受速率的比例。'),
+    '100 * rate(nginx_handled{__$labels__}[__$window__]) / clamp_min(rate(nginx_accepts{__$labels__}[__$window__]), 1e-6)'
+  )
 ]);
 
 export const NGINX_DASHBOARD_CONFIG: SimpleDashboardConfig = {

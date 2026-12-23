@@ -1,5 +1,5 @@
 import { probeResultRates } from '../common/probe-metrics';
-import { dashboardMetrics } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 /** TCP 拨测监控高对比鲜活色板 */
@@ -17,39 +17,23 @@ const TCP_PALETTE = {
 const resultRate = probeResultRates('net_response_result_code');
 
 const { metrics, series, card, chart } = dashboardMetrics([
-  {
-    name: 'tcp_response_time_avg',
-    display_name: '平均响应时间',
-    description: 'TCP 建连的平均往返耗时（毫秒）。',
-    unit: 'ms',
-    query: 'avg(net_response_response_time{__$labels__}) * 1000',
-    color: TCP_PALETTE.blue
-  },
-  {
-    name: 'tcp_response_time_min',
-    display_name: '最小响应时间',
-    description: 'TCP 建连的最小往返耗时（毫秒）。',
-    unit: 'ms',
-    query: 'min(net_response_response_time{__$labels__}) * 1000',
-    color: TCP_PALETTE.cyan
-  },
-  {
-    name: 'tcp_response_time_max',
-    display_name: '最大响应时间',
-    description: 'TCP 建连的最大往返耗时（毫秒）。',
-    unit: 'ms',
-    query: 'max(net_response_response_time{__$labels__}) * 1000',
-    color: TCP_PALETTE.indigo
-  },
+  formulaMetric('tcp_response_time_avg', '平均响应时间',
+    display('ms', TCP_PALETTE.blue, 'TCP 建连的平均往返耗时（毫秒）。'),
+    'avg(net_response_response_time{__$labels__}) * 1000'
+  ),
+  formulaMetric('tcp_response_time_min', '最小响应时间',
+    display('ms', TCP_PALETTE.cyan, 'TCP 建连的最小往返耗时（毫秒）。'),
+    'min(net_response_response_time{__$labels__}) * 1000'
+  ),
+  formulaMetric('tcp_response_time_max', '最大响应时间',
+    display('ms', TCP_PALETTE.indigo, 'TCP 建连的最大往返耗时（毫秒）。'),
+    'max(net_response_response_time{__$labels__}) * 1000'
+  ),
   resultRate(0, 'tcp_success_rate', '连通成功率', TCP_PALETTE.emerald, '结果码为 0（成功）的探测占比。'),
-  {
-    name: 'tcp_failure_rate',
-    display_name: '探测失败率',
-    description: '结果码非 0 的探测占比。',
-    unit: 'percent',
-    query: 'avg(net_response_result_code{__$labels__} != bool 0) * 100',
-    color: TCP_PALETTE.rose
-  },
+  formulaMetric('tcp_failure_rate', '探测失败率',
+    display('percent', TCP_PALETTE.rose, '结果码非 0 的探测占比。'),
+    'avg(net_response_result_code{__$labels__} != bool 0) * 100'
+  ),
   resultRate(0, 'tcp_result_success_rate', '成功占比', TCP_PALETTE.emerald, '结果码为成功的探测占比。'),
   resultRate(1, 'tcp_result_timeout_rate', '超时占比', TCP_PALETTE.rose, '结果码为超时的探测占比。'),
   resultRate(2, 'tcp_result_conn_fail_rate', '连接失败占比', TCP_PALETTE.crimson, '结果码为连接失败的探测占比。'),

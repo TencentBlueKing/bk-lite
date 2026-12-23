@@ -1,108 +1,38 @@
-import { rawMetric, rateMetric, dashboardMetrics } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, palette, rateMetric, rawMetric } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 const { metrics, series, card, chart } = dashboardMetrics([
   // ── KPI (phase 1) ──
-  rawMetric('zookeeper_version', '版本信息', {
-    description: 'Zookeeper 版本信息。',
-    unit: 'none',
-    color: '#8a5cff'
-  }),
-  rawMetric('zookeeper_num_alive_connections', '存活连接数', {
-    description: 'Zookeeper 当前存活连接数量。',
-    unit: 'counts',
-    color: '#2f6bff'
-  }),
-  rawMetric('zookeeper_outstanding_requests', '未完成请求', {
-    description: 'Zookeeper 当前未完成请求数量。',
-    unit: 'counts',
-    color: '#ff8a1f'
-  }),
-  rawMetric('zookeeper_avg_latency', '平均延迟', {
-    description: 'Zookeeper 当前平均请求延迟。',
-    unit: 'ms',
-    color: '#27c274'
-  }),
-  rawMetric('zookeeper_max_latency', '最大延迟', {
-    description: 'Zookeeper 当前最大请求延迟。',
-    unit: 'ms',
-    color: '#ff8a1f'
-  }),
-  rawMetric('zookeeper_znode_count', 'ZNode 数', {
-    description: 'Zookeeper 当前 znode 数量。',
-    unit: 'counts',
-    color: '#2f6bff'
-  }),
-  {
-    name: 'zookeeper_fd_used_pct',
-    display_name: 'FD 使用率',
-    description: '由已打开文件描述符数与最大文件描述符数推导出的使用率（已用 / 上限）。',
-    unit: 'percent',
-    query: 'clamp_max(100 * (zookeeper_open_file_descriptor_count{__$labels__} / clamp_min(zookeeper_max_file_descriptor_count{__$labels__}, 1)), 100)',
-    color: '#8a5cff'
-  },
+  rawMetric('zookeeper_version', '版本信息', display('none', palette.violet, 'Zookeeper 版本信息。')),
+  rawMetric('zookeeper_num_alive_connections', '存活连接数', display('counts', palette.blue, 'Zookeeper 当前存活连接数量。')),
+  rawMetric('zookeeper_outstanding_requests', '未完成请求', display('counts', palette.orange, 'Zookeeper 当前未完成请求数量。')),
+  rawMetric('zookeeper_avg_latency', '平均延迟', display('ms', palette.green, 'Zookeeper 当前平均请求延迟。')),
+  rawMetric('zookeeper_max_latency', '最大延迟', display('ms', palette.orange, 'Zookeeper 当前最大请求延迟。')),
+  rawMetric('zookeeper_znode_count', 'ZNode 数', display('counts', palette.blue, 'Zookeeper 当前 znode 数量。')),
+  formulaMetric('zookeeper_fd_used_pct', 'FD 使用率',
+    display('percent', palette.violet, '由已打开文件描述符数与最大文件描述符数推导出的使用率（已用 / 上限）。'),
+    'clamp_max(100 * (zookeeper_open_file_descriptor_count{__$labels__} / clamp_min(zookeeper_max_file_descriptor_count{__$labels__}, 1)), 100)'
+  ),
   // ── Diagnostics (phase 2) ──
-  rawMetric('zookeeper_min_latency', '最小延迟', {
-    description: 'Zookeeper 当前最小请求延迟。',
-    unit: 'ms',
-    color: '#13c2c2'
-  }),
-  rawMetric('zookeeper_watch_count', 'Watch 数', {
-    description: 'Zookeeper 当前 watch 数量。',
-    unit: 'counts',
-    color: '#8a5cff'
-  }),
-  rawMetric('zookeeper_ephemerals_count', '临时节点数', {
-    description: 'Zookeeper 当前临时节点数量。',
-    unit: 'counts',
-    color: '#13c2c2'
-  }),
-  rawMetric('zookeeper_approximate_data_size', '数据大小', {
-    description: 'Zookeeper 近似数据大小。',
-    unit: 'bytes',
-    color: '#8a5cff'
-  }),
-  rawMetric('zookeeper_open_file_descriptor_count', '打开文件描述符', {
-    description: 'Zookeeper 当前打开文件描述符数量。',
-    unit: 'counts',
-    color: '#ff8a1f'
-  }),
-  rawMetric('zookeeper_max_file_descriptor_count', '最大文件描述符', {
-    description: 'Zookeeper 最大文件描述符数量。',
-    unit: 'counts',
-    color: '#8a5cff'
-  }),
-  {
-    name: 'zookeeper_file_descriptor_free',
-    display_name: '可用文件描述符',
-    description: '由最大文件描述符数和已打开文件描述符数推导出的可用数量。',
-    unit: 'counts',
-    query: 'clamp_min(zookeeper_max_file_descriptor_count{__$labels__} - zookeeper_open_file_descriptor_count{__$labels__}, 0)',
-    color: '#27c274'
-  },
-  rawMetric('zookeeper_fsync_threshold_exceed_count', 'Fsync 超阈次数', {
-    description: 'Zookeeper fsync 超过阈值的累计次数。',
-    unit: 'counts',
-    color: '#ff4d4f'
-  }),
-  rateMetric('zookeeper_packets_received_rate', '包接收速率', {
-    description: 'Zookeeper 网络包接收速率。',
-    unit: 'cps',
-    color: '#2f6bff'
-  }),
-  rateMetric('zookeeper_packets_sent_rate', '包发送速率', {
-    description: 'Zookeeper 网络包发送速率。',
-    unit: 'cps',
-    color: '#27c274'
-  }),
-  {
-    name: 'zookeeper_fsync_threshold_exceed_rate',
-    display_name: 'Fsync 超阈速率',
-    description: 'Zookeeper fsync 超过阈值的速率。',
-    unit: 'cps',
-    query: 'rate(zookeeper_fsync_threshold_exceed_count{__$labels__}[__$window__])',
-    color: '#ff4d4f'
-  }
+  rawMetric('zookeeper_min_latency', '最小延迟', display('ms', palette.teal, 'Zookeeper 当前最小请求延迟。')),
+  rawMetric('zookeeper_watch_count', 'Watch 数', display('counts', palette.violet, 'Zookeeper 当前 watch 数量。')),
+  rawMetric('zookeeper_ephemerals_count', '临时节点数', display('counts', palette.teal, 'Zookeeper 当前临时节点数量。')),
+  rawMetric('zookeeper_approximate_data_size', '数据大小', display('bytes', palette.violet, 'Zookeeper 近似数据大小。')),
+  rawMetric('zookeeper_open_file_descriptor_count', '打开文件描述符', display('counts', palette.orange, 'Zookeeper 当前打开文件描述符数量。')),
+  rawMetric('zookeeper_max_file_descriptor_count', '最大文件描述符', display('counts', palette.violet, 'Zookeeper 最大文件描述符数量。')),
+  formulaMetric('zookeeper_file_descriptor_free', '可用文件描述符',
+    display('counts', palette.green, '由最大文件描述符数和已打开文件描述符数推导出的可用数量。'),
+    'clamp_min(zookeeper_max_file_descriptor_count{__$labels__} - zookeeper_open_file_descriptor_count{__$labels__}, 0)'
+  ),
+  rawMetric('zookeeper_fsync_threshold_exceed_count', 'Fsync 超阈次数',
+    display('counts', palette.red, 'Zookeeper fsync 超过阈值的累计次数。')
+  ),
+  rateMetric('zookeeper_packets_received_rate', '包接收速率', display('cps', palette.blue, 'Zookeeper 网络包接收速率。')),
+  rateMetric('zookeeper_packets_sent_rate', '包发送速率', display('cps', palette.green, 'Zookeeper 网络包发送速率。')),
+  formulaMetric('zookeeper_fsync_threshold_exceed_rate', 'Fsync 超阈速率',
+    display('cps', palette.red, 'Zookeeper fsync 超过阈值的速率。'),
+    'rate(zookeeper_fsync_threshold_exceed_count{__$labels__}[__$window__])'
+  )
 ]);
 
 export const ZOOKEEPER_DASHBOARD_CONFIG: SimpleDashboardConfig = {

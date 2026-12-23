@@ -1,4 +1,4 @@
-import { dashboardMetrics, instanceSum, instanceCountRate, instanceMax } from '../common/metric-config';
+import { dashboardMetrics, display, instanceCountRate, instanceMax, instanceSum } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 /** InfluxDB 监控高对比鲜活科技色板 */
@@ -13,11 +13,10 @@ const INFLUX_PALETTE = {
 } as const;
 
 const { metrics, series, card, chart } = dashboardMetrics([
-  instanceSum('influxdb_num_series', 'Series 数', {
-    description: '所有数据库序列总数，是 InfluxDB 高基数风险的核心指标。',
-    unit: 'counts',
-    color: INFLUX_PALETTE.blue
-  }, 'influxdb_database_numSeries'),
+  instanceSum('influxdb_num_series', 'Series 数',
+    display('counts', INFLUX_PALETTE.blue, '所有数据库序列总数，是 InfluxDB 高基数风险的核心指标。'),
+    'influxdb_database_numSeries'
+  ),
   instanceCountRate('influxdb_write_req_rate', '写请求速率', {
     source: 'influxdb_httpd_writeReq',
     description: 'HTTP 写入请求速率。',
@@ -53,11 +52,10 @@ const { metrics, series, card, chart } = dashboardMetrics([
     description: 'HTTP 认证失败速率。',
     color: INFLUX_PALETTE.indigo
   }),
-  instanceMax('influxdb_heap_alloc', '运行时堆内存', {
-    description: 'Go 运行时堆上已分配且正在使用的内存。',
-    unit: 'bytes',
-    color: INFLUX_PALETTE.indigo
-  }, 'influxdb_runtime_HeapAlloc')
+  instanceMax('influxdb_heap_alloc', '运行时堆内存',
+    display('bytes', INFLUX_PALETTE.indigo, 'Go 运行时堆上已分配且正在使用的内存。'),
+    'influxdb_runtime_HeapAlloc'
+  )
 ]);
 
 /**

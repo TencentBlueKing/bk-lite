@@ -1,4 +1,4 @@
-import { dashboardMetrics } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, palette } from '../common/metric-config';
 import type { SimpleDashboardConfig, SimpleMetricConfig } from '../common/simple-dashboard-core';
 
 type ProxyRole = 'FRONTEND' | 'BACKEND';
@@ -74,22 +74,14 @@ const { metrics, series, card, chart } = dashboardMetrics([
     unit: 'counts',
     color: '#ff8a1f'
   }),
-  {
-    name: 'haproxy_be_act',
-    display_name: '活跃服务器数',
-    description: 'BACKEND 当前活跃（非 backup）服务器数。',
-    unit: 'counts',
-    query: 'sum by (instance_id) (max by (instance_id, pxname) (haproxy_act{svname="BACKEND",__$labels__}))',
-    color: '#27c274'
-  },
-  {
-    name: 'haproxy_be_bck',
-    display_name: '备份服务器数',
-    description: 'BACKEND 当前可用备份服务器数。',
-    unit: 'counts',
-    query: 'sum by (instance_id) (max by (instance_id, pxname) (haproxy_bck{svname="BACKEND",__$labels__}))',
-    color: '#8c8c8c'
-  },
+  formulaMetric('haproxy_be_act', '活跃服务器数',
+    display('counts', palette.green, 'BACKEND 当前活跃（非 backup）服务器数。'),
+    'sum by (instance_id) (max by (instance_id, pxname) (haproxy_act{svname="BACKEND",__$labels__}))'
+  ),
+  formulaMetric('haproxy_be_bck', '备份服务器数',
+    display('counts', '#8c8c8c', 'BACKEND 当前可用备份服务器数。'),
+    'sum by (instance_id) (max by (instance_id, pxname) (haproxy_bck{svname="BACKEND",__$labels__}))'
+  ),
   haproxyMetric('haproxy_be_chkfail_rate', '健康检查失败速率', 'haproxy_chkfail', 'BACKEND', 'rate', {
     description: 'BACKEND 健康检查失败速率。',
     unit: 'cps',

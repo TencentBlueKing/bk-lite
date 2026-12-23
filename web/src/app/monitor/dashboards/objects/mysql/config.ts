@@ -1,529 +1,175 @@
-import { rawMetric, rateMetric, instanceMax } from '../common/metric-config';
+import { display, formulaMetric, instanceMax, palette, rateMetric, rawMetric } from '../common/metric-config';
 import { MysqlMetricConfig, TrendLegendItem } from './types';
 
 export const MYSQL_COLLECTION_STATUS_QUERY = "count({instance_type='mysql', collect_type='database', __$labels__}) by (instance_id)";
 
 export const DASHBOARD_METRICS: MysqlMetricConfig[] = [
-  rawMetric('mysql_uptime', 'MySQL 运行时长', {
-    description: '实例自上次启动以来的持续运行时间。',
-    unit: 's',
-    color: '#597ef7'
-  }),
-  rawMetric('mysql_threads_connected', '当前连接数', {
-    description: '当前已建立连接数量，直接反映连接压力。',
-    unit: 'counts',
-    color: '#2f6bff'
-  }),
-  rawMetric('mysql_threads_running', '活跃线程数', {
-    description: '当前正在执行查询的线程数量。',
-    unit: 'counts',
-    color: '#ff8a1f'
-  }),
-  rateMetric('mysql_threads_created_rate', '线程创建速率', {
-    description: '新建连接线程的速率。升高通常表示连接复用不足。',
-    unit: 'cps',
-    color: '#8a5cff'
-  }),
-  rawMetric('mysql_variables_max_connections', '最大连接配置值', {
-    description: 'max_connections 配置值，用作真实连接容量基线。',
-    unit: 'counts',
-    color: '#9aa9bf'
-  }),
-  {
-    name: 'mysql_connection_utilization',
-    display_name: '连接使用率',
-    description: '当前连接数占 max_connections 配置值的比例。',
-    unit: 'percent',
-    query:
-      'clamp_max(100 * max by (instance_id) (mysql_threads_connected{__$labels__}) / on(instance_id) clamp_min(max by (instance_id) (mysql_variables_max_connections{__$labels__}), 1), 100)',
-    color: '#ff8a1f'
-  },
-  rawMetric('mysql_max_used_connections', '历史最大连接数', {
-    description: '实例运行以来使用过的最大连接数。',
-    unit: 'counts',
-    color: '#8a5cff'
-  }),
-  rawMetric('mysql_threads_cached', '缓存线程数', {
-    description: '可复用线程数量，反映连接复用效率。',
-    unit: 'counts',
-    color: '#4d9fff'
-  }),
-  instanceMax('mysql_process_list_threads_idle', '空闲线程数', {
-    description: '来自 process list 的 idle 线程数量。',
-    unit: 'counts',
-    color: '#2f6bff'
-  }),
-  instanceMax('mysql_process_list_threads_executing', '执行线程数', {
-    description: '来自 process list 的 executing 线程数量。',
-    unit: 'counts',
-    color: '#ff4d4f'
-  }),
-  instanceMax('mysql_process_list_threads_sending_data', '发送数据线程数', {
-    description: '来自 process list 的 sending data 线程数量。',
-    unit: 'counts',
-    color: '#faad14'
-  }),
-  instanceMax('mysql_process_list_threads_waiting_for_lock', '锁等待线程数', {
-    description: '来自 process list 的 waiting for lock 线程数量。',
-    unit: 'counts',
-    color: '#5b8ff9'
-  }),
-  rateMetric('mysql_queries_rate', '查询吞吐速率', {
-    description: '整体查询吞吐量，用于评估总访问压力。',
-    unit: 'cps',
-    color: '#2f6bff'
-  }),
-  rateMetric('mysql_questions_rate', '请求语句速率', {
-    description: '客户端发起语句速率，衡量入口请求压力。',
-    unit: 'cps',
-    color: '#597ef7'
-  }),
-  rateMetric('mysql_slow_queries_rate', '慢查询速率', {
-    description: '慢查询触发频次，用于评估 SQL 性能风险。',
-    unit: 'cps',
-    color: '#ff4d4f'
-  }),
-  rateMetric('mysql_com_select_rate', '查询语句速率', {
-    description: '读请求速率，反映查询读负载。',
-    unit: 'cps',
-    color: '#2f6bff'
-  }),
-  rateMetric('mysql_com_insert_rate', '插入语句速率', {
-    description: '写入请求速率。',
-    unit: 'cps',
-    color: '#ff9f43'
-  }),
-  rateMetric('mysql_com_update_rate', '更新语句速率', {
-    description: '更新请求速率。',
-    unit: 'cps',
-    color: '#faad14'
-  }),
-  rateMetric('mysql_com_delete_rate', '删除语句速率', {
-    description: '删除请求速率。',
-    unit: 'cps',
-    color: '#ff7875'
-  }),
-  rateMetric('mysql_com_commit_rate', '事务提交速率', {
-    description: '每秒提交的事务数。',
-    unit: 'cps',
-    color: '#52c41a'
-  }),
-  rateMetric('mysql_com_rollback_rate', '事务回滚速率', {
-    description: '每秒回滚的事务数。',
-    unit: 'cps',
-    color: '#ff7875'
-  }),
-  {
-    name: 'mysql_tps_rate',
-    display_name: 'TPS',
-    description: '每秒提交与回滚的事务数之和。',
-    unit: 'cps',
-    query: 'rate(mysql_com_commit{__$labels__}[__$window__]) + rate(mysql_com_rollback{__$labels__}[__$window__])',
-    color: '#ff9f43'
-  },
-  rawMetric('mysql_innodb_row_lock_time_avg', '平均行锁等待时间', {
-    description: '行锁等待平均耗时，过高通常意味着锁争用。',
-    unit: 'ms',
-    color: '#ff7875'
-  }),
-  rateMetric('mysql_innodb_row_lock_waits_rate', '行锁等待速率', {
-    description: 'InnoDB 行锁等待发生频次。',
-    unit: 'cps',
-    color: '#ff4d4f'
-  }),
-  rateMetric('mysql_innodb_rows_read_rate', 'InnoDB 行读取速率', {
-    description: '引擎每秒读取的行数。',
-    unit: 'cps',
-    color: '#2f6bff'
-  }),
-  rateMetric('mysql_innodb_rows_inserted_rate', 'InnoDB 行插入速率', {
-    description: '引擎每秒插入的行数。',
-    unit: 'cps',
-    color: '#ff9f43'
-  }),
-  rateMetric('mysql_innodb_rows_updated_rate', 'InnoDB 行更新速率', {
-    description: '引擎每秒更新的行数。',
-    unit: 'cps',
-    color: '#faad14'
-  }),
-  rateMetric('mysql_innodb_rows_deleted_rate', 'InnoDB 行删除速率', {
-    description: '引擎每秒删除的行数。',
-    unit: 'cps',
-    color: '#ff7875'
-  }),
-  rateMetric('mysql_innodb_deadlocks_rate', 'InnoDB 死锁速率', {
-    description: 'InnoDB 发生死锁的速率。',
-    unit: 'cps',
-    color: '#ff4d4f'
-  }),
-  rateMetric('mysql_innodb_log_waits_rate', 'InnoDB 日志等待速率', {
-    description: '因 Redo 日志缓冲不足而等待的速率。',
-    unit: 'cps',
-    color: '#fa8c16'
-  }),
-  rateMetric('mysql_innodb_data_reads_rate', 'InnoDB 物理读速率', {
-    description: 'InnoDB 物理读操作速率。',
-    unit: 'cps',
-    color: '#2f6bff'
-  }),
-  rateMetric('mysql_innodb_data_writes_rate', 'InnoDB 物理写速率', {
-    description: 'InnoDB 物理写操作速率。',
-    unit: 'cps',
-    color: '#52c41a'
-  }),
-  rateMetric('mysql_innodb_os_log_fsyncs_rate', 'Redo 刷盘', {
-    description: 'Redo 日志刷盘频率，反映事务提交压力。',
-    unit: 'cps',
-    color: '#fa8c16'
-  }),
-  rateMetric('mysql_innodb_buffer_pool_read_requests_rate', '缓冲池读请求速率', {
-    description: '逻辑读请求速率，衡量缓存读取压力。',
-    unit: 'cps',
-    color: '#2f6bff'
-  }),
-  rateMetric('mysql_innodb_buffer_pool_reads_rate', '磁盘读取速率', {
-    description: '需要从磁盘读取的缓冲池未命中速率。',
-    unit: 'cps',
-    color: '#ff4d4f'
-  }),
-  {
-    name: 'mysql_buffer_pool_hit_ratio',
-    display_name: '缓冲池命中率',
-    description: '逻辑读由缓存命中的比例。',
-    unit: 'percent',
-    query:
-      '100 * (1 - rate(mysql_innodb_buffer_pool_reads{__$labels__}[__$window__]) / clamp_min(rate(mysql_innodb_buffer_pool_read_requests{__$labels__}[__$window__]), 1e-6))',
-    color: '#52c41a'
-  },
-  {
-    name: 'mysql_buffer_pool_used_ratio',
-    display_name: '缓冲池使用率',
-    description: '缓冲池已使用页占比。',
-    unit: 'percent',
-    query:
-      '100 * (mysql_innodb_buffer_pool_pages_total{__$labels__} - mysql_innodb_buffer_pool_pages_free{__$labels__}) / clamp_min(mysql_innodb_buffer_pool_pages_total{__$labels__}, 1)',
-    color: '#2f6bff'
-  },
-  {
-    name: 'mysql_buffer_pool_dirty_ratio',
-    display_name: '脏页占比',
-    description: '脏页页数占缓冲池总页数的比例。',
-    unit: 'percent',
-    query:
-      '100 * mysql_innodb_buffer_pool_pages_dirty{__$labels__} / clamp_min(mysql_innodb_buffer_pool_pages_total{__$labels__}, 1)',
-    color: '#faad14'
-  },
-  rawMetric('mysql_innodb_buffer_pool_pages_total', '缓冲池总页数', {
-    description: '缓冲池总页数。',
-    unit: 'counts',
-    color: '#597ef7'
-  }),
-  rawMetric('mysql_innodb_buffer_pool_pages_dirty', '脏页数', {
-    description: '尚未刷盘的脏页数量。',
-    unit: 'counts',
-    color: '#faad14'
-  }),
-  rawMetric('mysql_innodb_buffer_pool_pages_free', '空闲页数', {
-    description: '缓冲池空闲页数。',
-    unit: 'counts',
-    color: '#73d13d'
-  }),
-  rateMetric('mysql_bytes_received_rate', '接收流量', {
-    description: 'MySQL 输入流量速率。',
-    unit: 'byteps',
-    color: '#13c2c2'
-  }),
-  rateMetric('mysql_bytes_sent_rate', '发送流量', {
-    description: 'MySQL 输出流量速率。',
-    unit: 'byteps',
-    color: '#2f6bff'
-  }),
-  {
-    name: 'mysql_table_open_cache_hits_rate',
-    display_name: '表缓存命中率',
-    description: '表缓存请求命中比例。',
-    unit: 'percent',
-    query:
-      '100 * rate(mysql_table_open_cache_hits{__$labels__}[__$window__]) / clamp_min(rate(mysql_table_open_cache_hits{__$labels__}[__$window__]) + rate(mysql_table_open_cache_misses{__$labels__}[__$window__]), 1e-6)',
-    color: '#52c41a'
-  },
-  rawMetric('mysql_variables_table_open_cache', '表缓存配置值', {
-    description: 'table_open_cache 配置值，用于判断表句柄容量。',
-    unit: 'counts',
-    color: '#9aa9bf'
-  }),
-  rawMetric('mysql_variables_open_files_limit', '文件句柄上限配置值', {
-    description: 'open_files_limit 配置值，用于判断文件句柄容量。',
-    unit: 'counts',
-    color: '#6f7f95'
-  }),
-  rateMetric('mysql_table_open_cache_misses_rate', '表缓存未命中速率', {
-    description: '表缓存 miss 速率。',
-    unit: 'cps',
-    color: '#ff7875'
-  }),
-  rawMetric('mysql_open_tables', '当前打开表数', {
-    description: '正在打开的表句柄数量。',
-    unit: 'counts',
-    color: '#597ef7'
-  }),
-  rateMetric('mysql_opened_tables_rate', '打开表速率', {
-    description: '表重新打开速率，高值通常说明缓存不足。',
-    unit: 'cps',
-    color: '#fa8c16'
-  }),
-  rawMetric('mysql_open_files', '打开文件数', {
-    description: 'MySQL 当前文件句柄占用。',
-    unit: 'counts',
-    color: '#8a5cff'
-  }),
-  rateMetric('mysql_key_reads_rate', '键缓存磁盘读取速率', {
-    description: 'MyISAM 键缓存从磁盘读取键块的速率。',
-    unit: 'cps',
-    color: '#7f56d9'
-  }),
-  rateMetric('mysql_key_read_requests_rate', '键缓存读取请求速率', {
-    description: 'MyISAM 键缓存逻辑读取请求速率。',
-    unit: 'cps',
-    color: '#9254de'
-  }),
-  {
-    name: 'mysql_key_cache_hit_ratio',
-    display_name: '键缓存命中率',
-    description: 'MyISAM 键缓存命中率。',
-    unit: 'percent',
-    query:
-      '100 * (1 - rate(mysql_key_reads{__$labels__}[__$window__]) / clamp_min(rate(mysql_key_read_requests{__$labels__}[__$window__]), 1e-6))',
-    color: '#52c41a'
-  },
-  rawMetric('mysql_variables_innodb_buffer_pool_size', '缓冲池配置大小', {
-    description: 'innodb_buffer_pool_size 配置值，用于衡量缓存容量基线。',
-    unit: 'bytes',
-    color: '#6f7f95'
-  }),
-  rateMetric('mysql_created_tmp_tables_rate', '临时表总速率', {
-    description: '内存与磁盘临时表总创建速率。',
-    unit: 'cps',
-    color: '#2f6bff'
-  }),
-  rateMetric('mysql_created_tmp_disk_tables_rate', '磁盘临时表速率', {
-    description: '落盘临时表创建速率。',
-    unit: 'cps',
-    color: '#ff4d4f'
-  }),
-  {
-    name: 'mysql_created_tmp_memory_tables_rate',
-    display_name: '内存临时表速率',
-    description: '仅在内存中创建的临时表速率，可用于对比落盘压力。',
-    unit: 'cps',
-    query:
-      'clamp_min(rate(mysql_created_tmp_tables{__$labels__}[__$window__]) - rate(mysql_created_tmp_disk_tables{__$labels__}[__$window__]), 0)',
-    color: '#fa8c16'
-  },
-  rawMetric('mysql_variables_tmp_table_size', '临时表内存阈值', {
-    description: 'tmp_table_size 配置值，用于判断临时表内存上限。',
-    unit: 'bytes',
-    color: '#6f7f95'
-  }),
-  rawMetric('mysql_variables_max_heap_table_size', '堆临时表内存阈值', {
-    description: 'max_heap_table_size 配置值，用于判断内存临时表容量上限。',
-    unit: 'bytes',
-    color: '#9aa9bf'
-  }),
-  instanceMax('mysql_variables_read_only', '只读状态', {
-    description: '实例 read_only 配置值，通常 1 表示只读。',
-    unit: 'counts',
-    color: '#9aa9bf'
-  }),
-  instanceMax('mysql_variables_super_read_only', '超级只读状态', {
-    description: '实例 super_read_only 配置值，通常 1 表示超级只读。',
-    unit: 'counts',
-    color: '#9aa9bf'
-  }),
-  instanceMax('mysql_variables_log_bin', '二进制日志状态', {
-    description: '实例 log_bin 配置值，通常 1 表示开启 binlog。',
-    unit: 'counts',
-    color: '#9aa9bf'
-  }),
-  instanceMax('mysql_variables_log_slave_updates', '复制回放写入日志状态', {
-    description: '实例 log_slave_updates 配置值，通常 1 表示记录复制回放写入。',
-    unit: 'counts',
-    color: '#9aa9bf'
-  }),
-  {
-    name: 'mysql_tmp_disk_table_ratio',
-    display_name: '磁盘临时表占比',
-    description: '临时表落盘比例，过高通常需要优化 SQL 或内存。',
-    unit: 'percent',
-    query:
-      '100 * rate(mysql_created_tmp_disk_tables{__$labels__}[__$window__]) / clamp_min(rate(mysql_created_tmp_tables{__$labels__}[__$window__]), 1e-6)',
-    color: '#ff7875'
-  },
-  rawMetric('mysql_aborted_connects', '中断连接数', {
-    description: '连接尝试失败累计值。',
-    unit: 'counts',
-    color: '#ff4d4f'
-  }),
-  rateMetric('mysql_aborted_connects_rate', '中断连接速率', {
-    description: '连接尝试失败速率。',
-    unit: 'cps',
-    color: '#ff4d4f'
-  }),
-  rawMetric('mysql_aborted_clients', '异常断开客户端数', {
-    description: '客户端异常断开累计值。',
-    unit: 'counts',
-    color: '#ff7875'
-  }),
-  rateMetric('mysql_aborted_clients_rate', '异常断开客户端速率', {
-    description: '客户端异常断开速率。',
-    unit: 'cps',
-    color: '#ff7875'
-  }),
-  rawMetric('mysql_connection_errors_internal', '内部连接错误数', {
-    description: '服务端内部错误导致的连接失败累计值。',
-    unit: 'counts',
-    color: '#ff7875'
-  }),
-  {
-    name: 'mysql_slave_seconds_behind_master',
-    display_name: '复制延迟',
-    description: '从库相对主库落后的秒数。',
-    unit: 'counts',
-    query: 'max by (instance_id) (mysql_slave_seconds_behind_master{__$labels__} or mysql_slave_seconds_behind_source{__$labels__} or mysql_replica_seconds_behind_source{__$labels__})',
-    color: '#2f6bff'
-  },
-  {
-    name: 'mysql_slave_io_running',
-    display_name: '复制 IO 线程状态',
-    description: '从库复制 IO 线程状态，通常 1 为运行。',
-    unit: 'counts',
-    query: 'max by (instance_id) (mysql_slave_slave_io_running_int{__$labels__} or mysql_slave_slave_io_running{__$labels__} or mysql_slave_replica_io_running_int{__$labels__} or mysql_slave_replica_io_running{__$labels__} or mysql_replica_io_running_int{__$labels__} or mysql_slave_io_running_int{__$labels__})',
-    color: '#27c274'
-  },
-  {
-    name: 'mysql_slave_sql_running',
-    display_name: '复制 SQL 线程状态',
-    description: '从库复制 SQL 线程状态，通常 1 为运行。',
-    unit: 'counts',
-    query: 'max by (instance_id) (mysql_slave_slave_sql_running_int{__$labels__} or mysql_slave_slave_sql_running{__$labels__} or mysql_slave_replica_sql_running_int{__$labels__} or mysql_slave_replica_sql_running{__$labels__} or mysql_replica_sql_running_int{__$labels__} or mysql_slave_sql_running_int{__$labels__})',
-    color: '#27c274'
-  },
-  rawMetric('mysql_connection_errors_max_connections', '连接上限错误数', {
-    description: '因达到 max_connections 导致的拒绝连接累计值。',
-    unit: 'counts',
-    color: '#ff4d4f'
-  }),
-  rateMetric('mysql_connection_errors_max_connections_rate', '连接上限错误速率', {
-    description: '因达到 max_connections 导致的拒绝连接速率。',
-    unit: 'cps',
-    color: '#ff4d4f'
-  }),
-  rawMetric('mysql_connection_errors_peer_address', '对端地址连接错误数', {
-    description: '因对端地址非法或被拒绝导致的连接失败累计值。',
-    unit: 'counts',
-    color: '#ff7875'
-  }),
-  rawMetric('mysql_connection_errors_select', '轮询连接错误数', {
-    description: '在 socket select 处理阶段发生的连接失败累计值。',
-    unit: 'counts',
-    color: '#ffa940'
-  }),
-  rawMetric('mysql_connection_errors_tcpwrap', '访问控制连接错误数', {
-    description: '因 TCP Wrapper 访问控制导致的连接失败累计值。',
-    unit: 'counts',
-    color: '#ff4d4f'
-  }),
-  rateMetric('mysql_innodb_data_fsyncs_rate', 'InnoDB 数据文件刷盘速率', {
-    description: 'InnoDB 数据文件执行刷盘的速率。',
-    unit: 'cps',
-    color: '#597ef7'
-  }),
-  {
-    name: 'mysql_open_files_utilization',
-    display_name: '文件句柄使用率',
-    description: '当前打开文件数占 open_files_limit 配置值的比例。',
-    unit: 'percent',
-    query:
-      'clamp_max(100 * max by (instance_id) (mysql_open_files{__$labels__}) / on(instance_id) clamp_min(max by (instance_id) (mysql_variables_open_files_limit{__$labels__}), 1), 100)',
-    color: '#13c2c2'
-  },
-  {
-    name: 'mysql_table_open_cache_utilization',
-    display_name: '表缓存使用率',
-    description: '当前打开表数占 table_open_cache 配置值的比例。',
-    unit: 'percent',
-    query:
-      'clamp_max(100 * max by (instance_id) (mysql_open_tables{__$labels__}) / on(instance_id) clamp_min(max by (instance_id) (mysql_variables_table_open_cache{__$labels__}), 1), 100)',
-    color: '#2f6bff'
-  },
-  rateMetric('mysql_select_scan_rate', '全表扫描速率', {
-    description: '没有走索引、扫整张表的查询速率。',
-    unit: 'cps',
-    color: '#2f6bff'
-  }),
-  rateMetric('mysql_table_locks_waited_rate', '表锁等待速率', {
-    description: '语句等到表锁才继续执行的次数速率。',
-    unit: 'cps',
-    color: '#ff8a1f'
-  }),
-  instanceMax('mysql_slave_relay_log_pos', 'Relay 日志位置', {
-    description: '从库中继日志当前位置。',
-    unit: 'counts',
-    color: '#597ef7'
-  }),
-  instanceMax('mysql_slave_relay_log_space', 'Relay 日志空间', {
-    description: '从库中继日志占用空间。',
-    unit: 'bytes',
-    color: '#597ef7'
-  }),
-  {
-    name: 'mysql_replication_source_log_pos',
-    display_name: 'Binlog 位点',
-    description: '从库已执行或已读取的主库二进制日志位置。',
-    unit: 'counts',
-    query: 'max by (instance_id) (mysql_slave_exec_master_log_pos{__$labels__} or mysql_slave_exec_source_log_pos{__$labels__} or mysql_slave_read_master_log_pos{__$labels__} or mysql_slave_read_source_log_pos{__$labels__})',
-    color: '#2f6bff'
-  },
-  instanceMax('mysql_binary_files_count', '二进制日志文件数', {
-    description: '二进制日志文件数量。',
-    unit: 'counts',
-    color: '#597ef7'
-  }),
-  instanceMax('mysql_binary_size_bytes', '二进制日志总大小', {
-    description: '全部二进制日志文件大小之和。',
-    unit: 'bytes',
-    color: '#2f6bff'
-  }),
-  instanceMax('mysql_slave_last_errno', '复制错误号', {
-    description: '复制状态行上的错误号。0 表示当前没有复制错误。',
-    unit: 'counts',
-    color: '#ff4d4f'
-  }),
-  instanceMax('mysql_slave_last_io_errno', '复制 IO 错误号', {
-    description: '复制 IO 线程错误号。0 表示当前没有 IO 错误。',
-    unit: 'counts',
-    color: '#ff4d4f'
-  }),
-  instanceMax('mysql_slave_last_sql_errno', '复制 SQL 错误号', {
-    description: '复制 SQL 线程错误号。0 表示当前没有 SQL 错误。',
-    unit: 'counts',
-    color: '#ff4d4f'
-  }),
-  instanceMax('mysql_slaves_connected', '已连从库数', {
-    description: '当前连到这台主库的从库数量。',
-    unit: 'counts',
-    color: '#27c274'
-  }),
-  instanceMax('mysql_rpl_semi_sync_master_clients', '半同步从库数', {
-    description: '半同步下连着的从库数量。',
-    unit: 'counts',
-    color: '#27c274'
-  }),
-  instanceMax('mysql_rpl_semi_sync_master_status', '半同步状态', {
-    description: '主库半同步是否开启。',
-    unit: 'counts',
-    color: '#27c274'
-  })
+  rawMetric('mysql_uptime', 'MySQL 运行时长', display('s', palette.indigo, '实例自上次启动以来的持续运行时间。')),
+  rawMetric('mysql_threads_connected', '当前连接数', display('counts', palette.blue, '当前已建立连接数量，直接反映连接压力。')),
+  rawMetric('mysql_threads_running', '活跃线程数', display('counts', palette.orange, '当前正在执行查询的线程数量。')),
+  rateMetric('mysql_threads_created_rate', '线程创建速率', display('cps', palette.violet, '新建连接线程的速率。升高通常表示连接复用不足。')),
+  rawMetric('mysql_variables_max_connections', '最大连接配置值',
+    display('counts', palette.gray, 'max_connections 配置值，用作真实连接容量基线。')
+  ),
+  formulaMetric('mysql_connection_utilization', '连接使用率',
+    display('percent', palette.orange, '当前连接数占 max_connections 配置值的比例。'),
+    'clamp_max(100 * max by (instance_id) (mysql_threads_connected{__$labels__}) / on(instance_id) clamp_min(max by (instance_id) (mysql_variables_max_connections{__$labels__}), 1), 100)'
+  ),
+  rawMetric('mysql_max_used_connections', '历史最大连接数', display('counts', palette.violet, '实例运行以来使用过的最大连接数。')),
+  rawMetric('mysql_threads_cached', '缓存线程数', display('counts', '#4d9fff', '可复用线程数量，反映连接复用效率。')),
+  instanceMax('mysql_process_list_threads_idle', '空闲线程数', display('counts', palette.blue, '来自 process list 的 idle 线程数量。')),
+  instanceMax('mysql_process_list_threads_executing', '执行线程数',
+    display('counts', palette.red, '来自 process list 的 executing 线程数量。')
+  ),
+  instanceMax('mysql_process_list_threads_sending_data', '发送数据线程数',
+    display('counts', palette.gold, '来自 process list 的 sending data 线程数量。')
+  ),
+  instanceMax('mysql_process_list_threads_waiting_for_lock', '锁等待线程数',
+    display('counts', palette.cornflower, '来自 process list 的 waiting for lock 线程数量。')
+  ),
+  rateMetric('mysql_queries_rate', '查询吞吐速率', display('cps', palette.blue, '整体查询吞吐量，用于评估总访问压力。')),
+  rateMetric('mysql_questions_rate', '请求语句速率', display('cps', palette.indigo, '客户端发起语句速率，衡量入口请求压力。')),
+  rateMetric('mysql_slow_queries_rate', '慢查询速率', display('cps', palette.red, '慢查询触发频次，用于评估 SQL 性能风险。')),
+  rateMetric('mysql_com_select_rate', '查询语句速率', display('cps', palette.blue, '读请求速率，反映查询读负载。')),
+  rateMetric('mysql_com_insert_rate', '插入语句速率', display('cps', palette.apricot, '写入请求速率。')),
+  rateMetric('mysql_com_update_rate', '更新语句速率', display('cps', palette.gold, '更新请求速率。')),
+  rateMetric('mysql_com_delete_rate', '删除语句速率', display('cps', palette.coral, '删除请求速率。')),
+  rateMetric('mysql_com_commit_rate', '事务提交速率', display('cps', palette.lime, '每秒提交的事务数。')),
+  rateMetric('mysql_com_rollback_rate', '事务回滚速率', display('cps', palette.coral, '每秒回滚的事务数。')),
+  formulaMetric('mysql_tps_rate', 'TPS',
+    display('cps', palette.apricot, '每秒提交与回滚的事务数之和。'),
+    'rate(mysql_com_commit{__$labels__}[__$window__]) + rate(mysql_com_rollback{__$labels__}[__$window__])'
+  ),
+  rawMetric('mysql_innodb_row_lock_time_avg', '平均行锁等待时间', display('ms', palette.coral, '行锁等待平均耗时，过高通常意味着锁争用。')),
+  rateMetric('mysql_innodb_row_lock_waits_rate', '行锁等待速率', display('cps', palette.red, 'InnoDB 行锁等待发生频次。')),
+  rateMetric('mysql_innodb_rows_read_rate', 'InnoDB 行读取速率', display('cps', palette.blue, '引擎每秒读取的行数。')),
+  rateMetric('mysql_innodb_rows_inserted_rate', 'InnoDB 行插入速率', display('cps', palette.apricot, '引擎每秒插入的行数。')),
+  rateMetric('mysql_innodb_rows_updated_rate', 'InnoDB 行更新速率', display('cps', palette.gold, '引擎每秒更新的行数。')),
+  rateMetric('mysql_innodb_rows_deleted_rate', 'InnoDB 行删除速率', display('cps', palette.coral, '引擎每秒删除的行数。')),
+  rateMetric('mysql_innodb_deadlocks_rate', 'InnoDB 死锁速率', display('cps', palette.red, 'InnoDB 发生死锁的速率。')),
+  rateMetric('mysql_innodb_log_waits_rate', 'InnoDB 日志等待速率', display('cps', palette.amber, '因 Redo 日志缓冲不足而等待的速率。')),
+  rateMetric('mysql_innodb_data_reads_rate', 'InnoDB 物理读速率', display('cps', palette.blue, 'InnoDB 物理读操作速率。')),
+  rateMetric('mysql_innodb_data_writes_rate', 'InnoDB 物理写速率', display('cps', palette.lime, 'InnoDB 物理写操作速率。')),
+  rateMetric('mysql_innodb_os_log_fsyncs_rate', 'Redo 刷盘', display('cps', palette.amber, 'Redo 日志刷盘频率，反映事务提交压力。')),
+  rateMetric('mysql_innodb_buffer_pool_read_requests_rate', '缓冲池读请求速率', display('cps', palette.blue, '逻辑读请求速率，衡量缓存读取压力。')),
+  rateMetric('mysql_innodb_buffer_pool_reads_rate', '磁盘读取速率', display('cps', palette.red, '需要从磁盘读取的缓冲池未命中速率。')),
+  formulaMetric('mysql_buffer_pool_hit_ratio', '缓冲池命中率',
+    display('percent', palette.lime, '逻辑读由缓存命中的比例。'),
+    '100 * (1 - rate(mysql_innodb_buffer_pool_reads{__$labels__}[__$window__]) / clamp_min(rate(mysql_innodb_buffer_pool_read_requests{__$labels__}[__$window__]), 1e-6))'
+  ),
+  formulaMetric('mysql_buffer_pool_used_ratio', '缓冲池使用率',
+    display('percent', palette.blue, '缓冲池已使用页占比。'),
+    '100 * (mysql_innodb_buffer_pool_pages_total{__$labels__} - mysql_innodb_buffer_pool_pages_free{__$labels__}) / clamp_min(mysql_innodb_buffer_pool_pages_total{__$labels__}, 1)'
+  ),
+  formulaMetric('mysql_buffer_pool_dirty_ratio', '脏页占比',
+    display('percent', palette.gold, '脏页页数占缓冲池总页数的比例。'),
+    '100 * mysql_innodb_buffer_pool_pages_dirty{__$labels__} / clamp_min(mysql_innodb_buffer_pool_pages_total{__$labels__}, 1)'
+  ),
+  rawMetric('mysql_innodb_buffer_pool_pages_total', '缓冲池总页数', display('counts', palette.indigo, '缓冲池总页数。')),
+  rawMetric('mysql_innodb_buffer_pool_pages_dirty', '脏页数', display('counts', palette.gold, '尚未刷盘的脏页数量。')),
+  rawMetric('mysql_innodb_buffer_pool_pages_free', '空闲页数', display('counts', '#73d13d', '缓冲池空闲页数。')),
+  rateMetric('mysql_bytes_received_rate', '接收流量', display('byteps', palette.teal, 'MySQL 输入流量速率。')),
+  rateMetric('mysql_bytes_sent_rate', '发送流量', display('byteps', palette.blue, 'MySQL 输出流量速率。')),
+  formulaMetric('mysql_table_open_cache_hits_rate', '表缓存命中率',
+    display('percent', palette.lime, '表缓存请求命中比例。'),
+    '100 * rate(mysql_table_open_cache_hits{__$labels__}[__$window__]) / clamp_min(rate(mysql_table_open_cache_hits{__$labels__}[__$window__]) + rate(mysql_table_open_cache_misses{__$labels__}[__$window__]), 1e-6)'
+  ),
+  rawMetric('mysql_variables_table_open_cache', '表缓存配置值',
+    display('counts', palette.gray, 'table_open_cache 配置值，用于判断表句柄容量。')
+  ),
+  rawMetric('mysql_variables_open_files_limit', '文件句柄上限配置值',
+    display('counts', palette.slate, 'open_files_limit 配置值，用于判断文件句柄容量。')
+  ),
+  rateMetric('mysql_table_open_cache_misses_rate', '表缓存未命中速率', display('cps', palette.coral, '表缓存 miss 速率。')),
+  rawMetric('mysql_open_tables', '当前打开表数', display('counts', palette.indigo, '正在打开的表句柄数量。')),
+  rateMetric('mysql_opened_tables_rate', '打开表速率', display('cps', palette.amber, '表重新打开速率，高值通常说明缓存不足。')),
+  rawMetric('mysql_open_files', '打开文件数', display('counts', palette.violet, 'MySQL 当前文件句柄占用。')),
+  rateMetric('mysql_key_reads_rate', '键缓存磁盘读取速率', display('cps', '#7f56d9', 'MyISAM 键缓存从磁盘读取键块的速率。')),
+  rateMetric('mysql_key_read_requests_rate', '键缓存读取请求速率', display('cps', palette.lavender, 'MyISAM 键缓存逻辑读取请求速率。')),
+  formulaMetric('mysql_key_cache_hit_ratio', '键缓存命中率',
+    display('percent', palette.lime, 'MyISAM 键缓存命中率。'),
+    '100 * (1 - rate(mysql_key_reads{__$labels__}[__$window__]) / clamp_min(rate(mysql_key_read_requests{__$labels__}[__$window__]), 1e-6))'
+  ),
+  rawMetric('mysql_variables_innodb_buffer_pool_size', '缓冲池配置大小',
+    display('bytes', palette.slate, 'innodb_buffer_pool_size 配置值，用于衡量缓存容量基线。')
+  ),
+  rateMetric('mysql_created_tmp_tables_rate', '临时表总速率', display('cps', palette.blue, '内存与磁盘临时表总创建速率。')),
+  rateMetric('mysql_created_tmp_disk_tables_rate', '磁盘临时表速率', display('cps', palette.red, '落盘临时表创建速率。')),
+  formulaMetric('mysql_created_tmp_memory_tables_rate', '内存临时表速率',
+    display('cps', palette.amber, '仅在内存中创建的临时表速率，可用于对比落盘压力。'),
+    'clamp_min(rate(mysql_created_tmp_tables{__$labels__}[__$window__]) - rate(mysql_created_tmp_disk_tables{__$labels__}[__$window__]), 0)'
+  ),
+  rawMetric('mysql_variables_tmp_table_size', '临时表内存阈值', display('bytes', palette.slate, 'tmp_table_size 配置值，用于判断临时表内存上限。')),
+  rawMetric('mysql_variables_max_heap_table_size', '堆临时表内存阈值',
+    display('bytes', palette.gray, 'max_heap_table_size 配置值，用于判断内存临时表容量上限。')
+  ),
+  instanceMax('mysql_variables_read_only', '只读状态', display('counts', palette.gray, '实例 read_only 配置值，通常 1 表示只读。')),
+  instanceMax('mysql_variables_super_read_only', '超级只读状态',
+    display('counts', palette.gray, '实例 super_read_only 配置值，通常 1 表示超级只读。')
+  ),
+  instanceMax('mysql_variables_log_bin', '二进制日志状态', display('counts', palette.gray, '实例 log_bin 配置值，通常 1 表示开启 binlog。')),
+  instanceMax('mysql_variables_log_slave_updates', '复制回放写入日志状态',
+    display('counts', palette.gray, '实例 log_slave_updates 配置值，通常 1 表示记录复制回放写入。')
+  ),
+  formulaMetric('mysql_tmp_disk_table_ratio', '磁盘临时表占比',
+    display('percent', palette.coral, '临时表落盘比例，过高通常需要优化 SQL 或内存。'),
+    '100 * rate(mysql_created_tmp_disk_tables{__$labels__}[__$window__]) / clamp_min(rate(mysql_created_tmp_tables{__$labels__}[__$window__]), 1e-6)'
+  ),
+  rawMetric('mysql_aborted_connects', '中断连接数', display('counts', palette.red, '连接尝试失败累计值。')),
+  rateMetric('mysql_aborted_connects_rate', '中断连接速率', display('cps', palette.red, '连接尝试失败速率。')),
+  rawMetric('mysql_aborted_clients', '异常断开客户端数', display('counts', palette.coral, '客户端异常断开累计值。')),
+  rateMetric('mysql_aborted_clients_rate', '异常断开客户端速率', display('cps', palette.coral, '客户端异常断开速率。')),
+  rawMetric('mysql_connection_errors_internal', '内部连接错误数', display('counts', palette.coral, '服务端内部错误导致的连接失败累计值。')),
+  formulaMetric('mysql_slave_seconds_behind_master', '复制延迟',
+    display('counts', palette.blue, '从库相对主库落后的秒数。'),
+    'max by (instance_id) (mysql_slave_seconds_behind_master{__$labels__} or mysql_slave_seconds_behind_source{__$labels__} or mysql_replica_seconds_behind_source{__$labels__})'
+  ),
+  formulaMetric('mysql_slave_io_running', '复制 IO 线程状态',
+    display('counts', palette.green, '从库复制 IO 线程状态，通常 1 为运行。'),
+    'max by (instance_id) (mysql_slave_slave_io_running_int{__$labels__} or mysql_slave_slave_io_running{__$labels__} or mysql_slave_replica_io_running_int{__$labels__} or mysql_slave_replica_io_running{__$labels__} or mysql_replica_io_running_int{__$labels__} or mysql_slave_io_running_int{__$labels__})'
+  ),
+  formulaMetric('mysql_slave_sql_running', '复制 SQL 线程状态',
+    display('counts', palette.green, '从库复制 SQL 线程状态，通常 1 为运行。'),
+    'max by (instance_id) (mysql_slave_slave_sql_running_int{__$labels__} or mysql_slave_slave_sql_running{__$labels__} or mysql_slave_replica_sql_running_int{__$labels__} or mysql_slave_replica_sql_running{__$labels__} or mysql_replica_sql_running_int{__$labels__} or mysql_slave_sql_running_int{__$labels__})'
+  ),
+  rawMetric('mysql_connection_errors_max_connections', '连接上限错误数',
+    display('counts', palette.red, '因达到 max_connections 导致的拒绝连接累计值。')
+  ),
+  rateMetric('mysql_connection_errors_max_connections_rate', '连接上限错误速率',
+    display('cps', palette.red, '因达到 max_connections 导致的拒绝连接速率。')
+  ),
+  rawMetric('mysql_connection_errors_peer_address', '对端地址连接错误数', display('counts', palette.coral, '因对端地址非法或被拒绝导致的连接失败累计值。')),
+  rawMetric('mysql_connection_errors_select', '轮询连接错误数',
+    display('counts', '#ffa940', '在 socket select 处理阶段发生的连接失败累计值。')
+  ),
+  rawMetric('mysql_connection_errors_tcpwrap', '访问控制连接错误数',
+    display('counts', palette.red, '因 TCP Wrapper 访问控制导致的连接失败累计值。')
+  ),
+  rateMetric('mysql_innodb_data_fsyncs_rate', 'InnoDB 数据文件刷盘速率', display('cps', palette.indigo, 'InnoDB 数据文件执行刷盘的速率。')),
+  formulaMetric('mysql_open_files_utilization', '文件句柄使用率',
+    display('percent', palette.teal, '当前打开文件数占 open_files_limit 配置值的比例。'),
+    'clamp_max(100 * max by (instance_id) (mysql_open_files{__$labels__}) / on(instance_id) clamp_min(max by (instance_id) (mysql_variables_open_files_limit{__$labels__}), 1), 100)'
+  ),
+  formulaMetric('mysql_table_open_cache_utilization', '表缓存使用率',
+    display('percent', palette.blue, '当前打开表数占 table_open_cache 配置值的比例。'),
+    'clamp_max(100 * max by (instance_id) (mysql_open_tables{__$labels__}) / on(instance_id) clamp_min(max by (instance_id) (mysql_variables_table_open_cache{__$labels__}), 1), 100)'
+  ),
+  rateMetric('mysql_select_scan_rate', '全表扫描速率', display('cps', palette.blue, '没有走索引、扫整张表的查询速率。')),
+  rateMetric('mysql_table_locks_waited_rate', '表锁等待速率', display('cps', palette.orange, '语句等到表锁才继续执行的次数速率。')),
+  instanceMax('mysql_slave_relay_log_pos', 'Relay 日志位置', display('counts', palette.indigo, '从库中继日志当前位置。')),
+  instanceMax('mysql_slave_relay_log_space', 'Relay 日志空间', display('bytes', palette.indigo, '从库中继日志占用空间。')),
+  formulaMetric('mysql_replication_source_log_pos', 'Binlog 位点',
+    display('counts', palette.blue, '从库已执行或已读取的主库二进制日志位置。'),
+    'max by (instance_id) (mysql_slave_exec_master_log_pos{__$labels__} or mysql_slave_exec_source_log_pos{__$labels__} or mysql_slave_read_master_log_pos{__$labels__} or mysql_slave_read_source_log_pos{__$labels__})'
+  ),
+  instanceMax('mysql_binary_files_count', '二进制日志文件数', display('counts', palette.indigo, '二进制日志文件数量。')),
+  instanceMax('mysql_binary_size_bytes', '二进制日志总大小', display('bytes', palette.blue, '全部二进制日志文件大小之和。')),
+  instanceMax('mysql_slave_last_errno', '复制错误号', display('counts', palette.red, '复制状态行上的错误号。0 表示当前没有复制错误。')),
+  instanceMax('mysql_slave_last_io_errno', '复制 IO 错误号', display('counts', palette.red, '复制 IO 线程错误号。0 表示当前没有 IO 错误。')),
+  instanceMax('mysql_slave_last_sql_errno', '复制 SQL 错误号', display('counts', palette.red, '复制 SQL 线程错误号。0 表示当前没有 SQL 错误。')),
+  instanceMax('mysql_slaves_connected', '已连从库数', display('counts', palette.green, '当前连到这台主库的从库数量。')),
+  instanceMax('mysql_rpl_semi_sync_master_clients', '半同步从库数', display('counts', palette.green, '半同步下连着的从库数量。')),
+  instanceMax('mysql_rpl_semi_sync_master_status', '半同步状态', display('counts', palette.green, '主库半同步是否开启。'))
 ];
 
 export const DEFAULT_METRIC_COLORS = ['#2f6bff', '#27c274', '#ff8a1f', '#ff4d4f', '#8a5cff', '#13c2c2', '#faad14', '#597ef7'];

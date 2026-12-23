@@ -1,4 +1,4 @@
-import { dashboardMetrics } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric } from '../common/metric-config';
 import { procstatReading, type ProcstatMetric } from '../common/procstat';
 import type { SimpleDashboardConfig, SimpleMetricConfig } from '../common/simple-dashboard-core';
 import type { MetricEnumMap } from '../../shared/types';
@@ -52,14 +52,10 @@ const { metrics, series, card, chart } = dashboardMetrics([
     description: '是否至少有一个匹配进程正在上报指标。',
     color: PROCESS_PALETTE.emerald
   }),
-  {
-    name: 'process_port_alive',
-    display_name: '端口存活',
-    description: '已配置端口的存活状态：1=全部存活，0=全部失活，0.5=部分失活；无系列表示未采集端口。',
-    unit: 'none',
-    query: portAvailability(),
-    color: PROCESS_PALETTE.amber
-  },
+  formulaMetric('process_port_alive', '端口存活',
+    display('none', PROCESS_PALETTE.amber, '已配置端口的存活状态：1=全部存活，0=全部失活，0.5=部分失活；无系列表示未采集端口。'),
+    portAvailability()
+  ),
   processMetric('process_cpu_usage', '进程 CPU 使用率', {
     description: '匹配进程的 CPU 使用率合计（按 process_name 聚合）。',
     color: PROCESS_PALETTE.blue

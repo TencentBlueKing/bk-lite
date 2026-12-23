@@ -1,5 +1,5 @@
 import { probeResultRates } from '../common/probe-metrics';
-import { dashboardMetrics } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 // http_node_success_rate 不是 telegraf 上报的原始指标,而是 metrics.json 里按表达式实时计算的
@@ -36,38 +36,22 @@ const WEBSITE_PALETTE = {
 const resultRate = probeResultRates('http_response_result_code');
 
 const { metrics, series, chart } = dashboardMetrics([
-  {
-    name: 'website_success_rate_avg',
-    display_name: '探测成功率',
-    description: '网站探测节点平均成功率（Telegraf result_type=success，不等于 HTTP 2xx）。',
-    unit: 'percent',
-    query: SUCCESS_RATE_EXPR,
-    color: WEBSITE_PALETTE.emerald
-  },
-  {
-    name: 'website_failure_rate_avg',
-    display_name: '失败占比',
-    description: '网站探测节点平均失败占比。',
-    unit: 'percent',
-    query: `clamp_max(100 - ${SUCCESS_RATE_EXPR}, 100)`,
-    color: WEBSITE_PALETTE.orange
-  },
-  {
-    name: 'website_response_time_avg',
-    display_name: '平均响应时间',
-    description: '网站探测平均响应时间。',
-    unit: 's',
-    query: 'avg by (instance_id) (http_response_response_time{__$labels__})',
-    color: WEBSITE_PALETTE.blue
-  },
-  {
-    name: 'website_response_time_max',
-    display_name: '最大响应时间',
-    description: '网站探测最大响应时间。',
-    unit: 's',
-    query: 'max by (instance_id) (http_response_response_time{__$labels__})',
-    color: WEBSITE_PALETTE.indigo
-  },
+  formulaMetric('website_success_rate_avg', '探测成功率',
+    display('percent', WEBSITE_PALETTE.emerald, '网站探测节点平均成功率（Telegraf result_type=success，不等于 HTTP 2xx）。'),
+    SUCCESS_RATE_EXPR
+  ),
+  formulaMetric('website_failure_rate_avg', '失败占比',
+    display('percent', WEBSITE_PALETTE.orange, '网站探测节点平均失败占比。'),
+    `clamp_max(100 - ${SUCCESS_RATE_EXPR}, 100)`
+  ),
+  formulaMetric('website_response_time_avg', '平均响应时间',
+    display('s', WEBSITE_PALETTE.blue, '网站探测平均响应时间。'),
+    'avg by (instance_id) (http_response_response_time{__$labels__})'
+  ),
+  formulaMetric('website_response_time_max', '最大响应时间',
+    display('s', WEBSITE_PALETTE.indigo, '网站探测最大响应时间。'),
+    'max by (instance_id) (http_response_response_time{__$labels__})'
+  ),
   resultRate(0, 'website_result_success_rate', '成功占比', WEBSITE_PALETTE.emerald),
   resultRate(1, 'website_result_body_mismatch_rate', '响应内容不匹配占比', WEBSITE_PALETTE.amber),
   resultRate(2, 'website_result_body_read_fail_rate', '响应体读取失败占比', WEBSITE_PALETTE.orange),
@@ -75,38 +59,22 @@ const { metrics, series, chart } = dashboardMetrics([
   resultRate(4, 'website_result_timeout_rate', '超时占比', WEBSITE_PALETTE.crimson),
   resultRate(5, 'website_result_dns_fail_rate', 'DNS错误占比', WEBSITE_PALETTE.ruby),
   resultRate(6, 'website_result_status_mismatch_rate', '响应状态码不匹配占比', WEBSITE_PALETTE.amber),
-  {
-    name: 'website_status_code_2xx_count',
-    display_name: '2xx 次数',
-    description: '所选时间范围内返回 2xx 的探测次数。',
-    unit: 'counts',
-    query: statusCodeBandCount(200, 300),
-    color: WEBSITE_PALETTE.emerald
-  },
-  {
-    name: 'website_status_code_3xx_count',
-    display_name: '3xx 次数',
-    description: '所选时间范围内返回 3xx 的探测次数。',
-    unit: 'counts',
-    query: statusCodeBandCount(300, 400),
-    color: WEBSITE_PALETTE.cyan
-  },
-  {
-    name: 'website_status_code_4xx_count',
-    display_name: '4xx 次数',
-    description: '所选时间范围内返回 4xx 的探测次数。',
-    unit: 'counts',
-    query: statusCodeBandCount(400, 500),
-    color: WEBSITE_PALETTE.amber
-  },
-  {
-    name: 'website_status_code_5xx_count',
-    display_name: '5xx 次数',
-    description: '所选时间范围内返回 5xx 的探测次数。',
-    unit: 'counts',
-    query: statusCodeBandCount(500),
-    color: WEBSITE_PALETTE.rose
-  }
+  formulaMetric('website_status_code_2xx_count', '2xx 次数',
+    display('counts', WEBSITE_PALETTE.emerald, '所选时间范围内返回 2xx 的探测次数。'),
+    statusCodeBandCount(200, 300)
+  ),
+  formulaMetric('website_status_code_3xx_count', '3xx 次数',
+    display('counts', WEBSITE_PALETTE.cyan, '所选时间范围内返回 3xx 的探测次数。'),
+    statusCodeBandCount(300, 400)
+  ),
+  formulaMetric('website_status_code_4xx_count', '4xx 次数',
+    display('counts', WEBSITE_PALETTE.amber, '所选时间范围内返回 4xx 的探测次数。'),
+    statusCodeBandCount(400, 500)
+  ),
+  formulaMetric('website_status_code_5xx_count', '5xx 次数',
+    display('counts', WEBSITE_PALETTE.rose, '所选时间范围内返回 5xx 的探测次数。'),
+    statusCodeBandCount(500)
+  )
 ]);
 
 export const WEBSITE_DASHBOARD_CONFIG: SimpleDashboardConfig = {

@@ -1,4 +1,4 @@
-import { dashboardMetrics } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, palette } from '../common/metric-config';
 import { HTTP_PROBE_ENUM, windowsCounter } from '../common/windows-counter';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
@@ -75,119 +75,62 @@ const { metrics, series, card, chart } = dashboardMetrics([
     unit: 'counts',
     color: '#27c274',
   }),
-  {
-    name: 'iis_unhealthy_app_pools',
-    display_name: '非运行应用池',
-    description: '状态不是运行中的应用程序池数量。',
-    unit: 'counts',
-    query:
-      'count(win_iis_app_pool_was_Current_Application_Pool_State{instance_type="iis", instance!="_Total", __$labels__} != 3)',
-    color: '#ff4d4f',
-  },
-  {
-    name: 'iis_recent_worker_process_failures',
-    display_name: '近期进程故障',
-    description: '快速失败保护窗口内的工作进程故障次数。',
-    unit: 'counts',
-    query: sumPool('Recent_Worker_Process_Failures'),
-    color: '#ff8a1f',
-  },
-  {
-    name: 'iis_current_worker_processes',
-    display_name: '工作进程',
-    description: '应用程序池当前工作进程数。',
-    unit: 'counts',
-    query: sumPool('Current_Worker_Processes'),
-    color: '#2f6bff',
-  },
-  {
-    name: 'iis_app_pool_recycles',
-    display_name: '池回收',
-    description: '应用程序池累计回收次数。',
-    unit: 'counts',
-    query: sumPool('Total_Application_Pool_Recycles'),
-    color: '#722ed1',
-  },
-  {
-    name: 'iis_active_requests',
-    display_name: '活动请求',
-    description: '工作进程中正在执行的请求数。',
-    unit: 'counts',
-    query: sumWorker('Active_Requests'),
-    color: '#13c2c2',
-  },
-  {
-    name: 'iis_active_threads',
-    display_name: '活动线程',
-    description: '工作进程活动线程数。',
-    unit: 'counts',
-    query: sumWorker('Active_Threads_Count'),
-    color: '#597ef7',
-  },
-  {
-    name: 'iis_http_500_percent',
-    display_name: 'HTTP 500 占比',
-    description: '工作进程 HTTP 500 响应占比的最大值。',
-    unit: 'percent',
-    query: maxWorker('Percent_500_HTTP_Response_Sent'),
-    color: '#ff4d4f',
-  },
-  {
-    name: 'iis_http_404_percent',
-    display_name: 'HTTP 404 占比',
-    description: '工作进程 HTTP 404 响应占比的最大值。',
-    unit: 'percent',
-    query: maxWorker('Percent_404_HTTP_Response_Sent'),
-    color: '#faad14',
-  },
-  {
-    name: 'iis_queue_current_size',
-    display_name: '请求队列',
-    description: 'HTTP.sys 请求队列当前长度。',
-    unit: 'counts',
-    query: sumQueue('CurrentQueueSize'),
-    color: '#ff8a1f',
-  },
-  {
-    name: 'iis_queue_rejected_requests',
-    display_name: '拒绝请求',
-    description: 'HTTP.sys 请求队列拒绝的请求数。',
-    unit: 'counts',
-    query: sumQueue('RejectedRequests'),
-    color: '#ff4d4f',
-  },
-  {
-    name: 'iis_queue_max_item_age',
-    display_name: '最老排队请求',
-    description: '队列中最老请求的年龄。',
-    unit: 'ms',
-    query: `max(win_iis_http_queue_MaxQueueItemAge{instance_type="iis", instance!="_Total", __$labels__})`,
-    color: '#722ed1',
-  },
-  {
-    name: 'iis_queue_arrival_rate',
-    display_name: '队列到达速率',
-    description: 'HTTP.sys 请求到达速率。',
-    unit: 'cps',
-    query: sumQueue('ArrivalRate'),
-    color: '#13c2c2',
-  },
-  {
-    name: 'iis_site_probe_result_code',
-    display_name: '站点探测',
-    description: '本机站点 URL 探测结果。',
-    unit: 'none',
-    query: 'http_response_result_code{instance_type="iis", endpoint="site", __$labels__}',
-    color: '#27c274',
-  },
-  {
-    name: 'iis_site_probe_response_time',
-    display_name: '站点探测耗时',
-    description: '站点 HTTP 探测响应时间（秒）。',
-    unit: 's',
-    query: 'http_response_response_time{instance_type="iis", endpoint="site", __$labels__}',
-    color: '#ff8a1f',
-  },
+  formulaMetric('iis_unhealthy_app_pools', '非运行应用池',
+    display('counts', palette.red, '状态不是运行中的应用程序池数量。'),
+    'count(win_iis_app_pool_was_Current_Application_Pool_State{instance_type="iis", instance!="_Total", __$labels__} != 3)'
+  ),
+  formulaMetric('iis_recent_worker_process_failures', '近期进程故障',
+    display('counts', palette.orange, '快速失败保护窗口内的工作进程故障次数。'),
+    sumPool('Recent_Worker_Process_Failures')
+  ),
+  formulaMetric('iis_current_worker_processes', '工作进程',
+    display('counts', palette.blue, '应用程序池当前工作进程数。'),
+    sumPool('Current_Worker_Processes')
+  ),
+  formulaMetric('iis_app_pool_recycles', '池回收',
+    display('counts', palette.purple, '应用程序池累计回收次数。'),
+    sumPool('Total_Application_Pool_Recycles')
+  ),
+  formulaMetric('iis_active_requests', '活动请求',
+    display('counts', palette.teal, '工作进程中正在执行的请求数。'),
+    sumWorker('Active_Requests')
+  ),
+  formulaMetric('iis_active_threads', '活动线程',
+    display('counts', palette.indigo, '工作进程活动线程数。'),
+    sumWorker('Active_Threads_Count')
+  ),
+  formulaMetric('iis_http_500_percent', 'HTTP 500 占比',
+    display('percent', palette.red, '工作进程 HTTP 500 响应占比的最大值。'),
+    maxWorker('Percent_500_HTTP_Response_Sent')
+  ),
+  formulaMetric('iis_http_404_percent', 'HTTP 404 占比',
+    display('percent', palette.gold, '工作进程 HTTP 404 响应占比的最大值。'),
+    maxWorker('Percent_404_HTTP_Response_Sent')
+  ),
+  formulaMetric('iis_queue_current_size', '请求队列',
+    display('counts', palette.orange, 'HTTP.sys 请求队列当前长度。'),
+    sumQueue('CurrentQueueSize')
+  ),
+  formulaMetric('iis_queue_rejected_requests', '拒绝请求',
+    display('counts', palette.red, 'HTTP.sys 请求队列拒绝的请求数。'),
+    sumQueue('RejectedRequests')
+  ),
+  formulaMetric('iis_queue_max_item_age', '最老排队请求',
+    display('ms', palette.purple, '队列中最老请求的年龄。'),
+    `max(win_iis_http_queue_MaxQueueItemAge{instance_type="iis", instance!="_Total", __$labels__})`
+  ),
+  formulaMetric('iis_queue_arrival_rate', '队列到达速率',
+    display('cps', palette.teal, 'HTTP.sys 请求到达速率。'),
+    sumQueue('ArrivalRate')
+  ),
+  formulaMetric('iis_site_probe_result_code', '站点探测',
+    display('none', palette.green, '本机站点 URL 探测结果。'),
+    'http_response_result_code{instance_type="iis", endpoint="site", __$labels__}'
+  ),
+  formulaMetric('iis_site_probe_response_time', '站点探测耗时',
+    display('s', palette.orange, '站点 HTTP 探测响应时间（秒）。'),
+    'http_response_response_time{instance_type="iis", endpoint="site", __$labels__}'
+  ),
 ]);
 
 export const IIS_DASHBOARD_CONFIG: SimpleDashboardConfig = {

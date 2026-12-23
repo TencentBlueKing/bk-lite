@@ -1,4 +1,12 @@
-import { dashboardMetrics, instanceMax, instanceSum, instanceCountRate } from '../common/metric-config';
+import {
+  dashboardMetrics,
+  display,
+  formulaMetric,
+  instanceCountRate,
+  instanceMax,
+  instanceSum,
+  palette
+} from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 // 实例盘 KPI 主答「本机角色」；集群是否具备主节点只作 footer，避免「选举/已选举」叠词。
@@ -13,53 +21,28 @@ const IS_LEADER_ENUM = {
 };
 
 const { metrics, series, card, chart } = dashboardMetrics([
-  instanceMax('etcd_has_leader', '集群主节点', {
-    description: '集群是否具备可用的主节点。',
-    unit: 'none',
-    color: '#27c274'
-  }, 'etcd_server_has_leader_gauge'),
-  instanceMax('etcd_is_leader', '本机角色', {
-    description: '当前实例是主节点还是从节点。',
-    unit: 'none',
-    color: '#2f6bff'
-  }, 'etcd_server_is_leader_gauge'),
-  {
-    name: 'etcd_backend_usage_pct',
-    display_name: '后端存储使用率',
-    description: '后端已分配空间占总配额的比例。',
-    unit: 'percent',
-    query:
-      'clamp_min(etcd_mvcc_db_total_size_in_bytes_gauge{__$labels__} / clamp_min(etcd_server_quota_backend_bytes_gauge{__$labels__}, 1) * 100, 0)',
-    color: '#ff8a1f'
-  },
-  instanceMax('etcd_proposals_pending', '提案积压', {
-    description: '待处理提案数。',
-    unit: 'counts',
-    color: '#ff4d4f'
-  }, 'etcd_server_proposals_pending_gauge'),
-  {
-    name: 'etcd_wal_fsync_p99',
-    display_name: 'WAL fsync P99',
-    description: 'WAL 刷盘延迟 P99。',
-    unit: 'ms',
-    query:
-      '1000 * histogram_quantile(0.99, sum(rate((label_replace({__name__=~"etcd_disk_wal_fsync_duration_seconds_[0-9.]+", __$labels__}, "le", "$1", "__name__", "etcd_disk_wal_fsync_duration_seconds_(.+)"))[5m:]) or label_replace(rate(etcd_disk_wal_fsync_duration_seconds_count{__$labels__}[5m]), "le", "+Inf", "__name__", ".*")) by (instance_id, le))',
-    color: '#722ed1'
-  },
-  {
-    name: 'etcd_backend_commit_p99',
-    display_name: 'Backend commit P99',
-    description: '后端 commit 延迟 P99。',
-    unit: 'ms',
-    query:
-      '1000 * histogram_quantile(0.99, sum(rate((label_replace({__name__=~"etcd_disk_backend_commit_duration_seconds_[0-9.]+", __$labels__}, "le", "$1", "__name__", "etcd_disk_backend_commit_duration_seconds_(.+)"))[5m:]) or label_replace(rate(etcd_disk_backend_commit_duration_seconds_count{__$labels__}[5m]), "le", "+Inf", "__name__", ".*")) by (instance_id, le))',
-    color: '#8a5cff'
-  },
-  instanceSum('etcd_active_peers', '活跃节点连接', {
-    description: '可用的节点间连接数。',
-    unit: 'counts',
-    color: '#13c2c2'
-  }, 'etcd_network_active_peers_gauge'),
+  instanceMax('etcd_has_leader', '集群主节点', display('none', palette.green, '集群是否具备可用的主节点。'), 'etcd_server_has_leader_gauge'),
+  instanceMax('etcd_is_leader', '本机角色', display('none', palette.blue, '当前实例是主节点还是从节点。'), 'etcd_server_is_leader_gauge'),
+  formulaMetric('etcd_backend_usage_pct', '后端存储使用率',
+    display('percent', palette.orange, '后端已分配空间占总配额的比例。'),
+    'clamp_min(etcd_mvcc_db_total_size_in_bytes_gauge{__$labels__} / clamp_min(etcd_server_quota_backend_bytes_gauge{__$labels__}, 1) * 100, 0)'
+  ),
+  instanceMax('etcd_proposals_pending', '提案积压',
+    display('counts', palette.red, '待处理提案数。'),
+    'etcd_server_proposals_pending_gauge'
+  ),
+  formulaMetric('etcd_wal_fsync_p99', 'WAL fsync P99',
+    display('ms', palette.purple, 'WAL 刷盘延迟 P99。'),
+    '1000 * histogram_quantile(0.99, sum(rate((label_replace({__name__=~"etcd_disk_wal_fsync_duration_seconds_[0-9.]+", __$labels__}, "le", "$1", "__name__", "etcd_disk_wal_fsync_duration_seconds_(.+)"))[5m:]) or label_replace(rate(etcd_disk_wal_fsync_duration_seconds_count{__$labels__}[5m]), "le", "+Inf", "__name__", ".*")) by (instance_id, le))'
+  ),
+  formulaMetric('etcd_backend_commit_p99', 'Backend commit P99',
+    display('ms', palette.violet, '后端 commit 延迟 P99。'),
+    '1000 * histogram_quantile(0.99, sum(rate((label_replace({__name__=~"etcd_disk_backend_commit_duration_seconds_[0-9.]+", __$labels__}, "le", "$1", "__name__", "etcd_disk_backend_commit_duration_seconds_(.+)"))[5m:]) or label_replace(rate(etcd_disk_backend_commit_duration_seconds_count{__$labels__}[5m]), "le", "+Inf", "__name__", ".*")) by (instance_id, le))'
+  ),
+  instanceSum('etcd_active_peers', '活跃节点连接',
+    display('counts', palette.teal, '可用的节点间连接数。'),
+    'etcd_network_active_peers_gauge'
+  ),
   instanceCountRate('etcd_leader_changes_rate', '主节点切换频率', {
     source: 'etcd_server_leader_changes_seen_total_counter',
     description: '主节点切换速率。',
@@ -70,15 +53,10 @@ const { metrics, series, card, chart } = dashboardMetrics([
     description: '心跳发送失败速率。',
     color: '#ff4d4f'
   }),
-  {
-    name: 'etcd_apply_lag',
-    display_name: '提案应用滞后',
-    description: '已提交但未应用的提案数。',
-    unit: 'counts',
-    query:
-      'clamp_min(etcd_server_proposals_committed_total_gauge{__$labels__} - etcd_server_proposals_applied_total_gauge{__$labels__}, 0)',
-    color: '#faad14'
-  },
+  formulaMetric('etcd_apply_lag', '提案应用滞后',
+    display('counts', palette.gold, '已提交但未应用的提案数。'),
+    'clamp_min(etcd_server_proposals_committed_total_gauge{__$labels__} - etcd_server_proposals_applied_total_gauge{__$labels__}, 0)'
+  ),
   instanceCountRate('etcd_proposals_failed_rate', '提案失败速率', {
     source: 'etcd_server_proposals_failed_total_counter',
     description: '提案失败速率。',
@@ -94,29 +72,18 @@ const { metrics, series, card, chart } = dashboardMetrics([
     description: '提案应用速率。',
     color: '#2f6bff'
   }),
-  {
-    name: 'etcd_backend_remaining',
-    display_name: '后端剩余容量',
-    description: '距离配额上限的剩余空间。',
-    unit: 'bytes',
-    query:
-      'clamp_min(etcd_server_quota_backend_bytes_gauge{__$labels__} - etcd_mvcc_db_total_size_in_bytes_gauge{__$labels__}, 0)',
-    color: '#13c2c2'
-  },
-  {
-    name: 'etcd_fragmentation_pct',
-    display_name: '后端碎片率',
-    description: '已分配与实际使用之间的碎片比例。',
-    unit: 'percent',
-    query:
-      'clamp_min((etcd_mvcc_db_total_size_in_bytes_gauge{__$labels__} - etcd_mvcc_db_total_size_in_use_in_bytes_gauge{__$labels__}) / clamp_min(etcd_mvcc_db_total_size_in_bytes_gauge{__$labels__}, 1) * 100, 0)',
-    color: '#ff8a1f'
-  },
-  instanceMax('etcd_keys_total', '键数量', {
-    description: '存储中的键总数。',
-    unit: 'counts',
-    color: '#597ef7'
-  }, 'etcd_debugging_mvcc_keys_total_gauge'),
+  formulaMetric('etcd_backend_remaining', '后端剩余容量',
+    display('bytes', palette.teal, '距离配额上限的剩余空间。'),
+    'clamp_min(etcd_server_quota_backend_bytes_gauge{__$labels__} - etcd_mvcc_db_total_size_in_bytes_gauge{__$labels__}, 0)'
+  ),
+  formulaMetric('etcd_fragmentation_pct', '后端碎片率',
+    display('percent', palette.orange, '已分配与实际使用之间的碎片比例。'),
+    'clamp_min((etcd_mvcc_db_total_size_in_bytes_gauge{__$labels__} - etcd_mvcc_db_total_size_in_use_in_bytes_gauge{__$labels__}) / clamp_min(etcd_mvcc_db_total_size_in_bytes_gauge{__$labels__}, 1) * 100, 0)'
+  ),
+  instanceMax('etcd_keys_total', '键数量',
+    display('counts', palette.indigo, '存储中的键总数。'),
+    'etcd_debugging_mvcc_keys_total_gauge'
+  ),
   instanceCountRate('etcd_put_rate', '写入频率', {
     source: 'etcd_mvcc_put_total_counter',
     description: 'Put 操作频率。',

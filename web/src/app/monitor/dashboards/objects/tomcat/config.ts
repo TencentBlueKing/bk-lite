@@ -1,131 +1,47 @@
-import { rawMetric, rateMetric, dashboardMetrics } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, palette, rateMetric, rawMetric } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 const { metrics, series, card, chart } = dashboardMetrics([
   // ── Raw metrics ──
-  rawMetric('tomcat_connector_request_count', '请求处理总量', {
-    description: 'Tomcat Connector 累计处理请求数量。',
-    unit: 'counts',
-    color: '#2f6bff'
-  }),
-  rawMetric('tomcat_connector_error_count', '错误请求总量', {
-    description: 'Tomcat Connector 累计错误请求数量。',
-    unit: 'counts',
-    color: '#ff4d4f'
-  }),
-  rawMetric('tomcat_connector_bytes_received', '接收字节总量', {
-    description: 'Tomcat Connector 累计接收字节数。',
-    unit: 'bytes',
-    color: '#13c2c2'
-  }),
-  rawMetric('tomcat_connector_bytes_sent', '发送字节总量', {
-    description: 'Tomcat Connector 累计发送字节数。',
-    unit: 'bytes',
-    color: '#27c274'
-  }),
-  rawMetric('tomcat_connector_processing_time', '累计处理耗时', {
-    description: 'Tomcat Connector 累计请求处理耗时。',
-    unit: 'ms',
-    color: '#8a5cff'
-  }),
-  rawMetric('tomcat_connector_max_time', '最大处理耗时', {
-    description: 'Tomcat Connector 单次请求最大处理耗时。',
-    unit: 'ms',
-    color: '#722ed1'
-  }),
-  rawMetric('tomcat_connector_current_thread_count', '当前线程数', {
-    description: 'Tomcat Connector 当前线程数量。',
-    unit: 'counts',
-    color: '#2f6bff'
-  }),
-  rawMetric('tomcat_connector_current_threads_busy', '忙碌线程数', {
-    description: 'Tomcat Connector 当前忙碌线程数量。',
-    unit: 'counts',
-    color: '#ff8a1f'
-  }),
-  rawMetric('tomcat_connector_max_threads', '最大线程数', {
-    description: 'Tomcat Connector 最大线程数量。',
-    unit: 'counts',
-    color: '#9aa9bf'
-  }),
-  rawMetric('tomcat_jvm_memory_free', 'JVM 空闲内存', {
-    description: 'Tomcat JVM 当前空闲内存大小。',
-    unit: 'bytes',
-    color: '#27c274'
-  }),
-  rawMetric('tomcat_jvm_memory_total', 'JVM 已分配内存', {
-    description: 'Tomcat JVM 当前已分配内存大小。',
-    unit: 'bytes',
-    color: '#2f6bff'
-  }),
-  rawMetric('tomcat_jvm_memory_max', 'JVM 最大内存', {
-    description: 'Tomcat JVM 最大可用内存。',
-    unit: 'bytes',
-    color: '#9aa9bf'
-  }),
-  rawMetric('tomcat_jvm_memorypool_used', 'MemoryPool 已用', {
-    description: 'Tomcat JVM MemoryPool 已用内存。',
-    unit: 'bytes',
-    color: '#8a5cff'
-  }),
-  rawMetric('tomcat_jvm_memorypool_committed', 'MemoryPool 已提交', {
-    description: 'Tomcat JVM MemoryPool 已提交内存。',
-    unit: 'bytes',
-    color: '#2f6bff'
-  }),
-  rawMetric('tomcat_jvm_memorypool_max', 'MemoryPool 最大', {
-    description: 'Tomcat JVM MemoryPool 最大内存。',
-    unit: 'bytes',
-    color: '#9aa9bf'
-  }),
-  rateMetric('tomcat_connector_request_count_rate', '请求处理速率', {
-    description: 'Tomcat Connector 请求处理速率。',
-    unit: 'cps',
-    color: '#2f6bff'
-  }),
-  rateMetric('tomcat_connector_error_count_rate', '错误请求速率', {
-    description: 'Tomcat Connector 错误请求速率。',
-    unit: 'cps',
-    color: '#ff4d4f'
-  }),
-  rateMetric('tomcat_connector_bytes_sent_rate', '数据发送速率', {
-    description: 'Tomcat Connector 数据发送速率。',
-    unit: 'byteps',
-    color: '#27c274'
-  }),
-  {
-    name: 'tomcat_connector_current_thread_utilization',
-    display_name: '线程池利用率',
-    description: 'Tomcat Connector 线程池利用率（忙碌线程 / 最大线程 × 100）。',
-    unit: 'percent',
-    query: 'tomcat_connector_current_threads_busy{__$labels__} / clamp_min(tomcat_connector_max_threads{__$labels__}, 1) * 100',
-    color: '#ff8a1f'
-  },
+  rawMetric('tomcat_connector_request_count', '请求处理总量', display('counts', palette.blue, 'Tomcat Connector 累计处理请求数量。')),
+  rawMetric('tomcat_connector_error_count', '错误请求总量', display('counts', palette.red, 'Tomcat Connector 累计错误请求数量。')),
+  rawMetric('tomcat_connector_bytes_received', '接收字节总量', display('bytes', palette.teal, 'Tomcat Connector 累计接收字节数。')),
+  rawMetric('tomcat_connector_bytes_sent', '发送字节总量', display('bytes', palette.green, 'Tomcat Connector 累计发送字节数。')),
+  rawMetric('tomcat_connector_processing_time', '累计处理耗时', display('ms', palette.violet, 'Tomcat Connector 累计请求处理耗时。')),
+  rawMetric('tomcat_connector_max_time', '最大处理耗时', display('ms', palette.purple, 'Tomcat Connector 单次请求最大处理耗时。')),
+  rawMetric('tomcat_connector_current_thread_count', '当前线程数', display('counts', palette.blue, 'Tomcat Connector 当前线程数量。')),
+  rawMetric('tomcat_connector_current_threads_busy', '忙碌线程数',
+    display('counts', palette.orange, 'Tomcat Connector 当前忙碌线程数量。')
+  ),
+  rawMetric('tomcat_connector_max_threads', '最大线程数', display('counts', palette.gray, 'Tomcat Connector 最大线程数量。')),
+  rawMetric('tomcat_jvm_memory_free', 'JVM 空闲内存', display('bytes', palette.green, 'Tomcat JVM 当前空闲内存大小。')),
+  rawMetric('tomcat_jvm_memory_total', 'JVM 已分配内存', display('bytes', palette.blue, 'Tomcat JVM 当前已分配内存大小。')),
+  rawMetric('tomcat_jvm_memory_max', 'JVM 最大内存', display('bytes', palette.gray, 'Tomcat JVM 最大可用内存。')),
+  rawMetric('tomcat_jvm_memorypool_used', 'MemoryPool 已用', display('bytes', palette.violet, 'Tomcat JVM MemoryPool 已用内存。')),
+  rawMetric('tomcat_jvm_memorypool_committed', 'MemoryPool 已提交',
+    display('bytes', palette.blue, 'Tomcat JVM MemoryPool 已提交内存。')
+  ),
+  rawMetric('tomcat_jvm_memorypool_max', 'MemoryPool 最大', display('bytes', palette.gray, 'Tomcat JVM MemoryPool 最大内存。')),
+  rateMetric('tomcat_connector_request_count_rate', '请求处理速率', display('cps', palette.blue, 'Tomcat Connector 请求处理速率。')),
+  rateMetric('tomcat_connector_error_count_rate', '错误请求速率', display('cps', palette.red, 'Tomcat Connector 错误请求速率。')),
+  rateMetric('tomcat_connector_bytes_sent_rate', '数据发送速率', display('byteps', palette.green, 'Tomcat Connector 数据发送速率。')),
+  formulaMetric('tomcat_connector_current_thread_utilization', '线程池利用率',
+    display('percent', palette.orange, 'Tomcat Connector 线程池利用率（忙碌线程 / 最大线程 × 100）。'),
+    'tomcat_connector_current_threads_busy{__$labels__} / clamp_min(tomcat_connector_max_threads{__$labels__}, 1) * 100'
+  ),
   // ── Derived metrics ──
-  {
-    name: 'tomcat_connector_current_threads_free',
-    display_name: '空闲线程数',
-    description: '由最大线程数和忙碌线程数推导出的可用线程数量。',
-    unit: 'counts',
-    query: 'clamp_min(tomcat_connector_max_threads{__$labels__} - tomcat_connector_current_threads_busy{__$labels__}, 0)',
-    color: '#27c274'
-  },
-  {
-    name: 'tomcat_jvm_heap_used_pct',
-    display_name: 'JVM 堆使用率',
-    description: '由已分配内存、空闲内存和最大内存推导出的 JVM 堆使用率（(total - free) / max × 100）。',
-    unit: 'percent',
-    query: 'clamp_max(100 * ((tomcat_jvm_memory_total{__$labels__} - tomcat_jvm_memory_free{__$labels__}) / clamp_min(tomcat_jvm_memory_max{__$labels__}, 1)), 100)',
-    color: '#8a5cff'
-  },
-  {
-    name: 'tomcat_connector_error_rate_pct',
-    display_name: '错误请求占比',
-    description: '由错误请求速率与总请求速率推导出的错误占比（error_rate / request_rate × 100）。',
-    unit: 'percent',
-    query: '100 * (rate(tomcat_connector_error_count{__$labels__}[__$window__]) / clamp_min(rate(tomcat_connector_request_count{__$labels__}[__$window__]), 1e-6))',
-    color: '#8a5cff'
-  }
+  formulaMetric('tomcat_connector_current_threads_free', '空闲线程数',
+    display('counts', palette.green, '由最大线程数和忙碌线程数推导出的可用线程数量。'),
+    'clamp_min(tomcat_connector_max_threads{__$labels__} - tomcat_connector_current_threads_busy{__$labels__}, 0)'
+  ),
+  formulaMetric('tomcat_jvm_heap_used_pct', 'JVM 堆使用率',
+    display('percent', palette.violet, '由已分配内存、空闲内存和最大内存推导出的 JVM 堆使用率（(total - free) / max × 100）。'),
+    'clamp_max(100 * ((tomcat_jvm_memory_total{__$labels__} - tomcat_jvm_memory_free{__$labels__}) / clamp_min(tomcat_jvm_memory_max{__$labels__}, 1)), 100)'
+  ),
+  formulaMetric('tomcat_connector_error_rate_pct', '错误请求占比',
+    display('percent', palette.violet, '由错误请求速率与总请求速率推导出的错误占比（error_rate / request_rate × 100）。'),
+    '100 * (rate(tomcat_connector_error_count{__$labels__}[__$window__]) / clamp_min(rate(tomcat_connector_request_count{__$labels__}[__$window__]), 1e-6))'
+  )
 ]);
 
 export const TOMCAT_DASHBOARD_CONFIG: SimpleDashboardConfig = {

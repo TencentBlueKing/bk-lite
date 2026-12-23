@@ -5,36 +5,75 @@ type MetricDisplay<Unit extends MetricUnit> = Pick<BaseMetricConfig, 'descriptio
   unit: Unit;
 };
 
+// 经典看板的指标序列色。对象已指定独立色板时沿用对象配色。
+export const palette = {
+  blue: '#2f6bff',
+  green: '#27c274',
+  orange: '#ff8a1f',
+  teal: '#13c2c2',
+  violet: '#8a5cff',
+  red: '#ff4d4f',
+  indigo: '#597ef7',
+  gold: '#faad14',
+  gray: '#9aa9bf',
+  coral: '#ff7875',
+  purple: '#722ed1',
+  apricot: '#ff9f43',
+  lime: '#52c41a',
+  amber: '#fa8c16',
+  lavender: '#9254de',
+  cornflower: '#5b8ff9',
+  slate: '#6f7f95',
+  darkTeal: '#08979c'
+} as const;
+
+export function display<Unit extends MetricUnit>(
+  unit: Unit,
+  color: `#${string}`,
+  description: string
+): MetricDisplay<Unit> {
+  return { description, unit, color };
+}
+
+export function formulaMetric<Unit extends MetricUnit>(
+  name: string,
+  display_name: string,
+  { description, unit, color }: MetricDisplay<Unit>,
+  query: string
+) {
+  return { name, display_name, description, unit, query, color };
+}
+
 // 只用于指标 ID 和采集字段同名的直接查询。
 export function rawMetric<Unit extends MetricUnit>(
   name: string,
   display_name: string,
-  { description, unit, color }: MetricDisplay<Unit>
+  presentation: MetricDisplay<Unit>
 ) {
   const query = `${name}{__$labels__}`;
-  return { name, display_name, description, unit, query, color };
+  return formulaMetric(name, display_name, presentation, query);
 }
 
 // 仅处理 <采集字段>_rate 的直接速率。不同名的计数器和复合公式在对象配置中显式声明。
 export function rateMetric<Unit extends MetricUnit>(
   name: `${string}_rate`,
   display_name: string,
-  { description, unit, color }: MetricDisplay<Unit>
+  presentation: MetricDisplay<Unit>
 ) {
   const counter = name.slice(0, -'_rate'.length);
   const query = `rate(${counter}{__$labels__}[__$window__])`;
-  return { name, display_name, description, unit, query, color };
+  return formulaMetric(name, display_name, presentation, query);
 }
 
 function byInstance(aggregation: 'max' | 'sum') {
   return function <Unit extends MetricUnit>(
     name: string,
     display_name: string,
-    { description, unit, color }: MetricDisplay<Unit>,
+    presentation: MetricDisplay<Unit>,
     source = name
   ) {
     const query = `${aggregation} by (instance_id) (${source}{__$labels__})`;
-    return { name, display_name, description, unit, query, color };
+    return formulaMetric(name, display_name, presentation, query);
   };
 }
 
@@ -47,7 +86,7 @@ export function instanceCountRate(
   { source, description, color }: Pick<BaseMetricConfig, 'description' | 'color'> & { source: string }
 ) {
   const query = `sum by (instance_id) (rate(${source}{__$labels__}[__$window__]))`;
-  return { name, display_name, description, unit: 'cps' as const, query, color };
+  return formulaMetric(name, display_name, { description, unit: 'cps', color }, query);
 }
 
 type Guide = ChartConfig['guide'] | string;

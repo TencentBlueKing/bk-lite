@@ -1,118 +1,58 @@
-import { rawMetric, dashboardMetrics } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, palette, rawMetric } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 const { metrics, series, card, chart } = dashboardMetrics([
-  rawMetric('docker_n_containers_running', '运行容器数', {
-    description: 'Docker 主机上当前处于运行状态的容器数量。',
-    unit: 'counts',
-    color: '#27c274'
-  }),
-  rawMetric('docker_n_containers', '总容器数', {
-    description: 'Docker 主机上的容器总数量。',
-    unit: 'counts',
-    color: '#2f6bff'
-  }),
-  rawMetric('docker_n_containers_stopped', '停止容器数', {
-    description: 'Docker 主机上当前停止的容器数量。',
-    unit: 'counts',
-    color: '#ff8a1f'
-  }),
-  {
-    name: 'docker_stopped_pct',
-    display_name: '停止容器占比',
-    description: '由停止容器数与总容器数推导出的停止占比（停止 / 总容器），反映容器存活健康度。',
-    unit: 'percent',
-    query: 'clamp_max(100 * (docker_n_containers_stopped{__$labels__} / clamp_min(docker_n_containers{__$labels__}, 1)), 100)',
-    color: '#ff8a1f'
-  },
-  {
-    name: 'docker_container_status_restart_count',
-    display_name: '容器重启次数',
-    description: '主机下所有容器重启次数合计，用于识别不稳定容器。',
-    unit: 'counts',
-    query: 'sum(docker_container_status_restart_count{__$labels__}) by (instance_id)',
-    color: '#ff8a1f'
-  },
-  {
-    name: 'docker_container_restart_recent',
-    display_name: '时段内重启',
-    description: '当前所选时间范围内，主机下所有容器重启增量合计；区分期间新发生的崩溃循环与历史遗留。速率/增量窗口与时间选择器一致。',
-    unit: 'counts',
-    query: 'clamp_min(sum(increase(docker_container_status_restart_count{__$labels__}[__$window__])) by (instance_id), 0)',
-    color: '#ff4d4f'
-  },
-  {
-    name: 'docker_container_cpu_usage_percent',
-    display_name: '容器 CPU 使用率',
-    description: '主机下各容器 CPU 使用率的最大值，用于发现算力打满的容器。',
-    unit: 'percent',
-    query: 'max(docker_container_cpu_usage_percent{__$labels__}) by (instance_id)',
-    color: '#2f6bff'
-  },
-  {
-    name: 'docker_container_mem_usage_percent',
-    display_name: '容器内存使用率',
-    description: '主机下各容器内存使用率的最大值，用于发现逼近内存上限的容器。',
-    unit: 'percent',
-    query: 'max(docker_container_mem_usage_percent{__$labels__}) by (instance_id)',
-    color: '#8a5cff'
-  },
-  {
-    name: 'docker_container_mem_usage',
-    display_name: '容器内存使用量',
-    description: '主机下各容器内存使用量的最大值。',
-    unit: 'bytes',
-    query: 'max(docker_container_mem_usage{__$labels__}) by (instance_id)',
-    color: '#8a5cff'
-  },
-  {
-    name: 'docker_container_blkio_io_service_bytes_recursive_read_rate',
-    display_name: '块设备读取速率',
-    description: '主机下容器块设备读取字节速率合计。计算窗口与时间选择器一致。',
-    unit: 'byteps',
-    query: 'sum(rate(docker_container_blkio_io_service_bytes_recursive_read{__$labels__}[__$window__])) by (instance_id)',
-    color: '#13c2c2'
-  },
-  {
-    name: 'docker_container_blkio_io_service_bytes_recursive_write_rate',
-    display_name: '块设备写入速率',
-    description: '主机下容器块设备写入字节速率合计。计算窗口与时间选择器一致。',
-    unit: 'byteps',
-    query: 'sum(rate(docker_container_blkio_io_service_bytes_recursive_write{__$labels__}[__$window__])) by (instance_id)',
-    color: '#ff8a1f'
-  },
-  {
-    name: 'docker_container_net_rx_bytes_rate',
-    display_name: '网络接收速率',
-    description: '主机下容器网络接收字节速率合计。计算窗口与时间选择器一致。',
-    unit: 'byteps',
-    query: 'sum(rate(docker_container_net_rx_bytes{__$labels__}[__$window__])) by (instance_id)',
-    color: '#2f6bff'
-  },
-  {
-    name: 'docker_container_net_tx_bytes_rate',
-    display_name: '网络发送速率',
-    description: '主机下容器网络发送字节速率合计。计算窗口与时间选择器一致。',
-    unit: 'byteps',
-    query: 'sum(rate(docker_container_net_tx_bytes{__$labels__}[__$window__])) by (instance_id)',
-    color: '#27c274'
-  },
-  {
-    name: 'docker_container_net_rx_errors_rate',
-    display_name: '网络接收错误速率',
-    description: '主机下容器网络接收错误速率合计。计算窗口与时间选择器一致。',
-    unit: 'cps',
-    query: 'sum(rate(docker_container_net_rx_errors{__$labels__}[__$window__])) by (instance_id)',
-    color: '#ff4d4f'
-  },
-  {
-    name: 'docker_container_net_tx_errors_rate',
-    display_name: '网络发送错误速率',
-    description: '主机下容器网络发送错误速率合计。计算窗口与时间选择器一致。',
-    unit: 'cps',
-    query: 'sum(rate(docker_container_net_tx_errors{__$labels__}[__$window__])) by (instance_id)',
-    color: '#faad14'
-  },
+  rawMetric('docker_n_containers_running', '运行容器数', display('counts', palette.green, 'Docker 主机上当前处于运行状态的容器数量。')),
+  rawMetric('docker_n_containers', '总容器数', display('counts', palette.blue, 'Docker 主机上的容器总数量。')),
+  rawMetric('docker_n_containers_stopped', '停止容器数', display('counts', palette.orange, 'Docker 主机上当前停止的容器数量。')),
+  formulaMetric('docker_stopped_pct', '停止容器占比',
+    display('percent', palette.orange, '由停止容器数与总容器数推导出的停止占比（停止 / 总容器），反映容器存活健康度。'),
+    'clamp_max(100 * (docker_n_containers_stopped{__$labels__} / clamp_min(docker_n_containers{__$labels__}, 1)), 100)'
+  ),
+  formulaMetric('docker_container_status_restart_count', '容器重启次数',
+    display('counts', palette.orange, '主机下所有容器重启次数合计，用于识别不稳定容器。'),
+    'sum(docker_container_status_restart_count{__$labels__}) by (instance_id)'
+  ),
+  formulaMetric('docker_container_restart_recent', '时段内重启',
+    display('counts', palette.red, '当前所选时间范围内，主机下所有容器重启增量合计；区分期间新发生的崩溃循环与历史遗留。速率/增量窗口与时间选择器一致。'),
+    'clamp_min(sum(increase(docker_container_status_restart_count{__$labels__}[__$window__])) by (instance_id), 0)'
+  ),
+  formulaMetric('docker_container_cpu_usage_percent', '容器 CPU 使用率',
+    display('percent', palette.blue, '主机下各容器 CPU 使用率的最大值，用于发现算力打满的容器。'),
+    'max(docker_container_cpu_usage_percent{__$labels__}) by (instance_id)'
+  ),
+  formulaMetric('docker_container_mem_usage_percent', '容器内存使用率',
+    display('percent', palette.violet, '主机下各容器内存使用率的最大值，用于发现逼近内存上限的容器。'),
+    'max(docker_container_mem_usage_percent{__$labels__}) by (instance_id)'
+  ),
+  formulaMetric('docker_container_mem_usage', '容器内存使用量',
+    display('bytes', palette.violet, '主机下各容器内存使用量的最大值。'),
+    'max(docker_container_mem_usage{__$labels__}) by (instance_id)'
+  ),
+  formulaMetric('docker_container_blkio_io_service_bytes_recursive_read_rate', '块设备读取速率',
+    display('byteps', palette.teal, '主机下容器块设备读取字节速率合计。计算窗口与时间选择器一致。'),
+    'sum(rate(docker_container_blkio_io_service_bytes_recursive_read{__$labels__}[__$window__])) by (instance_id)'
+  ),
+  formulaMetric('docker_container_blkio_io_service_bytes_recursive_write_rate', '块设备写入速率',
+    display('byteps', palette.orange, '主机下容器块设备写入字节速率合计。计算窗口与时间选择器一致。'),
+    'sum(rate(docker_container_blkio_io_service_bytes_recursive_write{__$labels__}[__$window__])) by (instance_id)'
+  ),
+  formulaMetric('docker_container_net_rx_bytes_rate', '网络接收速率',
+    display('byteps', palette.blue, '主机下容器网络接收字节速率合计。计算窗口与时间选择器一致。'),
+    'sum(rate(docker_container_net_rx_bytes{__$labels__}[__$window__])) by (instance_id)'
+  ),
+  formulaMetric('docker_container_net_tx_bytes_rate', '网络发送速率',
+    display('byteps', palette.green, '主机下容器网络发送字节速率合计。计算窗口与时间选择器一致。'),
+    'sum(rate(docker_container_net_tx_bytes{__$labels__}[__$window__])) by (instance_id)'
+  ),
+  formulaMetric('docker_container_net_rx_errors_rate', '网络接收错误速率',
+    display('cps', palette.red, '主机下容器网络接收错误速率合计。计算窗口与时间选择器一致。'),
+    'sum(rate(docker_container_net_rx_errors{__$labels__}[__$window__])) by (instance_id)'
+  ),
+  formulaMetric('docker_container_net_tx_errors_rate', '网络发送错误速率',
+    display('cps', palette.gold, '主机下容器网络发送错误速率合计。计算窗口与时间选择器一致。'),
+    'sum(rate(docker_container_net_tx_errors{__$labels__}[__$window__])) by (instance_id)'
+  ),
 ]);
 
 export const DOCKER_DASHBOARD_CONFIG: SimpleDashboardConfig = {

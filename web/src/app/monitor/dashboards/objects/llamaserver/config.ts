@@ -1,105 +1,55 @@
-import { dashboardMetrics } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, palette } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 const { metrics, series, card, chart } = dashboardMetrics([
-  {
-    name: 'llamacpp_processing',
-    display_name: '处理中请求数',
-    description: '当前正在处理的请求数量。',
-    unit: 'counts',
-    query: "sum(llamacpp:requests_processing_gauge{__$labels__})",
-    color: '#2f6bff'
-  },
-  {
-    name: 'llamacpp_deferred',
-    display_name: '延迟请求数',
-    description: '当前被延迟（deferred）的请求数量。',
-    unit: 'counts',
-    query: "sum(llamacpp:requests_deferred_gauge{__$labels__})",
-    color: '#faad14'
-  },
-  {
-    name: 'llamacpp_kv_usage',
-    display_name: 'KV 缓存占用',
-    description: 'KV cache 占用比例（0–100%）。',
-    unit: 'percent',
-    query:
-        "clamp_max(100 * avg(llamacpp:kv_cache_usage_ratio_gauge{__$labels__}), 100)",
-    color: '#ff8a1f'
-  },
-  {
-    name: 'llamacpp_prompt_tokens_rate',
-    display_name: 'Prompt Token 速率',
-    description: '最近 5 分钟 prompt token 处理速率。',
-    unit: 'cps',
-    query: "sum(rate(llamacpp:prompt_tokens_total_counter{__$labels__}[5m]))",
-    color: '#13c2c2'
-  },
-  {
-    name: 'llamacpp_predicted_tokens_rate',
-    display_name: '生成 Token 速率',
-    description: '最近 5 分钟生成（predicted）token 速率。',
-    unit: 'cps',
-    query: "sum(rate(llamacpp:tokens_predicted_total_counter{__$labels__}[5m]))",
-    color: '#27c274'
-  },
-  {
-    name: 'llamacpp_prompt_tps',
-    display_name: 'Prompt 平均吞吐',
-    description: 'Prompt 平均吞吐（tokens/s）。',
-    unit: 'cps',
-    query: "avg(llamacpp:prompt_tokens_seconds_gauge{__$labels__})",
-    color: '#597ef7'
-  },
-  {
-    name: 'llamacpp_predicted_tps',
-    display_name: '生成平均吞吐',
-    description: '生成平均吞吐（tokens/s）。',
-    unit: 'cps',
-    query: "avg(llamacpp:predicted_tokens_seconds_gauge{__$labels__})",
-    color: '#27c274'
-  },
-  {
-    name: 'llamacpp_decode_rate',
-    display_name: 'Decode 调用速率',
-    description: '最近 5 分钟 llama_decode() 调用速率。',
-    unit: 'cps',
-    query: "sum(rate(llamacpp:n_decode_total_counter{__$labels__}[5m]))",
-    color: '#722ed1'
-  },
-  {
-    name: 'llamacpp_busy_slots',
-    display_name: 'Decode 平均忙槽位',
-    description: '每次 llama_decode() 调用平均 busy slot 数。',
-    unit: 'counts',
-    query: "avg(llamacpp:n_busy_slots_per_decode_counter{__$labels__})",
-    color: '#9254de'
-  },
-  {
-    name: 'llamacpp_tokens_per_decode',
-    display_name: '每次 Decode Token 数',
-    description: '最近 5 分钟每次 decode 平均处理的 predicted token 数。',
-    unit: 'counts',
-    query:
-        'sum(rate(llamacpp:tokens_predicted_total_counter{__$labels__}[5m])) / sum(rate(llamacpp:n_decode_total_counter{__$labels__}[5m]))',
-    color: '#531dab'
-  },
-  {
-    name: 'llamacpp_prompt_tokens_total',
-    display_name: '累计 Prompt Token',
-    description: '自启动以来累计处理的 prompt token 总数。',
-    unit: 'counts',
-    query: "sum(llamacpp:prompt_tokens_total_counter{__$labels__})",
-    color: '#08979c'
-  },
-  {
-    name: 'llamacpp_predicted_tokens_total',
-    display_name: '累计生成 Token',
-    description: '自启动以来累计生成的 token 总数。',
-    unit: 'counts',
-    query: "sum(llamacpp:tokens_predicted_total_counter{__$labels__})",
-    color: '#006d75'
-  }
+  formulaMetric('llamacpp_processing', '处理中请求数',
+    display('counts', palette.blue, '当前正在处理的请求数量。'),
+    "sum(llamacpp:requests_processing_gauge{__$labels__})"
+  ),
+  formulaMetric('llamacpp_deferred', '延迟请求数',
+    display('counts', palette.gold, '当前被延迟（deferred）的请求数量。'),
+    "sum(llamacpp:requests_deferred_gauge{__$labels__})"
+  ),
+  formulaMetric('llamacpp_kv_usage', 'KV 缓存占用',
+    display('percent', palette.orange, 'KV cache 占用比例（0–100%）。'),
+    "clamp_max(100 * avg(llamacpp:kv_cache_usage_ratio_gauge{__$labels__}), 100)"
+  ),
+  formulaMetric('llamacpp_prompt_tokens_rate', 'Prompt Token 速率',
+    display('cps', palette.teal, '最近 5 分钟 prompt token 处理速率。'),
+    "sum(rate(llamacpp:prompt_tokens_total_counter{__$labels__}[5m]))"
+  ),
+  formulaMetric('llamacpp_predicted_tokens_rate', '生成 Token 速率',
+    display('cps', palette.green, '最近 5 分钟生成（predicted）token 速率。'),
+    "sum(rate(llamacpp:tokens_predicted_total_counter{__$labels__}[5m]))"
+  ),
+  formulaMetric('llamacpp_prompt_tps', 'Prompt 平均吞吐',
+    display('cps', palette.indigo, 'Prompt 平均吞吐（tokens/s）。'),
+    "avg(llamacpp:prompt_tokens_seconds_gauge{__$labels__})"
+  ),
+  formulaMetric('llamacpp_predicted_tps', '生成平均吞吐',
+    display('cps', palette.green, '生成平均吞吐（tokens/s）。'),
+    "avg(llamacpp:predicted_tokens_seconds_gauge{__$labels__})"
+  ),
+  formulaMetric('llamacpp_decode_rate', 'Decode 调用速率',
+    display('cps', palette.purple, '最近 5 分钟 llama_decode() 调用速率。'),
+    "sum(rate(llamacpp:n_decode_total_counter{__$labels__}[5m]))"
+  ),
+  formulaMetric('llamacpp_busy_slots', 'Decode 平均忙槽位',
+    display('counts', palette.lavender, '每次 llama_decode() 调用平均 busy slot 数。'),
+    "avg(llamacpp:n_busy_slots_per_decode_counter{__$labels__})"
+  ),
+  formulaMetric('llamacpp_tokens_per_decode', '每次 Decode Token 数',
+    display('counts', '#531dab', '最近 5 分钟每次 decode 平均处理的 predicted token 数。'),
+    'sum(rate(llamacpp:tokens_predicted_total_counter{__$labels__}[5m])) / sum(rate(llamacpp:n_decode_total_counter{__$labels__}[5m]))'
+  ),
+  formulaMetric('llamacpp_prompt_tokens_total', '累计 Prompt Token',
+    display('counts', palette.darkTeal, '自启动以来累计处理的 prompt token 总数。'),
+    "sum(llamacpp:prompt_tokens_total_counter{__$labels__})"
+  ),
+  formulaMetric('llamacpp_predicted_tokens_total', '累计生成 Token',
+    display('counts', '#006d75', '自启动以来累计生成的 token 总数。'),
+    "sum(llamacpp:tokens_predicted_total_counter{__$labels__})"
+  )
 ]);
 
 export const LLAMASERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {

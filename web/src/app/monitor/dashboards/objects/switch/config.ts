@@ -1,4 +1,4 @@
-import { dashboardMetrics } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, palette } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 import {
   buildDeviceResources,
@@ -50,91 +50,50 @@ const psu = buildHardwareState('device_psu_state', {
 const { metrics, series, chart } = dashboardMetrics([
   traffic.uptime,
   ...resources.metrics,
-  {
-    name: 'device_memory_used',
-    display_name: '内存已用',
-    description: '设备各内存池当前已使用的字节数之和。',
-    unit: 'bytes',
-    query:
-      'sum(device_memory_used{__$labels__}) by (instance_id) or (sum(snmp_device_memory_total{__$labels__}) by (instance_id) - sum(snmp_device_memory_free{__$labels__}) by (instance_id))',
-    color: '#ff8a1f'
-  },
-  {
-    name: 'device_memory_free',
-    display_name: '内存空闲',
-    description: '设备各内存池当前空闲可用的字节数之和。',
-    unit: 'bytes',
-    query: 'sum(device_memory_free{__$labels__}) by (instance_id) or sum(snmp_device_memory_free{__$labels__}) by (instance_id)',
-    color: '#27c274'
-  },
+  formulaMetric('device_memory_used', '内存已用',
+    display('bytes', palette.orange, '设备各内存池当前已使用的字节数之和。'),
+    'sum(device_memory_used{__$labels__}) by (instance_id) or (sum(snmp_device_memory_total{__$labels__}) by (instance_id) - sum(snmp_device_memory_free{__$labels__}) by (instance_id))'
+  ),
+  formulaMetric('device_memory_free', '内存空闲',
+    display('bytes', palette.green, '设备各内存池当前空闲可用的字节数之和。'),
+    'sum(device_memory_free{__$labels__}) by (instance_id) or sum(snmp_device_memory_free{__$labels__}) by (instance_id)'
+  ),
   temperature.metric,
   fan.metric,
   psu.metric,
-  {
-    name: 'device_fan_speed',
-    display_name: '风扇转速',
-    description: '设备各风扇转速读数中的最大值（RPM）。转速骤降或为 0 表示风扇卡死/故障即将过热；异常偏高常是设备为高温加速散热。仅暴露转速的品牌有值。',
-    unit: 'counts',
-    query: 'max(device_fan_speed{__$labels__}) by (instance_id)',
-    color: '#08979c'
-  },
-  {
-    name: 'device_voltage_volts',
-    display_name: '供电电压',
-    description: '设备电源输入电压（伏特，取在位电源的最大读数，缺位电源报 0 被忽略）。读数远离额定市电电压表示供电异常（电压跌落、接线问题或电源故障）。仅暴露电压 OID 的品牌有值。',
-    unit: 'volts',
-    query: 'max(device_voltage_volts{__$labels__}) by (instance_id)',
-    color: '#d48806'
-  },
-  {
-    name: 'device_optical_rx_power',
-    display_name: 'SFP 接收光功率',
-    description: '设备各光口中最弱的接收光功率（dBm，取最小值）。换算与无模块哨兵按 collect_type 契约选用，禁止跨品牌 OR。RX 持续下降是光模块/光纤劣化或脏污的最早信号。',
-    unit: 'none',
-    query: 'min(device_optical_rx_power{__$labels__}) by (instance_id)',
-    color: '#08979c'
-  },
-  {
-    name: 'device_optical_tx_power',
-    display_name: 'SFP 发送光功率',
-    description: '设备各光口中最弱的发送光功率（dBm，取最小值）。换算与无模块哨兵按 collect_type 契约选用。TX 异常偏低表示激光器/光模块即将失效并断链。',
-    unit: 'none',
-    query: 'min(device_optical_tx_power{__$labels__}) by (instance_id)',
-    color: '#13c2c2'
-  },
+  formulaMetric('device_fan_speed', '风扇转速',
+    display('counts', palette.darkTeal, '设备各风扇转速读数中的最大值（RPM）。转速骤降或为 0 表示风扇卡死/故障即将过热；异常偏高常是设备为高温加速散热。仅暴露转速的品牌有值。'),
+    'max(device_fan_speed{__$labels__}) by (instance_id)'
+  ),
+  formulaMetric('device_voltage_volts', '供电电压',
+    display('volts', '#d48806', '设备电源输入电压（伏特，取在位电源的最大读数，缺位电源报 0 被忽略）。读数远离额定市电电压表示供电异常（电压跌落、接线问题或电源故障）。仅暴露电压 OID 的品牌有值。'),
+    'max(device_voltage_volts{__$labels__}) by (instance_id)'
+  ),
+  formulaMetric('device_optical_rx_power', 'SFP 接收光功率',
+    display('none', palette.darkTeal, '设备各光口中最弱的接收光功率（dBm，取最小值）。换算与无模块哨兵按 collect_type 契约选用，禁止跨品牌 OR。RX 持续下降是光模块/光纤劣化或脏污的最早信号。'),
+    'min(device_optical_rx_power{__$labels__}) by (instance_id)'
+  ),
+  formulaMetric('device_optical_tx_power', 'SFP 发送光功率',
+    display('none', palette.teal, '设备各光口中最弱的发送光功率（dBm，取最小值）。换算与无模块哨兵按 collect_type 契约选用。TX 异常偏低表示激光器/光模块即将失效并断链。'),
+    'min(device_optical_tx_power{__$labels__}) by (instance_id)'
+  ),
   ...traffic.rates,
-  {
-    name: 'device_total_in_errors',
-    display_name: '入向错包速率',
-    description: '设备所有接口入向错误包速率之和（包/秒，IF-MIB ifInErrors）。持续非零通常意味物理层/线路质量问题（CRC、坏线、双工不匹配）。',
-    unit: 'cps',
-    query: 'sum(rate(interface_ifInErrors{__$labels__}[__$window__])) by (instance_id)',
-    color: '#f5222d'
-  },
-  {
-    name: 'device_total_out_errors',
-    display_name: '出向错包速率',
-    description: '设备所有接口出向错误包速率之和（包/秒，IF-MIB ifOutErrors）。持续非零多与发送侧拥塞或硬件故障相关。',
-    unit: 'cps',
-    query: 'sum(rate(interface_ifOutErrors{__$labels__}[__$window__])) by (instance_id)',
-    color: '#fa8c16'
-  },
-  {
-    name: 'device_total_in_discards',
-    display_name: '入向丢包速率',
-    description: '设备所有接口入向丢弃包速率之和（包/秒，IF-MIB ifInDiscards）。多由入向缓冲不足或拥塞导致，是丢包定位的关键信号。',
-    unit: 'cps',
-    query: 'sum(rate(interface_ifInDiscards{__$labels__}[__$window__])) by (instance_id)',
-    color: '#eb2f96'
-  },
-  {
-    name: 'device_total_out_discards',
-    display_name: '出向丢包速率',
-    description: '设备所有接口出向丢弃包速率之和（包/秒，IF-MIB ifOutDiscards）。通常对应出口队列拥塞或限速丢弃。',
-    unit: 'cps',
-    query: 'sum(rate(interface_ifOutDiscards{__$labels__}[__$window__])) by (instance_id)',
-    color: '#722ed1'
-  }
+  formulaMetric('device_total_in_errors', '入向错包速率',
+    display('cps', '#f5222d', '设备所有接口入向错误包速率之和（包/秒，IF-MIB ifInErrors）。持续非零通常意味物理层/线路质量问题（CRC、坏线、双工不匹配）。'),
+    'sum(rate(interface_ifInErrors{__$labels__}[__$window__])) by (instance_id)'
+  ),
+  formulaMetric('device_total_out_errors', '出向错包速率',
+    display('cps', palette.amber, '设备所有接口出向错误包速率之和（包/秒，IF-MIB ifOutErrors）。持续非零多与发送侧拥塞或硬件故障相关。'),
+    'sum(rate(interface_ifOutErrors{__$labels__}[__$window__])) by (instance_id)'
+  ),
+  formulaMetric('device_total_in_discards', '入向丢包速率',
+    display('cps', '#eb2f96', '设备所有接口入向丢弃包速率之和（包/秒，IF-MIB ifInDiscards）。多由入向缓冲不足或拥塞导致，是丢包定位的关键信号。'),
+    'sum(rate(interface_ifInDiscards{__$labels__}[__$window__])) by (instance_id)'
+  ),
+  formulaMetric('device_total_out_discards', '出向丢包速率',
+    display('cps', palette.purple, '设备所有接口出向丢弃包速率之和（包/秒，IF-MIB ifOutDiscards）。通常对应出口队列拥塞或限速丢弃。'),
+    'sum(rate(interface_ifOutDiscards{__$labels__}[__$window__])) by (instance_id)'
+  )
 ]);
 
 export const SWITCH_DASHBOARD_CONFIG: SimpleDashboardConfig = {

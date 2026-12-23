@@ -1,4 +1,4 @@
-import { dashboardMetrics, instanceMax, instanceSum } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, instanceMax, instanceSum, palette } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 const CONSUL_STATUS_ENUM = {
@@ -8,42 +8,30 @@ const CONSUL_STATUS_ENUM = {
 };
 
 const { metrics, series, card, chart } = dashboardMetrics([
-  instanceMax('consul_checks_overall', '整体健康状态', {
-    description: 'Consul 节点所有健康检查的最坏状态（0 通过 / 1 警告 / 2 危险），由各检查状态取最大值聚合得出。',
-    unit: 'none',
-    color: '#27c274'
-  }, 'consul_health_checks_status'),
-  {
-    name: 'consul_checks_total',
-    display_name: '检查总数',
-    description: 'Consul 节点上的健康检查总数量（按检查序列计数聚合）。',
-    unit: 'counts',
-    query: 'count by (instance_id) (consul_health_checks_status{__$labels__})',
-    color: '#2f6bff'
-  },
-  instanceSum('consul_checks_passing', '通过检查数', {
-    description: '当前处于「通过」状态的健康检查数量（按逐检查通过标志求和聚合）。',
-    unit: 'counts',
-    color: '#27c274'
-  }, 'consul_health_checks_passing'),
-  instanceSum('consul_checks_warning', '警告检查数', {
-    description: '当前处于「警告」状态的健康检查数量（按逐检查警告标志求和聚合）。',
-    unit: 'counts',
-    color: '#ff8a1f'
-  }, 'consul_health_checks_warning'),
-  instanceSum('consul_checks_critical', '危险检查数', {
-    description: '当前处于「危险」状态的健康检查数量（按逐检查危险标志求和聚合），非零即需立即排查。',
-    unit: 'counts',
-    color: '#ff4d4f'
-  }, 'consul_health_checks_critical'),
-  {
-    name: 'consul_checks_pass_ratio',
-    display_name: '通过率',
-    description: '通过检查数占检查总数的比例（passing/total）。',
-    unit: 'percent',
-    query: 'clamp_max(100 * sum by (instance_id) (consul_health_checks_passing{__$labels__}) / clamp_min(count by (instance_id) (consul_health_checks_status{__$labels__}), 1), 100)',
-    color: '#27c274'
-  }
+  instanceMax('consul_checks_overall', '整体健康状态',
+    display('none', palette.green, 'Consul 节点所有健康检查的最坏状态（0 通过 / 1 警告 / 2 危险），由各检查状态取最大值聚合得出。'),
+    'consul_health_checks_status'
+  ),
+  formulaMetric('consul_checks_total', '检查总数',
+    display('counts', palette.blue, 'Consul 节点上的健康检查总数量（按检查序列计数聚合）。'),
+    'count by (instance_id) (consul_health_checks_status{__$labels__})'
+  ),
+  instanceSum('consul_checks_passing', '通过检查数',
+    display('counts', palette.green, '当前处于「通过」状态的健康检查数量（按逐检查通过标志求和聚合）。'),
+    'consul_health_checks_passing'
+  ),
+  instanceSum('consul_checks_warning', '警告检查数',
+    display('counts', palette.orange, '当前处于「警告」状态的健康检查数量（按逐检查警告标志求和聚合）。'),
+    'consul_health_checks_warning'
+  ),
+  instanceSum('consul_checks_critical', '危险检查数',
+    display('counts', palette.red, '当前处于「危险」状态的健康检查数量（按逐检查危险标志求和聚合），非零即需立即排查。'),
+    'consul_health_checks_critical'
+  ),
+  formulaMetric('consul_checks_pass_ratio', '通过率',
+    display('percent', palette.green, '通过检查数占检查总数的比例（passing/total）。'),
+    'clamp_max(100 * sum by (instance_id) (consul_health_checks_passing{__$labels__}) / clamp_min(count by (instance_id) (consul_health_checks_status{__$labels__}), 1), 100)'
+  )
 ]);
 
 export const CONSUL_DASHBOARD_CONFIG: SimpleDashboardConfig = {

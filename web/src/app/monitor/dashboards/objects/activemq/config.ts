@@ -1,51 +1,23 @@
-import { rawMetric, dashboardMetrics } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, palette, rawMetric } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 const { metrics, series, card, chart } = dashboardMetrics([
-  rawMetric('activemq_topics_consumer_count', 'Topic 消费者数', {
-    description: '当前 Topic 消费者连接数量，反映消息消费能力。',
-    unit: 'counts',
-    color: '#2f6bff'
-  }),
-  rawMetric('activemq_topics_dequeue_count', 'Topic 出队总量', {
-    description: 'Topic 累计出队消息数量。',
-    unit: 'counts',
-    color: '#27c274'
-  }),
-  rawMetric('activemq_topics_enqueue_count', 'Topic 入队总量', {
-    description: 'Topic 累计入队消息数量。',
-    unit: 'counts',
-    color: '#2f6bff'
-  }),
-  rawMetric('activemq_topics_size', 'Topic 当前积压', {
-    description: 'Topic 当前存储消息数量，反映积压状态。',
-    unit: 'counts',
-    color: '#ff8a1f'
-  }),
-  {
-    name: 'activemq_topics_dequeue_rate',
-    display_name: 'Topic 出队速率',
-    description: 'Topic 消息出队速率。',
-    unit: 'cps',
-    query: 'rate(activemq_topics_dequeue_count{__$labels__}[__$window__])',
-    color: '#27c274'
-  },
-  {
-    name: 'activemq_topics_enqueue_rate',
-    display_name: 'Topic 入队速率',
-    description: 'Topic 消息入队速率。',
-    unit: 'cps',
-    query: 'rate(activemq_topics_enqueue_count{__$labels__}[__$window__])',
-    color: '#2f6bff'
-  },
-  {
-    name: 'activemq_topics_net_enqueue_rate',
-    display_name: '净流入速率',
-    description: '入队速率 − 出队速率；持续 >0 说明生产快于消费、积压扩大，<0 说明积压在缩小。',
-    unit: 'cps',
-    query: 'rate(activemq_topics_enqueue_count{__$labels__}[__$window__]) - rate(activemq_topics_dequeue_count{__$labels__}[__$window__])',
-    color: '#8a5cff'
-  }
+  rawMetric('activemq_topics_consumer_count', 'Topic 消费者数', display('counts', palette.blue, '当前 Topic 消费者连接数量，反映消息消费能力。')),
+  rawMetric('activemq_topics_dequeue_count', 'Topic 出队总量', display('counts', palette.green, 'Topic 累计出队消息数量。')),
+  rawMetric('activemq_topics_enqueue_count', 'Topic 入队总量', display('counts', palette.blue, 'Topic 累计入队消息数量。')),
+  rawMetric('activemq_topics_size', 'Topic 当前积压', display('counts', palette.orange, 'Topic 当前存储消息数量，反映积压状态。')),
+  formulaMetric('activemq_topics_dequeue_rate', 'Topic 出队速率',
+    display('cps', palette.green, 'Topic 消息出队速率。'),
+    'rate(activemq_topics_dequeue_count{__$labels__}[__$window__])'
+  ),
+  formulaMetric('activemq_topics_enqueue_rate', 'Topic 入队速率',
+    display('cps', palette.blue, 'Topic 消息入队速率。'),
+    'rate(activemq_topics_enqueue_count{__$labels__}[__$window__])'
+  ),
+  formulaMetric('activemq_topics_net_enqueue_rate', '净流入速率',
+    display('cps', palette.violet, '入队速率 − 出队速率；持续 >0 说明生产快于消费、积压扩大，<0 说明积压在缩小。'),
+    'rate(activemq_topics_enqueue_count{__$labels__}[__$window__]) - rate(activemq_topics_dequeue_count{__$labels__}[__$window__])'
+  )
 ]);
 
 export const ACTIVEMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {

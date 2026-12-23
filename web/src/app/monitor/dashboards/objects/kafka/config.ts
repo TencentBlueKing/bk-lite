@@ -1,60 +1,32 @@
-import { dashboardMetrics, instanceMax } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, instanceMax, palette } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 const { metrics, series, card, chart } = dashboardMetrics([
-  {
-    name: 'kafka_up_gauge',
-    display_name: '探针状态',
-    description: 'Kafka Exporter 与 Kafka Broker 的当前连接状态。',
-    unit: 'none',
-    query: 'min(kafka_up_gauge{__$labels__})',
-    color: '#52c41a',
-  },
-  instanceMax('kafka_brokers_gauge', 'Broker 数', {
-    description: 'Kafka 集群当前可发现的 Broker 数量。',
-    unit: 'counts',
-    color: '#2f6bff',
-  }),
-  {
-    name: 'kafka_under_replicated_partitions',
-    display_name: '不同步分区数',
-    description: '副本未全部同步的分区数量；非零时需优先排查副本健康。',
-    unit: 'counts',
-    query: 'sum(kafka_topic_partition_under_replicated_partition_gauge{__$labels__})',
-    color: '#ff8a1f',
-  },
-  {
-    name: 'kafka_max_consumergroup_lag',
-    display_name: '最大消费者 Lag',
-    description: '所有消费者组、Topic 和分区中当前最大的消费滞后。',
-    unit: 'counts',
-    query: 'max(kafka_consumergroup_lag_gauge{__$labels__} >= 0)',
-    color: '#ff4d4f',
-  },
-  {
-    name: 'kafka_topic_partition_count',
-    display_name: 'Topic 分区数',
-    description: '当前已采集 Topic 的分区总数。',
-    unit: 'counts',
-    query: 'sum(kafka_topic_partitions_gauge{__$labels__})',
-    color: '#13c2c2',
-  },
-  {
-    name: 'kafka_topic_count',
-    display_name: 'Topic 数',
-    description: '当前已采集的 Topic 数量。',
-    unit: 'counts',
-    query: 'count(count by (topic) (kafka_topic_partitions_gauge{__$labels__}))',
-    color: '#722ed1',
-  },
-  {
-    name: 'kafka_consumergroup_lag_anomalies',
-    display_name: '异常 Lag 分区数',
-    description: '已提交偏移量大于同轮日志末端偏移量的分区数量。',
-    unit: 'counts',
-    query: 'sum(kafka_exporter_lag_anomalies_gauge{__$labels__})',
-    color: '#ff4d4f',
-  },
+  formulaMetric('kafka_up_gauge', '探针状态',
+    display('none', palette.lime, 'Kafka Exporter 与 Kafka Broker 的当前连接状态。'),
+    'min(kafka_up_gauge{__$labels__})'
+  ),
+  instanceMax('kafka_brokers_gauge', 'Broker 数', display('counts', palette.blue, 'Kafka 集群当前可发现的 Broker 数量。')),
+  formulaMetric('kafka_under_replicated_partitions', '不同步分区数',
+    display('counts', palette.orange, '副本未全部同步的分区数量；非零时需优先排查副本健康。'),
+    'sum(kafka_topic_partition_under_replicated_partition_gauge{__$labels__})'
+  ),
+  formulaMetric('kafka_max_consumergroup_lag', '最大消费者 Lag',
+    display('counts', palette.red, '所有消费者组、Topic 和分区中当前最大的消费滞后。'),
+    'max(kafka_consumergroup_lag_gauge{__$labels__} >= 0)'
+  ),
+  formulaMetric('kafka_topic_partition_count', 'Topic 分区数',
+    display('counts', palette.teal, '当前已采集 Topic 的分区总数。'),
+    'sum(kafka_topic_partitions_gauge{__$labels__})'
+  ),
+  formulaMetric('kafka_topic_count', 'Topic 数',
+    display('counts', palette.purple, '当前已采集的 Topic 数量。'),
+    'count(count by (topic) (kafka_topic_partitions_gauge{__$labels__}))'
+  ),
+  formulaMetric('kafka_consumergroup_lag_anomalies', '异常 Lag 分区数',
+    display('counts', palette.red, '已提交偏移量大于同轮日志末端偏移量的分区数量。'),
+    'sum(kafka_exporter_lag_anomalies_gauge{__$labels__})'
+  ),
   {
     name: 'kafka_consumergroup_uncommitted_offsets',
     display_name: '未提交 Offset 分区数',

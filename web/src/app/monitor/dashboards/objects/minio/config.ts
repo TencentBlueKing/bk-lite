@@ -1,4 +1,4 @@
-import { dashboardMetrics } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, palette } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 const minioFallback = (aggregation: 'max' | 'min' | 'sum', v3: string, v2: string) =>
@@ -18,144 +18,79 @@ const ERASURE_STATUS_ENUM = {
 };
 
 const { metrics, series, card, chart } = dashboardMetrics([
-  {
-    name: 'minio_cluster_health',
-    display_name: '集群健康状态',
-    description: '集群整体健康：1 健康、0 不健康。',
-    unit: 'none',
-    query: minioFallback('max', 'minio_cluster_erasure_set_overall_health_gauge', 'minio_cluster_health_status_gauge'),
-    color: '#27c274'
-  },
-  {
-    name: 'minio_erasure_status',
-    display_name: '纠删组状态',
-    description: '纠删组（Erasure Set）健康状态。',
-    unit: 'none',
-    query: minioFallback('min', 'minio_cluster_erasure_set_overall_health_gauge',
-      'minio_cluster_health_erasure_set_status_gauge'),
-    color: '#2f6bff'
-  },
-  {
-    name: 'minio_usable_free',
-    display_name: '可用空闲容量',
-    description: '集群可用逻辑空闲容量。',
-    unit: 'bytes',
-    query: minioFallback('max', 'minio_cluster_health_capacity_usable_free_bytes_gauge',
-      'minio_cluster_capacity_usable_free_bytes_gauge'),
-    color: '#13c2c2'
-  },
-  {
-    name: 'minio_usable_total',
-    display_name: '可用总容量',
-    description: '纠删编码后的可用逻辑总容量。',
-    unit: 'bytes',
-    query: minioFallback('max', 'minio_cluster_health_capacity_usable_total_bytes_gauge',
-      'minio_cluster_capacity_usable_total_bytes_gauge'),
-    color: '#2f6bff'
-  },
-  {
-    name: 'minio_usable_used_pct',
-    display_name: '可用容量使用率',
-    description: '已用可用容量占总可用容量的比例。',
-    unit: 'percent',
-    query:
-      'clamp_min(100 * (1 - minio_cluster_health_capacity_usable_free_bytes_gauge{__$labels__} / clamp_min(minio_cluster_health_capacity_usable_total_bytes_gauge{__$labels__}, 1)), 0) or clamp_min(100 * (1 - minio_cluster_capacity_usable_free_bytes_gauge{__$labels__} / clamp_min(minio_cluster_capacity_usable_total_bytes_gauge{__$labels__}, 1)), 0)',
-    color: '#ff8a1f'
-  },
-  {
-    name: 'minio_drives_online',
-    display_name: '在线驱动器数',
-    description: '当前在线可用存储驱动器数量。',
-    unit: 'counts',
-    query: minioFallback('max', 'minio_cluster_health_drives_online_count_gauge',
-      'minio_cluster_drive_online_total_gauge'),
-    color: '#27c274'
-  },
-  {
-    name: 'minio_nodes_online',
-    display_name: '在线节点数',
-    description: '当前在线服务器节点数。',
-    unit: 'counts',
-    query: minioFallback('max', 'minio_cluster_health_nodes_online_count_gauge',
-      'minio_cluster_nodes_online_total_gauge'),
-    color: '#597ef7'
-  },
-  {
-    name: 'minio_erasure_drives',
-    display_name: '纠删组在线盘',
-    description: '纠删组内在线驱动器数。',
-    unit: 'counts',
-    query: minioFallback('min', 'minio_cluster_erasure_set_online_drives_count_gauge',
-      'minio_cluster_health_erasure_set_online_drives_gauge'),
-    color: '#8a5cff'
-  },
-  {
-    name: 'minio_s3_rx_rate',
-    display_name: 'S3 接收流量',
-    description: 'S3 接收字节速率。',
-    unit: 'byteps',
-    query: minioFallbackRate('minio_api_requests_traffic_received_bytes_counter',
-      'minio_s3_traffic_received_bytes_counter'),
-    color: '#2f6bff'
-  },
-  {
-    name: 'minio_s3_tx_rate',
-    display_name: 'S3 发送流量',
-    description: 'S3 发送字节速率。',
-    unit: 'byteps',
-    query: minioFallbackRate('minio_api_requests_traffic_sent_bytes_counter', 'minio_s3_traffic_sent_bytes_counter'),
-    color: '#13c2c2'
-  },
-  {
-    name: 'minio_s3_incoming',
-    display_name: '进行中的 S3 请求',
-    description: '当前正在处理的入向 S3 请求数。',
-    unit: 'counts',
-    query: minioFallback('sum', 'minio_api_requests_incoming_total_gauge', 'minio_s3_requests_incoming_total_gauge'),
-    color: '#27c274'
-  },
-  {
-    name: 'minio_s3_waiting',
-    display_name: '等待中的 S3 请求',
-    description: '当前等待处理的 S3 请求数。',
-    unit: 'counts',
-    query: minioFallback('sum', 'minio_api_requests_waiting_total_gauge', 'minio_s3_requests_waiting_total_gauge'),
-    color: '#ff8a1f'
-  },
-  {
-    name: 'minio_s3_auth_reject_rate',
-    display_name: '鉴权拒绝速率',
-    description: '因认证失败被拒绝的 S3 请求速率。',
-    unit: 'cps',
-    query: minioFallbackRate('minio_api_requests_rejected_auth_total_counter',
-      'minio_s3_requests_rejected_auth_total_counter'),
-    color: '#ff4d4f'
-  },
-  {
-    name: 'minio_5xx_error_rate',
-    display_name: '5xx 错误速率',
-    description: '服务端错误请求速率，v3 优先并回退到 v2。',
-    unit: 'cps',
-    query: minioFallbackRate('minio_api_requests_5xx_errors_total_counter',
-      'minio_s3_requests_5xx_errors_total_counter'),
-    color: '#ff4d4f'
-  },
-  {
-    name: 'minio_mem_used_pct',
-    display_name: '节点内存使用率',
-    description: '节点内存使用率（取最大值以覆盖压力最高节点）。',
-    unit: 'percent',
-    query: minioFallback('max', 'minio_system_memory_used_perc_gauge', 'minio_node_mem_used_perc_gauge'),
-    color: '#8a5cff'
-  },
-  {
-    name: 'minio_drive_util_max',
-    display_name: '驱动器使用率峰值',
-    description: '单盘使用率峰值。',
-    unit: 'percent',
-    query: minioFallback('max', 'minio_system_drive_perc_util_gauge', 'minio_node_drive_perc_util_gauge'),
-    color: '#ff8a1f'
-  }
+  formulaMetric('minio_cluster_health', '集群健康状态',
+    display('none', palette.green, '集群整体健康：1 健康、0 不健康。'),
+    minioFallback('max', 'minio_cluster_erasure_set_overall_health_gauge', 'minio_cluster_health_status_gauge')
+  ),
+  formulaMetric('minio_erasure_status', '纠删组状态',
+    display('none', palette.blue, '纠删组（Erasure Set）健康状态。'),
+    minioFallback('min', 'minio_cluster_erasure_set_overall_health_gauge',
+      'minio_cluster_health_erasure_set_status_gauge')
+  ),
+  formulaMetric('minio_usable_free', '可用空闲容量',
+    display('bytes', palette.teal, '集群可用逻辑空闲容量。'),
+    minioFallback('max', 'minio_cluster_health_capacity_usable_free_bytes_gauge',
+      'minio_cluster_capacity_usable_free_bytes_gauge')
+  ),
+  formulaMetric('minio_usable_total', '可用总容量',
+    display('bytes', palette.blue, '纠删编码后的可用逻辑总容量。'),
+    minioFallback('max', 'minio_cluster_health_capacity_usable_total_bytes_gauge',
+      'minio_cluster_capacity_usable_total_bytes_gauge')
+  ),
+  formulaMetric('minio_usable_used_pct', '可用容量使用率',
+    display('percent', palette.orange, '已用可用容量占总可用容量的比例。'),
+    'clamp_min(100 * (1 - minio_cluster_health_capacity_usable_free_bytes_gauge{__$labels__} / clamp_min(minio_cluster_health_capacity_usable_total_bytes_gauge{__$labels__}, 1)), 0) or clamp_min(100 * (1 - minio_cluster_capacity_usable_free_bytes_gauge{__$labels__} / clamp_min(minio_cluster_capacity_usable_total_bytes_gauge{__$labels__}, 1)), 0)'
+  ),
+  formulaMetric('minio_drives_online', '在线驱动器数',
+    display('counts', palette.green, '当前在线可用存储驱动器数量。'),
+    minioFallback('max', 'minio_cluster_health_drives_online_count_gauge',
+      'minio_cluster_drive_online_total_gauge')
+  ),
+  formulaMetric('minio_nodes_online', '在线节点数',
+    display('counts', palette.indigo, '当前在线服务器节点数。'),
+    minioFallback('max', 'minio_cluster_health_nodes_online_count_gauge',
+      'minio_cluster_nodes_online_total_gauge')
+  ),
+  formulaMetric('minio_erasure_drives', '纠删组在线盘',
+    display('counts', palette.violet, '纠删组内在线驱动器数。'),
+    minioFallback('min', 'minio_cluster_erasure_set_online_drives_count_gauge',
+      'minio_cluster_health_erasure_set_online_drives_gauge')
+  ),
+  formulaMetric('minio_s3_rx_rate', 'S3 接收流量',
+    display('byteps', palette.blue, 'S3 接收字节速率。'),
+    minioFallbackRate('minio_api_requests_traffic_received_bytes_counter',
+      'minio_s3_traffic_received_bytes_counter')
+  ),
+  formulaMetric('minio_s3_tx_rate', 'S3 发送流量',
+    display('byteps', palette.teal, 'S3 发送字节速率。'),
+    minioFallbackRate('minio_api_requests_traffic_sent_bytes_counter', 'minio_s3_traffic_sent_bytes_counter')
+  ),
+  formulaMetric('minio_s3_incoming', '进行中的 S3 请求',
+    display('counts', palette.green, '当前正在处理的入向 S3 请求数。'),
+    minioFallback('sum', 'minio_api_requests_incoming_total_gauge', 'minio_s3_requests_incoming_total_gauge')
+  ),
+  formulaMetric('minio_s3_waiting', '等待中的 S3 请求',
+    display('counts', palette.orange, '当前等待处理的 S3 请求数。'),
+    minioFallback('sum', 'minio_api_requests_waiting_total_gauge', 'minio_s3_requests_waiting_total_gauge')
+  ),
+  formulaMetric('minio_s3_auth_reject_rate', '鉴权拒绝速率',
+    display('cps', palette.red, '因认证失败被拒绝的 S3 请求速率。'),
+    minioFallbackRate('minio_api_requests_rejected_auth_total_counter',
+      'minio_s3_requests_rejected_auth_total_counter')
+  ),
+  formulaMetric('minio_5xx_error_rate', '5xx 错误速率',
+    display('cps', palette.red, '服务端错误请求速率，v3 优先并回退到 v2。'),
+    minioFallbackRate('minio_api_requests_5xx_errors_total_counter',
+      'minio_s3_requests_5xx_errors_total_counter')
+  ),
+  formulaMetric('minio_mem_used_pct', '节点内存使用率',
+    display('percent', palette.violet, '节点内存使用率（取最大值以覆盖压力最高节点）。'),
+    minioFallback('max', 'minio_system_memory_used_perc_gauge', 'minio_node_mem_used_perc_gauge')
+  ),
+  formulaMetric('minio_drive_util_max', '驱动器使用率峰值',
+    display('percent', palette.orange, '单盘使用率峰值。'),
+    minioFallback('max', 'minio_system_drive_perc_util_gauge', 'minio_node_drive_perc_util_gauge')
+  )
 ]);
 
 /**

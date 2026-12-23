@@ -1,4 +1,4 @@
-import { rawMetric, rateMetric, dashboardMetrics } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, rateMetric, rawMetric } from '../common/metric-config';
 import type { SimpleDashboardConfig, SimpleMetricConfig } from '../common/simple-dashboard-core';
 
 const sqlCounterMetric = (
@@ -26,72 +26,40 @@ const MSSQL_PALETTE = {
 } as const;
 
 const { metrics, card, chart } = dashboardMetrics([
-  rawMetric('sqlserver_server_properties_uptime', '运行时长', {
-    description: 'SQL Server 实例自上次启动以来的持续运行时间。',
-    unit: 's',
-    color: MSSQL_PALETTE.indigo
-  }),
-  {
-    name: 'sqlserver_cpu_sqlserver_process_cpu_avg',
-    display_name: '进程 CPU 使用率',
-    description: 'SQL Server 数据库进程的 CPU 使用率。',
-    unit: 'percent',
-    query: 'avg_over_time(sqlserver_cpu_sqlserver_process_cpu{__$labels__}[__$window__])',
-    color: MSSQL_PALETTE.blue
-  },
-  {
-    name: 'sqlserver_cpu_system_idle_cpu_avg',
-    display_name: '系统空闲 CPU',
-    description: '操作系统整体空闲 CPU 百分比。',
-    unit: 'percent',
-    query: 'avg_over_time(sqlserver_cpu_system_idle_cpu{__$labels__}[__$window__])',
-    color: MSSQL_PALETTE.neutral
-  },
-  {
-    name: 'sqlserver_database_io_read_latency_ms',
-    display_name: '数据库读延迟',
-    description: '数据库文件完成一次读取平均花费的时间。',
-    unit: 'ms',
-    query: 'avg without (database) (rate(sqlserver_database_io_read_latency_ms{__$labels__}[__$window__]) / (rate(sqlserver_database_io_reads{__$labels__}[__$window__]) > 0))',
-    color: MSSQL_PALETTE.blue
-  },
-  {
-    name: 'sqlserver_database_io_write_latency_ms',
-    display_name: '数据库写延迟',
-    description: '数据库文件完成一次写入平均花费的时间。',
-    unit: 'ms',
-    query: 'avg without (database) (rate(sqlserver_database_io_write_latency_ms{__$labels__}[__$window__]) / (rate(sqlserver_database_io_writes{__$labels__}[__$window__]) > 0))',
-    color: MSSQL_PALETTE.orange
-  },
-  {
-    name: 'sqlserver_database_io_reads_rate',
-    display_name: '数据库读取速率',
-    description: '数据库文件读操作速率。',
-    unit: 'cps',
-    query: 'sum without (database) (rate(sqlserver_database_io_reads{__$labels__}[__$window__]))',
-    color: MSSQL_PALETTE.blue
-  },
-  {
-    name: 'sqlserver_database_io_writes_rate',
-    display_name: '数据库写入速率',
-    description: '数据库文件写操作速率。',
-    unit: 'cps',
-    query: 'sum without (database) (rate(sqlserver_database_io_writes{__$labels__}[__$window__]))',
-    color: MSSQL_PALETTE.emerald
-  },
-  rawMetric('sqlserver_memory_clerks_size_kb', '内存 Clerk 大小', {
-    description: 'SQL Server 内部内存 Clerk 分配大小。',
-    unit: 'kibibytes',
-    color: MSSQL_PALETTE.indigo
-  }),
-  {
-    name: 'sqlserver_performance_value_rate',
-    display_name: '批量请求速率',
-    description: 'SQL Server 处理批量请求的速率。',
-    unit: 'cps',
-    query: 'rate(sqlserver_performance_value{counter=~"Batch Requests/sec", __$labels__}[__$window__])',
-    color: MSSQL_PALETTE.emerald
-  },
+  rawMetric('sqlserver_server_properties_uptime', '运行时长',
+    display('s', MSSQL_PALETTE.indigo, 'SQL Server 实例自上次启动以来的持续运行时间。')
+  ),
+  formulaMetric('sqlserver_cpu_sqlserver_process_cpu_avg', '进程 CPU 使用率',
+    display('percent', MSSQL_PALETTE.blue, 'SQL Server 数据库进程的 CPU 使用率。'),
+    'avg_over_time(sqlserver_cpu_sqlserver_process_cpu{__$labels__}[__$window__])'
+  ),
+  formulaMetric('sqlserver_cpu_system_idle_cpu_avg', '系统空闲 CPU',
+    display('percent', MSSQL_PALETTE.neutral, '操作系统整体空闲 CPU 百分比。'),
+    'avg_over_time(sqlserver_cpu_system_idle_cpu{__$labels__}[__$window__])'
+  ),
+  formulaMetric('sqlserver_database_io_read_latency_ms', '数据库读延迟',
+    display('ms', MSSQL_PALETTE.blue, '数据库文件完成一次读取平均花费的时间。'),
+    'avg without (database) (rate(sqlserver_database_io_read_latency_ms{__$labels__}[__$window__]) / (rate(sqlserver_database_io_reads{__$labels__}[__$window__]) > 0))'
+  ),
+  formulaMetric('sqlserver_database_io_write_latency_ms', '数据库写延迟',
+    display('ms', MSSQL_PALETTE.orange, '数据库文件完成一次写入平均花费的时间。'),
+    'avg without (database) (rate(sqlserver_database_io_write_latency_ms{__$labels__}[__$window__]) / (rate(sqlserver_database_io_writes{__$labels__}[__$window__]) > 0))'
+  ),
+  formulaMetric('sqlserver_database_io_reads_rate', '数据库读取速率',
+    display('cps', MSSQL_PALETTE.blue, '数据库文件读操作速率。'),
+    'sum without (database) (rate(sqlserver_database_io_reads{__$labels__}[__$window__]))'
+  ),
+  formulaMetric('sqlserver_database_io_writes_rate', '数据库写入速率',
+    display('cps', MSSQL_PALETTE.emerald, '数据库文件写操作速率。'),
+    'sum without (database) (rate(sqlserver_database_io_writes{__$labels__}[__$window__]))'
+  ),
+  rawMetric('sqlserver_memory_clerks_size_kb', '内存 Clerk 大小',
+    display('kibibytes', MSSQL_PALETTE.indigo, 'SQL Server 内部内存 Clerk 分配大小。')
+  ),
+  formulaMetric('sqlserver_performance_value_rate', '批量请求速率',
+    display('cps', MSSQL_PALETTE.emerald, 'SQL Server 处理批量请求的速率。'),
+    'rate(sqlserver_performance_value{counter=~"Batch Requests/sec", __$labels__}[__$window__])'
+  ),
   sqlCounterMetric('sqlserver_checkpoint_pages_rate', '检查点写页速率', 'Checkpoint pages/sec', {
     description: '检查点进程将脏页刷写到磁盘的速率。',
     unit: 'cps',
@@ -157,14 +125,10 @@ const { metrics, card, chart } = dashboardMetrics([
     unit: 'cps',
     color: MSSQL_PALETTE.amber
   }, 'rate'),
-  {
-    name: 'sqlserver_page_life_expectancy',
-    display_name: '页面生命周期',
-    description: '数据页在缓冲池中平均停留时间。',
-    unit: 's',
-    query: 'sqlserver_performance_value{counter="Page life expectancy", object=~".*Buffer Manager", __$labels__}',
-    color: MSSQL_PALETTE.cyan
-  },
+  formulaMetric('sqlserver_page_life_expectancy', '页面生命周期',
+    display('s', MSSQL_PALETTE.cyan, '数据页在缓冲池中平均停留时间。'),
+    'sqlserver_performance_value{counter="Page life expectancy", object=~".*Buffer Manager", __$labels__}'
+  ),
   sqlCounterMetric('sqlserver_buffer_cache_hit_ratio', '缓冲区命中率', 'Buffer cache hit ratio', {
     description: '从缓冲池满足数据页读取的百分比。',
     unit: 'percent',
@@ -180,94 +144,52 @@ const { metrics, card, chart } = dashboardMetrics([
     unit: 'cps',
     color: MSSQL_PALETTE.orange
   }, 'rate'),
-  rawMetric('sqlserver_schedulers_active_workers_count', '活跃工作线程数', {
-    description: '调度器上当前执行任务的活跃工作线程数。',
-    unit: 'counts',
-    color: MSSQL_PALETTE.blue
-  }),
-  rawMetric('sqlserver_schedulers_runnable_tasks_count', '可运行任务数', {
-    description: '就绪等待 CPU 执行的任务数。',
-    unit: 'counts',
-    color: MSSQL_PALETTE.amber
-  }),
-  {
-    name: 'sqlserver_waitstats_waiting_tasks_count',
-    display_name: '等待任务发生率',
-    description: '每秒新进入等待的任务次数。',
-    unit: 'cps',
-    query: 'rate(sqlserver_waitstats_waiting_tasks_count{__$labels__}[__$window__])',
-    color: MSSQL_PALETTE.rose
-  },
-  rateMetric('sqlserver_requests_cpu_time_ms_rate', '请求 CPU 时间速率', {
-    description: '请求消耗 CPU 时间的速率（ms/s）。',
-    unit: 'msps',
-    color: MSSQL_PALETTE.blue
-  }),
-  rateMetric('sqlserver_requests_logical_reads_rate', '请求逻辑读速率', {
-    description: '请求逻辑读操作速率。',
-    unit: 'cps',
-    color: MSSQL_PALETTE.cyan
-  }),
-  rateMetric('sqlserver_requests_total_elapsed_time_ms_rate', '请求总耗时速率', {
-    description: '请求总执行时间速率（ms/s）。',
-    unit: 'msps',
-    color: MSSQL_PALETTE.indigo
-  }),
-  rateMetric('sqlserver_requests_wait_time_ms_rate', '请求等待时间速率', {
-    description: '请求等待资源时间速率（ms/s）。',
-    unit: 'msps',
-    color: MSSQL_PALETTE.orange
-  }),
-  {
-    name: 'sqlserver_waitstats_resource_wait_ms',
-    display_name: '资源等待速率',
-    description: '等待外部资源的时间速率（ms/s）。',
-    unit: 'msps',
-    query: 'rate(sqlserver_waitstats_resource_wait_ms{__$labels__}[__$window__])',
-    color: MSSQL_PALETTE.cyan
-  },
-  rateMetric('sqlserver_waitstats_wait_time_ms_rate', '等待时间速率', {
-    description: 'SQL Server 各类等待类型累计等待时间速率（ms/s）。',
-    unit: 'msps',
-    color: MSSQL_PALETTE.indigo
-  }),
-  rateMetric('sqlserver_waitstats_signal_wait_time_ms_rate', '信号等待速率', {
-    description: '等待 CPU 调度器的时间速率（ms/s）。',
-    unit: 'msps',
-    color: MSSQL_PALETTE.orange
-  }),
-  {
-    name: 'sqlserver_volume_space_available_space_bytes',
-    display_name: '卷可用空间',
-    description: '存储卷的可用空间。',
-    unit: 'bytes',
-    query: 'sum by (instance_id) (sqlserver_volume_space_available_space_bytes{__$labels__})',
-    color: MSSQL_PALETTE.cyan
-  },
-  {
-    name: 'sqlserver_volume_space_total_space_bytes',
-    display_name: '卷总空间',
-    description: '存储卷的总容量（多卷按实例求和）。',
-    unit: 'bytes',
-    query: 'sum by (instance_id) (sqlserver_volume_space_total_space_bytes{__$labels__})',
-    color: MSSQL_PALETTE.neutral
-  },
-  {
-    name: 'sqlserver_volume_space_used_space_bytes',
-    display_name: '卷已用空间',
-    description: '存储卷的已用空间（多卷按实例求和）。',
-    unit: 'bytes',
-    query: 'sum by (instance_id) (sqlserver_volume_space_used_space_bytes{__$labels__})',
-    color: MSSQL_PALETTE.blue
-  },
-  {
-    name: 'sqlserver_volume_space_used_ratio',
-    display_name: '卷空间使用率',
-    description: '实例各卷合计已用空间占总容量的比例。',
-    unit: 'percent',
-    query: '100 * sum by (instance_id) (sqlserver_volume_space_used_space_bytes{__$labels__}) / clamp_min(sum by (instance_id) (sqlserver_volume_space_total_space_bytes{__$labels__}), 1)',
-    color: MSSQL_PALETTE.blue
-  }
+  rawMetric('sqlserver_schedulers_active_workers_count', '活跃工作线程数',
+    display('counts', MSSQL_PALETTE.blue, '调度器上当前执行任务的活跃工作线程数。')
+  ),
+  rawMetric('sqlserver_schedulers_runnable_tasks_count', '可运行任务数',
+    display('counts', MSSQL_PALETTE.amber, '就绪等待 CPU 执行的任务数。')
+  ),
+  formulaMetric('sqlserver_waitstats_waiting_tasks_count', '等待任务发生率',
+    display('cps', MSSQL_PALETTE.rose, '每秒新进入等待的任务次数。'),
+    'rate(sqlserver_waitstats_waiting_tasks_count{__$labels__}[__$window__])'
+  ),
+  rateMetric('sqlserver_requests_cpu_time_ms_rate', '请求 CPU 时间速率',
+    display('msps', MSSQL_PALETTE.blue, '请求消耗 CPU 时间的速率（ms/s）。')
+  ),
+  rateMetric('sqlserver_requests_logical_reads_rate', '请求逻辑读速率', display('cps', MSSQL_PALETTE.cyan, '请求逻辑读操作速率。')),
+  rateMetric('sqlserver_requests_total_elapsed_time_ms_rate', '请求总耗时速率',
+    display('msps', MSSQL_PALETTE.indigo, '请求总执行时间速率（ms/s）。')
+  ),
+  rateMetric('sqlserver_requests_wait_time_ms_rate', '请求等待时间速率',
+    display('msps', MSSQL_PALETTE.orange, '请求等待资源时间速率（ms/s）。')
+  ),
+  formulaMetric('sqlserver_waitstats_resource_wait_ms', '资源等待速率',
+    display('msps', MSSQL_PALETTE.cyan, '等待外部资源的时间速率（ms/s）。'),
+    'rate(sqlserver_waitstats_resource_wait_ms{__$labels__}[__$window__])'
+  ),
+  rateMetric('sqlserver_waitstats_wait_time_ms_rate', '等待时间速率',
+    display('msps', MSSQL_PALETTE.indigo, 'SQL Server 各类等待类型累计等待时间速率（ms/s）。')
+  ),
+  rateMetric('sqlserver_waitstats_signal_wait_time_ms_rate', '信号等待速率',
+    display('msps', MSSQL_PALETTE.orange, '等待 CPU 调度器的时间速率（ms/s）。')
+  ),
+  formulaMetric('sqlserver_volume_space_available_space_bytes', '卷可用空间',
+    display('bytes', MSSQL_PALETTE.cyan, '存储卷的可用空间。'),
+    'sum by (instance_id) (sqlserver_volume_space_available_space_bytes{__$labels__})'
+  ),
+  formulaMetric('sqlserver_volume_space_total_space_bytes', '卷总空间',
+    display('bytes', MSSQL_PALETTE.neutral, '存储卷的总容量（多卷按实例求和）。'),
+    'sum by (instance_id) (sqlserver_volume_space_total_space_bytes{__$labels__})'
+  ),
+  formulaMetric('sqlserver_volume_space_used_space_bytes', '卷已用空间',
+    display('bytes', MSSQL_PALETTE.blue, '存储卷的已用空间（多卷按实例求和）。'),
+    'sum by (instance_id) (sqlserver_volume_space_used_space_bytes{__$labels__})'
+  ),
+  formulaMetric('sqlserver_volume_space_used_ratio', '卷空间使用率',
+    display('percent', MSSQL_PALETTE.blue, '实例各卷合计已用空间占总容量的比例。'),
+    '100 * sum by (instance_id) (sqlserver_volume_space_used_space_bytes{__$labels__}) / clamp_min(sum by (instance_id) (sqlserver_volume_space_total_space_bytes{__$labels__}), 1)'
+  )
 ]);
 
 export const MSSQL_DASHBOARD_CONFIG: SimpleDashboardConfig = {

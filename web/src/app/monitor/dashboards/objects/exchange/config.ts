@@ -1,4 +1,4 @@
-import { dashboardMetrics } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, palette } from '../common/metric-config';
 import { HTTP_PROBE_ENUM, windowsCounter } from '../common/windows-counter';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
@@ -107,38 +107,22 @@ const { metrics, series, card, chart } = dashboardMetrics([
     unit: 'counts',
     color: '#faad14',
   }),
-  {
-    name: 'exchange_owa_probe_result_code',
-    display_name: 'OWA 探测状态',
-    description: '本地 OWA HTTP 探测结果，0 表示成功。',
-    unit: 'none',
-    query: 'http_response_result_code{instance_type="exchange", endpoint="owa", __$labels__}',
-    color: '#27c274',
-  },
-  {
-    name: 'exchange_ews_probe_result_code',
-    display_name: 'EWS 探测状态',
-    description: '本地 EWS HTTP 探测结果，0 表示成功。',
-    unit: 'none',
-    query: 'http_response_result_code{instance_type="exchange", endpoint="ews", __$labels__}',
-    color: '#27c274',
-  },
-  {
-    name: 'exchange_owa_probe_response_time',
-    display_name: 'OWA 探测耗时',
-    description: 'OWA HTTP 探测响应时间（秒）。',
-    unit: 's',
-    query: 'http_response_response_time{instance_type="exchange", endpoint="owa", __$labels__}',
-    color: '#ff8a1f',
-  },
-  {
-    name: 'exchange_ews_probe_response_time',
-    display_name: 'EWS 探测耗时',
-    description: 'EWS HTTP 探测响应时间（秒）。',
-    unit: 's',
-    query: 'http_response_response_time{instance_type="exchange", endpoint="ews", __$labels__}',
-    color: '#8a5cff',
-  },
+  formulaMetric('exchange_owa_probe_result_code', 'OWA 探测状态',
+    display('none', palette.green, '本地 OWA HTTP 探测结果，0 表示成功。'),
+    'http_response_result_code{instance_type="exchange", endpoint="owa", __$labels__}'
+  ),
+  formulaMetric('exchange_ews_probe_result_code', 'EWS 探测状态',
+    display('none', palette.green, '本地 EWS HTTP 探测结果，0 表示成功。'),
+    'http_response_result_code{instance_type="exchange", endpoint="ews", __$labels__}'
+  ),
+  formulaMetric('exchange_owa_probe_response_time', 'OWA 探测耗时',
+    display('s', palette.orange, 'OWA HTTP 探测响应时间（秒）。'),
+    'http_response_response_time{instance_type="exchange", endpoint="owa", __$labels__}'
+  ),
+  formulaMetric('exchange_ews_probe_response_time', 'EWS 探测耗时',
+    display('s', palette.violet, 'EWS HTTP 探测响应时间（秒）。'),
+    'http_response_response_time{instance_type="exchange", endpoint="ews", __$labels__}'
+  ),
 ]);
 
 export const EXCHANGE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
