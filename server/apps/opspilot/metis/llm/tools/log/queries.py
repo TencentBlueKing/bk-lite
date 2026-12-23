@@ -46,6 +46,36 @@ def _resolve_log_time_range(
     return [start_s, end_s], None
 
 
+def _search_logs(config, query_data):
+    result = call_log_rpc("search_structured", config, query_data=query_data)
+    if not isinstance(result, dict) or not result.get("success"):
+        return result
+
+    # Large responses are offloaded. Keep the query bounds visible in the preview.
+    header: dict[str, Any] = {"success": result["success"]}
+    notes = []
+    rows = result.get("data")
+    if isinstance(rows, list):
+        limit = query_data["limit"]
+        reached = len(rows) >= limit
+        header["query_scope"] = {
+            "time_range": query_data["time_range"],
+            "limit": limit,
+            "returned": len(rows),
+            "limit_reached": reached,
+        }
+        if reached:
+            notes.append("返回行数已达上限，结果可能不完整。")
+    terms = query_data.get("keywords")
+    if terms is not None:
+        notes.append(SEARCH_NOTE if terms else "本次未按关键词过滤。")
+    if notes:
+        header["search_note"] = " ".join(notes)
+    if terms is not None:
+        header["searched_keywords"] = terms
+    return {**header, **result}
+
+
 @tool(description="列出当前用户可访问的日志分组，后续查询可按分组收窄。")
 def log_list_groups(
     config: RunnableConfig = None,
@@ -84,11 +114,7 @@ def log_search_structured(
         "limit": _log_search_limit(limit),
         "log_group_ids": log_group_ids or [],
     }
-    result = call_log_rpc("search_structured", config, query_data=query_data)
-    if isinstance(result, dict) and result.get("success"):
-        result["searched_keywords"] = terms
-        result["search_note"] = SEARCH_NOTE
-    return result
+    return _search_logs(config, query_data)
 
 
 @tool(
@@ -117,7 +143,7 @@ def log_search_raw(
         "limit": _log_search_limit(limit),
         "log_group_ids": log_group_ids or [],
     }
-    return call_log_rpc("search_structured", config, query_data=query_data)
+    return _search_logs(config, query_data)
 
 
 for _lookup in (log_list_groups, log_search_structured, log_search_raw):

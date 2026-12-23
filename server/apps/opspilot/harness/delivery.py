@@ -37,6 +37,7 @@ from apps.opspilot.services.skill_channel_tool_organization import OrganizationC
 from apps.opspilot.utils.execution_interrupt import InterruptWatch
 
 from .runner import run
+from .tools import LOAD, SEARCH
 from .types import RunEvent, RunRequest, RunResult, State
 
 SSE_KEEPALIVE_INTERVAL_SECONDS = 15.0
@@ -187,6 +188,19 @@ async def execute(request: RunRequest) -> RunResult:
     raise RuntimeError("智能体执行意外结束")
 
 
+def _step_receipt(data, step):
+    operation = {LOAD: "load", SEARCH: "search", "request_user_choice": "choice"}.get(data["name"], "tool")
+    receipt = {
+        "step_index": step,
+        "tool_call_id": data["id"],
+        "objective": data["name"],
+        "operation": "host" if data.get("host_replay") else operation,
+    }
+    if not data.get("host_replay") and data.get("model_call_index"):
+        receipt["model_call_index"] = data["model_call_index"]
+    return receipt
+
+
 @dataclass
 class _Presentation:
     request: RunRequest
@@ -251,7 +265,7 @@ class _Presentation:
             name, value = data["name"], data["value"]
             if name in {"host_tool_start", "host_tool_end"}:
                 # A previously confirmed job resumes in the host, before Pi starts.
-                yield from self.present(RunEvent("tool_start" if name == "host_tool_start" else "tool_end", value))
+                yield from self.present(RunEvent("tool_start" if name == "host_tool_start" else "tool_end", {**value, "host_replay": True}))
                 return
             if name == "assistant_text_retract":
                 yield from self._end_text(retract=True)
@@ -271,7 +285,7 @@ class _Presentation:
             yield CustomEvent(
                 type=EventType.CUSTOM,
                 name="planned_execution_step",
-                value={"phase": "start", "step_index": self.step, "objective": name, "tools": [name]},
+                value={"phase": "start", **_step_receipt(data, self.step), "tools": [name]},
             )
             yield ToolCallStartEvent(
                 type=EventType.TOOL_CALL_START, tool_call_id=data["id"], tool_call_name=name, raw_event={"step_index": self.step}
@@ -295,7 +309,7 @@ class _Presentation:
             yield CustomEvent(
                 type=EventType.CUSTOM,
                 name="planned_execution_step",
-                value={"phase": "end", "step_index": self.step, "objective": data["name"], "status": status},
+                value={"phase": "end", **_step_receipt(data, self.step), "status": status},
             )
         elif event.type == "done":
             final = strip_phantom_tool_calls(data["text"])

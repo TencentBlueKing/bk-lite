@@ -638,6 +638,12 @@ class BusinessCall:
         return replace(self, **changes)
 
 
+def _native_python(tool):
+    from apps.opspilot.metis.llm.tools.python.executor import python_execute_direct
+
+    return getattr(tool, "func", None) is python_execute_direct.func
+
+
 class ToolSession:
     """Own one authorized catalog, its credentials and its evidence for a single Pi run."""
 
@@ -663,12 +669,30 @@ class ToolSession:
         self._file_tools = set()
         self._draft_review = None
         self._invoked = set()
+        self._submitted_python: set[str] = set()
         self._latest_inventory = []
         self._failures = set()
         pending = self.config["configurable"].get("pending_question") or {}
         self.messages = deserialize_evidence(pending.get("evidence_messages")) + [HumanMessage(content=request.user_message)]
         self.evidence = [{"tool": item.name, "result": item.content} for item in self.messages if isinstance(item, ToolMessage)]
         self.runtime = SimpleNamespace(config=self.config)
+
+    @property
+    def retainable_tools(self) -> set[str]:
+        """Only vetted, argument-free builtins, never a remote tool with matching metadata."""
+        from apps.opspilot.metis.llm.tools.date.current_time import get_current_time
+        from apps.opspilot.metis.llm.tools.monitor.objects import monitor_list_objects
+
+        if self.business.replay or self.business.target_operation:
+            return set()
+        allowed = (get_current_time, monitor_list_objects)
+        return {
+            tool.name
+            for tool in allowed
+            if tool.func is not None
+            and getattr(self._handlers.get(tool.name), "func", None) is tool.func
+            and getattr(self._handlers[tool.name], "coroutine", None) is None
+        }
 
     async def __aenter__(self):
         self._loop = asyncio.get_running_loop()
@@ -736,8 +760,8 @@ class ToolSession:
 
     def _finish(self, messages):
         self.messages.extend(message for message in messages if isinstance(message, ToolMessage))
-        self.answer = next((msg for msg in reversed(messages) if isinstance(msg, AIMessage) and msg.text), None)
-        self.terminal = self.answer.text if self.answer else "已完成。"
+        self.answer = next((msg for msg in reversed(messages) if isinstance(msg, AIMessage) and msg.text.strip()), None)
+        self.terminal = self.answer.text if self.answer else "未收到有效答复，无法确认处理结果。"
 
     async def pause_budget(self):
         if not allows_user_questions(self.request.extra_config):
@@ -946,6 +970,11 @@ class ToolSession:
             except SkillExecutionError as exc:
                 return ToolMessage(content=str(exc), name=name, tool_call_id=call["id"], status="error")
             return ToolMessage(content=content, name=name, tool_call_id=call["id"])
+        if _native_python(current.tool) and isinstance(code := call["args"].get("code"), str):
+            if code in self._submitted_python:
+                self.terminal = "同一段 Python 已提交，本轮不再执行。请核对上一次结果。"
+                return ToolMessage(name=name, tool_call_id=call["id"], content=self.terminal, status="error")
+            self._submitted_python.add(code)
         return await current.tool.ainvoke({**call, "type": "tool_call"}, config=self.config)
 
     async def _run_tool(self, current):
@@ -1093,17 +1122,22 @@ class ToolSession:
             if await self.business._run_pending_k8s_repair_workflow(self.messages, self.config, output_messages=output):
                 self._finish(output)
         vault_denial = chat_vault_stop_in(text)
+        native_python = _native_python(self._handlers.get(name))
         failed = result.status == "error" or is_tool_result_failure(text) or bool(vault_denial)
+        if failed and native_python and result.status == "success" and not vault_denial:
+            # Successful scripts may print log summaries. Preserve JSON errors and terminal denials.
+            failed = text.lstrip().startswith("{") or is_terminal_tool_failure(text, result.status)
         if vault_denial:
             self.terminal = vault_denial
             return {"content": vault_denial, "error": True, "stop": True}
         if failed and self.terminal is None and (not self.business.replay or self._report):
+            child = result.status == "error" and native_python
             fingerprint = (name, json.dumps(args, ensure_ascii=False, sort_keys=True), text)
             if self._report and fingerprint in self._failures:
                 self.terminal = f"作业 #{self._report.task_id} 已返回，报告处理重复失败。回复「继续」可沿用这份回执。"
             elif fingerprint in self._failures:
                 self.terminal = "本轮没有提交作业，请核实目标和授权。" if self.target_operation else "相同工具调用重复失败，已停止执行。"
-            elif is_terminal_tool_failure(text, result.status):
+            elif is_terminal_tool_failure(text, result.status, child_process=child):
                 self.terminal = chat_vault_stop_sentence(self.request.locale) if name.endswith("_credential_stop") else "工具访问受阻，请检查权限或连接配置。"
             self._failures.add(fingerprint)
         localized = _localize_result(result, self.request.locale)

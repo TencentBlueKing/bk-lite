@@ -63,7 +63,13 @@ class Events:
                 self.streaming = False
             self.context.state = State.TOOL
             self.context.steps += 1
-            await self.queue.put(RunEvent("tool_start", {"id": frame["toolCallId"], "name": frame["toolName"], "args": frame["args"]}))
+            data = {
+                "id": frame["toolCallId"],
+                "name": frame["toolName"],
+                "args": frame["args"],
+                "model_call_index": getattr(self.context, "calls", None),
+            }
+            await self.queue.put(RunEvent("tool_start", data))
         elif kind in {"tool_execution_update", "tool_execution_end"}:
             data = {"id": frame["toolCallId"], "name": frame["toolName"]}
             if kind == "tool_execution_update":
@@ -71,6 +77,7 @@ class Events:
                 await self.queue.put(RunEvent("tool_update", data))
             else:
                 self.context.state = State.RUNNING
+                data["model_call_index"] = getattr(self.context, "calls", None)
                 data.update(content=_text(frame["result"]["content"]), is_error=frame.get("isError", False))
                 if artifact := self.artifacts.pop(data["id"], None):
                     data.update(content=json.dumps(artifact, ensure_ascii=False), artifact=artifact)

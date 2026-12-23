@@ -46,7 +46,8 @@ def test_offloaded_result_to_local_execution_tools():
         sandbox.close()
 
 
-def test_attachment_tool_publishes_sandbox_bytes(mocker):
+@pytest.mark.parametrize("type_args", [{"file_type": "pdf"}, {}], ids=["explicit", "inferred"])
+def test_attachment_tool_publishes_sandbox_bytes(mocker, type_args):
     import importlib
 
     module = importlib.import_module("apps.opspilot.metis.llm.tools.attachment.generate_attachment")
@@ -57,10 +58,11 @@ def test_attachment_tool_publishes_sandbox_bytes(mocker):
     create = mocker.patch.object(module, "create_workflow_attachment_asset", return_value=asset)
     mocker.patch.object(module, "build_signed_attachment_download_url", return_value="/download")
     result = module.generate_attachment_file.invoke(
-        {"filename": "report.pdf", "file_type": "pdf", "sandbox_path": "/workspace/report.pdf"},
+        {"filename": "report.pdf", "sandbox_path": "/workspace/report.pdf", **type_args},
         config={"configurable": {"execution_id": "run", "python_sandbox": sandbox}},
     )
     assert result["file_url"] == "/download"
+    assert create.call_args.kwargs["filename"] == "report.pdf"
     assert create.call_args.kwargs["content_bytes"] == b"%PDF-document"
     sandbox.read_workspace_file.assert_called_once_with("/workspace/report.pdf")
 
@@ -96,7 +98,16 @@ def test_attachment_tool_rejects_gif_text_content(mocker):
         )
 
 
-def test_attachment_tool_rejects_mismatched_sandbox_file(mocker):
+@pytest.mark.parametrize(
+    ("type_args", "path", "priors"),
+    [
+        ({"file_type": "pdf"}, "report.txt", []),
+        ({}, "report.txt", []),
+        ({"file_type": "txt"}, "report.pdf", []),
+        ({}, "report.pdf", ["report_v1.0.docx"]),
+    ],
+)
+def test_attachment_tool_rejects_mismatched_sandbox_file(mocker, type_args, path, priors):
     import importlib
 
     module = importlib.import_module("apps.opspilot.metis.llm.tools.attachment.generate_attachment")
@@ -104,13 +115,37 @@ def test_attachment_tool_rejects_mismatched_sandbox_file(mocker):
     mocker.patch.object(module, "build_workflow_attachment_id", return_value="a")
     with pytest.raises(ValueError, match="扩展名"):
         module.generate_attachment_file.invoke(
-            {"filename": "report.pdf", "file_type": "pdf", "sandbox_path": "/workspace/report.txt"},
-            config={"configurable": {"execution_id": "run", "python_sandbox": sandbox}},
+            {"filename": "report.pdf", "sandbox_path": f"/workspace/{path}", **type_args},
+            config={"configurable": {"execution_id": "run", "python_sandbox": sandbox, "prior_attachment_filenames": priors}},
         )
     sandbox.read_workspace_file.assert_not_called()
 
 
-def test_real_sandbox_to_attachment_preserves_binary(mocker):
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        ({"filename": "notes.txt", "content": "hello"}, "notes.md"),
+        ({"filename": "notes.txt", "content": "hello", "file_type": ""}, "notes.txt"),
+        ({"filename": "notes", "sandbox_path": "/workspace/source.md"}, "notes.md"),
+        ({"filename": "notes.CSV", "sandbox_path": "/workspace/source.csv"}, "notes.CSV"),
+    ],
+)
+def test_attachment_type_defaults(mocker, args, expected):
+    from apps.opspilot.metis.llm.tools.attachment import generate_attachment as module
+
+    sandbox = MagicMock()
+    sandbox.read_workspace_file.return_value = b"hello"
+    asset = SimpleNamespace(attachment_id="a", filename=expected, mime_type="text/plain", id=5)
+    mocker.patch.object(module, "build_workflow_attachment_id", return_value="a")
+    create = mocker.patch.object(module, "create_workflow_attachment_asset", return_value=asset)
+    mocker.patch.object(module, "build_signed_attachment_download_url", return_value="/download")
+    module.generate_attachment_file.invoke(args, config={"configurable": {"execution_id": "run", "python_sandbox": sandbox}})
+    assert create.call_args.kwargs["filename"] == expected
+    assert create.call_args.kwargs["content_bytes"] == b"hello"
+
+
+@pytest.mark.parametrize("type_args", [{"file_type": "pdf"}, {}], ids=["explicit", "inferred"])
+def test_real_sandbox_to_attachment_preserves_binary(mocker, type_args):
     import importlib
 
     module = importlib.import_module("apps.opspilot.metis.llm.tools.attachment.generate_attachment")
@@ -123,7 +158,7 @@ def test_real_sandbox_to_attachment_preserves_binary(mocker):
         create = mocker.patch.object(module, "create_workflow_attachment_asset", return_value=asset)
         mocker.patch.object(module, "build_signed_attachment_download_url", return_value="/download")
         result = module.generate_attachment_file.invoke(
-            {"filename": "report.pdf", "file_type": "pdf", "sandbox_path": sandbox.workspace + "/report.pdf"},
+            {"filename": "report.pdf", "sandbox_path": sandbox.workspace + "/report.pdf", **type_args},
             config={"configurable": {"execution_id": "run", "python_sandbox": sandbox}},
         )
         assert result["file_url"] == "/download"

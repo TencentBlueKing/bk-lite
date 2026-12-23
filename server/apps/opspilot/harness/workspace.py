@@ -118,7 +118,12 @@ class Workspace(SkillSandboxMixin):
     @classmethod
     async def for_request(cls, request, config):
         from apps.opspilot.metis.llm.tools.resident_builtins import collect_generated_attachment_filenames
-        from apps.opspilot.services.python_sandbox.attachments import ATTACHMENT_GRANT_KEY, ATTACHMENT_README, resolve_attachment_grant
+        from apps.opspilot.services.python_sandbox.attachments import (
+            ATTACHMENT_GRANT_KEY,
+            ATTACHMENT_README,
+            resolve_attachment_grant,
+            resolve_workspace_policy,
+        )
 
         context = config["configurable"]
         prior = [{"role": m.event.lower(), "content": m.message} for m in getattr(request, "chat_history", [])]
@@ -128,8 +133,10 @@ class Workspace(SkillSandboxMixin):
             attachment_run_token=uuid.uuid4().hex,
         )
         grant = (request.extra_config or {}).get(ATTACHMENT_GRANT_KEY)
-        attachments = await sync_to_async(resolve_attachment_grant)(grant) if grant else []
-        work = cls(PythonSandbox(attachments=attachments))
+        session_id = (request.extra_config or {}).get("skill_session_id")
+        profile = await sync_to_async(resolve_workspace_policy)(grant, session_id) if grant else {}
+        attachments = await sync_to_async(resolve_attachment_grant)(grant, local=bool(profile)) if grant else []
+        work = cls(PythonSandbox(attachments=attachments, **profile))
         context.update(python_sandbox=work.sandbox, sandbox_has_attachments=bool(attachments))
         work._config = config
         work._attachments = bool(attachments)

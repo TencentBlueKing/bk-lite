@@ -539,3 +539,283 @@ def test_confirmation_evidence_cannot_be_silently_evicted():
     context = Context(request, [{"tool": "job_mgmt_run_custom", "result": "output " * 500}])
     with pytest.raises(RunError, match="超出模型上下文窗口"):
         context.prepare({"messages": [{"role": "user", "content": request.user_message}]})
+
+
+@pytest.mark.asyncio
+async def test_registry_retains_only_explicitly_loaded_helpers_across_batches():
+    from apps.opspilot.harness.tools import ToolRegistry
+
+    session = Session()
+    session.retainable_tools = {"helper", "other", "absent"}
+    names = ["helper", "other", "sensitive", "next"]
+    session.tools = [{**Session.tools[0], "name": name} for name in names]
+    registry = ToolRegistry(session)
+    assert not registry.active.intersection(names)
+    await registry.call("load_tools", {"names": ["helper", "sensitive"]}, "first")
+    changed = await registry.call("load_tools", {"names": ["next"]}, "second")
+    assert set(changed["active"]) == {"search_tools", "load_tools", "helper", "next"}
+    assert "helper" in changed["content"]
+    assert (await registry.call("sensitive", {}, "denied"))["stop"]
+    assert (await registry.call("other", {}, "not-selected"))["stop"]
+    assert not session.calls
+    assert (await registry.call("helper", {}, "ok"))["content"] == "host result"
+    assert (await registry.call("helper", {}, "ok"))["stop"]
+    assert session.calls == [("helper", {}, "ok")]
+    assert (await ToolRegistry(session).call("helper", {}, "new"))["stop"]
+
+
+@pytest.mark.asyncio
+async def test_registry_replacement_does_not_keep_ordinary_or_replayed_tools():
+    from apps.opspilot.harness.tools import ToolRegistry
+
+    for evidence, helpers in (([], set()), (["resume"], {"lookup"})):
+        session = Session()
+        session.evidence = evidence
+        session.retainable_tools = helpers
+        session.tools = [*session.tools, {**Session.tools[0], "name": "other"}]
+        registry = ToolRegistry(session)
+        await registry.call("load_tools", {"names": ["lookup"]}, "one")
+        await registry.call("load_tools", {"names": ["other"]}, "two")
+        assert (await registry.call("lookup", {}, "stale"))["stop"]
+        assert not session.calls
+
+
+@pytest.mark.asyncio
+async def test_registry_retention_respects_capacity_and_invalid_input():
+    from apps.opspilot.harness.tools import ToolRegistry
+
+    session = Session()
+    names = [f"tool_{i}" for i in range(9)]
+    session.retainable_tools = {names[0]}
+    session.tools = [{**Session.tools[0], "name": name} for name in names]
+    registry = ToolRegistry(session)
+    await registry.call("load_tools", {"names": [names[0]]}, "one")
+    assert (await registry.call("load_tools", {"names": names}, "too-many"))["error"]
+    assert (await registry.call("load_tools", {"names": ["absent"]}, "unknown"))["error"]
+    assert registry.active.intersection(names) == {names[0]}
+    await registry.call("load_tools", {"names": names[1:]}, "full")
+    assert registry.active.intersection(names) == set(names[1:])
+    await registry.call("load_tools", {"names": [names[1]]}, "last")
+    assert registry.active.intersection(names) == {names[1]}
+    assert not session.calls
+
+
+def test_registry_retention_checks_builtin_identity_not_name_or_metadata():
+    from types import SimpleNamespace
+
+    from apps.opspilot.metis.llm.tools.date.current_time import get_current_time
+    from apps.opspilot.metis.llm.tools.monitor.objects import monitor_list_objects
+    from apps.opspilot.services.pi_tools import ToolSession
+
+    session = object.__new__(ToolSession)
+    session.business = SimpleNamespace(replay=None, target_operation=False)
+    session._handlers = {tool.name: tool for tool in (get_current_time, monitor_list_objects)}
+    assert session.retainable_tools == {get_current_time.name, monitor_list_objects.name}
+    session._handlers[get_current_time.name] = SimpleNamespace(func=lambda: None, metadata={"readOnlyHint": True})
+    assert session.retainable_tools == {monitor_list_objects.name}
+    session.business.target_operation = True
+    assert not session.retainable_tools
+    session.business.target_operation = False
+    session.business.replay = True
+    assert not session.retainable_tools
+
+
+@pytest.mark.asyncio
+async def test_registry_retained_helper_in_real_cli(endpoint):
+    url, calls, replies = endpoint
+    session = Session()
+    session.retainable_tools = {"lookup"}
+    session.tools = [*session.tools, {**Session.tools[0], "name": "calendar"}]
+    second = openai(None, "load_tools", names=["calendar"])
+    second["choices"][0]["message"]["tool_calls"][0]["id"] = "second"
+    replies.extend([openai(None, "load_tools", names=["lookup"]), second, openai(None, "lookup", word="today"), openai("完成")])
+    answer, _ = await drive(RunRequest(openai_api_base=url, user_message="查阅日程", model="bound-model"), session)
+    assert answer == "完成"
+    assert session.calls == [("lookup", {"word": "today"}, "call_lookup")]
+    assert {item["function"]["name"] for item in calls[2][2]["tools"]} == {"search_tools", "load_tools", "lookup", "calendar"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streamed", [False, True])
+async def test_choice_stops_stream_once_and_never_enters_approval(streamed):
+    from apps.opspilot.harness.types import State
+
+    context = RunContext(RunRequest(user_message="按哪个周期汇总？"))
+    queue = asyncio.Queue()
+    events = Events(context, queue)
+    if streamed:
+        await events.accept({"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "delta": "临时结论"}}, set())
+    await events.accept({"type": "tool_execution_start", "toolCallId": "period", "toolName": "request_user_choice", "args": {}}, set())
+    await events.custom("user_choice_request", {"choice_id": "period"})
+    issued = []
+    while not queue.empty():
+        event = queue.get_nowait()
+        issued.append(event.data["name"] if event.type == "custom" else event.type)
+    prefix = ["text", "assistant_text_retract"] if streamed else []
+    assert issued == [*prefix, "tool_start", "user_choice_request"]
+    assert events.waiting and not events.streaming
+    assert context.state != State.APPROVAL
+
+
+@pytest.mark.asyncio
+async def test_choice_response_never_authorizes_another_tool():
+    from unittest.mock import AsyncMock, patch
+
+    from langchain_core.tools import tool
+
+    from apps.opspilot.services.pi_tools import ToolSession
+
+    calls = []
+
+    @tool
+    def save_report(title: str):
+        """Record a local test label."""
+        calls.append(title)
+        return "已处理"
+
+    request = RunRequest(
+        thread_id="choice-test",
+        extra_config={"execution_id": "e", "node_id": "n", "selected_choice": True, "pending_question": {"kind": "user_choice"}},
+        approval_config={"enabled": True},
+    )
+    emit = AsyncMock()
+    session = ToolSession(request, emit)
+    session.business.tools = [save_report]
+    with patch("apps.opspilot.services.pi_tools.wait_for_approval", return_value={"decision": "reject"}) as wait:
+        async with session:
+            result = await session.call("save_report", {"title": "月报"}, "save")
+            assert result["stop"] and session.rejected
+            assert not calls
+            wait.assert_awaited_once()
+            event, payload = emit.await_args.args
+            assert event == "approval_request"
+            assert wait.await_args.kwargs["tool_call_id"] == payload["tool_call_id"] == "save"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["switch", "duplicate", "history", "terminal", "earlier", "never_loaded"])
+async def test_unverified_tool_replacement_must_stop_without_dispatch(mode):
+    from apps.opspilot.harness.tools import ToolRegistry
+
+    session = Session()
+    session.tools = [*session.tools, {**Session.tools[0], "name": "other"}]
+    if mode == "history":
+        session.evidence = ["prior"]
+    registry = ToolRegistry(session)
+    if mode != "never_loaded":
+        await registry.call("load_tools", {"names": ["lookup"]}, "select")
+    if mode == "earlier":
+        await registry.call("lookup", {"word": "old"}, "old")
+    await registry.call("load_tools", {"names": ["other"]}, "switch")
+    if mode == "terminal":
+        session.terminal = "done"
+    result = await registry.call("lookup", {"word": "new"}, "switch" if mode == "duplicate" else "stale")
+    assert result["stop"] and result["error"]
+    assert "lookup" not in registry.active
+    assert session.calls == ([("lookup", {"word": "old"}, "old")] if mode == "earlier" else [])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("name", "operation", "failed"),
+    [
+        ("search_tools", "search", False),
+        ("load_tools", "load", False),
+        ("load_tools", "load", True),
+        ("inventory", "tool", True),
+        ("inventory", "tool", False),
+        ("request_user_choice", "choice", False),
+    ],
+)
+async def test_pi_step_receipt_binds_call_and_operation(name, operation, failed):
+    from apps.opspilot.harness.delivery import _Presentation
+    from apps.opspilot.metis.llm.common.token_usage import TokenUsageAccumulator
+
+    request = RunRequest(user_message="核实")
+    context = RunContext(request, calls=3)
+    queue = asyncio.Queue()
+    events = Events(context, queue)
+    call = {"toolCallId": "opaque-id", "toolName": name}
+    await events.accept({"type": "tool_execution_start", **call, "args": {"password": "secret-sentinel"}}, set())
+    await events.accept(
+        {"type": "tool_execution_end", **call, "result": {"content": [{"type": "text", "text": "receipt"}]}, "isError": failed}, set()
+    )
+    presenter = _Presentation(request, TokenUsageAccumulator(), "thread", "run")
+    frames = [frame for _ in range(2) for frame in presenter.present(queue.get_nowait())]
+    steps = [frame.value for frame in frames if getattr(frame, "name", "") == "planned_execution_step"]
+    assert [s["phase"] for s in steps] == ["start", "end"]
+    assert all(s["operation"] == operation and s["tool_call_id"] == "opaque-id" and s["model_call_index"] == 3 for s in steps)
+    assert all(s["step_index"] == 1 and s["objective"] == name for s in steps)
+    assert steps[-1]["status"] == ("failed" if failed else "done")
+    assert "secret-sentinel" not in str(frames) and "receipt" not in str(steps)
+
+
+def test_pi_step_receipt_host_replay_has_no_model_turn():
+    from apps.opspilot.harness.delivery import _Presentation
+    from apps.opspilot.harness.types import RunEvent
+    from apps.opspilot.metis.llm.common.token_usage import TokenUsageAccumulator
+
+    presenter = _Presentation(RunRequest(), TokenUsageAccumulator(), "thread", "run")
+    call = {"id": "prior", "name": "inventory"}
+    events = [
+        RunEvent("custom", {"name": "host_tool_start", "value": {**call, "args": {}}}),
+        RunEvent("custom", {"name": "host_tool_end", "value": {**call, "content": "ok", "is_error": False}}),
+    ]
+    steps = [frame.value for event in events for frame in presenter.present(event) if getattr(frame, "name", "") == "planned_execution_step"]
+    assert len(steps) == 2
+    assert all(s["operation"] == "host" and s["tool_call_id"] == "prior" and "model_call_index" not in s for s in steps)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("together", [True, False])
+async def test_pi_step_receipt_real_cli_matches_provider_turns(endpoint, together):
+    from apps.opspilot.harness.delivery import _Presentation
+    from apps.opspilot.metis.llm.common.token_usage import TokenUsageAccumulator
+
+    url, requests, replies = endpoint
+    session = Session()
+    first = openai(None, "lookup", word="alpha")
+    second = openai(None, "lookup", word="beta")
+    second["choices"][0]["message"]["tool_calls"][0]["id"] = "second"
+    if together:
+        first["choices"][0]["message"]["tool_calls"].extend(second["choices"][0]["message"]["tool_calls"])
+    replies.extend([openai(None, "load_tools", names=["lookup"]), first])
+    if not together:
+        replies.append(second)
+    replies.append(openai("核验结束"))
+    request = RunRequest(openai_api_base=url, user_message="两次查询", model="bound-model")
+    answer, events = await drive(request, session)
+    assert answer == "核验结束"
+    assert session.calls == [("lookup", {"word": "alpha"}, "call_lookup"), ("lookup", {"word": "beta"}, "second")]
+    assert len(requests) == (3 if together else 4)
+    messages = requests[-1][2]["messages"]
+    batches = [[tool["id"] for tool in m["tool_calls"]] for m in messages if m.get("tool_calls")]
+    assert batches == [["call_load_tools"], ["call_lookup", "second"]] if together else batches == [["call_load_tools"], ["call_lookup"], ["second"]]
+    assert [m["tool_call_id"] for m in messages if m["role"] == "tool"] == ["call_load_tools", "call_lookup", "second"]
+    presenter = _Presentation(request, TokenUsageAccumulator(), "thread", "run")
+    steps = [frame.value for event in events for frame in presenter.present(event) if getattr(frame, "name", "") == "planned_execution_step"]
+    assert len(steps) == 6
+    for side in (steps[::2], steps[1::2]):
+        assert [s["step_index"] for s in side] == [1, 2, 3]
+        assert [s["tool_call_id"] for s in side] == ["call_load_tools", "call_lookup", "second"]
+        assert [s["model_call_index"] for s in side] == [1, 2, 2 if together else 3]
+        assert [s["operation"] for s in side] == ["load", "tool", "tool"]
+
+
+@pytest.mark.asyncio
+async def test_pi_step_receipt_never_guesses_missing_turn():
+    from types import SimpleNamespace
+
+    from apps.opspilot.harness.delivery import _Presentation
+    from apps.opspilot.metis.llm.common.token_usage import TokenUsageAccumulator
+
+    queue = asyncio.Queue()
+    events = Events(SimpleNamespace(steps=0), queue)
+    call = {"toolCallId": "x", "toolName": "lookup"}
+    await events.accept({"type": "tool_execution_start", **call, "args": {}}, set())
+    await events.accept({"type": "tool_execution_end", **call, "result": {"content": []}}, set())
+    presenter = _Presentation(RunRequest(), TokenUsageAccumulator(), "thread", "run")
+    frames = [frame for _ in range(2) for frame in presenter.present(queue.get_nowait())]
+    steps = [frame.value for frame in frames if getattr(frame, "name", "") == "planned_execution_step"]
+    assert len(steps) == 2
+    assert all(s["operation"] == "tool" and "model_call_index" not in s for s in steps)

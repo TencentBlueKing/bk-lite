@@ -899,8 +899,14 @@ class RepairReportTools:
             parsed_repair = json.loads(repair_result) if isinstance(repair_result, str) else repair_result
         except (json.JSONDecodeError, TypeError):
             parsed_repair = None
-        if isinstance(parsed_repair, dict) and parsed_repair.get("items") and parsed_repair.get("_report_emitted_capability") != "repair_diff_report":
-            await self._aemit_report_event("repair_diff_report", parsed_repair, config=config)
+        emitted = False
+        if isinstance(parsed_repair, dict) and parsed_repair.get("items"):
+            emitted = parsed_repair.get("_report_emitted_capability") == "repair_diff_report"
+            if not emitted:
+                emitted = bool(await self._aemit_report_event("repair_diff_report", parsed_repair, config=config))
+        if output_messages is not None:
+            status = "已生成修复对比报告，未执行修复。" if emitted else "无法确认修复对比报告已生成，未执行修复。"
+            output_messages.append(AIMessage(content=status))
 
     async def _run_pending_k8s_repair_workflow(
         self,

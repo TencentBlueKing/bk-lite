@@ -5,6 +5,7 @@ from .types import RunError
 
 SEARCH = "search_tools"
 LOAD = "load_tools"
+MAX_LOADED_TOOLS = 8
 DISCOVERY = [
     {
         "name": SEARCH,
@@ -18,7 +19,7 @@ DISCOVERY = [
         "description": "按名称启用本次任务所需的业务工具，下一轮即可直接调用。每次替换之前按需启用的工具。",
         "parameters": {
             "type": "object",
-            "properties": {"names": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 8}},
+            "properties": {"names": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": MAX_LOADED_TOOLS}},
             "required": ["names"],
         },
     },
@@ -32,8 +33,14 @@ class ToolRegistry:
         self.catalog = {t["name"]: t for t in self.specs if not t["active"]}
         if any(t["name"] in (SEARCH, LOAD) for t in self.specs) or len({t["name"] for t in self.specs}) != len(self.specs):
             raise RunError("智能体工具名称冲突")
+        self.retainable = set()
         if self.catalog:
-            self.specs.extend(DISCOVERY)
+            if not getattr(session, "evidence", ()):
+                self.retainable = set(getattr(session, "retainable_tools", ())) & self.catalog.keys()
+            search, load = DISCOVERY
+            if self.retainable:
+                load = {**load, "description": "按名称启用本次任务的工具，替换上批选择。名额允许时保留已加载的无参数基础查询，实际列表以回执为准。"}
+            self.specs.extend([search, load])
         self.resident = {t["name"] for t in self.specs if t["active"]}
         self.active = set(self.resident)
         self.seen = set()
@@ -56,6 +63,8 @@ class ToolRegistry:
         if name == SEARCH:
             return self._search(args)
         if name == LOAD:
+            if len(args["names"]) > MAX_LOADED_TOOLS:
+                return {"content": f"单次最多启用 {MAX_LOADED_TOOLS} 个工具。", "error": True}
             names = set(args["names"])
             if not names or not names <= self.catalog.keys():
                 missing = frozenset(names - self.catalog.keys())
@@ -63,6 +72,9 @@ class ToolRegistry:
                     return {"content": "所选工具不可用，已停止重复加载。", "error": True, "stop": True}
                 self.unavailable.add(missing)
                 return {"content": "请先搜索可用工具并核对名称", "error": True}
+            remaining = MAX_LOADED_TOOLS - len(names)
+            retained = sorted((self.active & self.retainable) - names)[:remaining]
+            names.update(retained)
             self.active = self.resident | names
             return {"content": "已启用 " + ", ".join(sorted(names)), "active": sorted(self.active)}
         result = await self.session.call(name, args, call_id)

@@ -159,9 +159,9 @@ def _tool_failure_text(content: Any) -> str:
     return str(content)
 
 
-def classify_tool_failure_kind(content: Any, status: str = "") -> str:
+def classify_tool_failure_kind(content: Any, status: str = "", *, child_process: bool = False) -> str:
     """把工具/技能脚本失败分成凭据/权限/配置/其它，供外层决定是否停止调用。"""
-    if is_control_guidance(content):
+    if not child_process and is_control_guidance(content):
         return TOOL_FAILURE_OTHER
     # 这句现有中止文案不匹配配置正则。先认它，避免落成其它类型后继续执行。
     if chat_vault_stop_in(_tool_failure_text(content)):
@@ -180,21 +180,21 @@ def classify_tool_failure_kind(content: Any, status: str = "") -> str:
     if _AUTHZ_FAILURE_RE.search(text):
         return TOOL_FAILURE_AUTHZ
     # 应用 previous 日志常带 Traceback；只有工具硬失败才算实现异常。
-    if _INTERNAL_FAILURE_RE.search(text) and is_tool_result_failure(content, status):
+    if not child_process and _INTERNAL_FAILURE_RE.search(text) and is_tool_result_failure(content, status):
         return TOOL_FAILURE_INTERNAL
     if _CONFIG_FAILURE_RE.search(text):
         return TOOL_FAILURE_CONFIG
     return TOOL_FAILURE_OTHER
 
 
-def is_terminal_tool_failure(content: Any, status: str = "") -> bool:
+def is_terminal_tool_failure(content: Any, status: str = "", *, child_process: bool = False) -> bool:
     """凭据、权限、连接配置或实现异常无法通过重复调用修正，应直接收口告诉用户。
 
     技能脚本失败常带 [OPSPILOT_SKILL_RESULT]，仍按同一套分型；扫包/成功/改命令提示除外。
     """
-    if is_control_guidance(content):
+    if not child_process and is_control_guidance(content):
         return False
-    return classify_tool_failure_kind(content, status) in {
+    return classify_tool_failure_kind(content, status, child_process=child_process) in {
         TOOL_FAILURE_AUTHN,
         TOOL_FAILURE_AUTHZ,
         TOOL_FAILURE_CONFIG,

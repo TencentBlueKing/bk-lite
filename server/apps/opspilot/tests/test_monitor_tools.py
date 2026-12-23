@@ -1012,6 +1012,36 @@ def test_monitor_list_object_metrics_filters_cpu_and_forbids_guessing(mocker):
     assert "目录里没有的指标名" in hint
 
 
+@pytest.mark.parametrize(("locale", "keyword"), [("zh-Hans", "吞吐量"), ("en", "throughput")])
+def test_metric_catalog_uses_conversation_locale_before_keyword_matching(mocker, locale, keyword):
+    from types import SimpleNamespace
+
+    from apps.opspilot.metis.llm.tools.monitor import utils
+    from apps.opspilot.metis.llm.tools.monitor.metrics import monitor_list_object_metrics
+
+    def catalog(*, user_info, monitor_obj_id):
+        label = "磁盘吞吐量" if user_info.get("locale", "en") == "zh-Hans" else "Disk throughput"
+        return {"result": True, "data": [{"name": "disk_bytes", "display_name": label}]}
+
+    rpc = mocker.patch.object(utils, "MonitorOperationAnaRpc").return_value
+    rpc.monitor_metrics.side_effect = catalog
+    request = SimpleNamespace(locale=locale, user_message=f"查询 {keyword}")
+    result = monitor_list_object_metrics.invoke(
+        {"monitor_obj_id": "disk", "keyword": keyword},
+        config=_runtime_config(graph_request=request),
+    )
+
+    assert [item["name"] for item in result["data"]] == ["disk_bytes"]
+    assert "choices" not in result
+    assert rpc.monitor_metrics.call_args.kwargs["user_info"] == {
+        "user": "alice",
+        "domain": "tenant-a.com",
+        "team": 12,
+        "include_children": True,
+        "locale": locale,
+    }
+
+
 def test_monitor_list_object_metrics_keyword_miss_asks_user_instead_of_retrying(mocker):
     from apps.opspilot.metis.llm.tools.monitor import utils
     from apps.opspilot.metis.llm.tools.monitor.metrics import monitor_list_object_metrics
