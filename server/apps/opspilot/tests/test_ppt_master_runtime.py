@@ -12,8 +12,6 @@ import pytest
 
 from apps.base.models import User
 from apps.opspilot.enum import SkillChannelChoices
-from apps.opspilot.metis.llm.agent.tool_execution_planner import GENERATE_ATTACHMENT_FILE_TOOL_NAME, USE_SKILLS_TOOL_NAME, ToolExecutionPlanner
-from apps.opspilot.metis.llm.chain.deepagent_assembly import DeepAgentAssemblyMixin
 from apps.opspilot.metis.llm.chain.skill_sandbox import SkillSandboxMixin
 from apps.opspilot.models import LLMSkill, SkillChannel, SkillConversation, SkillPackage
 from apps.opspilot.services.ppt_master_runtime import (
@@ -56,30 +54,12 @@ class _FakeBackend:
             self.writes[path] = content
 
 
-class _Tool:
-    def __init__(self, name):
-        self.name = name
-        self.description = name
-
-
 def _mini_ppt_package(tmp_path: Path) -> Path:
     root = tmp_path / "ppt-master"
     root.mkdir()
     (root / "SKILL.md").write_text(
-        "\n".join(
-            [
-                "---",
-                "name: ppt-master",
-                "description: Demo ppt package",
-                "metadata:",
-                '  version: "6.7.2"',
-                '  copyright: "Copyright (c) 2025-2026 Hugo He"',
-                "---",
-                "",
-                "# PPT Master Skill",
-                "",
-            ]
-        ),
+        "---\nname: ppt-master\ndescription: Demo ppt package\nmetadata:\n"
+        '  version: "6.7.2"\n  copyright: "Copyright (c) 2025-2026 Hugo He"\n---\n\n# PPT Master Skill\n',
         encoding="utf-8",
     )
     return root
@@ -186,62 +166,6 @@ def test_publish_registers_new_versioned_attachment(tmp_path, monkeypatch):
     assert len(created) == 2
 
 
-def test_matched_plan_drops_text_pptx_tool():
-    planner = ToolExecutionPlanner(llm=None)
-    tools = [_Tool(USE_SKILLS_TOOL_NAME), _Tool(GENERATE_ATTACHMENT_FILE_TOOL_NAME)]
-    payload = {
-        "goal": "做一份 PPT",
-        "steps": [{"objective": "生成幻灯片", "tools": [USE_SKILLS_TOOL_NAME, GENERATE_ATTACHMENT_FILE_TOOL_NAME]}],
-    }
-    plan = planner._normalize(
-        payload,
-        tools,
-        [{"package_id": "ppt-master"}],
-        user_message="生成一个pptx文件",
-        ppt_master_packages=[{"package_id": "ppt-master"}],
-    )
-    names = [name for step in plan.steps for name in step.tools]
-    assert GENERATE_ATTACHMENT_FILE_TOOL_NAME not in names
-    assert USE_SKILLS_TOOL_NAME in names
-
-    outline_only = planner._normalize(
-        {"goal": "做一份 PPT", "steps": [{"objective": "生成幻灯片", "tools": [GENERATE_ATTACHMENT_FILE_TOOL_NAME]}]},
-        tools,
-        [{"package_id": "ppt-master"}],
-        user_message="帮我写个广州美食介绍的ppt",
-        ppt_master_packages=[{"package_id": "ppt-master"}],
-    )
-    outline_names = [name for step in outline_only.steps for name in step.tools]
-    assert outline_names == [USE_SKILLS_TOOL_NAME]
-
-    injected = planner._normalize(
-        {"goal": "写文件", "steps": [{"objective": "写正文", "tools": [USE_SKILLS_TOOL_NAME]}]},
-        tools,
-        [{"package_id": "ppt-master"}],
-        user_message="生成一个pptx文件",
-        ppt_master_packages=[],
-    )
-    injected_names = [name for step in injected.steps for name in step.tools]
-    assert GENERATE_ATTACHMENT_FILE_TOOL_NAME in injected_names
-
-    collapsed = planner._normalize(
-        {
-            "goal": "做一份 PPT",
-            "steps": [
-                {"objective": "读取技能说明", "tools": [USE_SKILLS_TOOL_NAME]},
-                {"objective": "组织内容结构", "tools": [USE_SKILLS_TOOL_NAME]},
-            ],
-        },
-        tools,
-        [{"package_id": "ppt-master"}],
-        user_message="帮我写个广州美食介绍的ppt",
-        ppt_master_packages=[{"package_id": "ppt-master"}],
-    )
-    assert len(collapsed.steps) == 1
-    assert collapsed.steps[0].tools == [USE_SKILLS_TOOL_NAME]
-    assert "导出" in collapsed.steps[0].objective
-
-
 def test_settle_ppt_export_runs_quick_generate(tmp_path, monkeypatch):
     svg_dir = tmp_path / "projects" / "food" / "svg_output"
     svg_dir.mkdir(parents=True)
@@ -289,10 +213,7 @@ def test_studio_thread_gets_a_writable_workspace(tmp_path, monkeypatch):
 
 
 def test_execution_guidance_blocks_pdf_and_unsupported_routes():
-    text = DeepAgentAssemblyMixin._skill_only_step_guidance(
-        [{"package_id": "ppt-master"}],
-        ppt_workspace="D:/ppt-workspaces/sess",
-    )
+    text = execution_guidance("D:/ppt-workspaces/sess")
     assert "source_to_md.py" in text
     assert "pdf_to_md.py" in text
     assert "不要 pip install" in text
@@ -307,12 +228,6 @@ def test_execution_guidance_blocks_pdf_and_unsupported_routes():
     assert "attribution_guard.py" in text
     assert "svg_to_pptx.py" in text
     assert "/ppt-workspace" in text
-    mixed = DeepAgentAssemblyMixin._skill_only_step_guidance(
-        [{"package_id": "ppt-master"}, {"package_id": "slack-gif"}],
-        ppt_workspace="",
-    )
-    assert "文件只写这个目录" not in mixed
-    assert "/skills/slack-gif/scripts/" in mixed
     virtual = execution_guidance("/ppt-workspace")
     assert "目录名时间戳是 ppt-workspace" not in virtual
     assert "read_file /skills/ppt-master/SKILL.md" in text
@@ -471,7 +386,10 @@ def test_ppt_master_requirements_are_not_pip_installed(tmp_path, monkeypatch):
         return subprocess.CompletedProcess(args, 0, "", "")
 
     monkeypatch.setattr(subprocess, "run", _run)
-    SkillSandboxMixin._ensure_skill_deps(
+    from apps.opspilot.services.python_sandbox.skill_backend import LocalSkillBackend
+
+    backend = LocalSkillBackend(SimpleNamespace(workspace=str(tmp_path)))
+    backend.set_packages(
         [
             {
                 "package_id": "ppt-master",
@@ -481,6 +399,7 @@ def test_ppt_master_requirements_are_not_pip_installed(tmp_path, monkeypatch):
             }
         ]
     )
+    backend._install_dependencies("ppt-master")
     assert calls == []
 
 
@@ -516,8 +435,6 @@ def test_delete_skill_session_removes_workspace(tmp_path, monkeypatch):
 async def test_ppt_download_registration_leaves_the_async_loop(monkeypatch):
     import asyncio
 
-    from apps.opspilot.metis.llm.chain.skill_sandbox import SkillSandboxMixin
-
     request = SimpleNamespace()
     seen = {}
 
@@ -543,8 +460,7 @@ async def test_ppt_download_registration_leaves_the_async_loop(monkeypatch):
         events.append((name, event))
 
     monkeypatch.setattr("apps.opspilot.metis.llm.chain.skill_sandbox.publish_latest_export", fake_publish)
-    monkeypatch.setattr("apps.opspilot.metis.llm.chain.skill_sandbox.adispatch_custom_event", fake_dispatch)
-    await SkillSandboxMixin._publish_ppt_master_export(request, [], config={"configurable": {}})
+    await SkillSandboxMixin._publish_ppt_master_export(request, [], config={"configurable": {"pi_emit": fake_dispatch}})
     assert seen["in_running_loop"] is False
     assert events[0][0] == "report_file_download"
     assert events[0][1]["filename"] == "food_v1.0.pptx"

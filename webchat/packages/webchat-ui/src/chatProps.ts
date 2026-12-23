@@ -1,10 +1,16 @@
 import type { AnswerFeedbackDetail, AnswerFeedback, ChatState, Message, WebChatConfig, LlmContextUsage, Locale } from '@webchat/core';
+import type { StoredChatAttachment } from './chatAttachments';
 import type { SessionAttachmentFile } from './sessionFiles';
 
 export interface CompletedToolResult {
   toolCallId: string;
   toolCallName: string;
   content: string;
+}
+
+export interface ForkDraft {
+  text: string;
+  attachments?: StoredChatAttachment[];
 }
 
 export interface ChatProps extends WebChatConfig {
@@ -24,6 +30,7 @@ export interface ChatProps extends WebChatConfig {
   showFullscreenButton?: boolean;
   showClearButton?: boolean;
   conversationHistoryEnabled?: boolean;
+  guide?: string;
   /** 平台渠道所属智能体启用了作业管理时，输入框显示分发文件。 */
   jobMgmtEnabled?: boolean;
   initialContextUsage?: LlmContextUsage | null;
@@ -36,6 +43,9 @@ export interface ChatProps extends WebChatConfig {
   wideLayout?: boolean;
   fullscreen?: boolean;
   onFullscreenChange?: (open: boolean) => void;
+  runChannelId?: string;
+  initialDraft?: ForkDraft;
+  onForkSession?: (id: string, draft?: ForkDraft) => void;
   onStreamingStop?: () => void;
   kickoffMessage?: string;
   onKickoffConsumed?: () => void;

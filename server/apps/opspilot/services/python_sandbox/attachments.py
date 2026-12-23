@@ -1,7 +1,10 @@
 """Server-issued attachment capabilities; only scoped object URLs are handed to task processes."""
 from __future__ import annotations
 
+import hashlib
+import json
 from datetime import timedelta
+from pathlib import Path
 
 from django.core import signing
 
@@ -11,6 +14,85 @@ from apps.opspilot.services.workflow_attachment_service import _ATTACHMENT_DOWNL
 ATTACHMENT_GRANT_KEY = "sandbox_attachment_grant"
 _GRANT_SALT = "opspilot.sandbox.attachments"
 _MAX_FILES = 100
+
+
+_POLICIES = Path("/etc/opspilot/workspaces")
+
+
+def _check_system_path(path):
+    from .execution_root import _trusted
+
+    for parent in (*path.parents, path):
+        _trusted(parent)
+
+
+def _channel_policy(conversation):
+    channel = getattr(conversation, "channel_id", None)
+    if type(channel) is not int or channel <= 0:
+        return None
+    path = _POLICIES / str(channel)
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return None
+    _check_system_path(path)
+    return {"channel": channel, "session": conversation.session_id}
+
+
+def resolve_workspace_policy(token, session_id):
+    """Apply only the channel policy selected when issuing a server capability."""
+    if not token:
+        return {}
+    grant = signing.loads(token, salt=_GRANT_SALT, max_age=3600)
+    policy = grant.get("workspace")
+    if not policy:
+        return {}
+    from apps.opspilot.models import SkillConversation
+
+    channel = policy["channel"]
+    owner = grant["owner"]
+    team = grant["team"]
+    if (
+        not session_id
+        or session_id != policy["session"]
+        or not owner
+        or not SkillConversation.objects.filter(
+            pk=grant["conversation"],
+            channel_id=channel,
+            session_id=session_id,
+            external_user_id=owner,
+        ).exists()
+    ):
+        raise PermissionError("工作区授权与当前会话不符")
+    base = _POLICIES / str(channel)
+    _check_system_path(base)
+    profile = {"execution_root": str(base / "runtime")}
+    if not team:
+        return profile
+    binding = hashlib.sha256(json.dumps([owner, team, session_id], separators=(",", ":")).encode()).hexdigest()
+    path = base / (binding + ".json")
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return profile
+    _check_system_path(path)
+    export = json.loads(path.read_text())
+    profile["authorized_export"] = (Path(export["directory"]), export["files"])
+    return profile
+
+
+def local_attachment(asset, *, kind, remaining):
+    limit = min(remaining, 20 * 1024 * 1024)
+    with asset.file.open("rb") as stream:
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("附件超过隔离工作区读取上限")
+    return {
+        "id": f"{kind}-{asset.pk}",
+        "name": asset.original_name if kind == "upload" else asset.filename,
+        "size": len(data),
+        "data": data,
+    }
 
 
 def issue_attachment_grant(*, owner_key, team_id, conversation=None, attachments=()):
@@ -42,6 +124,7 @@ def issue_attachment_grant(*, owner_key, team_id, conversation=None, attachments
     return signing.dumps(
         {
             "uploads": uploaded_ids,
+            "workspace": _channel_policy(conversation),
             "generated": generated,
             "owner": owner_key,
             "team": str(team_id),
@@ -88,7 +171,7 @@ def attachment_descriptor(asset, *, kind):
     }
 
 
-def resolve_attachment_grant(token):
+def resolve_attachment_grant(token, *, local=False):
     if not token:
         return []
     payload = signing.loads(token, salt=_GRANT_SALT, max_age=3600)
@@ -101,16 +184,26 @@ def resolve_attachment_grant(token):
     )
     if payload["conversation"] is not None:
         uploads = uploads.filter(conversation_id=payload["conversation"])
-    entries = [attachment_descriptor(item, kind="upload") for item in uploads]
+    remaining = 64 * 1024 * 1024
+
+    def describe(item, kind):
+        nonlocal remaining
+        if not local:
+            return attachment_descriptor(item, kind=kind)
+        entry = local_attachment(item, kind=kind, remaining=remaining)
+        remaining -= entry["size"]
+        return entry
+
+    entries = [describe(item, "upload") for item in uploads]
     generated = payload["generated"]
     for asset in WorkflowAttachmentAsset.objects.filter(pk__in=generated):
         if asset.execution_id == generated[str(asset.pk)]:
-            entries.append(attachment_descriptor(asset, kind="generated"))
+            entries.append(describe(asset, "generated"))
     return entries
 
 
-ATTACHMENT_README = """当前会话授权附件清单：/attachments/index.json（名称、ID、大小、只读下载地址）。
-不必把清单中的下载地址输出给用户。按需读取文件：
+ATTACHMENT_README = """当前会话授权附件清单：/attachments/index.json（名称、ID、大小）。
+按需读取文件，不要向用户展示临时下载地址。
 python attachments/read.py <附件ID>
 命令返回已下载文件路径；用 Python 或技能 execute 读取、修改，另存到当前任务目录。
 文件工具使用 /attachments/ 下的虚拟路径。
@@ -119,13 +212,19 @@ python attachments/read.py <附件ID>
 """
 
 # Runs as a local child process; the reader only selects from the issued manifest.
-ATTACHMENT_READER = """import json, pathlib, sys, urllib.request
+ATTACHMENT_READER = """import json, pathlib, sys
 try:
     root = pathlib.Path(__file__).resolve().parent
     entries = json.loads((root / 'index.json').read_text(encoding='utf-8'))
     entry = next(item for item in entries if item['id'] == sys.argv[1])
     target = (root / 'downloads') / entry['id'] / pathlib.PurePosixPath(entry['name'].replace('\\\\', '/')).name
     target.parent.mkdir(parents=True, exist_ok=True)
+    if 'url' not in entry:
+        if not target.is_file():
+            raise ValueError('missing local attachment')
+        print(str(target))
+        sys.exit(0)
+    import urllib.request
     with urllib.request.urlopen(entry['url'], timeout=60) as source:
         data = source.read(20 * 1024 * 1024 + 1)
     if len(data) > 20 * 1024 * 1024:

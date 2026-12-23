@@ -125,6 +125,9 @@ def call_monitor_rpc(
 ):
     try:
         user_info = resolve_monitor_user_info(config)
+        request = configurable_from_config(config).get("graph_request")
+        if locale := getattr(request, "locale", None):
+            user_info["locale"] = locale
         rpc = MonitorOperationAnaRpc()
         method = getattr(rpc, method_name)
         result = method(user_info=user_info, **kwargs)

@@ -5,7 +5,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from apps.opspilot.metis.llm.agent.tool_execution_planner import _monitor_catalog_hint
 from apps.opspilot.metis.llm.tools.monitor.policies import (
     monitor_apply_policy_change,
     monitor_get_policy_group,
@@ -113,28 +112,18 @@ def test_group_and_standalone_use_different_interfaces(mocker):
     assert "组内规则禁止使用" in description
 
 
-def test_planner_hints_keep_writes_out_of_unattended_sessions():
-    interactive = _monitor_catalog_hint(False)
-    unattended = _monitor_catalog_hint(True)
-    assert "update_group_rule" in interactive
-    assert "update_standalone" in interactive
-    assert "monitor_preview_policy_change" in interactive
-    assert "update_group_rule" not in unattended
-    assert "monitor_apply_policy_change" not in unattended
-
-
 def test_unattended_tool_list_hides_policy_writes():
-    from apps.opspilot.metis.llm.chain.node import ToolsNodes
+    from apps.opspilot.services.pi_tools import BusinessTools
 
-    node = ToolsNodes()
+    node = BusinessTools()
     preview = MagicMock()
     preview.name = "monitor_preview_policy_change"
     listed = MagicMock()
     listed.name = "monitor_list_policy_groups"
-    node.all_tools = [preview, listed]
+    node.tools = [preview, listed]
     request = SimpleNamespace(extra_config={"unattended": True})
-    with patch.object(ToolsNodes, "_build_knowledge_retrieve_tool", return_value=None):
-        tools = node._collect_deepagent_tools(request)
+    with patch.object(BusinessTools, "_build_knowledge_retrieve_tool", return_value=None):
+        tools = node.collect(request)
     assert [tool.name for tool in tools] == ["monitor_list_policy_groups"]
 
 

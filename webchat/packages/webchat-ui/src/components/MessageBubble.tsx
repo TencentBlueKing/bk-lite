@@ -1,13 +1,16 @@
-import { AgentStepProgress, BrowserStepProgress, ChatMarkdown, ContentCards, ExecutionPlanPanel, type ContentCardsProps } from '@bk-lite/chat-content/ui';
+import { AgentStepProgress, BrowserStepProgress, ChatMarkdown, ConversationActions, ConversationEdit, ContentCards, ExecutionPlanPanel, type ContentCardsProps } from '@bk-lite/chat-content/ui';
 import { jobOutputTitle } from '@bk-lite/chat-content/jobOutput';
 import { stripChoicePromptFromContent } from '@bk-lite/chat-content/userChoiceOptions';
 import '@bk-lite/chat-content/style.css';
 import React, { useState } from 'react';
 import { type Message, type AnswerFeedbackDetail, type AnswerFeedback, type MessageContent } from '@webchat/core';
+import { AnswerFeedbackForm } from './AnswerFeedbackForm';
+import { getMessageCopyText } from '../messageContentActions';
 import { MessageActions } from './MessageActions';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ImagePreview } from './ImagePreview';
-import { ToolCallGroup, type ToolCall } from './ToolCallGroup';
+import { getContentChunks, splitMessageContent } from '../contentChunks';
+import { ToolCallGroup } from './ToolCallGroup';
 import { AttachmentDownloadCards } from './AttachmentDownloadCard';
 import type { PlannedExecutionActivity, PlannedExecutionStepData } from '../plannedExecution';
 import { attachmentDownloadsFromToolCalls } from '../sessionFiles';
@@ -124,6 +127,16 @@ function StoredAttachmentCards({
 }
 
 interface MessageBubbleProps {
+  inline?: boolean;
+  receipt?: React.ReactNode;
+  inlineActions?: {
+    latest: boolean;
+    disabled: boolean;
+    onEdit?: () => void;
+    editor?: React.ComponentProps<typeof ConversationEdit>;
+    onFork?: () => void;
+    onRetry?: () => void;
+  };
   isStreaming?: boolean;
   isAnalyzingToolResult?: boolean;
   executionActivity?: PlannedExecutionActivity;
@@ -144,10 +157,6 @@ interface MessageBubbleProps {
   onDelete?: (messageId: string) => void;
   showWikiMaterialWrites?: boolean;
 }
-
-type ContentChunk = 
-  | { type: 'text'; content: string }
-  | { type: 'toolCalls'; toolCalls: ToolCall[] };
 
 function AnsweredChoice({ value }: { value: WebchatChoiceValue }) {
   const options = value.options || [];
@@ -196,19 +205,28 @@ function AnsweredChoice({ value }: { value: WebchatChoiceValue }) {
 }
 
 export const MessageBubble: React.FC<MessageBubbleProps> = React.memo(
-  ({ message, isStreaming, isAnalyzingToolResult, executionActivity, planRevealRequest, onFeedback, contentReadOnly, awaitingChoice, activeChoiceId, onApproval, onChoice, onSendMessage, isLastBotMessage, fillWidth, onRegenerate, onCopy, onDelete, loadAttachment, showWikiMaterialWrites }) => {
+  ({ message, inline, inlineActions, receipt, isStreaming, isAnalyzingToolResult, executionActivity, planRevealRequest, onFeedback, contentReadOnly, awaitingChoice, activeChoiceId, onApproval, onChoice, onSendMessage, isLastBotMessage, fillWidth, onRegenerate, onCopy, onDelete, loadAttachment, showWikiMaterialWrites }) => {
     const t = useTranslator();
     const isBot = message.sender === 'bot';
     const persistedId = message.persistedMessageId;
+    const [detailForm, setDetailForm] = useState<'open' | 'saving' | 'failed'>();
     const [showActions, setShowActions] = useState(false);
     const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
     const [previewImage, setPreviewImage] = useState<{ src: string; alt: string } | null>(null);
     
-    const contentChunks = (message.metadata?.contentChunks as ContentChunk[]) || [];
-    const hasContent = message.content && typeof message.content === 'string' && message.content.trim().length > 0;
-    const answerChunks = contentChunks.flatMap(chunk => chunk.type === 'text' && chunk.content.trim() ? [chunk.content] : []);
-    const allToolCalls = contentChunks.flatMap(chunk => chunk.type === 'toolCalls' ? chunk.toolCalls : []);
-    
+    const { timeline, answerChunks } = splitMessageContent(message, inline);
+    const editor = inlineActions?.editor;
+    const saveDetail = async (detail: AnswerFeedbackDetail) => {
+      if (!onFeedback || !persistedId || !message.feedback || detailForm === 'saving') return;
+      setDetailForm('saving');
+      try {
+        await onFeedback(persistedId, message.feedback, detail);
+        setDetailForm(undefined);
+      } catch {
+        setDetailForm('failed');
+      }
+    };
+    const allToolCalls = getContentChunks(message).flatMap(chunk => chunk.type === 'toolCalls' ? chunk.toolCalls : []);
     // Render multimodal content (images + text)
     const renderMultimodalContent = () => {
       if (typeof message.content !== 'object' || !Array.isArray(message.content)) {
@@ -280,11 +298,12 @@ export const MessageBubble: React.FC<MessageBubbleProps> = React.memo(
         ? 'max-w-[92%]'
         : 'max-w-[78%]';
 
+    const answerText = (source: string) => stripWebchatChoiceDump(
+      stripChoicePromptFromContent(source, contentState.userChoiceRequests),
+      choiceValue,
+    );
     const renderBotAnswer = (source: string, key?: string) => {
-      const text = stripWebchatChoiceDump(
-        stripChoicePromptFromContent(source, contentState.userChoiceRequests),
-        choiceValue,
-      );
+      const text = answerText(source);
       if (!text.trim() || contentState.jobOutputs?.some(output => text === jobOutputTitle(output))) return null;
       return (
         <div
@@ -313,6 +332,9 @@ export const MessageBubble: React.FC<MessageBubbleProps> = React.memo(
     const botColumn = (
       <div className={`flex min-w-0 flex-col gap-2 ${columnClass}`}>
         <ExecutionPlanPanel
+          inline={inline}
+          elapsedMs={contentState.elapsedMs}
+          chunks={timeline}
           steps={plannedSteps}
           tools={visibleTools}
           renderTools={(toolCalls) => <ToolCallGroup toolCalls={toolCalls} />}
@@ -336,11 +358,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = React.memo(
             </>
           )}
         </ExecutionPlanPanel>
-        {answerChunks.length > 0
-          ? answerChunks.map((chunk, index) => renderBotAnswer(chunk, `text-${index}`))
-          : hasContent
-            ? renderBotAnswer(message.content as string)
-            : null}
+        {answerChunks.map((chunk, index) => renderBotAnswer(chunk, `text-${index}`))}
         <div className={waitingForConfirmation ? undefined : 'contents'} data-chat-confirmation={waitingForConfirmation || undefined} tabIndex={waitingForConfirmation ? -1 : undefined}>
           <ContentCards state={contentState} content={typeof message.content === 'string' ? message.content : ''} readOnly={contentReadOnly} activeChoiceId={activeChoiceId} onApproval={onApproval} onChoice={onChoice} onSendMessage={onSendMessage} />
         </div>
@@ -359,8 +377,9 @@ export const MessageBubble: React.FC<MessageBubbleProps> = React.memo(
       <>
         <div
           data-chat-message-id={message.id}
-          onMouseEnter={() => setShowActions(true)}
-          onMouseLeave={() => setShowActions(false)}
+          data-conversation-message={inline || undefined}
+          onMouseEnter={inline ? undefined : () => setShowActions(true)}
+          onMouseLeave={inline ? undefined : () => setShowActions(false)}
           className="flex flex-col"
         >
           <div className={`flex w-full items-start ${isBot ? 'justify-start' : 'flex-row-reverse justify-start'}`}>
@@ -368,8 +387,8 @@ export const MessageBubble: React.FC<MessageBubbleProps> = React.memo(
               botColumn
             ) : (
               <div
-                className={`px-3.5 py-2 text-sm leading-[1.55] ${columnClass}`}
-                style={userBubbleStyle}
+                className={editor ? 'flex w-full min-w-0 flex-col gap-2' : inline ? 'bk-conversation-user' : `px-3.5 py-2 text-sm leading-[1.55] ${columnClass}`}
+                style={inline ? undefined : userBubbleStyle}
               >
                 {Array.isArray(message.metadata?.attachments) && message.metadata.attachments.length > 0 ? (
                   <StoredAttachmentCards
@@ -377,7 +396,9 @@ export const MessageBubble: React.FC<MessageBubbleProps> = React.memo(
                     loadAttachment={loadAttachment}
                   />
                 ) : null}
-                {message.type === 'multimodal' ? (
+                {editor ? (
+                  <ConversationEdit {...editor} />
+                ) : message.type === 'multimodal' ? (
                   renderMultimodalContent()
                 ) : (
                   <p className="whitespace-pre-wrap break-words">{message.content as string}</p>
@@ -385,7 +406,28 @@ export const MessageBubble: React.FC<MessageBubbleProps> = React.memo(
               </div>
             )}
           </div>
-          <MessageActions
+          {receipt}
+          {inline ? inlineActions && !editor && !isStreaming && (
+            <>
+              <ConversationActions
+                role={isBot ? 'assistant' : 'user'}
+                text={isBot ? answerChunks.map(answerText).join('') : getMessageCopyText(message.content)}
+                latest={inlineActions.latest}
+                disabled={inlineActions.disabled}
+                feedback={message.feedback}
+                onFeedback={onFeedback && persistedId ? value => onFeedback(persistedId, value) : undefined}
+                onFeedbackDetail={onFeedback && persistedId ? () => setDetailForm('open') : undefined}
+                onEdit={inlineActions.onEdit}
+                onFork={inlineActions.onFork}
+                onRetry={inlineActions.onRetry}
+              />
+              {detailForm && message.feedback && (
+                <AnswerFeedbackForm rating={message.feedback} initial={message.feedbackDetail}
+                  saving={detailForm === 'saving'} failed={detailForm === 'failed'}
+                  onSave={saveDetail} onClose={() => setDetailForm(undefined)} />
+              )}
+            </>
+          ) : <MessageActions
             messageId={message.id}
             messageContent={message.content}
             feedback={message.feedback}
@@ -397,9 +439,9 @@ export const MessageBubble: React.FC<MessageBubbleProps> = React.memo(
             onRegenerate={onRegenerate}
             onCopy={onCopy}
             onDelete={() => setShowDeleteConfirm(true)}
-          />
+          />}
         </div>
-        <ConfirmDialog
+        {!inline && <ConfirmDialog
           isOpen={showDeleteConfirm}
           title={t('message.deleteConfirmTitle', '是否删除该条消息？')}
           message={t('message.deleteConfirmBody', '删除后，聊天记录不可恢复，对话内的文件也将被彻底删除。')}
@@ -407,7 +449,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = React.memo(
           cancelText={t('common.cancel', '取消')}
           onConfirm={handleDelete}
           onCancel={() => setShowDeleteConfirm(false)}
-        />
+        />}
         {previewImage && (
           <ImagePreview
             src={previewImage.src}

@@ -11,9 +11,6 @@ from django.core.cache import cache
 from django.test import override_settings
 from langchain_core.messages import AIMessage
 
-from apps.opspilot.metis.llm.agent.tool_execution_planner import ToolExecutionPlan, enforce_prepare_conversation_skill_package
-from apps.opspilot.metis.llm.chain.deepagent_assembly import DeepAgentAssemblyMixin
-from apps.opspilot.metis.llm.middleware.conversation_skill_package import ConversationSkillPackageMiddleware
 from apps.opspilot.models import LLMSkill, SkillPackage
 from apps.opspilot.services.conversation_skill_package import (
     AUTHORING_EXTRA_KEY,
@@ -27,6 +24,7 @@ from apps.opspilot.services.conversation_skill_package import (
     user_requested_skill_package,
 )
 from apps.opspilot.services.skill_package.runtime import hydrate_skill_packages
+from apps.opspilot.services.tool_policies.conversation_skill_package import SkillPackageDraft
 from apps.opspilot.utils import agui_chat
 from apps.opspilot.utils.pending_question import (
     PENDING_QUESTION_PREFIX,
@@ -156,26 +154,6 @@ def test_explicit_request_ignores_assistant_and_prompt():
     assert user_can_add_skill_package(SimpleNamespace(id=None, username="im", is_authenticated=True)) is False
     assert user_can_add_skill_package(_user(permission={"opspilot": set()})) is False
     assert user_can_add_skill_package(_user(is_superuser=True, permission={})) is True
-
-
-def test_planner_adds_tool_only_when_user_asked():
-    empty = ToolExecutionPlan(goal="hi", steps=[])
-    names = {PREPARE_CONVERSATION_SKILL_PACKAGE_TOOL}
-    asked = enforce_prepare_conversation_skill_package(empty, names, user_message="请做成技能包")
-    assert asked.steps[0].tools == [PREPARE_CONVERSATION_SKILL_PACKAGE_TOOL]
-    assert enforce_prepare_conversation_skill_package(empty, names, user_message="你好").steps == []
-    prompt_only = enforce_prepare_conversation_skill_package(
-        empty,
-        names,
-        user_message="你好",
-        conversation_messages=[SimpleNamespace(type="system", content=AUTHORING_PROMPT_SUFFIX)],
-    )
-    assert prompt_only.steps == []
-    tool = SimpleNamespace(name=PREPARE_CONVERSATION_SKILL_PACKAGE_TOOL)
-    assert DeepAgentAssemblyMixin._skill_package_request_needs_planner([tool], "你好") is False
-    assert DeepAgentAssemblyMixin._skill_package_request_needs_planner([tool], "做成技能包") is True
-    assert DeepAgentAssemblyMixin._skill_package_request_needs_planner([tool], "帮我把这个做成一个技能包") is True
-    assert DeepAgentAssemblyMixin._business_tool_names([tool]) == []
 
 
 @pytest.mark.django_db
@@ -638,9 +616,9 @@ def test_middleware_ends_turn_only_when_draft_is_complete():
         def __init__(self, configurable):
             self.config = {"configurable": configurable}
 
-    middleware = ConversationSkillPackageMiddleware()
-    result = middleware.after_model(_state(), _Runtime(_config(request)["configurable"]))
-    assert result["jump_to"] == "end"
+    middleware = SkillPackageDraft()
+    result = middleware.validate_draft(_state(), _Runtime(_config(request)["configurable"]))
+    assert result["messages"]
     assert "SECRET_BODY_SENTINEL" not in result["messages"][1].content
     assert "要写入「查磁盘」" in result["messages"][1].content
     assert "SECRET_BODY_SENTINEL" not in result["messages"][0].content
@@ -650,13 +628,13 @@ def test_middleware_ends_turn_only_when_draft_is_complete():
     assert "1." not in result["messages"][1].content
     assert messages_include_terminal_choice(result["messages"][-1:])
 
-    assert middleware.before_model({"messages": [AIMessage(content="仓库里有多份内容，先选择一份。")]}, _Runtime(_config(request)["configurable"])) == {
-        "jump_to": "end"
+    assert middleware.prepare_github({"messages": [AIMessage(content="仓库里有多份内容，先选择一份。")]}, _Runtime(_config(request)["configurable"])) == {
+        "messages": []
     }
-    assert middleware.before_model(_state(), _Runtime(_config(request)["configurable"])) is None
+    assert middleware.prepare_github(_state(), _Runtime(_config(request)["configurable"])) is None
 
     denied_request = _request(skill, "生成技能包", authoring_context(_user(permission={"opspilot": set()}), "skill_test"), thread_id="thread-denied")
-    assert middleware.after_model(_state(), _Runtime(_config(denied_request)["configurable"])) is None
+    assert middleware.validate_draft(_state(), _Runtime(_config(denied_request)["configurable"])) is None
 
 
 @pytest.mark.django_db
@@ -803,10 +781,10 @@ def test_builtin_descriptor_is_opt_in_catalog_tool():
 
 
 def test_collect_skips_skill_package_tool_when_authoring_has_no_selected_tools():
-    from apps.opspilot.metis.llm.chain.node import ToolsNodes
+    from apps.opspilot.services.pi_tools import BusinessTools
 
-    node = ToolsNodes()
-    node.all_tools = []
+    node = BusinessTools()
+    node.tools = []
     node.tools = []
     request = SimpleNamespace(
         extra_config={
@@ -814,7 +792,7 @@ def test_collect_skips_skill_package_tool_when_authoring_has_no_selected_tools()
         }
     )
 
-    tools = node._collect_deepagent_tools(request)
+    tools = node.collect(request)
 
     assert PREPARE_CONVERSATION_SKILL_PACKAGE_TOOL not in {getattr(tool, "name", "") for tool in tools}
 

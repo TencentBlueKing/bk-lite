@@ -12,7 +12,6 @@ from django.utils import timezone
 from apps.job_mgmt.constants import ExecutionStatus, OSType
 from apps.job_mgmt.models import DistributionFile, JobExecution, Playbook, Script, Target
 from apps.opspilot.enum import SkillChannelChoices
-from apps.opspilot.metis.llm.middleware.tool_runtime import ToolTimeoutMiddleware
 from apps.opspilot.models import ChatAttachment, LLMSkill, SkillChannel, SkillConversation, SkillConversationMessage
 from apps.opspilot.services.chat_attachment_service import cleanup_chat_attachments
 from apps.opspilot.services.job_output_text import model_visible_text
@@ -209,19 +208,6 @@ def test_search_respects_a_named_source_and_a_chosen_id(monkeypatch):
     )
     assert chosen["use"]["id"] == "126f1539-0bd4-4fc7-b43e-2e3ba54ed42e"
     assert "不要再问来源" in chosen["message"]
-
-
-def test_planner_catalog_distinguishes_an_execution_host_from_the_object_of_an_operation():
-    from apps.opspilot.metis.llm.agent.tool_execution_planner import ToolExecutionPlanner
-    from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_list_targets, job_mgmt_search_targets
-
-    planner = ToolExecutionPlanner(llm=None)
-    catalog = planner._catalog([job_mgmt_search_targets, job_mgmt_list_targets])
-    search = next(line for line in catalog.splitlines() if line.startswith("- job_mgmt_search_targets:"))
-    listing = next(line for line in catalog.splitlines() if line.startswith("- job_mgmt_list_targets:"))
-    assert "用户明确指定的执行主机名或 IP" in search
-    assert "待操作对象时改用目标清单" in search
-    assert "未指定执行主机" in listing and "先列可用主机" in listing
 
 
 @pytest.mark.parametrize(
@@ -620,14 +606,6 @@ def test_scoped_target_recovery_queries_its_inventory_and_binds_the_sole_match(m
     assert not JobExecution.objects.exists()
 
 
-def test_job_tool_timeout_does_not_ask_for_resubmit():
-    middleware = ToolTimeoutMiddleware(timeout_seconds=300)
-    assert middleware._timeout_for(_Request("job_mgmt_query")) == 360
-    assert "不要重新提交" in middleware._timeout_message(_Request("job_mgmt_run_library")).content
-    assert middleware._timeout_for(_Request("monitor_query")) == 300
-    assert "可换参数重试" in middleware._timeout_message(_Request("monitor_query")).content
-
-
 def test_missing_identity_refuses_without_a_job():
     from apps.opspilot.metis.llm.tools.job_mgmt.tools import _run
 
@@ -998,7 +976,7 @@ def test_known_prerequisites_require_evidence_even_without_a_model_declaration(u
 
 @pytest.mark.parametrize("quote", ["", "Linux", "worker", "deployctl", "status", "ployctl"])
 def test_unverified_generated_operation_requires_a_probe_before_an_execution_card(quote):
-    from apps.opspilot.metis.llm.common.tool_failure import is_non_replanable_tool_failure, is_tool_result_failure
+    from apps.opspilot.metis.llm.common.tool_failure import is_terminal_tool_failure, is_tool_result_failure
 
     target = _target()
     args = {
@@ -1014,7 +992,7 @@ def test_unverified_generated_operation_requires_a_probe_before_an_execution_car
     assert result["error"] == "preflight_required"
     assert result["next_arguments"] == {"target_source": "manual", "target_ids": [target.id], "prepare_followup": True}
     assert not result.get("ask") and not JobExecution.objects.exists()
-    assert is_tool_result_failure(result) and not is_non_replanable_tool_failure(result)
+    assert is_tool_result_failure(result) and not is_terminal_tool_failure(result)
     assert run_custom_script(_config("在 Linux 上重启 worker"), **args, prepare_followup=True)["error"] == "preflight_validation_failed"
 
 
@@ -1132,8 +1110,8 @@ def test_confirmed_custom_job_streams_the_durable_job_id_before_the_receipt(monk
 
     from asgiref.sync import async_to_sync
 
-    from apps.opspilot.metis.llm.chain.nested_stream import OwnedEventQueue, attach_owned_stream_context, make_owned_stream_context
     from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_run_custom
+    from apps.opspilot.tests.tool_events import capture_tool_events
 
     target = _target()
     session = "job-submit-events"
@@ -1147,15 +1125,15 @@ def test_confirmed_custom_job_streams_the_durable_job_id_before_the_receipt(monk
     monkeypatch.setattr("apps.opspilot.services.job_tool_service._poll", poll)
 
     async def run():
-        queue = OwnedEventQueue(10)
-        stream = make_owned_stream_context(queue)
+        queue = asyncio.Queue(10)
+        stream = queue
         args = {"script_type": "shell", "script_content": "echo approved", "target_source": "manual", "target_ids": str(target.pk)}
         call = {"type": "tool_call", "name": job_mgmt_run_custom.name, "id": "call-1", "args": args}
-        proposal = await job_mgmt_run_custom.ainvoke(call, config=attach_owned_stream_context(_config("执行脚本", session), stream))
+        proposal = await job_mgmt_run_custom.ainvoke(call, config=capture_tool_events(_config("执行脚本", session), stream))
         card = {"job_confirmation_id": proposal.artifact["job_confirmation"]["id"]}
         assert queue.empty() and not await JobExecution.objects.aexists()
 
-        config = attach_owned_stream_context(_reply("确认执行", card, "confirm", session), stream)
+        config = capture_tool_events(_reply("确认执行", card, "confirm", session), stream)
         confirmed = asyncio.create_task(job_mgmt_run_custom.ainvoke(call, config=config))
         try:
             event = await asyncio.wait_for(queue.get(), timeout=2)
@@ -1167,7 +1145,7 @@ def test_confirmed_custom_job_streams_the_durable_job_id_before_the_receipt(monk
             poll_release.set()
             await confirmed
 
-        config = attach_owned_stream_context(_reply("确认执行", card, "confirm", session, recovery=True), stream)
+        config = capture_tool_events(_reply("确认执行", card, "confirm", session, recovery=True), stream)
         recovered = await job_mgmt_run_custom.ainvoke(call, config=config)
         assert recovered.artifact["task_id"] == task_id
         assert queue.empty() and await JobExecution.objects.acount() == 1
@@ -1446,13 +1424,12 @@ def test_library_script_card_click_reaches_job_gateway_once(accept, monkeypatch)
     from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from apps.opspilot.metis.llm.chain.nested_stream import OWNED_EVENT_QUEUE_KEY
-    from apps.opspilot.metis.llm.chain.node import ToolsNodes
-    from apps.opspilot.metis.llm.middleware.terminal_user_choice import TerminalUserChoiceMiddleware
-    from apps.opspilot.metis.llm.middleware.tool_runtime import ToolVisibilityMiddleware
     from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_run_library
     from apps.opspilot.services.chat_service import _attach_pending_question
-    from apps.opspilot.tests.test_deepagent_engine_service import _FakeGraphBuilder, _request
+    from apps.opspilot.services.pi_tools import BusinessTools
+    from apps.opspilot.services.tool_policies.terminal_user_choice import finalize_tool_question
+    from apps.opspilot.tests.pi_business import _request, run_tools
+    from apps.opspilot.tests.tool_events import capture
     from apps.opspilot.utils.pending_question import deserialize_evidence
 
     session = "library-card-click"
@@ -1462,13 +1439,13 @@ def test_library_script_card_click_reaches_job_gateway_once(accept, monkeypatch)
     script = _script("脚本")
     config = _config("检查主机进程", session)
     queue = asyncio.Queue()
-    config["configurable"][OWNED_EVENT_QUEUE_KEY] = queue
+    config["configurable"].update(capture(queue))
     args = {"script_id": script.id, "target_source": "manual", "target_ids": str(target.id)}
     tool_call = {"type": "tool_call", "name": job_mgmt_run_library.name, "id": "pick-script", "args": args}
     asked = job_mgmt_run_library.invoke(tool_call, config=config)
     state = {"messages": [AIMessage(content="", tool_calls=[tool_call]), asked]}
-    stopped = TerminalUserChoiceMiddleware().before_model(state, SimpleNamespace(config=config))
-    assert stopped["jump_to"] == "end"
+    stopped = finalize_tool_question(messages=state["messages"], config=config)
+    assert stopped is not None
     card = queue.get_nowait()["data"]
     assert [option["label"] for option in card["options"]] == [f"使用脚本 {script.name}", "不使用这个脚本"]
     assert not JobExecution.objects.exists()
@@ -1480,10 +1457,9 @@ def test_library_script_card_click_reaches_job_gateway_once(accept, monkeypatch)
     assert chat["user_message"] == selected["label"]
     pending = chat["extra_config"]["pending_question"]
     history = deserialize_evidence(pending["evidence_messages"]) + [HumanMessage(content=chat["user_message"])]
-    middleware = ToolVisibilityMiddleware(business_tools=[job_mgmt_run_library], active_tools=[job_mgmt_run_library])
     runtime = {"configurable": {**chat["extra_config"], "graph_request": SimpleNamespace(**chat)}}
     retry = SimpleNamespace(tool_call={**tool_call, "id": "after-click"}, messages=history, runtime=SimpleNamespace(config=runtime))
-    result = middleware.wrap_tool_call(retry, lambda req: job_mgmt_run_library.invoke(req.tool_call, config=runtime))
+    result = job_mgmt_run_library.invoke(retry.tool_call, config=runtime)
     assert result.status == "success"
     if accept:
         assert JobExecution.objects.get().pk == json.loads(result.content)["task_id"]
@@ -1495,13 +1471,12 @@ def test_library_script_card_click_reaches_job_gateway_once(accept, monkeypatch)
     _attach_pending_question(replay, click)
     assert replay["extra_config"]["stale_choice"]
     assert "pending_question" not in replay["extra_config"]
-    nodes = ToolsNodes()
-    nodes.all_tools = [job_mgmt_run_library]
+    nodes = BusinessTools()
+    nodes.tools = [job_mgmt_run_library]
     monkeypatch.setattr(nodes, "get_llm_client", lambda request: FakeMessagesListChatModel(responses=[]))
-    graph = _FakeGraphBuilder()
-    node = asyncio.run(nodes.build_deepagent_nodes(graph, composite_node_name="deep_agent"))
+
     request = _request(user_message=selected["label"], extra_config=replay["extra_config"])
-    rejected = asyncio.run(graph.nodes[node]({"messages": [HumanMessage(content=selected["label"])]}, {"configurable": {"graph_request": request}}))
+    rejected = asyncio.run(run_tools(nodes, {"messages": [HumanMessage(content=selected["label"])]}, {"configurable": {"graph_request": request}}))
     assert "无效" in rejected["messages"][-1].content
     assert JobExecution.objects.count() == int(accept)
 
@@ -1569,7 +1544,7 @@ def test_free_text_on_a_library_selection_card_cannot_confirm_a_mentioned_script
 
 
 def test_library_proposal_checks_exact_target_before_issuing_a_choice():
-    from apps.opspilot.metis.llm.common.tool_failure import is_missing_tool_params_failure, is_non_replanable_tool_failure, is_tool_result_failure
+    from apps.opspilot.metis.llm.common.tool_failure import is_missing_tool_params_failure, is_terminal_tool_failure, is_tool_result_failure
     from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_describe_script, job_mgmt_run_library
 
     script = _script()
@@ -1591,7 +1566,7 @@ def test_library_proposal_checks_exact_target_before_issuing_a_choice():
         assert payload["error"] == "invalid_target_reference"
         assert "source" in payload["suggestion"] and "id" in payload["suggestion"]
         assert is_tool_result_failure(refusal.content)
-        assert not is_non_replanable_tool_failure(refusal.content)
+        assert not is_terminal_tool_failure(refusal.content)
         assert not is_missing_tool_params_failure(refusal.content)
         errors.append(payload)
     assert errors[0] == errors[1]
@@ -1860,9 +1835,9 @@ def test_new_file_distribution_streams_matching_submission_and_terminal_result(s
 
     from asgiref.sync import async_to_sync
 
-    from apps.opspilot.metis.llm.chain.nested_stream import OwnedEventQueue, attach_owned_stream_context, make_owned_stream_context
     from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_distribute, job_mgmt_query
     from apps.opspilot.services import job_tool_service
+    from apps.opspilot.tests.tool_events import capture_tool_events
 
     session = "file-submit-events"
     target = _target()
@@ -1878,8 +1853,8 @@ def test_new_file_distribution_streams_matching_submission_and_terminal_result(s
     monkeypatch.setattr(job_tool_service, "_poll", wait_for_receipt)
 
     async def run():
-        queue = OwnedEventQueue(10)
-        config = attach_owned_stream_context(_config("把 demo.txt 覆盖到 /data/deliver", session), make_owned_stream_context(queue))
+        queue = asyncio.Queue(10)
+        config = capture_tool_events(_config("把 demo.txt 覆盖到 /data/deliver", session), queue)
         args = {"file_ids": str(staged.pk), "target_source": "manual", "target_ids": str(target.pk), "target_path": "/data/deliver"}
         call = {"type": "tool_call", "name": job_mgmt_distribute.name, "id": "distribute", "args": args}
         submitted = asyncio.create_task(job_mgmt_distribute.ainvoke(call, config=config))
@@ -2526,9 +2501,9 @@ def test_list_historical_executions_from_new_session_and_read_selected_output():
 def test_target_reference_binds_authorized_primary_key_and_is_not_looked_up_again_after_approval(mocker, ref_field):
     from langchain_core.messages import AIMessage
 
-    from apps.opspilot.metis.llm.middleware.job_confirmation import saved_job_arguments
     from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_run_custom
     from apps.opspilot.services import job_tool_service
+    from apps.opspilot.services.tool_policies.job_confirmation import saved_job_arguments
     from apps.opspilot.utils.pending_question import serialize_evidence
     from apps.rpc.job_opspilot import ACTION_SEARCH_TARGETS
 

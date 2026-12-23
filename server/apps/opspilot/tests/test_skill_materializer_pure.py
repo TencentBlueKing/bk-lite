@@ -2,6 +2,7 @@
 
 不依赖数据库 / 网络 / MinIO，全部使用普通 dict 输入与假后端桩。
 """
+
 import pytest
 import yaml
 
@@ -135,15 +136,10 @@ def test_render_description_includes_triggers():
 
 
 def test_render_accepts_object_like_package():
-    class Obj:
-        package_id = "Obj-Skill"
-        name = "对象技能"
-        description = "desc"
-        manifest = {}
-        triggers = []
-        skill_markdown = "# body"
+    from types import SimpleNamespace
 
-    meta, body = _split_frontmatter(render_skill_md(Obj()))
+    obj = SimpleNamespace(package_id="Obj-Skill", name="对象技能", description="desc", manifest={}, triggers=[], skill_markdown="# body")
+    meta, body = _split_frontmatter(render_skill_md(obj))
     assert meta["name"] == "obj-skill"
     assert "# body" in body
 
@@ -175,8 +171,7 @@ def test_materialize_writes_skill_md_to_expected_path():
 
 
 def test_materialize_honors_custom_skills_root():
-    # 当后端用真实主机路径时（LocalShellBackend virtual_mode=False），
-    # 必须把技能落到工作目录下的 skills_root，而非主机根 /skills。
+    # 技能文件必须写入工作目录下的 skills_root。
     backend = FakeBackend()
     pkg = {"package_id": "Net Inspect", "skill_markdown": "# body"}
     written = materialize_skill_package(pkg, backend, skills_root="/work/u1/skills")
@@ -292,3 +287,26 @@ def test_materialize_preserves_executable_bit(tmp_path, monkeypatch):
         backend,
     )
     assert backend.chmods["/skills/demo/bin/run.sh"] == 0o755
+
+
+def test_materialization_skips_external_links_and_fails_closed_on_transfer_error(tmp_path):
+    extracted = tmp_path / "extracted"
+    extracted.mkdir()
+    secret = tmp_path / "private"
+    secret.write_bytes(b"private")
+    (extracted / "other").symlink_to(secret)
+    package = {"package_id": "demo", "extracted_root": extracted}
+    backend = FakeBackend()
+    assert materialize_skill_package(package, backend) == ["/skills/demo/SKILL.md"]
+
+    class FullWorkspace(FakeBackend):
+        def write(self, file_path, content):
+            if file_path.endswith("/entry.py"):
+                raise OSError("disk full")
+            return super().write(file_path, content)
+
+    (extracted / "entry.py").write_bytes(b"print(42)")
+    full = FullWorkspace()
+    with pytest.raises(OSError, match="disk full"):
+        materialize_skill_package(package, full)
+    assert not full.uploads

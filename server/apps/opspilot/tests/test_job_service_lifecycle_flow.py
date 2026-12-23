@@ -9,15 +9,15 @@ from django.test import override_settings
 from langchain_core.messages import HumanMessage, ToolMessage
 from langchain_core.runnables.config import var_child_runnable_config
 
-from apps.opspilot.metis.llm.chain.entity import JOB_TASK_OUTCOME_EVENT, PLANNED_FINAL_TEXT_KEY
-from apps.opspilot.metis.llm.chain.nested_stream import attach_owned_stream_context, make_owned_stream_context
-from apps.opspilot.metis.llm.chain.node import ToolsNodes
-from apps.opspilot.metis.llm.middleware.job_confirmation import JOB_TOOL, ToolCallReplayMiddleware
+from apps.opspilot.metis.llm.chain.entity import JOB_TASK_OUTCOME_EVENT
 from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_list_targets, job_mgmt_run_custom
 from apps.opspilot.services.chat_service import _attach_pending_question
 from apps.opspilot.services.job_service_lifecycle import service_discovery_script
-from apps.opspilot.tests.test_deepagent_engine_service import _FakeGraphBuilder, _request
+from apps.opspilot.services.pi_tools import BusinessTools
+from apps.opspilot.services.tool_policies.job_confirmation import JOB_TOOL, ConfirmedToolCall
+from apps.opspilot.tests.pi_business import _request, run_tools
 from apps.opspilot.tests.test_job_confirmation_resume import OWNER, Model
+from apps.opspilot.tests.tool_events import capture_tool_events
 from apps.opspilot.utils.pending_question import peek_pending_question
 from apps.rpc.job_opspilot import ACTION_LIST_TARGETS, ACTION_SEARCH_TARGETS
 
@@ -31,10 +31,9 @@ async def test_original_restart_reports_the_job_outcome_using_actual_target_evid
     session = uuid4().hex
     identity = {**OWNER, "include_children": False}
     context = {"caller_identity": identity, "skill_session_id": session, "user_message": ORIGINAL}
-    nodes = ToolsNodes()
-    nodes.all_tools = [job_mgmt_list_targets, job_mgmt_run_custom]
-    graph = _FakeGraphBuilder()
-    node = await nodes.build_deepagent_nodes(graph, composite_node_name="deep_agent")
+    nodes = BusinessTools()
+    nodes.tools = [job_mgmt_list_targets, job_mgmt_run_custom]
+
     target = {"source": "node_mgmt", "id": "container-1", "name": "测试容器", "ip": "192.0.2.19", "os": "linux", "node_type": "container"}
 
     def inventory(action, actor, body):
@@ -111,12 +110,12 @@ async def test_original_restart_reports_the_job_outcome_using_actual_target_evid
             extra = chat["extra_config"]
         request = _request(user_message=current, extra_config=extra)
         config = {"configurable": {**context, "user_message": current, "graph_request": request}}
-        attach_owned_stream_context(config, make_owned_stream_context(events))
+        capture_tool_events(config, events)
         token = var_child_runnable_config.set(config)
         try:
-            result = await graph.nodes[node]({"messages": [HumanMessage(content=current)]}, config)
+            result = await run_tools(nodes, {"messages": [HumanMessage(content=current)]}, config)
             final_answer = result["messages"][-1]
-            fixed_text = request.extra_config.get(PLANNED_FINAL_TEXT_KEY)
+            fixed_text = result["terminal"]
             return result
         finally:
             var_child_runnable_config.reset(token)
@@ -124,7 +123,6 @@ async def test_original_restart_reports_the_job_outcome_using_actual_target_evid
     with (
         patch.object(nodes, "get_llm_client", return_value=Model(responses=[])),
         patch.object(nodes, "_build_knowledge_retrieve_tool", return_value=None),
-        patch("apps.opspilot.metis.llm.agent.tool_execution_planner.ToolExecutionPlanner.plan", side_effect=AssertionError("标准服务任务无需等待模型决定选目标")),
         patch("apps.opspilot.services.job_tool_service._call", side_effect=inventory) as gateway,
         patch("apps.opspilot.services.job_tool_service._submit_script", side_effect=submit_job) as submit,
     ):
@@ -190,7 +188,7 @@ async def test_original_restart_reports_the_job_outcome_using_actual_target_evid
 async def test_failed_owner_query_only_offers_a_new_evidence_draft_when_a_read_only_check_is_available():
     scope = {"target_source": "node_mgmt", "target_ids": "container-1"}
     args = {**scope, "script_type": "shell", "script_content": "systemctl show chronyd.service -p LoadState", "prepare_followup": True}
-    replay = ToolCallReplayMiddleware(
+    replay = ConfirmedToolCall(
         JOB_TOOL,
         args,
         user_requests=[ORIGINAL],
@@ -235,7 +233,7 @@ async def test_failed_owner_query_only_offers_a_new_evidence_draft_when_a_read_o
 async def test_two_confirmed_managers_stop_before_proposing_a_restart():
     scope = {"target_source": "node_mgmt", "target_ids": "container-1"}
     args = {**scope, "script_type": "shell", "script_content": service_discovery_script("widget"), "prepare_followup": True}
-    replay = ToolCallReplayMiddleware(JOB_TOOL, args, followup_state={"scope": scope, "service_restart": "widget"})
+    replay = ConfirmedToolCall(JOB_TOOL, args, followup_state={"scope": scope, "service_restart": "widget"})
     replay._remember_job_receipt(
         ToolMessage(
             name=JOB_TOOL,

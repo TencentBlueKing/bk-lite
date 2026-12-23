@@ -1,16 +1,10 @@
 import pytest
 from langchain_core.utils.function_calling import convert_to_openai_tool
 
-from apps.opspilot.metis.llm.agent.tool_execution_planner import ToolExecutionPlanner
 from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_run_custom
 
 
-def test_custom_script_guidance_reaches_the_planner_and_the_executor():
-    catalog = ToolExecutionPlanner(None)._catalog([job_mgmt_run_custom])
-    assert "能在正式作业中安全检查的条件，直接写入正式脚本" in catalog
-    assert "仅当操作确实依赖尚未核实的外部管理接口或其他执行前提时，才规划同目标只读预检" in catalog
-    assert "prepare_followup=true" in catalog
-
+def test_custom_script_guidance_reaches_the_executor():
     function = convert_to_openai_tool(job_mgmt_run_custom)["function"]
     assert "prepare_followup" in function["parameters"]["required"]
     parameters = function["parameters"]["properties"]

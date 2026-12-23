@@ -2,8 +2,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from apps.opspilot.metis.llm.middleware.job_confirmation import review_job_followup
 from apps.opspilot.services import job_tool_service
+from apps.opspilot.services.tool_policies.job_confirmation import review_job_followup
 from apps.opspilot.tests.test_job_followup_semantics import probe_receipt
 from apps.opspilot.tests.test_job_mgmt_tool import _config
 

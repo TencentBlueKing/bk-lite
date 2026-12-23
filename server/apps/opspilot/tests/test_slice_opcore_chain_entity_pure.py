@@ -6,7 +6,6 @@ typed_extra_config 视图、各配置默认值与字段约束。
 """
 
 import pydantic.root_model  # noqa
-
 import pytest
 
 from apps.opspilot.metis.llm.chain.entity import (
@@ -80,10 +79,12 @@ class TestExtraConfig:
         assert c.model_dump().get("some_custom_key") == 123
 
     def test_underscore_aliases(self):
-        c = ExtraConfig.from_raw({
-            "_require_choice_before_tools": True,
-            "_multi_instance_options": [{"id": 1}],
-        })
+        c = ExtraConfig.from_raw(
+            {
+                "_require_choice_before_tools": True,
+                "_multi_instance_options": [{"id": 1}],
+            }
+        )
         assert c.require_choice_before_tools is True
         assert c.multi_instance_options == [{"id": 1}]
 
@@ -93,7 +94,7 @@ class TestBasicLLMRequest:
         req = BasicLLMRequest()
         assert req.model == "gpt-4o"
         assert req.protocol_type == "openai"
-        assert req.max_steps == 50
+        assert req.max_model_calls == 0
         assert req.compaction_enabled is True
         # 嵌套配置默认实例
         assert isinstance(req.rollback_config, RollbackConfig)

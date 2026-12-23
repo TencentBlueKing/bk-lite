@@ -33,6 +33,7 @@ export interface JobSubmitted {
 }
 
 export interface ChatContentState {
+  elapsedMs?: number;
   agentStepProgress?: AgentStepProgressData[];
   browserStepsHistory?: BrowserStepsHistory;
   plannedExecutionStatus?: PlannedExecutionStatusValue;
@@ -60,6 +61,7 @@ const names = new Set([
   "browser_step_progress",
   "planned_execution_status",
   "approval_request",
+  "approval_result",
   "user_choice_request",
   "user_choice_result",
   "repair_diff_report",
@@ -203,6 +205,15 @@ export function applyChatContentEvent(
           request,
           "tool_call_id",
         ),
+      };
+    }
+    case "approval_result": {
+      if (!value.tool_call_id || !state.approvalRequests) return state;
+      const status = value.source === "timeout" ? "timeout" : value.decision === "approve" ? "approved" : "rejected";
+      return {
+        ...state,
+        approvalRequests: state.approvalRequests.map(request => request.tool_call_id === value.tool_call_id
+          ? { ...request, status } : request),
       };
     }
     case "user_choice_request": {
@@ -373,10 +384,30 @@ export function applyChatContentEvent(
       return state;
   }
 }
+
+interface RunBoundary {
+  timestamp?: unknown;
+  runId?: unknown;
+  run_id?: unknown;
+}
+
+export function runElapsedMs(start?: RunBoundary, end?: RunBoundary): number | undefined {
+  if (!start || !end || (start.runId ?? start.run_id) !== (end.runId ?? end.run_id)) return;
+  const first = start.timestamp;
+  const last = end.timestamp;
+  if (typeof first !== "number" || !Number.isSafeInteger(first) || first < 0) return;
+  if (typeof last !== "number" || !Number.isSafeInteger(last) || last < first) return;
+  return last - first;
+}
+
 export function replayChatContent(
   events: Array<Record<string, unknown>>,
   receivedAt = 0,
 ): ChatContentState {
+  const elapsedMs = runElapsedMs(
+    events.find(event => event.type === "RUN_STARTED"),
+    events.find(event => event.type === "RUN_FINISHED"),
+  );
   const state = events.reduce(
     (state, event) =>
       event.type === "CUSTOM"
@@ -391,6 +422,7 @@ export function replayChatContent(
   );
   return {
     ...state,
+    ...(elapsedMs == null ? {} : { elapsedMs }),
     ...(state.browserStepsHistory
       ? {
         browserStepsHistory: {

@@ -149,6 +149,7 @@ export interface PlatformContract {
   /** POST JSON `{ session_id }` to delete one persisted conversation. */
   deleteSessionUrl?: string;
   chatUrlTemplate: string;
+  conversationRunsUrl?: string;
   interruptUrl?: string;
   approvalUrl?: string;
   choiceUrl?: string;

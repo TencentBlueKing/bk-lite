@@ -1,4 +1,6 @@
+import { parseSteer } from '@bk-lite/chat-content/timeline';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
+import { runElapsedMs } from '@bk-lite/chat-content/core';
 import type { PlannedExecutionState } from './plannedExecution';
 import { attachToolCallToCurrentStep, finalizePlannedExecutionSteps } from './plannedExecution';
 import {
@@ -15,6 +17,7 @@ import type { ContentChunk, ToolCall } from './contentChunks';
 import {
   appendToolCallArgs,
   appendToolCallChunk,
+  closeActivityText,
   dropTrailingTextChunks,
   getContentChunks,
   mapMessageChunks,
@@ -49,6 +52,7 @@ export interface AGUIEventDispatcher {
   flushPendingText(): void;
   cancelPendingText(): void;
   retractLiveText(): void;
+  appendSteer(value: unknown): void;
 }
 
 /** Show the extra typing bubble only while waiting for the first bot message. */
@@ -111,7 +115,10 @@ export function createAGUIEventHandler(deps: AGUIEventHandlerDeps): AGUIEventDis
     streamingTextBatchingRef,
     plannedStateRef,
   } = deps;
+  let runStart: Extract<AGUIEvent, { type: 'RUN_STARTED' }> | undefined;
   let streamingSegmentContent = '';
+  let textMessageId: string | undefined;
+  let inlineActivity = false;
   const toolCallNames = new Map<string, string>();
 
   const ensureCurrentMessage = () => {
@@ -132,19 +139,20 @@ export function createAGUIEventHandler(deps: AGUIEventHandlerDeps): AGUIEventDis
 
   const applyStreamingText = (segmentText: string) => {
     const messageId = currentMessageIdRef.current;
+    const content = streamingContentRef.current;
     setMessages((prev) =>
       mapMessageChunks(
         prev,
         messageId,
         (chunks) => upsertTextChunk(chunks, segmentText),
-        streamingContentRef.current
+        content
       )
     );
     syncSessionChunks(
       sessionManagerRef.current?.getSession(),
       messageId,
       (chunks) => upsertTextChunk(chunks, segmentText),
-      streamingContentRef.current
+      content
     );
   };
 
@@ -222,7 +230,7 @@ export function createAGUIEventHandler(deps: AGUIEventHandlerDeps): AGUIEventDis
     const session = sessionManagerRef.current?.getSession();
     const current = session?.messages.find((message) => message.id === messageId);
     const nextChunks = dropTrailingTextChunks(current ? getContentChunks(current) : []);
-    const rebuilt = textFromChunks(nextChunks);
+    const rebuilt = inlineActivity ? '' : textFromChunks(nextChunks);
     streamingContentRef.current = rebuilt;
     setMessages((prev) => mapMessageChunks(prev, messageId, () => nextChunks, rebuilt));
     syncSessionChunks(session, messageId, () => nextChunks, rebuilt);
@@ -231,9 +239,12 @@ export function createAGUIEventHandler(deps: AGUIEventHandlerDeps): AGUIEventDis
   const dispatch = (event: AGUIEvent) => {
     switch (event.type) {
       case 'RUN_STARTED':
+        runStart = event;
         // Preserve the partial response just like immediate mode, while also
         // cancelling the queued frame before the new run takes ownership.
         textBatcher.flush();
+        inlineActivity = event.rawEvent?.inline_activity === true;
+        textMessageId = undefined;
         setIsThinking(true);
         stateMachineRef.current?.transitionToChatting();
         streamingContentRef.current = '';
@@ -289,6 +300,21 @@ export function createAGUIEventHandler(deps: AGUIEventHandlerDeps): AGUIEventDis
           break;
         }
         ensureCurrentMessage();
+        if (inlineActivity) {
+          const next = event.messageId;
+          // A repeated start for the same message continues its streamed text.
+          if (streamingSegmentContent) {
+            if (!next || !textMessageId || next === textMessageId) {
+              textMessageId ||= next;
+              break;
+            }
+            textBatcher.flush();
+            const id = currentMessageIdRef.current;
+            setMessages(prev => mapMessageChunks(prev, id, closeActivityText, ''));
+            syncSessionChunks(sessionManagerRef.current?.getSession(), id, closeActivityText, '');
+          }
+          textMessageId = next;
+        }
         streamingContentRef.current = '';
         streamingSegmentContent = '';
         setIsThinking(false);
@@ -325,6 +351,7 @@ export function createAGUIEventHandler(deps: AGUIEventHandlerDeps): AGUIEventDis
 
       case 'TOOL_CALL_START': {
         textBatcher.flush();
+        textMessageId = undefined;
         streamingSegmentContent = '';
         const toolCallId = event.toolCallId || generateId();
         const toolCallName = event.toolCallName || 'Unknown Tool';
@@ -390,8 +417,21 @@ export function createAGUIEventHandler(deps: AGUIEventHandlerDeps): AGUIEventDis
         break;
       }
 
-      case 'RUN_FINISHED':
-        setMessages(prev => prev.map(message => message.id === currentMessageIdRef.current ? { ...message, metadata: { ...message.metadata, ...(message.metadata?.browserStepsHistory ? { browserStepsHistory: { ...(message.metadata.browserStepsHistory as object), isRunning: false } } : {}), ...(message.metadata?.plannedExecutionStatus ? { plannedExecutionStatus: { ...(message.metadata.plannedExecutionStatus as object), phase: 'idle' } } : {}) } } : message));
+      case 'RUN_FINISHED': {
+        const finishedId = currentMessageIdRef.current;
+        const elapsedMs = runElapsedMs(runStart, event);
+        runStart = undefined;
+        const finish = (message: Message): Message => {
+          if (message.id !== finishedId) return message;
+          const metadata = { ...message.metadata };
+          if (elapsedMs != null) metadata.elapsedMs = elapsedMs;
+          if (metadata.browserStepsHistory) metadata.browserStepsHistory = { ...metadata.browserStepsHistory as object, isRunning: false };
+          if (metadata.plannedExecutionStatus) metadata.plannedExecutionStatus = { ...metadata.plannedExecutionStatus as object, phase: 'idle' };
+          return { ...message, metadata };
+        };
+        setMessages(prev => prev.map(finish));
+        const session = sessionManagerRef.current?.getSession();
+        if (session) session.messages = session.messages.map(finish);
         flushAndPersistPendingText();
         if (plannedStateRef) {
           plannedStateRef.current = finalizePlannedExecutionSteps(plannedStateRef.current);
@@ -408,12 +448,26 @@ export function createAGUIEventHandler(deps: AGUIEventHandlerDeps): AGUIEventDis
         setIsLoading(false);
         stateMachineRef.current?.transition('connected');
         break;
+      }
 
       default:
         break;
     }
   };
 
+  dispatch.appendSteer = (value: unknown) => {
+    const steer = parseSteer(value);
+    if (!inlineActivity || !steer) return;
+    ensureCurrentMessage();
+    textBatcher.flush();
+    const id = currentMessageIdRef.current;
+    const append = (chunks: ContentChunk[]) => [...closeActivityText(chunks), steer];
+    setMessages(prev => mapMessageChunks(prev, id, append, ''));
+    syncSessionChunks(sessionManagerRef.current?.getSession(), id, append, '');
+    streamingContentRef.current = '';
+    streamingSegmentContent = '';
+    textMessageId = undefined;
+  };
   dispatch.flushPendingText = flushAndPersistPendingText;
   dispatch.cancelPendingText = () => textBatcher.cancel();
   dispatch.retractLiveText = retractLiveText;

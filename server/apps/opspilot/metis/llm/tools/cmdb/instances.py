@@ -1,7 +1,8 @@
-from typing import Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Optional
 
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
+from pydantic import Field
 
 from apps.opspilot.metis.llm.common.tool_failure import attach_coverage
 from apps.opspilot.metis.llm.tools.cmdb.utils import call_cmdb_kwargs, call_cmdb_params, normalize_query_list, wrap_error
@@ -14,7 +15,16 @@ from apps.opspilot.metis.llm.tools.cmdb.utils import call_cmdb_kwargs, call_cmdb
 )
 def cmdb_search_instances(
     model_id: str,
-    query_list: Optional[List[Dict[str, Any]]] = None,
+    query_list: Annotated[
+        Optional[List[Dict[str, Any]]],
+        Field(
+            description=(
+                "每个过滤条件使用 field（属性 ID）、type（操作符）、value（值）。"
+                "实例名称字段为 inst_name，字符串精确匹配用 str=，包含用 str*，整数相等用 int=。"
+                "时间范围使用 type=time 和 start、end 代替 value。"
+            )
+        ),
+    ] = None,
     page: int = 1,
     page_size: int = 10,
     order: str = "",
@@ -28,11 +38,17 @@ def cmdb_search_instances(
     model_norm = str(model_id).strip()
     if declared and model_norm.casefold() in {"host", "主机"} and declared.casefold() != "host":
         return wrap_error(f"用户已点名 {declared}，cmdb_search_instances 的 model_id 必须用 {declared}，禁止默认 host。" "请改用正确模型后重试；不确定可先 cmdb_list_models。")
+    filters = normalize_query_list(query_list)
+    if query_list and (
+        len(filters) != len(query_list)
+        or any(not isinstance(item[key], str) or not item[key].strip() for item in filters for key in ("field", "type"))
+    ):
+        return wrap_error("query_list 含无效过滤条件，未执行查询。每项请提供 field、type、value，字符串精确匹配使用 str=，时间范围使用 type=time 和 start、end。")
     result = call_cmdb_params(
         "list_instances_for_llm",
         config,
         model_id=model_id,
-        params=normalize_query_list(query_list),
+        params=filters,
         page=int(page),
         page_size=int(page_size),
         order=order or "",

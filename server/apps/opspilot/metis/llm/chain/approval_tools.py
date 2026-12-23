@@ -1,86 +1,18 @@
-"""Approval and user-choice tool builders extracted from node.py."""
+"""澄清提问工具声明。"""
+
 from __future__ import annotations
 
-import time
 import uuid
 
-from langchain_core.callbacks import dispatch_custom_event
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import StructuredTool
-from pydantic import BaseModel as PydanticBaseModel
-from pydantic import Field as PydanticField
 
 from apps.core.logger import opspilot_logger as logger
-from apps.opspilot.metis.llm.middleware.terminal_user_choice import finalize_user_choice, guard_rejection
 from apps.opspilot.metis.llm.tools.common.user_choice_guard import AskUserInput
-from apps.opspilot.services.approval import wait_for_approval
+from apps.opspilot.services.tool_policies.terminal_user_choice import finalize_user_choice, guard_rejection
 
 
 class ApprovalToolsMixin:
-    """Mixin for ToolsNodes; extracted without behavior change."""
-
-    def _build_approval_tool(self):
-        """构建 request_human_approval 工具，供 LLM 在判断操作高危时主动调用"""
-
-        class ApprovalToolInput(PydanticBaseModel):
-            action: str = PydanticField(description="即将执行的操作描述，包括工具名和关键参数")
-            reason: str = PydanticField(description="为什么需要人工审批（风险说明）")
-            risk_level: str = PydanticField(default="medium", description="风险等级: low / medium / high / critical")
-
-        async def _request_approval(action: str, reason: str, risk_level: str = "medium") -> str:
-            # 从 RunnableConfig 中获取上下文信息（通过闭包不可行，工具执行时由 ToolNode 调用）
-            # 使用唯一标识作为 tool_call_id 的替代
-            request_id = str(uuid.uuid4())[:8]
-            # 从当前执行上下文获取 execution_id
-            # 注意：ToolNode 执行工具时不传 config，所以用模块级的上下文
-            execution_id = getattr(_request_approval, "_execution_id", "") or str(int(time.time() * 1000))
-            node_id = getattr(_request_approval, "_node_id", "skill_test")
-
-            approval_request_data = {
-                "execution_id": execution_id,
-                "node_id": node_id,
-                "tool_call_id": f"approval_{request_id}",
-                "tool_name": action,
-                "tool_args": {"reason": reason, "risk_level": risk_level},
-                "timeout_seconds": 300,
-            }
-            try:
-                dispatch_custom_event("approval_request", approval_request_data)
-            except Exception as e:
-                logger.warning(f"[approval_tool] 发射 approval_request 事件失败: {e}")
-
-            logger.info(f"[approval_tool] 审批请求已发射: action={action}, risk={risk_level}, id={request_id}")
-
-            decision_info = await wait_for_approval(
-                execution_id=execution_id,
-                node_id=node_id,
-                tool_call_id=f"approval_{request_id}",
-                timeout_seconds=300,
-                poll_interval=1.0,
-                trigger_type="interactive",
-                unattended_strategy="skip",
-                timeout_fallback="deny",
-            )
-
-            decision = decision_info["decision"]
-            dec_reason = decision_info.get("reason", "")
-            logger.info(f"[approval_tool] 审批决策: decision={decision}, reason={dec_reason}")
-
-            if decision == "approve":
-                return f"已批准。你现在可以继续执行操作: {action}"
-            else:
-                return f"操作被拒绝: {action}。原因: {dec_reason}" if dec_reason else f"操作被拒绝: {action}。请告知用户操作未被批准。"
-
-        approval_tool = StructuredTool.from_function(
-            coroutine=_request_approval,
-            name="request_human_approval",
-            description=("当你判断即将执行的操作具有较高风险（如修改系统配置、删除数据、重启服务等），" "应先调用此工具请求人工审批。描述你要做什么以及为什么需要审批。" "收到审批结果后，根据结果决定是否继续执行实际操作。"),
-            args_schema=ApprovalToolInput,
-        )
-        # 存储执行上下文的引用，在 build_react_nodes 中设置
-        approval_tool._request_approval_func = _request_approval
-        return approval_tool
-
     def _build_choice_tool(self):
         """构建 request_user_choice 工具，供 LLM 需要向用户提问时调用"""
 
@@ -103,7 +35,6 @@ class ApprovalToolsMixin:
                 logger.warning("[choice_tool] 已阻止不可信的用户选择请求: %s", rejection)
                 return rejection, None
 
-            # middleware 已在 after_model 结束本轮时不会走到这里。直接调用时同样发出即结束。
             question_text, tool_message = finalize_user_choice(
                 question=question,
                 question_type=question_type,
@@ -148,10 +79,4 @@ class ApprovalToolsMixin:
             ),
             args_schema=AskUserInput,
         )
-        choice_tool._request_choice_func = _ask_user
         return choice_tool
-
-
-# Backward-compat module-level aliases (tests patch chain.node.*)
-_build_approval_tool = ApprovalToolsMixin._build_approval_tool
-_build_choice_tool = ApprovalToolsMixin._build_choice_tool

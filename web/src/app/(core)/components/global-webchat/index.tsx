@@ -37,6 +37,7 @@ const PLATFORM = {
   feedbackUrl: '/api/proxy/opspilot/skill_channel/conversations/messages/{messageId}/feedback/?channel_id={channelId}',
   messagesUrl: '/api/proxy/opspilot/skill_channel/conversations/messages/?session_id={sessionId}',
   deleteSessionUrl: '/api/proxy/opspilot/skill_channel/conversations/delete/',
+  conversationRunsUrl: '/api/proxy/opspilot/conversation_runs',
   chatUrlTemplate: '/api/proxy/opspilot/skill_channel/{channelId}/chat/',
   interruptUrl: '/api/proxy/opspilot/bot_mgmt/interrupt_chat_flow_execution/',
   approvalUrl: '/api/proxy/opspilot/bot_mgmt/submit_approval/',

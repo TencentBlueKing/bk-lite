@@ -108,7 +108,7 @@ CONSTRUCTOR_PARAMS = []
 def generate_attachment_file(
     filename: str,
     content: str = "",
-    file_type: str = "md",
+    file_type: str | None = None,
     title: str = "",
     sandbox_path: str = "",
     genre: str = "business_report",
@@ -145,7 +145,8 @@ def generate_attachment_file(
       The server renders the HTML. Use "native" for literal HTML or an existing file. Publish only the final document.
     - file_type: File format — "txt", "md", "html", "pdf", "docx", "pptx", "xlsx", "csv",
                  "gif", "png", "jpg", "jpeg", "webp", "svg", or "zip".
-                 Defaults to "md". Use "txt" for a text file; do not substitute md.
+                 If omitted for a sandbox file, the filename extension sets the format.
+                 Otherwise the default is "md". Use "txt" for a text file; do not substitute md.
                  Use "pptx" when the user asks for PPT/PowerPoint. Never downgrade pptx to docx.
                  gif, png, jpg, jpeg, webp, svg, and zip must use sandbox_path and leave content empty.
     - title:    Optional document title used as the Word/PDF page header.
@@ -174,6 +175,8 @@ def generate_attachment_file(
     )
 
     history_priors = [str(name) for name in (configurable.get("prior_attachment_filenames") or []) if str(name).strip()]
+    if file_type is None:
+        file_type = "" if sandbox_path and "." in filename else "md"
     file_type, filename = lock_revision_attachment_type(file_type, filename, history_priors)
     normalized_type, normalized_filename, mime_type = normalize_attachment_file_type(file_type, filename)
     if ATTACHMENT_FILE_TYPE_CONFIG[normalized_type].get("passthrough") and (str(content or "").strip() or not str(sandbox_path or "").strip()):
