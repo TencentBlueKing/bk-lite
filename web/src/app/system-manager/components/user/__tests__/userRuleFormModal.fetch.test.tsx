@@ -28,7 +28,9 @@ vi.mock('antd', async (importOriginal) => {
 });
 
 vi.mock('@/components/group-tree-select', () => ({
-  default: () => <div data-testid="group-tree-select" />,
+  default: ({ disabled }: { disabled?: boolean }) => (
+    <div data-testid="group-tree-select" data-disabled={disabled ? 'true' : 'false'} />
+  ),
 }));
 
 vi.mock('@/context/userInfo', () => ({
@@ -401,6 +403,34 @@ describe('UserRuleFormModal module fetch', () => {
     expect(queryByRole('button', { name: 'system.permission.addGrant' })).toBeNull();
     expect(getByText('system.permission.specifiedResources')).toBeTruthy();
     expect(getByText('system.permission.viewAndOperate')).toBeTruthy();
+  });
+
+  it('disables the organization selector while previewing a rule', async () => {
+    getAppModules.mockResolvedValue([{ name: 'skill', display_name: 'Agent' }]);
+    getAppData.mockResolvedValue({ items: [], count: 0 });
+
+    const { findByTestId, getByTestId } = render(
+      <UserRuleFormModal
+        onCancel={vi.fn()}
+        open
+        mode="preview"
+        app="cmdb"
+        appLocked
+        orgLocked={false}
+        orgId="1"
+        orgName="默认"
+        rule={{
+          id: 'r-preview-org',
+          name: '预览组织',
+          description: '',
+          group_id: '1',
+          rules: {},
+        }}
+      />,
+    );
+
+    expect(await findByTestId('group-tree-select')).toBeTruthy();
+    expect(getByTestId('group-tree-select').getAttribute('data-disabled')).toBe('true');
   });
 
   it('selects a single flat object automatically and saves its grant', async () => {

@@ -76,7 +76,6 @@ function withPermission(row: PickerRow, permission: GrantPermission): PickerRow 
 const GrantDialog: React.FC<GrantDialogProps> = ({
   open,
   title,
-  resourceType,
   module,
   subModule,
   clientId,
@@ -309,7 +308,7 @@ const GrantDialog: React.FC<GrantDialogProps> = ({
     }));
   };
 
-  const batchRemoveSelected = () => {
+  const clearSelected = () => {
     setMissingInstances(false);
     setRowPermissions((current) => {
       const next = { ...current };
@@ -446,7 +445,7 @@ const GrantDialog: React.FC<GrantDialogProps> = ({
       onCancel={onCancel}
     >
       <div className="flex min-h-[520px] flex-col pt-2">
-      {adding && catalog.length > 0 ? (
+      {catalog.length > 0 ? (
         <div className="mb-3 flex flex-col gap-3">
           {catalog.length > 1 ? (
             <div>
@@ -455,13 +454,14 @@ const GrantDialog: React.FC<GrantDialogProps> = ({
               </div>
               <Select
                 className="w-full"
+                disabled={!adding}
                 value={objectModule}
                 placeholder={t('system.permission.selectGrantObject', '请选择授权对象')}
                 options={catalog.map((item) => ({ value: item.module, label: item.title }))}
-                onChange={(nextModule) => {
+                onChange={adding ? (nextModule) => {
                   const next = catalog.find((item) => item.module === nextModule);
                   changeType(next?.leaf ? next.key : '', nextModule);
-                }}
+                } : undefined}
               />
             </div>
           ) : activeObject?.leaf ? (
@@ -476,35 +476,32 @@ const GrantDialog: React.FC<GrantDialogProps> = ({
                 <TreeSelect
                   key={activeObject.module}
                   className="w-full"
-                  showSearch
+                  disabled={!adding}
+                  showSearch={adding}
                   treeNodeFilterProp="path"
                   treeNodeLabelProp="path"
                   treeDefaultExpandedKeys={treeData.slice(0, 1).map((node) => node.value)}
                   treeData={treeData}
                   value={selectedTypeKey || undefined}
                   placeholder={t('system.permission.selectResourceType', '请选择资源类型')}
-                  onChange={(key) => changeType(String(key))}
+                  onChange={adding ? (key) => changeType(String(key)) : undefined}
                 />
               ) : (
                 <Select
                   key={activeObject.module}
                   className="w-full"
-                  showSearch
+                  disabled={!adding}
+                  showSearch={adding}
                   optionFilterProp="label"
                   value={selectedTypeKey || undefined}
                   placeholder={t('system.permission.selectResourceType', '请选择资源类型')}
                   options={types.map((item) => ({ value: item.key, label: item.title }))}
-                  onChange={(key) => changeType(String(key))}
+                  onChange={adding ? (key) => changeType(String(key)) : undefined}
                 />
               )}
             </div>
           ) : null}
         </div>
-      ) : resourceType ? (
-        <p className="mb-3 text-[13px] text-[var(--color-text-1)]">
-          <span className="text-[var(--color-text-3)]">{t('system.permission.resourceTypeField', '资源类型')}：</span>
-          {resourceType}
-        </p>
       ) : null}
       {adding && !typeSelected ? (
         <div className="flex flex-1 items-center justify-center">
@@ -596,14 +593,8 @@ const GrantDialog: React.FC<GrantDialogProps> = ({
                 items: [
                   { key: 'view', label: t('system.permission.batchAllViewMenu', '全部仅查看') },
                   { key: 'operate', label: t('system.permission.batchAllOperateMenu', '全部可操作') },
-                  { type: 'divider' },
-                  { key: 'remove', label: t('system.permission.batchRemoveSelected', '批量移除'), danger: true },
                 ],
                 onClick: ({ key }) => {
-                  if (key === 'remove') {
-                    batchRemoveSelected();
-                    return;
-                  }
                   batchSetPermission(key === 'operate' ? 'operate' : 'view');
                 },
               }}
@@ -630,10 +621,7 @@ const GrantDialog: React.FC<GrantDialogProps> = ({
               <Button
                 type="link"
                 className="shrink-0 px-0"
-                onClick={() => {
-                  setMissingInstances(false);
-                  setDraft((current) => ({ ...current, instances: [] }));
-                }}
+                onClick={clearSelected}
               >
                 {t('system.permission.clearSelected')}
               </Button>

@@ -172,9 +172,9 @@ describe('UserInstancePermissionTab', () => {
       />,
     );
 
-    expect(screen.getByText('system.user.form.addRule')).not.toBeNull();
-    expect(screen.queryByText('system.user.form.createRule')).toBeNull();
-    expect(screen.queryByText('system.user.form.pickExistingRule')).toBeNull();
+    expect(screen.getByText('system.user.form.pickExistingRule')).not.toBeNull();
+    expect(screen.getByText('system.user.form.createRule')).not.toBeNull();
+    expect(screen.queryByText('system.user.form.addRule')).toBeNull();
     expect(screen.getAllByText('system.permission.app').length).toBeGreaterThan(0);
     expect(screen.getAllByText('system.user.form.rule').length).toBeGreaterThan(0);
     expect(screen.getAllByText('system.user.form.ruleRange').length).toBeGreaterThan(0);
@@ -231,12 +231,12 @@ describe('UserInstancePermissionTab', () => {
         onApplyOrgRules={vi.fn()}
       />,
     );
-    fireEvent.click(screen.getByText('system.user.form.addRule'));
-    fireEvent.click(await screen.findByText('system.user.form.createRule'));
+    fireEvent.click(screen.getByText('system.user.form.createRule'));
     await waitFor(() => {
       expect(screen.getByTestId('user-rule-form')).toBeTruthy();
     });
     expect(ruleForm.props.app).toBe('');
+    expect(screen.queryByText('system.permission.setDataPermission')).toBeNull();
     expect(screen.queryByText('system.user.form.selectAppRequired')).toBeNull();
   });
 
@@ -270,7 +270,7 @@ describe('UserInstancePermissionTab', () => {
     expect(onApplyOrgRules).toHaveBeenCalledWith('10', {});
   });
 
-  it('opens the data permission modal and keeps create at the bottom', async () => {
+  it('opens the data permission modal and keeps create in the app dropdown', async () => {
     getGroupDataRule.mockResolvedValue([
       {
         id: 7,
@@ -293,12 +293,13 @@ describe('UserInstancePermissionTab', () => {
         onApplyOrgRules={vi.fn()}
       />,
     );
-    fireEvent.click(screen.getByText('system.user.form.addRule'));
-    expect(await screen.findByText('system.permission.setDataPermission')).toBeTruthy();
-    expect(screen.getByText('system.user.form.createRule')).toBeTruthy();
+    fireEvent.click(screen.getByText('system.user.form.pickExistingRule'));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('system.permission.setDataPermission')).toBeTruthy();
+    expect(within(dialog).queryByText('system.user.form.createRule')).toBeNull();
     expect(screen.queryByPlaceholderText('system.user.form.searchRule')).toBeNull();
     await screen.findAllByText('system.permission.fullPermission');
-    const cmdbRow = screen.getByText('CMDB').closest('tr');
+    const cmdbRow = within(dialog).getByText('CMDB').closest('tr');
     expect(cmdbRow).toBeTruthy();
     fireEvent.mouseDown(within(cmdbRow as HTMLElement).getByRole('combobox'));
     const dropdown = await waitFor(() => {
@@ -309,7 +310,8 @@ describe('UserInstancePermissionTab', () => {
     expect(within(dropdown).getByText('广州主机')).toBeTruthy();
     expect(within(dropdown).queryByText(/1 个类型，全部实例|ruleRangeSummary/)).toBeNull();
     expect(getAppModules).not.toHaveBeenCalled();
-    fireEvent.click(within(dropdown).getByText('system.user.form.createRule'));
+    expect(within(dropdown).queryByText('system.user.form.createRule')).toBeNull();
+    fireEvent.click(within(dropdown).getByText('system.user.form.create'));
     await waitFor(() => {
       expect(screen.getByTestId('user-rule-form')).toBeTruthy();
     });
