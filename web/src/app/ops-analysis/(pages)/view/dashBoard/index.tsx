@@ -84,10 +84,10 @@ import {
 } from './playbackDocument';
 import { useDirectoryApi } from '@/app/ops-analysis/api';
 import useBtnPermissions from '@/hooks/usePermissions';
+import { getCanvasTarget } from '@/app/ops-analysis/utils/canvasTarget';
 import { useCanvasPeriodicRefresh } from '@/app/ops-analysis/hooks/useCanvasPeriodicRefresh';
 import { canvasPeriodicRefreshEnabled } from '@/app/ops-analysis/utils/canvasPlaybackRefresh';
 import { relabelApplicationTopologyFilters } from '@/app/ops-analysis/utils/applicationTopologyCanvasFilter';
-import { canPersistCanvasRefreshInterval } from '@/app/ops-analysis/utils/canvasRefreshInterval';
 import type { CanvasRuntimeRefreshCause } from '@/app/ops-analysis/utils/canvasRefreshTimer';
 import {
   UnifiedFilterBar,
@@ -148,7 +148,6 @@ import {
 import { useCanvasDraft } from '@/app/ops-analysis/hooks/useCanvasDraft';
 import {
   restoreDraftRefreshInterval,
-  toCanvasDraftResourceId,
   type CanvasDraftPayload,
 } from '@/app/ops-analysis/api/canvasDraft';
 import { bindCanvasDraftControls } from '@/app/ops-analysis/components/canvasDraftControls';
@@ -441,9 +440,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       dataVariables,
     });
 
-    const dashboardDraftResourceId = toCanvasDraftResourceId(
-      selectedDashboard?.data_id,
-    );
+    const canvasTarget = getCanvasTarget('dashboard', selectedDashboard, shareMode);
     const getDashboardDraftPayload = useCallback(
       (): CanvasDraftPayload => ({
         name: selectedDashboard?.name,
@@ -501,16 +498,8 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       ],
     );
     const dashboardDraft = useCanvasDraft({
-      resourceType: 'dashboard',
-      resourceId: dashboardDraftResourceId,
-      enabled: Boolean(
-        isEditMode &&
-          !shareMode &&
-          !renderMode &&
-          !homepageMode &&
-          dashboardDraftResourceId &&
-          !selectedDashboard?.is_build_in,
-      ),
+      ...canvasTarget,
+      editing: isEditMode && !renderMode && !homepageMode,
       getPayload: getDashboardDraftPayload,
       applyPayload: applyDashboardDraftPayload,
     });
@@ -1287,26 +1276,13 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       [],
     );
 
-    const canPersistRefreshInterval = canPersistCanvasRefreshInterval({
-      shareMode,
-      isBuiltIn: Boolean(selectedDashboard?.is_build_in),
-      hasEditPermission: hasPermission(['EditChart']),
-    });
-
     const { effectiveRefreshInterval, handleFrequencyChange } =
       useCanvasPeriodicRefresh({
-        canvasId: selectedDashboard?.data_id,
+        ...canvasTarget,
         savedInterval: savedRefreshInterval,
-        canPersist: canPersistRefreshInterval,
+        hasEditPermission: hasPermission(['EditChart']),
+        updateItem,
         enabled: canvasPeriodicRefreshEnabled(!renderMode && !isEditMode && !exporting, playbackMode),
-        patchRefreshInterval: async (interval) => {
-          if (!selectedDashboard?.data_id) {
-            return;
-          }
-          await updateItem('dashboard', selectedDashboard.data_id, {
-            refresh_interval: interval,
-          });
-        },
         onPeriodicRefresh: handlePeriodicRefresh,
         onSavedIntervalChange: setSavedRefreshInterval,
       });

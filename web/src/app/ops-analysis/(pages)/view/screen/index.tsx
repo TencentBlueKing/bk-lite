@@ -20,9 +20,10 @@ import { useScreenApi } from "@/app/ops-analysis/api/screen";
 import { readPlaybackInitialDetail, usePlaybackInitialDetail } from "@/app/ops-analysis/context/playbackInitialDetail";
 import { useDirectoryApi } from "@/app/ops-analysis/api";
 import useBtnPermissions from "@/hooks/usePermissions";
+import { getCanvasTarget } from "@/app/ops-analysis/utils/canvasTarget";
 import { useCanvasPeriodicRefresh } from "@/app/ops-analysis/hooks/useCanvasPeriodicRefresh";
 import { canvasPeriodicRefreshEnabled } from "@/app/ops-analysis/utils/canvasPlaybackRefresh";
-import { canPersistCanvasRefreshInterval, normalizeCanvasRefreshInterval } from "@/app/ops-analysis/utils/canvasRefreshInterval";
+import { normalizeCanvasRefreshInterval } from "@/app/ops-analysis/utils/canvasRefreshInterval";
 import type { CanvasRuntimeRefreshCause } from "@/app/ops-analysis/utils/canvasRefreshTimer";
 import { useCanvasShareAction } from "@/app/ops-analysis/hooks/useCanvasShareAction";
 import {
@@ -153,7 +154,6 @@ import { mergeScreenWidgetValueConfig } from "@/app/ops-analysis/components/widg
 import { useCanvasDraft } from "@/app/ops-analysis/hooks/useCanvasDraft";
 import {
   restoreDraftRefreshInterval,
-  toCanvasDraftResourceId,
   type CanvasDraftPayload,
 } from "@/app/ops-analysis/api/canvasDraft";
 import { bindCanvasDraftControls } from "@/app/ops-analysis/components/canvasDraftControls";
@@ -502,7 +502,7 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
     [syncCanvasResources],
   );
 
-  const screenDraftResourceId = toCanvasDraftResourceId(selectedScreen?.data_id);
+  const canvasTarget = getCanvasTarget("screen", selectedScreen, shareMode);
   const getScreenDraftPayload = useCallback(
     (): CanvasDraftPayload => ({
       name: selectedScreen?.name,
@@ -544,14 +544,8 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
     [labelSceneFilters, queryState, setSavedRefreshInterval, syncScreenCanvasResources],
   );
   const screenDraft = useCanvasDraft({
-    resourceType: "screen",
-    resourceId: screenDraftResourceId,
-    enabled: Boolean(
-      editMode &&
-        !shareMode &&
-        screenDraftResourceId &&
-        !selectedScreen?.is_build_in,
-    ),
+    ...canvasTarget,
+    editing: editMode,
     getPayload: getScreenDraftPayload,
     applyPayload: applyScreenDraftPayload,
   });
@@ -887,26 +881,13 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
     [],
   );
 
-  const canPersistRefreshInterval = canPersistCanvasRefreshInterval({
-    shareMode,
-    isBuiltIn: Boolean(selectedScreen?.is_build_in),
-    hasEditPermission: hasPermission(["EditChart"]),
-  });
-
   const { effectiveRefreshInterval, handleFrequencyChange } =
     useCanvasPeriodicRefresh({
-      canvasId: selectedScreen?.data_id,
+      ...canvasTarget,
       savedInterval: savedRefreshInterval,
-      canPersist: canPersistRefreshInterval,
+      hasEditPermission: hasPermission(["EditChart"]),
+      updateItem,
       enabled: canvasPeriodicRefreshEnabled(!editMode, playbackMode),
-      patchRefreshInterval: async (interval) => {
-        if (!selectedScreen?.data_id) {
-          return;
-        }
-        await updateItem("screen", selectedScreen.data_id, {
-          refresh_interval: interval,
-        });
-      },
       onPeriodicRefresh: handlePeriodicRefresh,
       onSavedIntervalChange: setSavedRefreshInterval,
     });

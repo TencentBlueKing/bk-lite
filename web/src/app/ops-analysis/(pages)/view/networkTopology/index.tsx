@@ -27,15 +27,15 @@ import { useDirectoryApi } from '@/app/ops-analysis/api';
 import { isTransportCanceled } from '@/utils/requestCancellation';
 import useBtnPermissions from '@/hooks/usePermissions';
 import { useCanvasShareAction } from '@/app/ops-analysis/hooks/useCanvasShareAction';
+import { getCanvasTarget } from '@/app/ops-analysis/utils/canvasTarget';
 import { useCanvasPeriodicRefresh } from '@/app/ops-analysis/hooks/useCanvasPeriodicRefresh';
 import { canvasPeriodicRefreshEnabled } from '@/app/ops-analysis/utils/canvasPlaybackRefresh';
-import { canPersistCanvasRefreshInterval, normalizeCanvasRefreshInterval } from '@/app/ops-analysis/utils/canvasRefreshInterval';
+import { normalizeCanvasRefreshInterval } from '@/app/ops-analysis/utils/canvasRefreshInterval';
 import { shouldSkipIntervalTick } from '@/app/ops-analysis/utils/canvasRefreshTimer';
 import { useNetworkEditor } from './hooks/useNetworkEditor';
 import { useCanvasDraft } from '@/app/ops-analysis/hooks/useCanvasDraft';
 import {
   restoreDraftRefreshInterval,
-  toCanvasDraftResourceId,
   type CanvasDraftPayload,
 } from '@/app/ops-analysis/api/canvasDraft';
 import { bindCanvasDraftControls } from '@/app/ops-analysis/components/canvasDraftControls';
@@ -306,9 +306,7 @@ const NetworkTopology = forwardRef<NetworkTopologyRef, NetworkTopologyProps>(
     );
 
     const editor = useNetworkEditor({ config, savedConfig });
-    const networkDraftResourceId = toCanvasDraftResourceId(
-      selectedNetworkTopology?.data_id,
-    );
+    const canvasTarget = getCanvasTarget('networkTopology', selectedNetworkTopology, shareMode);
     const getNetworkDraftPayload = useCallback(
       (): CanvasDraftPayload => ({
         name: selectedNetworkTopology?.name,
@@ -328,14 +326,8 @@ const NetworkTopology = forwardRef<NetworkTopologyRef, NetworkTopologyProps>(
       setConfig((payload.view_sets as NetworkTopologyConfig) || emptyConfig);
     }, [setSavedRefreshInterval]);
     const networkDraft = useCanvasDraft({
-      resourceType: 'networkTopology',
-      resourceId: networkDraftResourceId,
-      enabled: Boolean(
-        editor.editMode &&
-          !shareMode &&
-          networkDraftResourceId &&
-          !selectedNetworkTopology?.is_build_in,
-      ),
+      ...canvasTarget,
+      editing: editor.editMode,
       getPayload: getNetworkDraftPayload,
       applyPayload: applyNetworkDraftPayload,
     });
@@ -542,26 +534,13 @@ const NetworkTopology = forwardRef<NetworkTopologyRef, NetworkTopologyProps>(
     const configRef = useRef(config);
     configRef.current = config;
 
-    const canPersistRefreshInterval = canPersistCanvasRefreshInterval({
-      shareMode,
-      isBuiltIn: Boolean(selectedNetworkTopology?.is_build_in),
-      hasEditPermission: hasPermission(['EditChart']),
-    });
-
     const { effectiveRefreshInterval, handleFrequencyChange } =
       useCanvasPeriodicRefresh({
-        canvasId,
+        ...canvasTarget,
         savedInterval: savedRefreshInterval,
-        canPersist: canPersistRefreshInterval,
+        hasEditPermission: hasPermission(['EditChart']),
+        updateItem,
         enabled: canvasPeriodicRefreshEnabled(!editor.editMode, playbackMode),
-        patchRefreshInterval: async (interval) => {
-          if (!canvasId) {
-            return;
-          }
-          await updateItem('networkTopology', canvasId, {
-            refresh_interval: interval,
-          });
-        },
         onPeriodicRefresh: () => {
           if (canvasId) {
             void loadConfiguredRuntime(canvasId, configRef.current, {

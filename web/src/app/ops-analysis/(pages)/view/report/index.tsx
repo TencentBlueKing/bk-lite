@@ -17,6 +17,7 @@ import { readPlaybackInitialDetail, usePlaybackInitialDetail } from '@/app/ops-a
 import { useDirectoryApi } from '@/app/ops-analysis/api';
 import { useDataSourceManager } from '@/app/ops-analysis/hooks/useDataSource';
 import { useShareOrganizationSeed } from '@/app/ops-analysis/context/shareOrganization';
+import { getCanvasTarget } from '@/app/ops-analysis/utils/canvasTarget';
 import { useCanvasPeriodicRefresh } from '@/app/ops-analysis/hooks/useCanvasPeriodicRefresh';
 import { canvasPeriodicRefreshEnabled } from '@/app/ops-analysis/utils/canvasPlaybackRefresh';
 import { useCanvasShareAction } from '@/app/ops-analysis/hooks/useCanvasShareAction';
@@ -47,7 +48,6 @@ import {
   syncFilterValuesWithDefinitions,
 } from '@/app/ops-analysis/utils/unifiedFilterState';
 import {
-  canPersistCanvasRefreshInterval,
   normalizeCanvasRefreshInterval,
 } from '@/app/ops-analysis/utils/canvasRefreshInterval';
 import type { CanvasRuntimeRefreshCause } from '@/app/ops-analysis/utils/canvasRefreshTimer';
@@ -77,7 +77,6 @@ import CanvasToolbar from '../components/canvasToolbar';
 import { useCanvasDraft } from '@/app/ops-analysis/hooks/useCanvasDraft';
 import {
   restoreDraftRefreshInterval,
-  toCanvasDraftResourceId,
   type CanvasDraftPayload,
 } from '@/app/ops-analysis/api/canvasDraft';
 import { bindCanvasDraftControls } from '@/app/ops-analysis/components/canvasDraftControls';
@@ -149,7 +148,7 @@ const Report = forwardRef<ReportRef, ReportProps>(({
   const themeName = renderMode ? 'light' : resolveOpsChartThemeName();
   const chartTheme = getOpsChartTheme(themeName);
 
-  const reportDraftResourceId = toCanvasDraftResourceId(selectedReport?.data_id);
+  const canvasTarget = getCanvasTarget('report', selectedReport, shareMode);
   const getReportDraftPayload = useCallback(
     (): CanvasDraftPayload => ({
       name: selectedReport?.name,
@@ -178,15 +177,8 @@ const Report = forwardRef<ReportRef, ReportProps>(({
     [restoreDraft, t],
   );
   const reportDraft = useCanvasDraft({
-    resourceType: 'report',
-    resourceId: reportDraftResourceId,
-    enabled: Boolean(
-      editing &&
-        !shareMode &&
-        !renderMode &&
-        reportDraftResourceId &&
-        !selectedReport?.is_build_in,
-    ),
+    ...canvasTarget,
+    editing: editing && !renderMode,
     getPayload: getReportDraftPayload,
     applyPayload: applyReportDraftPayload,
   });
@@ -395,26 +387,13 @@ const Report = forwardRef<ReportRef, ReportProps>(({
     [],
   );
 
-  const canPersistRefreshInterval = canPersistCanvasRefreshInterval({
-    shareMode,
-    isBuiltIn: Boolean(selectedReport?.is_build_in),
-    hasEditPermission: hasPermission(['EditChart']),
-  });
-
   const { effectiveRefreshInterval, handleFrequencyChange } =
     useCanvasPeriodicRefresh({
-      canvasId: selectedReport?.data_id,
+      ...canvasTarget,
       savedInterval: savedRefreshInterval,
-      canPersist: canPersistRefreshInterval,
+      hasEditPermission: hasPermission(['EditChart']),
+      updateItem,
       enabled: canvasPeriodicRefreshEnabled(!renderMode && !exporting && !editing, playbackMode),
-      patchRefreshInterval: async (interval) => {
-        if (!selectedReport?.data_id) {
-          return;
-        }
-        await updateItem('report', selectedReport.data_id, {
-          refresh_interval: interval,
-        });
-      },
       onPeriodicRefresh: handlePeriodicRefresh,
       onSavedIntervalChange: setSavedRefreshInterval,
     });
