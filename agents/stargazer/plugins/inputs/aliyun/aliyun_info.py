@@ -74,7 +74,7 @@ from common.cmp.cloud_apis.resource_apis.cw_aliyun import (
 )
 from common.cmp.utils import convert_param_to_list
 from core.logger import logger, safe_exception_info
-from plugins.base_utils import COLLECTED_TAG_MAX_PAIRS, encode_collected_tag, utc_to_dts
+from plugins.base_utils import normalize_collected_tags, utc_to_dts
 from six.moves import range
 from Tea.core import TeaCore
 
@@ -130,22 +130,7 @@ def _serialize_aliyun_tags(tags):
     """云侧标签收成 list[str]（key:value）。字段缺失时返回 None，调用方不要写 tag。"""
     if tags is None or tags == "":
         return None
-    legal = []
-    seen = set()
-    skipped = 0
-    for key, value in _aliyun_tag_pairs(tags):
-        item = encode_collected_tag(key, value)
-        if not item:
-            skipped += 1
-            continue
-        if item in seen:
-            continue
-        seen.add(item)
-        legal.append(item)
-    truncated = 0
-    if len(legal) > COLLECTED_TAG_MAX_PAIRS:
-        truncated = len(legal) - COLLECTED_TAG_MAX_PAIRS
-        legal = legal[:COLLECTED_TAG_MAX_PAIRS]
+    legal, skipped, truncated = normalize_collected_tags(_aliyun_tag_pairs(tags))
     if skipped or truncated:
         logger.warning(
             "event=aliyun_tag_normalized skipped=%s truncated=%s",
