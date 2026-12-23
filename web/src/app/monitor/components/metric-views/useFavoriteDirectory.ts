@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Modal, message } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import type { IndexViewItem, MetricItem } from '@/app/monitor/types';
@@ -82,7 +83,7 @@ export function useFavoriteDirectory(input: {
     bootstrapReady: decisionIdentity === catalogIdentity,
   });
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     dismissedRef.current = false;
     if (!input.favoriteObjectId) {
       setFavoriteKeys([]);
@@ -93,7 +94,6 @@ export function useFavoriteDirectory(input: {
       favoriteStateRef.current = { keys: [], favoritesOn: false };
       return;
     }
-    let cancelled = false;
     setFavoriteKeys([]);
     setFavoritesOn(false);
     setFavoritesReady(false);
@@ -104,7 +104,7 @@ export function useFavoriteDirectory(input: {
     const habitKey = favoriteHabitKey(input.favoriteObjectId);
     input.getUserHabit(habitKey)
       .then((raw) => {
-        if (cancelled) {
+        if (!isCurrent()) {
           return;
         }
         const parsed = parseFavoriteHabit(raw);
@@ -116,7 +116,7 @@ export function useFavoriteDirectory(input: {
         setFavoritesReady(true);
       })
       .catch(() => {
-        if (cancelled) {
+        if (!isCurrent()) {
           return;
         }
         setFavoritesLoadFailed(true);
@@ -124,9 +124,6 @@ export function useFavoriteDirectory(input: {
         setFavoritesReady(true);
         message.error(tRef.current('common.operationFailed', '操作失败'));
       });
-    return () => {
-      cancelled = true;
-    };
   }, [input.favoriteObjectId, input.getUserHabit]);
 
   useEffect(() => {

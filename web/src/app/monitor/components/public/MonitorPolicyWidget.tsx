@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Button, Spin } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import CompactEmptyState from '@/components/compact-empty-state';
@@ -30,34 +31,24 @@ const MonitorPolicyWidget = ({ monitorId }: MonitorPolicyWidgetProps) => {
   const [loading, setLoading] = useState(true);
   const [reloadKey, setReloadKey] = useState(0);
 
-  useEffect(() => {
-    let cancelled = false;
+  useCurrentEffect(({ guard }) => {
     setLoading(true);
     setError(null);
     setContext(null);
     resolveMonitorPublicContext(monitorId, apisRef.current, {
       refresh: reloadKey > 0,
     })
-      .then((next) => {
-        if (!cancelled) setContext(next);
-      })
-      .catch((requestError) => {
-        if (!cancelled) {
-          setError(
-            publicWidgetErrorMessage(
-              requestError,
-              t,
-              'monitor.views.publicWidgetNotFound',
-            ),
-          );
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+      .then(guard((next) => { setContext(next); }))
+      .catch(guard((requestError) => {
+        setError(
+          publicWidgetErrorMessage(
+            requestError,
+            t,
+            'monitor.views.publicWidgetNotFound',
+          ),
+        );
+      }))
+      .finally(guard(() => { setLoading(false); }));
   }, [monitorId, reloadKey, t]);
 
   if (loading) {

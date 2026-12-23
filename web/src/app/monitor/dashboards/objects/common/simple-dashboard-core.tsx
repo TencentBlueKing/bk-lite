@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import dayjs, { Dayjs } from 'dayjs';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ChartData, Dimension, MetricItem, TimeSelectorDefaultValue, TimeValuesProps } from '@/app/monitor/types';
@@ -502,18 +503,17 @@ export function useSimpleDashboardData(
     readInstanceFacts
   );
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!config.clusterFilter || !monitorObjectName) {
       setClusterNameById({});
       return;
     }
-    let active = true;
     const loadClusterNames = async () => {
       try {
         const enumData = await getInstanceQueryParams(monitorObjectName, {
           monitor_object_id: monitorObjectId || undefined
         });
-        if (!active) return;
+        if (!isCurrent()) return;
         const clusters = Array.isArray(enumData?.cluster) ? enumData.cluster : [];
         const next: Record<string, string> = {};
         clusters.forEach((item: { id?: unknown; name?: unknown }) => {
@@ -524,13 +524,10 @@ export function useSimpleDashboardData(
         });
         setClusterNameById(next);
       } catch {
-        if (active) setClusterNameById({});
+        if (isCurrent()) setClusterNameById({});
       }
     };
     loadClusterNames();
-    return () => {
-      active = false;
-    };
   }, [config.clusterFilter, getInstanceQueryParams, monitorObjectId, monitorObjectName]);
 
   const idValuesKey = useMemo(() => JSON.stringify(idValues), [idValues]);

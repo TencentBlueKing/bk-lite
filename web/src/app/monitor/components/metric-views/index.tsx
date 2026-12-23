@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useRef, useState, useEffect } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Segmented } from 'antd';
 import TimeSelector from '@/components/time-selector';
 import useApiClient from '@/utils/request';
@@ -213,12 +214,11 @@ const MetricViews: React.FC<ViewDetailProps> = ({
     return metricKeys || [];
   };
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!isProcessMetricsView || !processObjectId || !hostLogicalId) {
       setProcessFilterOptions([]);
       return;
     }
-    let active = true;
     setProcessFilterNames([]);
     const loadProcessOptions = async () => {
       setProcessFilterLoading(true);
@@ -227,7 +227,7 @@ const MetricViews: React.FC<ViewDetailProps> = ({
           page_size: -1,
           vm_params: { instance_id: hostLogicalId }
         });
-        if (!active) return;
+        if (!isCurrent()) return;
         const options: { label: string; value: string }[] = [];
         const seen = new Set<string>();
         (data?.results || []).forEach((item: Parameters<typeof resolveProcessNameFromInstance>[0]) => {
@@ -239,15 +239,12 @@ const MetricViews: React.FC<ViewDetailProps> = ({
         options.sort((a, b) => a.label.localeCompare(b.label));
         setProcessFilterOptions(options);
       } catch {
-        if (active) setProcessFilterOptions([]);
+        if (isCurrent()) setProcessFilterOptions([]);
       } finally {
-        if (active) setProcessFilterLoading(false);
+        if (isCurrent()) setProcessFilterLoading(false);
       }
     };
     loadProcessOptions();
-    return () => {
-      active = false;
-    };
     // getInstanceList 来自 hook，身份不稳定；仅随主机/进程对象/页签变化重载。
   }, [isProcessMetricsView, processObjectId, hostLogicalId]);
 

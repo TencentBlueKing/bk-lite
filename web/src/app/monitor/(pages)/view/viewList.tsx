@@ -1,5 +1,6 @@
 'use client';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Alert, Button, Dropdown, Form, Input, Modal, Select, message } from 'antd';
 import { DownOutlined } from '@ant-design/icons';
 import CatalogScopeSegmented from '@/components/catalog-scope-segmented';
@@ -247,28 +248,21 @@ const ViewList: React.FC<ViewListProps> = ({
     unassignedOnlyRef.current = unassignedOnly;
   }, [unassignedOnly]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     setSelectedInstanceIds([]);
     setJoinOpen(false);
     if (isLoading || !objectId) {
       setGroupChoices([]);
       return;
     }
-    let cancelled = false;
     getPolicyGroups({ monitor_object_id: objectId, create_default: false })
-      .then((data) => {
-        if (cancelled) return;
+      .then(guard((data) => {
         const list = Array.isArray(data) ? data : [];
         setGroupChoices(list);
         const preferred = list.find((item) => item.is_default) || list[0];
         setBatchGroupId(preferred?.id);
-      })
-      .catch(() => {
-        if (!cancelled) setGroupChoices([]);
-      });
-    return () => {
-      cancelled = true;
-    };
+      }))
+      .catch(guard(() => { setGroupChoices([]); }));
   }, [getPolicyGroups, isLoading, objectId]);
 
   const policyGroupOptions = groupChoices.map((item) => ({

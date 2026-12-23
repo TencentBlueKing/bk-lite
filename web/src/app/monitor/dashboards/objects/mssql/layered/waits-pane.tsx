@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState, type Key } from 'react';
+import { useState, type Key } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import useViewApi from '@/app/monitor/api/view';
 import type { TimeValuesProps } from '@/app/monitor/types';
 import { ProDashLoading, ProSection, ThinTimeSeries } from '../../host/layered/pro-chrome';
@@ -48,13 +49,12 @@ export default function WaitsPane({
   );
   const identity = `${idValues.join('\u0001')}|${instanceIdKeys.join('\u0001')}|${reloadKey}`;
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!idValues.length || !instanceId) {
       setCategories({ data: [], legends: [] });
       setPhase('ready');
       return undefined;
     }
-    let active = true;
     setPhase('loading');
     getInstanceQuery(buildSearchParams(
       MSSQL_PRO_WAIT_CATEGORY_QUERY,
@@ -66,18 +66,13 @@ export default function WaitsPane({
       false,
       minStepSeconds,
       { monitorObjectId: String(monitorObjectId || ''), instanceId: String(instanceId) }
-    )).then((result) => {
-      if (!active) return;
+    )).then(guard((result) => {
       setCategories(waitCategoryChart(result));
       setPhase('ready');
-    }).catch(() => {
-      if (!active) return;
+    })).catch(guard(() => {
       setCategories({ data: [], legends: [] });
       setPhase('ready');
-    });
-    return () => {
-      active = false;
-    };
+    }));
   }, [
     getInstanceQuery,
     idValues,

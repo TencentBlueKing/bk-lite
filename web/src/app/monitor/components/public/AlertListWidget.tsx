@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Button, Spin } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import CompactEmptyState from '@/components/compact-empty-state';
@@ -50,14 +51,13 @@ const AlertListWidget = ({
   const [reloadKey, setReloadKey] = useState(0);
   const hostProcessScope = String(processHostId || '').trim();
 
-  useEffect(() => {
+  useCurrentEffect(({ guard, isCurrent }) => {
     if (hostProcessScope) {
       setLoading(false);
       setError(null);
       setContext(null);
       return;
     }
-    let cancelled = false;
     setLoading(true);
     setError(null);
     setContext(null);
@@ -70,27 +70,20 @@ const AlertListWidget = ({
           monitor_object_id: next.monitorObject,
           page_size: 1000,
         });
-        if (cancelled) return;
+        if (!isCurrent()) return;
         setContext(next);
         setMetrics(metricPage.items || []);
       })
-      .catch((requestError) => {
-        if (!cancelled) {
-          setError(
-            publicWidgetErrorMessage(
-              requestError,
-              t,
-              'monitor.views.publicWidgetNotFound',
-            ),
-          );
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+      .catch(guard((requestError) => {
+        setError(
+          publicWidgetErrorMessage(
+            requestError,
+            t,
+            'monitor.views.publicWidgetNotFound',
+          ),
+        );
+      }))
+      .finally(guard(() => { setLoading(false); }));
   }, [hostProcessScope, monitorId, reloadKey]);
 
   const objectId = context ? String(context.monitorObject ?? '').trim() : '';

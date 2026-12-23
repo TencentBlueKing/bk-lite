@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Spin } from 'antd';
 import { useSearchParams } from 'next/navigation';
 import useViewApi from '@/app/monitor/api/view';
@@ -58,14 +59,13 @@ export function FlowProtocolBreakdown({
     [instanceType, protocol],
   );
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!dashboard.isDashboardMode || !instanceType || !dashboard.idValues.length) {
       setRows([]);
       setLoading(false);
       return;
     }
 
-    let active = true;
     setLoading(true);
 
     const load = async () => {
@@ -83,16 +83,12 @@ export function FlowProtocolBreakdown({
         ),
       ).catch(() => null);
 
-      if (!active) return;
+      if (!isCurrent()) return;
       setRows(parseProtocolRows(result, protocol));
       setLoading(false);
     };
 
     void load();
-
-    return () => {
-      active = false;
-    };
   }, [
     dashboard.currentInstanceInterval,
     dashboard.idValues,

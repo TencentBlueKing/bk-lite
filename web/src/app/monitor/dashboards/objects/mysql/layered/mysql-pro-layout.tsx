@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Tabs } from 'antd';
 import { useRouter, useSearchParams } from 'next/navigation';
 import useMonitorApi from '@/app/monitor/api';
@@ -165,14 +166,13 @@ export default function MysqlProLayout({
     }));
   };
 
-  useEffect(() => {
+  useCurrentEffect(({ guard, isCurrent }) => {
     if (tab !== 'overview' || alertDrawerOpen) return undefined;
     if (!instanceId) {
       setAlertCount(null);
       setSlowAlertActive(false);
       return undefined;
     }
-    let active = true;
     setSlowAlertActive(false);
     const loadAlerts = async () => {
       const pageSize = HOST_ALERT_PAGE_SIZE;
@@ -180,7 +180,7 @@ export default function MysqlProLayout({
       let total = 0;
       for (let page = 1; page <= 4; page += 1) {
         const data = await getMonitorAlert(activeHostAlertParams(instanceId, page, pageSize));
-        if (!active) return;
+        if (!isCurrent()) return;
         if (page === 1) {
           total = typeof data?.count === 'number' ? data.count : 0;
           setAlertCount(typeof data?.count === 'number' ? data.count : null);
@@ -192,16 +192,12 @@ export default function MysqlProLayout({
         }
         if (rows.length === 0 || page * pageSize >= total) break;
       }
-      if (active) setSlowAlertActive(matched);
+      if (isCurrent()) setSlowAlertActive(matched);
     };
-    loadAlerts().catch(() => {
-      if (!active) return;
+    loadAlerts().catch(guard(() => {
       setAlertCount(null);
       setSlowAlertActive(false);
-    });
-    return () => {
-      active = false;
-    };
+    }));
   }, [alertDrawerOpen, getMonitorAlert, instanceId, tab]);
 
   const eventsScope = `${instanceId}|${
@@ -216,36 +212,30 @@ export default function MysqlProLayout({
     setEventsPhase('loading');
   }, [eventsScope]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (tab !== 'overview') return undefined;
     if (!instanceId) {
       setAlertEvents([]);
       setEventsPhase('ready');
       return undefined;
     }
-    let active = true;
     getMonitorAlert({
       monitor_instance_id: instanceId,
       page: 1,
       page_size: 20
     })
-      .then((data) => {
-        if (!active) return;
+      .then(guard((data) => {
         setAlertEvents(hostAlertRailEvents(data?.results));
         setEventsPhase('ready');
-      })
-      .catch(() => {
-        if (!active) return;
+      }))
+      .catch(guard(() => {
         setAlertEvents([]);
         setEventsPhase('ready');
-      });
-    return () => {
-      active = false;
-    };
+      }));
   }, [chartWindowKey, getMonitorAlert, instanceId, tab]);
 
   const digestIdentity = `${idValues.join('\u0001')}::${instanceIdKeys.join('\u0001')}`;
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     const [valueKey, keyKey = ''] = digestIdentity.split('::');
     const values = valueKey ? valueKey.split('\u0001') : [];
     const keys = keyKey ? keyKey.split('\u0001') : [];
@@ -257,7 +247,6 @@ export default function MysqlProLayout({
       setDigestStatus('ready');
       return undefined;
     }
-    let active = true;
     setStatements([]);
     setWaits([]);
     setStatementsLoad('not_collected');
@@ -288,8 +277,7 @@ export default function MysqlProLayout({
       )).catch(() => ({ ...metric, viewData: [], loadState: 'error' as const }));
     };
 
-    Promise.all(MYSQL_DIGEST_METRICS.map((metric) => loadOne(metric))).then((series) => {
-      if (!active) return;
+    Promise.all(MYSQL_DIGEST_METRICS.map((metric) => loadOne(metric))).then(guard((series) => {
       const byName = Object.fromEntries(series.map((item) => [item.name, item]));
       const statementRows = readMysqlStatementRows(
         byName.mysql_statement_time,
@@ -314,10 +302,7 @@ export default function MysqlProLayout({
         byName.mysql_wait_event_time
       ]));
       setDigestStatus('ready');
-    });
-    return () => {
-      active = false;
-    };
+    }));
   }, [
     digestIdentity,
     getInstanceInstantQuery,

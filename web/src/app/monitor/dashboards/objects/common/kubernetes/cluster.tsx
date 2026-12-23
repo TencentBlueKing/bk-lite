@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { DashboardSectionLabel } from '../dashboard-components';
 import type { Dayjs } from 'dayjs';
 import { useSearchParams, type useRouter } from 'next/navigation';
@@ -170,20 +171,16 @@ export default function ClusterDashboard({ platform, router, metrics, renderLink
     monitorApi.getInstanceList
   );
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!hasLinks) return;
-    let active = true;
     (async () => {
       try {
         const data = await getMonitorObjectRef.current({ include_invisible: true });
-        if (active) setViewObjects(data);
+        if (isCurrent()) setViewObjects(data);
       } catch {
         // 对象列表不可用时仍展示排行。
       }
     })();
-    return () => {
-      active = false;
-    };
   }, [hasLinks]);
 
   const currentOption = instanceOptions.find((o) => isInstanceOptionForIdentity(o, instanceId, idValues));

@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type Key } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import useMonitorApi from '@/app/monitor/api';
 import type { TimeValuesProps } from '@/app/monitor/types';
 import { selectProChartWindow } from '../../shared/utils/pro-chart-window';
@@ -64,7 +65,7 @@ export function useDatabaseAlerts({
     setEventsLoading(true);
   }, [scope]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard, isCurrent }) => {
     if (tab !== 'overview') return;
     if (!instanceKey) {
       setAlertCount(null);
@@ -72,24 +73,19 @@ export function useDatabaseAlerts({
       setEventsLoading(false);
       return;
     }
-    let active = true;
     getMonitorAlert(overviewHostAlertParams(instanceKey))
       .then((data) => {
-        if (!active) return;
+        if (!isCurrent()) return;
         setAlertEvents(hostAlertRailEvents(data?.results));
         setEventsLoading(false);
         // 打开抽屉后，概览的迟到响应不能覆盖抽屉计数。
         if (!drawerOpen.current) setAlertCount(readAlertCount(data, 0));
       })
-      .catch(() => {
-        if (!active) return;
+      .catch(guard(() => {
         setAlertEvents([]);
         setEventsLoading(false);
         if (!drawerOpen.current) setAlertCount(null);
-      });
-    return () => {
-      active = false;
-    };
+      }));
   }, [windowKey, getMonitorAlert, instanceKey, tab]);
 
   return {

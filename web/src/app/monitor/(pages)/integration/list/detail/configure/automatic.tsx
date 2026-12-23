@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import Cookies from 'js-cookie';
 import { Alert, Form, Button, message, Spin, Dropdown, Modal, Radio, Tag, Select, Switch, Tooltip } from 'antd';
 import { QuestionCircleOutlined } from '@ant-design/icons';
@@ -366,23 +367,18 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     setDataSource(next);
   };
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (isLoading || !objectId) return;
-    let cancelled = false;
     const collectTypeParam = String(currentConfig?.collect_type || '').trim();
     getPolicyGroups({
       monitor_object_id: objectId,
       ...(pluginId ? { plugin_id: pluginId } : {}),
       ...(collectTypeParam ? { collect_type: collectTypeParam } : {})
     })
-      .then((data) => {
-        if (cancelled) return;
+      .then(guard((data) => {
         setPolicyGroups(Array.isArray(data) ? data : []);
-      })
+      }))
       .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
   }, [getPolicyGroups, isLoading, objectId, pluginId, currentConfig?.collect_type]);
 
   useEffect(() => {
@@ -417,7 +413,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     }
   }, [pluginId, jsonConfig.getPluginConfig]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard, isCurrent }) => {
     const fillPolicyFields = (templates: PolicyTemplateItem[] = [], habit?: unknown) => {
       form.setFieldsValue({
         [COLLECTION_POLICY_FIELD]: resolveRememberedTemplateKeys(
@@ -433,7 +429,6 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
       fillPolicyFields();
       return;
     }
-    let cancelled = false;
     setPolicyTemplatesLoading(true);
     const habitKey = collectionPolicyHabitKey(pluginId);
     Promise.all([
@@ -446,20 +441,11 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
         : Promise.resolve(null)
     ])
       .then(([data, habit]) => {
-        if (cancelled) return;
+        if (!isCurrent()) return;
         fillPolicyFields(resolvePolicyTemplateList(data, pluginId), habit);
       })
-      .catch(() => {
-        if (!cancelled) fillPolicyFields();
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setPolicyTemplatesLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+      .catch(guard(() => { fillPolicyFields(); }))
+      .finally(guard(() => { setPolicyTemplatesLoading(false); }));
     // 模板列表只随当前插件/对象切换；getPolicyTemplate 引用变化不应冲掉用户选择。
   }, [isLoading, pluginId, objectName, form]);
 
@@ -571,13 +557,12 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     });
   }, [form, isScriptTemplate, policyGroups]);
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!isScriptTemplate || configLoading || !objectId) {
       setScriptAttachBlock(null);
       setAttachOptions([]);
       return;
     }
-    let cancelled = false;
     (async () => {
       try {
         const objects = await getMonitorObject();
@@ -585,7 +570,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
           (item: { id?: string | number }) => String(item.id) === String(objectId)
         );
         if (!isSingleKeyInstanceObject(current)) {
-          if (!cancelled) {
+          if (isCurrent()) {
             setAttachOptions([]);
             setScriptAttachBlock('unsupported');
           }
@@ -613,32 +598,27 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
           node_name: item.node_name || '',
           interval: item.interval
         }));
-        if (!cancelled) {
+        if (isCurrent()) {
           setAttachOptions(options);
           setScriptAttachBlock(options.length ? null : 'empty');
         }
       } catch {
-        if (!cancelled) {
+        if (isCurrent()) {
           setAttachOptions([]);
           setScriptAttachBlock('empty');
         }
       }
     })();
-    return () => {
-      cancelled = true;
-    };
   }, [configLoading, getInstanceList, getMonitorObject, isScriptTemplate, objectId]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!pluginId || configLoading) return;
     if (!isScriptTemplate) {
       setStoredScriptForm((prev) => (prev === undefined ? {} : prev));
       return;
     }
-    let cancelled = false;
     getPluginChildConfig({ monitor_plugin_id: pluginId })
-      .then((content) => {
-        if (cancelled) return;
+      .then(guard((content) => {
         setStoredScriptForm(
           hydrateScriptCollectFormValues(
             currentConfig?.form_fields,
@@ -646,15 +626,8 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
             currentConfig?.collect_type || 'script'
           )
         );
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setStoredScriptForm({});
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+      }))
+      .catch(guard(() => { setStoredScriptForm({}); }));
   }, [
     pluginId,
     isScriptTemplate,
@@ -1508,29 +1481,25 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     setScriptValuesApplied(false);
   }, [pluginId]);
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!cmdbDraftId) {
       setDraftRows(null);
       setDraftPrefillDone(true);
       return;
     }
     if (isLoading) return;
-    let cancelled = false;
     setDraftPrefillDone(false);
     (async () => {
       try {
         const data = await get(`/module_link/api/access_drafts/${cmdbDraftId}/`);
-        if (cancelled) return;
+        if (!isCurrent()) return;
         setDraftRows(mapCmdbAccessDraftRows(data?.rows, groupId));
       } catch {
-        if (!cancelled) setDraftRows(null);
+        if (isCurrent()) setDraftRows(null);
       } finally {
-        if (!cancelled) setDraftPrefillDone(true);
+        if (isCurrent()) setDraftPrefillDone(true);
       }
     })();
-    return () => {
-      cancelled = true;
-    };
   }, [cmdbDraftId, isLoading, get, groupId]);
 
   useEffect(() => {

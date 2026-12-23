@@ -4,9 +4,9 @@ import React, {
   useState,
   forwardRef,
   useImperativeHandle,
-  useEffect,
   useRef,
 } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { useScreenAwareRouter } from '@/console-layout';
 import { Button, Tabs } from 'antd';
 import OperateDrawer from '@/components/operate-drawer';
@@ -123,7 +123,7 @@ const ViewModal = forwardRef<ModalRef, ViewModalProps>(
       </span>
     );
 
-    useEffect(() => {
+    useCurrentEffect(({ guard }) => {
       const monitorId = formIds.monitorId;
       const shouldLookup =
         groupVisible &&
@@ -142,11 +142,9 @@ const ViewModal = forwardRef<ModalRef, ViewModalProps>(
         if (!groupVisible) setLookupIds({ instUuid: '', nodeId: '' });
         return;
       }
-      let cancelled = false;
       lookupInstanceRef
         .current({ instance_id: monitorId })
-        .then((lookup) => {
-          if (cancelled) return;
+        .then(guard((lookup) => {
           const instance = lookup?.instance as
             | { cmdb_id?: string; node_id?: string }
             | undefined;
@@ -154,13 +152,8 @@ const ViewModal = forwardRef<ModalRef, ViewModalProps>(
             instUuid: String(instance?.cmdb_id || '').trim(),
             nodeId: String(instance?.node_id || '').trim(),
           });
-        })
-        .catch(() => {
-          if (!cancelled) setLookupIds({ instUuid: '', nodeId: '' });
-        });
-      return () => {
-        cancelled = true;
-      };
+        }))
+        .catch(guard(() => { setLookupIds({ instUuid: '', nodeId: '' }); }));
     }, [
       assetChange.declared,
       baseInfo.declared,

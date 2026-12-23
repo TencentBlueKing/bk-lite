@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import type { InstanceItem } from '@/app/monitor/types/search';
 import {
   buildInstanceDisplayName,
@@ -55,33 +56,29 @@ export function useDashboardInstances<T extends object>(
     list.current = getInstanceList;
   }, [getInstanceList]);
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!monitorObjectId) {
       setOptions([]);
       setSettled(true);
       return;
     }
 
-    let active = true;
     const load = async () => {
       setSettled(false);
       setLoading(true);
       try {
         const data = await fetchDashboardInstancePages(list.current, monitorObjectId);
-        if (active) setOptions(buildOptions(data.results, readFacts));
+        if (isCurrent()) setOptions(buildOptions(data.results, readFacts));
       } catch {
-        if (active) setOptions([]);
+        if (isCurrent()) setOptions([]);
       } finally {
-        if (active) {
+        if (isCurrent()) {
           setLoading(false);
           setSettled(true);
         }
       }
     };
     load();
-    return () => {
-      active = false;
-    };
   }, [monitorObjectId, readFacts]);
 
   return { instanceOptions, instanceLoading, instanceListSettled };

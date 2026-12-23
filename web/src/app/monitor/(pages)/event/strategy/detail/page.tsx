@@ -1,6 +1,7 @@
 'use client';
 import './register-strategy-detail-pilot';
 import { useEffect, useMemo, useState, useRef } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Spin, Button, Form, Input, message, Modal, Steps } from 'antd';
 import useApiClient from '@/utils/request';
 import OperateModal from '@/components/operate-modal';
@@ -482,7 +483,7 @@ const StrategyOperation = () => {
     pruneField('handlers');
   };
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     const applyUsers = (users: UserItem[]) => {
       setNoticeUserList(users);
       setNoticeUserLoadKey(organizationKey);
@@ -493,18 +494,14 @@ const StrategyOperation = () => {
       return;
     }
 
-    let cancelled = false;
     const orgIds = organizationKey.split(',').map(Number);
     getAllUsers(orgIds)
-      .then((users) => {
-        if (!cancelled) applyUsers(Array.isArray(users) ? users : []);
-      })
+      .then(guard((users) => {
+        applyUsers(Array.isArray(users) ? users : []);
+      }))
       .catch(() => {
         // 拉取失败时不改动已选通知人，避免误清空
       });
-    return () => {
-      cancelled = true;
-    };
   }, [organizationKey, form, channelList]);
 
   useEffect(() => {
@@ -667,7 +664,7 @@ const StrategyOperation = () => {
     setMetricResolvedPluginId(null);
   }, [formData?.id]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (['add', 'builtIn'].includes(type)) return;
     if (formData?.id == null || !pluginList.length || monitorObjId == null) return;
     const collect = formData?.collect_type;
@@ -686,15 +683,13 @@ const StrategyOperation = () => {
       }
     );
     if (!metricIds.length) return;
-    let cancelled = false;
     void getMonitorMetrics({
       monitor_object_id: monitorObjId,
       id_in: metricIds.join(','),
       page: 1,
       page_size: Math.max(metricIds.length, 1)
     })
-      .then((page) => {
-        if (cancelled) return;
+      .then(guard((page) => {
         const items = (page?.items || []) as Array<{
           monitor_plugin?: string | number | null;
         }>;
@@ -702,11 +697,8 @@ const StrategyOperation = () => {
         if (pluginId == null) return;
         setMetricResolvedPluginId(pluginId);
         form.setFieldsValue({ collect_type: pluginId });
-      })
+      }))
       .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
   }, [
     type,
     formData?.id,

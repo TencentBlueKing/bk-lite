@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import {
   getCachedObjectConfig,
   loadObjectConfig
@@ -41,26 +42,21 @@ export const useMonitorConfig = (objectName?: string | null) => {
     setLoadState((prev) => retryObjectConfigLoad(prev));
   }, []);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard, isCurrent }) => {
     if (!objectName || loadState.status !== 'waiting') {
       return;
     }
     const generation = loadState.generation;
-    let active = true;
     loadObjectConfig(objectName).then(
-      () => {
-        if (!active) return;
+      guard(() => {
         setLoadState((prev) => applyObjectConfigLoadSuccess(prev, generation));
         setConfigVersion((v) => v + 1);
-      },
+      }),
       () => {
-        if (!active) return;
+        if (!isCurrent()) return;
         setLoadState((prev) => applyObjectConfigLoadReject(prev, generation));
       }
     );
-    return () => {
-      active = false;
-    };
   }, [objectName, loadState.status, loadState.generation]);
 
   const resolveConfig = useCallback(

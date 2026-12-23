@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useState, type Key } from 'react';
+import React, { useState, type Key } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import useViewApi from '@/app/monitor/api/view';
 import type { TimeValuesProps } from '@/app/monitor/types';
 import type { GuideItem } from '../../shared/types';
@@ -60,12 +61,11 @@ export function useDashboardRankings(
   const idValuesKey = JSON.stringify(idValues);
   const timeKey = JSON.stringify(timeValues);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (layout !== 'dashboard' || !isDashboardMode || !idValues.length) {
       setBars({});
       return;
     }
-    let active = true;
     loadRankings(getInstanceQuery, queries, {
       monitorObjectId: dashboard.monitorObjectId,
       instanceId: dashboard.instanceId,
@@ -73,12 +73,7 @@ export function useDashboardRankings(
       instanceIdKeys,
       timeValues,
       minStepSeconds: currentInstanceInterval
-    }, concurrency).then((entries) => {
-      if (active) setBars(Object.fromEntries(entries));
-    });
-    return () => {
-      active = false;
-    };
+    }, concurrency).then(guard((entries) => { setBars(Object.fromEntries(entries)); }));
   }, [
     currentInstanceInterval, idValuesKey, timeKey, isDashboardMode, instanceIdKeys,
     getInstanceQuery, layout, loadTick, queries, concurrency

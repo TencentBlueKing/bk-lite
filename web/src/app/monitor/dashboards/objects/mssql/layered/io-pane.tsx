@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState, type Key } from 'react';
+import { useState, type Key } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import useViewApi from '@/app/monitor/api/view';
 import type { TimeValuesProps } from '@/app/monitor/types';
 import { ProDashLoading, ProSection } from '../../host/layered/pro-chrome';
@@ -81,13 +82,12 @@ export default function IoPane({
   const volumeFace = mssqlCardFace(volumePending, usage.state !== 'empty');
   const identity = `${idValues.join('\u0001')}|${instanceIdKeys.join('\u0001')}|${reloadKey}`;
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!idValues.length || !instanceId) {
       setBars({});
       setRankPhase('ready');
       return undefined;
     }
-    let active = true;
     setRankPhase('loading');
     loadRankings(getInstanceQuery, MSSQL_TOP_DB_QUERIES, {
       monitorObjectId: String(monitorObjectId || ''),
@@ -96,14 +96,10 @@ export default function IoPane({
       instanceIdKeys,
       timeValues,
       minStepSeconds
-    }).then((entries) => {
-      if (!active) return;
+    }).then(guard((entries) => {
       setBars(Object.fromEntries(entries));
       setRankPhase('ready');
-    });
-    return () => {
-      active = false;
-    };
+    }));
   }, [
     getInstanceQuery,
     idValues,

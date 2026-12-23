@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Tabs } from 'antd';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useDatabaseAlerts } from '../../common/use-database-alerts';
@@ -105,7 +106,7 @@ export default function PostgresCategoryLayout({
   const alerts = useDatabaseAlerts({ instanceId, tab, timeValues, queryTimeRange });
 
   const digestIdentity = `${idValues.join('\u0001')}::${instanceIdKeys.join('\u0001')}`;
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     const [valueKey, keyKey = ''] = digestIdentity.split('::');
     const values = valueKey ? valueKey.split('\u0001') : [];
     const keys = keyKey ? keyKey.split('\u0001') : [];
@@ -117,7 +118,6 @@ export default function PostgresCategoryLayout({
       setDigestStatus('ready');
       return undefined;
     }
-    let active = true;
     setStatements([]);
     setWaits([]);
     setStatementsLoad('not_collected');
@@ -147,8 +147,7 @@ export default function PostgresCategoryLayout({
         keys
       )).catch(() => ({ ...metric, viewData: [], loadState: 'error' as const }));
     };
-    Promise.all(POSTGRES_DIGEST_METRICS.map((metric) => loadOne(metric))).then((series) => {
-      if (!active) return;
+    Promise.all(POSTGRES_DIGEST_METRICS.map((metric) => loadOne(metric))).then(guard((series) => {
       const byName = Object.fromEntries(series.map((item) => [item.name, item]));
       const statementRows = readPostgresStatementRows(
         byName.postgresql_statement_time,
@@ -166,10 +165,7 @@ export default function PostgresCategoryLayout({
       ]));
       setWaitsLoad(readPostgresDigestLoad(waitRows.length, [byName.postgresql_wait_sessions]));
       setDigestStatus('ready');
-    });
-    return () => {
-      active = false;
-    };
+    }));
   }, [
     digestIdentity,
     getInstanceInstantQuery,

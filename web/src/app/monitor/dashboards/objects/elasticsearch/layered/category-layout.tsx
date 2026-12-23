@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type Key } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Tabs } from 'antd';
 import useMonitorApi from '@/app/monitor/api';
 import type { TimeValuesProps } from '@/app/monitor/types';
@@ -95,35 +96,29 @@ export default function ElasticsearchCategoryLayout({
     onAlertChange({ count: null, pending: true });
   }, [instanceKey, onAlertChange]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!instanceKey) {
       onAlertChange({ count: null, pending: false });
       setEvents([]);
       setEventsLoading(false);
       return undefined;
     }
-    let active = true;
     onAlertChange({ count: null, pending: true });
     setEventsLoading(true);
     getMonitorAlert(esOverviewAlertParams(instanceKey, alertWindow))
-      .then((data) => {
-        if (!active) return;
+      .then(guard((data) => {
         setEvents(hostAlertRailEvents(data?.results));
         setEventsLoading(false);
         onAlertChange({
           count: typeof data?.count === 'number' ? data.count : 0,
           pending: false
         });
-      })
-      .catch(() => {
-        if (!active) return;
+      }))
+      .catch(guard(() => {
         setEvents([]);
         setEventsLoading(false);
         onAlertChange({ count: null, pending: false });
-      });
-    return () => {
-      active = false;
-    };
+      }));
   }, [alertWindow, getMonitorAlert, instanceKey, onAlertChange]);
 
   const overviewErrors = [

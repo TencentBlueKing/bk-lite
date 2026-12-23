@@ -2,6 +2,7 @@
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import './register-asset-pilot';
 import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import {
   Button,
   Input,
@@ -890,7 +891,7 @@ const Asset = () => {
   }, [selectedAssetIps]);
 
   // 与监控视图一致：有 asset.ip 摘要列时拉取去重候选 IP。
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!objectId || !needsAssetIpFilter) {
       setIpFilterOptions([]);
       setBaseInstanceOptions([]);
@@ -898,10 +899,8 @@ const Asset = () => {
     }
     const objName = findByMonitorId(objects, objectId)?.name;
     if (!objName) return;
-    let cancelled = false;
     getInstanceQueryParams(objName, { monitor_object_id: objectId })
-      .then((data) => {
-        if (cancelled) return;
+      .then(guard((data) => {
         setIpFilterOptions(
           normalizeIpList(
             Array.isArray(data?.asset_ips) ? data.asset_ips : []
@@ -912,15 +911,11 @@ const Asset = () => {
         setBaseInstanceOptions(
           Array.isArray(data?.cluster) ? data.cluster : []
         );
-      })
-      .catch(() => {
-        if (cancelled) return;
+      }))
+      .catch(guard(() => {
         setIpFilterOptions([]);
         setBaseInstanceOptions([]);
-      });
-    return () => {
-      cancelled = true;
-    };
+      }));
   }, [objectId, needsAssetIpFilter, objects, getInstanceQueryParams]);
 
   useEffect(() => {

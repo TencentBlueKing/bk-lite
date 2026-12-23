@@ -1,4 +1,5 @@
 import React, { useMemo, useState, useEffect, useRef, useLayoutEffect } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Alert, Button, Cascader, Checkbox, Popover, Spin, Tag, Tooltip } from 'antd';
 import {
   CheckCircleFilled,
@@ -507,7 +508,7 @@ const ScriptTrialRunArea: React.FC<ScriptTrialRunAreaProps> = ({
     objectId
   ]);
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!pluginId || !objectId) {
       setGroupOptions([]);
       setCatalogMetrics([]);
@@ -515,7 +516,6 @@ const ScriptTrialRunArea: React.FC<ScriptTrialRunAreaProps> = ({
       setCatalogLoaded(true);
       return;
     }
-    let cancelled = false;
     setCatalogLoaded(false);
     setCatalogError(false);
     const loadCatalog = async () => {
@@ -536,14 +536,14 @@ const ScriptTrialRunArea: React.FC<ScriptTrialRunAreaProps> = ({
             client: { get }
           })
         ]);
-        if (!cancelled) {
+        if (isCurrent()) {
           setGroupOptions(extractCatalogItems<CatalogMetricGroupOption>(groupRes));
           setCatalogMetrics(metricRefs);
           setCatalogError(false);
           setCatalogLoaded(true);
         }
       } catch {
-        if (!cancelled) {
+        if (isCurrent()) {
           setGroupOptions([]);
           setCatalogMetrics([]);
           setCatalogError(true);
@@ -552,9 +552,6 @@ const ScriptTrialRunArea: React.FC<ScriptTrialRunAreaProps> = ({
       }
     };
     void loadCatalog();
-    return () => {
-      cancelled = true;
-    };
   }, [get, pluginId, objectId, catalogEpoch]);
 
   // 仅成功调试把勾选业务指标交给确认；失败即使解析到行也不喂。
