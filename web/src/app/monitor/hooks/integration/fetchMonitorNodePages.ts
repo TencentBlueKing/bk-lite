@@ -105,3 +105,29 @@ export function shouldLoadNextMonitorNodePage(
 ) {
   return scrollHeight - scrollTop - clientHeight <= 32;
 }
+
+export async function fetchAllMonitorNodePages<T>(
+  fetchPage: (page: number, pageSize: number) => Promise<{ count?: number; nodes?: T[] }>,
+  nodeId: (node: T) => string,
+  pageSize = MONITOR_NODE_PAGE_SIZE,
+) {
+  const nodes: T[] = [];
+  const seen = new Set<string>();
+  let page = 1;
+
+  while (true) {
+    const result = await fetchPage(page, pageSize);
+    const batch = result.nodes || [];
+    batch.forEach((node) => {
+      const id = nodeId(node);
+      if (!id || seen.has(id)) return;
+      seen.add(id);
+      nodes.push(node);
+    });
+    const total = typeof result.count === 'number' ? result.count : nodes.length;
+    if (!batch.length || batch.length < pageSize || nodes.length >= total) {
+      return nodes;
+    }
+    page += 1;
+  }
+}
