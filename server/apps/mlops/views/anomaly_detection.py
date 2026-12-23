@@ -28,6 +28,7 @@ from apps.mlops.serializers.anomaly_detection import (
     AnomalyDetectionTrainJobSerializer,
 )
 from apps.mlops.utils.i18n import mlops_message
+from apps.mlops.views.actions import algorithm_config_actions, standard_serving_actions, standard_train_job_actions
 from apps.mlops.views.algorithm_config import BaseAlgorithmConfigViewSet
 from apps.mlops.views.base import TeamModelViewSet, algorithm_crud_permissions
 from apps.mlops.views.dataset import BaseDatasetReleaseViewSet, DatasetChildViewSet
@@ -37,6 +38,9 @@ from apps.mlops.views.training import BaseTrainJobViewSet
 from config.drf.pagination import CustomPageNumberPagination
 
 _CrudPermissions = algorithm_crud_permissions("anomaly_detection")
+_AlgorithmConfigActions = algorithm_config_actions("anomaly_detection")
+_StandardTrainJobActions = standard_train_job_actions("anomaly_detection")
+_StandardServingActions = standard_serving_actions("anomaly_detection")
 
 
 class AnomalyDetectionDatasetViewSet(_CrudPermissions, TeamModelViewSet):
@@ -48,7 +52,7 @@ class AnomalyDetectionDatasetViewSet(_CrudPermissions, TeamModelViewSet):
     permission_key = "dataset.anomaly_detection_dataset"
 
 
-class AnomalyDetectionTrainJobViewSet(_CrudPermissions, BaseTrainJobViewSet):
+class AnomalyDetectionTrainJobViewSet(_StandardTrainJobActions, _CrudPermissions, BaseTrainJobViewSet):
     queryset = AnomalyDetectionTrainJob.objects.select_related("dataset_version", "dataset_version__dataset").all()
     serializer_class = AnomalyDetectionTrainJobSerializer
     filterset_class = AnomalyDetectionTrainJobFilter
@@ -57,10 +61,6 @@ class AnomalyDetectionTrainJobViewSet(_CrudPermissions, BaseTrainJobViewSet):
     permission_key = "train_job.anomaly_detection_train_job"
 
     MLFLOW_PREFIX = "AnomalyDetection"  # MLflow 命名前缀
-
-    @HasPermission("anomaly_detection-Delete")
-    def destroy(self, request, *args, **kwargs):
-        return self.destroy_train_job_with_runtime_cleanup(request, *args, **kwargs)
 
     @action(detail=True, methods=["post"], url_path="train")
     @HasPermission("anomaly_detection-Train")
@@ -77,35 +77,6 @@ class AnomalyDetectionTrainJobViewSet(_CrudPermissions, BaseTrainJobViewSet):
         停止训练任务
         """
         return self._stop_training(request)
-
-    @action(detail=True, methods=["get"], url_path="runs_data_list")
-    @HasPermission("anomaly_detection-View")
-    def get_run_data_list(self, request, pk=None):
-        return super().get_run_data_list(request, pk=pk)
-
-    @action(detail=True, methods=["delete"], url_path="runs/(?P<run_id>[^/]+)")
-    @HasPermission("anomaly_detection-Delete")
-    def delete_run(self, request, pk=None, run_id=None):
-        return super().delete_run(request, pk=pk, run_id=run_id)
-
-    @action(detail=True, methods=["get"], url_path="runs/(?P<run_id>[^/]+)/metrics_list")
-    @HasPermission("anomaly_detection-View")
-    def get_runs_metrics_list(self, request, pk=None, run_id: str = ""):
-        return super().get_runs_metrics_list(request, pk=pk, run_id=run_id)
-
-    @action(
-        detail=True,
-        methods=["get"],
-        url_path="runs/(?P<run_id>[^/]+)/metrics_history/(?P<metric_name>.+?)",
-    )
-    @HasPermission("anomaly_detection-View")
-    def get_metric_data(self, request, pk=None, run_id: str = "", metric_name: str = ""):
-        return super().get_metric_data(request, pk=pk, run_id=run_id, metric_name=metric_name)
-
-    @action(detail=True, methods=["get"], url_path="runs/(?P<run_id>[^/]+)/run_params")
-    @HasPermission("anomaly_detection-View")
-    def get_run_params(self, request, pk=None, run_id: str = ""):
-        return super().get_run_params(request, pk=pk, run_id=run_id)
 
     @action(detail=True, methods=["get"], url_path="model_versions")
     @HasPermission("anomaly_detection-View")
@@ -172,7 +143,7 @@ class AnomalyDetectionDatasetReleaseViewSet(_CrudPermissions, BaseDatasetRelease
         return super().unarchive(request, *args, **kwargs)
 
 
-class AnomalyDetectionServingViewSet(BaseModelServingViewSet):
+class AnomalyDetectionServingViewSet(_StandardServingActions, BaseModelServingViewSet):
     queryset = AnomalyDetectionServing.objects.select_related("train_job", "train_job__dataset_version", "train_job__dataset_version__dataset").all()
     serializer_class = AnomalyDetectionServingSerializer
     filterset_class = AnomalyDetectionServingFilter
@@ -183,41 +154,9 @@ class AnomalyDetectionServingViewSet(BaseModelServingViewSet):
     catch_tracker_configuration_error = True
 
     @HasPermission("anomaly_detection-View")
-    def list(self, request, *args, **kwargs):
-        response = super().list(request, *args, **kwargs)
-        return self._sync_list_status(request, response)
-
-    @HasPermission("anomaly_detection-View")
     def retrieve(self, request, *args, **kwargs):
         response = super().retrieve(request, *args, **kwargs)
         return self._sync_detail_status(request, response)
-
-    @HasPermission("anomaly_detection-Delete")
-    def destroy(self, request, *args, **kwargs):
-        return self.destroy_serving_with_runtime_cleanup(request, *args, **kwargs)
-
-    @HasPermission("anomaly_detection-Add")
-    def create(self, request, *args, **kwargs):
-        return super().create(request, *args, **kwargs)
-
-    @HasPermission("anomaly_detection-Edit")
-    def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
-
-    @action(detail=True, methods=["post"], url_path="start")
-    @HasPermission("anomaly_detection-Start")
-    def start(self, request, *args, **kwargs):
-        return super().start(request, *args, **kwargs)
-
-    @action(detail=True, methods=["post"], url_path="stop")
-    @HasPermission("anomaly_detection-Stop")
-    def stop(self, request, *args, **kwargs):
-        return self._stop_or_remove(request, remove=False)
-
-    @action(detail=True, methods=["post"], url_path="remove")
-    @HasPermission("anomaly_detection-Remove")
-    def remove(self, request, *args, **kwargs):
-        return self._stop_or_remove(request, remove=True)
 
     @action(detail=True, methods=["post"], url_path="predict")
     @HasPermission("anomaly_detection-Predict")
@@ -262,23 +201,9 @@ class AnomalyDetectionServingViewSet(BaseModelServingViewSet):
             )
 
 
-class AnomalyDetectionAlgorithmConfigViewSet(_CrudPermissions, BaseAlgorithmConfigViewSet):
+class AnomalyDetectionAlgorithmConfigViewSet(_AlgorithmConfigActions, _CrudPermissions, BaseAlgorithmConfigViewSet):
     """异常检测算法配置视图集"""
 
     algorithm_type = "anomaly_detection"
     queryset = AlgorithmConfig.objects.filter(algorithm_type=algorithm_type)
     permission_key = "algorithm.anomaly_detection_algorithm_config"
-
-    @HasPermission("anomaly_detection-Edit")
-    def partial_update(self, request, *args, **kwargs):
-        return super().partial_update(request, *args, **kwargs)
-
-    @action(detail=False, methods=["get"], url_path="by_type")
-    @HasPermission("anomaly_detection-View")
-    def by_type(self, request):
-        return super().by_type(request)
-
-    @action(detail=False, methods=["get"], url_path="get_image")
-    @HasPermission("anomaly_detection-View")
-    def get_image(self, request):
-        return super().get_image(request)

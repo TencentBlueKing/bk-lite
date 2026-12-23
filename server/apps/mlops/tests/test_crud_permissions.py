@@ -8,6 +8,27 @@ from apps.mlops.urls import router
 
 CRUD = {"list": "View", "retrieve": "View", "create": "Add", "update": "Edit", "partial_update": "Edit", "destroy": "Delete"}
 
+ACTION_PERMISSIONS = {
+    "archive": "Edit",
+    "unarchive": "Edit",
+    "download": "View",
+    "download_metadata": "View",
+    "by_type": "View",
+    "get_image": "View",
+    "train": "Train",
+    "stop": "Stop",
+    "get_run_data_list": "View",
+    "delete_run": "Delete",
+    "get_runs_metrics_list": "View",
+    "get_metric_data": "View",
+    "get_run_params": "View",
+    "get_model_versions": "View",
+    "download_model": "View",
+    "start": "Start",
+    "remove": "Remove",
+    "predict": "Predict",
+}
+
 
 @pytest.mark.parametrize("prefix,viewset", [(prefix, view) for prefix, view, _ in router.registry])
 def test_reject_other_algorithm_or_action_before_accessing_resource(prefix, viewset):
@@ -34,3 +55,22 @@ def test_dataset_forwards_exact_permission_to_team_view(monkeypatch, prefix, vie
     monkeypatch.setattr(TeamModelViewSet, action, lambda self, req, *args, **kwargs: (self, req, args, kwargs))
     view = viewset()
     assert getattr(view, action)(request, 42, pk="17") == (view, request, (42,), {"pk": "17"})
+
+
+@pytest.mark.parametrize("prefix,viewset", [(prefix, view) for prefix, view, _ in router.registry if view.get_extra_actions()])
+def test_algorithm_actions_reject_wrong_permission_before_resource_access(prefix, viewset):
+    algorithm = viewset.__module__.rsplit(".", 1)[-1]
+    other = "classification" if algorithm != "classification" else "anomaly_detection"
+    view = viewset()
+    for method in viewset.get_extra_actions():
+        action = method.__name__
+        permission = ACTION_PERMISSIONS[action]
+        view.action = action
+        wrong_action = "Edit" if permission == "View" else "View"
+        request = SimpleNamespace(
+            user=SimpleNamespace(
+                is_superuser=False,
+                permission={"mlops": {f"{algorithm}-{wrong_action}", f"{other}-{permission}"}},
+            )
+        )
+        assert getattr(view, action)(request).status_code == 403

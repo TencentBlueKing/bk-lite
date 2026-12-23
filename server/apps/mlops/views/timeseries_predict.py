@@ -40,6 +40,7 @@ from apps.mlops.services.builtin_timeseries import builtin_predict_url, exclude_
 from apps.mlops.utils.i18n import mlops_exception_message, mlops_message
 from apps.mlops.utils.validators import validate_serving_status_change
 from apps.mlops.utils.webhook_client import WebhookClient, WebhookConnectionError, WebhookError, WebhookTimeoutError
+from apps.mlops.views.actions import algorithm_config_actions, builtin_train_job_actions
 from apps.mlops.views.algorithm_config import BaseAlgorithmConfigViewSet
 from apps.mlops.views.base import TeamModelViewSet, algorithm_crud_permissions, reject_builtin_mutation
 from apps.mlops.views.dataset import BaseDatasetReleaseViewSet, DatasetChildViewSet
@@ -82,6 +83,8 @@ def get_max_recursive_feature_engineering_work() -> int:
 
 
 _CrudPermissions = algorithm_crud_permissions("timeseries_predict")
+_AlgorithmConfigActions = algorithm_config_actions("timeseries_predict")
+_BuiltinTrainJobActions = builtin_train_job_actions("timeseries_predict")
 
 
 class TimeSeriesPredictDatasetViewSet(_CrudPermissions, TeamModelViewSet):
@@ -93,7 +96,7 @@ class TimeSeriesPredictDatasetViewSet(_CrudPermissions, TeamModelViewSet):
     permission_key = "dataset.timeseries_predict_dataset"
 
 
-class TimeSeriesPredictTrainJobViewSet(BaseBuiltinTrainJobViewSet):
+class TimeSeriesPredictTrainJobViewSet(_BuiltinTrainJobActions, BaseBuiltinTrainJobViewSet):
     queryset = TimeSeriesPredictTrainJob.objects.select_related("dataset_version", "dataset_version__dataset").all()
     serializer_class = TimeSeriesPredictTrainJobSerializer
     pagination_class = CustomPageNumberPagination
@@ -115,32 +118,6 @@ class TimeSeriesPredictTrainJobViewSet(BaseBuiltinTrainJobViewSet):
     def get_queryset(self):
         return exclude_hidden_builtin(super().get_queryset())
 
-    @HasPermission("timeseries_predict-View")
-    def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-View")
-    def retrieve(self, request, *args, **kwargs):
-        return super().retrieve(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-Delete")
-    def destroy(self, request, *args, **kwargs):
-        denied = reject_builtin_mutation(request, self.get_object())
-        if denied is not None:
-            return denied
-        return self.destroy_train_job_with_runtime_cleanup(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-Add")
-    def create(self, request, *args, **kwargs):
-        return super().create(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-Edit")
-    def update(self, request, *args, **kwargs):
-        denied = reject_builtin_mutation(request, self.get_object())
-        if denied is not None:
-            return denied
-        return super().update(request, *args, **kwargs)
-
     @action(detail=True, methods=["post"], url_path="train")
     @HasPermission("timeseries_predict-Train")
     def train(self, request, *args, **kwargs):
@@ -156,68 +133,6 @@ class TimeSeriesPredictTrainJobViewSet(BaseBuiltinTrainJobViewSet):
         停止训练任务
         """
         return self._stop_training(request)
-
-    @action(detail=True, methods=["get"], url_path="runs_data_list")
-    @HasPermission("timeseries_predict-View")
-    def get_run_data_list(self, request, pk=None):
-        """
-        获取训练任务的所有 MLflow 运行记录
-        """
-        return super().get_run_data_list(request, pk=pk)
-
-    @action(detail=True, methods=["delete"], url_path="runs/(?P<run_id>[^/]+)")
-    @HasPermission("timeseries_predict-Delete")
-    def delete_run(self, request, pk=None, run_id=None):
-        denied = reject_builtin_mutation(request, self.get_object())
-        if denied is not None:
-            return denied
-        return super().delete_run(request, pk=pk, run_id=run_id)
-
-    @action(detail=True, methods=["get"], url_path="runs/(?P<run_id>[^/]+)/metrics_list")
-    @HasPermission("timeseries_predict-View")
-    def get_runs_metrics_list(self, request, pk=None, run_id: str = ""):
-        """
-        获取指定 run 的 Model 指标列表（过滤掉 System 指标）
-        """
-        return super().get_runs_metrics_list(request, pk=pk, run_id=run_id)
-
-    @action(
-        detail=True,
-        methods=["get"],
-        url_path="runs/(?P<run_id>[^/]+)/metrics_history/(?P<metric_name>.+?)",
-    )
-    @HasPermission("timeseries_predict-View")
-    def get_metric_data(self, request, pk=None, run_id: str = "", metric_name: str = ""):
-        denied = reject_builtin_mutation(request, self.get_object())
-        if denied is not None:
-            return denied
-        return super().get_metric_data(request, pk=pk, run_id=run_id, metric_name=metric_name)
-
-    @action(detail=True, methods=["get"], url_path="runs/(?P<run_id>[^/]+)/run_params")
-    @HasPermission("timeseries_predict-View")
-    def get_run_params(self, request, pk=None, run_id: str = ""):
-        denied = reject_builtin_mutation(request, self.get_object())
-        if denied is not None:
-            return denied
-        return super().get_run_params(request, pk=pk, run_id=run_id)
-
-    @action(detail=True, methods=["get"], url_path="model_versions")
-    @HasPermission("timeseries_predict-View")
-    def get_model_versions(self, request, pk=None):
-        """
-        获取训练任务对应模型的所有版本列表
-        """
-        return super().get_model_versions(request, pk=pk)
-
-    @action(detail=True, methods=["get"], url_path="runs/(?P<run_id>[^/]+)/download_model")
-    @HasPermission("timeseries_predict-View")
-    def download_model(self, request, pk=None, run_id: str = ""):
-        """
-        从 MLflow 下载模型并直接返回 ZIP 文件
-
-        简化版本：直接从 MLflow 拉取 artifact → 打包 → 浏览器下载
-        """
-        return super().download_model(request, pk=pk, run_id=run_id)
 
 
 class TimeSeriesPredictTrainDataViewSet(_CrudPermissions, DatasetChildViewSet):
@@ -1343,23 +1258,9 @@ class TimeSeriesPredictDatasetReleaseViewSet(_CrudPermissions, BaseDatasetReleas
         return super().unarchive(request, *args, **kwargs)
 
 
-class TimeSeriesPredictAlgorithmConfigViewSet(_CrudPermissions, BaseAlgorithmConfigViewSet):
+class TimeSeriesPredictAlgorithmConfigViewSet(_AlgorithmConfigActions, _CrudPermissions, BaseAlgorithmConfigViewSet):
     """时序预测算法配置视图集"""
 
     algorithm_type = "timeseries_predict"
     queryset = AlgorithmConfig.objects.filter(algorithm_type=algorithm_type)
     permission_key = "algorithm.timeseries_predict_algorithm_config"
-
-    @HasPermission("timeseries_predict-Edit")
-    def partial_update(self, request, *args, **kwargs):
-        return super().partial_update(request, *args, **kwargs)
-
-    @action(detail=False, methods=["get"], url_path="by_type")
-    @HasPermission("timeseries_predict-View")
-    def by_type(self, request):
-        return super().by_type(request)
-
-    @action(detail=False, methods=["get"], url_path="get_image")
-    @HasPermission("timeseries_predict-View")
-    def get_image(self, request):
-        return super().get_image(request)

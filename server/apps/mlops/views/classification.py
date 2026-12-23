@@ -28,6 +28,7 @@ from apps.mlops.serializers.classification import (
     ClassificationTrainJobSerializer,
 )
 from apps.mlops.utils.i18n import mlops_message
+from apps.mlops.views.actions import algorithm_config_actions, standard_serving_actions, standard_train_job_actions
 from apps.mlops.views.algorithm_config import BaseAlgorithmConfigViewSet
 from apps.mlops.views.base import TeamModelViewSet, algorithm_crud_permissions
 from apps.mlops.views.dataset import BaseDatasetReleaseViewSet, DatasetChildViewSet
@@ -37,6 +38,9 @@ from apps.mlops.views.training import BaseTrainJobViewSet
 from config.drf.pagination import CustomPageNumberPagination
 
 _CrudPermissions = algorithm_crud_permissions("classification")
+_AlgorithmConfigActions = algorithm_config_actions("classification")
+_StandardTrainJobActions = standard_train_job_actions("classification")
+_StandardServingActions = standard_serving_actions("classification")
 
 
 class ClassificationDatasetViewSet(_CrudPermissions, TeamModelViewSet):
@@ -48,7 +52,7 @@ class ClassificationDatasetViewSet(_CrudPermissions, TeamModelViewSet):
     permission_key = "dataset.classification_dataset"
 
 
-class ClassificationServingViewSet(BaseModelServingViewSet):
+class ClassificationServingViewSet(_StandardServingActions, BaseModelServingViewSet):
     queryset = ClassificationServing.objects.select_related("train_job", "train_job__dataset_version", "train_job__dataset_version__dataset").all()
     serializer_class = ClassificationServingSerializer
     pagination_class = CustomPageNumberPagination
@@ -60,41 +64,9 @@ class ClassificationServingViewSet(BaseModelServingViewSet):
     missing_tracker_key = "error.system_configuration_error"
 
     @HasPermission("classification-View")
-    def list(self, request, *args, **kwargs):
-        response = super().list(request, *args, **kwargs)
-        return self._sync_list_status(request, response)
-
-    @HasPermission("classification-View")
     def retrieve(self, request, *args, **kwargs):
         response = super().retrieve(request, *args, **kwargs)
         return self._sync_detail_status(request, response)
-
-    @HasPermission("classification-Delete")
-    def destroy(self, request, *args, **kwargs):
-        return self.destroy_serving_with_runtime_cleanup(request, *args, **kwargs)
-
-    @HasPermission("classification-Add")
-    def create(self, request, *args, **kwargs):
-        return super().create(request, *args, **kwargs)
-
-    @HasPermission("classification-Edit")
-    def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
-
-    @action(detail=True, methods=["post"], url_path="start")
-    @HasPermission("classification-Start")
-    def start(self, request, *args, **kwargs):
-        return super().start(request, *args, **kwargs)
-
-    @action(detail=True, methods=["post"], url_path="stop")
-    @HasPermission("classification-Stop")
-    def stop(self, request, *args, **kwargs):
-        return self._stop_or_remove(request, remove=False)
-
-    @action(detail=True, methods=["post"], url_path="remove")
-    @HasPermission("classification-Remove")
-    def remove(self, request, *args, **kwargs):
-        return self._stop_or_remove(request, remove=True)
 
     @action(detail=True, methods=["post"], url_path="predict")
     @HasPermission("classification-Predict")
@@ -144,7 +116,7 @@ class ClassificationTrainDataViewSet(_CrudPermissions, DatasetChildViewSet):
     permission_key = "dataset.classification_train_data"
 
 
-class ClassificationTrainJobViewSet(_CrudPermissions, BaseTrainJobViewSet):
+class ClassificationTrainJobViewSet(_StandardTrainJobActions, _CrudPermissions, BaseTrainJobViewSet):
     queryset = ClassificationTrainJob.objects.select_related("dataset_version", "dataset_version__dataset").all()
     serializer_class = ClassificationTrainJobSerializer
     pagination_class = CustomPageNumberPagination
@@ -153,10 +125,6 @@ class ClassificationTrainJobViewSet(_CrudPermissions, BaseTrainJobViewSet):
     permission_key = "train_job.classification_train_job"
 
     MLFLOW_PREFIX = "Classification"  # MLflow 命名前缀
-
-    @HasPermission("classification-Delete")
-    def destroy(self, request, *args, **kwargs):
-        return self.destroy_train_job_with_runtime_cleanup(request, *args, **kwargs)
 
     @action(detail=True, methods=["post"], url_path="train")
     @HasPermission("classification-Train")
@@ -173,35 +141,6 @@ class ClassificationTrainJobViewSet(_CrudPermissions, BaseTrainJobViewSet):
         停止训练任务
         """
         return self._stop_training(request)
-
-    @action(detail=True, methods=["get"], url_path="runs_data_list")
-    @HasPermission("classification-View")
-    def get_run_data_list(self, request, pk=None):
-        return super().get_run_data_list(request, pk=pk)
-
-    @action(detail=True, methods=["delete"], url_path="runs/(?P<run_id>[^/]+)")
-    @HasPermission("classification-Delete")
-    def delete_run(self, request, pk=None, run_id=None):
-        return super().delete_run(request, pk=pk, run_id=run_id)
-
-    @action(detail=True, methods=["get"], url_path="runs/(?P<run_id>[^/]+)/metrics_list")
-    @HasPermission("classification-View")
-    def get_runs_metrics_list(self, request, pk=None, run_id: str = ""):
-        return super().get_runs_metrics_list(request, pk=pk, run_id=run_id)
-
-    @action(
-        detail=True,
-        methods=["get"],
-        url_path="runs/(?P<run_id>[^/]+)/metrics_history/(?P<metric_name>.+?)",
-    )
-    @HasPermission("classification-View")
-    def get_metric_data(self, request, pk=None, run_id: str = "", metric_name: str = ""):
-        return super().get_metric_data(request, pk=pk, run_id=run_id, metric_name=metric_name)
-
-    @action(detail=True, methods=["get"], url_path="runs/(?P<run_id>[^/]+)/run_params")
-    @HasPermission("classification-View")
-    def get_run_params(self, request, pk=None, run_id: str = ""):
-        return super().get_run_params(request, pk=pk, run_id=run_id)
 
     @action(detail=True, methods=["get"], url_path="model_versions")
     @HasPermission("classification-View")
@@ -251,23 +190,9 @@ class ClassificationDatasetReleaseViewSet(_CrudPermissions, BaseDatasetReleaseVi
         return super().unarchive(request, *args, **kwargs)
 
 
-class ClassificationAlgorithmConfigViewSet(_CrudPermissions, BaseAlgorithmConfigViewSet):
+class ClassificationAlgorithmConfigViewSet(_AlgorithmConfigActions, _CrudPermissions, BaseAlgorithmConfigViewSet):
     """文本分类算法配置视图集"""
 
     algorithm_type = "classification"
     queryset = AlgorithmConfig.objects.filter(algorithm_type=algorithm_type)
     permission_key = "algorithm.classification_algorithm_config"
-
-    @HasPermission("classification-Edit")
-    def partial_update(self, request, *args, **kwargs):
-        return super().partial_update(request, *args, **kwargs)
-
-    @action(detail=False, methods=["get"], url_path="by_type")
-    @HasPermission("classification-View")
-    def by_type(self, request):
-        return super().by_type(request)
-
-    @action(detail=False, methods=["get"], url_path="get_image")
-    @HasPermission("classification-View")
-    def get_image(self, request):
-        return super().get_image(request)

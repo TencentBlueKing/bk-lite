@@ -30,6 +30,7 @@ from apps.mlops.serializers.object_detection import (
     ObjectDetectionTrainJobSerializer,
 )
 from apps.mlops.utils.i18n import mlops_message
+from apps.mlops.views.actions import algorithm_config_actions, standard_serving_actions, standard_train_job_actions
 from apps.mlops.views.algorithm_config import BaseAlgorithmConfigViewSet
 from apps.mlops.views.base import TeamModelViewSet, algorithm_crud_permissions
 from apps.mlops.views.dataset import BaseDatasetReleaseViewSet, BaseImageTrainDataViewSet
@@ -39,6 +40,9 @@ from apps.mlops.views.training import BaseImageTrainJobViewSet
 from config.drf.pagination import CustomPageNumberPagination
 
 _CrudPermissions = algorithm_crud_permissions("object_detection")
+_AlgorithmConfigActions = algorithm_config_actions("object_detection")
+_StandardTrainJobActions = standard_train_job_actions("object_detection")
+_StandardServingActions = standard_serving_actions("object_detection")
 
 
 class ObjectDetectionDatasetViewSet(_CrudPermissions, TeamModelViewSet):
@@ -128,7 +132,7 @@ class ObjectDetectionDatasetReleaseViewSet(_CrudPermissions, BaseDatasetReleaseV
         return super().unarchive(request, pk=pk)
 
 
-class ObjectDetectionTrainJobViewSet(_CrudPermissions, BaseImageTrainJobViewSet):
+class ObjectDetectionTrainJobViewSet(_StandardTrainJobActions, _CrudPermissions, BaseImageTrainJobViewSet):
     """目标检测训练任务视图集"""
 
     queryset = ObjectDetectionTrainJob.objects.select_related("dataset_version", "dataset_version__dataset").all()
@@ -140,10 +144,6 @@ class ObjectDetectionTrainJobViewSet(_CrudPermissions, BaseImageTrainJobViewSet)
 
     # MLflow 前缀
     MLFLOW_PREFIX = "ObjectDetection"
-
-    @HasPermission("object_detection-Delete")
-    def destroy(self, request, *args, **kwargs):
-        return self.destroy_train_job_with_runtime_cleanup(request, *args, **kwargs)
 
     @action(detail=True, methods=["post"], url_path="train")
     @HasPermission("object_detection-Train")
@@ -180,37 +180,8 @@ class ObjectDetectionTrainJobViewSet(_CrudPermissions, BaseImageTrainJobViewSet)
         """
         return super().download_model(request, pk=pk, run_id=run_id)
 
-    @action(detail=True, methods=["get"], url_path="runs_data_list")
-    @HasPermission("object_detection-View")
-    def get_run_data_list(self, request, pk=None):
-        return super().get_run_data_list(request, pk=pk)
 
-    @action(detail=True, methods=["delete"], url_path="runs/(?P<run_id>[^/]+)")
-    @HasPermission("object_detection-Delete")
-    def delete_run(self, request, pk=None, run_id=None):
-        return super().delete_run(request, pk=pk, run_id=run_id)
-
-    @action(detail=True, methods=["get"], url_path="runs/(?P<run_id>[^/]+)/metrics_list")
-    @HasPermission("object_detection-View")
-    def get_runs_metrics_list(self, request, pk=None, run_id: str = ""):
-        return super().get_runs_metrics_list(request, pk=pk, run_id=run_id)
-
-    @action(
-        detail=True,
-        methods=["get"],
-        url_path="runs/(?P<run_id>[^/]+)/metrics_history/(?P<metric_name>.+?)",
-    )
-    @HasPermission("object_detection-View")
-    def get_metric_data(self, request, pk=None, run_id: str = "", metric_name: str = ""):
-        return super().get_metric_data(request, pk=pk, run_id=run_id, metric_name=metric_name)
-
-    @action(detail=True, methods=["get"], url_path="runs/(?P<run_id>[^/]+)/run_params")
-    @HasPermission("object_detection-View")
-    def get_run_params(self, request, pk=None, run_id: str = ""):
-        return super().get_run_params(request, pk=pk, run_id=run_id)
-
-
-class ObjectDetectionServingViewSet(BaseImageServingViewSet):
+class ObjectDetectionServingViewSet(_StandardServingActions, BaseImageServingViewSet):
     """目标检测服务视图集"""
 
     queryset = ObjectDetectionServing.objects.select_related("train_job", "train_job__dataset_version", "train_job__dataset_version__dataset").all()
@@ -224,40 +195,8 @@ class ObjectDetectionServingViewSet(BaseImageServingViewSet):
     MLFLOW_PREFIX = "ObjectDetection"
 
     @HasPermission("object_detection-View")
-    def list(self, request, *args, **kwargs):
-        response = super().list(request, *args, **kwargs)
-        return self._sync_list_status(request, response)
-
-    @HasPermission("object_detection-View")
     def retrieve(self, request, *args, **kwargs):
         return super().retrieve(request, *args, **kwargs)
-
-    @HasPermission("object_detection-Delete")
-    def destroy(self, request, *args, **kwargs):
-        return self.destroy_serving_with_runtime_cleanup(request, *args, **kwargs)
-
-    @HasPermission("object_detection-Add")
-    def create(self, request, *args, **kwargs):
-        return super().create(request, *args, **kwargs)
-
-    @HasPermission("object_detection-Edit")
-    def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
-
-    @action(detail=True, methods=["post"], url_path="start")
-    @HasPermission("object_detection-Start")
-    def start(self, request, *args, **kwargs):
-        return super().start(request, *args, **kwargs)
-
-    @action(detail=True, methods=["post"], url_path="stop")
-    @HasPermission("object_detection-Stop")
-    def stop(self, request, *args, **kwargs):
-        return self._stop_or_remove(request, remove=False)
-
-    @action(detail=True, methods=["post"], url_path="remove")
-    @HasPermission("object_detection-Remove")
-    def remove(self, request, *args, **kwargs):
-        return self._stop_or_remove(request, remove=True)
 
     @action(detail=True, methods=["post"], url_path="predict")
     @HasPermission("object_detection-Predict")
@@ -348,23 +287,9 @@ class ObjectDetectionServingViewSet(BaseImageServingViewSet):
             )
 
 
-class ObjectDetectionAlgorithmConfigViewSet(_CrudPermissions, BaseAlgorithmConfigViewSet):
+class ObjectDetectionAlgorithmConfigViewSet(_AlgorithmConfigActions, _CrudPermissions, BaseAlgorithmConfigViewSet):
     """目标检测算法配置视图集"""
 
     algorithm_type = "object_detection"
     queryset = AlgorithmConfig.objects.filter(algorithm_type=algorithm_type)
     permission_key = "algorithm.object_detection_algorithm_config"
-
-    @HasPermission("object_detection-Edit")
-    def partial_update(self, request, *args, **kwargs):
-        return super().partial_update(request, *args, **kwargs)
-
-    @action(detail=False, methods=["get"], url_path="by_type")
-    @HasPermission("object_detection-View")
-    def by_type(self, request):
-        return super().by_type(request)
-
-    @action(detail=False, methods=["get"], url_path="get_image")
-    @HasPermission("object_detection-View")
-    def get_image(self, request):
-        return super().get_image(request)
