@@ -1,3 +1,4 @@
+import { metricChartSeries } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 import { telegrafHistogramQuantile as histQuantile } from '../../shared/utils/telegrafHistogram';
 import { percentileMetric } from '../common/percentile-metric';
@@ -24,6 +25,137 @@ const generationTokens = percentileMetric({
   unit: 'counts',
 });
 
+const metrics: SimpleDashboardConfig['metrics'] = [
+  {
+    name: 'vllm_requests_running',
+    display_name: '运行中请求数',
+    description: '当前正在模型执行批次中的请求数量。',
+    unit: 'counts',
+    query: 'sum by (instance_id) (vllm:num_requests_running_gauge{__$labels__})',
+    color: '#2f6bff'
+  },
+  {
+    name: 'vllm_requests_waiting',
+    display_name: '排队请求数',
+    description: '当前等待调度容量的请求数量。',
+    unit: 'counts',
+    query: 'sum by (instance_id) (vllm:num_requests_waiting_gauge{__$labels__})',
+    color: '#faad14'
+  },
+  {
+    name: 'vllm_kv_cache_usage',
+    display_name: 'KV 缓存占用',
+    description: '已使用 KV cache 块占比（0–100%）。',
+    unit: 'percent',
+    query:
+        'clamp_max(100 * max by (instance_id) (vllm:kv_cache_usage_perc_gauge{__$labels__}), 100)',
+    color: '#ff8a1f'
+  },
+  {
+    name: 'vllm_ttft_p95',
+    display_name: '首 Token 时延 P95',
+    description: '最近 5 分钟 Time-to-First-Token（TTFT）P95。',
+    unit: 's',
+    query: histQuantile('vllm:time_to_first_token_seconds', '0.95'),
+    color: '#597ef7'
+  },
+  {
+    name: 'vllm_tpot_p95',
+    display_name: 'TPOT P95',
+    description: '最近 5 分钟 ITL / TPOT P95（逐 Token 时延）。',
+    unit: 's',
+    query: histQuantile('vllm:inter_token_latency_seconds', '0.95'),
+    color: '#722ed1'
+  },
+  {
+    name: 'vllm_qps',
+    display_name: 'QPS',
+    description: '最近 5 分钟成功完成请求速率。',
+    unit: 'cps',
+    query:
+        'sum by (instance_id) (rate(vllm:request_success_total_counter{__$labels__}[5m]))',
+    color: '#27c274'
+  },
+  {
+    name: 'vllm_queue_p95',
+    display_name: '排队时延 P95',
+    description: '最近 5 分钟请求排队时延 P95。',
+    unit: 's',
+    query: histQuantile('vllm:request_queue_time_seconds', '0.95'),
+    color: '#faad14'
+  },
+  {
+    name: 'vllm_prefill_p95',
+    display_name: 'Prefill 时延 P95',
+    description: '最近 5 分钟 Prefill 时延 P95。',
+    unit: 's',
+    query: histQuantile('vllm:request_prefill_time_seconds', '0.95'),
+    color: '#13c2c2'
+  },
+  {
+    name: 'vllm_decode_p95',
+    display_name: 'Decode 时延 P95',
+    description: '最近 5 分钟 Decode 时延 P95。',
+    unit: 's',
+    query: histQuantile('vllm:request_decode_time_seconds', '0.95'),
+    color: '#9254de'
+  },
+  {
+    name: 'vllm_itl_p99',
+    display_name: '逐 Token 时延 P99',
+    description: '最近 5 分钟 ITL P99。',
+    unit: 's',
+    query: histQuantile('vllm:inter_token_latency_seconds', '0.99'),
+    color: '#531dab'
+  },
+  endToEnd(95, '#ff7875'),
+  endToEnd(99, '#ff4d4f'),
+  {
+    name: 'vllm_input_tpm',
+    display_name: '输入 TPM',
+    description: '最近 5 分钟 prompt token 吞吐。',
+    unit: 'tpm',
+    // tokens/min = rate * 60；不要套用 Grafana Output TPM *6。
+    query:
+        'sum by (instance_id) (rate(vllm:prompt_tokens_total_counter{__$labels__}[5m])) * 60',
+    color: '#13c2c2'
+  },
+  {
+    name: 'vllm_output_tpm',
+    display_name: '输出 TPM',
+    description: '最近 5 分钟 generation token 吞吐。',
+    unit: 'tpm',
+    // tokens/min = rate * 60；不要套用 Grafana Output TPM *6。
+    query:
+        'sum by (instance_id) (rate(vllm:generation_tokens_total_counter{__$labels__}[5m])) * 60',
+    color: '#27c274'
+  },
+  promptTokens(50, '#5cdbd3'),
+  promptTokens(90, '#13c2c2'),
+  promptTokens(99, '#08979c'),
+  {
+    name: 'vllm_prompt_tokens_avg',
+    display_name: '输入 Token 长度均值',
+    description: '最近 5 分钟请求 prompt token 数均值。',
+    unit: 'counts',
+    query:
+        'sum by (instance_id) (rate(vllm:request_prompt_tokens_sum{__$labels__}[5m])) / sum by (instance_id) (rate(vllm:request_prompt_tokens_count{__$labels__}[5m]))',
+    color: '#006d75'
+  },
+  generationTokens(50, '#95de64'),
+  generationTokens(90, '#73d13d'),
+  generationTokens(99, '#52c41a'),
+  {
+    name: 'vllm_generation_tokens_avg',
+    display_name: '输出 Token 长度均值',
+    description: '最近 5 分钟请求生成 token 数均值。',
+    unit: 'counts',
+    query:
+        'sum by (instance_id) (rate(vllm:request_generation_tokens_sum{__$labels__}[5m])) / sum by (instance_id) (rate(vllm:request_generation_tokens_count{__$labels__}[5m]))',
+    color: '#389e0d'
+  }
+];
+
 export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   routeKey: 'vllm',
   pageTitle: 'vLLM 监控仪表盘',
@@ -32,136 +164,7 @@ export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   collectionStatusQuery:
     "count({instance_type='vllm', collect_type='bkpull', __$labels__}) by (instance_id)",
   metaItems: ['Telegraf', 'bkpull', 'Prometheus'],
-  metrics: [
-    {
-      name: 'vllm_requests_running',
-      display_name: '运行中请求数',
-      description: '当前正在模型执行批次中的请求数量。',
-      unit: 'counts',
-      query: 'sum by (instance_id) (vllm:num_requests_running_gauge{__$labels__})',
-      color: '#2f6bff'
-    },
-    {
-      name: 'vllm_requests_waiting',
-      display_name: '排队请求数',
-      description: '当前等待调度容量的请求数量。',
-      unit: 'counts',
-      query: 'sum by (instance_id) (vllm:num_requests_waiting_gauge{__$labels__})',
-      color: '#faad14'
-    },
-    {
-      name: 'vllm_kv_cache_usage',
-      display_name: 'KV 缓存占用',
-      description: '已使用 KV cache 块占比（0–100%）。',
-      unit: 'percent',
-      query:
-        'clamp_max(100 * max by (instance_id) (vllm:kv_cache_usage_perc_gauge{__$labels__}), 100)',
-      color: '#ff8a1f'
-    },
-    {
-      name: 'vllm_ttft_p95',
-      display_name: '首 Token 时延 P95',
-      description: '最近 5 分钟 Time-to-First-Token（TTFT）P95。',
-      unit: 's',
-      query: histQuantile('vllm:time_to_first_token_seconds', '0.95'),
-      color: '#597ef7'
-    },
-    {
-      name: 'vllm_tpot_p95',
-      display_name: 'TPOT P95',
-      description: '最近 5 分钟 ITL / TPOT P95（逐 Token 时延）。',
-      unit: 's',
-      query: histQuantile('vllm:inter_token_latency_seconds', '0.95'),
-      color: '#722ed1'
-    },
-    {
-      name: 'vllm_qps',
-      display_name: 'QPS',
-      description: '最近 5 分钟成功完成请求速率。',
-      unit: 'cps',
-      query:
-        'sum by (instance_id) (rate(vllm:request_success_total_counter{__$labels__}[5m]))',
-      color: '#27c274'
-    },
-    {
-      name: 'vllm_queue_p95',
-      display_name: '排队时延 P95',
-      description: '最近 5 分钟请求排队时延 P95。',
-      unit: 's',
-      query: histQuantile('vllm:request_queue_time_seconds', '0.95'),
-      color: '#faad14'
-    },
-    {
-      name: 'vllm_prefill_p95',
-      display_name: 'Prefill 时延 P95',
-      description: '最近 5 分钟 Prefill 时延 P95。',
-      unit: 's',
-      query: histQuantile('vllm:request_prefill_time_seconds', '0.95'),
-      color: '#13c2c2'
-    },
-    {
-      name: 'vllm_decode_p95',
-      display_name: 'Decode 时延 P95',
-      description: '最近 5 分钟 Decode 时延 P95。',
-      unit: 's',
-      query: histQuantile('vllm:request_decode_time_seconds', '0.95'),
-      color: '#9254de'
-    },
-    {
-      name: 'vllm_itl_p99',
-      display_name: '逐 Token 时延 P99',
-      description: '最近 5 分钟 ITL P99。',
-      unit: 's',
-      query: histQuantile('vllm:inter_token_latency_seconds', '0.99'),
-      color: '#531dab'
-    },
-    endToEnd(95, '#ff7875'),
-    endToEnd(99, '#ff4d4f'),
-    {
-      name: 'vllm_input_tpm',
-      display_name: '输入 TPM',
-      description: '最近 5 分钟 prompt token 吞吐。',
-      unit: 'tpm',
-      // tokens/min = rate * 60；不要套用 Grafana Output TPM *6。
-      query:
-        'sum by (instance_id) (rate(vllm:prompt_tokens_total_counter{__$labels__}[5m])) * 60',
-      color: '#13c2c2'
-    },
-    {
-      name: 'vllm_output_tpm',
-      display_name: '输出 TPM',
-      description: '最近 5 分钟 generation token 吞吐。',
-      unit: 'tpm',
-      // tokens/min = rate * 60；不要套用 Grafana Output TPM *6。
-      query:
-        'sum by (instance_id) (rate(vllm:generation_tokens_total_counter{__$labels__}[5m])) * 60',
-      color: '#27c274'
-    },
-    promptTokens(50, '#5cdbd3'),
-    promptTokens(90, '#13c2c2'),
-    promptTokens(99, '#08979c'),
-    {
-      name: 'vllm_prompt_tokens_avg',
-      display_name: '输入 Token 长度均值',
-      description: '最近 5 分钟请求 prompt token 数均值。',
-      unit: 'counts',
-      query:
-        'sum by (instance_id) (rate(vllm:request_prompt_tokens_sum{__$labels__}[5m])) / sum by (instance_id) (rate(vllm:request_prompt_tokens_count{__$labels__}[5m]))',
-      color: '#006d75'
-    },
-    generationTokens(50, '#95de64'),
-    generationTokens(90, '#73d13d'),
-    generationTokens(99, '#52c41a'),
-    {
-      name: 'vllm_generation_tokens_avg',
-      display_name: '输出 Token 长度均值',
-      description: '最近 5 分钟请求生成 token 数均值。',
-      unit: 'counts',
-      query:
-        'sum by (instance_id) (rate(vllm:request_generation_tokens_sum{__$labels__}[5m])) / sum by (instance_id) (rate(vllm:request_generation_tokens_count{__$labels__}[5m]))',
-      color: '#389e0d'
-    }
-  ],
+  metrics,
   summaryCards: [
     {
       title: '排队请求数',
@@ -268,18 +271,8 @@ export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       series: [
-        {
-          metric: 'vllm_requests_running',
-          label: '运行中',
-          color: '#2f6bff',
-          unit: 'counts'
-        },
-        {
-          metric: 'vllm_requests_waiting',
-          label: '排队',
-          color: '#faad14',
-          unit: 'counts'
-        }
+        metricChartSeries(metrics, 'vllm_requests_running', '运行中'),
+        metricChartSeries(metrics, 'vllm_requests_waiting', '排队')
       ]
     },
     {
@@ -310,12 +303,7 @@ export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       series: [
-        {
-          metric: 'vllm_kv_cache_usage',
-          label: 'KV max',
-          color: '#ff8a1f',
-          unit: 'percent'
-        }
+        metricChartSeries(metrics, 'vllm_kv_cache_usage', 'KV max')
       ]
     },
     {
@@ -346,18 +334,8 @@ export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       series: [
-        {
-          metric: 'vllm_input_tpm',
-          label: '输入 TPM',
-          color: '#13c2c2',
-          unit: 'tpm'
-        },
-        {
-          metric: 'vllm_output_tpm',
-          label: '输出 TPM',
-          color: '#27c274',
-          unit: 'tpm'
-        }
+        metricChartSeries(metrics, 'vllm_input_tpm', '输入 TPM'),
+        metricChartSeries(metrics, 'vllm_output_tpm', '输出 TPM')
       ]
     },
     {
@@ -371,30 +349,10 @@ export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       series: [
-        {
-          metric: 'vllm_prompt_tokens_p50',
-          label: 'P50',
-          color: '#5cdbd3',
-          unit: 'counts'
-        },
-        {
-          metric: 'vllm_prompt_tokens_p90',
-          label: 'P90',
-          color: '#13c2c2',
-          unit: 'counts'
-        },
-        {
-          metric: 'vllm_prompt_tokens_p99',
-          label: 'P99',
-          color: '#08979c',
-          unit: 'counts'
-        },
-        {
-          metric: 'vllm_prompt_tokens_avg',
-          label: '均值',
-          color: '#006d75',
-          unit: 'counts'
-        }
+        metricChartSeries(metrics, 'vllm_prompt_tokens_p50', 'P50'),
+        metricChartSeries(metrics, 'vllm_prompt_tokens_p90', 'P90'),
+        metricChartSeries(metrics, 'vllm_prompt_tokens_p99', 'P99'),
+        metricChartSeries(metrics, 'vllm_prompt_tokens_avg', '均值')
       ]
     },
     {
@@ -408,30 +366,10 @@ export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       series: [
-        {
-          metric: 'vllm_generation_tokens_p50',
-          label: 'P50',
-          color: '#95de64',
-          unit: 'counts'
-        },
-        {
-          metric: 'vllm_generation_tokens_p90',
-          label: 'P90',
-          color: '#73d13d',
-          unit: 'counts'
-        },
-        {
-          metric: 'vllm_generation_tokens_p99',
-          label: 'P99',
-          color: '#52c41a',
-          unit: 'counts'
-        },
-        {
-          metric: 'vllm_generation_tokens_avg',
-          label: '均值',
-          color: '#389e0d',
-          unit: 'counts'
-        }
+        metricChartSeries(metrics, 'vllm_generation_tokens_p50', 'P50'),
+        metricChartSeries(metrics, 'vllm_generation_tokens_p90', 'P90'),
+        metricChartSeries(metrics, 'vllm_generation_tokens_p99', 'P99'),
+        metricChartSeries(metrics, 'vllm_generation_tokens_avg', '均值')
       ]
     }
   ],

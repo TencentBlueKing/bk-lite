@@ -1,3 +1,4 @@
+import { metricChartSeries } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 import { percentileMetric } from '../common/percentile-metric';
 
@@ -16,6 +17,89 @@ const endToEnd = percentileMetric({
   unit: 's',
 });
 
+const metrics: SimpleDashboardConfig['metrics'] = [
+  {
+    name: 'sglang_running_reqs',
+    display_name: '运行中请求数',
+    description: '当前正在处理的请求数量。',
+    unit: 'counts',
+    query: "sum(sglang:num_running_reqs_gauge{__$labels__})",
+    color: '#2f6bff'
+  },
+  {
+    name: 'sglang_queue_reqs',
+    display_name: '排队请求数',
+    description: '当前等待队列中的请求数量。',
+    unit: 'counts',
+    query: "sum(sglang:num_queue_reqs_gauge{__$labels__})",
+    color: '#faad14'
+  },
+  {
+    name: 'sglang_token_usage',
+    display_name: 'Token 用量',
+    description: 'KV/token 用量比例（0–100%）。',
+    unit: 'percent',
+    query: "clamp_max(100 * avg(sglang:token_usage_gauge{__$labels__}), 100)",
+    color: '#ff8a1f'
+  },
+  {
+    name: 'sglang_cache_hit_rate',
+    display_name: '缓存命中率',
+    description: 'Prefix cache 命中率（0–100%）。',
+    unit: 'percent',
+    query: "clamp_max(100 * avg(sglang:cache_hit_rate_gauge{__$labels__}), 100)",
+    color: '#27c274'
+  },
+  {
+    name: 'sglang_prompt_tokens_rate',
+    display_name: 'Prefill Token 速率',
+    description: '最近 5 分钟 prefill token 处理速率。',
+    unit: 'cps',
+    query: "sum(rate(sglang:prompt_tokens_total_counter{__$labels__}[5m]))",
+    color: '#13c2c2'
+  },
+  {
+    name: 'sglang_generation_tokens_rate',
+    display_name: '生成 Token 速率',
+    description: '最近 5 分钟生成 token 速率。',
+    unit: 'cps',
+    query: "sum(rate(sglang:generation_tokens_total_counter{__$labels__}[5m]))",
+    color: '#27c274'
+  },
+  {
+    name: 'sglang_gen_throughput',
+    display_name: '生成吞吐',
+    description: '当前生成吞吐（token/s）。',
+    unit: 'cps',
+    query: "sum(sglang:gen_throughput_gauge{__$labels__})",
+    color: '#597ef7'
+  },
+  firstToken(99, '#597ef7'),
+  endToEnd(99, '#ff4d4f'),
+  firstToken(50, '#91caff'),
+  firstToken(90, '#4096ff'),
+  {
+    name: 'sglang_ttft_avg',
+    display_name: '首 Token 时延均值',
+    description: '最近 5 分钟 TTFT 均值。',
+    unit: 's',
+    query:
+        'sum(rate(sglang:time_to_first_token_seconds_sum{__$labels__}[5m])) / sum(rate(sglang:time_to_first_token_seconds_count{__$labels__}[5m]))',
+    color: '#69b1ff'
+  },
+  endToEnd(50, '#ffa39e'),
+  endToEnd(90, '#ff7875'),
+  {
+    name: 'sglang_e2e_avg',
+    display_name: '端到端时延均值',
+    description: '最近 5 分钟端到端请求时延均值。',
+    unit: 's',
+    query:
+        'sum(rate(sglang:e2e_request_latency_seconds_sum{__$labels__}[5m])) / sum(rate(sglang:e2e_request_latency_seconds_count{__$labels__}[5m]))',
+    color: '#ff9c6e'
+  }
+];
+
 export const SGLANG_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   routeKey: 'sglang',
   pageTitle: 'SGLang 监控仪表盘',
@@ -24,88 +108,7 @@ export const SGLANG_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   collectionStatusQuery:
     "count({instance_type='sglang', collect_type='bkpull', __$labels__}) by (instance_id)",
   metaItems: ['Telegraf', 'bkpull', 'Prometheus'],
-  metrics: [
-    {
-      name: 'sglang_running_reqs',
-      display_name: '运行中请求数',
-      description: '当前正在处理的请求数量。',
-      unit: 'counts',
-      query: "sum(sglang:num_running_reqs_gauge{__$labels__})",
-      color: '#2f6bff'
-    },
-    {
-      name: 'sglang_queue_reqs',
-      display_name: '排队请求数',
-      description: '当前等待队列中的请求数量。',
-      unit: 'counts',
-      query: "sum(sglang:num_queue_reqs_gauge{__$labels__})",
-      color: '#faad14'
-    },
-    {
-      name: 'sglang_token_usage',
-      display_name: 'Token 用量',
-      description: 'KV/token 用量比例（0–100%）。',
-      unit: 'percent',
-      query: "clamp_max(100 * avg(sglang:token_usage_gauge{__$labels__}), 100)",
-      color: '#ff8a1f'
-    },
-    {
-      name: 'sglang_cache_hit_rate',
-      display_name: '缓存命中率',
-      description: 'Prefix cache 命中率（0–100%）。',
-      unit: 'percent',
-      query: "clamp_max(100 * avg(sglang:cache_hit_rate_gauge{__$labels__}), 100)",
-      color: '#27c274'
-    },
-    {
-      name: 'sglang_prompt_tokens_rate',
-      display_name: 'Prefill Token 速率',
-      description: '最近 5 分钟 prefill token 处理速率。',
-      unit: 'cps',
-      query: "sum(rate(sglang:prompt_tokens_total_counter{__$labels__}[5m]))",
-      color: '#13c2c2'
-    },
-    {
-      name: 'sglang_generation_tokens_rate',
-      display_name: '生成 Token 速率',
-      description: '最近 5 分钟生成 token 速率。',
-      unit: 'cps',
-      query: "sum(rate(sglang:generation_tokens_total_counter{__$labels__}[5m]))",
-      color: '#27c274'
-    },
-    {
-      name: 'sglang_gen_throughput',
-      display_name: '生成吞吐',
-      description: '当前生成吞吐（token/s）。',
-      unit: 'cps',
-      query: "sum(sglang:gen_throughput_gauge{__$labels__})",
-      color: '#597ef7'
-    },
-    firstToken(99, '#597ef7'),
-    endToEnd(99, '#ff4d4f'),
-    firstToken(50, '#91caff'),
-    firstToken(90, '#4096ff'),
-    {
-      name: 'sglang_ttft_avg',
-      display_name: '首 Token 时延均值',
-      description: '最近 5 分钟 TTFT 均值。',
-      unit: 's',
-      query:
-        'sum(rate(sglang:time_to_first_token_seconds_sum{__$labels__}[5m])) / sum(rate(sglang:time_to_first_token_seconds_count{__$labels__}[5m]))',
-      color: '#69b1ff'
-    },
-    endToEnd(50, '#ffa39e'),
-    endToEnd(90, '#ff7875'),
-    {
-      name: 'sglang_e2e_avg',
-      display_name: '端到端时延均值',
-      description: '最近 5 分钟端到端请求时延均值。',
-      unit: 's',
-      query:
-        'sum(rate(sglang:e2e_request_latency_seconds_sum{__$labels__}[5m])) / sum(rate(sglang:e2e_request_latency_seconds_count{__$labels__}[5m]))',
-      color: '#ff9c6e'
-    }
-  ],
+  metrics,
   summaryCards: [
     {
       title: '运行中请求数',
@@ -203,18 +206,8 @@ export const SGLANG_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       series: [
-        {
-          metric: 'sglang_running_reqs',
-          label: '运行中',
-          color: '#2f6bff',
-          unit: 'counts'
-        },
-        {
-          metric: 'sglang_queue_reqs',
-          label: '排队',
-          color: '#faad14',
-          unit: 'counts'
-        }
+        metricChartSeries(metrics, 'sglang_running_reqs', '运行中'),
+        metricChartSeries(metrics, 'sglang_queue_reqs', '排队')
       ]
     },
     {
@@ -228,24 +221,9 @@ export const SGLANG_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       series: [
-        {
-          metric: 'sglang_prompt_tokens_rate',
-          label: 'Prefill',
-          color: '#13c2c2',
-          unit: 'cps'
-        },
-        {
-          metric: 'sglang_generation_tokens_rate',
-          label: 'Generation',
-          color: '#27c274',
-          unit: 'cps'
-        },
-        {
-          metric: 'sglang_gen_throughput',
-          label: '即时吞吐',
-          color: '#597ef7',
-          unit: 'cps'
-        }
+        metricChartSeries(metrics, 'sglang_prompt_tokens_rate', 'Prefill'),
+        metricChartSeries(metrics, 'sglang_generation_tokens_rate', 'Generation'),
+        metricChartSeries(metrics, 'sglang_gen_throughput', '即时吞吐')
       ]
     },
     {

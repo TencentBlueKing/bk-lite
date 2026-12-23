@@ -1,4 +1,5 @@
 import type { BaseMetricConfig, MetricUnit } from '../../shared/types';
+import type { ChartConfig, SimpleMetricConfig } from './simple-dashboard-core';
 
 type MetricDisplay<Unit extends MetricUnit> = Pick<BaseMetricConfig, 'description' | 'color'> & {
   unit: Unit;
@@ -23,4 +24,14 @@ export function rateMetric<Unit extends MetricUnit>(
   const counter = name.slice(0, -'_rate'.length);
   const query = `rate(${counter}{__$labels__}[__$window__])`;
   return { name, display_name, description, unit, query, color };
+}
+
+export function metricChartSeries(
+  metrics: readonly SimpleMetricConfig[],
+  metricName: string,
+  label: string
+): ChartConfig['series'][number] {
+  const metric = metrics.find(({ name }) => name === metricName);
+  if (!metric) throw new Error(`Unknown chart metric: ${metricName}`);
+  return { metric: metricName, label, color: metric.color, unit: metric.unit };
 }
