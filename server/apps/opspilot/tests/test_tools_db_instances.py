@@ -45,3 +45,27 @@ def test_flat_config_only_rejects_explicit_selection_for_direct_connection(drive
     assert connect(legacy)["host"] == "local"
     with pytest.raises(ValueError, match="legacy single-instance"):
         connect(legacy, instance_id="missing")
+
+
+@pytest.mark.parametrize(
+    ("driver", "key"),
+    [("redis", "redis"), ("elasticsearch", "es"), ("jenkins", "jenkins"), ("kubernetes", "k8s")],
+)
+def test_tool_instances_preserve_row_ids_and_selection(driver, key):
+    module = import_module(f"apps.opspilot.metis.llm.tools.{driver}.connection")
+    prefix = "kubernetes" if key == "k8s" else key
+    build = getattr(module, f"build_{prefix}_normalized_from_runnable")
+    config = {"configurable": {f"{prefix}_instances": [None, {"name": "same"}, {"name": "same", "id": "chosen"}]}}
+    batch = build(config)
+    assert batch["mode"] == "multi"
+    assert [item["raw"]["id"] for item in batch["items"]] == [f"{key}-2", "chosen"]
+    selected = build(config, instance_name="same", instance_id="chosen")
+    assert selected["mode"] == "single"
+    assert selected["items"][0]["raw"]["id"] == "chosen"
+
+
+def test_jenkins_rejects_explicit_instance_for_legacy_config():
+    from apps.opspilot.metis.llm.tools.jenkins.connection import build_jenkins_normalized_from_runnable
+
+    with pytest.raises(ValueError, match="Jenkins instance selection is unavailable for legacy single-instance configuration"):
+        build_jenkins_normalized_from_runnable({"configurable": {}}, instance_id="missing")

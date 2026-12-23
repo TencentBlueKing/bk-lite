@@ -1,4 +1,4 @@
-"""数据库工具的实例选择。连接参数和驱动调用由各数据库的凭据适配器负责。"""
+"""多实例工具的选择和批量装配。各工具负责连接参数、校验与驱动调用。"""
 
 import json
 from collections.abc import Callable
@@ -42,10 +42,11 @@ def instance_fields(row: Instance, fields: tuple[str, ...], fallback_name: str, 
     return values
 
 
-class DatabaseCredentialAdapter(CredentialAdapter):
+class InstanceCredentialAdapter(CredentialAdapter):
     key: str
     label: str
     normalize: Callable[[Instance, str, str], Instance]
+    reject_legacy_selection = False
 
     def validate(self, config: Instance) -> None:
         if not config.get("host"):
@@ -105,6 +106,8 @@ class DatabaseCredentialAdapter(CredentialAdapter):
         data = config.get("configurable", {}) if config else {}
         rows, default_id = self.configured(data)
         if not rows:
+            if self.reject_legacy_selection and (name or instance_id):
+                raise ValueError(f"{self.label} instance selection is unavailable for legacy single-instance configuration")
             return normalize_credentials(data, self)
         if name or instance_id:
             rows = [self.resolve(rows, default_id, name, instance_id)]

@@ -8,7 +8,7 @@ from apps.opspilot.metis.llm.tools.common.credentials import (
     CredentialValidationError,  # noqa: F401 - 驱动模块公开的异常类型
     NormalizedCredentials,
 )
-from apps.opspilot.metis.llm.tools.common.db_instances import DatabaseCredentialAdapter, instance_fields, normalize_int
+from apps.opspilot.metis.llm.tools.common.instances import InstanceCredentialAdapter, instance_fields, normalize_int
 
 if not hasattr(oracledb, "makedsn"):
     def _compat_oracle_makedsn(host, port, service_name=None, sid=None, **_kwargs):
@@ -116,7 +116,7 @@ def get_oracle_connection(
 ORACLE_FLAT_FIELDS = ["host", "port", "service_name", "user", "password"]
 
 
-class OracleCredentialAdapter(DatabaseCredentialAdapter):
+class OracleCredentialAdapter(InstanceCredentialAdapter):
     key = "oracle"
     label = "Oracle"
     normalize = staticmethod(normalize_oracle_instance)

@@ -8,7 +8,7 @@ from apps.opspilot.metis.llm.tools.common.credentials import (
     CredentialValidationError,  # noqa: F401 - 驱动模块公开的异常类型
     NormalizedCredentials,
 )
-from apps.opspilot.metis.llm.tools.common.db_instances import DatabaseCredentialAdapter, instance_fields, normalize_int
+from apps.opspilot.metis.llm.tools.common.instances import InstanceCredentialAdapter, instance_fields, normalize_int
 
 MYSQL_INSTANCE_FIELDS = (
     "id",
@@ -117,7 +117,7 @@ def get_mysql_connection(
 MYSQL_FLAT_FIELDS = ["host", "port", "database", "user", "password"]
 
 
-class MysqlCredentialAdapter(DatabaseCredentialAdapter):
+class MysqlCredentialAdapter(InstanceCredentialAdapter):
     key = "mysql"
     label = "MySQL"
     normalize = staticmethod(normalize_mysql_instance)
