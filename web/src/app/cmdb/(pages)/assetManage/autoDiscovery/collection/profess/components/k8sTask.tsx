@@ -133,6 +133,7 @@ const K8sTaskForm: React.FC<K8sTaskFormProps> = (props) => {
   return (
     <Spin spinning={task.loading} wrapperClassName={styles.k8sTaskSpin}>
       <CollectionTaskForm
+        withLoading={false}
         task={task}
         instPlaceholder={`${t('common.select')} ${t('Collection.k8sTask.selectK8S')}`}
         submitText={onAfterSave ? `${t('common.next')} →` : undefined}

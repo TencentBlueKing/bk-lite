@@ -1,10 +1,9 @@
 'use client';
 
 import React, { useEffect } from 'react';
-import { formatRangeOrAssets, initializeRangeTask } from '../hooks/taskTargets';
-import CollectionTaskForm, { type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
+import { formatRangeOrAssets, initializeRangeTask, restoreTaskFields } from '../hooks/taskTargets';
+import CollectionTaskForm, { CredentialPoolField, type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
 import { useTranslation } from '@/utils/i18n';
-import { getCleanupFormValues } from '../hooks/useTaskForm';
 import {
   SQL_FORM_INITIAL_VALUES,
   PASSWORD_PLACEHOLDER,
@@ -16,14 +15,12 @@ import {
   optionalPort,
   trimFormString,
 } from '../hooks/formatTaskValues';
-import { Form, Spin } from 'antd';
 import useAssetManageStore from '@/app/cmdb/store/useAssetManage';
-import CredentialPoolEditor from './credentialPoolEditor';
 import { resolveCredentialHelp } from './credentialHelp';
 import { getCredentialDefaultPort } from './credentialDescriptors';
 
 const SQLTask: React.FC<CollectionTaskProps> = (props) => {
-  const { modelItem, editId } = props;
+  const { modelItem } = props;
   const { t } = useTranslation();
   const { copyTaskData, setCopyTaskData } = useAssetManageStore();
   const { model_id: modelId } = modelItem;
@@ -68,11 +65,7 @@ const SQLTask: React.FC<CollectionTaskProps> = (props) => {
         password: isCopy ? '' : PASSWORD_PLACEHOLDER,
       })),
       ipRange,
-      ...getCleanupFormValues(values),
-      ...values,
-      taskName: isCopy ? '' : values.name,
-      organization: values.team || [],
-      accessPointId: values.access_point?.[0]?.id,
+      ...restoreTaskFields(values, isCopy),
     };
   };
 
@@ -84,25 +77,19 @@ const SQLTask: React.FC<CollectionTaskProps> = (props) => {
   }, [modelId, copyTaskData, setCopyTaskData]);
 
   return (
-    <Spin spinning={task.loading}>
-      <CollectionTaskForm
+    <CollectionTaskForm
+      task={task}
+      instPlaceholder={`${t('Collection.chooseAsset')}`}
+    >
+      <CredentialPoolField
         task={task}
-        instPlaceholder={`${t('Collection.chooseAsset')}`}
-      >
-        <Form.Item name="credentialPool">
-          <CredentialPoolEditor
-            vaultCategory={modelItem.credential_category}
-            vaultTypeKeys={modelItem.credential_type_keys}
-            credentialShape="sql"
-            defaultPort={defaultPort ?? ''}
-            collectModelId={modelId}
-            editMode={Boolean(editId)}
-            showDatabase={isMssql}
-            credentialHelp={resolveCredentialHelp(modelItem, t)}
-          />
-        </Form.Item>
-      </CollectionTaskForm>
-    </Spin>
+        credentialShape="sql"
+        defaultPort={defaultPort ?? ''}
+        collectModelId={modelId}
+        showDatabase={isMssql}
+        credentialHelp={resolveCredentialHelp(modelItem, t)}
+      />
+    </CollectionTaskForm>
   );
 };
 

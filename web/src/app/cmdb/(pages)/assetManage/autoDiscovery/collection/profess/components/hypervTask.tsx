@@ -1,9 +1,7 @@
 'use client';
 
 import React, { useEffect } from 'react';
-import { Form, Spin } from 'antd';
-import CollectionTaskForm, { type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
-import CredentialPoolEditor from './credentialPoolEditor';
+import CollectionTaskForm, { CredentialPoolField, type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
 import { useTranslation } from '@/utils/i18n';
 import { getCleanupFormValues } from '../hooks/useTaskForm';
 import {
@@ -140,29 +138,17 @@ const HypervTask: React.FC<CollectionTaskProps> = (props) => {
   };
 
   return (
-    <Spin spinning={task.loading}>
-      <CollectionTaskForm
+    <CollectionTaskForm
+      task={task}
+      instPlaceholder={t('Collection.chooseHost')}
+    >
+      <CredentialPoolField
         task={task}
-        instPlaceholder={t('Collection.chooseHost')}
-      >
-        <Form.Item
-          name="credentialPool"
-          rules={[{ validator: validateCredentialPool }]}
-          validateTrigger={[]}
-        >
-          <CredentialPoolEditor
-            vaultCategory={modelItem.credential_category}
-            vaultTypeKeys={modelItem.credential_type_keys}
-            credentialShape="winrm"
-            editMode={Boolean(editId)}
-            maxCount={1}
-            allowAdd={false}
-            allowRemove={false}
-            showCount={false}
-          />
-        </Form.Item>
-      </CollectionTaskForm>
-    </Spin>
+        formItemRules={[{ validator: validateCredentialPool }]}
+        credentialShape="winrm"
+        single
+      />
+    </CollectionTaskForm>
   );
 };
 

@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { formatRangeOrAssets, initializeRangeTask } from '../hooks/taskTargets';
-import CollectionTaskForm, { type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
+import CollectionTaskForm, { CredentialPoolField, type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
 import { useTranslation } from '@/utils/i18n';
 import { getCleanupFormValues } from '../hooks/useTaskForm';
 import { PC_FORM_INITIAL_VALUES } from '@/app/cmdb/constants/professCollection';
@@ -15,7 +15,6 @@ import {
 } from '../utils/pcTask';
 import { Form, message, Select, Spin } from 'antd';
 import useAssetManageStore from '@/app/cmdb/store/useAssetManage';
-import CredentialPoolEditor from './credentialPoolEditor';
 import { useCollectApi } from '@/app/cmdb/api';
 import { buildPCCredentialHelp } from './credentialHelp';
 
@@ -138,6 +137,7 @@ const PCTask: React.FC<CollectionTaskProps> = (props) => {
   return (
     <Spin spinning={task.loading || testLoading}>
       <CollectionTaskForm
+        withLoading={false}
         task={task}
         onTest={handleTest}
         instPlaceholder={`${t('Collection.chooseAsset')}`}
@@ -160,15 +160,12 @@ const PCTask: React.FC<CollectionTaskProps> = (props) => {
             ]}
           />
         </Form.Item>
-        <Form.Item name="credentialPool">
-          <CredentialPoolEditor
-            vaultCategory={modelItem.credential_category}
-            vaultTypeKeys={modelItem.credential_type_keys?.filter((key) => osType === 'windows' ? key === 'winrm' : key === 'ssh')}
-            credentialShape={getPCCredentialShape(osType)}
-            editMode={Boolean(editId)}
-            credentialHelp={buildPCCredentialHelp(osType, t)}
-          />
-        </Form.Item>
+        <CredentialPoolField
+          task={task}
+          vaultTypeKeys={modelItem.credential_type_keys?.filter((key) => osType === 'windows' ? key === 'winrm' : key === 'ssh')}
+          credentialShape={getPCCredentialShape(osType)}
+          credentialHelp={buildPCCredentialHelp(osType, t)}
+        />
       </CollectionTaskForm>
     </Spin>
   );

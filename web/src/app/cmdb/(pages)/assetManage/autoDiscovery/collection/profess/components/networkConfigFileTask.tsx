@@ -1,14 +1,12 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, Form, Input, Spin, Tooltip } from 'antd';
+import { Alert, Form, Input, Tooltip } from 'antd';
 import { InfoCircleOutlined } from '@ant-design/icons';
 import { useUserInfoContext } from '@/context/userInfo';
 import { useTranslation } from '@/utils/i18n';
-import { initializeAssetTask } from '../hooks/taskTargets';
-import CollectionTaskForm, { type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
-import CredentialPoolEditor from './credentialPoolEditor';
-import { getCleanupFormValues, getCycleFormValues } from '../hooks/useTaskForm';
+import { initializeAssetTask, restoreAssetTaskFields } from '../hooks/taskTargets';
+import CollectionTaskForm, { CredentialPoolField, type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
 import {
   NETWORK_CONFIG_FILE_FORM_INITIAL_VALUES,
   PASSWORD_PLACEHOLDER,
@@ -108,13 +106,7 @@ const NetworkConfigFileTask: React.FC<CollectionTaskProps> = (props) => {
       password: isCopy ? '' : PASSWORD_PLACEHOLDER,
       enable_password: isCopy || !item.enable_password ? '' : PASSWORD_PLACEHOLDER,
     })),
-    ...getCleanupFormValues(values),
-    ...getCycleFormValues(values),
-    ...values,
-    taskName: isCopy ? '' : values.name,
-    organization: values.team || [],
-    accessPointId: values.access_point?.[0]?.id,
-    ip_precheck: Boolean(values.params?.ip_precheck),
+    ...restoreAssetTaskFields(values, isCopy),
     configName: values.params?.config_name || '',
     commands: values.params?.commands || '',
   });
@@ -124,73 +116,67 @@ const NetworkConfigFileTask: React.FC<CollectionTaskProps> = (props) => {
   }, [modelId, copyTaskData, editId, form, initialFormValues]);
 
   return (
-    <Spin spinning={task.loading}>
-      <CollectionTaskForm
-        task={task}
-        instPlaceholder={t('Collection.networkConfigFileTask.chooseNetworkDevice', '选择网络设备')}
-        assetOptionLabel={t('Collection.networkConfigFileTask.chooseNetworkDevice', '选择网络设备')}
-        timeoutProps={{
-          min: 1,
-          addonAfter: t('Collection.k8sTask.second', '秒'),
-        }}
+    <CollectionTaskForm
+      task={task}
+      instPlaceholder={t('Collection.networkConfigFileTask.chooseNetworkDevice', '选择网络设备')}
+      assetOptionLabel={t('Collection.networkConfigFileTask.chooseNetworkDevice', '选择网络设备')}
+      timeoutProps={{
+        min: 1,
+        addonAfter: t('Collection.k8sTask.second', '秒'),
+      }}
+    >
+      <Alert
+        type="info"
+        showIcon
+        className="mb-4"
+        message={(
+          <span>
+            {brandTip}
+            <Tooltip title={t('Collection.networkConfigFileTask.unsupportedInstance', '缺少厂商或厂商不支持的实例不可选择')}>
+              <InfoCircleOutlined className="ml-1 text-[var(--color-text-4)]" />
+            </Tooltip>
+          </span>
+        )}
+      />
+
+      <Form.Item
+        label={t('Collection.networkConfigFileTask.configName', '配置名称')}
+        name="configName"
+        rules={[{ required: true, message: t('Collection.networkConfigFileTask.configNameRequired', '请输入配置名称') }]}
       >
-        <Alert
-          type="info"
-          showIcon
-          className="mb-4"
-          message={(
-            <span>
-              {brandTip}
-              <Tooltip title={t('Collection.networkConfigFileTask.unsupportedInstance', '缺少厂商或厂商不支持的实例不可选择')}>
-                <InfoCircleOutlined className="ml-1 text-[var(--color-text-4)]" />
-              </Tooltip>
-            </span>
+        <Input autoComplete="off" placeholder={t('Collection.networkConfigFileTask.configNamePlaceholder', '例如 running-config')} />
+      </Form.Item>
+
+      <Form.Item
+        label={t('Collection.networkConfigFileTask.commands', '采集命令')}
+        name="commands"
+        rules={[
+          {
+            validator: async (_, value) => {
+              const error = validateNetworkConfigCommands(value, t);
+              if (error) {
+                throw new Error(error);
+              }
+            },
+          },
+        ]}
+      >
+        <Input.TextArea
+          autoComplete="off"
+          rows={6}
+          placeholder={t(
+            'Collection.networkConfigFileTask.commandsPlaceholder',
+            '每行一条命令，例如：\nshow running-config\nshow version'
           )}
         />
+      </Form.Item>
 
-        <Form.Item
-          label={t('Collection.networkConfigFileTask.configName', '配置名称')}
-          name="configName"
-          rules={[{ required: true, message: t('Collection.networkConfigFileTask.configNameRequired', '请输入配置名称') }]}
-        >
-          <Input autoComplete="off" placeholder={t('Collection.networkConfigFileTask.configNamePlaceholder', '例如 running-config')} />
-        </Form.Item>
-
-        <Form.Item
-          label={t('Collection.networkConfigFileTask.commands', '采集命令')}
-          name="commands"
-          rules={[
-            {
-              validator: async (_, value) => {
-                const error = validateNetworkConfigCommands(value, t);
-                if (error) {
-                  throw new Error(error);
-                }
-              },
-            },
-          ]}
-        >
-          <Input.TextArea
-            autoComplete="off"
-            rows={6}
-            placeholder={t(
-              'Collection.networkConfigFileTask.commandsPlaceholder',
-              '每行一条命令，例如：\nshow running-config\nshow version'
-            )}
-          />
-        </Form.Item>
-
-        <Form.Item name="credentialPool">
-          <CredentialPoolEditor
-            vaultCategory={modelItem.credential_category}
-            vaultTypeKeys={modelItem.credential_type_keys}
-            credentialShape="network_config_file"
-            credentialHelp={resolveCredentialHelp(modelItem, t)}
-            editMode={Boolean(editId)}
-          />
-        </Form.Item>
-      </CollectionTaskForm>
-    </Spin>
+      <CredentialPoolField
+        task={task}
+        credentialShape="network_config_file"
+        credentialHelp={resolveCredentialHelp(modelItem, t)}
+      />
+    </CollectionTaskForm>
   );
 };
 

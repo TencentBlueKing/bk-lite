@@ -1,18 +1,17 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import CollectionTaskForm, { type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
+import CollectionTaskForm, { CredentialPoolField, type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
 import { useCollectApi } from '@/app/cmdb/api';
 import { useTranslation } from '@/utils/i18n';
-import { getCleanupFormValues } from '../hooks/useTaskForm';
-import { Form, Spin, message } from 'antd';
+import { restoreTaskFields } from '../hooks/taskTargets';
+import { message } from 'antd';
 import {
   getCloudFormInitialValues,
   PASSWORD_PLACEHOLDER,
 } from '@/app/cmdb/constants/professCollection';
 import { normalizeCredentialPool, trimFormString, withTaskCredentialSource } from '../hooks/formatTaskValues';
 import useAssetManageStore from '@/app/cmdb/store/useAssetManage';
-import CredentialPoolEditor from './credentialPoolEditor';
 import {
   buildCloudCredential,
   buildCloudRegionQueryParams,
@@ -82,19 +81,15 @@ const CloudTask: React.FC<CollectionTaskProps> = (props) => {
   // 构建表单值，用于复制任务和编辑任务中回填表单数据（true:复制任务，false:编辑任务）
   const buildFormValues = (values: any, isCopy: boolean) => {
     return {
-      ...getCleanupFormValues(values),
-      ...values,
-      taskName: isCopy ? '' : values.name,
+      ...restoreTaskFields(values, isCopy),
       credentialPool: [
         withTaskCredentialSource(
           normalizeCredentialPool(values.credential)[0] || {},
           restoreCloudCredential(modelId, values.credential || {}, isCopy),
         ),
       ],
-      organization: values.team || [],
       timeout: values.timeout,
       instUuid: values.instances?.[0]?.inst_uuid,
-      accessPointId: values.access_point?.[0]?.id,
     };
   };
 
@@ -284,50 +279,38 @@ const CloudTask: React.FC<CollectionTaskProps> = (props) => {
   };
 
   return (
-    <Spin spinning={task.loading}>
-      <CollectionTaskForm
+    <CollectionTaskForm
+      task={task}
+      instPlaceholder={`${t('Collection.cloudTask.cloudAccount')}`}
+      timeoutProps={{
+        min: 1,
+        max: 86400,
+        addonAfter: t('Collection.k8sTask.second'),
+      }}
+    >
+      <CredentialPoolField
         task={task}
-        instPlaceholder={`${t('Collection.cloudTask.cloudAccount')}`}
-        timeoutProps={{
-          min: 1,
-          max: 86400,
-          addonAfter: t('Collection.k8sTask.second'),
+        formItemRules={[{ validator: validateCredentialPool }]}
+        collectModelId={modelId}
+        credentialShape="cloud"
+        single
+        cloudRegionLoading={loadingRegions}
+        cloudRegionOptions={regions.map((item) => ({
+          label: item.resource_name,
+          value: item.resource_id,
+        }))}
+        onCloudRegionRefresh={() => handleRefreshRegions()}
+        onCredentialFieldChange={handleCredentialChange}
+        cloudCredentialLabels={{
+          accessKey: t(cloudCredentialConfig.accessKeyLabelKey),
+          accessSecret: t(cloudCredentialConfig.accessSecretLabelKey),
+          ...(cloudCredentialConfig.requiresProjectId
+            ? { projectId: t('Collection.cloudTask.projectId') }
+            : {}),
         }}
-      >
-        <Form.Item
-          name="credentialPool"
-          rules={[{ validator: validateCredentialPool }]}
-          validateTrigger={[]}
-        >
-          <CredentialPoolEditor
-            collectModelId={modelId}
-            vaultCategory={modelItem.credential_category}
-            vaultTypeKeys={modelItem.credential_type_keys}
-            credentialShape="cloud"
-            editMode={Boolean(editId)}
-            maxCount={1}
-            allowAdd={false}
-            allowRemove={false}
-            showCount={false}
-            cloudRegionLoading={loadingRegions}
-            cloudRegionOptions={regions.map((item) => ({
-              label: item.resource_name,
-              value: item.resource_id,
-            }))}
-            onCloudRegionRefresh={() => handleRefreshRegions()}
-            onCredentialFieldChange={handleCredentialChange}
-            cloudCredentialLabels={{
-              accessKey: t(cloudCredentialConfig.accessKeyLabelKey),
-              accessSecret: t(cloudCredentialConfig.accessSecretLabelKey),
-              ...(cloudCredentialConfig.requiresProjectId
-                ? { projectId: t('Collection.cloudTask.projectId') }
-                : {}),
-            }}
-            credentialHelp={buildCloudCredentialHelp(modelId, t)}
-          />
-        </Form.Item>
-      </CollectionTaskForm>
-    </Spin>
+        credentialHelp={buildCloudCredentialHelp(modelId, t)}
+      />
+    </CollectionTaskForm>
   );
 };
 

@@ -1,16 +1,13 @@
 'use client';
 
 import React, { useEffect } from 'react';
-import { Form, Spin } from 'antd';
 
 import useAssetManageStore from '@/app/cmdb/store/useAssetManage';
 import { useTranslation } from '@/utils/i18n';
 
-import { getCleanupFormValues } from '../hooks/useTaskForm';
 import { normalizeCredentialPool } from '../hooks/formatTaskValues';
-import { restoreRangeOrAssets } from '../hooks/taskTargets';
-import CollectionTaskForm, { type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
-import CredentialPoolEditor from './credentialPoolEditor';
+import { restoreRangeOrAssets, restoreTaskFields } from '../hooks/taskTargets';
+import CollectionTaskForm, { CredentialPoolField, type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
 import { buildInfluxdbCredentialHelp } from './credentialHelp';
 import {
   buildInfluxdbTarget,
@@ -50,11 +47,7 @@ const InfluxdbTask: React.FC<CollectionTaskProps> = (props) => {
   const { form, fetchTaskDetail, baseRef } = task;
 
   const buildFormValues = (values: any, isCopy: boolean, ipRange?: string[]) => ({
-    ...getCleanupFormValues(values),
-    ...values,
-    taskName: isCopy ? '' : values.name,
-    organization: values.team || [],
-    accessPointId: values.access_point?.[0]?.id,
+    ...restoreTaskFields(values, isCopy),
     instUuid: values.instances?.[0]?.inst_uuid,
     ipRange,
     credentialPool: [
@@ -97,31 +90,19 @@ const InfluxdbTask: React.FC<CollectionTaskProps> = (props) => {
 
   // Operator Token 是可选的；填写后才会读取 /api/v2/config。
   return (
-    <Spin spinning={task.loading}>
-      <CollectionTaskForm
+    <CollectionTaskForm
+      task={task}
+      instPlaceholder={t('Collection.chooseAsset')}
+      singleInstanceOnly
+    >
+      <CredentialPoolField
         task={task}
-        instPlaceholder={t('Collection.chooseAsset')}
-        singleInstanceOnly
-      >
-        <Form.Item
-          name="credentialPool"
-          rules={[{ validator: validateCredential }]}
-          validateTrigger={[]}
-        >
-          <CredentialPoolEditor
-            vaultCategory={modelItem.credential_category}
-            vaultTypeKeys={modelItem.credential_type_keys}
-            credentialShape="influxdb"
-            editMode={Boolean(editId)}
-            maxCount={1}
-            allowAdd={false}
-            allowRemove={false}
-            showCount={false}
-            credentialHelp={buildInfluxdbCredentialHelp(t)}
-          />
-        </Form.Item>
-      </CollectionTaskForm>
-    </Spin>
+        formItemRules={[{ validator: validateCredential }]}
+        credentialShape="influxdb"
+        single
+        credentialHelp={buildInfluxdbCredentialHelp(t)}
+      />
+    </CollectionTaskForm>
   );
 };
 

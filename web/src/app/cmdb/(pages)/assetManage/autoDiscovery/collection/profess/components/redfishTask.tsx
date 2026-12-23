@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useEffect } from 'react';
-import { Form, Spin } from 'antd';
 
 import { HOST_FORM_INITIAL_VALUES } from '@/app/cmdb/constants/professCollection';
 import useAssetManageStore from '@/app/cmdb/store/useAssetManage';
@@ -9,11 +8,9 @@ import type { CollectTask } from '@/app/cmdb/types/autoDiscovery';
 import { useTranslation } from '@/utils/i18n';
 
 import { normalizeCredentialPool } from '../hooks/formatTaskValues';
-import { getCleanupFormValues } from '../hooks/useTaskForm';
-import { formatRangeOrAssets, initializeRangeTask } from '../hooks/taskTargets';
-import CollectionTaskForm, { type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
+import { formatRangeOrAssets, initializeRangeTask, restoreTaskFields } from '../hooks/taskTargets';
+import CollectionTaskForm, { CredentialPoolField, type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
 import { resolveCredentialHelp } from './credentialHelp';
-import CredentialPoolEditor from './credentialPoolEditor';
 import {
   buildRedfishCredential,
   createRedfishCredential,
@@ -51,15 +48,11 @@ const RedfishTask: React.FC<CollectionTaskProps> = (props) => {
 
   const buildFormValues = (values: CollectTask, isCopy: boolean, ipRange?: string[]) => ({
     ipRange,
-    ...getCleanupFormValues(values),
-    ...values,
-    taskName: isCopy ? '' : values.name,
-    organization: values.team || [],
+    ...restoreTaskFields(values, isCopy),
     credentialPool: (normalizeCredentialPool(values.credential).length
       ? normalizeCredentialPool(values.credential)
       : REDFISH_FORM_INITIAL_VALUES.credentialPool
     ).map((item) => restoreRedfishCredential(item, isCopy)),
-    accessPointId: values.access_point?.[0]?.id,
   });
 
   useEffect(() => {
@@ -67,22 +60,16 @@ const RedfishTask: React.FC<CollectionTaskProps> = (props) => {
   }, [modelId, copyTaskData, editId]);
 
   return (
-    <Spin spinning={task.loading}>
-      <CollectionTaskForm
+    <CollectionTaskForm
+      task={task}
+      instPlaceholder={t('Collection.chooseAsset')}
+    >
+      <CredentialPoolField
         task={task}
-        instPlaceholder={t('Collection.chooseAsset')}
-      >
-        <Form.Item name="credentialPool">
-          <CredentialPoolEditor
-            vaultCategory={modelItem.credential_category}
-            vaultTypeKeys={modelItem.credential_type_keys}
-            credentialShape="redfish"
-            credentialHelp={resolveCredentialHelp(modelItem, t)}
-            editMode={Boolean(editId)}
-          />
-        </Form.Item>
-      </CollectionTaskForm>
-    </Spin>
+        credentialShape="redfish"
+        credentialHelp={resolveCredentialHelp(modelItem, t)}
+      />
+    </CollectionTaskForm>
   );
 };
 

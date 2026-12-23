@@ -1,10 +1,9 @@
 'use client';
 
 import React, { useEffect } from 'react';
-import { formatRangeOrAssets, initializeRangeTask } from '../hooks/taskTargets';
-import CollectionTaskForm, { type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
+import { formatRangeOrAssets, initializeRangeTask, restoreTaskFields } from '../hooks/taskTargets';
+import CollectionTaskForm, { CredentialPoolField, type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
 import { useTranslation } from '@/utils/i18n';
-import { getCleanupFormValues } from '../hooks/useTaskForm';
 import {
   buildSnmpTopologyParams,
   CYCLE_OPTIONS,
@@ -18,8 +17,7 @@ import {
 import useAssetManageStore from '@/app/cmdb/store/useAssetManage';
 import { trimFormString, normalizeCredentialPool, buildCredentialPool } from '../hooks/formatTaskValues';
 import { QuestionCircleOutlined } from '@ant-design/icons';
-import { Button, Form, InputNumber, Select, Spin, Switch, Tooltip } from 'antd';
-import CredentialPoolEditor from './credentialPoolEditor';
+import { Button, Form, InputNumber, Select, Switch, Tooltip } from 'antd';
 import { buildSnmpCredentialHelp } from './credentialHelp';
 
 const LONG_TOOLTIP_OVERLAY_STYLE = {
@@ -27,7 +25,7 @@ const LONG_TOOLTIP_OVERLAY_STYLE = {
 };
 
 const SNMPTask: React.FC<CollectionTaskProps> = (props) => {
-  const { modelItem, editId } = props;
+  const { modelItem } = props;
   const { t } = useTranslation();
   const { copyTaskData, setCopyTaskData } = useAssetManageStore();
   const { model_id: modelId } = modelItem;
@@ -106,17 +104,13 @@ const SNMPTask: React.FC<CollectionTaskProps> = (props) => {
       privkey: isCopy ? '' : PASSWORD_PLACEHOLDER,
     }));
     return {
-      ...getCleanupFormValues(values),
-      ...values,
+      ...restoreTaskFields(values, isCopy),
       ...getSnmpTopologyFormValues(values.params, values.intervalValue),
       credentialPool,
       ipRange,
-      taskName: isCopy ? '' : values.name,
       timeout: values.timeout,
       ip_precheck: Boolean(values.params?.ip_precheck),
       input_method: values.input_method,
-      organization: values.team || [],
-      accessPointId: values.access_point?.[0]?.id,
     };
   };
 
@@ -183,278 +177,272 @@ const SNMPTask: React.FC<CollectionTaskProps> = (props) => {
   };
 
   return (
-    <Spin spinning={task.loading}>
-      <CollectionTaskForm
-        task={task}
-        instPlaceholder={`${t('Collection.chooseAsset')}`}
-        timeoutProps={{
-          min: 30,
-          max: 86400,
-          addonAfter: t('Collection.k8sTask.second'),
-        }}
+    <CollectionTaskForm
+      task={task}
+      instPlaceholder={`${t('Collection.chooseAsset')}`}
+      timeoutProps={{
+        min: 30,
+        max: 86400,
+        addonAfter: t('Collection.k8sTask.second'),
+      }}
+    >
+      {supportsTopology && (<>
+      <Form.Item
+        label={t('Collection.SNMPTask.collectRelationships')}
+        name="hasNetworkTopo"
+        valuePropName="checked"
       >
-        {supportsTopology && (<>
-        <Form.Item
-          label={t('Collection.SNMPTask.collectRelationships')}
-          name="hasNetworkTopo"
-          valuePropName="checked"
-        >
-          <Switch />
-        </Form.Item>
-        <Form.Item
-          noStyle
-          shouldUpdate={(prevValues, currentValues) =>
-            prevValues.hasNetworkTopo !== currentValues.hasNetworkTopo
-          }
-        >
-          {({ getFieldValue }) =>
-            getFieldValue('hasNetworkTopo') ? (
-              <>
-                <Form.Item
-                  label={
-                    <span>
-                      {t('Collection.SNMPTask.topologyInterval')}
-                      <Tooltip
-                        overlayStyle={LONG_TOOLTIP_OVERLAY_STYLE}
-                        title={t('Collection.SNMPTask.topologyIntervalHelp')}
-                      >
-                        <QuestionCircleOutlined
-                          aria-label={t(
-                            'Collection.SNMPTask.topologyIntervalHelp'
-                          )}
-                          className="ml-1 cursor-help text-[var(--color-text-4)]"
-                          tabIndex={0}
-                        />
-                      </Tooltip>
-                    </span>
-                  }
-                  name="topologyIntervalMinutes"
-                  dependencies={['hasNetworkTopo', 'cycle', 'intervalValue']}
-                  extra={
-                    <div className="flex items-center gap-2">
-                      <span>
-                        {recommendedInterval === undefined
-                          ? t(
-                            'Collection.SNMPTask.topologyIntervalRecommendedUnavailable'
-                          )
-                          : t(
-                            'Collection.SNMPTask.topologyIntervalRecommended',
-                            undefined,
-                            { minutes: recommendedInterval }
-                          )}
-                      </span>
-                      <Button
-                        className="h-auto p-0"
-                        type="link"
-                        onClick={restoreRecommendedInterval}
-                      >
-                        {t('Collection.SNMPTask.restoreRecommended')}
-                      </Button>
-                    </div>
-                  }
-                  rules={[
-                    {
-                      validator: (_, value) => {
-                        if (!form.getFieldValue('hasNetworkTopo')) {
-                          return Promise.resolve();
-                        }
-                        if (
-                          form.getFieldValue('cycle') !==
-                          CYCLE_OPTIONS.INTERVAL
-                        ) {
-                          return Promise.reject(
-                            new Error(
-                              t(
-                                'Collection.SNMPTask.topologyIntervalCycleTypeError'
-                              )
-                            )
-                          );
-                        }
-                        if (
-                          !Number.isInteger(value) ||
-                          Number(value) < 1
-                        ) {
-                          return Promise.reject(
-                            new Error(
-                              t(
-                                'Collection.SNMPTask.topologyIntervalMinError'
-                              )
-                            )
-                          );
-                        }
-                        if (
-                          Number(value) <
-                          Number(form.getFieldValue('intervalValue'))
-                        ) {
-                          return Promise.reject(
-                            new Error(
-                              t(
-                                'Collection.SNMPTask.topologyIntervalDeviceCycleError'
-                              )
-                            )
-                          );
-                        }
-                        return Promise.resolve();
-                      },
-                    },
-                  ]}
-                >
-                  <InputNumber
-                    min={1}
-                    precision={0}
-                    addonAfter={t('Collection.SNMPTask.minuteUnit')}
-                    placeholder={t('common.inputTip')}
-                    className="w-48"
-                    onChange={() =>
-                      form.setFieldValue(
-                        'topologyIntervalMode',
-                        'custom'
-                      )
-                    }
-                  />
-                </Form.Item>
-                <Form.Item name="topologyIntervalMode" hidden>
-                  <input />
-                </Form.Item>
-                <Form.Item
-                  label={
-                    <span>
-                      {t('Collection.SNMPTask.topologyTimeout')}
-                      <Tooltip
-                        title={t('Collection.SNMPTask.topologyTimeoutHelp')}
-                      >
-                        <QuestionCircleOutlined
-                          aria-label={t(
-                            'Collection.SNMPTask.topologyTimeoutHelp'
-                          )}
-                          className="ml-1 cursor-help text-[var(--color-text-4)]"
-                          tabIndex={0}
-                        />
-                      </Tooltip>
-                    </span>
-                  }
-                  name="topologyTimeout"
-                  rules={[
-                    {
-                      validator: (_, value) => {
-                        if (!form.getFieldValue('hasNetworkTopo')) {
-                          return Promise.resolve();
-                        }
-                        if (
-                          !Number.isInteger(value) ||
-                          Number(value) < 1 ||
-                          Number(value) > 86400
-                        ) {
-                          return Promise.reject(
-                            new Error(
-                              t(
-                                'Collection.SNMPTask.topologyTimeoutRangeError'
-                              )
-                            )
-                          );
-                        }
-                        return Promise.resolve();
-                      },
-                    },
-                  ]}
-                >
-                  <InputNumber
-                    min={1}
-                    max={86400}
-                    precision={0}
-                    addonAfter={t('Collection.k8sTask.second')}
-                    placeholder={t('common.inputTip')}
-                    className="w-48"
-                  />
-                </Form.Item>
-                <Form.Item
-                  label={
-                    <span>
-                      {t('Collection.SNMPTask.topologyProtocols')}
-                      <Tooltip
-                        overlayStyle={LONG_TOOLTIP_OVERLAY_STYLE}
-                        title={t('Collection.SNMPTask.topologyProtocolsHelp')}
-                      >
-                        <QuestionCircleOutlined className="ml-1 cursor-help text-[var(--color-text-4)]" />
-                      </Tooltip>
-                    </span>
-                  }
-                  name="topologyProtocols"
-                >
-                  <Select
-                    mode="multiple"
-                    placeholder={t('common.selectTip')}
-                    options={TOPOLOGY_PROTOCOL_OPTIONS.map((item) => ({
-                      value: item.value,
-                      label: t(item.labelKey),
-                    }))}
-                  />
-                </Form.Item>
-                <Form.Item
-                  label={
-                    <span>
-                      {t('Collection.SNMPTask.topologyFallbackStrategy')}
-                      <Tooltip
-                        overlayStyle={LONG_TOOLTIP_OVERLAY_STYLE}
-                        title={t(
-                          'Collection.SNMPTask.topologyFallbackStrategyHelp'
+        <Switch />
+      </Form.Item>
+      <Form.Item
+        noStyle
+        shouldUpdate={(prevValues, currentValues) =>
+          prevValues.hasNetworkTopo !== currentValues.hasNetworkTopo
+        }
+      >
+        {({ getFieldValue }) =>
+          getFieldValue('hasNetworkTopo') ? (
+            <>
+              <Form.Item
+                label={
+                  <span>
+                    {t('Collection.SNMPTask.topologyInterval')}
+                    <Tooltip
+                      overlayStyle={LONG_TOOLTIP_OVERLAY_STYLE}
+                      title={t('Collection.SNMPTask.topologyIntervalHelp')}
+                    >
+                      <QuestionCircleOutlined
+                        aria-label={t(
+                          'Collection.SNMPTask.topologyIntervalHelp'
                         )}
-                      >
-                        <QuestionCircleOutlined className="ml-1 cursor-help text-[var(--color-text-4)]" />
-                      </Tooltip>
-                    </span>
-                  }
-                  name="topologyFallbackStrategy"
-                >
-                  <Select
-                    placeholder={t('common.selectTip')}
-                    options={TOPOLOGY_FALLBACK_STRATEGY_OPTIONS.map((item) => ({
-                      value: item.value,
-                      label: t(item.labelKey),
-                    }))}
-                  />
-                </Form.Item>
-                <Form.Item
-                  label={
+                        className="ml-1 cursor-help text-[var(--color-text-4)]"
+                        tabIndex={0}
+                      />
+                    </Tooltip>
+                  </span>
+                }
+                name="topologyIntervalMinutes"
+                dependencies={['hasNetworkTopo', 'cycle', 'intervalValue']}
+                extra={
+                  <div className="flex items-center gap-2">
                     <span>
-                      {t('Collection.SNMPTask.minConfidence')}
-                      <Tooltip
-                        overlayStyle={LONG_TOOLTIP_OVERLAY_STYLE}
-                        title={t('Collection.SNMPTask.minConfidenceHelp')}
-                      >
-                        <QuestionCircleOutlined className="ml-1 cursor-help text-[var(--color-text-4)]" />
-                      </Tooltip>
+                      {recommendedInterval === undefined
+                        ? t(
+                          'Collection.SNMPTask.topologyIntervalRecommendedUnavailable'
+                        )
+                        : t(
+                          'Collection.SNMPTask.topologyIntervalRecommended',
+                          undefined,
+                          { minutes: recommendedInterval }
+                        )}
                     </span>
+                    <Button
+                      className="h-auto p-0"
+                      type="link"
+                      onClick={restoreRecommendedInterval}
+                    >
+                      {t('Collection.SNMPTask.restoreRecommended')}
+                    </Button>
+                  </div>
+                }
+                rules={[
+                  {
+                    validator: (_, value) => {
+                      if (!form.getFieldValue('hasNetworkTopo')) {
+                        return Promise.resolve();
+                      }
+                      if (
+                        form.getFieldValue('cycle') !==
+                        CYCLE_OPTIONS.INTERVAL
+                      ) {
+                        return Promise.reject(
+                          new Error(
+                            t(
+                              'Collection.SNMPTask.topologyIntervalCycleTypeError'
+                            )
+                          )
+                        );
+                      }
+                      if (
+                        !Number.isInteger(value) ||
+                        Number(value) < 1
+                      ) {
+                        return Promise.reject(
+                          new Error(
+                            t(
+                              'Collection.SNMPTask.topologyIntervalMinError'
+                            )
+                          )
+                        );
+                      }
+                      if (
+                        Number(value) <
+                        Number(form.getFieldValue('intervalValue'))
+                      ) {
+                        return Promise.reject(
+                          new Error(
+                            t(
+                              'Collection.SNMPTask.topologyIntervalDeviceCycleError'
+                            )
+                          )
+                        );
+                      }
+                      return Promise.resolve();
+                    },
+                  },
+                ]}
+              >
+                <InputNumber
+                  min={1}
+                  precision={0}
+                  addonAfter={t('Collection.SNMPTask.minuteUnit')}
+                  placeholder={t('common.inputTip')}
+                  className="w-48"
+                  onChange={() =>
+                    form.setFieldValue(
+                      'topologyIntervalMode',
+                      'custom'
+                    )
                   }
-                  name="minConfidence"
-                >
-                  <InputNumber
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    precision={2}
-                    placeholder={t('common.inputTip')}
-                    className="w-32"
-                  />
-                </Form.Item>
-              </>
-            ) : null
-          }
-        </Form.Item>
+                />
+              </Form.Item>
+              <Form.Item name="topologyIntervalMode" hidden>
+                <input />
+              </Form.Item>
+              <Form.Item
+                label={
+                  <span>
+                    {t('Collection.SNMPTask.topologyTimeout')}
+                    <Tooltip
+                      title={t('Collection.SNMPTask.topologyTimeoutHelp')}
+                    >
+                      <QuestionCircleOutlined
+                        aria-label={t(
+                          'Collection.SNMPTask.topologyTimeoutHelp'
+                        )}
+                        className="ml-1 cursor-help text-[var(--color-text-4)]"
+                        tabIndex={0}
+                      />
+                    </Tooltip>
+                  </span>
+                }
+                name="topologyTimeout"
+                rules={[
+                  {
+                    validator: (_, value) => {
+                      if (!form.getFieldValue('hasNetworkTopo')) {
+                        return Promise.resolve();
+                      }
+                      if (
+                        !Number.isInteger(value) ||
+                        Number(value) < 1 ||
+                        Number(value) > 86400
+                      ) {
+                        return Promise.reject(
+                          new Error(
+                            t(
+                              'Collection.SNMPTask.topologyTimeoutRangeError'
+                            )
+                          )
+                        );
+                      }
+                      return Promise.resolve();
+                    },
+                  },
+                ]}
+              >
+                <InputNumber
+                  min={1}
+                  max={86400}
+                  precision={0}
+                  addonAfter={t('Collection.k8sTask.second')}
+                  placeholder={t('common.inputTip')}
+                  className="w-48"
+                />
+              </Form.Item>
+              <Form.Item
+                label={
+                  <span>
+                    {t('Collection.SNMPTask.topologyProtocols')}
+                    <Tooltip
+                      overlayStyle={LONG_TOOLTIP_OVERLAY_STYLE}
+                      title={t('Collection.SNMPTask.topologyProtocolsHelp')}
+                    >
+                      <QuestionCircleOutlined className="ml-1 cursor-help text-[var(--color-text-4)]" />
+                    </Tooltip>
+                  </span>
+                }
+                name="topologyProtocols"
+              >
+                <Select
+                  mode="multiple"
+                  placeholder={t('common.selectTip')}
+                  options={TOPOLOGY_PROTOCOL_OPTIONS.map((item) => ({
+                    value: item.value,
+                    label: t(item.labelKey),
+                  }))}
+                />
+              </Form.Item>
+              <Form.Item
+                label={
+                  <span>
+                    {t('Collection.SNMPTask.topologyFallbackStrategy')}
+                    <Tooltip
+                      overlayStyle={LONG_TOOLTIP_OVERLAY_STYLE}
+                      title={t(
+                        'Collection.SNMPTask.topologyFallbackStrategyHelp'
+                      )}
+                    >
+                      <QuestionCircleOutlined className="ml-1 cursor-help text-[var(--color-text-4)]" />
+                    </Tooltip>
+                  </span>
+                }
+                name="topologyFallbackStrategy"
+              >
+                <Select
+                  placeholder={t('common.selectTip')}
+                  options={TOPOLOGY_FALLBACK_STRATEGY_OPTIONS.map((item) => ({
+                    value: item.value,
+                    label: t(item.labelKey),
+                  }))}
+                />
+              </Form.Item>
+              <Form.Item
+                label={
+                  <span>
+                    {t('Collection.SNMPTask.minConfidence')}
+                    <Tooltip
+                      overlayStyle={LONG_TOOLTIP_OVERLAY_STYLE}
+                      title={t('Collection.SNMPTask.minConfidenceHelp')}
+                    >
+                      <QuestionCircleOutlined className="ml-1 cursor-help text-[var(--color-text-4)]" />
+                    </Tooltip>
+                  </span>
+                }
+                name="minConfidence"
+              >
+                <InputNumber
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  precision={2}
+                  placeholder={t('common.inputTip')}
+                  className="w-32"
+                />
+              </Form.Item>
+            </>
+          ) : null
+        }
+      </Form.Item>
 
-        </>)}
+      </>)}
 
-        <Form.Item name="credentialPool">
-          <CredentialPoolEditor
-            vaultCategory={modelItem.credential_category}
-            vaultTypeKeys={modelItem.credential_type_keys}
-            credentialShape="snmp"
-            editMode={Boolean(editId)}
-            credentialHelp={buildSnmpCredentialHelp(t)}
-          />
-        </Form.Item>
-      </CollectionTaskForm>
-    </Spin>
+      <CredentialPoolField
+        task={task}
+        credentialShape="snmp"
+        credentialHelp={buildSnmpCredentialHelp(t)}
+      />
+    </CollectionTaskForm>
   );
 };
 

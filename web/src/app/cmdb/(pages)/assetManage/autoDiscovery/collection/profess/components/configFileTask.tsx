@@ -1,19 +1,17 @@
 'use client';
 
 import React, { useEffect, useMemo } from 'react';
-import { Alert, Form, Input, Spin } from 'antd';
+import { Alert, Form, Input } from 'antd';
 import { useUserInfoContext } from '@/context/userInfo';
 import { useTranslation } from '@/utils/i18n';
-import { initializeAssetTask } from '../hooks/taskTargets';
-import CollectionTaskForm, { type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
-import { getCleanupFormValues, getCycleFormValues } from '../hooks/useTaskForm';
+import { initializeAssetTask, restoreAssetTaskFields } from '../hooks/taskTargets';
+import CollectionTaskForm, { CredentialPoolField, type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
 import {
   CONFIG_FILE_FORM_INITIAL_VALUES,
   PASSWORD_PLACEHOLDER,
 } from '@/app/cmdb/constants/professCollection';
 import { buildCredentialPool, normalizeCredentialPool, sshCredential } from '../hooks/formatTaskValues';
 import useAssetManageStore from '@/app/cmdb/store/useAssetManage';
-import CredentialPoolEditor from './credentialPoolEditor';
 import { resolveCredentialHelp } from './credentialHelp';
 
 const MAX_FILE_SIZE_LIMIT = 5 * 1024 * 1024;
@@ -81,13 +79,7 @@ const ConfigFileTask: React.FC<CollectionTaskProps> = (props) => {
       ...item,
       password: isCopy ? '' : PASSWORD_PLACEHOLDER,
     })),
-    ...getCleanupFormValues(values),
-    ...getCycleFormValues(values),
-    ...values,
-    taskName: isCopy ? '' : values.name,
-    organization: values.team || [],
-    accessPointId: values.access_point?.[0]?.id,
-    ip_precheck: Boolean(values.params?.ip_precheck),
+    ...restoreAssetTaskFields(values, isCopy),
     configFilePath: values.params?.config_file_path || '',
   });
 
@@ -96,41 +88,35 @@ const ConfigFileTask: React.FC<CollectionTaskProps> = (props) => {
   }, [modelId, copyTaskData, editId, form, initialFormValues]);
 
   return (
-    <Spin spinning={task.loading}>
-      <CollectionTaskForm
-        task={task}
-        instPlaceholder={t('Collection.chooseHost')}
-        assetOptionLabel={t('Collection.chooseHost')}
+    <CollectionTaskForm
+      task={task}
+      instPlaceholder={t('Collection.chooseHost')}
+      assetOptionLabel={t('Collection.chooseHost')}
+    >
+      <Alert
+        type="info"
+        showIcon
+        className="mb-4"
+        message={`单文件大小上限 ${MAX_FILE_SIZE_LIMIT / 1024 / 1024} MB，由系统在入库时统一限制，仅支持文本文件采集`}
+      />
+
+      <Form.Item
+        label={t('Collection.configFilePath')}
+        name="configFilePath"
+        rules={[{ validator: validateConfigFilePath }]}
       >
-        <Alert
-          type="info"
-          showIcon
-          className="mb-4"
-          message={`单文件大小上限 ${MAX_FILE_SIZE_LIMIT / 1024 / 1024} MB，由系统在入库时统一限制，仅支持文本文件采集`}
+        <Input
+          autoComplete="off"
+          placeholder={t('Collection.configFilePathPlaceholder')}
         />
+      </Form.Item>
 
-        <Form.Item
-          label={t('Collection.configFilePath')}
-          name="configFilePath"
-          rules={[{ validator: validateConfigFilePath }]}
-        >
-          <Input
-            autoComplete="off"
-            placeholder={t('Collection.configFilePathPlaceholder')}
-          />
-        </Form.Item>
-
-        <Form.Item name="credentialPool">
-          <CredentialPoolEditor
-            vaultCategory={modelItem.credential_category}
-            vaultTypeKeys={modelItem.credential_type_keys}
-            credentialShape="config_file"
-            credentialHelp={resolveCredentialHelp(modelItem, t)}
-            editMode={Boolean(editId)}
-          />
-        </Form.Item>
-      </CollectionTaskForm>
-    </Spin>
+      <CredentialPoolField
+        task={task}
+        credentialShape="config_file"
+        credentialHelp={resolveCredentialHelp(modelItem, t)}
+      />
+    </CollectionTaskForm>
   );
 };
 

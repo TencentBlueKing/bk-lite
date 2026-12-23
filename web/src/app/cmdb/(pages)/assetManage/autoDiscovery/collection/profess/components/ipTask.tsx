@@ -224,6 +224,7 @@ const IpTask: React.FC<CollectionTaskProps> = (props) => {
   return (
     <Spin spinning={task.loading}>
       <CollectionTaskForm
+        withLoading={false}
         task={task}
         onFinish={handleFinish}
         showAdvanced={true}

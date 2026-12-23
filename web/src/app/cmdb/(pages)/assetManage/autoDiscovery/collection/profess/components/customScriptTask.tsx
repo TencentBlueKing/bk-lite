@@ -1,18 +1,16 @@
 'use client';
 
 import React, { useEffect } from 'react';
-import { Alert, Form, Spin } from 'antd';
-import { restoreRangeOrAssets } from '../hooks/taskTargets';
-import CollectionTaskForm, { type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
+import { Alert } from 'antd';
+import { restoreRangeOrAssets, restoreTaskFields } from '../hooks/taskTargets';
+import CollectionTaskForm, { CredentialPoolField, type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
 import { useTranslation } from '@/utils/i18n';
-import { getCleanupFormValues } from '../hooks/useTaskForm';
 import {
   HOST_FORM_INITIAL_VALUES,
   PASSWORD_PLACEHOLDER,
 } from '@/app/cmdb/constants/professCollection';
 import { buildCredentialPool, normalizeCredentialPool, sshCredential } from '../hooks/formatTaskValues';
 import useAssetManageStore from '@/app/cmdb/store/useAssetManage';
-import CredentialPoolEditor from './credentialPoolEditor';
 import { buildPCCredentialHelp, resolveCredentialHelp } from './credentialHelp';
 import styles from '../index.module.scss';
 
@@ -70,12 +68,8 @@ const CustomScriptTask: React.FC<CollectionTaskProps> = (props) => {
       password: isCopy ? '' : PASSWORD_PLACEHOLDER,
     })),
     ipRange,
-    ...getCleanupFormValues(values),
-    ...values,
+    ...restoreTaskFields(values, isCopy),
     ip_precheck: Boolean(values.params?.ip_precheck),
-    taskName: isCopy ? '' : values.name,
-    organization: values.team || [],
-    accessPointId: values.access_point?.[0]?.id,
   });
 
   useEffect(() => {
@@ -98,30 +92,26 @@ const CustomScriptTask: React.FC<CollectionTaskProps> = (props) => {
   }, [modelId, copyTaskData, editId]);
 
   return (
-    <Spin spinning={task.loading}>
-      <CollectionTaskForm
+    <CollectionTaskForm
+      task={task}
+      instPlaceholder={t('Collection.chooseHost')}
+    >
+      <Alert
+        type="info"
+        showIcon
+        className={`${styles.formFieldHint} mb-4`}
+        message={t('Collection.hostCredentialOptionalTip')}
+      />
+      <CredentialPoolField
         task={task}
-        instPlaceholder={t('Collection.chooseHost')}
-      >
-        <Alert
-          type="info"
-          showIcon
-          className={`${styles.formFieldHint} mb-4`}
-          message={t('Collection.hostCredentialOptionalTip')}
-        />
-        <Form.Item name="credentialPool">
-          <CredentialPoolEditor
-            vaultCategory="host"
-            vaultTypeKeys={[windows ? 'winrm' : 'ssh']}
-            credentialShape={credentialShape}
-            editMode={Boolean(editId)}
-            credentialHelp={windows
-              ? buildPCCredentialHelp('windows', t)
-              : resolveCredentialHelp({ model_id: 'host', type: 'job', credential_protocol: 'ssh' }, t)}
-          />
-        </Form.Item>
-      </CollectionTaskForm>
-    </Spin>
+        vaultCategory="host"
+        vaultTypeKeys={[windows ? 'winrm' : 'ssh']}
+        credentialShape={credentialShape}
+        credentialHelp={windows
+          ? buildPCCredentialHelp('windows', t)
+          : resolveCredentialHelp({ model_id: 'host', type: 'job', credential_protocol: 'ssh' }, t)}
+      />
+    </CollectionTaskForm>
   );
 };
 

@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useEffect, useMemo } from 'react';
-import { Form, Spin } from 'antd';
 
 import {
   CYCLE_OPTIONS,
@@ -10,9 +9,8 @@ import {
 import useAssetManageStore from '@/app/cmdb/store/useAssetManage';
 import { useTranslation } from '@/utils/i18n';
 
-import CollectionTaskForm, { type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
-import CredentialPoolEditor from './credentialPoolEditor';
-import { getCleanupFormValues } from '../hooks/useTaskForm';
+import CollectionTaskForm, { CredentialPoolField, type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
+import { restoreTaskFields } from '../hooks/taskTargets';
 import { normalizeCredentialPool } from '../hooks/formatTaskValues';
 import {
   buildWinSphereCredential,
@@ -68,13 +66,9 @@ const WinSphereTask: React.FC<CollectionTaskProps> = (props) => {
   const { form, fetchTaskDetail, baseRef } = task;
 
   const buildFormValues = (values: any, isCopy: boolean) => ({
-    ...getCleanupFormValues(values),
-    ...values,
-    taskName: isCopy ? '' : values.name,
+    ...restoreTaskFields(values, isCopy),
     enterType:
       values.input_method === 0 ? ENTER_TYPE.AUTOMATIC : ENTER_TYPE.APPROVAL,
-    accessPointId: values.access_point?.[0]?.id,
-    organization: values.team || [],
     credentialPool: [
       restoreWinSphereCredential(
         values.credential,
@@ -121,34 +115,22 @@ const WinSphereTask: React.FC<CollectionTaskProps> = (props) => {
   };
 
   return (
-    <Spin spinning={task.loading}>
-      <CollectionTaskForm
+    <CollectionTaskForm
+      task={task}
+      instPlaceholder={`${t('common.select')} ${t(
+        'Collection.WinSphereTask.platform',
+        'WinSphere管理平台',
+      )}`}
+    >
+      <CredentialPoolField
         task={task}
-        instPlaceholder={`${t('common.select')} ${t(
-          'Collection.WinSphereTask.platform',
-          'WinSphere管理平台',
-        )}`}
-      >
-        <Form.Item
-          name="credentialPool"
-          rules={[{ validator: validateCredential }]}
-          validateTrigger={[]}
-        >
-          <CredentialPoolEditor
-            vaultCategory={modelItem.credential_category}
-            vaultTypeKeys={modelItem.credential_type_keys}
-            credentialShape="winsphere"
-            credentialHelp={resolveCredentialHelp(modelItem, t)}
-            credentialSchema={credentialSchema}
-            editMode={Boolean(editId)}
-            maxCount={1}
-            allowAdd={false}
-            allowRemove={false}
-            showCount={false}
-          />
-        </Form.Item>
-      </CollectionTaskForm>
-    </Spin>
+        formItemRules={[{ validator: validateCredential }]}
+        credentialShape="winsphere"
+        credentialHelp={resolveCredentialHelp(modelItem, t)}
+        credentialSchema={credentialSchema}
+        single
+      />
+    </CollectionTaskForm>
   );
 };
 

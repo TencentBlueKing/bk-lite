@@ -1,11 +1,12 @@
 import React, { useRef } from 'react';
-import { Form } from 'antd';
+import { Form, Spin } from 'antd';
 import type { ModelItem, TreeNode } from '@/app/cmdb/types/autoDiscovery';
 import { useTranslation } from '@/utils/i18n';
 import { formatTaskValues } from '../hooks/formatTaskValues';
 import { useCollectionFormLayout } from '../hooks/useCollectionFormLayout';
 import { useTaskForm, type UseTaskFormProps } from '../hooks/useTaskForm';
 import BaseTaskForm, { type BaseTaskRef } from './baseTask';
+import CredentialPoolEditor, { type CredentialPoolEditorProps } from './credentialPoolEditor';
 
 export interface CollectionTaskProps {
   onClose: () => void;
@@ -46,12 +47,13 @@ type TaskFormProps = Omit<
 > & {
   task: ReturnType<typeof useCollectionTask>;
   onFinish?: (values: Record<string, any>) => void;
+  withLoading?: boolean;
 };
 
-export default function CollectionTaskForm({ task, onFinish, ...fields }: TaskFormProps) {
+export default function CollectionTaskForm({ task, onFinish, withLoading = true, ...fields }: TaskFormProps) {
   const { t } = useTranslation();
   const layout = useCollectionFormLayout();
-  return (
+  const form = (
     <Form
       {...layout}
       form={task.form}
@@ -68,5 +70,26 @@ export default function CollectionTaskForm({ task, onFinish, ...fields }: TaskFo
         {...fields}
       />
     </Form>
+  );
+  return withLoading ? <Spin spinning={task.loading}>{form}</Spin> : form;
+}
+
+export function CredentialPoolField({
+  task: { modelItem, editId }, single, formItemRules, ...editorProps
+}: Omit<CredentialPoolEditorProps, 'value' | 'onChange' | 'editMode' | 'maxCount' | 'allowAdd' | 'allowRemove' | 'showCount'> & {
+  task: TaskFormProps['task'];
+  single?: boolean;
+  formItemRules?: React.ComponentProps<typeof Form.Item>['rules'];
+}) {
+  return (
+    <Form.Item name="credentialPool" {...(formItemRules ? { rules: formItemRules, validateTrigger: [] } : {})}>
+      <CredentialPoolEditor
+        vaultCategory={modelItem.credential_category}
+        vaultTypeKeys={modelItem.credential_type_keys}
+        editMode={Boolean(editId)}
+        {...(single ? { maxCount: 1, allowAdd: false, allowRemove: false, showCount: false } : {})}
+        {...editorProps}
+      />
+    </Form.Item>
   );
 }

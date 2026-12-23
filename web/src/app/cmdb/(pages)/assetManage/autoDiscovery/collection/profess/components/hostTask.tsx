@@ -1,10 +1,9 @@
 'use client';
 
 import React, { useEffect } from 'react';
-import { restoreRangeOrAssets } from '../hooks/taskTargets';
-import CollectionTaskForm, { type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
+import { restoreRangeOrAssets, restoreTaskFields } from '../hooks/taskTargets';
+import CollectionTaskForm, { CredentialPoolField, type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
 import { useTranslation } from '@/utils/i18n';
-import { getCleanupFormValues } from '../hooks/useTaskForm';
 import {
   HOST_FORM_INITIAL_VALUES,
   PASSWORD_PLACEHOLDER,
@@ -16,9 +15,8 @@ import {
   optionalPort,
   trimFormString,
 } from '../hooks/formatTaskValues';
-import { Form, Spin, Alert } from 'antd';
+import { Alert } from 'antd';
 import useAssetManageStore from '@/app/cmdb/store/useAssetManage';
-import CredentialPoolEditor from './credentialPoolEditor';
 import { resolveCredentialHelp } from './credentialHelp';
 import styles from '../index.module.scss';
 
@@ -92,12 +90,8 @@ const HostTask: React.FC<CollectionTaskProps> = (props) => {
       service_password: isCopy ? '' : (item.service_password ? PASSWORD_PLACEHOLDER : ''),
     })),
     ipRange,
-    ...getCleanupFormValues(values),
-    ...values,
+    ...restoreTaskFields(values, isCopy),
     ip_precheck: Boolean(values.params?.ip_precheck),
-    taskName: isCopy ? '' : values.name,
-    organization: values.team || [],
-    accessPointId: values.access_point?.[0]?.id,
   });
 
   useEffect(() => {
@@ -118,33 +112,27 @@ const HostTask: React.FC<CollectionTaskProps> = (props) => {
   }, [modelId, copyTaskData, setCopyTaskData]);
 
   return (
-    <Spin spinning={task.loading}>
-      <CollectionTaskForm
+    <CollectionTaskForm
+      task={task}
+      instPlaceholder={`${t('Collection.chooseAsset')}`}
+    >
+      {modelItem.type === 'job' && <Alert
+        type="info"
+        showIcon
+        className={`${styles.formFieldHint} mb-4`}
+        message={t(['brocade_fc', 'cisco_fc'].includes(modelId)
+          ? 'Collection.deviceJobCredentialTip'
+          : ['redis', 'mongodb'].includes(modelId)
+            ? 'Collection.serviceCredentialTip'
+            : 'Collection.hostCredentialOptionalTip')}
+      />}
+      <CredentialPoolField
         task={task}
-        instPlaceholder={`${t('Collection.chooseAsset')}`}
-      >
-        {modelItem.type === 'job' && <Alert
-          type="info"
-          showIcon
-          className={`${styles.formFieldHint} mb-4`}
-          message={t(['brocade_fc', 'cisco_fc'].includes(modelId)
-            ? 'Collection.deviceJobCredentialTip'
-            : ['redis', 'mongodb'].includes(modelId)
-              ? 'Collection.serviceCredentialTip'
-              : 'Collection.hostCredentialOptionalTip')}
-        />}
-        <Form.Item name="credentialPool">
-          <CredentialPoolEditor
-            vaultCategory={modelItem.credential_category}
-            vaultTypeKeys={modelItem.credential_type_keys}
-            credentialShape="ssh"
-            collectModelId={modelId}
-            editMode={Boolean(editId)}
-            credentialHelp={modelItem.type === 'job' ? resolveCredentialHelp(modelItem, t) : undefined}
-          />
-        </Form.Item>
-      </CollectionTaskForm>
-    </Spin>
+        credentialShape="ssh"
+        collectModelId={modelId}
+        credentialHelp={modelItem.type === 'job' ? resolveCredentialHelp(modelItem, t) : undefined}
+      />
+    </CollectionTaskForm>
   );
 };
 

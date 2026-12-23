@@ -1,12 +1,32 @@
 import type { CollectTask } from '@/app/cmdb/types/autoDiscovery';
 import type { BaseTaskRef } from '../components/baseTask';
 import type { useCollectionTask } from '../components/collectionTaskForm';
+import { getCleanupFormValues, getCycleFormValues } from './useTaskForm';
 
 type TaskEditor = Pick<
   ReturnType<typeof useCollectionTask>,
   'editId' | 'form' | 'baseRef' | 'fetchTaskDetail'
 >;
 type RestoreFields = (values: CollectTask, copy: boolean, ipRange?: string[]) => Record<string, unknown>;
+
+// 任务详情可以覆盖清理默认值。复制时只在这里重置名称，凭据由各协议处理。
+export function restoreTaskFields(values: CollectTask, isCopy: boolean) {
+  return {
+    ...getCleanupFormValues(values),
+    ...values,
+    taskName: isCopy ? '' : values.name,
+    organization: values.team || [],
+    accessPointId: values.access_point?.[0]?.id,
+  };
+}
+
+export function restoreAssetTaskFields(values: CollectTask, isCopy: boolean) {
+  return {
+    ...getCycleFormValues(values),
+    ...restoreTaskFields(values, isCopy),
+    ip_precheck: Boolean(values.params?.ip_precheck),
+  };
+}
 
 export function formatRangeOrAssets(selection: BaseTaskRef, values: Record<string, any>) {
   if (selection?.collectionType === 'ip') {

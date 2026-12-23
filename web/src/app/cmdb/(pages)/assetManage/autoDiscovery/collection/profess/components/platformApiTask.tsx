@@ -1,16 +1,14 @@
 'use client';
 
 import React, { useEffect } from 'react';
-import { Form, Spin } from 'antd';
 
 import { getPlatformApiFormInitialValues } from '@/app/cmdb/constants/professCollection';
 import useAssetManageStore from '@/app/cmdb/store/useAssetManage';
 import { useTranslation } from '@/utils/i18n';
 
-import { getCleanupFormValues } from '../hooks/useTaskForm';
+import { restoreTaskFields } from '../hooks/taskTargets';
 import { normalizeCredentialPool, withTaskCredentialSource } from '../hooks/formatTaskValues';
-import CollectionTaskForm, { type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
-import CredentialPoolEditor from './credentialPoolEditor';
+import CollectionTaskForm, { CredentialPoolField, type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
 import { buildPlatformApiCredentialHelp } from './credentialHelp';
 import {
   buildPlatformApiCredential,
@@ -56,11 +54,7 @@ const PlatformApiTask: React.FC<CollectionTaskProps> = (props) => {
   const { form, fetchTaskDetail, baseRef } = task;
 
   const buildFormValues = (values: any, isCopy: boolean) => ({
-    ...getCleanupFormValues(values),
-    ...values,
-    taskName: isCopy ? '' : values.name,
-    organization: values.team || [],
-    accessPointId: values.access_point?.[0]?.id,
+    ...restoreTaskFields(values, isCopy),
     instUuid: values.instances?.[0]?.inst_uuid,
     credentialPool: [
       withTaskCredentialSource(normalizeCredentialPool(values.credential)[0] || {}, restorePlatformApiCredential(
@@ -122,32 +116,20 @@ const PlatformApiTask: React.FC<CollectionTaskProps> = (props) => {
   };
 
   return (
-    <Spin spinning={task.loading}>
-      <CollectionTaskForm
+    <CollectionTaskForm
+      task={task}
+      instPlaceholder={t('Collection.chooseAsset')}
+    >
+      <CredentialPoolField
         task={task}
-        instPlaceholder={t('Collection.chooseAsset')}
-      >
-        <Form.Item
-          name="credentialPool"
-          rules={[{ validator: validateCredential }]}
-          validateTrigger={[]}
-        >
-          <CredentialPoolEditor
-            collectModelId={modelId}
-            vaultCategory={modelItem.credential_category}
-            vaultTypeKeys={modelItem.credential_type_keys}
-            credentialShape="platform_api"
-            showPort={modelId !== 'azure' && modelId !== 'azurelocal_cmdb'}
-            editMode={Boolean(editId)}
-            maxCount={1}
-            allowAdd={false}
-            allowRemove={false}
-            showCount={false}
-            credentialHelp={buildPlatformApiCredentialHelp(modelId, t)}
-          />
-        </Form.Item>
-      </CollectionTaskForm>
-    </Spin>
+        formItemRules={[{ validator: validateCredential }]}
+        collectModelId={modelId}
+        credentialShape="platform_api"
+        showPort={modelId !== 'azure' && modelId !== 'azurelocal_cmdb'}
+        single
+        credentialHelp={buildPlatformApiCredentialHelp(modelId, t)}
+      />
+    </CollectionTaskForm>
   );
 };
 

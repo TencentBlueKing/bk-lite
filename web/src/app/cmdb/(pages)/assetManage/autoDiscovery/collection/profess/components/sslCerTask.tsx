@@ -1,12 +1,11 @@
 'use client';
 
 import React, { useEffect, useMemo } from 'react';
-import { Alert, Spin } from 'antd';
+import { Alert } from 'antd';
 import { useUserInfoContext } from '@/context/userInfo';
 import { useTranslation } from '@/utils/i18n';
-import { initializeAssetTask } from '../hooks/taskTargets';
+import { initializeAssetTask, restoreAssetTaskFields } from '../hooks/taskTargets';
 import CollectionTaskForm, { type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
-import { getCleanupFormValues, getCycleFormValues } from '../hooks/useTaskForm';
 import { HOST_FORM_INITIAL_VALUES } from '@/app/cmdb/constants/professCollection';
 import useAssetManageStore from '@/app/cmdb/store/useAssetManage';
 
@@ -43,13 +42,7 @@ const SslCerTask: React.FC<CollectionTaskProps> = (props) => {
 
   const buildFormValues = (values: any, isCopy: boolean) => ({
     ...HOST_FORM_INITIAL_VALUES,
-    ...getCleanupFormValues(values),
-    ...getCycleFormValues(values),
-    ...values,
-    taskName: isCopy ? '' : values.name,
-    organization: values.team || [],
-    accessPointId: values.access_point?.[0]?.id,
-    ip_precheck: Boolean(values.params?.ip_precheck),
+    ...restoreAssetTaskFields(values, isCopy),
   });
 
   useEffect(() => {
@@ -57,20 +50,18 @@ const SslCerTask: React.FC<CollectionTaskProps> = (props) => {
   }, [modelId, copyTaskData, editId, form, initialFormValues]);
 
   return (
-    <Spin spinning={task.loading}>
-      <CollectionTaskForm
-        task={task}
-        instPlaceholder={t('Collection.chooseAsset')}
-        assetOptionLabel={t('Collection.chooseAsset')}
-      >
-        <Alert
-          type="info"
-          showIcon
-          className="mb-4"
-          message="只选已录入的 SSL 证书实例，不能选网段。默认端口 443，无需凭据。"
-        />
-      </CollectionTaskForm>
-    </Spin>
+    <CollectionTaskForm
+      task={task}
+      instPlaceholder={t('Collection.chooseAsset')}
+      assetOptionLabel={t('Collection.chooseAsset')}
+    >
+      <Alert
+        type="info"
+        showIcon
+        className="mb-4"
+        message="只选已录入的 SSL 证书实例，不能选网段。默认端口 443，无需凭据。"
+      />
+    </CollectionTaskForm>
   );
 };
 

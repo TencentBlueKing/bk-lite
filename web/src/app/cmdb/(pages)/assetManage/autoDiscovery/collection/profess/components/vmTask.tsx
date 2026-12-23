@@ -1,10 +1,9 @@
 'use client';
 
 import React, { useEffect } from 'react';
-import CollectionTaskForm, { type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
+import CollectionTaskForm, { CredentialPoolField, type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
 import { useTranslation } from '@/utils/i18n';
-import { getCleanupFormValues } from '../hooks/useTaskForm';
-import { Form, Spin } from 'antd';
+import { restoreTaskFields } from '../hooks/taskTargets';
 
 import {
   ENTER_TYPE,
@@ -13,7 +12,6 @@ import {
 } from '@/app/cmdb/constants/professCollection';
 import { normalizeCredentialPool, trimFormString, withTaskCredentialSource } from '../hooks/formatTaskValues';
 import useAssetManageStore from '@/app/cmdb/store/useAssetManage';
-import CredentialPoolEditor from './credentialPoolEditor';
 import { resolveCredentialHelp } from './credentialHelp';
 
 const VMTask: React.FC<CollectionTaskProps> = (props) => {
@@ -55,13 +53,9 @@ const VMTask: React.FC<CollectionTaskProps> = (props) => {
   const buildFormValues = (values: any, isCopy: boolean) => {
     const credential = normalizeCredentialPool(values.credential)[0] || {};
     return {
-      ...getCleanupFormValues(values),
-      ...values,
-      taskName: isCopy ? '' : values.name,
+      ...restoreTaskFields(values, isCopy),
       enterType:
         values.input_method === 0 ? ENTER_TYPE.AUTOMATIC : ENTER_TYPE.APPROVAL,
-      accessPointId: values.access_point?.[0]?.id,
-      organization: values.team || [],
       credentialPool: [withTaskCredentialSource(credential, {
         username: credential.username,
         password: isCopy ? '' : PASSWORD_PLACEHOLDER,
@@ -112,30 +106,18 @@ const VMTask: React.FC<CollectionTaskProps> = (props) => {
   };
 
   return (
-    <Spin spinning={task.loading}>
-      <CollectionTaskForm
+    <CollectionTaskForm
+      task={task}
+      instPlaceholder={`${t('common.select')} ${t('Collection.VMTask.chooseVCenter')}`}
+    >
+      <CredentialPoolField
         task={task}
-        instPlaceholder={`${t('common.select')} ${t('Collection.VMTask.chooseVCenter')}`}
-      >
-        <Form.Item
-          name="credentialPool"
-          rules={[{ validator: validateCredentialPool }]}
-          validateTrigger={[]}
-        >
-          <CredentialPoolEditor
-            vaultCategory={modelItem.credential_category}
-            vaultTypeKeys={modelItem.credential_type_keys}
-            credentialShape="vm"
-            credentialHelp={resolveCredentialHelp(modelItem, t)}
-            editMode={Boolean(editId)}
-            maxCount={1}
-            allowAdd={false}
-            allowRemove={false}
-            showCount={false}
-          />
-        </Form.Item>
-      </CollectionTaskForm>
-    </Spin>
+        formItemRules={[{ validator: validateCredentialPool }]}
+        credentialShape="vm"
+        credentialHelp={resolveCredentialHelp(modelItem, t)}
+        single
+      />
+    </CollectionTaskForm>
   );
 };
 
