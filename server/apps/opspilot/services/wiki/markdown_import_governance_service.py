@@ -20,7 +20,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.core.logger import opspilot_logger as logger
-from apps.core.utils.projection import pick_attrs
+from apps.core.utils.projection import pick_attrs, pick_items
 from apps.opspilot.models import BuildRecord, CheckItem, KnowledgePage, PageVersion, WikiGeneration, WikiImportPreflight, WikiKnowledgeBase
 from apps.opspilot.services.wiki.build_generation_service import (
     begin_build_generation,
@@ -157,13 +157,7 @@ def _okf_document(path, payload):
         "directory_key": "",
         "directory_assignment_mode": "auto",
         "content_sha256": hashlib.sha256(payload).hexdigest(),
-        "concept_id": parsed["concept_id"],
-        "okf_original_title": parsed["okf_original_title"],
-        "okf_type": parsed["okf_type"],
-        "description": parsed["description"],
-        "verified": parsed["verified"],
-        "okf_status": parsed["okf_status"],
-        "okf_frontmatter": parsed["okf_frontmatter"],
+        **pick_items(parsed, "concept_id", "okf_original_title", "okf_type", "description", "verified", "okf_status", "okf_frontmatter"),
     }
 
 

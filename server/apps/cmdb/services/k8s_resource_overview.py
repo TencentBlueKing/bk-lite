@@ -4,6 +4,7 @@ from rest_framework.exceptions import ValidationError
 
 from apps.cmdb.services.instance import InstanceManage
 from apps.cmdb.services.instance_identity import optional_inst_uuid
+from apps.core.utils.projection import pick_optional_items
 
 
 MODEL_CLUSTER = "k8s_cluster"
@@ -522,10 +523,7 @@ class K8sResourceOverviewService:
                 {
                     "id": cls._external_id(row),
                     "name": _name(row),
-                    "role": row.get("role"),
-                    "cpu": row.get("cpu"),
-                    "memory": row.get("memory"),
-                    "disk": row.get("disk"),
+                    **pick_optional_items(row, "role", "cpu", "memory", "disk"),
                 }
                 for row in rows
             ]
@@ -642,12 +640,7 @@ class K8sResourceOverviewService:
                     "namespace_id": cls._external_id(parent),
                     "workload": _name(owner) if owner is not None else None,
                     "workload_id": cls._external_id(owner),
-                    "node": row.get("node"),
-                    "ip_addr": row.get("ip_addr"),
-                    "request_cpu": row.get("request_cpu"),
-                    "request_memory": row.get("request_memory"),
-                    "limit_cpu": row.get("limit_cpu"),
-                    "limit_memory": row.get("limit_memory"),
+                    **pick_optional_items(row, "node", "ip_addr", "request_cpu", "request_memory", "limit_cpu", "limit_memory"),
                 })
 
         return {"items": items, "count": count, "page": int(page), "page_size": int(page_size)}

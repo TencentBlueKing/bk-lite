@@ -6,6 +6,7 @@ import re
 from django.db import transaction
 
 from apps.core.exceptions.base_app_exception import BaseAppException, ValidationAppException
+from apps.core.utils.projection import pick_items
 from apps.monitor.models import MonitorPlugin, MonitorPluginConfigTemplate, MonitorPluginUITemplate
 from apps.monitor.models.monitor_metrics import Metric, MetricGroup
 from apps.monitor.utils.instance_id_keys import resolve_metric_instance_id_keys
@@ -580,11 +581,7 @@ class CustomScriptPluginService:
                     name=item["name"],
                     defaults={
                         "metric_group": metric_group,
-                        "display_name": item["display_name"],
-                        "query": item["query"],
-                        "unit": item["unit"],
-                        "data_type": item["data_type"],
-                        "description": item["description"],
+                        **pick_items(item, "display_name", "query", "unit", "data_type", "description"),
                         "dimensions": [],
                         "instance_id_keys": instance_id_keys,
                         "is_pre": False,

@@ -10,6 +10,7 @@ from apps.cmdb.services.instance_identity import cmdb_link_identity
 from apps.cmdb.services.module_push import MODULE_NAME, TARGET_MONITOR, CmdbToMonitorPushService
 from apps.core.logger import cmdb_logger as logger
 from apps.core.module_push_contract import EVENT_LIFECYCLE, causation_id_for, ingest_auth_kwargs
+from apps.core.utils.projection import pick_items
 from apps.module_link.monitor_catalog import CMDB_MODEL_TO_MONITOR_OBJECT, CMDB_MONITOR_SYNC_MODEL_IDS
 from apps.rpc.monitor import Monitor
 
@@ -70,11 +71,7 @@ class MonitorLinkService:
 
         summary = {
             "total": len(inst_uuids),
-            "ok": counts["ok"],
-            "already_linked": counts["already_linked"],
-            "not_found": counts["not_found"],
-            "conflict": counts["conflict"],
-            "failed": counts["failed"],
+            **pick_items(counts, "ok", "already_linked", "not_found", "conflict", "failed"),
             "results": results,
         }
         logger.info(

@@ -25,6 +25,7 @@ from apps.core.logger import workflow_logger as logger
 from apps.core.utils.drf_response import drf_detail
 from apps.core.utils.loader import LanguageLoader
 from apps.core.utils.open_base import login_exempt
+from apps.core.utils.projection import pick_items
 from apps.core.utils.team_utils import get_current_team
 from apps.core.utils.viewset_utils import AuthViewSet, build_json_membership_query
 from apps.core.utils.web_utils import WebUtils
@@ -1546,12 +1547,7 @@ class AtomDefinitionViewSet(AuthViewSet):
             if node_type and item["node_type"] != node_type:
                 continue
             payload = {
-                "key": item["key"],
-                "name": item["name"],
-                "category": item["category"],
-                "node_type": item["node_type"],
-                "description": item["description"],
-                "source_type": item["source_type"],
+                **pick_items(item, "key", "name", "category", "node_type", "description", "source_type"),
                 "created_by": record.created_by if record is not None else "system",
                 "updated_by": record.updated_by if record is not None else "system",
                 "created_at": record.created_at if record is not None else None,

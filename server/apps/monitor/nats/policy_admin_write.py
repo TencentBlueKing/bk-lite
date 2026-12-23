@@ -22,7 +22,7 @@ from apps.core.exceptions.base_app_exception import BaseAppException, Validation
 from apps.core.logger import monitor_logger as logger
 from apps.core.logger import safe_exception_info
 from apps.core.utils.permission_utils import get_instance_permissions
-from apps.core.utils.projection import pick_attrs
+from apps.core.utils.projection import pick_attrs, pick_items
 from apps.monitor.models import (
     Metric,
     MonitorAlert,
@@ -343,11 +343,7 @@ def _condition_data(payload, monitor_object_id, *, schedule, source, organizatio
         "organizations": organizations,
         "enable": True if "enable" not in payload else bool(payload.get("enable")),
         "enable_alerts": payload.get("enable_alerts") or ["threshold"],
-        "notice": notice["notice"],
-        "notice_type": notice["notice_type"],
-        "notice_type_ids": notice["notice_type_ids"],
-        "notice_users": notice["notice_users"],
-        "handlers": notice["handlers"],
+        **pick_items(notice, "notice", "notice_type", "notice_type_ids", "notice_users", "handlers"),
     }
     for field in _RULE_KEYS:
         if field in payload and field not in data:

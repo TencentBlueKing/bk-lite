@@ -10,6 +10,7 @@ import requests
 
 from apps.core.exceptions.base_app_exception import BaseAppException, ValidationAppException
 from apps.core.utils.numeric import float_or_default
+from apps.core.utils.projection import pick_items
 from apps.monitor.constants.instance_list_ordering import ORDERING_METRIC_BATCH_SIZE
 from apps.monitor.models.collect_config import CollectConfig
 from apps.monitor.models.monitor_metrics import Metric
@@ -115,10 +116,7 @@ def _build_numeric_display_ordering_map(monitor_object_id, display_fields):
         primary = resolved[0]
         spec = {
             "kind": "metric",
-            "plugin": primary["plugin"],
-            "metric": primary["metric"],
-            "metric_obj": primary["metric_obj"],
-            "out_key": primary["out_key"],
+            **pick_items(primary, "plugin", "metric", "metric_obj", "out_key"),
             "bindings": resolved,
         }
         column_key = col.get("column_key") if isinstance(col, dict) else None
@@ -156,14 +154,7 @@ def apply_ordering_to_instances(
         return None
 
     # 与列表格子一致：按展示列绑定顺序取第一个非空值，避免只查主绑定把其它插件实例排到末尾。
-    bindings = spec.get("bindings") or [
-        {
-            "plugin": spec["plugin"],
-            "metric": spec["metric"],
-            "metric_obj": spec["metric_obj"],
-            "out_key": spec["out_key"],
-        }
-    ]
+    bindings = spec.get("bindings") or [pick_items(spec, "plugin", "metric", "metric_obj", "out_key")]
     sort_values = {}
     filled_out_keys = set()
     try:

@@ -71,7 +71,7 @@ from apps.cmdb.utils.permission_util import CmdbRulesFormatUtil
 from apps.core.logger import cmdb_logger as logger
 from apps.core.module_push_contract import EVENT_LIFECYCLE
 from apps.core.openapi.decorators import openapi_expose
-from apps.core.utils.projection import pick_attrs
+from apps.core.utils.projection import pick_attrs, pick_items
 from apps.core.utils.time_util import parse_rfc3339_utc
 from apps.core.utils.trend_granularity import resolve_trend_group_by_from_range
 from apps.module_link.monitored_host import build_monitored_host_row
@@ -1674,11 +1674,7 @@ def get_room3d_layout(server_room_id=None, user_info=None, **kwargs):
         rack_state = _room3d_scalar(rack.get("datacenter_state"))
         rack_state_name = _room3d_enum_name(rack_state, rack_state_name_map)
         rack_payload = {
-            "rack_id": item["rack_id"],
-            "rack_name": item["rack_name"],
-            "row": item["row"],
-            "col": item["col"],
-            "location": item["location"],
+            **pick_items(item, "rack_id", "rack_name", "row", "col", "location"),
             "rack_type": rack_type,
             "rack_state": rack_state,
             "u_count": rack.get("u_count"),

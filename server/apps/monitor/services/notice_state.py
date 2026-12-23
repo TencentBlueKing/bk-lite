@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from apps.core.utils.numeric import int_or_default
+from apps.core.utils.projection import pick_items
 from apps.monitor.models.monitor_policy import MonitorAlert, MonitorAlertCenterDelivery, MonitorPolicy
 from apps.system_mgmt.models.channel import Channel
 
@@ -214,16 +215,7 @@ def _log_row(entry, channel):
 
 
 def _public_channel(row):
-    return {
-        "channel_id": row["channel_id"],
-        "name": row["name"],
-        "type": row["type"],
-        "status": row["status"],
-        "retrying": row["retrying"],
-        "attempts": row["attempts"],
-        "message": row["message"],
-        "next_step": row["next_step"],
-    }
+    return pick_items(row, "channel_id", "name", "type", "status", "retrying", "attempts", "message", "next_step")
 
 
 def _next_step(status, *, alert_center):

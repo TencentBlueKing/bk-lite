@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from apps.core.utils.projection import pick_items
+
 RELATION_ALERT_VIEWS = frozenset({"summary", "top"})
 DEFAULT_TOP_LIMIT = 5
 MAX_TOP_LIMIT = 50
@@ -109,11 +111,7 @@ def build_relation_alert_view(
         alert_total = sum(int(item["alert_count"]) for item in rows)
         return [
             {
-                "name": item["name"],
-                "value": item["value"],
-                "inst_uuid": item["inst_uuid"],
-                "host_count": item["host_count"],
-                "alert_count": item["alert_count"],
+                **pick_items(item, "name", "value", "inst_uuid", "host_count", "alert_count"),
                 "share": alert_share_text(int(item["alert_count"]), alert_total),
             }
             for item in ranked[:limit]

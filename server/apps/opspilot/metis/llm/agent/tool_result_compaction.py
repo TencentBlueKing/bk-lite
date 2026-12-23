@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from apps.core.utils.projection import pick_optional_items
+
 _TRUNCATION_SUFFIX = "\n...(truncated)"
 _POD_LOG_COMPACT_HINT = "【日志已按 RCA 压缩，禁止为获取更多行再次调用本工具。】\n"
 _POD_LOG_EARLIER_OMITTED = "...(earlier logs omitted)\n"
@@ -51,14 +53,7 @@ def compact_pod_restart_evidence_content(content: str, max_chars: int) -> str:
 
     def _serialized(prev_budget: int, event_items: list) -> str:
         compact = {
-            "pod_name": parsed.get("pod_name"),
-            "namespace": parsed.get("namespace"),
-            "container": parsed.get("container"),
-            "phase": parsed.get("phase"),
-            "ready": parsed.get("ready"),
-            "restart_count": parsed.get("restart_count"),
-            "clock": parsed.get("clock"),
-            "last_state": parsed.get("last_state"),
+            **pick_optional_items(parsed, "pod_name", "namespace", "container", "phase", "ready", "restart_count", "clock", "last_state"),
             "events": event_items,
             "logs": {
                 "previous_tail": {

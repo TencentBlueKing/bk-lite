@@ -8,6 +8,7 @@ import time
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from apps.core.logger import monitor_logger as logger
+from apps.core.utils.projection import pick_items
 from apps.monitor.models.collect_config import CollectConfig
 from apps.monitor.models.plugin import MonitorPlugin
 from apps.monitor.services.active_alert_ranking import format_active_alert_local_time
@@ -554,12 +555,7 @@ def _sort_key(row: dict, requested):
 
 def _public_row(row: dict) -> dict:
     return {
-        "instance_id": row["instance_id"],
-        "name": row["name"],
-        "monitor_object_id": row["monitor_object_id"],
-        "monitor_object": row["monitor_object"],
-        "monitor_object_type": row["monitor_object_type"],
-        "monitor_object_name": row["monitor_object_name"],
+        **pick_items(row, "instance_id", "name", "monitor_object_id", "monitor_object", "monitor_object_type", "monitor_object_name"),
         "collect_mode": _COLLECT_MODE_LABELS[row["collect_mode"]],
         "report_status": _REPORT_LABELS[row["report_status"]],
         "collect_status": _COLLECT_STATUS_LABELS[row["collect_status"]],
