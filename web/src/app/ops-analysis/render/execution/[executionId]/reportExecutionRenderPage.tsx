@@ -1,12 +1,10 @@
 'use client';
 
-import { useCallback, useMemo, useRef, useState } from 'react';
-import useCurrentEffect from '@/hooks/useCurrentEffect';
+import { useCallback, useMemo } from 'react';
+import { useExecutionRenderInput } from './useExecutionRenderInput';
 import { Spin } from 'antd';
 
 import Report from '@/app/ops-analysis/(pages)/view/report';
-import { useDashboardSubscriptionApi } from '@/app/ops-analysis/api/dashboardSubscription';
-import { emitDashboardRenderSignal } from '@/app/ops-analysis/renderContract';
 import type { DashboardExecutionRenderInput } from '@/app/ops-analysis/types/dashboardSubscription';
 import type { FilterValue } from '@/app/ops-analysis/types/dashBoard';
 import type { ReportDetail } from '@/app/ops-analysis/types/report';
@@ -21,29 +19,7 @@ export const ReportExecutionRenderPageContent = ({
   executionId,
   initialRenderInput = null,
 }: ReportExecutionRenderPageContentProps) => {
-  const { getExecutionRenderInput } = useDashboardSubscriptionApi();
-  const [renderInput, setRenderInput] =
-    useState<DashboardExecutionRenderInput | null>(initialRenderInput);
-  const failedRef = useRef(false);
-
-  useCurrentEffect(({ guard, isCurrent }) => {
-    if (initialRenderInput) {
-      setRenderInput(initialRenderInput);
-      return;
-    }
-    getExecutionRenderInput(executionId)
-      .then(guard((input) => { setRenderInput(input); }))
-      .catch(() => {
-        if (!isCurrent() || failedRef.current) return;
-        failedRef.current = true;
-        emitDashboardRenderSignal({
-          type: 'report-failed',
-          dashboardId: String(executionId),
-          widgets: [],
-          error: 'Render input load failed',
-        });
-      });
-  }, [executionId, getExecutionRenderInput, initialRenderInput]);
+  const { renderInput } = useExecutionRenderInput(executionId, initialRenderInput);
 
   const reportDetail = useMemo<ReportDetail | null>(() => {
     if (!renderInput) return null;

@@ -40,6 +40,17 @@ describe('canvas print readiness', () => {
     vi.clearAllMocks();
   });
 
+  it('accepts settled titles immediately on an empty screen without waiting for another frame', () => {
+    const params = { ...options(), widgetIds: [], failedRef: { current: false } };
+    const { result } = renderHook(() => useCanvasRenderSignal({
+      ...params, kind: 'screen', loading: false,
+    }));
+    expect(signals).toEqual([]);
+    result.current.handleTitleLabelsSettled();
+    result.current.handleTitleLabelsSettled();
+    expect(signals).toEqual([{ type: 'report-ready', dashboardId: '123', widgets: [] }]);
+  });
+
   it('keeps recording PDF export status after the one-shot dashboard signal', async () => {
     const props = options();
     const hook = renderHook((hold: boolean) => useCanvasRenderSignal({

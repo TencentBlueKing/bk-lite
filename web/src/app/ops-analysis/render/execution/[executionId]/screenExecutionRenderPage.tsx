@@ -1,24 +1,18 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import useCurrentEffect from '@/hooks/useCurrentEffect';
+import { useExecutionRenderInput } from './useExecutionRenderInput';
 import { Spin } from 'antd';
 
 import ScreenCanvas from '@/app/ops-analysis/(pages)/view/screen/components/screenCanvas';
 import { normalizeScreenViewSets } from '@/app/ops-analysis/(pages)/view/screen/utils/viewport';
-import { useDashboardSubscriptionApi } from '@/app/ops-analysis/api/dashboardSubscription';
 import { useDataSourceManager } from '@/app/ops-analysis/hooks/useDataSource';
-import {
-  buildDashboardRenderSignal,
-  emitDashboardRenderSignal,
-  type DashboardWidgetRenderResult,
-} from '@/app/ops-analysis/renderContract';
+import { emitDashboardRenderSignal } from '@/app/ops-analysis/renderContract';
+import { createCanvasRenderState, useCanvasRenderSignal } from '@/app/ops-analysis/hooks/useCanvasRenderSignal';
 import type { DashboardExecutionRenderInput } from '@/app/ops-analysis/types/dashboardSubscription';
 import type { FilterValue } from '@/app/ops-analysis/types/dashBoard';
 import { collectScreenDataSourceIds, collectWidgetManifestDataSourceIds } from '@/app/ops-analysis/utils/canvasResources';
 import { collectScreenFilterTemplateTexts, isScreenWidgetItem } from '@/app/ops-analysis/(pages)/view/screen/utils/screenItems';
-import { filterTemplateAsyncDependencies } from '@/app/ops-analysis/utils/filterTemplate';
-import { prepareScreenPrintLayout } from '@/app/ops-analysis/utils/prepareDashboardPrintLayout';
 
 interface ScreenExecutionRenderPageContentProps {
   executionId: number;
@@ -29,7 +23,7 @@ export const ScreenExecutionRenderPageContent = ({
   executionId,
   initialRenderInput = null,
 }: ScreenExecutionRenderPageContentProps) => {
-  const { getExecutionRenderInput } = useDashboardSubscriptionApi();
+  const { renderInput, failedRef } = useExecutionRenderInput(executionId, initialRenderInput);
   const { loadCanvasDataSources, dataSources } = useDataSourceManager();
   const dataSourceResolver = useCallback(
     (dataSource?: string | number) => {
@@ -40,33 +34,8 @@ export const ScreenExecutionRenderPageContent = ({
     },
     [dataSources],
   );
-  const [renderInput, setRenderInput] =
-    useState<DashboardExecutionRenderInput | null>(initialRenderInput);
   const [dataSourcesReady, setDataSourcesReady] = useState(false);
-  const failedRef = useRef(false);
-  const emittedRef = useRef(false);
-  const renderResultsRef = useRef<Map<string, DashboardWidgetRenderResult>>(
-    new Map(),
-  );
-
-  useCurrentEffect(({ guard, isCurrent }) => {
-    if (initialRenderInput) {
-      setRenderInput(initialRenderInput);
-      return;
-    }
-    getExecutionRenderInput(executionId)
-      .then(guard((input) => { setRenderInput(input); }))
-      .catch(() => {
-        if (!isCurrent() || failedRef.current) return;
-        failedRef.current = true;
-        emitDashboardRenderSignal({
-          type: 'report-failed',
-          dashboardId: String(executionId),
-          widgets: [],
-          error: 'Render input load failed',
-        });
-      });
-  }, [executionId, getExecutionRenderInput, initialRenderInput]);
+  const renderState = useRef(createCanvasRenderState());
 
   const viewSets = useMemo(() => {
     if (!renderInput) return null;
@@ -93,80 +62,11 @@ export const ScreenExecutionRenderPageContent = ({
     () => collectScreenFilterTemplateTexts(viewSets?.items ?? []),
     [viewSets?.items],
   );
-  const titleLabelDependencies = useMemo(
-    () => filterTemplateAsyncDependencies(titleTemplateTexts, viewSets?.filters ?? []),
-    [titleTemplateTexts, viewSets?.filters],
-  );
-  const titleLabelsPending = titleLabelDependencies.dynamicFilterIds.length > 0
-    || titleLabelDependencies.needsOrganization;
-  const titleLabelsSettledRef = useRef(!titleLabelsPending);
-  const titleLabelsKeyRef = useRef('');
-  const titleLabelsKey = `${executionId}\0${titleTemplateTexts.join('\0')}`;
-  if (titleLabelsKeyRef.current !== titleLabelsKey) {
-    titleLabelsKeyRef.current = titleLabelsKey;
-    titleLabelsSettledRef.current = !titleLabelsPending;
-  }
-
-  const tryEmitReady = useCallback(() => {
-    if (emittedRef.current || failedRef.current || !dataSourcesReady) {
-      return;
-    }
-    if (widgetIds.length === 0) {
-      if (titleLabelsPending && !titleLabelsSettledRef.current) return;
-      emittedRef.current = true;
-      emitDashboardRenderSignal({
-        type: 'report-ready',
-        dashboardId: String(executionId),
-        widgets: [],
-      });
-      return;
-    }
-    const signal = buildDashboardRenderSignal(
-      executionId,
-      widgetIds,
-      renderResultsRef.current,
-    );
-    if (!signal) return;
-    if (signal.type === 'report-ready' && titleLabelsPending && !titleLabelsSettledRef.current) {
-      return;
-    }
-    emittedRef.current = true;
-    void (async () => {
-      if (signal.type === 'report-ready') {
-        try {
-          await prepareScreenPrintLayout();
-        } catch (error) {
-          emitDashboardRenderSignal({
-            type: 'report-failed',
-            dashboardId: String(executionId),
-            widgets: signal.widgets,
-            error:
-              error instanceof Error
-                ? error.message
-                : 'Screen print preparation failed',
-          });
-          return;
-        }
-      }
-      emitDashboardRenderSignal(signal);
-    })();
-  }, [dataSourcesReady, executionId, titleLabelsPending, widgetIds]);
-
-  const handleWidgetRenderStatus = useCallback(
-    (result: DashboardWidgetRenderResult) => {
-      if (emittedRef.current || failedRef.current) return;
-      renderResultsRef.current.set(result.widgetId, result);
-      tryEmitReady();
-    },
-    [tryEmitReady],
-  );
-
   useEffect(() => {
     if (!viewSets || !renderInput) return;
     let cancelled = false;
     setDataSourcesReady(false);
-    renderResultsRef.current = new Map();
-    emittedRef.current = false;
+    renderState.current = createCanvasRenderState();
     const dataSourceIds = Array.from(new Set([
       ...collectScreenDataSourceIds(viewSets),
       ...collectWidgetManifestDataSourceIds(
@@ -194,23 +94,17 @@ export const ScreenExecutionRenderPageContent = ({
     };
   }, [executionId, loadCanvasDataSources, renderInput, viewSets]);
 
-  useEffect(() => {
-    if (!dataSourcesReady) return;
-    if (widgetIds.length > 0) {
-      tryEmitReady();
-      return;
-    }
-    // 无 widget：挂载后再给一帧 paint，避免早于 Canvas 呈现。
-    let cancelled = false;
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        if (!cancelled) tryEmitReady();
-      });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [dataSourcesReady, tryEmitReady, widgetIds.length]);
+  const { handleWidgetRenderStatus, handleTitleLabelsSettled } = useCanvasRenderSignal({
+    kind: 'screen',
+    state: renderState,
+    canvasId: executionId,
+    renderMode: true,
+    loading: !dataSourcesReady,
+    failedRef,
+    widgetIds,
+    titleTemplateTexts,
+    appliedFilterDefinitions: viewSets?.filters ?? [],
+  });
 
   if (!renderInput || !viewSets || !dataSourcesReady) {
     return <Spin fullscreen />;
@@ -237,10 +131,7 @@ export const ScreenExecutionRenderPageContent = ({
         }
         dataSourceResolver={dataSourceResolver}
         onWidgetRenderStatus={handleWidgetRenderStatus}
-        onFilterTemplateSettled={() => {
-          titleLabelsSettledRef.current = true;
-          tryEmitReady();
-        }}
+        onFilterTemplateSettled={handleTitleLabelsSettled}
         filterDefinitions={viewSets.filters ?? []}
         unifiedFilterValues={filterValues}
         filterSearchVersion={0}

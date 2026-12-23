@@ -10,6 +10,7 @@ import { filterTemplateAsyncDependencies } from '@/app/ops-analysis/utils/filter
 import {
   prepareDashboardPrintLayout,
   prepareReportPrintLayout,
+  prepareScreenPrintLayout,
 } from '@/app/ops-analysis/utils/prepareDashboardPrintLayout';
 
 export const createCanvasRenderState = () => ({
@@ -24,17 +25,22 @@ type Options = {
   widgetIds: string[];
   titleTemplateTexts: string[];
   appliedFilterDefinitions: UnifiedFilterDefinition[];
-  recordExportStatus: (result: DashboardWidgetRenderResult) => void;
-} & ({ kind: 'dashboard'; hold: boolean } | { kind: 'report'; loading: boolean });
+  recordExportStatus?: (result: DashboardWidgetRenderResult) => void;
+} & (
+  | { kind: 'dashboard'; hold: boolean }
+  | { kind: 'report'; loading: boolean }
+  | { kind: 'screen'; loading: boolean; failedRef: RefObject<boolean> }
+);
 
 export function useCanvasRenderSignal(options: Options) {
   const {
     kind, state, canvasId, renderMode, widgetIds, titleTemplateTexts,
     appliedFilterDefinitions, recordExportStatus,
   } = options;
-  const dashboardBlocked = kind === 'dashboard' && options.hold;
+  const blocked = kind === 'dashboard' ? options.hold : kind === 'screen' && options.loading;
   const reportLoading = kind === 'report' && options.loading;
-  const dashboardId = String(canvasId || 'unknown');
+  const failedRef = kind === 'screen' ? options.failedRef : undefined;
+  const dashboardId = String(kind === 'screen' ? canvasId : canvasId || 'unknown');
 
   const emitPrepared = useCallback(async (signal: DashboardRenderSignal) => {
     if (state.current.emitted) return;
@@ -42,9 +48,10 @@ export function useCanvasRenderSignal(options: Options) {
     if (signal.type === 'report-ready') {
       try {
         if (kind === 'dashboard') await prepareDashboardPrintLayout();
-        else await prepareReportPrintLayout();
+        else if (kind === 'report') await prepareReportPrintLayout();
+        else if (signal.widgets.length) await prepareScreenPrintLayout();
       } catch (error) {
-        const label = kind === 'dashboard' ? 'Dashboard' : 'Report';
+        const label = kind === 'dashboard' ? 'Dashboard' : kind === 'report' ? 'Report' : 'Screen';
         emitDashboardRenderSignal({
           ...signal,
           type: 'report-failed',
@@ -69,8 +76,9 @@ export function useCanvasRenderSignal(options: Options) {
   }
 
   const flush = useCallback(() => {
-    if (!renderMode || state.current.emitted || dashboardBlocked) return;
-    if (kind === 'dashboard' && !widgetIds.length) {
+    if (!renderMode || state.current.emitted || blocked || failedRef?.current) return;
+    if (kind !== 'report' && !widgetIds.length) {
+      if (kind === 'screen' && labelsPending && !labelsSettled.current) return;
       void emitPrepared({ type: 'report-ready', dashboardId, widgets: [] });
       return;
     }
@@ -78,30 +86,38 @@ export function useCanvasRenderSignal(options: Options) {
     if (!signal) return;
     if (signal.type === 'report-ready' && labelsPending && !labelsSettled.current) return;
     void emitPrepared(signal);
-  }, [dashboardBlocked, dashboardId, emitPrepared, kind, labelsPending, renderMode, state, widgetIds]);
+  }, [blocked, dashboardId, emitPrepared, failedRef, kind, labelsPending, renderMode, state, widgetIds]);
 
   useEffect(() => {
-    if (kind === 'dashboard') flush();
-  }, [kind, flush]);
+    if (kind === 'dashboard' || (kind === 'screen' && widgetIds.length)) flush();
+  }, [kind, flush, widgetIds.length]);
 
-  // 空报告没有组件回调，沿用报告布局完成后的双帧等待。
+  // 空画布没有组件回调，等待两帧。大屏也允许标题先就绪并触发 flush。
   useEffect(() => {
-    if (kind !== 'report' || !renderMode || state.current.emitted || reportLoading || widgetIds.length) return;
+    if (kind === 'dashboard' || !renderMode || state.current.emitted || blocked || reportLoading || widgetIds.length) return;
+    let cancelled = false;
     const frame = requestAnimationFrame(() => {
       requestAnimationFrame(() => {
+        if (kind === 'screen') {
+          if (!cancelled) flush();
+          return;
+        }
         if (labelsPending && !labelsSettled.current) return;
         void emitPrepared({ type: 'report-ready', dashboardId, widgets: [] });
       });
     });
-    return () => cancelAnimationFrame(frame);
-  }, [dashboardId, emitPrepared, kind, labelsPending, renderMode, reportLoading, state, widgetIds.length]);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+    };
+  }, [blocked, dashboardId, emitPrepared, kind, labelsPending, renderMode, reportLoading, state, widgetIds.length, flush]);
 
   const handleWidgetRenderStatus = useCallback((result: DashboardWidgetRenderResult) => {
-    recordExportStatus(result);
-    if (!renderMode || state.current.emitted) return;
+    recordExportStatus?.(result);
+    if (!renderMode || state.current.emitted || failedRef?.current) return;
     state.current.results.set(result.widgetId, result);
     flush();
-  }, [flush, recordExportStatus, renderMode, state]);
+  }, [failedRef, flush, recordExportStatus, renderMode, state]);
 
   const handleTitleLabelsSettled = useCallback(() => {
     labelsSettled.current = true;
