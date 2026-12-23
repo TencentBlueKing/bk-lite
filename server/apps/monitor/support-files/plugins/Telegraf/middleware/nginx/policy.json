@@ -5,7 +5,7 @@
     {
       "name": "Nginx 状态页采集失败",
       "alert_name": "Nginx 实例 ${resource_name} 状态页采集失败",
-      "description": "连续 5 分钟取不到 stub_status，通常是 Nginx 停止或状态页不可访问。",
+      "description": "连续 10 分钟取不到 stub_status，通常是 Nginx 停止或状态页不可访问。从未采集成功过的实例不会触发。",
       "metric_name": "nginx_up",
       "algorithm": "max_over_time",
       "threshold": [
@@ -18,7 +18,7 @@
       "group_algorithm": "min",
       "period": {
         "type": "min",
-        "value": 5
+        "value": 10
       },
       "schedule": {
         "type": "min",

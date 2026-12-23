@@ -745,7 +745,7 @@
     {
       "name": "SSL证书过期",
       "object": "OceanBase OCP",
-      "alert_name": "OceanBase ${instance_id} SSL证书过期，当前 ${value}",
+      "alert_name": "OceanBase ${resource_name} SSL证书过期，当前 ${value}",
       "description": "Excel 粉色告警 ssl_certificate_is_expired，Scope=OCP。Excel 为布尔事件（无数字阈值）。该对象存在活动告警则触发。",
       "metric_name": "oceanbase_alarm_ssl_certificate_is_expired_gauge",
       "algorithm": "last_over_time",
@@ -1012,7 +1012,7 @@
     {
       "name": "OCP JVM 堆使用率过高",
       "object": "OceanBase OCP",
-      "alert_name": "OceanBase OCP ${instance_id} JVM 堆使用率过高，当前 ${value}",
+      "alert_name": "OceanBase OCP ${resource_name} JVM 堆使用率过高，当前 ${value}",
       "description": "压缩包有值的 ocp_jvm_heap_memory_used_percent。默认 80/90/95%。",
       "metric_name": "ocp_jvm_heap_memory_used_percent_gauge",
       "algorithm": "min_over_time",

@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -91,6 +92,32 @@ def test_builtin_templates_group_by_full_instance_identity():
                         if not set(metric["instance_id_keys"]) <= set(group_by):
                             incomplete.append(f"{path.parent.relative_to(_ROOT)}: {template.get('name')}")
     assert incomplete == []
+
+
+def test_builtin_alert_names_only_use_readable_variables():
+    """instance_id、resource_id 渲染出来是元组；写错的变量会原样留在告警名称里。"""
+    unreadable = []
+    for path, template in _templates():
+        metrics = _collect_metrics(_load(path.with_name("metrics.json")), {})
+        allowed = {"resource_name", "parent_resource_name", "metric_name", "value"}
+        group_by = template.get("group_by") or [item["name"] for name in _metric_names(template) for item in metrics[name]["dimensions"]]
+        for key in set(group_by) - {"instance_id"}:
+            allowed |= {f"metric_{key}", f"metric__{key}"}
+        for name in re.findall(r"\$\{([^}]+)\}", template.get("alert_name", "")):
+            if name not in allowed:
+                unreadable.append(f"{path.parent.relative_to(_ROOT)}: {template['name']} -> {name}")
+    assert unreadable == []
+
+
+def test_builtin_template_metrics_keep_instance_when_data_stops():
+    """用 default 常数补缺时，数据消失后只剩不带实例标识的序列，扫描对不上实例。"""
+    unlabeled = []
+    for path, template in _templates():
+        metrics = _collect_metrics(_load(path.with_name("metrics.json")), {})
+        for name in _metric_names(template):
+            if re.search(r"\bdefault\s+[\d.]", metrics[name]["query"]):
+                unlabeled.append(f"{path.parent.relative_to(_ROOT)}: {template['name']} -> {name}")
+    assert unlabeled == []
 
 
 def _formula_paths():
