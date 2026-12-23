@@ -2,7 +2,7 @@
 
 import React, { useMemo, useRef, useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
-import { Button, Descriptions, message as antdMessage, Segmented, Select, Spin, Table, Tag } from 'antd';
+import { Button, Descriptions, message as antdMessage, Segmented, Select, Table, Tag } from 'antd';
 import { CopyOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
@@ -22,7 +22,7 @@ import {
   RawLogTableRow,
 } from './alertRawLogEvidence';
 import { AggregateHitSummary, readRawAggregateResult } from '@/app/log/components/aggregateConditionHit';
-import { publicWidgetErrorMessage } from './publicWidgetError';
+import { usePublicWidgetState } from '@/components/public-widget-state';
 import { buildSearchJumpUrl } from '@/app/log/(pages)/event/alert/buildSearchJumpUrl';
 
 export interface AlertRawLogWidgetProps {
@@ -240,9 +240,8 @@ const AlertRawLogWidget = ({ logAlertId }: AlertRawLogWidgetProps) => {
   getAlertSnapshotsRef.current = getAlertSnapshots;
 
   const [payload, setPayload] = useState<AlertSnapshotsPayload | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [reloadKey, setReloadKey] = useState(0);
+  const widget = usePublicWidgetState(t, 'log.event.publicWidgetNotFound');
+  const { loading, error, reloadKey } = widget;
 
   const [selectedSnapshotIndex, setSelectedSnapshotIndex] = useState<number>(0);
   const [viewMode, setViewMode] = useState<'table' | 'json'>('table');
@@ -250,13 +249,12 @@ const AlertRawLogWidget = ({ logAlertId }: AlertRawLogWidgetProps) => {
   useCurrentEffect(({ guard, isCurrent }) => {
     const alertId = String(logAlertId || '').trim();
     if (!alertId) {
-      setLoading(false);
-      setError(tRef.current('common.loadFailed'));
+      widget.finish();
+      widget.setError(tRef.current('common.loadFailed'));
       setPayload(null);
       return;
     }
-    setLoading(true);
-    setError(null);
+    widget.begin();
     setPayload(null);
     getAlertSnapshotsRef
       .current(alertId)
@@ -270,16 +268,8 @@ const AlertRawLogWidget = ({ logAlertId }: AlertRawLogWidgetProps) => {
           );
         }
       })
-      .catch(guard((requestError) => {
-        setError(
-          publicWidgetErrorMessage(
-            requestError,
-            tRef.current,
-            'log.event.publicWidgetNotFound',
-          ),
-        );
-      }))
-      .finally(guard(() => { setLoading(false); }));
+      .catch(guard((reason) => widget.fail(reason, tRef.current)))
+      .finally(guard(widget.finish));
   }, [logAlertId, reloadKey]);
 
   const snapshots = payload?.snapshots || [];
@@ -378,23 +368,8 @@ const AlertRawLogWidget = ({ logAlertId }: AlertRawLogWidgetProps) => {
     }
   };
 
-  if (loading) {
-    return (
-      <div className="flex min-h-[280px] items-center justify-center">
-        <Spin />
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="flex min-h-[280px] flex-col items-center justify-center gap-3">
-        <CompactEmptyState description={error} />
-        <Button onClick={() => setReloadKey((current) => current + 1)}>
-          {t('common.retry')}
-        </Button>
-      </div>
-    );
+  if (loading || error) {
+    return widget.renderStatus();
   }
 
   if (!snapshots.length) {

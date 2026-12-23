@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
-import { Button, Spin } from 'antd';
+import { Button } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import CompactEmptyState from '@/components/compact-empty-state';
 import { useModelApi, useInstanceApi } from '@/app/cmdb/api';
@@ -17,7 +17,7 @@ import {
 } from '@/app/cmdb/utils/detailOpenHref';
 import InfoList from '@/app/cmdb/(pages)/assetData/detail/baseInfo/list';
 import type { AttrFieldType, InstDetail, UserItem } from '@/app/cmdb/types/assetManage';
-import { publicWidgetErrorMessage } from './publicWidgetError';
+import { usePublicWidgetState } from '@/components/public-widget-state';
 
 export interface BaseInfoWidgetProps {
   instUuid: string;
@@ -36,18 +36,16 @@ const BaseInfoWidget = ({ instUuid, onHeaderAction }: BaseInfoWidgetProps) => {
   const [propertyList, setPropertyList] = useState<AttrFieldType[]>([]);
   const [instDetail, setInstDetail] = useState<InstDetail>({});
   const [modelMeta, setModelMeta] = useState<CmdbDetailOpenFields>({});
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [reloadKey, setReloadKey] = useState(0);
+  const widget = usePublicWidgetState(t, 'Model.publicWidgetNotFound');
+  const { loading, error, reloadKey } = widget;
 
   useCurrentEffect(({ guard, isCurrent }) => {
     if (!uuid) {
-      setLoading(false);
-      setError(t('common.loadFailed'));
+      widget.finish();
+      widget.setError(t('common.loadFailed'));
       return;
     }
-    setLoading(true);
-    setError(null);
+    widget.begin();
     setInstDetail({});
     setModelMeta({});
     const { getInstanceDetail: fetchDetail, getModelAttrGroupsFullInfo: fetchGroups } =
@@ -67,16 +65,8 @@ const BaseInfoWidget = ({ instUuid, onHeaderAction }: BaseInfoWidgetProps) => {
         setModelMeta({ modelName });
         setPropertyList(groups.groups || []);
       })
-      .catch(guard((requestError) => {
-        setError(
-          publicWidgetErrorMessage(
-            requestError,
-            t,
-            'Model.publicWidgetNotFound',
-          ),
-        );
-      }))
-      .finally(guard(() => { setLoading(false); }));
+      .catch(guard(widget.fail))
+      .finally(guard(widget.finish));
   }, [reloadKey, uuid]);
 
   const instanceFields = readCmdbInstanceOpenFields(instDetail);
@@ -114,21 +104,8 @@ const BaseInfoWidget = ({ instUuid, onHeaderAction }: BaseInfoWidgetProps) => {
   }, [onHeaderAction, openHref, t]);
 
   let body: React.ReactNode;
-  if (loading) {
-    body = (
-      <div className="flex min-h-[280px] items-center justify-center">
-        <Spin />
-      </div>
-    );
-  } else if (error) {
-    body = (
-      <div className="flex min-h-[280px] flex-col items-center justify-center gap-3">
-        <CompactEmptyState description={error} />
-        <Button onClick={() => setReloadKey((current) => current + 1)}>
-          {t('common.retry')}
-        </Button>
-      </div>
-    );
+  if (loading || error) {
+    body = widget.renderStatus();
   } else if (!propertyList.length && !Object.keys(instDetail).length) {
     body = (
       <div className="flex min-h-[280px] items-center justify-center">

@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
-import { Button, Spin } from 'antd';
+import { Button } from 'antd';
 import { LeftOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import CompactEmptyState from '@/components/compact-empty-state';
@@ -15,7 +15,7 @@ import {
   modelOpenFieldsFromCatalog,
   readCmdbInstanceOpenFields,
 } from '@/app/cmdb/utils/detailOpenHref';
-import { publicWidgetErrorMessage } from './publicWidgetError';
+import { usePublicWidgetState } from '@/components/public-widget-state';
 import type { AttrFieldType, InstDetail } from '@/app/cmdb/types/assetManage';
 import { ChangeRecordTimeline } from '@/app/cmdb/(pages)/assetData/detail/changeRecords/ChangeRecordTimeline';
 import { ChangeRecordDetail } from '@/app/cmdb/(pages)/assetData/detail/changeRecords/ChangeRecordDetail';
@@ -112,9 +112,8 @@ const AssetChangeWidget = ({
   const [scenarioEnum, setScenarioEnum] = useState<Record<string, string>>({});
   const [selectedId, setSelectedId] = useState<number | string | null>(null);
   const [pane, setPane] = useState<'list' | 'detail'>('list');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [reloadKey, setReloadKey] = useState(0);
+  const widget = usePublicWidgetState(t, 'Model.publicWidgetNotFound');
+  const { loading, error, reloadKey } = widget;
 
   const openHref = useMemo(() => {
     const instanceFields = readCmdbInstanceOpenFields(currentInstance);
@@ -130,13 +129,12 @@ const AssetChangeWidget = ({
 
   useCurrentEffect(({ guard, isCurrent }) => {
     if (!uuid) {
-      setLoading(false);
-      setError(t('common.loadFailed'));
+      widget.finish();
+      widget.setError(t('common.loadFailed'));
       setRecords([]);
       return;
     }
-    setLoading(true);
-    setError(null);
+    widget.begin();
     setPane('list');
     setModelId('');
     setCurrentInstance({});
@@ -176,16 +174,8 @@ const AssetChangeWidget = ({
             : null,
         );
       })
-      .catch(guard((requestError) => {
-        setError(
-          publicWidgetErrorMessage(
-            requestError,
-            t,
-            'Model.publicWidgetNotFound',
-          ),
-        );
-      }))
-      .finally(guard(() => { setLoading(false); }));
+      .catch(guard(widget.fail))
+      .finally(guard(widget.finish));
   }, [reloadKey, t, uuid]);
 
   useEffect(() => {
@@ -269,26 +259,11 @@ const AssetChangeWidget = ({
     </div>
   ) : null;
 
-  if (loading) {
+  if (loading || error) {
     return (
       <div className="flex h-full min-h-[280px] min-w-0 flex-col">
         {openInCmdb}
-        <div className="flex flex-1 items-center justify-center">
-          <Spin />
-        </div>
-      </div>
-    );
-  }
-  if (error) {
-    return (
-      <div className="flex h-full min-h-[280px] min-w-0 flex-col">
-        {openInCmdb}
-        <div className="flex flex-1 flex-col items-center justify-center gap-3">
-          <CompactEmptyState description={error} />
-          <Button onClick={() => setReloadKey((current) => current + 1)}>
-            {t('common.retry')}
-          </Button>
-        </div>
+        {widget.renderStatus({ size: 'flex-1' })}
       </div>
     );
   }

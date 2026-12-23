@@ -2,7 +2,6 @@
 
 import React, { useRef, useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
-import { Button, Spin } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import CompactEmptyState from '@/components/compact-empty-state';
 import useMonitorApi from '@/app/monitor/api';
@@ -10,7 +9,7 @@ import MonitorView from '@/app/monitor/(pages)/view/monitorView';
 import { buildMonitorHrefFromContext } from '@/app/module-link/monitorLinks';
 import { resolveMonitorPublicContext } from './resolveMonitorPublicContext';
 import type { MonitorPublicContext } from './resolveMonitorPublicContext';
-import { publicWidgetErrorMessage } from './publicWidgetError';
+import { usePublicWidgetState } from '@/components/public-widget-state';
 import { useEmbeddedOpenAction } from './useEmbeddedOpenLink';
 
 export interface MonitorViewWidgetProps {
@@ -39,28 +38,18 @@ const MonitorViewWidget = ({
     getEffectivePlugins,
   };
   const [context, setContext] = useState<MonitorPublicContext | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [reloadKey, setReloadKey] = useState(0);
+  const widget = usePublicWidgetState(t, 'monitor.views.publicWidgetNotFound');
+  const { loading, error, reloadKey } = widget;
 
   useCurrentEffect(({ guard }) => {
-    setLoading(true);
-    setError(null);
+    widget.begin();
     setContext(null);
     resolveMonitorPublicContext(monitorId, apisRef.current, {
       refresh: reloadKey > 0,
     })
       .then(guard((next) => { setContext(next); }))
-      .catch(guard((requestError) => {
-        setError(
-          publicWidgetErrorMessage(
-            requestError,
-            t,
-            'monitor.views.publicWidgetNotFound',
-          ),
-        );
-      }))
-      .finally(guard(() => { setLoading(false); }));
+      .catch(guard(widget.fail))
+      .finally(guard(widget.finish));
   }, [monitorId, reloadKey]);
 
   const locateHref = hideOpenLink ? '' : buildMonitorHrefFromContext(context);
@@ -78,22 +67,8 @@ const MonitorViewWidget = ({
     </div>
   );
 
-  if (loading) {
-    return frame(
-      <div className="flex min-h-[280px] flex-1 items-center justify-center">
-        <Spin />
-      </div>,
-    );
-  }
-  if (error || !context) {
-    return frame(
-      <div className="flex min-h-[280px] flex-1 flex-col items-center justify-center gap-3">
-        <CompactEmptyState description={error || t('common.loadFailed')} />
-        <Button onClick={() => setReloadKey((current) => current + 1)}>
-          {t('common.retry')}
-        </Button>
-      </div>,
-    );
+  if (loading || error || !context) {
+    return frame(widget.renderStatus({ size: 'min-h-[280px] flex-1' }));
   }
   if (!context.form.instance_id) {
     return frame(

@@ -5,7 +5,6 @@ import React, { useMemo, useRef, useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Button, Select, Spin, Table, Tag } from 'antd';
 import { ExportOutlined } from '@ant-design/icons';
-import CompactEmptyState from '@/components/compact-empty-state';
 import { useTranslation } from '@/utils/i18n';
 import useApmApi from '@/app/apm/api';
 import HealthDot from '@/app/apm/components/health-dot';
@@ -19,7 +18,7 @@ import {
   isErrorRateDanger,
 } from '@/app/apm/components/metric-format';
 import type { ApmService, ApmServiceEndpointRed, ApmServiceRed } from '@/app/apm/types';
-import { publicWidgetErrorMessage } from './publicWidgetError';
+import { usePublicWidgetState } from '@/components/public-widget-state';
 import { resolvePublicWidgetQueryWindow } from './resolvePublicWidgetQueryWindow';
 
 export interface ServiceOverviewWidgetProps {
@@ -47,10 +46,9 @@ const ServiceOverviewWidget = ({
   environmentRef.current = environment;
 
   const [red, setRed] = useState<ApmServiceRed | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
   const [redLoading, setRedLoading] = useState(false);
-  const [reloadKey, setReloadKey] = useState(0);
+  const widget = usePublicWidgetState(t, 'apm.common.publicWidgetNotFound');
+  const { loading, error, reloadKey } = widget;
 
   const queryWindow = useMemo(
     () => resolvePublicWidgetQueryWindow(startedAt, endedAt),
@@ -62,14 +60,13 @@ const ServiceOverviewWidget = ({
   useCurrentEffect(({ guard, isCurrent }) => {
     const id = String(serviceId || '').trim();
     if (!id) {
-      setLoading(false);
-      setError(tRef.current('common.loadFailed'));
+      widget.finish();
+      widget.setError(tRef.current('common.loadFailed'));
       setService(null);
       setRed(null);
       return;
     }
-    setLoading(true);
-    setError(null);
+    widget.begin();
     const windowSnapshot = queryWindowRef.current;
     apisRef.current
       .getService(id)
@@ -97,16 +94,8 @@ const ServiceOverviewWidget = ({
         if (!isCurrent()) return;
         setRed(metrics);
       })
-      .catch(guard((requestError) => {
-        setError(
-          publicWidgetErrorMessage(
-            requestError,
-            tRef.current,
-            'apm.common.publicWidgetNotFound',
-          ),
-        );
-      }))
-      .finally(guard(() => { setLoading(false); }));
+      .catch(guard((reason) => widget.fail(reason, tRef.current)))
+      .finally(guard(widget.finish));
   }, [queryWindow.endedAt, queryWindow.startedAt, reloadKey, serviceId]);
 
   const handleEnvironmentChange = (val: string) => {
@@ -146,23 +135,8 @@ const ServiceOverviewWidget = ({
     [red?.top_endpoints],
   );
 
-  if (loading) {
-    return (
-      <div className="flex min-h-[280px] items-center justify-center">
-        <Spin />
-      </div>
-    );
-  }
-
-  if (error || !service) {
-    return (
-      <div className="flex min-h-[280px] flex-col items-center justify-center gap-3">
-        <CompactEmptyState description={error || t('common.loadFailed')} />
-        <Button onClick={() => setReloadKey((current) => current + 1)}>
-          {t('common.retry')}
-        </Button>
-      </div>
-    );
+  if (loading || error || !service) {
+    return widget.renderStatus();
   }
 
   const health = deriveHealth(service.status, red?.error_rate ?? null);

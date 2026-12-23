@@ -4,7 +4,7 @@ import { tableColumn } from '@/components/custom-table/tableColumn';
 import { RefreshAction } from '@/components/refresh-icon-button';
 import React, { useMemo, useRef, useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
-import { Badge, Button, Spin, Table, Tag, Tooltip } from 'antd';
+import { Badge, Table, Tag, Tooltip } from 'antd';
 import { DesktopOutlined } from '@ant-design/icons';
 import CompactEmptyState from '@/components/compact-empty-state';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
@@ -21,7 +21,7 @@ import {
   resolveSidecarStatusMessage,
   summarizeCollectorStatuses,
 } from '@/app/node-manager/utils/nodeStatusDisplay';
-import { publicWidgetErrorMessage } from './publicWidgetError';
+import { usePublicWidgetState } from '@/components/public-widget-state';
 
 export interface NodeStatusWidgetProps {
   nodeId: string;
@@ -76,20 +76,18 @@ const NodeStatusWidget = ({ nodeId }: NodeStatusWidgetProps) => {
   const getNodeListRef = useRef(getNodeList);
   getNodeListRef.current = getNodeList;
   const [node, setNode] = useState<NodeStatusPayload | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [reloadKey, setReloadKey] = useState(0);
+  const widget = usePublicWidgetState(t, 'node-manager.cloudregion.node.publicWidgetNotFound');
+  const { loading, error, reloadKey } = widget;
 
   useCurrentEffect(({ guard }) => {
     const id = String(nodeId || '').trim();
     if (!id) {
-      setLoading(false);
-      setError(tRef.current('common.loadFailed'));
+      widget.finish();
+      widget.setError(tRef.current('common.loadFailed'));
       setNode(null);
       return;
     }
-    setLoading(true);
-    setError(null);
+    widget.begin();
     getNodeListRef
       .current({
         page: 1,
@@ -101,22 +99,14 @@ const NodeStatusWidget = ({ nodeId }: NodeStatusWidgetProps) => {
       .then(guard((data: { items?: NodeStatusPayload[] }) => {
         const item = data?.items?.[0] || null;
         if (!item) {
-          setError(tRef.current('node-manager.cloudregion.node.publicWidgetNotFound'));
+          widget.setError(tRef.current('node-manager.cloudregion.node.publicWidgetNotFound'));
           setNode(null);
           return;
         }
         setNode(item);
       }))
-      .catch(guard((requestError) => {
-        setError(
-          publicWidgetErrorMessage(
-            requestError,
-            tRef.current,
-            'node-manager.cloudregion.node.publicWidgetNotFound',
-          ),
-        );
-      }))
-      .finally(guard(() => { setLoading(false); }));
+      .catch(guard((reason) => widget.fail(reason, tRef.current)))
+      .finally(guard(widget.finish));
   }, [nodeId, reloadKey]);
 
   const { controller: controllerInfo, collectors: collectorVersions } = useMemo(
@@ -237,22 +227,8 @@ const NodeStatusWidget = ({ nodeId }: NodeStatusWidgetProps) => {
     }),
   ], [collectorRows, t]);
 
-  if (loading && !node) {
-    return (
-      <div className="flex min-h-[280px] items-center justify-center">
-        <Spin />
-      </div>
-    );
-  }
-  if (error || !node) {
-    return (
-      <div className="flex min-h-[280px] flex-col items-center justify-center gap-3">
-        <CompactEmptyState description={error || t('common.loadFailed')} />
-        <Button onClick={() => setReloadKey((current) => current + 1)}>
-          {t('common.retry')}
-        </Button>
-      </div>
-    );
+  if (!node || error) {
+    return widget.renderStatus({ pending: loading && !node });
   }
 
   const onlineKey = nodeOnlineI18nKey(node.active);
@@ -338,7 +314,7 @@ const NodeStatusWidget = ({ nodeId }: NodeStatusWidgetProps) => {
               label={t('common.refresh')}
               size="small"
               loading={loading}
-              onClick={() => setReloadKey((current) => current + 1)}
+              onClick={widget.retry}
             />
           </div>
         </div>

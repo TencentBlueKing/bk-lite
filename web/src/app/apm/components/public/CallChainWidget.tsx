@@ -12,7 +12,7 @@ import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import useApmApi from '@/app/apm/api';
 import { formatDateTime, formatLatency } from '@/app/apm/components/metric-format';
 import type { ApmService, ApmTraceSummary } from '@/app/apm/types';
-import { publicWidgetErrorMessage } from './publicWidgetError';
+import { usePublicWidgetState } from '@/components/public-widget-state';
 import { resolvePublicWidgetQueryWindow } from './resolvePublicWidgetQueryWindow';
 
 export interface CallChainWidgetProps {
@@ -47,10 +47,9 @@ const CallChainWidget = ({
   statusFilterRef.current = statusFilter;
 
   const [items, setItems] = useState<ApmTraceSummary[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
   const [tracesLoading, setTracesLoading] = useState(false);
-  const [reloadKey, setReloadKey] = useState(0);
+  const widget = usePublicWidgetState(t, 'apm.common.publicWidgetNotFound');
+  const { loading, error, reloadKey } = widget;
 
   const queryWindow = useMemo(
     () => resolvePublicWidgetQueryWindow(startedAt, endedAt),
@@ -62,14 +61,13 @@ const CallChainWidget = ({
   useCurrentEffect(({ guard, isCurrent }) => {
     const id = String(serviceId || '').trim();
     if (!id) {
-      setLoading(false);
-      setError(tRef.current('common.loadFailed'));
+      widget.finish();
+      widget.setError(tRef.current('common.loadFailed'));
       setService(null);
       setItems([]);
       return;
     }
-    setLoading(true);
-    setError(null);
+    widget.begin();
     const windowSnapshot = queryWindowRef.current;
     apisRef.current
       .getService(id)
@@ -98,16 +96,8 @@ const CallChainWidget = ({
         if (!isCurrent()) return;
         setItems(traces?.items || []);
       })
-      .catch(guard((requestError) => {
-        setError(
-          publicWidgetErrorMessage(
-            requestError,
-            tRef.current,
-            'apm.common.publicWidgetNotFound',
-          ),
-        );
-      }))
-      .finally(guard(() => { setLoading(false); }));
+      .catch(guard((reason) => widget.fail(reason, tRef.current)))
+      .finally(guard(widget.finish));
   }, [queryWindow.endedAt, queryWindow.startedAt, reloadKey, serviceId]);
 
   const fetchTraces = (targetEnv: string, targetStatus: TraceStatusFilter) => {
@@ -247,23 +237,8 @@ const CallChainWidget = ({
     [convertToLocalizedTime, t],
   );
 
-  if (loading) {
-    return (
-      <div className="flex min-h-[280px] items-center justify-center">
-        <Spin />
-      </div>
-    );
-  }
-
-  if (error || !service) {
-    return (
-      <div className="flex min-h-[280px] flex-col items-center justify-center gap-3">
-        <CompactEmptyState description={error || t('common.loadFailed')} />
-        <Button onClick={() => setReloadKey((current) => current + 1)}>
-          {t('common.retry')}
-        </Button>
-      </div>
-    );
+  if (loading || error || !service) {
+    return widget.renderStatus();
   }
 
   return (

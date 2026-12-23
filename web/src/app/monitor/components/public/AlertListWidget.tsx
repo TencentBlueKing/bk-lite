@@ -2,16 +2,14 @@
 
 import React, { useRef, useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
-import { Button, Spin } from 'antd';
 import { useTranslation } from '@/utils/i18n';
-import CompactEmptyState from '@/components/compact-empty-state';
 import useMonitorApi from '@/app/monitor/api';
 import MonitorAlarm from '@/app/monitor/(pages)/view/monitorAlarm';
 import { monitorAlertListHref as buildEmbeddedAlarmHref } from '@/utils/embeddedModuleHref';
 import { resolveMonitorPublicContext } from './resolveMonitorPublicContext';
 import type { MonitorPublicContext } from './resolveMonitorPublicContext';
 import type { MetricItem } from '@/app/monitor/types';
-import { publicWidgetErrorMessage } from './publicWidgetError';
+import { usePublicWidgetState } from '@/components/public-widget-state';
 import { useEmbeddedOpenAction } from './useEmbeddedOpenLink';
 
 export interface AlertListWidgetProps {
@@ -46,20 +44,18 @@ const AlertListWidget = ({
   };
   const [context, setContext] = useState<MonitorPublicContext | null>(null);
   const [metrics, setMetrics] = useState<MetricItem[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [reloadKey, setReloadKey] = useState(0);
+  const widget = usePublicWidgetState(t, 'monitor.views.publicWidgetNotFound');
+  const { loading, error, reloadKey } = widget;
   const hostProcessScope = String(processHostId || '').trim();
 
   useCurrentEffect(({ guard, isCurrent }) => {
     if (hostProcessScope) {
-      setLoading(false);
-      setError(null);
+      widget.finish();
+      widget.setError(null);
       setContext(null);
       return;
     }
-    setLoading(true);
-    setError(null);
+    widget.begin();
     setContext(null);
     const { getMonitorMetrics: fetchMetrics } = apisRef.current;
     resolveMonitorPublicContext(monitorId, apisRef.current, {
@@ -74,16 +70,8 @@ const AlertListWidget = ({
         setContext(next);
         setMetrics(metricPage.items || []);
       })
-      .catch(guard((requestError) => {
-        setError(
-          publicWidgetErrorMessage(
-            requestError,
-            t,
-            'monitor.views.publicWidgetNotFound',
-          ),
-        );
-      }))
-      .finally(guard(() => { setLoading(false); }));
+      .catch(guard(widget.fail))
+      .finally(guard(widget.finish));
   }, [hostProcessScope, monitorId, reloadKey]);
 
   const objectId = context ? String(context.monitorObject ?? '').trim() : '';
@@ -120,22 +108,8 @@ const AlertListWidget = ({
     );
   }
 
-  if (loading) {
-    return frame(
-      <div className="flex min-h-[280px] flex-1 items-center justify-center">
-        <Spin />
-      </div>,
-    );
-  }
-  if (error || !context) {
-    return frame(
-      <div className="flex min-h-[280px] flex-1 flex-col items-center justify-center gap-3">
-        <CompactEmptyState description={error || t('common.loadFailed')} />
-        <Button onClick={() => setReloadKey((current) => current + 1)}>
-          {t('common.retry')}
-        </Button>
-      </div>,
-    );
+  if (loading || error || !context) {
+    return frame(widget.renderStatus({ size: 'min-h-[280px] flex-1' }));
   }
 
   return frame(
