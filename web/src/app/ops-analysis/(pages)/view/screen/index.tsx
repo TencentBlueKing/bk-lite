@@ -1,5 +1,6 @@
 "use client";
 
+import useLatestRef from '@/hooks/useLatestRef';
 import {
   forwardRef,
   memo,
@@ -253,8 +254,7 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
   playbackFullscreen = false,
   onEditingChange,
 }, ref) => {
-  const onEditingChangeRef = useRef(onEditingChange);
-  onEditingChangeRef.current = onEditingChange;
+  const onEditingChangeRef = useLatestRef(onEditingChange);
   useEffect(() => {
     return () => {
       onEditingChangeRef.current?.(false);
@@ -286,8 +286,7 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
     shareSpaceId: shareOrganization?.spaceId,
     selectedGroupId: selectedGroup?.id,
   });
-  const selectedOrganizationIdRef = useRef(selectedOrganizationId);
-  selectedOrganizationIdRef.current = selectedOrganizationId;
+  const selectedOrganizationIdRef = useLatestRef(selectedOrganizationId);
   const previousOrganizationIdRef = useRef(selectedOrganizationId);
   const dataSourceManager = useDataSourceManager();
   const { dataSources } = dataSourceManager;
@@ -403,8 +402,7 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
       selectedItem && isScreenWidgetItem(selectedItem) ? selectedItem : null,
     [selectedItem],
   );
-  const currentConfigItemRef = useRef(currentConfigItem);
-  currentConfigItemRef.current = currentConfigItem;
+  const currentConfigItemRef = useLatestRef(currentConfigItem);
   const currentWidgetDataKey = currentConfigItem
     ? screenWidgetDataKey(currentConfigItem)
     : "";

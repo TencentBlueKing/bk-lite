@@ -1,3 +1,4 @@
+import useLatestRef from '@/hooks/useLatestRef';
 import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { Input, Transfer, Spin } from 'antd';
 import { SearchOutlined } from '@ant-design/icons';
@@ -84,10 +85,8 @@ const RoleTransfer: React.FC<TreeTransferProps> = ({
   const [rightSearchValue, setRightSearchValue] = useState<string>('');
   const [leftExpandedKeys, setLeftExpandedKeys] = useState<React.Key[]>([]);
   const [rightExpandedKeys, setRightExpandedKeys] = useState<React.Key[]>([]);
-  const selectedKeysRef = useRef(selectedKeys);
-  selectedKeysRef.current = selectedKeys;
-  const leftExpandedKeysRef = useRef(leftExpandedKeys);
-  leftExpandedKeysRef.current = leftExpandedKeys;
+  const selectedKeysRef = useLatestRef(selectedKeys);
+  const leftExpandedKeysRef = useLatestRef(leftExpandedKeys);
   const keysBeforeSearchRef = useRef<React.Key[] | null>(null);
   const userHasExpandedRef = useRef(false);
 

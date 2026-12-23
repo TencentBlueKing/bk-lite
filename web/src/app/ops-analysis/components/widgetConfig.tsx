@@ -2,6 +2,7 @@
  * 组件配置抽屉协调器：只负责打开/关闭、回填、预览、保存。
  * 图表类型表单在 widgetConfig/sections；回填/重置/预览签名在 widgetConfigFormState。
  */
+import useLatestRef from '@/hooks/useLatestRef';
 import React, { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from '@/utils/i18n';
@@ -287,8 +288,7 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
   );
   const [manualDataError, setManualDataError] = useState(false);
   const [pendingScroll, setPendingScroll] = useState<PendingSectionScroll | null>(null);
-  const onSectionErrorsChangeRef = useRef(onSectionErrorsChange);
-  onSectionErrorsChangeRef.current = onSectionErrorsChange;
+  const onSectionErrorsChangeRef = useLatestRef(onSectionErrorsChange);
   const reportedSectionErrorsRef = useRef<string | null>(null);
   const sectionHasError = useMemo(() => ({
     data: fieldSectionErrors.data || manualDataError,
@@ -1293,8 +1293,7 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
     }
   };
 
-  const widgetItemRef = useRef(widgetItem);
-  widgetItemRef.current = widgetItem;
+  const widgetItemRef = useLatestRef(widgetItem);
   const configReloadKey = viewConfigReloadKey(widgetItem);
 
   useEffect(() => {

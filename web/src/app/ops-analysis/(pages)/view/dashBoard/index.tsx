@@ -1,3 +1,4 @@
+import useLatestRef from '@/hooks/useLatestRef';
 import { confirmCentered } from '@/utils/confirmCentered';
 import {
   useState,
@@ -263,8 +264,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       shareSpaceId: shareOrganization?.spaceId,
       selectedGroupId: selectedGroup?.id,
     });
-    const selectedOrganizationIdRef = useRef(selectedOrganizationId);
-    selectedOrganizationIdRef.current = selectedOrganizationId;
+    const selectedOrganizationIdRef = useLatestRef(selectedOrganizationId);
     const previousOrganizationIdRef = useRef(selectedOrganizationId);
     const themeName = renderMode ? 'light' : resolveOpsChartThemeName();
     const chartTheme = useMemo(() => getOpsChartTheme(themeName), [themeName]);
@@ -273,10 +273,8 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
     const { updateItem } = useDirectoryApi();
     const { hasPermission } = useBtnPermissions();
     const dataSourceManager = useDataSourceManager();
-    const findDataSourceRef = useRef(dataSourceManager.findDataSource);
-    findDataSourceRef.current = dataSourceManager.findDataSource;
-    const dataSourcesRef = useRef(dataSourceManager.dataSources);
-    dataSourcesRef.current = dataSourceManager.dataSources;
+    const findDataSourceRef = useLatestRef(dataSourceManager.findDataSource);
+    const dataSourcesRef = useLatestRef(dataSourceManager.dataSources);
     const dataSourceResolver = useCallback(
       (dataSource?: string | number) => findDataSourceRef.current(dataSource),
       [dataSourceManager.dataSources],
@@ -316,8 +314,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
     >(null);
     const [configDrawerVisible, setConfigDrawerVisible] = useState(false);
     const dataSourceApi = useDataSourceApi();
-    const sourceDataByApiIdRef = useRef(dataSourceApi.getSourceDataByApiId);
-    sourceDataByApiIdRef.current = dataSourceApi.getSourceDataByApiId;
+    const sourceDataByApiIdRef = useLatestRef(dataSourceApi.getSourceDataByApiId);
     const [currentConfigItem, setCurrentConfigItem] = useState<LayoutItem>();
     const [isNewComponentConfig, setIsNewComponentConfig] = useState(false);
     const [dashboardReloadVersion, setDashboardReloadVersion] = useState(0);
@@ -654,8 +651,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
     }, [namespaceOptions, namespaceDraftId, t]);
 
     const playbackDetail = usePlaybackInitialDetail();
-    const playbackDetailRef = useRef(playbackDetail);
-    playbackDetailRef.current = playbackDetail;
+    const playbackDetailRef = useLatestRef(playbackDetail);
     const dashboardLoadSeqRef = useRef(0);
     const loadCanvasNamespacesRef = useRef(loadCanvasNamespaces);
     const syncDashboardCanvasResourcesRef = useRef(syncDashboardCanvasResources);
@@ -667,8 +663,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
     // 订阅页每次 lookup 状态更新都会给出新的 filter_values 引用；按内容签名依赖，
     // 避免 lookup 失败后反复 loading→error，把已决画布又打回整页 Spin。
     const renderFilterValuesSignature = JSON.stringify(renderFilterValues ?? null);
-    const renderFilterValuesRef = useRef(renderFilterValues);
-    renderFilterValuesRef.current = renderFilterValues;
+    const renderFilterValuesRef = useLatestRef(renderFilterValues);
 
     // 换盘先丢掉上一张的数据源代数和筛选，再让本次加载占用新代数。
     // 若复位落在播放种子的同步 lookup 之后，完成态会被打回 loading，加载门不再打开。
@@ -1014,8 +1009,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       prepareLayoutChange,
       commitLayoutChange,
     };
-    const canvasActionStateRef = useRef(canvasActionState);
-    canvasActionStateRef.current = canvasActionState;
+    const canvasActionStateRef = useLatestRef(canvasActionState);
 
     const undoEntry: DashboardUndoEntry = {
       layout,
@@ -1026,8 +1020,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       namespaceDraftId,
       appliedNamespaceId,
     };
-    const undoEntryRef = useRef(undoEntry);
-    undoEntryRef.current = undoEntry;
+    const undoEntryRef = useLatestRef(undoEntry);
     const applyingHistoryRef = useRef(false);
     const recordUndoRef = useRef<() => void>(() => undefined);
     recordUndoRef.current = () => {
@@ -1053,8 +1046,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       appliedFilterValues,
       namespaceDraftId,
     };
-    const applyProposalRef = useRef(applyProposalState);
-    applyProposalRef.current = applyProposalState;
+    const applyProposalRef = useLatestRef(applyProposalState);
     const appliedToolCallsRef = useRef(new Set<string>());
 
     useEffect(() => {

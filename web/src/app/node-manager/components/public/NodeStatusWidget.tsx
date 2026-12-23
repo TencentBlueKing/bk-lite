@@ -1,8 +1,9 @@
 'use client';
 
+import useLatestRef from '@/hooks/useLatestRef';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import { RefreshAction } from '@/components/refresh-icon-button';
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Badge, Table, Tag, Tooltip } from 'antd';
 import { DesktopOutlined } from '@ant-design/icons';
@@ -69,12 +70,10 @@ interface NodeStatusPayload {
 
 const NodeStatusWidget = ({ nodeId }: NodeStatusWidgetProps) => {
   const { t } = useTranslation();
-  const tRef = useRef(t);
-  tRef.current = t;
+  const tRef = useLatestRef(t);
   const { convertToLocalizedTime } = useLocalizedTime();
   const { getNodeList } = useNodeApi();
-  const getNodeListRef = useRef(getNodeList);
-  getNodeListRef.current = getNodeList;
+  const getNodeListRef = useLatestRef(getNodeList);
   const [node, setNode] = useState<NodeStatusPayload | null>(null);
   const widget = usePublicWidgetState(t, 'node-manager.cloudregion.node.publicWidgetNotFound');
   const { loading, error, reloadKey } = widget;

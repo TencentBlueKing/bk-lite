@@ -1,5 +1,6 @@
 'use client';
 
+import useLatestRef from '@/hooks/useLatestRef';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Button,  Segmented, Spin } from 'antd';
@@ -89,10 +90,8 @@ const ViewsWorkspaceShell: React.FC<ViewsWorkspaceShellProps> = ({
   /** Session cache: interface associations → network model ids (one request). */
   const networkModelsCacheRef = useRef<string[] | null>(null);
   // API helpers from useModelApi are new each render — use refs in effects.
-  const getModelAssociationsRef = useRef(getModelAssociations);
-  getModelAssociationsRef.current = getModelAssociations;
-  const searchParamsRef = useRef(searchParams);
-  searchParamsRef.current = searchParams;
+  const getModelAssociationsRef = useLatestRef(getModelAssociations);
+  const searchParamsRef = useLatestRef(searchParams);
 
   const modelsReady = viewType === 'network' ? networkDiscoveryDone : true;
   const modelIdsKey = useMemo(

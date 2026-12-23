@@ -1,3 +1,4 @@
+import useLatestRef from '@/hooks/useLatestRef';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Form } from 'antd';
@@ -110,14 +111,11 @@ export const useNetworkStatusTopologyConfig = ({
   const countCacheKeyRef = useRef('');
   const instanceKeywordRef = useRef('');
   const instancePageSizeRef = useRef(NETWORK_STATUS_TOPOLOGY_INSTANCE_PAGE_SIZE);
-  const modelOptionsRef = useRef(modelOptions);
-  modelOptionsRef.current = modelOptions;
-  const modelFilterRef = useRef(modelFilter);
-  modelFilterRef.current = modelFilter;
+  const modelOptionsRef = useLatestRef(modelOptions);
+  const modelFilterRef = useLatestRef(modelFilter);
   const selectedInstUuids = Form.useWatch(['networkStatusTopology', 'instUuids'], form);
   const selectedValues = Array.isArray(selectedInstUuids) ? selectedInstUuids.map(String) : [];
-  const selectedValuesRef = useRef(selectedValues);
-  selectedValuesRef.current = selectedValues;
+  const selectedValuesRef = useLatestRef(selectedValues);
 
   const resetInstanceOptions = useCallback(() => {
     setInstanceOptions([]);

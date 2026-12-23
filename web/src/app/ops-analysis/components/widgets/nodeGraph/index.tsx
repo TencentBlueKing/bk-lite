@@ -1,5 +1,6 @@
 'use client';
 
+import useLatestRef from '@/hooks/useLatestRef';
 import { copyFields } from '@/utils/copyFields';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Spin } from 'antd';
@@ -89,10 +90,8 @@ const NodeGraph: React.FC<NodeGraphProps> = ({
     config?.chartThemeMode,
     resolveOpsChartThemeName(),
   );
-  const linkPointsRef = useRef(buildInteractionPoints('nodeGraph', rawData, config));
-  linkPointsRef.current = buildInteractionPoints('nodeGraph', rawData, config);
-  const openPointRef = useRef(openPoint);
-  openPointRef.current = openPoint;
+  const linkPointsRef = useLatestRef(buildInteractionPoints('nodeGraph', rawData, config));
+  const openPointRef = useLatestRef(openPoint);
   const mappingComplete = isNodeGraphMappingComplete(mapping);
   const graphModel = useMemo(
     () => buildNodeGraph(rawData, mapping),

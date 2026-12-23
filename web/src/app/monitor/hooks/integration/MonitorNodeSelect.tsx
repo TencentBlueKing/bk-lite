@@ -1,5 +1,6 @@
 'use client';
 
+import useLatestRef from '@/hooks/useLatestRef';
 import React, { useEffect, useRef, useState } from 'react';
 import { Select, Tooltip } from 'antd';
 import {
@@ -62,10 +63,8 @@ export default function MonitorNodeSelect({
   const requestRef = useRef(0);
   const searchTimer = useRef<{ id?: number }>({});
   const knownRef = useRef(new Map<string, MonitorNodeOption>());
-  const loadNodesRef = useRef(loadNodes);
-  loadNodesRef.current = loadNodes;
-  const cacheRef = useRef(monitorNodeQueryCache<MonitorNodeOption>(cacheScope));
-  cacheRef.current = monitorNodeQueryCache<MonitorNodeOption>(cacheScope);
+  const loadNodesRef = useLatestRef(loadNodes);
+  const cacheRef = useLatestRef(monitorNodeQueryCache<MonitorNodeOption>(cacheScope));
 
   const remember = (nodes: MonitorNodeOption[]) => {
     nodes.forEach((node) => {

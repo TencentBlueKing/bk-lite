@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useRef, useState, type Key } from 'react';
+import useLatestRef from '@/hooks/useLatestRef';
+import { useCallback, useState, type Key } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
 import useViewApi from '@/app/monitor/api/view';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
@@ -67,8 +68,7 @@ const unitOf = (key: string): string => {
 export function useDockerPro(args: DockerProArgs): DockerProState {
   const { getInstanceQuery, getInstanceInstantQuery } = useViewApi();
   const { convertToLocalizedTime } = useLocalizedTime();
-  const clockRef = useRef(convertToLocalizedTime);
-  clockRef.current = convertToLocalizedTime;
+  const clockRef = useLatestRef(convertToLocalizedTime);
   const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
   const scope = [
@@ -84,8 +84,7 @@ export function useDockerPro(args: DockerProArgs): DockerProState {
     String(args.queryTimeRange?.startMs ?? ''),
     String(args.queryTimeRange?.endMs ?? '')
   ].join('|');
-  const argsRef = useRef(args);
-  argsRef.current = args;
+  const argsRef = useLatestRef(args);
   const [state, setState] = useState<{ phase: 'loading' | 'ready'; view: DockerProView | null; scope: string }>({
     phase: 'loading',
     view: null,

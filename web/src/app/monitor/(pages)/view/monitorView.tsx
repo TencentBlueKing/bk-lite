@@ -1,5 +1,6 @@
 'use client';
 
+import useLatestRef from '@/hooks/useLatestRef';
 import React, { useRef, useState, useEffect } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Segmented } from 'antd';
@@ -67,8 +68,7 @@ const MonitorView: React.FC<ViewModalProps> = ({
     { label: string; value: string }[]
   >([]);
   const [processFilterLoading, setProcessFilterLoading] = useState(false);
-  const preferredProcessNameRef = useRef(preferredProcessName);
-  preferredProcessNameRef.current = preferredProcessName;
+  const preferredProcessNameRef = useLatestRef(preferredProcessName);
   const hostLogicalId = String(form?.instance_id_values?.[0] || '').trim();
   const instanceOperatingSystem = String(
     (form as { operating_system?: string })?.operating_system || ''
@@ -361,8 +361,7 @@ const MonitorView: React.FC<ViewModalProps> = ({
     refresh(type, fetchSingleMetricData, snapshotActiveQueryWindow);
   };
 
-  const preferredMetricKeyRef = useRef(preferredMetricKey);
-  preferredMetricKeyRef.current = preferredMetricKey;
+  const preferredMetricKeyRef = useLatestRef(preferredMetricKey);
   const appliedPreferredMetricRef = useRef('');
   useEffect(() => {
     const key = preferredMetricKeyRef.current?.trim();

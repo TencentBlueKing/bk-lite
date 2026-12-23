@@ -1,5 +1,6 @@
 'use client';
 
+import useLatestRef from '@/hooks/useLatestRef';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Spin, message, Modal } from 'antd';
@@ -422,10 +423,8 @@ const NetworkTopo: React.FC<NetworkTopoProps> = ({
   } = useInstanceApi();
   const closedSetKey = (closedSetDevices ?? []).map((item) => item.instUuid).join(',');
   const isClosedSet = (closedSetDevices?.length ?? 0) > 1;
-  const closedSetDevicesRef = useRef(closedSetDevices);
-  closedSetDevicesRef.current = closedSetDevices;
-  const getNetworkTopoAmongRef = useRef(getNetworkTopoAmong);
-  getNetworkTopoAmongRef.current = getNetworkTopoAmong;
+  const closedSetDevicesRef = useLatestRef(closedSetDevices);
+  const getNetworkTopoAmongRef = useLatestRef(getNetworkTopoAmong);
   const layoutModeRef = useRef<LayoutMode>('hierarchical');
   const { getModelAssociations } = useModelApi();
   const { modelList } = useRelationships();

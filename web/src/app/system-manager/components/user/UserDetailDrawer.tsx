@@ -1,6 +1,7 @@
 'use client';
 
-import React, { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import useLatestRef from '@/hooks/useLatestRef';
+import React, { Fragment, useEffect, useMemo, useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Button, Drawer, Empty, Tooltip, message } from 'antd';
 import {
@@ -200,13 +201,11 @@ const CardSection: React.FC<{
 
 const UserDetailDrawer: React.FC<UserDetailDrawerProps> = ({ open, userId, onClose }) => {
   const { t } = useTranslation();
-  const tRef = useRef(t);
-  tRef.current = t;
+  const tRef = useLatestRef(t);
   const { clientData } = useClientData();
   const { convertToLocalizedTime } = useLocalizedTime();
   const { getUserDetail } = useUserApi();
-  const getUserDetailRef = useRef(getUserDetail);
-  getUserDetailRef.current = getUserDetail;
+  const getUserDetailRef = useLatestRef(getUserDetail);
 
   const [currentUserId, setCurrentUserId] = useState<string | undefined>(userId);
   const [userHistory, setUserHistory] = useState<string[]>([]);

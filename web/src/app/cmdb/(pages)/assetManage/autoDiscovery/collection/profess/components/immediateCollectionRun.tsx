@@ -1,5 +1,6 @@
 'use client';
 
+import useLatestRef from '@/hooks/useLatestRef';
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeftOutlined, CheckCircleFilled, CloseCircleFilled, LoadingOutlined, ReloadOutlined } from '@ant-design/icons';
 import { Button, Spin, Steps, message } from 'antd';
@@ -121,10 +122,8 @@ const ImmediateCollectionRunPage: React.FC = () => {
   const { t } = useTranslation();
   const router = useScreenAwareRouter();
   const collectApi = useCollectApi();
-  const collectApiRef = useRef(collectApi);
-  collectApiRef.current = collectApi;
-  const tRef = useRef(t);
-  tRef.current = t;
+  const collectApiRef = useLatestRef(collectApi);
+  const tRef = useLatestRef(t);
   const [loading, setLoading] = useState(true);
   const [task, setTask] = useState<ImmediateTaskView | null>(null);
   const [pluginName, setPluginName] = useState('');

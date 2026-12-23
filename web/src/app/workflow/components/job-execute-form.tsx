@@ -1,5 +1,6 @@
 'use client';
 
+import useLatestRef from '@/hooks/useLatestRef';
 import { ClearOutlined, CloseOutlined, CopyOutlined, LinkOutlined, PlusOutlined } from '@ant-design/icons';
 import { Alert, App, Button, Form, Input, InputNumber, Radio, Select, Tooltip } from 'antd';
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
@@ -329,12 +330,9 @@ export function JobExecuteForm({
   const { t } = useTranslation();
   const { message } = App.useApp();
   const { get } = useApiClient();
-  const getRef = useRef(get);
-  getRef.current = get;
-  const messageRef = useRef(message);
-  messageRef.current = message;
-  const tRef = useRef(t);
-  tRef.current = t;
+  const getRef = useLatestRef(get);
+  const messageRef = useLatestRef(message);
+  const tRef = useLatestRef(t);
   const [contentMode, setContentMode] = useState<ContentMode>(() => contentModeOf(value));
   const [templateOptions, setTemplateOptions] = useState<TemplateOption[]>([]);
   const [templateParams, setTemplateParams] = useState<TemplateParamDefinition[]>([]);

@@ -1,5 +1,6 @@
 'use client';
 
+import useLatestRef from '@/hooks/useLatestRef';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Button, Modal, message } from 'antd';
@@ -95,10 +96,8 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
   const { t } = useTranslation();
   const { clientData } = useClientData();
   const { getGroupDataRule, addGroupDataRule, updateGroupDataRule, getAppModules } = useRoleApi();
-  const getGroupDataRuleRef = useRef(getGroupDataRule);
-  getGroupDataRuleRef.current = getGroupDataRule;
-  const getAppModulesRef = useRef(getAppModules);
-  getAppModulesRef.current = getAppModules;
+  const getGroupDataRuleRef = useLatestRef(getGroupDataRule);
+  const getAppModulesRef = useLatestRef(getAppModules);
   const orgNodes = useMemo(() => flattenTreeSelectNodes(treeData), [treeData]);
   const orgs = useMemo(
     () => selectedGroups.map((id) => {

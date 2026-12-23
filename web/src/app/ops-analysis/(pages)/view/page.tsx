@@ -1,5 +1,6 @@
 'use client';
 
+import useLatestRef from '@/hooks/useLatestRef';
 import { confirmCentered } from '@/utils/confirmCentered';
 import './register-dashboard-pilot';
 import React, { useCallback, useEffect, useState, useRef } from 'react';
@@ -96,19 +97,14 @@ const ViewPage: React.FC = () => {
   const requestedCarouselId = requestedView.carouselId;
   const [panel, setPanel] = useState(requestedPanel);
   const [carouselId, setCarouselId] = useState<string | null>(requestedCarouselId);
-  const viewRef = useRef({ panel, carouselId });
-  viewRef.current = { panel, carouselId };
-  const searchParamsRef = useRef(searchParams);
-  searchParamsRef.current = searchParams;
-  const routerRef = useRef(router);
-  routerRef.current = router;
+  const viewRef = useLatestRef({ panel, carouselId });
+  const searchParamsRef = useLatestRef(searchParams);
+  const routerRef = useLatestRef(router);
   const unsavedRef = useRef<() => boolean>(() => false);
-  const tRef = useRef(t);
-  tRef.current = t;
+  const tRef = useLatestRef(t);
   const guardToken = useRef(0);
   const guardModal = useRef<{ destroy: () => void } | null>(null);
-  const pendingViewRef = useRef(requestedView);
-  pendingViewRef.current = requestedView;
+  const pendingViewRef = useLatestRef(requestedView);
   const selectedItemRef = useRef(selectedItem);
   const [canvasReloadToken, setCanvasReloadToken] = useState(0);
   selectedItemRef.current = selectedItem;

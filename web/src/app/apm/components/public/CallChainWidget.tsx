@@ -1,7 +1,8 @@
 'use client';
 
+import useLatestRef from '@/hooks/useLatestRef';
 import { tableColumn } from '@/components/custom-table/tableColumn';
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
 import Link from 'next/link';
 import { Button, Select, Segmented, Spin, Table, Tag } from 'antd';
@@ -29,22 +30,18 @@ const CallChainWidget = ({
   endedAt,
 }: CallChainWidgetProps) => {
   const { t } = useTranslation();
-  const tRef = useRef(t);
-  tRef.current = t;
+  const tRef = useLatestRef(t);
 
   const { convertToLocalizedTime } = useLocalizedTime();
   const { getService, getTraces } = useApmApi();
-  const apisRef = useRef({ getService, getTraces });
-  apisRef.current = { getService, getTraces };
+  const apisRef = useLatestRef({ getService, getTraces });
 
   const [service, setService] = useState<ApmService | null>(null);
   const [environment, setEnvironment] = useState<string>('');
-  const environmentRef = useRef(environment);
-  environmentRef.current = environment;
+  const environmentRef = useLatestRef(environment);
 
   const [statusFilter, setStatusFilter] = useState<TraceStatusFilter>('all');
-  const statusFilterRef = useRef(statusFilter);
-  statusFilterRef.current = statusFilter;
+  const statusFilterRef = useLatestRef(statusFilter);
 
   const [items, setItems] = useState<ApmTraceSummary[]>([]);
   const [tracesLoading, setTracesLoading] = useState(false);
@@ -55,8 +52,7 @@ const CallChainWidget = ({
     () => resolvePublicWidgetQueryWindow(startedAt, endedAt),
     [startedAt, endedAt],
   );
-  const queryWindowRef = useRef(queryWindow);
-  queryWindowRef.current = queryWindow;
+  const queryWindowRef = useLatestRef(queryWindow);
 
   useCurrentEffect(({ guard, isCurrent }) => {
     const id = String(serviceId || '').trim();

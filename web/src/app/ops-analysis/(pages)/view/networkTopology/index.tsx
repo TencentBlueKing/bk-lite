@@ -1,5 +1,6 @@
 'use client';
 
+import useLatestRef from '@/hooks/useLatestRef';
 import React, {
   forwardRef,
   useCallback,
@@ -175,8 +176,7 @@ const NetworkTopology = forwardRef<NetworkTopologyRef, NetworkTopologyProps>(
     const { t } = useTranslation();
     const canvasId = selectedNetworkTopology?.data_id;
     const playbackDetail = usePlaybackInitialDetail();
-    const playbackDetailRef = useRef(playbackDetail);
-    playbackDetailRef.current = playbackDetail;
+    const playbackDetailRef = useLatestRef(playbackDetail);
     const seededNetworkConfig = playbackMode && canvasId != null
       ? readPlaybackNetworkViewSets(playbackDetail, canvasId)
       : undefined;
@@ -531,8 +531,7 @@ const NetworkTopology = forwardRef<NetworkTopologyRef, NetworkTopologyProps>(
 
     const runtimeNodeMap = useMemo(() => indexRuntimeNodes(runtimeNodes), [runtimeNodes]);
 
-    const configRef = useRef(config);
-    configRef.current = config;
+    const configRef = useLatestRef(config);
 
     const { effectiveRefreshInterval, handleFrequencyChange } =
       useCanvasPeriodicRefresh({

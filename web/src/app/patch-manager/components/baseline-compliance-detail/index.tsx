@@ -1,5 +1,6 @@
 'use client';
 
+import useLatestRef from '@/hooks/useLatestRef';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
@@ -109,10 +110,8 @@ export default function BaselineComplianceDetail({
   const { t } = useTranslation();
   const { convertToLocalizedTime } = useLocalizedTime();
   const api = usePatchManagerApi();
-  const apiRef = useRef(api);
-  apiRef.current = api;
-  const onRefreshRef = useRef(onRefresh);
-  onRefreshRef.current = onRefresh;
+  const apiRef = useLatestRef(api);
+  const onRefreshRef = useLatestRef(onRefresh);
   const [perspective, setPerspective] = useState<BaselineCompliancePerspective>('host');
   const [objectsData, setObjectsData] = useState<BaselineComplianceObjectsResponse | null>(null);
   const [detailsData, setDetailsData] = useState<BaselineComplianceDetailsResponse | null>(null);

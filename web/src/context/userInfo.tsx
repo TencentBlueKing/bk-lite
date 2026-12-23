@@ -1,3 +1,4 @@
+import useLatestRef from '@/hooks/useLatestRef';
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import useApiClient from '@/utils/request';
 import { Group, UserInfoContextType } from '@/types/index'
@@ -54,8 +55,7 @@ export const UserInfoProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const pathname = usePathname();
   const { data: session, status } = useSession();
   const { isCheckingAuth, token } = useAuth();
-  const pathnameRef = useRef(pathname);
-  pathnameRef.current = pathname;
+  const pathnameRef = useLatestRef(pathname);
   const sessionUser = session?.user as any;
   const sessionUserIdentity = status === 'authenticated' && sessionUser?.id
     ? String(sessionUser.id)
@@ -84,8 +84,7 @@ export const UserInfoProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const scopeKeyRef = useRef(STABLE_SCOPE_KEY);
   const pendingScopeKeyRef = useRef<string | null>(null);
   const pathRef = useRef(pathname);
-  const activeSessionIdentityRef = useRef(sessionUserIdentity);
-  activeSessionIdentityRef.current = sessionUserIdentity;
+  const activeSessionIdentityRef = useLatestRef(sessionUserIdentity);
 
   const fetchLoginInfo = useCallback(async (expectedSessionIdentity: string) => {
     const requestVersion = ++requestVersionRef.current;

@@ -1,3 +1,4 @@
+import useLatestRef from '@/hooks/useLatestRef';
 import React, {
   useState,
   useEffect,
@@ -312,10 +313,8 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
     [config?.dataSourceParams],
   );
   const savedPageKey = `${savedPagePair.page ?? ""}:${savedPagePair.page_size ?? ""}`;
-  const savedPagePairRef = useRef(savedPagePair);
-  savedPagePairRef.current = savedPagePair;
-  const sourceParamsRef = useRef(dataSource?.params);
-  sourceParamsRef.current = dataSource?.params;
+  const savedPagePairRef = useLatestRef(savedPagePair);
+  const sourceParamsRef = useLatestRef(dataSource?.params);
   useEffect(() => {
     const pair = savedPagePairRef.current;
     const sourceParams = sourceParamsRef.current;
@@ -333,8 +332,7 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
     dashboardViewAuth?.isScenePermissionDenied(widgetId),
   );
   const runtimeScheduler = useDashboardRuntimeScheduler();
-  const runtimeSchedulerRef = useRef(runtimeScheduler);
-  runtimeSchedulerRef.current = runtimeScheduler;
+  const runtimeSchedulerRef = useLatestRef(runtimeScheduler);
   const ownedConsumerIdsRef = useRef<string[]>([]);
   const localAbortControllersRef = useRef<Set<AbortController>>(new Set());
   const seenDashboardIdRef = useRef(dashboardId);
@@ -348,8 +346,7 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
     config?.sceneWidgetType || chartType,
   );
   const appliedSupplyVersionRef = useRef(0);
-  const sampleTicketRef = useRef(sampleTicket);
-  sampleTicketRef.current = sampleTicket;
+  const sampleTicketRef = useLatestRef(sampleTicket);
   const rawDataTicketRef = useRef<InteractionSampleTicket | undefined>(undefined);
   useEffect(() => {
     if (!suppliedRawDataVersion || suppliedRawDataVersion === appliedSupplyVersionRef.current) {
@@ -501,8 +498,7 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
   const mountedRef = useRef(true);
   const lifecycleRef = useRef(0);
   const physicalConsumerSequenceRef = useRef(0);
-  const runtimeActiveRef = useRef(runtimeActive);
-  runtimeActiveRef.current = runtimeActive;
+  const runtimeActiveRef = useLatestRef(runtimeActive);
   const rawDataRef = useRef<unknown>(null);
   rawDataRef.current = rawData;
   const tableQueryKey = useMemo(

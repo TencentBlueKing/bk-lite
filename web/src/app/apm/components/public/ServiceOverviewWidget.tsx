@@ -1,7 +1,8 @@
 'use client';
 
+import useLatestRef from '@/hooks/useLatestRef';
 import { recordColumn } from '@/components/custom-table/tableColumn';
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Button, Select, Spin, Table, Tag } from 'antd';
 import { ExportOutlined } from '@ant-design/icons';
@@ -33,17 +34,14 @@ const ServiceOverviewWidget = ({
   endedAt,
 }: ServiceOverviewWidgetProps) => {
   const { t } = useTranslation();
-  const tRef = useRef(t);
-  tRef.current = t;
+  const tRef = useLatestRef(t);
 
   const { getService, getServiceRed } = useApmApi();
-  const apisRef = useRef({ getService, getServiceRed });
-  apisRef.current = { getService, getServiceRed };
+  const apisRef = useLatestRef({ getService, getServiceRed });
 
   const [service, setService] = useState<ApmService | null>(null);
   const [environment, setEnvironment] = useState<string>('');
-  const environmentRef = useRef(environment);
-  environmentRef.current = environment;
+  const environmentRef = useLatestRef(environment);
 
   const [red, setRed] = useState<ApmServiceRed | null>(null);
   const [redLoading, setRedLoading] = useState(false);
@@ -54,8 +52,7 @@ const ServiceOverviewWidget = ({
     () => resolvePublicWidgetQueryWindow(startedAt, endedAt),
     [startedAt, endedAt],
   );
-  const queryWindowRef = useRef(queryWindow);
-  queryWindowRef.current = queryWindow;
+  const queryWindowRef = useLatestRef(queryWindow);
 
   useCurrentEffect(({ guard, isCurrent }) => {
     const id = String(serviceId || '').trim();

@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef } from 'react';
+import useLatestRef from '@/hooks/useLatestRef';
+import React, { useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 
 import ComponentParamSwitchControl from '@/app/ops-analysis/components/componentParamSwitchControl';
@@ -94,10 +95,8 @@ const ComposedSlotSwitch: React.FC<{
     request: { enabled: enabled && Boolean(param), reloadKey },
   });
   const paramsKey = JSON.stringify(gate === 'ready' ? runtime.params : {});
-  const paramsRef = useRef(runtime.params);
-  paramsRef.current = runtime.params;
-  const onReportRef = useRef(onReport);
-  onReportRef.current = onReport;
+  const paramsRef = useLatestRef(runtime.params);
+  const onReportRef = useLatestRef(onReport);
 
   useEffect(() => {
     if (!param) {

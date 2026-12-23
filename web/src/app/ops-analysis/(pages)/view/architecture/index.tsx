@@ -1,5 +1,6 @@
 'use client';
 
+import useLatestRef from '@/hooks/useLatestRef';
 import {
   useState,
   useEffect,
@@ -175,8 +176,7 @@ const Architecture = forwardRef<ArchitectureRef, ArchitectureProps>(
     const [savedRefreshInterval, setSavedRefreshInterval] = useState(0);
     const [modelOptions, setModelOptions] = useState<ModelOption[]>([]);
     const sceneApiRef = useRef<IsoflowSceneApi | null>(null);
-    const searchResourcesRef = useRef(searchArchitectureResources);
-    searchResourcesRef.current = searchArchitectureResources;
+    const searchResourcesRef = useLatestRef(searchArchitectureResources);
     const searchAbortRef = useRef<AbortController | null>(null);
     useEffect(() => () => {
       searchAbortRef.current?.abort();
@@ -230,8 +230,7 @@ const Architecture = forwardRef<ArchitectureRef, ArchitectureProps>(
     }, []);
 
     const playbackDetail = usePlaybackInitialDetail();
-    const playbackDetailRef = useRef(playbackDetail);
-    playbackDetailRef.current = playbackDetail;
+    const playbackDetailRef = useLatestRef(playbackDetail);
     const seededIsoflowMarkRef = useRef('');
     useLayoutEffect(() => {
       if (!playbackMode || !selectedArchitecture?.data_id) {

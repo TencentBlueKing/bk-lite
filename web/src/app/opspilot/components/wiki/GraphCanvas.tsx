@@ -1,5 +1,6 @@
 "use client";
 
+import useLatestRef from '@/hooks/useLatestRef';
 import React, {
   forwardRef,
   useCallback,
@@ -60,10 +61,8 @@ const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
     const containerRef = useRef<HTMLDivElement | null>(null);
     const graphRef = useRef<Graph | null>(null);
     // 用 ref 持有最新的尺寸/间距,供「创建图」时读取,而不把它们放进创建 effect 的依赖(否则改滑块会整图重建+重排)
-    const nodeScaleRef = useRef(nodeScale);
-    nodeScaleRef.current = nodeScale;
-    const linkDistanceRef = useRef(linkDistance);
-    linkDistanceRef.current = linkDistance;
+    const nodeScaleRef = useLatestRef(nodeScale);
+    const linkDistanceRef = useLatestRef(linkDistance);
 
     // 连接度(决定节点大小层级),仅随 edges 变化
     const degree = useMemo(() => {

@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useMemo, useRef, useState } from 'react';
+import useLatestRef from '@/hooks/useLatestRef';
+import React, { useMemo, useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Button, Descriptions, message as antdMessage, Segmented, Select, Table, Tag } from 'antd';
 import { CopyOutlined } from '@ant-design/icons';
@@ -231,13 +232,11 @@ const QueryClueBlock = ({
 
 const AlertRawLogWidget = ({ logAlertId }: AlertRawLogWidgetProps) => {
   const { t } = useTranslation();
-  const tRef = useRef(t);
-  tRef.current = t;
+  const tRef = useLatestRef(t);
 
   const { convertToLocalizedTime } = useLocalizedTime();
   const { getAlertSnapshots } = useLogEventApi();
-  const getAlertSnapshotsRef = useRef(getAlertSnapshots);
-  getAlertSnapshotsRef.current = getAlertSnapshots;
+  const getAlertSnapshotsRef = useLatestRef(getAlertSnapshots);
 
   const [payload, setPayload] = useState<AlertSnapshotsPayload | null>(null);
   const widget = usePublicWidgetState(t, 'log.event.publicWidgetNotFound');
