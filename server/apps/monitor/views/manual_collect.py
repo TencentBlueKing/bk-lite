@@ -14,7 +14,8 @@ from apps.monitor.operation_log import log_monitor
 from apps.monitor.services.flow_access_guide import FlowAccessGuideService
 from apps.monitor.services.flow_onboarding import FlowOnboardingService
 from apps.monitor.services.manual_collect import ManualCollectService
-from apps.monitor.views.monitor_instance import _build_actor_context, _ensure_operate_instances, _ensure_target_organizations
+from apps.monitor.utils.actor_context import build_actor_context as _build_actor_context
+from apps.monitor.views.monitor_instance import _ensure_operate_instances, _ensure_target_organizations
 from apps.rpc.node_mgmt import NodeMgmt
 
 FLOW_ASSET_REQUIRED_FIELDS = {"monitor_object_id", "protocol", "cloud_region_id", "ip", "name"}

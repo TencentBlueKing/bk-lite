@@ -27,9 +27,9 @@ def _build_actor_context_optional(request):
     if not apps.is_installed("apps.monitor"):
         return None
     try:
-        from apps.monitor.views.node_mgmt import _build_actor_context
+        from apps.monitor.utils.actor_context import build_actor_context
 
-        return _build_actor_context(request)
+        return build_actor_context(request)
     except Exception:
         logger.exception("event=collect_config_stale_count_failed failed_stage=actor_context error_type=count_error")
         return None

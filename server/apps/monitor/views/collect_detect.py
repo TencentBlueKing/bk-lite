@@ -10,7 +10,7 @@ from apps.monitor.models import CollectDetectTask, MonitorPlugin
 from apps.monitor.services.collect_detect import CollectDetectService
 from apps.monitor.services.collect_detect_throttle import CollectDetectOrgThrottle
 from apps.monitor.services.node_mgmt import InstanceConfigService
-from apps.monitor.views.node_mgmt import _build_actor_context
+from apps.monitor.utils.actor_context import build_actor_context as _build_actor_context
 from apps.system_mgmt.utils.operation_log_utils import log_operation
 
 

@@ -10,7 +10,8 @@ from apps.monitor.operation_log import log_monitor, log_saved
 from apps.monitor.serializers.monitor_object import MonitorObjectOrganizationRuleSerializer
 from apps.monitor.services.node_mgmt import InstanceConfigService
 from apps.monitor.services.organization_rule import OrganizationRule
-from apps.monitor.views.monitor_instance import _build_actor_context, _ensure_operate_instances, _ensure_target_organizations
+from apps.monitor.utils.actor_context import build_actor_context as _build_actor_context
+from apps.monitor.views.monitor_instance import _ensure_operate_instances, _ensure_target_organizations
 from config.drf.pagination import CustomPageNumberPagination
 
 

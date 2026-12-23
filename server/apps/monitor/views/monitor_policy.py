@@ -13,10 +13,8 @@ from apps.core.decorators.api_permission import HasPermission
 from apps.core.exceptions.base_app_exception import BaseAppException, ForbiddenException, UnauthorizedException, ValidationAppException
 from apps.core.operation_log import OperationAction
 from apps.core.utils.current_team_scope import resolve_current_team_data_scope, scope_permission_queryset, validate_assignable_organizations
-from apps.core.utils.module_scope import client_id_from_request
 from apps.core.utils.permission_utils import get_permission_rules
 from apps.core.utils.team_utils import get_current_team
-from apps.core.utils.user_group import normalize_user_group_ids
 from apps.core.utils.web_utils import WebUtils
 from apps.monitor.constants.alert_policy import AlertConstants
 from apps.monitor.constants.database import DatabaseConstants
@@ -34,26 +32,11 @@ from apps.monitor.services.policy import PolicyService
 from apps.monitor.services.policy_baseline import PolicyBaselineService
 from apps.monitor.services.policy_bulk import build_bulk_policy_payloads, normalize_stored_metric_unit
 from apps.monitor.services.policy_dry_run import PolicyDryRunService
-from apps.monitor.services.policy_preview import PolicyPreviewService
 from apps.monitor.services.policy_methods import source_has_dispatch_targets
+from apps.monitor.services.policy_preview import PolicyPreviewService
+from apps.monitor.utils.actor_context import build_actor_context as _build_actor_context
 from apps.monitor.utils.pagination import parse_page_params
 from config.drf.pagination import CustomPageNumberPagination
-
-
-def _build_actor_context(request):
-    scope = resolve_current_team_data_scope(request)
-
-    return {
-        "username": scope.username,
-        "domain": scope.domain,
-        "current_team": scope.current_team,
-        "app": client_id_from_request(request),
-        "include_children": scope.include_children,
-        "is_superuser": scope.is_superuser,
-        "group_list": normalize_user_group_ids(getattr(request.user, "group_list", [])),
-        "data_scope": scope,
-        "request": request,
-    }
 
 
 def _operate_only_permission(permission):

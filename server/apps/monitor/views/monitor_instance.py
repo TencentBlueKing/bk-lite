@@ -13,9 +13,7 @@ from apps.core.utils.current_team_scope import (
     scope_permission_queryset,
     validate_assignable_organizations,
 )
-from apps.core.utils.module_scope import client_id_from_request
 from apps.core.utils.permission_utils import get_permission_rules
-from apps.core.utils.user_group import normalize_user_group_ids
 from apps.core.utils.web_utils import WebUtils
 from apps.monitor.constants.permission import PermissionConstants
 from apps.monitor.models import MonitorInstance, MonitorInstanceOrganization, MonitorObject
@@ -31,6 +29,7 @@ from apps.monitor.services.monitor_object import MonitorObjectService
 from apps.monitor.services.monitor_plugin_unbind import MonitorPluginUnbindService
 from apps.monitor.services.node_mgmt import InstanceConfigService
 from apps.monitor.services.user_query_slots import with_user_query_slot
+from apps.monitor.utils.actor_context import build_actor_context as _build_actor_context
 from apps.monitor.utils.dimension import normalize_instance_identity, parse_instance_id
 from apps.monitor.utils.pagination import parse_page_params
 
@@ -107,22 +106,6 @@ def _candidate_instance_ids(raw_instance_id):
             seen.add(key)
             keys.append(key)
     return keys
-
-
-def _build_actor_context(request):
-    scope = resolve_current_team_data_scope(request)
-
-    return {
-        "username": scope.username,
-        "domain": scope.domain,
-        "current_team": scope.current_team,
-        "app": client_id_from_request(request),
-        "include_children": scope.include_children,
-        "is_superuser": scope.is_superuser,
-        "group_list": normalize_user_group_ids(getattr(request.user, "group_list", [])),
-        "data_scope": scope,
-        "request": request,
-    }
 
 
 def _normalize_id_list(values):

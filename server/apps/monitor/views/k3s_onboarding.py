@@ -10,7 +10,8 @@ from apps.core.utils.open_base import OpenAPIViewSet
 from apps.core.utils.web_utils import WebUtils
 from apps.monitor.operation_log import log_monitor
 from apps.monitor.services.k3s_onboarding import K3SOnboardingService
-from apps.monitor.views.monitor_instance import _build_actor_context, _ensure_operate_instances, _ensure_target_organizations
+from apps.monitor.utils.actor_context import build_actor_context as _build_actor_context
+from apps.monitor.views.monitor_instance import _ensure_operate_instances, _ensure_target_organizations
 
 
 def _payload(data, *, required, optional=()):
