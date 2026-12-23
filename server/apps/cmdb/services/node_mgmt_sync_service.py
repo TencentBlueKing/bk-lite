@@ -40,7 +40,6 @@ from apps.cmdb.services.node_mgmt_sync_raw import (
     RAW_DEFAULT_TEXT_LIMIT,
     RAW_TEXT_LIMITS,
     sanitize_node_mgmt_raw_data_item,
-    sanitize_node_mgmt_raw_text,
 )
 from apps.core.logger import cmdb_logger as logger
 from apps.core.utils.projection import pick_attrs
@@ -208,10 +207,6 @@ class NodeMgmtSyncService:
     @classmethod
     def _sanitize_raw_data_item(cls, item: dict[str, Any]) -> dict[str, Any]:
         return sanitize_node_mgmt_raw_data_item(item)
-
-    @staticmethod
-    def _sanitize_raw_text(value: str, *, limit: int) -> str:
-        return sanitize_node_mgmt_raw_text(value, limit=limit)
 
     @classmethod
     def _normalize_display_message(cls, summary: dict[str, Any] | None) -> dict[str, Any]:
@@ -2279,28 +2274,28 @@ class NodeMgmtSyncService:
 
     @classmethod
     def _display_payload_from_sync_run(cls, run: NodeMgmtSyncRun, source: str) -> dict[str, Any]:
-        message = cls._normalize_display_message(run.summary_json or {})
-        detail = cls._normalize_display_detail(run.detail_json or {})
+        serialized_run = cls.serialize_run(run)
         return {
             "display_source": source,
             "display_schema": "host_collect_v2" if run.snapshot_schema_version == 2 else "host_collect",
-            "message": message,
-            "summary": message,
-            "detail": detail,
-            "run": cls.serialize_run(run),
+            "message": serialized_run["message"],
+            "summary": serialized_run["summary"],
+            "detail": serialized_run["detail"],
+            "run": serialized_run,
         }
 
     @classmethod
     def _build_empty_display_payload(cls, source: str | None = None) -> dict[str, Any]:
         task = cls.get_task()
+        serialized_run = cls.serialize_run(None)
         return {
             "task": cls.serialize_task(task),
             "display_source": source or cls.DISPLAY_SOURCE_NONE,
             "display_schema": "host_collect",
-            "message": cls._empty_display_message(),
-            "summary": cls._empty_display_message(),
-            "detail": cls._empty_display_detail(),
-            "run": cls.serialize_run(None),
+            "message": serialized_run["message"],
+            "summary": serialized_run["summary"],
+            "detail": serialized_run["detail"],
+            "run": serialized_run,
         }
 
     @classmethod
