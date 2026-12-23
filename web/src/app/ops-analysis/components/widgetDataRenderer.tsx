@@ -38,17 +38,15 @@ import {
 import {
   findComponentSwitchParams,
   readSourceSwitchParam,
-  reconcileComponentSwitchSelection,
-  resolveComponentSwitchRequestGate,
-  resolveComponentSwitchRuntime,
-  sameParamValue,
+  mergeSavedDataSourceParams,
+  readSavedSwitchValue,
   supportsComponentSwitch,
 } from "@/app/ops-analysis/utils/componentParamSwitch";
 import ComposedSlotSwitch, {
   type ComposedSlotSwitchReport,
 } from "@/app/ops-analysis/components/composedSlotSwitch";
 import { isMultipleSelectInputConfig } from "@/app/ops-analysis/utils/stringParamMultipleMigrate";
-import { useParamInputOptions } from "@/app/ops-analysis/hooks/useParamInputOptions";
+import { useComponentSwitchSelection } from "@/app/ops-analysis/hooks/useComponentSwitchSelection";
 import { fetchCompareData, validateSingleOrGaugeData } from "@/app/ops-analysis/utils/compareQuery";
 import { requiredParamsMessage } from "@/app/ops-analysis/utils/requiredParams";
 import { useDataSourceApi, withRuntimeSourceDataErrorSuppression } from "@/app/ops-analysis/api/dataSource";
@@ -84,7 +82,7 @@ import { getScreenWidgetScale } from "@/app/ops-analysis/components/widgets/shar
 import ScreenWidgetThemeProvider from "@/app/ops-analysis/components/screenWidgetThemeProvider";
 import { getDateRangeTimezone } from "@/app/ops-analysis/utils/dateRange";
 import { useDataVariableRuntime } from "@/app/ops-analysis/context/dataVariableRuntime";
-import { collectVariableIds, columnBlockReasonKey, substituteDataVariableUpstream } from "@/app/ops-analysis/utils/dataVariable";
+import { collectVariableIds, columnBlockReasonKey } from "@/app/ops-analysis/utils/dataVariable";
 import {
   areTableQueryParamsEquivalent,
   readExplicitPagePair,
@@ -108,14 +106,6 @@ import {
   validateTopologyMapWidgetData,
 } from "@/app/ops-analysis/utils/topologyMapWidgetContract";
 import { isSelfFetchSceneWidget } from "@/app/ops-analysis/types/sceneWidgetCapability";
-import {
-  dynamicQueryParamsOf,
-  resolveOptionsQueryParams,
-} from "@/app/ops-analysis/utils/optionsQueryParamRefs";
-import {
-  preferComponentSwitchLiveValue,
-  readComponentOptionsQueryUpstream,
-} from "@/app/ops-analysis/utils/optionsQueryCandidates";
 import { localizeOptionLoadError } from "@/app/ops-analysis/utils/paramInputOptionsLoader";
 
 const validateTopNData = (
@@ -375,18 +365,10 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
     if (loading || tableLoading) return;
     onRawData?.(rawData, rawDataTicketRef.current);
   }, [isSceneWidget, onRawData, rawData, loading, tableLoading]);
-  const effectiveComponentParams = useMemo(() => {
-    const overrides = config?.dataSourceParams || [];
-    if (!dataSource?.params?.length) return overrides;
-    return dataSource.params.map((param) => {
-      const override = overrides.find((item) => item.name === param.name);
-      if (!override) return param;
-      return {
-        ...param,
-        ...override,
-      };
-    });
-  }, [config?.dataSourceParams, dataSource?.params]);
+  const effectiveComponentParams = useMemo(
+    () => mergeSavedDataSourceParams(dataSource?.params, config?.dataSourceParams),
+    [config?.dataSourceParams, dataSource?.params],
+  );
   const componentSwitchParam = useMemo(
     () => supportsComponentSwitch(chartType) ? findComponentSwitchParams(effectiveComponentParams)[0] : undefined,
     [chartType, effectiveComponentParams],
@@ -443,30 +425,10 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
   const rawSavedComponentSwitchValue = componentSwitchParam
     ? config?.params?.[componentSwitchParam.name] ?? componentSwitchParam.value
     : undefined;
-  const savedComponentSwitchValue = useMemo(() => {
-    if (!componentSwitchParam) return undefined;
-    if (switchMultiple) {
-      if (Array.isArray(rawSavedComponentSwitchValue)) {
-        const items = rawSavedComponentSwitchValue.filter(
-          (item): item is string | number => typeof item === "string" || typeof item === "number",
-        );
-        return items.length > 0 && items.length === rawSavedComponentSwitchValue.length
-          ? items
-          : undefined;
-      }
-      if (
-        typeof rawSavedComponentSwitchValue === "string"
-        || typeof rawSavedComponentSwitchValue === "number"
-      ) {
-        return [rawSavedComponentSwitchValue];
-      }
-      return undefined;
-    }
-    return typeof rawSavedComponentSwitchValue === "string"
-      || typeof rawSavedComponentSwitchValue === "number"
-      ? rawSavedComponentSwitchValue
-      : undefined;
-  }, [componentSwitchParam, rawSavedComponentSwitchValue, switchMultiple]);
+  const savedComponentSwitchValue = useMemo(
+    () => componentSwitchParam ? readSavedSwitchValue(rawSavedComponentSwitchValue, switchMultiple) : undefined,
+    [componentSwitchParam, rawSavedComponentSwitchValue, switchMultiple],
+  );
   const runtimeParamScopeKey = useMemo(
     () =>
       JSON.stringify({
@@ -484,108 +446,31 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
       savedComponentSwitchValue,
     ],
   );
-  const [runtimeParamState, setRuntimeParamState] = useState<{
-    scopeKey: string;
-    value?: string | number | Array<string | number>;
-  }>(() => ({
+  const {
+    optionState,
+    value: runtimeParamValue,
+    onChange: handleRuntimeParamChange,
+    runtime: { params: runtimeParams },
+    gate: componentSwitchRequestGate,
+  } = useComponentSwitchSelection({
+    mode: "widget",
+    chartType,
+    param: componentSwitchParam,
+    componentParams: effectiveComponentParams,
+    multiple: switchMultiple,
     scopeKey: runtimeParamScopeKey,
-    value: savedComponentSwitchValue,
-  }));
-  const runtimeParamValue =
-    runtimeParamState.scopeKey === runtimeParamScopeKey
-      ? runtimeParamState.value
-      : savedComponentSwitchValue;
-  const componentSwitchQuery = useMemo(() => {
-    return resolveOptionsQueryParams(dynamicQueryParamsOf(componentSwitchParam?.inputConfig), (ref) => (
-      preferComponentSwitchLiveValue(
-        ref,
-        substituteDataVariableUpstream(readComponentOptionsQueryUpstream({
-          ref,
-          componentParams: effectiveComponentParams,
-          definitions: filterDefinitions || [],
-          filterBindings: config?.filterBindings,
-          readFilterValue: (id) => (
-            unifiedFilterValues && Object.prototype.hasOwnProperty.call(unifiedFilterValues, id)
-              ? unifiedFilterValues[id]
-              : undefined
-          ),
-        }), variableRuntime?.columns),
-        componentSwitchParam
-          ? { name: componentSwitchParam.name, value: runtimeParamValue }
-          : undefined,
-      )
-    ));
-  }, [
-    componentSwitchParam,
-    config?.filterBindings,
-    effectiveComponentParams,
+    saved: savedComponentSwitchValue,
+    filterBindings: config?.filterBindings,
     filterDefinitions,
-    runtimeParamValue,
     unifiedFilterValues,
-    variableRuntime?.columns,
-  ]);
-  const optionState = useParamInputOptions(
-    componentSwitchParam?.inputConfig,
-    componentSwitchOptionsLoaderOptions,
-    {
+    variableColumns: variableRuntime?.columns,
+    loaderOptions: componentSwitchOptionsLoaderOptions,
+    request: {
       enabled: runtimeActive,
       reloadKey: String(dashboardId ?? ""),
       getSourceDataByApiId: scheduledOptionsSourceData,
-      resolvedQueryParams: componentSwitchQuery.params,
-      optionsBlocked: componentSwitchQuery.blocked,
-      optionsBlockReason: componentSwitchQuery.blockReason,
     },
-  );
-
-  useEffect(() => {
-    setRuntimeParamState((previous) =>
-      previous.scopeKey === runtimeParamScopeKey
-        ? previous
-        : {
-          scopeKey: runtimeParamScopeKey,
-          value: savedComponentSwitchValue,
-        },
-    );
-  }, [runtimeParamScopeKey, savedComponentSwitchValue]);
-
-  useEffect(() => {
-    if (
-      optionState.status !== "success"
-      && optionState.status !== "blocked"
-      && optionState.status !== "error"
-    ) return;
-    setRuntimeParamState((previous) => {
-      if (previous.scopeKey !== runtimeParamScopeKey) {
-        return {
-          scopeKey: runtimeParamScopeKey,
-          value: savedComponentSwitchValue,
-        };
-      }
-      if (optionState.status === "error") {
-        return previous;
-      }
-      const reconciled = optionState.status === "blocked"
-        ? null
-        : reconcileComponentSwitchSelection(previous.value, optionState.options, switchMultiple);
-      const nextValue = reconciled == null ? undefined : reconciled;
-      return sameParamValue(nextValue, previous.value)
-        ? previous
-        : { ...previous, value: nextValue as typeof previous.value };
-    });
-  }, [
-    optionState.options,
-    optionState.status,
-    runtimeParamScopeKey,
-    savedComponentSwitchValue,
-    switchMultiple,
-  ]);
-
-  const handleRuntimeParamChange = useCallback(
-    (value: string | number | Array<string | number>) => {
-      setRuntimeParamState({ scopeKey: runtimeParamScopeKey, value });
-    },
-    [runtimeParamScopeKey],
-  );
+  });
   const componentSwitchControl = optionState.status === "success" ? (
     <ComponentParamSwitchControl
       inputConfig={componentSwitchParam?.inputConfig}
@@ -713,32 +598,6 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
 
     return dataSource?.namespaces?.[0];
   }, [builtinNamespaceId, dataSource?.namespaces]);
-  const runtimeParams = useMemo(
-    () => optionState.status === "success"
-      ? resolveComponentSwitchRuntime(
-        chartType,
-        componentSwitchParam,
-        optionState.options,
-        runtimeParamValue,
-      ).params
-      : {},
-    [
-      chartType,
-      componentSwitchParam,
-      optionState.status,
-      optionState.options,
-      runtimeParamValue,
-    ],
-  );
-  const componentSwitchRequestGate = useMemo(
-    () =>
-      resolveComponentSwitchRequestGate({
-        hasComponentSwitchParam: Boolean(componentSwitchParam),
-        optionStatus: optionState.status,
-        runtimeParams,
-      }),
-    [componentSwitchParam, optionState.status, runtimeParams],
-  );
   const switchOptionsLoadError =
     optionState.status === "error" ? optionState.errorMessage : undefined;
   const isEmptyComponentSwitch =
