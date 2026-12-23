@@ -1,4 +1,4 @@
-import { dashboardMetrics, display, formulaMetric, higherIsBetter, metricGuide, rateMetric } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, higherIsBetter, metricGuide, vividPalette, rateMetric } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 import {
   POSTGRES_FLUSH_LAG_QUERY,
@@ -15,16 +15,7 @@ function databaseRate(...args: Parameters<typeof rateMetric>) {
   return { ...metric, query: `sum without (db) (${metric.query})` };
 }
 
-/** PostgreSQL 监控高对比鲜活科技色板 */
-export const PG_PALETTE = {
-  emerald: '#10B981',   // 事务提交速率、缓存命中率
-  blue: '#2563EB',      // 活跃连接数、查询返回行、检查点写入
-  cyan: '#06B6D4',      // 查询提取行、缓冲区分配
-  indigo: '#6366F1',    // 检查点定时、后台清理
-  amber: '#F59E0B',     // 临时文件、并发冲突
-  orange: '#F97316',    // 磁盘读取、后端写入、行更新
-  rose: '#EF4444'       // 事务回滚、死锁、行删除
-} as const;
+export const PG_PALETTE = { ...vividPalette } as const;
 
 const { metrics, field, series, card, chart } = dashboardMetrics([
   formulaMetric('postgresql_numbackends', '活跃连接数',

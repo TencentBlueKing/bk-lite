@@ -6,109 +6,99 @@ import {
   instanceMax,
   instanceSum,
   lowerIsBetter,
-  metricGuide
+  metricGuide,
+  vividPalette
 } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
-/** Oracle 监控高对比鲜活科技色板 */
-const ORACLE_PALETTE = {
-  emerald: '#10B981',   // 正常状态、提交速率
-  blue: '#2563EB',      // 运行时长、会话数、SQL执行、SGA使用
-  cyan: '#06B6D4',      // PGA使用、网络等待
-  indigo: '#6366F1',    // 进程数、SQL解析、应用等待
-  amber: '#F59E0B',     // 资源限制使用率、System I/O 等待
-  orange: '#F97316',    // User I/O 等待
-  rose: '#EF4444'       // 异常状态、表空间使用率、回滚、并发等待
-} as const;
-
 const ORACLE_UP_ENUM = {
-  1: { label: '正常', color: ORACLE_PALETTE.emerald },
-  0: { label: '异常', color: ORACLE_PALETTE.rose }
+  1: { label: '正常', color: vividPalette.emerald },
+  0: { label: '异常', color: vividPalette.rose }
 };
 
 const { metrics, field, series, card, chart } = dashboardMetrics([
   instanceMax('oracledb_up', '数据库状态',
-    display('none', ORACLE_PALETTE.emerald, 'Oracle 实例可达性：1 正常、0 异常。'),
+    display('none', vividPalette.emerald, 'Oracle 实例可达性：1 正常、0 异常。'),
     'oracledb_up_gauge'
   ),
   instanceMax('oracledb_uptime', '实例运行时长',
-    display('s', ORACLE_PALETTE.blue, 'Oracle 实例已运行时长。'),
+    display('s', vividPalette.blue, 'Oracle 实例已运行时长。'),
     'oracledb_uptime_seconds_gauge'
   ),
   instanceSum('oracledb_sessions', '会话数',
-    display('counts', ORACLE_PALETTE.blue, '当前打开会话总数（按 status/type 汇总）。'),
+    display('counts', vividPalette.blue, '当前打开会话总数（按 status/type 汇总）。'),
     'oracledb_sessions_value_gauge'
   ),
   instanceMax('oracledb_processes', '进程数',
-    display('counts', ORACLE_PALETTE.indigo, '当前活跃数据库进程数。'),
+    display('counts', vividPalette.indigo, '当前活跃数据库进程数。'),
     'oracledb_process_count_gauge'
   ),
   formulaMetric('oracledb_resource_util_max', '资源使用率峰值',
-    display('percent', ORACLE_PALETTE.amber, '各资源限制使用率的最大值（sessions/processes/memory 等）。'),
+    display('percent', vividPalette.amber, '各资源限制使用率的最大值（sessions/processes/memory 等）。'),
     'max by (instance_id) (clamp_min(oracledb_resource_current_utilization_gauge{__$labels__} / clamp_min(oracledb_resource_limit_value_gauge{__$labels__}, 1) * 100, 0))'
   ),
   instanceMax('oracledb_tablespace_used_max', '最忙表空间使用率',
-    display('percent', ORACLE_PALETTE.rose, '所有表空间中使用率最高的值。'),
+    display('percent', vividPalette.rose, '所有表空间中使用率最高的值。'),
     'oracledb_tablespace_used_percent_gauge'
   ),
   instanceCountRate('oracledb_execute_rate', 'SQL 执行速率', {
     source: 'oracledb_activity_execute_count_gauge',
     description: 'SQL 执行速率，反映库负载。',
-    color: ORACLE_PALETTE.blue
+    color: vividPalette.blue
   }),
   instanceCountRate('oracledb_parse_rate', 'SQL 解析速率', {
     source: 'oracledb_activity_parse_count_total_gauge',
     description: 'SQL 解析速率，升高可能意味着硬解析偏多。',
-    color: ORACLE_PALETTE.indigo
+    color: vividPalette.indigo
   }),
   instanceCountRate('oracledb_commit_rate', '提交速率', {
     source: 'oracledb_activity_user_commits_gauge',
     description: '用户事务提交速率。',
-    color: ORACLE_PALETTE.emerald
+    color: vividPalette.emerald
   }),
   instanceCountRate('oracledb_rollback_rate', '回滚速率', {
     source: 'oracledb_activity_user_rollbacks_gauge',
     description: '用户事务回滚速率。',
-    color: ORACLE_PALETTE.rose
+    color: vividPalette.rose
   }),
   instanceMax('oracledb_wait_user_io', 'User I/O 等待',
-    display('ms', ORACLE_PALETTE.orange, '用户 I/O 等待时间。'),
+    display('ms', vividPalette.orange, '用户 I/O 等待时间。'),
     'oracledb_wait_time_user_io_gauge'
   ),
   instanceMax('oracledb_wait_system_io', 'System I/O 等待',
-    display('ms', ORACLE_PALETTE.amber, '系统 I/O 等待时间。'),
+    display('ms', vividPalette.amber, '系统 I/O 等待时间。'),
     'oracledb_wait_time_system_io_gauge'
   ),
   instanceMax('oracledb_wait_concurrency', '并发等待',
-    display('ms', ORACLE_PALETTE.rose, '锁/资源争用等待时间。'),
+    display('ms', vividPalette.rose, '锁/资源争用等待时间。'),
     'oracledb_wait_time_concurrency_gauge'
   ),
   instanceMax('oracledb_wait_commit', '提交等待',
-    display('ms', ORACLE_PALETTE.emerald, '事务提交等待时间。'),
+    display('ms', vividPalette.emerald, '事务提交等待时间。'),
     'oracledb_wait_time_commit_gauge'
   ),
   instanceMax('oracledb_wait_application', '应用等待',
-    display('ms', ORACLE_PALETTE.indigo, '应用/客户端侧等待时间。'),
+    display('ms', vividPalette.indigo, '应用/客户端侧等待时间。'),
     'oracledb_wait_time_application_gauge'
   ),
   instanceMax('oracledb_wait_network', '网络等待',
-    display('ms', ORACLE_PALETTE.cyan, '网络传输等待时间。'),
+    display('ms', vividPalette.cyan, '网络传输等待时间。'),
     'oracledb_wait_time_network_gauge'
   ),
   instanceMax('oracledb_sga_used_pct', 'SGA 使用率',
-    display('percent', ORACLE_PALETTE.blue, 'SGA 内存使用百分比。'),
+    display('percent', vividPalette.blue, 'SGA 内存使用百分比。'),
     'oracledb_sga_used_percent_gauge'
   ),
   instanceMax('oracledb_pga_used_pct', 'PGA 使用率',
-    display('percent', ORACLE_PALETTE.cyan, 'PGA 内存使用百分比。'),
+    display('percent', vividPalette.cyan, 'PGA 内存使用百分比。'),
     'oracledb_pga_used_percent_gauge'
   ),
   instanceMax('oracledb_sga_total', 'SGA 总量',
-    display('bytes', ORACLE_PALETTE.blue, 'SGA 总大小。'),
+    display('bytes', vividPalette.blue, 'SGA 总大小。'),
     'oracledb_sga_total_gauge'
   ),
   instanceMax('oracledb_pga_total', 'PGA 总量',
-    display('bytes', ORACLE_PALETTE.cyan, 'PGA 总大小。'),
+    display('bytes', vividPalette.cyan, 'PGA 总大小。'),
     'oracledb_pga_total_gauge'
   )
 ]);

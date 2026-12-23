@@ -1,28 +1,17 @@
-import { dashboardMetrics, display, formulaMetric, metricGuide } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, metricGuide, vividPalette } from '../common/metric-config';
 import { procstatReading, type ProcstatMetric } from '../common/procstat';
 import type { SimpleDashboardConfig, SimpleMetricConfig } from '../common/simple-dashboard-core';
 import type { MetricEnumMap } from '../../shared/types';
 
-/** 进程监控鲜活科技色板：高对比度、呼吸感强、与全局规范保持一致 */
-const PROCESS_PALETTE = {
-  emerald: '#10B981',   // 鲜亮翠绿 (存活状态、应用内存使用率)
-  blue: '#2563EB',      // 活力皇家蓝 (进程 CPU 使用率)
-  cyan: '#06B6D4',      // 清亮青蓝 (内存 RSS)
-  indigo: '#6366F1',    // 现代紫靛 (线程数)
-  amber: '#F59E0B',     // 暖金琥珀 (端口部分失活)
-  orange: '#F97316',    // 活力暖橙 (打开文件数 FDs)
-  rose: '#EF4444'       // 鲜明珊瑚红 (失活状态)
-} as const;
-
 const PROCESS_ALIVE_ENUM: MetricEnumMap = {
-  0: { label: '失活', color: PROCESS_PALETTE.rose },
-  1: { label: '存活', color: PROCESS_PALETTE.emerald }
+  0: { label: '失活', color: vividPalette.rose },
+  1: { label: '存活', color: vividPalette.emerald }
 };
 
 const PROCESS_PORT_ALIVE_ENUM: MetricEnumMap = {
-  0: { label: '失活', color: PROCESS_PALETTE.rose },
-  0.5: { label: '部分失活', color: PROCESS_PALETTE.amber },
-  1: { label: '存活', color: PROCESS_PALETTE.emerald }
+  0: { label: '失活', color: vividPalette.rose },
+  0.5: { label: '部分失活', color: vividPalette.amber },
+  1: { label: '存活', color: vividPalette.emerald }
 };
 
 function processMetric(
@@ -50,31 +39,31 @@ function portAvailability() {
 const { metrics, field, series, card, chart } = dashboardMetrics([
   processMetric('process_alive', '进程存活', {
     description: '是否至少有一个匹配进程正在上报指标。',
-    color: PROCESS_PALETTE.emerald
+    color: vividPalette.emerald
   }),
   formulaMetric('process_port_alive', '端口存活',
-    display('none', PROCESS_PALETTE.amber, '已配置端口的存活状态：1=全部存活，0=全部失活，0.5=部分失活；无系列表示未采集端口。'),
+    display('none', vividPalette.amber, '已配置端口的存活状态：1=全部存活，0=全部失活，0.5=部分失活；无系列表示未采集端口。'),
     portAvailability()
   ),
   processMetric('process_cpu_usage', '进程 CPU 使用率', {
     description: '匹配进程的 CPU 使用率合计（按 process_name 聚合）。',
-    color: PROCESS_PALETTE.blue
+    color: vividPalette.blue
   }),
   processMetric('process_mem_usage', '应用内存使用率', {
     description: '匹配进程相对系统内存的使用率合计（按 process_name 聚合）。',
-    color: PROCESS_PALETTE.emerald
+    color: vividPalette.emerald
   }),
   processMetric('process_memory_rss', '内存 RSS', {
     description: '匹配进程常驻集大小合计（字节）。',
-    color: PROCESS_PALETTE.cyan
+    color: vividPalette.cyan
   }),
   processMetric('process_num_threads', '线程数', {
     description: '匹配进程的线程数合计。',
-    color: PROCESS_PALETTE.indigo
+    color: vividPalette.indigo
   }),
   processMetric('process_num_fds', '打开文件数', {
     description: '匹配进程打开的文件描述符数量合计；可能需要提升权限才能采集。',
-    color: PROCESS_PALETTE.orange
+    color: vividPalette.orange
   })
 ]);
 
@@ -98,7 +87,7 @@ export const PROCESS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       title: '端口存活',
       metric: 'process_port_alive',
       unit: 'none',
-      color: PROCESS_PALETTE.amber,
+      color: vividPalette.amber,
       icon: 'api',
       enumMap: PROCESS_PORT_ALIVE_ENUM,
       // 端口探测为可选：未配置 ports 时无系列，隐藏卡片，避免误读为「存活」。

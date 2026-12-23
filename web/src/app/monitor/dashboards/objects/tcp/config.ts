@@ -1,44 +1,32 @@
-import { probeResultRates } from '../common/probe-metrics';
+import { probePalette, probeResultRates } from '../common/probe-metrics';
 import { dashboardMetrics, display, formulaMetric, higherIsBetter, lowerIsBetter, metricGuide } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
-
-/** TCP 拨测监控高对比鲜活色板 */
-const TCP_PALETTE = {
-  emerald: '#10B981',   // 连通成功率、成功占比
-  blue: '#2563EB',      // 平均响应时间
-  cyan: '#06B6D4',      // 最小响应时间
-  indigo: '#6366F1',    // 最大响应时间
-  amber: '#F59E0B',     // 返回不匹配
-  orange: '#F97316',    // 读取失败
-  rose: '#EF4444',      // 探测失败率、超时占比
-  crimson: '#E11D48'    // 连接失败占比
-} as const;
 
 const resultRate = probeResultRates('net_response_result_code');
 
 const { metrics, field, series, card, chart } = dashboardMetrics([
   formulaMetric('tcp_response_time_avg', '平均响应时间',
-    display('ms', TCP_PALETTE.blue, 'TCP 建连的平均往返耗时（毫秒）。'),
+    display('ms', probePalette.blue, 'TCP 建连的平均往返耗时（毫秒）。'),
     'avg(net_response_response_time{__$labels__}) * 1000'
   ),
   formulaMetric('tcp_response_time_min', '最小响应时间',
-    display('ms', TCP_PALETTE.cyan, 'TCP 建连的最小往返耗时（毫秒）。'),
+    display('ms', probePalette.cyan, 'TCP 建连的最小往返耗时（毫秒）。'),
     'min(net_response_response_time{__$labels__}) * 1000'
   ),
   formulaMetric('tcp_response_time_max', '最大响应时间',
-    display('ms', TCP_PALETTE.indigo, 'TCP 建连的最大往返耗时（毫秒）。'),
+    display('ms', probePalette.indigo, 'TCP 建连的最大往返耗时（毫秒）。'),
     'max(net_response_response_time{__$labels__}) * 1000'
   ),
-  resultRate(0, 'tcp_success_rate', '连通成功率', TCP_PALETTE.emerald, '结果码为 0（成功）的探测占比。'),
+  resultRate(0, 'tcp_success_rate', '连通成功率', probePalette.emerald, '结果码为 0（成功）的探测占比。'),
   formulaMetric('tcp_failure_rate', '探测失败率',
-    display('percent', TCP_PALETTE.rose, '结果码非 0 的探测占比。'),
+    display('percent', probePalette.rose, '结果码非 0 的探测占比。'),
     'avg(net_response_result_code{__$labels__} != bool 0) * 100'
   ),
-  resultRate(0, 'tcp_result_success_rate', '成功占比', TCP_PALETTE.emerald, '结果码为成功的探测占比。'),
-  resultRate(1, 'tcp_result_timeout_rate', '超时占比', TCP_PALETTE.rose, '结果码为超时的探测占比。'),
-  resultRate(2, 'tcp_result_conn_fail_rate', '连接失败占比', TCP_PALETTE.crimson, '结果码为连接失败的探测占比。'),
-  resultRate(3, 'tcp_result_read_fail_rate', '读取失败占比', TCP_PALETTE.orange, '结果码为读取失败的探测占比。'),
-  resultRate(4, 'tcp_result_mismatch_rate', '返回不匹配占比', TCP_PALETTE.amber, '结果码为返回不匹配的探测占比。')
+  resultRate(0, 'tcp_result_success_rate', '成功占比', probePalette.emerald, '结果码为成功的探测占比。'),
+  resultRate(1, 'tcp_result_timeout_rate', '超时占比', probePalette.rose, '结果码为超时的探测占比。'),
+  resultRate(2, 'tcp_result_conn_fail_rate', '连接失败占比', probePalette.crimson, '结果码为连接失败的探测占比。'),
+  resultRate(3, 'tcp_result_read_fail_rate', '读取失败占比', probePalette.orange, '结果码为读取失败的探测占比。'),
+  resultRate(4, 'tcp_result_mismatch_rate', '返回不匹配占比', probePalette.amber, '结果码为返回不匹配的探测占比。')
 ]);
 
 export const TCP_DASHBOARD_CONFIG: SimpleDashboardConfig = {
@@ -95,11 +83,11 @@ export const TCP_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       emptyWhenAllZero: true,
       emptyDescription: '当前窗口无 TCP 探测结果码样本',
       segments: [
-        { label: '成功', metric: 'tcp_result_success_rate', color: TCP_PALETTE.emerald, unit: 'percent' },
-        { label: '超时', metric: 'tcp_result_timeout_rate', color: TCP_PALETTE.rose, unit: 'percent' },
-        { label: '连接失败', metric: 'tcp_result_conn_fail_rate', color: TCP_PALETTE.crimson, unit: 'percent' },
-        { label: '读取失败', metric: 'tcp_result_read_fail_rate', color: TCP_PALETTE.orange, unit: 'percent' },
-        { label: '返回不匹配', metric: 'tcp_result_mismatch_rate', color: TCP_PALETTE.amber, unit: 'percent' }
+        { label: '成功', metric: 'tcp_result_success_rate', color: probePalette.emerald, unit: 'percent' },
+        { label: '超时', metric: 'tcp_result_timeout_rate', color: probePalette.rose, unit: 'percent' },
+        { label: '连接失败', metric: 'tcp_result_conn_fail_rate', color: probePalette.crimson, unit: 'percent' },
+        { label: '读取失败', metric: 'tcp_result_read_fail_rate', color: probePalette.orange, unit: 'percent' },
+        { label: '返回不匹配', metric: 'tcp_result_mismatch_rate', color: probePalette.amber, unit: 'percent' }
       ]
     }
   ],

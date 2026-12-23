@@ -1,16 +1,16 @@
-import { dashboardMetrics, display, formulaMetric, higherIsBetter, metricGuide, rateMetric, rawMetric } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, higherIsBetter, metricGuide, vividPalette, rateMetric, rawMetric } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 /** Redis 监控高对比鲜活科技色板 */
 export const REDIS_PALETTE = {
-  emerald: '#10B981',   // 缓存命中率、键命中频率、网络出流量
-  blue: '#2563EB',      // 内存使用量、网络入流量、客户端连接数
-  indigo: '#6366F1',    // 运行时长、键过期频率
-  cyan: '#06B6D4',      // 命令处理速率
-  amber: '#F59E0B',     // 内存使用率、内存碎片率
-  orange: '#F97316',    // 阻塞客户端
-  rose: '#EF4444',      // 键驱逐频率、键未命中、连接拒绝
-  neutral: '#94A3B8',   // 内存上限虚线
+  emerald: vividPalette.emerald, // 缓存命中率、键命中频率、网络出流量
+  blue: vividPalette.blue, // 内存使用量、网络入流量、客户端连接数
+  indigo: vividPalette.indigo, // 运行时长、键过期频率
+  cyan: vividPalette.cyan, // 命令处理速率
+  amber: vividPalette.amber, // 内存使用率、内存碎片率
+  orange: vividPalette.orange, // 阻塞客户端
+  rose: vividPalette.rose, // 键驱逐频率、键未命中、连接拒绝
+  neutral: '#94A3B8', // 内存上限虚线
   neutralSoft: '#E2E8F0'
 } as const;
 

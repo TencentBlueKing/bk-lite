@@ -1,59 +1,48 @@
-import { dashboardMetrics, display, instanceCountRate, instanceMax, instanceSum, lowerIsBetter, metricGuide } from '../common/metric-config';
+import { dashboardMetrics, display, instanceCountRate, instanceMax, instanceSum, lowerIsBetter, metricGuide, vividPalette } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
-
-/** InfluxDB 监控高对比鲜活科技色板 */
-const INFLUX_PALETTE = {
-  emerald: '#10B981',   // 写请求速率
-  blue: '#2563EB',      // Series 数
-  cyan: '#06B6D4',      // 查询请求速率
-  indigo: '#6366F1',    // 堆内存、认证失败
-  amber: '#F59E0B',     // HTTP 4XX 速率
-  orange: '#F97316',    // 写点丢弃速率
-  rose: '#EF4444'       // 写入持久化失败、HTTP 5XX
-} as const;
 
 const { metrics, field, series, card, chart } = dashboardMetrics([
   instanceSum('influxdb_num_series', 'Series 数',
-    display('counts', INFLUX_PALETTE.blue, '所有数据库序列总数，是 InfluxDB 高基数风险的核心指标。'),
+    display('counts', vividPalette.blue, '所有数据库序列总数，是 InfluxDB 高基数风险的核心指标。'),
     'influxdb_database_numSeries'
   ),
   instanceCountRate('influxdb_write_req_rate', '写请求速率', {
     source: 'influxdb_httpd_writeReq',
     description: 'HTTP 写入请求速率。',
-    color: INFLUX_PALETTE.emerald
+    color: vividPalette.emerald
   }),
   instanceCountRate('influxdb_query_req_rate', '查询请求速率', {
     source: 'influxdb_httpd_queryReq',
     description: 'HTTP 查询请求速率。',
-    color: INFLUX_PALETTE.cyan
+    color: vividPalette.cyan
   }),
   instanceCountRate('influxdb_points_fail_rate', '写入持久化失败速率', {
     source: 'influxdb_httpd_pointsWrittenFail',
     description: '已接收但持久化失败的数据点速率，直接关联数据丢失风险。',
-    color: INFLUX_PALETTE.rose
+    color: vividPalette.rose
   }),
   instanceCountRate('influxdb_points_dropped_rate', '写点丢弃速率', {
     source: 'influxdb_httpd_pointsWrittenDropped',
     description: '已接收但在持久化前被丢弃的数据点速率。',
-    color: INFLUX_PALETTE.orange
+    color: vividPalette.orange
   }),
   instanceCountRate('influxdb_server_error_rate', 'HTTP 5XX 速率', {
     source: 'influxdb_httpd_serverError',
     description: 'HTTP 5XX 错误速率。',
-    color: INFLUX_PALETTE.rose
+    color: vividPalette.rose
   }),
   instanceCountRate('influxdb_client_error_rate', 'HTTP 4XX 速率', {
     source: 'influxdb_httpd_clientError',
     description: 'HTTP 4XX 错误速率。',
-    color: INFLUX_PALETTE.amber
+    color: vividPalette.amber
   }),
   instanceCountRate('influxdb_auth_fail_rate', '认证失败速率', {
     source: 'influxdb_httpd_authFail',
     description: 'HTTP 认证失败速率。',
-    color: INFLUX_PALETTE.indigo
+    color: vividPalette.indigo
   }),
   instanceMax('influxdb_heap_alloc', '运行时堆内存',
-    display('bytes', INFLUX_PALETTE.indigo, 'Go 运行时堆上已分配且正在使用的内存。'),
+    display('bytes', vividPalette.indigo, 'Go 运行时堆上已分配且正在使用的内存。'),
     'influxdb_runtime_HeapAlloc'
   )
 ]);

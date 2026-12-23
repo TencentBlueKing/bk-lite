@@ -1,43 +1,33 @@
-import { probeResultRates } from '../common/probe-metrics';
+import { probePalette, probeResultRates } from '../common/probe-metrics';
 import { dashboardMetrics, display, formulaMetric, lowerIsBetter, metricGuide } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
-
-/** Ping 拨测监控高对比鲜活色板 */
-const PING_PALETTE = {
-  rose: '#EF4444',      // 平均丢包率、错误占比
-  blue: '#2563EB',      // 平均延迟
-  cyan: '#06B6D4',      // 最小延迟
-  indigo: '#6366F1',    // 最大延迟
-  emerald: '#10B981',   // 连通成功率、成功占比
-  crimson: '#E11D48'    // 无法解析占比
-} as const;
 
 const resultRate = probeResultRates('ping_result_code');
 
 const { metrics, field, series, card, chart } = dashboardMetrics([
   formulaMetric('ping_latency_avg', '平均延迟',
-    display('ms', PING_PALETTE.blue, 'Ping 探测节点的平均延迟。'),
+    display('ms', probePalette.blue, 'Ping 探测节点的平均延迟。'),
     'avg(ping_average_response_ms{__$labels__})'
   ),
   formulaMetric('ping_latency_min', '最小延迟',
-    display('ms', PING_PALETTE.cyan, 'Ping 探测节点的最小延迟。'),
+    display('ms', probePalette.cyan, 'Ping 探测节点的最小延迟。'),
     'min(ping_minimum_response_ms{__$labels__})'
   ),
   formulaMetric('ping_latency_max', '最大延迟',
-    display('ms', PING_PALETTE.indigo, 'Ping 探测节点的最大延迟。'),
+    display('ms', probePalette.indigo, 'Ping 探测节点的最大延迟。'),
     'max(ping_maximum_response_ms{__$labels__})'
   ),
   formulaMetric('ping_packet_loss_avg', '平均丢包率',
-    display('percent', PING_PALETTE.rose, 'Ping 探测节点的平均丢包率。'),
+    display('percent', probePalette.rose, 'Ping 探测节点的平均丢包率。'),
     'avg(ping_percent_packet_loss{__$labels__})'
   ),
   formulaMetric('ping_success_rate_avg', '连通成功率',
-    display('percent', PING_PALETTE.emerald, '由丢包率换算的连通成功率（100−丢包率）。'),
+    display('percent', probePalette.emerald, '由丢包率换算的连通成功率（100−丢包率）。'),
     'clamp_max(100 - avg(ping_percent_packet_loss{__$labels__}), 100)'
   ),
-  resultRate(0, 'ping_result_success_rate', '成功占比', PING_PALETTE.emerald),
-  resultRate(1, 'ping_result_error_rate', '错误占比', PING_PALETTE.rose),
-  resultRate(2, 'ping_result_resolve_fail_rate', '无法解析占比', PING_PALETTE.crimson)
+  resultRate(0, 'ping_result_success_rate', '成功占比', probePalette.emerald),
+  resultRate(1, 'ping_result_error_rate', '错误占比', probePalette.rose),
+  resultRate(2, 'ping_result_resolve_fail_rate', '无法解析占比', probePalette.crimson)
 ]);
 
 export const PING_DASHBOARD_CONFIG: SimpleDashboardConfig = {
@@ -105,9 +95,9 @@ export const PING_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       emptyWhenAllZero: true,
       emptyDescription: '当前窗口无 Ping 探测结果码样本',
       segments: [
-        { label: '成功', metric: 'ping_result_success_rate', color: PING_PALETTE.emerald, unit: 'percent' },
-        { label: '错误', metric: 'ping_result_error_rate', color: PING_PALETTE.rose, unit: 'percent' },
-        { label: '无法解析', metric: 'ping_result_resolve_fail_rate', color: PING_PALETTE.crimson, unit: 'percent' }
+        { label: '成功', metric: 'ping_result_success_rate', color: probePalette.emerald, unit: 'percent' },
+        { label: '错误', metric: 'ping_result_error_rate', color: probePalette.rose, unit: 'percent' },
+        { label: '无法解析', metric: 'ping_result_resolve_fail_rate', color: probePalette.crimson, unit: 'percent' }
       ]
     }
   ],

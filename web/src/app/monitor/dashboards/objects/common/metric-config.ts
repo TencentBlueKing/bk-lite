@@ -27,6 +27,17 @@ export const palette = {
   darkTeal: '#08979c'
 } as const;
 
+// 高对比度看板共用序列色。指标与颜色的对应关系由各对象配置。
+export const vividPalette = {
+  emerald: '#10B981',
+  blue: '#2563EB',
+  cyan: '#06B6D4',
+  indigo: '#6366F1',
+  amber: '#F59E0B',
+  orange: '#F97316',
+  rose: '#EF4444'
+} as const;
+
 export function display<Unit extends MetricUnit>(
   unit: Unit,
   color: `#${string}`,
@@ -163,5 +174,5 @@ export function dashboardMetrics(metrics: SimpleMetricConfig[]) {
     return { title, subtitle, metric: spec.series[0].metric, guide: panelGuide(title, spec.guide), series: spec.series };
   }
 
-  return { metrics, field, series, card, chart };
+  return { metrics, lookup, field, series, card, chart };
 }

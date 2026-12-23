@@ -1,17 +1,17 @@
-import { dashboardMetrics, display, formulaMetric, metricGuide } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, metricGuide, vividPalette } from '../common/metric-config';
 import { diskByteRate, diskUsage, gpuSeries, hostGauge, networkRate } from './metric-sources';
 import type { SimpleDashboardConfig, SimpleMetricConfig } from '../common/simple-dashboard-core';
 
 /** 主机仪表盘色板：高对比、鲜活通透的现代监控色系，告别暗淡沉闷 */
 export const HOST_PALETTE = {
-  blue: '#2563EB',      // 活力皇家蓝 (CPU 使用率、网络入流量)
-  indigo: '#6366F1',    // 现代紫靛 (系统 1 分钟负载、CPU 内核态、运行时长)
-  cyan: '#06B6D4',      // 清亮青蓝 (系统 5 分钟负载、磁盘读吞吐、可用内存)
-  emerald: '#10B981',   // 鲜亮翠绿 (内存使用率、网络出流量、15 分钟负载)
-  amber: '#F59E0B',     // 暖金琥珀 (磁盘使用率、磁盘排行榜)
-  orange: '#F97316',    // 活力暖橙 (I/O Wait 占比、磁盘写吞吐、阻塞进程)
-  rose: '#EF4444',      // 鲜明珊瑚红 (僵尸进程、网络错误)
-  neutral: '#94A3B8'    // 清爽中性灰 (CPU 环图其他)
+  blue: vividPalette.blue, // 活力皇家蓝 (CPU 使用率、网络入流量)
+  indigo: vividPalette.indigo, // 现代紫靛 (系统 1 分钟负载、CPU 内核态、运行时长)
+  cyan: vividPalette.cyan, // 清亮青蓝 (系统 5 分钟负载、磁盘读吞吐、可用内存)
+  emerald: vividPalette.emerald, // 鲜亮翠绿 (内存使用率、网络出流量、15 分钟负载)
+  amber: vividPalette.amber, // 暖金琥珀 (磁盘使用率、磁盘排行榜)
+  orange: vividPalette.orange, // 活力暖橙 (I/O Wait 占比、磁盘写吞吐、阻塞进程)
+  rose: vividPalette.rose, // 鲜明珊瑚红 (僵尸进程、网络错误)
+  neutral: '#94A3B8' // 清爽中性灰 (CPU 环图其他)
 } as const;
 
 /**
