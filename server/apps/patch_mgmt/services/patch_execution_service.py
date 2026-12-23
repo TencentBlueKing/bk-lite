@@ -467,6 +467,8 @@ def _execute_command(
     if route.transport == TargetTransport.NODE_EXECUTOR:
         # 执行器空 shell 默认 sh。Windows 节点没有 sh，评估、安装和重启都要显式用 powershell。
         local_shell = "powershell" if shell is None and target.os_type == OSType.WINDOWS else shell
+        # Windows 安装结果写在 stdout 协议里。节点执行器在 PowerShell 退出码非 0 时
+        # 默认会抛掉整段输出，必须保留回执，才能按 InstallResult 判定成败。
         return _normalize_result(
             executor.execute_local_stream(
                 command,
@@ -474,6 +476,7 @@ def _execute_command(
                 shell=local_shell,
                 execution_id=execution_id,
                 stream_log_topic=stream_log_topic,
+                with_status=target.os_type == OSType.WINDOWS,
             )
         )
 
