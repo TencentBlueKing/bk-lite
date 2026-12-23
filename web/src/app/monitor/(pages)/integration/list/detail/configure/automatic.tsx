@@ -504,15 +504,21 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     [regionOptions, loadingRegions, refreshRegions, regionMultiple]
   );
 
-  // 获取表单配置
+  // 表单配置与行数据分离，表格编辑时保留表单节点。
   const formConfig = useMemo(() => {
     if (!baseConfig || !pluginId) {
-      return { formItems: null, defaultForm: {}, initTableItems: {} };
+      return {
+        formItems: null,
+        defaultForm: {},
+        initTableItems: {},
+        collect_type: '',
+        instance_type: '',
+        getParams: () => ({})
+      };
     }
-    const cfg = jsonConfig.buildPluginUI(pluginId, {
+    return jsonConfig.buildPluginUI(pluginId, {
       mode: 'auto',
       dataSource: [],
-      onTableDataChange,
       form,
       externalOptions: {
         node_ids_option: nodeList,
@@ -526,11 +532,6 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
         },
       },
     });
-    return {
-      formItems: cfg.formItems,
-      defaultForm: cfg.defaultForm,
-      initTableItems: cfg.initTableItems
-    };
   }, [
     baseConfig,
     pluginId,
@@ -543,39 +544,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     jsonConfig.buildPluginUI,
   ]);
 
-  // 获取动态配置（依赖 dataSource）
-  const configsInfo = useMemo(() => {
-    if (!baseConfig || !pluginId) {
-      return {
-        collect_type: '',
-        config_type: [],
-        collector: '',
-        instance_type: '',
-        object_name: '',
-        getParams: () => ({})
-      };
-    }
-    return jsonConfig.buildPluginUI(pluginId, {
-      mode: 'auto',
-      dataSource,
-      onTableDataChange,
-      form,
-      externalOptions: {
-        node_ids_option: nodeList
-      }
-    });
-  }, [
-    baseConfig,
-    pluginId,
-    dataSource,
-    form,
-    nodeList,
-    jsonConfig.buildPluginUI
-  ]);
-
-  const collectType = useMemo(() => {
-    return configsInfo?.collect_type || '';
-  }, [configsInfo]);
+  const collectType = formConfig.collect_type || '';
 
   const supportCollectDetect = !!currentConfig?.support_collect_detect;
   const templateType = searchParams.get('template_type') || '';
@@ -897,8 +866,8 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
       {
         ...formValues,
         ...rowValues,
-        instance_type: configsInfo?.instance_type || formValues.instance_type,
-        collect_type: configsInfo?.collect_type || formValues.collect_type,
+        instance_type: formConfig.instance_type || formValues.instance_type,
+        collect_type: formConfig.collect_type || formValues.collect_type,
         monitor_plugin_id: Number(pluginId) || formValues.monitor_plugin_id,
         plugin_id: formValues.plugin_id || pluginId
       },
@@ -1963,7 +1932,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
         delete row.policy_group_join;
         delete row.policy_group_id;
         const params =
-          configsInfo?.getParams?.(row, {
+          formConfig.getParams(row, {
             dataSource: tableValidation.data,
             nodeList,
             objectId

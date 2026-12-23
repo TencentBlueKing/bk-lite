@@ -207,7 +207,7 @@ export const usePluginFromJson = () => {
   const [currentPluginId, setCurrentPluginId] = useState<
     string | number | null
   >(null);
-  const { renderFormField, renderTableColumn } = useConfigRenderer();
+  const { renderFormField } = useConfigRenderer();
   const { getUiTemplate, getUiTemplateByParams, getUiTemplateByPlugin } =
     useIntegrationApi();
 
@@ -291,7 +291,6 @@ export const usePluginFromJson = () => {
       extra: {
         dataSource?: any[];
         mode: 'manual' | 'auto' | 'edit';
-        onTableDataChange?: (data: any[]) => void;
         form?: any;
         externalOptions?: Record<string, any[]>;
         optionControls?: FormFieldOptionControls;
@@ -306,7 +305,6 @@ export const usePluginFromJson = () => {
           instance_type: '',
           object_name: '',
           formItems: null,
-          columns: [],
           initTableItems: {},
           defaultForm: {},
           getParams: () => ({}),
@@ -542,15 +540,6 @@ export const usePluginFromJson = () => {
           instance_type: config.instance_type,
           object_name: config.object_name,
           formItems,
-          columns:
-            config.table_columns?.map((columnConfig: any) =>
-              renderTableColumn(
-                columnConfig,
-                extra.dataSource || [],
-                extra.onTableDataChange || (() => {}),
-                extra.externalOptions
-              )
-            ) || [],
           initTableItems:
             config.table_columns?.reduce((acc: any, column: any) => {
               acc[column.name] = column.default_value || null;
@@ -950,14 +939,13 @@ export const usePluginFromJson = () => {
         instance_type: config.instance_type || '',
         object_name: config.object_name || '',
         formItems: null,
-        columns: [],
         initTableItems: {},
         defaultForm: {},
         getParams: () => ({}),
         getDefaultForm: () => ({})
       };
     },
-    [config, currentPluginId, renderFormField, renderTableColumn, t]
+    [config, currentPluginId, renderFormField, t]
   );
 
   return useMemo(
