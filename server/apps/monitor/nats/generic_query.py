@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import nats_client
 from apps.core.logger import monitor_logger as logger
+from apps.core.utils.generic_query_params import filled
 from apps.monitor.models.monitor_object import MonitorInstance, MonitorObject, MonitorObjectType
 from apps.monitor.models.monitor_policy import MonitorAlert, MonitorPolicy
 from apps.monitor.nats.monitor import (
@@ -25,7 +26,6 @@ from apps.monitor.services.collection_query import query_collection_count, query
 from apps.monitor.services.generic_query import (
     ALERT_DISTRIBUTION_FIELDS,
     GenericQueryError,
-    _filled,
     _id_list,
     build_metric_result,
     ensure_payload_limit,
@@ -885,7 +885,7 @@ def query_cmdb_alert_distribution(
         raise GenericQueryError("请传实例标识，不要传监控实例")
     del kwargs
     uuid_list = normalize_cmdb_uuids(uuids)
-    if not _filled(group_by):
+    if not filled(group_by):
         raise GenericQueryError("请选择按什么分布")
     if group_by not in ALERT_DISTRIBUTION_FIELDS:
         raise GenericQueryError("分布字段不受支持")

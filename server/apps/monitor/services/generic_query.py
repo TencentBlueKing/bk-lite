@@ -9,6 +9,7 @@ from typing import Any
 from django.db.models import Case, Count, IntegerField, OuterRef, Q, Subquery, Value, When
 from django.db.models.fields.json import KeyTextTransform
 
+from apps.core.utils.generic_query_params import QueryError, QueryParams, filled
 from apps.core.utils.loader import LanguageLoader
 from apps.core.utils.nats_reply_budget import NATS_REPLY_BODY_MAX_BYTES, REPLY_TOO_LARGE_MESSAGE, ReplyBodyBudget, json_size
 from apps.monitor.constants.language import LanguageConstants
@@ -68,11 +69,12 @@ ALERT_SORT_FIELDS = {
 }
 
 
-class GenericQueryError(Exception):
-    def __init__(self, message: str, *, status: str = "failed"):
-        super().__init__(message)
-        self.message = message
-        self.status = status
+class GenericQueryError(QueryError):
+    pass
+
+
+_query = QueryParams(GenericQueryError)
+_checked_sort = _query.checked_sort
 
 
 def ensure_payload_limit(data: Any) -> None:
@@ -110,8 +112,8 @@ def query_instances(
 ):
     if analysis_mode in (None, ""):
         analysis_mode = "detail"
-    _mode(analysis_mode, INSTANCE_MODES)
-    if _filled(group_by):
+    _query.mode(analysis_mode, INSTANCE_MODES)
+    if filled(group_by):
         raise GenericQueryError("当前查询不支持分组")
     queryset = _filter_instances(queryset, status, instance_ids).order_by("id")
     total = queryset.count()
@@ -184,7 +186,7 @@ def validate_metric_request(*, instance_ids, time_range, step, organization_ids=
         raise GenericQueryError("实例范围不能为空")
     if len(ids) > METRIC_INSTANCE_MAX:
         raise GenericQueryError(f"指标查询实例超过 {METRIC_INSTANCE_MAX} 个")
-    start, end = _parse_range(time_range)
+    start, end = _query.time_range(time_range, _parse_dt)
     if step in (None, ""):
         step = view_step_label(
             (end - start).total_seconds(),
@@ -407,7 +409,7 @@ def query_alert_distribution(
     selected_object_ids=None,
     selected_type_ids=None,
 ) -> list[dict]:
-    if not _filled(group_by):
+    if not filled(group_by):
         raise GenericQueryError("请选择按什么分布")
     if group_by not in MONITOR_ALERT_DISTRIBUTION_FIELDS:
         raise GenericQueryError("分布字段不受支持")
@@ -465,9 +467,7 @@ def _prepare_alerts(queryset, level, status, alert_type, instance_ids, time_fiel
 
 
 def _optional_page(page, page_size) -> tuple[int, int] | None:
-    if page in (None, "") and page_size in (None, ""):
-        return None
-    return _parse_page(page, page_size)
+    return _query.optional_page(page, page_size, DETAIL_PAGE_SIZE_MAX)
 
 
 def _load_alert_rows(queryset, order_field: str, locale: str | None, *, offset: int, limit: int) -> list[dict]:
@@ -564,7 +564,7 @@ def _filter_alerts(queryset, level, status, alert_type, instance_ids, time_field
         return queryset
     if time_field not in ALERT_TIME_FIELDS:
         raise GenericQueryError("时间字段不受支持")
-    start, end = _parse_range(time_range)
+    start, end = _query.time_range(time_range, _parse_dt)
     if (end - start).total_seconds() > ALERT_RANGE_MAX_SECONDS:
         raise GenericQueryError("监控告警时间范围最长 90 天")
     return queryset.filter(**{f"{time_field}__gte": start, f"{time_field}__lt": end})
@@ -764,58 +764,6 @@ def _table(rows, total, page, page_size) -> dict:
     }
 
 
-def _mode(value, allowed) -> str:
-    mode = str(value or "").strip()
-    if not mode:
-        raise GenericQueryError("分析方式不能为空")
-    if mode not in allowed:
-        raise GenericQueryError("分析方式不受支持")
-    return mode
-
-
-def _filled(value) -> bool:
-    if value is None or value == "":
-        return False
-    if isinstance(value, (list, dict)) and not value:
-        return False
-    return True
-
-
-def _parse_page(page, page_size) -> tuple[int, int]:
-    if page in (None, "") or page_size in (None, ""):
-        raise GenericQueryError("页码和每页条数必须同时填写")
-    page_no = _as_int(page, "page")
-    size = _as_int(page_size, "page_size")
-    if page_no < 1:
-        raise GenericQueryError("page 必须大于 0")
-    if size < 1 or size > DETAIL_PAGE_SIZE_MAX:
-        raise GenericQueryError(f"每页最多 {DETAIL_PAGE_SIZE_MAX} 条")
-    return page_no, size
-
-
-def _sort_request(order_by, order_dir) -> tuple[str, bool] | None:
-    """两个都空表示没指定排序。只填一个直接报错，不补另一个。"""
-    field = "" if order_by in (None, "") else str(order_by).strip()
-    direction = "" if order_dir in (None, "") else str(order_dir).strip()
-    if not field and not direction:
-        return None
-    if not field or not direction:
-        raise GenericQueryError("排序和排序方式必须同时填写")
-    if direction not in {"asc", "desc"}:
-        raise GenericQueryError("排序方式不受支持")
-    return field, direction == "desc"
-
-
-def _checked_sort(order_by, order_dir, allowed: set[str]) -> tuple[str, bool] | None:
-    requested = _sort_request(order_by, order_dir)
-    if requested is None:
-        return None
-    field, descending = requested
-    if field not in allowed:
-        raise GenericQueryError(f"不支持的排序字段: {field}")
-    return field, descending
-
-
 def _alert_detail_order(order_by, order_dir) -> str:
     requested = _checked_sort(order_by, order_dir, ALERT_SORT_FIELDS)
     if requested is None:
@@ -834,34 +782,11 @@ def _id_list(value) -> list[str]:
     raise GenericQueryError("实例范围格式错误")
 
 
-def _parse_range(value) -> tuple[datetime, datetime]:
-    if isinstance(value, (list, tuple)) and len(value) == 2:
-        start_raw, end_raw = value
-    elif isinstance(value, dict) and value.get("start") and value.get("end"):
-        start_raw, end_raw = value["start"], value["end"]
-    else:
-        raise GenericQueryError("时间范围格式错误")
-    start = _parse_dt(start_raw)
-    end = _parse_dt(end_raw)
-    if start >= end:
-        raise GenericQueryError("开始时间必须小于结束时间")
-    return start, end
-
-
 def _parse_dt(value) -> datetime:
-    if isinstance(value, datetime):
-        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         seconds = value / 1000 if value > 10_000_000_000 else value
         return datetime.fromtimestamp(seconds, tz=timezone.utc)
-    text = str(value or "").strip()
-    if text.endswith("Z"):
-        text = text[:-1] + "+00:00"
-    try:
-        parsed = datetime.fromisoformat(text)
-    except ValueError as exc:
-        raise GenericQueryError("时间格式错误") from exc
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    return _query.parse_datetime(value)
 
 
 def _display_time(value) -> str:
@@ -877,12 +802,3 @@ def _epoch_name(value) -> str:
         return datetime.fromtimestamp(float(value), tz=timezone.utc).isoformat()
     except (TypeError, ValueError, OSError):
         return str(value)
-
-
-def _as_int(value, name: str) -> int:
-    try:
-        if isinstance(value, bool):
-            raise ValueError
-        return int(value)
-    except (TypeError, ValueError) as exc:
-        raise GenericQueryError(f"{name} 必须是整数") from exc
