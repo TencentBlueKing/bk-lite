@@ -591,47 +591,51 @@ def _add_field_name(names: set[str], value) -> None:
                 names.add(str(item["field"]).strip())
 
 
+_WIDGET_FIELD_PATHS = (
+    "selectedFields",
+    "descriptionField",
+    "dimensionField",
+    "valueField",
+    "valueFields",
+    "seriesField",
+    "topNLabelField",
+    "topNValueField",
+    "multiValueLabelField",
+    "multiValueValueField",
+    "nodeGraphSourceField",
+    "nodeGraphTargetField",
+    "nodeGraphValueField",
+    "nodeGraphTargetPortField",
+    "pieScalarFields",
+    "overlayFields",
+    "overlaySeriesField",
+    "scalarCalc.field",
+    "scalarCalc.timeField",
+    "eventTimeline.timeField",
+    "eventTimeline.titleField",
+    "eventTimeline.descriptionField",
+    "eventTimeline.categoryField",
+    "eventTimeline.statusField",
+    "eventTimeline.linkField",
+    "radar.arrayNameField",
+    "radar.arrayValueField",
+    "cardList.titleField",
+    "cardList.descriptionField",
+    "cardList.badgeField",
+    "cardList.trailingPrimaryField",
+    "cardList.trailingSecondaryField",
+)
+
+
 def _widget_fields(config: dict) -> set[str]:
     names: set[str] = set()
-    for key in (
-        "selectedFields",
-        "descriptionField",
-        "dimensionField",
-        "valueField",
-        "valueFields",
-        "seriesField",
-        "topNLabelField",
-        "topNValueField",
-        "multiValueLabelField",
-        "multiValueValueField",
-        "nodeGraphSourceField",
-        "nodeGraphTargetField",
-        "nodeGraphValueField",
-        "nodeGraphTargetPortField",
-        "pieScalarFields",
-        "overlayFields",
-        "overlaySeriesField",
-    ):
-        _add_field_name(names, config.get(key))
-    calc = config.get("scalarCalc")
-    if isinstance(calc, dict):
-        _add_field_name(names, calc.get("field"))
-        _add_field_name(names, calc.get("timeField"))
+    for path in _WIDGET_FIELD_PATHS:
+        _add_field_name(names, _role_value(config, path))
     for column in (config.get("tableConfig") or {}).get("columns") or []:
         if isinstance(column, dict) and column.get("key") and column.get("removed") is not True:
             names.add(str(column["key"]))
-    timeline = config.get("eventTimeline")
-    if isinstance(timeline, dict):
-        for key in ("timeField", "titleField", "descriptionField", "categoryField", "statusField", "linkField"):
-            _add_field_name(names, timeline.get(key))
-    radar = config.get("radar")
-    if isinstance(radar, dict):
-        _add_field_name(names, radar.get("arrayNameField"))
-        _add_field_name(names, radar.get("arrayValueField"))
     card = config.get("cardList")
     if isinstance(card, dict):
-        for key in ("titleField", "descriptionField", "badgeField", "trailingPrimaryField", "trailingSecondaryField"):
-            _add_field_name(names, card.get(key))
         leading = card.get("leading")
         if isinstance(leading, dict):
             _add_field_name(names, leading.get("field"))
@@ -894,13 +898,13 @@ def _table_gaps(config: dict) -> list[str]:
     return ["tableConfig.columns"] if not visible else []
 
 
+def _missing_text_fields(config: dict, keys: tuple[str, ...], prefix: str = "") -> list[str]:
+    return [f"{prefix}{key}" for key in keys if not _clean_text(config.get(key))]
+
+
 def _timeline_gaps(config: dict) -> list[str]:
     timeline = config.get("eventTimeline") if isinstance(config.get("eventTimeline"), dict) else {}
-    gaps = []
-    if not _clean_text(timeline.get("timeField")):
-        gaps.append("eventTimeline.timeField")
-    if not _clean_text(timeline.get("titleField")):
-        gaps.append("eventTimeline.titleField")
+    gaps = _missing_text_fields(timeline, ("timeField", "titleField"), "eventTimeline.")
     if timeline.get("sortOrder") not in (None, "", "asc", "desc"):
         gaps.append("eventTimeline.sortOrder")
     return gaps
@@ -941,9 +945,7 @@ def _node_graph_gaps(config: dict) -> list[str]:
     gaps = []
     if mode not in {"ip", "service"}:
         gaps.append("nodeGraphIdentityMode")
-    for key in ("nodeGraphSourceField", "nodeGraphTargetField", "nodeGraphValueField"):
-        if not _clean_text(config.get(key)):
-            gaps.append(key)
+    gaps.extend(_missing_text_fields(config, ("nodeGraphSourceField", "nodeGraphTargetField", "nodeGraphValueField")))
     if mode == "service" and not _clean_text(config.get("nodeGraphTargetPortField")):
         gaps.append("nodeGraphTargetPortField")
     return gaps
@@ -965,9 +967,7 @@ def _editor_gaps(config: dict, chart_type: str) -> list[str]:
         "pie": _pie_gaps,
         "table": _table_gaps,
         "eventTable": _table_gaps,
-        "multiValue": lambda item: ["multiValue"]
-        if not _clean_text(item.get("multiValueLabelField")) or not _clean_text(item.get("multiValueValueField"))
-        else [],
+        "multiValue": lambda item: ["multiValue"] if _missing_text_fields(item, ("multiValueLabelField", "multiValueValueField")) else [],
         "eventTimeline": _timeline_gaps,
         "radar": _radar_gaps,
         "cardList": _card_list_gaps,
