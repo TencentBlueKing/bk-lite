@@ -1,6 +1,5 @@
 import json
 
-from apps.core.constants import CONTAINER_NODE_TYPE
 from apps.core.logger import monitor_logger as logger
 from apps.monitor.models import MonitorInstance
 from apps.monitor.utils.dimension import parse_instance_id
@@ -8,7 +7,6 @@ from apps.monitor.utils.dimension import parse_instance_id
 
 class FlowEnvConfigService:
     ENV_KEY = "FLOW_ASSET_MAP_JSON"
-    SUPPORTED_PROTOCOLS = ("netflow", "sflow")
     SUPPORTED_MONITOR_OBJECT_NAMES = ("Switch", "Router", "Firewall", "Loadbalance")
 
     @classmethod
@@ -35,78 +33,20 @@ class FlowEnvConfigService:
         return payload
 
     @classmethod
-    def build_env_patch(cls, *, cloud_region_id):
-        return {
-            f"ENV_{cls.ENV_KEY}": json.dumps(
-                cls.build_asset_map(cloud_region_id=cloud_region_id),
-                sort_keys=True,
-            )
-        }
-
-    @classmethod
     def refresh_collect_configs(cls, *, cloud_region_id):
-        env_patch = cls.build_env_patch(cloud_region_id=cloud_region_id)
-        config_objs = cls._get_region_receiver_base_configs(cloud_region_id=cloud_region_id)
-        if not config_objs:
+        from apps.node_mgmt.services.collector_configuration import CollectorConfigurationService
+
+        asset_map = cls.build_asset_map(cloud_region_id=cloud_region_id)
+        env_patch = {cls.ENV_KEY: json.dumps(asset_map, sort_keys=True)}
+        configs = CollectorConfigurationService.container_telegraf_configs(cloud_region_id)
+        if not configs:
             logger.info("未找到可刷新的 Flow Telegraf 基础配置: cloud_region_id=%s", cloud_region_id)
             return 0
 
-        for config_obj in config_objs:
+        for config in configs:
             try:
-                config_obj.env_config = cls._merge_env_config(
-                    existing_env_config=config_obj.env_config,
-                    env_patch=env_patch,
-                )
-                config_obj.save(update_fields=["env_config"])
-                cls._queue_converge_for_config_nodes(config_obj, cloud_region_id=cloud_region_id)
-            except Exception:
-                logger.exception("刷新 Flow Telegraf 基础配置 env_config 失败: config_id=%s", config_obj.id)
+                CollectorConfigurationService.apply_flow_env(config, env_patch, cloud_region_id=cloud_region_id)
+            except Exception:  # noqa: BLE001 - 单个配置失败不阻断区域内其余配置
+                logger.exception("刷新 Flow Telegraf 基础配置 env_config 失败: config_id=%s", config.id)
 
-        return len(config_objs)
-
-    @classmethod
-    def _get_region_receiver_base_configs(cls, *, cloud_region_id):
-        from apps.node_mgmt.models import CollectorConfiguration
-
-        return list(
-            CollectorConfiguration.objects.filter(
-                cloud_region_id=cloud_region_id,
-                collector__name="Telegraf",
-                is_pre=True,
-                nodes__cloud_region_id=cloud_region_id,
-                nodes__node_type=CONTAINER_NODE_TYPE,
-            )
-            .distinct()
-            .order_by("id")
-        )
-
-    @classmethod
-    def _merge_env_config(cls, *, existing_env_config, env_patch):
-        env_config = {
-            key[4:]: value
-            for key, value in env_patch.items()
-            if key.startswith("ENV_")
-        }
-        return {
-            **(existing_env_config or {}),
-            **env_config,
-        }
-
-    @staticmethod
-    def _queue_converge_for_config_nodes(config_obj, *, cloud_region_id):
-        from apps.node_mgmt.services.sidecar import Sidecar
-        from apps.node_mgmt.tasks.action_task import converge_collector_action_task_for_node
-
-        nodes = config_obj.nodes.filter(
-            cloud_region_id=cloud_region_id,
-            node_type=CONTAINER_NODE_TYPE,
-        ).order_by("id")
-        for node in nodes:
-            try:
-                Sidecar.create_default_config(node, [CONTAINER_NODE_TYPE])
-            except Exception:
-                logger.exception("刷新 Flow Telegraf 基础配置后重建预置配置失败: node_id=%s", node.id)
-            try:
-                converge_collector_action_task_for_node.delay(node.id)
-            except Exception:
-                logger.exception("刷新 Flow Telegraf 基础配置后下发收敛任务失败: node_id=%s", node.id)
+        return len(configs)

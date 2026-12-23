@@ -490,3 +490,52 @@ def test_refresh_collect_configs_continues_when_single_base_config_update_fails(
     assert refreshed == 2
     assert "FLOW_ASSET_MAP_JSON" in healthy_config.env_config
     assert logged == [("刷新 Flow Telegraf 基础配置 env_config 失败: config_id=%s", broken_config.id)]
+
+
+def test_refresh_collect_configs_filters_region_base_configs_and_orders_distinct_container_nodes(db, monkeypatch):
+    from apps.monitor.services.flow_env_config import FlowEnvConfigService
+
+    region = CloudRegion.objects.create(name="flow-region-selection")
+    other_region = CloudRegion.objects.create(name="flow-region-other")
+    second = _create_node(node_id="flow-selection-b", cloud_region=region, node_type=ControllerConstants.NODE_TYPE_CONTAINER)
+    first = _create_node(node_id="flow-selection-a", cloud_region=region, node_type=ControllerConstants.NODE_TYPE_CONTAINER)
+    host = _create_node(node_id="flow-selection-host", cloud_region=region, node_type=ControllerConstants.NODE_TYPE_HOST)
+    other_node = _create_node(node_id="flow-selection-other", cloud_region=other_region, node_type=ControllerConstants.NODE_TYPE_CONTAINER)
+    selected = _create_telegraf_config(name="flow-selected", cloud_region=region, node=second)
+    selected.nodes.add(first, host, other_node)
+    nonpre = _create_telegraf_config(name="flow-nonpre", cloud_region=region, node=first, is_pre=False)
+    wrong_region = _create_telegraf_config(name="flow-wrong-region", cloud_region=other_region, node=first)
+    wrong_node = _create_telegraf_config(name="flow-wrong-node", cloud_region=region, node=host)
+    queued = []
+    rebuilt = []
+    monkeypatch.setattr("apps.node_mgmt.services.sidecar.Sidecar.create_default_config", lambda node, types: rebuilt.append(node.id))
+    monkeypatch.setattr(
+        "apps.node_mgmt.tasks.action_task.converge_collector_action_task_for_node.delay",
+        lambda node_id: queued.append(node_id),
+    )
+
+    assert FlowEnvConfigService.refresh_collect_configs(cloud_region_id=region.id) == 1
+
+    for config in (selected, nonpre, wrong_region, wrong_node):
+        config.refresh_from_db()
+    assert selected.env_config == {"FLOW_ASSET_MAP_JSON": "{}"}
+    assert all(config.env_config == {} for config in (nonpre, wrong_region, wrong_node))
+    assert rebuilt == [first.id, second.id]
+    assert queued == [first.id, second.id]
+
+
+def test_refresh_collect_configs_queues_after_rebuild_failure(db, monkeypatch):
+    from apps.monitor.services.flow_env_config import FlowEnvConfigService
+
+    region = CloudRegion.objects.create(name="flow-region-rebuild-failure")
+    node = _create_node(node_id="flow-rebuild-failure", cloud_region=region, node_type=ControllerConstants.NODE_TYPE_CONTAINER)
+    _create_telegraf_config(name="flow-rebuild-failure", cloud_region=region, node=node)
+    queued = []
+    logged = []
+    monkeypatch.setattr("apps.node_mgmt.services.sidecar.Sidecar.create_default_config", lambda *_: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr("apps.node_mgmt.tasks.action_task.converge_collector_action_task_for_node.delay", queued.append)
+    monkeypatch.setattr("apps.monitor.services.flow_env_config.logger.exception", lambda message, node_id: logged.append((message, node_id)))
+
+    assert FlowEnvConfigService.refresh_collect_configs(cloud_region_id=region.id) == 1
+    assert queued == [node.id]
+    assert logged == [("刷新 Flow Telegraf 基础配置后重建预置配置失败: node_id=%s", node.id)]
