@@ -1,5 +1,6 @@
+import { renderConfirmCancel } from '@/components/form-feedback-footer';
 import { ModalRef, ModalProps, TableDataItem } from '@/app/log/types';
-import { Form, Button, message, Spin } from 'antd';
+import { Form, message, Spin } from 'antd';
 import { cloneDeep } from 'lodash';
 import React, {
   useState,
@@ -145,18 +146,12 @@ const UpdateConfig = forwardRef<ModalRef, ModalProps>(({ onSuccess }, ref) => {
       visible={modalVisible}
       onCancel={handleCancel}
       footer={
-        <div>
-          <Button
-            className="mr-[10px]"
-            type="primary"
-            loading={confirmLoading}
-            disabled={pageLoading}
-            onClick={handleSubmit}
-          >
-            {t('common.confirm')}
-          </Button>
-          <Button onClick={handleCancel}>{t('common.cancel')}</Button>
-        </div>
+        renderConfirmCancel(
+          t,
+          handleSubmit,
+          handleCancel,
+          { loading: confirmLoading, disabled: pageLoading }
+        )
       }
     >
       <Spin spinning={pageLoading}>

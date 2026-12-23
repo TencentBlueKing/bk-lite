@@ -1,5 +1,6 @@
 'use client';
 
+import { renderConfirmCancel } from '@/components/form-feedback-footer';
 import React, {
   useState,
   useRef,
@@ -907,17 +908,7 @@ const MetricModal = forwardRef<ModalRef, ModalProps>(
             isView ? (
               <Button onClick={handleCancel}>{t('common.close')}</Button>
             ) : (
-              <div>
-                <Button
-                  className="mr-[10px]"
-                  type="primary"
-                  loading={confirmLoading}
-                  onClick={handleSubmit}
-                >
-                  {t('common.confirm')}
-                </Button>
-                <Button onClick={handleCancel}>{t('common.cancel')}</Button>
-              </div>
+              renderConfirmCancel(t, handleSubmit, handleCancel, { loading: confirmLoading })
             )
           }
         >

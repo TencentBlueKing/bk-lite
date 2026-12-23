@@ -1,5 +1,6 @@
 'use client';
 
+import { renderConfirmCancel } from '@/components/form-feedback-footer';
 import React, {
   forwardRef,
   useEffect,
@@ -7,7 +8,7 @@ import React, {
   useMemo,
   useState
 } from 'react';
-import { Button, Form, Input, Radio, Select, Alert, message } from 'antd';
+import { Form, Input, Radio, Select, Alert, message } from 'antd';
 import { required } from '@/utils/formRules';
 import OperateModal from '@/components/operate-modal';
 import { ModalRef, ObjectItem } from '@/app/monitor/types';
@@ -186,20 +187,12 @@ const CreateTemplateModal = forwardRef<ModalRef, CreateTemplateModalProps>(
         open={visible}
         onCancel={() => setVisible(false)}
         footer={
-          <div>
-            <Button
-              className="mr-[10px]"
-              type="primary"
-              loading={loading}
-              disabled={loading}
-              onClick={handleSubmit}
-            >
-              {t('common.confirm')}
-            </Button>
-            <Button onClick={() => setVisible(false)}>
-              {t('common.cancel')}
-            </Button>
-          </div>
+          renderConfirmCancel(
+            t,
+            handleSubmit,
+            () => setVisible(false),
+            { loading: loading, disabled: loading }
+          )
         }
       >
         <Form

@@ -1,5 +1,6 @@
 'use client';
 
+import { renderConfirmCancel } from '@/components/form-feedback-footer';
 import React, {
   useState,
   useRef,
@@ -210,17 +211,7 @@ const EditInstance = forwardRef<ModalRef, ModalProps>(
           visible={visible}
           onCancel={handleCancel}
           footer={
-            <div>
-              <Button
-                className="mr-[10px]"
-                type="primary"
-                loading={confirmLoading}
-                onClick={handleSubmit}
-              >
-                {t('common.confirm')}
-              </Button>
-              <Button onClick={handleCancel}>{t('common.cancel')}</Button>
-            </div>
+            renderConfirmCancel(t, handleSubmit, handleCancel, { loading: confirmLoading })
           }
         >
           <Form ref={formRef} name="basic" layout="vertical">

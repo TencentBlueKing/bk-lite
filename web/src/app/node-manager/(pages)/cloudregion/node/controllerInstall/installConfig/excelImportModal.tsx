@@ -1,5 +1,6 @@
 'use client';
 
+import { renderConfirmCancel } from '@/components/form-feedback-footer';
 import { triggerBlobDownload } from '@/utils/downloadBlob';
 import React, {
   useState,
@@ -613,18 +614,12 @@ const ExcelImportModal = forwardRef<ExcelImportModalRef, ExcelImportModalProps>(
         onClose={handleCancel}
         width={600}
         footer={
-          <div>
-            <Button
-              className="mr-[10px]"
-              type="primary"
-              disabled={!parsedData || parsedData.length === 0}
-              loading={confirmLoading}
-              onClick={handleSubmit}
-            >
-              {t('common.confirm')}
-            </Button>
-            <Button onClick={handleCancel}>{t('common.cancel')}</Button>
-          </div>
+          renderConfirmCancel(
+            t,
+            handleSubmit,
+            handleCancel,
+            { disabled: !parsedData || parsedData.length === 0, loading: confirmLoading }
+          )
         }
       >
         <div>

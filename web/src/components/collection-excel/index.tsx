@@ -1,5 +1,6 @@
 'use client';
 
+import { renderConfirmCancel } from '@/components/form-feedback-footer';
 import React, { useState, forwardRef, useImperativeHandle, useMemo } from 'react';
 import { Button, message, Upload } from 'antd';
 import OperateModal from '@/components/operate-modal';
@@ -154,18 +155,12 @@ export function createExcelImportModal({ prepare, readNodes, cellError, rowsErro
           visible={visible}
           onCancel={handleCancel}
           footer={
-            <div>
-              <Button
-                className="mr-[10px]"
-                type="primary"
-                disabled={!parsedData.length}
-                loading={confirmLoading}
-                onClick={handleSubmit}
-              >
-                {t('common.confirm')}
-              </Button>
-              <Button onClick={handleCancel}>{t('common.cancel')}</Button>
-            </div>
+            renderConfirmCancel(
+              t,
+              handleSubmit,
+              handleCancel,
+              { disabled: !parsedData.length, loading: confirmLoading }
+            )
           }
         >
           <Dragger

@@ -1,5 +1,6 @@
 'use client';
 
+import { renderConfirmCancel } from '@/components/form-feedback-footer';
 import React, {
   useState,
   forwardRef,
@@ -8,7 +9,7 @@ import React, {
   useRef,
   useEffect,
 } from 'react';
-import { Button, Input, Tabs, Tree } from 'antd';
+import { Input, Tabs, Tree } from 'antd';
 import OperateModal from '@/components/operate-drawer';
 import { useTranslation } from '@/utils/i18n';
 import useMonitorApi from '@/app/monitor/api';
@@ -486,17 +487,12 @@ const SelectAssets = forwardRef<ModalRef, ModalConfig>(
           width="90vw"
           onClose={handleCancel}
           footer={
-            <div>
-              <Button
-                className="mr-[10px]"
-                type="primary"
-                disabled={!selectedRowKeys.length && !selectedTreeKeys.length}
-                onClick={handleSubmit}
-              >
-                {t('common.confirm')}
-              </Button>
-              <Button onClick={handleCancel}>{t('common.cancel')}</Button>
-            </div>
+            renderConfirmCancel(
+              t,
+              handleSubmit,
+              handleCancel,
+              { disabled: !selectedRowKeys.length && !selectedTreeKeys.length }
+            )
           }
         >
           <div>

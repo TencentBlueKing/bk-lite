@@ -1,7 +1,8 @@
 'use client';
 
+import { renderConfirmCancel } from '@/components/form-feedback-footer';
 import React, { useImperativeHandle, useState } from 'react';
-import { Button, Checkbox, Form, Input, InputNumber, Select, message } from 'antd';
+import { Checkbox, Form, Input, InputNumber, Select, message } from 'antd';
 import type { SelectProps } from 'antd';
 import GroupSelect from '@/components/group-tree-select';
 import { useTranslation } from '@/utils/i18n';
@@ -154,12 +155,7 @@ export function useCollectionBatchEdit(
     </Form>
   );
   const footer = (
-    <div>
-      <Button className="mr-[10px]" type="primary" onClick={submit}>
-        {t('common.confirm')}
-      </Button>
-      <Button onClick={cancel}>{t('common.cancel')}</Button>
-    </div>
+    renderConfirmCancel(t, submit, cancel)
   );
 
   return { visible, cancel, title: t('common.batchEdit'), fields, footer };

@@ -1,5 +1,6 @@
 'use client';
 
+import { renderConfirmCancel } from '@/components/form-feedback-footer';
 import React, {
   useState,
   useRef,
@@ -8,7 +9,7 @@ import React, {
   useEffect,
   useMemo,
 } from 'react';
-import { Button, Form, message, Input } from 'antd';
+import { Form, message, Input } from 'antd';
 import OperateModal from '@/components/operate-modal';
 import type { FormInstance } from 'antd';
 import useLogApi from '@/app/log/api/integration';
@@ -94,17 +95,7 @@ const EditInstance = forwardRef<ModalRef, ModalProps>(({ onSuccess }, ref) => {
         visible={visible}
         onCancel={handleCancel}
         footer={
-          <div>
-            <Button
-              className="mr-[10px]"
-              type="primary"
-              loading={confirmLoading}
-              onClick={handleSubmit}
-            >
-              {t('common.confirm')}
-            </Button>
-            <Button onClick={handleCancel}>{t('common.cancel')}</Button>
-          </div>
+          renderConfirmCancel(t, handleSubmit, handleCancel, { loading: confirmLoading })
         }
       >
         <Form ref={formRef} name="basic" layout="vertical">

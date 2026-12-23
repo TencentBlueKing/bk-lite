@@ -1,5 +1,6 @@
 'use client';
 
+import { renderConfirmCancel } from '@/components/form-feedback-footer';
 import React, {
   useState,
   forwardRef,
@@ -7,7 +8,7 @@ import React, {
   useEffect,
   useMemo,
 } from 'react';
-import { Button, Input } from 'antd';
+import { Input } from 'antd';
 import OperateModal from '@/components/operate-modal';
 import { useTranslation } from '@/utils/i18n';
 import useMonitorApi from '@/app/monitor/api';
@@ -154,17 +155,12 @@ const SelectInstance = forwardRef<ModalRef, ModalConfig>(
           width={900}
           onCancel={handleCancel}
           footer={
-            <div>
-              <Button
-                className="mr-[10px]"
-                type="primary"
-                disabled={!selectedRowKeys.length}
-                onClick={handleSubmit}
-              >
-                {t('common.confirm')}
-              </Button>
-              <Button onClick={handleCancel}>{t('common.cancel')}</Button>
-            </div>
+            renderConfirmCancel(
+              t,
+              handleSubmit,
+              handleCancel,
+              { disabled: !selectedRowKeys.length }
+            )
           }
         >
           <div className={selectInstanceStyle.selectInstance}>
