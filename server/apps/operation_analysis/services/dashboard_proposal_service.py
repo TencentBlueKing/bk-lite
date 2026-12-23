@@ -2424,6 +2424,10 @@ def _copy_source_mapping(source: dict) -> dict:
     return copied
 
 
+def _composed_failure(reason: str, pending: dict) -> dict:
+    return {"status": "fail", "payload": {"ok": False, "reason": reason, "pending": [pending]}}
+
+
 def _prepare_composed_widget(
     item: dict,
     config: dict,
@@ -2437,47 +2441,19 @@ def _prepare_composed_widget(
 ) -> dict:
     sources = config.get("sources")
     if not isinstance(sources, list) or len(sources) != 2:
-        return {
-            "status": "fail",
-            "payload": {
-                "ok": False,
-                "reason": "incomplete_widget",
-                "pending": [{"index": index, "chartType": "composedLineBar", "missing": ["sources"]}],
-            },
-        }
+        return _composed_failure("incomplete_widget", {"index": index, "chartType": "composedLineBar", "missing": ["sources"]})
     prepared = []
     pending = []
     option_skips = []
     first_brief = None
     for slot, source in enumerate(sources):
         if not isinstance(source, dict):
-            return {
-                "status": "fail",
-                "payload": {
-                    "ok": False,
-                    "reason": "incomplete_widget",
-                    "pending": [{"index": index, "slot": slot, "chartType": "composedLineBar", "missing": ["sources"]}],
-                },
-            }
+            return _composed_failure("incomplete_widget", {"index": index, "slot": slot, "chartType": "composedLineBar", "missing": ["sources"]})
         chart = source.get("chartType")
         if any(key in source for key in _OVERLAY_KEYS):
-            return {
-                "status": "fail",
-                "payload": {
-                    "ok": False,
-                    "reason": "incomplete_widget",
-                    "pending": [{"index": index, "slot": slot, "chartType": "composedLineBar", "missing": ["overlay"]}],
-                },
-            }
+            return _composed_failure("incomplete_widget", {"index": index, "slot": slot, "chartType": "composedLineBar", "missing": ["overlay"]})
         if chart not in {"line", "bar"}:
-            return {
-                "status": "fail",
-                "payload": {
-                    "ok": False,
-                    "reason": "incomplete_widget",
-                    "pending": [{"index": index, "slot": slot, "chartType": chart, "missing": ["chartType"]}],
-                },
-            }
+            return _composed_failure("incomplete_widget", {"index": index, "slot": slot, "chartType": chart, "missing": ["chartType"]})
         brief = _brief_for_datasource(by_id, source.get("dataSource"))
         if brief is None:
             pending.append({"index": index, "slot": slot, "reason": "datasource_not_found", "dataSource": source.get("dataSource")})
@@ -2485,43 +2461,23 @@ def _prepare_composed_widget(
         if first_brief is None:
             first_brief = brief
         if chart not in (brief.get("chart_type") or []):
-            return {
-                "status": "fail",
-                "payload": {
-                    "ok": False,
-                    "reason": "chart_type_mismatch",
-                    "pending": [
-                        {
-                            "index": index,
-                            "slot": slot,
-                            "chartType": chart,
-                            "allowedChartTypes": list(brief.get("chart_type") or []),
-                            "fields": _brief_field_names(brief),
-                        }
-                    ],
+            return _composed_failure(
+                "chart_type_mismatch",
+                {
+                    "index": index,
+                    "slot": slot,
+                    "chartType": chart,
+                    "allowedChartTypes": list(brief.get("chart_type") or []),
+                    "fields": _brief_field_names(brief),
                 },
-            }
+            )
         known = {field["name"] for field in brief.get("fields") or []}
         unknown = sorted(name for name in _source_field_names(source) if name not in known)
         if unknown:
-            return {
-                "status": "fail",
-                "payload": {
-                    "ok": False,
-                    "reason": "unknown_field",
-                    "pending": [{"index": index, "slot": slot, "fields": unknown, "allowedFields": sorted(known)}],
-                },
-            }
+            return _composed_failure("unknown_field", {"index": index, "slot": slot, "fields": unknown, "allowedFields": sorted(known)})
         issue = _line_bar_issue(source, require_complete=True)
         if issue:
-            return {
-                "status": "fail",
-                "payload": {
-                    "ok": False,
-                    "reason": "incomplete_widget",
-                    "pending": [{"index": index, "slot": slot, "chartType": chart, "missing": [issue]}],
-                },
-            }
+            return _composed_failure("incomplete_widget", {"index": index, "slot": slot, "chartType": chart, "missing": [issue]})
         copied = _copy_source_mapping(source)
         copied["dataSource"] = brief.get("id")
         copied["chartType"] = chart
@@ -2549,10 +2505,7 @@ def _prepare_composed_widget(
         _apply_display_format(copied, brief)
         geometry = _source_geometry(copied, item, slot)
         if geometry is None:
-            return {
-                "status": "fail",
-                "payload": {"ok": False, "reason": "incomplete_widget", "pending": [{"index": index, "slot": slot, "missing": ["geometry"]}]},
-            }
+            return _composed_failure("incomplete_widget", {"index": index, "slot": slot, "missing": ["geometry"]})
         copied.update(geometry)
         if not isinstance(copied.get("mergeTitle"), str):
             copied["mergeTitle"] = str(item.get("name") or ("柱状" if chart == "bar" else "折线"))
@@ -2561,14 +2514,7 @@ def _prepare_composed_widget(
         return {"status": "pending", "pending": pending}
     source_ids = [source.get("dataSource") for source in prepared]
     if len(source_ids) == 2 and source_ids[0] == source_ids[1]:
-        return {
-            "status": "fail",
-            "payload": {
-                "ok": False,
-                "reason": "same_source_composed",
-                "pending": [{"index": index, "chartType": "composedLineBar", "dataSource": source_ids[0]}],
-            },
-        }
+        return _composed_failure("same_source_composed", {"index": index, "chartType": "composedLineBar", "dataSource": source_ids[0]})
     widget_config = {"chartType": "composedLineBar", "sources": prepared}
     return {
         "status": "ok",
