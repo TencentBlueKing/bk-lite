@@ -122,6 +122,27 @@ class NodeService:
         )
 
     @staticmethod
+    def authorized_node_queryset_for_user_info(user_info):
+        user_info = user_info or {}
+        user = user_info.get("user")
+        username = user if isinstance(user, str) else getattr(user, "username", None)
+        domain = user_info.get("domain") or getattr(user, "domain", None)
+        if not isinstance(username, str) or not username.strip() or not isinstance(domain, str) or not domain.strip():
+            return Node.objects.none()
+        current_team = user_info.get("team")
+        if current_team in (None, ""):
+            return Node.objects.none()
+        return NodeService.authorized_node_queryset(
+            {
+                "username": username,
+                "domain": domain,
+                "current_team": current_team,
+                "include_children": user_info.get("include_children", False),
+                "is_superuser": user_info.get("is_superuser", False),
+            }
+        )
+
+    @staticmethod
     def _iter_configuration_ids(raw_configuration_id):
         """sidecar 状态里 configuration_id 可能缺失、是标量，或是历史遗留的列表。"""
         if raw_configuration_id in (None, ""):

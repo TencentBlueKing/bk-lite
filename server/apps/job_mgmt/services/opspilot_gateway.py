@@ -225,19 +225,15 @@ def _node_permission(actor):
     }
 
 
+def _authorized_nodes(actor):
+    from apps.node_mgmt.services.node import NodeService
+
+    return NodeService.authorized_node_queryset(_node_permission(actor))
+
+
 def _search_nodes(actor, keyword: str) -> list[dict]:
     try:
-        from apps.node_mgmt.nats.node import _authorized_node_queryset
-
-        queryset = _authorized_node_queryset(
-            {
-                "user": actor["user"],
-                "domain": actor["domain"],
-                "team": actor["team"],
-                "include_children": False,
-                "is_superuser": False,
-            }
-        )
+        queryset = _authorized_nodes(actor)
         if keyword:
             queryset = queryset.filter(Q(name__icontains=keyword) | Q(ip__icontains=keyword))
         rows = list(queryset.order_by("id").values("id", "name", "ip", "operating_system", "node_type")[:SEARCH_LIMIT])
@@ -262,17 +258,7 @@ def _search_nodes(actor, keyword: str) -> list[dict]:
 
 def _list_nodes(actor, cursor: str, os_type: str = "", node_type: str = "") -> dict:
     try:
-        from apps.node_mgmt.nats.node import _authorized_node_queryset
-
-        queryset = _authorized_node_queryset(
-            {
-                "user": actor["user"],
-                "domain": actor["domain"],
-                "team": actor["team"],
-                "include_children": False,
-                "is_superuser": False,
-            }
-        )
+        queryset = _authorized_nodes(actor)
         if os_type:
             queryset = queryset.filter(operating_system=os_type)
         if node_type:
@@ -547,11 +533,9 @@ def _ip_value(text):
 
 
 def _exact_target_hits(actor, source, keyword, node_type):
-    from apps.node_mgmt.nats.node import _authorized_node_queryset
-
     node_source = source == "node_mgmt"
     if node_source:
-        queryset = _authorized_node_queryset(actor)
+        queryset = _authorized_nodes(actor)
         if node_type:
             queryset = queryset.filter(node_type=node_type)
         fields = ("operating_system", "node_type")
@@ -627,9 +611,7 @@ def _resolve_target_references(actor, source, references, *, primary_only=False,
         queryset = Target.objects.filter(team_memberships__team_id=actor["team"])
         keys = {ref: int(ref) for ref in references if ref.isdecimal() and 0 < int(ref) <= 2**63 - 1}
     elif source == "node_mgmt":
-        from apps.node_mgmt.nats.node import _authorized_node_queryset
-
-        queryset = _authorized_node_queryset(actor)
+        queryset = _authorized_nodes(actor)
         if node_type:
             queryset = queryset.filter(node_type=node_type)
         keys = {ref: ref for ref in references}

@@ -1285,36 +1285,13 @@ def node_ingest_from_source(params):
     return NodeModuleIngestService.ingest(dict(params or {}))
 
 
-def _user_info_permission_data(user_info):
-    user_info = user_info or {}
-    user = user_info.get("user")
-    username = user if isinstance(user, str) else getattr(user, "username", None)
-    domain = user_info.get("domain") or getattr(user, "domain", None)
-    if not isinstance(username, str) or not username.strip() or not isinstance(domain, str) or not domain.strip():
-        return None
-    return {
-        "username": username,
-        "domain": domain,
-        "current_team": user_info.get("team"),
-        "include_children": user_info.get("include_children", False),
-        "is_superuser": user_info.get("is_superuser", False),
-    }
-
-
-def _authorized_node_queryset(user_info):
-    permission_data = _user_info_permission_data(user_info)
-    if not permission_data or permission_data.get("current_team") in (None, ""):
-        return Node.objects.none()
-    return NodeService.authorized_node_queryset(permission_data)
-
-
 def _node_is_online(status):
     return isinstance(status, dict) and status.get("status") == 0
 
 
 @nats_client.register
 def get_node_usage_statistics(user_info=None, **kwargs):
-    node_qs = _authorized_node_queryset(user_info)
+    node_qs = NodeService.authorized_node_queryset_for_user_info(user_info)
     node_total = node_qs.count()
     online_count = sum(1 for status in node_qs.values_list("status", flat=True) if _node_is_online(status))
     cloud_region_total = node_qs.values("cloud_region_id").distinct().count()
@@ -1341,7 +1318,7 @@ def get_cloud_region_node_top(user_info=None, limit=10, **kwargs):
         limit = 10
     if limit > 100:
         limit = 100
-    node_qs = _authorized_node_queryset(user_info)
+    node_qs = NodeService.authorized_node_queryset_for_user_info(user_info)
     rows = (
         node_qs.order_by()
         .values("cloud_region_id", "cloud_region__name")

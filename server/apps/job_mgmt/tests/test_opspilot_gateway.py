@@ -62,7 +62,7 @@ def test_unavailable_node_inventory_does_not_report_an_empty_page(monkeypatch):
     def unavailable(actor):
         raise ConnectionError("backend unavailable")
 
-    monkeypatch.setattr("apps.node_mgmt.nats.node._authorized_node_queryset", unavailable)
+    monkeypatch.setattr("apps.node_mgmt.services.node.NodeService.authorized_node_queryset", unavailable)
     signed = sign_opspilot_job_request(ACTION_LIST_TARGETS, ACTOR)
     result = run_opspilot_action(ACTION_LIST_TARGETS, signed, ACTOR, {"source": "node_mgmt", "os_type": "linux"})
     assert result["result"] is False and "节点管理" in result["message"]
@@ -275,7 +275,7 @@ def test_exact_target_search_returns_only_matching_authorized_candidates(mocker)
 
 def test_exact_target_search_failure_does_not_report_a_unique_or_empty_match(mocker, caplog):
     _target([1], name="worker")
-    mocker.patch("apps.node_mgmt.nats.node._authorized_node_queryset", side_effect=ConnectionError("private-connection-details"))
+    mocker.patch("apps.node_mgmt.services.node.NodeService.authorized_node_queryset", side_effect=ConnectionError("private-connection-details"))
     token = sign_opspilot_job_request(ACTION_SEARCH_TARGETS, ACTOR)
     result = run_opspilot_action(ACTION_SEARCH_TARGETS, token, ACTOR, {"keyword": "worker", "exact_keyword": True})
     assert result["result"] is False
