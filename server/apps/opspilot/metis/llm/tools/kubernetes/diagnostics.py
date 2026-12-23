@@ -8,9 +8,10 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
 from apps.core.utils.projection import pick_attrs
+from apps.opspilot.metis.llm.tools.kubernetes import utils
 from apps.opspilot.metis.llm.tools.kubernetes.instance_scope import prepare_point_instance, run_scan_tool
 from apps.opspilot.metis.llm.tools.kubernetes.resources import get_kubernetes_pod_logs, get_kubernetes_previous_pod_logs
-from apps.opspilot.metis.llm.tools.kubernetes.utils import coerce_int, format_bytes, list_resource_items, parse_resource_quantity, prepare_context
+from apps.opspilot.metis.llm.tools.kubernetes.utils import coerce_int, format_bytes, list_resource_items, prepare_context
 
 _EVENT_TIME_MIN = datetime.min.replace(tzinfo=timezone.utc)
 
@@ -561,24 +562,11 @@ def get_kubernetes_node_capacity(config: RunnableConfig = None, instance_name=No
             node_name = node.metadata.name
 
             # Get node allocatable resources
-            allocatable = node.status.allocatable or {}
-            allocatable_cpu = parse_resource_quantity(allocatable.get("cpu", "0"))
-            allocatable_memory = parse_resource_quantity(allocatable.get("memory", "0"))
-            allocatable_pods = int(allocatable.get("pods", "0"))
+            allocatable_cpu, allocatable_memory, allocatable_pods = utils.node_allocatable(node, "0")
 
             # Calculate resource requests from pods on this node
             pods_on_node = node_pods.get(node_name, [])
-            requested_cpu = 0
-            requested_memory = 0
-
-            for pod in pods_on_node:
-                if pod.spec.containers:
-                    for container in pod.spec.containers:
-                        if container.resources and container.resources.requests:
-                            cpu_request = container.resources.requests.get("cpu", "0")
-                            memory_request = container.resources.requests.get("memory", "0")
-                            requested_cpu += parse_resource_quantity(cpu_request)
-                            requested_memory += parse_resource_quantity(memory_request)
+            requested_cpu, requested_memory, _ = utils.total_pod_requests(pods_on_node)
 
             # Calculate percentages
             cpu_percent = (requested_cpu / allocatable_cpu * 100) if allocatable_cpu > 0 else 0

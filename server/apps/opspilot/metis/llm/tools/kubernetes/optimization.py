@@ -8,6 +8,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
 from apps.core.logger import opspilot_logger as logger
+from apps.opspilot.metis.llm.tools.kubernetes import utils
 from apps.opspilot.metis.llm.tools.kubernetes.instance_scope import prepare_point_instance
 from apps.opspilot.metis.llm.tools.kubernetes.utils import coerce_int, parse_resource_quantity, prepare_context
 
@@ -92,38 +93,13 @@ def check_scaling_capacity(namespace, replicas: int, resource_requirements=None,
                 continue
 
             # 检查节点是否Ready
-            is_ready = False
-            for condition in node.status.conditions or []:
-                if condition.type == "Ready" and condition.status == "True":
-                    is_ready = True
-                    break
-
-            if not is_ready:
+            if not any(condition.type == "Ready" and condition.status == "True" for condition in node.status.conditions or []):
                 continue
 
             node_name = node.metadata.name
-            allocatable = node.status.allocatable or {}
-            allocatable_cpu = parse_resource_quantity(allocatable.get("cpu", "0"))
-            allocatable_memory = parse_resource_quantity(allocatable.get("memory", "0"))
-            allocatable_pods = int(allocatable.get("pods", "110"))
+            allocatable_cpu, allocatable_memory, allocatable_pods = utils.node_allocatable(node, "110")
 
-            # 计算已使用的资源
-            used_cpu = 0
-            used_memory = 0
-            used_pods = 0
-
-            for pod in pods.items:
-                if pod.spec.node_name == node_name and pod.status.phase in ["Running", "Pending"]:
-                    used_pods += 1
-                    if pod.spec.containers:
-                        for container in pod.spec.containers:
-                            if container.resources and container.resources.requests:
-                                cpu_request = container.resources.requests.get("cpu", "0")
-                                memory_request = container.resources.requests.get("memory", "0")
-                                used_cpu += parse_resource_quantity(cpu_request)
-                                used_memory += parse_resource_quantity(memory_request)
-
-            # 计算可用资源
+            used_cpu, used_memory, used_pods = utils.scheduling_requests(pods.items, node_name)
             available_cpu = allocatable_cpu - used_cpu
             available_memory = allocatable_memory - used_memory
             available_pods = allocatable_pods - used_pods

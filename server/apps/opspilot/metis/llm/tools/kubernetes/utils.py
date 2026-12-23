@@ -342,3 +342,39 @@ def coerce_bool(value, default=False):
     if text in {"0", "false", "no", "n", "off"}:
         return False
     return default
+
+
+def node_allocatable(node, default_pods):
+    allocatable = node.status.allocatable or {}
+    cpu = parse_resource_quantity(allocatable.get("cpu", "0"))
+    memory = parse_resource_quantity(allocatable.get("memory", "0"))
+    pods = int(allocatable.get("pods", default_pods))
+    return cpu, memory, pods
+
+
+def pod_container_requests(pod):
+    for container in pod.spec.containers or ():
+        if container.resources and container.resources.requests:
+            requests = container.resources.requests
+            yield parse_resource_quantity(requests.get("cpu", "0")), parse_resource_quantity(requests.get("memory", "0"))
+
+
+def total_pod_requests(pods):
+    """按容器顺序累加，未声明资源的 Pod 也占用一个名额。"""
+    cpu = memory = count = 0
+    for pod in pods:
+        count += 1
+        for cpu_req, mem_req in pod_container_requests(pod):
+            cpu += cpu_req
+            memory += mem_req
+    return cpu, memory, count
+
+
+def scheduling_requests(pods, node_name, *, exclude_pod=None):
+    return total_pod_requests(
+        pod
+        for pod in pods
+        if pod.spec.node_name == node_name
+        and pod.status.phase in ("Running", "Pending")
+        and (exclude_pod is None or pod.metadata.uid != exclude_pod.metadata.uid)
+    )

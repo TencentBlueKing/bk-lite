@@ -314,6 +314,25 @@ class TestRecentlyRestarted:
 
 
 class TestNodeCapacity:
+    def test_missing_pod_capacity_counts_all_assigned_containers(self, core):
+        node = SimpleNamespace(metadata=SimpleNamespace(name="n1"), status=SimpleNamespace(allocatable={}, conditions=None))
+
+        def container(cpu):
+            return SimpleNamespace(resources=SimpleNamespace(requests={"cpu": cpu}))
+
+        core.list_node.return_value = _items([node])
+        core.list_pod_for_all_namespaces.return_value = _items(
+            [
+                _pod(node="n1", phase="Running", spec_containers=[container("1")]),
+                _pod(node="n1", phase="Succeeded", spec_containers=[container("500m"), container("250m")]),
+                _pod(node="n1", phase="Failed", spec_containers=[SimpleNamespace(resources=None)]),
+                _pod(node="n2", spec_containers=[container("3")]),
+            ]
+        )
+        result = json.loads(d.get_kubernetes_node_capacity.invoke({"config": {}}))[0]
+        assert result["pods"] == {"used": 3, "capacity": 0, "percent_used": 0}
+        assert result["cpu"]["requested"] == 1.75
+
     def test_percentages_computed(self, core):
         node = SimpleNamespace(
             metadata=SimpleNamespace(name="n1"),

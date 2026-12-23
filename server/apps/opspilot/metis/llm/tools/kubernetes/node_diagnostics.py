@@ -10,7 +10,7 @@ from langchain_core.tools import tool
 from apps.core.logger import opspilot_logger as logger
 from apps.core.utils.projection import pick_attrs
 from apps.opspilot.metis.llm.tools.kubernetes.instance_scope import prepare_point_instance
-from apps.opspilot.metis.llm.tools.kubernetes.utils import format_bytes, parse_resource_quantity, prepare_context
+from apps.opspilot.metis.llm.tools.kubernetes.utils import format_bytes, node_allocatable, pod_container_requests, prepare_context
 
 
 @tool()
@@ -192,10 +192,7 @@ def diagnose_node_issues(node_name, config: RunnableConfig = None, instance_name
             result["recommendations"].append("如果维护完成，使用 kubectl uncordon 恢复调度")
 
         # 4. 资源分析
-        allocatable = node.status.allocatable or {}
-        allocatable_cpu = parse_resource_quantity(allocatable.get("cpu", "0"))
-        allocatable_memory = parse_resource_quantity(allocatable.get("memory", "0"))
-        allocatable_pods = int(allocatable.get("pods", "110"))
+        allocatable_cpu, allocatable_memory, allocatable_pods = node_allocatable(node, "110")
 
         # 获取节点上的Pod
         pods = core_v1.list_pod_for_all_namespaces(field_selector=f"spec.nodeName={node_name}")
@@ -215,15 +212,11 @@ def diagnose_node_issues(node_name, config: RunnableConfig = None, instance_name
                 pod_cpu = 0
                 pod_memory = 0
 
-                if pod.spec.containers:
-                    for container in pod.spec.containers:
-                        if container.resources and container.resources.requests:
-                            cpu_req = parse_resource_quantity(container.resources.requests.get("cpu", "0"))
-                            mem_req = parse_resource_quantity(container.resources.requests.get("memory", "0"))
-                            allocated_cpu += cpu_req
-                            allocated_memory += mem_req
-                            pod_cpu += cpu_req
-                            pod_memory += mem_req
+                for cpu_req, mem_req in pod_container_requests(pod):
+                    allocated_cpu += cpu_req
+                    allocated_memory += mem_req
+                    pod_cpu += cpu_req
+                    pod_memory += mem_req
 
                 # 记录最大Pod
                 if pod_cpu > largest_pod["cpu"]:
