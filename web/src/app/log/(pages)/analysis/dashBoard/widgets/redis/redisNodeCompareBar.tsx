@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import ReactEcharts from 'echarts-for-react';
 import ChartEmptyState from '@/components/chart-empty-state';
-import useChartColors from '../docker/useChartColors';
+import useChartColors from '@/hooks/useChartColors';
 import { createHorizontalBarGradient } from '../chartStyle';
 
 // 节点日志量 vs 错误数 双系列横向柱状图

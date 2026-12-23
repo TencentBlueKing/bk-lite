@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import ReactEcharts from 'echarts-for-react';
 import { Spin } from 'antd';
 import ChartEmptyState from '@/components/chart-empty-state';
-import useChartColors from '../docker/useChartColors';
+import useChartColors from '@/hooks/useChartColors';
 import { createVerticalBarGradient } from '../chartStyle';
 
 const trimTrailingZeros = (value: string) =>

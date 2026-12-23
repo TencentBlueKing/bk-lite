@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import ReactEcharts from 'echarts-for-react';
 import ChartEmptyState from '@/components/chart-empty-state';
-import useChartColors from '../docker/useChartColors';
+import useChartColors from '@/hooks/useChartColors';
 import { createSoftLineArea } from '../chartStyle';
 
 // Redis 日志量趋势折线图（双系列：总量 + 错误量）

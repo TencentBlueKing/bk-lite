@@ -1,3 +1,4 @@
+import { buildChartPalette } from '@/utils/chartPalette';
 import dayjs from 'dayjs';
 import { getAppliedThemeMode } from '@/theme';
 import { formatOpsDisplayTime } from '@/app/ops-analysis/components/ops-analysis-widgets/date-time';
@@ -106,115 +107,19 @@ export const getOpsChartTheme = (themeName: OpsChartThemeName) => {
   };
 };
 
-const COLOR_LIST = [
-  '84,112,198',
-  '145,204,117',
-  '250,200,88',
-  '238,102,102',
-  '115,192,222',
-  '59,162,114',
-  '252,132,82',
-  '154,96,180',
-  '234,124,204',
-  '50,197,233',
-  '204,117,117',
-  '204,117,181',
-  '163,117,204',
-  '117,154,204',
-  '117,166,204',
-  '117,198,204',
-  '117,204,169',
-  '142,204,117',
-  '193,204,117',
-  '204,147,117',
-];
-
-const getRandomColor = () => {
-  let rgb;
-  let saturationValue;
-  let lightnessValue;
-
-  do {
-    const [hue, saturation, lightness] = [
-      Math.floor(Math.random() * 360),
-      Math.floor(Math.random() * 81) + 10,
-      Math.floor(Math.random() * 51) + 50,
-    ];
-    const [red, green, blue] = hslToRgb(hue, saturation, lightness);
-    rgb = { red, green, blue };
-    saturationValue = saturation;
-    lightnessValue = lightness;
-  } while (
-    (rgb.red === 255 && rgb.green === 255 && rgb.blue === 255) ||
-    (rgb.red === rgb.green && rgb.green === rgb.blue) ||
-    saturationValue < 20 ||
-    lightnessValue > 90
-  );
-
-  return `rgba(${rgb.red}, ${rgb.green}, ${rgb.blue}, 1)`;
-};
-
-const hslToRgb = (
-  hue: number,
-  saturation: number,
-  lightness: number,
-) => {
-  const saturationRatio = saturation / 100;
-  const lightnessRatio = lightness / 100;
-  const chroma =
-    (1 - Math.abs(2 * lightnessRatio - 1)) * saturationRatio;
-  const intermediate =
-    chroma * (1 - Math.abs(((hue / 60) % 2) - 1));
-  const match = lightnessRatio - chroma / 2;
-  const phase = Math.floor(hue / 60);
-  const rgb =
-    phase === 0
-      ? [chroma, intermediate, 0]
-      : phase === 1
-        ? [intermediate, chroma, 0]
-        : phase === 2
-          ? [0, chroma, intermediate]
-          : phase === 3
-            ? [0, intermediate, chroma]
-            : phase === 4
-              ? [intermediate, 0, chroma]
-              : [chroma, 0, intermediate];
-
-  return [
-    Math.round((rgb[0] + match) * 255),
-    Math.round((rgb[1] + match) * 255),
-    Math.round((rgb[2] + match) * 255),
-  ];
-};
-
 const legendColorCache = new Map<OpsChartThemeName, string[]>();
 
 export const randomColorForLegend = (themeName?: OpsChartThemeName) => {
-  const maxColorsTotal = 1000;
-  const maxColorsCount = 80;
-  const customColorsRow = 4;
   const resolvedThemeName = themeName ?? resolveOpsChartThemeName();
   const cached = legendColorCache.get(resolvedThemeName);
   if (cached) {
     return cached;
   }
-  let colors: string[] = [];
-  const opacity =
+  const colors = buildChartPalette(
     resolvedThemeName === 'dark'
       ? [1, 0.92, 0.84, 0.76]
-      : [1, 0.8, 0.6, 0.4];
-
-  for (let index = 0; index < customColorsRow; index += 1) {
-    colors = colors.concat(
-      COLOR_LIST.map((value) => `rgba(${value}, ${opacity[index]})`),
-    );
-  }
-
-  if (maxColorsTotal > maxColorsCount) {
-    for (let index = 0; index < maxColorsTotal - maxColorsCount; index += 1) {
-      colors.push(getRandomColor());
-    }
-  }
+      : [1, 0.8, 0.6, 0.4],
+  );
 
   legendColorCache.set(resolvedThemeName, colors);
   return colors;

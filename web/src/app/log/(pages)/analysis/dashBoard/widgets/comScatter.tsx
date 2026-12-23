@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import ReactEcharts from 'echarts-for-react';
 import { Spin } from 'antd';
 import ChartEmptyState from '@/components/chart-empty-state';
-import useChartColors from './docker/useChartColors';
+import useChartColors from '@/hooks/useChartColors';
 
 interface ComScatterProps {
   rawData: any;

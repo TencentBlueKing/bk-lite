@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState, useCallback, useEffect } from 'react';
 import ReactEcharts from 'echarts-for-react';
 import ChartEmptyState from '@/components/chart-empty-state';
-import useChartColors from './useChartColors';
+import useChartColors from '@/hooks/useChartColors';
 import { formatNumericValue } from '@/app/log/utils/common';
 import { createDockerDonutSizeBinder } from './dockerDonutSizeObserver';
 import { useTranslation } from '@/utils/i18n';

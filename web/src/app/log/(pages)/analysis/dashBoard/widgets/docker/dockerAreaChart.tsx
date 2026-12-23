@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import ReactEcharts from 'echarts-for-react';
 import ChartEmptyState from '@/components/chart-empty-state';
-import useChartColors from './useChartColors';
+import useChartColors from '@/hooks/useChartColors';
 import { createSoftLineArea } from '../chartStyle';
 
 interface DockerAreaChartProps {

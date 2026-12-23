@@ -5,7 +5,7 @@ import { Spin } from 'antd';
 import ChartEmptyState from '@/components/chart-empty-state';
 import { ChartDataTransformer } from '@/app/log/utils/chartDataTransform';
 import { DashboardBarChartProps } from '@/app/log/types';
-import useChartColors from './docker/useChartColors';
+import useChartColors from '@/hooks/useChartColors';
 import { createHorizontalBarGradient, createVerticalBarGradient } from './chartStyle';
 
 const LEGEND_WIDTH_CLASS = 'w-40';

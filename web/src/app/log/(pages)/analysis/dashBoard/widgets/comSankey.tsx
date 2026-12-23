@@ -3,7 +3,7 @@ import ReactEcharts from 'echarts-for-react';
 import { Spin } from 'antd';
 import ChartEmptyState from '@/components/chart-empty-state';
 import { formatNumericValue } from '@/app/log/utils/common';
-import useChartColors from './docker/useChartColors';
+import useChartColors from '@/hooks/useChartColors';
 
 interface SankeyProps {
   rawData: any;

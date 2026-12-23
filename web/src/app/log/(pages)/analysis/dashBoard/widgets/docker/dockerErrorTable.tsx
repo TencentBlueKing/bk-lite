@@ -3,7 +3,7 @@ import React, { useMemo } from 'react';
 import { Table } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import ChartEmptyState from '@/components/chart-empty-state';
-import useChartColors from './useChartColors';
+import useChartColors from '@/hooks/useChartColors';
 import { useTranslation } from '@/utils/i18n';
 
 interface DockerErrorTableProps {

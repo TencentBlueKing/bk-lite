@@ -3,7 +3,7 @@ import ReactEcharts from 'echarts-for-react';
 import { Spin } from 'antd';
 import ChartEmptyState from '@/components/chart-empty-state';
 import { ChartDataTransformer } from '@/app/log/utils/chartDataTransform';
-import useChartColors, { type ChartColors } from './docker/useChartColors';
+import useChartColors, { type ChartColors } from '@/hooks/useChartColors';
 import { createSoftLineArea, createVerticalBarGradient } from './chartStyle';
 
 interface CountSeries {

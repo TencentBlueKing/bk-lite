@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import ReactEcharts from 'echarts-for-react';
 import ChartEmptyState from '@/components/chart-empty-state';
-import useChartColors from '../docker/useChartColors';
+import useChartColors from '@/hooks/useChartColors';
 import { createHorizontalBarGradient } from '../chartStyle';
 
 // MySQL 专属横向柱状图，用于用户 / 实例 / 主机维度分析
