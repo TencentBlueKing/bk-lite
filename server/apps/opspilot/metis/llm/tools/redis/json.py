@@ -5,7 +5,9 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
 from apps.opspilot.metis.llm.tools.redis.connection import get_redis_connection_from_item
-from apps.opspilot.metis.llm.tools.redis.utils import build_success_response, run_redis
+from apps.opspilot.metis.llm.tools.redis.utils import build_success_response, redis_tools, run_redis
+
+redis_tool = redis_tools(lambda item: get_redis_connection_from_item(item))
 
 
 @tool()
@@ -33,54 +35,25 @@ def redis_json_set(
     return run_redis(config, instance_name, instance_id, get_redis_connection_from_item, _operation, error_type="unsupported_feature")
 
 
-@tool()
-def redis_json_get(
-    name: str, path: str = "$", instance_name: Optional[str] = None, instance_id: Optional[str] = None, config: RunnableConfig = None
-):
+@redis_tool(error_type="unsupported_feature")
+def redis_json_get(client, name: str, path: str = "$"):
     """读取 Redis JSON 文档指定 path 的值。"""
-
-    def _operation(client):
-        return build_success_response(client.json().get(name, path))
-
-    return run_redis(config, instance_name, instance_id, get_redis_connection_from_item, _operation, error_type="unsupported_feature")
+    return build_success_response(client.json().get(name, path))
 
 
-@tool()
-def redis_json_del(
-    name: str, path: str = "$", instance_name: Optional[str] = None, instance_id: Optional[str] = None, config: RunnableConfig = None
-):
+@redis_tool(error_type="unsupported_feature")
+def redis_json_del(client, name: str, path: str = "$"):
     """删除 Redis JSON 文档指定 path 的值。"""
-
-    def _operation(client):
-        return build_success_response({"name": name, "path": path, "deleted": client.json().delete(name, path)})
-
-    return run_redis(config, instance_name, instance_id, get_redis_connection_from_item, _operation, error_type="unsupported_feature")
+    return build_success_response({"name": name, "path": path, "deleted": client.json().delete(name, path)})
 
 
-@tool()
-def redis_json_arrappend(
-    name: str,
-    path: str,
-    values: list,
-    instance_name: Optional[str] = None,
-    instance_id: Optional[str] = None,
-    config: RunnableConfig = None,
-):
+@redis_tool(error_type="unsupported_feature")
+def redis_json_arrappend(client, name: str, path: str, values: list):
     """向 Redis JSON 数组 path 追加元素。"""
-
-    def _operation(client):
-        return build_success_response(client.json().arrappend(name, path, *values))
-
-    return run_redis(config, instance_name, instance_id, get_redis_connection_from_item, _operation, error_type="unsupported_feature")
+    return build_success_response(client.json().arrappend(name, path, *values))
 
 
-@tool()
-def redis_json_objkeys(
-    name: str, path: str = "$", instance_name: Optional[str] = None, instance_id: Optional[str] = None, config: RunnableConfig = None
-):
+@redis_tool(error_type="unsupported_feature")
+def redis_json_objkeys(client, name: str, path: str = "$"):
     """获取 Redis JSON 对象的 key 列表。"""
-
-    def _operation(client):
-        return build_success_response(client.json().objkeys(name, path))
-
-    return run_redis(config, instance_name, instance_id, get_redis_connection_from_item, _operation, error_type="unsupported_feature")
+    return build_success_response(client.json().objkeys(name, path))

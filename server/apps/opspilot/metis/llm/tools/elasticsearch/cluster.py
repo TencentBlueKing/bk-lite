@@ -1,55 +1,48 @@
-from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import tool
-
 from apps.opspilot.metis.llm.tools.elasticsearch.connection import get_es_client
-from apps.opspilot.metis.llm.tools.elasticsearch.utils import build_success_response, run_es
+from apps.opspilot.metis.llm.tools.elasticsearch.utils import build_success_response, es_tools
+
+es_tool = es_tools(lambda **kwargs: get_es_client(**kwargs))
 
 
-@tool()
-def es_ping(config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
+@es_tool(error_type="connection_error")
+def es_ping(client):
     """检查 Elasticsearch 连通性。"""
 
-    def _operation(client):
-        return build_success_response({"pong": client.ping()})
-
-    return run_es(config, instance_name, instance_id, get_es_client, _operation, error_type="connection_error")
+    return build_success_response({"pong": client.ping()})
 
 
-@tool()
-def es_info(config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
+@es_tool()
+def es_info(client):
     """获取 Elasticsearch 基础信息。"""
 
-    return run_es(config, instance_name, instance_id, get_es_client, lambda client: build_success_response(client.info()))
+    return build_success_response(client.info())
 
 
-@tool()
-def es_cluster_health(index: str = None, config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
+@es_tool()
+def es_cluster_health(client, index: str = None):
     """获取 Elasticsearch 集群健康状态。"""
 
-    def _operation(client):
-        if index:
-            return build_success_response(client.cluster.health(index=index), index=index)
-        return build_success_response(client.cluster.health())
-
-    return run_es(config, instance_name, instance_id, get_es_client, _operation)
+    if index:
+        return build_success_response(client.cluster.health(index=index), index=index)
+    return build_success_response(client.cluster.health())
 
 
-@tool()
-def es_cluster_stats(config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
+@es_tool()
+def es_cluster_stats(client):
     """获取 Elasticsearch 集群统计信息。"""
 
-    return run_es(config, instance_name, instance_id, get_es_client, lambda client: build_success_response(client.cluster.stats()))
+    return build_success_response(client.cluster.stats())
 
 
-@tool()
-def es_nodes_info(config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
+@es_tool()
+def es_nodes_info(client):
     """获取 Elasticsearch 节点信息。"""
 
-    return run_es(config, instance_name, instance_id, get_es_client, lambda client: build_success_response(client.nodes.info()))
+    return build_success_response(client.nodes.info())
 
 
-@tool()
-def es_nodes_stats(config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
+@es_tool()
+def es_nodes_stats(client):
     """获取 Elasticsearch 节点统计信息。"""
 
-    return run_es(config, instance_name, instance_id, get_es_client, lambda client: build_success_response(client.nodes.stats()))
+    return build_success_response(client.nodes.stats())

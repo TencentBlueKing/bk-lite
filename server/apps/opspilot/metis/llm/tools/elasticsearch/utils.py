@@ -2,10 +2,11 @@ from typing import Any, Callable, Dict, Optional
 
 from langchain_core.runnables import RunnableConfig
 
-from apps.opspilot.metis.llm.tools.common.tool_response import (
-    build_success_response as build_success_response,
-    ensure_json_serializable as ensure_json_serializable,
-)
+from apps.opspilot.metis.llm.tools.common import tool_response as _response
+from apps.opspilot.metis.llm.tools.common.client_tool import client_tools
+
+build_success_response = _response.build_success_response
+ensure_json_serializable = _response.ensure_json_serializable
 
 
 def build_error_response(error: Any, error_type: str = "es_error") -> Dict[str, Any]:
@@ -31,3 +32,8 @@ def require_confirm(confirm: bool, operation: str):
     if confirm:
         return None
     return build_error_response(f"Operation '{operation}' requires confirm=True", error_type="confirmation_required")
+
+
+def es_tools(connect):
+    target = (("config", RunnableConfig), ("instance_name", str), ("instance_id", str))
+    return client_tools(run_es, connect, target, require_confirm)

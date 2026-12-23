@@ -2,8 +2,8 @@ from typing import Optional
 
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
-from apps.core.logger import opspilot_logger as logger
 
+from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.metis.llm.tools.redis.connection import get_redis_connection_from_item
 from apps.opspilot.metis.llm.tools.redis.hash import redis_hgetall
 from apps.opspilot.metis.llm.tools.redis.json import redis_json_get
@@ -11,128 +11,76 @@ from apps.opspilot.metis.llm.tools.redis.list import redis_llen, redis_lrange
 from apps.opspilot.metis.llm.tools.redis.set import redis_scard, redis_smembers
 from apps.opspilot.metis.llm.tools.redis.sorted_set import redis_zcard, redis_zrange
 from apps.opspilot.metis.llm.tools.redis.string import redis_get
-from apps.opspilot.metis.llm.tools.redis.utils import build_success_response, run_redis, require_confirm, truncate_sequence
+from apps.opspilot.metis.llm.tools.redis.utils import build_success_response, redis_tools, require_confirm, run_redis, truncate_sequence
+
+redis_tool = redis_tools(lambda item: get_redis_connection_from_item(item))
 
 
-@tool()
-def redis_ping(instance_name: Optional[str] = None, instance_id: Optional[str] = None, config: RunnableConfig = None):
+@redis_tool(error_type="connection_error")
+def redis_ping(client):
     """检查 Redis 连通性并返回 ping 结果。"""
-
-    def _operation(client):
-        return build_success_response({"pong": client.ping()})
-
-    return run_redis(config, instance_name, instance_id, get_redis_connection_from_item, _operation, error_type="connection_error")
+    return build_success_response({"pong": client.ping()})
 
 
-@tool()
-def redis_dbsize(instance_name: Optional[str] = None, instance_id: Optional[str] = None, config: RunnableConfig = None):
+@redis_tool()
+def redis_dbsize(client):
     """获取当前 Redis 数据库中的 key 总数。"""
-
-    def _operation(client):
-        return build_success_response({"dbsize": client.dbsize()})
-
-    return run_redis(config, instance_name, instance_id, get_redis_connection_from_item, _operation)
+    return build_success_response({"dbsize": client.dbsize()})
 
 
-@tool()
-def redis_info(
-    section: str = "default", instance_name: Optional[str] = None, instance_id: Optional[str] = None, config: RunnableConfig = None
-):
+@redis_tool()
+def redis_info(client, section: str = "default"):
     """获取 Redis 服务端信息，可指定 section。"""
-
-    def _operation(client):
-        return build_success_response(client.info(section), section=section)
-
-    return run_redis(config, instance_name, instance_id, get_redis_connection_from_item, _operation)
+    return build_success_response(client.info(section), section=section)
 
 
-@tool()
-def redis_client_list(instance_name: Optional[str] = None, instance_id: Optional[str] = None, config: RunnableConfig = None):
+@redis_tool()
+def redis_client_list(client):
     """获取当前连接到 Redis 的客户端列表。"""
+    return build_success_response(client.client_list())
 
-    return run_redis(config, instance_name, instance_id, get_redis_connection_from_item, lambda client: build_success_response(client.client_list()))
 
-
-@tool()
-def redis_scan_keys(
-    pattern: str = "*",
-    count: int = 100,
-    cursor: int = 0,
-    instance_name: Optional[str] = None,
-    instance_id: Optional[str] = None,
-    config: RunnableConfig = None,
-):
+@redis_tool()
+def redis_scan_keys(client, pattern: str = "*", count: int = 100, cursor: int = 0):
     """按 pattern 分页扫描 Redis keys，避免使用高风险的 KEYS *。"""
-
-    def _operation(client):
-        next_cursor, keys = client.scan(cursor=cursor, match=pattern, count=count)
-        return build_success_response(truncate_sequence(keys, max_items=count), cursor=next_cursor, pattern=pattern)
-
-    return run_redis(config, instance_name, instance_id, get_redis_connection_from_item, _operation)
+    next_cursor, keys = client.scan(cursor=cursor, match=pattern, count=count)
+    return build_success_response(truncate_sequence(keys, max_items=count), cursor=next_cursor, pattern=pattern)
 
 
-@tool()
-def redis_key_type(key: str, instance_name: Optional[str] = None, instance_id: Optional[str] = None, config: RunnableConfig = None):
+@redis_tool()
+def redis_key_type(client, key: str):
     """获取指定 key 的 Redis 数据类型。"""
-
-    def _operation(client):
-        return build_success_response({"key": key, "type": client.type(key)})
-
-    return run_redis(config, instance_name, instance_id, get_redis_connection_from_item, _operation)
+    return build_success_response({"key": key, "type": client.type(key)})
 
 
-@tool()
-def redis_exists(key: str, instance_name: Optional[str] = None, instance_id: Optional[str] = None, config: RunnableConfig = None):
+@redis_tool()
+def redis_exists(client, key: str):
     """检查指定 key 是否存在。"""
-
-    def _operation(client):
-        return build_success_response({"key": key, "exists": bool(client.exists(key))})
-
-    return run_redis(config, instance_name, instance_id, get_redis_connection_from_item, _operation)
+    return build_success_response({"key": key, "exists": bool(client.exists(key))})
 
 
-@tool()
-def redis_expire(
-    key: str, seconds: int, instance_name: Optional[str] = None, instance_id: Optional[str] = None, config: RunnableConfig = None
-):
+@redis_tool()
+def redis_expire(client, key: str, seconds: int):
     """为指定 key 设置过期时间（秒）。"""
-
-    def _operation(client):
-        return build_success_response({"key": key, "expire_set": bool(client.expire(key, seconds)), "seconds": seconds})
-
-    return run_redis(config, instance_name, instance_id, get_redis_connection_from_item, _operation)
+    return build_success_response({"key": key, "expire_set": bool(client.expire(key, seconds)), "seconds": seconds})
 
 
-@tool()
-def redis_ttl(key: str, instance_name: Optional[str] = None, instance_id: Optional[str] = None, config: RunnableConfig = None):
+@redis_tool()
+def redis_ttl(client, key: str):
     """获取指定 key 的剩余 TTL。"""
-
-    def _operation(client):
-        return build_success_response({"key": key, "ttl": client.ttl(key)})
-
-    return run_redis(config, instance_name, instance_id, get_redis_connection_from_item, _operation)
+    return build_success_response({"key": key, "ttl": client.ttl(key)})
 
 
-@tool()
-def redis_delete(key: str, instance_name: Optional[str] = None, instance_id: Optional[str] = None, config: RunnableConfig = None):
+@redis_tool()
+def redis_delete(client, key: str):
     """删除指定 key。"""
-
-    def _operation(client):
-        return build_success_response({"key": key, "deleted": client.delete(key)})
-
-    return run_redis(config, instance_name, instance_id, get_redis_connection_from_item, _operation)
+    return build_success_response({"key": key, "deleted": client.delete(key)})
 
 
-@tool()
-def redis_rename(
-    old_key: str, new_key: str, instance_name: Optional[str] = None, instance_id: Optional[str] = None, config: RunnableConfig = None
-):
+@redis_tool()
+def redis_rename(client, old_key: str, new_key: str):
     """重命名 Redis key。"""
-
-    def _operation(client):
-        return build_success_response({"old_key": old_key, "new_key": new_key, "renamed": client.rename(old_key, new_key)})
-
-    return run_redis(config, instance_name, instance_id, get_redis_connection_from_item, _operation)
+    return build_success_response({"old_key": old_key, "new_key": new_key, "renamed": client.rename(old_key, new_key)})
 
 
 @tool()
@@ -194,7 +142,15 @@ def redis_get_key_value(
         if key_type == "zset":
             count_result = redis_zcard.invoke({"key": key, "instance_name": instance_name, "instance_id": instance_id, "config": config})
             range_result = redis_zrange.invoke(
-                {"key": key, "start": 0, "end": max_items - 1, "withscores": True, "instance_name": instance_name, "instance_id": instance_id, "config": config}
+                {
+                    "key": key,
+                    "start": 0,
+                    "end": max_items - 1,
+                    "withscores": True,
+                    "instance_name": instance_name,
+                    "instance_id": instance_id,
+                    "config": config,
+                }
             )
             count = count_result["data"]["count"]
             value = range_result["data"]
@@ -222,9 +178,7 @@ def redis_get_key_summary(
     config: RunnableConfig = None,
 ):
     """获取 Redis key 的摘要信息，适合巡检和快速阅读。"""
-    result = redis_get_key_value.invoke(
-        {"key": key, "config": config, "instance_name": instance_name, "instance_id": instance_id}
-    )
+    result = redis_get_key_value.invoke({"key": key, "config": config, "instance_name": instance_name, "instance_id": instance_id})
     if not result.get("success"):
         return result
 
@@ -264,9 +218,7 @@ def redis_get_key_summary(
 
 
 @tool()
-def redis_flushdb(
-    confirm: bool = False, instance_name: Optional[str] = None, instance_id: Optional[str] = None, config: RunnableConfig = None
-):
+def redis_flushdb(confirm: bool = False, instance_name: Optional[str] = None, instance_id: Optional[str] = None, config: RunnableConfig = None):
     """清空当前 Redis 数据库，必须显式 confirm=True。"""
     confirm_error = require_confirm(confirm, "flushdb")
     if confirm_error:

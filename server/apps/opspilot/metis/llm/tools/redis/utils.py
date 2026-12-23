@@ -1,15 +1,17 @@
 import json
+from functools import partial
 from typing import Any, Callable, Dict, Optional, Sequence
 
 from langchain_core.runnables import RunnableConfig
 from redis.exceptions import RedisError
 
+from apps.opspilot.metis.llm.tools.common import tool_response as _response
+from apps.opspilot.metis.llm.tools.common.client_tool import client_tools
 from apps.opspilot.metis.llm.tools.common.credentials import CredentialItem, NormalizedCredentials, execute_with_credentials
-from apps.opspilot.metis.llm.tools.common.tool_response import (
-    build_success_response as build_success_response,
-    ensure_json_serializable as ensure_json_serializable,
-)
 from apps.opspilot.metis.llm.tools.redis.connection import build_redis_normalized_from_runnable
+
+build_success_response = _response.build_success_response
+ensure_json_serializable = _response.ensure_json_serializable
 
 
 def safe_json_dumps(value: Any) -> str:
@@ -66,3 +68,8 @@ def require_confirm(confirm: bool, operation: str):
     if confirm:
         return None
     return build_error_response(f"Operation '{operation}' requires confirm=True", error_type="confirmation_required")
+
+
+def redis_tools(connect, *, normalize=build_redis_normalized_from_runnable):
+    target = (("instance_name", Optional[str]), ("instance_id", Optional[str]), ("config", RunnableConfig))
+    return client_tools(partial(run_redis, normalize=normalize), connect, target, require_confirm)
