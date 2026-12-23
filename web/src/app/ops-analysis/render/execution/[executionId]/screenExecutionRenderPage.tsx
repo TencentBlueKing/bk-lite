@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Spin } from 'antd';
 
 import ScreenCanvas from '@/app/ops-analysis/(pages)/view/screen/components/screenCanvas';
@@ -48,18 +49,15 @@ export const ScreenExecutionRenderPageContent = ({
     new Map(),
   );
 
-  useEffect(() => {
+  useCurrentEffect(({ guard, isCurrent }) => {
     if (initialRenderInput) {
       setRenderInput(initialRenderInput);
       return;
     }
-    let active = true;
     getExecutionRenderInput(executionId)
-      .then((input) => {
-        if (active) setRenderInput(input);
-      })
+      .then(guard((input) => { setRenderInput(input); }))
       .catch(() => {
-        if (!active || failedRef.current) return;
+        if (!isCurrent() || failedRef.current) return;
         failedRef.current = true;
         emitDashboardRenderSignal({
           type: 'report-failed',
@@ -68,9 +66,6 @@ export const ScreenExecutionRenderPageContent = ({
           error: 'Render input load failed',
         });
       });
-    return () => {
-      active = false;
-    };
   }, [executionId, getExecutionRenderInput, initialRenderInput]);
 
   const viewSets = useMemo(() => {

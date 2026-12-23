@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import {
   Alert,
   Button,
@@ -273,9 +274,8 @@ const DashboardSubscriptionModal = ({
     return () => window.clearInterval(timer);
   }, [hasInFlight, loadSubscriptions, open]);
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!open) return;
-    let cancelled = false;
     setChannelsLoading(true);
     (async () => {
       try {
@@ -284,19 +284,16 @@ const DashboardSubscriptionModal = ({
           page: 1,
           page_size: 100,
         });
-        if (cancelled) return;
+        if (!isCurrent()) return;
         setEmailChannels(normalizeChannelList(response));
       } catch {
-        if (cancelled) return;
+        if (!isCurrent()) return;
         setEmailChannels([]);
         setError(t('dashboard.subscriptionChannelLoadFailed'));
       } finally {
-        if (!cancelled) setChannelsLoading(false);
+        if (isCurrent()) setChannelsLoading(false);
       }
     })();
-    return () => {
-      cancelled = true;
-    };
   }, [open, t]);
 
   const channelOptions = useMemo(() => {

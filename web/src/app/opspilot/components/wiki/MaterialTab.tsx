@@ -2,6 +2,7 @@
 
 import { recordColumn } from '@/components/custom-table/tableColumn';
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import useCurrentEffect from "@/hooks/useCurrentEffect";
 import {
   Alert,
   App,
@@ -254,19 +255,11 @@ const MaterialTab: React.FC<{ kbId: number }> = ({ kbId }) => {
     },
     [kbId, page, pageSize, nameQuery, statusGroups],
   );
-  useEffect(() => {
-    let active = true;
+  useCurrentEffect(({ guard }) => {
     setDirectoryTree(null);
     fetchDirectoryTree(kbId)
-      .then((result) => {
-        if (active) setDirectoryTree(result);
-      })
-      .catch(() => {
-        if (active) setDirectoryTree(null);
-      });
-    return () => {
-      active = false;
-    };
+      .then(guard((result) => { setDirectoryTree(result); }))
+      .catch(guard(() => { setDirectoryTree(null); }));
      
   }, [kbId]);
 
@@ -496,27 +489,17 @@ const MaterialTab: React.FC<{ kbId: number }> = ({ kbId }) => {
     }
   };
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!materialId) {
       setDetail(null);
       setDetailLoading(false);
       return;
     }
-    let active = true;
     setDetailLoading(true);
     void fetchMaterialInfo(materialId)
-      .then((info) => {
-        if (active) setDetail(info);
-      })
-      .catch(() => {
-        if (active) setDetail(null);
-      })
-      .finally(() => {
-        if (active) setDetailLoading(false);
-      });
-    return () => {
-      active = false;
-    };
+      .then(guard((info) => { setDetail(info); }))
+      .catch(guard(() => { setDetail(null); }))
+      .finally(guard(() => { setDetailLoading(false); }));
      
   }, [materialId]);
 

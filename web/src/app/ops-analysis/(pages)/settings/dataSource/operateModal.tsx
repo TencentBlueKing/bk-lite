@@ -5,6 +5,7 @@
  * 源类型表单在 *Fields；回填/payload/预览字段在 operateModalUtils。
  */
 import React, { useEffect } from "react";
+import useCurrentEffect from "@/hooks/useCurrentEffect";
 import { v4 as uuidv4 } from "uuid";
 import { DATABASE_FIELDS, PASSWORD_PLACEHOLDER, credentialFields } from "../connectionConfig";
 import { getChartTypeList } from "@/app/ops-analysis/constants/common";
@@ -533,30 +534,28 @@ const OperateModal: React.FC<OperateModalProps> = ({
       value: item.value,
     }));
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!open) {
       hydratingSourceTypeRef.current = false;
       return;
     }
 
-    let cancelled = false;
-
     const fetchTags = async () => {
       try {
         setTagsLoading(true);
         const response = await getTagList({ page_size: -1 });
-        if (cancelled) return;
+        if (!isCurrent()) return;
         setTagList(Array.isArray(response) ? response : []);
       } catch (error) {
         console.error("获取标签列表失败:", error);
-        if (!cancelled) setTagList([]);
+        if (isCurrent()) setTagList([]);
       } finally {
-        if (!cancelled) setTagsLoading(false);
+        if (isCurrent()) setTagsLoading(false);
       }
     };
 
     const hydrateForm = (row: typeof currentRow) => {
-      if (cancelled) return;
+      if (!isCurrent()) return;
 
       form.resetFields();
       paramTableRef.current?.clearValidation();
@@ -593,18 +592,14 @@ const OperateModal: React.FC<OperateModalProps> = ({
       // 编辑/查看始终拉详情，避免列表摘要缺 transform_config 等字段
       try {
         const detail = await getDataSourceDetail(currentRow.id);
-        if (cancelled) return;
+        if (!isCurrent()) return;
         hydrateForm({ ...currentRow, ...detail });
       } catch (error) {
         console.error("加载数据源详情失败，回退列表行:", error);
-        if (!cancelled) hydrateForm(currentRow);
+        if (isCurrent()) hydrateForm(currentRow);
       }
     };
     void load();
-
-    return () => {
-      cancelled = true;
-    };
   }, [
     open,
     currentRow,

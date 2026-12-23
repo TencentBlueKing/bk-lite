@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import useCurrentEffect from "@/hooks/useCurrentEffect";
 import { Alert, Button, Space, Spin, message } from "antd";
 import {
   FileZipOutlined,
@@ -153,24 +154,18 @@ const PageTab: React.FC<PageTabProps> = ({ kbId, directoryQuery }) => {
     }
   }, [kbId]);
 
-  useEffect(() => {
-    let active = true;
+  useCurrentEffect(({ guard }) => {
     setDirectoryTreeState(null);
     setDirectoryTreeLoadState("loading");
     void fetchDirectoryTree(kbId)
-      .then((result) => {
-        if (!active) return;
+      .then(guard((result) => {
         setDirectoryTreeState({ kbId, value: result });
         setDirectoryTreeLoadState("ready");
-      })
-      .catch(() => {
-        if (!active) return;
+      }))
+      .catch(guard(() => {
         setDirectoryTreeState(null);
         setDirectoryTreeLoadState("error");
-      });
-    return () => {
-      active = false;
-    };
+      }));
   }, [kbId]);
 
   useEffect(() => {

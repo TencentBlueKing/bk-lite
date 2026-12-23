@@ -1,6 +1,7 @@
 'use client';
 
 import React, {useEffect, useState} from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import {useSearchParams} from 'next/navigation';
 import {useTranslation} from '@/utils/i18n';
 import {Memory, useMemoryApi} from '@/app/opspilot/api/memory';
@@ -61,22 +62,14 @@ export default function MemoryConfigPage() {
     }
   }, [id, form]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!testRefId) {
       setReferenceDetail(null);
       return;
     }
-    let cancelled = false;
     fetchMemory(testRefId, { contentLimit: MEMORY_PREVIEW_CONTENT_LIMIT })
-      .then((res) => {
-        if (!cancelled) {
-          setReferenceDetail(res);
-        }
-      })
+      .then(guard((res) => { setReferenceDetail(res); }))
       .catch(console.error);
-    return () => {
-      cancelled = true;
-    };
   }, [testRefId]);
 
   useEffect(() => {

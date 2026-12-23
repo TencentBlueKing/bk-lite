@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Spin } from 'antd';
 
 import Report from '@/app/ops-analysis/(pages)/view/report';
@@ -25,18 +26,15 @@ export const ReportExecutionRenderPageContent = ({
     useState<DashboardExecutionRenderInput | null>(initialRenderInput);
   const failedRef = useRef(false);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard, isCurrent }) => {
     if (initialRenderInput) {
       setRenderInput(initialRenderInput);
       return;
     }
-    let active = true;
     getExecutionRenderInput(executionId)
-      .then((input) => {
-        if (active) setRenderInput(input);
-      })
+      .then(guard((input) => { setRenderInput(input); }))
       .catch(() => {
-        if (!active || failedRef.current) return;
+        if (!isCurrent() || failedRef.current) return;
         failedRef.current = true;
         emitDashboardRenderSignal({
           type: 'report-failed',
@@ -45,9 +43,6 @@ export const ReportExecutionRenderPageContent = ({
           error: 'Render input load failed',
         });
       });
-    return () => {
-      active = false;
-    };
   }, [executionId, getExecutionRenderInput, initialRenderInput]);
 
   const reportDetail = useMemo<ReportDetail | null>(() => {

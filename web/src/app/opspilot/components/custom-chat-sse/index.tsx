@@ -1,6 +1,7 @@
 import { findRegenerationMessage } from '@bk-lite/chat-content/regeneration';
 import { deriveChatTurnStatus } from '@bk-lite/chat-content/core';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import {Image, Input, message as antMessage, Modal, Popconfirm, Tooltip, Upload} from 'antd';
 import {DeleteOutlined, DownloadOutlined, FullscreenExitOutlined, FullscreenOutlined, LoadingOutlined, PaperClipOutlined, SendOutlined} from '@ant-design/icons';
 import { ChatContentProvider, ChatTurnStatus, ExecutionPlanPanel, normalizeThinkingText, renderChatMarkdown, sanitizeChatHtml as sanitizeHtml } from '@bk-lite/chat-content/ui';
@@ -668,21 +669,13 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
     setStagedDistributeFiles([]);
   }, [distributeFilesEnabled, distributeSessionId]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!distributeFilesEnabled || !distributeSessionId) {
       return;
     }
-    let cancelled = false;
     listJobDistributeFiles(token, distributeSessionId)
-      .then((files) => {
-        if (!cancelled) {
-          setStagedDistributeFiles(files);
-        }
-      })
+      .then(guard((files) => { setStagedDistributeFiles(files); }))
       .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
   }, [distributeFilesEnabled, distributeSessionId, stagedListVersion, token]);
 
   const stageDistributeFile = useCallback(async (file: File, distributeNow: boolean) => {

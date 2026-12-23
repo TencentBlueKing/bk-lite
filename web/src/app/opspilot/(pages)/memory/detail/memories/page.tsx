@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { useSearchParams } from 'next/navigation';
 import { useIntl } from 'react-intl';
 import { useTranslation } from '@/utils/i18n';
@@ -48,34 +49,22 @@ export default function MemoriesPage() {
     }
   }, [id]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard, isCurrent }) => {
     if (!selectedId) {
       setDetail(null);
       return;
     }
-    let cancelled = false;
     setDetailLoading(true);
     setEditing(false);
     fetchMemory(selectedId, { contentLimit: MEMORY_PREVIEW_CONTENT_LIMIT })
-      .then((res) => {
-        if (!cancelled) {
-          setDetail(res);
-        }
-      })
+      .then(guard((res) => { setDetail(res); }))
       .catch((e) => {
         console.error(e);
-        if (!cancelled) {
+        if (isCurrent()) {
           setDetail(null);
         }
       })
-      .finally(() => {
-        if (!cancelled) {
-          setDetailLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+      .finally(guard(() => { setDetailLoading(false); }));
   }, [selectedId]);
 
   const loadMemories = async () => {

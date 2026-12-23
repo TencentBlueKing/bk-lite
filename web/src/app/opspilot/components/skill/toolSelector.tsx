@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Alert, Button, Form, Input, InputNumber, Switch } from 'antd';
 import CompactEmptyState from '@/components/compact-empty-state';
 
@@ -192,11 +193,10 @@ const ToolSelector: React.FC<ToolSelectorProps> = ({ defaultTools, onChange }) =
   const Editor = ConnectionEditor ?? (isMlopsTool(editingTool) ? MlopsToolEditor : undefined);
   const editorRef = useRef<EditorHandle>(null);
 
-  useEffect(() => {
-    let active = true;
+  useCurrentEffect(({ guard }) => {
     setLoading(true);
-    fetchSkillTools().then(data => {
-      if (active) setTools(data.map(tool => ({
+    fetchSkillTools().then(guard(data => {
+      setTools(data.map(tool => ({
         id: tool.id,
         name: tool.display_name || tool.name,
         rawName: tool.name,
@@ -207,12 +207,9 @@ const ToolSelector: React.FC<ToolSelectorProps> = ({ defaultTools, onChange }) =
         userTags: tool.user_tags || [],
         kwargs: (tool.params?.kwargs || []).filter(kwarg => kwarg.key),
       })));
-    }).catch(error => {
+    })).catch(error => {
       console.error(t('common.fetchFailed'), error);
-    }).finally(() => {
-      if (active) setLoading(false);
-    });
-    return () => { active = false; };
+    }).finally(guard(() => { setLoading(false); }));
   }, []);
 
   const commitSelectedTools = (next: SelectTool[]) => onChange(normalizeMonitorToolConfigs(next));

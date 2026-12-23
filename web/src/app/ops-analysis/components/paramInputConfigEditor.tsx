@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import {
   Button,
   Empty,
@@ -685,20 +686,18 @@ export const ParamInputConfigEditor: React.FC<ParamInputConfigEditorProps> = ({
     return resolveLegacySource({ sourceRef: externalSourceRef });
   }, [dataSourceList, dynamicSourceId, externalSourceRef, open, resolveLegacySource, sourceType]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!open || !resolveOptionSource || !isOptionInputControl(value) || value.optionsSource.type !== 'dynamic') {
       return;
     }
     const optionsSource = value.optionsSource;
     const sourceId = optionsSource.sourceId;
     if (typeof sourceId !== 'number') return;
-    let cancelled = false;
     resolveOptionSource({
       sourceId,
       builtinKey: optionsSource.builtinKey,
       sourceRef: optionsSource.sourceRef?.value,
-    }).then((result) => {
-      if (cancelled) return;
+    }).then(guard((result) => {
       if (result?.status === 'resolved' && typeof result.id === 'number') {
         if (result.id !== sourceId) {
           setDynamicSourceId(result.id);
@@ -713,13 +712,7 @@ export const ParamInputConfigEditor: React.FC<ParamInputConfigEditorProps> = ({
         form.setFieldValue('dynamicSourceId', undefined);
       }
       setLegacyIssue(issue);
-    }).catch(() => {
-      if (cancelled) return;
-      setLegacyIssue('unavailable');
-    });
-    return () => {
-      cancelled = true;
-    };
+    })).catch(guard(() => { setLegacyIssue('unavailable'); }));
   }, [form, open, resolveOptionSource, value]);
 
   const fetchDynamicPreview = useCallback((sourceId: number, params: Record<string, unknown> = {}) => {

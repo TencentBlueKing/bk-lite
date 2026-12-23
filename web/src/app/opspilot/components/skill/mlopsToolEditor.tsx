@@ -1,4 +1,5 @@
-import React, { forwardRef, useEffect, useImperativeHandle, useState } from 'react';
+import React, { forwardRef, useImperativeHandle, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Alert, Select } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import { ToolVariable } from '@/app/opspilot/types/tool';
@@ -57,10 +58,9 @@ const MlopsToolEditor = forwardRef<MlopsToolEditorHandle, MlopsToolEditorProps>(
   const [logClustering, setLogClustering] = useState<ServingOption[]>([]);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    let cancelled = false;
+  useCurrentEffect(({ isCurrent }) => {
     Promise.allSettled([fetchTimeseriesPredictServings(), fetchLogClusteringServings()]).then(([timeseriesResult, logResult]) => {
-      if (cancelled) return;
+      if (!isCurrent()) return;
       if (timeseriesResult.status === 'fulfilled') {
         setTimeseries(timeseriesResult.value);
       }
@@ -71,9 +71,6 @@ const MlopsToolEditor = forwardRef<MlopsToolEditorHandle, MlopsToolEditorProps>(
         setError(t('tool.mlops.loadFailed', '加载发布记录失败'));
       }
     });
-    return () => {
-      cancelled = true;
-    };
   }, []);
 
   useImperativeHandle(ref, () => ({

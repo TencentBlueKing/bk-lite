@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Button, Empty, Form, Input, Modal, Select, Table, message } from 'antd';
 import { PlusOutlined, SwapOutlined } from '@ant-design/icons';
 
@@ -182,24 +183,20 @@ const DataVariableModal: React.FC<DataVariableModalProps> = ({
     // 只在弹层打开时用已保存的变量回填，编辑过程不再被父组件重渲染覆盖。
   }, [open]);
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!open) return;
-    let ignore = false;
     const loadSources = async () => {
       try {
         const response = await getDataSourceBriefList({ page_size: -1 });
-        if (ignore) return;
+        if (!isCurrent()) return;
         setSourceCatalog(Array.isArray(response) ? response : []);
       } catch (error) {
-        if (ignore) return;
+        if (!isCurrent()) return;
         console.error('获取数据源候选列表失败:', error);
         setSourceCatalog([]);
       }
     };
     void loadSources();
-    return () => {
-      ignore = true;
-    };
   }, [getDataSourceBriefList, open]);
 
   const catalogHydratedRef = useRef(false);

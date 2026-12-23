@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Modal, Menu, List, Input, Spin, Empty, Tag, message } from 'antd';
 import { ApartmentOutlined, DatabaseOutlined, LockOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
@@ -137,7 +138,7 @@ const ComponentSelector: React.FC<ComponentSelectorProps> = ({
     setDataSourcesLoading(false);
   }, [getTagList, visible]);
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!visible) {
       return;
     }
@@ -148,7 +149,6 @@ const ComponentSelector: React.FC<ComponentSelectorProps> = ({
       return;
     }
 
-    let ignore = false;
     const fetchBriefList = async () => {
       try {
         setDataSourcesLoading(true);
@@ -157,23 +157,20 @@ const ComponentSelector: React.FC<ComponentSelectorProps> = ({
           search: search || undefined,
           page_size: -1,
         });
-        if (ignore) return;
+        if (!isCurrent()) return;
         setCurrentDataSources(Array.isArray(response) ? response : []);
         loadedListQueryRef.current = { tagId: selectedTagId, searchKey: search };
       } catch (error) {
-        if (ignore) return;
+        if (!isCurrent()) return;
         console.error('获取数据源候选列表失败:', error);
         setCurrentDataSources([]);
         loadedListQueryRef.current = null;
       } finally {
-        if (!ignore) setDataSourcesLoading(false);
+        if (isCurrent()) setDataSourcesLoading(false);
       }
     };
 
     void fetchBriefList();
-    return () => {
-      ignore = true;
-    };
   }, [getDataSourceBriefList, searchKey, selectedTagId, visible]);
 
   const applySearch = (value: string) => {
