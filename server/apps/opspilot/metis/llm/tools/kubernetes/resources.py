@@ -11,7 +11,7 @@ from langchain_core.tools import tool
 
 from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.metis.llm.tools.kubernetes.instance_scope import prepare_point_instance, run_scan_tool
-from apps.opspilot.metis.llm.tools.kubernetes.utils import coerce_bool, coerce_int, prepare_context
+from apps.opspilot.metis.llm.tools.kubernetes.utils import coerce_bool, coerce_int, list_resource_items, prepare_context
 
 _DEFAULT_LOG_HOURS = 24
 _MAX_LOG_HOURS = 168
@@ -218,13 +218,10 @@ def _list_kubernetes_pods_on_instance(namespace, config: RunnableConfig = None):
     prepare_context(config)
     core_v1 = client.CoreV1Api()
     try:
-        if namespace:
-            pods = core_v1.list_namespaced_pod(namespace)
-        else:
-            pods = core_v1.list_pod_for_all_namespaces()
+        pods = list_resource_items(core_v1, "pod", namespace)
 
         result = []
-        for pod in pods.items:
+        for pod in pods:
             containers = []
             if pod.status.container_statuses:
                 for container in pod.status.container_statuses:
@@ -328,12 +325,7 @@ def _list_kubernetes_deployments_on_instance(namespace, limit, offset, config: R
 
     apps_v1 = client.AppsV1Api()
     try:
-        if namespace:
-            deployments = apps_v1.list_namespaced_deployment(namespace)
-        else:
-            deployments = apps_v1.list_deployment_for_all_namespaces()
-
-        all_items = deployments.items
+        all_items = list_resource_items(apps_v1, "deployment", namespace)
         total_count = len(all_items)
         paged_items = all_items[offset : offset + limit]
 
@@ -400,13 +392,10 @@ def list_kubernetes_services(namespace=None, config: RunnableConfig = None, inst
     prepare_context(config)
     try:
         core_v1 = client.CoreV1Api()
-        if namespace:
-            services = core_v1.list_namespaced_service(namespace)
-        else:
-            services = core_v1.list_service_for_all_namespaces()
+        services = list_resource_items(core_v1, "service", namespace)
 
         result = []
-        for service in services.items:
+        for service in services:
             ports = []
             if service.spec.ports:
                 for port in service.spec.ports:
@@ -478,13 +467,10 @@ def _list_kubernetes_events_on_instance(namespace, config: RunnableConfig = None
     prepare_context(config)
     try:
         core_v1 = client.CoreV1Api()
-        if namespace:
-            events = core_v1.list_namespaced_event(namespace)
-        else:
-            events = core_v1.list_event_for_all_namespaces()
+        events = list_resource_items(core_v1, "event", namespace)
 
         result = []
-        for event in events.items:
+        for event in events:
             result.append(
                 {
                     "type": event.type,

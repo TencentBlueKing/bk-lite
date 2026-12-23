@@ -8,7 +8,13 @@ from langchain_core.tools import tool
 
 from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.metis.llm.tools.kubernetes.instance_scope import prepare_point_instance
-from apps.opspilot.metis.llm.tools.kubernetes.utils import coerce_int, get_current_cluster_name, parse_resource_quantity, prepare_context
+from apps.opspilot.metis.llm.tools.kubernetes.utils import (
+    coerce_int,
+    get_current_cluster_name,
+    list_resource_items,
+    parse_resource_quantity,
+    prepare_context,
+)
 from apps.opspilot.utils.pending_question import store_k8s_analysis_details
 
 # 用户要求「范围内全部工作负载」时，禁止用 name 抽样；禁止擅自收到系统命名空间。
@@ -98,6 +104,17 @@ def resolve_deployment_analysis_scope(
     return resolved_namespace, resolved_name
 
 
+def _cronjob_status(cronjob):
+    return {
+        "name": cronjob.metadata.name,
+        "namespace": cronjob.metadata.namespace,
+        "schedule": cronjob.spec.schedule,
+        "suspend": cronjob.spec.suspend or False,
+        "active_jobs": len(cronjob.status.active) if cronjob.status.active else 0,
+        "last_schedule_time": cronjob.status.last_schedule_time.isoformat() if cronjob.status.last_schedule_time else None,
+    }
+
+
 @tool()
 def check_kubernetes_resource_quotas(namespace=None, config: RunnableConfig = None, instance_name=None):
     """
@@ -118,13 +135,10 @@ def check_kubernetes_resource_quotas(namespace=None, config: RunnableConfig = No
     try:
         core_v1 = client.CoreV1Api()
 
-        if namespace:
-            quotas = core_v1.list_namespaced_resource_quota(namespace)
-        else:
-            quotas = core_v1.list_resource_quota_for_all_namespaces()
+        quotas = list_resource_items(core_v1, "resource_quota", namespace)
 
         result = []
-        for quota in quotas.items:
+        for quota in quotas:
             quota_info = {
                 "name": quota.metadata.name,
                 "namespace": quota.metadata.namespace,
@@ -180,13 +194,10 @@ def check_kubernetes_network_policies(namespace=None, config: RunnableConfig = N
     try:
         networking_v1 = client.NetworkingV1Api()
 
-        if namespace:
-            policies = networking_v1.list_namespaced_network_policy(namespace)
-        else:
-            policies = networking_v1.list_network_policy_for_all_namespaces()
+        policies = list_resource_items(networking_v1, "network_policy", namespace)
 
         result = []
-        for policy in policies.items:
+        for policy in policies:
             result.append(
                 {
                     "name": policy.metadata.name,
@@ -264,13 +275,10 @@ def check_kubernetes_ingress(namespace=None, config: RunnableConfig = None, inst
     try:
         networking_v1 = client.NetworkingV1Api()
 
-        if namespace:
-            ingresses = networking_v1.list_namespaced_ingress(namespace)
-        else:
-            ingresses = networking_v1.list_ingress_for_all_namespaces()
+        ingresses = list_resource_items(networking_v1, "ingress", namespace)
 
         result = []
-        for ingress in ingresses.items:
+        for ingress in ingresses:
             hosts = []
             if ingress.spec.rules:
                 for rule in ingress.spec.rules:
@@ -337,14 +345,11 @@ def check_kubernetes_daemonsets(namespace=None, instance_name=None, config: Runn
     try:
         apps_v1 = client.AppsV1Api()
 
-        if namespace:
-            daemonsets = apps_v1.list_namespaced_daemon_set(namespace)
-        else:
-            daemonsets = apps_v1.list_daemon_set_for_all_namespaces()
+        daemonsets = list_resource_items(apps_v1, "daemon_set", namespace)
 
         cluster_name = get_current_cluster_name()
         items = []
-        for ds in daemonsets.items:
+        for ds in daemonsets:
             items.append(
                 {
                     "name": ds.metadata.name,
@@ -382,14 +387,11 @@ def check_kubernetes_statefulsets(namespace=None, instance_name=None, config: Ru
     try:
         apps_v1 = client.AppsV1Api()
 
-        if namespace:
-            statefulsets = apps_v1.list_namespaced_stateful_set(namespace)
-        else:
-            statefulsets = apps_v1.list_stateful_set_for_all_namespaces()
+        statefulsets = list_resource_items(apps_v1, "stateful_set", namespace)
 
         cluster_name = get_current_cluster_name()
         items = []
-        for sts in statefulsets.items:
+        for sts in statefulsets:
             items.append(
                 {
                     "name": sts.metadata.name,
@@ -429,12 +431,9 @@ def check_kubernetes_jobs(namespace=None, config: RunnableConfig = None, instanc
         result = {"jobs": [], "cronjobs": []}
 
         # 检查Jobs
-        if namespace:
-            jobs = batch_v1.list_namespaced_job(namespace)
-        else:
-            jobs = batch_v1.list_job_for_all_namespaces()
+        jobs = list_resource_items(batch_v1, "job", namespace)
 
-        for job in jobs.items:
+        for job in jobs:
             result["jobs"].append(
                 {
                     "name": job.metadata.name,
@@ -452,22 +451,10 @@ def check_kubernetes_jobs(namespace=None, config: RunnableConfig = None, instanc
         # 检查CronJobs - 尝试多个API版本以兼容不同的Kubernetes版本
         try:
             # 首先尝试v1 API (Kubernetes 1.21+)
-            if namespace:
-                cronjobs = batch_v1.list_namespaced_cron_job(namespace)
-            else:
-                cronjobs = batch_v1.list_cron_job_for_all_namespaces()
+            cronjobs = list_resource_items(batch_v1, "cron_job", namespace)
 
-            for cronjob in cronjobs.items:
-                result["cronjobs"].append(
-                    {
-                        "name": cronjob.metadata.name,
-                        "namespace": cronjob.metadata.namespace,
-                        "schedule": cronjob.spec.schedule,
-                        "suspend": cronjob.spec.suspend or False,
-                        "active_jobs": len(cronjob.status.active) if cronjob.status.active else 0,
-                        "last_schedule_time": cronjob.status.last_schedule_time.isoformat() if cronjob.status.last_schedule_time else None,
-                    }
-                )
+            for cronjob in cronjobs:
+                result["cronjobs"].append(_cronjob_status(cronjob))
         except AttributeError:
             # 如果v1 API不支持CronJob，尝试使用v1beta1 API
             try:
@@ -476,22 +463,10 @@ def check_kubernetes_jobs(namespace=None, config: RunnableConfig = None, instanc
 
                 batch_v1beta1 = batch_v1beta1_api.BatchV1beta1Api()
 
-                if namespace:
-                    cronjobs = batch_v1beta1.list_namespaced_cron_job(namespace)
-                else:
-                    cronjobs = batch_v1beta1.list_cron_job_for_all_namespaces()
+                cronjobs = list_resource_items(batch_v1beta1, "cron_job", namespace)
 
-                for cronjob in cronjobs.items:
-                    result["cronjobs"].append(
-                        {
-                            "name": cronjob.metadata.name,
-                            "namespace": cronjob.metadata.namespace,
-                            "schedule": cronjob.spec.schedule,
-                            "suspend": cronjob.spec.suspend or False,
-                            "active_jobs": len(cronjob.status.active) if cronjob.status.active else 0,
-                            "last_schedule_time": cronjob.status.last_schedule_time.isoformat() if cronjob.status.last_schedule_time else None,
-                        }
-                    )
+                for cronjob in cronjobs:
+                    result["cronjobs"].append(_cronjob_status(cronjob))
             except (ImportError, AttributeError, ApiException):
                 # 如果都不支持，添加说明信息
                 result["cronjobs_note"] = "CronJob API不可用于当前Kubernetes版本"
@@ -518,13 +493,10 @@ def check_kubernetes_endpoints(namespace=None, config: RunnableConfig = None, in
     try:
         core_v1 = client.CoreV1Api()
 
-        if namespace:
-            endpoints = core_v1.list_namespaced_endpoints(namespace)
-        else:
-            endpoints = core_v1.list_endpoints_for_all_namespaces()
+        endpoints = list_resource_items(core_v1, "endpoints", namespace)
 
         result = []
-        for endpoint in endpoints.items:
+        for endpoint in endpoints:
             addresses = []
             not_ready_addresses = []
 
@@ -682,12 +654,7 @@ def analyze_deployment_configurations(  # noqa: C901
         apps_v1 = client.AppsV1Api()
         core_v1 = client.CoreV1Api()
 
-        if namespace:
-            deployments = apps_v1.list_namespaced_deployment(namespace)
-        else:
-            deployments = apps_v1.list_deployment_for_all_namespaces()
-
-        all_items = deployments.items
+        all_items = list_resource_items(apps_v1, "deployment", namespace)
         total_count = len(all_items)
 
         # 大规模集群保护：超过 100 个且未指定 name 时，强制要求缩小范围
@@ -989,13 +956,10 @@ def check_kubernetes_hpa_status(namespace=None, config: RunnableConfig = None, i
     try:
         autoscaling_v2 = client.AutoscalingV2Api()
 
-        if namespace:
-            hpas = autoscaling_v2.list_namespaced_horizontal_pod_autoscaler(namespace)
-        else:
-            hpas = autoscaling_v2.list_horizontal_pod_autoscaler_for_all_namespaces()
+        hpas = list_resource_items(autoscaling_v2, "horizontal_pod_autoscaler", namespace)
 
         result = []
-        for hpa in hpas.items:
+        for hpa in hpas:
             # 获取当前指标
             current_metrics = []
             if hpa.status.current_metrics:

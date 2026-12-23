@@ -8,7 +8,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
 from apps.opspilot.metis.llm.tools.kubernetes.instance_scope import prepare_point_instance
-from apps.opspilot.metis.llm.tools.kubernetes.utils import prepare_context
+from apps.opspilot.metis.llm.tools.kubernetes.utils import list_resource_items, prepare_context
 
 
 @tool()
@@ -128,34 +128,30 @@ def _query_resources_internal(resource_type, namespace=None, label_selector=None
 
         resource_type = resource_aliases.get(resource_type, resource_type)
 
-        # 根据资源类型调用相应的API
         if resource_type == "pods":
             return _get_pods(namespace, label_selector, field_selector, output_format)
-        elif resource_type == "deployments":
-            return _get_deployments(namespace, label_selector, output_format)
-        elif resource_type == "services":
-            return _get_services(namespace, label_selector, output_format)
-        elif resource_type == "nodes":
-            return _get_nodes(label_selector, output_format)
-        elif resource_type == "namespaces":
-            return _get_namespaces(label_selector, output_format)
-        elif resource_type == "configmaps":
-            return _get_configmaps(namespace, label_selector, output_format)
-        elif resource_type == "secrets":
-            return _get_secrets(namespace, label_selector, output_format)
-        elif resource_type == "persistentvolumes":
-            return _get_persistent_volumes(output_format)
-        elif resource_type == "persistentvolumeclaims":
-            return _get_persistent_volume_claims(namespace, label_selector, output_format)
-        elif resource_type == "events":
-            return _get_events(namespace, label_selector, output_format)
-        elif resource_type == "replicasets":
-            return _get_replicasets(namespace, label_selector, output_format)
-        elif resource_type == "daemonsets":
-            return _get_daemonsets(namespace, label_selector, output_format)
-        elif resource_type == "statefulsets":
-            return _get_statefulsets(namespace, label_selector, output_format)
-        else:
+        if resource_type == "nodes":
+            items = client.CoreV1Api().list_node(label_selector=label_selector).items
+            return _render_items(items, _project_node, output_format, _format_nodes_table)
+        if resource_type == "namespaces":
+            items = client.CoreV1Api().list_namespace(label_selector=label_selector).items
+            return _render_items(items, _project_namespace, output_format)
+        if resource_type == "persistentvolumes":
+            items = client.CoreV1Api().list_persistent_volume().items
+            return _render_items(items, _project_persistent_volume, output_format)
+
+        resources = {
+            "deployments": (client.AppsV1Api, "deployment", _project_deployment, _format_deployments_table),
+            "services": (client.CoreV1Api, "service", _project_service, _format_services_table),
+            "configmaps": (client.CoreV1Api, "config_map", _project_configmap, None),
+            "secrets": (client.CoreV1Api, "secret", _project_secret, None),
+            "persistentvolumeclaims": (client.CoreV1Api, "persistent_volume_claim", _project_persistent_volume_claim, None),
+            "events": (client.CoreV1Api, "event", _project_event, None),
+            "replicasets": (client.AppsV1Api, "replica_set", _project_replicaset, None),
+            "daemonsets": (client.AppsV1Api, "daemon_set", _project_daemonset, None),
+            "statefulsets": (client.AppsV1Api, "stateful_set", _project_statefulset, None),
+        }
+        if resource_type not in resources:
             return json.dumps(
                 {
                     "error": f"暂不支持的资源类型: {resource_type}",
@@ -164,361 +160,204 @@ def _query_resources_internal(resource_type, namespace=None, label_selector=None
                 }
             )
 
+        api, kind, project, table = resources[resource_type]
+        items = list_resource_items(api(), kind, namespace, label_selector=label_selector)
+        return _render_items(items, project, output_format, table)
     except Exception as e:
         return json.dumps({"error": f"查询资源失败: {str(e)}", "resource_type": resource_type, "namespace": namespace})
 
 
+def _render_items(items, project, output_format, table_formatter=None):
+    if output_format == "table" and table_formatter:
+        return table_formatter(items)
+    rows = [project(item) for item in items]
+    return json.dumps({"items": rows, "total": len(rows)})
+
+
+def _project_pod(pod):
+    return {
+        "name": pod.metadata.name,
+        "namespace": pod.metadata.namespace,
+        "ready": _get_pod_ready_status(pod),
+        "status": pod.status.phase,
+        "restarts": _get_pod_restart_count(pod),
+        "age": _calculate_age(pod.metadata.creation_timestamp),
+        "ip": pod.status.pod_ip,
+        "node": pod.spec.node_name,
+    }
+
+
+def _project_deployment(deployment):
+    return {
+        "name": deployment.metadata.name,
+        "namespace": deployment.metadata.namespace,
+        "ready": f"{deployment.status.ready_replicas or 0}/{deployment.spec.replicas or 0}",
+        "up_to_date": deployment.status.updated_replicas or 0,
+        "available": deployment.status.available_replicas or 0,
+        "age": _calculate_age(deployment.metadata.creation_timestamp),
+    }
+
+
+def _project_service(service):
+    ports = []
+    if service.spec.ports:
+        for port in service.spec.ports:
+            port_str = f"{port.port}"
+            if port.target_port:
+                port_str += f":{port.target_port}"
+            if port.protocol != "TCP":
+                port_str += f"/{port.protocol}"
+            ports.append(port_str)
+    return {
+        "name": service.metadata.name,
+        "namespace": service.metadata.namespace,
+        "type": service.spec.type,
+        "cluster_ip": service.spec.cluster_ip,
+        "external_ip": _get_external_ip(service),
+        "ports": ports,
+        "age": _calculate_age(service.metadata.creation_timestamp),
+    }
+
+
+def _node_status(node):
+    for condition in node.status.conditions or []:
+        if condition.type == "Ready":
+            return "Ready" if condition.status == "True" else "NotReady"
+    return "Unknown"
+
+
+def _node_roles(node):
+    prefix = "node-role.kubernetes.io/"
+    roles = []
+    for label in node.metadata.labels or {}:
+        if label.startswith(prefix):
+            role = label[len(prefix) :]
+            if role:
+                roles.append(role)
+    return roles or ["<none>"]
+
+
+def _project_node(node):
+    return {
+        "name": node.metadata.name,
+        "status": _node_status(node),
+        "roles": _node_roles(node),
+        "age": _calculate_age(node.metadata.creation_timestamp),
+        "version": node.status.node_info.kubelet_version if node.status.node_info else "",
+        "internal_ip": _get_node_internal_ip(node),
+        "external_ip": _get_node_external_ip(node),
+    }
+
+
+def _project_namespace(ns):
+    return {"name": ns.metadata.name, "status": ns.status.phase, "age": _calculate_age(ns.metadata.creation_timestamp)}
+
+
+def _project_configmap(cm):
+    return {
+        "name": cm.metadata.name,
+        "namespace": cm.metadata.namespace,
+        "data_keys": len(cm.data) if cm.data else 0,
+        "age": _calculate_age(cm.metadata.creation_timestamp),
+    }
+
+
+def _project_secret(secret):
+    return {
+        "name": secret.metadata.name,
+        "namespace": secret.metadata.namespace,
+        "type": secret.type,
+        "data_keys": len(secret.data) if secret.data else 0,
+        "age": _calculate_age(secret.metadata.creation_timestamp),
+    }
+
+
+def _project_persistent_volume(pv):
+    capacity = ""
+    if pv.spec.capacity and "storage" in pv.spec.capacity:
+        capacity = pv.spec.capacity["storage"]
+    return {
+        "name": pv.metadata.name,
+        "capacity": capacity,
+        "access_modes": pv.spec.access_modes or [],
+        "reclaim_policy": pv.spec.persistent_volume_reclaim_policy,
+        "status": pv.status.phase,
+        "claim": _get_pv_claim(pv),
+        "storage_class": pv.spec.storage_class_name or "",
+        "age": _calculate_age(pv.metadata.creation_timestamp),
+    }
+
+
+def _project_persistent_volume_claim(pvc):
+    capacity = ""
+    if pvc.status.capacity and "storage" in pvc.status.capacity:
+        capacity = pvc.status.capacity["storage"]
+    return {
+        "name": pvc.metadata.name,
+        "namespace": pvc.metadata.namespace,
+        "status": pvc.status.phase,
+        "volume": pvc.spec.volume_name or "",
+        "capacity": capacity,
+        "access_modes": pvc.spec.access_modes or [],
+        "storage_class": pvc.spec.storage_class_name or "",
+        "age": _calculate_age(pvc.metadata.creation_timestamp),
+    }
+
+
+def _project_event(event):
+    return {
+        "name": event.metadata.name,
+        "namespace": event.metadata.namespace,
+        "type": event.type,
+        "reason": event.reason,
+        "message": event.message,
+        "source": event.source.component if event.source else "",
+        "first_timestamp": event.first_timestamp.isoformat() if event.first_timestamp else "",
+        "last_timestamp": event.last_timestamp.isoformat() if event.last_timestamp else "",
+        "count": event.count or 1,
+        "age": _calculate_age(event.metadata.creation_timestamp),
+    }
+
+
+def _project_replicaset(rs):
+    return {
+        "name": rs.metadata.name,
+        "namespace": rs.metadata.namespace,
+        "desired": rs.spec.replicas or 0,
+        "current": rs.status.replicas or 0,
+        "ready": rs.status.ready_replicas or 0,
+        "age": _calculate_age(rs.metadata.creation_timestamp),
+    }
+
+
+def _project_daemonset(ds):
+    return {
+        "name": ds.metadata.name,
+        "namespace": ds.metadata.namespace,
+        "desired": ds.status.desired_number_scheduled or 0,
+        "current": ds.status.current_number_scheduled or 0,
+        "ready": ds.status.number_ready or 0,
+        "up_to_date": ds.status.updated_number_scheduled or 0,
+        "available": ds.status.number_available or 0,
+        "age": _calculate_age(ds.metadata.creation_timestamp),
+    }
+
+
+def _project_statefulset(sts):
+    return {
+        "name": sts.metadata.name,
+        "namespace": sts.metadata.namespace,
+        "ready": f"{sts.status.ready_replicas or 0}/{sts.spec.replicas or 0}",
+        "age": _calculate_age(sts.metadata.creation_timestamp),
+    }
+
+
 def _get_pods(namespace, label_selector, field_selector, output_format):
     """获取Pod列表"""
-    core_v1 = client.CoreV1Api()
+    items = list_resource_items(client.CoreV1Api(), "pod", namespace, label_selector=label_selector, field_selector=field_selector)
+    return _render_items(items, _project_pod, output_format, _format_pods_table)
 
-    if namespace:
-        pods = core_v1.list_namespaced_pod(namespace=namespace, label_selector=label_selector, field_selector=field_selector)
-    else:
-        pods = core_v1.list_pod_for_all_namespaces(label_selector=label_selector, field_selector=field_selector)
 
-    if output_format == "table":
-        return _format_pods_table(pods.items)
-    else:
-        pod_list = []
-        for pod in pods.items:
-            pod_info = {
-                "name": pod.metadata.name,
-                "namespace": pod.metadata.namespace,
-                "ready": _get_pod_ready_status(pod),
-                "status": pod.status.phase,
-                "restarts": _get_pod_restart_count(pod),
-                "age": _calculate_age(pod.metadata.creation_timestamp),
-                "ip": pod.status.pod_ip,
-                "node": pod.spec.node_name,
-            }
-            pod_list.append(pod_info)
-
-        return json.dumps({"items": pod_list, "total": len(pod_list)})
-
-
-def _get_deployments(namespace, label_selector, output_format):
-    """获取Deployment列表"""
-    apps_v1 = client.AppsV1Api()
-
-    if namespace:
-        deployments = apps_v1.list_namespaced_deployment(namespace=namespace, label_selector=label_selector)
-    else:
-        deployments = apps_v1.list_deployment_for_all_namespaces(label_selector=label_selector)
-
-    if output_format == "table":
-        return _format_deployments_table(deployments.items)
-    else:
-        deployment_list = []
-        for deployment in deployments.items:
-            deployment_info = {
-                "name": deployment.metadata.name,
-                "namespace": deployment.metadata.namespace,
-                "ready": f"{deployment.status.ready_replicas or 0}/{deployment.spec.replicas or 0}",
-                "up_to_date": deployment.status.updated_replicas or 0,
-                "available": deployment.status.available_replicas or 0,
-                "age": _calculate_age(deployment.metadata.creation_timestamp),
-            }
-            deployment_list.append(deployment_info)
-
-        return json.dumps({"items": deployment_list, "total": len(deployment_list)})
-
-
-def _get_services(namespace, label_selector, output_format):
-    """获取Service列表"""
-    core_v1 = client.CoreV1Api()
-
-    if namespace:
-        services = core_v1.list_namespaced_service(namespace=namespace, label_selector=label_selector)
-    else:
-        services = core_v1.list_service_for_all_namespaces(label_selector=label_selector)
-
-    if output_format == "table":
-        return _format_services_table(services.items)
-    else:
-        service_list = []
-        for service in services.items:
-            ports = []
-            if service.spec.ports:
-                for port in service.spec.ports:
-                    port_str = f"{port.port}"
-                    if port.target_port:
-                        port_str += f":{port.target_port}"
-                    if port.protocol != "TCP":
-                        port_str += f"/{port.protocol}"
-                    ports.append(port_str)
-
-            service_info = {
-                "name": service.metadata.name,
-                "namespace": service.metadata.namespace,
-                "type": service.spec.type,
-                "cluster_ip": service.spec.cluster_ip,
-                "external_ip": _get_external_ip(service),
-                "ports": ports,
-                "age": _calculate_age(service.metadata.creation_timestamp),
-            }
-            service_list.append(service_info)
-
-        return json.dumps({"items": service_list, "total": len(service_list)})
-
-
-def _get_nodes(label_selector, output_format):
-    """获取Node列表"""
-    core_v1 = client.CoreV1Api()
-    nodes = core_v1.list_node(label_selector=label_selector)
-
-    if output_format == "table":
-        return _format_nodes_table(nodes.items)
-    else:
-        node_list = []
-        for node in nodes.items:
-            # 获取节点状态
-            status = "Unknown"
-            for condition in node.status.conditions or []:
-                if condition.type == "Ready":
-                    status = "Ready" if condition.status == "True" else "NotReady"
-                    break
-
-            # 获取节点角色
-            roles = []
-            if node.metadata.labels:
-                for label, value in node.metadata.labels.items():
-                    if label.startswith("node-role.kubernetes.io/"):
-                        role = label.split("/", 1)[1]
-                        if role:
-                            roles.append(role)
-
-            node_info = {
-                "name": node.metadata.name,
-                "status": status,
-                "roles": roles or ["<none>"],
-                "age": _calculate_age(node.metadata.creation_timestamp),
-                "version": node.status.node_info.kubelet_version if node.status.node_info else "",
-                "internal_ip": _get_node_internal_ip(node),
-                "external_ip": _get_node_external_ip(node),
-            }
-            node_list.append(node_info)
-
-        return json.dumps({"items": node_list, "total": len(node_list)})
-
-
-def _get_namespaces(label_selector, output_format):
-    """获取Namespace列表"""
-    core_v1 = client.CoreV1Api()
-    namespaces = core_v1.list_namespace(label_selector=label_selector)
-
-    namespace_list = []
-    for ns in namespaces.items:
-        ns_info = {"name": ns.metadata.name, "status": ns.status.phase, "age": _calculate_age(ns.metadata.creation_timestamp)}
-        namespace_list.append(ns_info)
-
-    return json.dumps({"items": namespace_list, "total": len(namespace_list)})
-
-
-def _get_configmaps(namespace, label_selector, output_format):
-    """获取ConfigMap列表"""
-    core_v1 = client.CoreV1Api()
-
-    if namespace:
-        configmaps = core_v1.list_namespaced_config_map(namespace=namespace, label_selector=label_selector)
-    else:
-        configmaps = core_v1.list_config_map_for_all_namespaces(label_selector=label_selector)
-
-    cm_list = []
-    for cm in configmaps.items:
-        data_count = len(cm.data) if cm.data else 0
-        cm_info = {
-            "name": cm.metadata.name,
-            "namespace": cm.metadata.namespace,
-            "data_keys": data_count,
-            "age": _calculate_age(cm.metadata.creation_timestamp),
-        }
-        cm_list.append(cm_info)
-
-    return json.dumps({"items": cm_list, "total": len(cm_list)})
-
-
-def _get_secrets(namespace, label_selector, output_format):
-    """获取Secret列表（隐藏敏感数据）"""
-    core_v1 = client.CoreV1Api()
-
-    if namespace:
-        secrets = core_v1.list_namespaced_secret(namespace=namespace, label_selector=label_selector)
-    else:
-        secrets = core_v1.list_secret_for_all_namespaces(label_selector=label_selector)
-
-    secret_list = []
-    for secret in secrets.items:
-        data_count = len(secret.data) if secret.data else 0
-        secret_info = {
-            "name": secret.metadata.name,
-            "namespace": secret.metadata.namespace,
-            "type": secret.type,
-            "data_keys": data_count,
-            "age": _calculate_age(secret.metadata.creation_timestamp),
-        }
-        secret_list.append(secret_info)
-
-    return json.dumps({"items": secret_list, "total": len(secret_list)})
-
-
-def _get_persistent_volumes(output_format):
-    """获取PV列表"""
-    core_v1 = client.CoreV1Api()
-    pvs = core_v1.list_persistent_volume()
-
-    pv_list = []
-    for pv in pvs.items:
-        capacity = ""
-        if pv.spec.capacity and "storage" in pv.spec.capacity:
-            capacity = pv.spec.capacity["storage"]
-
-        pv_info = {
-            "name": pv.metadata.name,
-            "capacity": capacity,
-            "access_modes": pv.spec.access_modes or [],
-            "reclaim_policy": pv.spec.persistent_volume_reclaim_policy,
-            "status": pv.status.phase,
-            "claim": _get_pv_claim(pv),
-            "storage_class": pv.spec.storage_class_name or "",
-            "age": _calculate_age(pv.metadata.creation_timestamp),
-        }
-        pv_list.append(pv_info)
-
-    return json.dumps({"items": pv_list, "total": len(pv_list)})
-
-
-def _get_persistent_volume_claims(namespace, label_selector, output_format):
-    """获取PVC列表"""
-    core_v1 = client.CoreV1Api()
-
-    if namespace:
-        pvcs = core_v1.list_namespaced_persistent_volume_claim(namespace=namespace, label_selector=label_selector)
-    else:
-        pvcs = core_v1.list_persistent_volume_claim_for_all_namespaces(label_selector=label_selector)
-
-    pvc_list = []
-    for pvc in pvcs.items:
-        capacity = ""
-        if pvc.status.capacity and "storage" in pvc.status.capacity:
-            capacity = pvc.status.capacity["storage"]
-
-        pvc_info = {
-            "name": pvc.metadata.name,
-            "namespace": pvc.metadata.namespace,
-            "status": pvc.status.phase,
-            "volume": pvc.spec.volume_name or "",
-            "capacity": capacity,
-            "access_modes": pvc.spec.access_modes or [],
-            "storage_class": pvc.spec.storage_class_name or "",
-            "age": _calculate_age(pvc.metadata.creation_timestamp),
-        }
-        pvc_list.append(pvc_info)
-
-    return json.dumps({"items": pvc_list, "total": len(pvc_list)})
-
-
-def _get_events(namespace, label_selector, output_format):
-    """获取Event列表"""
-    core_v1 = client.CoreV1Api()
-
-    if namespace:
-        events = core_v1.list_namespaced_event(namespace=namespace, label_selector=label_selector)
-    else:
-        events = core_v1.list_event_for_all_namespaces(label_selector=label_selector)
-
-    event_list = []
-    for event in events.items:
-        event_info = {
-            "name": event.metadata.name,
-            "namespace": event.metadata.namespace,
-            "type": event.type,
-            "reason": event.reason,
-            "message": event.message,
-            "source": event.source.component if event.source else "",
-            "first_timestamp": event.first_timestamp.isoformat() if event.first_timestamp else "",
-            "last_timestamp": event.last_timestamp.isoformat() if event.last_timestamp else "",
-            "count": event.count or 1,
-            "age": _calculate_age(event.metadata.creation_timestamp),
-        }
-        event_list.append(event_info)
-
-    return json.dumps({"items": event_list, "total": len(event_list)})
-
-
-def _get_replicasets(namespace, label_selector, output_format):
-    """获取ReplicaSet列表"""
-    apps_v1 = client.AppsV1Api()
-
-    if namespace:
-        replicasets = apps_v1.list_namespaced_replica_set(namespace=namespace, label_selector=label_selector)
-    else:
-        replicasets = apps_v1.list_replica_set_for_all_namespaces(label_selector=label_selector)
-
-    rs_list = []
-    for rs in replicasets.items:
-        rs_info = {
-            "name": rs.metadata.name,
-            "namespace": rs.metadata.namespace,
-            "desired": rs.spec.replicas or 0,
-            "current": rs.status.replicas or 0,
-            "ready": rs.status.ready_replicas or 0,
-            "age": _calculate_age(rs.metadata.creation_timestamp),
-        }
-        rs_list.append(rs_info)
-
-    return json.dumps({"items": rs_list, "total": len(rs_list)})
-
-
-def _get_daemonsets(namespace, label_selector, output_format):
-    """获取DaemonSet列表"""
-    apps_v1 = client.AppsV1Api()
-
-    if namespace:
-        daemonsets = apps_v1.list_namespaced_daemon_set(namespace=namespace, label_selector=label_selector)
-    else:
-        daemonsets = apps_v1.list_daemon_set_for_all_namespaces(label_selector=label_selector)
-
-    ds_list = []
-    for ds in daemonsets.items:
-        ds_info = {
-            "name": ds.metadata.name,
-            "namespace": ds.metadata.namespace,
-            "desired": ds.status.desired_number_scheduled or 0,
-            "current": ds.status.current_number_scheduled or 0,
-            "ready": ds.status.number_ready or 0,
-            "up_to_date": ds.status.updated_number_scheduled or 0,
-            "available": ds.status.number_available or 0,
-            "age": _calculate_age(ds.metadata.creation_timestamp),
-        }
-        ds_list.append(ds_info)
-
-    return json.dumps({"items": ds_list, "total": len(ds_list)})
-
-
-def _get_statefulsets(namespace, label_selector, output_format):
-    """获取StatefulSet列表"""
-    apps_v1 = client.AppsV1Api()
-
-    if namespace:
-        statefulsets = apps_v1.list_namespaced_stateful_set(namespace=namespace, label_selector=label_selector)
-    else:
-        statefulsets = apps_v1.list_stateful_set_for_all_namespaces(label_selector=label_selector)
-
-    sts_list = []
-    for sts in statefulsets.items:
-        sts_info = {
-            "name": sts.metadata.name,
-            "namespace": sts.metadata.namespace,
-            "ready": f"{sts.status.ready_replicas or 0}/{sts.spec.replicas or 0}",
-            "age": _calculate_age(sts.metadata.creation_timestamp),
-        }
-        sts_list.append(sts_info)
-
-    return json.dumps({"items": sts_list, "total": len(sts_list)})
-
-
-# 辅助函数
 def _get_pod_ready_status(pod):
     """获取Pod的就绪状态"""
     if not pod.status.container_statuses:
@@ -654,23 +493,8 @@ def _format_nodes_table(nodes):
     """格式化Node表格输出"""
     table = "NAME                    STATUS   ROLES    AGE     VERSION\n"
     for node in nodes:
-        # 获取节点状态
-        status = "Unknown"
-        for condition in node.status.conditions or []:
-            if condition.type == "Ready":
-                status = "Ready" if condition.status == "True" else "NotReady"
-                break
-
-        # 获取节点角色
-        roles = []
-        if node.metadata.labels:
-            for label in node.metadata.labels:
-                if label.startswith("node-role.kubernetes.io/"):
-                    role = label.split("/", 1)[1]
-                    if role:
-                        roles.append(role)
-        roles_str = ",".join(roles) if roles else "<none>"
-
+        status = _node_status(node)
+        roles_str = ",".join(_node_roles(node))
         age = _calculate_age(node.metadata.creation_timestamp)
         version = node.status.node_info.kubelet_version if node.status.node_info else ""
 

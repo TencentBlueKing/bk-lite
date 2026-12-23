@@ -231,6 +231,16 @@ def prepare_context(cfg):
         raise Exception(f"无法加载 Kubernetes 配置: {str(e)}. " "请检查 kubeconfig 配置内容或集群连接。")
 
 
+def list_resource_items(api, resource: str, namespace: str | None, **selectors):
+    """资源名由工具内部指定。保留普通扫描的位置参数和带筛选查询的关键字参数。"""
+    if not namespace:
+        return getattr(api, f"list_{resource}_for_all_namespaces")(**selectors).items
+    list_in_namespace = getattr(api, f"list_namespaced_{resource}")
+    if selectors:
+        return list_in_namespace(namespace=namespace, **selectors).items
+    return list_in_namespace(namespace).items
+
+
 def format_bytes(size):
     """
     Format bytes to human readable string.

@@ -3,13 +3,12 @@
 import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace as NS
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pydantic.root_model  # noqa: F401
 import pytest
 
 from apps.opspilot.metis.llm.tools.kubernetes import query
-
 
 pytestmark = pytest.mark.unit
 
@@ -54,9 +53,7 @@ SERVICE = NS(
         external_i_ps=[],
         ports=[NS(port=443, target_port=8443, node_port=None, protocol="TCP")],
     ),
-    status=NS(
-        load_balancer=NS(ingress=[NS(ip="203.0.113.8", hostname=None)])
-    ),
+    status=NS(load_balancer=NS(ingress=[NS(ip="203.0.113.8", hostname=None)])),
 )
 NODE = NS(
     metadata=metadata(
@@ -165,9 +162,7 @@ class ExternalCoreV1:
     def list_namespaced_persistent_volume_claim(self, **_kwargs):
         return listed(PVC)
 
-    list_persistent_volume_claim_for_all_namespaces = (
-        list_namespaced_persistent_volume_claim
-    )
+    list_persistent_volume_claim_for_all_namespaces = list_namespaced_persistent_volume_claim
 
     def list_namespaced_event(self, **_kwargs):
         return listed(EVENT)
@@ -210,12 +205,10 @@ def kubernetes_query_runtime():
 def test_get_all_resources_returns_eight_resource_groups_without_secret_values(
     kubernetes_query_runtime,
 ):
-    result = json.loads(
-        query.kubectl_get_all_resources.invoke({"namespace": "prod"})
-    )
+    result = json.loads(query.kubectl_get_all_resources.invoke({"namespace": "prod"}))
 
     assert result["namespace"] == "prod"
-    assert set(result["resources"]) == {
+    assert list(result["resources"]) == [
         "pods",
         "services",
         "deployments",
@@ -224,7 +217,7 @@ def test_get_all_resources_returns_eight_resource_groups_without_secret_values(
         "statefulsets",
         "configmaps",
         "secrets",
-    }
+    ]
     assert all(group["count"] == 1 for group in result["resources"].values())
     secret = result["resources"]["secrets"]["items"][0]
     assert secret == {
@@ -301,11 +294,76 @@ def test_resource_json_aliases_map_kubernetes_fields(
 def test_resource_query_returns_supported_types_for_unknown_resource(
     kubernetes_query_runtime,
 ):
-    result = json.loads(
-        query.kubectl_get_resources.invoke(
-            {"resource_type": "databaseclusters"}
-        )
-    )
+    result = json.loads(query.kubectl_get_resources.invoke({"resource_type": "databaseclusters"}))
 
     assert result["error"] == "暂不支持的资源类型: databaseclusters"
     assert "pods" in result["supported_types"]
+
+
+@pytest.mark.parametrize(
+    ("resource_type", "api_name", "namespaced_method", "all_method", "item"),
+    [
+        ("pods", "CoreV1Api", "list_namespaced_pod", "list_pod_for_all_namespaces", POD),
+        ("deployments", "AppsV1Api", "list_namespaced_deployment", "list_deployment_for_all_namespaces", DEPLOYMENT),
+        ("services", "CoreV1Api", "list_namespaced_service", "list_service_for_all_namespaces", SERVICE),
+        ("configmaps", "CoreV1Api", "list_namespaced_config_map", "list_config_map_for_all_namespaces", CONFIG_MAP),
+        ("secrets", "CoreV1Api", "list_namespaced_secret", "list_secret_for_all_namespaces", SECRET),
+        ("persistentvolumeclaims", "CoreV1Api", "list_namespaced_persistent_volume_claim", "list_persistent_volume_claim_for_all_namespaces", PVC),
+        ("events", "CoreV1Api", "list_namespaced_event", "list_event_for_all_namespaces", EVENT),
+        ("replicasets", "AppsV1Api", "list_namespaced_replica_set", "list_replica_set_for_all_namespaces", REPLICA_SET),
+        ("daemonsets", "AppsV1Api", "list_namespaced_daemon_set", "list_daemon_set_for_all_namespaces", DAEMON_SET),
+        ("statefulsets", "AppsV1Api", "list_namespaced_stateful_set", "list_stateful_set_for_all_namespaces", STATEFUL_SET),
+    ],
+)
+@pytest.mark.parametrize("namespace", ["prod", None])
+def test_resource_queries_keep_namespaced_sdk_calls(resource_type, api_name, namespaced_method, all_method, item, namespace):
+    api = Mock()
+    method = namespaced_method if namespace else all_method
+    getattr(api, method).return_value = listed(item)
+    with patch.object(query, "prepare_context"), patch.object(query.client, api_name, return_value=api):
+        result = json.loads(
+            query.kubectl_get_resources.invoke(
+                {"resource_type": resource_type, "namespace": namespace, "label_selector": "app=api", "field_selector": "status.phase=Running"}
+            )
+        )
+
+    assert result["total"] == 1
+    expected = {"label_selector": "app=api"}
+    if namespace:
+        expected["namespace"] = namespace
+    if resource_type == "pods":
+        expected["field_selector"] = "status.phase=Running"
+    getattr(api, method).assert_called_once_with(**expected)
+
+
+def test_cluster_resources_ignore_namespace_and_selectors():
+    for resource_type, method, item, expected in [
+        ("nodes", "list_node", NODE, {"label_selector": "app=api"}),
+        ("namespaces", "list_namespace", NAMESPACE, {"label_selector": "app=api"}),
+        ("persistentvolumes", "list_persistent_volume", PV, {}),
+    ]:
+        api = Mock()
+        getattr(api, method).return_value = listed(item)
+        with patch.object(query, "prepare_context"), patch.object(query.client, "CoreV1Api", return_value=api):
+            result = json.loads(
+                query.kubectl_get_resources.invoke({"resource_type": resource_type, "namespace": "prod", "label_selector": "app=api"})
+            )
+        assert result["total"] == 1
+        getattr(api, method).assert_called_once_with(**expected)
+
+
+def test_table_only_resources_keep_json_shape(kubernetes_query_runtime):
+    for resource_type in (
+        "namespaces",
+        "configmaps",
+        "secrets",
+        "persistentvolumes",
+        "persistentvolumeclaims",
+        "events",
+        "replicasets",
+        "daemonsets",
+        "statefulsets",
+    ):
+        result = json.loads(query.kubectl_get_resources.invoke({"resource_type": resource_type, "output_format": "table"}))
+        assert result["total"] == 1
+        assert len(result["items"]) == 1

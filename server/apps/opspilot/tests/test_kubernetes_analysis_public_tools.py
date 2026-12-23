@@ -3,10 +3,11 @@
 import json
 from datetime import datetime, timezone
 from types import SimpleNamespace as NS
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pydantic.root_model  # noqa: F401
 import pytest
+from kubernetes.client import ApiException
 
 from apps.opspilot.metis.llm.chain import report_renderers
 from apps.opspilot.metis.llm.tools.kubernetes import analysis
@@ -392,6 +393,53 @@ def test_hpa_analysis_maps_current_and_target_metrics(
     assert result[0]["target_metrics"][0]["target_value"] == 70
     assert result[0]["current_metrics"][0]["current_value"] == 82
     assert result[0]["conditions"][0]["reason"] == "ReadyForNewScale"
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "api_class", "namespaced_method", "all_method", "error_text"),
+    [
+        ("check_kubernetes_resource_quotas", "CoreV1Api", "list_namespaced_resource_quota", "list_resource_quota_for_all_namespaces", "检查资源配额失败"),
+        (
+            "check_kubernetes_network_policies",
+            "NetworkingV1Api",
+            "list_namespaced_network_policy",
+            "list_network_policy_for_all_namespaces",
+            "检查网络策略失败",
+        ),
+        ("check_kubernetes_ingress", "NetworkingV1Api", "list_namespaced_ingress", "list_ingress_for_all_namespaces", "检查Ingress失败"),
+        ("check_kubernetes_daemonsets", "AppsV1Api", "list_namespaced_daemon_set", "list_daemon_set_for_all_namespaces", "检查DaemonSet失败"),
+        ("check_kubernetes_statefulsets", "AppsV1Api", "list_namespaced_stateful_set", "list_stateful_set_for_all_namespaces", "检查StatefulSet失败"),
+        ("check_kubernetes_jobs", "BatchV1Api", "list_namespaced_job", "list_job_for_all_namespaces", "检查Job失败"),
+        ("check_kubernetes_endpoints", "CoreV1Api", "list_namespaced_endpoints", "list_endpoints_for_all_namespaces", "检查Endpoints失败"),
+        (
+            "check_kubernetes_hpa_status",
+            "AutoscalingV2Api",
+            "list_namespaced_horizontal_pod_autoscaler",
+            "list_horizontal_pod_autoscaler_for_all_namespaces",
+            "检查HPA状态失败",
+        ),
+    ],
+)
+def test_analysis_list_scope_and_api_error(kubernetes_analysis_runtime, tool_name, api_class, namespaced_method, all_method, error_text):
+    api = MagicMock()
+    getattr(api, namespaced_method).return_value = listed()
+    getattr(api, all_method).return_value = listed()
+    api.list_namespaced_cron_job.return_value = listed()
+    api.list_cron_job_for_all_namespaces.return_value = listed()
+
+    with patch.object(analysis.client, api_class, return_value=api):
+        analysis_tool = getattr(analysis, tool_name)
+        analysis_tool.invoke({"namespace": "prod"})
+        getattr(api, namespaced_method).assert_called_once_with("prod")
+        getattr(api, all_method).assert_not_called()
+
+        analysis_tool.invoke({})
+        getattr(api, all_method).assert_called_once_with()
+
+        getattr(api, all_method).side_effect = ApiException(status=403, reason="forbidden")
+        result = json.loads(analysis_tool.invoke({}))
+
+    assert result == {"error": f"{error_text}: (403)\nReason: forbidden\n"}
 
 
 def test_deployment_configuration_analysis_reports_operational_risks(
