@@ -6,6 +6,7 @@ import {
   bindDiscoveredQueryRefs,
   discoverFollowedFilterParams,
 } from '@/app/ops-analysis/utils/widgetDataTransform';
+import { canvasFilterSource } from '@/app/ops-analysis/utils/canvasFilterSource';
 import { buildCanvasFilterDefinitions } from '@/app/ops-analysis/utils/buildCanvasFilterDefinitions';
 import {
   syncFilterValuesWithDefinitions,
@@ -128,24 +129,12 @@ export const buildFiltersFromNodes = (
         return [];
       }
 
-      const dataSourceId = nodeData?.valueConfig?.dataSource;
-      const normalizedId = typeof dataSourceId === 'string' ? parseInt(dataSourceId, 10) : dataSourceId;
-      const dataSource = dataSources.find((source) => source.id === normalizedId);
-      const params = nodeData?.valueConfig?.dataSourceParams?.length
-        ? nodeData.valueConfig.dataSourceParams
-        : dataSource?.params;
-      const resolvedSourceId = typeof normalizedId === 'number' && Number.isFinite(normalizedId)
-        ? normalizedId
-        : undefined;
-
-      return [{
-        confirmed: confirmedNodeId != null && node.id === confirmedNodeId,
-        params,
-        filterBindings: nodeData?.valueConfig?.filterBindings,
-        sourceLabel: dataSource?.name || dataSource?.rest_api,
-        dataSourceId: resolvedSourceId,
-        catalogParams: dataSource?.params,
-      }];
+      return [canvasFilterSource(
+        'topology',
+        nodeData.valueConfig,
+        dataSources,
+        confirmedNodeId != null && node.id === confirmedNodeId,
+      )];
     }),
     previousDefinitions,
   );

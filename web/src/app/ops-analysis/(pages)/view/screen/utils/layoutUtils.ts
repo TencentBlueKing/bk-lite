@@ -18,14 +18,12 @@ import type {
 import { isScreenWidgetItem } from "./screenItems";
 import {
   bindDiscoveredQueryRefs,
-  buildDefaultFilterBindings,
   dataVariableFilterSources,
   discoverFollowedFilterParams,
   getBindableFilterParams,
-  preserveUnfollowedFilterBindings,
 } from "@/app/ops-analysis/utils/widgetDataTransform";
 import { buildCanvasFilterDefinitions } from "@/app/ops-analysis/utils/buildCanvasFilterDefinitions";
-import { rewriteParamQueryRefs } from "@/app/ops-analysis/utils/optionsQueryParamRefs";
+import { canvasFilterSource, createCanvasFilterSync } from "@/app/ops-analysis/utils/canvasFilterSource";
 import { readDataVariables } from "@/app/ops-analysis/utils/dataVariable";
 import { getScreenWidgetDefinition } from "../constants/widgets";
 import { omitForeignChartTypeFields } from "@/app/ops-analysis/components/widgetConfig/utils/submitConfig";
@@ -89,26 +87,6 @@ export const resolveScreenWidgetAppearance = (
     getDefaultScreenWidgetAppearance(chartType).frame,
   );
 
-const resolveScreenWidgetParams = (
-  item: ScreenWidgetItem,
-  dataSource?: DatasourceItem,
-) => {
-  const widgetParams = item.valueConfig?.dataSourceParams;
-  return Array.isArray(widgetParams) && widgetParams.length > 0
-    ? widgetParams
-    : dataSource?.params;
-};
-
-const resolveScreenItemDataSource = (
-  item: ScreenWidgetItem,
-  dataSources: DatasourceItem[],
-) => {
-  const dataSourceId = item.valueConfig?.dataSource;
-  const normalizedId =
-    typeof dataSourceId === "string" ? parseInt(dataSourceId, 10) : dataSourceId;
-  return dataSources.find((source) => source.id === normalizedId);
-};
-
 export const buildFiltersFromScreenItems = ({
   viewSets,
   confirmedWidgetId,
@@ -124,20 +102,7 @@ export const buildFiltersFromScreenItems = ({
     [
       ...viewSets.items.flatMap((item) => {
         if (!isScreenWidgetItem(item)) return [];
-        const dataSource = resolveScreenItemDataSource(item, dataSources);
-        const rawId = item.valueConfig?.dataSource;
-        const normalizedId = typeof rawId === "string" ? parseInt(rawId, 10) : rawId;
-        const dataSourceId = typeof normalizedId === "number" && Number.isFinite(normalizedId)
-          ? normalizedId
-          : dataSource?.id;
-        return [{
-          confirmed: item.id === confirmedWidgetId,
-          params: resolveScreenWidgetParams(item, dataSource),
-          filterBindings: item.valueConfig?.filterBindings,
-          sourceLabel: dataSource?.name || dataSource?.rest_api,
-          dataSourceId,
-          catalogParams: dataSource?.params,
-        }];
+        return [canvasFilterSource("screen", item.valueConfig, dataSources, item.id === confirmedWidgetId)];
       }),
       ...dataVariableFilterSources(readDataVariables(viewSets.dataVariables), dataSources),
     ],
@@ -191,57 +156,23 @@ export const syncScreenFilterBindings = (
   viewSets: ScreenViewSets,
   definitions: UnifiedFilterDefinition[],
   dataSources: DatasourceItem[],
-): ScreenViewSets => ({
-  ...viewSets,
-  filters: definitions,
-  items: viewSets.items.map((item) => {
+): ScreenViewSets => {
+  const sync = createCanvasFilterSync("screen", definitions, dataSources);
+  const items = viewSets.items.map((item) => {
     if (!isScreenWidgetItem(item)) return item;
-    const liveIds = new Set(definitions.map((definition) => definition.id));
-    const rewrittenParams = rewriteParamQueryRefs(item.valueConfig?.dataSourceParams, liveIds);
-    const paramsChanged = rewrittenParams !== item.valueConfig?.dataSourceParams;
-    const dataSource = resolveScreenItemDataSource(item, dataSources);
-    const params = resolveScreenWidgetParams(item, dataSource);
-    const nextBindings = preserveUnfollowedFilterBindings(
-      item.valueConfig?.filterBindings,
-      params,
-      withApplicationTopologyFilterBinding(
+    const valueConfig = sync(item.valueConfig, (bindings, params) => {
+      const cleaned = cleanupScreenFilterBindings(bindings, params, definitions);
+      return withApplicationTopologyFilterBinding(
         item.chartType,
         item.valueConfig?.sceneWidgetType,
-        mergeRoom3DFilterBinding(
-          item,
-          cleanupScreenFilterBindings(
-            buildDefaultFilterBindings(
-              params,
-              definitions,
-              item.valueConfig?.filterBindings,
-            ),
-            params,
-            definitions,
-          ),
-          definitions,
-        ),
+        mergeRoom3DFilterBinding(item, cleaned, definitions),
         definitions,
-      ),
-    );
-
-    if (
-      !paramsChanged
-      && JSON.stringify(nextBindings ?? {}) ===
-      JSON.stringify(item.valueConfig?.filterBindings ?? {})
-    ) {
-      return item;
-    }
-
-    return {
-      ...item,
-      valueConfig: {
-        ...item.valueConfig,
-        ...(paramsChanged ? { dataSourceParams: rewrittenParams } : {}),
-        filterBindings: nextBindings,
-      },
-    };
-  }),
-});
+      );
+    });
+    return valueConfig === item.valueConfig ? item : { ...item, valueConfig };
+  });
+  return { ...viewSets, filters: definitions, items };
+};
 
 export const createScreenWidgetItem = (
   chartType: ScreenWidgetChartType,
