@@ -180,7 +180,7 @@ class TestAuthSerializer:
         data = S(obj, context={"request": request}).data
         assert data["permissions"] == ["View"]
 
-    def test_named_operate_wins_over_view_only_team_grant(self, mocker):
+    def test_named_operate_unions_with_view_only_team_grant(self, mocker):
         rules = {
             "team": [{"id": 20, "permission": ["View"]}],
             "instance": [{"id": "7", "permission": ["View", "Operate"]}],
@@ -190,7 +190,7 @@ class TestAuthSerializer:
         data = S(obj, context={"request": request}).data
         assert data["permissions"] == ["View", "Operate"]
 
-    def test_named_view_wins_over_operable_team_grant(self, mocker):
+    def test_named_view_unions_with_operable_team_grant(self, mocker):
         rules = {
             "team": [{"id": 20, "permission": ["View", "Operate"]}],
             "instance": [{"id": "7", "permission": ["View"]}],
@@ -198,7 +198,7 @@ class TestAuthSerializer:
         S, request = self._build(mocker, rules)
         obj = _Obj(created_by=None, updated_by=None, id=7, team=[20])
         data = S(obj, context={"request": request}).data
-        assert data["permissions"] == ["View"]
+        assert data["permissions"] == ["View", "Operate"]
 
     def test_instance_rule_merges_duplicate_ids(self, mocker):
         rules = {

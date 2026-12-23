@@ -1,6 +1,6 @@
 from rest_framework.viewsets import ModelViewSet
 
-from apps.core.utils.permission_utils import get_instance_permission_map, permission_for_listed_instance
+from apps.core.utils.permission_utils import get_instance_permission_map, grant_team_ids, permission_for_listed_instance
 from apps.core.utils.web_utils import WebUtils
 from apps.log.constants.permission import PermissionConstants
 from apps.log.filters.log_group import LogGroupFilter
@@ -56,22 +56,19 @@ class LogGroupViewSet(ModelViewSet):
             return WebUtils.response_error(error_message=str(exc), status_code=400)
 
         if instance is None:
-            from apps.core.utils.permission_utils import grant_team_ids
-
             if not grant_team_ids(permission.get("team"), "Operate"):
                 return WebUtils.response_error(error_message="当前用户无权限创建日志分组", status_code=403)
             return None
 
         instance_permission_map = get_instance_permission_map(permission)
         explicit_permissions = instance_permission_map.get(str(instance.id))
+        team_can_operate = bool(grant_team_ids(permission.get("team"), "Operate"))
         if explicit_permissions is not None:
-            if "Operate" not in explicit_permissions:
+            if "Operate" not in explicit_permissions and not team_can_operate:
                 return WebUtils.response_403("当前用户无权限操作该日志分组")
             return None
 
-        from apps.core.utils.permission_utils import grant_team_ids
-
-        if not grant_team_ids(permission.get("team"), "Operate"):
+        if not team_can_operate:
             return WebUtils.response_403("当前用户无权限操作该日志分组")
 
         return None

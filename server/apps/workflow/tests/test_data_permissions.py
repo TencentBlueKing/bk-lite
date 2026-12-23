@@ -89,6 +89,65 @@ def test_workflow_operator_cannot_move_workflow_to_unauthorized_organization(sco
 
 
 @pytest.mark.django_db
+def test_workflow_list_unions_all_view_with_named_operate(scoped_user, mocker):
+    operable = Workflow.objects.create(name="operable", team=[7], definition={})
+    Workflow.objects.create(name="view-only", team=[7], definition={})
+    mocker.patch(
+        "apps.workflow.permissions.get_permission_rules",
+        return_value={
+            "team": [{"id": 7, "permission": ["View"]}],
+            "instance": [{"id": operable.id, "permission": ["View", "Operate"]}],
+        },
+    )
+
+    response = WorkflowViewSet.as_view({"get": "list"})(request(APIRequestFactory(), "get", "/workflows/", scoped_user))
+
+    assert response.status_code == 200
+    permissions = {item["name"]: item["permission"] for item in response.data["items"]}
+    assert permissions["operable"] == ["View", "Operate"]
+    assert permissions["view-only"] == ["View"]
+
+
+@pytest.mark.django_db
+def test_workflow_named_operate_can_be_updated_when_all_instances_are_view_only(scoped_user, mocker):
+    workflow = Workflow.objects.create(name="operable", team=[7], definition={})
+    mocker.patch(
+        "apps.workflow.permissions.get_permission_rules",
+        return_value={
+            "team": [{"id": 7, "permission": ["View"]}],
+            "instance": [{"id": workflow.id, "permission": ["View", "Operate"]}],
+        },
+    )
+
+    response = WorkflowViewSet.as_view({"patch": "partial_update"})(
+        request(APIRequestFactory(), "patch", f"/workflows/{workflow.id}/", scoped_user, {"name": "changed"}),
+        pk=workflow.id,
+    )
+
+    assert response.status_code == 200
+    assert response.data["permission"] == ["View", "Operate"]
+    workflow.refresh_from_db()
+    assert workflow.name == "changed"
+
+
+@pytest.mark.django_db
+def test_workflow_list_keeps_operate_when_all_instances_are_operable_and_named_row_is_view(scoped_user, mocker):
+    workflow = Workflow.objects.create(name="named-view", team=[7], definition={})
+    mocker.patch(
+        "apps.workflow.permissions.get_permission_rules",
+        return_value={
+            "team": [{"id": 7, "permission": ["View", "Operate"]}],
+            "instance": [{"id": workflow.id, "permission": ["View"]}],
+        },
+    )
+
+    response = WorkflowViewSet.as_view({"get": "list"})(request(APIRequestFactory(), "get", "/workflows/", scoped_user))
+
+    assert response.status_code == 200
+    assert response.data["items"][0]["permission"] == ["View", "Operate"]
+
+
+@pytest.mark.django_db
 def test_execution_visibility_inherits_workflow_data_permission(scoped_user, mocker):
     allowed_workflow = Workflow.objects.create(name="allowed", team=[7], definition={})
     denied_workflow = Workflow.objects.create(name="denied", team=[7], definition={})

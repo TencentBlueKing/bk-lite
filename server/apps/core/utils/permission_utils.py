@@ -251,6 +251,17 @@ def grant_team_permissions(team, org_ids):
     return merged
 
 
+def union_grant_permissions(*permission_lists):
+    merged = []
+    for permissions in permission_lists:
+        for item in permissions or []:
+            if item and item not in merged:
+                merged.append(item)
+    ordered = [name for name in DEFAULT_PERMISSION if name in merged]
+    extras = [name for name in merged if name not in ordered]
+    return ordered + extras
+
+
 def permission_for_listed_instance(permission, instance_id, org_ids, instance_permission_map=None):
     permission = permission if isinstance(permission, dict) else {}
     if instance_permission_map is None:
@@ -259,12 +270,17 @@ def permission_for_listed_instance(permission, instance_id, org_ids, instance_pe
             for item in permission.get("instance", [])
             if isinstance(item, dict) and "id" in item
         }
+    named = None
     if instance_id in instance_permission_map:
-        return list(instance_permission_map[instance_id] or DEFAULT_PERMISSION)
-    text_id = str(instance_id)
-    if text_id in instance_permission_map:
-        return list(instance_permission_map[text_id] or DEFAULT_PERMISSION)
+        named = instance_permission_map[instance_id]
+    else:
+        text_id = str(instance_id)
+        if text_id in instance_permission_map:
+            named = instance_permission_map[text_id]
     granted = grant_team_permissions(permission.get("team", []), org_ids or [])
+    if named is not None:
+        named_permissions = list(named or DEFAULT_PERMISSION)
+        return union_grant_permissions(granted, named_permissions) or named_permissions
     return granted or list(DEFAULT_PERMISSION)
 
 
@@ -372,10 +388,10 @@ def get_instance_permissions(object_type_id, instance_id, teams, permissions, cu
 
     instance_permissions = get_instance_permission_map(permission)
     normalized_instance_id = str(instance_id)
-    if normalized_instance_id in instance_permissions:
-        return instance_permissions[normalized_instance_id]
-
+    named = instance_permissions.get(normalized_instance_id)
     team_permissions = grant_team_permissions(permission.get("team", []), teams)
+    if named is not None:
+        return union_grant_permissions(team_permissions, named) or list(named)
     if team_permissions:
         return team_permissions
 

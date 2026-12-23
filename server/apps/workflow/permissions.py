@@ -7,7 +7,13 @@ from django.contrib.auth import get_user_model
 from django.db.models import Q, QuerySet
 
 from apps.core.constants import DEFAULT_PERMISSION
-from apps.core.utils.permission_utils import get_instance_permission_map, get_permission_rules, grant_team_ids, grant_team_permissions
+from apps.core.utils.permission_utils import (
+    get_instance_permission_map,
+    get_permission_rules,
+    grant_team_ids,
+    grant_team_permissions,
+    union_grant_permissions,
+)
 from apps.core.utils.platform_scope import has_unrestricted_org_scope, is_readonly_scope
 from apps.core.utils.viewset_utils import AuthViewSet, build_json_membership_query
 
@@ -83,10 +89,14 @@ def _permissions_from_scope(scope: WorkflowPermissionScope, workflow, user=None)
     workflow_teams = _normalized_ids(getattr(workflow, "team", []))
     if not (workflow_teams & scope.organization_ids):
         return []
+    team_permissions = []
     if workflow_teams & scope.team_rule_ids:
-        permissions = grant_team_permissions(scope.team_grants, workflow_teams) or list(DEFAULT_PERMISSION)
+        team_permissions = grant_team_permissions(scope.team_grants, workflow_teams) or list(DEFAULT_PERMISSION)
+    named = scope.instance_permissions.get(str(workflow.pk))
+    if named is not None:
+        permissions = union_grant_permissions(team_permissions, named) or list(named)
     else:
-        permissions = list(scope.instance_permissions.get(str(workflow.pk), []))
+        permissions = team_permissions
     if is_readonly_scope(user, APP_NAME):
         return [item for item in permissions if item != "Operate"]
     return permissions

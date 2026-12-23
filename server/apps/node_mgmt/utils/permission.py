@@ -11,7 +11,7 @@ from apps.core.utils.current_team_scope import (
     scope_permission_queryset,
     validate_assignable_organizations,
 )
-from apps.core.utils.permission_utils import get_instance_permission_map, get_permission_rules, grant_team_permissions
+from apps.core.utils.permission_utils import get_instance_permission_map, get_permission_rules, grant_team_permissions, union_grant_permissions
 from apps.core.utils.team_utils import get_current_team
 from apps.core.utils.web_utils import WebUtils
 from apps.node_mgmt.constants.node import NodeConstants
@@ -178,10 +178,10 @@ def get_node_organizations(node):
 def get_node_permissions(node, permission):
     instance_permission_map = get_instance_permission_map(permission)
     node_id = str(node.id)
-    if node_id in instance_permission_map:
-        return instance_permission_map[node_id]
-
     team_permissions = grant_team_permissions(permission.get("team", []), get_node_organizations(node))
+    named = instance_permission_map.get(node_id)
+    if named is not None:
+        return union_grant_permissions(team_permissions, named) or list(named)
     if team_permissions:
         return team_permissions
 
@@ -192,10 +192,11 @@ def add_node_permissions(permission, items):
     instance_permission_map = get_instance_permission_map(permission)
     for node_info in items:
         node_id = str(node_info["id"])
-        if node_id in instance_permission_map:
-            node_info["permission"] = instance_permission_map[node_id]
-            continue
         team_permissions = grant_team_permissions(permission.get("team", []), node_info.get("organization") or [])
+        named = instance_permission_map.get(node_id)
+        if named is not None:
+            node_info["permission"] = union_grant_permissions(team_permissions, named) or list(named)
+            continue
         node_info["permission"] = team_permissions or NodeConstants.DEFAULT_PERMISSION
 
 

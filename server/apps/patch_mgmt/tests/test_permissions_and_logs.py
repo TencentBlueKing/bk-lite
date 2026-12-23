@@ -133,7 +133,7 @@ class TestPatchPermissionApiBoundaries:
             "Operate",
         ]
 
-    def test_target_list_keeps_named_operate_when_all_instances_are_view_only(self, api_client, authenticated_user, mocker):
+    def test_target_list_unions_named_operate_when_all_instances_are_view_only(self, api_client, authenticated_user, mocker):
         from apps.patch_mgmt.models import PatchTarget
 
         operable = PatchTarget.objects.create(name="operable", ip="10.0.0.21", team=[1])
@@ -154,7 +154,7 @@ class TestPatchPermissionApiBoundaries:
         assert rows[operable.name] == ["View", "Operate"]
         assert rows[view_only.name] == ["View"]
 
-    def test_target_list_keeps_named_view_when_all_instances_are_operable(self, api_client, authenticated_user, mocker):
+    def test_target_list_unions_named_view_when_all_instances_are_operable(self, api_client, authenticated_user, mocker):
         from apps.patch_mgmt.models import PatchTarget
 
         view_only = PatchTarget.objects.create(name="named-view", ip="10.0.0.23", team=[1])
@@ -172,7 +172,7 @@ class TestPatchPermissionApiBoundaries:
 
         assert response.status_code == status.HTTP_200_OK
         rows = {row["name"]: row["permission"] for row in response.json()["data"]}
-        assert rows[view_only.name] == ["View"]
+        assert rows[view_only.name] == ["View", "Operate"]
         assert rows[operable.name] == ["View", "Operate"]
 
     def test_target_update_requires_edit_operation_permission(self, api_client, authenticated_user, mocker):

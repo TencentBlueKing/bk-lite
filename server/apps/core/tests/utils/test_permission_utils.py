@@ -444,6 +444,32 @@ class TestGetInstancePermissions:
         permission = {"instance": [], "team": [{"id": 3, "permission": ["View"]}]}
         assert pu.permission_for_listed_instance(permission, 9, [3]) == ["View"]
 
+    def test_listed_instance_unions_view_team_with_named_operate(self):
+        permission = {
+            "team": [{"id": 3, "permission": ["View"]}],
+            "instance": [{"id": 9, "permission": ["View", "Operate"]}],
+        }
+        assert pu.permission_for_listed_instance(permission, 9, [3]) == ["View", "Operate"]
+        assert pu.permission_for_listed_instance(permission, 8, [3]) == ["View"]
+
+    def test_listed_instance_unions_operate_team_with_named_view(self):
+        permission = {
+            "team": [{"id": 3, "permission": ["View", "Operate"]}],
+            "instance": [{"id": 9, "permission": ["View"]}],
+        }
+        assert pu.permission_for_listed_instance(permission, 9, [3]) == ["View", "Operate"]
+        assert pu.permission_for_listed_instance(permission, 8, [3]) == ["View", "Operate"]
+
+    def test_instance_permissions_union_operate_team_with_named_view(self):
+        perms = {
+            "obj": {
+                "team": [{"id": 3, "permission": ["View", "Operate"]}],
+                "instance": [{"id": "inst", "permission": ["View"]}],
+            }
+        }
+        result = pu.get_instance_permissions("obj", "inst", {3}, perms, [1])
+        assert result == ["View", "Operate"]
+
     def test_no_match_returns_empty(self):
         perms = {"obj": {"instance": [], "team": [99]}}
         result = pu.get_instance_permissions("obj", "inst", {1}, perms, [2])
