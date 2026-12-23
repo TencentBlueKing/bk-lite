@@ -126,7 +126,7 @@ def _duration_threshold_ns(milliseconds: int | None) -> int | None:
     return int(milliseconds) * 1_000_000
 
 
-def _red_final_stats(query: ServiceMetricQuery) -> str:
+def _red_final_stats(query: ServiceMetricQuery | DependencyMetricQuery | GroupedServiceRedQuery | GroupedDependencyRedQuery) -> str:
     """一条 stats 并列全部 RED 函数。慢阈值 / Apdex T 为空时不生成对应 count() if。"""
     parts = [
         "count() as requests",
@@ -895,28 +895,27 @@ class VictoriaTracesTelemetryStore:
         return result
 
     def service_red(self, query: ServiceMetricQuery) -> ServiceRed:
+        return self._single_red(query)
+
+    def _service_red_filters(self, query: ServiceMetricQuery) -> str:
+        return self._entry_span_filters(
+            query.service_namespace,
+            query.service_name,
+            query.environment,
+            endpoint=query.endpoint,
+            version=query.version,
+            instance_id=query.instance_id or "",
+        )
+
+    def _single_red(self, query: ServiceMetricQuery | DependencyMetricQuery) -> ServiceRed:
         window_seconds = _validate_window(query.started_at, query.ended_at)
         # 精确路径按 (trace_id, span_id) 去重，内存与唯一 Span 数成正比，长时间窗会超出
         # VT 单次查询内存上限；超过 RED_EXACT_DEDUP_WINDOW 改用不去重的流式聚合近似。
         exact_dedup = query.ended_at - query.started_at <= RED_EXACT_DEDUP_WINDOW
-        deduped = self._deduped_entry_query(
-            query.service_namespace,
-            query.service_name,
-            query.environment,
-            endpoint=query.endpoint,
-            version=query.version,
-            instance_id=query.instance_id or "",
-        )
-        entry_filters = self._entry_span_filters(
-            query.service_namespace,
-            query.service_name,
-            query.environment,
-            endpoint=query.endpoint,
-            version=query.version,
-            instance_id=query.instance_id or "",
-        )
+        filters = self._service_red_filters(query) if isinstance(query, ServiceMetricQuery) else self._dependency_span_filters(query)
+        deduped = f"{filters} | stats by (trace_id, span_id) max(duration) as duration, max(status_code) as status_code"
         final_stats = _red_final_stats(query)
-        aggregate_base = self._bounded_spans(deduped) if exact_dedup else entry_filters
+        aggregate_base = self._bounded_spans(deduped) if exact_dedup else filters
         aggregate = f"{aggregate_base} | {final_stats}"
         values = self._ungrouped_values(self._stats(aggregate, query.started_at, query.ended_at))
         requests_count = values.get("requests")
@@ -924,98 +923,37 @@ class VictoriaTracesTelemetryStore:
             return ServiceRed(None, None, None, None)
         if exact_dedup:
             self._reject_truncated_unique_spans(deduped, requests_count, query.started_at, query.ended_at)
-        errors_count = values.get("errors", 0.0) or 0.0
         timeseries: tuple[ServiceRedPoint, ...] = ()
         endpoints: tuple[ServiceEndpointRed, ...] = ()
         if query.include_breakdown:
             step = _trend_step(window_seconds)
-            range_aggregate = f"{deduped if exact_dedup else entry_filters} | {final_stats}"
+            range_aggregate = f"{deduped if exact_dedup else filters} | {final_stats}"
             ranged = self._range_values(self._stats_range(range_aggregate, query.started_at, query.ended_at, step=step))
             timeseries = tuple(
                 self._red_point(timestamp=timestamp, count=count, step=step, ranged=ranged)
                 for timestamp, count in list(ranged.get("requests", {}).items())[-MAX_RED_POINTS:]
             )
-            if query.include_endpoints:
+            if isinstance(query, ServiceMetricQuery) and query.include_endpoints:
                 endpoints = self._endpoint_red(
-                    self._endpoint_stats_rows(query, exact_dedup=exact_dedup, entry_filters=entry_filters),
+                    self._endpoint_stats_rows(query, exact_dedup=exact_dedup, entry_filters=filters),
                     window_seconds,
                 )
-        satisfied_count = _count_field(values, "satisfied")
-        within_4t = _count_field(values, "within_4t")
-        tolerating_count = None if satisfied_count is None or within_4t is None else max(0, within_4t - satisfied_count)
-        return ServiceRed(
-            request_rate=requests_count / window_seconds,
-            error_rate=errors_count / requests_count,
-            p95_ms=self._nanoseconds_to_ms(values.get("p95")),
-            p99_ms=self._nanoseconds_to_ms(values.get("p99")),
-            timeseries=timeseries,
-            top_endpoints=endpoints,
-            request_count=int(requests_count),
-            error_count=int(errors_count),
-            avg_ms=self._nanoseconds_to_ms(values.get("avg_duration")),
-            max_ms=self._nanoseconds_to_ms(values.get("max_duration")),
-            p50_ms=self._nanoseconds_to_ms(values.get("p50")),
-            p75_ms=self._nanoseconds_to_ms(values.get("p75")),
-            p90_ms=self._nanoseconds_to_ms(values.get("p90")),
-            slow_count=_count_field(values, "slow"),
-            satisfied_count=satisfied_count,
-            tolerating_count=tolerating_count,
-        )
+        return replace(self._red_from_values(values, window_seconds), timeseries=timeseries, top_endpoints=endpoints)
 
     def service_red_by_day(self, query: ServiceMetricQuery, windows: Sequence[tuple[datetime, datetime]]) -> tuple[ServiceRed, ...]:
         """一条半开多段 `_time` 查询，按 UTC 日桶回填到每个同窗。去重路径要留下 `_time`，否则多天会并成一桶。"""
         if not windows:
             return ()
-        total = sum((ended_at - started_at for started_at, ended_at in windows), timedelta(0))
-        exact_dedup = total <= RED_EXACT_DEDUP_WINDOW
-        entry = self._entry_span_filters(
-            query.service_namespace,
-            query.service_name,
-            query.environment,
-            endpoint=query.endpoint,
-            version=query.version,
-            instance_id=query.instance_id or "",
-        )
-        spans = " or ".join(f"_time:[{_logsql_time(started_at)}, {_logsql_time(ended_at)})" for started_at, ended_at in windows)
-        scoped = f"({spans}) {entry}"
-        final_stats = _red_final_stats(query).removeprefix("stats ")
-        if exact_dedup:
-            deduped = f"{scoped} | stats by (trace_id, span_id) max(duration) as duration, max(status_code) as status_code, min(_time) as _time"
-            aggregate = f"{self._bounded_spans(deduped)} | stats by (_time:1d) {final_stats}"
-        else:
-            aggregate = f"{scoped} | stats by (_time:1d) {final_stats}"
-        started_at = min(item[0] for item in windows)
-        ended_at = max(item[1] for item in windows)
-        grouped = self._values_by_day(self._stats(aggregate, started_at, ended_at))
-        reds = []
-        for window_start, window_end in windows:
-            values = grouped.get(_utc_day(window_start), {})
-            window_seconds = max(int((window_end - window_start).total_seconds()), 1)
-            reds.append(self._red_from_values(values, window_seconds))
-        return tuple(reds)
+        entry = self._service_red_filters(query)
+        return self._single_reds_by_day(query, windows, entry)
 
     def service_red_by_window(self, query: ServiceMetricQuery, window_minutes: int) -> tuple[tuple[datetime, ServiceRed], ...]:
         """一条 `stats by (_time:W)` 拿回放窗。桶结束时间是桶起点加 W。"""
         minutes = max(int(window_minutes), 1)
         span = query.ended_at - query.started_at
         exact_dedup = span <= RED_EXACT_DEDUP_WINDOW
-        entry = self._entry_span_filters(
-            query.service_namespace,
-            query.service_name,
-            query.environment,
-            endpoint=query.endpoint,
-            version=query.version,
-            instance_id=query.instance_id or "",
-        )
-        scoped = f"(_time:[{_logsql_time(query.started_at)}, {_logsql_time(query.ended_at)})) {entry}"
-        final_stats = _red_final_stats(query).removeprefix("stats ")
-        if exact_dedup:
-            deduped = f"{scoped} | stats by (trace_id, span_id) max(duration) as duration, max(status_code) as status_code, min(_time) as _time"
-            aggregate = f"{self._bounded_spans(deduped)} | stats by (_time:{minutes}m) {final_stats}"
-        else:
-            aggregate = f"{scoped} | stats by (_time:{minutes}m) {final_stats}"
-        grouped = self._values_by_day(self._stats(aggregate, query.started_at, query.ended_at))
-        return self._reds_by_bucket(grouped, minutes)
+        entry = self._service_red_filters(query)
+        return self._single_reds_by_window(query, minutes, entry, exact_dedup=exact_dedup)
 
     def service_endpoints(self, query: ServiceMetricQuery, limit: int = MAX_SERVICE_ENDPOINTS) -> tuple[ServiceEndpointRed, ...]:
         """当前窗入口 Span 按端点计数，上限 100，按请求数降序。不复用 top_endpoints 的 10 条上限。"""
@@ -1048,64 +986,16 @@ class VictoriaTracesTelemetryStore:
 
     def dependency_red(self, query: DependencyMetricQuery) -> ServiceRed:
         """Client Span RED。过滤 kind=3，stats 函数集与入口 service_red 一致。"""
-        window_seconds = _validate_window(query.started_at, query.ended_at)
-        exact_dedup = query.ended_at - query.started_at <= RED_EXACT_DEDUP_WINDOW
-        filters = self._dependency_span_filters(query)
-        deduped = f"{filters} | stats by (trace_id, span_id) max(duration) as duration, max(status_code) as status_code"
-        final_stats = _red_final_stats(query)
-        aggregate_base = self._bounded_spans(deduped) if exact_dedup else filters
-        values = self._ungrouped_values(self._stats(f"{aggregate_base} | {final_stats}", query.started_at, query.ended_at))
-        requests_count = values.get("requests")
-        if requests_count is None or requests_count <= 0:
-            return ServiceRed(None, None, None, None)
-        if exact_dedup:
-            self._reject_truncated_unique_spans(deduped, requests_count, query.started_at, query.ended_at)
-        errors_count = values.get("errors", 0.0) or 0.0
-        timeseries: tuple[ServiceRedPoint, ...] = ()
-        if query.include_breakdown:
-            step = _trend_step(window_seconds)
-            ranged = self._range_values(
-                self._stats_range(f"{deduped if exact_dedup else filters} | {final_stats}", query.started_at, query.ended_at, step=step)
-            )
-            timeseries = tuple(
-                self._red_point(timestamp=timestamp, count=count, step=step, ranged=ranged)
-                for timestamp, count in list(ranged.get("requests", {}).items())[-MAX_RED_POINTS:]
-            )
-        satisfied_count = _count_field(values, "satisfied")
-        within_4t = _count_field(values, "within_4t")
-        tolerating_count = None if satisfied_count is None or within_4t is None else max(0, within_4t - satisfied_count)
-        return ServiceRed(
-            request_rate=requests_count / window_seconds,
-            error_rate=errors_count / requests_count,
-            p95_ms=self._nanoseconds_to_ms(values.get("p95")),
-            p99_ms=self._nanoseconds_to_ms(values.get("p99")),
-            timeseries=timeseries,
-            request_count=int(requests_count),
-            error_count=int(errors_count),
-            avg_ms=self._nanoseconds_to_ms(values.get("avg_duration")),
-            max_ms=self._nanoseconds_to_ms(values.get("max_duration")),
-            p50_ms=self._nanoseconds_to_ms(values.get("p50")),
-            p75_ms=self._nanoseconds_to_ms(values.get("p75")),
-            p90_ms=self._nanoseconds_to_ms(values.get("p90")),
-            slow_count=_count_field(values, "slow"),
-            satisfied_count=satisfied_count,
-            tolerating_count=tolerating_count,
-        )
+        return self._single_red(query)
 
     def dependency_red_by_day(self, query: DependencyMetricQuery, windows: Sequence[tuple[datetime, datetime]]) -> tuple[ServiceRed, ...]:
         if not windows:
             return ()
-        total = sum((ended_at - started_at for started_at, ended_at in windows), timedelta(0))
-        exact_dedup = total <= RED_EXACT_DEDUP_WINDOW
         filters = self._dependency_span_filters(query)
-        spans = " or ".join(f"_time:[{_logsql_time(started_at)}, {_logsql_time(ended_at)})" for started_at, ended_at in windows)
-        scoped = f"({spans}) {filters}"
-        final_stats = _red_final_stats(query).removeprefix("stats ")
-        if exact_dedup:
-            deduped = f"{scoped} | stats by (trace_id, span_id) max(duration) as duration, max(status_code) as status_code, min(_time) as _time"
-            aggregate = f"{self._bounded_spans(deduped)} | stats by (_time:1d) {final_stats}"
-        else:
-            aggregate = f"{scoped} | stats by (_time:1d) {final_stats}"
+        return self._single_reds_by_day(query, windows, filters)
+
+    def _single_reds_by_day(self, query, windows: Sequence[tuple[datetime, datetime]], filters: str) -> tuple[ServiceRed, ...]:
+        aggregate, _, _ = self._day_red_query(query, windows, filters)
         started_at = min(item[0] for item in windows)
         ended_at = max(item[1] for item in windows)
         grouped = self._values_by_day(self._stats(aggregate, started_at, ended_at))
@@ -1119,9 +1009,16 @@ class VictoriaTracesTelemetryStore:
     def dependency_red_by_window(self, query: DependencyMetricQuery, window_minutes: int) -> tuple[tuple[datetime, ServiceRed], ...]:
         minutes = max(int(window_minutes), 1)
         filters = self._dependency_span_filters(query)
+        return self._single_reds_by_window(query, minutes, filters, exact_dedup=False)
+
+    def _single_reds_by_window(self, query, minutes: int, filters: str, *, exact_dedup: bool) -> tuple[tuple[datetime, ServiceRed], ...]:
         scoped = f"(_time:[{_logsql_time(query.started_at)}, {_logsql_time(query.ended_at)})) {filters}"
         final_stats = _red_final_stats(query).removeprefix("stats ")
-        aggregate = f"{scoped} | stats by (_time:{minutes}m) {final_stats}"
+        if exact_dedup:
+            deduped = f"{scoped} | stats by (trace_id, span_id) max(duration) as duration, max(status_code) as status_code, min(_time) as _time"
+            aggregate = f"{self._bounded_spans(deduped)} | stats by (_time:{minutes}m) {final_stats}"
+        else:
+            aggregate = f"{scoped} | stats by (_time:{minutes}m) {final_stats}"
         grouped = self._values_by_day(self._stats(aggregate, query.started_at, query.ended_at))
         return self._reds_by_bucket(grouped, minutes)
 
@@ -1194,29 +1091,11 @@ class VictoriaTracesTelemetryStore:
         )
 
     def _grouped_reds_by_day(self, query, windows, filters: str, specs, *, as_dependency: bool, targets=()):
-        total = sum((ended_at - started_at for started_at, ended_at in windows), timedelta(0))
-        exact_dedup = total <= RED_EXACT_DEDUP_WINDOW
-        spans = " or ".join(f"_time:[{_logsql_time(started_at)}, {_logsql_time(ended_at)})" for started_at, ended_at in windows)
-        scoped = f"({spans}) {filters}"
-        final = _red_final_stats(query).removeprefix("stats ")
-        if exact_dedup:
-            keeps = ", ".join(f"max({source}) as {alias}" for source, alias, _raw in specs)
-            deduped = (
-                f"{scoped} | stats by (trace_id, span_id) "
-                f"max(duration) as duration, max(status_code) as status_code, min(_time) as _time, {keeps}"
-            )
-            by_names = ", ".join(alias for _source, alias, _raw in specs)
-            aggregate = f"{self._bounded_spans(deduped)} | stats by (_time:1d, {by_names}) {final}"
-            labels = tuple(alias for _source, alias, _raw in specs)
-        else:
-            deduped = None
-            by_raw = ", ".join(source for source, _alias, _raw in specs)
-            aggregate = f"{scoped} | stats by (_time:1d, {by_raw}) {final}"
-            labels = tuple(raw for _source, _alias, raw in specs)
+        aggregate, deduped, labels = self._day_red_query(query, windows, filters, specs)
         started_at = min(item[0] for item in windows)
         ended_at = max(item[1] for item in windows)
         values = self._values_by_day_and_labels(self._stats(aggregate, started_at, ended_at), labels)
-        if exact_dedup and deduped is not None:
+        if deduped is not None:
             observed = sum(item.get("requests", 0.0) for item in values.values())
             self._reject_truncated_unique_spans(
                 deduped,
@@ -1231,6 +1110,31 @@ class VictoriaTracesTelemetryStore:
         present = {key: series[0] for key, series in reds.items() if series}
         identities = _dependency_identities(present, labels, targets)
         return {identity: reds[label_key] for identity, label_key in identities.items() if label_key in reds}
+
+    def _day_red_query(self, query, windows, filters: str, specs=()) -> tuple[str, str | None, tuple[str, ...]]:
+        total = sum((ended_at - started_at for started_at, ended_at in windows), timedelta(0))
+        exact_dedup = total <= RED_EXACT_DEDUP_WINDOW
+        spans = " or ".join(f"_time:[{_logsql_time(started_at)}, {_logsql_time(ended_at)})" for started_at, ended_at in windows)
+        scoped = f"({spans}) {filters}"
+        final = _red_final_stats(query).removeprefix("stats ")
+        if exact_dedup:
+            keeps = ", ".join(f"max({source}) as {alias}" for source, alias, _raw in specs)
+            deduped = (
+                f"{scoped} | stats by (trace_id, span_id) "
+                f"max(duration) as duration, max(status_code) as status_code, min(_time) as _time"
+                f"{', ' + keeps if keeps else ''}"
+            )
+            by_names = ", ".join(alias for _source, alias, _raw in specs)
+            by = f"_time:1d, {by_names}" if by_names else "_time:1d"
+            aggregate = f"{self._bounded_spans(deduped)} | stats by ({by}) {final}"
+            labels = tuple(alias for _source, alias, _raw in specs)
+        else:
+            deduped = None
+            by_raw = ", ".join(source for source, _alias, _raw in specs)
+            by = f"_time:1d, {by_raw}" if by_raw else "_time:1d"
+            aggregate = f"{scoped} | stats by ({by}) {final}"
+            labels = tuple(raw for _source, _alias, raw in specs)
+        return aggregate, deduped, labels
 
     def _entry_grouped_queries(self, query: GroupedServiceRedQuery) -> tuple[str, str | None, str | None, tuple[str, ...], bool]:
         if not query.group_by:
