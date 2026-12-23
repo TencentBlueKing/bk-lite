@@ -162,14 +162,25 @@ export interface ChannelItem {
   name: string;
   channel_type: string;
   team?: Array<number | string>;
+  delivery?: 'dedicated_body' | 'generic_body' | 'template_params' | 'excluded';
+  parameter_mode?: 'named' | 'ordered';
+  parameter_names?: string[];
+  parameter_count?: number;
   notification_templates?: Record<string, number | null>;
+}
+
+export interface NotificationTemplateParameterTemplates {
+  mode: 'named' | 'ordered';
+  values: Record<string, string> | string[];
 }
 
 export interface NotificationTemplateContent {
   id?: number;
   channel_type: string;
+  channel_id?: number | null;
   subject_template: string;
   body_template: string;
+  parameter_templates?: NotificationTemplateParameterTemplates | Record<string, never>;
 }
 
 export interface NotificationTemplateItem {
@@ -195,6 +206,7 @@ export interface NotificationTemplatePreview {
   subject: string;
   body: string;
   missing_fields: string[];
+  template_params?: Record<string, string> | string[];
 }
 
 export interface NotificationTemplatePayload {
@@ -220,6 +232,7 @@ export interface NotificationTemplatePreviewRequest {
   scope: NotificationTemplateItem['scope'];
   subject_template: string;
   body_template: string;
+  parameter_templates?: NotificationTemplateParameterTemplates | Record<string, never>;
   sample?: Record<string, unknown>;
 }
 
@@ -239,6 +252,7 @@ export interface NotificationTemplateDraftTestSendRequest {
   channel_type: string;
   subject_template: string;
   body_template: string;
+  parameter_templates?: NotificationTemplateParameterTemplates | Record<string, never>;
 }
 
 export interface NotifyOption {

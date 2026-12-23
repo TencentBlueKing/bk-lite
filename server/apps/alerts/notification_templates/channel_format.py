@@ -48,6 +48,10 @@ def classify_channel(channel) -> str:
     return EXCLUDED
 
 
+def uses_channel_instance(channel) -> bool:
+    return classify_channel(channel) in {GENERIC_BODY, TEMPLATE_PARAMS}
+
+
 def parameter_declaration(channel) -> dict:
     channel_type = getattr(channel, "channel_type", "") or ""
     config = getattr(channel, "config", None) or {}

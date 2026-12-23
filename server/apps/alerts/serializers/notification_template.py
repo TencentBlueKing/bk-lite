@@ -12,6 +12,7 @@ from apps.alerts.notification_templates.channel_format import (
     TEMPLATE_PARAMS,
     classify_channel,
     parameter_declaration,
+    uses_channel_instance,
 )
 from apps.alerts.notification_templates.operation import is_supported_operation_channel
 from apps.alerts.notification_templates.renderer import TemplateValidationError, validate_source
@@ -45,11 +46,18 @@ def normalize_parameter_templates(value):
 
 
 class NotificationTemplateContentSerializer(serializers.ModelSerializer):
-    reference_channel_id = serializers.IntegerField(required=False, allow_null=True, write_only=True, min_value=1)
+    channel_id = serializers.IntegerField(required=False, allow_null=True, min_value=1)
     parameter_templates = serializers.JSONField(required=False)
 
     def validate_channel_type(self, value):
+        if value == GENERIC_TEXT:
+            return value
+        if value == "nats":
+            return value
         if content_delivery(value) == EXCLUDED:
+            template = getattr(self.root, "instance", None)
+            if template and template.contents.filter(channel_type=value).exists():
+                return value
             raise serializers.ValidationError(serializer_message(self, "error.channel_template_unsupported"))
         return value
 
@@ -61,7 +69,7 @@ class NotificationTemplateContentSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = NotificationTemplateContent
-        fields = ["id", "channel_type", "subject_template", "body_template", "parameter_templates", "reference_channel_id"]
+        fields = ["id", "channel_type", "channel_id", "subject_template", "body_template", "parameter_templates"]
         read_only_fields = ["id"]
 
 
@@ -93,32 +101,35 @@ class NotificationTemplateSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(serializer_message(self, "error.template_team_required"))
         return sorted(set(normalized))
 
+    def _load_instance_channel(self, item, team_ids, errors):
+        channel_type = item["channel_type"]
+        channel_id = item.get("channel_id")
+        if not channel_id:
+            errors.append({"channel_type": channel_type, "channel_id": serializer_message(self, "error.reference_channel_required")})
+            return None
+        channel = Channel.objects.filter(pk=channel_id).first()
+        if channel is None or channel.channel_type != channel_type or not uses_channel_instance(channel):
+            errors.append({"channel_type": channel_type, "channel_id": serializer_message(self, "error.channel_missing_or_unsupported")})
+            return None
+        channel_teams = {str(team) for team in (channel.team or [])}
+        if not channel_teams.intersection(team_ids):
+            errors.append({"channel_type": channel_type, "channel_id": serializer_message(self, "error.channel_wrong_team")})
+            return None
+        return channel
+
     def _validate_parameter_reference(self, item, parameter_templates, team_ids, scope, errors):
         channel_type = item["channel_type"]
-        channel_id = item.get("reference_channel_id")
-        if not channel_id:
-            errors.append({"channel_type": channel_type, "reference_channel_id": serializer_message(self, "error.reference_channel_required")})
+        channel = self._load_instance_channel(item, team_ids, errors)
+        if channel is None:
             return
-        channel = Channel.objects.filter(pk=channel_id).first()
-        channel_teams = {str(team) for team in (getattr(channel, "team", None) or [])}
-        declaration = parameter_declaration(channel) if channel is not None else None
+        declaration = parameter_declaration(channel)
         values = parameter_templates["values"]
-        matched = (
-            channel is not None
-            and classify_channel(channel) == TEMPLATE_PARAMS
-            and channel.channel_type == channel_type
-            and declaration is not None
-            and declaration["mode"] == parameter_templates["mode"]
-            and (
-                (declaration["mode"] == "named" and set(values) == set(declaration["names"]))
-                or (declaration["mode"] == "ordered" and len(values) == declaration["count"])
-            )
+        matched = declaration["mode"] == parameter_templates["mode"] and (
+            (declaration["mode"] == "named" and set(values) == set(declaration["names"]))
+            or (declaration["mode"] == "ordered" and len(values) == declaration["count"])
         )
         if not matched:
             errors.append({"channel_type": channel_type, "parameter_templates": serializer_message(self, "error.template_parameters_mismatch")})
-            return
-        if not channel_teams.intersection(team_ids):
-            errors.append({"channel_type": channel_type, "reference_channel_id": serializer_message(self, "error.channel_wrong_team")})
             return
         sources = values.values() if isinstance(values, dict) else values
         try:
@@ -135,10 +146,57 @@ class NotificationTemplateSerializer(serializers.ModelSerializer):
 
     def _collect_one_content_error(self, item, scope, team_ids, contents_in_request, errors):
         channel_type = item["channel_type"]
+        if channel_type == GENERIC_TEXT:
+            if not self.instance or not self.instance.contents.filter(channel_type=GENERIC_TEXT, channel_id__isnull=True).exists():
+                errors.append({"channel_type": channel_type, "detail": serializer_message(self, "error.channel_template_unsupported")})
+                return
         delivery = content_delivery(channel_type)
         subject = item.get("subject_template", "") or ""
         body = item.get("body_template", "") or ""
         parameter_templates = normalize_parameter_templates(item.get("parameter_templates") or {})
+        instance_row = channel_type != GENERIC_TEXT and (
+            delivery in {GENERIC_BODY, TEMPLATE_PARAMS} or (delivery == EXCLUDED and bool(item.get("channel_id")))
+        )
+        retain = bool(self.context.get("retain_missing_instance_channels"))
+        if instance_row and self.instance and item.get("channel_id"):
+            retain = retain or self.instance.contents.filter(channel_id=item.get("channel_id")).exists()
+        if instance_row:
+            if not item.get("channel_id"):
+                legacy = bool(
+                    self.instance
+                    and self.instance.contents.filter(channel_type=channel_type, channel_id__isnull=True).exists()
+                )
+                if not (legacy or retain):
+                    errors.append({"channel_type": channel_type, "channel_id": serializer_message(self, "error.reference_channel_required")})
+                    return
+                item["channel_id"] = None
+            elif contents_in_request:
+                channel = Channel.objects.filter(pk=item.get("channel_id")).first()
+                channel_teams = {str(team) for team in ((channel.team if channel else None) or [])}
+                available = (
+                    channel is not None
+                    and channel.channel_type == channel_type
+                    and uses_channel_instance(channel)
+                    and bool(channel_teams.intersection(team_ids))
+                )
+                if not available and not retain:
+                    if channel is None or not uses_channel_instance(channel):
+                        pack_missing = channel is None or classify_channel(channel) == EXCLUDED
+                        detail = "渠道包未加载" if pack_missing else serializer_message(self, "error.channel_missing_or_unsupported")
+                        errors.append({"channel_type": channel_type, "channel_id": detail})
+                        return
+                    if self._load_instance_channel(item, team_ids, errors) is None:
+                        return
+                if not available and retain:
+                    if parameter_templates:
+                        delivery = TEMPLATE_PARAMS
+                    else:
+                        delivery = GENERIC_BODY
+        elif item.get("channel_id"):
+            errors.append({"channel_type": channel_type, "channel_id": serializer_message(self, "error.channel_template_unsupported")})
+            return
+        else:
+            item["channel_id"] = None
         if delivery == TEMPLATE_PARAMS:
             self._collect_parameter_content_error(item, subject, body, parameter_templates, team_ids, scope, contents_in_request, errors)
             return
@@ -171,14 +229,23 @@ class NotificationTemplateSerializer(serializers.ModelSerializer):
             errors.append({"channel_type": channel_type, "parameter_templates": serializer_message(self, "error.template_parameters_required")})
             return
         item["parameter_templates"] = parameter_templates
-        if contents_in_request:
+        if contents_in_request and item.get("channel_id"):
+            retain = bool(self.context.get("retain_missing_instance_channels"))
+            if self.instance:
+                retain = retain or self.instance.contents.filter(channel_id=item.get("channel_id")).exists()
+            if retain:
+                channel = Channel.objects.filter(pk=item.get("channel_id")).first()
+                channel_teams = {str(team) for team in ((channel.team if channel else None) or [])}
+                if channel is None or not uses_channel_instance(channel) or not channel_teams.intersection(team_ids):
+                    return
             self._validate_parameter_reference(item, parameter_templates, team_ids, scope, errors)
 
     def validate_contents(self, value):
         if not value:
             raise serializers.ValidationError(serializer_message(self, "error.template_channel_required"))
-        channel_types = [item["channel_type"] for item in value]
-        if len(channel_types) != len(set(channel_types)):
+        dedicated_types = [item["channel_type"] for item in value if not item.get("channel_id")]
+        instance_ids = [item.get("channel_id") for item in value if item.get("channel_id")]
+        if len(dedicated_types) != len(set(dedicated_types)) or len(instance_ids) != len(set(instance_ids)):
             raise serializers.ValidationError(serializer_message(self, "error.template_channel_unique"))
         return value
 
@@ -204,7 +271,10 @@ class NotificationTemplateSerializer(serializers.ModelSerializer):
         channel_teams = {str(item) for item in (channel.team or [])}
         if not channel_teams.intersection(str(item) for item in next_team or []):
             raise serializers.ValidationError({"channel_id": serializer_message(self, "error.channel_wrong_team")})
-        if contents[0]["channel_type"] != channel.channel_type:
+        content = contents[0]
+        if content["channel_type"] != channel.channel_type:
+            raise serializers.ValidationError({"contents": serializer_message(self, "error.template_channel_mismatch")})
+        if uses_channel_instance(channel) and content.get("channel_id") != channel.id:
             raise serializers.ValidationError({"contents": serializer_message(self, "error.template_channel_mismatch")})
         immutable_fields = {
             "name": self.instance.name,
@@ -222,15 +292,11 @@ class NotificationTemplateSerializer(serializers.ModelSerializer):
         contents_in_request = "contents" in attrs
         contents = attrs.get("contents")
         if contents is None and self.instance:
-            contents = list(self.instance.contents.values("channel_type", "subject_template", "body_template", "parameter_templates"))
+            contents = list(self.instance.contents.values("channel_type", "channel_id", "subject_template", "body_template", "parameter_templates"))
         team_ids = {str(item) for item in attrs.get("team", getattr(self.instance, "team", []) or [])}
         errors = self._collect_content_errors(contents, scope, team_ids, contents_in_request)
         if errors:
             raise serializers.ValidationError({"contents": errors})
-        if contents_in_request:
-            for item in contents or []:
-                item.pop("reference_channel_id", None)
-
         self._validate_channel_binding(attrs, scope, contents)
 
         if self.instance and self.instance.references.exists():
@@ -239,12 +305,12 @@ class NotificationTemplateSerializer(serializers.ModelSerializer):
             next_team = attrs.get("team", self.instance.team)
             if next_team != self.instance.team:
                 raise serializers.ValidationError({"team": serializer_message(self, "error.template_team_locked")})
-            next_types = {item["channel_type"] for item in contents or []}
-            current_types = set(self.instance.contents.values_list("channel_type", flat=True))
-            removed_types = sorted(current_types - next_types)
-            if removed_types:
+            next_keys = {(item["channel_type"], item.get("channel_id")) for item in contents or []}
+            current_keys = set(self.instance.contents.values_list("channel_type", "channel_id"))
+            removed = sorted(f"{channel_type}:{channel_id or ''}" for channel_type, channel_id in (current_keys - next_keys))
+            if removed:
                 raise serializers.ValidationError(
-                    {"contents": serializer_message(self, "error.template_channel_removal_locked", types=", ".join(removed_types))}
+                    {"contents": serializer_message(self, "error.template_channel_removal_locked", types=", ".join(removed))}
                 )
 
         name = attrs.get("name", getattr(self.instance, "name", ""))

@@ -193,7 +193,16 @@ class NotificationTemplateDraftTestSendSerializer(serializers.Serializer):
     scope = serializers.ChoiceField(choices=NotificationTemplate.SCOPE_CHOICES)
     channel_type = serializers.CharField(max_length=30)
     subject_template = serializers.CharField(allow_blank=True, required=False, default="")
-    body_template = serializers.CharField()
+    body_template = serializers.CharField(allow_blank=True, required=False, default="")
+    parameter_templates = serializers.JSONField(required=False)
+
+    def validate_parameter_templates(self, value):
+        from apps.alerts.serializers.notification_template import normalize_parameter_templates
+
+        normalized = normalize_parameter_templates(value)
+        if value not in (None, {}) and normalized is None:
+            raise serializers.ValidationError(serializer_message(self, "error.template_parameters_invalid"))
+        return normalized or {}
 
 
 class NotificationTemplateViewSet(ModelViewSet):
@@ -333,7 +342,7 @@ class NotificationTemplateViewSet(ModelViewSet):
         return subject, body
 
     @staticmethod
-    def _send_test_content(request, channel, receivers, subject, body):
+    def _send_test_content(request, channel, receivers, subject, body, template_params=None):
         from apps.alerts.common.notify.notify import Notify
 
         send_content = body
@@ -344,7 +353,15 @@ class NotificationTemplateViewSet(ModelViewSet):
                 "user_ids": receivers,
             }
             subject = ""
-        notifier = Notify(receivers, channel.id, subject, send_content, append_receivers=False, channel_type=channel.channel_type)
+        notifier = Notify(
+            receivers,
+            channel.id,
+            subject,
+            send_content,
+            append_receivers=False,
+            channel_type=channel.channel_type,
+            template_params=template_params,
+        )
         resolved_usernames = {item.get("username") for item in notifier.user_list}
         missing_receivers = [username for username in receivers if username not in resolved_usernames]
         if missing_receivers:
@@ -404,29 +421,30 @@ class NotificationTemplateViewSet(ModelViewSet):
     @action(detail=False, methods=["post"])
     @HasPermission("notification_templates-View")
     def preview(self, request):
-        from apps.alerts.notification_templates.channel_format import GENERIC_TEXT, TEMPLATE_PARAMS
+        from apps.alerts.notification_templates.channel_format import GENERIC_BODY, GENERIC_TEXT, TEMPLATE_PARAMS
         from apps.alerts.serializers.notification_template import content_delivery, normalize_parameter_templates
 
         channel_type = request.data.get("channel_type", "")
         scope = request.data.get("scope", NotificationTemplate.SCOPE_SINGLE_ALERT)
         context = _preview_context(request.data.get("sample"))
         try:
-            if content_delivery(channel_type) == TEMPLATE_PARAMS:
+            delivery = content_delivery(channel_type)
+            if delivery == TEMPLATE_PARAMS:
+                from apps.alerts.notification_templates.binding import TemplateBindingError, render_parameter_templates
+
                 parameter_templates = normalize_parameter_templates(request.data.get("parameter_templates") or {})
                 if not parameter_templates:
                     raise ValidationError({"parameter_templates": alerts_message(request, "error.template_parameters_required")})
-                values = parameter_templates["values"]
-                sources = list(values.values() if isinstance(values, dict) else values)
-                rendered = [render_source(source, context, channel_type=GENERIC_TEXT, scope=scope) for source in sources]
-                template_params = (
-                    dict(zip(values, (item.value for item in rendered))) if isinstance(values, dict) else [item.value for item in rendered]
-                )
-                missing_fields = [field for item in rendered for field in item.missing_fields]
+                try:
+                    template_params, missing_fields = render_parameter_templates(parameter_templates, context, scope)
+                except TemplateBindingError as exc:
+                    raise ValidationError({"parameter_templates": str(exc)}) from exc
                 return Response(
-                    {"subject": "", "body": "", "template_params": template_params, "missing_fields": list(dict.fromkeys(missing_fields))}
+                    {"subject": "", "body": "", "template_params": template_params, "missing_fields": missing_fields}
                 )
-            subject_result = render_source(request.data.get("subject_template", ""), context, channel_type=channel_type, is_subject=True, scope=scope)
-            body_result = render_source(request.data.get("body_template", ""), context, channel_type=channel_type, scope=scope)
+            render_type = GENERIC_TEXT if delivery == GENERIC_BODY else channel_type
+            subject_result = render_source(request.data.get("subject_template", ""), context, channel_type=render_type, is_subject=True, scope=scope)
+            body_result = render_source(request.data.get("body_template", ""), context, channel_type=render_type, scope=scope)
         except TemplateValidationError as exc:
             raise ValidationError({"detail": str(exc)}) from exc
         return Response(
@@ -440,16 +458,23 @@ class NotificationTemplateViewSet(ModelViewSet):
     @action(detail=False, methods=["get"])
     @HasPermission("notification_templates-View,alert_assign-View")
     def options(self, request):
-        from apps.alerts.notification_templates.channel_format import GENERIC_BODY, GENERIC_TEXT
+        from apps.alerts.notification_templates.channel_format import GENERIC_BODY, TEMPLATE_PARAMS
         from apps.alerts.serializers.notification_template import content_delivery
 
         channel_type = request.query_params.get("channel_type")
+        channel_id = request.query_params.get("channel_id")
         queryset = self.get_queryset().filter(scope=NotificationTemplate.SCOPE_SINGLE_ALERT)
-        if channel_type:
-            if content_delivery(channel_type) == GENERIC_BODY:
-                queryset = queryset.filter(contents__channel_type__in=[channel_type, GENERIC_TEXT])
-            else:
-                queryset = queryset.filter(contents__channel_type=channel_type)
+        if channel_id:
+            try:
+                channel_id = int(channel_id)
+            except (TypeError, ValueError) as exc:
+                raise ValidationError({"channel_id": alerts_message(request, "error.channel_unusable")}) from exc
+            queryset = queryset.filter(contents__channel_id=channel_id)
+        elif channel_type:
+            delivery = content_delivery(channel_type)
+            if delivery in {GENERIC_BODY, TEMPLATE_PARAMS}:
+                return Response([])
+            queryset = queryset.filter(contents__channel_type=channel_type, contents__channel_id__isnull=True)
         return Response(list(queryset.values("id", "name", "scope", "is_global", "revision").distinct().order_by("name")[:200]))
 
     @action(detail=False, methods=["get"])
@@ -567,9 +592,10 @@ class NotificationTemplateViewSet(ModelViewSet):
             "description": source.description,
             "team": [current_team],
             "scope": source.scope,
-            "contents": list(source.contents.values("channel_type", "subject_template", "body_template")),
+            "contents": list(source.contents.values("channel_type", "channel_id", "subject_template", "body_template", "parameter_templates")),
         }
         serializer = self.get_serializer(data=payload)
+        serializer.context["retain_missing_instance_channels"] = True
         serializer.is_valid(raise_exception=True)
         try:
             serializer.save()
@@ -589,9 +615,12 @@ class NotificationTemplateViewSet(ModelViewSet):
         if template.is_alert_operation and template.channel_id != channel_id:
             raise ValidationError({"channel_id": alerts_message(request, "error.operation_template_selected_channel_only")})
         channel = self._get_test_channel(request, channel_id)
-        content = template.contents.filter(channel_type=channel.channel_type).first()
-        if not content:
-            raise ValidationError({"channel_id": alerts_message(request, "error.template_channel_type_missing")})
+        from apps.alerts.notification_templates.binding import TemplateBindingError, content_for_channel
+
+        try:
+            content, _kind = content_for_channel(template, channel)
+        except TemplateBindingError as exc:
+            raise ValidationError({"channel_id": str(exc)}) from exc
         alert_id = request_serializer.validated_data.get("alert_id")
         receivers = request_serializer.validated_data.get("receivers") or [request.user.username]
         if alert_id:
@@ -606,8 +635,24 @@ class NotificationTemplateViewSet(ModelViewSet):
         else:
             # 兼容第一版 API 调用；新版页面始终要求选择一条真实告警。
             context = _preview_context(request_serializer.validated_data.get("sample"))
+        from apps.alerts.notification_templates.channel_format import GENERIC_BODY, GENERIC_TEXT, TEMPLATE_PARAMS, classify_channel
+        from apps.alerts.serializers.notification_template import normalize_parameter_templates
+
+        kind = classify_channel(channel)
+        if kind == TEMPLATE_PARAMS:
+            from apps.alerts.notification_templates.binding import render_parameter_templates
+
+            parameter_templates = normalize_parameter_templates(content.parameter_templates or {})
+            if not parameter_templates:
+                raise ValidationError({"parameter_templates": alerts_message(request, "error.template_parameters_required")})
+            try:
+                template_params, _missing_fields = render_parameter_templates(parameter_templates, context, template.scope)
+            except TemplateBindingError as exc:
+                raise ValidationError({"parameter_templates": str(exc)}) from exc
+            return self._send_test_content(request, channel, receivers, "", "", template_params)
+        render_channel = SimpleNamespace(channel_type=GENERIC_TEXT if kind == GENERIC_BODY else channel.channel_type)
         subject, body = self._render_test_content(
-            channel,
+            render_channel,
             template.scope,
             content.subject_template,
             content.body_template,
@@ -646,8 +691,30 @@ class NotificationTemplateViewSet(ModelViewSet):
             receivers,
             (data["subject_template"], data["body_template"]),
         )
+        from apps.alerts.notification_templates.channel_format import GENERIC_BODY, GENERIC_TEXT, TEMPLATE_PARAMS, classify_channel
+        from apps.alerts.serializers.notification_template import normalize_parameter_templates
+
+        kind = classify_channel(channel)
+        if kind == TEMPLATE_PARAMS:
+            from apps.alerts.notification_templates.binding import (
+                TemplateBindingError,
+                parameter_templates_match_channel,
+                render_parameter_templates,
+            )
+
+            parameter_templates = normalize_parameter_templates(data.get("parameter_templates") or {})
+            if not parameter_templates:
+                raise ValidationError({"parameter_templates": alerts_message(request, "error.template_parameters_required")})
+            if not parameter_templates_match_channel(parameter_templates, channel):
+                raise ValidationError({"parameter_templates": alerts_message(request, "error.template_parameters_mismatch")})
+            try:
+                template_params, _missing_fields = render_parameter_templates(parameter_templates, context, scope)
+            except TemplateBindingError as exc:
+                raise ValidationError({"parameter_templates": str(exc)}) from exc
+            return self._send_test_content(request, channel, receivers, "", "", template_params)
+        render_channel = SimpleNamespace(channel_type=GENERIC_TEXT if kind == GENERIC_BODY else channel.channel_type)
         subject, body = self._render_test_content(
-            channel,
+            render_channel,
             scope,
             data["subject_template"],
             data["body_template"],

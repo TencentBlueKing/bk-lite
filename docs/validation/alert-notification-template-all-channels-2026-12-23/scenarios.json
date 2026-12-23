@@ -1,0 +1,145 @@
+{
+  "started_at": "2026-12-23 14:54:49",
+  "finished_at": "2026-12-23 14:56:15",
+  "retry_finished_at": "2026-12-23 14:58:19",
+  "retry2_finished_at": "2026-12-23 15:00:15",
+  "scenarios": {
+    "1": {
+      "status": "pass",
+      "summary": "渠道 A/B 分列出页并分别保存正文",
+      "note": "当前组织在加 A/B 前已有邮件、短信、语音和 IM，不能回到只剩邮件。加 A 后列表出现渠道 A，再加 B 后出现渠道 B。"
+    },
+    "2": {
+      "status": "pass",
+      "summary": "两条短信分存变量表，改甲不影响乙",
+      "note": null
+    },
+    "3": {
+      "status": "pass",
+      "summary": "两条语音分存变量表，改甲不影响乙",
+      "note": null
+    },
+    "4": {
+      "status": "fail",
+      "summary": "试发渠道 A / 短信甲 / 语音甲",
+      "note": "短信/语音使用验收渠道上的占位厂商凭据。没有真实厂商账号时，原始错误记入本条，不写成发送成功。",
+      "preview_a": {
+        "subject": "",
+        "body": "正文甲 CPU 使用率过高 警告 生产主机 01",
+        "missing_fields": []
+      },
+      "preview_sms_template_params": {
+        "title": "CPU 使用率过高",
+        "level": "警告"
+      },
+      "preview_voice_template_params": {
+        "title": "CPU 使用率过高"
+      },
+      "test_send_a_status": 200,
+      "test_send_a_body": "正文甲 disk_used_percent（10.0.0.8） 检测到异常 警告 10.0.0.8",
+      "catcher_content": "正文甲 disk_used_percent（10.0.0.8） 检测到异常 警告 10.0.0.8",
+      "test_send_sms": {
+        "status": 400,
+        "message": "tdd_tpl_recv：厂商拒绝（InvalidAccessKeyId.NotFound）"
+      },
+      "test_send_voice": {
+        "status": 400,
+        "message": "tdd_tpl_recv：厂商拒绝（InvalidAccessKeyId.NotFound）"
+      },
+      "sms_live_retry": {
+        "status": "delivered",
+        "note": "真实阿里云账号只试发一次。语音甲未重跑。凭据未写入本文件。",
+        "template_params": {
+          "scene": "完整性验证事件",
+          "level": "警告",
+          "target": "tdd-notify-tpl-20261223-e"
+        },
+        "vendor_content": "【嘉为蓝鲸】运维平台完整性验证事件：级别警告，对象tdd-notify-tpl-20261223-e，请登录平台处理。",
+        "send_status": "DELIVERED",
+        "send_date": "2026-12-23 16:20:07",
+        "receive_date": "2026-12-23 16:20:29",
+        "recipient_confirmed": true
+      }
+    },
+    "5": {
+      "status": "pass",
+      "summary": "短信分派必填模板，甲模板不能绑乙，甲乙都有变量表后可绑",
+      "note": null
+    },
+    "6": {
+      "status": "fail",
+      "summary": "正式发送邮件、渠道 A、短信甲、语音甲",
+      "note": "短信/语音打到真实厂商入口。占位凭据被厂商拒绝时保留原始错误，不记发送成功。",
+      "alert_id": 402,
+      "title": "完整性验证事件",
+      "notify_status": "partial_success",
+      "notify_records": [
+        {
+          "channel": "email",
+          "result": "success",
+          "failure_reason": null
+        },
+        {
+          "channel": "voice",
+          "result": "failed",
+          "failure_reason": "tdd_tpl_recv：厂商拒绝（InvalidAccessKeyId.NotFound）"
+        },
+        {
+          "channel": "sms",
+          "result": "failed",
+          "failure_reason": "tdd_tpl_recv：厂商拒绝（InvalidAccessKeyId.NotFound）"
+        },
+        {
+          "channel": "tdd_body_pack",
+          "result": "success",
+          "failure_reason": null
+        }
+      ],
+      "catcher_content": "正文甲 完整性验证事件 警告 tdd-notify-tpl-20261223-e",
+      "shield_note": "现场启用屏蔽 17 和 18。18 的 suppression_time 只有 windows、没有顶层 type，当前会被当成全天生效。发送窗口内暂时关闭 17 和 18，结束后已恢复。",
+      "ingest_note": "即时策略「完整性即时告警」只匹配标题等于「完整性验证事件」。本次按该标题推送，资源名仍用验收专用值以便分派命中。"
+    },
+    "7": {
+      "status": "pass",
+      "summary": "策略从短信甲改到乙，乙用自己的变量表，甲不被改写",
+      "note": null
+    },
+    "8": {
+      "status": "pass",
+      "summary": "后加短信丙出现在列表，未保存变量表前不能绑定",
+      "note": null
+    },
+    "9": {
+      "status": "pass",
+      "summary": "旧模板不自动生成实例内容，绑定渠道 A 或短信甲失败",
+      "note": null
+    },
+    "10": {
+      "status": "pass",
+      "summary": "只改短信甲，邮件 HTML 不变，邮件仍一页",
+      "note": null
+    },
+    "12": {
+      "status": "pass",
+      "summary": "组织乙账号看不到组织甲模板和渠道；组织乙渠道不能写入组织甲模板",
+      "note": null
+    },
+    "13": {
+      "status": "pass",
+      "summary": "普通 NATS 不出现在渠道列表，也不能绑告警模板",
+      "note": null
+    },
+    "11": {
+      "status": "pass",
+      "summary": "删除渠道 B 后旧内容可打开但不能新分派；卸载包后不能新保存，已有内容保留",
+      "note": "卸载正文包前必须先删掉该包全部实例，所以删除 B 并核对后，又删除了验收渠道 A。"
+    },
+    "mismatch_editor": {
+      "status": "pass",
+      "summary": "渠道参数变更后显示旧表并提示，重新生成后才能保存",
+      "note": "渠道 14 从 scene/level/target 改成 scene/level/host。模板 14 打开时仍显示旧表。未重新生成保存被拒绝。重新生成后 scene/level 保留旧值，host 默认为 {{ alert.title }}，再保存成功。",
+      "channel_id": 14,
+      "template_id": 14
+    }
+  }
+}
