@@ -19,7 +19,7 @@ import { describeFocusAxis, formatFocusHeadline, seriesSampleValues } from '../.
 import host from '../../host/layered/layered.module.scss';
 import { MssqlHint } from './hint';
 import { mssqlFocusJump, mssqlKpiJump } from './ia';
-import { MSSQL_PRO_NAMES, MSSQL_PRO_PALETTE } from './queries';
+import { MSSQL_PRO_NAMES, MSSQL_PRO_PALETTE, mssqlTrendSeries } from './queries';
 import {
   formatCount,
   formatMssqlUptime,
@@ -232,12 +232,7 @@ export default function OverviewPane({
             anchor="connections"
             title="用户连接数"
             body="当前连到本实例的用户会话个数随时间的变化。"
-            series={[{
-              name: MSSQL_PRO_NAMES.connections,
-              label: '用户连接数',
-              color: MSSQL_PRO_PALETTE.indigo,
-              unit: 'counts'
-            }]}
+            series={[mssqlTrendSeries('connections')]}
             metricMap={metricMap}
             pending={pendingMetricNames}
             batchLoading={batchLoading}
@@ -247,12 +242,7 @@ export default function OverviewPane({
             anchor="batch"
             title="批处理请求速率"
             body="每秒完成的批处理请求数随时间的变化。"
-            series={[{
-              name: MSSQL_PRO_NAMES.batch,
-              label: '批处理请求速率',
-              color: MSSQL_PRO_PALETTE.emerald,
-              unit: 'cps'
-            }]}
+            series={[mssqlTrendSeries('batch')]}
             metricMap={metricMap}
             pending={pendingMetricNames}
             batchLoading={batchLoading}
@@ -263,19 +253,8 @@ export default function OverviewPane({
             body="SQL Server 进程自身占用的计算资源比例（近 5 分钟平均）。系统空闲 CPU 仅作对照。"
             percent
             series={[
-              {
-                name: MSSQL_PRO_NAMES.processCpu,
-                label: '进程 CPU',
-                color: MSSQL_PRO_PALETTE.blue,
-                unit: 'percent'
-              },
-              {
-                name: MSSQL_PRO_NAMES.idleCpu,
-                label: '系统空闲',
-                color: MSSQL_PRO_PALETTE.neutral,
-                unit: 'percent',
-                dashed: true
-              }
+              mssqlTrendSeries('processCpu'),
+              { ...mssqlTrendSeries('idleCpu', '系统空闲'), dashed: true }
             ]}
             metricMap={metricMap}
             pending={pendingMetricNames}

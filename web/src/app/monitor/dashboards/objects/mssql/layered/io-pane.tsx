@@ -13,7 +13,7 @@ import { MSSQL_TOP_DB_QUERIES } from '../queries';
 import styles from '../index.module.scss';
 import { mssqlCardFace, mssqlDeferEmpty } from './card-face';
 import { MssqlHint } from './hint';
-import { MSSQL_PRO_NAMES, MSSQL_PRO_PALETTE } from './queries';
+import { MSSQL_PRO_NAMES, MSSQL_PRO_PALETTE, mssqlTrendSeries } from './queries';
 import { mssqlLockedReading } from './display-units';
 import {
   formatPercentPoint,
@@ -145,18 +145,8 @@ export default function IoPane({
             title="读写延迟"
             body="数据库文件完成一次读或写平均所需的时间。"
             series={[
-              {
-                name: MSSQL_PRO_NAMES.readLatency,
-                label: '读取',
-                color: MSSQL_PRO_PALETTE.blue,
-                unit: 'ms'
-              },
-              {
-                name: MSSQL_PRO_NAMES.writeLatency,
-                label: '写入',
-                color: MSSQL_PRO_PALETTE.orange,
-                unit: 'ms'
-              }
+              mssqlTrendSeries('readLatency', '读取'),
+              mssqlTrendSeries('writeLatency', '写入')
             ]}
             metricMap={metricMap}
             pending={pendingMetricNames}
@@ -167,18 +157,8 @@ export default function IoPane({
             title="读写吞吐"
             body="数据库文件每秒的读、写次数，反映文件访问繁忙程度。"
             series={[
-              {
-                name: MSSQL_PRO_NAMES.reads,
-                label: '读取',
-                color: MSSQL_PRO_PALETTE.blue,
-                unit: 'cps'
-              },
-              {
-                name: MSSQL_PRO_NAMES.writes,
-                label: '写入',
-                color: MSSQL_PRO_PALETTE.emerald,
-                unit: 'cps'
-              }
+              mssqlTrendSeries('reads', '读取'),
+              mssqlTrendSeries('writes', '写入')
             ]}
             metricMap={metricMap}
             pending={pendingMetricNames}
@@ -192,12 +172,7 @@ export default function IoPane({
             anchor="log-flush"
             title="事务日志刷写"
             body="事务日志每秒刷到磁盘的次数，反映日志写入的繁忙程度。"
-            series={[{
-              name: MSSQL_PRO_NAMES.logFlushes,
-              label: '日志刷写',
-              color: MSSQL_PRO_PALETTE.cyan,
-              unit: 'cps'
-            }]}
+            series={[mssqlTrendSeries('logFlushes', '日志刷写')]}
             metricMap={metricMap}
             pending={pendingMetricNames}
             batchLoading={batchLoading}
@@ -208,18 +183,8 @@ export default function IoPane({
             body="TempDB 当前可用空间，以及版本存储占用的大小。可用空间持续下降或版本存储持续增大，说明临时对象或长事务压力在升高。"
             holdSeriesColor
             series={[
-              {
-                name: MSSQL_PRO_NAMES.tempdbFree,
-                label: '可用空间',
-                color: MSSQL_PRO_PALETTE.emerald,
-                unit: 'kibibytes'
-              },
-              {
-                name: MSSQL_PRO_NAMES.versionStore,
-                label: '版本存储',
-                color: MSSQL_PRO_PALETTE.amber,
-                unit: 'kibibytes'
-              }
+              mssqlTrendSeries('tempdbFree', '可用空间'),
+              mssqlTrendSeries('versionStore', '版本存储')
             ]}
             metricMap={metricMap}
             pending={pendingMetricNames}

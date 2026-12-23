@@ -371,3 +371,12 @@ export const MSSQL_PRO_NAMES = {
   requestElapsed: 'mssql_pro_request_elapsed',
   requestWait: 'mssql_pro_request_wait'
 } as const;
+
+const trendMetrics = new Map(MSSQL_PRO_METRICS.map((metric) => [metric.name, metric]));
+
+export function mssqlTrendSeries(key: keyof typeof MSSQL_PRO_NAMES, label?: string) {
+  const name = MSSQL_PRO_NAMES[key];
+  const metric = trendMetrics.get(name);
+  if (!metric) throw new Error(`Unknown MSSQL metric: ${name}`);
+  return { name, label: label ?? metric.display_name, color: metric.color, unit: metric.unit };
+}
