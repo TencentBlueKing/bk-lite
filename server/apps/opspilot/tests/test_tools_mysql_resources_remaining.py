@@ -6,6 +6,7 @@ import pytest
 from mysql.connector import Error
 
 from apps.opspilot.metis.llm.tools.mysql import resources as res
+from apps.opspilot.metis.llm.tools.mysql import utils as my_utils
 
 pytestmark = pytest.mark.unit
 
@@ -36,8 +37,8 @@ def test_current_database_info_uptime_unknown_and_outer_error():
         "default_storage_engine": "InnoDB",
     }
     with (
-        patch.object(res, "build_mysql_normalized_from_runnable", return_value=NORMALIZED),
-        patch.object(res, "get_mysql_connection_from_item", return_value=conn),
+        patch.object(my_utils, "build_mysql_normalized_from_runnable", return_value=NORMALIZED),
+        patch.object(my_utils, "get_mysql_connection_from_item", return_value=conn),
         patch.object(res, "execute_readonly_query", side_effect=[[info], Error("no pfs")]),
     ):
         out = json.loads(res.get_current_database_info.invoke({"config": {"configurable": {}}}))
@@ -47,8 +48,8 @@ def test_current_database_info_uptime_unknown_and_outer_error():
 
     conn = FakeConn()
     with (
-        patch.object(res, "build_mysql_normalized_from_runnable", return_value=NORMALIZED),
-        patch.object(res, "get_mysql_connection_from_item", return_value=conn),
+        patch.object(my_utils, "build_mysql_normalized_from_runnable", return_value=NORMALIZED),
+        patch.object(my_utils, "get_mysql_connection_from_item", return_value=conn),
         patch.object(res, "execute_readonly_query", side_effect=Error("gone")),
     ):
         out = json.loads(res.get_current_database_info.invoke({"config": {"configurable": {}}}))
@@ -69,8 +70,8 @@ def test_remaining_resource_tools_wrap_connector_error():
     ]
     for tool, extra in cases:
         with (
-            patch.object(res, "build_mysql_normalized_from_runnable", return_value=NORMALIZED),
-            patch.object(res, "get_mysql_connection_from_item", return_value=conn),
+            patch.object(my_utils, "build_mysql_normalized_from_runnable", return_value=NORMALIZED),
+            patch.object(my_utils, "get_mysql_connection_from_item", return_value=conn),
             patch.object(res, "execute_readonly_query", side_effect=err),
         ):
             out = json.loads(tool.invoke({"config": {"configurable": {}}, **extra}))
@@ -79,8 +80,8 @@ def test_remaining_resource_tools_wrap_connector_error():
 
     conn = FakeConn()
     with (
-        patch.object(res, "build_mysql_normalized_from_runnable", return_value=NORMALIZED),
-        patch.object(res, "get_mysql_connection_from_item", return_value=conn),
+        patch.object(my_utils, "build_mysql_normalized_from_runnable", return_value=NORMALIZED),
+        patch.object(my_utils, "get_mysql_connection_from_item", return_value=conn),
         patch.object(res, "execute_readonly_query", side_effect=err),
     ):
         out = json.loads(res.get_database_config.invoke({"config": {"configurable": {}}}))

@@ -7,60 +7,43 @@ from langchain_core.tools import tool
 from mysql.connector import Error
 
 from apps.opspilot.metis.llm.tools.common.credentials import execute_with_credentials
-from apps.opspilot.metis.llm.tools.mysql.connection import (
-    build_mysql_normalized_from_runnable,
-    get_mysql_connection_from_item,
-)
-from apps.opspilot.metis.llm.tools.mysql.utils import (
-    calculate_percentage,
-    execute_mysql_tool,
-    execute_readonly_query,
-    safe_json_dumps,
-)
+from apps.opspilot.metis.llm.tools.mysql.connection import build_mysql_normalized_from_runnable, get_mysql_connection_from_item
+from apps.opspilot.metis.llm.tools.mysql.utils import calculate_percentage, execute_readonly_query, mysql_tool, safe_json_dumps
 
 
-@tool()
-def analyze_buffer_pool_usage(
-    instance_name: str = None,
-    instance_id: str = None,
-    config: RunnableConfig = None,
-) -> str:
+@mysql_tool
+def analyze_buffer_pool_usage(conn, _item):
     """分析InnoDB缓冲池使用情况。包括命中率、脏页比例、空闲页比例和页面利用率等关键指标。"""
-    normalized = build_mysql_normalized_from_runnable(config, instance_name, instance_id)
+    rows = execute_readonly_query(conn, "SHOW GLOBAL STATUS")
+    status = {row["Variable_name"]: row["Value"] for row in rows}
 
-    def _operation(conn, _item):
-        rows = execute_readonly_query(conn, "SHOW GLOBAL STATUS")
-        status = {row["Variable_name"]: row["Value"] for row in rows}
+    pages_total = int(status.get("Innodb_buffer_pool_pages_total", 0))
+    pages_data = int(status.get("Innodb_buffer_pool_pages_data", 0))
+    pages_free = int(status.get("Innodb_buffer_pool_pages_free", 0))
+    pages_dirty = int(status.get("Innodb_buffer_pool_pages_dirty", 0))
+    pages_flushed = int(status.get("Innodb_buffer_pool_pages_flushed", 0))
+    read_requests = int(status.get("Innodb_buffer_pool_read_requests", 0))
+    reads = int(status.get("Innodb_buffer_pool_reads", 0))
 
-        pages_total = int(status.get("Innodb_buffer_pool_pages_total", 0))
-        pages_data = int(status.get("Innodb_buffer_pool_pages_data", 0))
-        pages_free = int(status.get("Innodb_buffer_pool_pages_free", 0))
-        pages_dirty = int(status.get("Innodb_buffer_pool_pages_dirty", 0))
-        pages_flushed = int(status.get("Innodb_buffer_pool_pages_flushed", 0))
-        read_requests = int(status.get("Innodb_buffer_pool_read_requests", 0))
-        reads = int(status.get("Innodb_buffer_pool_reads", 0))
+    hit_ratio = calculate_percentage(read_requests - reads, read_requests) if read_requests else 0
+    dirty_ratio = calculate_percentage(pages_dirty, pages_total) if pages_total else 0
+    free_ratio = calculate_percentage(pages_free, pages_total) if pages_total else 0
+    utilization = calculate_percentage(pages_data, pages_total) if pages_total else 0
 
-        hit_ratio = calculate_percentage(read_requests - reads, read_requests) if read_requests else 0
-        dirty_ratio = calculate_percentage(pages_dirty, pages_total) if pages_total else 0
-        free_ratio = calculate_percentage(pages_free, pages_total) if pages_total else 0
-        utilization = calculate_percentage(pages_data, pages_total) if pages_total else 0
-
-        return {
-            "pages_total": pages_total,
-            "pages_data": pages_data,
-            "pages_free": pages_free,
-            "pages_dirty": pages_dirty,
-            "pages_flushed": pages_flushed,
-            "read_requests": read_requests,
-            "disk_reads": reads,
-            "hit_ratio_percent": hit_ratio,
-            "dirty_ratio_percent": dirty_ratio,
-            "free_ratio_percent": free_ratio,
-            "utilization_percent": utilization,
-            "recommendation": ("缓冲池命中率低于95%，建议增大 innodb_buffer_pool_size" if hit_ratio < 95 else "缓冲池命中率良好"),
-        }
-
-    return execute_mysql_tool(normalized, get_mysql_connection_from_item, _operation)
+    return {
+        "pages_total": pages_total,
+        "pages_data": pages_data,
+        "pages_free": pages_free,
+        "pages_dirty": pages_dirty,
+        "pages_flushed": pages_flushed,
+        "read_requests": read_requests,
+        "disk_reads": reads,
+        "hit_ratio_percent": hit_ratio,
+        "dirty_ratio_percent": dirty_ratio,
+        "free_ratio_percent": free_ratio,
+        "utilization_percent": utilization,
+        "recommendation": ("缓冲池命中率低于95%，建议增大 innodb_buffer_pool_size" if hit_ratio < 95 else "缓冲池命中率良好"),
+    }
 
 
 @tool()

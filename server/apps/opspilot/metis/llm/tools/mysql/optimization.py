@@ -8,15 +8,13 @@ from langchain_core.tools import tool
 from mysql.connector import Error
 
 from apps.opspilot.metis.llm.tools.common.credentials import execute_with_credentials
-from apps.opspilot.metis.llm.tools.mysql.connection import (
-    build_mysql_normalized_from_runnable,
-    get_mysql_connection_from_item,
-)
+from apps.opspilot.metis.llm.tools.mysql.connection import build_mysql_normalized_from_runnable, get_mysql_connection_from_item
 from apps.opspilot.metis.llm.tools.mysql.utils import (
     calculate_percentage,
     execute_mysql_tool,
     execute_readonly_query,
     format_size,
+    mysql_tool,
     safe_json_dumps,
 )
 
@@ -196,104 +194,90 @@ def check_table_fragmentation(
     return execute_mysql_tool(normalized, get_mysql_connection_from_item, _operation)
 
 
-@tool()
-def check_configuration_tuning(
-    instance_name: str = None,
-    instance_id: str = None,
-    config: RunnableConfig = None,
-) -> str:
+@mysql_tool
+def check_configuration_tuning(conn, _item):
     """检查MySQL关键配置参数并提供调优建议。涵盖 innodb_buffer_pool_size、max_connections、innodb_log_file_size 等核心参数。"""
-    normalized = build_mysql_normalized_from_runnable(config, instance_name, instance_id)
+    var_rows = execute_readonly_query(conn, "SHOW GLOBAL VARIABLES")
+    variables = {row["Variable_name"]: row["Value"] for row in var_rows}
 
-    def _operation(conn, _item):
-        # Fetch variables
-        var_rows = execute_readonly_query(conn, "SHOW GLOBAL VARIABLES")
-        variables = {row["Variable_name"]: row["Value"] for row in var_rows}
+    # Fetch status
+    status_rows = execute_readonly_query(conn, "SHOW GLOBAL STATUS")
+    status = {row["Variable_name"]: row["Value"] for row in status_rows}
 
-        # Fetch status
-        status_rows = execute_readonly_query(conn, "SHOW GLOBAL STATUS")
-        status = {row["Variable_name"]: row["Value"] for row in status_rows}
+    recommendations = []
 
-        recommendations = []
+    # innodb_buffer_pool_size
+    bp_size = int(variables.get("innodb_buffer_pool_size", 0))
+    recommendations.append(
+        {
+            "variable": "innodb_buffer_pool_size",
+            "current_value": format_size(bp_size),
+            "advice": "建议设置为可用物理内存的70%-80%，当前值请结合服务器总内存评估",
+        }
+    )
 
-        # innodb_buffer_pool_size
-        bp_size = int(variables.get("innodb_buffer_pool_size", 0))
+    # max_connections vs Max_used_connections
+    max_conn = int(variables.get("max_connections", 0))
+    max_used = int(status.get("Max_used_connections", 0))
+    usage_pct = calculate_percentage(max_used, max_conn) if max_conn else 0
+    recommendations.append(
+        {
+            "variable": "max_connections",
+            "current_value": max_conn,
+            "max_used_connections": max_used,
+            "usage_percent": usage_pct,
+            "advice": ("最大连接数使用率超过85%，建议适当增大 max_connections" if usage_pct > 85 else "连接数使用率正常"),
+        }
+    )
+
+    # innodb_log_file_size
+    log_file_size = int(variables.get("innodb_log_file_size", 0))
+    recommendations.append(
+        {
+            "variable": "innodb_log_file_size",
+            "current_value": format_size(log_file_size),
+            "advice": "写入密集型负载建议设置为256M-2G；过小会导致频繁checkpoint，过大会延长崩溃恢复时间",
+        }
+    )
+
+    # innodb_flush_log_at_trx_commit
+    flush_val = variables.get("innodb_flush_log_at_trx_commit", "1")
+    recommendations.append(
+        {
+            "variable": "innodb_flush_log_at_trx_commit",
+            "current_value": flush_val,
+            "advice": ("值为1时数据最安全但性能最低；值为2时性能较好但操作系统崩溃可能丢失1秒数据；值为0时性能最佳但风险最高"),
+        }
+    )
+
+    # query_cache_type / query_cache_size (deprecated in 8.0)
+    qc_type = variables.get("query_cache_type", None)
+    qc_size = variables.get("query_cache_size", None)
+    if qc_type is not None:
         recommendations.append(
             {
-                "variable": "innodb_buffer_pool_size",
-                "current_value": format_size(bp_size),
-                "advice": "建议设置为可用物理内存的70%-80%，当前值请结合服务器总内存评估",
+                "variable": "query_cache_type / query_cache_size",
+                "current_value": f"type={qc_type}, size={format_size(int(qc_size or 0))}",
+                "advice": "Query Cache 在 MySQL 8.0 已移除。如仍在使用旧版本，高并发下建议关闭以避免锁竞争",
             }
         )
 
-        # max_connections vs Max_used_connections
-        max_conn = int(variables.get("max_connections", 0))
-        max_used = int(status.get("Max_used_connections", 0))
-        usage_pct = calculate_percentage(max_used, max_conn) if max_conn else 0
-        recommendations.append(
-            {
-                "variable": "max_connections",
-                "current_value": max_conn,
-                "max_used_connections": max_used,
-                "usage_percent": usage_pct,
-                "advice": ("最大连接数使用率超过85%，建议适当增大 max_connections" if usage_pct > 85 else "连接数使用率正常"),
-            }
-        )
+    # tmp_table_size / max_heap_table_size
+    tmp_table_size = int(variables.get("tmp_table_size", 0))
+    max_heap = int(variables.get("max_heap_table_size", 0))
+    created_tmp_disk = int(status.get("Created_tmp_disk_tables", 0))
+    created_tmp_total = int(status.get("Created_tmp_tables", 0))
+    disk_pct = calculate_percentage(created_tmp_disk, created_tmp_total) if created_tmp_total else 0
+    recommendations.append(
+        {
+            "variable": "tmp_table_size / max_heap_table_size",
+            "tmp_table_size": format_size(tmp_table_size),
+            "max_heap_table_size": format_size(max_heap),
+            "created_tmp_disk_tables": created_tmp_disk,
+            "created_tmp_tables_total": created_tmp_total,
+            "disk_tmp_table_percent": disk_pct,
+            "advice": (f"磁盘临时表比例为{disk_pct}%，较高。建议增大 tmp_table_size 和 max_heap_table_size，或优化产生大临时表的查询" if disk_pct > 25 else "磁盘临时表比例正常"),
+        }
+    )
 
-        # innodb_log_file_size
-        log_file_size = int(variables.get("innodb_log_file_size", 0))
-        recommendations.append(
-            {
-                "variable": "innodb_log_file_size",
-                "current_value": format_size(log_file_size),
-                "advice": "写入密集型负载建议设置为256M-2G；过小会导致频繁checkpoint，过大会延长崩溃恢复时间",
-            }
-        )
-
-        # innodb_flush_log_at_trx_commit
-        flush_val = variables.get("innodb_flush_log_at_trx_commit", "1")
-        recommendations.append(
-            {
-                "variable": "innodb_flush_log_at_trx_commit",
-                "current_value": flush_val,
-                "advice": ("值为1时数据最安全但性能最低；值为2时性能较好但操作系统崩溃可能丢失1秒数据；值为0时性能最佳但风险最高"),
-            }
-        )
-
-        # query_cache_type / query_cache_size (deprecated in 8.0)
-        qc_type = variables.get("query_cache_type", None)
-        qc_size = variables.get("query_cache_size", None)
-        if qc_type is not None:
-            recommendations.append(
-                {
-                    "variable": "query_cache_type / query_cache_size",
-                    "current_value": f"type={qc_type}, size={format_size(int(qc_size or 0))}",
-                    "advice": "Query Cache 在 MySQL 8.0 已移除。如仍在使用旧版本，高并发下建议关闭以避免锁竞争",
-                }
-            )
-
-        # tmp_table_size / max_heap_table_size
-        tmp_table_size = int(variables.get("tmp_table_size", 0))
-        max_heap = int(variables.get("max_heap_table_size", 0))
-        created_tmp_disk = int(status.get("Created_tmp_disk_tables", 0))
-        created_tmp_total = int(status.get("Created_tmp_tables", 0))
-        disk_pct = calculate_percentage(created_tmp_disk, created_tmp_total) if created_tmp_total else 0
-        recommendations.append(
-            {
-                "variable": "tmp_table_size / max_heap_table_size",
-                "tmp_table_size": format_size(tmp_table_size),
-                "max_heap_table_size": format_size(max_heap),
-                "created_tmp_disk_tables": created_tmp_disk,
-                "created_tmp_tables_total": created_tmp_total,
-                "disk_tmp_table_percent": disk_pct,
-                "advice": (
-                    f"磁盘临时表比例为{disk_pct}%，较高。建议增大 tmp_table_size 和 max_heap_table_size，或优化产生大临时表的查询"
-                    if disk_pct > 25
-                    else "磁盘临时表比例正常"
-                ),
-            }
-        )
-
-        return {"recommendations": recommendations}
-
-    return execute_mysql_tool(normalized, get_mysql_connection_from_item, _operation)
+    return {"recommendations": recommendations}

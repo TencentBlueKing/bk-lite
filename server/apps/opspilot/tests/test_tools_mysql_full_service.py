@@ -18,6 +18,7 @@ from apps.opspilot.metis.llm.tools.mysql import connection as conn  # noqa: E402
 from apps.opspilot.metis.llm.tools.mysql import diagnostics as diag  # noqa: E402
 from apps.opspilot.metis.llm.tools.mysql import dynamic as dyn  # noqa: E402
 from apps.opspilot.metis.llm.tools.mysql import resources as res  # noqa: E402
+from apps.opspilot.metis.llm.tools.mysql import utils as my_utils
 
 CONFIG = {"configurable": {"host": "127.0.0.1", "port": 3306, "user": "root", "database": "appdb"}}
 
@@ -110,7 +111,7 @@ class TestMysqlDiagnostics:
         desc = _desc("waiting_thread_id", "blocking_thread_id")
         rows = [(10, 11)]
         fc = FakeConn([("data_lock_waits", (desc, rows))])
-        with _patch(diag, fc):
+        with _patch(my_utils, fc):
             out = json.loads(diag.diagnose_lock_conflicts.invoke({"config": CONFIG}))
         assert out["has_conflicts"] is True
         assert out["total_lock_conflicts"] == 1
@@ -119,7 +120,7 @@ class TestMysqlDiagnostics:
         # 8.0 查询抛 Error -> fallback INNODB_LOCK_WAITS
         legacy_desc = _desc("waiting_trx_id", "blocking_trx_id")
         fc = FakeConn([("data_lock_waits", Error("unknown")), ("INNODB_LOCK_WAITS", (legacy_desc, [(1, 2)]))])
-        with _patch(diag, fc):
+        with _patch(my_utils, fc):
             out = json.loads(diag.diagnose_lock_conflicts.invoke({"config": CONFIG}))
         assert out["total_lock_conflicts"] == 1
 
@@ -130,7 +131,7 @@ class TestMysqlDiagnostics:
         var_rows = [("max_connections", "100"), ("wait_timeout", "28800")]
         fc = FakeConn([("SHOW GLOBAL STATUS", (status_desc, status_rows)),
                        ("SHOW GLOBAL VARIABLES", (status_desc, var_rows))])
-        with _patch(diag, fc):
+        with _patch(my_utils, fc):
             out = json.loads(diag.diagnose_connection_issues.invoke({"config": CONFIG}))
         assert out["max_connections"] == 100
         assert out["threads_connected"] == 95
@@ -147,7 +148,7 @@ class TestMysqlDiagnostics:
         var_rows = [("max_connections", "100")]
         fc = FakeConn([("SHOW GLOBAL STATUS", (status_desc, status_rows)),
                        ("SHOW GLOBAL VARIABLES", (status_desc, var_rows))])
-        with _patch(diag, fc):
+        with _patch(my_utils, fc):
             out = json.loads(diag.check_database_health.invoke({"config": CONFIG}))
         # conn 95%(-20) + buffer hit 90%<95(-15) + slow>100(-10) = 55
         assert out["health_score"] == 55
@@ -157,7 +158,7 @@ class TestMysqlDiagnostics:
 
     def test_replication_lag_not_configured(self):
         fc = FakeConn([("SHOW REPLICA STATUS", (_desc("x"), []))])
-        with _patch(diag, fc):
+        with _patch(my_utils, fc):
             out = json.loads(diag.check_replication_lag.invoke({"config": CONFIG}))
         assert out["has_replication"] is False
 
@@ -165,7 +166,7 @@ class TestMysqlDiagnostics:
         desc = _desc("Seconds_Behind_Source", "Replica_IO_Running", "Replica_SQL_Running", "Last_Error")
         rows = [(0, "Yes", "Yes", "")]
         fc = FakeConn([("SHOW REPLICA STATUS", (desc, rows))])
-        with _patch(diag, fc):
+        with _patch(my_utils, fc):
             out = json.loads(diag.check_replication_lag.invoke({"config": CONFIG}))
         assert out["has_replication"] is True
         assert out["is_healthy"] is True
@@ -175,7 +176,7 @@ class TestMysqlDiagnostics:
         slave_desc = _desc("Seconds_Behind_Master", "Slave_IO_Running", "Slave_SQL_Running", "Last_Error")
         fc = FakeConn([("SHOW REPLICA STATUS", Error("unknown")),
                        ("SHOW SLAVE STATUS", (slave_desc, [(5, "Yes", "Yes", "")]))])
-        with _patch(diag, fc):
+        with _patch(my_utils, fc):
             out = json.loads(diag.check_replication_lag.invoke({"config": CONFIG}))
         assert out["has_replication"] is True
         assert out["seconds_behind"] == 5
@@ -191,7 +192,7 @@ class TestMysqlDiagnostics:
         desc = _desc("Type", "Name", "Status")
         rows = [("InnoDB", "", innodb_text)]
         fc = FakeConn([("SHOW ENGINE INNODB STATUS", (desc, rows))])
-        with _patch(diag, fc):
+        with _patch(my_utils, fc):
             out = json.loads(diag.diagnose_deadlocks.invoke({"config": CONFIG}))
         assert out["deadlock_detected"] is True
         assert "LATEST DETECTED DEADLOCK" in out["deadlock_info"]
@@ -200,7 +201,7 @@ class TestMysqlDiagnostics:
         desc = _desc("Type", "Name", "Status")
         rows = [("InnoDB", "", "no deadlock here")]
         fc = FakeConn([("SHOW ENGINE INNODB STATUS", (desc, rows))])
-        with _patch(diag, fc):
+        with _patch(my_utils, fc):
             out = json.loads(diag.diagnose_deadlocks.invoke({"config": CONFIG}))
         assert out["deadlock_detected"] is False
 
@@ -332,7 +333,7 @@ class TestMysqlResources:
         up_desc = _desc("uptime_seconds")
         fc = FakeConn([("VERSION() AS version", (info_desc, info_rows)),
                        ("global_status", (up_desc, [("1000",)]))])
-        with _patch(res, fc):
+        with _patch(my_utils, fc):
             out = json.loads(res.get_current_database_info.invoke({"config": CONFIG}))
         assert out["version"] == "8.0.30"
         assert out["uptime_seconds"] == "1000"
@@ -341,7 +342,7 @@ class TestMysqlResources:
         desc = _desc("SCHEMA_NAME", "DEFAULT_CHARACTER_SET_NAME", "DEFAULT_COLLATION_NAME", "size_bytes")
         rows = [("appdb", "utf8mb4", "utf8mb4_ci", 1048576)]
         fc = FakeConn([("information_schema.SCHEMATA", (desc, rows))])
-        with _patch(res, fc):
+        with _patch(my_utils, fc):
             out = json.loads(res.list_mysql_databases.invoke({"config": CONFIG}))
         assert out["databases"][0]["size"] == "1.00 MB"
 
@@ -349,7 +350,7 @@ class TestMysqlResources:
         desc = _desc("TABLE_NAME", "ENGINE", "TABLE_ROWS", "DATA_LENGTH", "INDEX_LENGTH", "TABLE_COMMENT")
         rows = [("orders", "InnoDB", 1000, 1048576, 524288, "订单")]
         fc = FakeConn([("information_schema.TABLES", (desc, rows))])
-        with _patch(res, fc):
+        with _patch(my_utils, fc):
             out = json.loads(res.list_mysql_tables.invoke({"database": "shop", "config": CONFIG}))
         assert out["database"] == "shop"
         assert out["tables"][0]["total_size"] == "1.50 MB"
@@ -358,7 +359,7 @@ class TestMysqlResources:
         desc = _desc("INDEX_NAME", "COLUMN_NAME", "NON_UNIQUE", "SEQ_IN_INDEX", "INDEX_TYPE", "CARDINALITY")
         rows = [("PRIMARY", "id", 0, 1, "BTREE", 1000)]
         fc = FakeConn([("information_schema.STATISTICS", (desc, rows))])
-        with _patch(res, fc):
+        with _patch(my_utils, fc):
             out = json.loads(res.list_mysql_indexes.invoke({"table_name": "orders", "database": "shop", "config": CONFIG}))
         assert out["indexes"][0]["index_name"] == "PRIMARY"
 
@@ -366,7 +367,7 @@ class TestMysqlResources:
         desc = _desc("SCHEMA_NAME", "DEFAULT_CHARACTER_SET_NAME", "DEFAULT_COLLATION_NAME")
         rows = [("appdb", "utf8mb4", "utf8mb4_ci")]
         fc = FakeConn([("information_schema.SCHEMATA", (desc, rows))])
-        with _patch(res, fc):
+        with _patch(my_utils, fc):
             out = json.loads(res.list_mysql_schemas.invoke({"config": CONFIG}))
         assert out["total_schemas"] == 1
 
@@ -377,7 +378,7 @@ class TestMysqlResources:
         fc = FakeConn([("information_schema.COLUMNS", (col_desc, [("id", "int", "NO", "PRI", None, "", "")])),
                        ("information_schema.STATISTICS", (idx_desc, [("PRIMARY", "id", 0, 1, "BTREE")])),
                        ("TABLE_CONSTRAINTS", (con_desc, [("PRIMARY", "PRIMARY KEY", "id", None, None)]))])
-        with _patch(res, fc):
+        with _patch(my_utils, fc):
             out = json.loads(res.get_table_structure.invoke({"table_name": "orders", "database": "shop", "config": CONFIG}))
         assert out["columns"][0]["COLUMN_NAME"] == "id"
         assert out["constraints"][0]["CONSTRAINT_TYPE"] == "PRIMARY KEY"
@@ -386,14 +387,14 @@ class TestMysqlResources:
         desc = _desc("Host", "User", "Select_priv", "Insert_priv", "Update_priv", "Delete_priv", "Grant_priv", "Super_priv")
         rows = [("%", "app", "Y", "Y", "N", "N", "N", "N")]
         fc = FakeConn([("mysql.user", (desc, rows))])
-        with _patch(res, fc):
+        with _patch(my_utils, fc):
             out = json.loads(res.list_mysql_users.invoke({"config": CONFIG}))
         assert out["users"][0]["user"] == "app"
 
     def test_list_users_permission_fallback(self):
         fc = FakeConn([("mysql.user", Error("denied")),
                        ("CURRENT_USER()", (_desc("current_user"), [("root@localhost",)]))])
-        with _patch(res, fc):
+        with _patch(my_utils, fc):
             out = json.loads(res.list_mysql_users.invoke({"config": CONFIG}))
         assert "权限不足" in out["error"]
         assert out["current_user"] == "root@localhost"
@@ -421,7 +422,7 @@ class TestMysqlResources:
                 self.cursors.append(c)
                 return c
 
-        with _patch(res, CfgConn([])):
+        with _patch(my_utils, CfgConn([])):
             out = json.loads(res.get_database_config.invoke({"config": CONFIG}))
         assert out["settings"]["innodb_buffer_pool_size"]["display"] == "2.00 GB"
         assert out["settings"]["max_connections"]["value"] == "200"
@@ -429,7 +430,7 @@ class TestMysqlResources:
     def test_resource_error(self):
         fc = MagicMock()
         fc.cursor.side_effect = Error("boom")
-        with _patch(res, fc):
+        with _patch(my_utils, fc):
             out = json.loads(res.list_mysql_databases.invoke({"config": CONFIG}))
         assert out["error"] == "boom"
         fc.close.assert_called_once()

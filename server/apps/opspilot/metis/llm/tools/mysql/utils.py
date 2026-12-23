@@ -4,6 +4,7 @@ from langchain_core.runnables import RunnableConfig
 from mysql.connector import Error
 
 from apps.core.logger import opspilot_logger as logger
+from apps.opspilot.metis.llm.tools.common.client_tool import database_tools
 from apps.opspilot.metis.llm.tools.common.credentials import execute_with_connection
 from apps.opspilot.metis.llm.tools.common.db_output import calculate_percentage as calculate_percentage
 from apps.opspilot.metis.llm.tools.common.db_output import format_duration as format_duration
@@ -11,10 +12,19 @@ from apps.opspilot.metis.llm.tools.common.db_output import format_size as format
 from apps.opspilot.metis.llm.tools.common.db_output import safe_json_dumps as safe_json_dumps
 from apps.opspilot.metis.llm.tools.common.sql_guard import log_db_failure, run_blocking
 from apps.opspilot.metis.llm.tools.common.sql_guard import validate_sql_safety as _shared_validate_sql_safety
+from apps.opspilot.metis.llm.tools.mysql.connection import build_mysql_normalized_from_runnable, get_mysql_connection_from_item
 
 
 def execute_mysql_tool(normalized, connect, operation):
     return safe_json_dumps(execute_with_connection(normalized, connect, operation, Error))
+
+
+def _run_mysql(config, instance_name, instance_id, operation):
+    normalized = build_mysql_normalized_from_runnable(config, instance_name, instance_id)
+    return execute_mysql_tool(normalized, get_mysql_connection_from_item, operation)
+
+
+mysql_tool = database_tools(_run_mysql)
 
 
 def prepare_context(config: RunnableConfig = None) -> dict:
@@ -57,6 +67,7 @@ def execute_readonly_query(conn, query: str, params: tuple = None) -> list:
     Returns:
         list: 查询结果(字典列表)
     """
+
     def _run():
         cursor = None
         try:

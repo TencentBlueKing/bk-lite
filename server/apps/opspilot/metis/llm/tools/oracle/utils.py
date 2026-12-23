@@ -5,19 +5,25 @@ import json
 import oracledb
 from langchain_core.runnables import RunnableConfig
 
+from apps.opspilot.metis.llm.tools.common.client_tool import database_tools
 from apps.opspilot.metis.llm.tools.common.credentials import execute_with_connection
 from apps.opspilot.metis.llm.tools.common.db_output import calculate_percentage as calculate_percentage
 from apps.opspilot.metis.llm.tools.common.db_output import format_duration as format_duration
 from apps.opspilot.metis.llm.tools.common.db_output import format_size as format_size
 from apps.opspilot.metis.llm.tools.common.sql_guard import log_db_failure, run_blocking
 from apps.opspilot.metis.llm.tools.common.sql_guard import validate_sql_safety as _shared_validate_sql_safety
+from apps.opspilot.metis.llm.tools.oracle.connection import build_oracle_normalized_from_runnable, get_oracle_connection_from_item
 
 if not hasattr(oracledb, "Error"):
     oracledb.Error = getattr(getattr(oracledb, "exceptions", None), "Error", Exception)
 
 
-def execute_oracle_tool(normalized, connect, operation):
-    return safe_json_dumps(execute_with_connection(normalized, connect, operation, oracledb.Error))
+def _run_oracle(config, instance_name, instance_id, operation):
+    normalized = build_oracle_normalized_from_runnable(config, instance_name, instance_id)
+    return safe_json_dumps(execute_with_connection(normalized, get_oracle_connection_from_item, operation, oracledb.Error))
+
+
+oracle_tool = database_tools(_run_oracle)
 
 
 def prepare_context(config: RunnableConfig = None) -> dict:
@@ -60,6 +66,7 @@ def execute_readonly_query(conn, query: str, params: tuple = None) -> list:
     Returns:
         list: 查询结果(字典列表)
     """
+
     def _run():
         cursor = None
         try:
