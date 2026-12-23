@@ -1,7 +1,5 @@
 import { MODULE_ADMIN_ROLE, MODULE_AUDITOR_ROLE } from '@/utils/moduleAccess';
 
-export { hasModulePrivilege, resolveOperableGroupTree } from '@/utils/moduleAccess';
-
 export function canAssignModuleRoles(isSuperUser?: boolean): boolean {
   return Boolean(isSuperUser);
 }
