@@ -17,6 +17,7 @@ from django.db.models import F, Q
 
 from apps.core.exceptions.base_app_exception import BaseAppException, UnauthorizedException
 from apps.core.logger import monitor_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.monitor.models import CollectConfig, MonitorPlugin, MonitorPluginConfigTemplate
 from apps.monitor.utils.config_format import ConfigFormat
 from apps.rpc.node_mgmt import NodeMgmt
@@ -862,11 +863,7 @@ class CollectConfigUpdateService:
                 env_to_write if env_to_write is not None else stored_env,
             )
         controller = Controller(
-            {
-                "collector": config_obj.collector,
-                "collect_type": config_obj.collect_type,
-                "monitor_plugin_id": config_obj.monitor_plugin_id,
-            }
+            pick_attrs(config_obj, "collector", "collect_type", "monitor_plugin_id")
         )
         try:
             rendered = controller.render_template(

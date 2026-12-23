@@ -1,6 +1,7 @@
 from apps.alerts.notification_templates.timefmt import format_template_datetime
 from apps.alerts.open_api.errors import AlertsOpenAPIError
 from apps.alerts.serializers.alert import AlertModelSerializer
+from apps.core.utils.projection import pick_attrs
 
 _ALLOWED_ORDERING = {"created_at", "-created_at"}
 
@@ -61,20 +62,11 @@ def _get_event_count(alert) -> int:
 
 def serialize_alert(alert, *, detail: bool = False, timezone_name=None) -> dict:
     data = {
-        "alert_id": alert.alert_id,
-        "title": alert.title,
-        "content": alert.content,
-        "status": alert.status,
-        "level": alert.level,
+        **pick_attrs(alert, "alert_id", "title", "content", "status", "level"),
         "source_name": alert.source_name or "",
         "operator": alert.operator or [],
         "owners": alert.owners or [],
-        "item": alert.item,
-        "resource_id": alert.resource_id,
-        "resource_type": alert.resource_type,
-        "resource_name": alert.resource_name,
-        "rule_id": alert.rule_id,
-        "fingerprint": alert.fingerprint,
+        **pick_attrs(alert, "item", "resource_id", "resource_type", "resource_name", "rule_id", "fingerprint"),
         "dimensions": alert.dimensions or {},
         "first_event_time": _format_datetime(alert.first_event_time, timezone_name),
         "last_event_time": _format_datetime(alert.last_event_time, timezone_name),
@@ -119,16 +111,10 @@ def serialize_event(event, timezone_name=None) -> dict:
         "event_id": event.event_id,
         "title": event.title,
         "description": event.description or "",
-        "level": event.level,
-        "action": event.action,
-        "status": event.status,
+        **pick_attrs(event, "level", "action", "status"),
         "source": _get_event_source(event),
         "source_name": _get_event_source_name(event),
-        "resource_id": event.resource_id,
-        "resource_type": event.resource_type,
-        "resource_name": event.resource_name,
-        "item": event.item,
-        "value": event.value,
+        **pick_attrs(event, "resource_id", "resource_type", "resource_name", "item", "value"),
         "start_time": _format_datetime(event.start_time, timezone_name),
         "end_time": _format_datetime(event.end_time, timezone_name),
         "received_at": _format_datetime(event.received_at, timezone_name),

@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 from django.db import transaction
 
+from apps.core.utils.projection import pick_attrs
 from apps.opspilot.models import BuildRecord, KnowledgePage, PageDirectoryChange, WikiDirectory, WikiGeneration, WikiGenerationPage, WikiKnowledgeBase
 from apps.opspilot.services.wiki.directory_routing_contract import (
     AssignmentMode,
@@ -709,10 +710,7 @@ def _finish_page_lifecycle_record(
     maintenance.update(
         {
             "generation_id": candidate.pk,
-            "base_generation_id": candidate.base_generation_id,
-            "structure_revision_id": candidate.structure_revision_id,
-            "structure_fingerprint": candidate.structure_fingerprint,
-            "pipeline_version": candidate.pipeline_version,
+            **pick_attrs(candidate, "base_generation_id", "structure_revision_id", "structure_fingerprint", "pipeline_version"),
             "activation": activation.outcome,
         }
     )

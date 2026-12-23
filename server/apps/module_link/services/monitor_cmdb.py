@@ -16,6 +16,7 @@ from apps.cmdb.services.module_ingest import ensure_model_monitor_id_attr
 from apps.cmdb.services.monitor_link import MonitorLinkService
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import module_link_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.module_link.constants import (
     BATCH_LIMIT,
     IP_IDENTITY_MODEL_IDS,
@@ -275,23 +276,13 @@ def serialize_task(task: MonitorCmdbTask) -> dict[str, Any]:
     items = list(task.items.all())
     return {
         "id": str(task.id),
-        "status": task.status,
-        "operator": task.operator,
-        "object_name": task.object_name,
-        "team": task.team,
-        "summary": task.summary,
+        **pick_attrs(task, "status", "operator", "object_name", "team", "summary"),
         "retain_until": task.retain_until.isoformat() if task.retain_until else None,
         "created_at": task.created_at.isoformat() if task.created_at else None,
         "items": [
             {
                 "id": str(item.id),
-                "monitor_id": item.monitor_id,
-                "model_id": item.model_id,
-                "object_name": item.object_name,
-                "inst_name": item.inst_name,
-                "ip": item.ip,
-                "status": item.status,
-                "cmdb_id": item.cmdb_id,
+                **pick_attrs(item, "monitor_id", "model_id", "object_name", "inst_name", "ip", "status", "cmdb_id"),
                 "message": item.message or "",
             }
             for item in items

@@ -22,6 +22,7 @@ from apps.core.exceptions.base_app_exception import BaseAppException, Validation
 from apps.core.logger import monitor_logger as logger
 from apps.core.logger import safe_exception_info
 from apps.core.utils.permission_utils import get_instance_permissions
+from apps.core.utils.projection import pick_attrs
 from apps.monitor.models import (
     Metric,
     MonitorAlert,
@@ -545,25 +546,12 @@ def _apply_update_standalone(actor, payload):
         "name": policy.name,
         "alert_name": policy.alert_name,
         "monitor_object": policy.monitor_object_id,
-        "query_condition": policy.query_condition,
-        "threshold": policy.threshold,
-        "algorithm": policy.algorithm,
-        "schedule": policy.schedule,
-        "period": policy.period,
-        "group_algorithm": policy.group_algorithm,
-        "group_by": policy.group_by,
-        "source": policy.source,
+        **pick_attrs(policy, "query_condition", "threshold", "algorithm", "schedule", "period", "group_algorithm", "group_by", "source"),
         "organizations": [actor.current_team],
-        "enable": policy.enable,
-        "enable_alerts": policy.enable_alerts,
-        "notice": policy.notice,
-        "notice_type": policy.notice_type,
-        "notice_type_ids": policy.notice_type_ids,
-        "notice_users": policy.notice_users,
-        "handlers": policy.handlers,
-        "metric_unit": policy.metric_unit,
-        "calculation_unit": policy.calculation_unit,
-        "threshold_unit": policy.threshold_unit,
+        **pick_attrs(
+            policy, "enable", "enable_alerts", "notice", "notice_type", "notice_type_ids", "notice_users", "handlers", "metric_unit",
+            "calculation_unit", "threshold_unit",
+        ),
         "updated_by": _operator(actor),
     }
     for field in _RULE_KEYS:
@@ -759,11 +747,7 @@ def _apply_update_group_rule(actor, payload):
         "organizations": [group.organization],
         "enable": policy.enable,
         "enable_alerts": editor.get("enable_alerts", policy.enable_alerts),
-        "notice": policy.notice,
-        "notice_type": policy.notice_type,
-        "notice_type_ids": policy.notice_type_ids,
-        "notice_users": policy.notice_users,
-        "handlers": policy.handlers,
+        **pick_attrs(policy, "notice", "notice_type", "notice_type_ids", "notice_users", "handlers"),
         "metric_unit": editor.get("metric_unit", policy.metric_unit),
         "calculation_unit": editor.get("calculation_unit", policy.calculation_unit),
         "threshold_unit": editor.get("threshold_unit", policy.threshold_unit),

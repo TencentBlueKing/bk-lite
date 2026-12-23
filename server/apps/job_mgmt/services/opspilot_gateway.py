@@ -21,6 +21,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 
 from apps.core.logger import job_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.viewset_utils import build_json_membership_query
 from apps.job_mgmt.constants import ExecutionStatus, JobType, TriggerSource
 from apps.job_mgmt.models import DistributionFile, JobExecution, Playbook, Script, Target
@@ -439,10 +440,7 @@ def list_scripts(actor, body):
             "count": total,
             "items": [
                 {
-                    "id": row.id,
-                    "name": row.name,
-                    "script_type": row.script_type,
-                    "timeout": row.timeout,
+                    **pick_attrs(row, "id", "name", "script_type", "timeout"),
                     "params": [_public_param(item) for item in ParamCrypto.mask_encrypted_defaults(list(row.params or [])) if isinstance(item, dict)],
                 }
                 for row in rows
@@ -477,9 +475,7 @@ def list_playbook_scripts(actor, body):
                 params.append(public)
         matched.append(
             {
-                "id": playbook.id,
-                "name": playbook.name,
-                "version": playbook.version,
+                **pick_attrs(playbook, "id", "name", "version"),
                 "paths": paths,
                 "params": params,
             }
@@ -516,10 +512,7 @@ def describe_script(actor, body):
     return {
         "result": True,
         "data": {
-            "id": script.id,
-            "name": script.name,
-            "script_type": script.script_type,
-            "timeout": script.timeout,
+            **pick_attrs(script, "id", "name", "script_type", "timeout"),
             "params": [_public_param(item) for item in masked if isinstance(item, dict)],
         },
     }
@@ -1077,9 +1070,7 @@ def query_execution(actor, body):
             "created_at": execution.created_at.isoformat(),
             "started_at": execution.started_at.isoformat() if execution.started_at else None,
             "finished_at": execution.finished_at.isoformat() if execution.finished_at else None,
-            "job_type": execution.job_type,
-            "success_count": execution.success_count,
-            "failed_count": execution.failed_count,
+            **pick_attrs(execution, "job_type", "success_count", "failed_count"),
             "results": results,
         },
     }

@@ -19,6 +19,7 @@ from django.utils import timezone
 
 from apps.core.logger import opspilot_logger as logger
 from apps.core.logger import safe_exception_info
+from apps.core.utils.projection import pick_attrs
 from apps.opspilot.models import (
     BuildRecord,
     CheckItem,
@@ -611,11 +612,7 @@ def _freeze_decision_audit(check, *, decision_type, action, operator, rule):
     else:
         result_snapshot = dict(rule.result_snapshot) if isinstance(rule.result_snapshot, dict) else {}
         related["rule_snapshot"] = {
-            "id": rule.id,
-            "decision_type": rule.decision_type,
-            "decision_key": rule.decision_key,
-            "status": rule.status,
-            "action": rule.action,
+            **pick_attrs(rule, "id", "decision_type", "decision_key", "status", "action"),
             "operator": operator or "",
             "processed_at": processed_at,
             "match_snapshot": (dict(rule.match_snapshot) if isinstance(rule.match_snapshot, dict) else {}),

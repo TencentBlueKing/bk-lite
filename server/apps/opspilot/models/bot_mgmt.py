@@ -8,6 +8,7 @@ from django_yaml_field import YAMLField
 
 from apps.core.logger import opspilot_logger as logger
 from apps.core.models.maintainer_info import MaintainerInfo
+from apps.core.utils.projection import pick_attrs
 from apps.opspilot.enum import BotTypeChoice, ChannelChoices, WorkFlowExecuteType
 from apps.opspilot.models.channel_config import ChannelConfiguration, channel_encryption_config
 from apps.opspilot.utils.workflow_sensitive_config import encrypt_workflow_sensitive_config
@@ -141,9 +142,7 @@ class ChannelUser(models.Model):
 
     def to_dict(self):
         return {
-            "user_id": self.user_id,
-            "name": self.name,
-            "channel_type": self.channel_type,
+            **pick_attrs(self, "user_id", "name", "channel_type"),
             "channel_type_display": self.get_channel_type_display(),
         }
 
@@ -633,10 +632,7 @@ class ChatApplication(models.Model):
     def to_dict(self):
         """转换为字典格式，方便API返回"""
         data = {
-            "id": self.id,
-            "bot_id": self.bot_id,
-            "node_id": self.node_id,
-            "app_type": self.app_type,
+            **pick_attrs(self, "id", "bot_id", "node_id", "app_type"),
             "app_type_display": self.get_app_type_display(),
             "app_name": self.app_name,
             "app_description": self.app_description,

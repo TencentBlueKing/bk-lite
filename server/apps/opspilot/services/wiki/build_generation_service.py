@@ -7,6 +7,7 @@ from django.db.models import Max
 from django.utils import timezone
 
 from apps.core.logger import opspilot_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.opspilot.models import BuildRecord, KnowledgePage, PageEvidence, PageVersion, WikiDirectory, WikiGeneration, WikiKnowledgeBase
 from apps.opspilot.services.wiki.okf_export_service import posix_safe_segment
 from apps.opspilot.services.wiki.structure_service import UNCLASSIFIED_DIRECTORY_KEY, StructureServiceError, bootstrap_knowledge_base
@@ -180,11 +181,7 @@ def validate_frozen_generation_identity(
 def _frozen_payload(context):
     return {
         "generation_id": context.candidate_generation_id,
-        "base_generation_id": context.base_generation_id,
-        "structure_revision_id": context.structure_revision_id,
-        "structure_version": context.structure_version,
-        "structure_fingerprint": context.structure_fingerprint,
-        "pipeline_version": context.pipeline_version,
+        **pick_attrs(context, "base_generation_id", "structure_revision_id", "structure_version", "structure_fingerprint", "pipeline_version"),
         "source_fingerprints": list(context.source_fingerprints),
     }
 
@@ -601,11 +598,7 @@ def finalize_build_generation(
             result.code,
             "generation 激活竞争失败",
             retryable=result.retryable,
-            details={
-                "candidate_generation_id": result.candidate_generation_id,
-                "active_generation_id": result.active_generation_id,
-                "outcome": result.outcome,
-            },
+            details=pick_attrs(result, "candidate_generation_id", "active_generation_id", "outcome"),
         )
     if not run_embedding_index:
         return result, relation_result

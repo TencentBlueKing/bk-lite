@@ -16,6 +16,7 @@ from apps.core.utils.permission_utils import (
     get_instance_permissions,
     get_permissions_rules,
 )
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.web_utils import WebUtils
 from apps.log.constants.alert_policy import AlertConstants
 from apps.log.constants.permission import PermissionConstants
@@ -981,16 +982,9 @@ class AlertViewSet(viewsets.ModelViewSet):
             # 快照不存在，返回空快照列表
             return WebUtils.response_success(
                 {
-                    "alert_info": {
-                        "id": alert_obj.id,
-                        "policy_id": alert_obj.policy_id,
-                        "source_id": alert_obj.source_id,
-                        "status": alert_obj.status,
-                        "level": alert_obj.level,
-                        "content": alert_obj.content,
-                        "start_event_time": alert_obj.start_event_time,
-                        "end_event_time": alert_obj.end_event_time,
-                    },
+                    "alert_info": pick_attrs(
+                        alert_obj, "id", "policy_id", "source_id", "status", "level", "content", "start_event_time", "end_event_time",
+                    ),
                     "snapshots": [],
                 }
             )
@@ -1011,19 +1005,10 @@ class AlertViewSet(viewsets.ModelViewSet):
         # 5. 返回快照数据
         return WebUtils.response_success(
             {
-                "alert_info": {
-                    "id": alert_obj.id,
-                    "policy_id": alert_obj.policy_id,
-                    "source_id": alert_obj.source_id,
-                    "status": alert_obj.status,
-                    "level": alert_obj.level,
-                    "content": alert_obj.content,
-                    "value": alert_obj.value,
-                    "start_event_time": alert_obj.start_event_time,
-                    "end_event_time": alert_obj.end_event_time,
-                    "created_at": alert_obj.created_at,
-                    "updated_at": alert_obj.updated_at,
-                },
+                "alert_info": pick_attrs(
+                    alert_obj, "id", "policy_id", "source_id", "status", "level", "content", "value", "start_event_time",
+                    "end_event_time", "created_at", "updated_at",
+                ),
                 "snapshot_info": {
                     "snapshot_count": len(snapshots_data),
                     "created_at": snapshot_obj.created_at,

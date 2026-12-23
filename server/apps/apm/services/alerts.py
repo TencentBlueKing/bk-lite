@@ -17,6 +17,7 @@ from apps.core.services import alert_handlers
 from apps.core.services.alert_handlers import AlertHandlerConflict as AlertHandlerConflict
 from apps.core.services.alert_handlers import AlertHandlerForbidden as AlertHandlerForbidden
 from apps.core.services.alert_handlers import AlertHandlerInvalid as AlertHandlerInvalid
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.user_display import build_user_display_map, format_user_identifiers
 from apps.core.utils.user_lookup import resolve_actor_user_id
 from apps.core.utils.viewset_utils import build_json_membership_query
@@ -144,39 +145,22 @@ class DjangoApmAlertService:
             "external_id": alert.external_id,
             "title": alert.policy_name,
             "policy_id": alert.policy_id_snapshot,
-            "policy_name": alert.policy_name,
-            "service_id": alert.service_id,
-            "service_namespace": alert.service_namespace,
-            "service_name": alert.service_name,
-            "environment": alert.environment,
-            "endpoint": alert.endpoint,
-            "version": alert.version,
-            "instance_id": alert.instance_id,
+            **pick_attrs(
+                alert, "policy_name", "service_id", "service_namespace", "service_name", "environment", "endpoint", "version",
+                "instance_id",
+            ),
             "dependency": dependency_label(getattr(alert, "dependency", None)),
-            "metric_type": alert.metric_type,
-            "severity": alert.severity,
-            "status": alert.status,
+            **pick_attrs(alert, "metric_type", "severity", "status"),
             "notification_status": notification_status,
             "organizations": list(alert.organizations or []),
             "current_value": alert.current_value,
             "operator": alert.operator,
             "handlers": list(alert.handlers or []),
             "handlers_display": format_user_identifiers(alert.handlers or [], user_map),
-            "started_at": alert.started_at,
-            "ended_at": alert.ended_at,
-            "last_event_at": alert.last_event_at,
+            **pick_attrs(alert, "started_at", "ended_at", "last_event_at"),
             "event_count": len(events),
             "events": [
-                {
-                    "id": event.id,
-                    "event_id": event.event_id,
-                    "action": event.action,
-                    "severity": event.severity,
-                    "value": event.value,
-                    "occurred_at": event.occurred_at,
-                    "title": event.title,
-                    "description": event.description,
-                }
+                pick_attrs(event, "id", "event_id", "action", "severity", "value", "occurred_at", "title", "description")
                 for event in sorted(events, key=lambda item: (item.occurred_at, str(item.id)))
             ],
         }
@@ -253,11 +237,7 @@ class DjangoApmAlertService:
                             if previous
                             else {
                                 "service_id": str(locked.service_id or ""),
-                                "service_namespace": locked.service_namespace,
-                                "service_name": locked.service_name,
-                                "endpoint": locked.endpoint,
-                                "environment": locked.environment,
-                                "version": locked.version,
+                                **pick_attrs(locked, "service_namespace", "service_name", "endpoint", "environment", "version"),
                             }
                         ),
                         evaluation_snapshot={
@@ -309,10 +289,7 @@ class DjangoApmAlertService:
                 event_key=f"assign:{alert.id}:channel:{target.channel_id}",
                 defaults={
                     "event": None,
-                    "channel_id": target.channel_id,
-                    "channel_name": target.channel_name,
-                    "channel_type": target.channel_type,
-                    "delivery_mode": target.delivery_mode,
+                    **pick_attrs(target, "channel_id", "channel_name", "channel_type", "delivery_mode"),
                     "receivers": handlers,
                     "recipients": handlers,
                     "title": title[:512],
@@ -347,10 +324,7 @@ class DjangoApmAlertService:
                 event_key=f"reassign:{alert.id}:{uuid4().hex}:channel:{target.channel_id}",
                 defaults={
                     "event": None,
-                    "channel_id": target.channel_id,
-                    "channel_name": target.channel_name,
-                    "channel_type": target.channel_type,
-                    "delivery_mode": target.delivery_mode,
+                    **pick_attrs(target, "channel_id", "channel_name", "channel_type", "delivery_mode"),
                     "receivers": handlers,
                     "recipients": handlers,
                     "title": title[:512],

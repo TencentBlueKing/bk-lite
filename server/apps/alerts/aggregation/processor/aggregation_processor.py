@@ -33,6 +33,7 @@ from apps.alerts.serializers.strategy import DIMENSION_NAME_PATTERN, is_allowed_
 from apps.alerts.utils.enrichment import is_enrichment_path
 from apps.alerts.utils.util import parse_aggregation_window_size, str_to_md5
 from apps.core.logger import alert_logger as logger
+from apps.core.utils.projection import pick_attrs
 
 
 class AggregationProcessor:
@@ -527,16 +528,7 @@ class AggregationProcessor:
 
     @staticmethod
     def _build_heartbeat_context(event: Event) -> Dict[str, Any]:
-        return {
-            "service": event.service,
-            "location": event.location,
-            "resource_name": event.resource_name,
-            "resource_id": event.resource_id,
-            "resource_type": event.resource_type,
-            "item": event.item,
-            "title": event.title,
-            "level": event.level,
-        }
+        return pick_attrs(event, "service", "location", "resource_name", "resource_id", "resource_type", "item", "title", "level")
 
     @staticmethod
     def _heartbeat_timezone(strategy):

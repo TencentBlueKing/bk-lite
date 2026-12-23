@@ -2,6 +2,7 @@ from django.db.models import Q
 
 from apps.cmdb.constants.constants import OPERATE, PERMISSION_INSTANCES
 from apps.cmdb.utils.permission_util import CmdbRulesFormatUtil
+from apps.core.utils.projection import pick_attrs
 from apps.system_mgmt.models import User as DirectoryUser
 from apps.system_mgmt.models.user import EmploymentStatus
 
@@ -119,13 +120,7 @@ class UserDirectory:
         self.domain = domain
 
     def _row(self, person):
-        return {
-            "id": person.id,
-            "username": person.username,
-            "display_name": person.display_name,
-            "disabled": person.disabled,
-            "employment_status": person.employment_status,
-        }
+        return pick_attrs(person, "id", "username", "display_name", "disabled", "employment_status")
 
     def get(self, user_id):
         person = DirectoryUser.objects.filter(id=user_id, domain=self.domain).first()

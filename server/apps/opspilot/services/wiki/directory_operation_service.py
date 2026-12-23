@@ -18,6 +18,7 @@ from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 
+from apps.core.utils.projection import pick_attrs
 from apps.opspilot.models import PageDirectoryChange, WikiDirectory, WikiKnowledgeBase
 from apps.opspilot.services.wiki.directory_service import DirectoryServiceError, _active_pair, _generation_error
 from apps.opspilot.services.wiki.generation_service import (
@@ -276,20 +277,13 @@ def _operation_state(
         "source": _directory_ref(source),
         "target": (_directory_ref(target) if target is not None else None),
         "members": [
-            {
-                "page_id": member.page_id,
-                "page_version_id": (member.page_version_id),
-                "directory_id": (member.directory_id),
-                "assignment_mode": (member.assignment_mode),
-            }
+            pick_attrs(member, "page_id", "page_version_id", "directory_id", "assignment_mode")
             for member in members
         ],
         "children": [
             {
                 "id": directory.pk,
-                "key": directory.key,
-                "name": directory.name,
-                "parent_id": directory.parent_id,
+                **pick_attrs(directory, "key", "name", "parent_id"),
             }
             for directory in child_directories
         ],

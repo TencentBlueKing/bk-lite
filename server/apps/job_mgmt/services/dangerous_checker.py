@@ -9,6 +9,7 @@ from typing import List
 from django.core.cache import cache
 
 from apps.core.logger import job_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.job_mgmt.constants import DangerousLevel, MatchType
 from apps.job_mgmt.models import DangerousPath, DangerousRule
 
@@ -100,14 +101,7 @@ class DangerousCheckResult:
 
     def to_dict(self) -> dict:
         """转换为字典"""
-        return {
-            "is_safe": self.is_safe,
-            "can_execute": self.can_execute,
-            "has_warning": self.has_warning,
-            "has_forbidden": self.has_forbidden,
-            "warnings": self.warnings,
-            "forbidden": self.forbidden,
-        }
+        return pick_attrs(self, "is_safe", "can_execute", "has_warning", "has_forbidden", "warnings", "forbidden")
 
 
 class DangerousChecker:

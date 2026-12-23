@@ -3,6 +3,7 @@ import re
 from apps.cmdb.models.collect_model import ProcessFingerprint
 from apps.cmdb.services.port_fingerprint import BUILTIN_PORT_FINGERPRINTS
 from apps.core.logger import cmdb_logger as logger
+from apps.core.utils.projection import pick_attrs
 
 FINGERPRINT_TARGET_TYPES = frozenset(target_type for _, target_type in BUILTIN_PORT_FINGERPRINTS)
 
@@ -85,10 +86,6 @@ def sync_builtin_process_fingerprints(*, dry_run=False):
 def enabled_process_fingerprints() -> list[dict]:
     rows = ProcessFingerprint.objects.filter(enabled=True).order_by("target_type", "id")
     return [
-        {
-            "target_type": row.target_type,
-            "linux_process": row.linux_process,
-            "windows_image": row.windows_image,
-        }
+        pick_attrs(row, "target_type", "linux_process", "windows_image")
         for row in rows
     ]

@@ -10,6 +10,7 @@ from django.db import IntegrityError, transaction
 from nats.js.errors import ObjectNotFoundError
 
 from apps.core.logger import node_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.node_mgmt.constants.node import NodeConstants
 from apps.node_mgmt.constants.package import PackageConstants
 from apps.node_mgmt.models.package import PackageVersion
@@ -324,11 +325,7 @@ class PackageService:
         with transaction.atomic():
             if existing_package is not None:
                 locked = PackageVersion.objects.select_for_update().get(pk=existing_package.pk)
-                previous = {
-                    "status": locked.status,
-                    "description": locked.description,
-                    "updated_by": locked.updated_by,
-                }
+                previous = pick_attrs(locked, "status", "description", "updated_by")
                 locked.status = PackageVersion.STATUS_PENDING
                 locked.description = data.get("description", locked.description)
                 locked.updated_by = data.get("updated_by", locked.updated_by)
@@ -423,12 +420,7 @@ class PackageService:
     def list_files():
         files = async_to_sync(list_s3_files)()
         files = [
-            {
-                "name": file.name,
-                "nuid": file.nuid,
-                "description": file.description,
-                "deleted": file.deleted,
-            }
+            pick_attrs(file, "name", "nuid", "description", "deleted")
             for file in files
         ]
         return files

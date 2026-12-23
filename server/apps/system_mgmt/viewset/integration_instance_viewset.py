@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import system_mgmt_logger as logger
 from apps.core.utils.loader import LanguageLoader
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.viewset_utils import MaintainerViewSet
 from apps.system_mgmt.models import IntegrationInstance, IntegrationInstanceStatusChoices
 from apps.system_mgmt.providers import RuntimeApplicationService, get_provider_registry
@@ -243,11 +244,7 @@ class IntegrationInstanceViewSet(MaintainerViewSet):
         if not is_valid:
             return error_response
         return Response(
-            {
-                "status": obj.status,
-                "enabled": obj.enabled,
-                "capability_status": obj.capability_status,
-            }
+            pick_attrs(obj, "status", "enabled", "capability_status")
         )
 
     @action(methods=["POST"], detail=True)
@@ -326,9 +323,7 @@ class IntegrationInstanceViewSet(MaintainerViewSet):
             if item.capability_enabled.get(capability) is True and item.capability_status.get(capability) == IntegrationInstanceStatusChoices.READY:
                 instances.append(
                     {
-                        "id": item.id,
-                        "name": item.name,
-                        "provider_key": item.provider_key,
+                        **pick_attrs(item, "id", "name", "provider_key"),
                         "provider_name": resolve_registered_provider_name(item.provider_key, locale),
                     }
                 )

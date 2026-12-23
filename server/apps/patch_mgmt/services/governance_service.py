@@ -15,6 +15,7 @@ from django.db.models import F
 from django.utils import timezone
 
 from apps.core.logger import logger
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.team_utils import get_current_team
 from apps.patch_mgmt.constants import GovernanceTaskStatus, GovernanceTaskType, RebootPolicy, RemediationStatus, RequirementAssessmentStatus
 from apps.patch_mgmt.exceptions import PatchBusinessError
@@ -246,14 +247,9 @@ def _build_reboot_scope(target_ids: list[int]) -> tuple[list[dict], str]:
     snapshot = [
         {
             "id": f"{item.host_id}:{item.patch_id}:{item.baseline_id}",
-            "host_id": item.host_id,
-            "host_name": item.host_name,
-            "host_ip": item.host_ip,
-            "patch_id": item.patch_id,
+            **pick_attrs(item, "host_id", "host_name", "host_ip", "patch_id"),
             "patch_name": item.patch_title,
-            "patch_severity": item.patch_severity,
-            "baseline_id": item.baseline_id,
-            "baseline_name": item.baseline_name,
+            **pick_attrs(item, "patch_severity", "baseline_id", "baseline_name"),
             "source_record_id": source_by_pair.get((item.host_id, item.patch_id)),
         }
         for item in pending_items

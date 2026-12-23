@@ -13,6 +13,7 @@ from rest_framework.exceptions import ValidationError
 import nats_client
 from apps.core.logger import job_logger as logger
 from apps.core.openapi.decorators import openapi_expose
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.ssrf_validator import SSRFError, SSRFValidator
 from apps.core.utils.team_utils import group_tree_allows_team
 from apps.core.utils.time_util import parse_rfc3339_range_utc
@@ -98,14 +99,7 @@ def job_script_detail(data: dict):
         }
     return {
         "result": True,
-        "data": {
-            "id": script.id,
-            "name": script.name,
-            "script_type": script.script_type,
-            "content": script.content,
-            "params": script.params,
-            "timeout": script.timeout,
-        },
+        "data": pick_attrs(script, "id", "name", "script_type", "content", "params", "timeout"),
     }
 
 
@@ -161,9 +155,7 @@ def _serialize_script_job(script):
     return {
         "id": script.id,
         "job_type": "script",
-        "name": script.name,
-        "description": script.description,
-        "script_type": script.script_type,
+        **pick_attrs(script, "name", "description", "script_type"),
         "params": _masked_params(script.params),
         "timeout": script.timeout,
         "is_built_in": script.is_built_in,
@@ -174,9 +166,7 @@ def _serialize_playbook_job(playbook):
     return {
         "id": playbook.id,
         "job_type": "playbook",
-        "name": playbook.name,
-        "description": playbook.description,
-        "version": playbook.version,
+        **pick_attrs(playbook, "name", "description", "version"),
         "params": _masked_params(playbook.params),
     }
 
@@ -883,10 +873,7 @@ def job_status_batch_query(data: dict):
             results.append(
                 {
                     "task_id": execution.id,
-                    "status": execution.status,
-                    "total_count": execution.total_count,
-                    "success_count": execution.success_count,
-                    "failed_count": execution.failed_count,
+                    **pick_attrs(execution, "status", "total_count", "success_count", "failed_count"),
                 }
             )
         else:
@@ -898,15 +885,10 @@ def job_status_batch_query(data: dict):
 def _build_job_detail_payload(execution, *, include_sensitive: bool):
     payload = {
         "task_id": execution.id,
-        "name": execution.name,
-        "job_type": execution.job_type,
-        "status": execution.status,
-        "timeout": execution.timeout,
+        **pick_attrs(execution, "name", "job_type", "status", "timeout"),
         "started_at": execution.started_at.isoformat() if execution.started_at else None,
         "finished_at": execution.finished_at.isoformat() if execution.finished_at else None,
-        "total_count": execution.total_count,
-        "success_count": execution.success_count,
-        "failed_count": execution.failed_count,
+        **pick_attrs(execution, "total_count", "success_count", "failed_count"),
     }
     if not include_sensitive:
         payload.update({"detail_limited": True, "requires_team": True})
@@ -915,10 +897,7 @@ def _build_job_detail_payload(execution, *, include_sensitive: bool):
         {
             "detail_limited": False,
             "requires_team": False,
-            "script_type": execution.script_type,
-            "script_content": execution.script_content,
-            "target_list": execution.target_list,
-            "execution_results": execution.execution_results,
+            **pick_attrs(execution, "script_type", "script_content", "target_list", "execution_results"),
         }
     )
     return payload
@@ -1373,10 +1352,7 @@ def get_automation_execution_statuses_local(data: dict, actor_context: dict):
         "data": [
             {
                 "task_id": execution.id,
-                "status": execution.status,
-                "total_count": execution.total_count,
-                "success_count": execution.success_count,
-                "failed_count": execution.failed_count,
+                **pick_attrs(execution, "status", "total_count", "success_count", "failed_count"),
             }
             if (execution := execution_map.get(task_id))
             else {"task_id": task_id, "status": "not_found"}

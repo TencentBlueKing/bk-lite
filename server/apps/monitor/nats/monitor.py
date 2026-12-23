@@ -29,6 +29,7 @@ from apps.core.utils.permission_utils import (
     get_permissions_rules,
     permission_filter,
 )
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.time_util import format_rfc3339_utc, parse_rfc3339_range_utc, rfc3339_to_timestamp
 from apps.module_link.monitored_host import normalize_zombie_whitelist
 from apps.monitor.constants.language import LanguageConstants
@@ -193,15 +194,7 @@ def _serialize_metric_plugin(metric: Metric) -> Optional[dict]:
     plugin = metric.monitor_plugin
     if plugin is None:
         return None
-    return {
-        "id": plugin.id,
-        "name": plugin.name,
-        "display_name": plugin.display_name,
-        "template_id": plugin.template_id,
-        "template_type": plugin.template_type,
-        "collector": plugin.collector,
-        "collect_type": plugin.collect_type,
-    }
+    return pick_attrs(plugin, "id", "name", "display_name", "template_id", "template_type", "collector", "collect_type")
 
 
 def _normalize_nats_create_payload(data: dict) -> dict:
@@ -1547,12 +1540,7 @@ def monitor_instance_metrics(query_data: dict, *args, **kwargs):
                 "name": metric.metric_group.name if metric.metric_group else "",
             },
             "metric": metric.name,
-            "display_name": metric.display_name,
-            "dimensions": metric.dimensions,
-            "instance_id_keys": metric.instance_id_keys,
-            "unit": metric.unit,
-            "data_type": metric.data_type,
-            "description": metric.description,
+            **pick_attrs(metric, "display_name", "dimensions", "instance_id_keys", "unit", "data_type", "description"),
         }
 
         if only_with_data:
@@ -3865,11 +3853,7 @@ def get_monitor_effective_plugins(monitor_object_id=None, instance_id=None, user
     from apps.monitor.views.monitor_instance import load_authorized_effective_plugins
 
     actor_context = {
-        "username": scope.username,
-        "domain": scope.domain,
-        "current_team": scope.current_team,
-        "include_children": scope.include_children,
-        "is_superuser": scope.is_superuser,
+        **pick_attrs(scope, "username", "domain", "current_team", "include_children", "is_superuser"),
         "group_list": [],
         "data_scope": scope,
         "app": "monitor",

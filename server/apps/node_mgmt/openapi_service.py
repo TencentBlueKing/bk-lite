@@ -5,6 +5,7 @@ from datetime import timedelta
 from django.db.models import Q
 from django.utils import timezone
 
+from apps.core.utils.projection import pick_attrs
 from apps.node_mgmt.models import CloudRegion, Collector, Node, NodeCollectorInstallStatus, NodeComponentVersion
 from apps.node_mgmt.services.node_status_filter import ACTIVE_WINDOW_SECONDS, hosted_collectors_for_filter
 
@@ -74,11 +75,7 @@ def _project_nodes(nodes):
     controllers_by_node = {}
     for version in NodeComponentVersion.objects.filter(node_id__in=node_ids, component_type="controller").order_by("component_id"):
         controllers_by_node.setdefault(version.node_id, []).append(
-            {
-                "component_id": version.component_id,
-                "version": version.version,
-                "upgradeable": version.upgradeable,
-            }
+            pick_attrs(version, "component_id", "version", "upgradeable")
         )
     cutoff = timezone.now() - timedelta(seconds=ACTIVE_WINDOW_SECONDS)
     items = []
@@ -87,14 +84,7 @@ def _project_nodes(nodes):
         collectors = hosted_collectors_for_filter(reported, install_by_node.get(node.id, []), collector_name_by_id)
         items.append(
             {
-                "id": node.id,
-                "name": node.name,
-                "ip": node.ip,
-                "operating_system": node.operating_system,
-                "cpu_architecture": node.cpu_architecture,
-                "cloud_region_id": node.cloud_region_id,
-                "node_type": node.node_type,
-                "install_method": node.install_method,
+                **pick_attrs(node, "id", "name", "ip", "operating_system", "cpu_architecture", "cloud_region_id", "node_type", "install_method"),
                 "online": bool(node.updated_at and node.updated_at > cutoff),
                 "collectors": [
                     {
@@ -283,13 +273,7 @@ def install_task(*, team, task_type, task_id):
             elif not organizations.intersection(ids):
                 continue
             visible.append(
-                {
-                    "node_id": row.node_id,
-                    "node_name": row.node_name,
-                    "ip": row.ip,
-                    "os": row.os,
-                    "status": row.status,
-                }
+                pick_attrs(row, "node_id", "node_name", "ip", "os", "status")
             )
         if not visible:
             return _rejected("任务不存在")
@@ -381,12 +365,6 @@ def bind_configuration(*, team, node_ids, collector_configuration_id):
 
 def _package_item(package):
     return {
-        "id": package.id,
-        "type": package.type,
-        "os": package.os,
-        "cpu_architecture": package.cpu_architecture,
-        "object": package.object,
-        "version": package.version,
-        "name": package.name,
+        **pick_attrs(package, "id", "type", "os", "cpu_architecture", "object", "version", "name"),
         "description": package.description or "",
     }

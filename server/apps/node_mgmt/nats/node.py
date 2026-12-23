@@ -13,6 +13,7 @@ from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import node_logger as logger
 from apps.core.utils.crypto.aes_crypto import AESCryptor
 from apps.core.utils.current_team_scope import _normalize_organization_ids
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.safe_template import build_sandboxed_env
 from apps.node_mgmt.constants.controller import ControllerConstants
 from apps.node_mgmt.constants.database import DatabaseConstants, EnvVariableConstants
@@ -560,12 +561,7 @@ class NatsService:
         child_configs = ChildConfig.objects.filter(id__in=ids).select_related("collector_config__collector")
         return [
             {
-                "id": config.id,
-                "collect_type": config.collect_type,
-                "config_type": config.config_type,
-                "content": config.content,
-                "env_config": config.env_config,
-                "collector_config_id": config.collector_config_id,
+                **pick_attrs(config, "id", "collect_type", "config_type", "content", "env_config", "collector_config_id"),
                 "collector_name": config.collector_config.collector.name,
             }
             for config in child_configs
@@ -650,12 +646,7 @@ class NatsService:
         configs = CollectorConfiguration.objects.filter(id__in=ids)
 
         return [
-            {
-                "id": config.id,
-                "name": config.name,
-                "config_template": config.config_template,
-                "env_config": config.env_config,
-            }
+            pick_attrs(config, "id", "name", "config_template", "env_config")
             for config in configs
         ]
 

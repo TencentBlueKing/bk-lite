@@ -13,6 +13,7 @@ from django.utils.dateparse import parse_datetime
 from apps.core.exceptions.base_app_exception import ValidationAppException
 from apps.core.logger import node_mgmt_logger as logger
 from apps.core.models.maintainer_info import maintainer_kwargs
+from apps.core.utils.projection import pick_attrs
 from apps.node_mgmt.constants.installer import InstallerConstants
 from apps.node_mgmt.constants.node import NodeConstants
 from apps.node_mgmt.constants.package import PackageConstants
@@ -330,10 +331,7 @@ class InstallPageService:
         now = timezone.now()
         items = [
             {
-                "id": host.id,
-                "ip": host.ip,
-                "node_name": host.node_name,
-                "node_id": host.node_id,
+                **pick_attrs(host, "id", "ip", "node_name", "node_id"),
                 "status": _manual_status(record.created_at, host.node_id, existing, now),
             }
             for host in hosts
@@ -383,14 +381,7 @@ class InstallPageService:
         total = queryset.count()
         attempts = list(queryset[(page - 1) * page_size : page * page_size])
         items = [
-            {
-                "id": attempt.id,
-                "ip": attempt.ip,
-                "node_name": attempt.node_name,
-                "cpu_architecture": attempt.cpu_architecture,
-                "status": attempt.status,
-                "message": attempt.message,
-            }
+            pick_attrs(attempt, "id", "ip", "node_name", "cpu_architecture", "status", "message")
             for attempt in attempts
         ]
         return _page_payload(total, page, page_size, items)
@@ -428,9 +419,7 @@ class InstallPageService:
             )
         logger.info(ADJUSTED_LOG, locked.id)
         return {
-            "id": locked.id,
-            "cloud_region_id": locked.cloud_region_id,
-            "status": locked.status,
+            **pick_attrs(locked, "id", "cloud_region_id", "status"),
             "expires_at": locked.expires_at.isoformat(),
             "max_success_count": locked.max_success_count,
             "package_version_id": locked.package_version_id,
@@ -589,9 +578,7 @@ def _manual_items(records: list[ControllerManualInstall]) -> list[dict]:
             {
                 "id": record.id,
                 "created_at": record.created_at.isoformat(),
-                "created_by": record.created_by,
-                "os": record.os,
-                "cpu_architecture": record.cpu_architecture,
+                **pick_attrs(record, "created_by", "os", "cpu_architecture"),
                 "package_version": versions.get(record.package_version_id, ""),
                 "package_version_id": record.package_version_id,
                 "host_count": len(record_hosts),
@@ -645,9 +632,7 @@ def _bulk_items(batches: list[ControllerBulkBatch]) -> list[dict]:
                 "created_by": batch.created_by,
                 "os": package.os if package is not None else "",
                 "package_version": package.version if package is not None else "",
-                "package_version_id": batch.package_version_id,
-                "accepted_count": batch.accepted_count,
-                "max_success_count": batch.max_success_count,
+                **pick_attrs(batch, "package_version_id", "accepted_count", "max_success_count"),
                 "expires_at": batch.expires_at.isoformat(),
                 "status": batch.status,
             }

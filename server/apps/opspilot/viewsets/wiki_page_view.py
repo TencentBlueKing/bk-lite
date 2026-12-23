@@ -13,6 +13,7 @@ from rest_framework.decorators import action
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import opspilot_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.viewset_utils import AuthViewSet
 from apps.opspilot import tasks as _opspilot_tasks
 from apps.opspilot.models import BuildRecord, CheckItem, KnowledgePage, Material, PageEvidence, WikiDirectory, WikiKnowledgeBase
@@ -184,24 +185,14 @@ def _evidence_source_payload(evidence):
     version = evidence.material_version
     payload = {
         "id": evidence.id,
-        "material": {
-            "id": material.id,
-            "name": material.name,
-            "material_type": material.material_type,
-            "status": material.status,
-        },
+        "material": pick_attrs(material, "id", "name", "material_type", "status"),
         "material_version": None,
         "locator": locator,
         "locator_raw": locator_raw,
         "snippet": locator.get("snippet", ""),
     }
     if version:
-        payload["material_version"] = {
-            "id": version.id,
-            "content_hash": version.content_hash,
-            "content_locator": version.content_locator,
-            "created_at": version.created_at,
-        }
+        payload["material_version"] = pick_attrs(version, "id", "content_hash", "content_locator", "created_at")
     return payload
 
 

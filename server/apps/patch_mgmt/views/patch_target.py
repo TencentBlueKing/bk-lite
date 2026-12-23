@@ -13,6 +13,7 @@ from rest_framework.response import Response
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import patch_mgmt_logger as logger
 from apps.core.logger import safe_exception_info
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.viewset_utils import AuthViewSet
 from apps.patch_mgmt.constants import ConnectivityStatus, GovernanceTaskStatus
 from apps.patch_mgmt.filters.patch_target import PatchTargetFilter
@@ -269,11 +270,7 @@ class PatchTargetViewSet(TargetRootedResourceMixin, AuthViewSet):
         return Response(
             {
                 "connectivity_status": (ConnectivityStatus.CONNECTED if result.reachable else ConnectivityStatus.FAILED),
-                "port": result.port,
-                "detail": result.detail,
-                "transport": result.transport,
-                "stage": result.stage,
-                "reason_code": result.reason_code,
+                **pick_attrs(result, "port", "detail", "transport", "stage", "reason_code"),
             }
         )
 
@@ -312,11 +309,7 @@ class PatchTargetViewSet(TargetRootedResourceMixin, AuthViewSet):
             {
                 "target_id": target.id,
                 "connectivity_status": target.connectivity_status,
-                "port": result.port,
-                "detail": result.detail,
-                "transport": result.transport,
-                "stage": result.stage,
-                "reason_code": result.reason_code,
+                **pick_attrs(result, "port", "detail", "transport", "stage", "reason_code"),
             }
         )
 

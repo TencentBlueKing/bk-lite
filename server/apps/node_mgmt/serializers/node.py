@@ -1,6 +1,7 @@
 from django.db.models import Prefetch
 from rest_framework import serializers
 
+from apps.core.utils.projection import pick_attrs
 from apps.node_mgmt.models.node_version import NodeComponentVersion
 from apps.node_mgmt.models.sidecar import Node
 
@@ -59,13 +60,9 @@ class NodeSerializer(serializers.ModelSerializer):
         for version_info in component_versions:
             versions.append(
                 {
-                    "component_type": version_info.component_type,
-                    "component_id": version_info.component_id,
-                    "version": version_info.version,
+                    **pick_attrs(version_info, "component_type", "component_id", "version"),
                     "latest_version": version_info.latest_version or "unknown",
-                    "upgradeable": version_info.upgradeable,
-                    "message": version_info.message,
-                    "last_check_at": version_info.last_check_at,
+                    **pick_attrs(version_info, "upgradeable", "message", "last_check_at"),
                 }
             )
 

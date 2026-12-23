@@ -16,6 +16,7 @@ from apps.cmdb.models.immediate_collection_run import ImmediateCollectionRun
 from apps.cmdb.node_configs.config_factory import NodeParamsFactory
 from apps.cmdb.utils.change_record import create_change_record
 from apps.core.logger import cmdb_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.web_utils import WebUtils
 from apps.rpc.node_mgmt import NodeMgmt
 
@@ -126,13 +127,7 @@ def _snapshot_access_check(task):
     if check is None:
         return None
     return {
-        "status": check.status,
-        "total_count": check.total_count,
-        "finished_count": check.finished_count,
-        "started_at": check.started_at,
-        "finished_at": check.finished_at,
-        "operator": check.operator,
-        "error_code": check.error_code,
+        **pick_attrs(check, "status", "total_count", "finished_count", "started_at", "finished_at", "operator", "error_code"),
         "rows": list(
             check.rows.order_by("position").values(
                 "position",
@@ -512,14 +507,7 @@ class CollectAccessCheckService:
             for row in check.rows.order_by("position", "id")
         ]
         return {
-            "id": check.id,
-            "task_id": check.task_id,
-            "status": check.status,
-            "total_count": check.total_count,
-            "finished_count": check.finished_count,
-            "started_at": check.started_at,
-            "finished_at": check.finished_at,
-            "error_code": check.error_code,
+            **pick_attrs(check, "id", "task_id", "status", "total_count", "finished_count", "started_at", "finished_at", "error_code"),
             "rows": rows,
         }
 

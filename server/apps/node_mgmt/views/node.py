@@ -11,6 +11,7 @@ from rest_framework.viewsets import GenericViewSet
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.operation_log import OperationAction
 from apps.core.utils.loader import LanguageLoader
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.web_utils import WebUtils
 from apps.node_mgmt.constants.cloudregion_service import CloudRegionServiceConstants
 from apps.node_mgmt.constants.collector import CollectorConstants
@@ -648,11 +649,7 @@ class NodeViewSet(mixins.DestroyModelMixin, GenericViewSet):
                 "node_id": nodes[0].id,
                 "targets": list(targets),
                 "results": {
-                    target: {
-                        "state": status.state,
-                        "error": status.error,
-                        "attempts": status.attempts,
-                    }
+                    target: pick_attrs(status, "state", "error", "attempts")
                     for target, status in (results or {}).items()
                 },
             }
@@ -790,18 +787,9 @@ class NodeViewSet(mixins.DestroyModelMixin, GenericViewSet):
 
         result = [
             {
-                "id": node.id,
-                "name": node.name,
-                "ip": node.ip,
-                "operating_system": node.operating_system,
-                "cloud_region_id": node.cloud_region_id,
+                **pick_attrs(node, "id", "name", "ip", "operating_system", "cloud_region_id"),
                 "configs": [
-                    {
-                        "id": cfg.id,
-                        "name": cfg.name,
-                        "collector_id": cfg.collector_id,
-                        "is_pre": cfg.is_pre,
-                    }
+                    pick_attrs(cfg, "id", "name", "collector_id", "is_pre")
                     for cfg in node.collectorconfiguration_set.all()
                 ],
             }

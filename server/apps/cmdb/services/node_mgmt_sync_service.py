@@ -43,6 +43,7 @@ from apps.cmdb.services.node_mgmt_sync_raw import (
     sanitize_node_mgmt_raw_text,
 )
 from apps.core.logger import cmdb_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.rpc.node_mgmt import NodeMgmt
 
 # 推送联动与拉同步共用身份后，默认允许拉取；紧急硬关可改回 True。
@@ -544,16 +545,10 @@ class NodeMgmtSyncService:
             "message": task.reconcile_error_message,
         }
         return {
-            "id": task.id,
-            "name": task.name,
-            "is_builtin": task.is_builtin,
-            "auto_sync_enabled": task.auto_sync_enabled,
-            "auto_collect_enabled": task.auto_collect_enabled,
-            "sync_interval_minutes": task.sync_interval_minutes,
-            "collect_interval_minutes": task.collect_interval_minutes,
-            "version": task.version,
-            "schedule_status": task.schedule_status,
-            "node_config_status": task.node_config_status,
+            **pick_attrs(
+                task, "id", "name", "is_builtin", "auto_sync_enabled", "auto_collect_enabled", "sync_interval_minutes",
+                "collect_interval_minutes", "version", "schedule_status", "node_config_status",
+            ),
             "last_reconciled_at": cls._serialize_dt(task.last_reconciled_at),
             "reconcile_error_code": task.reconcile_error_code,
             "reconcile_error_message": task.reconcile_error_message,
@@ -587,11 +582,7 @@ class NodeMgmtSyncService:
         message = cls._normalize_display_message(run.summary_json or {})
         detail = cls._normalize_display_detail(run.detail_json or {})
         return {
-            "id": run.id,
-            "task_id": run.task_id,
-            "run_type": run.run_type,
-            "status": run.status,
-            "reason_code": run.reason_code,
+            **pick_attrs(run, "id", "task_id", "run_type", "status", "reason_code"),
             "started_at": cls._serialize_dt(run.started_at),
             "submitted_at": cls._serialize_dt(run.submitted_at),
             "finished_at": cls._serialize_dt(run.finished_at),
@@ -2812,9 +2803,7 @@ class NodeMgmtSyncService:
             snapshot, created = NodeMgmtSyncRegionSnapshot.objects.select_for_update().get_or_create(
                 region_state=state,
                 defaults={
-                    "run": state.run,
-                    "cloud_region_id": state.cloud_region_id,
-                    "child_execution_id": state.child_execution_id,
+                    **pick_attrs(state, "run", "cloud_region_id", "child_execution_id"),
                     "status": status,
                 },
             )

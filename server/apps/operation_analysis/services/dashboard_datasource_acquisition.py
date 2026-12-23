@@ -17,6 +17,7 @@ from django.db import transaction
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from apps.core.logger import operation_analysis_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.module_link.dashboard_intent import user_utterance
 # 旧版 OpsPilot 仍直接读取再次确认新建的匹配规则。
 from apps.module_link.dashboard_origin import _RESTATE_CREATE_RE as _RESTATE_CREATE_RE
@@ -772,9 +773,7 @@ def _write(plan, actor, team_id) -> dict:
     if connection_row is not None:
         connections.append(
             {
-                "id": connection_row.id,
-                "name": connection_row.name,
-                "connection_type": connection_row.connection_type,
+                **pick_attrs(connection_row, "id", "name", "connection_type"),
                 "created": bool(spec and spec.get("created_now")),
                 "address": _address_text(connection_row.connection_type, _decrypt(connection_row.config or {})),
             }
@@ -955,9 +954,7 @@ def _stage_connection(source_type, intent, pending, team_id):
     config = _connection_config(source_type, intent, pending)
     if existing is not None:
         return {
-            "id": existing.id,
-            "name": existing.name,
-            "connection_type": existing.connection_type,
+            **pick_attrs(existing, "id", "name", "connection_type"),
             "config": _redact(_decrypt(existing.config or {})),
             "address_key": list(key),
         }

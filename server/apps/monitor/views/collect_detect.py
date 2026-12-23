@@ -4,6 +4,7 @@ from rest_framework import viewsets
 
 from apps.core.exceptions.base_app_exception import BaseAppException, UnauthorizedException
 from apps.core.utils.permission_utils import get_permission_rules
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.web_utils import WebUtils
 from apps.monitor.constants.permission import PermissionConstants
 from apps.monitor.models import CollectDetectTask, MonitorPlugin
@@ -80,10 +81,7 @@ class CollectDetectViewSet(viewsets.ViewSet):
             target_type="collect_detect",
             target_id=task.id,
             detail={
-                "monitor_plugin_id": task.monitor_plugin_id,
-                "monitor_object_id": task.monitor_object_id,
-                "collector": task.collector,
-                "collect_type": task.collect_type,
+                **pick_attrs(task, "monitor_plugin_id", "monitor_object_id", "collector", "collect_type"),
                 "template_type": template_type,
                 "node_id": task.node_id,
                 "organization": organization,
@@ -102,11 +100,7 @@ class CollectDetectViewSet(viewsets.ViewSet):
             return WebUtils.response_error("任务不存在或无权访问", status_code=404)
         return WebUtils.response_success(
             {
-                "id": task.id,
-                "status": task.status,
-                "phase": task.phase,
-                "result": task.result,
-                "error_message": task.error_message,
+                **pick_attrs(task, "id", "status", "phase", "result", "error_message"),
                 "started_at": task.started_at.isoformat() if task.started_at else None,
                 "finished_at": task.finished_at.isoformat() if task.finished_at else None,
             }

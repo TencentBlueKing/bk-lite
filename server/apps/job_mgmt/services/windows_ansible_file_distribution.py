@@ -13,6 +13,7 @@ from django.utils import timezone
 
 from apps.core.logger import job_logger as logger
 from apps.core.logger import safe_exception_info
+from apps.core.utils.projection import pick_attrs
 from apps.job_mgmt import config as job_config
 from apps.job_mgmt.constants import CredentialSource, ExecutionStatus
 from apps.job_mgmt.models import JobExecution, WindowsAnsibleDistributionBarrier, WindowsAnsibleFileDispatch, WindowsAnsibleInflightGate
@@ -742,22 +743,14 @@ def _claim_payload(dispatch: WindowsAnsibleFileDispatch, kind: str) -> dict:
     file_item = files[dispatch.file_index] if dispatch.file_index < len(files) else {}
     return {
         "dispatch_id": dispatch.id,
-        "execution_id": dispatch.execution_id,
-        "target_id": dispatch.target_id,
-        "version": dispatch.version,
+        **pick_attrs(dispatch, "execution_id", "target_id", "version"),
         "kind": kind,
         "task_id": dispatch.remote_task_id,
         "file_index": dispatch.file_index,
         "file_item": file_item,
-        "protected": dispatch.protected,
-        "ansible_node_id": dispatch.ansible_node_id,
-        "timeout_seconds": dispatch.timeout_seconds,
+        **pick_attrs(dispatch, "protected", "ansible_node_id", "timeout_seconds"),
         "target_path": write_path(dispatch.target_path, file_item),
-        "overwrite": dispatch.overwrite,
-        "submit_accepted": dispatch.submit_accepted,
-        "submit_attempts": dispatch.submit_attempts,
-        "query_failures": dispatch.query_failures,
-        "file_deadline_at": dispatch.file_deadline_at,
+        **pick_attrs(dispatch, "overwrite", "submit_accepted", "submit_attempts", "query_failures", "file_deadline_at"),
     }
 
 

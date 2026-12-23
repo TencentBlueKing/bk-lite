@@ -10,6 +10,7 @@ from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import node_logger as logger
 from apps.core.utils.current_team_scope import CurrentTeamDataScope, _normalize_organization_ids
 from apps.core.utils.permission_utils import get_permission_rules, permission_filter
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.safe_template import build_sandboxed_env
 from apps.node_mgmt.constants.controller import ControllerConstants
 from apps.node_mgmt.constants.node import NodeConstants
@@ -774,10 +775,7 @@ class NodeService:
         nodes = qs.filter(id__in=normalized_node_ids).distinct().prefetch_related("nodeorganization_set")
         return [
             {
-                "id": node.id,
-                "name": node.name,
-                "ip": node.ip,
-                "node_type": node.node_type,
+                **pick_attrs(node, "id", "name", "ip", "node_type"),
                 "organization_ids": [rel.organization for rel in node.nodeorganization_set.all()],
             }
             for node in nodes
@@ -794,13 +792,7 @@ class NodeService:
         nodes = Node.objects.filter(id__in=authorized_ids).prefetch_related("nodeorganization_set")
         return [
             {
-                "id": node.id,
-                "name": node.name,
-                "ip": node.ip,
-                "node_type": node.node_type,
-                "operating_system": node.operating_system,
-                "cpu_architecture": node.cpu_architecture,
-                "cloud_region_id": node.cloud_region_id,
+                **pick_attrs(node, "id", "name", "ip", "node_type", "operating_system", "cpu_architecture", "cloud_region_id"),
                 "organization_ids": [rel.organization for rel in node.nodeorganization_set.all()],
                 "active": node.updated_at >= active_after,
             }
@@ -836,10 +828,7 @@ class NodeService:
         )
         return [
             {
-                "id": node.id,
-                "name": node.name,
-                "ip": node.ip,
-                "cloud_region_id": node.cloud_region_id,
+                **pick_attrs(node, "id", "name", "ip", "cloud_region_id"),
                 "cloud_region_name": getattr(node.cloud_region, "name", ""),
                 "node_type": node.node_type,
                 "operating_system": node.operating_system,

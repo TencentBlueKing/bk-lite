@@ -18,6 +18,7 @@ from django.db import transaction
 
 from apps.core.exceptions.base_app_exception import ValidationAppException
 from apps.core.logger import node_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.node_mgmt.constants.package import PackageConstants
 from apps.node_mgmt.models.node_version import NodeComponentVersion
 from apps.node_mgmt.models.package import PackageVersion
@@ -341,12 +342,7 @@ class CollectorReleaseService:
             if not item:
                 continue
             templates.append(
-                {
-                    "type": item.type,
-                    "config_type": item.config_type,
-                    "file_type": item.file_type,
-                    "content": item.content,
-                }
+                pick_attrs(item, "type", "config_type", "file_type", "content")
             )
         incoming = _require_plugin_service().content_sha256(parsed.metrics, parsed.ui, templates)
         current = fingerprint.get("pack_content_sha256") or ""
@@ -366,19 +362,14 @@ class CollectorReleaseService:
     @staticmethod
     def _pack_summary(parsed: ParsedPack) -> dict:
         return {
-            "collector": parsed.collector,
-            "collect_type": parsed.collect_type,
-            "version": parsed.version,
-            "execute_parameters": parsed.execute_parameters,
+            **pick_attrs(parsed, "collector", "collect_type", "version", "execute_parameters"),
             "hashes": {
                 "metrics": parsed.metrics_sha256,
                 "ui": parsed.ui_sha256,
             },
             "artifacts": [
                 {
-                    "os": item.os,
-                    "arch": item.arch,
-                    "file": item.file,
+                    **pick_attrs(item, "os", "arch", "file"),
                     "sha256": item.computed_sha256,
                     "size": item.size,
                 }
@@ -428,9 +419,7 @@ class CollectorReleaseService:
                     "metrics": parsed.metrics,
                     "ui": parsed.ui,
                     "templates": templates,
-                    "collector": parsed.collector,
-                    "collect_type": parsed.collect_type,
-                    "version": parsed.version,
+                    **pick_attrs(parsed, "collector", "collect_type", "version"),
                 }
             )
         except Exception as exc:

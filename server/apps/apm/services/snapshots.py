@@ -11,6 +11,7 @@ from apps.apm.services.contracts import PolicyQueryResult
 from apps.apm.services.policy_conditions import condition_value_map, effective_conditions
 from apps.apm.services.policy_metrics import RED_FIELDS, metric_unit, resolve_result_unit
 from apps.core.logger import apm_logger as logger
+from apps.core.utils.projection import pick_attrs
 
 SNAPSHOT_RETENTION_DAYS = 90
 MAX_SNAPSHOT_POINTS = 240
@@ -55,21 +56,12 @@ class ApmEventSnapshotStore:
             "organizations": list(event.organizations),
             "policy_snapshot": {
                 "id": str(policy.id),
-                "name": policy.name,
-                "alert_name": policy.alert_name,
-                "metric_type": policy.metric_type,
-                "evaluation_interval": policy.evaluation_interval,
-                "metric_window": policy.metric_window,
+                **pick_attrs(policy, "name", "alert_name", "metric_type", "evaluation_interval", "metric_window"),
                 "thresholds": list(policy.thresholds),
-                "trigger_after": policy.trigger_after,
-                "recover_after": policy.recover_after,
-                "compare_mode": policy.compare_mode,
-                "compare_offset_amount": policy.compare_offset_amount,
-                "compare_value_kind": policy.compare_value_kind,
-                "min_request_count": policy.min_request_count,
-                "slow_threshold_ms": policy.slow_threshold_ms,
-                "apdex_threshold_ms": policy.apdex_threshold_ms,
-                "trigger_window": policy.trigger_window,
+                **pick_attrs(
+                    policy, "trigger_after", "recover_after", "compare_mode", "compare_offset_amount", "compare_value_kind",
+                    "min_request_count", "slow_threshold_ms", "apdex_threshold_ms", "trigger_window",
+                ),
                 "recovery_threshold": dict(policy.recovery_threshold or {}),
                 "conditions": effective_conditions(policy),
                 "scope_mode": getattr(policy, "scope_mode", None) or "service",
@@ -285,13 +277,10 @@ class ApmEventSnapshotStore:
         return {
             "id": snapshot.id,
             "event_id": snapshot.source_event_id,
-            "schema_version": snapshot.schema_version,
-            "action": snapshot.action,
-            "occurred_at": snapshot.occurred_at,
-            "policy_snapshot": snapshot.policy_snapshot,
-            "object_snapshot": snapshot.object_snapshot,
-            "evaluation_snapshot": snapshot.evaluation_snapshot,
-            "trace_context": snapshot.trace_context,
+            **pick_attrs(
+                snapshot, "schema_version", "action", "occurred_at", "policy_snapshot", "object_snapshot", "evaluation_snapshot",
+                "trace_context",
+            ),
             "payload_status": payload_status,
             "payload_error_code": payload_error_code,
             "payload": payload,

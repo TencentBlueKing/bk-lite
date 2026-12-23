@@ -9,6 +9,7 @@ from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from apps.core.logger import opspilot_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.opspilot.models import (
     BuildRecord,
     CheckItem,
@@ -43,10 +44,7 @@ def _material_evidence_page_ids(material_id):
 
 def _page_impact_payload(page, reason):
     return {
-        "id": page.id,
-        "title": page.title,
-        "page_type": page.page_type,
-        "status": page.status,
+        **pick_attrs(page, "id", "title", "page_type", "status"),
         "reason": reason,
     }
 
@@ -55,9 +53,7 @@ def _version_impact_payload(version):
     if not version:
         return None
     return {
-        "id": version.id,
-        "content_hash": version.content_hash,
-        "content_locator": version.content_locator,
+        **pick_attrs(version, "id", "content_hash", "content_locator"),
         "created_at": version.created_at.isoformat() if version.created_at else None,
     }
 

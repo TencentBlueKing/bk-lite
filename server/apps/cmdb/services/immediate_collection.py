@@ -13,6 +13,7 @@ from apps.cmdb.models.collect_access_check import CollectAccessCheck
 from apps.cmdb.models.immediate_collection_run import ImmediateCollectionRun
 from apps.cmdb.tasks.celery_tasks import sync_collect_task
 from apps.core.logger import cmdb_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.web_utils import WebUtils
 from apps.rpc.node_mgmt import NodeMgmt
 
@@ -586,14 +587,10 @@ def _node_id(task) -> str:
 def _payload(run):
     return {
         "id": f"run-{run.id}",
-        "stage": run.stage,
-        "round_key": run.round_key,
-        "operator": run.operator,
+        **pick_attrs(run, "stage", "round_key", "operator"),
         "started_at": run.started_at.isoformat() if run.started_at else "",
         "finished_at": run.finished_at.isoformat() if run.finished_at else "",
-        "error_stage": run.error_stage,
-        "error_code": run.error_code,
-        "logs": run.logs,
+        **pick_attrs(run, "error_stage", "error_code", "logs"),
     }
 
 

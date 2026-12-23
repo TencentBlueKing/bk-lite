@@ -19,6 +19,7 @@ from apps.core.utils.current_team_scope import (
 from apps.core.utils.loader import LanguageLoader
 from apps.core.utils.module_scope import effective_module_privilege
 from apps.core.utils.permission_utils import get_instance_permission_map, get_instance_permissions, get_permission_rules, get_permissions_rules
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.web_utils import WebUtils
 from apps.log.constants.collect_type import DISPLAY_CATEGORY_ORDER
 from apps.log.constants.language import LanguageConstants
@@ -700,13 +701,7 @@ class CollectInstanceViewSet(ViewSet):
         LogCollectorNodeExit.reassign(
             instances[0].id,
             request.data.get("node_id"),
-            {
-                "username": scope.username,
-                "domain": scope.domain,
-                "current_team": scope.current_team,
-                "include_children": scope.include_children,
-                "is_superuser": scope.is_superuser,
-            },
+            pick_attrs(scope, "username", "domain", "current_team", "include_children", "is_superuser"),
         )
         log_log(
             request,

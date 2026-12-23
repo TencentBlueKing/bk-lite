@@ -8,6 +8,7 @@ from apps.cmdb.models.collect_model import CollectModels
 from apps.cmdb.models.collect_reconcile import CollectReconcile, CollectReconcileOrder
 from apps.core.exceptions.base_app_exception import ValidationAppException
 from apps.core.models.maintainer_info import maintainer_kwargs
+from apps.core.utils.projection import pick_attrs
 
 SUPPORTED_TASK_TYPES = {
     CollectPluginTypes.HOST,
@@ -374,10 +375,7 @@ def _summary(request, reconcile, visible_ids, include_fields=False):
             }
         )
     payload = {
-        "id": reconcile.id,
-        "name": reconcile.name,
-        "model_id": reconcile.model_id,
-        "version": reconcile.version,
+        **pick_attrs(reconcile, "id", "name", "model_id", "version"),
         "effective": reconcile.is_effective(),
         "members": members,
         "can_edit_all_members": {row.task_id for row in orders if row.scope == MEMBER_SCOPE} <= visible_ids,
@@ -409,11 +407,7 @@ def candidate_tasks(request, model_id):
         plugin_pk = params.get("custom_plugin_pk")
         rows.append(
             {
-                "id": task.id,
-                "name": task.name,
-                "task_type": task.task_type,
-                "driver_type": task.driver_type,
-                "model_id": task.model_id,
+                **pick_attrs(task, "id", "name", "task_type", "driver_type", "model_id"),
                 "plugin_key": task_plugin_key(task),
                 "plugin_name": plugin_names.get(plugin_pk, ""),
                 "custom_plugin_pk": plugin_pk or None,

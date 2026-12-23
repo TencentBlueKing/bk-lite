@@ -10,6 +10,7 @@ from django.db import transaction
 from django.db.models import Max
 
 from apps.core.logger import opspilot_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.opspilot.models import WikiDirectory, WikiKnowledgeBase
 from apps.opspilot.services.wiki.generation_service import GenerationServiceError
 from apps.opspilot.services.wiki.purpose_schema_service import (
@@ -190,10 +191,7 @@ def _activate_frozen_revision(knowledge_base, actor):
         node = {
             "kind": "existing",
             "id": directory.pk,
-            "key": directory.key,
-            "origin": directory.origin,
-            "status": directory.status,
-            "name": directory.name,
+            **pick_attrs(directory, "key", "origin", "status", "name"),
             "description": spec["description"] if spec else (previous or {}).get("description", directory.description or ""),
             "order": (previous or {}).get("order", directory.sort_order),
             "rules": _frozen_rules(spec) if spec else _sanitize_existing_rules((previous or {}).get("rules"), page_types),

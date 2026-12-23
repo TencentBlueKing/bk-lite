@@ -12,6 +12,7 @@ from apps.core.operation_log import success_logger_for
 from apps.core.utils.loader import LanguageLoader
 from apps.core.utils.permission_cache import clear_users_permission_cache
 from apps.core.utils.platform_scope import has_unrestricted_org_scope
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.viewset_utils import LanguageViewSet
 from apps.rpc.cmdb import CMDB
 from apps.system_mgmt.models import Group, User, UserSyncSource
@@ -201,10 +202,7 @@ class GroupViewSet(LanguageViewSet, ViewSetUtils):
             {
                 "result": True,
                 "data": {
-                    "id": group.id,
-                    "name": group.name,
-                    "parent_id": group.parent_id,
-                    "is_virtual": group.is_virtual,
+                    **pick_attrs(group, "id", "name", "parent_id", "is_virtual"),
                     "subGroupCount": 0,
                     "subGroups": [],
                 },
@@ -373,9 +371,7 @@ class GroupViewSet(LanguageViewSet, ViewSetUtils):
                 "result": True,
                 "data": {
                     "items": [asdict(item) for item in listed.items],
-                    "count": listed.count,
-                    "page": listed.page,
-                    "page_size": listed.page_size,
+                    **pick_attrs(listed, "count", "page", "page_size"),
                 },
             }
         )

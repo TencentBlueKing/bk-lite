@@ -8,6 +8,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
 from apps.core.logger import opspilot_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.opspilot.metis.llm.tools.kubernetes.instance_scope import prepare_point_instance
 from apps.opspilot.metis.llm.tools.kubernetes.utils import format_bytes, parse_resource_quantity, prepare_context
 
@@ -121,10 +122,7 @@ def diagnose_node_issues(node_name, config: RunnableConfig = None, instance_name
         if node.status.conditions:
             for condition in node.status.conditions:
                 condition_info = {
-                    "type": condition.type,
-                    "status": condition.status,
-                    "reason": condition.reason,
-                    "message": condition.message,
+                    **pick_attrs(condition, "type", "status", "reason", "message"),
                     "last_transition": condition.last_transition_time.isoformat() if condition.last_transition_time else None,
                 }
                 result["conditions"].append(condition_info)
@@ -169,9 +167,7 @@ def diagnose_node_issues(node_name, config: RunnableConfig = None, instance_name
         if node.spec.taints:
             for taint in node.spec.taints:
                 taint_info = {
-                    "key": taint.key,
-                    "value": taint.value,
-                    "effect": taint.effect,
+                    **pick_attrs(taint, "key", "value", "effect"),
                     "description": f"{taint.key}={taint.value}:{taint.effect}",
                 }
                 result["taints"].append(taint_info)
@@ -297,9 +293,7 @@ def diagnose_node_issues(node_name, config: RunnableConfig = None, instance_name
                 "os_image": node_info.os_image,
                 "kernel_version": node_info.kernel_version,
                 "container_runtime": node_info.container_runtime_version,
-                "kubelet_version": node_info.kubelet_version,
-                "kube_proxy_version": node_info.kube_proxy_version,
-                "architecture": node_info.architecture,
+                **pick_attrs(node_info, "kubelet_version", "kube_proxy_version", "architecture"),
             }
 
         # 获取节点角色

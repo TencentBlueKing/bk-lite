@@ -11,6 +11,7 @@ from django.db.models import Q
 from apps.core.logger import node_logger as logger
 from apps.core.module_push_contract import EVENT_LIFECYCLE, build_ingest_payload, ingest_auth_kwargs
 from apps.core.utils.current_team_scope import build_request_push_actor_scope
+from apps.core.utils.projection import pick_attrs
 from apps.node_mgmt.constants.installer import InstallerConstants
 from apps.node_mgmt.models.installer import ControllerBulkAttempt, ControllerTaskNode
 from apps.node_mgmt.models.sidecar import Node, NodeOrganization
@@ -294,11 +295,7 @@ class ModulePushService:
                 logger.warning("[ModulePush] unknown target=%s node_id=%s", target, node_id)
                 status = PushTargetStatus(state="skipped", error=f"unknown target: {target}", attempts=0)
 
-            push_status[target] = {
-                "state": status.state,
-                "error": status.error,
-                "attempts": status.attempts,
-            }
+            push_status[target] = pick_attrs(status, "state", "error", "attempts")
             results[target] = status
 
         node.push_status = push_status
@@ -370,9 +367,7 @@ class ModulePushService:
         org_ids = list(NodeOrganization.objects.filter(node=node).values_list("organization", flat=True))
         cloud_region = node.cloud_region
         raw: dict[str, Any] = {
-            "ip": node.ip,
-            "name": node.name,
-            "operating_system": node.operating_system,
+            **pick_attrs(node, "ip", "name", "operating_system"),
             "cloud_region_id": cloud_region.id if cloud_region else None,
             "cloud_region_name": cloud_region.name if cloud_region else "",
             "organization_ids": org_ids,

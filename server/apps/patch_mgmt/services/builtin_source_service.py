@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from django.db import transaction
 
+from apps.core.utils.projection import pick_attrs
 from apps.patch_mgmt.constants import PatchSourceType
 from apps.patch_mgmt.models import PatchSource
 from apps.patch_mgmt.utils.architecture import X86_64
@@ -21,12 +22,7 @@ class BuiltinPatchSourceDefinition:
 
     def as_defaults(self) -> dict:
         return {
-            "name": self.name,
-            "source_type": self.source_type,
-            "url": self.url,
-            "distro_name": self.distro_name,
-            "os_version": self.os_version,
-            "arch": self.arch,
+            **pick_attrs(self, "name", "source_type", "url", "distro_name", "os_version", "arch"),
             "is_builtin": True,
             "is_enabled": True,
             "team": [],

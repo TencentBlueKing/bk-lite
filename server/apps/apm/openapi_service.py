@@ -14,6 +14,7 @@ from apps.apm.models import ApmApplication, ApmService, ApmServiceInstance
 from apps.apm.services.contracts import ServiceMetricQuery, TraceSearchQuery
 from apps.apm.services.query import MAX_METRIC_WINDOW, DjangoTelemetryQueryService
 from apps.apm.services.trace_access import TraceAccessResolver, collect_visible_page
+from apps.core.utils.projection import pick_attrs
 
 TRACE_WINDOW = timedelta(hours=1)
 _access = TraceAccessResolver()
@@ -86,9 +87,7 @@ def list_instances(*, team, page, page_size, keyword, application_id=""):
 def _application_item(obj):
     return {
         "id": str(obj.id),
-        "application_id": obj.application_id,
-        "name": obj.name,
-        "description": obj.description,
+        **pick_attrs(obj, "application_id", "name", "description"),
     }
 
 
@@ -142,19 +141,11 @@ def query_service_metrics(*, team, service_id, start, end, environment=""):
         "environment": environment or "",
         "start": start.isoformat(),
         "end": end.isoformat(),
-        "request_rate": red.request_rate,
-        "error_rate": red.error_rate,
-        "p95_ms": red.p95_ms,
-        "p99_ms": red.p99_ms,
-        "request_count": red.request_count,
-        "error_count": red.error_count,
+        **pick_attrs(red, "request_rate", "error_rate", "p95_ms", "p99_ms", "request_count", "error_count"),
         "timeseries": [
             {
                 "timestamp": point.timestamp.isoformat(),
-                "request_rate": point.request_rate,
-                "error_rate": point.error_rate,
-                "p95_ms": point.p95_ms,
-                "p99_ms": point.p99_ms,
+                **pick_attrs(point, "request_rate", "error_rate", "p95_ms", "p99_ms"),
             }
             for point in red.timeseries
         ],
@@ -222,9 +213,7 @@ def get_trace(*, team, trace_id):
     if visible is None:
         return {"result": False, "message": "调用不存在"}
     return {
-        "trace_id": visible.trace_id,
-        "service_name": visible.service_name,
-        "truncated": visible.truncated,
+        **pick_attrs(visible, "trace_id", "service_name", "truncated"),
         "spans": [_span_item(span) for span in visible.spans],
     }
 
@@ -253,25 +242,15 @@ def _trace_item(item):
     return {
         "trace_id": item.trace_id,
         "started_at": item.started_at.isoformat(),
-        "duration_ms": item.duration_ms,
-        "service_name": item.service_name,
-        "environment": item.environment,
-        "status": item.status,
-        "root_span_name": item.root_span_name,
-        "span_count": item.span_count,
+        **pick_attrs(item, "duration_ms", "service_name", "environment", "status", "root_span_name", "span_count"),
     }
 
 
 def _span_item(span):
     return {
-        "span_id": span.span_id,
-        "parent_span_id": span.parent_span_id,
-        "name": span.name,
+        **pick_attrs(span, "span_id", "parent_span_id", "name"),
         "started_at": span.started_at.isoformat(),
-        "duration_ms": span.duration_ms,
-        "status": span.status,
-        "kind": span.kind,
-        "service_name": span.service_name,
+        **pick_attrs(span, "duration_ms", "status", "kind", "service_name"),
         "attributes": dict(span.attributes),
     }
 
@@ -307,9 +286,7 @@ def create_application(*, team, user_info, application_id, name, description="")
     )
     return {
         "id": str(application.id),
-        "application_id": application.application_id,
-        "name": application.name,
-        "description": application.description,
+        **pick_attrs(application, "application_id", "name", "description"),
     }
 
 

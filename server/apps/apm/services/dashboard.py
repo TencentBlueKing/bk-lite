@@ -15,6 +15,7 @@ from apps.apm.services.reliability import DjangoApmReliabilityService
 from apps.apm.services.status import catalog_status
 from apps.apm.services.trace_retention import TRACE_RETENTION_INVALID, TRACE_RETENTION_TOO_SHORT, TRACE_SLO_CAPACITY_EXCEEDED
 from apps.core.logger import apm_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.viewset_utils import build_json_membership_query
 
 WINDOW_DELTAS: dict[str, timedelta] = {
@@ -700,12 +701,7 @@ class ApmDashboardService:
                     "id": str(event.id),
                     "service_id": str(event.service_id),
                     "service_name": event.service.name,
-                    "environment": event.environment,
-                    "version": event.version,
-                    "deployed_at": event.deployed_at,
-                    "deployed_by": event.deployed_by,
-                    "status": event.status,
-                    "source": event.source,
+                    **pick_attrs(event, "environment", "version", "deployed_at", "deployed_by", "status", "source"),
                 }
                 for event in events
             ]

@@ -10,6 +10,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
 from apps.core.logger import opspilot_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.opspilot.metis.llm.tools.kubernetes.instance_scope import prepare_point_instance, run_scan_tool
 from apps.opspilot.metis.llm.tools.kubernetes.utils import coerce_bool, coerce_int, list_resource_items, prepare_context
 
@@ -227,10 +228,7 @@ def _list_kubernetes_pods_on_instance(namespace, config: RunnableConfig = None):
                 for container in pod.status.container_statuses:
                     containers.append(
                         {
-                            "name": container.name,
-                            "ready": container.ready,
-                            "restart_count": container.restart_count,
-                            "image": container.image,
+                            **pick_attrs(container, "name", "ready", "restart_count", "image"),
                             "state": str(container.state),
                         }
                     )
@@ -473,9 +471,7 @@ def _list_kubernetes_events_on_instance(namespace, config: RunnableConfig = None
         for event in events:
             result.append(
                 {
-                    "type": event.type,
-                    "reason": event.reason,
-                    "message": event.message,
+                    **pick_attrs(event, "type", "reason", "message"),
                     "object": f"{event.involved_object.kind}/{event.involved_object.name}",
                     "namespace": getattr(event, "namespace", "") or getattr(event.metadata, "namespace", ""),
                     "count": event.count,

@@ -20,6 +20,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.core.logger import opspilot_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.opspilot.models import BuildRecord, CheckItem, KnowledgePage, PageVersion, WikiGeneration, WikiImportPreflight, WikiKnowledgeBase
 from apps.opspilot.services.wiki.build_generation_service import (
     begin_build_generation,
@@ -1101,10 +1102,7 @@ def _import_one_document(
     count_key = "created" if staged.action == "create" else "updated"
     counts[count_key] += 1
     action = {
-        "page_id": staged.page_id,
-        "page_version_id": staged.page_version_id,
-        "title": staged.title,
-        "action": staged.action,
+        **pick_attrs(staged, "page_id", "page_version_id", "title", "action"),
         "archive_path": document["archive_path"],
         "directory_id": staged.directory_id,
     }

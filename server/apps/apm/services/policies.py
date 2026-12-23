@@ -42,6 +42,7 @@ from apps.apm.services.policy_conditions import ConditionView, evaluate_policy_c
 from apps.apm.services.policy_metrics import RED_FIELDS, resolve_result_unit
 from apps.apm.services.snapshots import ApmEventSnapshotStore
 from apps.core.logger import apm_logger as logger
+from apps.core.utils.projection import pick_attrs
 
 MAX_POLICY_TARGETS = 100
 MAX_DEPENDENCY_TARGETS = 40
@@ -2172,9 +2173,7 @@ class DjangoApmPolicyService:
                     policy=policy,
                     target_key=target_key,
                     defaults={
-                        "endpoint": target.endpoint,
-                        "version": target.version,
-                        "instance_id": target.instance_id,
+                        **pick_attrs(target, "endpoint", "version", "instance_id"),
                         "dependency": dependency_record(target.dependency),
                         "service": target.service,
                     },
@@ -2218,9 +2217,7 @@ class DjangoApmPolicyService:
             policy=policy,
             target_key=target_key,
             defaults={
-                "endpoint": target.endpoint,
-                "version": target.version,
-                "instance_id": target.instance_id,
+                **pick_attrs(target, "endpoint", "version", "instance_id"),
                 "dependency": dependency_record(target.dependency),
                 "service": target.service,
             },
@@ -2255,9 +2252,7 @@ class DjangoApmPolicyService:
                 policy=locked_policy,
                 target_key=target_key,
                 defaults={
-                    "endpoint": target.endpoint,
-                    "version": target.version,
-                    "instance_id": target.instance_id,
+                    **pick_attrs(target, "endpoint", "version", "instance_id"),
                     "dependency": dependency_record(target.dependency),
                     "service": target.service,
                 },
@@ -2570,10 +2565,7 @@ class DjangoApmPolicyService:
                 event_key=f"{event_id}:channel:{target.channel_id}",
                 defaults={
                     "event": event,
-                    "channel_id": target.channel_id,
-                    "channel_name": target.channel_name,
-                    "channel_type": target.channel_type,
-                    "delivery_mode": target.delivery_mode,
+                    **pick_attrs(target, "channel_id", "channel_name", "channel_type", "delivery_mode"),
                     "receivers": recipients,
                     "recipients": recipients,
                     "title": title,

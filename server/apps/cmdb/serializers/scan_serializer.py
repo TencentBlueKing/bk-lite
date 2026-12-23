@@ -30,6 +30,7 @@ from apps.cmdb.services.collect_credential_contract import API_SECRET_MASK
 from apps.cmdb.services.collect_credential_pool_service import CollectCredentialPoolService
 from apps.cmdb.services.encrypt_collect_password import get_collect_model_passwords
 from apps.cmdb.services.scan_identity import unmatch_reason_for_hit
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.serializers import AuthSerializer, UsernameSerializer
 
 
@@ -96,12 +97,7 @@ class ScanTaskListSerializer(AuthSerializer):
         from apps.cmdb.services.scan_trigger_service import recover_due_scan_execution
 
         execution = recover_due_scan_execution(execution)
-        return {
-            "id": execution.id,
-            "status": execution.status,
-            "target_count": execution.target_count,
-            "received_count": execution.received_count,
-        }
+        return pick_attrs(execution, "id", "status", "target_count", "received_count")
 
     def to_representation(self, instance):
         representation = super().to_representation(instance)

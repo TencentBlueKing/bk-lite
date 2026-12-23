@@ -1,6 +1,7 @@
 # -- coding: utf-8 --
 from celery import shared_task
 
+from apps.core.utils.projection import pick_attrs
 from apps.operation_analysis.models.subscription_models import (
     DashboardReportExecution,
 )
@@ -65,13 +66,7 @@ def render_dashboard_report_task(execution_id: int) -> dict:
 def scan_due_dashboard_report_subscriptions_task() -> dict:
     """扫描到期订阅并创建 scheduled Execution；不执行 Render/Delivery。"""
     stats = DueSubscriptionScanner.scan()
-    return {
-        "scanned": stats.scanned,
-        "created": stats.created,
-        "skipped_in_flight": stats.skipped_in_flight,
-        "already_exists": stats.already_exists,
-        "skipped_other": stats.skipped_other,
-    }
+    return pick_attrs(stats, "scanned", "created", "skipped_in_flight", "already_exists", "skipped_other")
 
 
 @shared_task(
@@ -81,13 +76,7 @@ def scan_due_dashboard_report_subscriptions_task() -> dict:
 def converge_timed_out_dashboard_report_executions_task() -> dict:
     """收敛超时/orphan running Execution；不重 claim、不重发。"""
     stats = ExecutionTimeoutChecker.sweep()
-    return {
-        "scanned": stats.scanned,
-        "failed": stats.failed,
-        "succeeded": stats.succeeded,
-        "unknown": stats.unknown,
-        "skipped": stats.skipped,
-    }
+    return pick_attrs(stats, "scanned", "failed", "succeeded", "unknown", "skipped")
 
 
 @shared_task(
@@ -97,12 +86,7 @@ def converge_timed_out_dashboard_report_executions_task() -> dict:
 def cleanup_expired_dashboard_report_pdf_artifacts_task() -> dict:
     """清理已过期且所属 Execution 已终态的 PDF artifact（A7）。"""
     stats = PdfArtifactCleanupService.cleanup()
-    return {
-        "scanned": stats.scanned,
-        "deleted": stats.deleted,
-        "file_missing": stats.file_missing,
-        "errors": stats.errors,
-    }
+    return pick_attrs(stats, "scanned", "deleted", "file_missing", "errors")
 
 
 @shared_task(
@@ -112,12 +96,7 @@ def cleanup_expired_dashboard_report_pdf_artifacts_task() -> dict:
 def cleanup_expired_dashboard_report_executions_task() -> dict:
     """分批清理超过保留期的终态 Execution 及级联 Snapshot（A8）。"""
     stats = ExecutionRetentionCleanupService.cleanup()
-    return {
-        "scanned": stats.scanned,
-        "deleted": stats.deleted,
-        "errors": stats.errors,
-        "retention_days": stats.retention_days,
-    }
+    return pick_attrs(stats, "scanned", "deleted", "errors", "retention_days")
 
 
 @shared_task(

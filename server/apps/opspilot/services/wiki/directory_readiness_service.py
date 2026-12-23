@@ -17,6 +17,7 @@ from typing import Any, Iterable, Mapping
 
 from django.utils import timezone
 
+from apps.core.utils.projection import pick_attrs
 from apps.opspilot.models import (
     BuildRecord,
     KnowledgePage,
@@ -88,10 +89,7 @@ class ReadinessIssue:
             "blocking": self.blocking,
             "code": self.code,
             "details": dict(self.details),
-            "entity_id": self.entity_id,
-            "entity_type": self.entity_type,
-            "message": self.message,
-            "severity": self.severity,
+            **pick_attrs(self, "entity_id", "entity_type", "message", "severity"),
         }
 
 
@@ -122,10 +120,7 @@ class KnowledgeBaseReadinessResult:
         return {
             "directory_enabled": self.directory_enabled,
             "issues": [issue.to_dict() for issue in self.issues],
-            "knowledge_base_id": self.knowledge_base_id,
-            "knowledge_base_name": self.knowledge_base_name,
-            "mode": self.mode,
-            "ready": self.ready,
+            **pick_attrs(self, "knowledge_base_id", "knowledge_base_name", "mode", "ready"),
             "scanned": dict(self.scanned),
             "summary": {
                 "blocking_issue_count": self.blocking_issue_count,
@@ -163,9 +158,7 @@ class ReadinessAuditReport:
             "generated_at": self.generated_at,
             "knowledge_bases": [result.to_dict() for result in self.knowledge_bases],
             "missing_knowledge_base_ids": list(self.missing_knowledge_base_ids),
-            "mode": self.mode,
-            "ready": self.ready,
-            "schema": self.schema,
+            **pick_attrs(self, "mode", "ready", "schema"),
             "summary": {
                 "blocked_knowledge_base_count": len(self.knowledge_bases) - ready_count,
                 "blocking_issue_count": self.blocking_issue_count,

@@ -9,6 +9,7 @@ from apps.core.models.maintainer_info import maintainer_kwargs
 from apps.core.utils.current_team_scope import _normalize_organization_ids, scope_permission_queryset
 from apps.core.utils.database import bulk_create_with_primary_keys
 from apps.core.utils.permission_utils import get_permission_rules
+from apps.core.utils.projection import pick_attrs
 from apps.monitor.constants.database import DatabaseConstants
 from apps.monitor.constants.permission import PermissionConstants
 from apps.monitor.models import (
@@ -459,10 +460,7 @@ class InstanceConfigService:
             configs.append(
                 {
                     "config_id": config_obj.id,
-                    "collector": config_obj.collector,
-                    "collect_type": config_obj.collect_type,
-                    "config_type": config_obj.config_type,
-                    "monitor_plugin_id": config_obj.monitor_plugin_id,
+                    **pick_attrs(config_obj, "collector", "collect_type", "config_type", "monitor_plugin_id"),
                     "instance_id": collect_instance_id,
                     "is_child": config_obj.is_child,
                 }

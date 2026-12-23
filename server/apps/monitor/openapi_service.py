@@ -8,6 +8,7 @@ from django.utils import timezone
 
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.utils.k8s_daemonset_tolerations import TOLERATIONS_UNSET
+from apps.core.utils.projection import pick_attrs
 from apps.monitor.filters.monitor_policy import exclude_policy_group_rules
 from apps.monitor.models import (
     Metric,
@@ -92,38 +93,18 @@ def list_policies(*, team, page, page_size, keyword, monitor_object_id=None):
 
 def _object_item(obj):
     return {
-        "id": obj.id,
-        "name": obj.name,
-        "display_name": obj.display_name,
+        **pick_attrs(obj, "id", "name", "display_name"),
         "type": obj.type_id,
-        "level": obj.level,
-        "parent_id": obj.parent_id,
-        "description": obj.description,
+        **pick_attrs(obj, "level", "parent_id", "description"),
     }
 
 
 def _instance_item(obj):
-    return {
-        "id": obj.id,
-        "name": obj.name,
-        "monitor_object_id": obj.monitor_object_id,
-        "ip": obj.ip,
-        "is_active": obj.is_active,
-        "node_id": obj.node_id,
-        "cmdb_id": obj.cmdb_id,
-        "cloud_region_id": obj.cloud_region_id,
-    }
+    return pick_attrs(obj, "id", "name", "monitor_object_id", "ip", "is_active", "node_id", "cmdb_id", "cloud_region_id")
 
 
 def _policy_item(obj):
-    return {
-        "id": obj.id,
-        "name": obj.name,
-        "monitor_object_id": obj.monitor_object_id,
-        "alert_name": obj.alert_name,
-        "enable": obj.enable,
-        "collect_type": obj.collect_type,
-    }
+    return pick_attrs(obj, "id", "name", "monitor_object_id", "alert_name", "enable", "collect_type")
 
 
 def list_metrics(*, team, page, page_size, keyword, monitor_object_id):
@@ -332,10 +313,7 @@ def _metric_item(obj):
         if raw not in (None, ""):
             names.append(str(raw))
     return {
-        "id": obj.id,
-        "name": obj.name,
-        "display_name": obj.display_name,
-        "unit": obj.unit,
+        **pick_attrs(obj, "id", "name", "display_name", "unit"),
         "dimensions": names,
         "description": obj.description or "",
     }
@@ -421,10 +399,7 @@ def get_plugin_form(*, team, plugin_id):
     form = template.content if template is not None and isinstance(template.content, dict) else {}
     return {
         "plugin_id": plugin.id,
-        "name": plugin.name,
-        "display_name": plugin.display_name,
-        "collect_type": plugin.collect_type,
-        "collector": plugin.collector,
+        **pick_attrs(plugin, "name", "display_name", "collect_type", "collector"),
         "form": form,
     }
 
@@ -652,11 +627,7 @@ def _cluster_instance(instance_id, ids):
 
 def _plugin_item(plugin):
     return {
-        "id": plugin.id,
-        "name": plugin.name,
-        "display_name": plugin.display_name,
-        "collect_type": plugin.collect_type,
-        "collector": plugin.collector,
+        **pick_attrs(plugin, "id", "name", "display_name", "collect_type", "collector"),
         "description": plugin.description or "",
     }
 
@@ -669,9 +640,7 @@ def _policy_group_item(group, default_ids, plugin_id):
         if plugin_id is not None and matches:
             applicable += 1
         item = {
-            "id": rule.id,
-            "name": rule.name,
-            "plugin_id": rule.plugin_id,
+            **pick_attrs(rule, "id", "name", "plugin_id"),
             "plugin_name": rule.plugin.name if rule.plugin_id else "",
             "threshold": rule.policy.threshold if rule.policy_id else None,
         }

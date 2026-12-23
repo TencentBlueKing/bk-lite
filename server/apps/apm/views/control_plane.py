@@ -92,6 +92,7 @@ from apps.core.decorators.api_permission import HasPermission
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import apm_logger as logger
 from apps.core.operation_log import OperationAction
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.user_group import normalize_user_group_ids
 from apps.rpc.node_mgmt import NodeMgmt
 
@@ -107,32 +108,13 @@ def _service_red_payload(service_id: str, environment: str, started_at, ended_at
         "started_at": started_at,
         "ended_at": ended_at,
         "data_state": str(MetricDataState.NO_DATA if red.request_rate is None else MetricDataState.AVAILABLE),
-        "request_rate": red.request_rate,
-        "error_rate": red.error_rate,
-        "p95_ms": red.p95_ms,
-        "p99_ms": red.p99_ms,
-        "request_count": red.request_count,
-        "error_count": red.error_count,
-        "max_ms": red.max_ms,
+        **pick_attrs(red, "request_rate", "error_rate", "p95_ms", "p99_ms", "request_count", "error_count", "max_ms"),
         "timeseries": [
-            {
-                "timestamp": point.timestamp,
-                "request_rate": point.request_rate,
-                "error_rate": point.error_rate,
-                "p95_ms": point.p95_ms,
-                "p99_ms": point.p99_ms,
-                "max_ms": point.max_ms,
-            }
+            pick_attrs(point, "timestamp", "request_rate", "error_rate", "p95_ms", "p99_ms", "max_ms")
             for point in red.timeseries
         ],
         "top_endpoints": [
-            {
-                "endpoint": endpoint.endpoint,
-                "request_rate": endpoint.request_rate,
-                "error_rate": endpoint.error_rate,
-                "p95_ms": endpoint.p95_ms,
-                "p99_ms": endpoint.p99_ms,
-            }
+            pick_attrs(endpoint, "endpoint", "request_rate", "error_rate", "p95_ms", "p99_ms")
             for endpoint in red.top_endpoints
         ],
     }
@@ -720,33 +702,17 @@ class ApmServiceViewSet(viewsets.ReadOnlyModelViewSet):
                 "started_at": data["started_at"],
                 "ended_at": data["ended_at"],
                 "data_state": str(breakdown.data_state),
-                "request_count": breakdown.request_count,
-                "error_count": breakdown.error_count,
-                "error_rate": breakdown.error_rate,
+                **pick_attrs(breakdown, "request_count", "error_count", "error_rate"),
                 "failed_endpoints": [
-                    {
-                        "endpoint": item.endpoint,
-                        "error_count": item.error_count,
-                        "request_count": item.request_count,
-                        "error_rate": item.error_rate,
-                    }
+                    pick_attrs(item, "endpoint", "error_count", "request_count", "error_rate")
                     for item in breakdown.failed_endpoints
                 ],
                 "other_error_count": breakdown.other_error_count,
                 "error_types": [
                     {
-                        "error_type": item.error_type,
-                        "message": item.message,
-                        "count": item.count,
-                        "location": item.location,
-                        "last_seen_at": item.last_seen_at,
+                        **pick_attrs(item, "error_type", "message", "count", "location", "last_seen_at"),
                         "sample_traces": [
-                            {
-                                "trace_id": sample.trace_id,
-                                "span_id": sample.span_id,
-                                "endpoint": sample.endpoint,
-                                "started_at": sample.started_at,
-                            }
+                            pick_attrs(sample, "trace_id", "span_id", "endpoint", "started_at")
                             for sample in item.sample_traces
                         ],
                     }
@@ -1033,23 +999,10 @@ def _metric_text(value):
 
 def _series_payload(series):
     return [
-        {
-            "timestamp": point.timestamp,
-            "request_rate": point.request_rate,
-            "error_rate": point.error_rate,
-            "p95_ms": point.p95_ms,
-            "p99_ms": point.p99_ms,
-            "avg_ms": point.avg_ms,
-            "max_ms": point.max_ms,
-            "p50_ms": point.p50_ms,
-            "p75_ms": point.p75_ms,
-            "p90_ms": point.p90_ms,
-            "slow_count": point.slow_count,
-            "satisfied_count": point.satisfied_count,
-            "tolerating_count": point.tolerating_count,
-            "error_count": point.error_count,
-            "request_count": point.request_count,
-        }
+        pick_attrs(
+            point, "timestamp", "request_rate", "error_rate", "p95_ms", "p99_ms", "avg_ms", "max_ms", "p50_ms", "p75_ms", "p90_ms",
+            "slow_count", "satisfied_count", "tolerating_count", "error_count", "request_count",
+        )
         for point in series or ()
     ]
 
@@ -1172,9 +1125,7 @@ class ApmPolicyViewSet(viewsets.GenericViewSet):
                 {
                     "channel_id": channel.id,
                     "channel_name": channel.name,
-                    "channel_type": channel.channel_type,
-                    "delivery_mode": channel.delivery_mode,
-                    "recipient_mode": channel.recipient_mode,
+                    **pick_attrs(channel, "channel_type", "delivery_mode", "recipient_mode"),
                     "recipients": recipients,
                 }
             )

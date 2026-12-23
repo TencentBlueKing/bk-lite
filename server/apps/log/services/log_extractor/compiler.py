@@ -4,6 +4,7 @@ from typing import Any, Iterable
 
 import yaml
 
+from apps.core.utils.projection import pick_attrs
 from apps.log.services.log_event_contract import NORMALIZE_EVENT_VRL, PREPARE_VICTORIA_LOGS_VRL
 from apps.log.services.log_extractor.grok import expand_grok
 from apps.log.services.log_extractor.semantics import PROTECTED_FIELDS, NormalizedRule, normalize_rule, parse_path
@@ -257,14 +258,7 @@ def _scope_sort_key(record: Any) -> tuple:
 
 def _compile_rule(record: Any) -> list[str]:
     normalized = normalize_rule(
-        {
-            "extractor_type": record.extractor_type,
-            "source_field": record.source_field,
-            "target_field": record.target_field,
-            "condition": record.condition,
-            "config": record.config,
-            "delete_source": record.delete_source,
-        }
+        pick_attrs(record, "extractor_type", "source_field", "target_field", "condition", "config", "delete_source")
     )
     if getattr(record, "collect_instance_id", None):
         head = f".instance_id == {_vrl_string(str(record.collect_instance_id))}"

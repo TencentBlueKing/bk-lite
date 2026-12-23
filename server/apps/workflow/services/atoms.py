@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from apps.core.utils.projection import pick_attrs
 from apps.workflow.atom_packages.bklite_document_render.runtime.handler import render_document_atom
 from apps.workflow.atom_packages.bklite_http_request.runtime.handler import execute as http_atom
 from apps.workflow.atom_packages.bklite_job_execute.runtime.handler import execute as job_execute_atom
@@ -60,11 +61,7 @@ def package_atom_task_definitions() -> list[dict[str, Any]]:
     return [
         task_definition_from_catalog_item(
             {
-                "key": atom.key,
-                "description": atom.description,
-                "retry_count": atom.retry_count,
-                "retry_delay_seconds": atom.retry_delay_seconds,
-                "default_timeout_seconds": atom.default_timeout_seconds,
+                **pick_attrs(atom, "key", "description", "retry_count", "retry_delay_seconds", "default_timeout_seconds"),
                 "built_in": False,
             }
         )

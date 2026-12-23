@@ -18,6 +18,7 @@ from nats.js.errors import NotFoundError, ObjectNotFoundError
 
 from apps.core.logger import job_logger as logger
 from apps.core.openapi.async_callback import deliver_gateway_callback as _deliver_async_callback
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.safe_requests import safe_post
 from apps.core.utils.ssrf_validator import SSRFValidator
 from apps.job_mgmt.config import CALLBACK_CANCEL_RECONCILE_GRACE_SECONDS
@@ -50,10 +51,7 @@ def _cleanup_delivery_id(execution_id: int, discriminator: str) -> str:
 def _web_callback_payload(execution, delivery_id: str) -> dict:
     return {
         "task_id": execution.id,
-        "status": execution.status,
-        "total_count": execution.total_count,
-        "success_count": execution.success_count,
-        "failed_count": execution.failed_count,
+        **pick_attrs(execution, "status", "total_count", "success_count", "failed_count"),
         "finished_at": execution.finished_at.isoformat() if execution.finished_at else None,
         "delivery_id": delivery_id,
     }
@@ -129,10 +127,7 @@ def _build_terminal_intents(execution) -> list[tuple[str, str, dict]]:
                             "result": result,
                             "data": {
                                 "execution_id": str(execution.id),
-                                "status": execution.status,
-                                "total_count": execution.total_count,
-                                "success_count": execution.success_count,
-                                "failed_count": execution.failed_count,
+                                **pick_attrs(execution, "status", "total_count", "success_count", "failed_count"),
                                 "finished_at": finished_at,
                             },
                         },

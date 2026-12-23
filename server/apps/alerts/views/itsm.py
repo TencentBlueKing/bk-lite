@@ -12,6 +12,7 @@ from apps.alerts.models.itsm import AlertItsmTicket
 from apps.alerts.models.models import Alert
 from apps.alerts.utils.permission_scope import apply_team_scope_for_request, get_authorized_group_ids
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.utils.projection import pick_attrs
 
 
 def error_response(error):
@@ -82,17 +83,10 @@ class ItsmExecutionMixin:
                 "execution_status": execution.status if execution else None,
                 "message": execution.result.get("message", "") if execution else "",
                 "notification": execution.result.get("notification", "") if execution else "",
-                "ticket_id": link.ticket_id,
-                "ticket_number": link.ticket_number,
-                "ticket_title": link.ticket_title,
-                "ticket_status": link.ticket_status,
-                "status_label": link.status_label,
-                "last_synced_at": link.last_synced_at,
-                "sync_error": link.sync_error,
-                "is_closed": link.is_closed,
-                "comment_error": link.comment_error,
-                "close_result": link.close_result,
-                "close_error": link.close_error,
+                **pick_attrs(
+                    link, "ticket_id", "ticket_number", "ticket_title", "ticket_status", "status_label", "last_synced_at",
+                    "sync_error", "is_closed", "comment_error", "close_result", "close_error",
+                ),
                 "allowed_actions": allowed,
             }
         )

@@ -4,6 +4,7 @@ from nanoid import generate
 from pydantic import BaseModel, Field
 
 from apps.core.logger import system_mgmt_logger as logger
+from apps.core.utils.projection import pick_attrs
 
 from .registry import get_capability_adapter_registry, get_provider_registry
 
@@ -227,12 +228,7 @@ class RuntimeApplicationService:
                 error_codes = [error.code for error in (result.errors or [])]
                 failure_codes.extend(error_codes)
                 error_details = [
-                    {
-                        "code": e.code,
-                        "field": e.field,
-                        "external_code": e.external_code,
-                        "external_request_id": e.external_request_id,
-                    }
+                    pick_attrs(e, "code", "field", "external_code", "external_request_id")
                     for e in (result.errors or [])
                 ]
                 failure_details.append(

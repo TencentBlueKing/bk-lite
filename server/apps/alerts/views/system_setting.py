@@ -14,6 +14,7 @@ from apps.alerts.utils.system_mgmt_util import SystemMgmtUtils
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import alert_logger as logger
 from apps.core.utils.celery_utils import CeleryUtils
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.web_utils import WebUtils
 from config.drf.pagination import CustomPageNumberPagination
 from config.drf.viewsets import ModelViewSet
@@ -49,14 +50,7 @@ class SystemSettingModelViewSet(ModelViewSet):
         """
         try:
             setting = SystemSetting.objects.get(key=setting_key)
-            data = {
-                "id": setting.id,
-                "key": setting.key,
-                "value": setting.value,
-                "description": setting.description,
-                "is_activate": setting.is_activate,
-                "is_build": setting.is_build,
-            }
+            data = pick_attrs(setting, "id", "key", "value", "description", "is_activate", "is_build")
             return WebUtils.response_success(data)
         except SystemSetting.DoesNotExist:
             return WebUtils.response_error(error_message="Setting not found", status_code=status.HTTP_404_NOT_FOUND)

@@ -22,6 +22,7 @@ from apps.core.logger import safe_exception_info
 from apps.core.mixinx import EncryptMixin
 from apps.core.utils.loader import LanguageLoader
 from apps.core.utils.platform_scope import bypasses_write_guard, has_unrestricted_org_scope
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.ssrf_validator import SSRFError, SSRFValidator
 from apps.core.utils.team_utils import get_current_team
 from apps.core.utils.viewset_utils import AuthViewSet, LanguageViewSet, team_access_denied_message, user_group_id_set
@@ -1160,15 +1161,10 @@ class SkillPackageViewSet(AuthViewSet):
                 version=result.version,
                 domain=domain,
                 defaults={
-                    "name": result.name,
-                    "description": result.description,
-                    "category": result.category,
+                    **pick_attrs(result, "name", "description", "category"),
                     "source_type": "zip",
                     "storage_path": str(result.storage_path),
-                    "manifest": result.manifest,
-                    "skill_markdown": result.skill_markdown,
-                    "required_tools": result.required_tools,
-                    "triggers": result.triggers,
+                    **pick_attrs(result, "manifest", "skill_markdown", "required_tools", "triggers"),
                     "team": team,
                     "updated_by": request.user.username,
                     "updated_by_domain": domain,
@@ -1227,16 +1223,11 @@ class SkillPackageViewSet(AuthViewSet):
                 version=result.version,
                 domain=domain,
                 defaults={
-                    "name": result.name,
-                    "description": result.description,
-                    "category": result.category,
+                    **pick_attrs(result, "name", "description", "category"),
                     "source_type": "local",
                     "source_url": source_dir,
                     "storage_path": str(result.storage_path),
-                    "manifest": result.manifest,
-                    "skill_markdown": result.skill_markdown,
-                    "required_tools": result.required_tools,
-                    "triggers": result.triggers,
+                    **pick_attrs(result, "manifest", "skill_markdown", "required_tools", "triggers"),
                     "team": team,
                     "updated_by": request.user.username,
                     "updated_by_domain": domain,

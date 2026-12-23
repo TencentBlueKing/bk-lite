@@ -7,6 +7,7 @@ from kubernetes.client import ApiException
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
+from apps.core.utils.projection import pick_attrs
 from apps.opspilot.metis.llm.tools.kubernetes.instance_scope import prepare_point_instance, run_scan_tool
 from apps.opspilot.metis.llm.tools.kubernetes.resources import get_kubernetes_pod_logs, get_kubernetes_previous_pod_logs
 from apps.opspilot.metis.llm.tools.kubernetes.utils import coerce_int, format_bytes, list_resource_items, parse_resource_quantity, prepare_context
@@ -127,10 +128,7 @@ def _collect_failed_pods(pods):
         if pod.status.container_statuses:
             for container in pod.status.container_statuses:
                 container_info = {
-                    "name": container.name,
-                    "ready": container.ready,
-                    "restart_count": container.restart_count,
-                    "image": container.image,
+                    **pick_attrs(container, "name", "ready", "restart_count", "image"),
                     "state": {},
                 }
 
@@ -857,10 +855,7 @@ def diagnose_kubernetes_pod_issues(namespace, pod_name, instance_name=None, conf
             for condition in pod.status.conditions:
                 diagnosis["conditions"].append(
                     {
-                        "type": condition.type,
-                        "status": condition.status,
-                        "reason": condition.reason,
-                        "message": condition.message,
+                        **pick_attrs(condition, "type", "status", "reason", "message"),
                         "last_transition_time": condition.last_transition_time.isoformat() if condition.last_transition_time else None,
                     }
                 )
@@ -869,11 +864,7 @@ def diagnose_kubernetes_pod_issues(namespace, pod_name, instance_name=None, conf
         if pod.status.container_statuses:
             for container in pod.status.container_statuses:
                 container_info = {
-                    "name": container.name,
-                    "ready": container.ready,
-                    "restart_count": container.restart_count,
-                    "image": container.image,
-                    "image_id": container.image_id,
+                    **pick_attrs(container, "name", "ready", "restart_count", "image", "image_id"),
                     "state": {},
                 }
 
@@ -904,10 +895,7 @@ def diagnose_kubernetes_pod_issues(namespace, pod_name, instance_name=None, conf
         if pod.status.init_container_statuses:
             for init_container in pod.status.init_container_statuses:
                 init_info = {
-                    "name": init_container.name,
-                    "ready": init_container.ready,
-                    "restart_count": init_container.restart_count,
-                    "image": init_container.image,
+                    **pick_attrs(init_container, "name", "ready", "restart_count", "image"),
                     "state": {},
                 }
 
@@ -963,10 +951,7 @@ def diagnose_kubernetes_pod_issues(namespace, pod_name, instance_name=None, conf
         for event in sorted(events.items, key=_event_sort_time, reverse=True)[:10]:
             diagnosis["recent_events"].append(
                 {
-                    "type": event.type,
-                    "reason": event.reason,
-                    "message": event.message,
-                    "count": event.count,
+                    **pick_attrs(event, "type", "reason", "message", "count"),
                     "last_timestamp": event.last_timestamp.isoformat() if event.last_timestamp else None,
                 }
             )
@@ -1116,10 +1101,7 @@ def collect_pod_restart_evidence(
         for event in sorted(events.items, key=_event_sort_time, reverse=True)[:10]:
             recent_events.append(
                 {
-                    "type": event.type,
-                    "reason": event.reason,
-                    "message": event.message,
-                    "count": event.count,
+                    **pick_attrs(event, "type", "reason", "message", "count"),
                     "last_timestamp": event.last_timestamp.isoformat() if event.last_timestamp else None,
                 }
             )

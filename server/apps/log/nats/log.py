@@ -12,6 +12,7 @@ from apps.core.logger import log_logger as logger
 from apps.core.logger import safe_exception_info
 from apps.core.utils.current_team_scope import _normalize_organization_ids
 from apps.core.utils.permission_utils import check_instance_permission, get_permission_rules, get_permissions_rules, permission_filter
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.team_utils import group_tree_allows_team
 from apps.core.utils.time_util import format_rfc3339_utc, parse_rfc3339_range_utc
 from apps.log.constants.permission import PermissionConstants
@@ -291,11 +292,7 @@ def _build_log_alert_segment(alert: Alert) -> dict:
         "id": alert.id,
         "policy_id": getattr(alert, "policy_id", None),
         "collect_type_id": getattr(alert, "collect_type_id", None),
-        "source_id": alert.source_id,
-        "level": alert.level,
-        "value": alert.value,
-        "content": alert.content,
-        "status": alert.status,
+        **pick_attrs(alert, "source_id", "level", "value", "content", "status"),
         "start_event_time": segment_start.isoformat() if segment_start else None,
         "end_event_time": segment_end.isoformat() if segment_end else None,
         "duration_seconds": duration_seconds,

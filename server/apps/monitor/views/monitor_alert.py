@@ -10,6 +10,7 @@ from rest_framework.viewsets import GenericViewSet
 from apps.core.logger import monitor_logger as logger
 from apps.core.utils.current_team_scope import resolve_current_team_data_scope
 from apps.core.utils.permission_utils import get_instance_permissions, get_permissions_rules
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.web_utils import WebUtils
 from apps.monitor.constants.permission import PermissionConstants
 from apps.monitor.filters.id_filters import filter_positive_int_field
@@ -430,14 +431,7 @@ class MonitorAlertViewSet(
                 return WebUtils.response_error("告警快照不存在", status_code=404)
             return WebUtils.response_success(
                 {
-                    "alert_info": {
-                        "id": alert_obj.id,
-                        "policy_id": alert_obj.policy_id,
-                        "monitor_instance_id": alert_obj.monitor_instance_id,
-                        "status": alert_obj.status,
-                        "start_event_time": alert_obj.start_event_time,
-                        "end_event_time": alert_obj.end_event_time,
-                    },
+                    "alert_info": pick_attrs(alert_obj, "id", "policy_id", "monitor_instance_id", "status", "start_event_time", "end_event_time"),
                     "chart_unit": chart_unit,
                     "snapshots": [],
                 }
@@ -463,14 +457,7 @@ class MonitorAlertViewSet(
         # 4. 返回快照数据
         return WebUtils.response_success(
             {
-                "alert_info": {
-                    "id": alert_obj.id,
-                    "policy_id": alert_obj.policy_id,
-                    "monitor_instance_id": alert_obj.monitor_instance_id,
-                    "status": alert_obj.status,
-                    "start_event_time": alert_obj.start_event_time,
-                    "end_event_time": alert_obj.end_event_time,
-                },
+                "alert_info": pick_attrs(alert_obj, "id", "policy_id", "monitor_instance_id", "status", "start_event_time", "end_event_time"),
                 "chart_unit": chart_unit,
                 "snapshots": snapshots_data,
             }
@@ -515,15 +502,9 @@ class MonitorEventViewSet(AlertPermissionMixin, viewsets.ViewSet):
 
         result = [
             {
-                "id": i.id,
-                "level": i.level,
-                "value": i.value,
-                "content": i.content,
+                **pick_attrs(i, "id", "level", "value", "content"),
                 "action": i.action or "",
-                "created_at": i.created_at,
-                "monitor_instance_id": i.monitor_instance_id,
-                "policy_id": i.policy_id,
-                "event_time": i.event_time,
+                **pick_attrs(i, "created_at", "monitor_instance_id", "policy_id", "event_time"),
             }
             for i in events
         ]

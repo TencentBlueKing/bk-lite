@@ -71,6 +71,7 @@ from apps.cmdb.utils.permission_util import CmdbRulesFormatUtil
 from apps.core.logger import cmdb_logger as logger
 from apps.core.module_push_contract import EVENT_LIFECYCLE
 from apps.core.openapi.decorators import openapi_expose
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.time_util import parse_rfc3339_utc
 from apps.core.utils.trend_granularity import resolve_trend_group_by_from_range
 from apps.module_link.monitored_host import build_monitored_host_row
@@ -111,11 +112,7 @@ def cmdb_get_custom_script(query_data):
     if plugin is None:
         raise BaseAppException("plugin_missing")
     return {
-        "plugin_id": plugin.plugin_id,
-        "content": plugin.content,
-        "shell": plugin.shell,
-        "os_type": plugin.os_type,
-        "version": plugin.version,
+        **pick_attrs(plugin, "plugin_id", "content", "shell", "os_type", "version"),
         "checksum": plugin.content_checksum,
     }
 

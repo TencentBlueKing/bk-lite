@@ -11,6 +11,7 @@ from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import opspilot_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.opspilot.models import ChatApplication, WorkFlowConversationHistory
 from apps.opspilot.models.bot_mgmt import BotWebChatSession, BotWorkFlow
 from apps.opspilot.models.model_provider_mgmt import LLMSkill
@@ -301,10 +302,7 @@ class ChatApplicationViewSet(TeamPermissionMixin, viewsets.ReadOnlyModelViewSet)
                 continue
             result.append(
                 {
-                    "session_id": sess.session_id,
-                    "title": sess.title,
-                    "bot_id": sess.bot_id,
-                    "source": sess.source,
+                    **pick_attrs(sess, "session_id", "title", "bot_id", "source"),
                     "created_at": sess.created_at.isoformat() if sess.created_at else None,
                     "updated_at": sess.updated_at.isoformat() if sess.updated_at else None,
                 }

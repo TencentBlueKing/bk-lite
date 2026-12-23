@@ -7,6 +7,7 @@ from django.db import transaction
 from rest_framework import serializers, status
 from rest_framework.exceptions import APIException
 
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.serializers import AuthSerializer
 from apps.operation_analysis.constants.canvas_refresh import CANVAS_REFRESH_INTERVAL_MS
 from apps.operation_analysis.constants.import_export import ObjectType
@@ -143,11 +144,7 @@ class DirectoryChainVisibilityMixin:
             if missing_groups:
                 conflicts.append(
                     {
-                        "directory": {
-                            "id": current.id,
-                            "name": current.name,
-                            "parent_id": current.parent_id,
-                        },
+                        "directory": pick_attrs(current, "id", "name", "parent_id"),
                         "missing_groups": missing_groups,
                     }
                 )

@@ -11,6 +11,7 @@ from django.utils import timezone as django_timezone
 
 from apps.core.logger import log_logger as logger
 from apps.core.utils.loader import LanguageLoader
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.time_util import parse_rfc3339_utc
 from apps.log.constants.victoriametrics import VictoriaLogsConstants
 from apps.log.models.syslog_source_device import SYSLOG_SOURCE_DEVICE_ACTIVE_WINDOW, SYSLOG_SOURCE_DEVICE_DISCOVER_WINDOW, SyslogSourceDevice
@@ -162,10 +163,7 @@ def list_syslog_source_devices(
             {
                 "cloud_region_id": row.cloud_region_id,
                 "cloud_region_name": names.get(row.cloud_region_id, ""),
-                "source_ip": row.source_ip,
-                "hostname": row.hostname,
-                "first_seen": row.first_seen,
-                "last_seen": row.last_seen,
+                **pick_attrs(row, "source_ip", "hostname", "first_seen", "last_seen"),
                 "status": syslog_source_device_status(row.last_seen, now),
                 "search_query": build_syslog_source_device_search_query(row.cloud_region_id, row.source_ip, row.hostname),
                 "search_start": _to_millis(row.first_seen),

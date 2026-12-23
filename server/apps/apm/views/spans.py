@@ -14,24 +14,14 @@ from apps.apm.services.access import visible_organization_ids
 from apps.apm.services.contracts import SpanSearchQuery, SpanSummary
 from apps.apm.services.trace_access import TraceAccessResolver, collect_visible_page
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.utils.projection import pick_attrs
 
 
 def _span_summary_data(item: SpanSummary) -> dict[str, object]:
-    return {
-        "trace_id": item.trace_id,
-        "span_id": item.span_id,
-        "started_at": item.started_at,
-        "duration_ms": item.duration_ms,
-        "service_namespace": item.service_namespace,
-        "service_name": item.service_name,
-        "environment": item.environment,
-        "instance_id": item.instance_id,
-        "status": item.status,
-        "name": item.name,
-        "kind": item.kind,
-        "http_method": item.http_method,
-        "http_status_code": item.http_status_code,
-    }
+    return pick_attrs(
+        item, "trace_id", "span_id", "started_at", "duration_ms", "service_namespace", "service_name", "environment", "instance_id",
+        "status", "name", "kind", "http_method", "http_status_code",
+    )
 
 
 class ApmSpanViewSet(viewsets.ViewSet):

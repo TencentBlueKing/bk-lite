@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from django.db import transaction
 
 from apps.core.logger import opspilot_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.opspilot.models import (
     BuildRecord,
     KnowledgePage,
@@ -97,10 +98,7 @@ def _page_display_snapshot(page, extra=None):
         "title": page.title,
         "page_type": page.page_type,
         "tags": list(page.tags or []),
-        "contribution": page.contribution,
-        "update_method": page.update_method,
-        "created_by": page.created_by,
-        "updated_by": page.updated_by,
+        **pick_attrs(page, "contribution", "update_method", "created_by", "updated_by"),
         "created_at": page.created_at.isoformat() if page.created_at else None,
         "updated_at": page.updated_at.isoformat() if page.updated_at else None,
     }
@@ -745,14 +743,7 @@ def _record_build_activation(candidate, result):
         structure_fingerprint=candidate.structure_fingerprint,
         pipeline_version=candidate.pipeline_version,
         source_fingerprints=candidate.source_fingerprints,
-        activation={
-            "candidate_generation_id": result.candidate_generation_id,
-            "previous_generation_id": result.previous_generation_id,
-            "active_generation_id": result.active_generation_id,
-            "outcome": result.outcome,
-            "code": result.code,
-            "retryable": result.retryable,
-        },
+        activation=pick_attrs(result, "candidate_generation_id", "previous_generation_id", "active_generation_id", "outcome", "code", "retryable"),
     )
 
 
