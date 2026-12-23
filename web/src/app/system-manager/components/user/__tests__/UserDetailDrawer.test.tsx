@@ -1,9 +1,11 @@
 import React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import UserDetailDrawer from '../UserDetailDrawer';
 
 const mockGetUserDetail = vi.fn();
+const mockGetGroupDataRule = vi.fn();
+const mockGetAppModules = vi.fn();
 const mockT = (
   key: string,
   defaultMessage?: string,
@@ -39,6 +41,13 @@ vi.mock('@/app/system-manager/api/user', () => ({
   }),
 }));
 
+vi.mock('@/app/system-manager/api/application', () => ({
+  useRoleApi: () => ({
+    getGroupDataRule: mockGetGroupDataRule,
+    getAppModules: mockGetAppModules,
+  }),
+}));
+
 vi.mock('@/context/client', () => ({
   useClientData: () => ({
     clientData: [{ name: 'cmdb', display_name: '配置平台' }],
@@ -55,6 +64,11 @@ describe('UserDetailDrawer', () => {
   afterEach(() => {
     cleanup();
     vi.clearAllMocks();
+  });
+
+  beforeEach(() => {
+    mockGetGroupDataRule.mockResolvedValue([]);
+    mockGetAppModules.mockResolvedValue([]);
   });
 
   const mockPayload = {
@@ -157,7 +171,7 @@ describe('UserDetailDrawer', () => {
 
     const emptyGroupButton = screen.getByRole('button', { name: /SyncedGroup/ });
     fireEvent.click(emptyGroupButton);
-    expect(screen.queryByText('system.user.detail.noDataRules')).not.toBeNull();
+    expect(screen.queryByText('未指定规则，默认全部数据')).not.toBeNull();
 
     // 点击第一个组织头部进行收起
     fireEvent.click(groupButton);
@@ -167,6 +181,30 @@ describe('UserDetailDrawer', () => {
     // 角色信息展示，组织继承标出具体组织
     expect(screen.queryByText('admin')).not.toBeNull();
     expect(screen.queryByText('Inherited from Default')).not.toBeNull();
+  });
+
+  it('shows the same grant-range summary under each data rule name', async () => {
+    mockGetUserDetail.mockResolvedValue(mockPayload);
+    mockGetGroupDataRule.mockResolvedValue([
+      {
+        id: 1,
+        name: '主机资源查看范围',
+        app: 'cmdb',
+        rules: { instances: { host: [{ id: '0', permission: ['View'] }] } },
+      },
+    ]);
+    mockGetAppModules.mockResolvedValue([
+      { name: 'instances', display_name: 'Instance', children: [{ name: 'host', display_name: 'Host' }] },
+    ]);
+
+    render(<UserDetailDrawer open={true} userId="1" onClose={vi.fn()} />);
+
+    expect(await screen.findByText('主机资源查看范围')).toBeTruthy();
+    expect(await screen.findByText(/1 个类型，全部实例|ruleRangeSummary/)).toBeTruthy();
+    expect(mockGetAppModules).toHaveBeenCalledWith({
+      params: { app: 'cmdb' },
+      suppressErrorNotification: true,
+    });
   });
 
   it('shows app-specific module role labels without renaming ordinary roles', async () => {

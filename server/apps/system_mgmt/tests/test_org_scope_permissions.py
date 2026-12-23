@@ -78,13 +78,81 @@ def test_group_data_rule_cmdb_get_app_data_injects_user_info(monkeypatch):
         "domain": "domain.com",
         "team": 7,
         "include_children": True,
+        "locale": "en",
     }
 
 
-@pytest.mark.parametrize("language,expected_message", [("zh-Hans", "current_team 参数非法"), ("en", "current_team parameter is invalid")])
-def test_group_data_rule_cmdb_get_app_data_rejects_invalid_current_team(monkeypatch, language, expected_message):
+def test_group_data_rule_cmdb_get_app_data_uses_form_org_not_login_org(monkeypatch):
+    captured = {}
+
     class FakeClient:
         def get_module_data(self, **kwargs):
+            captured.update(kwargs)
+            return {"count": 0, "items": []}
+
+    def fake_get_client(params):
+        params.pop("app")
+        return FakeClient()
+
+    monkeypatch.setattr(GroupDataRuleViewSet, "get_client", staticmethod(fake_get_client))
+
+    request = APIRequestFactory().get(
+        "/system_mgmt/api/group_data_rule/get_app_data/",
+        {
+            "app": "cmdb",
+            "module": "instances",
+            "child_module": "host",
+            "page": "1",
+            "page_size": "10",
+            "group_id": "12",
+        },
+    )
+    request.COOKIES["current_team"] = "1"
+    force_authenticate(request, user=_request_user([1, 12], {"data_permission-View"}))
+
+    response = GroupDataRuleViewSet.as_view({"get": "get_app_data"})(request)
+
+    assert response.status_code == 200
+    assert captured["group_id"] == "12"
+    assert captured["user_info"]["team"] == 12
+
+
+def test_group_data_rule_cmdb_get_app_data_rejects_unauthorized_org(monkeypatch):
+    class FakeClient:
+        def get_module_data(self, **kwargs):
+            return {"count": 1, "items": [{"id": "host"}]}
+
+    def fake_get_client(params):
+        params.pop("app")
+        return FakeClient()
+
+    monkeypatch.setattr(GroupDataRuleViewSet, "get_client", staticmethod(fake_get_client))
+
+    request = APIRequestFactory().get(
+        "/system_mgmt/api/group_data_rule/get_app_data/",
+        {
+            "app": "cmdb",
+            "module": "instances",
+            "child_module": "host",
+            "page": "1",
+            "page_size": "10",
+            "group_id": "12",
+        },
+    )
+    request.COOKIES["current_team"] = "1"
+    force_authenticate(request, user=_request_user([1], {"data_permission-View"}))
+
+    response = GroupDataRuleViewSet.as_view({"get": "get_app_data"})(request)
+
+    assert response.status_code == 403
+
+
+def test_group_data_rule_cmdb_get_app_data_ignores_invalid_login_org_cookie(monkeypatch):
+    captured = {}
+
+    class FakeClient:
+        def get_module_data(self, **kwargs):
+            captured.update(kwargs)
             return {"count": 0, "items": []}
 
     def fake_get_client(params):
@@ -106,14 +174,12 @@ def test_group_data_rule_cmdb_get_app_data_rejects_invalid_current_team(monkeypa
     )
     request.COOKIES["current_team"] = "bad"
     user = _request_user([7], {"data_permission-View"})
-    user.locale = language
     force_authenticate(request, user=user)
 
     response = GroupDataRuleViewSet.as_view({"get": "get_app_data"})(request)
-    payload = _json_payload(response)
 
-    assert response.status_code == 400
-    assert payload == {"result": False, "message": expected_message}
+    assert response.status_code == 200
+    assert captured["user_info"]["team"] == 7
 
 
 def test_group_data_rule_job_get_app_data_injects_authorized_team(monkeypatch):

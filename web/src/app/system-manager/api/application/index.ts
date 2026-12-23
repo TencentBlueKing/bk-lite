@@ -55,6 +55,9 @@ export const useRoleApi = () => {
   const getAppModules = async (params: any) => {
     return await get('/system_mgmt/group_data_rule/get_app_module/', params);
   }
+  const getAccessibleGroups = async () => {
+    return await get('/system_mgmt/group_data_rule/accessible_groups/');
+  }
   const addApplication = async (params: any) => {
     return await post('/system_mgmt/app/', params);
   }
@@ -113,6 +116,7 @@ export const useRoleApi = () => {
     copyGroupDataRule,
     getAppData,
     getAppModules,
+    getAccessibleGroups,
     addApplication,
     updateApplication,
     deleteApplication,

@@ -19,32 +19,65 @@ export function useDataList({ clientId }: UseDataListParams) {
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [total, setTotal] = useState(0);
+  const [search, setSearch] = useState('');
+  const [groupId, setGroupId] = useState('');
+  const [filtersClientId, setFiltersClientId] = useState(clientId);
+  if (filtersClientId !== clientId) {
+    setFiltersClientId(clientId);
+    setSearch('');
+    setGroupId('');
+    setCurrentPage(1);
+    setDataList([]);
+    setTotal(0);
+  }
 
   const { getGroupDataRule, deleteGroupDataRule } = useRoleApi();
+  const getGroupDataRuleRef = useRef(getGroupDataRule);
+  getGroupDataRuleRef.current = getGroupDataRule;
+  const deleteGroupDataRuleRef = useRef(deleteGroupDataRule);
+  deleteGroupDataRuleRef.current = deleteGroupDataRule;
+  const tRef = useRef(t);
+  tRef.current = t;
+  const fetchSeqRef = useRef(0);
 
-  const fetchDataList = useCallback(async (search?: string) => {
+  const fetchDataList = useCallback(async () => {
     if (!clientId) return;
 
+    const seq = fetchSeqRef.current + 1;
+    fetchSeqRef.current = seq;
     setLoading(true);
     try {
       const params: Record<string, unknown> = { app: clientId, page: currentPage, page_size: pageSize };
       if (search) {
         params.search = search;
       }
+      if (groupId) {
+        params.group_id = groupId;
+      }
 
-      const data = await getGroupDataRule({ params });
-      setDataList(data.items);
-      setTotal(data.count);
+      const data = await getGroupDataRuleRef.current({ params });
+      if (seq !== fetchSeqRef.current) {
+        return;
+      }
+      setDataList(Array.isArray(data?.items) ? data.items : []);
+      setTotal(Number(data?.count) || 0);
     } catch (error) {
-      console.error(`${t('common.fetchFailed')}:`, error);
+      if (seq !== fetchSeqRef.current) {
+        return;
+      }
+      console.error(`${tRef.current('common.fetchFailed')}:`, error);
+      setDataList([]);
+      setTotal(0);
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) {
+        setLoading(false);
+      }
     }
-  }, [clientId, currentPage, pageSize, getGroupDataRule, t]);
+  }, [clientId, currentPage, pageSize, search, groupId]);
 
   useEffect(() => {
     fetchDataList();
-  }, [currentPage, pageSize, clientId]);
+  }, [fetchDataList]);
 
   const handleTableChange = useCallback((page: number, size?: number) => {
     setCurrentPage(page);
@@ -55,24 +88,29 @@ export function useDataList({ clientId }: UseDataListParams) {
 
   const handleSearch = useCallback((value: string) => {
     setCurrentPage(1);
-    fetchDataList(value);
-  }, [fetchDataList]);
+    setSearch(value);
+  }, []);
+
+  const handleGroupFilter = useCallback((value: string) => {
+    setCurrentPage(1);
+    setGroupId(value);
+  }, []);
 
   const handleDelete = useCallback(async (data: DataItem, id: string | null) => {
     if (!id) return;
 
     try {
-      await deleteGroupDataRule({
+      await deleteGroupDataRuleRef.current({
         id: data.id,
         client_id: id
       });
-      message.success(t('common.delSuccess'));
+      message.success(tRef.current('common.delSuccess'));
       fetchDataList();
     } catch (error) {
       console.error('Failed:', error);
-      message.error(t('common.delFailed'));
+      message.error(tRef.current('common.delFailed'));
     }
-  }, [deleteGroupDataRule, fetchDataList, t]);
+  }, [fetchDataList]);
 
   return {
     dataList,
@@ -80,21 +118,28 @@ export function useDataList({ clientId }: UseDataListParams) {
     currentPage,
     pageSize,
     total,
+    search,
+    groupId,
     fetchDataList,
     handleTableChange,
     handleSearch,
+    handleGroupFilter,
     handleDelete
   };
 }
 
 interface UseModuleConfigParams {
   clientId: string | null;
+  suppressErrorNotification?: boolean;
 }
 
-export function useModuleConfig({ clientId }: UseModuleConfigParams) {
+export function useModuleConfig({ clientId, suppressErrorNotification = false }: UseModuleConfigParams) {
+  const { locale } = useTranslation();
+  const catalogKey = clientId ? `${clientId}:${locale}` : null;
   const [supportedModules, setSupportedModules] = useState<string[]>([]);
   const [moduleConfigLoading, setModuleConfigLoading] = useState(() => Boolean(clientId));
   const [moduleConfigs, setModuleConfigs] = useState<ModuleItem[]>([]);
+  const [moduleConfigError, setModuleConfigError] = useState(false);
 
   const { getAppModules } = useRoleApi();
   const getAppModulesRef = useRef(getAppModules);
@@ -103,68 +148,105 @@ export function useModuleConfig({ clientId }: UseModuleConfigParams) {
   const loadedForRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!clientId) {
+    if (!catalogKey) {
       loadingForRef.current = null;
       setModuleConfigLoading(false);
       return;
     }
-    if (loadedForRef.current === clientId) {
+    if (loadedForRef.current === catalogKey) {
       return;
     }
+    loadedForRef.current = null;
     setSupportedModules([]);
     setModuleConfigs([]);
+    setModuleConfigError(false);
     setModuleConfigLoading(true);
-  }, [clientId]);
+  }, [catalogKey]);
 
   const fetchAppModules = useCallback(async () => {
-    if (!clientId) {
+    if (!clientId || !catalogKey) {
       return;
     }
-    if (loadedForRef.current === clientId || loadingForRef.current === clientId) {
+    if (loadedForRef.current === catalogKey || loadingForRef.current === catalogKey) {
       return;
     }
 
     const requestClient = clientId;
-    loadingForRef.current = requestClient;
+    const requestKey = catalogKey;
+    loadingForRef.current = requestKey;
     setModuleConfigLoading(true);
     try {
-      const modules = await getAppModulesRef.current({ params: { app: requestClient } });
-      if (loadingForRef.current !== requestClient) {
+      const modules = await getAppModulesRef.current({
+        params: { app: requestClient },
+        ...(suppressErrorNotification ? { suppressErrorNotification: true } : {}),
+      });
+      if (loadingForRef.current !== requestKey) {
         return;
       }
-      const list = Array.isArray(modules) ? modules : [];
-      setSupportedModules(buildModulesMap(list));
-      setModuleConfigs(list);
-      loadedForRef.current = requestClient;
+      if (!Array.isArray(modules)) {
+        setSupportedModules([]);
+        setModuleConfigs([]);
+        setModuleConfigError(true);
+        loadedForRef.current = null;
+        return;
+      }
+      setSupportedModules(buildModulesMap(modules));
+      setModuleConfigs(modules);
+      setModuleConfigError(false);
+      loadedForRef.current = requestKey;
     } catch (error) {
       console.error('Failed to fetch app modules:', error);
-      if (loadingForRef.current !== requestClient) {
+      if (loadingForRef.current !== requestKey) {
         return;
       }
       setSupportedModules([]);
       setModuleConfigs([]);
+      setModuleConfigError(true);
     } finally {
-      if (loadingForRef.current === requestClient) {
+      if (loadingForRef.current === requestKey) {
         loadingForRef.current = null;
         setModuleConfigLoading(false);
       }
     }
-  }, [clientId]);
+  }, [catalogKey, clientId, suppressErrorNotification]);
 
   return {
     supportedModules,
     moduleConfigLoading,
     moduleConfigs,
+    moduleConfigError,
     fetchAppModules
   };
 }
 
-interface RuleFormSubmitValues {
+export interface RuleFormSubmitValues {
   name: string;
   description: string;
   app: string;
   groupId?: string;
   permissionRule: Record<string, unknown>;
+  permissionsUnchanged?: boolean;
+}
+
+// Omitting rules on PUT preserves the stored document, including missing legacy types.
+export async function buildRuleFields(
+  values: RuleFormSubmitValues,
+  app: string | null,
+  groupId: string,
+  original: DataItem | null,
+  getAppModules: ReturnType<typeof useRoleApi>['getAppModules'],
+) {
+  if (original && values.permissionsUnchanged && app === values.app && groupId === String(original.group_id)) {
+    return {};
+  }
+  const catalog = await getAppModules({
+    params: { app },
+    suppressErrorNotification: true,
+  });
+  if (!Array.isArray(catalog) || catalog.length === 0) {
+    throw new Error('resource catalog is unavailable');
+  }
+  return { rules: transformPermissionRulesForApi(values.permissionRule || {}, buildModulesMap(catalog)) };
 }
 
 interface UseDataModalParams {
@@ -196,12 +278,6 @@ export function useDataModal({
   const handleDataModalSubmit = useCallback(async (values: RuleFormSubmitValues) => {
     try {
       setModalLoading(true);
-      const modules = await getAppModules({ params: { app: clientId } });
-      const supportedModules = buildModulesMap(Array.isArray(modules) ? modules : []);
-      const transformedRules = transformPermissionRulesForApi(
-        values.permissionRule || {},
-        supportedModules,
-      );
       const groupId = String(values.groupId || '');
       const requestData = {
         name: values.name,
@@ -209,7 +285,7 @@ export function useDataModal({
         group_id: groupId,
         group_name: groups.find((group) => String(group.id) === groupId)?.name || '',
         app: clientId,
-        rules: transformedRules,
+        ...await buildRuleFields(values, clientId, groupId, isEditing ? selectedData : null, getAppModules),
       };
 
       if (isEditing && selectedData) {

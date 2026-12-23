@@ -261,6 +261,26 @@ def test_query_entity_supports_cross_driver_permission_map():
     assert 4 in c.session.last_params.values() or [4] in c.session.last_params.values()
 
 
+def test_query_entity_keeps_base_and_condition_params_distinct():
+    c = _client([(FakeNode(1, ["instance"], {"inst_name": "web-a", "model_id": "host"}),)])
+
+    c.query_entity(
+        "instance",
+        [{"field": "model_id", "type": "str=", "value": "host"}],
+        condition_params=[
+            {"field": "inst_name", "type": "str*", "value": "web"},
+            {"field": "ip_addr", "type": "str*", "value": "10.0"},
+        ],
+        condition_logic="OR",
+    )
+
+    params = c.session.last_params
+    assert "host" in params.values()
+    assert "web" in params.values()
+    assert "10.0" in params.values()
+    assert c.session.last_query.count("$str") >= 3
+
+
 # --------------------------------------------------------------------------
 # check helpers
 # --------------------------------------------------------------------------

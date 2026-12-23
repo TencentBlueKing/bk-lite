@@ -11,6 +11,16 @@ from apps.system_mgmt.models import GroupDataRule
 _NONE_GRANT = {"id": "-1", "name": "specific", "permission": []}
 
 
+def remove_instance_from_rule_list(rule_data, instance_id):
+    target = str(instance_id)
+    if not isinstance(rule_data, list):
+        return rule_data, False
+    retained = [entry for entry in rule_data if not isinstance(entry, dict) or str(entry.get("id")) != target]
+    if len(retained) == len(rule_data):
+        return rule_data, False
+    return retained or [dict(_NONE_GRANT)], True
+
+
 def copy_allowed(source_app, source_org, app, org_id) -> bool:
     try:
         same_org = int(source_org) == int(org_id)
@@ -62,21 +72,24 @@ def _place_missing(document, path):
     current[leaf] = [dict(_NONE_GRANT)]
 
 
-def copy_rule(source, *, app, org_id, name):
-    """Insert one row with the stored rules when app and org both match.
+def copy_rule(source, *, app, org_id, name, catalog=None):
+    """Insert one row when app and org both match.
 
-    Returns None and inserts nothing otherwise. Does not fill unadded types
-    and does not rewrite identities.
+    When catalog is provided, missing catalog leaves are stored as no
+    instances, matching a normal create. Identities are not rewritten.
     """
     if source is None or not copy_allowed(source.app, source.group_id, app, org_id):
         return None
     if not str(name or "").strip():
         return None
+    rules = copy.deepcopy(source.rules)
+    if catalog is not None:
+        rules = fill_unadded_types(rules, catalog)
     return GroupDataRule.objects.create(
         name=name,
         description=source.description,
         group_id=source.group_id,
         group_name=source.group_name,
         app=source.app,
-        rules=copy.deepcopy(source.rules),
+        rules=rules,
     )
