@@ -47,6 +47,7 @@ vi.mock('@/app/monitor/api', () => ({
 const getMonitorEventDetail = vi.fn();
 const getSnapshot = vi.fn().mockResolvedValue({ snapshots: [], chart_unit: '' });
 const getEventRaw = vi.fn().mockResolvedValue({});
+let resizeCount = 0;
 
 vi.mock('@/app/monitor/api/event', () => ({
   default: () => ({
@@ -71,6 +72,7 @@ vi.mock('@/utils/i18n', () => ({
 }));
 
 beforeEach(() => {
+  resizeCount = 0;
   getMonitorEventDetail.mockResolvedValue({
     results: [
       {
@@ -117,7 +119,17 @@ beforeEach(() => {
   vi.stubGlobal(
     'ResizeObserver',
     class {
-      observe() {}
+      private callback: (entries: Array<{ contentRect: { height: number } }>) => void;
+
+      constructor(callback: (entries: Array<{ contentRect: { height: number } }>) => void) {
+        this.callback = callback;
+      }
+
+      observe() {
+        if (++resizeCount === 1) {
+          this.callback([{ contentRect: { height: 800 } }]);
+        }
+      }
       unobserve() {}
       disconnect() {}
     }
@@ -191,5 +203,18 @@ describe('告警详情事件时间线', { timeout: 15000 }, () => {
   it('事件时间线容器吃到详情剩余高度，避免虚拟列表按内容高度坍缩', async () => {
     await openAlertEventTab();
     expect(eventTimelineFillsRemainingHeight()).toBe(true);
+    await waitFor(() => {
+      expect(document.querySelector('.rc-virtual-list-holder')?.getAttribute('style'))
+        .toContain('height: 790px');
+    });
+  });
+
+  it('切回事件页时沿用上次观察到的高度', async () => {
+    await openAlertEventTab();
+    await userEvent.click(screen.getByText('详情'));
+    await userEvent.click(screen.getByText('事件'));
+
+    expect(document.querySelector('.rc-virtual-list-holder')?.getAttribute('style'))
+      .toContain('height: 790px');
   });
 });
