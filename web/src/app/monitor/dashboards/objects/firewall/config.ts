@@ -29,7 +29,7 @@ const resources = buildDeviceResources({
   guide: '对比 CPU 与内存使用率，两者持续高位说明防火墙负载吃紧。'
 });
 
-const { metrics, card, chartWithLineGuides } = dashboardMetrics([
+const { metrics, comparisonCard, chartWithLineGuides } = dashboardMetrics([
   traffic.uptime,
   ...resources.metrics,
   formulaMetric('firewall_sessions', '活动会话/连接',
@@ -63,16 +63,12 @@ export const FIREWALL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   summaryCards: [
     traffic.uptimeCard,
     ...resources.cards,
-    card('firewall_sessions', {
-      icon: 'api',
-      ...lowerIsBetter,
-      guide: '当前活动会话或连接数，快速攀升可能是连接洪泛或会话表逼近上限。'
-    }),
-    card('firewall_session_utilization', {
-      icon: 'api',
-      ...lowerIsBetter,
-      guide: '会话表利用率，逼近 100% 说明会话表将满、新连接会被丢弃；无会话上限的品牌显示「--」。'
-    }),
+    comparisonCard('firewall_sessions', 'api', lowerIsBetter,
+      '当前活动会话或连接数，快速攀升可能是连接洪泛或会话表逼近上限。'
+    ),
+    comparisonCard('firewall_session_utilization', 'api', lowerIsBetter,
+      '会话表利用率，逼近 100% 说明会话表将满、新连接会被丢弃；无会话上限的品牌显示「--」。'
+    ),
     traffic.incomingCard
   ],
   charts: [

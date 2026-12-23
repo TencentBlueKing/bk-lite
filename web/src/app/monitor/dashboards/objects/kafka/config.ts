@@ -1,7 +1,7 @@
 import { dashboardMetrics, display, formulaMetric, instanceMax, lowerIsBetter, metricGuide, palette } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
-const { metrics, series, card, chart } = dashboardMetrics([
+const { metrics, series, card, comparisonCard, chart } = dashboardMetrics([
   formulaMetric('kafka_up_gauge', '探针状态',
     display('none', palette.lime, 'Kafka Exporter 与 Kafka Broker 的当前连接状态。'),
     'min(kafka_up_gauge{__$labels__})'
@@ -56,16 +56,12 @@ export const KAFKA_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       icon: 'node',
       guide: 'Broker 数突变可能表示节点离线、扩缩容或采集异常。'
     }),
-    card('kafka_under_replicated_partitions', {
-      icon: 'health',
-      ...lowerIsBetter,
-      guide: metricGuide('副本同步', '正常状态为 0；非零表示至少一个分区未达到 ISR 副本要求。')
-    }),
-    card('kafka_max_consumergroup_lag', {
-      icon: 'backlog',
-      ...lowerIsBetter,
-      guide: metricGuide('消费者 Lag', '取当前最严重的消费者组分区滞后；持续升高说明消费速度落后于生产。')
-    }),
+    comparisonCard('kafka_under_replicated_partitions', 'health', lowerIsBetter,
+      metricGuide('副本同步', '正常状态为 0；非零表示至少一个分区未达到 ISR 副本要求。')
+    ),
+    comparisonCard('kafka_max_consumergroup_lag', 'backlog', lowerIsBetter,
+      metricGuide('消费者 Lag', '取当前最严重的消费者组分区滞后；持续升高说明消费速度落后于生产。')
+    ),
     card('kafka_topic_partition_count', {
       icon: 'database',
       guide: metricGuide('分区规模', '分区总数反映当前被监控集群的 Topic 和并行度规模。')
@@ -74,11 +70,9 @@ export const KAFKA_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       icon: 'database',
       guide: metricGuide('Topic 规模', '仅展示当前采集范围内的 Topic 总数。')
     }),
-    card('kafka_consumergroup_lag_anomalies', {
-      icon: 'backlog',
-      ...lowerIsBetter,
-      guide: metricGuide('异常 Lag', '表示已提交 Offset 大于同轮 LEO；保留原始负 Lag 供排查。')
-    }),
+    comparisonCard('kafka_consumergroup_lag_anomalies', 'backlog', lowerIsBetter,
+      metricGuide('异常 Lag', '表示已提交 Offset 大于同轮 LEO；保留原始负 Lag 供排查。')
+    ),
     card('kafka_consumergroup_uncommitted_offsets', {
       icon: 'backlog',
       guide: metricGuide('未提交 Offset', 'Lag 为 -1 且未标记为异常，表示该消费者组分区没有提交 Offset。无此类分区时显示 0。')

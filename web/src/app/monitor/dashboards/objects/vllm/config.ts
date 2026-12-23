@@ -34,7 +34,7 @@ const generationTokens = percentileMetric({
   unit: 'counts',
 });
 
-const { metrics, field, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, comparisonCard, chart } = dashboardMetrics([
   instanceSum('vllm_requests_running', '运行中请求数',
     display('counts', palette.blue, '当前正在模型执行批次中的请求数量。'),
     'vllm:num_requests_running_gauge'
@@ -123,48 +123,30 @@ export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   metaItems: ['Telegraf', 'bkpull', 'Prometheus'],
   metrics,
   summaryCards: [
-    card('vllm_requests_waiting', {
-      icon: 'api',
-      ...lowerIsBetter,
-      guide: metricGuide('排队请求', '等待调度的请求数。'),
-      footer: [
-        field('vllm_requests_running', '运行中'),
-        field('vllm_queue_p95')
-      ]
-    }),
-    card('vllm_ttft_p95', {
-      icon: 'clock',
-      ...lowerIsBetter,
-      guide: metricGuide('TTFT P95', '首 Token 时延 P95。'),
-      footer: [
-        field('vllm_queue_p95', 'Queue P95'),
-        field('vllm_prefill_p95', 'Prefill P95')
-      ]
-    }),
-    card('vllm_kv_cache_usage', {
-      icon: 'memory',
-      ...lowerIsBetter,
-      guide: metricGuide('KV 缓存', 'KV cache 最高占用。'),
-      footer: [field('vllm_requests_waiting', '排队请求')]
-    }),
-    card('vllm_tpot_p95', {
-      icon: 'thunder',
-      ...lowerIsBetter,
-      guide: '逐 Token 时延 P95。',
-      footer: [
-        field('vllm_e2e_p95', 'E2E P95'),
-        field('vllm_decode_p95', 'Decode P95')
-      ]
-    }),
-    card('vllm_qps', {
-      icon: 'node',
-      ...higherIsBetter,
-      guide: '成功完成请求速率。',
-      footer: [
-        field('vllm_input_tpm'),
-        field('vllm_output_tpm')
-      ]
-    })
+    comparisonCard('vllm_requests_waiting', 'api', lowerIsBetter,
+      metricGuide('排队请求', '等待调度的请求数。'),
+      field('vllm_requests_running', '运行中'),
+      field('vllm_queue_p95')
+    ),
+    comparisonCard('vllm_ttft_p95', 'clock', lowerIsBetter,
+      metricGuide('TTFT P95', '首 Token 时延 P95。'),
+      field('vllm_queue_p95', 'Queue P95'),
+      field('vllm_prefill_p95', 'Prefill P95')
+    ),
+    comparisonCard('vllm_kv_cache_usage', 'memory', lowerIsBetter,
+      metricGuide('KV 缓存', 'KV cache 最高占用。'),
+      field('vllm_requests_waiting', '排队请求')
+    ),
+    comparisonCard('vllm_tpot_p95', 'thunder', lowerIsBetter,
+      '逐 Token 时延 P95。',
+      field('vllm_e2e_p95', 'E2E P95'),
+      field('vllm_decode_p95', 'Decode P95')
+    ),
+    comparisonCard('vllm_qps', 'node', higherIsBetter,
+      '成功完成请求速率。',
+      field('vllm_input_tpm'),
+      field('vllm_output_tpm')
+    )
   ],
   charts: [
     chart('请求队列趋势', '运行中 / 排队',

@@ -17,7 +17,7 @@ const endToEnd = percentileMetric({
   unit: 's',
 });
 
-const { metrics, field, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, comparisonCard, chart } = dashboardMetrics([
   formulaMetric('sglang_running_reqs', '运行中请求数',
     display('counts', palette.blue, '当前正在处理的请求数量。'),
     "sum(sglang:num_running_reqs_gauge{__$labels__})"
@@ -66,39 +66,27 @@ export const SGLANG_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   ...telegrafDashboard('sglang', 'SGLang', 'bkpull', 'Prometheus'),
   metrics,
   summaryCards: [
-    card('sglang_running_reqs', {
-      icon: 'api',
-      ...lowerIsBetter,
-      guide: metricGuide('运行中请求', '正在处理的请求数，与排队同步抬升时需关注服务容量。'),
-      footer: [field('sglang_queue_reqs', '排队请求')]
-    }),
-    card('sglang_queue_reqs', {
-      icon: 'api',
-      ...lowerIsBetter,
-      guide: metricGuide('排队请求', '等待队列长度，持续非零说明请求已积压。'),
-      footer: [field('sglang_running_reqs', '运行中')]
-    }),
-    card('sglang_token_usage', {
-      icon: 'node',
-      ...lowerIsBetter,
-      guide: 'KV/token 占用比例，接近满载时更容易排队。',
-      footer: [field('sglang_cache_hit_rate')]
-    }),
-    card('sglang_cache_hit_rate', {
-      icon: 'node',
-      ...higherIsBetter,
-      guide: metricGuide('缓存命中', 'Prefix cache 命中率越高，prefill 成本通常越低。'),
-      footer: [field('sglang_gen_throughput')]
-    }),
-    card('sglang_gen_throughput', {
-      icon: 'api',
-      ...higherIsBetter,
-      guide: '当前生成吞吐（token/s），反映即时 decode 能力。',
-      footer: [
-        field('sglang_ttft_p90', 'TTFT P90'),
-        field('sglang_e2e_p90', 'E2E P90')
-      ]
-    })
+    comparisonCard('sglang_running_reqs', 'api', lowerIsBetter,
+      metricGuide('运行中请求', '正在处理的请求数，与排队同步抬升时需关注服务容量。'),
+      field('sglang_queue_reqs', '排队请求')
+    ),
+    comparisonCard('sglang_queue_reqs', 'api', lowerIsBetter,
+      metricGuide('排队请求', '等待队列长度，持续非零说明请求已积压。'),
+      field('sglang_running_reqs', '运行中')
+    ),
+    comparisonCard('sglang_token_usage', 'node', lowerIsBetter,
+      'KV/token 占用比例，接近满载时更容易排队。',
+      field('sglang_cache_hit_rate')
+    ),
+    comparisonCard('sglang_cache_hit_rate', 'node', higherIsBetter,
+      metricGuide('缓存命中', 'Prefix cache 命中率越高，prefill 成本通常越低。'),
+      field('sglang_gen_throughput')
+    ),
+    comparisonCard('sglang_gen_throughput', 'api', higherIsBetter,
+      '当前生成吞吐（token/s），反映即时 decode 能力。',
+      field('sglang_ttft_p90', 'TTFT P90'),
+      field('sglang_e2e_p90', 'E2E P90')
+    )
   ],
   charts: [
     chart('请求队列趋势', '运行中 / 排队',

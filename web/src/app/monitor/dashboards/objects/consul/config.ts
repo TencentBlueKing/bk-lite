@@ -18,7 +18,7 @@ const CONSUL_STATUS_ENUM = {
   2: { label: '危险', color: '#ff4d4f' }
 };
 
-const { metrics, series, card, chart } = dashboardMetrics([
+const { metrics, series, card, comparisonCard, chart } = dashboardMetrics([
   instanceMax('consul_checks_overall', '整体健康状态',
     display('none', palette.green, 'Consul 节点所有健康检查的最坏状态（0 通过 / 1 警告 / 2 危险），由各检查状态取最大值聚合得出。'),
     'consul_health_checks_status'
@@ -55,21 +55,15 @@ export const CONSUL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       enumMap: CONSUL_STATUS_ENUM,
       guide: metricGuide('整体状态', '所有健康检查的最坏状态：通过 / 警告 / 危险。有任一检查进入警告或危险，整体即降级；细节看右侧警告/危险检查数。')
     }),
-    card('consul_checks_pass_ratio', {
-      icon: 'node',
-      ...higherIsBetter,
-      guide: '通过检查数占检查总数的比例，越接近 100% 越健康；下跌时结合警告/危险检查定位异常服务。'
-    }),
-    card('consul_checks_warning', {
-      icon: 'api',
-      ...lowerIsBetter,
-      guide: '当前处于「警告」状态的健康检查数量，持续抬升预示检查正在劣化。'
-    }),
-    card('consul_checks_critical', {
-      icon: 'api',
-      ...lowerIsBetter,
-      guide: metricGuide('危险检查', '处于危险状态的检查数量，非零代表有服务不可用，需立即排查。')
-    })
+    comparisonCard('consul_checks_pass_ratio', 'node', higherIsBetter,
+      '通过检查数占检查总数的比例，越接近 100% 越健康；下跌时结合警告/危险检查定位异常服务。'
+    ),
+    comparisonCard('consul_checks_warning', 'api', lowerIsBetter,
+      '当前处于「警告」状态的健康检查数量，持续抬升预示检查正在劣化。'
+    ),
+    comparisonCard('consul_checks_critical', 'api', lowerIsBetter,
+      metricGuide('危险检查', '处于危险状态的检查数量，非零代表有服务不可用，需立即排查。')
+    )
   ],
   charts: [
     chart('健康检查趋势', '通过 / 警告 / 危险 计数',

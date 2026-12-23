@@ -1,7 +1,7 @@
 import { dashboardMetrics, display, formulaMetric, lowerIsBetter, metricGuide, palette, rawMetric, telegrafDashboard } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
-const { metrics, field, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, comparisonCard, chart } = dashboardMetrics([
   rawMetric('docker_n_containers_running', '运行容器数', display('counts', palette.green, 'Docker 主机上当前处于运行状态的容器数量。')),
   rawMetric('docker_n_containers', '总容器数', display('counts', palette.blue, 'Docker 主机上的容器总数量。')),
   rawMetric('docker_n_containers_stopped', '停止容器数', display('counts', palette.orange, 'Docker 主机上当前停止的容器数量。')),
@@ -65,18 +65,14 @@ export const DOCKER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       guide: metricGuide('运行容器', '当前运行中的容器数。请对照脚注停止数与「停止容器占比」「时段内重启」：停止偏多查退出原因，时段内重启非零优先查崩溃循环。'),
       footer: [field('docker_n_containers_stopped', '停止容器')]
     }),
-    card('docker_stopped_pct', {
-      icon: 'database',
-      ...lowerIsBetter,
-      guide: '停止容器占总容器的比例，越高说明越多容器处于非运行状态，需排查异常退出原因。',
-      footer: [field('docker_n_containers_stopped', '停止数')]
-    }),
-    card('docker_container_restart_recent', {
-      icon: 'thunder',
-      ...lowerIsBetter,
-      guide: '当前所选时间范围内，主机下所有容器重启增量合计；非零代表期间发生过重启，优先排查崩溃循环。统计窗口与时间选择器一致。',
-      footer: [field('docker_container_status_restart_count', '累计重启')]
-    }),
+    comparisonCard('docker_stopped_pct', 'database', lowerIsBetter,
+      '停止容器占总容器的比例，越高说明越多容器处于非运行状态，需排查异常退出原因。',
+      field('docker_n_containers_stopped', '停止数')
+    ),
+    comparisonCard('docker_container_restart_recent', 'thunder', lowerIsBetter,
+      '当前所选时间范围内，主机下所有容器重启增量合计；非零代表期间发生过重启，优先排查崩溃循环。统计窗口与时间选择器一致。',
+      field('docker_container_status_restart_count', '累计重启')
+    ),
     card('docker_container_cpu_usage_percent', {
       unit: false,
       icon: 'thunder',

@@ -23,7 +23,7 @@ const IS_LEADER_ENUM = {
   0: { label: '从节点', color: '#8c8c8c' }
 };
 
-const { metrics, field, series, card, chart, chartWithLineGuides } = dashboardMetrics([
+const { metrics, field, series, comparisonCard, chart, chartWithLineGuides } = dashboardMetrics([
   instanceMax('etcd_has_leader', '集群主节点', display('none', palette.green, '集群是否具备可用的主节点。'), 'etcd_server_has_leader_gauge'),
   instanceMax('etcd_is_leader', '本机角色', display('none', palette.blue, '当前实例是主节点还是从节点。'), 'etcd_server_is_leader_gauge'),
   formulaMetric('etcd_backend_usage_pct', '后端存储使用率',
@@ -126,23 +126,17 @@ export const ETCD_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       ],
       footer: [{ label: '集群', metric: 'etcd_has_leader', enumMap: HAS_LEADER_ENUM }]
     },
-    card('etcd_backend_usage_pct', {
-      icon: 'database',
-      ...lowerIsBetter,
-      guide: metricGuide('后端配额', '已分配空间占配额比例。接近上限会触发写保护；配合碎片率判断是否需 defrag。'),
-      footer: [field('etcd_backend_remaining', '剩余')]
-    }),
-    card('etcd_proposals_pending', {
-      icon: 'backlog',
-      ...lowerIsBetter,
-      guide: '待处理提案数。持续非零常伴随 apply lag 或磁盘时延升高。',
-      footer: [field('etcd_apply_lag', 'Apply Lag')]
-    }),
-    card('etcd_wal_fsync_p99', {
-      icon: 'clock',
-      ...lowerIsBetter,
-      guide: metricGuide('WAL fsync', 'WAL 刷盘 P99 延迟。升高通常指向慢盘，是 etcd 性能与稳定性的关键信号。')
-    }),
+    comparisonCard('etcd_backend_usage_pct', 'database', lowerIsBetter,
+      metricGuide('后端配额', '已分配空间占配额比例。接近上限会触发写保护；配合碎片率判断是否需 defrag。'),
+      field('etcd_backend_remaining', '剩余')
+    ),
+    comparisonCard('etcd_proposals_pending', 'backlog', lowerIsBetter,
+      '待处理提案数。持续非零常伴随 apply lag 或磁盘时延升高。',
+      field('etcd_apply_lag', 'Apply Lag')
+    ),
+    comparisonCard('etcd_wal_fsync_p99', 'clock', lowerIsBetter,
+      metricGuide('WAL fsync', 'WAL 刷盘 P99 延迟。升高通常指向慢盘，是 etcd 性能与稳定性的关键信号。')
+    ),
   ],
   charts: [
     chart('磁盘时延', 'WAL fsync / Backend commit P99',

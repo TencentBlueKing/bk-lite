@@ -6,7 +6,7 @@ const counter = windowsCounter('exchange', (field) =>
   `win_exchange_${field}{instance_type="exchange", __$labels__}`
 );
 
-const { metrics, field, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, comparisonCard, chart } = dashboardMetrics([
   counter('transport_queues_Active_Mailbox_Delivery_Queue_Length', '邮箱投递队列', {
     name: 'exchange_active_mailbox_delivery_queue_length',
     description: '活动邮箱投递队列长度。',
@@ -97,30 +97,24 @@ export const EXCHANGE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   ...telegrafDashboard('exchange', 'Exchange', 'host', 'Transport', 'CAS'),
   metrics,
   summaryCards: [
-    card('exchange_active_mailbox_delivery_queue_length', {
-      icon: 'database',
-      ...lowerIsBetter,
-      guide: metricGuide('邮件流', 'Hub Transport 活动投递队列；Datadog Exchange 集成中的 Mail Flow 核心 KPI。'),
-      footer: [field('exchange_submission_queue_length')]
-    }),
-    card('exchange_poison_queue_length', {
-      icon: 'api',
-      ...lowerIsBetter,
-      guide: metricGuide('Poison', '不可投递异常邮件队列；Grafana Exchange 模板中需置顶的 Critical 信号，非零即告警。'),
-      footer: [field('exchange_unreachable_queue_length', '不可达')]
-    }),
+    comparisonCard('exchange_active_mailbox_delivery_queue_length', 'database', lowerIsBetter,
+      metricGuide('邮件流', 'Hub Transport 活动投递队列；Datadog Exchange 集成中的 Mail Flow 核心 KPI。'),
+      field('exchange_submission_queue_length')
+    ),
+    comparisonCard('exchange_poison_queue_length', 'api', lowerIsBetter,
+      metricGuide('Poison', '不可投递异常邮件队列；Grafana Exchange 模板中需置顶的 Critical 信号，非零即告警。'),
+      field('exchange_unreachable_queue_length', '不可达')
+    ),
     card('exchange_owa_current_unique_users', {
       icon: 'node',
       compare: true,
       guide: metricGuide('CAS 负载', 'OWA 唯一在线用户，反映 Outlook Web 访问活跃度。'),
       footer: [field('exchange_mapihttp_active_user_count', 'MAPI 用户')]
     }),
-    card('exchange_adaccess_ldap_timeout_errors_persec', {
-      icon: 'thunder',
-      ...lowerIsBetter,
-      guide: metricGuide('AD 依赖', 'Exchange 对 Active Directory 的 LDAP 超时错误；升高说明邮件服务受域控影响。'),
-      footer: [field('exchange_adaccess_ldap_read_time', 'LDAP 读延迟')]
-    }),
+    comparisonCard('exchange_adaccess_ldap_timeout_errors_persec', 'thunder', lowerIsBetter,
+      metricGuide('AD 依赖', 'Exchange 对 Active Directory 的 LDAP 超时错误；升高说明邮件服务受域控影响。'),
+      field('exchange_adaccess_ldap_read_time', 'LDAP 读延迟')
+    ),
     card('exchange_owa_probe_result_code', {
       title: 'OWA 探测',
       unit: false,

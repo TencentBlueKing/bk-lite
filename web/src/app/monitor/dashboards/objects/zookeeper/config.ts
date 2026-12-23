@@ -1,7 +1,7 @@
 import { dashboardMetrics, display, formulaMetric, lowerIsBetter, metricGuide, palette, rateMetric, rawMetric, telegrafDashboard } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
-const { metrics, field, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, comparisonCard, chart } = dashboardMetrics([
   // ── KPI (phase 1) ──
   rawMetric('zookeeper_version', '版本信息', display('none', palette.violet, 'Zookeeper 版本信息。')),
   rawMetric('zookeeper_num_alive_connections', '存活连接数', display('counts', palette.blue, 'Zookeeper 当前存活连接数量。')),
@@ -67,15 +67,11 @@ export const ZOOKEEPER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       guide: 'fsync 超过阈值的累计次数，常为 0；非零表示磁盘同步存在延迟问题，需排查磁盘性能。',
       footer: [field('zookeeper_fsync_threshold_exceed_rate', '超阈速率')]
     }),
-    card('zookeeper_fd_used_pct', {
-      icon: 'database',
-      ...lowerIsBetter,
-      guide: '已打开文件描述符占系统上限的比例。接近 100% 时进程可能无法建立新连接或写入文件。',
-      footer: [
-        field('zookeeper_open_file_descriptor_count', '已用 FD'),
-        field('zookeeper_max_file_descriptor_count', '最大 FD')
-      ]
-    })
+    comparisonCard('zookeeper_fd_used_pct', 'database', lowerIsBetter,
+      '已打开文件描述符占系统上限的比例。接近 100% 时进程可能无法建立新连接或写入文件。',
+      field('zookeeper_open_file_descriptor_count', '已用 FD'),
+      field('zookeeper_max_file_descriptor_count', '最大 FD')
+    )
   ],
   charts: [
     chart('包收发速率趋势', '接收、发送包',

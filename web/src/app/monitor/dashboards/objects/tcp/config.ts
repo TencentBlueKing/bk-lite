@@ -4,7 +4,7 @@ import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 const resultRate = probeResultRates('net_response_result_code');
 
-const { metrics, field, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, comparisonCard, chart } = dashboardMetrics([
   formulaMetric('tcp_response_time_avg', '平均响应时间',
     display('ms', probePalette.blue, 'TCP 建连的平均往返耗时（毫秒）。'),
     'avg(net_response_response_time{__$labels__}) * 1000'
@@ -34,21 +34,15 @@ export const TCP_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   metrics,
   // Layer0 + A 连通成功率 + B 平均响应；最大响应/结果码进副文案与环图，不另占主卡
   summaryCards: [
-    card('tcp_success_rate', {
-      icon: 'health',
-      ...higherIsBetter,
-      guide: '结果码为 0 的探测占比，反映 TCP 端口整体可达性。失败形态看「结果码分布」。',
-      footer: [field('tcp_failure_rate', '失败占比')]
-    }),
-    card('tcp_response_time_avg', {
-      icon: 'clock',
-      ...lowerIsBetter,
-      guide: 'TCP 建连平均耗时；峰值见副文案与趋势图，不再单独占主卡。',
-      footer: [
-        field('tcp_response_time_max'),
-        field('tcp_response_time_min')
-      ]
-    })
+    comparisonCard('tcp_success_rate', 'health', higherIsBetter,
+      '结果码为 0 的探测占比，反映 TCP 端口整体可达性。失败形态看「结果码分布」。',
+      field('tcp_failure_rate', '失败占比')
+    ),
+    comparisonCard('tcp_response_time_avg', 'clock', lowerIsBetter,
+      'TCP 建连平均耗时；峰值见副文案与趋势图，不再单独占主卡。',
+      field('tcp_response_time_max'),
+      field('tcp_response_time_min')
+    )
   ],
   charts: [
     chart('连通成功率趋势', '端口可达性',

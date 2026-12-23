@@ -17,7 +17,7 @@ const ERASURE_STATUS_ENUM = {
   0: { label: '降级', color: '#ff4d4f' }
 };
 
-const { metrics, field, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, comparisonCard, chart } = dashboardMetrics([
   formulaMetric('minio_cluster_health', '集群健康状态',
     display('none', palette.green, '集群整体健康：1 健康、0 不健康。'),
     minioFallback('max', 'minio_cluster_erasure_set_overall_health_gauge', 'minio_cluster_health_status_gauge')
@@ -124,12 +124,10 @@ export const MINIO_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       ],
       footer: [{ label: '纠删冗余', metric: 'minio_erasure_status', enumMap: ERASURE_STATUS_ENUM }]
     }),
-    card('minio_usable_free', {
-      icon: 'database',
-      ...higherIsBetter,
-      guide: metricGuide('空闲容量', '纠删编码后的可用逻辑空闲容量。持续下降需扩容或清理对象。'),
-      footer: [field('minio_usable_used_pct', '使用率')]
-    }),
+    comparisonCard('minio_usable_free', 'database', higherIsBetter,
+      metricGuide('空闲容量', '纠删编码后的可用逻辑空闲容量。持续下降需扩容或清理对象。'),
+      field('minio_usable_used_pct', '使用率')
+    ),
     card('minio_drives_online', {
       title: '在线驱动器',
       icon: 'node',

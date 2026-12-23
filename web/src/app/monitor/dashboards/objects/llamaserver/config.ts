@@ -1,7 +1,7 @@
 import { dashboardMetrics, display, formulaMetric, higherIsBetter, lowerIsBetter, metricGuide, palette } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
-const { metrics, field, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, comparisonCard, chart } = dashboardMetrics([
   formulaMetric('llamacpp_processing', '处理中请求数',
     display('counts', palette.blue, '当前正在处理的请求数量。'),
     "sum(llamacpp:requests_processing_gauge{__$labels__})"
@@ -62,30 +62,22 @@ export const LLAMASERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   metaItems: ['Telegraf', 'bkpull', 'Prometheus'],
   metrics,
   summaryCards: [
-    card('llamacpp_processing', {
-      icon: 'api',
-      ...lowerIsBetter,
-      guide: metricGuide('处理中请求', '正在处理的请求数，与延迟请求同步抬升时需关注服务容量。'),
-      footer: [field('llamacpp_deferred', '延迟请求')]
-    }),
-    card('llamacpp_deferred', {
-      icon: 'api',
-      ...lowerIsBetter,
-      guide: metricGuide('延迟请求', 'deferred 请求数，持续非零说明服务已开始积压。'),
-      footer: [field('llamacpp_processing', '处理中')]
-    }),
-    card('llamacpp_kv_usage', {
-      icon: 'node',
-      ...lowerIsBetter,
-      guide: metricGuide('KV 缓存', 'KV cache 占用比例，接近满载时新请求更容易被延迟。'),
-      footer: [field('llamacpp_deferred', '延迟请求')]
-    }),
-    card('llamacpp_predicted_tps', {
-      icon: 'node',
-      ...higherIsBetter,
-      guide: metricGuide('生成吞吐', '生成平均吞吐（tokens/s），反映 decode 阶段能力。'),
-      footer: [field('llamacpp_prompt_tps', 'Prompt 吞吐')]
-    }),
+    comparisonCard('llamacpp_processing', 'api', lowerIsBetter,
+      metricGuide('处理中请求', '正在处理的请求数，与延迟请求同步抬升时需关注服务容量。'),
+      field('llamacpp_deferred', '延迟请求')
+    ),
+    comparisonCard('llamacpp_deferred', 'api', lowerIsBetter,
+      metricGuide('延迟请求', 'deferred 请求数，持续非零说明服务已开始积压。'),
+      field('llamacpp_processing', '处理中')
+    ),
+    comparisonCard('llamacpp_kv_usage', 'node', lowerIsBetter,
+      metricGuide('KV 缓存', 'KV cache 占用比例，接近满载时新请求更容易被延迟。'),
+      field('llamacpp_deferred', '延迟请求')
+    ),
+    comparisonCard('llamacpp_predicted_tps', 'node', higherIsBetter,
+      metricGuide('生成吞吐', '生成平均吞吐（tokens/s），反映 decode 阶段能力。'),
+      field('llamacpp_prompt_tps', 'Prompt 吞吐')
+    ),
     card('llamacpp_predicted_tokens_rate', {
       color: '#597ef7',
       icon: 'api',

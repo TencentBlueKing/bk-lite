@@ -31,6 +31,13 @@ describe('看板指标与采集字段', () => {
     }
   });
 
+  it('环比保留指标的优劣方向和次要字段的显示顺序', () => {
+    const memory = rabbitmq.summaryCards.find(item => item.metric === 'rabbitmq_node_mem_used_pct');
+    expect(memory).toMatchObject({ compare: true, compareFavorableDirection: 'down', icon: 'memory' });
+    expect(memory?.footer?.map(item => item.label)).toEqual(['已用', '上限']);
+    expect(memory?.guide[0].label).toBe(memory?.title);
+  });
+
   it('同名规则不覆盖独立命名的采集字段', () => {
     const fsync = zookeeper.metrics.find((item) => item.name === 'zookeeper_fsync_threshold_exceed_rate');
     expect(fsync?.query).toBe('rate(zookeeper_fsync_threshold_exceed_count{__$labels__}[__$window__])');

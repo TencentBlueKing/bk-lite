@@ -14,7 +14,7 @@ const maxWorker = (field: string) =>
 const sumQueue = (field: string) =>
   `sum(win_iis_http_queue_${field}{instance_type="iis", instance!="_Total", __$labels__})`;
 
-const { metrics, field, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, comparisonCard, chart } = dashboardMetrics([
   site('Current_Connections', '当前连接', display('counts', palette.blue, '全部站点当前连接数。')),
   site('Maximum_Connections', '最大连接', display('counts', palette.indigo, '全部站点观察到的最大并发连接数。')),
   site('Service_Uptime', '服务运行时间', display('s', palette.green, 'Web Service 运行时间。')),
@@ -101,18 +101,14 @@ export const IIS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       guide: metricGuide('吞吐', '全部 HTTP 方法的每秒请求数，反映站点整体流量。'),
       footer: [field('iis_get_requests_persec', 'GET/s')]
     }),
-    card('iis_queue_current_size', {
-      icon: 'database',
-      ...lowerIsBetter,
-      guide: metricGuide('HTTP.sys', '请求进入工作进程前的队列长度。持续非零说明应用程序池处理跟不上到达速率。'),
-      footer: [field('iis_queue_max_item_age', '最老请求')]
-    }),
-    card('iis_unhealthy_app_pools', {
-      icon: 'thunder',
-      ...lowerIsBetter,
-      guide: metricGuide('APP_POOL_WAS', '状态不是运行中的应用程序池数量。非零时检查禁用、关闭或删除中的池。'),
-      footer: [field('iis_recent_worker_process_failures', '近期故障')]
-    }),
+    comparisonCard('iis_queue_current_size', 'database', lowerIsBetter,
+      metricGuide('HTTP.sys', '请求进入工作进程前的队列长度。持续非零说明应用程序池处理跟不上到达速率。'),
+      field('iis_queue_max_item_age', '最老请求')
+    ),
+    comparisonCard('iis_unhealthy_app_pools', 'thunder', lowerIsBetter,
+      metricGuide('APP_POOL_WAS', '状态不是运行中的应用程序池数量。非零时检查禁用、关闭或删除中的池。'),
+      field('iis_recent_worker_process_failures', '近期故障')
+    ),
     card('iis_site_probe_result_code', {
       unit: false,
       icon: 'api',

@@ -1,7 +1,7 @@
 import { dashboardMetrics, display, formulaMetric, lowerIsBetter, metricGuide, palette, rateMetric, rawMetric, telegrafDashboard } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
-const { metrics, field, series, card, chart, chartWithLineGuides } = dashboardMetrics([
+const { metrics, field, series, card, comparisonCard, chart, chartWithLineGuides } = dashboardMetrics([
   // ── Raw metrics ──
   rawMetric('tomcat_connector_request_count', '请求处理总量', display('counts', palette.blue, 'Tomcat Connector 累计处理请求数量。')),
   rawMetric('tomcat_connector_error_count', '错误请求总量', display('counts', palette.red, 'Tomcat Connector 累计错误请求数量。')),
@@ -48,15 +48,11 @@ export const TOMCAT_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   ...telegrafDashboard('tomcat', 'Tomcat', 'middleware'),
   metrics,
   summaryCards: [
-    card('tomcat_connector_current_thread_utilization', {
-      icon: 'node',
-      ...lowerIsBetter,
-      guide: '忙碌线程相对线程池容量的比例，持续逼近 100% 说明线程池面临饱和风险，需扩容或限流。',
-      footer: [
-        field('tomcat_connector_current_threads_busy', '忙碌线程'),
-        field('tomcat_connector_max_threads', '最大线程')
-      ]
-    }),
+    comparisonCard('tomcat_connector_current_thread_utilization', 'node', lowerIsBetter,
+      '忙碌线程相对线程池容量的比例，持续逼近 100% 说明线程池面临饱和风险，需扩容或限流。',
+      field('tomcat_connector_current_threads_busy', '忙碌线程'),
+      field('tomcat_connector_max_threads', '最大线程')
+    ),
     card('tomcat_connector_error_rate_pct', {
       title: '错误占比',
       color: '#ff4d4f',
@@ -70,18 +66,14 @@ export const TOMCAT_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       guide: 'Tomcat 每秒处理请求数量，反映实时业务吞吐，结合错误速率判断服务健康度。',
       footer: [field('tomcat_connector_error_count_rate', '错误速率')]
     }),
-    card('tomcat_jvm_heap_used_pct', {
-      icon: 'memory',
-      ...lowerIsBetter,
-      guide: 'JVM 堆已用内存占最大堆大小的比例，逼近 100% 时触发 GC 频繁或 OOM，需扩容堆或排查内存泄漏。',
-      footer: [field('tomcat_jvm_memory_free', '空闲内存')]
-    }),
-    card('tomcat_connector_max_time', {
-      icon: 'clock',
-      ...lowerIsBetter,
-      guide: '单次请求最大处理耗时，反映极端慢请求表现，持续偏高需排查慢接口或下游依赖。',
-      footer: [field('tomcat_connector_request_count_rate', '请求速率')]
-    })
+    comparisonCard('tomcat_jvm_heap_used_pct', 'memory', lowerIsBetter,
+      'JVM 堆已用内存占最大堆大小的比例，逼近 100% 时触发 GC 频繁或 OOM，需扩容堆或排查内存泄漏。',
+      field('tomcat_jvm_memory_free', '空闲内存')
+    ),
+    comparisonCard('tomcat_connector_max_time', 'clock', lowerIsBetter,
+      '单次请求最大处理耗时，反映极端慢请求表现，持续偏高需排查慢接口或下游依赖。',
+      field('tomcat_connector_request_count_rate', '请求速率')
+    )
   ],
   charts: [
     chart('请求错误趋势', '请求速率、错误速率',

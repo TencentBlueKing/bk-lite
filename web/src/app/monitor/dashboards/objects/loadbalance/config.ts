@@ -42,7 +42,7 @@ const psu = buildHardwareState('device_psu_state', {
   guide: '电源模块状态值随时间变化，1 为正常；折线偏离 1 即电源冗余缺失或硬件故障。虚拟版显示空。'
 });
 
-const { metrics, card, chartWithLineGuides } = dashboardMetrics([
+const { metrics, comparisonCard, chartWithLineGuides } = dashboardMetrics([
   traffic.uptime,
   ...resources.metrics,
   formulaMetric('device_memory_used', '内存已用',
@@ -73,11 +73,9 @@ export const LOADBALANCE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   summaryCards: [
     traffic.uptimeCard,
     ...resources.cards,
-    card('lb_connections', {
-      icon: 'api',
-      ...lowerIsBetter,
-      guide: '当前客户端连接数，快速攀升可能是连接突增或容量逼近上限。'
-    }),
+    comparisonCard('lb_connections', 'api', lowerIsBetter,
+      '当前客户端连接数，快速攀升可能是连接突增或容量逼近上限。'
+    ),
     temperature.card,
     traffic.incomingCard
   ],

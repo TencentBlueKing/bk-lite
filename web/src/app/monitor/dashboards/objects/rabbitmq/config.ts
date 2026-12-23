@@ -15,7 +15,7 @@ const RABBITMQ_RUNNING_ENUM = {
   1: { label: '运行中', color: '#27c274' }
 };
 
-const { metrics, field, series, card, chart, chartWithLineGuides } = dashboardMetrics([
+const { metrics, field, series, card, comparisonCard, chart, chartWithLineGuides } = dashboardMetrics([
   // ── KPI (phase 1) ──
   rawMetric('rabbitmq_node_running', '节点运行状态', display('none', palette.green, 'RabbitMQ 节点是否处于运行中状态。')),
   formulaMetric('rabbitmq_node_mem_used_pct', '内存使用率',
@@ -91,24 +91,16 @@ export const RABBITMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         field('rabbitmq_node_disk_free', '磁盘剩余')
       ]
     }),
-    card('rabbitmq_node_mem_used_pct', {
-      icon: 'memory',
-      ...lowerIsBetter,
-      guide: '内存已用占上限比例。逼近 100% 会触发 mem_alarm 并阻塞生产者，应在此前扩容或降载。',
-      footer: [
-        field('rabbitmq_node_mem_used', '已用'),
-        field('rabbitmq_node_mem_limit', '上限')
-      ]
-    }),
-    card('rabbitmq_messages_unacked_pct', {
-      icon: 'unacked',
-      ...lowerIsBetter,
-      guide: '未确认消息占总消息比例升高，说明消费者确认变慢或消费能力不足。',
-      footer: [
-        field('rabbitmq_overview_messages_unacked', '未确认'),
-        field('rabbitmq_overview_messages', '总消息')
-      ]
-    }),
+    comparisonCard('rabbitmq_node_mem_used_pct', 'memory', lowerIsBetter,
+      '内存已用占上限比例。逼近 100% 会触发 mem_alarm 并阻塞生产者，应在此前扩容或降载。',
+      field('rabbitmq_node_mem_used', '已用'),
+      field('rabbitmq_node_mem_limit', '上限')
+    ),
+    comparisonCard('rabbitmq_messages_unacked_pct', 'unacked', lowerIsBetter,
+      '未确认消息占总消息比例升高，说明消费者确认变慢或消费能力不足。',
+      field('rabbitmq_overview_messages_unacked', '未确认'),
+      field('rabbitmq_overview_messages', '总消息')
+    ),
     card('rabbitmq_overview_messages_ready', {
       title: '消息积压',
       color: '#2f6bff',

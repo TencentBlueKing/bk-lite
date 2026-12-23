@@ -34,7 +34,7 @@ const redfishMetric = (
   return { name, display_name, description, unit, query, color };
 };
 
-const { metrics, series, card, chart } = dashboardMetrics([
+const { metrics, series, card, comparisonCard, chart } = dashboardMetrics([
   redfishMetric('redfish_system_health', '系统健康', 'instance_id', display('none', palette.green, '整机健康状态。')),
   redfishMetric('redfish_system_power_state', '电源状态', 'instance_id', display('none', palette.blue, '整机电源开/关状态。')),
   redfishMetric('redfish_manager_health', 'BMC 健康', 'instance_id', display('none', palette.teal, 'BMC 管理控制器健康。')),
@@ -94,11 +94,9 @@ export const HARDWARE_SERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       hideWhenNoData: true,
       guide: '管理控制器当前健康状态：OK 正常，Warning 警告，Critical 严重。'
     }),
-    card('redfish_power_consumed_watts', {
-      icon: 'thunder',
-      ...lowerIsBetter,
-      guide: '系统当前消耗功率。'
-    }),
+    comparisonCard('redfish_power_consumed_watts', 'thunder', lowerIsBetter,
+      '系统当前消耗功率。'
+    ),
     card('redfish_processor_health_rollup', {
       unit: false,
       icon: 'health',

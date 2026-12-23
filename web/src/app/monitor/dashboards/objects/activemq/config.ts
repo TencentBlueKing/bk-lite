@@ -1,7 +1,7 @@
 import { dashboardMetrics, display, formulaMetric, lowerIsBetter, metricGuide, palette, rawMetric, telegrafDashboard } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
-const { metrics, series, card, chart, chartWithLineGuides } = dashboardMetrics([
+const { metrics, series, card, comparisonCard, chart, chartWithLineGuides } = dashboardMetrics([
   rawMetric('activemq_topics_consumer_count', 'Topic 消费者数', display('counts', palette.blue, '当前 Topic 消费者连接数量，反映消息消费能力。')),
   rawMetric('activemq_topics_dequeue_count', 'Topic 出队总量', display('counts', palette.green, 'Topic 累计出队消息数量。')),
   rawMetric('activemq_topics_enqueue_count', 'Topic 入队总量', display('counts', palette.blue, 'Topic 累计入队消息数量。')),
@@ -31,11 +31,9 @@ export const ACTIVEMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       ...lowerIsBetter,
       guide: 'Topic 当前存储消息数量，持续升高时说明消费落后于生产。'
     }),
-    card('activemq_topics_net_enqueue_rate', {
-      icon: 'thunder',
-      ...lowerIsBetter,
-      guide: '入队速率 − 出队速率；持续 >0 积压扩大，<0 积压在缩小。'
-    }),
+    comparisonCard('activemq_topics_net_enqueue_rate', 'thunder', lowerIsBetter,
+      '入队速率 − 出队速率；持续 >0 积压扩大，<0 积压在缩小。'
+    ),
     card('activemq_topics_consumer_count', {
       title: '消费者数',
       unit: false,

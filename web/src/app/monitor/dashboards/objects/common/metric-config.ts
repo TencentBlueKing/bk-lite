@@ -170,6 +170,16 @@ export function dashboardMetrics(metrics: SimpleMetricConfig[]) {
     };
   }
 
+  function comparisonCard(
+    metric: string,
+    icon: SummaryCardConfig['icon'],
+    direction: typeof higherIsBetter | typeof lowerIsBetter,
+    guide: Guide,
+    ...footer: SummaryFieldConfig[]
+  ): SummaryCardConfig {
+    return card(metric, { icon, ...direction, guide, ...(footer.length ? { footer } : {}) });
+  }
+
   // 常规图以首条序列为主指标，整张图共用一份说明。
   function chart(title: string, subtitle: string, guide: Guide, ...entries: [Series, ...Series[]]): ChartConfig {
     return { title, subtitle, metric: entries[0].metric, guide: panelGuide(title, guide), series: entries };
@@ -182,5 +192,5 @@ export function dashboardMetrics(metrics: SimpleMetricConfig[]) {
     return { title, subtitle, metric: entries[0].metric, guide, series: entries };
   }
 
-  return { metrics, lookup, field, series, card, chart, chartWithLineGuides };
+  return { metrics, lookup, field, series, card, comparisonCard, chart, chartWithLineGuides };
 }

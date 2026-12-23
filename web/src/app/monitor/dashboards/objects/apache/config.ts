@@ -1,7 +1,7 @@
 import { dashboardMetrics, display, formulaMetric, lowerIsBetter, metricGuide, palette, rateMetric, rawMetric, telegrafDashboard } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
-const { metrics, field, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, comparisonCard, chart } = dashboardMetrics([
   rawMetric('apache_ServerUptimeSeconds', '运行时长', display('s', palette.indigo, 'Apache 实例自上次启动后的持续运行时间(秒)。')),
   rawMetric('apache_ReqPerSec', '请求处理速率', display('cps', palette.blue, 'Apache 每秒处理请求数量。')),
   rawMetric('apache_BytesPerSec', '数据传输速率', display('kibyteps', palette.teal, 'Apache 每秒传输数据量。')),
@@ -53,12 +53,10 @@ export const APACHE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       guide: metricGuide('传输速率', 'Apache 每秒传输数据量，反映网络输出压力。'),
       footer: [field('apache_BusyWorkers')]
     }),
-    card('apache_worker_saturation_pct', {
-      icon: 'node',
-      ...lowerIsBetter,
-      guide: '忙碌 Worker 占总 Worker 比例。逼近 100% 说明处理容量即将耗尽，新请求将排队等待。',
-      footer: [field('apache_IdleWorkers')]
-    }),
+    comparisonCard('apache_worker_saturation_pct', 'node', lowerIsBetter,
+      '忙碌 Worker 占总 Worker 比例。逼近 100% 说明处理容量即将耗尽，新请求将排队等待。',
+      field('apache_IdleWorkers')
+    ),
     card('apache_TotalAccesses_rate', {
       icon: 'thunder',
       guide: 'Apache 总访问次数的每秒变化速率，反映请求增长趋势。'

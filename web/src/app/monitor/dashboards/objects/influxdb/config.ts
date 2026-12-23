@@ -1,7 +1,7 @@
 import { dashboardMetrics, display, instanceCountRate, instanceMax, instanceSum, lowerIsBetter, metricGuide, vividPalette, telegrafDashboard } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
-const { metrics, field, series, card, chart, chartWithLineGuides } = dashboardMetrics([
+const { metrics, field, series, card, comparisonCard, chart, chartWithLineGuides } = dashboardMetrics([
   instanceSum('influxdb_num_series', 'Series 数',
     display('counts', vividPalette.blue, '所有数据库序列总数，是 InfluxDB 高基数风险的核心指标。'),
     'influxdb_database_numSeries'
@@ -55,11 +55,9 @@ export const INFLUXDB_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   ...telegrafDashboard('influxdb', 'InfluxDB', 'database', 'Cardinality'),
   metrics,
   summaryCards: [
-    card('influxdb_num_series', {
-      icon: 'database',
-      ...lowerIsBetter,
-      guide: metricGuide('Series 基数', '所有库序列总数。持续膨胀是 InfluxDB v1 最常见的容量/性能风险，需控制 tag 基数。')
-    }),
+    comparisonCard('influxdb_num_series', 'database', lowerIsBetter,
+      metricGuide('Series 基数', '所有库序列总数。持续膨胀是 InfluxDB v1 最常见的容量/性能风险，需控制 tag 基数。')
+    ),
     card('influxdb_write_req_rate', {
       icon: 'publish',
       compare: true,

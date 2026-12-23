@@ -16,7 +16,7 @@ const ORACLE_UP_ENUM = {
   0: { label: '异常', color: vividPalette.rose }
 };
 
-const { metrics, field, series, card, chart, chartWithLineGuides } = dashboardMetrics([
+const { metrics, field, series, card, comparisonCard, chart, chartWithLineGuides } = dashboardMetrics([
   instanceMax('oracledb_up', '数据库状态',
     display('none', vividPalette.emerald, 'Oracle 实例可达性：1 正常、0 异常。'),
     'oracledb_up_gauge'
@@ -126,11 +126,9 @@ export const ORACLE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       guide: '当前打开会话总数。持续抬升需对照资源使用率与进程数，排查会话泄漏或连接池过大。',
       footer: [field('oracledb_processes')]
     }),
-    card('oracledb_wait_user_io', {
-      icon: 'clock',
-      ...lowerIsBetter,
-      guide: metricGuide('User I/O', '用户 I/O 等待时间，是 Oracle 性能诊断的核心 Wait Class 之一；升高常指向慢盘或低效 SQL。')
-    })
+    comparisonCard('oracledb_wait_user_io', 'clock', lowerIsBetter,
+      metricGuide('User I/O', '用户 I/O 等待时间，是 Oracle 性能诊断的核心 Wait Class 之一；升高常指向慢盘或低效 SQL。')
+    )
   ],
   charts: [
     chart('SQL 活性', '执行与解析速率',
