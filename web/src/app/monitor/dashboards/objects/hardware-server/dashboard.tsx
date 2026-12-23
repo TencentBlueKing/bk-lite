@@ -10,7 +10,7 @@ import {
   useFilteredSummaryCards,
   DashboardSectionLabel
 } from '../common/dashboard-components';
-import { renderCompactTrend } from '../common/compact-dashboard';
+import { CompactTrendSection, renderCompactTrend } from '../common/compact-dashboard';
 import { HARDWARE_SERVER_DASHBOARD_CONFIG } from './config';
 import { HardwareDimensionTables, extractFirmwareLabel } from './dimension-tables';
 import styles from './index.module.scss';
@@ -36,11 +36,7 @@ export default function HardwareServerDashboardPage() {
           {/* 与 host/docker 一致：采集 + 5 状态 = 6 列满行；功耗见下方「热与功耗」 */}
           <KpiSection dashboard={dashboard} summaryCards={summaryCards} kpiCols={6} styles={styles} />
 
-          <DashboardSectionLabel styles={styles}>热与功耗</DashboardSectionLabel>
-          <FlexiblePanelSection styles={styles}>
-            {renderCompactTrend(dashboard, styles, tempChart, 6)}
-            {renderCompactTrend(dashboard, styles, powerChart, 6)}
-          </FlexiblePanelSection>
+          <CompactTrendSection dashboard={dashboard} styles={styles} title="热与功耗" charts={[tempChart, powerChart]} />
 
           <DashboardSectionLabel styles={styles}>风扇</DashboardSectionLabel>
           <FlexiblePanelSection styles={styles}>

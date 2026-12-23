@@ -3,12 +3,11 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { useDashboardSwitcher } from '../common/use-dashboard-switcher';
 import { RankingSection, useDashboardRankings } from '../common/dashboard-rankings';
-import { renderCompactTrend } from '../common/compact-dashboard';
+import { CompactTrendSection } from '../common/compact-dashboard';
 import { useSimpleDashboardData } from '../common/simple-dashboard-core';
 import {
   DashboardShell,
   DetailSection,
-  FlexiblePanelSection,
   KpiSection,
   useFilteredChartPanels,
   useFilteredSummaryCards,
@@ -107,27 +106,16 @@ export default function ElasticsearchDashboardPage() {
           />
 
           {/* 线程池队列 + 熔断器触发 两张折线同行 span6 + span6 = 12 */}
-          <DashboardSectionLabel styles={styles}>线程池与熔断</DashboardSectionLabel>
-          <FlexiblePanelSection styles={styles}>
-            {renderCompactTrend(dashboard, styles, threadQueueChart, 6)}
-            {renderCompactTrend(dashboard, styles, breakerTrigChart, 6)}
-          </FlexiblePanelSection>
+          <CompactTrendSection dashboard={dashboard} styles={styles} title="线程池与熔断" charts={[threadQueueChart, breakerTrigChart]} />
 
           {/* 节点压力排行:按 node_name 的 topk/bottomk,HorizontalBarPanel × span4 = 12 */}
           <DashboardSectionLabel styles={styles}>节点压力排行</DashboardSectionLabel>
           <RankingSection {...ranking} styles={styles} span={4} />
 
           {/* 资源使用率 + GC 耗时趋势 两张折线同行 span6 + span6 = 12 */}
-          <DashboardSectionLabel styles={styles}>资源与 GC</DashboardSectionLabel>
-          <FlexiblePanelSection styles={styles}>
-            {renderCompactTrend(dashboard, styles, resourceChart, 6)}
-            {renderCompactTrend(dashboard, styles, gcChart, 6)}
-          </FlexiblePanelSection>
+          <CompactTrendSection dashboard={dashboard} styles={styles} title="资源与 GC" charts={[resourceChart, gcChart]} />
 
-          <DashboardSectionLabel styles={styles}>流量与连接</DashboardSectionLabel>
-          <FlexiblePanelSection styles={styles}>
-            {renderCompactTrend(dashboard, styles, httpChart, 12)}
-          </FlexiblePanelSection>
+          <CompactTrendSection dashboard={dashboard} styles={styles} title="流量与连接" charts={[httpChart]} span={12} />
 
           <DetailSection detailPanels={dashboard.detailPanels} styles={styles} />
         </>

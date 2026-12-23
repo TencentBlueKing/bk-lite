@@ -1,6 +1,9 @@
 import React, { type ReactNode } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { CompactTrendSection } from '../compact-dashboard';
+import { useSimpleDashboardData } from '../simple-dashboard-core';
+import { TOMCAT_DASHBOARD_CONFIG } from '../../tomcat/config';
 import TomcatDashboardPage from '../../tomcat/dashboard';
 import OracleDashboardPage from '../../oracle/dashboard';
 
@@ -33,7 +36,6 @@ vi.mock('../dashboard-components', async (importOriginal) => ({
   ...await importOriginal<typeof import('../dashboard-components')>(),
   DashboardShell: ({ dashboardContent }: { dashboardContent: ReactNode }) => <main>{dashboardContent}</main>,
   DashboardSectionLabel: ({ children }: { children: ReactNode }) => <h2>{children}</h2>,
-  FlexiblePanelSection: ({ children }: { children: ReactNode }) => <section>{children}</section>,
   KpiSection: () => null,
   DetailPanelCard: () => null,
   useFilteredSummaryCards: () => [],
@@ -147,4 +149,24 @@ it('preserves Oracle compressed trends and ranking requests', async () => {
   `);
   fireEvent.click(screen.getAllByTestId('trend')[0]);
   expect(state.onRange).toHaveBeenCalledExactlyOnceWith('range');
+});
+
+it('缺少单张趋势图只保留标题，多图缺失仍保留原网格', () => {
+  function Section({ slots }: { slots: number }) {
+    const dashboard = useSimpleDashboardData(TOMCAT_DASHBOARD_CONFIG);
+    return (
+      <CompactTrendSection
+        dashboard={dashboard}
+        styles={{ sectionGrid: 'grid' }}
+        title="趋势"
+        charts={Array.from({ length: slots }, () => undefined)}
+      />
+    );
+  }
+
+  const { container, rerender } = render(<Section slots={1} />);
+  expect(screen.getByRole('heading').textContent).toBe('趋势');
+  expect(container.querySelector('.grid')).toBeNull();
+  rerender(<Section slots={2} />);
+  expect(container.querySelector('.grid')).not.toBeNull();
 });

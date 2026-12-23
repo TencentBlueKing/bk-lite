@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { renderCompactTrend } from '../common/compact-dashboard';
+import { CompactTrendSection, renderCompactTrend } from '../common/compact-dashboard';
 import { useSimpleDashboardData } from '../common/simple-dashboard-core';
 import {
   DashboardShell,
@@ -41,15 +41,12 @@ export default function TomcatDashboardPage() {
           <DashboardSectionLabel styles={styles}>健康概览</DashboardSectionLabel>
           <KpiSection dashboard={dashboard} summaryCards={summaryCards} kpiCols={6} styles={styles} />
 
-          <DashboardSectionLabel styles={styles}>性能趋势</DashboardSectionLabel>
-          <FlexiblePanelSection styles={styles}>
-            {/* Row 1: two trend charts side-by-side (span6 + span6 = 12) */}
-            {renderCompactTrend(dashboard, styles, requestChart, 6)}
-            {renderCompactTrend(dashboard, styles, threadChart, 6)}
-            {/* Row 2: two trend charts side-by-side (span6 + span6 = 12) */}
-            {renderCompactTrend(dashboard, styles, jvmChart, 6)}
-            {renderCompactTrend(dashboard, styles, trafficChart, 6)}
-          </FlexiblePanelSection>
+          <CompactTrendSection
+            dashboard={dashboard}
+            styles={styles}
+            title="性能趋势"
+            charts={[requestChart, threadChart, jvmChart, trafficChart]}
+          />
 
           <DashboardSectionLabel styles={styles}>分布与详情</DashboardSectionLabel>
           <FlexiblePanelSection styles={styles}>

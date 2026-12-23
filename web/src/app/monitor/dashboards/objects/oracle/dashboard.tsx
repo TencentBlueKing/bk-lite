@@ -2,12 +2,11 @@
 
 import React, { useMemo } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { renderCompactTrend } from '../common/compact-dashboard';
+import { CompactTrendSection } from '../common/compact-dashboard';
 import { RankingSection, useDashboardRankings } from '../common/dashboard-rankings';
 import { useSimpleDashboardData } from '../common/simple-dashboard-core';
 import {
   DashboardShell,
-  FlexiblePanelSection,
   KpiSection,
   useFilteredChartPanels,
   useFilteredSummaryCards, DashboardSectionLabel } from '../common/dashboard-components';
@@ -42,17 +41,9 @@ export default function OracleDashboardPage() {
           <DashboardSectionLabel styles={styles}>健康概览</DashboardSectionLabel>
           <KpiSection dashboard={dashboard} summaryCards={summaryCards} styles={styles} />
 
-          <DashboardSectionLabel styles={styles}>活性与事务</DashboardSectionLabel>
-          <FlexiblePanelSection styles={styles}>
-            {renderCompactTrend(dashboard, styles, activityChart, 6)}
-            {renderCompactTrend(dashboard, styles, txnChart, 6)}
-          </FlexiblePanelSection>
+          <CompactTrendSection dashboard={dashboard} styles={styles} title="活性与事务" charts={[activityChart, txnChart]} />
 
-          <DashboardSectionLabel styles={styles}>等待类与内存</DashboardSectionLabel>
-          <FlexiblePanelSection styles={styles}>
-            {renderCompactTrend(dashboard, styles, waitChart, 6)}
-            {renderCompactTrend(dashboard, styles, memoryChart, 6)}
-          </FlexiblePanelSection>
+          <CompactTrendSection dashboard={dashboard} styles={styles} title="等待类与内存" charts={[waitChart, memoryChart]} />
 
           <DashboardSectionLabel styles={styles}>表空间与资源排行</DashboardSectionLabel>
           <RankingSection {...ranking} styles={styles} span={6} />

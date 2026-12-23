@@ -61,6 +61,27 @@ export function renderCompactTrend(
   );
 }
 
+interface CompactTrendSectionProps {
+  dashboard: Dashboard;
+  styles: DashboardStyles;
+  title: string;
+  charts: (PreparedChartPanel | undefined)[];
+  span?: Span;
+}
+
+export function CompactTrendSection({ dashboard, styles, title, charts, span = 6 }: CompactTrendSectionProps) {
+  const panels = charts.map((chart) => renderCompactTrend(dashboard, styles, chart, span));
+  return (
+    <>
+      <DashboardSectionLabel styles={styles}>{title}</DashboardSectionLabel>
+      <FlexiblePanelSection styles={styles}>
+        {/* 单图缺失时传 null，避免 FlexiblePanelSection 把空槽当作一行。 */}
+        {panels.length === 1 ? panels[0] : panels}
+      </FlexiblePanelSection>
+    </>
+  );
+}
+
 function renderPanel(dashboard: Dashboard, styles: DashboardStyles, panel: Panel) {
   const className = styles[`span${panel.span}`];
   if ('trend' in panel) {

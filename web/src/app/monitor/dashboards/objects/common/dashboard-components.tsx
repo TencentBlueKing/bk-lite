@@ -80,9 +80,6 @@ export const getIcon = (type: SummaryCardConfig['icon']): React.ReactNode => {
 
 // ─── Panel-filtering hook ─────────────────────────────────────────────────────
 
-const pickDefined = <T,>(items: Array<T | undefined>): T[] =>
-  items.filter((item): item is T => Boolean(item));
-
 export const DashboardSectionLabel = ({
   children,
   styles
@@ -94,59 +91,34 @@ export const DashboardSectionLabel = ({
   return <div className={styles.sectionLabel}>{dt(children)}</div>;
 };
 
-export function useFilteredSummaryCards(
-  all: PreparedSummaryCard[],
-  titles: string[]
-): PreparedSummaryCard[] {
-  return useMemo(
-    () => pickDefined(titles.map((t) => all.find((c) => c.card.title === t))),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [all, titles.join(',')]
-  );
+// 按指定标题排序，重复标题取首个匹配，缺失项不占后续面板的位置。
+function usePanelsByTitle<K extends string, T extends Record<K, { title: string }>>(
+  all: T[], titles: string[], key: K
+): T[] {
+  return useMemo(() => {
+    const matches = titles.map(title => all.find(item => item[key].title === title));
+    return matches.filter((item): item is T => item !== undefined);
+  }, [all, key, titles.join(',')]);
 }
 
-export function useFilteredChartPanels(
-  all: PreparedChartPanel[],
-  titles: string[]
-): PreparedChartPanel[] {
-  return useMemo(
-    () => pickDefined(titles.map((t) => all.find((c) => c.chart.title === t))),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [all, titles.join(',')]
-  );
+export function useFilteredSummaryCards(all: PreparedSummaryCard[], titles: string[]) {
+  return usePanelsByTitle(all, titles, 'card');
 }
 
-export function useFilteredRingPanels(
-  all: PreparedRingPanel[],
-  titles: string[]
-): PreparedRingPanel[] {
-  return useMemo(
-    () => pickDefined(titles.map((t) => all.find((p) => p.panel.title === t))),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [all, titles.join(',')]
-  );
+export function useFilteredChartPanels(all: PreparedChartPanel[], titles: string[]) {
+  return usePanelsByTitle(all, titles, 'chart');
 }
 
-export function useFilteredBarPanels(
-  all: PreparedBarPanel[],
-  titles: string[]
-): PreparedBarPanel[] {
-  return useMemo(
-    () => pickDefined(titles.map((t) => all.find((p) => p.panel.title === t))),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [all, titles.join(',')]
-  );
+export function useFilteredRingPanels(all: PreparedRingPanel[], titles: string[]) {
+  return usePanelsByTitle(all, titles, 'panel');
 }
 
-export function useFilteredDetailPanels(
-  all: PreparedDetailPanel[],
-  titles: string[]
-): PreparedDetailPanel[] {
-  return useMemo(
-    () => pickDefined(titles.map((t) => all.find((p) => p.panel.title === t))),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [all, titles.join(',')]
-  );
+export function useFilteredBarPanels(all: PreparedBarPanel[], titles: string[]) {
+  return usePanelsByTitle(all, titles, 'panel');
+}
+
+export function useFilteredDetailPanels(all: PreparedDetailPanel[], titles: string[]) {
+  return usePanelsByTitle(all, titles, 'panel');
 }
 
 // ─── Shared style type ────────────────────────────────────────────────────────

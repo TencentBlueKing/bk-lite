@@ -3,11 +3,10 @@
 import React from 'react';
 import { useDashboardSwitcher } from '../common/use-dashboard-switcher';
 import { RankingSection, useDashboardRankings } from '../common/dashboard-rankings';
-import { renderCompactTrend } from '../common/compact-dashboard';
+import { CompactTrendSection } from '../common/compact-dashboard';
 import { useSimpleDashboardData } from '../common/simple-dashboard-core';
 import {
   DashboardShell,
-  FlexiblePanelSection,
   KpiSection,
   useFilteredChartPanels,
   useFilteredSummaryCards,
@@ -64,15 +63,9 @@ export default function DockerDashboardPage() {
           <DashboardSectionLabel styles={styles}>健康概览</DashboardSectionLabel>
           <KpiSection dashboard={dashboard} summaryCards={summaryCards} kpiCols={6} styles={styles} />
 
-          <DashboardSectionLabel styles={styles}>性能趋势</DashboardSectionLabel>
-          <FlexiblePanelSection styles={styles}>
-            {[resourceChart, blockIoChart].map((chart) => renderCompactTrend(dashboard, styles, chart, 6))}
-          </FlexiblePanelSection>
+          <CompactTrendSection dashboard={dashboard} styles={styles} title="性能趋势" charts={[resourceChart, blockIoChart]} />
 
-          <DashboardSectionLabel styles={styles}>网络观察</DashboardSectionLabel>
-          <FlexiblePanelSection styles={styles}>
-            {[networkChart, networkErrorChart].map((chart) => renderCompactTrend(dashboard, styles, chart, 6))}
-          </FlexiblePanelSection>
+          <CompactTrendSection dashboard={dashboard} styles={styles} title="网络观察" charts={[networkChart, networkErrorChart]} />
 
           <DashboardSectionLabel styles={styles}>容器资源排行</DashboardSectionLabel>
           <RankingSection {...ranking} styles={styles} span={6} />
