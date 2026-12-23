@@ -967,37 +967,26 @@ def _stage_connection(source_type, intent, pending, team_id):
 
 
 def _stage_source(source_type, intent, query, connection, namespace, reserved_names=None) -> dict:
-    overrides = {}
-    query_config = {}
+    overrides = _query_overrides(source_type, intent, query) if source_type == "rest_api" else {}
+    query_config = _query_config_of(source_type, query)
     connection_config = {}
     params = []
     rest_api = ""
     namespace_ids = []
     if source_type in {"mysql", "postgresql"}:
-        sql = str(query.get("sql") or "").strip()
-        query_config = {"sql": sql}
+        sql = query_config["sql"]
         database = str(query.get("database") or _db_address(intent).get("database") or "")
         base = str((connection or {}).get("config", {}).get("database") or "")
         if database and database != base:
             overrides = {"database": database}
         fields = _explicit_fields(query) or _sql_fields(sql)
     elif source_type == "elasticsearch":
-        query_config = {"body": query.get("body")}
         index = str(query.get("index") or _es_index(intent) or "")
         base = str((connection or {}).get("config", {}).get("index") or "")
         if index and index != base:
             overrides = {"index": index}
         fields = _explicit_fields(query)
     elif source_type == "rest_api":
-        path = str(query.get("path") or "").strip()
-        overrides = {"path": path}
-        if query.get("method"):
-            overrides["method"] = str(query.get("method")).upper()
-        query_config = {}
-        if query.get("response_path"):
-            query_config["response_path"] = query.get("response_path")
-        if isinstance(query.get("body"), dict):
-            query_config["body"] = query.get("body")
         fields = _explicit_fields(query)
     elif source_type == "prometheus":
         connection_config = {"url": _url_address(intent).rstrip("/")}
@@ -1043,25 +1032,17 @@ def _stage_update(source, query) -> dict:
     source_type = source.source_type
     overrides = dict(source.connection_overrides or {})
     query_config = dict(source.query_config or {})
-    if source_type in {"mysql", "postgresql"}:
-        query_config = {"sql": str(query.get("sql") or "").strip()}
-        fields = _explicit_fields(query) or _sql_fields(query_config["sql"])
-    elif source_type == "elasticsearch":
-        query_config = {"body": query.get("body")}
-        fields = _explicit_fields(query) or _schema_names(source)
+    if source_type in {"mysql", "postgresql", "elasticsearch"}:
+        query_config = _query_config_of(source_type, query)
     elif source_type == "rest_api":
         if query.get("path"):
             overrides["path"] = str(query.get("path")).strip()
         if query.get("method"):
             overrides["method"] = str(query.get("method")).upper()
-        query_config = dict(query_config)
-        if query.get("response_path"):
-            query_config["response_path"] = query.get("response_path")
-        if isinstance(query.get("body"), dict):
-            query_config["body"] = query.get("body")
-        fields = _explicit_fields(query) or _schema_names(source)
-    else:
-        fields = _explicit_fields(query) or _schema_names(source)
+        query_config.update(_query_config_of(source_type, query))
+    fields = _explicit_fields(query)
+    if not fields:
+        fields = _sql_fields(query_config["sql"]) if source_type in {"mysql", "postgresql"} else _schema_names(source)
     charts = _charts(source_type, query, fields)
     return {
         "mode": "update",
