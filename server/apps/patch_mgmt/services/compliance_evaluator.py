@@ -473,11 +473,22 @@ def _evaluate_windows(
         )
     installed_matches = sorted(candidates & installed)
     if installed_matches:
+        satisfied_by = required_kb if required_kb in installed_matches else installed_matches[0]
+        reason = (
+            _pm("assessment.kb_installed", "{kb} is installed", kb=satisfied_by)
+            if satisfied_by == required_kb
+            else _pm(
+                "assessment.kb_superseded_installed",
+                "{kb} is covered by installed superseding update {replacement}",
+                kb=required_kb,
+                replacement=satisfied_by,
+            )
+        )
         return _result(
             requirement.requirement_id,
             RequirementAssessmentStatus.SATISFIED,
-            _pm("assessment.kb_installed", "{kb} is installed", kb=installed_matches[0]),
-            satisfied_by=installed_matches[0],
+            reason,
+            satisfied_by=satisfied_by,
             **evidence,
         )
     scope_status, scope_reason = _windows_scope_decision(requirement, facts.windows_host)
@@ -497,6 +508,21 @@ def _evaluate_windows(
             requirement.requirement_id,
             RequirementAssessmentStatus.NOT_APPLICABLE,
             _pm("assessment.kb_not_applicable", "{kb} is not applicable to this host", kb=required_kb),
+            **evidence,
+        )
+    if replacements:
+        preferred = sorted(replacements & missing) or sorted(replacements)
+        replacement = preferred[-1]
+        return _result(
+            requirement.requirement_id,
+            RequirementAssessmentStatus.MISSING,
+            _pm(
+                "assessment.kb_superseded_missing",
+                "{kb} is superseded by {replacement}; install {replacement}",
+                kb=required_kb,
+                replacement=replacement,
+            ),
+            superseded_by=replacement,
             **evidence,
         )
     return _result(

@@ -605,7 +605,7 @@ class SourceSyncService:
                     update_fields.append("team")
                 patch.save(update_fields=update_fields)
 
-                WindowsPatchDetail.objects.update_or_create(
+                detail, _created_detail = WindowsPatchDetail.objects.update_or_create(
                     patch=patch,
                     defaults={
                         "kb_number": normalized_kb,
@@ -614,6 +614,10 @@ class SourceSyncService:
                         "ms_bulletin": (upd.security_bulletins[0] if upd.security_bulletins else ""),
                     },
                 )
+                update_ids = [str(upd.update_id).strip().lower()] if str(upd.update_id or "").strip() else []
+                if update_ids and detail.update_ids != update_ids:
+                    detail.update_ids = update_ids
+                    detail.save(update_fields=["update_ids"])
                 if is_new:
                     created += 1
                 else:

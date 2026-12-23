@@ -437,13 +437,10 @@ def assess_linux_requirements(stdout: str, requirements: Iterable) -> dict[int, 
     return result
 
 
-def _replacement_kbs(requirement) -> tuple[str, ...]:
-    replacement_ids = list(getattr(requirement.patch, "replacement_ids", None) or [])
-    if not replacement_ids:
-        return ()
-    from apps.patch_mgmt.models import WindowsPatchDetail
+def _replacement_kbs(requirement, index: dict | None = None) -> tuple[str, ...]:
+    from apps.patch_mgmt.services.windows_supersedence import replacement_kbs_for_requirement
 
-    return tuple(WindowsPatchDetail.objects.filter(patch_id__in=replacement_ids).exclude(kb_number="").values_list("kb_number", flat=True))
+    return replacement_kbs_for_requirement(requirement, index or {})
 
 
 def assess_windows_requirements(stdout: str, requirements: Iterable) -> dict[int, RequirementAssessment]:
@@ -499,6 +496,9 @@ def assess_windows_requirements(stdout: str, requirements: Iterable) -> dict[int
             )
         break
     requirements = list(requirements)
+    from apps.patch_mgmt.services.windows_supersedence import catalog_index_for_assessment
+
+    catalog_index = catalog_index_for_assessment()
     specs = []
     for req in requirements:
         try:
@@ -520,7 +520,7 @@ def assess_windows_requirements(stdout: str, requirements: Iterable) -> dict[int
                 req.id,
                 OSType.WINDOWS,
                 kb_number,
-                replacement_identifiers=_replacement_kbs(req),
+                replacement_identifiers=_replacement_kbs(req, catalog_index),
                 products=products,
                 architectures=architectures,
                 configuration_error=configuration_error,

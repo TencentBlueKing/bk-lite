@@ -288,6 +288,15 @@ class ScanSettingSerializer(serializers.ModelSerializer):
             if uploaded is not None and prepared is not None:
                 previous_name = assign_offline_catalog(locked_instance, uploaded, prepared)
             locked_instance = super().update(locked_instance, validated_data)
+            if uploaded is not None and prepared is not None:
+                from apps.patch_mgmt.services.offline_catalog_index import ensure_catalog_index
+
+                try:
+                    ensure_catalog_index(locked_instance)
+                except OfflineCatalogError as exc:
+                    from apps.core.logger import patch_mgmt_logger as logger
+
+                    logger.warning("offline catalog index skipped error_type=%s", type(exc).__name__)
             self._sync_periodic_task(locked_instance)
             if previous_name:
                 storage = locked_instance.offline_catalog_file.storage

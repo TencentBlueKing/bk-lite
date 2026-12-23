@@ -17,6 +17,7 @@ from apps.patch_mgmt.services.windows_package import (
     replace_failed_windows_package,
     store_windows_package,
 )
+from apps.patch_mgmt.services.windows_supersedence import catalog_index_for_assessment, ensure_update_ids
 
 
 class ManualWindowsPatchStorageFailure(Exception):
@@ -85,7 +86,16 @@ def create_manual_windows_patch(*, metadata, uploaded_file, context) -> Patch:
         raise ManualWindowsPatchStorageFailure(patch, str(exc)) from exc
     except WindowsPackageError as exc:
         raise PatchBusinessError(exc.code, exc.default, params=exc.params, field="file") from exc
+    _record_update_ids(patch)
     return patch
+
+
+def _record_update_ids(patch: Patch) -> None:
+    try:
+        detail = patch.windows_detail
+    except Exception:  # noqa: BLE001
+        return
+    ensure_update_ids(detail, catalog_index_for_assessment())
 
 
 def update_manual_windows_patch(
@@ -134,4 +144,5 @@ def update_manual_windows_patch(
         raise ManualWindowsPatchStorageFailure(patch, str(exc)) from exc
     except WindowsPackageError as exc:
         raise PatchBusinessError(exc.code, exc.default, params=exc.params, field="file") from exc
+    _record_update_ids(patch)
     return patch
