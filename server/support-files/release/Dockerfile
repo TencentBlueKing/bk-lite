@@ -32,6 +32,7 @@ RUN if [ -n "$NEXUS_PYTHON_REPOSITY" ]; then \
 
 RUN pip3 install -e ".[cmdb,dev,mlops,opspilot]"
 RUN sh ./support-files/release/rebuild_pillow.sh
+RUN sh ./support-files/release/rebuild_numpy.sh
 
 # Prefetch tiktoken encodings at build time so runtime does not contact Azure.
 ENV TIKTOKEN_CACHE_DIR=/opt/tiktoken_cache
