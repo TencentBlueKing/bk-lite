@@ -1,0 +1,188 @@
+import ast
+from functools import wraps
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+SOURCE = (
+    Path(__file__).resolve().parents[1]
+    / "common/cmp/cloud_apis/resource_apis/cw_huaweicloud.py"
+)
+
+
+class Request:
+    def __init__(self, **values):
+        self.__dict__.update(values)
+
+
+class CloudTypes:
+    def __getattr__(self, name):
+        return SimpleNamespace(value=name)
+
+
+class ConnectionException(Exception):
+    pass
+
+
+class RequestTimeoutException(Exception):
+    pass
+
+
+class ServiceResponseException(Exception):
+    pass
+
+
+def load_driver():
+    tree = ast.parse(SOURCE.read_text())
+    selected = [
+        node
+        for node in tree.body
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef))
+        and node.name in ("Huaweicloud", "exception_handler", "_query_resource")
+    ]
+    namespace = {
+        node.id: Request
+        for node in ast.walk(ast.Module(body=selected, type_ignores=[]))
+        if isinstance(node, ast.Name) and node.id[0].isupper()
+    }
+    namespace.update(
+        PublicCloudManage=object,
+        CloudResourceType=CloudTypes(),
+        wraps=wraps,
+        exceptions=SimpleNamespace(
+            ConnectionException=ConnectionException,
+            RequestTimeoutException=RequestTimeoutException,
+            ServiceResponseException=ServiceResponseException,
+        ),
+        success=lambda data=None: {"result": True, "data": data},
+        fail=lambda message=None: {"result": False, "message": message},
+        format_resource=lambda kind, rows, region, project: [
+            kind,
+            rows,
+            region,
+            project,
+        ],
+        logger=Mock(),
+    )
+    exec(  # noqa: S102
+        compile(ast.Module(body=selected, type_ignores=[]), str(SOURCE), "exec"),
+        namespace,
+    )
+    return namespace
+
+
+@pytest.mark.parametrize(
+    "method,args,operation,resource,key,error,global_credentials,single",
+    [
+        (
+            "list_projects",
+            (),
+            "keystone_list_auth_projects",
+            "PROJECT",
+            "projects",
+            "项目列表获取失败",
+            True,
+            False,
+        ),
+        (
+            "list_instance_types",
+            (),
+            "list_flavors",
+            "INSTANCE_TYPE",
+            "flavors",
+            "规格列表获取失败",
+            False,
+            False,
+        ),
+        (
+            "get_vpc_detail",
+            ("vpc-1",),
+            "show_vpc",
+            "VPC",
+            "vpc",
+            "VPC详情获取失败",
+            False,
+            True,
+        ),
+        (
+            "get_route_table_spec",
+            ("rt-1",),
+            "show_route_table",
+            "LOAD_BALANCER",
+            None,
+            "查询路由表详情",
+            False,
+            True,
+        ),
+    ],
+)
+@pytest.mark.parametrize("mode", ["ok", "http", "connection", "timeout", "service"])
+def test_query_contract(
+    method, args, operation, resource, key, error, global_credentials, single, mode
+):
+    namespace = load_driver()
+    driver = object.__new__(namespace["Huaweicloud"])
+    driver.region_id = "cn-test-1"
+    driver.project_id = "project-1"
+    driver.global_credentials = object()
+    calls = []
+    payload = {key: {"id": "resource-1"} if single else [{"id": "resource-1"}]}
+    if key is None:
+        payload = {"id": "resource-1"}
+
+    class Client:
+        def __getattr__(self, name):
+            def request(value):
+                calls.append(("sdk", name, dict(value.__dict__)))
+                if mode in ("connection", "timeout", "service"):
+                    raise {
+                        "connection": ConnectionException,
+                        "timeout": RequestTimeoutException,
+                        "service": ServiceResponseException,
+                    }[mode]("fake error")
+                return SimpleNamespace(
+                    status_code=400 if mode == "http" else 200,
+                    to_str=lambda: "HTTP error",
+                    to_dict=lambda: payload,
+                )
+
+            return request
+
+    def get_client(client_class, region_class, **kwargs):
+        calls.append(("client", kwargs))
+        return Client()
+
+    driver.get_client = get_client
+    result = getattr(driver, method)(*args)
+    assert [call[0] for call in calls] == ["client", "sdk"]
+    assert calls[1][1] == operation
+    assert ("credentials" in calls[0][1]) is global_credentials
+    if global_credentials:
+        assert calls[0][1]["credentials"] is driver.global_credentials
+    if mode == "ok":
+        rows = [payload] if key is None else payload[key]
+        if single and key is not None:
+            rows = [rows]
+        assert result == {
+            "result": True,
+            "data": [resource, rows, "cn-test-1", "project-1"],
+        }
+        namespace["logger"].error.assert_not_called()
+    else:
+        assert result == {"result": False, "message": error}
+        namespace["logger"].error.assert_called_once()
+        if mode == "http":
+            namespace["logger"].error.assert_called_with("HTTP error")
+        else:
+            namespace["logger"].exception.assert_called_once()
+
+
+def test_unknown_query_name_does_not_create_a_client():
+    namespace = load_driver()
+    driver = object.__new__(namespace["Huaweicloud"])
+    driver.name = "_query_resource"
+    driver.get_client = Mock()
+    assert driver() == {"result": True, "data": []}
+    driver.get_client.assert_not_called()
