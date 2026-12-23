@@ -11,9 +11,9 @@ from apps.opspilot.metis.llm.tools.common.sql_guard import (
     detect_select_star,
     detect_sensitive_in_select,
     filter_sensitive_columns,
-    is_sensitive_column,
     run_blocking,
     sanitize_db_error,
+    validate_sample_columns,
 )
 from apps.opspilot.metis.llm.tools.common.sql_guard import validate_sql_safety as _validate_sql_safety
 from apps.opspilot.metis.llm.tools.mssql.utils import execute_readonly_query, format_size, quote_database_identifier, safe_json_dumps
@@ -556,34 +556,9 @@ def get_sample_data(
             }
         )
 
-    # 验证列名并检测敏感字段
-    column_list = [c.strip() for c in columns.split(",")]
-    sensitive_columns = []
-    valid_columns = []
-
-    for col in column_list:
-        if not re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*$", col):
-            return safe_json_dumps({"error": f"无效的列名: {col}"})
-
-        if is_sensitive_column(col):
-            sensitive_columns.append(col)
-        else:
-            valid_columns.append(col)
-
-    if sensitive_columns:
-        return safe_json_dumps(
-            {
-                "error": f"安全限制: 禁止查询敏感字段: {', '.join(sensitive_columns)}",
-                "sensitive_fields_detected": sensitive_columns,
-                "valid_fields": valid_columns if valid_columns else "请指定其他非敏感字段",
-                "suggestion": "请移除敏感字段,只查询必要的非敏感信息",
-            }
-        )
-
-    if not valid_columns:
-        return safe_json_dumps({"error": "未指定任何有效的非敏感列"})
-
-    column_expr = ", ".join(valid_columns)
+    column_expr, error = validate_sample_columns(columns)
+    if error:
+        return safe_json_dumps(error)
 
     query = f"SELECT TOP {limit} {column_expr} FROM {schema_name}.{table_name}"
 
