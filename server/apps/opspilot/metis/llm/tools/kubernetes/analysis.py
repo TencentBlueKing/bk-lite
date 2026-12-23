@@ -115,6 +115,18 @@ def _cronjob_status(cronjob):
     }
 
 
+def _run_point_analysis(config, instance_name, collect, error_prefix, namespace=None):
+    config, instance_error = prepare_point_instance(config, instance_name)
+    if instance_error:
+        return instance_error
+
+    prepare_context(config)
+    try:
+        return json.dumps(collect(namespace))
+    except ApiException as e:
+        return json.dumps({"error": f"{error_prefix}: {str(e)}"})
+
+
 @tool()
 def check_kubernetes_resource_quotas(namespace=None, config: RunnableConfig = None, instance_name=None):
     """
@@ -127,51 +139,47 @@ def check_kubernetes_resource_quotas(namespace=None, config: RunnableConfig = No
     Returns:
         str: JSON格式的资源配额信息，包括配额限制和当前使用量
     """
-    config, instance_error = prepare_point_instance(config, instance_name)
-    if instance_error:
-        return instance_error
+    return _run_point_analysis(config, instance_name, _collect_resource_quotas, "检查资源配额失败", namespace)
 
-    prepare_context(config)
-    try:
-        core_v1 = client.CoreV1Api()
 
-        quotas = list_resource_items(core_v1, "resource_quota", namespace)
+def _collect_resource_quotas(namespace):
+    core_v1 = client.CoreV1Api()
 
-        result = []
-        for quota in quotas:
-            quota_info = {
-                "name": quota.metadata.name,
-                "namespace": quota.metadata.namespace,
-                "hard": dict(quota.status.hard) if quota.status.hard else {},
-                "used": dict(quota.status.used) if quota.status.used else {},
-                "usage_percentage": {},
-            }
+    quotas = list_resource_items(core_v1, "resource_quota", namespace)
 
-            # Calculate usage percentages
-            if quota.status.hard and quota.status.used:
-                for resource, hard_limit in quota.status.hard.items():
-                    used_amount = quota.status.used.get(resource, "0")
+    result = []
+    for quota in quotas:
+        quota_info = {
+            "name": quota.metadata.name,
+            "namespace": quota.metadata.namespace,
+            "hard": dict(quota.status.hard) if quota.status.hard else {},
+            "used": dict(quota.status.used) if quota.status.used else {},
+            "usage_percentage": {},
+        }
+
+        # Calculate usage percentages
+        if quota.status.hard and quota.status.used:
+            for resource, hard_limit in quota.status.hard.items():
+                used_amount = quota.status.used.get(resource, "0")
+                try:
+                    hard_value = parse_resource_quantity(hard_limit)
+                    used_value = parse_resource_quantity(used_amount)
+                    if hard_value > 0:
+                        quota_info["usage_percentage"][resource] = round((used_value / hard_value) * 100, 2)
+                except (ValueError, TypeError):
+                    # For non-numeric resources like count/integer
                     try:
-                        hard_value = parse_resource_quantity(hard_limit)
-                        used_value = parse_resource_quantity(used_amount)
-                        if hard_value > 0:
-                            quota_info["usage_percentage"][resource] = round((used_value / hard_value) * 100, 2)
+                        hard_int = int(hard_limit)
+                        used_int = int(used_amount)
+                        if hard_int > 0:
+                            quota_info["usage_percentage"][resource] = round((used_int / hard_int) * 100, 2)
                     except (ValueError, TypeError):
-                        # For non-numeric resources like count/integer
-                        try:
-                            hard_int = int(hard_limit)
-                            used_int = int(used_amount)
-                            if hard_int > 0:
-                                quota_info["usage_percentage"][resource] = round((used_int / hard_int) * 100, 2)
-                        except (ValueError, TypeError):
-                            logger.debug(f"[k8s-analysis] 无法计算配额使用率 resource={resource} " f"hard={hard_limit} used={used_amount}")
-                            quota_info["usage_percentage"][resource] = "无法计算"
+                        logger.debug(f"[k8s-analysis] 无法计算配额使用率 resource={resource} " f"hard={hard_limit} used={used_amount}")
+                        quota_info["usage_percentage"][resource] = "无法计算"
 
-            result.append(quota_info)
+        result.append(quota_info)
 
-        return json.dumps(result)
-    except ApiException as e:
-        return json.dumps({"error": f"检查资源配额失败: {str(e)}"})
+    return result
 
 
 @tool()
@@ -186,34 +194,28 @@ def check_kubernetes_network_policies(namespace=None, config: RunnableConfig = N
     Returns:
         str: JSON格式的网络策略信息
     """
-    config, instance_error = prepare_point_instance(config, instance_name)
-    if instance_error:
-        return instance_error
+    return _run_point_analysis(config, instance_name, _collect_network_policies, "检查网络策略失败", namespace)
 
-    prepare_context(config)
-    try:
-        networking_v1 = client.NetworkingV1Api()
 
-        policies = list_resource_items(networking_v1, "network_policy", namespace)
+def _collect_network_policies(namespace):
+    networking_v1 = client.NetworkingV1Api()
 
-        result = []
-        for policy in policies:
-            result.append(
-                {
-                    "name": policy.metadata.name,
-                    "namespace": policy.metadata.namespace,
-                    "pod_selector": policy.spec.pod_selector.match_labels
-                    if policy.spec.pod_selector and policy.spec.pod_selector.match_labels
-                    else {},
-                    "policy_types": policy.spec.policy_types if policy.spec.policy_types else [],
-                    "ingress_rules": len(policy.spec.ingress) if policy.spec.ingress else 0,
-                    "egress_rules": len(policy.spec.egress) if policy.spec.egress else 0,
-                }
-            )
+    policies = list_resource_items(networking_v1, "network_policy", namespace)
 
-        return json.dumps(result)
-    except ApiException as e:
-        return json.dumps({"error": f"检查网络策略失败: {str(e)}"})
+    result = []
+    for policy in policies:
+        result.append(
+            {
+                "name": policy.metadata.name,
+                "namespace": policy.metadata.namespace,
+                "pod_selector": policy.spec.pod_selector.match_labels if policy.spec.pod_selector and policy.spec.pod_selector.match_labels else {},
+                "policy_types": policy.spec.policy_types if policy.spec.policy_types else [],
+                "ingress_rules": len(policy.spec.ingress) if policy.spec.ingress else 0,
+                "egress_rules": len(policy.spec.egress) if policy.spec.egress else 0,
+            }
+        )
+
+    return result
 
 
 @tool()
@@ -224,38 +226,34 @@ def check_kubernetes_persistent_volumes(config: RunnableConfig = None, instance_
     Returns:
         str: JSON格式的PV信息，包括状态、容量、回收策略等
     """
-    config, instance_error = prepare_point_instance(config, instance_name)
-    if instance_error:
-        return instance_error
+    return _run_point_analysis(config, instance_name, _collect_persistent_volumes, "检查持久化卷失败")
 
-    prepare_context(config)
-    try:
-        core_v1 = client.CoreV1Api()
-        pvs = core_v1.list_persistent_volume()
-        pvcs = core_v1.list_persistent_volume_claim_for_all_namespaces()
 
-        # 构建PVC映射
-        pvc_map = {}
-        for pvc in pvcs.items:
-            if pvc.spec.volume_name:
-                pvc_map[pvc.spec.volume_name] = {"name": pvc.metadata.name, "namespace": pvc.metadata.namespace, "status": pvc.status.phase}
+def _collect_persistent_volumes(_namespace):
+    core_v1 = client.CoreV1Api()
+    pvs = core_v1.list_persistent_volume()
+    pvcs = core_v1.list_persistent_volume_claim_for_all_namespaces()
 
-        result = []
-        for pv in pvs.items:
-            pv_info = {
-                "name": pv.metadata.name,
-                "capacity": dict(pv.spec.capacity) if pv.spec.capacity else {},
-                "access_modes": pv.spec.access_modes if pv.spec.access_modes else [],
-                "reclaim_policy": pv.spec.persistent_volume_reclaim_policy,
-                "status": pv.status.phase,
-                "storage_class": pv.spec.storage_class_name,
-                "claim": pvc_map.get(pv.metadata.name, None),
-            }
-            result.append(pv_info)
+    # 构建PVC映射
+    pvc_map = {}
+    for pvc in pvcs.items:
+        if pvc.spec.volume_name:
+            pvc_map[pvc.spec.volume_name] = {"name": pvc.metadata.name, "namespace": pvc.metadata.namespace, "status": pvc.status.phase}
 
-        return json.dumps(result)
-    except ApiException as e:
-        return json.dumps({"error": f"检查持久化卷失败: {str(e)}"})
+    result = []
+    for pv in pvs.items:
+        pv_info = {
+            "name": pv.metadata.name,
+            "capacity": dict(pv.spec.capacity) if pv.spec.capacity else {},
+            "access_modes": pv.spec.access_modes if pv.spec.access_modes else [],
+            "reclaim_policy": pv.spec.persistent_volume_reclaim_policy,
+            "status": pv.status.phase,
+            "storage_class": pv.spec.storage_class_name,
+            "claim": pvc_map.get(pv.metadata.name, None),
+        }
+        result.append(pv_info)
+
+    return result
 
 
 @tool()
@@ -267,64 +265,60 @@ def check_kubernetes_ingress(namespace=None, config: RunnableConfig = None, inst
         namespace (str, optional): 要检查的命名空间
         config (RunnableConfig): 工具配置
     """
-    config, instance_error = prepare_point_instance(config, instance_name)
-    if instance_error:
-        return instance_error
+    return _run_point_analysis(config, instance_name, _collect_ingress, "检查Ingress失败", namespace)
 
-    prepare_context(config)
-    try:
-        networking_v1 = client.NetworkingV1Api()
 
-        ingresses = list_resource_items(networking_v1, "ingress", namespace)
+def _collect_ingress(namespace):
+    networking_v1 = client.NetworkingV1Api()
 
-        result = []
-        for ingress in ingresses:
-            hosts = []
-            if ingress.spec.rules:
-                for rule in ingress.spec.rules:
-                    if rule.host:
-                        hosts.append(rule.host)
+    ingresses = list_resource_items(networking_v1, "ingress", namespace)
 
-            # Get load balancer status
-            load_balancers = []
-            if ingress.status.load_balancer and ingress.status.load_balancer.ingress:
-                for lb in ingress.status.load_balancer.ingress:
-                    if lb.ip:
-                        load_balancers.append({"type": "ip", "value": lb.ip})
-                    elif lb.hostname:
-                        load_balancers.append({"type": "hostname", "value": lb.hostname})
+    result = []
+    for ingress in ingresses:
+        hosts = []
+        if ingress.spec.rules:
+            for rule in ingress.spec.rules:
+                if rule.host:
+                    hosts.append(rule.host)
 
-            # Extract backend services
-            backends = []
-            if ingress.spec.rules:
-                for rule in ingress.spec.rules:
-                    if rule.http and rule.http.paths:
-                        for path in rule.http.paths:
-                            if path.backend and path.backend.service:
-                                backends.append(
-                                    {
-                                        "service_name": path.backend.service.name,
-                                        "service_port": path.backend.service.port.number if path.backend.service.port else None,
-                                        "path": path.path,
-                                        "path_type": path.path_type,
-                                    }
-                                )
+        # Get load balancer status
+        load_balancers = []
+        if ingress.status.load_balancer and ingress.status.load_balancer.ingress:
+            for lb in ingress.status.load_balancer.ingress:
+                if lb.ip:
+                    load_balancers.append({"type": "ip", "value": lb.ip})
+                elif lb.hostname:
+                    load_balancers.append({"type": "hostname", "value": lb.hostname})
 
-            result.append(
-                {
-                    "name": ingress.metadata.name,
-                    "namespace": ingress.metadata.namespace,
-                    "hosts": hosts,
-                    "load_balancers": load_balancers,
-                    "backends": backends,
-                    "ingress_class": ingress.spec.ingress_class_name,
-                    "tls": len(ingress.spec.tls) if ingress.spec.tls else 0,
-                }
-            )
+        # Extract backend services
+        backends = []
+        if ingress.spec.rules:
+            for rule in ingress.spec.rules:
+                if rule.http and rule.http.paths:
+                    for path in rule.http.paths:
+                        if path.backend and path.backend.service:
+                            backends.append(
+                                {
+                                    "service_name": path.backend.service.name,
+                                    "service_port": path.backend.service.port.number if path.backend.service.port else None,
+                                    "path": path.path,
+                                    "path_type": path.path_type,
+                                }
+                            )
 
-        return json.dumps(result)
-    except ApiException as e:
-        return json.dumps({"error": f"检查Ingress失败: {str(e)}"})
+        result.append(
+            {
+                "name": ingress.metadata.name,
+                "namespace": ingress.metadata.namespace,
+                "hosts": hosts,
+                "load_balancers": load_balancers,
+                "backends": backends,
+                "ingress_class": ingress.spec.ingress_class_name,
+                "tls": len(ingress.spec.tls) if ingress.spec.tls else 0,
+            }
+        )
+
+    return result
 
 
 @tool()
@@ -420,60 +414,56 @@ def check_kubernetes_jobs(namespace=None, config: RunnableConfig = None, instanc
         namespace (str, optional): 要检查的命名空间
         config (RunnableConfig): 工具配置
     """
-    config, instance_error = prepare_point_instance(config, instance_name)
-    if instance_error:
-        return instance_error
+    return _run_point_analysis(config, instance_name, _collect_jobs, "检查Job失败", namespace)
 
-    prepare_context(config)
+
+def _collect_jobs(namespace):
+    batch_v1 = client.BatchV1Api()
+
+    result = {"jobs": [], "cronjobs": []}
+
+    # 检查Jobs
+    jobs = list_resource_items(batch_v1, "job", namespace)
+
+    for job in jobs:
+        result["jobs"].append(
+            {
+                "name": job.metadata.name,
+                "namespace": job.metadata.namespace,
+                "completions": job.spec.completions,
+                "parallelism": job.spec.parallelism,
+                "succeeded": job.status.succeeded or 0,
+                "failed": job.status.failed or 0,
+                "active": job.status.active or 0,
+                "start_time": job.status.start_time.isoformat() if job.status.start_time else None,
+                "completion_time": job.status.completion_time.isoformat() if job.status.completion_time else None,
+            }
+        )
+
+    # 检查CronJobs - 尝试多个API版本以兼容不同的Kubernetes版本
     try:
-        batch_v1 = client.BatchV1Api()
+        # 首先尝试v1 API (Kubernetes 1.21+)
+        cronjobs = list_resource_items(batch_v1, "cron_job", namespace)
 
-        result = {"jobs": [], "cronjobs": []}
-
-        # 检查Jobs
-        jobs = list_resource_items(batch_v1, "job", namespace)
-
-        for job in jobs:
-            result["jobs"].append(
-                {
-                    "name": job.metadata.name,
-                    "namespace": job.metadata.namespace,
-                    "completions": job.spec.completions,
-                    "parallelism": job.spec.parallelism,
-                    "succeeded": job.status.succeeded or 0,
-                    "failed": job.status.failed or 0,
-                    "active": job.status.active or 0,
-                    "start_time": job.status.start_time.isoformat() if job.status.start_time else None,
-                    "completion_time": job.status.completion_time.isoformat() if job.status.completion_time else None,
-                }
-            )
-
-        # 检查CronJobs - 尝试多个API版本以兼容不同的Kubernetes版本
+        for cronjob in cronjobs:
+            result["cronjobs"].append(_cronjob_status(cronjob))
+    except AttributeError:
+        # 如果v1 API不支持CronJob，尝试使用v1beta1 API
         try:
-            # 首先尝试v1 API (Kubernetes 1.21+)
-            cronjobs = list_resource_items(batch_v1, "cron_job", namespace)
+            # 动态导入以避免在不支持的版本中出错
+            from kubernetes.client.apis import batch_v1beta1_api
+
+            batch_v1beta1 = batch_v1beta1_api.BatchV1beta1Api()
+
+            cronjobs = list_resource_items(batch_v1beta1, "cron_job", namespace)
 
             for cronjob in cronjobs:
                 result["cronjobs"].append(_cronjob_status(cronjob))
-        except AttributeError:
-            # 如果v1 API不支持CronJob，尝试使用v1beta1 API
-            try:
-                # 动态导入以避免在不支持的版本中出错
-                from kubernetes.client.apis import batch_v1beta1_api
+        except (ImportError, AttributeError, ApiException):
+            # 如果都不支持，添加说明信息
+            result["cronjobs_note"] = "CronJob API不可用于当前Kubernetes版本"
 
-                batch_v1beta1 = batch_v1beta1_api.BatchV1beta1Api()
-
-                cronjobs = list_resource_items(batch_v1beta1, "cron_job", namespace)
-
-                for cronjob in cronjobs:
-                    result["cronjobs"].append(_cronjob_status(cronjob))
-            except (ImportError, AttributeError, ApiException):
-                # 如果都不支持，添加说明信息
-                result["cronjobs_note"] = "CronJob API不可用于当前Kubernetes版本"
-
-        return json.dumps(result)
-    except ApiException as e:
-        return json.dumps({"error": f"检查Job失败: {str(e)}"})
+    return result
 
 
 @tool()
@@ -485,64 +475,60 @@ def check_kubernetes_endpoints(namespace=None, config: RunnableConfig = None, in
         namespace (str, optional): 要检查的命名空间
         config (RunnableConfig): 工具配置
     """
-    config, instance_error = prepare_point_instance(config, instance_name)
-    if instance_error:
-        return instance_error
+    return _run_point_analysis(config, instance_name, _collect_endpoints, "检查Endpoints失败", namespace)
 
-    prepare_context(config)
-    try:
-        core_v1 = client.CoreV1Api()
 
-        endpoints = list_resource_items(core_v1, "endpoints", namespace)
+def _collect_endpoints(namespace):
+    core_v1 = client.CoreV1Api()
 
-        result = []
-        for endpoint in endpoints:
-            addresses = []
-            not_ready_addresses = []
+    endpoints = list_resource_items(core_v1, "endpoints", namespace)
 
-            if endpoint.subsets:
-                for subset in endpoint.subsets:
-                    # Ready addresses
-                    if subset.addresses:
-                        for addr in subset.addresses:
-                            port_info = []
-                            if subset.ports:
-                                for port in subset.ports:
-                                    port_info.append({"name": port.name, "port": port.port, "protocol": port.protocol})
-                            addresses.append(
-                                {
-                                    "ip": addr.ip,
-                                    "hostname": addr.hostname,
-                                    "target_ref": f"{addr.target_ref.kind}/{addr.target_ref.name}" if addr.target_ref else None,
-                                    "ports": port_info,
-                                }
-                            )
+    result = []
+    for endpoint in endpoints:
+        addresses = []
+        not_ready_addresses = []
 
-                    # Not ready addresses
-                    if subset.not_ready_addresses:
-                        for addr in subset.not_ready_addresses:
-                            not_ready_addresses.append(
-                                {
-                                    "ip": addr.ip,
-                                    "hostname": addr.hostname,
-                                    "target_ref": f"{addr.target_ref.kind}/{addr.target_ref.name}" if addr.target_ref else None,
-                                }
-                            )
+        if endpoint.subsets:
+            for subset in endpoint.subsets:
+                # Ready addresses
+                if subset.addresses:
+                    for addr in subset.addresses:
+                        port_info = []
+                        if subset.ports:
+                            for port in subset.ports:
+                                port_info.append({"name": port.name, "port": port.port, "protocol": port.protocol})
+                        addresses.append(
+                            {
+                                "ip": addr.ip,
+                                "hostname": addr.hostname,
+                                "target_ref": f"{addr.target_ref.kind}/{addr.target_ref.name}" if addr.target_ref else None,
+                                "ports": port_info,
+                            }
+                        )
 
-            result.append(
-                {
-                    "name": endpoint.metadata.name,
-                    "namespace": endpoint.metadata.namespace,
-                    "ready_addresses": addresses,
-                    "not_ready_addresses": not_ready_addresses,
-                    "ready_count": len(addresses),
-                    "not_ready_count": len(not_ready_addresses),
-                }
-            )
+                # Not ready addresses
+                if subset.not_ready_addresses:
+                    for addr in subset.not_ready_addresses:
+                        not_ready_addresses.append(
+                            {
+                                "ip": addr.ip,
+                                "hostname": addr.hostname,
+                                "target_ref": f"{addr.target_ref.kind}/{addr.target_ref.name}" if addr.target_ref else None,
+                            }
+                        )
 
-        return json.dumps(result)
-    except ApiException as e:
-        return json.dumps({"error": f"检查Endpoints失败: {str(e)}"})
+        result.append(
+            {
+                "name": endpoint.metadata.name,
+                "namespace": endpoint.metadata.namespace,
+                "ready_addresses": addresses,
+                "not_ready_addresses": not_ready_addresses,
+                "ready_count": len(addresses),
+                "not_ready_count": len(not_ready_addresses),
+            }
+        )
+
+    return result
 
 
 def build_config_analysis_next_step_hint(
@@ -948,56 +934,52 @@ def check_kubernetes_hpa_status(namespace=None, config: RunnableConfig = None, i
     Returns:
         str: JSON格式的HPA状态信息
     """
-    config, instance_error = prepare_point_instance(config, instance_name)
-    if instance_error:
-        return instance_error
+    return _run_point_analysis(config, instance_name, _collect_hpa_status, "检查HPA状态失败", namespace)
 
-    prepare_context(config)
-    try:
-        autoscaling_v2 = client.AutoscalingV2Api()
 
-        hpas = list_resource_items(autoscaling_v2, "horizontal_pod_autoscaler", namespace)
+def _collect_hpa_status(namespace):
+    autoscaling_v2 = client.AutoscalingV2Api()
 
-        result = []
-        for hpa in hpas:
-            # 获取当前指标
-            current_metrics = []
-            if hpa.status.current_metrics:
-                for metric in hpa.status.current_metrics:
-                    metric_info = {"type": metric.type}
-                    if metric.resource:
-                        metric_info["resource_name"] = metric.resource.name
-                        metric_info["current_value"] = metric.resource.current.average_value or metric.resource.current.average_utilization
-                    current_metrics.append(metric_info)
+    hpas = list_resource_items(autoscaling_v2, "horizontal_pod_autoscaler", namespace)
 
-            # 获取目标指标
-            target_metrics = []
-            if hpa.spec.metrics:
-                for metric in hpa.spec.metrics:
-                    metric_info = {"type": metric.type}
-                    if metric.resource:
-                        metric_info["resource_name"] = metric.resource.name
-                        metric_info["target_value"] = metric.resource.target.average_value or metric.resource.target.average_utilization
-                    target_metrics.append(metric_info)
+    result = []
+    for hpa in hpas:
+        # 获取当前指标
+        current_metrics = []
+        if hpa.status.current_metrics:
+            for metric in hpa.status.current_metrics:
+                metric_info = {"type": metric.type}
+                if metric.resource:
+                    metric_info["resource_name"] = metric.resource.name
+                    metric_info["current_value"] = metric.resource.current.average_value or metric.resource.current.average_utilization
+                current_metrics.append(metric_info)
 
-            result.append(
-                {
-                    "name": hpa.metadata.name,
-                    "namespace": hpa.metadata.namespace,
-                    "target_ref": f"{hpa.spec.scale_target_ref.kind}/{hpa.spec.scale_target_ref.name}",
-                    "min_replicas": hpa.spec.min_replicas,
-                    "max_replicas": hpa.spec.max_replicas,
-                    "current_replicas": hpa.status.current_replicas,
-                    "desired_replicas": hpa.status.desired_replicas,
-                    "target_metrics": target_metrics,
-                    "current_metrics": current_metrics,
-                    "conditions": [
-                        {"type": condition.type, "status": condition.status, "reason": condition.reason, "message": condition.message}
-                        for condition in (hpa.status.conditions or [])
-                    ],
-                }
-            )
+        # 获取目标指标
+        target_metrics = []
+        if hpa.spec.metrics:
+            for metric in hpa.spec.metrics:
+                metric_info = {"type": metric.type}
+                if metric.resource:
+                    metric_info["resource_name"] = metric.resource.name
+                    metric_info["target_value"] = metric.resource.target.average_value or metric.resource.target.average_utilization
+                target_metrics.append(metric_info)
 
-        return json.dumps(result)
-    except ApiException as e:
-        return json.dumps({"error": f"检查HPA状态失败: {str(e)}"})
+        result.append(
+            {
+                "name": hpa.metadata.name,
+                "namespace": hpa.metadata.namespace,
+                "target_ref": f"{hpa.spec.scale_target_ref.kind}/{hpa.spec.scale_target_ref.name}",
+                "min_replicas": hpa.spec.min_replicas,
+                "max_replicas": hpa.spec.max_replicas,
+                "current_replicas": hpa.status.current_replicas,
+                "desired_replicas": hpa.status.desired_replicas,
+                "target_metrics": target_metrics,
+                "current_metrics": current_metrics,
+                "conditions": [
+                    {"type": condition.type, "status": condition.status, "reason": condition.reason, "message": condition.message}
+                    for condition in (hpa.status.conditions or [])
+                ],
+            }
+        )
+
+    return result
