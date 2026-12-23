@@ -26,6 +26,7 @@ ANSIBLE_TASK_POLL_INTERVAL = 1
 class FileDistributionRunner(ExecutionTaskBaseService):
     def __init__(self, execution_id: int):
         super().__init__(execution_id, "distribute_files_task")
+        self._prepared_manual_dirs = set()
 
     def run(self):
         logger.info(f"[{self.task_name}] 开始执行文件分发任务: execution_id={self.execution_id}")
@@ -368,7 +369,10 @@ class FileDistributionRunner(ExecutionTaskBaseService):
         else:
             instance_id = ssh_creds["node_id"]
 
-        self.prepare_manual_directory(instance_id, normalized_target_path, target_obj.os_type if target_obj else None, ssh_creds, timeout)
+        prepared_key = (instance_id, normalized_target_path)
+        if prepared_key not in self._prepared_manual_dirs:
+            self.prepare_manual_directory(instance_id, normalized_target_path, target_obj.os_type if target_obj else None, ssh_creds, timeout)
+            self._prepared_manual_dirs.add(prepared_key)
         return self.download_to_remote(instance_id, file_item, normalized_target_path, ssh_creds, timeout, overwrite)
 
     @staticmethod
