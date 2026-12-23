@@ -130,6 +130,51 @@ function InputRow({
   );
 }
 
+function renderTextField(
+  { item, index, updateItem }: CredentialFieldProps,
+  key: string,
+  label: string,
+  { placeholder, required = true, help, disabled }: {
+    placeholder?: string;
+    required?: boolean;
+    help?: string;
+    disabled?: boolean;
+  } = {},
+) {
+  return (
+    <InputRow label={label} required={required} help={help}>
+      <Input
+        value={item[key]}
+        placeholder={placeholder}
+        disabled={disabled}
+        onChange={(event) => updateItem(index, { [key]: event.target.value })}
+      />
+    </InputRow>
+  );
+}
+
+function renderSecretField(
+  { item, index, editMode, t, updateItem }: CredentialFieldProps,
+  key: string,
+  label: string,
+  { placeholder = t('common.inputTip', '请输入'), required = true, help }: {
+    placeholder?: string;
+    required?: boolean;
+    help?: string;
+  } = {},
+) {
+  return (
+    <InputRow label={label} required={required} help={help}>
+      <SecretInput
+        value={item[key]}
+        placeholder={placeholder}
+        editMode={editMode}
+        onChange={(nextValue) => updateItem(index, { [key]: nextValue })}
+      />
+    </InputRow>
+  );
+}
+
 function renderPort(
   { item, index, shape, t, updateItem }: CredentialFieldProps,
   label = t('Collection.port', '端口'),
@@ -243,68 +288,44 @@ function renderCloudLocation({
   );
 }
 
-function renderServiceAccount({
-  collectModelId, item, index, editMode, t, updateItem,
-}: CredentialFieldProps) {
+function renderServiceAccount(fields: CredentialFieldProps) {
+  const { collectModelId, t } = fields;
   if (collectModelId !== 'redis' && collectModelId !== 'mongodb') return null;
   const redis = collectModelId === 'redis';
+  const username = redis
+    ? t('Collection.credentialPool.redisServiceUsername', 'Redis ACL 用户名')
+    : t('Collection.credentialPool.mongoServiceUsername', 'MongoDB 用户名');
+  const password = redis
+    ? t('Collection.credentialPool.redisServicePassword', 'Redis 口令')
+    : t('Collection.credentialPool.mongoServicePassword', 'MongoDB 口令');
   return (
     <>
-      <InputRow
-        label={redis
-          ? t('Collection.credentialPool.redisServiceUsername', 'Redis ACL 用户名')
-          : t('Collection.credentialPool.mongoServiceUsername', 'MongoDB 用户名')}
-        required={false}
-        help={redis ? t(
+      {renderTextField(fields, 'service_username', username, {
+        required: false,
+        placeholder: t('common.inputTip', '请输入'),
+        help: redis ? t(
           'Collection.credentialHelp.fields.redisServiceUsername',
           '可选。只在 Redis 6+ 使用 ACL 用户时填写。不要填写 SSH 登录账号。',
         ) : t(
           'Collection.credentialHelp.fields.mongoServiceUsername',
           'MongoDB 认证用户。和口令必须成对填写；都不填时只读取配置文件。',
-        )}
-      >
-        <Input
-          value={item.service_username}
-          placeholder={t('common.inputTip', '请输入')}
-          onChange={(event) => updateItem(index, { service_username: event.target.value })}
-        />
-      </InputRow>
-      <InputRow
-        label={redis
-          ? t('Collection.credentialPool.redisServicePassword', 'Redis 口令')
-          : t('Collection.credentialPool.mongoServicePassword', 'MongoDB 口令')}
-        required={false}
-        help={redis ? t(
+        ),
+      })}
+      {renderSecretField(fields, 'service_password', password, {
+        required: false,
+        help: redis ? t(
           'Collection.credentialHelp.fields.redisServicePassword',
           'Redis requirepass 或 ACL 口令。留空表示实例没有访问口令。不会当作 SSH 密码。',
         ) : t(
           'Collection.credentialHelp.fields.mongoServicePassword',
           '上述 MongoDB 用户的口令。不会当作 SSH 密码。',
-        )}
-      >
-        <SecretInput
-          value={item.service_password}
-          placeholder={t('common.inputTip', '请输入')}
-          editMode={editMode}
-          onChange={(nextValue) => updateItem(index, { service_password: nextValue })}
-        />
-      </InputRow>
-      {!redis && (
-        <InputRow
-          label={t('Collection.credentialPool.mongoAuthSource', '认证库')}
-          required={false}
-          help={t(
-            'Collection.credentialHelp.fields.mongoAuthSource',
-            '认证库。不填时按 admin。',
-          )}
-        >
-          <Input
-            value={item.auth_source}
-            placeholder="admin"
-            onChange={(event) => updateItem(index, { auth_source: event.target.value })}
-          />
-        </InputRow>
-      )}
+        ),
+      })}
+      {!redis && renderTextField(fields, 'auth_source', t('Collection.credentialPool.mongoAuthSource', '认证库'), {
+        required: false,
+        placeholder: 'admin',
+        help: t('Collection.credentialHelp.fields.mongoAuthSource', '认证库。不填时按 admin。'),
+      })}
     </>
   );
 }
@@ -511,21 +532,8 @@ export default function CredentialFields(fields: CredentialFieldProps) {
                 <Select.Option value="authPriv">{t('Collection.SNMPTask.authPriv', '认证加密')}</Select.Option>
               </Select>
             </InputRow>
-            <InputRow label={t('Collection.SNMPTask.userName', '用户')}>
-              <Input
-                value={item.username}
-                placeholder={t('common.inputTip', '请输入')}
-                onChange={(event) => updateItem(index, { username: event.target.value })}
-              />
-            </InputRow>
-            <InputRow label={t('Collection.SNMPTask.authPassword', '认证密码')}>
-              <SecretInput
-                value={item.authkey}
-                placeholder={t('common.inputTip', '请输入')}
-                editMode={editMode}
-                onChange={(nextValue) => updateItem(index, { authkey: nextValue })}
-              />
-            </InputRow>
+            {renderTextField(fields, 'username', t('Collection.SNMPTask.userName', '用户'), { placeholder: t('common.inputTip', '请输入') })}
+            {renderSecretField(fields, 'authkey', t('Collection.SNMPTask.authPassword', '认证密码'))}
             <InputRow label={t('Collection.SNMPTask.hashAlgorithm', '哈希算法')}>
               <Select
                 value={item.integrity || 'sha'}
@@ -542,14 +550,7 @@ export default function CredentialFields(fields: CredentialFieldProps) {
                     onChange={(nextValue) => updateItem(index, { privacy: nextValue })}
                   />
                 </InputRow>
-                <InputRow label={t('Collection.SNMPTask.encryptKey', '加密密钥')}>
-                  <SecretInput
-                    value={item.privkey}
-                    placeholder={t('common.inputTip', '请输入')}
-                    editMode={editMode}
-                    onChange={(nextValue) => updateItem(index, { privkey: nextValue })}
-                  />
-                </InputRow>
+                {renderSecretField(fields, 'privkey', t('Collection.SNMPTask.encryptKey', '加密密钥'))}
               </>
             )}
           </>
@@ -562,21 +563,8 @@ export default function CredentialFields(fields: CredentialFieldProps) {
     const scheme = item.scheme || 'https';
     return (
       <div className={styles.credentialFieldGrid}>
-        <InputRow label={t('user', '用户')}>
-          <Input
-            value={item.username}
-            placeholder={t('Collection.PCTask.usernameTip', '支持域、本地和 UPN 表达')}
-            onChange={(event) => updateItem(index, { username: event.target.value })}
-          />
-        </InputRow>
-        <InputRow label={t('password', '密码')}>
-          <SecretInput
-            value={item.password}
-            placeholder={t('common.inputTip', '请输入')}
-            editMode={editMode}
-            onChange={(nextValue) => updateItem(index, { password: nextValue })}
-          />
-        </InputRow>
+        {renderTextField(fields, 'username', t('user', '用户'), { placeholder: t('Collection.PCTask.usernameTip', '支持域、本地和 UPN 表达') })}
+        {renderSecretField(fields, 'password', t('password', '密码'))}
         <InputRow label={t('Collection.PCTask.scheme', '协议')}>
           <Select
             value={scheme}
@@ -621,13 +609,7 @@ export default function CredentialFields(fields: CredentialFieldProps) {
     const authType = item.authType || 'password';
     return (
       <div className={styles.credentialFieldGrid}>
-        <InputRow label={t('user', '用户')}>
-          <Input
-            value={item.username}
-            placeholder={t('common.inputTip', '请输入')}
-            onChange={(event) => updateItem(index, { username: event.target.value })}
-          />
-        </InputRow>
+        {renderTextField(fields, 'username', t('user', '用户'), { placeholder: t('common.inputTip', '请输入') })}
         {renderPort(fields)}
         <InputRow label={t('Collection.PCTask.authType', '认证方式')}>
           <Select
@@ -656,24 +638,13 @@ export default function CredentialFields(fields: CredentialFieldProps) {
                 onChange={(event) => updateItem(index, { private_key: event.target.value })}
               />
             </InputRow>
-            <InputRow label={t('Collection.PCTask.passphrase', '密码短语')} required={false}>
-              <SecretInput
-                value={item.passphrase}
-                placeholder={t('Collection.PCTask.passphraseTip', '私钥有密码短语时填写')}
-                editMode={editMode}
-                onChange={(nextValue) => updateItem(index, { passphrase: nextValue })}
-              />
-            </InputRow>
+            {renderSecretField(fields, 'passphrase', t('Collection.PCTask.passphrase', '密码短语'), {
+              required: false,
+              placeholder: t('Collection.PCTask.passphraseTip', '私钥有密码短语时填写'),
+            })}
           </>
         ) : (
-          <InputRow label={t('password', '密码')}>
-            <SecretInput
-              value={item.password}
-              placeholder={t('common.inputTip', '请输入')}
-              editMode={editMode}
-              onChange={(nextValue) => updateItem(index, { password: nextValue })}
-            />
-          </InputRow>
+          renderSecretField(fields, 'password', t('password', '密码'))
         )}
       </div>
     );
@@ -752,17 +723,10 @@ export default function CredentialFields(fields: CredentialFieldProps) {
           />
         </InputRow>
         {renderPort(fields)}
-        <InputRow
-          label={t('Collection.influxdbTask.operatorToken', 'Operator Token')}
-          required={false}
-        >
-          <SecretInput
-            value={item.token}
-            placeholder={t('Collection.influxdbTask.tokenPlaceholder', '选填，仅完整配置采集需要')}
-            editMode={editMode}
-            onChange={(token) => updateItem(index, { token })}
-          />
-        </InputRow>
+        {renderSecretField(fields, 'token', t('Collection.influxdbTask.operatorToken', 'Operator Token'), {
+          required: false,
+          placeholder: t('Collection.influxdbTask.tokenPlaceholder', '选填，仅完整配置采集需要'),
+        })}
         {renderTls(fields)}
         {item.scheme === 'https' && item.verify_tls === false && (
           <Alert
@@ -782,32 +746,20 @@ export default function CredentialFields(fields: CredentialFieldProps) {
     return (
       <div className={styles.credentialFieldGrid}>
         {item.source !== undefined && (
-          <InputRow label={t('Collection.smartxTask.source', '认证来源')}>
-            <Input value={item.source} onChange={(event) => updateItem(index, { source: event.target.value })} />
-          </InputRow>
+          renderTextField(fields, 'source', t('Collection.smartxTask.source', '认证来源'))
         )}
         {item.user_type !== undefined && (
-          <InputRow label={t('Collection.fusioncomputeTask.userType', '用户类型')}>
-            <Input value={item.user_type} onChange={(event) => updateItem(index, { user_type: event.target.value })} />
-          </InputRow>
+          renderTextField(fields, 'user_type', t('Collection.fusioncomputeTask.userType', '用户类型'))
         )}
         {item.tenant_id !== undefined && (
           <>
-            <InputRow label={t('Collection.platformApiTask.tenantId', '租户 ID')}>
-              <Input value={item.tenant_id} onChange={(event) => updateItem(index, { tenant_id: event.target.value })} />
-            </InputRow>
-            <InputRow label={t('Collection.azureTask.subscriptionId', '订阅 ID')}>
-              <Input value={item.subscription_id} onChange={(event) => updateItem(index, { subscription_id: event.target.value })} />
-            </InputRow>
+            {renderTextField(fields, 'tenant_id', t('Collection.platformApiTask.tenantId', '租户 ID'))}
+            {renderTextField(fields, 'subscription_id', t('Collection.azureTask.subscriptionId', '订阅 ID'))}
             {item.resource_group !== undefined && (
-              <InputRow label={t('Collection.azureLocalTask.resourceGroup', '资源组')}>
-                <Input value={item.resource_group} onChange={(event) => updateItem(index, { resource_group: event.target.value })} />
-              </InputRow>
+              renderTextField(fields, 'resource_group', t('Collection.azureLocalTask.resourceGroup', '资源组'))
             )}
             {item.cluster_name !== undefined && (
-              <InputRow label={t('Collection.azureLocalTask.clusterName', '集群名称')}>
-                <Input value={item.cluster_name} onChange={(event) => updateItem(index, { cluster_name: event.target.value })} />
-              </InputRow>
+              renderTextField(fields, 'cluster_name', t('Collection.azureLocalTask.clusterName', '集群名称'))
             )}
             {item.azure_cloud !== undefined && (
               <InputRow label={t('Collection.azureLocalTask.cloud', '云环境')}>
@@ -823,32 +775,22 @@ export default function CredentialFields(fields: CredentialFieldProps) {
               </InputRow>
             )}
             {item.resource_uri !== undefined && (
-              <InputRow label={t('Collection.azureLocalTask.resourceUri', '集群资源路径')} required={false}>
-                <Input value={item.resource_uri} onChange={(event) => updateItem(index, { resource_uri: event.target.value })} />
-              </InputRow>
+              renderTextField(fields, 'resource_uri', t('Collection.azureLocalTask.resourceUri', '集群资源路径'), { required: false })
             )}
           </>
         )}
         {item.user_domain_name !== undefined && (
           <>
-            <InputRow label={t('Collection.platformApiTask.userDomainName', '用户域名称')}>
-              <Input value={item.user_domain_name} onChange={(event) => updateItem(index, { user_domain_name: event.target.value })} />
-            </InputRow>
-            <InputRow label={t('Collection.platformApiTask.projectId', '项目 ID')} required={false}>
-              <Input value={item.project_id} onChange={(event) => updateItem(index, { project_id: event.target.value })} />
-            </InputRow>
+            {renderTextField(fields, 'user_domain_name', t('Collection.platformApiTask.userDomainName', '用户域名称'))}
+            {renderTextField(fields, 'project_id', t('Collection.platformApiTask.projectId', '项目 ID'), { required: false })}
           </>
         )}
 
         {item.region !== undefined && (
-          <InputRow label={t('Collection.cloudTask.region', '区域')} required={false}>
-            <Input value={item.region} onChange={(event) => updateItem(index, { region: event.target.value })} />
-          </InputRow>
+          renderTextField(fields, 'region', t('Collection.cloudTask.region', '区域'), { required: false })
         )}
         {item.api_version !== undefined && (
-          <InputRow label={t('Collection.api_version', 'API 版本')}>
-            <Input disabled={collectModelId === 'manageone'} value={item.api_version} onChange={(event) => updateItem(index, { api_version: event.target.value })} />
-          </InputRow>
+          renderTextField(fields, 'api_version', t('Collection.api_version', 'API 版本'), { disabled: collectModelId === 'manageone' })
         )}
         {item.scheme !== undefined && (
           <InputRow label={t('Collection.influxdbTask.scheme', '连接协议')}>
@@ -857,21 +799,8 @@ export default function CredentialFields(fields: CredentialFieldProps) {
           </InputRow>
         )}
 
-        <InputRow label={item.tenant_id !== undefined ? t('Collection.platformApiTask.clientId', '应用 ID') : t('user', '用户')}>
-          <Input
-            value={item.username}
-            placeholder={t('common.inputTip', '请输入')}
-            onChange={(event) => updateItem(index, { username: event.target.value })}
-          />
-        </InputRow>
-        <InputRow label={item.tenant_id !== undefined ? t('Collection.platformApiTask.clientSecret', '客户端密钥') : t('password', '密码')}>
-          <SecretInput
-            value={item.password}
-            placeholder={t('common.inputTip', '请输入')}
-            editMode={editMode}
-            onChange={(password) => updateItem(index, { password })}
-          />
-        </InputRow>
+        {renderTextField(fields, 'username', item.tenant_id !== undefined ? t('Collection.platformApiTask.clientId', '应用 ID') : t('user', '用户'), { placeholder: t('common.inputTip', '请输入') })}
+        {renderSecretField(fields, 'password', item.tenant_id !== undefined ? t('Collection.platformApiTask.clientSecret', '客户端密钥') : t('password', '密码'))}
         {showPort && renderPort(fields, collectModelId === 'openstack'
           ? t('Collection.platformApiTask.identityPort', '认证服务端口')
           : t('Collection.port', '端口'))}
@@ -890,28 +819,16 @@ export default function CredentialFields(fields: CredentialFieldProps) {
     );
   }
 
+  const useVMLabels = shape === 'sql' || shape === 'vm';
   return (
     <div className={styles.credentialFieldGrid}>
       {shape === 'network_config_file' && renderNetworkTransport(fields)}
-      <InputRow
-        label={shape === 'sql' || shape === 'vm' ? t('Collection.VMTask.username', '用户') : t('user', '用户')}
-      >
-        <Input
-          value={shape === 'sql' ? item.user : item.username}
-          placeholder={t('common.inputTip', '请输入')}
-          onChange={(event) => updateItem(index, shape === 'sql' ? { user: event.target.value } : { username: event.target.value })}
-        />
-      </InputRow>
-      <InputRow
-        label={shape === 'sql' || shape === 'vm' ? t('Collection.VMTask.password', '密码') : t('password', '密码')}
-      >
-        <SecretInput
-          value={item.password}
-          placeholder={t('common.inputTip', '请输入')}
-          editMode={editMode}
-          onChange={(nextValue) => updateItem(index, { password: nextValue })}
-        />
-      </InputRow>
+      {renderTextField(
+        fields, shape === 'sql' ? 'user' : 'username',
+        useVMLabels ? t('Collection.VMTask.username', '用户') : t('user', '用户'),
+        { placeholder: t('common.inputTip', '请输入') },
+      )}
+      {renderSecretField(fields, 'password', useVMLabels ? t('Collection.VMTask.password', '密码') : t('password', '密码'))}
       {showPort && renderPort(fields)}
       {shape === 'redfish' && (
         <>
@@ -934,13 +851,7 @@ export default function CredentialFields(fields: CredentialFieldProps) {
         </InputRow>
       ))}
       {shape === 'sql' && showDatabase && (
-        <InputRow label={t('Collection.database', '数据库')}>
-          <Input
-            value={item.database}
-            placeholder={t('common.inputTip', '请输入')}
-            onChange={(event) => updateItem(index, { database: event.target.value })}
-          />
-        </InputRow>
+        renderTextField(fields, 'database', t('Collection.database', '数据库'), { placeholder: t('common.inputTip', '请输入') })
       )}
       {shape === 'vm' && (
         <InputRow label={t('Collection.VMTask.sslVerify', 'SSL 验证')}>
@@ -952,14 +863,7 @@ export default function CredentialFields(fields: CredentialFieldProps) {
       )}
       {renderServiceAccount(fields)}
       {shape === 'network_config_file' && (
-        <InputRow label={t('Collection.credentialPool.enablePassword', '特权密码')} required={false}>
-          <SecretInput
-            value={item.enable_password}
-            placeholder={t('common.inputTip', '请输入')}
-            editMode={editMode}
-            onChange={(nextValue) => updateItem(index, { enable_password: nextValue })}
-          />
-        </InputRow>
+        renderSecretField(fields, 'enable_password', t('Collection.credentialPool.enablePassword', '特权密码'), { required: false })
       )}
       {shape === 'ipmi' && (
         <InputRow label={t('Collection.IPMITask.privilege', '权限级别')}>
