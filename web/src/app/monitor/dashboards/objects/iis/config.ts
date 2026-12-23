@@ -15,66 +15,18 @@ const sumQueue = (field: string) =>
   `sum(win_iis_http_queue_${field}{instance_type="iis", instance!="_Total", __$labels__})`;
 
 const { metrics, series, card, chart } = dashboardMetrics([
-  site('Current_Connections', '当前连接', {
-    description: '全部站点当前连接数。',
-    unit: 'counts',
-    color: '#2f6bff',
-  }),
-  site('Maximum_Connections', '最大连接', {
-    description: '全部站点观察到的最大并发连接数。',
-    unit: 'counts',
-    color: '#597ef7',
-  }),
-  site('Service_Uptime', '服务运行时间', {
-    description: 'Web Service 运行时间。',
-    unit: 's',
-    color: '#27c274',
-  }),
-  site('Bytes_Received_persec', '接收吞吐', {
-    description: '全部站点每秒接收字节数。',
-    unit: 'byteps',
-    color: '#13c2c2',
-  }),
-  site('Bytes_Sent_persec', '发送吞吐', {
-    description: '全部站点每秒发送字节数。',
-    unit: 'byteps',
-    color: '#8a5cff',
-  }),
-  site('Get_Requests_persec', 'GET 请求', {
-    description: '全部站点每秒 GET 请求数。',
-    unit: 'cps',
-    color: '#2f6bff',
-  }),
-  site('Post_Requests_persec', 'POST 请求', {
-    description: '全部站点每秒 POST 请求数。',
-    unit: 'cps',
-    color: '#ff8a1f',
-  }),
-  site('Total_Method_Requests_persec', '请求速率', {
-    description: '全部站点每秒 HTTP 请求数。',
-    unit: 'cps',
-    color: '#13c2c2',
-  }),
-  site('Not_Found_Errors_persec', '404 错误', {
-    description: '全部站点每秒 HTTP 404 响应数。',
-    unit: 'cps',
-    color: '#faad14',
-  }),
-  site('Locked_Errors_persec', '锁定错误', {
-    description: '全部站点每秒锁定错误响应数。',
-    unit: 'cps',
-    color: '#ff4d4f',
-  }),
-  site('Current_Anonymous_Users', '匿名用户', {
-    description: '全部站点当前匿名用户数。',
-    unit: 'counts',
-    color: '#597ef7',
-  }),
-  site('Current_NonAnonymous_Users', '认证用户', {
-    description: '全部站点当前已认证用户数。',
-    unit: 'counts',
-    color: '#27c274',
-  }),
+  site('Current_Connections', '当前连接', display('counts', palette.blue, '全部站点当前连接数。')),
+  site('Maximum_Connections', '最大连接', display('counts', palette.indigo, '全部站点观察到的最大并发连接数。')),
+  site('Service_Uptime', '服务运行时间', display('s', palette.green, 'Web Service 运行时间。')),
+  site('Bytes_Received_persec', '接收吞吐', display('byteps', palette.teal, '全部站点每秒接收字节数。')),
+  site('Bytes_Sent_persec', '发送吞吐', display('byteps', palette.violet, '全部站点每秒发送字节数。')),
+  site('Get_Requests_persec', 'GET 请求', display('cps', palette.blue, '全部站点每秒 GET 请求数。')),
+  site('Post_Requests_persec', 'POST 请求', display('cps', palette.orange, '全部站点每秒 POST 请求数。')),
+  site('Total_Method_Requests_persec', '请求速率', display('cps', palette.teal, '全部站点每秒 HTTP 请求数。')),
+  site('Not_Found_Errors_persec', '404 错误', display('cps', palette.gold, '全部站点每秒 HTTP 404 响应数。')),
+  site('Locked_Errors_persec', '锁定错误', display('cps', palette.red, '全部站点每秒锁定错误响应数。')),
+  site('Current_Anonymous_Users', '匿名用户', display('counts', palette.indigo, '全部站点当前匿名用户数。')),
+  site('Current_NonAnonymous_Users', '认证用户', display('counts', palette.green, '全部站点当前已认证用户数。')),
   formulaMetric('iis_unhealthy_app_pools', '非运行应用池',
     display('counts', palette.red, '状态不是运行中的应用程序池数量。'),
     'count(win_iis_app_pool_was_Current_Application_Pool_State{instance_type="iis", instance!="_Total", __$labels__} != 3)'

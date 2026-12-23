@@ -15,96 +15,24 @@ const counter = windowsCounter('ad', (field) =>
 );
 
 const { metrics, series, card, chart } = dashboardMetrics([
-  counter('LDAP_Successful_Binds_persec', 'LDAP 成功绑定', {
-    description: '域控每秒 LDAP 成功绑定次数。',
-    unit: 'cps',
-    color: '#2f6bff',
-  }),
-  counter('LDAP_Client_Sessions', 'LDAP 客户端会话', {
-    description: '当前 LDAP 客户端会话数量。',
-    unit: 'counts',
-    color: '#27c274',
-  }),
-  counter('LDAP_Bind_Time', 'LDAP 绑定耗时', {
-    description: '最近一次 LDAP 绑定耗时（毫秒）。',
-    unit: 'ms',
-    color: '#ff8a1f',
-  }),
-  counter('LDAP_Searches_persec', 'LDAP 搜索', {
-    description: '每秒 LDAP 搜索次数。',
-    unit: 'cps',
-    color: '#13c2c2',
-  }),
-  counter('LDAP_Writes_persec', 'LDAP 写入', {
-    description: '每秒 LDAP 写入次数。',
-    unit: 'cps',
-    color: '#722ed1',
-  }),
-  counter('LDAP_New_Connections_persec', 'LDAP 新连接', {
-    description: '每秒新建 LDAP 连接数。',
-    unit: 'cps',
-    color: '#597ef7',
-  }),
-  counter('DS_Threads_in_Use', '目录服务线程', {
-    description: '当前目录服务正在使用的线程数。',
-    unit: 'counts',
-    color: '#8a5cff',
-  }),
-  counter('DS_Notify_Queue_Size', 'Notify 队列', {
-    description: '目录服务 notify 队列长度。',
-    unit: 'counts',
-    color: '#faad14',
-  }),
-  counter('DS_Directory_Reads_persec', '目录读取', {
-    description: '每秒目录读取次数。',
-    unit: 'cps',
-    color: '#2f6bff',
-  }),
-  counter('DS_Directory_Searches_persec', '目录搜索', {
-    description: '每秒目录搜索次数。',
-    unit: 'cps',
-    color: '#13c2c2',
-  }),
-  counter('DS_Directory_Writes_persec', '目录写入', {
-    description: '每秒目录写入次数。',
-    unit: 'cps',
-    color: '#722ed1',
-  }),
-  counter('DRA_Pending_Replication_Operations', '待复制操作', {
-    description: '域控上尚未完成的复制操作数。',
-    unit: 'counts',
-    color: '#ff4d4f',
-  }),
-  counter('DRA_Pending_Replication_Synchronizations', '待复制同步', {
-    description: '域控上尚未完成的复制同步数。',
-    unit: 'counts',
-    color: '#ff8a1f',
-  }),
-  counter('DRA_Inbound_Bytes_Total_persec', '入站复制流量', {
-    description: '入站 AD 复制字节速率。',
-    unit: 'byteps',
-    color: '#27c274',
-  }),
-  counter('DRA_Outbound_Bytes_Total_persec', '出站复制流量', {
-    description: '出站 AD 复制字节速率。',
-    unit: 'byteps',
-    color: '#2f6bff',
-  }),
-  counter('DRA_Inbound_Full_Sync_Objects_Remaining', '全量同步剩余对象', {
-    description: '入站全量同步尚未完成的对象数。',
-    unit: 'counts',
-    color: '#faad14',
-  }),
-  counter('ATQ_Outstanding_Queued_Requests', 'ATQ 排队请求', {
-    description: 'ATQ 当前排队中的请求数。',
-    unit: 'counts',
-    color: '#ff8a1f',
-  }),
-  counter('ATQ_Estimated_Queue_Delay', 'ATQ 队列延迟', {
-    description: 'ATQ 估算队列延迟（毫秒）。',
-    unit: 'ms',
-    color: '#ff4d4f',
-  }),
+  counter('LDAP_Successful_Binds_persec', 'LDAP 成功绑定', display('cps', palette.blue, '域控每秒 LDAP 成功绑定次数。')),
+  counter('LDAP_Client_Sessions', 'LDAP 客户端会话', display('counts', palette.green, '当前 LDAP 客户端会话数量。')),
+  counter('LDAP_Bind_Time', 'LDAP 绑定耗时', display('ms', palette.orange, '最近一次 LDAP 绑定耗时（毫秒）。')),
+  counter('LDAP_Searches_persec', 'LDAP 搜索', display('cps', palette.teal, '每秒 LDAP 搜索次数。')),
+  counter('LDAP_Writes_persec', 'LDAP 写入', display('cps', palette.purple, '每秒 LDAP 写入次数。')),
+  counter('LDAP_New_Connections_persec', 'LDAP 新连接', display('cps', palette.indigo, '每秒新建 LDAP 连接数。')),
+  counter('DS_Threads_in_Use', '目录服务线程', display('counts', palette.violet, '当前目录服务正在使用的线程数。')),
+  counter('DS_Notify_Queue_Size', 'Notify 队列', display('counts', palette.gold, '目录服务 notify 队列长度。')),
+  counter('DS_Directory_Reads_persec', '目录读取', display('cps', palette.blue, '每秒目录读取次数。')),
+  counter('DS_Directory_Searches_persec', '目录搜索', display('cps', palette.teal, '每秒目录搜索次数。')),
+  counter('DS_Directory_Writes_persec', '目录写入', display('cps', palette.purple, '每秒目录写入次数。')),
+  counter('DRA_Pending_Replication_Operations', '待复制操作', display('counts', palette.red, '域控上尚未完成的复制操作数。')),
+  counter('DRA_Pending_Replication_Synchronizations', '待复制同步', display('counts', palette.orange, '域控上尚未完成的复制同步数。')),
+  counter('DRA_Inbound_Bytes_Total_persec', '入站复制流量', display('byteps', palette.green, '入站 AD 复制字节速率。')),
+  counter('DRA_Outbound_Bytes_Total_persec', '出站复制流量', display('byteps', palette.blue, '出站 AD 复制字节速率。')),
+  counter('DRA_Inbound_Full_Sync_Objects_Remaining', '全量同步剩余对象', display('counts', palette.gold, '入站全量同步尚未完成的对象数。')),
+  counter('ATQ_Outstanding_Queued_Requests', 'ATQ 排队请求', display('counts', palette.orange, 'ATQ 当前排队中的请求数。')),
+  counter('ATQ_Estimated_Queue_Delay', 'ATQ 队列延迟', display('ms', palette.red, 'ATQ 估算队列延迟（毫秒）。')),
   formulaMetric('ad_ldap_probe_result_code', 'LDAP 探测状态',
     display('none', palette.green, '本地 LDAP TCP 探测结果，0 表示成功。'),
     'net_response_result_code{instance_type="active_directory", endpoint="ldap", __$labels__}'

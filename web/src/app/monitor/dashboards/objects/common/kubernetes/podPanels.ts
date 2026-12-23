@@ -1,4 +1,14 @@
+import { display, palette } from '../metric-config';
 import type { SimpleDashboardConfig, SimpleMetricConfig } from '../simple-dashboard-core';
+
+const podStatusPhaseQuery = (instanceType: 'k3s' | 'k8s') =>
+  'max by (instance_id, pod) (' +
+  `(prometheus_remote_write_kube_pod_status_phase{instance_type="${instanceType}",phase="Pending",__$labels__} == 1) * 0` +
+  ` or (prometheus_remote_write_kube_pod_status_phase{instance_type="${instanceType}",phase="Running",__$labels__} == 1) * 1` +
+  ` or (prometheus_remote_write_kube_pod_status_phase{instance_type="${instanceType}",phase="Succeeded",__$labels__} == 1) * 2` +
+  ` or (prometheus_remote_write_kube_pod_status_phase{instance_type="${instanceType}",phase="Failed",__$labels__} == 1) * 3` +
+  ` or (prometheus_remote_write_kube_pod_status_phase{instance_type="${instanceType}",phase="Unknown",__$labels__} == 1) * 4` +
+  ')';
 
 const POD_PHASE_ENUM = {
   0: { label: 'Pending', color: '#faad14' },
@@ -8,70 +18,73 @@ const POD_PHASE_ENUM = {
   4: { label: 'Unknown', color: '#bfbfbf' }
 };
 
-const metrics = {
-  pod_status_phase: {
-    display_name: 'Pod 状态',
-    description: 'Pod 生命周期阶段：0 Pending / 1 Running / 2 Succeeded / 3 Failed / 4 Unknown。',
-    unit: 'none',
-    color: '#1ac44a'
-  },
-  pod_container_restarts_total: {
-    display_name: '容器重启数',
-    description: 'Pod 内容器自启动以来的累计重启次数,抖动上升常表示崩溃循环。',
-    unit: 'counts',
-    color: '#ff4d4f',
-    dimensions: [{ name: 'container' }]
-  },
-  pod_cpu_utilization: {
-    display_name: 'CPU 使用率',
-    description: 'Pod 实际 CPU 使用量占其 CPU limit 的比例(所选时间窗口均值)。',
-    unit: 'percent',
-    color: '#2f6bff'
-  },
-  pod_memory_utilization: {
-    display_name: '内存使用率',
-    description: 'Pod 工作集内存(实际占用、不可被回收的内存)占 memory limit 的比例,越低越好。',
-    unit: 'percent',
-    color: '#27c274'
-  },
-  pod_network_in_rate: {
-    display_name: '入站吞吐',
-    description: 'Pod 网络入站流量速率。',
-    unit: 'byteps',
-    color: '#13c2c2'
-  },
-  pod_network_out_rate: {
-    display_name: '出站吞吐',
-    description: 'Pod 网络出站流量速率。',
-    unit: 'byteps',
-    color: '#597ef7'
-  },
-  pod_io_reads_rate: {
-    display_name: '磁盘读 IOPS',
-    description: 'Pod 每秒磁盘读操作次数。',
-    unit: 'cps',
-    color: '#9254de',
-    dimensions: [{ name: 'device' }]
-  },
-  pod_io_writes_rate: {
-    display_name: '磁盘写 IOPS',
-    description: 'Pod 每秒磁盘写操作次数。',
-    unit: 'cps',
-    color: '#f5a623',
-    dimensions: [{ name: 'device' }]
-  }
-} satisfies Record<string, Omit<SimpleMetricConfig, 'name' | 'query'>>;
+const createMetrics = (instanceType: 'k3s' | 'k8s'): SimpleMetricConfig[] => {
+  const networkRate = (field: string) =>
+    `sum by (instance_id,pod) ( rate(prometheus_remote_write_container_network_${field}{instance_type="${instanceType}",__$labels__}[__$window__]) )`;
+  const diskRate = (field: string) =>
+    `sum by (instance_id,pod,device) ( rate(prometheus_remote_write_container_fs_${field}{instance_type="${instanceType}",__$labels__}[__$window__]) )`;
 
-type MetricName = keyof typeof metrics;
+  return [
+    {
+      name: 'pod_status_phase',
+      display_name: 'Pod 状态',
+      ...display('none', '#1ac44a', 'Pod 生命周期阶段：0 Pending / 1 Running / 2 Succeeded / 3 Failed / 4 Unknown。'),
+      query: podStatusPhaseQuery(instanceType)
+    },
+    {
+      name: 'pod_container_restarts_total',
+      display_name: '容器重启数',
+      ...display('counts', palette.red, 'Pod 内容器自启动以来的累计重启次数,抖动上升常表示崩溃循环。'),
+      dimensions: [{ name: 'container' }],
+      query: `prometheus_remote_write_kube_pod_container_status_restarts_total{instance_type="${instanceType}",__$labels__}`
+    },
+    {
+      name: 'pod_cpu_utilization',
+      display_name: 'CPU 使用率',
+      ...display('percent', palette.blue, 'Pod 实际 CPU 使用量占其 CPU limit 的比例(所选时间窗口均值)。'),
+      query: `100 * ( sum(irate(prometheus_remote_write_container_cpu_usage_seconds_total{instance_type="${instanceType}",__$labels__}[__$window__])) by (instance_id,pod) / on(instance_id,pod) ` +
+        `sum(prometheus_remote_write_kube_pod_container_resource_limits{instance_type="${instanceType}", resource="cpu",__$labels__}) by (instance_id,pod) )`
+    },
+    {
+      name: 'pod_memory_utilization',
+      display_name: '内存使用率',
+      ...display('percent', palette.green, 'Pod 工作集内存(实际占用、不可被回收的内存)占 memory limit 的比例,越低越好。'),
+      query: `100 * ( sum(prometheus_remote_write_container_memory_working_set_bytes{instance_type="${instanceType}",__$labels__}) by (instance_id,pod) / on(instance_id,pod) ` +
+        `sum(prometheus_remote_write_kube_pod_container_resource_limits{instance_type="${instanceType}", resource="memory",__$labels__}) by (instance_id,pod) )`
+    },
+    {
+      name: 'pod_network_in_rate',
+      display_name: '入站吞吐',
+      ...display('byteps', palette.teal, 'Pod 网络入站流量速率。'),
+      query: networkRate('receive_bytes_total')
+    },
+    {
+      name: 'pod_network_out_rate',
+      display_name: '出站吞吐',
+      ...display('byteps', palette.indigo, 'Pod 网络出站流量速率。'),
+      query: networkRate('transmit_bytes_total')
+    },
+    {
+      name: 'pod_io_reads_rate',
+      display_name: '磁盘读 IOPS',
+      ...display('cps', palette.lavender, 'Pod 每秒磁盘读操作次数。'),
+      dimensions: [{ name: 'device' }],
+      query: diskRate('reads_total')
+    },
+    {
+      name: 'pod_io_writes_rate',
+      display_name: '磁盘写 IOPS',
+      ...display('cps', '#f5a623', 'Pod 每秒磁盘写操作次数。'),
+      dimensions: [{ name: 'device' }],
+      query: diskRate('writes_total')
+    }
+  ];
+};
 
 export const buildPodPanels = (
-  queries: Record<MetricName, string>
+  instanceType: 'k3s' | 'k8s'
 ): Pick<SimpleDashboardConfig, 'metrics' | 'summaryCards' | 'charts' | 'details'> => ({
-  metrics: (Object.keys(metrics) as MetricName[]).map((name) => ({
-    name,
-    ...metrics[name],
-    query: queries[name]
-  })),
+  metrics: createMetrics(instanceType),
   summaryCards: [
     {
       title: 'Pod 状态',

@@ -37,42 +37,18 @@ const { metrics, series, card, chart } = dashboardMetrics([
     unit: 'counts',
     color: '#597ef7',
   }),
-  counter('owa_Current_Unique_Users', 'OWA 在线用户', {
-    description: 'OWA 当前唯一登录用户数。',
-    unit: 'counts',
-    color: '#27c274',
-  }),
-  counter('owa_Requests_persec', 'OWA 请求速率', {
-    description: 'OWA 每秒请求数。',
-    unit: 'cps',
-    color: '#13c2c2',
-  }),
-  counter('mapihttp_Active_User_Count', 'MAPI 活跃用户', {
-    description: 'MAPI HTTP 当前活跃用户数。',
-    unit: 'counts',
-    color: '#8a5cff',
-  }),
-  counter('activesync_Requests_persec', 'ActiveSync 请求', {
-    description: 'ActiveSync 每秒请求数。',
-    unit: 'cps',
-    color: '#722ed1',
-  }),
-  counter('autodiscover_Requests_persec', 'Autodiscover 请求', {
-    description: 'Autodiscover 每秒请求数。',
-    unit: 'cps',
-    color: '#597ef7',
-  }),
+  counter('owa_Current_Unique_Users', 'OWA 在线用户', display('counts', palette.green, 'OWA 当前唯一登录用户数。')),
+  counter('owa_Requests_persec', 'OWA 请求速率', display('cps', palette.teal, 'OWA 每秒请求数。')),
+  counter('mapihttp_Active_User_Count', 'MAPI 活跃用户', display('counts', palette.violet, 'MAPI HTTP 当前活跃用户数。')),
+  counter('activesync_Requests_persec', 'ActiveSync 请求', display('cps', palette.purple, 'ActiveSync 每秒请求数。')),
+  counter('autodiscover_Requests_persec', 'Autodiscover 请求', display('cps', palette.indigo, 'Autodiscover 每秒请求数。')),
   counter('availability_Availability_Requests_(sec)', 'Availability 请求', {
     name: 'exchange_availability_requests_sec',
     description: 'Availability Service 每秒请求数。',
     unit: 'cps',
     color: '#2f6bff',
   }),
-  counter('http_proxy_Outstanding_Proxy_Requests', 'HttpProxy 排队', {
-    description: 'HttpProxy 未完成代理请求数。',
-    unit: 'counts',
-    color: '#ff8a1f',
-  }),
+  counter('http_proxy_Outstanding_Proxy_Requests', 'HttpProxy 排队', display('counts', palette.orange, 'HttpProxy 未完成代理请求数。')),
   counter('http_proxy_Average_Authentication_Latency', 'HttpProxy 认证延迟', {
     name: 'exchange_http_proxy_avg_auth_latency',
     description: 'HttpProxy 平均认证延迟（毫秒）。',
@@ -85,16 +61,8 @@ const { metrics, series, card, chart } = dashboardMetrics([
     unit: 'cps',
     color: '#13c2c2',
   }),
-  counter('adaccess_LDAP_Timeout_Errors_persec', 'AD LDAP 超时', {
-    description: 'ADAccess 进程 LDAP 超时错误速率。',
-    unit: 'cps',
-    color: '#ff4d4f',
-  }),
-  counter('adaccess_LDAP_Read_Time', 'AD LDAP 读延迟', {
-    description: 'ADAccess 进程 LDAP 读操作耗时（毫秒）。',
-    unit: 'ms',
-    color: '#ff8a1f',
-  }),
+  counter('adaccess_LDAP_Timeout_Errors_persec', 'AD LDAP 超时', display('cps', palette.red, 'ADAccess 进程 LDAP 超时错误速率。')),
+  counter('adaccess_LDAP_Read_Time', 'AD LDAP 读延迟', display('ms', palette.orange, 'ADAccess 进程 LDAP 读操作耗时（毫秒）。')),
   counter('workload_ActiveTasks', 'Workload 活跃任务', {
     name: 'exchange_workload_active_tasks',
     description: 'Workload Management 活跃任务数。',

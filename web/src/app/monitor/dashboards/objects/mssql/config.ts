@@ -60,90 +60,44 @@ const { metrics, card, chart } = dashboardMetrics([
     display('cps', MSSQL_PALETTE.emerald, 'SQL Server 处理批量请求的速率。'),
     'rate(sqlserver_performance_value{counter=~"Batch Requests/sec", __$labels__}[__$window__])'
   ),
-  sqlCounterMetric('sqlserver_checkpoint_pages_rate', '检查点写页速率', 'Checkpoint pages/sec', {
-    description: '检查点进程将脏页刷写到磁盘的速率。',
-    unit: 'cps',
-    color: MSSQL_PALETTE.blue
-  }, 'rate'),
-  sqlCounterMetric('sqlserver_lazy_writes_rate', '惰性写入速率', 'Lazy writes/sec', {
-    description: '惰性写入器为腾出缓冲池空间而刷写页面的速率。',
-    unit: 'cps',
-    color: MSSQL_PALETTE.indigo
-  }, 'rate'),
-  sqlCounterMetric('sqlserver_memory_grants_pending', '等待内存授予的请求数', 'Memory Grants Pending', {
-    description: '当前等待执行内存授予的查询数量。',
-    unit: 'counts',
-    color: MSSQL_PALETTE.orange
-  }),
-  sqlCounterMetric('sqlserver_memory_grants_outstanding', '已授予内存的请求数', 'Memory Grants Outstanding', {
-    description: '当前已获得查询工作区内存但尚未完成的请求数。',
-    unit: 'counts',
-    color: MSSQL_PALETTE.blue
-  }),
-  sqlCounterMetric('sqlserver_memory_target_server_memory_kb', '目标 Server Memory', 'Target Server Memory (KB)', {
-    description: 'SQL Server 目标内存大小。',
-    unit: 'kibibytes',
-    color: MSSQL_PALETTE.neutral
-  }),
-  sqlCounterMetric('sqlserver_memory_total_server_memory_kb', '当前 Server Memory', 'Total Server Memory (KB)', {
-    description: 'SQL Server 当前已提交的内存大小。',
-    unit: 'kibibytes',
-    color: MSSQL_PALETTE.indigo
-  }),
-  sqlCounterMetric('sqlserver_tempdb_free_space_kb', 'TempDB 可用空间', 'Free Space in tempdb (KB)', {
-    description: 'TempDB 当前可用空间。',
-    unit: 'kibibytes',
-    color: MSSQL_PALETTE.emerald
-  }),
-  sqlCounterMetric('sqlserver_tempdb_version_store_size_kb', 'TempDB 版本存储大小', 'Version Store Size (KB)', {
-    description: 'TempDB 当前版本存储大小。',
-    unit: 'kibibytes',
-    color: MSSQL_PALETTE.amber
-  }),
-  sqlCounterMetric('sqlserver_log_flushes_rate', '事务日志刷写速率', 'Log Flushes/sec', {
-    description: '事务日志刷写速率。',
-    unit: 'cps',
-    color: MSSQL_PALETTE.cyan
-  }, 'rate'),
-  sqlCounterMetric('sqlserver_processes_blocked', '阻塞进程数', 'Processes blocked', {
-    description: '当前被阻塞的 SQL Server 进程数量。',
-    unit: 'counts',
-    color: MSSQL_PALETTE.rose
-  }),
-  sqlCounterMetric('sqlserver_deadlocks_rate', '死锁速率', 'Number of Deadlocks/sec', {
-    description: 'SQL Server 死锁发生速率。',
-    unit: 'cps',
-    color: MSSQL_PALETTE.rose
-  }, 'rate'),
-  sqlCounterMetric('sqlserver_sql_compilations_rate', 'SQL 编译速率', 'SQL Compilations/sec', {
-    description: 'SQL 语句编译速率。',
-    unit: 'cps',
-    color: MSSQL_PALETTE.cyan
-  }, 'rate'),
-  sqlCounterMetric('sqlserver_sql_recompilations_rate', 'SQL 重编译速率', 'SQL Re-Compilations/sec', {
-    description: 'SQL 语句重编译速率。',
-    unit: 'cps',
-    color: MSSQL_PALETTE.amber
-  }, 'rate'),
+  sqlCounterMetric('sqlserver_checkpoint_pages_rate', '检查点写页速率', 'Checkpoint pages/sec', display('cps', MSSQL_PALETTE.blue, '检查点进程将脏页刷写到磁盘的速率。'), 'rate'),
+  sqlCounterMetric('sqlserver_lazy_writes_rate', '惰性写入速率', 'Lazy writes/sec', display('cps', MSSQL_PALETTE.indigo, '惰性写入器为腾出缓冲池空间而刷写页面的速率。'), 'rate'),
+  sqlCounterMetric('sqlserver_memory_grants_pending', '等待内存授予的请求数', 'Memory Grants Pending',
+    display('counts', MSSQL_PALETTE.orange, '当前等待执行内存授予的查询数量。')
+  ),
+  sqlCounterMetric('sqlserver_memory_grants_outstanding', '已授予内存的请求数', 'Memory Grants Outstanding',
+    display('counts', MSSQL_PALETTE.blue, '当前已获得查询工作区内存但尚未完成的请求数。')
+  ),
+  sqlCounterMetric('sqlserver_memory_target_server_memory_kb', '目标 Server Memory', 'Target Server Memory (KB)',
+    display('kibibytes', MSSQL_PALETTE.neutral, 'SQL Server 目标内存大小。')
+  ),
+  sqlCounterMetric('sqlserver_memory_total_server_memory_kb', '当前 Server Memory', 'Total Server Memory (KB)',
+    display('kibibytes', MSSQL_PALETTE.indigo, 'SQL Server 当前已提交的内存大小。')
+  ),
+  sqlCounterMetric('sqlserver_tempdb_free_space_kb', 'TempDB 可用空间', 'Free Space in tempdb (KB)',
+    display('kibibytes', MSSQL_PALETTE.emerald, 'TempDB 当前可用空间。')
+  ),
+  sqlCounterMetric('sqlserver_tempdb_version_store_size_kb', 'TempDB 版本存储大小', 'Version Store Size (KB)',
+    display('kibibytes', MSSQL_PALETTE.amber, 'TempDB 当前版本存储大小。')
+  ),
+  sqlCounterMetric('sqlserver_log_flushes_rate', '事务日志刷写速率', 'Log Flushes/sec', display('cps', MSSQL_PALETTE.cyan, '事务日志刷写速率。'), 'rate'),
+  sqlCounterMetric('sqlserver_processes_blocked', '阻塞进程数', 'Processes blocked',
+    display('counts', MSSQL_PALETTE.rose, '当前被阻塞的 SQL Server 进程数量。')
+  ),
+  sqlCounterMetric('sqlserver_deadlocks_rate', '死锁速率', 'Number of Deadlocks/sec', display('cps', MSSQL_PALETTE.rose, 'SQL Server 死锁发生速率。'), 'rate'),
+  sqlCounterMetric('sqlserver_sql_compilations_rate', 'SQL 编译速率', 'SQL Compilations/sec', display('cps', MSSQL_PALETTE.cyan, 'SQL 语句编译速率。'), 'rate'),
+  sqlCounterMetric('sqlserver_sql_recompilations_rate', 'SQL 重编译速率', 'SQL Re-Compilations/sec', display('cps', MSSQL_PALETTE.amber, 'SQL 语句重编译速率。'), 'rate'),
   formulaMetric('sqlserver_page_life_expectancy', '页面生命周期',
     display('s', MSSQL_PALETTE.cyan, '数据页在缓冲池中平均停留时间。'),
     'sqlserver_performance_value{counter="Page life expectancy", object=~".*Buffer Manager", __$labels__}'
   ),
-  sqlCounterMetric('sqlserver_buffer_cache_hit_ratio', '缓冲区命中率', 'Buffer cache hit ratio', {
-    description: '从缓冲池满足数据页读取的百分比。',
-    unit: 'percent',
-    color: MSSQL_PALETTE.emerald
-  }),
-  sqlCounterMetric('sqlserver_user_connections_rate', '用户连接数', 'User Connections', {
-    description: '当前连接到 SQL Server 实例的用户数量。',
-    unit: 'counts',
-    color: MSSQL_PALETTE.indigo
-  }),
-  sqlCounterMetric('sqlserver_lock_wait_time_rate', '锁等待速率', 'Lock Waits/sec', {
-    description: '锁等待发生速率。',
-    unit: 'cps',
-    color: MSSQL_PALETTE.orange
-  }, 'rate'),
+  sqlCounterMetric('sqlserver_buffer_cache_hit_ratio', '缓冲区命中率', 'Buffer cache hit ratio',
+    display('percent', MSSQL_PALETTE.emerald, '从缓冲池满足数据页读取的百分比。')
+  ),
+  sqlCounterMetric('sqlserver_user_connections_rate', '用户连接数', 'User Connections',
+    display('counts', MSSQL_PALETTE.indigo, '当前连接到 SQL Server 实例的用户数量。')
+  ),
+  sqlCounterMetric('sqlserver_lock_wait_time_rate', '锁等待速率', 'Lock Waits/sec', display('cps', MSSQL_PALETTE.orange, '锁等待发生速率。'), 'rate'),
   rawMetric('sqlserver_schedulers_active_workers_count', '活跃工作线程数',
     display('counts', MSSQL_PALETTE.blue, '调度器上当前执行任务的活跃工作线程数。')
   ),

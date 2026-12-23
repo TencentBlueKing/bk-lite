@@ -59,26 +59,10 @@ const { metrics, series, card, chart } = dashboardMetrics([
   rawMetric('rabbitmq_node_fd_used', '文件描述符使用数', display('counts', palette.blue, 'RabbitMQ 节点当前使用文件描述符数量。')),
   rawMetric('rabbitmq_node_sockets_used', 'Socket 使用数', display('counts', palette.teal, 'RabbitMQ 节点当前使用 Socket 数量。')),
   rawMetric('rabbitmq_node_proc_used', '进程使用数', display('counts', palette.violet, 'RabbitMQ 节点当前 Erlang 进程使用数量。')),
-  queueMetric('rabbitmq_queue_messages', '队列深度', {
-    description: '按队列统计的消息总数。',
-    unit: 'counts',
-    color: '#2f6bff'
-  }),
-  queueMetric('rabbitmq_queue_messages_ready', '队列就绪', {
-    description: '按队列统计的就绪消息。',
-    unit: 'counts',
-    color: '#ff8a1f'
-  }),
-  queueMetric('rabbitmq_queue_messages_unack', '队列未确认', {
-    description: '按队列统计的未确认消息。',
-    unit: 'counts',
-    color: '#faad14'
-  }),
-  queueMetric('rabbitmq_queue_consumers', '队列消费者', {
-    description: '按队列统计的消费者数。',
-    unit: 'counts',
-    color: '#27c274'
-  })
+  queueMetric('rabbitmq_queue_messages', '队列深度', display('counts', palette.blue, '按队列统计的消息总数。')),
+  queueMetric('rabbitmq_queue_messages_ready', '队列就绪', display('counts', palette.orange, '按队列统计的就绪消息。')),
+  queueMetric('rabbitmq_queue_messages_unack', '队列未确认', display('counts', palette.gold, '按队列统计的未确认消息。')),
+  queueMetric('rabbitmq_queue_consumers', '队列消费者', display('counts', palette.green, '按队列统计的消费者数。'))
 ]);
 
 export const RABBITMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {

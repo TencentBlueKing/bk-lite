@@ -31,65 +31,21 @@ const { metrics, series, card, chart } = dashboardMetrics([
     display('counts', PG_PALETTE.blue, '活跃数据库会话数量。'),
     'sum without (db) (postgresql_numbackends{__$labels__})'
   ),
-  databaseRate('postgresql_xact_commit_rate', '事务提交速率', {
-    description: '已提交事务的速率。',
-    unit: 'cps',
-    color: PG_PALETTE.emerald
-  }),
-  databaseRate('postgresql_xact_rollback_rate', '事务回滚速率', {
-    description: '回滚事务的速率。',
-    unit: 'cps',
-    color: PG_PALETTE.rose
-  }),
-  databaseRate('postgresql_tup_returned_rate', '查询返回行速率', {
-    description: '查询结果集中返回行的速率。',
-    unit: 'cps',
-    color: PG_PALETTE.blue
-  }),
-  databaseRate('postgresql_tup_fetched_rate', '查询提取行速率', {
-    description: '查询期间从存储中提取行的速率。',
-    unit: 'cps',
-    color: PG_PALETTE.cyan
-  }),
-  databaseRate('postgresql_tup_inserted_rate', '行插入速率', {
-    description: '行插入操作速率。',
-    unit: 'cps',
-    color: PG_PALETTE.blue
-  }),
-  databaseRate('postgresql_tup_updated_rate', '行更新速率', {
-    description: '行更新操作速率。',
-    unit: 'cps',
-    color: PG_PALETTE.orange
-  }),
-  databaseRate('postgresql_tup_deleted_rate', '行删除速率', {
-    description: '行删除操作速率。',
-    unit: 'cps',
-    color: PG_PALETTE.rose
-  }),
-  databaseRate('postgresql_blks_hit_rate', '缓存命中速率', {
-    description: '共享缓冲区命中块速率。',
-    unit: 'cps',
-    color: PG_PALETTE.emerald
-  }),
-  databaseRate('postgresql_blks_read_rate', '磁盘块读取速率', {
-    description: '需从磁盘读取块的速率。',
-    unit: 'cps',
-    color: PG_PALETTE.orange
-  }),
+  databaseRate('postgresql_xact_commit_rate', '事务提交速率', display('cps', PG_PALETTE.emerald, '已提交事务的速率。')),
+  databaseRate('postgresql_xact_rollback_rate', '事务回滚速率', display('cps', PG_PALETTE.rose, '回滚事务的速率。')),
+  databaseRate('postgresql_tup_returned_rate', '查询返回行速率', display('cps', PG_PALETTE.blue, '查询结果集中返回行的速率。')),
+  databaseRate('postgresql_tup_fetched_rate', '查询提取行速率', display('cps', PG_PALETTE.cyan, '查询期间从存储中提取行的速率。')),
+  databaseRate('postgresql_tup_inserted_rate', '行插入速率', display('cps', PG_PALETTE.blue, '行插入操作速率。')),
+  databaseRate('postgresql_tup_updated_rate', '行更新速率', display('cps', PG_PALETTE.orange, '行更新操作速率。')),
+  databaseRate('postgresql_tup_deleted_rate', '行删除速率', display('cps', PG_PALETTE.rose, '行删除操作速率。')),
+  databaseRate('postgresql_blks_hit_rate', '缓存命中速率', display('cps', PG_PALETTE.emerald, '共享缓冲区命中块速率。')),
+  databaseRate('postgresql_blks_read_rate', '磁盘块读取速率', display('cps', PG_PALETTE.orange, '需从磁盘读取块的速率。')),
   formulaMetric('postgresql_cache_hit_ratio', '缓存命中率',
     display('percent', PG_PALETTE.emerald, '共享缓冲区缓存命中比例。'),
     '100 * sum without (db) (rate(postgresql_blks_hit{__$labels__}[__$window__])) / clamp_min(sum without (db) (rate(postgresql_blks_hit{__$labels__}[__$window__])) + sum without (db) (rate(postgresql_blks_read{__$labels__}[__$window__])), 1e-6)'
   ),
-  databaseRate('postgresql_deadlocks_rate', '死锁速率', {
-    description: '事务死锁发生速率。',
-    unit: 'cps',
-    color: PG_PALETTE.rose
-  }),
-  databaseRate('postgresql_conflicts_rate', '并发冲突速率', {
-    description: '并发操作冲突速率。',
-    unit: 'cps',
-    color: PG_PALETTE.amber
-  }),
+  databaseRate('postgresql_deadlocks_rate', '死锁速率', display('cps', PG_PALETTE.rose, '事务死锁发生速率。')),
+  databaseRate('postgresql_conflicts_rate', '并发冲突速率', display('cps', PG_PALETTE.amber, '并发操作冲突速率。')),
   formulaMetric('postgresql_deadlocks_count', '死锁次数',
     display('counts', PG_PALETTE.rose, '当前统计窗口内发生的事务死锁次数。'),
     'sum without (db) (increase(postgresql_deadlocks{__$labels__}[__$window__]))'
@@ -98,46 +54,14 @@ const { metrics, series, card, chart } = dashboardMetrics([
     display('counts', PG_PALETTE.amber, '当前统计窗口内发生的并发冲突次数。'),
     'sum without (db) (increase(postgresql_conflicts{__$labels__}[__$window__]))'
   ),
-  databaseRate('postgresql_temp_files_rate', '临时文件创建速率', {
-    description: '复杂查询创建临时文件的速率。',
-    unit: 'cps',
-    color: PG_PALETTE.amber
-  }),
-  databaseRate('postgresql_temp_bytes_rate', '临时文件写入吞吐', {
-    description: '临时文件写入数据速率。',
-    unit: 'byteps',
-    color: PG_PALETTE.indigo
-  }),
-  databaseRate('postgresql_checkpoints_timed_rate', '定时检查点速率', {
-    description: '系统触发检查点速率。',
-    unit: 'cps',
-    color: PG_PALETTE.blue
-  }),
-  databaseRate('postgresql_checkpoints_req_rate', '请求检查点速率', {
-    description: '请求触发检查点速率。',
-    unit: 'cps',
-    color: PG_PALETTE.orange
-  }),
-  databaseRate('postgresql_buffers_alloc_rate', '缓冲区分配速率', {
-    description: '共享缓冲区分配速率。',
-    unit: 'cps',
-    color: PG_PALETTE.cyan
-  }),
-  databaseRate('postgresql_buffers_backend_rate', '后端缓冲区写入速率', {
-    description: '后端进程直接写出缓冲区的速率。',
-    unit: 'cps',
-    color: PG_PALETTE.orange
-  }),
-  databaseRate('postgresql_buffers_checkpoint_rate', '检查点写入速率', {
-    description: '检查点期间写出缓冲区的速率。',
-    unit: 'cps',
-    color: PG_PALETTE.blue
-  }),
-  databaseRate('postgresql_maxwritten_clean_rate', '后台清理写入速率', {
-    description: '后台清理进程写出页的速率。',
-    unit: 'cps',
-    color: PG_PALETTE.indigo
-  }),
+  databaseRate('postgresql_temp_files_rate', '临时文件创建速率', display('cps', PG_PALETTE.amber, '复杂查询创建临时文件的速率。')),
+  databaseRate('postgresql_temp_bytes_rate', '临时文件写入吞吐', display('byteps', PG_PALETTE.indigo, '临时文件写入数据速率。')),
+  databaseRate('postgresql_checkpoints_timed_rate', '定时检查点速率', display('cps', PG_PALETTE.blue, '系统触发检查点速率。')),
+  databaseRate('postgresql_checkpoints_req_rate', '请求检查点速率', display('cps', PG_PALETTE.orange, '请求触发检查点速率。')),
+  databaseRate('postgresql_buffers_alloc_rate', '缓冲区分配速率', display('cps', PG_PALETTE.cyan, '共享缓冲区分配速率。')),
+  databaseRate('postgresql_buffers_backend_rate', '后端缓冲区写入速率', display('cps', PG_PALETTE.orange, '后端进程直接写出缓冲区的速率。')),
+  databaseRate('postgresql_buffers_checkpoint_rate', '检查点写入速率', display('cps', PG_PALETTE.blue, '检查点期间写出缓冲区的速率。')),
+  databaseRate('postgresql_maxwritten_clean_rate', '后台清理写入速率', display('cps', PG_PALETTE.indigo, '后台清理进程写出页的速率。')),
   formulaMetric('postgresql_blk_write_time', '块写入耗时',
     display('msps', PG_PALETTE.indigo, '块写入累计耗时的变化速率。'),
     'sum without (db) (rate(postgresql_blk_write_time{__$labels__}[__$window__]))'

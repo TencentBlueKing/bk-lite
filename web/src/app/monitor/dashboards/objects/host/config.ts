@@ -211,20 +211,12 @@ const { metrics, series, card, chart } = dashboardMetrics([
     display('celsius', HOST_PALETTE.orange, 'GPU 核心温度。多卡时取最高。'),
     `max by (instance_id) (${gpuSeries('nvidia_smi_temperature_gpu')})`
   ),
-  gaugeMetric('host_mem_swap_used_bytes', '交换已用', {
-    description: '主机已用交换空间。',
-    unit: 'bytes',
-    color: HOST_PALETTE.neutral
-  }),
+  gaugeMetric('host_mem_swap_used_bytes', '交换已用', display('bytes', HOST_PALETTE.neutral, '主机已用交换空间。')),
   formulaMetric('host_mem_swap_total_bytes', '交换总量',
     display('bytes', HOST_PALETTE.neutral, '主机交换空间总量，用于换算交换已用占比。'),
     'host_mem_swap_total_bytes{instance_type="os", __$labels__} or host_mem_swap_total_bytes_gauge{instance_type="os", __$labels__} or mem_swap_total{instance_type="os", __$labels__} or mem_swap_total_gauge{instance_type="os", __$labels__}'
   ),
-  gaugeMetric('mem_swap_free', '交换空闲', {
-    description: '主机空闲交换空间。没有已用字节时，用总量减空闲推算交换已用占比。',
-    unit: 'bytes',
-    color: HOST_PALETTE.neutral
-  }),
+  gaugeMetric('mem_swap_free', '交换空闲', display('bytes', HOST_PALETTE.neutral, '主机空闲交换空间。没有已用字节时，用总量减空闲推算交换已用占比。')),
   gaugeMetric('processes_blocked', '阻塞进程数', {
     description: '当前处于不可中断等待（常与慢 I/O 相关）的进程数量。',
     unit: 'counts',
@@ -241,11 +233,7 @@ const { metrics, series, card, chart } = dashboardMetrics([
     display('counts', HOST_PALETTE.neutral, '主机进程表中的进程总数。Windows 来自性能计数器 System\\Processes，不是运行中进程数。'),
     'processes_total{instance_type="os", __$labels__} or processes_total_gauge{instance_type="os", __$labels__} or processes_total_gauge_value{instance_type="os", config_type="windows_wmi", __$labels__}'
   ),
-  gaugeMetric('processes_running', '运行中进程数', {
-    description: '当前处于运行状态的进程数量（Linux Telegraf processes）。',
-    unit: 'counts',
-    color: HOST_PALETTE.neutral
-  }),
+  gaugeMetric('processes_running', '运行中进程数', display('counts', HOST_PALETTE.neutral, '当前处于运行状态的进程数量（Linux Telegraf processes）。')),
   gaugeMetric('processes_sleeping', '休眠进程数', {
     description: '当前处于休眠或等待状态的进程数量。',
     unit: 'counts',

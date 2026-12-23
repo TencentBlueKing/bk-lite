@@ -1,4 +1,4 @@
-import { dashboardMetrics } from '../common/metric-config';
+import { dashboardMetrics, display, palette } from '../common/metric-config';
 import type { SimpleDashboardConfig, SimpleMetricConfig } from '../common/simple-dashboard-core';
 
 export const HEALTH_ENUM = {
@@ -35,96 +35,24 @@ const redfishMetric = (
 };
 
 const { metrics, series, card, chart } = dashboardMetrics([
-  redfishMetric('redfish_system_health', '系统健康', 'instance_id', {
-    description: '整机健康状态。',
-    unit: 'none',
-    color: '#27c274'
-  }),
-  redfishMetric('redfish_system_power_state', '电源状态', 'instance_id', {
-    description: '整机电源开/关状态。',
-    unit: 'none',
-    color: '#2f6bff'
-  }),
-  redfishMetric('redfish_manager_health', 'BMC 健康', 'instance_id', {
-    description: 'BMC 管理控制器健康。',
-    unit: 'none',
-    color: '#13c2c2'
-  }),
-  redfishMetric('redfish_processor_health_rollup', '处理器健康', 'instance_id', {
-    description: '全部 CPU 的汇总健康。',
-    unit: 'none',
-    color: '#597ef7'
-  }),
-  redfishMetric('redfish_memory_health_rollup', '内存健康', 'instance_id', {
-    description: '全部内存的汇总健康。',
-    unit: 'none',
-    color: '#8a5cff'
-  }),
-  redfishMetric('redfish_power_consumed_watts', '整机功耗', 'instance_id', {
-    description: '系统当前消耗功率。',
-    unit: 'watts',
-    color: '#ff8a1f'
-  }, IPMI_WATTS),
-  redfishMetric('redfish_firmware_info', '固件', 'bmc_firmware, bios_version', {
-    description: 'BMC / BIOS 版本信息。',
-    unit: 'none',
-    color: '#597ef7'
-  }),
-  redfishMetric('redfish_temperature_celsius', '温度', 'name', {
-    description: '各温度传感器读数。',
-    unit: 'celsius',
-    color: '#f5222d'
-  }, IPMI_TEMP),
-  redfishMetric('redfish_fan_speed', '风扇转速', 'name', {
-    description: '各风扇转速。',
-    unit: 'none',
-    color: '#13c2c2'
-  }, IPMI_RPM),
-  redfishMetric('redfish_fan_health', '风扇健康', 'name', {
-    description: '各风扇健康状态。',
-    unit: 'none',
-    color: '#27c274'
-  }),
-  redfishMetric('redfish_psu_health', '电源健康', 'name', {
-    description: '各电源模块健康。',
-    unit: 'none',
-    color: '#722ed1'
-  }),
-  redfishMetric('redfish_psu_input_watts', '电源输入功率', 'name', {
-    description: '各电源模块输入功率。',
-    unit: 'watts',
-    color: '#ff8a1f'
-  }),
-  redfishMetric('redfish_psu_input_voltage', '电源输入电压', 'name', {
-    description: '各电源模块输入电压。',
-    unit: 'volts',
-    color: '#d48806'
-  }),
-  redfishMetric('redfish_storage_health', '存储子系统健康', 'id', {
-    description: '存储子系统汇总健康。',
-    unit: 'none',
-    color: '#2f6bff'
-  }),
-  redfishMetric('redfish_storage_controller_health', '存储控制器健康', 'id, storage_id', {
-    description: '存储控制器健康。',
-    unit: 'none',
-    color: '#597ef7'
-  }),
-  redfishMetric('redfish_nic_port_link_up', '网口链路', 'adapter_id, id', {
-    description: '网口链路是否连通。',
-    unit: 'none',
-    color: '#27c274'
-  }),
-  redfishMetric('redfish_nic_port_health', '网口健康', 'adapter_id, id', {
-    description: '网口健康状态。',
-    unit: 'none',
-    color: '#13c2c2'
-  }),
-  redfishMetric('redfish_nic_port_speed_mbps', '网口速率', 'adapter_id, id', {
-    description: '网口当前链路速率。',
-    unit: 'none',
-    color: '#2f6bff'
-  })
+  redfishMetric('redfish_system_health', '系统健康', 'instance_id', display('none', palette.green, '整机健康状态。')),
+  redfishMetric('redfish_system_power_state', '电源状态', 'instance_id', display('none', palette.blue, '整机电源开/关状态。')),
+  redfishMetric('redfish_manager_health', 'BMC 健康', 'instance_id', display('none', palette.teal, 'BMC 管理控制器健康。')),
+  redfishMetric('redfish_processor_health_rollup', '处理器健康', 'instance_id', display('none', palette.indigo, '全部 CPU 的汇总健康。')),
+  redfishMetric('redfish_memory_health_rollup', '内存健康', 'instance_id', display('none', palette.violet, '全部内存的汇总健康。')),
+  redfishMetric('redfish_power_consumed_watts', '整机功耗', 'instance_id', display('watts', palette.orange, '系统当前消耗功率。'), IPMI_WATTS),
+  redfishMetric('redfish_firmware_info', '固件', 'bmc_firmware, bios_version', display('none', palette.indigo, 'BMC / BIOS 版本信息。')),
+  redfishMetric('redfish_temperature_celsius', '温度', 'name', display('celsius', '#f5222d', '各温度传感器读数。'), IPMI_TEMP),
+  redfishMetric('redfish_fan_speed', '风扇转速', 'name', display('none', palette.teal, '各风扇转速。'), IPMI_RPM),
+  redfishMetric('redfish_fan_health', '风扇健康', 'name', display('none', palette.green, '各风扇健康状态。')),
+  redfishMetric('redfish_psu_health', '电源健康', 'name', display('none', palette.purple, '各电源模块健康。')),
+  redfishMetric('redfish_psu_input_watts', '电源输入功率', 'name', display('watts', palette.orange, '各电源模块输入功率。')),
+  redfishMetric('redfish_psu_input_voltage', '电源输入电压', 'name', display('volts', '#d48806', '各电源模块输入电压。')),
+  redfishMetric('redfish_storage_health', '存储子系统健康', 'id', display('none', palette.blue, '存储子系统汇总健康。')),
+  redfishMetric('redfish_storage_controller_health', '存储控制器健康', 'id, storage_id', display('none', palette.indigo, '存储控制器健康。')),
+  redfishMetric('redfish_nic_port_link_up', '网口链路', 'adapter_id, id', display('none', palette.green, '网口链路是否连通。')),
+  redfishMetric('redfish_nic_port_health', '网口健康', 'adapter_id, id', display('none', palette.teal, '网口健康状态。')),
+  redfishMetric('redfish_nic_port_speed_mbps', '网口速率', 'adapter_id, id', display('none', palette.blue, '网口当前链路速率。'))
 ]);
 
 /**
