@@ -8,7 +8,7 @@ from rest_framework import serializers
 
 from apps.patch_mgmt.constants import OSType, PackageStatus
 from apps.patch_mgmt.exceptions import PatchBusinessError
-from apps.patch_mgmt.models import Patch
+from apps.patch_mgmt.models import Patch, WindowsPatchDetail
 from apps.patch_mgmt.serializers.patch import PatchListSerializer
 from apps.patch_mgmt.services.windows_package import (
     WindowsPackageError,
@@ -17,6 +17,7 @@ from apps.patch_mgmt.services.windows_package import (
     replace_failed_windows_package,
     store_windows_package,
 )
+from apps.patch_mgmt.services.windows_supersedence import catalog_index_for_assessment, ensure_update_ids
 
 
 class ManualWindowsPatchStorageFailure(Exception):
@@ -85,7 +86,15 @@ def create_manual_windows_patch(*, metadata, uploaded_file, context) -> Patch:
         raise ManualWindowsPatchStorageFailure(patch, str(exc)) from exc
     except WindowsPackageError as exc:
         raise PatchBusinessError(exc.code, exc.default, params=exc.params, field="file") from exc
+    _record_update_ids(patch)
     return patch
+
+
+def _record_update_ids(patch: Patch) -> None:
+    detail = WindowsPatchDetail.objects.filter(patch=patch).first()
+    if detail is None:
+        return
+    ensure_update_ids(detail, catalog_index_for_assessment(), allow_lookup=True)
 
 
 def update_manual_windows_patch(
@@ -121,6 +130,7 @@ def update_manual_windows_patch(
 
     patch = serializer.save()
     if uploaded_file is None:
+        _record_update_ids(patch)
         return patch
 
     try:
@@ -134,4 +144,5 @@ def update_manual_windows_patch(
         raise ManualWindowsPatchStorageFailure(patch, str(exc)) from exc
     except WindowsPackageError as exc:
         raise PatchBusinessError(exc.code, exc.default, params=exc.params, field="file") from exc
+    _record_update_ids(patch)
     return patch
