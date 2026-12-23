@@ -1,6 +1,6 @@
 'use client';
 import { required } from "@/utils/formRules";
-import { ModalRef, Option, DatasetType } from "@/app/mlops/types";
+import { ModalRef, Option, DatasetType, isValidAlgorithmType, type ServingParams } from "@/app/mlops/types";
 import { forwardRef, useImperativeHandle, useState, useRef, useEffect } from "react";
 import OperateModal from '@/components/operate-modal';
 import { Form, FormInstance, Select, Button, Input, InputNumber, message } from "antd";
@@ -20,15 +20,7 @@ const ReleaseModal = forwardRef<ModalRef, ReleaseModalProps>(({ trainjobs, activ
   const { t } = useTranslation();
   const { selectedGroup } = useUserInfoContext();
   const defaultTeam = selectedGroup?.id ? [Number(selectedGroup.id)] : [];
-  const {
-    addAnomalyServings, updateAnomalyServings,
-    addLogClusteringServings, updateLogClusteringServings,
-    addTimeseriesPredictServings, updateTimeSeriesPredictServings,
-    addClassificationServings, updateClassificationServings,
-    addImageClassificationServings, updateImageClassificationServings,
-    addObjectDetectionServings, updateObjectDetectionServings,
-    getModelVersionList
-  } = useMlopsModelReleaseApi();
+  const { addServing, updateServing, getModelVersionList } = useMlopsModelReleaseApi();
   const formRef = useRef<FormInstance>(null);
   const [type, setType] = useState<string>('add');
   const [formData, setFormData] = useState<any>({ team: defaultTeam });
@@ -85,48 +77,6 @@ const ReleaseModal = forwardRef<ModalRef, ReleaseModalProps>(({ trainjobs, activ
     }
   };
 
-  const handleAddMap: Record<string, ((params: any) => Promise<void>) | null> = {
-    [DatasetType.ANOMALY_DETECTION]: async (params: any) => {
-      await addAnomalyServings(params);
-    },
-    [DatasetType.LOG_CLUSTERING]: async (params: any) => {
-      await addLogClusteringServings(params);
-    },
-    [DatasetType.TIMESERIES_PREDICT]: async (params: any) => {
-      await addTimeseriesPredictServings(params);
-    },
-    [DatasetType.CLASSIFICATION]: async (params: any) => {
-      await addClassificationServings(params);
-    },
-    [DatasetType.IMAGE_CLASSIFICATION]: async (params: any) => {
-      await addImageClassificationServings(params);
-    },
-    [DatasetType.OBJECT_DETECTION]: async (params: any) => {
-      await addObjectDetectionServings(params);
-    },
-  };
-
-  const handleUpdateMap: Record<string, ((id: number, params: any) => Promise<void>) | null> = {
-    [DatasetType.ANOMALY_DETECTION]: async (id: number, params: any) => {
-      await updateAnomalyServings(id, params);
-    },
-    [DatasetType.LOG_CLUSTERING]: async (id: number, params: any) => {
-      await updateLogClusteringServings(id, params);
-    },
-    [DatasetType.TIMESERIES_PREDICT]: async (id: number, params: any) => {
-      await updateTimeSeriesPredictServings(id, params);
-    },
-    [DatasetType.CLASSIFICATION]: async (id: number, params: any) => {
-      await updateClassificationServings(id, params);
-    },
-    [DatasetType.IMAGE_CLASSIFICATION]: async (id: number, params: any) => {
-      await updateImageClassificationServings(id, params);
-    },
-    [DatasetType.OBJECT_DETECTION]: async (id: number, params: any) => {
-      await updateObjectDetectionServings(id, params);
-    },
-  };
-
   // 获取训练任务对应的模型列表
   const getModelVersionListWithTrainJob = async (id: number, key: DatasetType) => {
     setVersionLoading(true);
@@ -150,25 +100,23 @@ const ReleaseModal = forwardRef<ModalRef, ReleaseModalProps>(({ trainjobs, activ
     getModelVersionListWithTrainJob(value, key as DatasetType);
   };
 
+  const saveServing = async (algorithm: DatasetType, data: ServingParams) => {
+    if (type === 'add') {
+      await addServing(algorithm, data);
+    } else {
+      const payload = formData?.is_builtin ? { team: data.team } : data;
+      await updateServing(algorithm, formData?.id, payload);
+    }
+  };
+
   const handleConfirm = async () => {
     setConfirmLoading(true);
     try {
       const data = await formRef.current?.validateFields();
+      if (!isValidAlgorithmType(tagName)) return;
 
-      if (type === 'add') {
-        if (!handleAddMap[tagName]) {
-          return;
-        }
-        await handleAddMap[tagName]!(data);
-        message.success(t(`model-release.publishSuccess`));
-      } else {
-        if (!handleUpdateMap[tagName]) {
-          return;
-        }
-        const payload = formData?.is_builtin ? { team: data.team } : data;
-        await handleUpdateMap[tagName]!(formData?.id, payload);
-        message.success(t(`common.updateSuccess`));
-      }
+      await saveServing(tagName, data);
+      message.success(t(type === 'add' ? 'model-release.publishSuccess' : 'common.updateSuccess'));
       setModalOpen(false);
       onSuccess();
     } catch (e) {

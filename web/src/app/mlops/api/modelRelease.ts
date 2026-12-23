@@ -2,6 +2,7 @@ import useApiClient from '@/utils/request';
 import { TRAINJOB_MAP, SERVING_MAP } from '@/app/mlops/constants';
 import type {
   DatasetType,
+  ServingParams,
   AnomalyDetectionReasonParams,
   TimeseriesPredictReasonParams,
   LogClusteringReasonParams,
@@ -11,13 +12,11 @@ import type {
 } from '@/app/mlops/types';
 import { buildTimeseriesPredictRequest } from '@/app/mlops/api/timeseriesPredictRequest';
 
-
 const useMlopsModelReleaseApi = () => {
   const {
     get,
     post,
     del,
-    // put,
     patch
   } = useApiClient();
 
@@ -48,65 +47,11 @@ const useMlopsModelReleaseApi = () => {
     // 查询单个能力
     getOneServingInfo: async (id: number, key: DatasetType) => await get(`/mlops/${SERVING_MAP[key]}/${id}/`),
 
-    // 新增能力发布
-    addAnomalyServings: async (params: {
-      name: string;
-      description: string;
-      model_version: string;
-      train_job: string;
-      status: string;
-      team: number[];
-    }) => await post(`/mlops/anomaly_detection_servings/`, params),
+    addServing: async (key: DatasetType, params: ServingParams) =>
+      await post(`/mlops/${SERVING_MAP[key]}/`, params),
 
-    // 新增日志聚类能力
-    addLogClusteringServings: async (params: {
-      name: string;
-      description: string;
-      model_version: string;
-      train_job: string;
-      status: string;
-      team: number[];
-    }) => await post(`/mlops/log_clustering_servings/`, params),
-
-    // 新增时序预测能力
-    addTimeseriesPredictServings: async (params: {
-      name: string;
-      description: string;
-      model_version: string;
-      train_job: string;
-      status: string;
-      team: number[];
-    }) => await post(`/mlops/timeseries_predict_servings/`, params),
-
-    // 新增分类任务能力
-    addClassificationServings: async (params: {
-      name: string;
-      description: string;
-      model_version: string;
-      train_job: string;
-      status: string;
-      team: number[];
-    }) => await post(`/mlops/classification_servings/`, params),
-
-    // 新增图片分类任务能力
-    addImageClassificationServings: async (params: {
-      name: string;
-      description: string;
-      model_version: string;
-      train_job: string;
-      status: string;
-      team: number[];
-    }) => await post(`/mlops/image_classification_servings/`, params),
-
-    // 新增目标检测任务能力
-    addObjectDetectionServings: async (params: {
-      name: string;
-      description: string;
-      model_version: string;
-      train_job: string;
-      status: string;
-      team: number[];
-    }) => await post(`/mlops/object_detection_servings/`, params),
+    updateServing: async (key: DatasetType, id: number, params: Partial<ServingParams>) =>
+      await patch(`/mlops/${SERVING_MAP[key]}/${id}/`, params),
 
     // 异常检测推理
     anomalyDetectionReason: async (servingId: number, params: AnomalyDetectionReasonParams) =>
@@ -133,67 +78,6 @@ const useMlopsModelReleaseApi = () => {
     // 目标检测推理
     objectDetectionReason: async (servingId: number, params: ObjectDetectionReasonParams) =>
       await post(`/mlops/object_detection_servings/${servingId}/predict/`, params),
-
-    // 编辑能力发布
-    updateAnomalyServings: async (id: number, params: {
-      name?: string;
-      description?: string;
-      model_version?: string;
-      train_job?: string;
-      status?: string;
-      team?: number[];
-    }) => await patch(`/mlops/anomaly_detection_servings/${id}/`, params),
-
-    // 编辑时序预测能力
-    updateTimeSeriesPredictServings: async (id: number, params: {
-      name?: string;
-      description?: string;
-      model_version?: string;
-      train_job?: string;
-      status?: string;
-      team?: number[];
-    }) => await patch(`/mlops/timeseries_predict_servings/${id}/`, params),
-
-    // 编辑日志聚类能力
-    updateLogClusteringServings: async (id: number, params: {
-      name?: string;
-      description?: string;
-      model_version?: string;
-      train_job?: string;
-      status?: string;
-      team?: number[];
-    }) => await patch(`/mlops/log_clustering_servings/${id}/`, params),
-
-    // 编辑分类任务能力
-    updateClassificationServings: async (id: number, params: {
-      name?: string;
-      description?: string;
-      model_version?: string;
-      train_job?: string;
-      status?: string;
-      team?: number[];
-    }) => await patch(`/mlops/classification_servings/${id}/`, params),
-
-    // 编辑图片分类任务能力
-    updateImageClassificationServings: async (id: number, params: {
-      name?: string;
-      description?: string;
-      model_version?: string;
-      train_job?: string;
-      status?: string;
-      team?: number[];
-    }) =>
-      await patch(`/mlops/image_classification_servings/${id}/`, params),
-
-    // 编辑目标检测任务能力
-    updateObjectDetectionServings: async (id: number, params: {
-      name?: string;
-      description?: string;
-      model_version?: string;
-      train_job?: string;
-      status?: string;
-      team?: number[];
-    }) => await patch(`/mlops/object_detection_servings/${id}/`, params),
 
     // 删除能力发布
     deleteServing: async (id: number, key: DatasetType) => await del(`/mlops/${SERVING_MAP[key]}/${id}/`),
