@@ -3,6 +3,7 @@
 import React, { useEffect } from 'react';
 import CollectionTaskForm, { CredentialPoolField, type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
 import { useTranslation } from '@/utils/i18n';
+import { formatDiscoveryTargets } from '../hooks/taskTargets';
 import { getCleanupFormValues } from '../hooks/useTaskForm';
 import {
   HOST_FORM_INITIAL_VALUES,
@@ -31,29 +32,14 @@ const HypervTask: React.FC<CollectionTaskProps> = (props) => {
     initialValues: HYPERV_FORM_INITIAL_VALUES,
     formatValues: (values, baseData) => {
       const collectType = baseRef.current?.collectionType || 'ip';
-      const ipRange = values.ipRange?.length ? values.ipRange : [];
-      const selectedData = baseRef.current?.selectedData;
-      let instanceData;
-      if (collectType === 'ip') {
-        instanceData = {
-          ip_range: ipRange.join('-'),
-          instances: [],
-        };
-      } else {
-        instanceData = {
-          ip_range: '',
-          instances: (selectedData || []).map(({ inst_uuid }) => ({
-            inst_uuid,
-          })),
-        };
-      }
+      const targets = formatDiscoveryTargets(baseRef.current, values, 'hyperv');
       const hypervPayload = buildHypervSubmitPayload({
         credentialPool: values.credentialPool,
       });
 
       return {
         ...baseData,
-        ...instanceData,
+        ...targets,
         params: {
           ...baseData.params,
           ...hypervPayload.params,

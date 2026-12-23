@@ -28,12 +28,34 @@ export function restoreAssetTaskFields(values: CollectTask, isCopy: boolean) {
   };
 }
 
-export function formatRangeOrAssets(selection: BaseTaskRef, values: Record<string, any>) {
+type TargetSelection = Pick<BaseTaskRef, 'collectionType' | 'selectedData'>;
+
+export function formatRangeOrAssets(selection: TargetSelection, values: Record<string, any>) {
   if (selection?.collectionType === 'ip') {
     const ipRange = values.ipRange?.length ? values.ipRange : undefined;
     return { ip_range: ipRange.join('-'), instances: [] };
   }
   return { ip_range: '', instances: selection?.selectedData || [] };
+}
+
+// 这三种任务允许空 IP 范围。主机资产保留原字段，脚本目标还需要 IP。
+export function formatDiscoveryTargets(
+  selection: TargetSelection,
+  values: Record<string, any>,
+  task: 'host' | 'script' | 'hyperv',
+) {
+  const source = selection?.collectionType || (task === 'hyperv' ? 'ip' : undefined);
+  if (source === 'ip') {
+    return { ip_range: values.ipRange?.length ? values.ipRange.join('-') : '', instances: [] };
+  }
+  const instances = selection?.selectedData || [];
+  if (task === 'script') {
+    return { ip_range: '', instances: instances.map(({ inst_uuid, ip_addr }) => ({ inst_uuid, ip_addr })) };
+  }
+  if (source === 'host' || task === 'hyperv') {
+    return { ip_range: '', instances: instances.map(({ inst_uuid }) => ({ inst_uuid })) };
+  }
+  return { ip_range: '', instances };
 }
 
 export function restoreRangeOrAssets(

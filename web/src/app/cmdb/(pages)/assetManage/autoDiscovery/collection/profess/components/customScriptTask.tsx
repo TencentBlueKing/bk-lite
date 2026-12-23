@@ -2,7 +2,7 @@
 
 import React, { useEffect } from 'react';
 import { Alert } from 'antd';
-import { restoreRangeOrAssets, restoreTaskFields } from '../hooks/taskTargets';
+import { formatDiscoveryTargets, restoreRangeOrAssets, restoreTaskFields } from '../hooks/taskTargets';
 import CollectionTaskForm, { CredentialPoolField, type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
 import { useTranslation } from '@/utils/i18n';
 import {
@@ -26,22 +26,11 @@ const CustomScriptTask: React.FC<CollectionTaskProps> = (props) => {
   const task = useCollectionTask(props, {
     initialValues: HOST_FORM_INITIAL_VALUES,
     formatValues: (values, baseData) => {
-      const collectType = baseRef.current?.collectionType;
-      const ipRange = values.ipRange?.length ? values.ipRange : undefined;
-      const selectedData = baseRef.current?.selectedData || [];
-      const instanceData = collectType === 'ip'
-        ? { ip_range: (ipRange || []).join('-'), instances: [] }
-        : {
-          ip_range: '',
-          instances: selectedData.map((item) => ({
-            inst_uuid: item.inst_uuid,
-            ip_addr: item.ip_addr,
-          })),
-        };
+      const targets = formatDiscoveryTargets(baseRef.current, values, 'script');
       const first = (values.credentialPool || [])[0] || {};
       return {
         ...baseData,
-        ...instanceData,
+        ...targets,
         credential: buildCredentialPool(values.credentialPool, sshCredential),
         params: {
           ...baseData.params,

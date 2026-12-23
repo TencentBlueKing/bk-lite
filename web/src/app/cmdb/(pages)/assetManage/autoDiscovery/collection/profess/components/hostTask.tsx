@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect } from 'react';
-import { restoreRangeOrAssets, restoreTaskFields } from '../hooks/taskTargets';
+import { formatDiscoveryTargets, restoreRangeOrAssets, restoreTaskFields } from '../hooks/taskTargets';
 import CollectionTaskForm, { CredentialPoolField, type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
 import { useTranslation } from '@/utils/i18n';
 import {
@@ -30,27 +30,10 @@ const HostTask: React.FC<CollectionTaskProps> = (props) => {
     initialValues: HOST_FORM_INITIAL_VALUES,
     formatValues: (values, baseData) => {
       const collectType = baseRef.current?.collectionType;
-      const ipRange = values.ipRange?.length ? values.ipRange : undefined;
-      const selectedData = baseRef.current?.selectedData;
-
-      let instanceData;
-      if (collectType === 'ip') {
-        instanceData = {
-          ip_range: (ipRange || []).join('-'),
-          instances: [],
-        };
-      } else {
-        instanceData = {
-          ip_range: '',
-          instances: collectType === 'host'
-            ? (selectedData || []).map(({ inst_uuid }) => ({ inst_uuid }))
-            : selectedData || [],
-        };
-      }
-
+      const targets = formatDiscoveryTargets(baseRef.current, values, 'host');
       return {
         ...baseData,
-        ...instanceData,
+        ...targets,
         params: {
           ...form.getFieldValue('params'),
           ...baseData.params,
