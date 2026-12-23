@@ -238,37 +238,13 @@ def _where_clause(
         param_collector=collector,
         alias=alias,
     )
-    if not permission_map:
-        raise GenericQueryGraphError("缺少权限范围，已拒绝查询")
-    permission = InstanceManage._build_format_permission_dict(permission_map or {}, "")
-    permission_parts = []
-    for organization_id, query_list in permission.items():
-        org_params = [{"field": "organization", "type": "list[]", "value": [organization_id]}]
-        org_str, _ignored = client.format_search_params(
-            org_params,
-            param_type="AND",
-            param_collector=collector,
-            alias=alias,
-        )
-        extra_str, _ignored = client.format_search_params(
-            query_list or [],
-            param_type="OR",
-            param_collector=collector,
-            alias=alias,
-        )
-        if org_str and extra_str:
-            permission_parts.append(f"({org_str} AND {extra_str})")
-        elif org_str:
-            permission_parts.append(org_str)
-    if not permission_parts:
-        raise GenericQueryGraphError("缺少权限范围，已拒绝查询")
+    permission_sql, _ = _permission_clause(client, permission_map, alias, collector)
     parts = []
     if base:
         parts.append(base)
     if group_sql:
         parts.append(group_sql)
-    joined = permission_parts[0] if len(permission_parts) == 1 else "(" + " OR ".join(permission_parts) + ")"
-    parts.append(joined)
+    parts.append(permission_sql)
     return "WHERE " + " AND ".join(parts), collector.get_params()
 
 

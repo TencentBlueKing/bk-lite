@@ -2099,8 +2099,6 @@ class InstanceManage(object):
         if not relation_map:
             return {}
 
-        src_edges = []
-        dst_edges = []
         loaded = InstanceManage._load_association_edges(
             normalized,
             model_id,
@@ -2108,20 +2106,10 @@ class InstanceManage(object):
             related_model=related_model,
         )
         for edge in loaded:
-            if edge.get("src_inst_uuid") in relation_map:
-                src_edges.append(edge)
-            if edge.get("dst_inst_uuid") in relation_map:
-                dst_edges.append(edge)
-
-        for edge in src_edges:
             src_uuid = edge.get("src_inst_uuid")
             dst_uuid = edge.get("dst_inst_uuid")
             if src_uuid in relation_map and dst_uuid:
                 relation_map[src_uuid].add(dst_uuid)
-
-        for edge in dst_edges:
-            dst_uuid = edge.get("dst_inst_uuid")
-            src_uuid = edge.get("src_inst_uuid")
             if dst_uuid in relation_map and src_uuid:
                 relation_map[dst_uuid].add(src_uuid)
 
@@ -2937,6 +2925,20 @@ class InstanceManage(object):
         return result
 
     @staticmethod
+    def _network_topology_link(row: dict, rel_id: str, source_device: str, target_device: str) -> dict:
+        return {
+            "relationship_id": rel_id,
+            "source_device": source_device,
+            "source_inst_name": row["local_if"],
+            "target_device": target_device,
+            "target_inst_name": row["peer_if"],
+            "asst_id": "connect",
+            "model_asst_id": "interface_connect_interface",
+            "src_inst_uuid": str(row.get("local_if_uuid") or "") or None,
+            "dst_inst_uuid": str(row.get("peer_if_uuid") or "") or None,
+        }
+
+    @staticmethod
     def network_topology(
         inst_id: int,
         model_id: str,
@@ -3012,17 +3014,7 @@ class InstanceManage(object):
                         next_frontier.append((peer_id, row["peer_model"]))
                     rel_id = str(row["rel_id"])
                     if rel_id not in links:
-                        links[rel_id] = {
-                            "relationship_id": rel_id,
-                            "source_device": str(row["dev_id"]),
-                            "source_inst_name": row["local_if"],
-                            "target_device": peer_id,
-                            "target_inst_name": row["peer_if"],
-                            "asst_id": "connect",
-                            "model_asst_id": "interface_connect_interface",
-                            "src_inst_uuid": str(row.get("local_if_uuid") or "") or None,
-                            "dst_inst_uuid": str(row.get("peer_if_uuid") or "") or None,
-                        }
+                        links[rel_id] = InstanceManage._network_topology_link(row, rel_id, str(row["dev_id"]), peer_id)
                 frontier = next_frontier
                 if not frontier:
                     break
@@ -3165,17 +3157,9 @@ class InstanceManage(object):
                     if rel_id in links:
                         continue
                     source_id = str(row["dev_id"])
-                    links[rel_id] = {
-                        "relationship_id": rel_id,
-                        "source_device": id_to_uuid.get(source_id, source_id),
-                        "source_inst_name": row["local_if"],
-                        "target_device": id_to_uuid.get(peer_id, peer_id),
-                        "target_inst_name": row["peer_if"],
-                        "asst_id": "connect",
-                        "model_asst_id": "interface_connect_interface",
-                        "src_inst_uuid": str(row.get("local_if_uuid") or "") or None,
-                        "dst_inst_uuid": str(row.get("peer_if_uuid") or "") or None,
-                    }
+                    links[rel_id] = InstanceManage._network_topology_link(
+                        row, rel_id, id_to_uuid.get(source_id, source_id), id_to_uuid.get(peer_id, peer_id)
+                    )
 
         return {
             "nodes": nodes,
