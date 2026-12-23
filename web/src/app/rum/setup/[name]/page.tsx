@@ -35,7 +35,7 @@ import { rumIngestStatus } from '@/app/rum/lib/ingest';
 import { rumBrowserEndpoints } from '@/app/rum/lib/public-endpoints';
 import SemanticBadge from '@/components/semantic-badge';
 import { toneSemanticPalette } from '@/app/rum/lib/cwv';
-import { useRumAuthedEffect } from '@/app/rum/lib/use-authed-effect';
+import { useRumAuthedEffect, useRumPageLoad } from '@/app/rum/lib/use-authed-effect';
 import { useTranslation } from '@/utils/i18n';
 
 export default function ApplicationSetupPage() {
@@ -62,7 +62,6 @@ export default function ApplicationSetupPage() {
   const [reissuePending, setReissuePending] = useState(false);
   const [freshKey, setFreshKey] = useState(false);
   const [acting, setActing] = useState(false);
-  const [pending, setPending] = useState(true);
 
   const [environment, setEnvironment] = useState('production');
   const [release, setRelease] = useState('');
@@ -78,48 +77,19 @@ export default function ApplicationSetupPage() {
   const [sdkPackageUrl, setSdkPackageUrl] = useState('');
   const [liveReload, setLiveReload] = useState(0);
 
-  const load = useCallback(async () => {
-    if (!name) return;
-    setPending(true);
-    try {
-      const view = await getApplication(name);
+  const { pending, load } = useRumPageLoad(authReady, {
+    enabled: Boolean(name),
+    request: () => getApplication(name),
+    onSuccess: (view) => {
       setApp(view);
       setOrigins(view.origins?.slice() || []);
       setOriginsEditing(false);
       setBudgetForm(budgetFormFromApi(view.budgets));
       setBudgetsEditing(false);
       setFreshKey(false);
-    } catch {
-      setApp(null);
-    } finally {
-      setPending(false);
-    }
-  }, [getApplication, name]);
-
-  useRumAuthedEffect(
-    authReady,
-    (isCancelled) => {
-      if (!name) return;
-      setPending(true);
-      void getApplication(name)
-        .then((view) => {
-          if (isCancelled()) return;
-          setApp(view);
-          setOrigins(view.origins?.slice() || []);
-          setOriginsEditing(false);
-          setBudgetForm(budgetFormFromApi(view.budgets));
-          setBudgetsEditing(false);
-          setFreshKey(false);
-        })
-        .catch(() => {
-          if (!isCancelled()) setApp(null);
-        })
-        .finally(() => {
-          if (!isCancelled()) setPending(false);
-        });
     },
-    [getApplication, name],
-  );
+    onFailure: () => setApp(null),
+  }, [getApplication, name]);
 
   useRumAuthedEffect(
     authReady,

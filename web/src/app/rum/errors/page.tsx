@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Empty, Select, Tag, type TableColumnsType } from 'antd';
@@ -27,7 +27,7 @@ import SemanticBadge from '@/components/semantic-badge';
 import { degradationBanners, listEmptyUsesAnalyticsCopy } from '@/app/rum/lib/degradation';
 import { useRumSearchParams } from '@/app/rum/lib/search-params';
 import { isProtectedRumMessage } from '@/app/rum/sessions/lib/timeline-error';
-import { useRumAuthedEffect } from '@/app/rum/lib/use-authed-effect';
+import { useRumApplicationNames, useRumPageLoad } from '@/app/rum/lib/use-authed-effect';
 import { useRumClientPager } from '@/app/rum/lib/table-pagination';
 import CustomTable from '@/components/custom-table';
 import { useTranslation } from '@/utils/i18n';
@@ -65,8 +65,6 @@ export default function RumErrorsPage() {
   const sort = searchParams.get('orderBy') || 'count';
   const release = (searchParams.get('release') || '').trim();
   const [page, setPage] = useState<RumErrorIssuePage | null>(null);
-  const [apps, setApps] = useState<string[]>([]);
-  const [pending, setPending] = useState(true);
   const [acting, setActing] = useState<string | null>(null);
 
   const query = useMemo(() => {
@@ -77,48 +75,13 @@ export default function RumErrorsPage() {
     return out;
   }, [range, sort, traffic, application, status, release]);
 
-  const load = useCallback(async () => {
-    setPending(true);
-    try {
-      setPage(await listErrors(query));
-    } catch {
-      setPage({ issues: [], analyticsUnavailable: true });
-    } finally {
-      setPending(false);
-    }
+  const { pending, load } = useRumPageLoad(authReady, {
+    request: () => listErrors(query),
+    onSuccess: setPage,
+    onFailure: () => setPage({ issues: [], analyticsUnavailable: true }),
   }, [listErrors, query]);
 
-  useRumAuthedEffect(
-    authReady,
-    (isCancelled) => {
-      setPending(true);
-      void listErrors(query)
-        .then((next) => {
-          if (!isCancelled()) setPage(next);
-        })
-        .catch(() => {
-          if (!isCancelled()) setPage({ issues: [], analyticsUnavailable: true });
-        })
-        .finally(() => {
-          if (!isCancelled()) setPending(false);
-        });
-    },
-    [listErrors, query],
-  );
-
-  useRumAuthedEffect(
-    authReady,
-    (isCancelled) => {
-      void listApplications(true)
-        .then((items) => {
-          if (!isCancelled()) setApps(items.map((item) => item.application).filter(Boolean));
-        })
-        .catch(() => {
-          if (!isCancelled()) setApps([]);
-        });
-    },
-    [listApplications],
-  );
+  const apps = useRumApplicationNames(authReady, listApplications);
 
   const issues = page?.issues || [];
   const table = useRumClientPager(

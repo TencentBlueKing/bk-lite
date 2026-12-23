@@ -31,7 +31,7 @@ import TrafficScopeControl from '@/app/rum/components/traffic-scope';
 import { degradationReason } from '@/app/rum/lib/degradation';
 import { displayRoute } from '@/app/rum/lib/format';
 import { useRumSearchParams } from '@/app/rum/lib/search-params';
-import { useRumAuthedEffect } from '@/app/rum/lib/use-authed-effect';
+import { useRumPageLoad } from '@/app/rum/lib/use-authed-effect';
 import FunnelFormDrawer from '@/app/rum/funnels/ui/funnel-form-drawer';
 import CustomTable from '@/components/custom-table';
 import { useTranslation } from '@/utils/i18n';
@@ -45,7 +45,6 @@ export default function FunnelsWorkspace() {
   const { listFunnels, deleteFunnel, funnelReach, authReady } = useRumQueries();
 
   const [items, setItems] = useState<RumFunnelItem[]>([]);
-  const [pending, setPending] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editing, setEditing] = useState<RumFunnelItem | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
@@ -61,42 +60,17 @@ export default function FunnelsWorkspace() {
     [items, selectedId],
   );
 
-  const load = useCallback(async () => {
-    setPending(true);
-    try {
-      setItems(await listFunnels());
+  const { pending, load } = useRumPageLoad(authReady, {
+    request: () => listFunnels(),
+    onSuccess: (items) => {
+      setItems(items);
       setListFailed(false);
-    } catch {
+    },
+    onFailure: () => {
       setItems([]);
       setListFailed(true);
-    } finally {
-      setPending(false);
-    }
-  }, [listFunnels]);
-
-  useRumAuthedEffect(
-    authReady,
-    (isCancelled) => {
-      setPending(true);
-      void listFunnels()
-        .then((next) => {
-          if (!isCancelled()) {
-            setItems(next);
-            setListFailed(false);
-          }
-        })
-        .catch(() => {
-          if (!isCancelled()) {
-            setItems([]);
-            setListFailed(true);
-          }
-        })
-        .finally(() => {
-          if (!isCancelled()) setPending(false);
-        });
     },
-    [listFunnels],
-  );
+  }, [listFunnels]);
 
   const runReach = useCallback(
     async (funnel: RumFunnelItem) => {

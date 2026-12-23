@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   ArrowDownOutlined,
@@ -25,7 +25,7 @@ import TrafficScopeControl from '@/app/rum/components/traffic-scope';
 import { cwvTone, formatMs, toneSemanticPalette } from '@/app/rum/lib/cwv';
 import { degradationBanners, listEmptyUsesAnalyticsCopy } from '@/app/rum/lib/degradation';
 import { useRumSearchParams } from '@/app/rum/lib/search-params';
-import { useRumAuthedEffect } from '@/app/rum/lib/use-authed-effect';
+import { useRumApplicationNames, useRumPageLoad } from '@/app/rum/lib/use-authed-effect';
 import { useRumClientPager } from '@/app/rum/lib/table-pagination';
 import SourceMapManager from '@/app/rum/releases/ui/sourcemap-manager';
 import CustomTable from '@/components/custom-table';
@@ -75,8 +75,6 @@ export default function RumReleasesPage() {
   const tab = isSourceMapTab ? 'sourcemaps' : 'releases';
 
   const [page, setPage] = useState<RumReleasePage | null>(null);
-  const [apps, setApps] = useState<string[]>([]);
-  const [pending, setPending] = useState(true);
   const [settingBaseline, setSettingBaseline] = useState<string | null>(null);
   const [ciToken, setCiToken] = useState('');
   const [rotatingToken, setRotatingToken] = useState(false);
@@ -87,48 +85,13 @@ export default function RumReleasesPage() {
     return out;
   }, [range, traffic, application]);
 
-  const load = useCallback(async () => {
-    setPending(true);
-    try {
-      setPage(await listReleases(query));
-    } catch {
-      setPage({ releases: [], analyticsUnavailable: true });
-    } finally {
-      setPending(false);
-    }
+  const { pending, load } = useRumPageLoad(authReady, {
+    request: () => listReleases(query),
+    onSuccess: setPage,
+    onFailure: () => setPage({ releases: [], analyticsUnavailable: true }),
   }, [listReleases, query]);
 
-  useRumAuthedEffect(
-    authReady,
-    (isCancelled) => {
-      setPending(true);
-      void listReleases(query)
-        .then((next) => {
-          if (!isCancelled()) setPage(next);
-        })
-        .catch(() => {
-          if (!isCancelled()) setPage({ releases: [], analyticsUnavailable: true });
-        })
-        .finally(() => {
-          if (!isCancelled()) setPending(false);
-        });
-    },
-    [listReleases, query],
-  );
-
-  useRumAuthedEffect(
-    authReady,
-    (isCancelled) => {
-      void listApplications(true)
-        .then((items) => {
-          if (!isCancelled()) setApps(items.map((item) => item.application).filter(Boolean));
-        })
-        .catch(() => {
-          if (!isCancelled()) setApps([]);
-        });
-    },
-    [listApplications],
-  );
+  const apps = useRumApplicationNames(authReady, listApplications);
 
   useEffect(() => {
     setCiToken('');

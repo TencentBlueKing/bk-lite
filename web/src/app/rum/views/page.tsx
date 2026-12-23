@@ -25,7 +25,7 @@ import { AGGREGATE_OTHER_ROUTE, rumRouteLabel } from '@/app/rum/views/lib/route-
 import SemanticBadge from '@/components/semantic-badge';
 import { degradationBanners, listEmptyUsesAnalyticsCopy } from '@/app/rum/lib/degradation';
 import { useRumSearchParams } from '@/app/rum/lib/search-params';
-import { useRumAuthedEffect } from '@/app/rum/lib/use-authed-effect';
+import { useRumApplicationNames, useRumAuthedEffect } from '@/app/rum/lib/use-authed-effect';
 import { useRumClientPager } from '@/app/rum/lib/table-pagination';
 import DeviceMixCell from '@/app/rum/views/ui/device-mix-cell';
 import DistributionBar from '@/app/rum/views/ui/distribution-bar';
@@ -84,7 +84,6 @@ export default function RumViewsPage() {
   const [sort, setSort] = useState<SortKey>('impact');
   const [routeQuery, setRouteQuery] = useState('');
   const [page, setPage] = useState<RumViewListPage | null>(null);
-  const [apps, setApps] = useState<string[]>([]);
   const [pending, setPending] = useState(true);
 
   const query = useMemo(() => {
@@ -120,19 +119,7 @@ export default function RumViewsPage() {
     [listViews, query],
   );
 
-  useRumAuthedEffect(
-    authReady,
-    (isCancelled) => {
-      void listApplications(true)
-        .then((items) => {
-          if (!isCancelled()) setApps(items.map((item) => item.application).filter(Boolean));
-        })
-        .catch(() => {
-          if (!isCancelled()) setApps([]);
-        });
-    },
-    [listApplications],
-  );
+  const apps = useRumApplicationNames(authReady, listApplications);
 
   const rows = page?.rows || [];
   const filteredRows = useMemo(() => {
@@ -184,6 +171,23 @@ export default function RumViewsPage() {
         {active ? <CaretDownOutlined className="text-[10px]" /> : <SwapOutlined className="text-[10px] opacity-50" />}
       </button>
     );
+  }
+
+  function vitalColumns(): TableColumnsType<RumViewAggregateRow> {
+    return (['lcp', 'inp', 'cls'] as const).map((metric) => ({
+      title: <SortHead k={metric} label={`${metric.toUpperCase()} P75`} />,
+      key: metric,
+      width: metric === 'cls' ? 108 : 120,
+      render: (_, row) => {
+        const vital = vitalLabel(metric, row[`${metric}P75`], row[`${metric}Samples`]);
+        return (
+          <span className="inline-flex items-baseline gap-1" title={vital.count ? t('rum.views.samples', '{n} 个样本', { n: vital.count }) : t('rum.views.noSample', '无样本')}>
+            <span className={`font-mono tabular-nums ${toneTextClass(vital.tone)}`}>{vital.text}</span>
+            {vital.count > 0 ? <span className="text-[11px] tabular-nums text-[var(--color-text-3)]">{vital.count}</span> : null}
+          </span>
+        );
+      },
+    }));
   }
 
   const routeColumns: TableColumnsType<RumViewAggregateRow> = [
@@ -244,48 +248,7 @@ export default function RumViewsPage() {
       width: 72,
       render: (_, r) => <span className="tabular-nums">{countText(r.sessions)}</span>,
     },
-    {
-      title: <SortHead k="lcp" label="LCP P75" />,
-      key: 'lcp',
-      width: 120,
-      render: (_, r) => {
-        const vital = vitalLabel('lcp', r.lcpP75, r.lcpSamples);
-        return (
-          <span className="inline-flex items-baseline gap-1" title={vital.count ? t('rum.views.samples', '{n} 个样本', { n: vital.count }) : t('rum.views.noSample', '无样本')}>
-            <span className={`font-mono tabular-nums ${toneTextClass(vital.tone)}`}>{vital.text}</span>
-            {vital.count > 0 ? <span className="text-[11px] tabular-nums text-[var(--color-text-3)]">{vital.count}</span> : null}
-          </span>
-        );
-      },
-    },
-    {
-      title: <SortHead k="inp" label="INP P75" />,
-      key: 'inp',
-      width: 120,
-      render: (_, r) => {
-        const vital = vitalLabel('inp', r.inpP75, r.inpSamples);
-        return (
-          <span className="inline-flex items-baseline gap-1" title={vital.count ? t('rum.views.samples', '{n} 个样本', { n: vital.count }) : t('rum.views.noSample', '无样本')}>
-            <span className={`font-mono tabular-nums ${toneTextClass(vital.tone)}`}>{vital.text}</span>
-            {vital.count > 0 ? <span className="text-[11px] tabular-nums text-[var(--color-text-3)]">{vital.count}</span> : null}
-          </span>
-        );
-      },
-    },
-    {
-      title: <SortHead k="cls" label="CLS P75" />,
-      key: 'cls',
-      width: 108,
-      render: (_, r) => {
-        const vital = vitalLabel('cls', r.clsP75, r.clsSamples);
-        return (
-          <span className="inline-flex items-baseline gap-1" title={vital.count ? t('rum.views.samples', '{n} 个样本', { n: vital.count }) : t('rum.views.noSample', '无样本')}>
-            <span className={`font-mono tabular-nums ${toneTextClass(vital.tone)}`}>{vital.text}</span>
-            {vital.count > 0 ? <span className="text-[11px] tabular-nums text-[var(--color-text-3)]">{vital.count}</span> : null}
-          </span>
-        );
-      },
-    },
+    ...vitalColumns(),
     {
       title: t('rum.views.mom.viewsDelta', '走势'),
       key: 'mom',
@@ -347,48 +310,7 @@ export default function RumViewsPage() {
       width: 88,
       render: (_, r) => <span className="tabular-nums">{countText(r.sessions)}</span>,
     },
-    {
-      title: <SortHead k="lcp" label="LCP P75" />,
-      key: 'lcp',
-      width: 120,
-      render: (_, r) => {
-        const vital = vitalLabel('lcp', r.lcpP75, r.lcpSamples);
-        return (
-          <span className="inline-flex items-baseline gap-1" title={vital.count ? t('rum.views.samples', '{n} 个样本', { n: vital.count }) : t('rum.views.noSample', '无样本')}>
-            <span className={`font-mono tabular-nums ${toneTextClass(vital.tone)}`}>{vital.text}</span>
-            {vital.count > 0 ? <span className="text-[11px] tabular-nums text-[var(--color-text-3)]">{vital.count}</span> : null}
-          </span>
-        );
-      },
-    },
-    {
-      title: <SortHead k="inp" label="INP P75" />,
-      key: 'inp',
-      width: 120,
-      render: (_, r) => {
-        const vital = vitalLabel('inp', r.inpP75, r.inpSamples);
-        return (
-          <span className="inline-flex items-baseline gap-1" title={vital.count ? t('rum.views.samples', '{n} 个样本', { n: vital.count }) : t('rum.views.noSample', '无样本')}>
-            <span className={`font-mono tabular-nums ${toneTextClass(vital.tone)}`}>{vital.text}</span>
-            {vital.count > 0 ? <span className="text-[11px] tabular-nums text-[var(--color-text-3)]">{vital.count}</span> : null}
-          </span>
-        );
-      },
-    },
-    {
-      title: <SortHead k="cls" label="CLS P75" />,
-      key: 'cls',
-      width: 108,
-      render: (_, r) => {
-        const vital = vitalLabel('cls', r.clsP75, r.clsSamples);
-        return (
-          <span className="inline-flex items-baseline gap-1" title={vital.count ? t('rum.views.samples', '{n} 个样本', { n: vital.count }) : t('rum.views.noSample', '无样本')}>
-            <span className={`font-mono tabular-nums ${toneTextClass(vital.tone)}`}>{vital.text}</span>
-            {vital.count > 0 ? <span className="text-[11px] tabular-nums text-[var(--color-text-3)]">{vital.count}</span> : null}
-          </span>
-        );
-      },
-    },
+    ...vitalColumns(),
   ];
 
   return (

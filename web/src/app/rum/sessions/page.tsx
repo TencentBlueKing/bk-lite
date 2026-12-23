@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -40,7 +40,7 @@ import TrafficScopeControl from '@/app/rum/components/traffic-scope';
 import RumPageError from '@/app/rum/components/rum-page-error';
 import { degradationBanners, listEmptyUsesAnalyticsCopy } from '@/app/rum/lib/degradation';
 import { resolveRumPageState } from '@/app/rum/lib/page-state';
-import { useRumAuthedEffect } from '@/app/rum/lib/use-authed-effect';
+import { useRumApplicationNames, useRumPageLoad } from '@/app/rum/lib/use-authed-effect';
 import {
   displayRoute,
   formatDurationMs,
@@ -80,8 +80,6 @@ export default function RumSessionsPage() {
   const [clientIp, setClientIp] = useState(searchParams.get('clientIp') || '');
   const [page, setPage] = useState<RumSessionListPage | null>(null);
   const [trend, setTrend] = useState<RumSessionTrendPoint[]>([]);
-  const [apps, setApps] = useState<string[]>([]);
-  const [pending, setPending] = useState(true);
   const pageNo = Math.max(1, Number(searchParams.get('page')) || 1);
   const pageSize = parseRumPageSize(searchParams.get('pageSize'));
   const hasError = searchParams.get('hasError') === '1';
@@ -107,58 +105,19 @@ export default function RumSessionsPage() {
     [range, sort, pageNo, pageSize, traffic, application, sessionId, userId, clientIp, hasError, hasReplay, route],
   );
 
-  const load = useCallback(async () => {
-    setPending(true);
-    try {
-      const [sessionsPage, trendPoints] = await Promise.all([
-        listSessions(query),
-        listSessionsTrend(query),
-      ]);
+  const { pending, load } = useRumPageLoad(authReady, {
+    request: () => Promise.all([listSessions(query), listSessionsTrend(query)]),
+    onSuccess: ([sessionsPage, trendPoints]) => {
       setPage(sessionsPage);
       setTrend(trendPoints);
-    } catch {
+    },
+    onFailure: () => {
       setPage(null);
       setTrend([]);
-    } finally {
-      setPending(false);
-    }
+    },
   }, [listSessions, listSessionsTrend, query]);
 
-  useRumAuthedEffect(
-    authReady,
-    (isCancelled) => {
-      setPending(true);
-      void Promise.all([listSessions(query), listSessionsTrend(query)])
-        .then(([sessionsPage, trendPoints]) => {
-          if (isCancelled()) return;
-          setPage(sessionsPage);
-          setTrend(trendPoints);
-        })
-        .catch(() => {
-          if (isCancelled()) return;
-          setPage(null);
-          setTrend([]);
-        })
-        .finally(() => {
-          if (!isCancelled()) setPending(false);
-        });
-    },
-    [listSessions, listSessionsTrend, query],
-  );
-
-  useRumAuthedEffect(
-    authReady,
-    (isCancelled) => {
-      void listApplications(true)
-        .then((items) => {
-          if (!isCancelled()) setApps(items.map((item) => item.application).filter(Boolean));
-        })
-        .catch(() => {
-          if (!isCancelled()) setApps([]);
-        });
-    },
-    [listApplications],
-  );
+  const apps = useRumApplicationNames(authReady, listApplications);
 
   const sessions = page?.sessions || [];
   const replayScanTruncated = Boolean(page?.replayScanTruncated);
