@@ -34,8 +34,9 @@ import { isToolResultErrorContent } from './toolResultStatus';
 import type { PlannedExecutionStepValue } from '@/app/opspilot/types/chat';
 import { isRecord, looksLikePlannedExecutionPayload, unwrapCustomValue } from './plannedExecutionPayload';
 import { jobOutputTitle } from '@bk-lite/chat-content/jobOutput';
+import { parseJsonArray } from '@/utils/jsonArray';
 
-const parseJsonArray = (raw: string): any[] | null => {
+const parseHistoryArray = (raw: string): any[] | null => {
   const parseObjectsLenient = (value: string) => {
     const objectSlices = splitTopLevelObjects(value);
     if (!objectSlices.length) return null;
@@ -82,23 +83,14 @@ const parseJsonArray = (raw: string): any[] | null => {
     return value;
   };
 
-  const tryParseArray = (value: string) => {
-    try {
-      const parsed = JSON.parse(value);
-      return Array.isArray(parsed) ? parsed : null;
-    } catch {
-      return null;
-    }
-  };
-
   const unwrapped = extractArraySlice(unwrapQuoted(raw));
   const cleanedRaw = removeTrailingCommas(escapeNewlinesInStrings(unwrapped));
-  const directParsed = tryParseArray(cleanedRaw);
+  const directParsed = parseJsonArray(cleanedRaw);
   if (directParsed) return directParsed;
 
   const normalized = normalizePythonJson(unwrapped);
   const cleanedNormalized = removeTrailingCommas(normalized);
-  const normalizedParsed = tryParseArray(cleanedNormalized);
+  const normalizedParsed = parseJsonArray(cleanedNormalized);
   if (normalizedParsed) return normalizedParsed;
 
   return parseObjectsLenient(unwrapped) || parseObjectsLenient(normalized) || null;
@@ -462,7 +454,7 @@ export const processHistoryMessageContent = (content: string, role: string): str
     return String(content);
   }
 
-  const parsedContent = parseJsonArray(content);
+  const parsedContent = parseHistoryArray(content);
   if (!parsedContent) return content;
 
   return buildFromEvents(parsedContent, true).content;
@@ -525,7 +517,7 @@ const buildHistoryMessageExtras = (
     };
   }
 
-  const parsedContent = parseJsonArray(content);
+  const parsedContent = parseHistoryArray(content);
   if (!parsedContent) {
     return {
       content,
