@@ -633,6 +633,41 @@ class ModelMigrate:
 
         return changed
 
+    @staticmethod
+    def _append_missing_enum_options(existing_attr: dict, incoming_attr: dict) -> bool:
+        if existing_attr.get("attr_type") != "enum" or incoming_attr.get("attr_type") != "enum":
+            return False
+        if existing_attr.get("enum_rule_type", "custom") == "public_library":
+            return False
+        if incoming_attr.get("enum_rule_type", "custom") == "public_library":
+            return False
+
+        incoming_options = incoming_attr.get("option")
+        if not isinstance(incoming_options, list):
+            return False
+
+        existing_options = existing_attr.get("option")
+        if existing_options is None:
+            existing_options = []
+        if not isinstance(existing_options, list):
+            return False
+
+        existing_ids = {str(item.get("id")) for item in existing_options if isinstance(item, dict) and item.get("id") not in (None, "")}
+        changed = False
+        for item in incoming_options:
+            if not isinstance(item, dict):
+                continue
+            option_id = item.get("id")
+            if option_id in (None, "") or str(option_id) in existing_ids:
+                continue
+            existing_options.append({"id": option_id, "name": item.get("name", option_id)})
+            existing_ids.add(str(option_id))
+            changed = True
+
+        if changed:
+            existing_attr["option"] = existing_options
+        return changed
+
     def _sync_added_attrs_to_existing_models(self, ag, attrs_by_model_id, existing_model_map):
         target_model_ids = [model_id for model_id in attrs_by_model_id.keys() if model_id in existing_model_map]
         if not target_model_ids:
@@ -674,8 +709,11 @@ class ModelMigrate:
                     existing_attr = existing_attr_map.get(attr_id)
                     if existing_attr:
                         # 内置初始化不改环境里已经存在的字段，避免覆盖客户改过的类型和约束。
+                        # 枚举只补种子里缺失的 option id，已有选项名称保持不变。
                         # 模型配置导入仍按种子表合并同 attr_id。
                         if self.is_pre:
+                            if self._append_missing_enum_options(existing_attr, attr):
+                                model_updated_attr_count += 1
                             continue
                         if self._merge_existing_attr_config(existing_attr, attr):
                             model_updated_attr_count += 1
