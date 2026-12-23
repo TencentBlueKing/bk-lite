@@ -3,11 +3,20 @@ import { describe, expect, it } from 'vitest';
 import {
   buildHostCloudQueryList,
   isCloudRegionAttr,
+  isModelCloudRegionAttr,
   parseCloudRegionId,
   toCloudSelectValue,
 } from '../cloudRegion';
 
 describe('cloudRegion', () => {
+  it('restricts the edit selector to the cloud field of each supported model', () => {
+    expect(isModelCloudRegionAttr('host', 'cloud')).toBe(true);
+    expect(isModelCloudRegionAttr('subnet', 'cloud_id')).toBe(true);
+    expect(isModelCloudRegionAttr('host', 'cloud_id')).toBe(false);
+    expect(isModelCloudRegionAttr('subnet', 'cloud')).toBe(false);
+    expect(isModelCloudRegionAttr(undefined, 'cloud')).toBe(false);
+  });
+
   it('parses int and numeric string cloud ids', () => {
     expect(parseCloudRegionId(1)).toBe(1);
     expect(parseCloudRegionId('2')).toBe(2);

@@ -15,6 +15,7 @@ import { useAssetDataStore, type FilterItem } from '@/app/cmdb/store';
 import { useSaveFilter } from './savedFilters';
 import { getTagOptions } from '@/app/cmdb/utils/fieldUtils';
 import { isCloudRegionAttr, toCloudSelectValue } from '@/app/cmdb/utils/cloudRegion';
+import { cloudRegionOptions } from '@/app/cmdb/components/cloudRegionOptions';
 import {
   applyMultiIpPaste,
   collectMultiIpSearchNotices,
@@ -342,11 +343,7 @@ const FilterBar: React.FC<FilterBarProps> = ({
       return (
         <Form.Item name="value" rules={required(t('FilterBar.pleaseSelectValue'))}>
           <Select placeholder={t('FilterBar.pleaseSelect')} allowClear showSearch className="w-full">
-            {proxyOptions.map((opt) => (
-              <Select.Option key={String(opt.proxy_id)} value={Number(opt.proxy_id)}>
-                {opt.proxy_name}
-              </Select.Option>
-            ))}
+            {cloudRegionOptions(proxyOptions)}
           </Select>
         </Form.Item>
       );

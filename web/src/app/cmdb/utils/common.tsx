@@ -37,7 +37,9 @@ import {
 import useAssetDataStore from '@/app/cmdb/store/useAssetDataStore';
 import {
   isCloudRegionAttr,
+  isModelCloudRegionAttr,
 } from '@/app/cmdb/utils/cloudRegion';
+import { cloudRegionOptions } from '@/app/cmdb/components/cloudRegionOptions';
 import {
   getCollectTaskLinkMeta,
 } from '@/app/cmdb/utils/collectTask';
@@ -635,10 +637,7 @@ export const getFieldItem = (config: {
 }) => {
   const { disabled, placeholder } = config;
   if (config.isEdit) {
-    if (
-      (config.fieldItem.attr_id === 'cloud' && config.modelId === 'host') ||
-      (config.fieldItem.attr_id === 'cloud_id' && config.modelId === 'subnet')
-    ) {
+    if (isModelCloudRegionAttr(config.modelId, config.fieldItem.attr_id)) {
       const cloudOptions = useAssetDataStore.getState().cloud_list || [];
       return (
         <Select
@@ -647,11 +646,7 @@ export const getFieldItem = (config: {
           placeholder={placeholder}
           filterOption={matchesOption}
         >
-          {cloudOptions.map((opt: any) => (
-            <Select.Option key={String(opt.proxy_id)} value={Number(opt.proxy_id)}>
-              {opt.proxy_name}
-            </Select.Option>
-          ))}
+          {cloudRegionOptions(cloudOptions)}
         </Select>
       );
     }

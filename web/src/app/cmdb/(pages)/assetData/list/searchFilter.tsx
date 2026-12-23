@@ -15,6 +15,7 @@ import {
   isCloudRegionAttr,
   toCloudSelectValue,
 } from '@/app/cmdb/utils/cloudRegion';
+import { cloudRegionOptions } from '@/app/cmdb/components/cloudRegionOptions';
 import { visibleSearchableFilterAttrs } from '../searchFilterAttrs';
 import {
   applyMultiIpPaste,
@@ -242,11 +243,7 @@ const SearchFilter: React.FC<SearchFilterProps> = ({
           showSearch
           value={toCloudSelectValue(searchValue)}
         >
-          {proxyOptions.map((opt) => (
-            <Select.Option key={String(opt.proxy_id)} value={Number(opt.proxy_id)}>
-              {opt.proxy_name}
-            </Select.Option>
-          ))}
+          {cloudRegionOptions(proxyOptions)}
         </Select>
       );
     }

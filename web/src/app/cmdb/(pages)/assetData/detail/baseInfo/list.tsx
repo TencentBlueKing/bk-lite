@@ -33,7 +33,8 @@ import {
   SwapOutlined,
 } from '@ant-design/icons';
 import { useInstanceApi } from '@/app/cmdb/api';
-import { isCloudRegionAttr, toCloudSelectValue } from '@/app/cmdb/utils/cloudRegion';
+import { isCloudRegionAttr, isModelCloudRegionAttr, toCloudSelectValue } from '@/app/cmdb/utils/cloudRegion';
+import { cloudRegionOptions } from '@/app/cmdb/components/cloudRegionOptions';
 import useAssetDataStore from '@/app/cmdb/store/useAssetDataStore';
 import AttrFieldHint from '@/app/cmdb/components/attrFieldHint';
 import { useUserInfoContext } from '@/context/userInfo';
@@ -364,25 +365,18 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
                     className="mb-0 w-full"
                   >
                     <>
-                      {(
-                        (item.attr_id === 'cloud' && modelId === 'host') ||
-                        (item.attr_id === 'cloud_id' && modelId === 'subnet')
-                      ) ? (
+                      {isModelCloudRegionAttr(modelId, item.attr_id) ? (
                         <Select placeholder={t('common.selectTip')}>
-                          {cloudOptions.map((opt) => (
-                            <Select.Option key={String(opt.proxy_id)} value={Number(opt.proxy_id)}>
-                              {opt.proxy_name}
-                            </Select.Option>
-                          ))}
+                          {cloudRegionOptions(cloudOptions)}
                         </Select>
-                        ) : (
-                          getFieldItem({
-                            fieldItem: item,
-                            userList,
-                            isEdit: true,
-                            modelId,
-                          })
-                        )}
+                      ) : (
+                        getFieldItem({
+                          fieldItem: item,
+                          userList,
+                          isEdit: true,
+                          modelId,
+                        })
+                      )}
                     </>
                   </Form.Item>
                 ) : (
