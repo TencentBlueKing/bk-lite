@@ -7,23 +7,17 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import oss2
 import pytz
-from alibabacloud_alb20200616 import models as alb_20200616_models
 from alibabacloud_alb20200616.client import Client as Alb20200616Client
-from alibabacloud_alidns20150109 import models as alidns_20150109_models
 from alibabacloud_alidns20150109.client import Client as Alidns20150109Client
 from alibabacloud_alikafka20190916 import models as alikafka_20190916_models
 from alibabacloud_alikafka20190916.client import Client as alikafka20190916Client
-from alibabacloud_cas20200407 import models as cas_20200407_models
 from alibabacloud_cas20200407.client import Client as Cas20200407Client
 from alibabacloud_cdn20180510 import models as cdn_20180510_models
 from alibabacloud_cdn20180510.client import Client as Cdn20180510Client
-from alibabacloud_cs20151215 import models as cs20151215_models
 from alibabacloud_cs20151215.client import Client as CS20151215Client
 from alibabacloud_dds20151201 import models as dds_20151201_models
 from alibabacloud_dds20151201.client import Client as Dds20151201Client
-from alibabacloud_domain20180129 import models as domain_20180129_models
 from alibabacloud_domain20180129.client import Client as Domain20180129Client
-from alibabacloud_mse20190531 import models as mse20190531_models
 from alibabacloud_mse20190531.client import Client as mse20190531Client
 from alibabacloud_nas20170626 import models as nas20170626_models
 from alibabacloud_nas20170626.client import Client as NAS20170626Client
@@ -54,7 +48,6 @@ from aliyunsdkecs.request.v20140526 import (
     AuthorizeSecurityGroupEgressRequest,
     AuthorizeSecurityGroupRequest,
     CancelAutoSnapshotPolicyRequest,
-    CreateDiskRequest,
     CreateImageRequest,
     CreateSecurityGroupRequest,
     CreateSnapshotGroupRequest,
@@ -82,7 +75,6 @@ from aliyunsdkecs.request.v20140526 import (
     DetachDiskRequest,
     JoinSecurityGroupRequest,
     LeaveSecurityGroupRequest,
-    ListTagResourcesRequest,
     ModifyInstanceAttributeRequest,
     ModifyInstanceSpecRequest,
     ModifyPrepayInstanceSpecRequest,
@@ -106,7 +98,7 @@ from aliyunsdknas.request.v20170626 import CreateFileSystemRequest, DeleteFileSy
 from aliyunsdkr_kvstore.request.v20150101.DescribeAvailableResourceRequest import (
     DescribeAvailableResourceRequest as kvs_avail_resource,
 )
-from aliyunsdkslb.request.v20140515 import DescribeHealthStatusRequest, DescribeServerCertificatesRequest
+from aliyunsdkslb.request.v20140515 import DescribeHealthStatusRequest
 from aliyunsdkvpc.request.v20160428 import (  # DescribeEipAddressesRequest,
     AllocateEipAddressRequest,
     AssociateEipAddressRequest,
@@ -118,7 +110,6 @@ from aliyunsdkvpc.request.v20160428 import (  # DescribeEipAddressesRequest,
     DeleteRouteTableRequest,
     DeleteVpcRequest,
     DeleteVSwitchRequest,
-    DescribeRouteEntryListRequest,
     DescribeRouteTableListRequest,
     DescribeVpcsRequest,
     DescribeVSwitchesRequest,
@@ -132,6 +123,8 @@ from Tea.core import TeaCore
 
 from common.cmp.cloud_apis.cloud_object.base import Bucket
 from common.cmp.cloud_apis.constant import CloudType
+from common.cmp.cloud_apis.resource_apis import aliyun_queries, aliyun_request_params
+from common.cmp.cloud_apis.resource_apis.aliyun_request_params import set_optional_params
 from common.cmp.cloud_apis.resource_apis.aliyun_dict import disk_category_dict, object_storage_type_dict
 from common.cmp.cloud_apis.resource_apis.resource_format.common.base_format import get_format_method
 from common.cmp.utils import (
@@ -139,7 +132,6 @@ from common.cmp.utils import (
     format_ali_bill_charge_mode,
     format_public_cloud_resource_type,
     generate_serial_number,
-    set_dir_size,
 )
 from core.logger import logger
 
@@ -297,6 +289,13 @@ def _collect_ecs_metrics(client, resource_ids, params, *, load):
                     value = [sample["timestamp"] / 1000, float("%.2f" % sample["Average"])]
                 result[vm_id][key].append(value)
     return result
+
+
+def _query_failure(message):
+    def report(_error):
+        logger.exception(message)
+
+    return report
 
 
 class CwAliyun(object):
@@ -795,42 +794,7 @@ class Aliyun(object):
 
     @classmethod
     def _set_vm_info_params(cls, **kwargs):
-        """
-        设置实例信息参数
-        :param kwargs:
-        :return:
-        """
-        if kwargs.get("request"):
-            request = kwargs["request"]
-        else:
-            request = DescribeInstancesRequest.DescribeInstancesRequest()
-        list_optional_params = [
-            "VpcId",
-            "VSwitchId",
-            "VSwitchId",
-            "InstanceType",
-            "InstanceTypeFamily",
-            "InstanceNetworkType",
-            "PrivateIpAddresses",
-            "ZoneId",
-            "PublicIpAddresses",
-            "InnerIpAddresses",
-            "InstanceChargeType",
-            "SecurityGroupId",
-            "InternetChargeType",
-            "InstanceName",
-            "ImageId",
-            "Tag.1.Key",
-            "Tag.1.Value",
-            "Tag.2.Key",
-            "Tag.2.Value",
-            "Status",
-            "PageNumber",
-            "PageSize",
-        ]
-        request = set_optional_params(request, list_optional_params, kwargs)
-        request.set_accept_format("json")
-        return request
+        return aliyun_request_params.set_vm_info_params(**kwargs)
 
     @classmethod
     def _set_create_vm_params(cls, **kwargs):
@@ -1256,24 +1220,7 @@ class Aliyun(object):
 
     @classmethod
     def _set_available_vm_params(cls, **kwargs):
-        """
-        查询升级和降配实例规格或者系统盘时，某一可用区的可用资源信息
-        :param kwargs:
-        :return:
-        """
-        if "ResourceId" in kwargs:
-            request = DescribeResourcesModificationRequest.DescribeResourcesModificationRequest()
-            request.set_DestinationResource(kwargs["DestinationResource"])
-            request.set_ResourceId(kwargs["ResourceId"])
-        else:
-            request = DescribeAvailableResourceRequest.DescribeAvailableResourceRequest()
-            request.set_DestinationResource("InstanceType")
-            if kwargs.get("ZoneId", None):
-                request.set_ZoneId(kwargs["ZoneId"])
-        request.set_Cores(kwargs["Cores"])
-        request.set_Memory(kwargs["Memory"])
-        request.set_accept_format("json")
-        return request
+        return aliyun_request_params.set_available_vm_params(**kwargs)
 
     def get_available_flavor(self, **kwargs):
         """
@@ -1330,131 +1277,28 @@ class Aliyun(object):
         :param kwargs:
         :return:
         """
-        try:
-            all_domain_list = []
-            scroll_domain_list_request = domain_20180129_models.ScrollDomainListRequest()
-            runtime = util_models.RuntimeOptions()
-            while True:
-                resp = self.domain_client.scroll_domain_list_with_options(scroll_domain_list_request, runtime)
-
-                result = TeaCore.to_map(resp.body)
-                domain = result.get("Data", {}).get("Domain", [])
-                if domain:
-                    all_domain_list.extend(domain)
-                total_count = result.get("TotalItemNum", 0)
-                if total_count == 0:
-                    break
-                scroll_id = result.get("ScrollId", {})
-                scroll_domain_list_request.scroll_id = scroll_id
-            return {"result": True, "data": all_domain_list}
-        except Exception as e:
-            logger.exception("list_domains error")
-            return {"result": False, "message": repr(e)}
+        return aliyun_queries.list_domains(self, _query_failure("list_domains error"), **kwargs)
 
     def get_domain_parsing(self, domain_name, **kwargs):
-        describe_domain_records_request = alidns_20150109_models.DescribeDomainRecordsRequest()
-        describe_domain_records_request.domain_name = domain_name
-        describe_domain_records_request.page_number = 1
-        describe_domain_records_request.page_size = 50
-        runtime = util_models.RuntimeOptions()
-        domain_records = []
-        try:
-            while True:
-                resp = self.dns_client.describe_domain_records_with_options(describe_domain_records_request, runtime)
-                # 处理分页
-                result = TeaCore.to_map(resp.body)
-                domain_record = result.get("DomainRecords", {}).get("Record", [])
-                if domain_record:
-                    domain_records.extend(domain_record)
-                if not domain_record:
-                    break
-                describe_domain_records_request.page_number += 1
-            return domain_records
-        except Exception as e:
-            logger.exception("get_domain_parsing error")
-            raise e
+        return aliyun_queries.get_domain_parsing(self, _query_failure("get_domain_parsing error"), domain_name, **kwargs)
 
     def list_parsings(self, domains=None, **kwargs):
         """
         查询解析记录列表
         """
-        if not domains:
-            domains = self.list_domains()
-            if not domains.get("result"):
-                return {"result": False, "message": domains.get("message")}
-            domains = domains.get("data", [])
-        parsings = []
-        for domain in domains:
-            domain_name = domain.get("DomainName", "")
-            domain_id = domain.get("InstanceId", "")
-            try:
-                domain_parsings = self.get_domain_parsing(domain_name)
-                for domain_parsing in domain_parsings:
-                    domain_parsing["DomainId"] = domain_id
-                    domain_parsing["Remark"] = domain_parsing.get("Remark", "")
-                parsings.extend(domain_parsings)
-            except Exception:
-                logger.exception("get_domain_parsing error")
-                return {"result": False, "message": "get_domain_parsing error"}
-
-        return {"result": True, "data": parsings}
+        return aliyun_queries.list_parsings(self, _query_failure("get_domain_parsing error"), domains, **kwargs)
 
     def list_cdn(self):
         """
         查询CDN域名列表
         """
-        describe_cdn_service_request = cdn_20180510_models.DescribeCdnServiceRequest()
-        runtime = util_models.RuntimeOptions()
-        try:
-            resp = self.cdn_client.describe_cdn_service_with_options(describe_cdn_service_request, runtime)
-            result = TeaCore.to_map(resp.body)
-            result = [result]
-            return {"result": True, "data": result}
-        except Exception as e:
-            logger.exception("list_cdn error")
-            return {"result": False, "message": repr(e)}
+        return aliyun_queries.list_cdn(self, _query_failure("list_cdn error"))
 
     def list_waf(self, **kwargs):
-        describe_instance_info_request = waf_openapi_20211001_models.DescribeInstanceRequest()
-        describe_instance_info_request.region_id = self.RegionId
-        runtime = util_models.RuntimeOptions()
-        try:
-            resp = self.waf_client.describe_instance_with_options(describe_instance_info_request, runtime)
-            result = TeaCore.to_map(resp.body)
-            if result and result.get("InstanceId", None):
-                result = [result]
-                return {"result": True, "data": result}
-            return {"result": True, "data": []}
-        except Exception as e:
-            logger.exception("list_waf error")
-            return {"result": False, "message": repr(e)}
+        return aliyun_queries.list_waf(self, _query_failure("list_waf error"), **kwargs)
 
     def list_cas(self, **kwargs):
-        list_user_certificate_order_request = cas_20200407_models.ListUserCertificateOrderRequest()
-        runtime = util_models.RuntimeOptions()
-        # 分页查询
-        list_user_certificate_order_request.current_page = 1
-        list_user_certificate_order_request.show_size = 50
-        list_user_certificate_order_request.order_type = "CERT"
-
-        try:
-            cas = []
-            while True:
-                resp = self.cas_client.list_user_certificate_order_with_options(
-                    list_user_certificate_order_request, runtime
-                )
-                result = TeaCore.to_map(resp.body)
-                page_cas = result.get("CertificateOrderList", [])
-                if not page_cas:
-                    break
-                cas.extend(page_cas)
-                time.sleep(1)
-                list_user_certificate_order_request.current_page += 1
-
-            return {"result": True, "data": cas}
-        except Exception as e:
-            logger.exception("list_cas error")
-            return {"result": False, "message": repr(e)}
+        return aliyun_queries.list_cas(self, _query_failure("list_cas error"), **kwargs)
 
     def list_buckets(self, **kwargs):
         """
@@ -1585,106 +1429,21 @@ serverless"""
         """
         查询kafka consumer group列表
         """
-        kafka_instances = kwargs.get("kafka_instances", [])
-        if not kafka_instances:
-            kafka_instances = self.list_kafka()
-        if kafka_instances.get("result"):
-            kafka_instances = kafka_instances.get("data", [])
-        if not kafka_instances:
-            return {"result": True, "data": []}
-        get_consumer_group_list_request = alikafka_20190916_models.GetConsumerListRequest()
-        runtime = util_models.RuntimeOptions()
-        kafka_consumer_groups = []
-        try:
-            for kafka_instance in kafka_instances:
-                get_consumer_group_list_request.instance_id = kafka_instance.get("InstanceId")
-                get_consumer_group_list_request.region_id = self.RegionId
-                get_consumer_group_list_request.current_page = 1
-                get_consumer_group_list_request.page_size = 100
-                while True:
-                    resp = self.kafka_client.get_consumer_list_with_options(get_consumer_group_list_request, runtime)
-                    result = TeaCore.to_map(resp.body)
-                    consumer_groups = result.get("ConsumerList", {}).get("ConsumerVO", [])
-                    if not consumer_groups:
-                        break
-                    kafka_consumer_groups.extend(consumer_groups)
-                    get_consumer_group_list_request.current_page += 1
-            return {"result": True, "data": kafka_consumer_groups}
-        except Exception as e:
-            logger.exception("list_kafka_consumer_group error")
-            return {"result": False, "message": repr(e)}
+        return aliyun_queries.list_kafka_consumer_group(self, _query_failure("list_kafka_consumer_group error"), **kwargs)
 
     def get_kafka_topic_subscribe_status(self, instance_id, topic):
         """
         查询kafka topic订阅状态
         """
-        get_topic_subscribe_status_request = alikafka_20190916_models.GetTopicSubscribeStatusRequest()
-        runtime = util_models.RuntimeOptions()
-        get_topic_subscribe_status_request.instance_id = instance_id
-        get_topic_subscribe_status_request.region_id = self.RegionId
-        get_topic_subscribe_status_request.topic = topic
-        try:
-            resp = self.kafka_client.get_topic_subscribe_status_with_options(
-                get_topic_subscribe_status_request, runtime
-            )
-            result = TeaCore.to_map(resp.body)
-            consumer_groups = result.get("TopicSubscribeStatus", {}).get("ConsumerGroups", [])
-
-            return {"result": True, "data": {topic: consumer_groups}}
-        except Exception as e:
-            logger.exception("get_kafka_topic_subscribe_status error")
-            return {"result": False, "message": repr(e)}
+        return aliyun_queries.get_kafka_topic_subscribe_status(
+            self, _query_failure("get_kafka_topic_subscribe_status error"), instance_id, topic
+        )
 
     def list_kafka_topic(self, **kwargs):
         """
         查询kafka topic列表
         """
-        kafka_instances = kwargs.get("kafka_instances", [])
-        if not kafka_instances:
-            kafka_instances = self.list_kafka()
-        if kafka_instances.get("result"):
-            kafka_instances = kafka_instances.get("data", [])
-        if not kafka_instances:
-            return {"result": True, "data": []}
-        kafka_topics = []
-        get_topic_list_request = alikafka_20190916_models.GetTopicListRequest()
-        runtime = util_models.RuntimeOptions()
-        try:
-            for kafka_instance in kafka_instances:
-                get_topic_list_request.instance_id = kafka_instance.get("InstanceId")
-                get_topic_list_request.region_id = self.RegionId
-                get_topic_list_request.current_page = 1
-                get_topic_list_request.page_size = 100
-                while True:
-                    resp = self.kafka_client.get_topic_list_with_options(get_topic_list_request, runtime)
-                    result = TeaCore.to_map(resp.body)
-                    topics = result.get("TopicList", {}).get("TopicVO", [])
-                    total = result.get("Total")
-                    if not topics:
-                        break
-                    kafka_topics.extend(topics)
-                    if total <= get_topic_list_request.current_page * get_topic_list_request.page_size:
-                        break
-                    get_topic_list_request.current_page += 1
-            # 开启多线程查询topic订阅状态
-            pool = ThreadPoolExecutor(max_workers=10)
-            futures = []
-            for kafka_topic in kafka_topics:
-                instance_id = kafka_topic.get("InstanceId")
-                topic = kafka_topic.get("Topic")
-                futures.append(pool.submit(self.get_kafka_topic_subscribe_status, instance_id, topic))
-            topic_group_map = {}
-            for future in as_completed(futures):
-                result = future.result()
-                if result.get("result"):
-                    topic_group_map.update(result.get("data"))
-            for kafka_topic in kafka_topics:
-                topic = kafka_topic.get("Topic")
-                kafka_topic["ConsumerGroups"] = topic_group_map.get(topic, [])
-            return {"result": True, "data": kafka_topics}
-        except Exception as e:
-            logger.exception("list_kafka_topic error")
-            return {"result": False, "message": repr(e)}
+        return aliyun_queries.list_kafka_topic(self, _query_failure("list_kafka_topic error"), **kwargs)
 
     def list_clb(self, **kwargs):
         """
@@ -1717,28 +1476,7 @@ serverless"""
         """
         查询k8s集群列表
         """
-        describe_clusters_request = cs20151215_models.DescribeClustersV1Request()
-        runtime = util_models.RuntimeOptions()
-        describe_clusters_request.region_id = self.RegionId
-        describe_clusters_request.page_number = 1
-        describe_clusters_request.page_size = 100
-        k8s_clusters = []
-        try:
-            while True:
-                resp = self.cs_client.describe_clusters_v1with_options(describe_clusters_request, {}, runtime)
-                result = TeaCore.to_map(resp.body)
-                clusters = result.get("clusters", [])
-                if not clusters:
-                    break
-                k8s_clusters.extend(clusters)
-                total = result.get("page_info").get("total", 0)
-                if total <= describe_clusters_request.page_number * describe_clusters_request.page_size:
-                    break
-                describe_clusters_request.page_number += 1
-            return {"result": True, "data": k8s_clusters}
-        except Exception as e:
-            logger.exception("list_k8s_clusters error")
-            return {"result": False, "message": repr(e)}
+        return aliyun_queries.list_k8s_clusters(self, _query_failure("list_k8s_clusters error"))
 
     def list_eips(self):
         """
@@ -1771,166 +1509,20 @@ serverless"""
         """
         查询mse集群列表
         """
-        list_clusters_request = mse20190531_models.ListClustersRequest()
-        runtime = util_models.RuntimeOptions()
-        list_clusters_request.region_id = self.RegionId
-        list_clusters_request.page_num = 1
-        list_clusters_request.page_size = 100
-        mse_clusters = []
-        try:
-            while True:
-                resp = self.mse_client.list_clusters_with_options(list_clusters_request, runtime)
-                result = TeaCore.to_map(resp.body)
-                clusters = result.get("Data", [])
-                if not clusters:
-                    break
-                mse_clusters.extend(clusters)
-                total = result.get("TotalCount", 0)
-                if total <= list_clusters_request.page_num * list_clusters_request.page_size:
-                    break
-                list_clusters_request.page_num += 1
-            return {"result": True, "data": mse_clusters}
-        except Exception as e:
-            logger.exception("list_mse_clusters error")
-            return {"result": False, "message": repr(e)}
+        return aliyun_queries.list_mse_clusters(self, _query_failure("list_mse_clusters error"))
 
     def list_mse_namespaces(self, **kwargs):
-        mse_clusters = kwargs.get("mse_clusters", [])
-        if not mse_clusters:
-            mse_clusters = self.list_mse_clusters()
-        if mse_clusters.get("result"):
-            mse_clusters = mse_clusters.get("data", [])
-        else:
-            return {"result": False, "message": mse_clusters.get("message")}
-        if not mse_clusters:
-            return {"result": True, "data": []}
-        mse_namespaces = []
-        try:
-            for mse_cluster in mse_clusters:
-                list_mse_namespace_request = mse20190531_models.ListEngineNamespacesRequest()
-                runtime = util_models.RuntimeOptions()
-                list_mse_namespace_request.instance_id = mse_cluster.get("InstanceId")
-
-                resp = self.mse_client.list_engine_namespaces_with_options(list_mse_namespace_request, runtime)
-                result = TeaCore.to_map(resp.body)
-                namespaces = result.get("Data", [])
-                if not namespaces:
-                    break
-                for namespace in namespaces:
-                    namespace["ClusterId"] = mse_cluster.get("InstanceId")
-                mse_namespaces.extend(namespaces)
-
-            return {"result": True, "data": mse_namespaces}
-        except Exception as e:
-            logger.exception("list_mse_namespace error")
-            return {"result": False, "message": repr(e)}
+        return aliyun_queries.list_mse_namespaces(self, _query_failure("list_mse_namespace error"), **kwargs)
 
     def list_mse_service(self, **kwargs):
-        mse_namespaces = kwargs.get("mse_namespaces", [])
-        if not mse_namespaces:
-            mse_namespaces = self.list_mse_namespaces()
-        if mse_namespaces.get("result"):
-            mse_namespaces = mse_namespaces.get("data", [])
-        else:
-            return {"result": False, "message": mse_namespaces.get("message")}
-        if not mse_namespaces:
-            return {"result": True, "data": []}
-        mse_services = []
-        try:
-            for mse_namespace in mse_namespaces:
-                list_mse_service_request = mse20190531_models.ListAnsServicesRequest()
-                runtime = util_models.RuntimeOptions()
-                list_mse_service_request.instance_id = mse_namespace.get("ClusterId", "")
-                list_mse_service_request.namespace_id = mse_namespace.get("Namespace", "")
-                list_mse_service_request.page_num = 1
-                list_mse_service_request.page_size = 100
-                while True:
-                    resp = self.mse_client.list_ans_services_with_options(list_mse_service_request, runtime)
-                    result = TeaCore.to_map(resp.body)
-                    services = result.get("Data", [])
-                    if not services:
-                        break
-                    for service in services:
-                        service["ClusterId"] = mse_namespace.get("ClusterId")
-                        service["Namespace"] = mse_namespace.get("Namespace")
-                    mse_services.extend(services)
-                    total = result.get("TotalCount", 0)
-                    if total <= list_mse_service_request.page_num * list_mse_service_request.page_size:
-                        break
-                    list_mse_service_request.page_num += 1
-            return {"result": True, "data": mse_services}
-        except Exception as e:
-            logger.exception("list_mse_service error")
-            return {"result": False, "message": repr(e)}
+        return aliyun_queries.list_mse_service(self, _query_failure("list_mse_service error"), **kwargs)
 
     def list_mse_inst(self, **kwargs):
-        mse_services = kwargs.get("mse_services", [])
-        if not mse_services:
-            mse_services = self.list_mse_service()
-        if mse_services.get("result"):
-            mse_services = mse_services.get("data", [])
-        else:
-            return {"result": False, "message": mse_services.get("message")}
-        if not mse_services:
-            return {"result": True, "data": []}
-        mse_insts = []
-        try:
-
-            for mse_service in mse_services:
-                list_mse_inst_request = mse20190531_models.ListAnsInstancesRequest()
-                runtime = util_models.RuntimeOptions()
-                list_mse_inst_request.service_name = mse_service.get("Name")
-                list_mse_inst_request.instance_id = mse_service.get("ClusterId")
-                list_mse_inst_request.namespace_id = mse_service.get("Namespace")
-                list_mse_inst_request.page_num = 1
-                list_mse_inst_request.page_size = 100
-                while True:
-                    resp = self.mse_client.list_ans_instances_with_options(list_mse_inst_request, runtime)
-                    result = TeaCore.to_map(resp.body)
-                    insts = result.get("Data", [])
-                    if not insts:
-                        break
-                    for inst in insts:
-                        # 用于标记关联
-                        inst["ServiceNameRel"] = mse_service.get("Name")
-                        inst["ClusterId"] = mse_service.get("ClusterId")
-                        inst["Namespace"] = mse_service.get("Namespace")
-                    mse_insts.extend(insts)
-                    total = result.get("TotalCount", 0)
-                    if total <= list_mse_inst_request.page_num * list_mse_inst_request.page_size:
-                        break
-                    list_mse_inst_request.page_num += 1
-            return {"result": True, "data": mse_insts}
-        except Exception as e:
-            logger.exception("list_mse_inst error")
-            return {"result": False, "message": repr(e)}
+        return aliyun_queries.list_mse_inst(self, _query_failure("list_mse_inst error"), **kwargs)
 
     def list_albs(self, **kwargs):
         """查询alb实例列表"""
-        list_load_balancers_request = alb_20200616_models.ListLoadBalancersRequest()
-        runtime = util_models.RuntimeOptions()
-        list_load_balancers_request.region_id = self.RegionId
-        list_load_balancers_request.page_number = 1
-        list_load_balancers_request.page_size = 100
-        alb_instances = []
-        try:
-            while True:
-                resp = self.alb_client.list_load_balancers_with_options(list_load_balancers_request, runtime)
-                result = TeaCore.to_map(resp.body)
-                instances = result.get("LoadBalancers", {})
-                if not instances:
-                    break
-                for i in instances:
-                    i.update(region_id=self.RegionId)
-                alb_instances.extend(instances)
-                total = result.get("TotalCount", 0)
-                if total <= list_load_balancers_request.page_number * list_load_balancers_request.page_size:
-                    break
-                list_load_balancers_request.page_number += 1
-            return {"result": True, "data": alb_instances}
-        except Exception as e:
-            logger.exception("list_alb error")
-            return {"result": False, "message": repr(e)}
+        return aliyun_queries.list_albs(self, _query_failure("list_alb error"), **kwargs)
 
     def list_nas(self, **kwargs):
         """查询查询文件系统信息"""
@@ -2986,15 +2578,7 @@ serverless"""
                             ]
                         }
         """
-        request = ListTagResourcesRequest.ListTagResourcesRequest()
-        list_optional_params = ["Tags", "ResourceIds", "ResourceIds", "TagFilters"]
-        try:
-            request.set_ResourceType(kwargs["ResourceType"])
-            request = set_optional_params(request, list_optional_params, kwargs)
-        except Exception as e:
-            logger.exception("list_tag_resource")
-            return {"result": False, "message": str(e)}
-        return self._handle_list_request("tag", request)
+        return aliyun_queries.list_resource_tags(self, _query_failure("list_tag_resource"), **kwargs)
 
     def untie_tag_resources(self, **kwargs):
         """
@@ -3108,36 +2692,7 @@ serverless"""
 
     @classmethod
     def _set_snapshot_info_params(cls, **kwargs):
-        """
-        设置快照信息参数
-        :param kwargs:
-        :return:
-        """
-        if kwargs.get("request"):
-            request = kwargs["request"]
-        else:
-            request = DescribeInstancesRequest.DescribeInstancesRequest()
-        list_optional_params = [
-            "InstanceId",
-            "DiskId",
-            "SnapshotLinkId",
-            "SnapshotIds",
-            "Status",
-            "Usage",
-            "SourceDiskType",
-            "ResourceGroupId",
-            "KMSKeyId",
-            "Filter.1.Key",
-            "Filter.2.Key",
-            "Filter.1.Value",
-            "Filter.2.Value",
-            "Tags",
-            "Encrypted",
-            "DryRun",
-        ]  # 可选参数列表
-        request = set_optional_params(request, list_optional_params, kwargs)
-        request.set_accept_format("json")
-        return request
+        return aliyun_request_params.set_snapshot_info_params(**kwargs)
 
     def list_snapshots(self, ids=None, **kwargs):
         """
@@ -3354,51 +2909,7 @@ serverless"""
         :param kwargs:
         :return:
         """
-        try:
-            if ids:
-                kwargs["LoadBalancerId"] = ids[0]
-            list_optional_params = [
-                "ServerId",
-                "AddressIPVersion",
-                "LoadBalancerStatus",
-                "LoadBalancerId",
-                "LoadBalancerName",
-                "ServerIntranetAddress",
-                "AddressType",
-                "InternetChargeType",
-                "VpcId",
-                "VSwitchId",
-                "NetworkType",
-                "Address",
-                "MasterZoneId",
-                "SlaveZoneId",
-                "Tags",
-                "PayType",
-                "ResourceGroupId",
-                "PageNumber",
-                "PageSize",
-            ]
-            action_name = "DescribeLoadBalancers"
-            request = self._set_common_request_params(action_name, list_optional_params, **kwargs)
-            result = self._handle_list_request_with_page_c("load_balancer", request)
-            for index, items in enumerate(result["data"]):
-                if items.get("resource_id"):
-                    ret = self.get_load_balancer_detail(LoadBalancerId=items.get("resource_id"))
-                    if not ret.get("result"):
-                        continue
-                    result["data"][index]["backend_servers"] = (
-                        ret["data"]["BackendServers"].get("BackendServer")
-                        if isinstance(ret["data"].get("BackendServers"), dict)
-                        else []
-                    )
-                    if isinstance(ret["data"].get("ListenerPortsAndProtocal"), dict):
-                        result["data"][index]["port"] = ret["data"]["ListenerPortsAndProtocal"].get(
-                            "ListenerPortAndProtocal", []
-                        )
-            return result
-        except Exception as e:
-            logger.exception("list_load_balancer failed")
-            return {"result": False, "message": str(e)}
+        return aliyun_queries.list_load_balancers(self, _query_failure("list_load_balancer failed"), ids, **kwargs)
 
     def get_load_balancer_detail(self, **kwargs):
         """
@@ -3426,18 +2937,7 @@ serverless"""
         :param kwargs:
         :return:
         """
-        try:
-            if ids:
-                kwargs["ServerCertificateId"] = ids[0]
-            request = DescribeServerCertificatesRequest.DescribeServerCertificatesRequest()
-            list_optional_params = ["ServerCertificateId", "ResourceGroupId"]
-            request = set_optional_params(request, list_optional_params, kwargs)
-            ali_result = self._get_result(request, True)
-            data = self._format_resource_result("server_certificate", ali_result)
-            return {"result": True, "data": data}
-        except Exception as e:
-            logger.exception("list_server_certificates failed")
-            return {"result": False, "message": str(e)}
+        return aliyun_queries.list_server_certificates(self, _query_failure("list_server_certificates failed"), ids, **kwargs)
 
     def create_vserver_group(self, **kwargs):
         """
@@ -3508,27 +3008,7 @@ serverless"""
         :param kwargs:
         :return:
         """
-        try:
-            if not load_balancer_id:
-                return {"result": False, "message": "need param LoadBalancerId"}
-            kwargs["LoadBalancerId"] = load_balancer_id
-            kwargs["IncludeRule"] = True
-            kwargs["IncludeListener"] = True
-            list_optional_params = ["LoadBalancerId", "IncludeRule", "IncludeListener"]
-            action_name = "DescribeVServerGroups"
-            request = self._set_common_request_params(action_name, list_optional_params, **kwargs)
-            ali_res = self._get_result_c(request, True)
-            data = self._format_resource_result("vserver_groups", ali_res)
-            for index, item in enumerate(data):
-                if item.get("resource_id"):
-                    ret = self.get_vserver_group(VServerGroupId=item["resource_id"])
-                    if ret["result"]:
-                        item["backend_servers"] = ret["data"]["BackendServers"]["BackendServer"]
-                        item["load_balancer"] = ret["data"].get("LoadBalancerId", "")
-            return {"result": True, "data": data}
-        except Exception as e:
-            logger.exception("list_vserver_groups failed")
-            return {"result": False, "message": str(e)}
+        return aliyun_queries.list_vserver_groups(self, _query_failure("list_vserver_groups failed"), load_balancer_id, **kwargs)
 
     def get_vserver_group(self, **kwargs):
         """
@@ -4439,29 +3919,7 @@ serverless"""
 
     @classmethod
     def _set_template_info_params(cls, **kwargs):
-        """
-        设置镜像信息参数
-        :param kwargs:
-        :return:
-        """
-        request = kwargs.get("request", "")
-        request = request or DescribeImagesRequest.DescribeImagesRequest()
-        list_optional_params = [
-            "Status",
-            "Status",
-            "ImageName",
-            "ImageOwnerAlias",
-            "Usage",
-            "Tag.1.Key",
-            "Tag.1.Value",
-            "Tag.2.Key",
-            "Tag.2.Value",
-            "PageNumber",
-            "PageSize",
-        ]
-        request = set_optional_params(request, list_optional_params, kwargs)
-        request.set_accept_format("json")
-        return request
+        return aliyun_request_params.set_template_info_params(**kwargs)
 
     def create_image(self, **kwargs):
         """
@@ -4537,35 +3995,7 @@ serverless"""
     #  -----------------块存储-------------------------------
     @classmethod
     def _set_datastore_info_params(cls, request, **kwargs):
-        """
-        设置云盘信息参数
-        :param kwargs:
-        :return:
-        """
-        list_optional_params = [
-            "Encrypted",
-            "ZoneId",
-            "DiskIds",
-            "InstanceId",
-            "DiskType",
-            "Category",
-            "Status",
-            "SnapshotId",
-            "DiskName",
-            "Portable",
-            "DeleteWithInstance",
-            "DeleteAutoSnapshot",
-            "EnableAutoSnapshot",
-            "DiskChargeType",
-            "Tag.1.Key",
-            "Tag.1.Value",
-            "Tag.2.Key",
-            "Tag.2.Value",
-            "PageNumber",
-            "PageSize",
-        ]
-        request = set_optional_params(request, list_optional_params, kwargs)
-        return request
+        return aliyun_request_params.set_datastore_info_params(request, **kwargs)
 
     def list_disks(self, ids=None, **kwargs):
         """
@@ -4582,23 +4012,7 @@ serverless"""
 
     @classmethod
     def _set_create_disk_params(cls, **kwargs):
-        """设置阿里云磁盘创建参数
-        下边二选一
-            ZoneId：可用区id 付费类型是按需付费  (required)  现在只做按量付费即必有zone_id
-            InstanceId (str): 关联实例id 和zoneId有且仅有1个，付费类型只能是包年包月 (required)
-        DiskName: 名称 (optional)
-        Size: 容量  (optional)
-        DiskCategory: 数据盘种类 (optional)
-        Description: 数据盘描述  (optional)
-
-        """
-        request = CreateDiskRequest.CreateDiskRequest()
-        request.set_ZoneId(kwargs["ZoneId"])
-        # request.set_InstanceId(kwargs["InstanceId"])
-        list_optional_params = ["DiskCategory", "Size", "DiskName", "Encrypted", "Description"]
-        request = set_optional_params(request, list_optional_params, kwargs)
-        request.set_accept_format("json")
-        return request
+        return aliyun_request_params.set_create_disk_params(**kwargs)
 
     def create_disk(self, **kwargs):
         """
@@ -4903,42 +4317,11 @@ serverless"""
         :param kwargs:
         :return:
         """
-
-        try:
-            bucket = oss2.Bucket(self.auth, "http://oss-" + location + ".aliyuncs.com", kwargs["BucketName"])
-            file_path = kwargs.get("file_path", "")
-            object_list = bucket.list_objects(prefix=file_path, delimiter="/")
-            ali_result = [item.key for item in object_list.object_list]
-            ali_result.extend(object_list.prefix_list)
-            return {"result": True, "data": ali_result}
-        except Exception as e:
-            logger.exception("list_object fail")
-            return {"result": False, "message": str(e)}
+        return aliyun_queries.list_object(self, _query_failure("list_object fail"), location, **kwargs)
 
     def list_bucket_file(self, bucket_name, location):
         """获取存储桶下的所有object"""
-        format_func = get_format_method(self.cloud_type, "bucket_file")
-        try:
-            bucket = oss2.Bucket(self.auth, "http://oss-" + location + ".aliyuncs.com", bucket_name)
-            file_path = ""
-            object_lists = bucket.list_objects(prefix=file_path).object_list
-            for item in object_lists:
-                if item.key.endswith("/"):
-                    item.type = "DIR"
-                    item.parent = "/".join(item.key.split("/")[:-2]) if "/" in item.key.strip("/") else ""
-                    item.name = item.key.split("/")[-2]
-                else:
-                    item.type = "FILE"
-                    item.parent = "/".join(item.key.split("/")[:-1]) if "/" in item.key else ""
-                    item.name = item.key.split("/")[-1]
-            top_dir_list = [item for item in object_lists if item.parent == "" and item.type == "DIR"]
-            for top_dir in top_dir_list:
-                set_dir_size(top_dir, object_lists)
-            ali_result = [format_func(item, bucket=bucket_name, location=location) for item in object_lists]
-            return {"result": True, "data": ali_result}
-        except Exception as e:
-            logger.exception("list_object fail")
-            return {"result": False, "message": str(e)}
+        return aliyun_queries.list_bucket_file(self, _query_failure("list_object fail"), bucket_name, location)
 
     #  ---------------------文件系统---------------------------
     def create_file_system(self, **kwargs):
@@ -5087,16 +4470,7 @@ serverless"""
 
     @classmethod
     def _set_vpc_info_params(cls, **kwargs):
-        """
-        设置专有网路信息参数
-        :param kwargs:
-        :return:
-        """
-        request = kwargs.pop("request", "") or DescribeVpcsRequest.DescribeVpcsRequest()
-        list_optional_params = ["VpcId", "VpcName", "IsDefault", "PageNumber", "PageSize"]
-        request = set_optional_params(request, list_optional_params, kwargs)
-        request.set_accept_format("json")
-        return request
+        return aliyun_request_params.set_vpc_info_params(**kwargs)
 
     #  -------------------VSwitch（交换机）------------------------------
 
@@ -5174,16 +4548,7 @@ serverless"""
 
     @classmethod
     def _set_switch_info_params(cls, **kwargs):
-        """
-        设置交换机信息参数
-        :param kwargs:
-        :return:
-        """
-        request = kwargs.pop("request", "") or DescribeVSwitchesRequest.DescribeVSwitchesRequest()
-        list_optional_params = ["VpcId", "VSwitchId", "ZoneId", "PageNumber", "PageSize"]
-        request = set_optional_params(request, list_optional_params, kwargs)
-        request.set_accept_format("json")
-        return request
+        return aliyun_request_params.set_switch_info_params(**kwargs)
 
     # -------------------RouteTable(路由表)------------------------------
     def list_route_tables(self, ids=None, **kwargs):
@@ -5202,26 +4567,7 @@ serverless"""
 
     @classmethod
     def _set_route_table(cls, **kwargs):
-        """
-        设置路由表参数
-        :return:
-        """
-        request = kwargs.get("request", "")
-        request = request or DescribeRouteTableListRequest.DescribeRouteTableListRequest()
-        list_optional_params = [
-            "RouterType",
-            "RouterId",
-            "VpcId",
-            "RouteTableId",
-            "RouteTableName",
-            "PageNumber",
-            "PageSize",
-            "ResourceGroupId",
-            "RegionId",
-        ]
-        request = set_optional_params(request, list_optional_params, kwargs)
-        request.set_accept_format("json")
-        return request
+        return aliyun_request_params.set_route_table(**kwargs)
 
     def disassociate_route_table(self, **kwargs):
         """
@@ -5393,27 +4739,7 @@ serverless"""
             NextToken  String	否	下一个查询开始Token。
         :return:
         """
-        try:
-            if "RouteTableId" not in kwargs:
-                return {"result": False, "message": "need param RouteTableId"}
-            list_optional_params = [
-                "RouteTableId",
-                "RouteEntryId",
-                "DestinationCidrBlock",
-                "RouteEntryName",
-                "IpVersion",
-                "RouteEntryType",
-                "NextHopId",
-                "NextHopType",
-                "MaxResult",
-                "NextToken",
-            ]
-            request = DescribeRouteEntryListRequest.DescribeRouteEntryListRequest()
-            kwargs["list_optional_params"] = list_optional_params
-            return self._handle_list_request_with_next_token("route_entry", request, **kwargs)
-        except Exception as e:
-            logger.exception("describe_route_entry_list")
-            return {"result": False, "data": [], "message": str(e)}
+        return aliyun_queries.list_route_entry(self, _query_failure("describe_route_entry_list"), **kwargs)
 
     #  ------------------弹性公网ip--------------------------------
 
@@ -5617,27 +4943,7 @@ serverless"""
     #  ------------------安全组--------------------------
     @classmethod
     def _set_security_groups_info_params(cls, request, **kwargs):
-        """
-        设置安全组信息参数
-        :param kwargs:
-        :return:
-        """
-        list_optional_params = [
-            "VpcId",
-            "Tag.1.Key",
-            "Tag.1.Value",
-            "Tag.2.Key",
-            "Tag.2.Value",
-            "PageNumber",
-            "PageSize",
-            "SecurityGroupIds",
-            "SecurityGroupName",
-            "NetworkType",
-            "SecurityGroupId",
-            "ResourceGroupId",
-        ]
-        request = set_optional_params(request, list_optional_params, kwargs)
-        return request
+        return aliyun_request_params.set_security_groups_info_params(request, **kwargs)
 
     def list_security_groups(self, ids=None, **kwargs):
         """
@@ -6739,25 +6045,6 @@ serverless"""
 
 
 # ************************Common***********************************************
-
-
-def set_optional_params(request, list_param, kwargs):
-    """
-    设置request的非必选请求参数
-    :param request: 云接口对应请求实例
-    :param list_param: 需设置的请求参数
-    :param kwargs: 传入参数
-    :return:
-    """
-    for _, v in enumerate(list_param):
-        if v in kwargs:
-            if isinstance(kwargs[v], int):
-                getattr(request, "set_" + v)(int(kwargs[v]))
-            elif isinstance(kwargs[v], int):
-                getattr(request, "set_" + v)(int(kwargs[v]))
-            else:
-                getattr(request, "set_" + v)(kwargs[v])
-    return request
 
 
 def set_required_params(request, list_param, kwargs):
