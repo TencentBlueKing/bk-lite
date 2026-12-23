@@ -1,3 +1,4 @@
+import { getPluginConfig } from '../catalog';
 import { IntegrationLogInstance } from '@/app/log/types/integration';
 import { TableDataItem } from '@/app/log/types';
 import { useDockerVectorFormItems } from '../../common/dockerVectorFormItems';
@@ -9,11 +10,7 @@ import { getAutoParams, getManualConfig } from '../config';
 
 export const useVectorConfig = () => {
   const commonFormItems = useDockerVectorFormItems();
-  const pluginConfig = {
-    collector: 'Vector',
-    collect_type: 'docker',
-    icon: 'mm-docker_Docker'
-  };
+  const pluginConfig = getPluginConfig('docker');
 
   return {
     getConfig: (extra: {

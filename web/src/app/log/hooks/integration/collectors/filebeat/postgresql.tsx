@@ -2,7 +2,6 @@ import { createFlatFilebeatConfig } from './flatFilebeatConfig';
 
 export const usePostgresqlFilebeatConfig = createFlatFilebeatConfig({
   collectType: 'postgresql',
-  icon: 'mm-postgresql_Postgresql',
   sections: [
     {
       form: 'log',

@@ -1,3 +1,4 @@
+import { getPluginConfig } from '../catalog';
 import React from 'react';
 import { IntegrationLogInstance } from '@/app/log/types/integration';
 import { TableDataItem } from '@/app/log/types';
@@ -13,11 +14,7 @@ const getContent = (formData: TableDataItem): Record<string, unknown> => ({
 
 export const usePacketbeatConfig = () => {
   const commonFormItems = useHttpPacketbeatFormItems();
-  const pluginConfig = {
-    collector: 'Packetbeat',
-    collect_type: 'http',
-    icon: 'll-flows_网络流量'
-  };
+  const pluginConfig = getPluginConfig('http');
 
   return {
     getConfig: (extra: {

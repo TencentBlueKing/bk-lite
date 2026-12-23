@@ -2,7 +2,6 @@ import { createFlatFilebeatConfig } from './flatFilebeatConfig';
 
 export const useFilebeatConfig = createFlatFilebeatConfig({
   collectType: 'apache',
-  icon: 'mm-apache_Apache',
   sections: [
     {
       form: 'access_log',

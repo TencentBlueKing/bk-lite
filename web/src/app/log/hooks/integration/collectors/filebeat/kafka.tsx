@@ -2,7 +2,6 @@ import { createFlatFilebeatConfig } from './flatFilebeatConfig';
 
 export const useKafkaFilebeatConfig = createFlatFilebeatConfig({
   collectType: 'kafka',
-  icon: 'mm-kafka_Kafka',
   sections: [
     {
       form: 'log',

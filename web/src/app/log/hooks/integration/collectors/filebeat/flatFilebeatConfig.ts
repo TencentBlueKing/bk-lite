@@ -1,3 +1,4 @@
+import { getPluginConfig, type LogCollectType } from '../catalog';
 import { cloneDeep } from 'lodash';
 import type { TableDataItem } from '@/app/log/types';
 import type { IntegrationLogInstance } from '@/app/log/types/integration';
@@ -5,16 +6,15 @@ import { useTranslation } from '@/utils/i18n';
 import { filebeatFormSections, type FilebeatSection, type FormOptions } from './filebeatFormSections';
 
 interface Definition {
-  collectType: string;
-  icon: string;
+  collectType: LogCollectType;
   sections: readonly FilebeatSection[];
   editFormItems?: boolean;
   normalizePassword?: (value: unknown) => string;
 }
 
 export function createFlatFilebeatConfig(definition: Definition) {
-  const { collectType, icon, sections, editFormItems, normalizePassword } = definition;
-  const pluginConfig = { collector: 'Filebeat', collect_type: collectType, icon };
+  const { collectType, sections, editFormItems, normalizePassword } = definition;
+  const pluginConfig = getPluginConfig(collectType);
 
   const flatten = (form: TableDataItem, normalize: boolean) => {
     const content: Record<string, unknown> = {};

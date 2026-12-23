@@ -12,7 +12,7 @@ import { Input, Spin } from 'antd';
 import { useBuildInDashBoards } from '../../hooks/analysis';
 import useApiClient from '@/utils/request';
 import useLogApi from '@/app/log/api/integration';
-import { useCollectTypeInfo } from '@/app/log/hooks/integration/common/getCollectTypeConfig';
+import { getCollectorIcon } from '@/app/log/hooks/integration/collectors/catalog';
 import ResizableSidebar from '@/components/resizable-sidebar';
 import { TreeItem } from '@/app/log/types';
 import { ObjectItem } from '@/app/log/types/event';
@@ -43,7 +43,6 @@ const Analysis: React.FC = () => {
   const menuItems = useBuildInDashBoards();
   const { isLoading } = useApiClient();
   const { getCollectTypes, getDisplayCategoryEnum } = useLogApi();
-  const { getIcon } = useCollectTypeInfo();
   const dashboardRef = useRef<DashboardRef>(null);
   const [dashboardId, setDashboardId] = useState<string>('');
   const [dashboardCollectTypeIdMap, setDashboardCollectTypeIdMap] = useState<
@@ -105,7 +104,7 @@ const Analysis: React.FC = () => {
           flat.push({
             key: String(dashboard.id),
             title: nodeLabel,
-            icon: getIcon(item.name, item.collector)
+            icon: getCollectorIcon(item.name, item.collector)
           });
           if (!acc[category]) {
             acc[category] = {
@@ -147,7 +146,7 @@ const Analysis: React.FC = () => {
         .filter((cat) => groupedData[cat.id])
         .map((cat) => groupedData[cat.id]);
     },
-    [dashboardMap, getIcon]
+    [dashboardMap]
   );
 
   useEffect(() => {

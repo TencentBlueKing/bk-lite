@@ -1,3 +1,4 @@
+import { getPluginConfig } from '../catalog';
 import React from 'react';
 import { IntegrationLogInstance } from '@/app/log/types/integration';
 import { TableDataItem } from '@/app/log/types';
@@ -17,11 +18,7 @@ const getContent = (row: TableDataItem): Record<string, unknown> => {
 
 export const useAuditbeatConfig = () => {
   const commonFormItems = useFileIntegrityAuditbeatFormItems();
-  const pluginConfig = {
-    collector: 'Auditbeat',
-    collect_type: 'file_integrity',
-    icon: 'll-fileIntegrity_文件完整性监控'
-  };
+  const pluginConfig = getPluginConfig('file_integrity');
 
   return {
     getConfig: (extra: {

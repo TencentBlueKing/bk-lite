@@ -1,3 +1,4 @@
+import { getPluginConfig } from '../catalog';
 import React from 'react';
 import { IntegrationLogInstance } from '@/app/log/types/integration';
 import { TableDataItem } from '@/app/log/types';
@@ -45,11 +46,7 @@ const getContent = (row: TableDataItem) => {
 
 export const usePacketbeatConfig = () => {
   const commonFormItems = useFlowsPacketbeatFormItems();
-  const pluginConfig = {
-    collector: 'Packetbeat',
-    collect_type: 'flows',
-    icon: 'll-flows_网络流量'
-  };
+  const pluginConfig = getPluginConfig('flows');
 
   return {
     getConfig: (extra: {

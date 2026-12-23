@@ -1,86 +1,70 @@
 import { useMemo } from 'react';
-import { TableDataItem } from '@/app/log/types';
-import { useFileConfig } from './collectTypes/file';
-import { useDockerConfig } from './collectTypes/docker';
-import { useApacheConfig } from './collectTypes/apache';
-import { useNginxConfig } from './collectTypes/nginx';
-import { useMysqlConfig } from './collectTypes/mysql';
-import { usePostgresqlConfig } from './collectTypes/postgresql';
-import { useRedisConfig } from './collectTypes/redis';
-import { useMongodbConfig } from './collectTypes/mongodb';
-import { useKafkaConfig } from './collectTypes/kafka';
-import { useKafkaSubscribeConfig } from './collectTypes/kafkaSubscribe';
-import { useRabbitmqConfig } from './collectTypes/rabbitmq';
-import { useElasticsearchConfig } from './collectTypes/elasticsearch';
-import { useWinlogbeatConfig } from './collectTypes/winlogbeat';
-import { useHttpConfig } from './collectTypes/http';
-import { useFileIntegrityConfig } from './collectTypes/fileIntegrity';
-import { useFlowsConfig } from './collectTypes/flows';
+import type { TableDataItem } from '@/app/log/types';
+import { getPluginConfig, type LogCollectType } from './collectors/catalog';
+import { useVectorConfig as useFileConfig } from './collectors/vector/file';
+import { useVectorConfig as useDockerConfig } from './collectors/vector/docker';
+import { useFilebeatConfig as useApacheConfig } from './collectors/filebeat/apache';
+import { useNginxFilebeatConfig as useNginxConfig } from './collectors/filebeat/nginx';
+import { useMysqlFilebeatConfig as useMysqlConfig } from './collectors/filebeat/mysql';
+import { usePostgresqlFilebeatConfig as usePostgresqlConfig } from './collectors/filebeat/postgresql';
+import { useRedisFilebeatConfig as useRedisConfig } from './collectors/filebeat/redis';
+import { useMongodbFilebeatConfig as useMongodbConfig } from './collectors/filebeat/mongodb';
+import { useKafkaFilebeatConfig as useKafkaConfig } from './collectors/filebeat/kafka';
+import { useVectorConfig as useKafkaSubscribeConfig } from './collectors/vector/kafkaSubscribe';
+import { useRabbitmqFilebeatConfig as useRabbitmqConfig } from './collectors/filebeat/rabbitmq';
+import { useElasticsearchFilebeatConfig as useElasticsearchConfig } from './collectors/filebeat/elasticsearch';
+import { useWinlogbeatConfig } from './collectors/winlogbeat/winlogbeat';
+import { usePacketbeatConfig as useHttpConfig } from './collectors/packetbeat/http';
+import { useAuditbeatConfig as useFileIntegrityConfig } from './collectors/auditbeat/fileIntegrity';
+import { usePacketbeatConfig as useFlowsConfig } from './collectors/packetbeat/flows';
+
+interface ConfigRequest {
+  mode: 'manual' | 'auto' | 'edit';
+  type: string;
+  collector: string;
+  dataSource?: TableDataItem[];
+  onTableDataChange?: (data: TableDataItem[]) => void;
+}
+
+interface CollectorPlugin {
+  getConfig: (data: ConfigRequest) => TableDataItem;
+}
 
 export const useCollectTypeConfig = () => {
-  const fileConfig = useFileConfig();
-  const dockerConfig = useDockerConfig();
-  const apacheConfig = useApacheConfig();
-  const nginxConfig = useNginxConfig();
-  const mysqlConfig = useMysqlConfig();
-  const postgresqlConfig = usePostgresqlConfig();
-  const redisConfig = useRedisConfig();
-  const mongodbConfig = useMongodbConfig();
-  const kafkaConfig = useKafkaConfig();
-  const kafkaSubscribeConfig = useKafkaSubscribeConfig();
-  const rabbitmqConfig = useRabbitmqConfig();
-  const elasticsearchConfig = useElasticsearchConfig();
-  const winlogbeatConfig = useWinlogbeatConfig();
-  const httpConfig = useHttpConfig();
-  const fileIntegrityConfig = useFileIntegrityConfig();
-  const flowsConfig = useFlowsConfig();
+  const plugins: Record<LogCollectType, CollectorPlugin> = {
+    file: useFileConfig(),
+    docker: useDockerConfig(),
+    apache: useApacheConfig(),
+    nginx: useNginxConfig(),
+    mysql: useMysqlConfig(),
+    postgresql: usePostgresqlConfig(),
+    redis: useRedisConfig(),
+    mongodb: useMongodbConfig(),
+    kafka: useKafkaConfig(),
+    kafka_subscribe: useKafkaSubscribeConfig(),
+    rabbitmq: useRabbitmqConfig(),
+    elasticsearch: useElasticsearchConfig(),
+    winlogbeat: useWinlogbeatConfig(),
+    http: useHttpConfig(),
+    file_integrity: useFileIntegrityConfig(),
+    flows: useFlowsConfig()
+  };
 
-  const configs: any = useMemo(
-    () => ({
-      file: fileConfig,
-      docker: dockerConfig,
-      apache: apacheConfig,
-      nginx: nginxConfig,
-      mysql: mysqlConfig,
-      postgresql: postgresqlConfig,
-      redis: redisConfig,
-      mongodb: mongodbConfig,
-      kafka: kafkaConfig,
-      kafka_subscribe: kafkaSubscribeConfig,
-      rabbitmq: rabbitmqConfig,
-      elasticsearch: elasticsearchConfig,
-      winlogbeat: winlogbeatConfig,
-      http: httpConfig,
-      file_integrity: fileIntegrityConfig,
-      flows: flowsConfig
-    }),
-    []
-  );
+  const configs = useMemo(() => Object.fromEntries(
+    (Object.keys(plugins) as LogCollectType[]).map((type) => {
+      const { collector } = getPluginConfig(type);
+      return [type, { type, plugins: { [collector]: plugins[type] } }];
+    })
+  ), []);
 
-  // 获取指定插件的手动/自动/编辑配置模式
-  const getCollectTypeConfig = (data: {
-    mode: 'manual' | 'auto' | 'edit';
-    type: string;
-    collector: string;
-    dataSource?: TableDataItem[];
-    onTableDataChange?: (data: TableDataItem[]) => void;
-  }) => {
-    const collectTypeCfg =
-      configs[data.type]?.plugins?.[data.collector]?.getConfig(data);
-    const config = {
-      collector: '',
-      icon: ''
-    };
-    let defaultCollectTypeCfg: any = {
-      getParams: () => ({
-        instance_id: '',
-        instance_name: ''
-      }),
-      getFormItems: () => null,
-      configText: ''
-    };
+  const getCollectTypeConfig = (data: ConfigRequest): TableDataItem => {
+    const config = configs[data.type]?.plugins?.[data.collector]?.getConfig(data);
+    if (config) return config;
+
+    const empty = { collector: '', icon: '' };
     if (data.mode === 'auto') {
-      defaultCollectTypeCfg = {
+      return {
+        ...empty,
         formItems: null,
         initTableItems: {},
         defaultForm: {},
@@ -88,16 +72,13 @@ export const useCollectTypeConfig = () => {
         getParams: () => ({})
       };
     }
-    return (
-      collectTypeCfg || {
-        ...config,
-        ...defaultCollectTypeCfg
-      }
-    );
+    return {
+      ...empty,
+      getParams: () => ({ instance_id: '', instance_name: '' }),
+      getFormItems: () => null,
+      configText: ''
+    };
   };
 
-  return {
-    configs,
-    getCollectTypeConfig
-  };
+  return { configs, getCollectTypeConfig };
 };

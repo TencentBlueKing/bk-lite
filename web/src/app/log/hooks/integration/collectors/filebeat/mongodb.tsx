@@ -2,7 +2,6 @@ import { createFlatFilebeatConfig } from './flatFilebeatConfig';
 
 export const useMongodbFilebeatConfig = createFlatFilebeatConfig({
   collectType: 'mongodb',
-  icon: 'mm-mongodb_Mongodb',
   sections: [
     {
       form: 'log',

@@ -2,7 +2,6 @@ import { createFlatFilebeatConfig } from './flatFilebeatConfig';
 
 export const useMysqlFilebeatConfig = createFlatFilebeatConfig({
   collectType: 'mysql',
-  icon: 'mm-mysql_Mysql',
   sections: [
     {
       form: 'error_log',

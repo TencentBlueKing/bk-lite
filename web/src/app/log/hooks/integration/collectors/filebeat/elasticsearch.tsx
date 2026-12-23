@@ -2,7 +2,6 @@ import { createFlatFilebeatConfig } from './flatFilebeatConfig';
 
 export const useElasticsearchFilebeatConfig = createFlatFilebeatConfig({
   collectType: 'elasticsearch',
-  icon: 'mm-elasticsearch_Elasticsearch',
   sections: [
     {
       form: 'server',

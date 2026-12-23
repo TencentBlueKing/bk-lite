@@ -1,3 +1,4 @@
+import { getPluginConfig } from '../catalog';
 import React from 'react';
 import { IntegrationLogInstance } from '@/app/log/types/integration';
 import { TableDataItem } from '@/app/log/types';
@@ -10,11 +11,7 @@ import { getAutoParams, getManualConfig } from '../config';
 
 export const useVectorConfig = () => {
   const commonFormItems = useFileVectorFormItems();
-  const pluginConfig = {
-    collector: 'Vector',
-    collect_type: 'file',
-    icon: 'll-file_文件采集'
-  };
+  const pluginConfig = getPluginConfig('file');
 
   return {
     getConfig: (extra: {

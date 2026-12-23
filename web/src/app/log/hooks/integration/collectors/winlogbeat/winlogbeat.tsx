@@ -1,3 +1,4 @@
+import { getPluginConfig } from '../catalog';
 import { IntegrationLogInstance } from '@/app/log/types/integration';
 import { TableDataItem } from '@/app/log/types';
 import { useWinlogbeatFormItems } from '../../common/winlogbeatFormItems';
@@ -25,9 +26,7 @@ const getContent = (row: TableDataItem) => ({
 export const useWinlogbeatConfig = () => {
   const commonFormItems = useWinlogbeatFormItems();
   const pluginConfig = {
-    collector: 'Winlogbeat',
-    collect_type: 'winlogbeat',
-    icon: 'll-winlogbeat_Windows事件日志',
+    ...getPluginConfig('winlogbeat'),
     nodeOperatingSystem: 'windows' as const
   };
 

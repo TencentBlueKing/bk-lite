@@ -10,7 +10,7 @@ import useIntegrationApi from '@/app/log/api/integration';
 import { PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 
-import { useCollectTypeInfo } from '@/app/log/hooks/integration/common/getCollectTypeConfig';
+import { getCollectorIcon } from '@/app/log/hooks/integration/collectors/catalog';
 import { useScreenAwareRouter } from '@/console-layout';
 import { CollectTypeItem } from '@/app/log/types/integration';
 import { TableDataItem, TreeItem } from '@/app/log/types';
@@ -23,7 +23,6 @@ const Integration = () => {
   const { getCollectTypes, getDisplayCategoryEnum } = useIntegrationApi();
   const { t } = useTranslation();
   const router = useScreenAwareRouter();
-  const { getIcon } = useCollectTypeInfo();
   const [pageLoading, setPageLoading] = useState<boolean>(false);
   const [searchText, setSearchText] = useState<string>('');
   const [collectTypeList, setCollectTypeList] = useState<CollectTypeItem[]>([]);
@@ -142,7 +141,7 @@ const Integration = () => {
 
   const linkToDetial = (app: CollectTypeItem) => {
     const row: TableDataItem = {
-      icon: app.icon || getIcon(app.name, app.collector),
+      icon: app.icon || getCollectorIcon(app.name, app.collector),
       name: app.name,
       collector: app.collector,
       id: app.id,
@@ -191,7 +190,7 @@ const Integration = () => {
                   description={app.display_description || app.description}
                   icon={
                     <img
-                      src={`/assets/icons/${app.icon || getIcon(app.name, app.collector)}.svg`}
+                      src={`/assets/icons/${app.icon || getCollectorIcon(app.name, app.collector)}.svg`}
                       alt=""
                       className="h-8 w-8 object-contain"
                       onError={(e) => {

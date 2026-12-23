@@ -1,3 +1,4 @@
+import { getPluginConfig } from '../catalog';
 import React from 'react';
 import { IntegrationLogInstance } from '@/app/log/types/integration';
 import { TableDataItem } from '@/app/log/types';
@@ -11,11 +12,7 @@ import { getAutoParams, getManualConfig } from '../config';
 
 export const useVectorConfig = () => {
   const commonFormItems = useKafkaSubscribeVectorFormItems();
-  const pluginConfig = {
-    collector: 'Vector',
-    collect_type: 'kafka_subscribe',
-    icon: 'mm-kafka_Kafka'
-  };
+  const pluginConfig = getPluginConfig('kafka_subscribe');
 
   return {
     getConfig: (extra: {

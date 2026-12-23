@@ -2,7 +2,6 @@ import { createFlatFilebeatConfig } from './flatFilebeatConfig';
 
 export const useNginxFilebeatConfig = createFlatFilebeatConfig({
   collectType: 'nginx',
-  icon: 'mm-nginx_Nginx',
   sections: [
     {
       form: 'access_log',

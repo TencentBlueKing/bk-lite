@@ -3,7 +3,6 @@ import { normalizePasswordWhitespace } from '@/components/password/normalizePass
 
 export const useRedisFilebeatConfig = createFlatFilebeatConfig({
   collectType: 'redis',
-  icon: 'mm-redis_Redis',
   sections: [
     {
       form: 'log',

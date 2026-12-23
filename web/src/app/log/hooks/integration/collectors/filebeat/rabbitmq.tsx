@@ -2,7 +2,6 @@ import { createFlatFilebeatConfig } from './flatFilebeatConfig';
 
 export const useRabbitmqFilebeatConfig = createFlatFilebeatConfig({
   collectType: 'rabbitmq',
-  icon: 'mm-rabbitmq_Rabbitmq',
   sections: [
     {
       form: 'log',
