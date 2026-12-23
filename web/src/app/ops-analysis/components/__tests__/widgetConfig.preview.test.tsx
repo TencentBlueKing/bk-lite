@@ -93,22 +93,9 @@ vi.mock('@/components/model-icons/selectIcon', () => ({
   default: () => null,
 }));
 
-vi.mock('@/app/ops-analysis/components/widgetConfig/hooks/useTableConfig', () => ({
-  useTableConfig: () => ({
-    displayColumns: [],
-    filterFields: [],
-    detectedDisplayColumns: [],
-    displayColumnsError: '',
-    setDisplayColumns: vi.fn(),
-    setFilterFields: vi.fn(),
-    setDetectedDisplayColumns: vi.fn(),
-    setDisplayColumnsError: vi.fn(),
-    setParamsChangedAfterProbe: vi.fn(),
-    resetTableConfig: vi.fn(),
-    handleChartTypeChange: vi.fn(),
-    probeDefaultDisplayColumns: vi.fn(async () => []),
-  }),
-}));
+vi.mock('@/app/ops-analysis/components/widgetConfig/hooks/useTableConfig', () =>
+  import('./tableConfigMock'),
+);
 
 vi.mock('@/app/ops-analysis/components/widgetDataRenderer', () => ({
   default: (props: {

@@ -17,22 +17,16 @@ import {
 } from '@ant-design/icons';
 import CustomTable from '@/components/custom-table';
 import type {
-  TableFilterFieldConfig,
-  TableColumnConfigItem,
-} from '@/app/ops-analysis/types/dashBoard';
+  FilterFieldOption,
+  FilterFieldRow,
+  TableSettingsSectionActions,
+} from '../hooks/useTableConfig';
 import type { DisplayColumnRow } from '../utils/columnProbing';
 import CompactEmptyState from '@/components/compact-empty-state';
 import { ConfigSectionTitle } from '../configTitles';
 import { ColumnCellStyleModal } from './columnCellStyleModal';
 
-type FilterFieldRow = TableFilterFieldConfig & { id: string };
-
-interface FilterFieldOption {
-  label: string;
-  value: string;
-}
-
-interface TableSettingsSectionProps {
+interface TableSettingsSectionProps extends TableSettingsSectionActions {
   t: (
     key: string,
     defaultMessage?: string,
@@ -49,33 +43,6 @@ interface TableSettingsSectionProps {
   paramsChangedAfterProbe: boolean;
   displayColumnsError: string;
   columnHint?: string | null;
-  onAddFilterField: (index: number) => void;
-  onDeleteFilterField: (id: string) => void;
-  onFilterFieldChange: (
-    id: string,
-    fieldName: keyof TableFilterFieldConfig,
-    value: string,
-    options: FilterFieldOption[],
-  ) => void;
-  onAddDisplayColumn: (index: number) => void;
-  onDeleteDisplayColumn: (id: string) => void;
-  onDisplayColumnChange: (
-    id: string,
-    fieldName: keyof TableColumnConfigItem,
-    value: TableColumnConfigItem[keyof TableColumnConfigItem],
-  ) => void;
-  onDisplayColumnStyleChange: (
-    id: string,
-    style: Pick<
-      TableColumnConfigItem,
-      'cellType' | 'valueMappings' | 'cellThresholdColors'
-    >,
-  ) => void;
-  onDisplayColumnKeyBlur: (id: string) => void;
-  onDisplayColumnDragEnd: (targetTableData: DisplayColumnRow[]) => void;
-  onReProbeColumns: () => void;
-  onAddNewFilterField: () => void;
-  onAddNewDisplayColumn: (columnType: 'data') => void;
 }
 
 export const TableSettingsSection: React.FC<TableSettingsSectionProps> = ({

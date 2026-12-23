@@ -79,22 +79,9 @@ vi.mock('@/app/ops-analysis/hooks/useSingleValueConfig', () => ({
   }),
 }));
 
-vi.mock('@/app/ops-analysis/components/widgetConfig/hooks/useTableConfig', () => ({
-  useTableConfig: () => ({
-    displayColumns: [],
-    filterFields: [],
-    detectedDisplayColumns: [],
-    displayColumnsError: '',
-    setDisplayColumns: vi.fn(),
-    setFilterFields: vi.fn(),
-    setDetectedDisplayColumns: vi.fn(),
-    setDisplayColumnsError: vi.fn(),
-    setParamsChangedAfterProbe: vi.fn(),
-    resetTableConfig: vi.fn(),
-    handleChartTypeChange: vi.fn(),
-    probeDefaultDisplayColumns: vi.fn(async () => []),
-  }),
-}));
+vi.mock('@/app/ops-analysis/components/widgetConfig/hooks/useTableConfig', () =>
+  import('./tableConfigMock'),
+);
 
 afterEach(cleanup);
 

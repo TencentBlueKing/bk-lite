@@ -449,6 +449,7 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
     filterDefinitions,
     builtinNamespaceId: effectiveNamespaceId,
     t,
+    markConfigEdit,
   });
   const {
     isTableLike: isTableLikeChartType,
@@ -1692,6 +1693,23 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
     }));
   };
 
+  const scalarSectionProps = {
+    t,
+    sectionTitle: '',
+    selectedDataSource,
+    singleValueTreeData: singleValueConfig.singleValueTreeData,
+    selectedFields: singleValueConfig.selectedFields,
+    loadingSingleValueData: loadingRoleFields,
+    thresholdColors: singleValueConfig.thresholdColors,
+    onFetchSingleValueDataFields: fetchRoleFields,
+    onSingleValueFieldChange: markConfigEdit(singleValueConfig.handleSingleValueFieldChange),
+    onThresholdChange: markConfigEdit(singleValueConfig.handleThresholdChange),
+    onThresholdBlur: markConfigEdit(singleValueConfig.handleThresholdBlur),
+    onAddThreshold: markConfigEdit(singleValueConfig.addThreshold),
+    onRemoveThreshold: markConfigEdit(singleValueConfig.removeThreshold),
+    compareAvailable: singleValueConfig.compareAvailable,
+  };
+
   const previewToggleButton = (
     <Button
       data-testid="widget-config-preview-button"
@@ -1930,8 +1948,8 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
               <TableSettingsSection
                 t={t}
                 displayColumns={tableConfig.displayColumns}
-                displayColumnOptions={displayColumnOptions}
                 filterFields={tableConfig.filterFields}
+                displayColumnOptions={displayColumnOptions}
                 filterFieldOptions={filterFieldOptions}
                 showFilterFields={showTableFilterFields}
                 showColumnCellStyle={chartType === 'table'}
@@ -1939,73 +1957,20 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
                 isProbingColumns={tableConfig.isProbingColumns}
                 paramsChangedAfterProbe={tableConfig.paramsChangedAfterProbe}
                 displayColumnsError={tableConfig.displayColumnsError}
-                onAddFilterField={markConfigEdit(tableConfig.handleAddFilterField)}
-                onDeleteFilterField={markConfigEdit(tableConfig.handleDeleteFilterField)}
-                onFilterFieldChange={markConfigEdit(tableConfig.handleFilterFieldChange)}
-                onAddDisplayColumn={markConfigEdit(tableConfig.handleAddDisplayColumn)}
-                onDeleteDisplayColumn={markConfigEdit(tableConfig.handleDeleteDisplayColumn)}
-                onDisplayColumnChange={markConfigEdit(tableConfig.handleDisplayColumnChange)}
-                onDisplayColumnStyleChange={markConfigEdit(
-                  tableConfig.handleDisplayColumnStyleChange,
-                )}
-                onDisplayColumnKeyBlur={markConfigEdit(tableConfig.handleDisplayColumnKeyBlur)}
-                onDisplayColumnDragEnd={markConfigEdit(tableConfig.handleDisplayColumnDragEnd)}
-                onReProbeColumns={markConfigEdit(tableConfig.handleReProbeColumns)}
-                onAddNewFilterField={markConfigEdit(() =>
-                  tableConfig.setFilterFields([
-                    ...tableConfig.filterFields,
-                    tableConfig.createDefaultFilterField(),
-                  ])
-                )}
-                onAddNewDisplayColumn={markConfigEdit(() =>
-                  tableConfig.setDisplayColumns([
-                    ...tableConfig.displayColumns,
-                    tableConfig.createDefaultDisplayColumn(),
-                  ])
-                )}
+                {...tableConfig.sectionActions}
               />
             )}
 
             {chartType === 'single' && (
               <SingleValueSettingsSection
-                t={t}
-                sectionTitle=""
-                selectedDataSource={selectedDataSource}
-                singleValueTreeData={singleValueConfig.singleValueTreeData}
-                selectedFields={singleValueConfig.selectedFields}
-                loadingSingleValueData={loadingRoleFields}
-                thresholdColors={singleValueConfig.thresholdColors}
-                onFetchSingleValueDataFields={fetchRoleFields}
-                onSingleValueFieldChange={markConfigEdit(
-                  singleValueConfig.handleSingleValueFieldChange,
-                )}
-                onThresholdChange={markConfigEdit(singleValueConfig.handleThresholdChange)}
-                onThresholdBlur={markConfigEdit(singleValueConfig.handleThresholdBlur)}
-                onAddThreshold={markConfigEdit(singleValueConfig.addThreshold)}
-                onRemoveThreshold={markConfigEdit(singleValueConfig.removeThreshold)}
-                compareAvailable={singleValueConfig.compareAvailable}
+                {...scalarSectionProps}
                 showDescriptionField
               />
             )}
 
             {chartType === 'gauge' && (
               <GaugeSettingsSection
-                t={t}
-                sectionTitle=""
-                selectedDataSource={selectedDataSource}
-                singleValueTreeData={singleValueConfig.singleValueTreeData}
-                selectedFields={singleValueConfig.selectedFields}
-                loadingSingleValueData={loadingRoleFields}
-                thresholdColors={singleValueConfig.thresholdColors}
-                onFetchSingleValueDataFields={fetchRoleFields}
-                onSingleValueFieldChange={markConfigEdit(
-                  singleValueConfig.handleSingleValueFieldChange,
-                )}
-                onThresholdChange={markConfigEdit(singleValueConfig.handleThresholdChange)}
-                onThresholdBlur={markConfigEdit(singleValueConfig.handleThresholdBlur)}
-                onAddThreshold={markConfigEdit(singleValueConfig.addThreshold)}
-                onRemoveThreshold={markConfigEdit(singleValueConfig.removeThreshold)}
-                compareAvailable={singleValueConfig.compareAvailable}
+                {...scalarSectionProps}
               />
             )}
 
