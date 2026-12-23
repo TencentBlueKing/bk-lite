@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useMemo, useEffect, useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import Link from 'next/link';
 import Icon from '@/components/icon';
 import sideMenuStyle from './index.module.scss';
@@ -54,19 +55,13 @@ const SideMenu: React.FC<SideMenuProps> = ({
   const currentTab = searchParams.get('tab') || '';
   const publicItems = useCmdbPublicMenuItems();
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!modelId) return;
-    let cancelled = false;
     getTopoThemes(modelId)
-      .then((res: { themes: string[] }) => {
-        if (!cancelled) setThemes(res?.themes || []);
-      })
-      .catch(() => {
-        if (!cancelled) setThemes([]);
-      });
-    return () => {
-      cancelled = true;
-    };
+      .then(guard((res: { themes: string[] }) => {
+        setThemes(res?.themes || []);
+      }))
+      .catch(guard(() => { setThemes([]); }));
   }, [modelId]);
 
   const relItem = menuItems.find((m) => m.name === ASSET_NAME);

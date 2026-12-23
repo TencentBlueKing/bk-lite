@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Tabs, Alert, Spin } from 'antd';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useCollectApi } from '@/app/cmdb/api';
@@ -41,8 +42,7 @@ const CollectionToolPage: React.FC = () => {
   >([]);
   const isStrippingTaskIdRef = useRef(false);
 
-  useEffect(() => {
-    let cancelled = false;
+  useCurrentEffect(({ guard, isCurrent }) => {
 
     collectApi
       .getCollectNodes({
@@ -51,7 +51,7 @@ const CollectionToolPage: React.FC = () => {
         name: '',
       })
       .then((data: any) => {
-        if (cancelled) {
+        if (!isCurrent()) {
           return;
         }
 
@@ -64,15 +64,7 @@ const CollectionToolPage: React.FC = () => {
           }));
         setAccessPointOptions(options);
       })
-      .catch(() => {
-        if (!cancelled) {
-          setAccessPointOptions([]);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
+      .catch(guard(() => { setAccessPointOptions([]); }));
   }, []);
 
   useEffect(() => {

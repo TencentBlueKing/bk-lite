@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import CollectionTaskForm, { type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
 import { useTranslation } from '@/utils/i18n';
 import { getCleanupFormValues, getCycleFormValues } from '../hooks/useTaskForm';
@@ -124,12 +125,8 @@ const IpTask: React.FC<CollectionTaskProps> = (props) => {
     }
   }, []);
 
-  useEffect(() => {
-    let active = true;
-    fetchSubnets(() => active);
-    return () => {
-      active = false;
-    };
+  useCurrentEffect(({ isCurrent }) => {
+    fetchSubnets(() => isCurrent());
   }, [fetchSubnets]);
 
   // Keep selectedSubnetMeta in sync with selectedSubnetUuids for address counting

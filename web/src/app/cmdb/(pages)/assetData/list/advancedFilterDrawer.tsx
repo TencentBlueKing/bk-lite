@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Button, DatePicker, Drawer, Input, InputNumber, Modal, Select, Tag, message } from 'antd';
 import { CloseOutlined } from '@ant-design/icons';
 import styles from './filterBar.module.scss';
@@ -587,18 +588,12 @@ export function invalidateModelEdgeCache(modelId?: string) {
 function useModelEdges(modelId: string, active: boolean) {
   const { getModelAssociations } = useModelApi();
   const [edges, setEdges] = useState<Record<string, AssocEdge[]>>({});
-  useEffect(() => {
+  useCurrentEffect(({ guard, isCurrent }) => {
     if (!active || !modelId) return undefined;
-    let cancelled = false;
     (async () => {
       const first = ((await loadModelEdges(getModelAssociations, modelId)) || []) as AssocEdge[];
-      if (!cancelled) setEdges((current) => ({ ...current, [modelId]: first }));
-    })().catch(() => {
-      if (!cancelled) setEdges({});
-    });
-    return () => {
-      cancelled = true;
-    };
+      if (isCurrent()) setEdges((current) => ({ ...current, [modelId]: first }));
+    })().catch(guard(() => { setEdges({}); }));
     // getModelAssociations 每次渲染都是新函数，只按模型重新加载。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, modelId]);

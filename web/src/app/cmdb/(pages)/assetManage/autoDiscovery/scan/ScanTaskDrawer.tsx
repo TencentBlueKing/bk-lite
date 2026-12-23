@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Alert, Button, Checkbox, Drawer, Form, Input, InputNumber, Select, Spin, message } from 'antd';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import { required } from '@/utils/formRules';
@@ -112,12 +113,11 @@ const ScanTaskDrawer: React.FC<ScanTaskDrawerProps> = ({
       includeHostUi ? credentialValues.host || [] : credentialValues.middleware || credentialValues.host || []
     );
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!open) {
       setFormReady(false);
       return;
     }
-    let cancelled = false;
     const load = async () => {
       setFormReady(false);
       try {
@@ -129,7 +129,7 @@ const ScanTaskDrawer: React.FC<ScanTaskDrawerProps> = ({
           }),
           editId ? getScanDetail(editId) : Promise.resolve(null),
         ]);
-        if (cancelled) {
+        if (!isCurrent()) {
           return;
         }
         setAccessPoints(
@@ -162,15 +162,12 @@ const ScanTaskDrawer: React.FC<ScanTaskDrawerProps> = ({
         console.error(error);
         message.error(t('common.loadFailed'));
       } finally {
-        if (!cancelled) {
+        if (isCurrent()) {
           setFormReady(true);
         }
       }
     };
     load();
-    return () => {
-      cancelled = true;
-    };
   }, [open, editId, selectedGroup?.id]);
 
   const handleFinish = async (values: Record<string, any>) => {

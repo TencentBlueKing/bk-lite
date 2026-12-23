@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import {
   Button,
   Input,
@@ -189,10 +190,9 @@ const SceneViewPage = () => {
 
   const selectedModelKey = (selected?.model_ids || []).join(',');
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     const modelIds = selectedModelKey ? selectedModelKey.split(',') : [];
     if (!modelIds.length) return;
-    let cancelled = false;
     Promise.all(
       modelIds.map(async (modelId) => {
         try {
@@ -202,21 +202,16 @@ const SceneViewPage = () => {
           return [modelId, []] as const;
         }
       })
-    ).then((rows) => {
-      if (!cancelled) setAttrByModel((prev) => ({ ...prev, ...Object.fromEntries(rows) }));
-    });
+    ).then(guard((rows) => {
+      setAttrByModel((prev) => ({ ...prev, ...Object.fromEntries(rows) }));
+    }));
     if (modelIds.some((modelId) => modelId === 'host' || modelId === 'subnet')) {
       getInstanceProxys()
-        .then((data: Array<{ proxy_id: string; proxy_name: string }>) => {
-          if (!cancelled) setProxyOptions(data || []);
-        })
-        .catch(() => {
-          if (!cancelled) setProxyOptions([]);
-        });
+        .then(guard((data: Array<{ proxy_id: string; proxy_name: string }>) => {
+          setProxyOptions(data || []);
+        }))
+        .catch(guard(() => { setProxyOptions([]); }));
     }
-    return () => {
-      cancelled = true;
-    };
   }, [selectedModelKey]);
 
   const handleSubmit = async (payload: SceneViewPayload) => {

@@ -5,6 +5,7 @@ import { useTransferTasks } from '@/app/cmdb/hooks/useTransferTasks';
 import type { TransferTask } from '@/app/cmdb/types/transfer';
 
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { KeepAlive, useActivate, useUnactivate } from 'react-activation';
 import {
   Alert,
@@ -371,23 +372,17 @@ const AssetDataContent = () => {
     relationFiltersDraftRef.current = [];
   }, [modelId]);
 
-  useEffect(() => {
-    let cancelled = false;
+  useCurrentEffect(({ guard }) => {
     if (!modelId) {
       setRelationSlots([]);
       return;
     }
     const modelName = (id: string) => originModels.find((item) => item.model_id === id)?.model_name || id;
     getModelAssociationsRef.current(modelId)
-      .then((rows) => {
-        if (!cancelled) setRelationSlots(quickFilterSlots(modelId, rows || [], modelName));
-      })
-      .catch(() => {
-        if (!cancelled) setRelationSlots([]);
-      });
-    return () => {
-      cancelled = true;
-    };
+      .then(guard((rows) => {
+        setRelationSlots(quickFilterSlots(modelId, rows || [], modelName));
+      }))
+      .catch(guard(() => { setRelationSlots([]); }));
   }, [modelId, originModels]);
 
   useEffect(() => {

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { useAuth } from '@/context/auth';
 import { useSession } from 'next-auth/react';
 import ListPageHeader from '@/components/list-page-header';
@@ -153,9 +154,8 @@ const AssetManage = () => {
     setModelGroup(filtered);
   }, [searchText, rawModelGroup]);
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!manageMode) return;
-    let cancelled = false;
     (async () => {
       setLoading(true);
       try {
@@ -163,7 +163,7 @@ const AssetManage = () => {
           getClassificationList(true),
           getModelList(true),
         ]);
-        if (cancelled) return;
+        if (!isCurrent()) return;
         const grouped: DraftClassification[] = groups.map((g: any) => ({
           classification_id: g.classification_id,
           classification_name: g.classification_name,
@@ -188,10 +188,9 @@ const AssetManage = () => {
         originalLayoutRef.current = JSON.parse(JSON.stringify(grouped));
         setLayoutDirty(false);
       } finally {
-        if (!cancelled) setLoading(false);
+        if (isCurrent()) setLoading(false);
       }
     })();
-    return () => { cancelled = true; };
   }, [manageMode]);
 
   useEffect(() => {

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import dayjs from 'dayjs';
 import {
   Tabs,
@@ -299,23 +300,22 @@ const TaskDetail: React.FC<TaskDetailProps> = ({
     raw_data: { data: [], count: 0 },
   });
 
-  useEffect(() => {
-    let cancelled = false;
+  useCurrentEffect(({ isCurrent }) => {
     const fetchDetailData = async () => {
       try {
         setLoading(true);
         const response = (await collectApi.getCollectInfo(task.id.toString())) as TaskDetailData;
-        if (cancelled) {
+        if (!isCurrent()) {
           return;
         }
         setDetailData(response);
         onDetailLoadedRef.current?.(response);
       } catch (error) {
-        if (!cancelled) {
+        if (isCurrent()) {
           console.error('Failed to fetch task detail data:', error);
         }
       } finally {
-        if (!cancelled) {
+        if (isCurrent()) {
           setLoading(false);
           if (reloadToken > 0) {
             onSyncReloadSettledRef.current?.(reloadToken);
@@ -324,9 +324,6 @@ const TaskDetail: React.FC<TaskDetailProps> = ({
       }
     };
     void fetchDetailData();
-    return () => {
-      cancelled = true;
-    };
   }, [task.id, detailVersion, reloadToken]);
 
   useEffect(() => {

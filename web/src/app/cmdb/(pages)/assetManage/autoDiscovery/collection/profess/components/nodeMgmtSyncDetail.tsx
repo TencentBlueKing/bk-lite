@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Alert, Badge, Button, Card, Space, Spin, Switch, Tabs, message } from 'antd';
 import CustomTable from '@/components/custom-table';
 import CompactEmptyState from '@/components/compact-empty-state';
@@ -180,7 +181,7 @@ const NodeMgmtSyncDetail: React.FC<NodeMgmtSyncDetailProps> = ({ open }) => {
   const todoItems = detail?.todo || [];
   const collectDiagnoses = detail?.collect_diagnoses || [];
   const rawCounts = getNodeMgmtSyncRawCounts(displayMessage);
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     const runId = displayPayload?.run?.id;
     const useServerRows = activeTab === 'raw_data'
       && displayPayload?.display_schema === 'host_collect_v2'
@@ -192,7 +193,6 @@ const NodeMgmtSyncDetail: React.FC<NodeMgmtSyncDetailProps> = ({ open }) => {
       setRawMatchedCount(detail?.raw_data?.count || 0);
       return;
     }
-    let cancelled = false;
     setRawLoading(true);
     setRawLoadFailed(false);
     void api.getNodeMgmtSyncRows({
@@ -201,23 +201,15 @@ const NodeMgmtSyncDetail: React.FC<NodeMgmtSyncDetailProps> = ({ open }) => {
       page: rawPage,
       page_size: rawPageSize,
       search: searchText,
-    }).then((response) => {
-      if (cancelled) return;
+    }).then(guard((response) => {
       setRawRows(response.data);
       setRawMatchedCount(response.matched_retained_count);
-    }).catch((error) => {
-      if (!cancelled) {
-        console.error('Failed to fetch node management snapshot rows:', error);
-        setRawRows([]);
-        setRawMatchedCount(0);
-        setRawLoadFailed(true);
-      }
-    }).finally(() => {
-      if (!cancelled) setRawLoading(false);
-    });
-    return () => {
-      cancelled = true;
-    };
+    })).catch(guard((error) => {
+      console.error('Failed to fetch node management snapshot rows:', error);
+      setRawRows([]);
+      setRawMatchedCount(0);
+      setRawLoadFailed(true);
+    })).finally(guard(() => { setRawLoading(false); }));
   }, [
     activeTab,
     displayPayload?.can_view_raw_detail,

@@ -2,6 +2,7 @@
 
 import { listCloudRegions } from '@/app/module-link/cloudRegions';
 import React, { useEffect, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import CollectionTaskForm, { type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
 import styles from '../index.module.scss';
 import { useTranslation } from '@/utils/i18n';
@@ -36,20 +37,18 @@ const K8sTaskForm: React.FC<K8sTaskFormProps> = (props) => {
   const { get } = useApiClient();
   const [cloudRegions, setCloudRegions] = useState<any[]>([]);
 
-  useEffect(() => {
-    let cancelled = false;
+  useCurrentEffect(({ isCurrent }) => {
     (async () => {
       try {
         // 复用 node_mgmt 的云区域接口（CMDB 与 monitor 同一基础设施来源）
         const data = await listCloudRegions(get);
-        if (!cancelled) {
+        if (isCurrent()) {
           setCloudRegions(Array.isArray(data) ? data : data?.results || []);
         }
       } catch (e) {
         console.error('Failed to load cloud regions:', e);
       }
     })();
-    return () => { cancelled = true; };
   }, []);
 
   const task = useCollectionTask(props, {

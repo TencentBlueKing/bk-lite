@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState, useCallback, useRef } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Spin, message, Modal } from 'antd';
 import { InfoCircleOutlined } from '@ant-design/icons';
 import { Graph } from '@antv/x6';
@@ -588,9 +589,8 @@ const NetworkTopo: React.FC<NetworkTopoProps> = ({
      
   }, [isClosedSet, closedSetKey]);
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (isClosedSet || !modelId || !instUuid) return;
-    let cancelled = false;
     const load = async () => {
       setLoading(true);
       try {
@@ -599,7 +599,7 @@ const NetworkTopo: React.FC<NetworkTopoProps> = ({
           instUuid,
           centerHop
         );
-        if (cancelled) return;
+        if (!isCurrent()) return;
         // 接口异常或空响应可能没有 center，按空拓扑处理，避免崩溃
         const center = data?.center;
         if (!center?.id) return;
@@ -615,13 +615,10 @@ const NetworkTopo: React.FC<NetworkTopoProps> = ({
       } catch {
         // 首屏拉取失败：保持空态，不抛未捕获异常
       } finally {
-        if (!cancelled && mountedRef.current) setLoading(false);
+        if (isCurrent() && mountedRef.current) setLoading(false);
       }
     };
     load();
-    return () => {
-      cancelled = true;
-    };
      
   }, [isClosedSet, modelId, instUuid, centerHop]);
 

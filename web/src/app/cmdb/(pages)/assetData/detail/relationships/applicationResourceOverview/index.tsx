@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import {
   Alert,
   AutoComplete,
@@ -778,27 +779,22 @@ export default function ApplicationResourceOverview({
       : readAppTopoExpandDepth(window.localStorage)
   );
 
-  useEffect(() => {
-    let cancelled = false;
+  useCurrentEffect(({ isCurrent }) => {
     async function bootstrap() {
       setLoading(true);
       try {
-        if (!cancelled) {
+        if (isCurrent()) {
           setSelectedTarget({ id: instUuid, name: instUuid, model_id: modelId });
         }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (isCurrent()) setLoading(false);
       }
     }
     bootstrap();
-    return () => {
-      cancelled = true;
-    };
      
   }, [instUuid, modelId]);
 
-  useEffect(() => {
-    let cancelled = false;
+  useCurrentEffect(({ isCurrent }) => {
     async function loadApplicationData() {
       if (!selectedTarget) return;
       setHoveredGraphNodeId(null);
@@ -812,7 +808,7 @@ export default function ApplicationResourceOverview({
           selectedTarget.id,
           (topologyData?.nodes || []).map((node: ApplicationResourceNode) => node.id)
         );
-        if (cancelled) return;
+        if (!isCurrent()) return;
         setSelectedTarget((current) =>
           current ? { ...current, name: topologyData?.center?.name || current.name } : current
         );
@@ -825,13 +821,10 @@ export default function ApplicationResourceOverview({
         setTopology(topologyData);
         setResources(resourceRes);
       } finally {
-        if (!cancelled) setLoading(false);
+        if (isCurrent()) setLoading(false);
       }
     }
     if (selectedTarget) loadApplicationData();
-    return () => {
-      cancelled = true;
-    };
      
   }, [expandDepth, selectedTarget?.id, selectedTarget?.model_id]);
 

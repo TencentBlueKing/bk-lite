@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import useApiClient from '@/utils/request';
 import type { ImmediateRun, ImmediateTaskView } from './immediateCollectionProgress';
 import {
@@ -39,7 +40,7 @@ export function useCollectionDependencies(task: ImmediateTaskView | null, run: I
   const [telegraf, setTelegraf] = useState<DependencyView>(UNKNOWN);
   const [stargazer, setStargazer] = useState<DependencyView>(UNKNOWN);
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!visible) {
       setLoading(false);
       setTelegraf(UNKNOWN);
@@ -52,7 +53,6 @@ export function useCollectionDependencies(task: ImmediateTaskView | null, run: I
       href: nodeId ? telegrafNodeHref(nodeId, regionGuess) : '',
     });
     setStargazer({ ...UNKNOWN, href: stargazerHref(regionGuess) });
-    let stopped = false;
     setLoading(true);
     const load = async () => {
       let region = regionGuess;
@@ -76,7 +76,7 @@ export function useCollectionDependencies(task: ImmediateTaskView | null, run: I
       } catch {
         detail = null;
       }
-      if (stopped) return;
+      if (!isCurrent()) return;
       const telegrafState = telegrafStatus(node);
       const stargazerState = stargazerStatus(detail);
       const ip = node && typeof node.ip === 'string' ? node.ip : '';
@@ -93,9 +93,6 @@ export function useCollectionDependencies(task: ImmediateTaskView | null, run: I
       setLoading(false);
     };
     void load();
-    return () => {
-      stopped = true;
-    };
   }, [get, hinted, nodeId, post, run?.id, visible]);
 
   return { visible, loading, telegraf, stargazer };

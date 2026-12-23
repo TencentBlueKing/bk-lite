@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Button, Spin } from 'antd';
 import { LeftOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
@@ -127,8 +128,7 @@ const AssetChangeWidget = ({
     );
   }, [currentInstance, modelId, modelList, uuid]);
 
-  useEffect(() => {
-    let cancelled = false;
+  useCurrentEffect(({ guard, isCurrent }) => {
     if (!uuid) {
       setLoading(false);
       setError(t('common.loadFailed'));
@@ -159,7 +159,7 @@ const AssetChangeWidget = ({
           fetchScenarioEnum().catch(() => ({})),
           nextModelId ? fetchAttrs(nextModelId).catch(() => []) : Promise.resolve([]),
         ]);
-        if (cancelled) return;
+        if (!isCurrent()) return;
         const list: ChangeRecord[] = Array.isArray(data)
           ? data
           : data?.items || [];
@@ -176,23 +176,16 @@ const AssetChangeWidget = ({
             : null,
         );
       })
-      .catch((requestError) => {
-        if (!cancelled) {
-          setError(
-            publicWidgetErrorMessage(
-              requestError,
-              t,
-              'Model.publicWidgetNotFound',
-            ),
-          );
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+      .catch(guard((requestError) => {
+        setError(
+          publicWidgetErrorMessage(
+            requestError,
+            t,
+            'Model.publicWidgetNotFound',
+          ),
+        );
+      }))
+      .finally(guard(() => { setLoading(false); }));
   }, [reloadKey, t, uuid]);
 
   useEffect(() => {

@@ -1,5 +1,6 @@
 'use client';
 import React, { useState, useRef, useEffect } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import Icon from '@/components/icon';
 import {
   UserItem,
@@ -62,31 +63,23 @@ const Ralationships = () => {
   const { hasPermission } = usePermissions(RACK_ROOM_ASSET_PERMISSION_PATH);
   const hasEdit = hasPermission(['Edit']);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!modelId) {
       setThemes([]);
       setThemesReady(true);
       return;
     }
-    let cancelled = false;
     setThemes([]);
     setThemesReady(false);
     getTopoThemes(modelId)
-      .then((res: { themes: string[] }) => {
-        if (!cancelled) {
-          setThemes(res?.themes || []);
-          setThemesReady(true);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setThemes([]);
-          setThemesReady(true);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+      .then(guard((res: { themes: string[] }) => {
+        setThemes(res?.themes || []);
+        setThemesReady(true);
+      }))
+      .catch(guard(() => {
+        setThemes([]);
+        setThemesReady(true);
+      }));
   }, [modelId]);
 
   const segmentedOptions = [

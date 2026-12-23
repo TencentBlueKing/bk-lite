@@ -2,6 +2,7 @@
 
 import { recordColumn } from '@/components/custom-table/tableColumn';
 import { useEffect, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { useSearchParams } from 'next/navigation';
 import {
   Button,
@@ -158,14 +159,13 @@ const ConfigFilesPage = () => {
     }
   };
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!compareDrawerOpen || !leftCompareVersionId) {
       setLeftCompareContent('');
       setRightCompareContent('');
       return;
     }
 
-    let mounted = true;
     const fetchCompareContent = async () => {
       try {
         setCompareLoading(true);
@@ -173,20 +173,17 @@ const ConfigFilesPage = () => {
         const rightData = rightCompareVersionId
           ? await getConfigFileContent(rightCompareVersionId, 'utf-8')
           : null;
-        if (!mounted) return;
+        if (!isCurrent()) return;
         setLeftCompareContent(leftData?.content || '');
         setRightCompareContent(rightData?.content || '');
       } finally {
-        if (mounted) {
+        if (isCurrent()) {
           setCompareLoading(false);
         }
       }
     };
 
     void fetchCompareContent();
-    return () => {
-      mounted = false;
-    };
   }, [compareDrawerOpen, getConfigFileContent, leftCompareVersionId, rightCompareVersionId]);
 
   const handleDeleteVersion = async (version: ConfigFileVersion) => {

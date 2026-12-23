@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Button, Spin } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import CompactEmptyState from '@/components/compact-empty-state';
@@ -39,8 +40,7 @@ const BaseInfoWidget = ({ instUuid, onHeaderAction }: BaseInfoWidgetProps) => {
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
-  useEffect(() => {
-    let cancelled = false;
+  useCurrentEffect(({ guard, isCurrent }) => {
     if (!uuid) {
       setLoading(false);
       setError(t('common.loadFailed'));
@@ -58,7 +58,7 @@ const BaseInfoWidget = ({ instUuid, onHeaderAction }: BaseInfoWidgetProps) => {
         const groups = modelId
           ? await fetchGroups(modelId)
           : { groups: [] };
-        if (cancelled) return;
+        if (!isCurrent()) return;
         const modelName = groups && typeof groups === 'object' && 'model_name' in groups
           && typeof groups.model_name === 'string'
           ? groups.model_name.trim()
@@ -67,23 +67,16 @@ const BaseInfoWidget = ({ instUuid, onHeaderAction }: BaseInfoWidgetProps) => {
         setModelMeta({ modelName });
         setPropertyList(groups.groups || []);
       })
-      .catch((requestError) => {
-        if (!cancelled) {
-          setError(
-            publicWidgetErrorMessage(
-              requestError,
-              t,
-              'Model.publicWidgetNotFound',
-            ),
-          );
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+      .catch(guard((requestError) => {
+        setError(
+          publicWidgetErrorMessage(
+            requestError,
+            t,
+            'Model.publicWidgetNotFound',
+          ),
+        );
+      }))
+      .finally(guard(() => { setLoading(false); }));
   }, [reloadKey, uuid]);
 
   const instanceFields = readCmdbInstanceOpenFields(instDetail);
