@@ -12,6 +12,16 @@ import {
 const host = new Map(HOST_DASHBOARD_CONFIG.metrics.map((metric) => [metric.name, metric]));
 
 describe('主机总览和明细使用相同采集源', () => {
+  it('容量按挂载点识别，磁盘读写按设备识别', () => {
+    const disk = Object.fromEntries(HOST_DISK_ENTITY_QUERIES.map(item => [item.key, item]));
+    expect(disk.disk_total.labelKeys).toEqual(['path', 'mount', 'device', 'fstype']);
+    expect(disk.disk_free.labelKeys).toEqual(disk.disk_total.labelKeys);
+    expect(disk.disk_read_latency.labelKeys).toEqual(['name', 'device']);
+    expect(disk.diskio_reads_rate.labelKeys).toEqual(disk.disk_read_latency.labelKeys);
+    expect(disk.disk_total.query).toContain('host_disk_total_bytes{');
+    expect(disk.disk_free.query).toContain('host_disk_free_bytes{');
+  });
+
   it('磁盘和网卡吞吐在总览按主机求和，明细保留设备维度', () => {
     const rates = [...HOST_DISK_ENTITY_QUERIES, ...HOST_NET_ENTITY_QUERIES]
       .filter(({ key }) => key.endsWith('_rate') && host.has(key));

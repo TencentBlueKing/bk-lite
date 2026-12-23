@@ -85,73 +85,35 @@ const diskLatencyEntityQuery = (kind: 'read' | 'write') => {
 
 /** 磁盘表：保留 path/device/name，禁止 sum 成一条主机合计。 */
 export const HOST_DISK_ENTITY_QUERIES: HostEntityMetricQuery[] = [
-  {
-    key: 'disk_used_percent',
-    unit: 'percent',
-    labelKeys: ['path', 'mount', 'device', 'fstype'],
-    query: diskUsage
-  },
-  {
-    key: 'disk_total',
-    unit: 'bytes',
-    labelKeys: ['path', 'mount', 'device', 'fstype'],
-    query: `disk_total{instance_type="os", __$labels__} or host_disk_total_bytes{instance_type="os", __$labels__} or disk_total_gauge_value{instance_type="os", config_type="windows_wmi", __$labels__} or disk_total_gauge{instance_type="os", ${UNIX_REMOTE}, __$labels__}`
-  },
-  {
-    key: 'disk_free',
-    unit: 'bytes',
-    labelKeys: ['path', 'mount', 'device', 'fstype'],
-    query: `disk_free{instance_type="os", __$labels__} or host_disk_free_bytes{instance_type="os", __$labels__} or disk_free_gauge_value{instance_type="os", config_type="windows_wmi", __$labels__} or disk_free_gauge{instance_type="os", ${UNIX_REMOTE}, __$labels__}`
-  },
-  {
-    key: 'disk_inodes_used_percent',
-    unit: 'percent',
-    labelKeys: ['path', 'mount', 'device', 'fstype'],
-    query: hostGauge('disk_inodes_used_percent')
-  },
-  {
-    key: 'diskio_io_util',
-    unit: 'percent',
-    labelKeys: ['name', 'device'],
-    query: diskIoUtilEntityQuery()
-  },
-  {
-    key: 'diskio_read_bytes_rate',
-    unit: 'byteps',
-    labelKeys: ['name', 'device'],
-    query: diskByteRate('read')
-  },
-  {
-    key: 'diskio_write_bytes_rate',
-    unit: 'byteps',
-    labelKeys: ['name', 'device'],
-    query: diskByteRate('write')
-  },
-  {
-    key: 'diskio_reads_rate',
-    unit: 'cps',
-    labelKeys: ['name', 'device'],
-    query: diskIopsEntityQuery('reads')
-  },
-  {
-    key: 'diskio_writes_rate',
-    unit: 'cps',
-    labelKeys: ['name', 'device'],
-    query: diskIopsEntityQuery('writes')
-  },
-  {
-    key: 'disk_read_latency',
-    unit: 'ms',
-    labelKeys: ['name', 'device'],
-    query: diskLatencyEntityQuery('read')
-  },
-  {
-    key: 'disk_write_latency',
-    unit: 'ms',
-    labelKeys: ['name', 'device'],
-    query: diskLatencyEntityQuery('write')
-  }
+  filesystemEntity('disk_used_percent', 'percent', diskUsage),
+  filesystemEntity('disk_total', 'bytes', diskCapacityEntityQuery('total')),
+  filesystemEntity('disk_free', 'bytes', diskCapacityEntityQuery('free')),
+  filesystemEntity('disk_inodes_used_percent', 'percent', hostGauge('disk_inodes_used_percent')),
+  diskIoEntity('diskio_io_util', 'percent', diskIoUtilEntityQuery()),
+  diskIoEntity('diskio_read_bytes_rate', 'byteps', diskByteRate('read')),
+  diskIoEntity('diskio_write_bytes_rate', 'byteps', diskByteRate('write')),
+  diskIoEntity('diskio_reads_rate', 'cps', diskIopsEntityQuery('reads')),
+  diskIoEntity('diskio_writes_rate', 'cps', diskIopsEntityQuery('writes')),
+  diskIoEntity('disk_read_latency', 'ms', diskLatencyEntityQuery('read')),
+  diskIoEntity('disk_write_latency', 'ms', diskLatencyEntityQuery('write'))
 ];
+
+function filesystemEntity(key: string, unit: HostEntityMetricQuery['unit'], query: string): HostEntityMetricQuery {
+  return { key, unit, labelKeys: ['path', 'mount', 'device', 'fstype'], query };
+}
+
+function diskIoEntity(key: string, unit: HostEntityMetricQuery['unit'], query: string): HostEntityMetricQuery {
+  return { key, unit, labelKeys: ['name', 'device'], query };
+}
+
+function diskCapacityEntityQuery(kind: 'total' | 'free'): string {
+  return [
+    `disk_${kind}{instance_type="os", __$labels__}`,
+    `host_disk_${kind}_bytes{instance_type="os", __$labels__}`,
+    `disk_${kind}_gauge_value{instance_type="os", config_type="windows_wmi", __$labels__}`,
+    `disk_${kind}_gauge{instance_type="os", ${UNIX_REMOTE}, __$labels__}`
+  ].join(' or ');
+}
 
 /** 网卡表：按 interface 保留明细。调用方不得把无 interface 的合计序列画成单网卡。 */
 export const HOST_NET_ENTITY_QUERIES: HostEntityMetricQuery[] = [
