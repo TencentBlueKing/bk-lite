@@ -1,10 +1,5 @@
-export const useJvmConfig = () => {
-  return {
-    instance_type: 'jvm',
-    dashboardDisplay: [],
-    groupIds: {},
-    collectTypes: {
-      JVM: 'jmx',
-    },
-  };
-};
+import { basicObjectConfig } from '../basicObjectConfig';
+
+export const useJvmConfig = basicObjectConfig('jvm', {
+  JVM: 'jmx',
+});

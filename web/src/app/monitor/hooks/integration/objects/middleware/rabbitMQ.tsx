@@ -1,11 +1,6 @@
-export const useRabbitMQConfig = () => {
-  return {
-    instance_type: 'rabbitmq',
-    dashboardDisplay: [],
-    groupIds: {},
-    collectTypes: {
-      RabbitMQ: 'middleware',
-      'RabbitMQ-Exporter': 'exporter',
-    },
-  };
-};
+import { basicObjectConfig } from '../basicObjectConfig';
+
+export const useRabbitMQConfig = basicObjectConfig('rabbitmq', {
+  RabbitMQ: 'middleware',
+  'RabbitMQ-Exporter': 'exporter',
+});

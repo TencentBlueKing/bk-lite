@@ -1,10 +1,5 @@
-export const useRedisConfig = () => {
-  return {
-    instance_type: 'redis',
-    dashboardDisplay: [],
-    groupIds: {},
-    collectTypes: {
-      Redis: 'database'
-    }
-  };
-};
+import { basicObjectConfig } from '../basicObjectConfig';
+
+export const useRedisConfig = basicObjectConfig('redis', {
+  Redis: 'database'
+});

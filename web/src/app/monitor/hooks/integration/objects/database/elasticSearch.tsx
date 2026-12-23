@@ -1,11 +1,6 @@
-export const useElasticSearchConfig = () => {
-  return {
-    instance_type: 'elasticsearch',
-    dashboardDisplay: [],
-    groupIds: {},
-    collectTypes: {
-      'ElasticSearch-Exporter': 'exporter',
-      ElasticSearch: 'database'
-    }
-  };
-};
+import { basicObjectConfig } from '../basicObjectConfig';
+
+export const useElasticSearchConfig = basicObjectConfig('elasticsearch', {
+  'ElasticSearch-Exporter': 'exporter',
+  ElasticSearch: 'database'
+});

@@ -1,10 +1,5 @@
-export const useConsulConfig = () => {
-  return {
-    instance_type: 'consul',
-    dashboardDisplay: [],
-    groupIds: {},
-    collectTypes: {
-      Consul: 'middleware',
-    },
-  };
-};
+import { basicObjectConfig } from '../basicObjectConfig';
+
+export const useConsulConfig = basicObjectConfig('consul', {
+  Consul: 'middleware',
+});

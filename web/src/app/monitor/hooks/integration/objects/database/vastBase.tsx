@@ -1,10 +1,5 @@
-export const useVastBaseConfig = () => {
-  return {
-    instance_type: 'vastbase',
-    dashboardDisplay: [],
-    groupIds: {},
-    collectTypes: {
-      'VastBase-Exporter': 'exporter',
-    },
-  };
-};
+import { basicObjectConfig } from '../basicObjectConfig';
+
+export const useVastBaseConfig = basicObjectConfig('vastbase', {
+  'VastBase-Exporter': 'exporter',
+});
