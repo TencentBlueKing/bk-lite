@@ -1250,8 +1250,8 @@ def test_accessible_policies_queries_only_referenced_ids(monkeypatch):
             return [SimpleNamespace(id=7)]
 
     monkeypatch.setattr(
-        "apps.operation_analysis.services.application3d.query_service._AlertPolicyScope.get_accessible_policy_queryset",
-        lambda self, request: Queryset(),
+        "apps.operation_analysis.services.application3d.query_service.accessible_monitor_policies",
+        lambda request: Queryset(),
     )
 
     result = Application3DQueryService._accessible_policies(_request(), {7, 9})
@@ -1265,8 +1265,8 @@ def _stub_alert_manager(monkeypatch, manager):
         manager,
     )
     monkeypatch.setattr(
-        "apps.operation_analysis.services.application3d.query_service._AlertPolicyScope.get_visible_alert_queryset",
-        lambda self, request, require_operate=False: manager,
+        "apps.operation_analysis.services.application3d.query_service.visible_monitor_alerts_for_request",
+        lambda request: manager,
     )
 
 
@@ -1552,8 +1552,8 @@ def _stub_monitor_alerts(monkeypatch, rows, *, mixin_rows=None):
         SimpleNamespace(filter=table.filter, none=lambda: _AlertQuery([])),
     )
     monkeypatch.setattr(
-        "apps.operation_analysis.services.application3d.query_service._AlertPolicyScope.get_visible_alert_queryset",
-        lambda self, request, require_operate=False: mixin_table,
+        "apps.operation_analysis.services.application3d.query_service.visible_monitor_alerts_for_request",
+        lambda request: mixin_table,
     )
 
 

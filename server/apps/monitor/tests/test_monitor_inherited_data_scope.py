@@ -58,6 +58,10 @@ def scoped_superuser(api_client, authenticated_user, mocker):
         "apps.monitor.views.monitor_alert.get_permissions_rules",
         return_value={"data": {"all": {"team": [1]}}, "team": [1]},
     )
+    mocker.patch(
+        "apps.monitor.services.alert_access.get_permissions_rules",
+        return_value={"data": {"all": {"team": [1]}}, "team": [1]},
+    )
     return api_client
 
 

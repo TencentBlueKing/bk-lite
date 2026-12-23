@@ -17,13 +17,14 @@ from apps.cmdb.services.instance import InstanceManage
 from apps.cmdb.services.model import ModelManage
 from apps.cmdb.services.service_tree import applications_by_system as project_system_applications
 from apps.cmdb.utils.permission_util import CmdbRulesFormatUtil
-from apps.core.logger import operation_analysis_logger as logger, safe_exception_info, safe_log_value
+from apps.core.logger import operation_analysis_logger as logger
+from apps.core.logger import safe_exception_info, safe_log_value
 from apps.core.utils.current_team_scope import resolve_current_team_data_scope
 from apps.core.utils.permission_utils import check_instance_permission, get_permissions_rules
 from apps.monitor.constants.permission import PermissionConstants
 from apps.monitor.models import MonitorAlert, MonitorAlertMetricSnapshot, MonitorInstance
+from apps.monitor.services.alert_access import accessible_monitor_policies, visible_monitor_alerts_for_request
 from apps.monitor.services.chart_unit import convert_snapshots_copy, resolve_chart_unit
-from apps.monitor.views.monitor_alert import AlertPermissionMixin
 from apps.operation_analysis.services.application3d.constants import (
     APPLICATION3D_ALARM_PAGE_SIZE,
     APPLICATION3D_ENTITY_BATCH_SIZE,
@@ -63,10 +64,6 @@ from apps.operation_analysis.services.application3d.relations import project_app
 from apps.operation_analysis.services.application3d.severity import empty_severity_counts, severity_from_monitor_level
 from apps.operation_analysis.services.application3d.structure import compose_architecture_tree
 from apps.operation_analysis.services.user_messages import oa_message
-
-
-class _AlertPolicyScope(AlertPermissionMixin):
-    pass
 
 
 @dataclass
@@ -817,8 +814,7 @@ class Application3DQueryService:
     def _accessible_policies(request, policy_ids: set[int]) -> dict[int, Any]:
         if not policy_ids:
             return {}
-        helper = _AlertPolicyScope()
-        queryset = helper.get_accessible_policy_queryset(request).filter(id__in=policy_ids).select_related("monitor_object")
+        queryset = accessible_monitor_policies(request).filter(id__in=policy_ids).select_related("monitor_object")
         return {policy.id: policy for policy in queryset}
 
     @staticmethod
@@ -880,7 +876,7 @@ class Application3DQueryService:
     def _visible_alert_queryset(cls, scope: _ApplicationScope) -> QuerySet:
         if scope.request is None:
             return MonitorAlert.objects.none()
-        return _AlertPolicyScope().get_visible_alert_queryset(scope.request)
+        return visible_monitor_alerts_for_request(scope.request)
 
     @classmethod
     def _scoped_active_alerts_qs(cls, scope: _ApplicationScope, monitor_ids: set[str]) -> QuerySet:

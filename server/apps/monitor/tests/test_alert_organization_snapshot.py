@@ -34,7 +34,7 @@ def _policy(organizations=(1,)):
 def grant_all(mocker, api_client):
     api_client.cookies["current_team"] = "1"
     mocker.patch(
-        "apps.monitor.views.monitor_alert.get_permissions_rules",
+        "apps.monitor.services.alert_access.get_permissions_rules",
         return_value={"data": {"all": {"team": [1]}}, "team": [1]},
     )
     mocker.patch(
