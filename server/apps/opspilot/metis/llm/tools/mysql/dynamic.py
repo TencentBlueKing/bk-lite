@@ -1,14 +1,13 @@
 """MySQL动态SQL查询工具 - 安全的动态查询生成和执行"""
 
 import re
-from contextlib import closing
 from typing import List, Optional
 
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 from mysql.connector import Error
 
-from apps.opspilot.metis.llm.tools.common.credentials import execute_with_credentials
+from apps.opspilot.metis.llm.tools.common.credentials import execute_with_credentials, run_connection_operation
 from apps.opspilot.metis.llm.tools.common.db_batch import run_select_batch
 from apps.opspilot.metis.llm.tools.common.sql_guard import (
     SENSITIVE_COLUMNS,
@@ -18,6 +17,20 @@ from apps.opspilot.metis.llm.tools.common.sql_guard import (
 )
 from apps.opspilot.metis.llm.tools.mysql.connection import build_mysql_normalized_from_runnable, get_mysql_connection_from_item
 from apps.opspilot.metis.llm.tools.mysql.utils import execute_readonly_query, safe_json_dumps, validate_sql_safety
+
+
+def _execute_query(normalized, operation):
+    def execute(item):
+        return run_connection_operation(item, get_mysql_connection_from_item, operation, Error, lambda error: sanitize_db_error(error, "查询执行"))
+
+    return execute_with_credentials(normalized, execute)
+
+
+def _current_database(conn, database):
+    if database:
+        return database
+    rows = execute_readonly_query(conn, "SELECT DATABASE() AS db")
+    return rows[0]["db"] if rows and rows[0]["db"] else None
 
 
 @tool()
@@ -31,19 +44,14 @@ def get_table_schema_details(
     """获取表的详细结构信息，包括列定义、注释和外键关系，用于构建动态查询和理解数据关系"""
     normalized = build_mysql_normalized_from_runnable(config, instance_name, instance_id)
 
-    def _executor(item):
-        with closing(get_mysql_connection_from_item(item)) as conn:
-            try:
-                # 确定数据库
-                db = database
-                if not db:
-                    rows = execute_readonly_query(conn, "SELECT DATABASE() AS db")
-                    db = rows[0]["db"] if rows and rows[0]["db"] else None
-                if not db:
-                    return {"error": "未指定数据库且无法获取当前数据库"}
+    def _operation(conn):
+        # 确定数据库
+        db = _current_database(conn, database)
+        if not db:
+            return {"error": "未指定数据库且无法获取当前数据库"}
 
-                # 列信息（含注释）
-                columns_query = """
+        # 列信息（含注释）
+        columns_query = """
                 SELECT
                     COLUMN_NAME, ORDINAL_POSITION, COLUMN_TYPE, IS_NULLABLE,
                     COLUMN_DEFAULT, COLUMN_KEY, EXTRA, COLUMN_COMMENT
@@ -51,13 +59,13 @@ def get_table_schema_details(
                 WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s
                 ORDER BY ORDINAL_POSITION
             """
-                columns = execute_readonly_query(conn, columns_query, (db, table_name))
+        columns = execute_readonly_query(conn, columns_query, (db, table_name))
 
-                if not columns:
-                    return {"error": f"表 {db}.{table_name} 不存在或无列信息"}
+        if not columns:
+            return {"error": f"表 {db}.{table_name} 不存在或无列信息"}
 
-                # 外键信息
-                fk_query = """
+        # 外键信息
+        fk_query = """
                 SELECT
                     rc.CONSTRAINT_NAME,
                     kcu.COLUMN_NAME,
@@ -70,18 +78,16 @@ def get_table_schema_details(
                     AND rc.CONSTRAINT_NAME = kcu.CONSTRAINT_NAME
                 WHERE rc.CONSTRAINT_SCHEMA = %s AND rc.TABLE_NAME = %s
             """
-                foreign_keys = execute_readonly_query(conn, fk_query, (db, table_name))
+        foreign_keys = execute_readonly_query(conn, fk_query, (db, table_name))
 
-                return {
-                    "database": db,
-                    "table_name": table_name,
-                    "columns": columns,
-                    "foreign_keys": foreign_keys,
-                }
-            except Error as e:
-                return {"error": sanitize_db_error(e, "查询执行")}
+        return {
+            "database": db,
+            "table_name": table_name,
+            "columns": columns,
+            "foreign_keys": foreign_keys,
+        }
 
-    return safe_json_dumps(execute_with_credentials(normalized, _executor))
+    return safe_json_dumps(_execute_query(normalized, _operation))
 
 
 @tool()
@@ -95,48 +101,41 @@ def search_tables_by_keyword(
     """根据关键字搜索相关的表和列，在表名、表注释、列名、列注释中匹配"""
     normalized = build_mysql_normalized_from_runnable(config, instance_name, instance_id)
 
-    def _executor(item):
-        with closing(get_mysql_connection_from_item(item)) as conn:
-            try:
-                db = database
-                if not db:
-                    rows = execute_readonly_query(conn, "SELECT DATABASE() AS db")
-                    db = rows[0]["db"] if rows and rows[0]["db"] else None
-                if not db:
-                    return {"error": "未指定数据库且无法获取当前数据库"}
+    def _operation(conn):
+        db = _current_database(conn, database)
+        if not db:
+            return {"error": "未指定数据库且无法获取当前数据库"}
 
-                pattern = f"%{keyword}%"
+        pattern = f"%{keyword}%"
 
-                # 搜索表
-                tables_query = """
+        # 搜索表
+        tables_query = """
                 SELECT TABLE_NAME, TABLE_COMMENT, TABLE_ROWS
                 FROM information_schema.TABLES
                 WHERE TABLE_SCHEMA = %s
                   AND (TABLE_NAME LIKE %s OR TABLE_COMMENT LIKE %s)
                 ORDER BY TABLE_ROWS DESC
             """
-                tables = execute_readonly_query(conn, tables_query, (db, pattern, pattern))
+        tables = execute_readonly_query(conn, tables_query, (db, pattern, pattern))
 
-                # 搜索列
-                columns_query = """
+        # 搜索列
+        columns_query = """
                 SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, COLUMN_COMMENT
                 FROM information_schema.COLUMNS
                 WHERE TABLE_SCHEMA = %s
                   AND (COLUMN_NAME LIKE %s OR COLUMN_COMMENT LIKE %s)
                 ORDER BY TABLE_NAME, ORDINAL_POSITION
             """
-                columns = execute_readonly_query(conn, columns_query, (db, pattern, pattern))
+        columns = execute_readonly_query(conn, columns_query, (db, pattern, pattern))
 
-                return {
-                    "keyword": keyword,
-                    "database": db,
-                    "matching_tables": tables,
-                    "matching_columns": columns,
-                }
-            except Error as e:
-                return {"error": sanitize_db_error(e, "查询执行")}
+        return {
+            "keyword": keyword,
+            "database": db,
+            "matching_tables": tables,
+            "matching_columns": columns,
+        }
 
-    return safe_json_dumps(execute_with_credentials(normalized, _executor))
+    return safe_json_dumps(_execute_query(normalized, _operation))
 
 
 @tool()
@@ -165,37 +164,30 @@ def execute_safe_select(
             }
         )
 
-    def _executor(item):
-        with closing(get_mysql_connection_from_item(item)) as conn:
-            try:
-                db = database
-                if not db:
-                    rows = execute_readonly_query(conn, "SELECT DATABASE() AS db")
-                    db = rows[0]["db"] if rows and rows[0]["db"] else None
+    def _operation(conn):
+        db = _current_database(conn, database)
 
-                if db:
-                    execute_readonly_query(conn, "SELECT 1")  # keep session
-                    cursor = conn.cursor()
-                    cursor.execute(f"USE `{db}`")
-                    cursor.close()
+        if db:
+            execute_readonly_query(conn, "SELECT 1")  # keep session
+            cursor = conn.cursor()
+            cursor.execute(f"USE `{db}`")
+            cursor.close()
 
-                # 添加 LIMIT
-                sql = query.rstrip().rstrip(";")
-                if "limit" not in sql.lower():
-                    sql = sql + " LIMIT 100"
+        # 添加 LIMIT
+        sql = query.rstrip().rstrip(";")
+        if "limit" not in sql.lower():
+            sql = sql + " LIMIT 100"
 
-                results = filter_sensitive_columns(execute_readonly_query(conn, sql))
+        results = filter_sensitive_columns(execute_readonly_query(conn, sql))
 
-                return {
-                    "success": True,
-                    "row_count": len(results),
-                    "sql": sql,
-                    "data": results[:100],
-                }
-            except Error as e:
-                return {"error": sanitize_db_error(e, "查询执行")}
+        return {
+            "success": True,
+            "row_count": len(results),
+            "sql": sql,
+            "data": results[:100],
+        }
 
-    return safe_json_dumps(execute_with_credentials(normalized, _executor))
+    return safe_json_dumps(_execute_query(normalized, _operation))
 
 
 @tool()
@@ -213,32 +205,25 @@ def explain_query_plan(
     if not is_safe:
         return safe_json_dumps({"error": f"SQL安全检查失败: {error_msg}", "sql": query})
 
-    def _executor(item):
-        with closing(get_mysql_connection_from_item(item)) as conn:
-            try:
-                db = database
-                if not db:
-                    rows = execute_readonly_query(conn, "SELECT DATABASE() AS db")
-                    db = rows[0]["db"] if rows and rows[0]["db"] else None
+    def _operation(conn):
+        db = _current_database(conn, database)
 
-                if db:
-                    cursor = conn.cursor()
-                    cursor.execute(f"USE `{db}`")
-                    cursor.close()
+        if db:
+            cursor = conn.cursor()
+            cursor.execute(f"USE `{db}`")
+            cursor.close()
 
-                sql = query.rstrip().rstrip(";")
-                explain_sql = "EXPLAIN " + sql
-                results = execute_readonly_query(conn, explain_sql)
+        sql = query.rstrip().rstrip(";")
+        explain_sql = "EXPLAIN " + sql
+        results = execute_readonly_query(conn, explain_sql)
 
-                return {
-                    "success": True,
-                    "sql": sql,
-                    "execution_plan": results,
-                }
-            except Error as e:
-                return {"error": sanitize_db_error(e, "查询执行")}
+        return {
+            "success": True,
+            "sql": sql,
+            "execution_plan": results,
+        }
 
-    return safe_json_dumps(execute_with_credentials(normalized, _executor))
+    return safe_json_dumps(_execute_query(normalized, _operation))
 
 
 @tool()
@@ -259,48 +244,41 @@ def get_sample_data(
 
     limit = min(max(1, limit), 100)
 
-    def _executor(item):
-        with closing(get_mysql_connection_from_item(item)) as conn:
-            try:
-                db = database
-                if not db:
-                    rows = execute_readonly_query(conn, "SELECT DATABASE() AS db")
-                    db = rows[0]["db"] if rows and rows[0]["db"] else None
-                if not db:
-                    return {"error": "未指定数据库且无法获取当前数据库"}
+    def _operation(conn):
+        db = _current_database(conn, database)
+        if not db:
+            return {"error": "未指定数据库且无法获取当前数据库"}
 
-                # 获取列列表
-                col_query = """
+        # 获取列列表
+        col_query = """
                 SELECT COLUMN_NAME
                 FROM information_schema.COLUMNS
                 WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s
                 ORDER BY ORDINAL_POSITION
             """
-                col_rows = execute_readonly_query(conn, col_query, (db, table_name))
-                if not col_rows:
-                    return {"error": f"表 {db}.{table_name} 不存在或无列信息"}
+        col_rows = execute_readonly_query(conn, col_query, (db, table_name))
+        if not col_rows:
+            return {"error": f"表 {db}.{table_name} 不存在或无列信息"}
 
-                # 过滤敏感列
-                safe_columns = [r["COLUMN_NAME"] for r in col_rows if r["COLUMN_NAME"].lower() not in SENSITIVE_COLUMNS]
-                if not safe_columns:
-                    return {"error": "所有列均为敏感列，无法返回示例数据"}
+        # 过滤敏感列
+        safe_columns = [r["COLUMN_NAME"] for r in col_rows if r["COLUMN_NAME"].lower() not in SENSITIVE_COLUMNS]
+        if not safe_columns:
+            return {"error": "所有列均为敏感列，无法返回示例数据"}
 
-                column_expr = ", ".join(f"`{c}`" for c in safe_columns)
-                sample_sql = f"SELECT {column_expr} FROM `{db}`.`{table_name}` LIMIT {limit}"
-                results = execute_readonly_query(conn, sample_sql)
+        column_expr = ", ".join(f"`{c}`" for c in safe_columns)
+        sample_sql = f"SELECT {column_expr} FROM `{db}`.`{table_name}` LIMIT {limit}"
+        results = execute_readonly_query(conn, sample_sql)
 
-                return {
-                    "success": True,
-                    "database": db,
-                    "table_name": table_name,
-                    "columns": safe_columns,
-                    "row_count": len(results),
-                    "sample_data": results,
-                }
-            except Error as e:
-                return {"error": sanitize_db_error(e, "查询执行")}
+        return {
+            "success": True,
+            "database": db,
+            "table_name": table_name,
+            "columns": safe_columns,
+            "row_count": len(results),
+            "sample_data": results,
+        }
 
-    return safe_json_dumps(execute_with_credentials(normalized, _executor))
+    return safe_json_dumps(_execute_query(normalized, _operation))
 
 
 @tool()
@@ -315,28 +293,21 @@ def execute_safe_select_batch(
     normalized = build_mysql_normalized_from_runnable(config, instance_name, instance_id)
 
     def execute(query: str):
-        def _executor(item, _query=query):
-            with closing(get_mysql_connection_from_item(item)) as conn:
-                try:
-                    db = database
-                    if not db:
-                        rows = execute_readonly_query(conn, "SELECT DATABASE() AS db")
-                        db = rows[0]["db"] if rows and rows[0]["db"] else None
+        def _operation(conn):
+            db = _current_database(conn, database)
 
-                    if db:
-                        cursor = conn.cursor()
-                        cursor.execute(f"USE `{db}`")
-                        cursor.close()
+            if db:
+                cursor = conn.cursor()
+                cursor.execute(f"USE `{db}`")
+                cursor.close()
 
-                    sql = _query.rstrip().rstrip(";")
-                    if "limit" not in sql.lower():
-                        sql = sql + " LIMIT 100"
+            sql = query.rstrip().rstrip(";")
+            if "limit" not in sql.lower():
+                sql = sql + " LIMIT 100"
 
-                    rows = filter_sensitive_columns(execute_readonly_query(conn, sql))
-                    return {"success": True, "row_count": len(rows), "sql": sql, "data": rows[:100]}
-                except Error as e:
-                    return {"error": sanitize_db_error(e, "查询执行")}
+            rows = filter_sensitive_columns(execute_readonly_query(conn, sql))
+            return {"success": True, "row_count": len(rows), "sql": sql, "data": rows[:100]}
 
-        return execute_with_credentials(normalized, _executor)
+        return _execute_query(normalized, _operation)
 
     return safe_json_dumps(run_select_batch(queries, validate=validate_sql_safety, execute=execute))
