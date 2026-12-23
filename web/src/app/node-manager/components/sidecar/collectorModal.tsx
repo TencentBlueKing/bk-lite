@@ -1,3 +1,4 @@
+import { renderConfirmCancel } from '@/components/form-feedback-footer';
 import {
   forwardRef,
   useCallback,
@@ -233,19 +234,7 @@ const CollectorModal = forwardRef<ModalRef, ModalSuccess>(
           title={title}
           open={visible}
           onCancel={handleCancel}
-          footer={
-            <div>
-              <Button
-                type="primary"
-                className="mr-[10px]"
-                loading={confirmLoading}
-                onClick={onSubmit}
-              >
-                {t('common.confirm')}
-              </Button>
-              <Button onClick={handleCancel}>{t('common.cancel')}</Button>
-            </div>
-          }
+          footer={renderConfirmCancel(t, onSubmit, handleCancel, { loading: confirmLoading })}
         >
           <Form
             ref={formRef}

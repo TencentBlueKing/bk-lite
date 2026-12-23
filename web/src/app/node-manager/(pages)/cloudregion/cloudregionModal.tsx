@@ -1,3 +1,4 @@
+import { renderConfirmCancel } from '@/components/form-feedback-footer';
 import { copyFields } from '@/utils/copyFields';
 import React, {
   forwardRef,
@@ -6,7 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { Form, Button, Input, message, FormInstance, Alert } from 'antd';
+import { Form, Input, message, FormInstance, Alert } from 'antd';
 import { InfoCircleOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import {
@@ -94,20 +95,10 @@ const CloudRegionModal = forwardRef<ModalRef, ModalSuccess>(
           okText={t('common.confirm')}
           cancelText={t('common.cancel')}
           onCancel={handleCancel}
-          footer={
-            <div>
-              <Button
-                type="primary"
-                className="mr-[10px]"
-                disabled={formData.originalName === 'default'}
-                loading={confirmLoading}
-                onClick={handleFormOkClick}
-              >
-                {t('common.confirm')}
-              </Button>
-              <Button onClick={handleCancel}>{t('common.cancel')}</Button>
-            </div>
-          }
+          footer={renderConfirmCancel(t, handleFormOkClick, handleCancel, {
+            disabled: formData.originalName === 'default',
+            loading: confirmLoading,
+          })}
         >
           <Form layout="vertical" ref={cloudRegionFormRef} name="nest-messages">
             <Form.Item name={['cloudRegion', 'id']} hidden>
