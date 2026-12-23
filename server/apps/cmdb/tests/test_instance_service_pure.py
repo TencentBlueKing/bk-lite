@@ -79,7 +79,7 @@ def test_filter_topology_result_not_dict():
 def test_build_format_permission_dict_with_inst_names():
     pmap = {4: {"inst_names": ["vc1"]}}
     out = IM._build_format_permission_dict(pmap, creator="admin")
-    assert any(q["field"] == "inst_name" for q in out[4])
+    assert any(q["field"] == "inst_uuid" for q in out[4])
     assert any(q["field"] == "_creator" for q in out[4])
 
 
@@ -169,4 +169,4 @@ def test_format_instance_permission_data_all_select():
 
 def test_add_inst_name_permission():
     assert IM.add_inst_name_permission([]) == ""
-    assert IM.add_inst_name_permission(["a", "b"]) == "n.inst_name IN ['a', 'b']"
+    assert IM.add_inst_name_permission(["a", "b"]) == "n.inst_uuid IN ['a', 'b']"

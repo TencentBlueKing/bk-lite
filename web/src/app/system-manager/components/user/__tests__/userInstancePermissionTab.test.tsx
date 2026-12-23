@@ -9,15 +9,16 @@ vi.mock('@/utils/i18n', () => ({
       const templates: Record<string, string> = {
         'system.user.form.ruleRangeCount': '{name}：{count} 个',
         'system.user.form.ruleRangeAll': '{name}：所有数据',
-        'system.user.form.ruleRangeViewOnly': '{count} 台仅查看',
-        'system.user.form.ruleRangeOperate': '{count} 台可操作',
-        'system.user.form.ruleRangeAllView': '{name} 全部仅查看',
-        'system.user.form.ruleRangeAllOperate': '{name} 全部可操作',
+        'system.user.form.ruleRangeViewOnlyCount': '仅查看·{count}',
+        'system.user.form.ruleRangeOperateCount': '可操作·{count}',
+        'system.user.form.ruleRangeAllView': '全部仅查看',
+        'system.user.form.ruleRangeAllOperate': '全部可操作',
       };
       const template = templates[key] || fallback || key;
-      return template
-        .replace('{name}', values?.name || '')
-        .replace('{count}', values?.count || '');
+      if (!values) {
+        return template;
+      }
+      return template.replace(/\{(\w+)\}/g, (_, name: string) => values[name] ?? `{${name}}`);
     },
   }),
 }));
@@ -106,6 +107,7 @@ describe('UserInstancePermissionTab', () => {
     expect(ruleReplaceConfirmConfig(t, '测试', 'OpsPilot内置规则')).toEqual({
       title: '规则替换提示',
       content: '将用「测试」替换当前的「OpsPilot内置规则」',
+      centered: true,
     });
   });
 
@@ -211,7 +213,7 @@ describe('UserInstancePermissionTab', () => {
     await waitFor(() => {
       expect(screen.getByText('游客数据权限')).not.toBeNull();
     });
-    expect(screen.getByText('system.user.form.ruleRangeUnconfigured')).not.toBeNull();
+    expect(screen.getByText('未配置授权范围')).not.toBeNull();
   });
 
   it('opens the rule form directly when creating a rule', async () => {
@@ -270,7 +272,12 @@ describe('UserInstancePermissionTab', () => {
 
   it('opens the data permission modal and keeps create at the bottom', async () => {
     getGroupDataRule.mockResolvedValue([
-      { id: 7, name: '广州主机', app: 'cmdb', rules: {} },
+      {
+        id: 7,
+        name: '广州主机',
+        app: 'cmdb',
+        rules: { instances: { host_manage: { host: [{ id: '0', permission: ['View'] }] } } },
+      },
       { id: 8, name: 'Ops 规则', app: 'opspilot', rules: {} },
     ]);
     render(
@@ -291,7 +298,7 @@ describe('UserInstancePermissionTab', () => {
     expect(screen.getByText('system.user.form.createRule')).toBeTruthy();
     expect(screen.queryByPlaceholderText('system.user.form.searchRule')).toBeNull();
     await screen.findAllByText('system.permission.fullPermission');
-    const cmdbRow = screen.getByText('cmdb').closest('tr');
+    const cmdbRow = screen.getByText('CMDB').closest('tr');
     expect(cmdbRow).toBeTruthy();
     fireEvent.mouseDown(within(cmdbRow as HTMLElement).getByRole('combobox'));
     const dropdown = await waitFor(() => {
@@ -299,11 +306,48 @@ describe('UserInstancePermissionTab', () => {
       expect(node).toBeTruthy();
       return node as HTMLElement;
     });
-    fireEvent.click(within(dropdown).getByText('system.user.form.create'));
+    expect(within(dropdown).getByText('广州主机')).toBeTruthy();
+    expect(within(dropdown).queryByText(/1 个类型，全部实例|ruleRangeSummary/)).toBeNull();
+    expect(getAppModules).not.toHaveBeenCalled();
+    fireEvent.click(within(dropdown).getByText('system.user.form.createRule'));
     await waitFor(() => {
       expect(screen.getByTestId('user-rule-form')).toBeTruthy();
     });
     expect(ruleForm.props.app).toBe('cmdb');
+  });
+
+  it('loads rules beyond the first page so an assigned rule keeps its name', async () => {
+    getGroupDataRule.mockImplementation(({ params }: { params: { ids?: string } }) => {
+      if (String(params.ids || '').split(',').includes('201')) {
+        return Promise.resolve({
+          count: 1,
+          items: [{
+            id: 201,
+            name: '第201条规则',
+            app: 'cmdb',
+            rules: { 主机: [{ id: '1' }] },
+          }],
+        });
+      }
+      return Promise.resolve({ count: 0, items: [] });
+    });
+    render(
+      <UserInstancePermissionTab
+        selectedGroups={['10']}
+        treeData={[{ key: '10', value: '10', title: '广州分公司', children: [] }]}
+        ruleAssignments={{ 10: { cmdb: [201] } }}
+        canViewRules
+        canAddRules
+        canEditRules
+        onReplaceApp={vi.fn()}
+        onRemoveApp={vi.fn()}
+        onApplyOrgRules={vi.fn()}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByText('第201条规则')).not.toBeNull();
+    });
+    expect(screen.queryByText('201')).toBeNull();
   });
 
   it('shows Agent range labels and hides zero-count modules', async () => {
@@ -339,7 +383,7 @@ describe('UserInstancePermissionTab', () => {
       />,
     );
     await waitFor(() => {
-      expect(screen.getByText('Agent 1 台可操作')).not.toBeNull();
+      expect(screen.getByText(/1 个类型，1 个资源|ruleRangeSummary/)).not.toBeNull();
     });
     expect(screen.queryByText(/Studio/)).toBeNull();
     expect(screen.queryByText(/skill/)).toBeNull();

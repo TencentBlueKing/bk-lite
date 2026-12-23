@@ -26,6 +26,9 @@ def test_permission_task_enum_returns_total_count_across_pages():
     )
 
     result = get_cmdb_module_data(PERMISSION_TASK, CollectPluginTypes.HOST, 1, 2, 1)
+    named = get_cmdb_module_data(PERMISSION_TASK, CollectPluginTypes.HOST, 1, 10, 1, query="普通采集-2")
 
     assert result["count"] == 3
     assert len(result["items"]) == 2
+    assert named["count"] == 1
+    assert named["items"][0]["name"].endswith("普通采集-2")

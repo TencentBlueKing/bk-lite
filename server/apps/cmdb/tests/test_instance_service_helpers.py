@@ -145,7 +145,7 @@ def test_apply_enum_attr_not_in_data():
 def test_build_format_permission_dict():
     pmap = {1: {"inst_names": ["h1"]}, 2: {"inst_names": []}}
     out = InstanceManage._build_format_permission_dict(pmap, creator="alice")
-    assert out[1][0]["field"] == "inst_name"
+    assert out[1][0]["field"] == "inst_uuid"
     assert any(q["field"] == "_creator" for q in out[1])
     assert out[2] == []
 
@@ -236,7 +236,7 @@ def test_format_instance_permission_data_empty():
 
 def test_add_inst_name_permission():
     assert InstanceManage.add_inst_name_permission([]) == ""
-    assert "inst_name IN" in InstanceManage.add_inst_name_permission(["h1"])
+    assert "inst_uuid IN" in InstanceManage.add_inst_name_permission(["h1"])
 
 
 # --------------------------------------------------------------------------

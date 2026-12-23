@@ -74,6 +74,7 @@ export interface PermissionRuleProps {
   moduleConfigs?: ModuleItem[];
   onChange?: (value: any) => void;
   formGroupId?: string;
+  formGroupName?: string;
   clientId?: string | null;
   preview?: boolean;
 }
@@ -89,6 +90,7 @@ export interface GroupDataRuleOption {
   id: string | number;
   name: string;
   app?: string;
+  rules?: DataItem['rules'];
 }
 
 export interface PermissionModalProps {
@@ -99,7 +101,9 @@ export interface PermissionModalProps {
   onCancel: () => void;
   onCreate?: (app?: string) => void;
   clientModules?: string[];
-  fetchGroupDataRule?: (params: { params: { group_id: string } }) => Promise<GroupDataRuleOption[]>;
+  fetchGroupDataRule?: (params: {
+    params: { group_id: string; page?: number; page_size?: number; search?: string; app?: string; ids?: string };
+  }) => Promise<GroupDataRuleOption[] | { items?: GroupDataRuleOption[]; count?: number }>;
 }
 
 export interface PermissionFormValues {

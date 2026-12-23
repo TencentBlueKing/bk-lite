@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
+import { useTranslation } from '@/utils/i18n';
 import { useRoleApi } from '@/app/system-manager/api/application';
 import type {
   PermissionsState,
@@ -38,6 +39,8 @@ function applyModuleConfig(config: ModuleItem[]) {
 }
 
 export function useModuleConfig(clientId: string | null, provided?: ModuleItem[]): UseModuleConfigResult {
+  const { locale } = useTranslation();
+  const catalogKey = clientId ? `${clientId}:${locale}` : null;
   const { getAppModules } = useRoleApi();
   const seeded = provided && provided.length > 0;
   const [moduleConfig, setModuleConfig] = useState<ModuleItem[]>(() => provided ?? []);
@@ -57,6 +60,17 @@ export function useModuleConfig(clientId: string | null, provided?: ModuleItem[]
   const requestedForRef = useRef<string | null>(null);
 
   useEffect(() => {
+    if (provided && provided.length > 0) {
+      return;
+    }
+    requestedForRef.current = null;
+    setModuleConfig([]);
+    setSubModuleMap({});
+    setEditableModules([]);
+    setModuleTree({});
+  }, [catalogKey, provided]);
+
+  useEffect(() => {
     if (!provided || provided.length === 0) {
       return;
     }
@@ -68,8 +82,8 @@ export function useModuleConfig(clientId: string | null, provided?: ModuleItem[]
   }, [provided]);
 
   const fetchModuleConfig = useCallback(async () => {
-    if (!clientId || requestedForRef.current === clientId) return;
-    requestedForRef.current = clientId;
+    if (!clientId || !catalogKey || requestedForRef.current === catalogKey) return;
+    requestedForRef.current = catalogKey;
 
     try {
       setModuleConfigLoading(true);
@@ -88,7 +102,7 @@ export function useModuleConfig(clientId: string | null, provided?: ModuleItem[]
     } finally {
       setModuleConfigLoading(false);
     }
-  }, [clientId]);
+  }, [catalogKey, clientId]);
 
   return {
     moduleConfig,
@@ -102,6 +116,7 @@ export function useModuleConfig(clientId: string | null, provided?: ModuleItem[]
 
 interface UsePermissionDataResult {
   loading: Record<string, boolean>;
+  loadError: Record<string, boolean>;
   moduleData: Record<string, DataPermission[]>;
   pagination: Record<string, PaginationInfo>;
   loadSpecificData: (module: string, subModule?: string) => Promise<void>;
@@ -113,6 +128,20 @@ interface UsePermissionDataResult {
     subModule?: string
   ) => Promise<void>;
   updateModuleDataItem: (module: string, record: DataPermission, subModule?: string) => void;
+  resetQueries: () => void;
+}
+
+const SERVER_SEARCH_APPS = new Set(['cmdb', 'monitor', 'log', 'job']);
+
+function withQuery(
+  params: Record<string, unknown>,
+  clientId: string | null,
+  query?: string,
+) {
+  if (clientId && SERVER_SEARCH_APPS.has(clientId) && query) {
+    params.query = query;
+  }
+  return params;
 }
 
 function grantsFor(
@@ -131,10 +160,7 @@ function grantsFor(
 }
 
 function matchGrant(grants: DataPermission[], item: DataPermission): DataPermission | undefined {
-  return grants.find((grant) => (
-    String(grant.id) === String(item.id)
-    || (item.name != null && (String(grant.id) === String(item.name) || String(grant.name) === String(item.name)))
-  ));
+  return grants.find((grant) => String(grant.id) === String(item.id));
 }
 
 export function usePermissionData(
@@ -145,6 +171,7 @@ export function usePermissionData(
 ): UsePermissionDataResult {
   const { getAppData } = useRoleApi();
   const [loading, setLoading] = useState<Record<string, boolean>>({});
+  const [loadError, setLoadError] = useState<Record<string, boolean>>({});
   const [moduleData, setModuleData] = useState<Record<string, DataPermission[]>>({});
   const [pagination, setPagination] = useState<Record<string, PaginationInfo>>({});
 
@@ -155,6 +182,26 @@ export function usePermissionData(
   const getAppDataRef = useRef(getAppData);
   getAppDataRef.current = getAppData;
   const fetchSeq = useRef<Record<string, number>>({});
+  const queryGeneration = useRef(0);
+  const groupRef = useRef(formGroupId);
+
+  const resetQueries = useCallback(() => {
+    queryGeneration.current += 1;
+    fetchSeq.current = {};
+    setLoading({});
+    setLoadError({});
+    setModuleData({});
+    setPagination({});
+    paginationRef.current = {};
+  }, []);
+
+  useEffect(() => {
+    if (groupRef.current === formGroupId) {
+      return;
+    }
+    groupRef.current = formGroupId;
+    resetQueries();
+  }, [formGroupId, resetQueries]);
 
   const loadSpecificData = useCallback(async (module: string, subModule?: string) => {
     if (formGroupId === undefined || formGroupId === null || formGroupId === '') {
@@ -164,28 +211,27 @@ export function usePermissionData(
     const dataKey = subModule ? `${module}_${subModule}` : module;
     const seq = (fetchSeq.current[dataKey] || 0) + 1;
     fetchSeq.current[dataKey] = seq;
+    const generation = queryGeneration.current;
 
     try {
       setLoading(prev => ({ ...prev, [dataKey]: true }));
+      setLoadError(prev => ({ ...prev, [dataKey]: false }));
 
       const previous = paginationRef.current[dataKey] || { current: 1, pageSize: 10, total: 0 };
       const paginationInfo = { ...previous, current: 1, query: '' };
       paginationRef.current = { ...paginationRef.current, [dataKey]: paginationInfo };
 
-      const params: Record<string, unknown> = {
+      const params = withQuery({
         app: clientId,
         module,
         child_module: subModule || '',
         page: paginationInfo.current,
         page_size: paginationInfo.pageSize,
         group_id: formGroupId
-      };
-      if (clientId === 'cmdb' && paginationInfo.query) {
-        params.query = paginationInfo.query;
-      }
+      }, clientId, paginationInfo.query);
 
       const data = await getAppDataRef.current({ params });
-      if (fetchSeq.current[dataKey] !== seq) {
+      if (generation !== queryGeneration.current || fetchSeq.current[dataKey] !== seq) {
         return;
       }
       const grants = grantsFor(permissionsRef.current, module, subModule);
@@ -200,6 +246,7 @@ export function usePermissionData(
         };
       });
 
+      setLoadError(prev => ({ ...prev, [dataKey]: false }));
       setModuleData(prev => ({
         ...prev,
         [dataKey]: formattedData
@@ -215,8 +262,12 @@ export function usePermissionData(
       onRowsLoaded?.(module, subModule, formattedData);
     } catch (error) {
       console.error('Failed to load specific data:', error);
+      if (generation === queryGeneration.current && fetchSeq.current[dataKey] === seq) {
+        setLoadError(prev => ({ ...prev, [dataKey]: true }));
+        setModuleData(prev => ({ ...prev, [dataKey]: [] }));
+      }
     } finally {
-      if (fetchSeq.current[dataKey] === seq) {
+      if (generation === queryGeneration.current && fetchSeq.current[dataKey] === seq) {
         setLoading(prev => ({ ...prev, [dataKey]: false }));
       }
     }
@@ -237,6 +288,7 @@ export function usePermissionData(
     const dataKey = subModule ? `${module}_${subModule}` : module;
     const seq = (fetchSeq.current[dataKey] || 0) + 1;
     fetchSeq.current[dataKey] = seq;
+    const generation = queryGeneration.current;
 
     setPagination(prev => ({
       ...prev,
@@ -251,20 +303,17 @@ export function usePermissionData(
     try {
       setLoading(prev => ({ ...prev, [dataKey]: true }));
 
-      const params: Record<string, unknown> = {
+      const params = withQuery({
         app: clientId,
         module,
         child_module: subModule || '',
         page: paginationInfo.current,
         page_size: paginationInfo.pageSize,
         group_id: formGroupId
-      };
-      if (clientId === 'cmdb' && paginationInfo.query) {
-        params.query = paginationInfo.query;
-      }
+      }, clientId, paginationInfo.query);
 
       const data = await getAppDataRef.current({ params });
-      if (fetchSeq.current[dataKey] !== seq) {
+      if (generation !== queryGeneration.current || fetchSeq.current[dataKey] !== seq) {
         return;
       }
       const grants = grantsFor(permissionsRef.current, module, subModule);
@@ -279,6 +328,7 @@ export function usePermissionData(
         };
       });
 
+      setLoadError(prev => ({ ...prev, [dataKey]: false }));
       setModuleData(prev => ({
         ...prev,
         [dataKey]: formattedData
@@ -295,8 +345,12 @@ export function usePermissionData(
       onRowsLoaded?.(module, subModule, formattedData);
     } catch (error) {
       console.error('Failed to load specific data:', error);
+      if (generation === queryGeneration.current && fetchSeq.current[dataKey] === seq) {
+        setLoadError(prev => ({ ...prev, [dataKey]: true }));
+        setModuleData(prev => ({ ...prev, [dataKey]: [] }));
+      }
     } finally {
-      if (fetchSeq.current[dataKey] === seq) {
+      if (generation === queryGeneration.current && fetchSeq.current[dataKey] === seq) {
         setLoading(prev => ({ ...prev, [dataKey]: false }));
       }
     }
@@ -320,11 +374,13 @@ export function usePermissionData(
 
   return {
     loading,
+    loadError,
     moduleData,
     pagination,
     loadSpecificData,
     handleTableChange,
-    updateModuleDataItem
+    updateModuleDataItem,
+    resetQueries,
   };
 }
 
@@ -404,7 +460,7 @@ function createFlatModulePermission(
         ...item,
         operate: item.operate === true
       }))
-      : []
+      : [],
   };
 }
 
@@ -425,6 +481,6 @@ function createLeafPermission(valueConfig: PermissionConfig | undefined): Permis
         ...item,
         operate: item.operate === true
       }))
-      : []
+      : [],
   };
 }

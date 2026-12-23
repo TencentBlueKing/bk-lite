@@ -155,28 +155,40 @@ def test_has_object_permission_instances_by_org():
 
 def test_has_object_permission_instances_no_access():
     pmap = {6: {"permission_instances_map": {"other": ["View"]}}}
-    instance = {"inst_name": "vc", "organization": [99]}
+    instance = {"inst_name": "vc", "inst_uuid": "uuid-vc", "organization": [99]}
     assert U.has_object_permission("instances", VIEW, "vmware", pmap, instance) is False
 
 
 def test_has_object_permission_instances_same_name_other_org_denied():
-    pmap = {6: {"permission_instances_map": {"prod-vc": ["View"]}}}
-    instance = {"inst_name": "prod-vc", "organization": [9]}
+    pmap = {6: {"permission_instances_map": {"uuid-prod": ["View"]}}}
+    instance = {"inst_name": "prod-vc", "inst_uuid": "uuid-prod", "organization": [9]}
     assert U.has_object_permission("instances", VIEW, "vmware_vc", pmap, instance) is False
 
 
 def test_has_object_permission_instances_same_name_same_org_allowed():
-    pmap = {6: {"permission_instances_map": {"prod-vc": ["View"]}}}
-    instance = {"inst_name": "prod-vc", "organization": [6]}
+    pmap = {6: {"permission_instances_map": {"uuid-prod": ["View"]}}}
+    instance = {"inst_name": "prod-vc", "inst_uuid": "uuid-prod", "organization": [6]}
     assert U.has_object_permission("instances", VIEW, "vmware_vc", pmap, instance) is True
+
+
+def test_has_object_permission_instances_rename_keeps_uuid_grant():
+    pmap = {6: {"permission_instances_map": {"uuid-prod": ["View"]}}}
+    instance = {"inst_name": "renamed-vc", "inst_uuid": "uuid-prod", "organization": [6]}
+    assert U.has_object_permission("instances", VIEW, "vmware_vc", pmap, instance) is True
+
+
+def test_has_object_permission_instances_same_name_new_uuid_denied():
+    pmap = {6: {"permission_instances_map": {"uuid-old": ["View"]}}}
+    instance = {"inst_name": "prod-vc", "inst_uuid": "uuid-new", "organization": [6]}
+    assert U.has_object_permission("instances", VIEW, "vmware_vc", pmap, instance) is False
 
 
 def test_has_object_permission_instances_same_name_ignores_other_org_permissions():
     pmap = {
-        6: {"permission_instances_map": {"prod-vc": ["View"]}},
-        8: {"permission_instances_map": {"prod-vc": ["Operate"]}},
+        6: {"permission_instances_map": {"uuid-prod": ["View"]}},
+        8: {"permission_instances_map": {"uuid-prod": ["Operate"]}},
     }
-    instance = {"inst_name": "prod-vc", "organization": [6]}
+    instance = {"inst_name": "prod-vc", "inst_uuid": "uuid-prod", "organization": [6]}
     assert U.has_object_permission("instances", VIEW, "vmware_vc", pmap, instance) is True
     assert U.has_object_permission("instances", OPERATE, "vmware_vc", pmap, instance) is False
 

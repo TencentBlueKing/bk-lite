@@ -48,6 +48,8 @@ error:
   domain_required_for_login_module: 创建登录模块需要提供域名。
   module_not_found: 未找到模块
   data_object_api_unavailable: 该应用没有可用的数据对象接口
+  resource_catalog_unavailable: 资源目录加载失败，请稍后重试
+  resource_data_unavailable: 资源数据加载失败，请稍后重试
   cannot_delete_menu_group_with_menus: 无法删除包含菜单的菜单组
   delete_failed: 删除失败
   cannot_delete_builtin_menu_group: 内置菜单组不允许删除
