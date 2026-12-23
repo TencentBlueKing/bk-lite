@@ -13,7 +13,7 @@ import { loadRankings } from '../../common/dashboard-rankings';
 import { MSSQL_TOP_DB_QUERIES } from '../queries';
 import styles from '../index.module.scss';
 import { mssqlCardFace, mssqlDeferEmpty } from './card-face';
-import { MssqlHint } from './hint';
+import { DatabaseInfoHint } from '../../common/database-info-hint';
 import { MSSQL_PRO_NAMES, MSSQL_PRO_PALETTE, mssqlTrendSeries } from './queries';
 import { mssqlLockedReading } from './display-units';
 import {
@@ -200,7 +200,7 @@ export default function IoPane({
               <div className={host.chartTitle}>
                 <span className="inline-flex items-center gap-1">
                   卷空间使用率
-                  <MssqlHint kind="mssql-volume" title="卷空间使用率" body={VOLUME_BODY} />
+                  <DatabaseInfoHint kind="mssql-volume" title="卷空间使用率" body={VOLUME_BODY} />
                 </span>
               </div>
             </div>
@@ -261,7 +261,7 @@ export default function IoPane({
                 <div className={host.chartTitle}>
                   <span className="inline-flex items-center gap-1">
                     {group.label}
-                    <MssqlHint kind={`mssql-db-rank-${group.key}`} title={group.label} body={group.body} />
+                    <DatabaseInfoHint kind={`mssql-db-rank-${group.key}`} title={group.label} body={group.body} />
                   </span>
                 </div>
               </div>

@@ -10,7 +10,7 @@ import classic from '../../host/index.module.scss';
 import { MSSQL_SIDE_PLOT_PX } from './display-units';
 import { buildSearchParams } from '../../../shared/utils';
 import { mssqlCardFace, mssqlDeferEmpty } from './card-face';
-import { MssqlHint } from './hint';
+import { DatabaseInfoHint } from '../../common/database-info-hint';
 import { MSSQL_PRO_WAIT_CATEGORY_QUERY, mssqlTrendSeries } from './queries';
 import { joinMetric, waitCategoryChart, type MssqlMetricMap } from './series';
 import { MssqlSideReadout, MssqlTrend } from './trend';
@@ -104,7 +104,7 @@ export default function WaitsPane({
       <ProSection
         title="等待类别 Top"
         hint={(
-          <MssqlHint
+          <DatabaseInfoHint
             kind="mssql-wait-top"
             title="等待类别 Top"
             body="按等待类别汇总，查看哪一类等待占用时间最多。类别名按源端原文展示。"

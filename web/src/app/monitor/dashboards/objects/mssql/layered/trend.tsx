@@ -6,7 +6,7 @@ import type { MetricUnit } from '../../../shared/types';
 import { ThinTimeSeries } from '../../host/layered/pro-chrome';
 import { seriesSampleValues } from '../../host/layered/focus-axis';
 import { MSSQL_CLERK_LIST_MAX_PX, MSSQL_LIST_ROW_PX, mssqlLockedReading } from './display-units';
-import { MssqlHint } from './hint';
+import { DatabaseInfoHint } from '../../common/database-info-hint';
 import {
   joinMetric,
   mssqlCountAxisBounds,
@@ -266,7 +266,7 @@ export function MssqlTrend({
     >
       <ThinTimeSeries
         title={title}
-        hintNode={<MssqlHint kind={`mssql-${anchor}`} title={title} body={body} />}
+        hintNode={<DatabaseInfoHint kind={`mssql-${anchor}`} title={title} body={body} />}
         unit={series[0]?.unit || 'none'}
         valueBounds={percent ? { min: 0, max: 100 } : undefined}
         resolveValueBounds={countBounds ? () => countBounds : undefined}

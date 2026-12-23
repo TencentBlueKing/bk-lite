@@ -5,7 +5,7 @@ import host from '../../host/layered/layered.module.scss';
 import classic from '../../host/index.module.scss';
 import { useProTimeWindow } from '../../host/layered/pro-time-window';
 import { ACTIVE_QUEUE_CHART, CONNECTION_TREND_CHART, NETWORK_CHARTS } from './chart-specs';
-import { MongoHint } from './hint';
+import { DatabaseInfoHint } from '../../common/database-info-hint';
 import { MongoTrend } from './trend';
 import {
   connectionCap,
@@ -51,7 +51,7 @@ function CurrentConnectionsCard({
         <div className={host.chartTitle}>
           <span className="inline-flex items-center gap-1">
             当前连接
-            <MongoHint kind="mongo-current-connections" title="当前连接" body={CURRENT_BODY} />
+            <DatabaseInfoHint kind="mongo-current-connections" title="当前连接" body={CURRENT_BODY} />
           </span>
         </div>
       </div>

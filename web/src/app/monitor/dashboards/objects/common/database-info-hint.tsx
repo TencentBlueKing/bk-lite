@@ -1,17 +1,8 @@
 'use client';
 
-import { ProInfoHint } from '../../host/layered/pro-chrome';
+import { ProInfoHint } from '../host/layered/pro-chrome';
 
-/** 浅色说明。加粗指标名单独一行，下面是释义。 */
-export function PostgresHint({
-  kind,
-  title,
-  body
-}: {
-  kind: string;
-  title: string;
-  body: string;
-}) {
+export function DatabaseInfoHint({ kind, title, body }: { kind: string; title: string; body: string }) {
   return (
     <ProInfoHint
       kind={kind}

@@ -3,7 +3,7 @@
 import { useTranslation } from '@/utils/i18n';
 import { ProSection, ThinTimeSeries } from '../../host/layered/pro-chrome';
 import host from '../../host/layered/layered.module.scss';
-import { MssqlHint } from './hint';
+import { DatabaseInfoHint } from '../../common/database-info-hint';
 import { MSSQL_PRO_NAMES, mssqlTrendSeries } from './queries';
 import { mssqlDeferEmpty } from './card-face';
 import { MSSQL_SIDE_PLOT_PX } from './display-units';
@@ -122,7 +122,7 @@ export default function BufferPane({
               <ThinTimeSeries
                 title="内存用途构成"
                 hintNode={(
-                  <MssqlHint
+                  <DatabaseInfoHint
                     kind="mssql-clerks"
                     title="内存用途构成"
                     body="按用途查看各类内存占用的大小，便于判断内存主要花在哪里。"
