@@ -241,6 +241,13 @@ def list_resource_items(api, resource: str, namespace: str | None, **selectors):
     return list_in_namespace(namespace).items
 
 
+def pod_containers_ready(pod):
+    if pod.status.phase != "Running":
+        return False
+    statuses = pod.status.container_statuses
+    return bool(statuses) and all(container.ready for container in statuses)
+
+
 def format_bytes(size):
     """
     Format bytes to human readable string.
