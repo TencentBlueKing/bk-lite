@@ -304,7 +304,10 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
                     if _permission not in instance["permission"]:
                         instance["permission"].append(_permission)
 
-            permission_data = organizations_instances_map.get(instance["inst_name"])
+            inst_uuid = instance.get("inst_uuid")
+            if inst_uuid in (None, ""):
+                continue
+            permission_data = organizations_instances_map.get(str(inst_uuid))
             if not permission_data:
                 continue
 

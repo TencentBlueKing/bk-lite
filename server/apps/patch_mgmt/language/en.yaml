@@ -172,6 +172,8 @@ assessment:
   package_version_below: "Installed version of {package} is below the minimum version"
   kb_applicable_not_installed: "{kb} is applicable but not installed"
   kb_installed: "{kb} is installed"
+  kb_superseded_installed: "{kb} is covered by installed superseding update {replacement}"
+  kb_superseded_missing: "{kb} is superseded by {replacement}; install {replacement}"
   kb_not_applicable: "{kb} is not applicable to this host"
   kb_status_unknown: "Unable to confirm install, applicability, or replacement status for {kb}"
   dotnet_release_unknown: "The .NET Framework Release was not collected, so applicability of {kb} cannot be decided"

@@ -292,6 +292,17 @@ class ScanSettingSerializer(serializers.ModelSerializer):
             if previous_name:
                 storage = locked_instance.offline_catalog_file.storage
                 transaction.on_commit(lambda name=previous_name, storage=storage: storage.delete(name))
+        if uploaded is not None and prepared is not None:
+            from apps.core.logger import patch_mgmt_logger as logger
+            from apps.patch_mgmt.services.offline_catalog_index import ensure_catalog_index
+
+            try:
+                ensure_catalog_index(locked_instance)
+            except OfflineCatalogError as exc:
+                logger.warning(
+                    "event=offline_catalog_index_skipped failed_stage=upload error_type=%s",
+                    type(exc).__name__,
+                )
         return locked_instance
 
     def _sync_periodic_task(self, instance: ScanSetting):

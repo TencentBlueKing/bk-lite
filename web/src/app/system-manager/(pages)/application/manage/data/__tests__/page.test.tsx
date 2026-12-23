@@ -27,6 +27,25 @@ const harness = vi.hoisted(() => {
       modal.open = false;
     }),
     moduleConfigLoading: false,
+    groups: [{ id: 10, name: '广州' }] as Array<{ id: number | string; name: string }>,
+    dataList: [{
+      id: '1',
+      name: '广州主机',
+      description: '测试',
+      group_id: '10',
+      group_name: '广州',
+      rules: {
+        host: [
+          { id: 'a', permission: ['View'] },
+          { id: 'b', permission: ['View'] },
+          { id: 'c', permission: ['View'] },
+          { id: 'd', permission: ['View'] },
+          { id: 'e', permission: ['View', 'Operate'] },
+          { id: 'f', permission: ['Operate'] },
+        ],
+        unused: [{ id: '-1', permission: [] }],
+      },
+    }],
     formProps: {
       current: null as null | {
         open: boolean;
@@ -63,6 +82,18 @@ vi.mock('@/components/permission', () => ({
   default: ({ children }: { children: React.ReactNode }) => <span>{children}</span>,
 }));
 
+vi.mock('@/context/userInfo', () => ({
+  useUserInfoContext: () => ({
+    groups: harness.groups,
+  }),
+}));
+
+vi.mock('@/app/system-manager/api/application', () => ({
+  useRoleApi: () => ({
+    getAccessibleGroups: vi.fn().mockResolvedValue([]),
+  }),
+}));
+
 vi.mock('@/app/system-manager/components/user/userRuleFormModal', () => ({
   default: (props: typeof harness.formProps.current) => {
     harness.formProps.current = props;
@@ -72,31 +103,17 @@ vi.mock('@/app/system-manager/components/user/userRuleFormModal', () => ({
 
 vi.mock('@/app/system-manager/hooks/useDataManagement', () => ({
   useDataList: () => ({
-    dataList: [{
-      id: '1',
-      name: '广州主机',
-      description: '测试',
-      group_id: '10',
-      group_name: '广州',
-      rules: {
-        host: [
-          { id: 'a', permission: ['View'] },
-          { id: 'b', permission: ['View'] },
-          { id: 'c', permission: ['View'] },
-          { id: 'd', permission: ['View'] },
-          { id: 'e', permission: ['View', 'Operate'] },
-          { id: 'f', permission: ['Operate'] },
-        ],
-        unused: [{ id: '-1', permission: [] }],
-      },
-    }],
+    dataList: harness.dataList,
     loading: false,
     currentPage: 1,
     pageSize: 20,
     total: 1,
+    search: '',
+    groupId: '',
     fetchDataList: vi.fn(),
     handleTableChange: vi.fn(),
     handleSearch: vi.fn(),
+    handleGroupFilter: vi.fn(),
     handleDelete: vi.fn(),
   }),
   useDataModal: () => ({
@@ -126,6 +143,25 @@ describe('data rule list range', () => {
     harness.modal.editing = false;
     harness.modal.selected = null;
     harness.moduleConfigLoading = false;
+    harness.groups = [{ id: 10, name: '广州' }];
+    harness.dataList = [{
+      id: '1',
+      name: '广州主机',
+      description: '测试',
+      group_id: '10',
+      group_name: '广州',
+      rules: {
+        host: [
+          { id: 'a', permission: ['View'] },
+          { id: 'b', permission: ['View'] },
+          { id: 'c', permission: ['View'] },
+          { id: 'd', permission: ['View'] },
+          { id: 'e', permission: ['View', 'Operate'] },
+          { id: 'f', permission: ['Operate'] },
+        ],
+        unused: [{ id: '-1', permission: [] }],
+      },
+    }];
     harness.formProps.current = null;
     harness.showDataModal.mockClear();
     Object.defineProperty(window, 'matchMedia', {
@@ -143,19 +179,58 @@ describe('data rule list range', () => {
     });
   });
 
-  it('holds the rows until module names are loaded', () => {
+  it('shows rule names while the catalog is still loading', () => {
     harness.moduleConfigLoading = true;
     render(<DataManagement />);
-    expect(screen.queryByText('广州主机')).toBeNull();
-    expect(screen.queryByText('主机 4 台仅查看，2 台可操作')).toBeNull();
+    expect(screen.getByText('广州主机')).toBeTruthy();
+    expect(screen.queryByText('1 个类型，6 个资源')).toBeNull();
     expect(screen.queryByText(/host /)).toBeNull();
   });
 
   it('writes the effective range and skips types that were not added', () => {
     render(<DataManagement />);
-    expect(screen.getByText('主机 4 台仅查看，2 台可操作')).toBeTruthy();
+    expect(screen.getByText('1 个类型，6 个资源')).toBeTruthy();
+    expect(screen.queryByText('详情')).toBeNull();
+    expect(screen.getByRole('button', { name: '详情' })).toBeTruthy();
     expect(screen.queryByText(/未使用/)).toBeNull();
     expect(screen.queryByText('rule-drawer')).toBeNull();
+  });
+
+  it('opens a readonly preview when the rule name is clicked', () => {
+    render(<DataManagement />);
+    fireEvent.click(screen.getByText('广州主机'));
+    expect(screen.getByText('rule-drawer')).toBeTruthy();
+    expect(harness.formProps.current?.mode).toBe('preview');
+    expect(harness.formProps.current?.rule?.name).toBe('广州主机');
+  });
+
+  it('shows the current organization name when the stored name is stale', () => {
+    harness.groups = [{ id: 1, name: '默认组织' }];
+    harness.dataList = [{
+      id: '2',
+      name: 'cmdbde',
+      description: '',
+      group_id: '1',
+      group_name: 'Default',
+      rules: { host: [{ id: 'a', permission: ['View'] }], unused: [{ id: '-1', permission: [] }] },
+    }];
+    render(<DataManagement />);
+    expect(screen.getByText('默认组织')).toBeTruthy();
+    expect(screen.queryByText('Default')).toBeNull();
+  });
+
+  it('keeps the stored organization name when the group is not in the current list', () => {
+    harness.groups = [{ id: 1, name: '默认组织' }];
+    harness.dataList = [{
+      id: '3',
+      name: '外部规则',
+      description: '',
+      group_id: '99',
+      group_name: '外部组织',
+      rules: { host: [{ id: 'a', permission: ['View'] }], unused: [{ id: '-1', permission: [] }] },
+    }];
+    render(<DataManagement />);
+    expect(screen.getByText('外部组织')).toBeTruthy();
   });
 
   it('opens the new-rule drawer with the organization and rules filled in', () => {

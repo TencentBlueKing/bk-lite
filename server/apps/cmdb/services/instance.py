@@ -738,7 +738,7 @@ class InstanceManage(object):
             _query_list = []
             inst_names = organization_permission_data["inst_names"]
             if inst_names:
-                _query_list.append({"field": "inst_name", "type": "str[]", "value": inst_names})
+                _query_list.append({"field": "inst_uuid", "type": "str[]", "value": inst_names})
                 if creator:
                     _query_list.append({"field": "_creator", "type": "str=", "value": creator})
             format_permission_dict[organization_id] = _query_list
@@ -3311,7 +3311,6 @@ class InstanceManage(object):
                     # id为'0'或'-1'表示全选，不需要过滤
                     if perm.get("id") not in ["0", "-1"]:
                         has_specific_instances = True
-                        # 这里的id实际上是inst_name
                         specific_instance_names.append(perm.get("id"))
 
                 # 如果有具体的实例权限限制，添加到过滤参数中
@@ -3323,7 +3322,7 @@ class InstanceManage(object):
     def add_inst_name_permission(inst_names):
         if not inst_names:
             return ""
-        return f"n.inst_name IN {inst_names}"
+        return f"n.inst_uuid IN {inst_names}"
 
     @classmethod
     def group_inst_count(
@@ -3471,7 +3470,7 @@ class InstanceManage(object):
                 branch_conditions = []
                 inst_names = organization_permission_data.get("inst_names", [])
                 if inst_names:
-                    branch_conditions.append({"field": "inst_name", "type": "str[]", "value": inst_names})
+                    branch_conditions.append({"field": "inst_uuid", "type": "str[]", "value": inst_names})
                     if creator:
                         branch_conditions.append({"field": "_creator", "type": "str=", "value": creator})
 

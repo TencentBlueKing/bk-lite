@@ -64,7 +64,7 @@ export function orgKindChipClass(kind: OrgKind, size: 'compact' | 'field' = 'com
 }
 export const ROLE_MANAGE_PERMISSION_PATH = '/system-manager/application/manage/role';
 export const USER_ROLE_CREATE_DRAWER_WIDTH = 720;
-export const USER_RULE_FORM_DRAWER_WIDTH = 720;
+export const USER_RULE_FORM_DRAWER_WIDTH = 830;
 export const USER_MERGED_MENUS_TABLE_BODY_HEIGHT = 360;
 export const USER_INSTANCE_APP_COL_WIDTH = 128;
 export const USER_INSTANCE_RULE_COL_WIDTH = 160;

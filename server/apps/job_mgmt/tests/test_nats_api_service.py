@@ -55,6 +55,14 @@ class TestModuleData:
         assert out["result"] is False
         assert "group_id" in out["message"]
 
+    def test_module_data_query_filters_before_pagination(self):
+        Script.objects.create(name="alpha", content="echo", script_type="shell", team=[1])
+        Script.objects.create(name="beta", content="echo", script_type="shell", team=[1])
+        Script.objects.create(name="alphabet", content="echo", script_type="shell", team=[1])
+        out = nats_api.get_job_mgmt_module_data("script", None, 1, 10, 1, team=[1], query="alp")
+        assert out["count"] == 2
+        assert sorted(item["name"] for item in out["items"]) == ["alpha", "alphabet"]
+
 
 def _exec(**over):
     defaults = {

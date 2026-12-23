@@ -64,6 +64,10 @@ vi.mock('@/hooks/usePermissions', () => ({
   }),
 }));
 
+vi.mock('@/context/userInfo', () => ({
+  useUserInfoContext: () => ({ groups: [] }),
+}));
+
 vi.mock('@/context/client', () => ({
   useClientData: () => ({ clientData: [] }),
 }));
@@ -130,10 +134,12 @@ describe('UserModal platform identity radios', () => {
     modalState.organizationRoleIds = [];
     modalState.personalRoleIds = [];
     modalState.selectedGroups = [];
+    modalState.ruleAssignments = {};
     getGroupDataRule.mockClear();
   });
 
   it('does not load instance rules until the instance tab is opened', async () => {
+    modalState.ruleAssignments = { g1: { cmdb: [17] } };
     modalState.selectedGroups = ['g1'];
     render(<UserModal onSuccess={vi.fn()} treeData={[{ key: 'g1', title: 'Guest', children: [] }]} />);
     expect(getGroupDataRule).not.toHaveBeenCalled();
