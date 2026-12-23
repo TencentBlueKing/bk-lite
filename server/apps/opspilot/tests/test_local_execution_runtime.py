@@ -1,15 +1,13 @@
 """Run the production execution interface without Docker or an LLM."""
+
 import shlex
 import threading
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
-from deepagents.middleware.filesystem import FilesystemMiddleware
-from langchain_core.messages import ToolMessage
 
+from apps.opspilot.harness.workspace import SkillExecutionError, Workspace
 from apps.opspilot.services.python_sandbox import runtime as runtime_mod
-from apps.opspilot.services.python_sandbox.result_backend import build_result_backend
 from apps.opspilot.services.python_sandbox.runtime import PythonSandbox, SandboxUnavailable, resolve_posix_shell
 
 
@@ -45,14 +43,10 @@ def test_resolve_posix_shell_returns_none_when_missing(monkeypatch):
 def test_large_result_is_local_file_without_starting_process(runtime, mocker):
     launch = mocker.patch("subprocess.Popen", side_effect=AssertionError("storage must not execute code"))
     payload = '[{"value":2},' + '{"value":3},' * 1000 + '{"value":4}]'
-    message = ToolMessage(content=payload, tool_call_id="alerts", name="alerts")
-    result = FilesystemMiddleware(backend=build_result_backend(runtime), tool_token_limit_before_evict=1000).wrap_tool_call(
-        SimpleNamespace(tool_call={"name": "alerts"}, runtime=None), lambda _: message
-    )
+    result = Workspace(runtime).offload("alerts", payload, 1000)
     path = runtime.files()[0]
     assert Path(path).read_text() == payload
-    assert "/large_tool_results/alerts" in result.content and len(result.content) < len(payload)
-    assert result.tool_call_id == "alerts"
+    assert "/large_tool_results/alerts" in result and len(result) < len(payload)
     launch.assert_not_called()
 
 
@@ -61,7 +55,7 @@ def test_python_and_shell_use_server_interpreter_and_shared_cwd(runtime, tmp_pat
     host_file = tmp_path / "host.txt"
     host_file.write_text("host-visible")
     path = runtime.workspace + "/large_tool_results/query"
-    assert build_result_backend(runtime).write("/large_tool_results/query", '[{"value":3},{"value":4}]').error is None
+    Workspace(runtime).offload("query", '[{"value":3},{"value":4}]', 1)
     assert runtime.execute(f"import json\nsum(r['value'] for r in json.load(open({path!r})))") == "7"
     assert runtime.execute_command('python -c \'import pathlib; pathlib.Path("answer.txt").write_text("中文")\'').exit_code == 0
     assert runtime.execute("open('answer.txt').read()") == "中文"
@@ -75,8 +69,8 @@ def test_python_and_shell_use_server_interpreter_and_shared_cwd(runtime, tmp_pat
 def test_close_removes_only_this_run_and_disallows_reuse(runtime):
     other = PythonSandbox()
     try:
-        assert build_result_backend(runtime).write("/large_tool_results/first", "first").error is None
-        assert build_result_backend(other).write("/large_tool_results/second", "second").error is None
+        Workspace(runtime).offload("first", "first", 1)
+        Workspace(other).offload("second", "second", 1)
         first = Path(runtime.files()[0])
         second = Path(other.files()[0])
         runtime.close()
@@ -162,13 +156,26 @@ async def test_skill_filesystem_async_aliases_share_python_files(runtime):
     from apps.opspilot.services.python_sandbox.skill_backend import LocalSkillBackend
 
     backend = LocalSkillBackend(runtime, secret_values=["file-secret-sentinel"])
-    assert not (await backend.awrite("/skills/demo/SKILL.md", "original text")).error
-    assert (await backend.aread("/skills/demo/SKILL.md")).file_data["content"] == "original text"
-    assert not (await backend.aedit("/skills/demo/SKILL.md", "original", "revised")).error
+    work = Workspace(runtime, backend)
+    path = "/skills/demo/SKILL.md"
+    assert await work.invoke("write_file", {"file_path": path, "content": "original text"}) == path
+    assert await work.invoke("read_file", {"file_path": path}) == "original text"
+    await work.invoke("edit_file", {"file_path": path, "old_string": "original", "new_string": "revised"})
     assert runtime.execute("open('skills/demo/SKILL.md').read()") == "revised text"
-    assert not (await backend.awrite("/ppt-workspace/report.txt", "PPT workspace")).error
+    await work.invoke("write_file", {"file_path": "/ppt-workspace/report.txt", "content": "PPT workspace"})
     assert runtime.read_workspace_file(runtime.workspace + "/ppt-workspace/report.txt") == b"PPT workspace"
-    assert (await backend.als("/skills/demo")).entries[0]["path"].endswith("/skills/demo/SKILL.md")
-    runtime.write_workspace_file(runtime.workspace + "/skills/demo/.skillenv", b"API_KEY=file-secret-sentinel")
-    assert (await backend.aread("/skills/demo/.skillenv")).file_data["content"] == "API_KEY=***"
+    assert await work.invoke("ls", {"path": "/skills/demo"}) == path
+    runtime.write_workspace_file("/skills/demo/.skillenv", b"API_KEY=file-secret-sentinel")
+    with pytest.raises(ValueError):
+        await work.invoke("read_file", {"file_path": "/skills/demo/.skillenv"})
+    with pytest.raises(ValueError):
+        await work.invoke("write_file", {"file_path": "/skills/demo/.SKILLENV", "content": "secret"})
+    runtime.write_workspace_file("/skills/demo/log", b"API_KEY=file-secret-sentinel")
+    assert await work.invoke("read_file", {"file_path": "/skills/demo/log"}) == "API_KEY=***"
+    assert "file-secret-sentinel" not in await work.invoke("grep", {"path": "/skills/demo", "pattern": "API_KEY"})
     assert runtime.read_workspace_file(runtime.workspace + "/skills/demo/.skillenv") == b"API_KEY=file-secret-sentinel"
+
+    runtime.write_workspace_file("/skills/demo/scripts/fail.py", b'print("file-secret-sentinel"); raise SystemExit(7)')
+    with pytest.raises(SkillExecutionError, match="Exit code: 7") as exc:
+        await work.invoke("execute", {"command": "python /skills/demo/scripts/fail.py"})
+    assert "file-secret-sentinel" not in str(exc.value)

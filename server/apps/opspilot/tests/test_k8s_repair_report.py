@@ -1,16 +1,4 @@
-"""K8S 批量修复报告工具特征测试（行为锁定，重构前基线）。
-
-被测对象：``node.ToolsNodes._build_bulk_repair_tool`` 返回的 ``generate_repair_report``
-工具。该方法 ~638 行、内嵌十余个闭包纯函数（_categorize_issue / _severity_for_issue /
-_fix_command_for_issue / _auto_generate_items_from_cache / _generate_repair_report …），
-是 complexity review 标记的高风险重构点，规划中要整体迁出到
-``metis/llm/tools/kubernetes/repair_report.py``。
-
-闭包函数无法在抽出前单独 import，故在**工具 I/O 边界**做特征测试：
-给定分析缓存 → 调用工具 → 断言返回文案、以及通过 ``dispatch_custom_event``
-派发的 ``config_diff_report`` / ``repair_commands`` 事件。这样能在不改动源码的前提下
-锁住 issue→严重级别/修复命令的映射、自动生成、target_names 过滤与分组聚合行为。
-"""
+"""Kubernetes 修复报告的内容与业务事件。"""
 
 import json
 import sys
@@ -28,11 +16,11 @@ _falkordb_asyncio = types.ModuleType("falkordb.asyncio")
 _falkordb_asyncio.FalkorDB = type("FalkorDB", (), {})
 sys.modules.setdefault("falkordb.asyncio", _falkordb_asyncio)
 
-from unittest.mock import patch  # noqa: E402
+from unittest.mock import AsyncMock, patch  # noqa: E402
 
 import pytest  # noqa: E402
 
-from apps.opspilot.metis.llm.chain.node import ToolsNodes  # noqa: E402
+from apps.opspilot.services.pi_tools import BusinessTools  # noqa: E402
 
 
 def _cache_two_deployments():
@@ -47,18 +35,10 @@ def _cache_two_deployments():
 
 
 async def _invoke(cache, **overrides):
-    """构建工具并在边界调用，返回 (返回文案, {事件名: payload})。
-
-    patch 掉 ``dispatch_custom_event`` / ``adispatch_custom_event`` 以捕获派发事件
-    （同时避免在非 graph 运行上下文中调用时抛错）。
-    """
-    node = ToolsNodes()
+    node = BusinessTools()
     node._skill_package_capabilities = {"repair_diff_report"}
     tool = node._build_bulk_repair_tool(_analysis_cache=cache)
     captured = []
-
-    def _capture(name, payload, *args, **kwargs):
-        captured.append((name, payload))
 
     async def _acapture(name, payload, *args, **kwargs):
         captured.append((name, payload))
@@ -73,13 +53,8 @@ async def _invoke(cache, **overrides):
     )
     params.update(overrides)
 
-    runnable_config = {"configurable": {"execution_id": "feature-test-repair-report"}}
-    with (
-        patch("apps.opspilot.metis.llm.chain.node.dispatch_custom_event", _capture),
-        patch("langchain_core.callbacks.dispatch_custom_event", _capture),
-        patch("langchain_core.callbacks.adispatch_custom_event", _acapture),
-    ):
-        result = await tool.coroutine(**params, config=runnable_config)
+    runnable_config = {"configurable": {"execution_id": "feature-test-repair-report", "pi_emit": _acapture}}
+    result = await tool.coroutine(**params, config=runnable_config)
     return result, dict(captured)
 
 
@@ -94,13 +69,13 @@ class TestAutoGenerateFromCache:
         assert "共 2 项修复" in result
 
     async def test_returns_structured_repair_payload_for_post_processing(self):
-        """工具结果必须携带完整 items，供 DeepAgent 后处理派发对比事件。"""
-        node = ToolsNodes()
+        """工具结果必须携带完整 items，供 业务工具 后处理派发对比事件。"""
+        node = BusinessTools()
         node._skill_package_capabilities = {"repair_diff_report"}
         tool = node._build_bulk_repair_tool(_analysis_cache=_cache_two_deployments())
         runnable_config = {"configurable": {"execution_id": "exec-repair-e2e"}}
 
-        with patch("apps.opspilot.metis.llm.chain.node.dispatch_custom_event"):
+        with patch.dict(runnable_config["configurable"], pi_emit=AsyncMock()):
             result = await tool.ainvoke(
                 {
                     "title": "K8S 配置修复对比",
@@ -123,17 +98,19 @@ class TestAutoGenerateFromCache:
 
         关键路径不依赖 post_process：与 repair_commands / docx 同一工具回调上下文。
         """
-        node = ToolsNodes()
+        node = BusinessTools()
         node._skill_package_capabilities = {"repair_diff_report"}
         tool = node._build_bulk_repair_tool(_analysis_cache=_cache_two_deployments())
-        from langchain_core.runnables import RunnableLambda
 
         async def _repair_pipeline(args, config):
             return await tool.ainvoke(args, config=config)
 
         event_names = []
-        pipeline = RunnableLambda(_repair_pipeline)
-        async for event in pipeline.astream_events(
+
+        async def emit(name, data):
+            event_names.append(name)
+
+        await _repair_pipeline(
             {
                 "title": "K8S 配置修复对比",
                 "context_name": "test-cluster",
@@ -142,11 +119,8 @@ class TestAutoGenerateFromCache:
                 "expected_target_count": 2,
                 "target_names": [],
             },
-            config={"configurable": {"execution_id": "exec-real-event-stream"}},
-            version="v2",
-        ):
-            if event.get("event") == "on_custom_event":
-                event_names.append(event.get("name"))
+            config={"configurable": {"execution_id": "exec-real-event-stream", "pi_emit": emit}},
+        )
 
         assert "repair_diff_report" in event_names
 
@@ -160,7 +134,7 @@ class TestAutoGenerateFromCache:
 
     async def test_repair_diff_skipped_when_capability_not_enabled(self):
         """未声明 repair_diff_report 时，工具内不得派发对比卡（与 commands 门禁分离）。"""
-        node = ToolsNodes()
+        node = BusinessTools()
         node._skill_package_capabilities = set()  # 故意不声明
         tool = node._build_bulk_repair_tool(_analysis_cache=_cache_two_deployments())
         captured = []
@@ -178,7 +152,7 @@ class TestAutoGenerateFromCache:
                     "expected_target_count": 2,
                     "target_names": [],
                 },
-                config={"configurable": {"execution_id": "exec-no-cap-diff"}},
+                config={"configurable": {"execution_id": "exec-no-cap-diff", "pi_emit": _acapture}},
             )
 
         assert "repair_commands" in captured

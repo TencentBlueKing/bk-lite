@@ -311,3 +311,57 @@ def test_cmdb_rpc_write_denial_is_preserved_even_with_legacy_allow_write(wrapper
     assert result["success"] is False
     assert result["error"] == "write denied"
     rpc_cls.return_value.create_instance_for_llm.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"field": "inst_name", "operator": "eq", "value": "private-sentinel"},
+        {"field": "serial", "type": "str=", "value": ""},
+        {"type": "int=", "value": 5},
+        {"field": "created", "type": "time", "start": 5},
+        {"field": "   ", "type": "str=", "value": "private-sentinel"},
+        {"field": "region", "type": 1, "value": "private-sentinel"},
+    ],
+)
+@pytest.mark.parametrize("mixed", [False, True])
+def test_search_rejects_loss_of_any_filter(bad, mixed):
+    conditions = [{"field": "cores", "type": "int=", "value": 0}] if mixed else []
+    with patch.object(inst, "call_cmdb_params", return_value={"success": True}) as rpc:
+        result = inst.cmdb_search_instances.invoke({"model_id": "host", "query_list": [*conditions, bad]}, config=cfg())
+    rpc.assert_not_called()
+    assert result["success"] is False
+    assert all(key in result["error"] for key in ("query_list", "field", "type", "value"))
+    assert "private-sentinel" not in str(result)
+
+
+@pytest.mark.parametrize(
+    "conditions",
+    [
+        None,
+        [],
+        [
+            {"field": "size", "type": "int=", "value": 0},
+            {"field": "asset", "type": "str=", "value": "example"},
+            {"field": "created", "type": "time", "start": 1, "end": 5},
+        ],
+    ],
+)
+def test_search_keeps_requested_conditions_and_paging(conditions):
+    with patch.object(inst, "call_cmdb_params", return_value={"success": True}) as rpc:
+        result = inst.cmdb_search_instances.invoke({"model_id": "service", "query_list": conditions, "page": 2, "page_size": 5}, config=cfg())
+    assert result["success"] is True
+    rpc.assert_called_once()
+    assert rpc.call_args.kwargs["params"] == (conditions or [])
+    assert rpc.call_args.kwargs["page"] == 2
+    assert rpc.call_args.kwargs["page_size"] == 5
+
+
+def test_cmdb_filter_contract_is_visible_to_the_calling_model():
+    from langchain_core.utils.function_calling import convert_to_openai_tool
+
+    schema = convert_to_openai_tool(inst.cmdb_search_instances)["function"]["parameters"]
+    condition = schema["properties"]["query_list"]
+    assert all(term in condition.get("description", "") for term in ("field", "type", "value", "inst_name", "str=", "str*", "start", "end"))
+    assert "config" not in schema["properties"]
+    assert "query_list" not in schema["required"]

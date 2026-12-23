@@ -6,15 +6,12 @@ import json
 import shutil
 import sys
 import zipfile
-from types import SimpleNamespace
 
 import pytest
-from deepagents.middleware.filesystem import FilesystemMiddleware
-from langchain_core.messages import ToolMessage
 
+from apps.opspilot.harness.workspace import Workspace
 from apps.opspilot.metis.llm.tools.python.executor import python_execute_direct
 from apps.opspilot.metis.llm.tools.shell.shell_tools import shell_execute
-from apps.opspilot.services.python_sandbox.result_backend import build_result_backend
 from apps.opspilot.services.python_sandbox.runtime import PythonSandbox
 from apps.opspilot.services.python_sandbox.skill_backend import LocalSkillBackend
 
@@ -34,11 +31,8 @@ def test_offloaded_json_becomes_chinese_html_pdf_and_zip(sandbox):
             pytest.skip(f"optional system command unavailable: {tool}")
     config = {"configurable": {"python_sandbox": sandbox}}
     payload = json.dumps({"items": [{"status": "active", "value": 2}, {"status": "closed", "value": 7}] * 200})
-    message = ToolMessage(content=payload, tool_call_id="alerts")
-    offloaded = FilesystemMiddleware(backend=build_result_backend(sandbox), tool_token_limit_before_evict=1000).wrap_tool_call(
-        SimpleNamespace(tool_call={"name": "alerts"}, runtime=None), lambda _: message
-    )
-    assert "/large_tool_results/alerts" in offloaded.content
+    offloaded = Workspace(sandbox).offload("alerts", payload, 1000)
+    assert "/large_tool_results/alerts" in offloaded
     code = f"""
 from pathlib import Path
 import ijson
@@ -97,7 +91,7 @@ def test_installed_dependencies_are_shared_by_shell_python_and_skills(sandbox):
     sandbox.write_workspace_file(sandbox.workspace + "/node-probe/cli.js", b'#!/usr/bin/env node\nconsole.log("node-installed");\n')
     config = {"configurable": {"python_sandbox": sandbox}}
     installed = shell_execute.invoke(
-        {"commands": [installer + " --no-index opspilot_dep_probe-1.0-py3-none-any.whl " "&& npm install -g ./node-probe --offline"]},
+        {"commands": [installer + " --no-index opspilot_dep_probe-1.0-py3-none-any.whl && npm install -g ./node-probe --offline"]},
         config=config,
     )
     assert "Exit code:" not in installed, installed

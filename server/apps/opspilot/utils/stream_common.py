@@ -23,9 +23,9 @@ __all__ = [
 
 
 class OpspilotEventStream(StreamingHttpResponse):
-    """对话事件流。客户端断开不取消生成器，结束事件要能发出去。"""
+    """客户端断开时由 ASGI 关闭对话生成器，停止本轮模型和工具调用。"""
 
-    stop_on_client_disconnect = False
+    stop_on_client_disconnect = True
 
 
 def apply_sse_response_headers(response: StreamingHttpResponse, extra_headers: Optional[dict[str, str]] = None) -> StreamingHttpResponse:

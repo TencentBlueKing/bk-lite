@@ -1391,7 +1391,7 @@
       "summaryFailed": " · {count} failed",
       "summarySkipped": " · {count} skipped",
       "summaryDone": "{count} done",
-      "planTitle": "Execution plan",
+      "planTitle": "Execution progress",
       "stepAria": "Step {index} {objective}",
       "stepTitle": "Step {index}/{total}",
       "waitingTool": "Waiting for tool call…",

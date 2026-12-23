@@ -105,26 +105,14 @@ def test_format_llm_empty_response_log():
 async def test_agui_stream_logs_and_codes_unreachable_error(monkeypatch, caplog):
     import logging
 
+    from apps.opspilot.harness import delivery
     from apps.opspilot.metis.llm.chain.entity import BasicLLMRequest
-    from apps.opspilot.metis.llm.chain.graph import BasicGraph
 
-    class _BoomGraph(BasicGraph):
-        async def compile_graph(self, _request):
-            class _Compiled:
-                async def astream_events(self, *_args, **_kwargs):
-                    raise ConnectionRefusedError("Connection refused to llm")
-                    yield  # pragma: no cover
+    async def boom(request):
+        raise ConnectionRefusedError("private-credential")
+        yield
 
-            return _Compiled()
-
-    async def _never(_eid):
-        return False
-
-    monkeypatch.setattr(
-        "apps.opspilot.metis.llm.chain.graph.is_interrupt_requested_async",
-        _never,
-    )
-
+    monkeypatch.setattr(delivery, "run", boom)
     request = BasicLLMRequest(
         openai_api_base="http://127.0.0.1:9/v1",
         openai_api_key="sk-test",
@@ -134,7 +122,7 @@ async def test_agui_stream_logs_and_codes_unreachable_error(monkeypatch, caplog)
     )
     with caplog.at_level(logging.ERROR):
         payloads = []
-        async for line in _BoomGraph().agui_stream(request):
+        async for line in delivery.agui_stream(request):
             if line.startswith("data: "):
                 import json
 
@@ -142,7 +130,7 @@ async def test_agui_stream_logs_and_codes_unreachable_error(monkeypatch, caplog)
 
     errors = [p for p in payloads if p.get("type") == "RUN_ERROR" and p.get("code") == LLM_ERROR_UNREACHABLE]
     assert errors
-    assert "Connection refused to llm" in errors[0]["message"]
+    assert "private-credential" not in errors[0]["message"]
     assert "Traceback" not in errors[0]["message"]
     assert "line " not in errors[0]["message"]
-    assert any("LLM 调用失败" in r.message and "LLM_UNREACHABLE" in r.message for r in caplog.records)
+    assert "private-credential" not in caplog.text

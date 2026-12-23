@@ -555,20 +555,25 @@ def test_unmapped_user_does_not_get_a_list():
     assert _binding(scene.channel, scene.user) is None
 
 
-def test_tool_exception_middleware_does_not_rewrite_the_choice():
-    from langchain_core.messages import ToolMessage
+@pytest.mark.asyncio
+async def test_session_propagates_organization_choice():
+    from unittest.mock import AsyncMock
 
-    from apps.opspilot.metis.llm.middleware.tool_runtime import ToolExceptionAsResultMiddleware
+    from langchain_core.tools import tool
 
-    middleware = ToolExceptionAsResultMiddleware()
+    from apps.opspilot.metis.llm.chain.entity import BasicLLMRequest
+    from apps.opspilot.services.pi_tools import ToolSession
 
-    def boom(_request):
+    @tool
+    def cmdb_search():
+        """Search authorized resources."""
         raise OrganizationChoiceRequired("请选择组织，回复序号或完整路径。")
 
-    request = SimpleNamespace(tool_call={"name": "cmdb_search", "id": "call-1", "args": {}})
-    with pytest.raises(OrganizationChoiceRequired) as raised:
-        middleware.wrap_tool_call(request, boom)
-    assert not isinstance(raised.value, ToolMessage)
+    session = ToolSession(BasicLLMRequest(user_message="查询资源"), AsyncMock())
+    session.business.tools = [cmdb_search]
+    async with session:
+        with pytest.raises(OrganizationChoiceRequired) as raised:
+            await session.call("cmdb_search", {}, "call-1")
     assert raised.value.reply.startswith("请选择组织")
 
 

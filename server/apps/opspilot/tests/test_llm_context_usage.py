@@ -4,7 +4,6 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
-from apps.opspilot.metis.llm.chain.compaction import SUMMARY_HUMAN_PREFIX
 from apps.opspilot.metis.llm.chain.context_usage import summarize_llm_context_usage
 from apps.opspilot.metis.llm.chain.entity import BasicLLMRequest
 from apps.opspilot.metis.llm.chain.token_utils import count_llm_request_tokens, count_tool_schema_tokens
@@ -32,7 +31,7 @@ def test_usage_splits_wiki_tools_summary_and_conversation():
     tool = _lookup_tool()
     messages = [
         SystemMessage(content="你是排障助手。\n\n【相关知识库信息】请严格依据以下知识库内容回答。\n[1] CrashLoop"),
-        HumanMessage(content=f"{SUMMARY_HUMAN_PREFIX}旧轮次已压缩。"),
+        HumanMessage(content="[以下是之前对话的摘要，用于保持上下文连贯性]\n\n旧轮次已压缩。"),
         HumanMessage(content="【技能包执行】lookup k8s events"),
         AIMessage(content="", tool_calls=[{"name": "lookup", "args": {"query": "events"}, "id": "c1"}]),
         ToolMessage(content="ok", tool_call_id="c1", name="lookup"),

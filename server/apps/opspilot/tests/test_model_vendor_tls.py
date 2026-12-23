@@ -15,7 +15,7 @@ from cryptography.x509.oid import NameOID
 from rest_framework.exceptions import ValidationError
 
 from apps.core.utils.safe_requests import SafeRequestsError
-from apps.opspilot.metis.llm.agent.deep_agent import DeepAgentRequest
+from apps.opspilot.metis.llm.chain.entity import BasicLLMRequest
 from apps.opspilot.metis.llm.common.llm_client_factory import LLMClientFactory
 from apps.opspilot.models.model_provider_mgmt import LLMModel, ModelVendor, SkillTypeChoices
 from apps.opspilot.serializers.model_vendor_serializer import ModelVendorSerializer
@@ -124,7 +124,7 @@ def test_chat_with_self_signed_vendor(tls_vendor_url, vendor, protocol, monkeypa
         "skill_type": SkillTypeChoices.BASIC_TOOL,
     }
     chat_kwargs, _, _ = ChatService.format_chat_server_kwargs(params, model)
-    request = DeepAgentRequest(**chat_kwargs)
+    request = BasicLLMRequest(**chat_kwargs)
     client = LLMClientFactory.create_client(request, disable_stream=True)
     for message in (client.invoke("test"), asyncio.run(client.ainvoke("test"))):
         answer = message.content
