@@ -458,7 +458,7 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
   };
 
   const startAddGrant = () => {
-    openGrant(null, {
+    openGrant(orderedCatalog.length === 1 ? orderedCatalog[0].leaf ?? null : null, {
       key: nextGrantKey(),
       scope: 'all',
       permission: 'view',
@@ -841,13 +841,7 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
           serverSearch={clientId === 'cmdb' || clientId === 'monitor' || clientId === 'log' || clientId === 'job'}
           adding={grantEdit.adding}
           selectedTypeKey={grantEdit.leaf ? leafKey(grantEdit.leaf) : undefined}
-          typeOptions={orderedLeaves.map((leaf) => ({
-            key: leafKey(leaf),
-            module: leaf.module,
-            subModule: leaf.subModule,
-            label: (addedTypeLabels[leafKey(leaf)] || { resourceName: leaf.label }).resourceName,
-            objectLabel: orderedCatalog.find((node) => node.module === leaf.module)?.title || leaf.module,
-          }))}
+          catalog={orderedCatalog}
           onTypeChange={(key) => {
             const nextLeaf = orderedLeaves.find((leaf) => leafKey(leaf) === key) || null;
             setGrantEdit((current) => current ? {

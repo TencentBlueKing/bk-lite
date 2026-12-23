@@ -99,15 +99,17 @@ async function addAllGrant(
 ) {
   await user.click(await findByRole('button', { name: 'system.permission.addGrant' }));
   const dialog = await findByRole('dialog');
-  const comboboxes = within(dialog).getAllByRole('combobox');
+  await user.click(within(dialog).getByRole('combobox'));
+  await user.click(await clickVisibleSelectOption(findAllByText, objectName || typeName));
   if (objectName) {
-    await user.click(comboboxes[0]);
-    await user.click(await clickVisibleSelectOption(findAllByText, objectName));
-    await user.click(within(dialog).getAllByRole('combobox')[1]);
-  } else {
-    await user.click(comboboxes[0]);
+    const search = within(dialog).getAllByRole('combobox')[1];
+    await user.click(search);
+    await user.type(search, '主机管理');
+    await user.click(await findByText('主机管理', { selector: '.ant-select-tree-title' }));
+    expect(dialog.querySelector('button.ant-btn-primary')).toHaveProperty('disabled', true);
+    await user.click(await findByText(typeName, { selector: '.ant-select-tree-title' }));
+    expect(within(dialog).getByTitle('主机管理 / Linux')).toBeTruthy();
   }
-  await user.click(await clickVisibleSelectOption(findAllByText, typeName));
   const allInstances = within(dialog).queryByRole('radio', { name: 'system.permission.allInstances' });
   const allResources = within(dialog).queryByRole('radio', { name: 'system.permission.allResources' });
   await user.click((allInstances || allResources) as HTMLElement);
@@ -401,11 +403,11 @@ describe('UserRuleFormModal module fetch', () => {
     expect(getByText('system.permission.viewAndOperate')).toBeTruthy();
   });
 
-  it('adds a type from search and saves one all-instances grant from the dialog', async () => {
+  it('selects a single flat object automatically and saves its grant', async () => {
     getAppModules.mockResolvedValue([{ name: 'skill', display_name: 'Agent' }]);
     getAppData.mockResolvedValue({ items: [], count: 0 });
 
-    const { findByRole, findByPlaceholderText, findByText, findAllByText, getByRole, getByText, queryByRole, queryByText } = render(
+    const { findByRole, getByRole, getByText, queryByRole, queryByText } = render(
       <UserRuleFormModal
         onCancel={vi.fn()}
         open
@@ -423,9 +425,7 @@ describe('UserRuleFormModal module fetch', () => {
     expect(getByText('system.permission.noResourceType')).toBeTruthy();
     await user.click(await findByRole('button', { name: 'system.permission.addGrant' }));
     const dialog = await findByRole('dialog');
-    expect(within(dialog).queryByRole('radio', { name: 'system.permission.allResources' })).toBeNull();
-    await user.click(within(dialog).getByRole('combobox'));
-    await user.click(await clickVisibleSelectOption(findAllByText, '智能体'));
+    expect(within(dialog).queryByRole('combobox')).toBeNull();
     expect(within(dialog).getByRole('radio', { name: 'system.permission.allResources' })).toHaveProperty('checked', true);
     await user.click(dialog.querySelector('button.ant-btn-primary') as HTMLButtonElement);
     await waitFor(() => {
@@ -465,10 +465,10 @@ describe('UserRuleFormModal module fetch', () => {
     expect(await findByRole('button', { name: 'system.permission.addGrant' })).toBeTruthy();
     expect(getByText('system.permission.noResourceType')).toBeTruthy();
 
-    await addAllGrant(user, findByRole, findByText, findAllByText, queryByRole, '智能体', '智能体');
+    await addAllGrant(user, findByRole, findByText, findAllByText, queryByRole, '智能体');
     expect(await findByRole('button', { name: '智能体 system.permission.removeType' })).toBeTruthy();
 
-    await addAllGrant(user, findByRole, findByText, findAllByText, queryByRole, 'Tool', 'Tool');
+    await addAllGrant(user, findByRole, findByText, findAllByText, queryByRole, 'Tool');
     expect(await findByRole('button', { name: 'Tool system.permission.removeType' })).toBeTruthy();
     expect(getByRole('button', { name: '智能体 system.permission.removeType' })).toBeTruthy();
 

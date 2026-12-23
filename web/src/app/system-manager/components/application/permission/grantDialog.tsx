@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Button, Checkbox, Dropdown, Input, Modal, Radio, Select, Spin, Tooltip } from 'antd';
+import { Button, Checkbox, Dropdown, Input, Modal, Radio, Select, Spin, Tooltip, TreeSelect } from 'antd';
 import { DownOutlined, QuestionCircleOutlined } from '@ant-design/icons';
 import CompactEmptyState from '@/components/compact-empty-state';
 import CustomTable from '@/components/custom-table';
@@ -20,13 +20,29 @@ import {
 import { grantObjectCopy } from '@/app/system-manager/utils/ruleRange';
 import { PERMISSION_STATIC_OVERLAY_Z_INDEX } from '@/app/system-manager/utils/permissionOverlay';
 import type { DataPermission, PaginationInfo } from '@/app/system-manager/types/permission';
+import type { PermissionCatalogNode } from '@/app/system-manager/utils/permissionTreeUtils';
 
-export interface GrantTypeOption {
-  key: string;
-  module: string;
-  subModule?: string;
-  label: string;
-  objectLabel: string;
+interface GrantTreeNode {
+  value: string;
+  title: string;
+  path: string;
+  selectable: boolean;
+  children?: GrantTreeNode[];
+}
+
+function toGrantTree(nodes: PermissionCatalogNode[], parents: string[] = []): GrantTreeNode[] {
+  return nodes.flatMap((node): GrantTreeNode[] => {
+    const path = [...parents, node.title];
+    const children = node.leaf ? undefined : toGrantTree(node.children, path);
+    if (!node.leaf && !children?.length) return [];
+    return [{
+      value: node.leaf ? node.key : `group:${node.key}`,
+      title: node.title,
+      path: path.join(' / '),
+      selectable: Boolean(node.leaf),
+      children,
+    }];
+  });
 }
 
 interface GrantDialogProps {
@@ -44,7 +60,7 @@ interface GrantDialogProps {
   pagination: PaginationInfo;
   serverSearch?: boolean;
   adding?: boolean;
-  typeOptions?: GrantTypeOption[];
+  catalog?: PermissionCatalogNode[];
   selectedTypeKey?: string;
   onTypeChange?: (key: string) => void;
   onRetry?: () => void;
@@ -72,7 +88,7 @@ const GrantDialog: React.FC<GrantDialogProps> = ({
   pagination,
   serverSearch = false,
   adding = false,
-  typeOptions = [],
+  catalog = [],
   selectedTypeKey,
   onTypeChange,
   onRetry,
@@ -386,19 +402,22 @@ const GrantDialog: React.FC<GrantDialogProps> = ({
     }] : []),
   ];
 
-  const objectOptions = [...new Map(typeOptions.map((item) => [item.module, item.objectLabel])).entries()];
-  const currentType = typeOptions.find((item) => item.key === selectedTypeKey);
-  const typeTree = objectModule
-    ? typeOptions.filter((item) => item.module === objectModule)
-    : typeOptions;
+  const activeObject = catalog.length === 1 ? catalog[0] : catalog.find((item) => item.module === objectModule);
+  const types = activeObject?.children ?? [];
+  const nested = types.some((item) => !item.leaf);
+  const treeData = React.useMemo(() => nested ? toGrantTree(types) : [], [nested, types]);
   const typeSelected = Boolean(selectedTypeKey);
   const dirty = draft.instances.length > 0 || draft.scope !== grant.scope || draft.permission !== grant.permission;
-  const changeType = (key: string) => {
-    if (!onTypeChange || key === selectedTypeKey) {
+  const changeType = (key: string, nextModule = objectModule) => {
+    if (!onTypeChange || (key === selectedTypeKey && nextModule === objectModule)) {
       return;
     }
-    if (!dirty) {
+    const apply = () => {
+      setObjectModule(nextModule);
       onTypeChange(key);
+    };
+    if (!dirty) {
+      apply();
       return;
     }
     Modal.confirm({
@@ -407,7 +426,7 @@ const GrantDialog: React.FC<GrantDialogProps> = ({
       cancelText: t('common.cancel'),
       centered: true,
       zIndex: PERMISSION_STATIC_OVERLAY_Z_INDEX,
-      onOk: () => onTypeChange(key),
+      onOk: apply,
     });
   };
 
@@ -427,9 +446,9 @@ const GrantDialog: React.FC<GrantDialogProps> = ({
       onCancel={onCancel}
     >
       <div className="flex min-h-[520px] flex-col pt-2">
-      {adding && typeOptions.length > 0 ? (
+      {adding && catalog.length > 0 ? (
         <div className="mb-3 flex flex-col gap-3">
-          {objectOptions.length > 1 ? (
+          {catalog.length > 1 ? (
             <div>
               <div className="mb-1 text-[13px] text-[var(--color-text-2)]">
                 {t('system.permission.grantObject', '授权对象')}
@@ -438,34 +457,48 @@ const GrantDialog: React.FC<GrantDialogProps> = ({
                 className="w-full"
                 value={objectModule}
                 placeholder={t('system.permission.selectGrantObject', '请选择授权对象')}
-                options={objectOptions.map(([nextModule, label]) => ({ value: nextModule, label }))}
+                options={catalog.map((item) => ({ value: item.module, label: item.title }))}
                 onChange={(nextModule) => {
-                  setObjectModule(nextModule);
-                  if (selectedTypeKey && currentType?.module !== nextModule) {
-                    onTypeChange?.('');
-                  }
+                  const next = catalog.find((item) => item.module === nextModule);
+                  changeType(next?.leaf ? next.key : '', nextModule);
                 }}
               />
             </div>
+          ) : activeObject?.leaf ? (
+            <div>{t('system.permission.grantObject', '授权对象')}：{activeObject.title}</div>
           ) : null}
-          <div>
-            <div className="mb-1 text-[13px] text-[var(--color-text-2)]">
-              {t('system.permission.resourceTypeField', '资源类型')}
+          {activeObject && !activeObject.leaf ? (
+            <div>
+              <div className="mb-1 text-[13px] text-[var(--color-text-2)]">
+                {t('system.permission.resourceTypeField', '资源类型')}
+              </div>
+              {nested ? (
+                <TreeSelect
+                  key={activeObject.module}
+                  className="w-full"
+                  showSearch
+                  treeNodeFilterProp="path"
+                  treeNodeLabelProp="path"
+                  treeDefaultExpandedKeys={treeData.slice(0, 1).map((node) => node.value)}
+                  treeData={treeData}
+                  value={selectedTypeKey || undefined}
+                  placeholder={t('system.permission.selectResourceType', '请选择资源类型')}
+                  onChange={(key) => changeType(String(key))}
+                />
+              ) : (
+                <Select
+                  key={activeObject.module}
+                  className="w-full"
+                  showSearch
+                  optionFilterProp="label"
+                  value={selectedTypeKey || undefined}
+                  placeholder={t('system.permission.selectResourceType', '请选择资源类型')}
+                  options={types.map((item) => ({ value: item.key, label: item.title }))}
+                  onChange={(key) => changeType(String(key))}
+                />
+              )}
             </div>
-            <Select
-              className="w-full"
-              showSearch
-              optionFilterProp="label"
-              value={selectedTypeKey || undefined}
-              placeholder={t('system.permission.selectResourceType', '请选择资源类型')}
-              disabled={objectOptions.length > 1 && !objectModule}
-              options={typeTree.map((item) => ({
-                value: item.key,
-                label: item.label,
-              }))}
-              onChange={(key) => changeType(String(key))}
-            />
-          </div>
+          ) : null}
         </div>
       ) : resourceType ? (
         <p className="mb-3 text-[13px] text-[var(--color-text-1)]">
@@ -476,8 +509,8 @@ const GrantDialog: React.FC<GrantDialogProps> = ({
       {adding && !typeSelected ? (
         <div className="flex flex-1 items-center justify-center">
           <CompactEmptyState
-            description={objectOptions.length > 1 && !objectModule
-              ? t('system.permission.selectGrantTargetFirst', '请先选择授权对象和资源类型')
+            description={!activeObject
+              ? t('system.permission.selectGrantObject', '请选择授权对象')
               : t('system.permission.selectResourceTypeFirst', '请先选择资源类型')}
           />
         </div>

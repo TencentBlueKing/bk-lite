@@ -48,22 +48,6 @@ vi.mock('@/app/system-manager/api/application', () => ({
   }),
 }));
 
-async function clickVisibleSelectOption(name: string) {
-  return waitFor(() => {
-    const dropdowns = [...document.querySelectorAll('.ant-select-dropdown')].filter(
-      (node) => !node.classList.contains('ant-select-dropdown-hidden'),
-    );
-    const dropdown = dropdowns.at(-1);
-    const match = dropdown
-      ? [...dropdown.querySelectorAll('.ant-select-item-option-content')].find((node) => node.textContent === name)
-      : undefined;
-    if (!match) {
-      throw new Error(`visible select option not found: ${name}`);
-    }
-    return match as HTMLElement;
-  });
-}
-
 beforeAll(() => {
   class ResizeObserverStub {
     observe() {}
@@ -113,8 +97,7 @@ describe('UserRuleFormModal organization switch', () => {
     expect(await findByRole('button', { name: 'system.permission.addGrant' })).toBeTruthy();
     await user.click(getByRole('button', { name: 'system.permission.addGrant' }));
     const grantDialog = await findByRole('dialog');
-    await user.click(within(grantDialog).getByRole('combobox'));
-    await user.click(await clickVisibleSelectOption('智能体'));
+    expect(within(grantDialog).queryByRole('combobox')).toBeNull();
     await user.click(await within(grantDialog).findByRole('radio', { name: 'system.permission.allResources' }));
     await user.click(grantDialog.querySelector('button.ant-btn-primary') as HTMLButtonElement);
     await waitFor(() => {

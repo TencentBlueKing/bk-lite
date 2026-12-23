@@ -3,6 +3,7 @@ import { cleanup, render, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import GrantDialog from '../grantDialog';
+import { buildPermissionCatalog } from '@/app/system-manager/utils/permissionTreeUtils';
 import type { ResourceGrant } from '@/app/system-manager/utils/grantEditor';
 import type { DataPermission, PaginationInfo } from '@/app/system-manager/types/permission';
 
@@ -200,10 +201,11 @@ describe('GrantDialog', () => {
           module={selected?.module}
           subModule={selected?.subModule}
           selectedTypeKey={typeKey}
-          typeOptions={[
-            { key: 'instances:host', module: 'instances', subModule: 'host', label: 'Host', objectLabel: '资产实例' },
-            { key: 'model:biz', module: 'model', subModule: 'biz', label: '业务', objectLabel: '资产模型' },
-          ]}
+          catalog={buildPermissionCatalog(['instances', 'model', 'bot'], {
+            instances: { name: 'instances', display_name: '资产实例', children: [{ name: 'host', display_name: 'Host' }] },
+            model: { name: 'model', display_name: '资产模型', children: [{ name: 'biz', display_name: '业务' }] },
+            bot: { name: 'bot', display_name: '工作台' },
+          })}
           onTypeChange={(key) => setTypeKey(key || undefined)}
           grant={{ key: 'g1', scope: 'all', permission: 'view', instances: [] }}
           loading={false}
@@ -217,11 +219,16 @@ describe('GrantDialog', () => {
     }
     const { getByRole, queryByRole, getAllByRole, findByText, getByText } = render(<AddingHarness />);
     expect(queryByRole('radio', { name: 'system.permission.specificInstances' })).toBeNull();
-    expect(getByText('system.permission.selectGrantTargetFirst')).toBeTruthy();
+    expect(getByText('system.permission.selectGrantObject', { selector: '.ant-select-selection-placeholder' })).toBeTruthy();
     expect(getByRole('button', { name: 'system.permission.confirmGrant' })).toHaveProperty('disabled', true);
     expect(getByRole('dialog').querySelector('.min-h-\\[520px\\]')).toBeTruthy();
     await user.click(getAllByRole('combobox')[0]);
+    await user.click(await findByText('工作台'));
+    expect(getAllByRole('combobox')).toHaveLength(1);
+    expect(getByRole('button', { name: 'system.permission.confirmGrant' })).toHaveProperty('disabled', false);
+    await user.click(getAllByRole('combobox')[0]);
     await user.click(await findByText('资产实例'));
+    expect(getByRole('button', { name: 'system.permission.confirmGrant' })).toHaveProperty('disabled', true);
     await user.click(getAllByRole('combobox')[1]);
     await user.click(await findByText('Host'));
     expect(getByRole('radio', { name: 'system.permission.allInstances' })).toHaveProperty('checked', true);
@@ -237,10 +244,12 @@ describe('GrantDialog', () => {
         open
         title="添加授权"
         adding
-        typeOptions={[
-          { key: 'instances:bmc', module: 'instances', subModule: 'bmc', label: '服务器BMC', objectLabel: '资产实例' },
-          { key: 'instances:storwize', module: 'instances', subModule: 'storwize', label: 'IBM Storwize', objectLabel: '资产实例' },
-        ]}
+        catalog={buildPermissionCatalog(['instances'], {
+          instances: { name: 'instances', display_name: '资产实例', children: [
+            { name: 'bmc', display_name: '服务器BMC' },
+            { name: 'storwize', display_name: 'IBM Storwize' },
+          ] },
+        })}
         grant={{ key: 'g1', scope: 'specific', permission: 'view', instances: [] }}
         loading={false}
         rows={pageOne}
