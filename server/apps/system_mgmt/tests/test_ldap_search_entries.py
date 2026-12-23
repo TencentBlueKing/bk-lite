@@ -6,13 +6,13 @@ from apps.system_mgmt.providers.common.ldap import (
     LDAPConnectionConfig,
     LDAPSearchError,
     create_service_connection,
+    normalize_ldap_entry,
     search_entries,
 )
 
-
 pytestmark = pytest.mark.unit
 
-LDAP3_STUB = (None, "BASE", None, "SUBTREE", None, None)
+LDAP3_STUB = (None, "BASE", None, "SUBTREE", None, None, None)
 
 
 def _config():
@@ -43,7 +43,7 @@ def _connection(*, result_code: int, entries=None, description=""):
 def test_create_service_connection_disables_referral_chasing(mock_load_ldap3):
     connection_cls = MagicMock()
     server_cls = MagicMock()
-    mock_load_ldap3.return_value = (None, None, None, None, connection_cls, server_cls)
+    mock_load_ldap3.return_value = (None, None, None, None, connection_cls, server_cls, None)
 
     create_service_connection(_config())
 
@@ -89,6 +89,56 @@ def test_search_entries_paged_raises_on_no_such_object(mock_connect, _mock_ldap3
 
     assert exc_info.value.result_code == 32
     assert exc_info.value.search_base == search_base
+
+
+def test_normalize_ldap_entry_fills_dn_when_openldap_returns_empty_distinguished_name():
+    entry = type(
+        "LdapEntry",
+        (),
+        {
+            "entry_dn": "uid=alice,ou=people,dc=example,dc=com",
+            "entry_attributes_as_dict": {
+                "uid": ["alice"],
+                "cn": ["Alice"],
+                "distinguishedName": [],
+            },
+        },
+    )()
+
+    normalized = normalize_ldap_entry(entry)
+
+    assert normalized["distinguishedName"] == "uid=alice,ou=people,dc=example,dc=com"
+    assert normalized["uid"] == ["alice"]
+
+
+def test_normalize_ldap_entry_keeps_existing_distinguished_name():
+    entry = type(
+        "LdapEntry",
+        (),
+        {
+            "entry_dn": "CN=Alice,OU=Users,DC=corp,DC=example,DC=com",
+            "entry_attributes_as_dict": {
+                "sAMAccountName": ["alice"],
+                "distinguishedName": ["CN=Alice,OU=Users,DC=corp,DC=example,DC=com"],
+            },
+        },
+    )()
+
+    normalized = normalize_ldap_entry(entry)
+
+    assert normalized["distinguishedName"] == ["CN=Alice,OU=Users,DC=corp,DC=example,DC=com"]
+
+
+def test_normalize_ldap_entry_fills_dn_from_raw_search_result():
+    normalized = normalize_ldap_entry(
+        {
+            "dn": "uid=bob,ou=people,dc=example,dc=com",
+            "attributes": {"uid": ["bob"], "distinguishedName": []},
+        }
+    )
+
+    assert normalized["distinguishedName"] == "uid=bob,ou=people,dc=example,dc=com"
+
 
 @patch("apps.system_mgmt.providers.common.ldap._load_ldap3", return_value=LDAP3_STUB)
 @patch("apps.system_mgmt.providers.common.ldap.create_service_connection")

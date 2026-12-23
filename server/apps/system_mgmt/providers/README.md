@@ -48,9 +48,11 @@ server/apps/system_mgmt/providers/pack_i18n.py
 | Provider key | 能力 |
 |---|---|
 | `ad` | `login_auth`、`user_sync` |
+| `ldap` | `login_auth`、`user_sync` |
 | `feishu` | `login_auth`、`user_sync`、`im_notification` |
 | `wechat` | `login_auth` |
 | `wecom` | `login_auth`、`user_sync`、`im_notification`、`im_group` |
+| `blueking` | `login_auth`、`user_sync` |
 
 系统管理标准业务能力包括 `login_auth`（登录认证）、`user_sync`（用户同步）和 `im_notification`（IM 通知）。`im_group` 等额外 capability 的业务契约由消费模块维护，不纳入本文。
 
