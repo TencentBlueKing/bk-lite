@@ -63,6 +63,31 @@ def is_skill_policy_guidance(content: Any) -> bool:
     return is_policy_guidance(content)
 
 
+def _envelope_http_status(payload: Any) -> int | None:
+    if not isinstance(payload, dict):
+        return None
+    data = payload.get("data")
+    raw = data.get("status") if isinstance(data, dict) and "status" in data else payload.get("status")
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        return None
+    return raw
+
+
+def _payload_has_error(payload: dict[str, Any]) -> bool:
+    err = payload.get("error")
+    return err not in (None, "", [], {})
+
+
+def _is_retrieved_tool_text(content: Any) -> bool:
+    text = str(content or "").strip()
+    if not text:
+        return False
+    first = text.splitlines()[0]
+    if re.match(r"\d+(?:\.\d+)?\t", first):
+        return True
+    return bool(re.match(r"(?:/|[A-Za-z]:[\\/]).*:", first))
+
+
 def is_tool_result_failure(content: Any, status: str = "") -> bool:
     """识别工具硬失败与 JSON 软失败（如 {"error": "..."}）。"""
     if is_policy_guidance(content):
@@ -73,30 +98,27 @@ def is_tool_result_failure(content: Any, status: str = "") -> bool:
     if content is None:
         return False
 
-    if isinstance(content, dict):
-        err = content.get("error")
-        return bool(err not in (None, "", [], {}))
+    payload = content if isinstance(content, dict) else None
+    if payload is None:
+        text = str(content).strip()
+        if not text:
+            return False
+        lowered = text.casefold()
+        if lowered.startswith(("error", "exception")):
+            return True
+        if text[0] not in "{[":
+            return False
+        try:
+            parsed = json.loads(text)
+        except Exception:
+            return False
+        if not isinstance(parsed, dict):
+            return False
+        payload = parsed
 
-    text = str(content).strip()
-    if not text:
-        return False
-
-    lowered = text.casefold()
-    if lowered.startswith(("error", "exception")):
+    if _payload_has_error(payload):
         return True
-
-    if text[0] not in "{[":
-        return False
-
-    try:
-        payload = json.loads(text)
-    except Exception:
-        return False
-
-    if isinstance(payload, dict):
-        err = payload.get("error")
-        return bool(err not in (None, "", [], {}))
-    return False
+    return _envelope_http_status(payload) in {401, 403}
 
 
 TOOL_FAILURE_AUTHN = "authn"
@@ -172,7 +194,20 @@ def classify_tool_failure_kind(content: Any, status: str = "") -> str:
             payload = json.loads(content)
         except (ValueError, TypeError):
             payload = None
+    envelope_status = _envelope_http_status(payload)
+    if envelope_status == 401:
+        return TOOL_FAILURE_AUTHN
+    if envelope_status == 403:
+        return TOOL_FAILURE_AUTHZ
     if str(status or "").lower() != "error" and isinstance(payload, dict) and payload.get("success") is True and not is_tool_result_failure(payload):
+        return TOOL_FAILURE_OTHER
+    # 读文件和 grep 的成功正文可以带 401/403。纯文本权限失败仍要分型。
+    if (
+        str(status or "").lower() == "success"
+        and _is_retrieved_tool_text(content)
+        and not is_tool_result_failure(content, status)
+        and SKILL_RESULT_MARKER not in _tool_failure_text(content)
+    ):
         return TOOL_FAILURE_OTHER
     text = _tool_failure_text(content)
     if _AUTHN_FAILURE_RE.search(text):

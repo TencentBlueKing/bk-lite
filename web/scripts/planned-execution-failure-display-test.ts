@@ -47,6 +47,29 @@ assert.equal(
   true
 );
 assert.equal(isToolResultErrorContent('SyntaxError 告警共 2 条'), false);
+assert.equal(
+  isToolResultErrorContent(
+    '{"success":true,"data":{"status":200,"body":{"result":true,"data":{"items":[{"message":"trace=drill-403"}]}}}}'
+  ),
+  false
+);
+assert.equal(isToolResultErrorContent('{"success":true,"data":{"status":403,"body":{"result":false}}}'), true);
+assert.equal(isToolResultErrorContent('HTTP 403 Forbidden'), true);
+assert.equal(isToolResultErrorContent('{"success":false,"error":"无法加载 Kubernetes 配置"}'), true);
+assert.equal(
+  isToolResultErrorContent('/large_tool_results/call_alerts: pay-callback 历史波动 403'),
+  false
+);
+assert.equal(
+  isToolResultErrorContent('/large_tool_results/call_alerts:\n  1: pay-callback 历史波动 403'),
+  false
+);
+assert.equal(
+  isToolResultErrorContent(
+    '     1\t{"success": true, "data": {"items": [{"title": "bj-web-server-01 历史波动 401"}]}}'
+  ),
+  false
+);
 
 let overflow = createPlannedExecutionState();
 overflow = applyPlannedExecutionStep(overflow, {

@@ -1683,6 +1683,33 @@ def test_classify_tool_failure_kind_separates_auth_from_retryable():
     successful_alerts = {"success": True, "data": {"items": [{"title": "HTTP 403"}, {"title": "API server 超时"}]}}
     assert classify_tool_failure_kind(successful_alerts) == TOOL_FAILURE_OTHER
     assert classify_tool_failure_kind(json.dumps(successful_alerts, ensure_ascii=False), status="success") == TOOL_FAILURE_OTHER
+    numbered_success = "     1\t" + json.dumps(
+        {"success": True, "data": {"items": [{"title": "bj-web-server-01 历史波动 401"}]}},
+        ensure_ascii=False,
+    )
+    grep_success = "/large_tool_results/call_alerts: pay-callback 历史波动 403"
+    grep_content = "/large_tool_results/call_alerts:\n  1: pay-callback 历史波动 403"
+    assert classify_tool_failure_kind(numbered_success, status="success") == TOOL_FAILURE_OTHER
+    assert not is_non_replanable_tool_failure(numbered_success, status="success")
+    assert classify_tool_failure_kind(grep_success, status="success") == TOOL_FAILURE_OTHER
+    assert not is_non_replanable_tool_failure(grep_success, status="success")
+    assert classify_tool_failure_kind(grep_content, status="success") == TOOL_FAILURE_OTHER
+    assert not is_non_replanable_tool_failure(grep_content, status="success")
+    wrapped_forbidden = {
+        "success": True,
+        "data": {"status": 403, "body": {"result": False, "message": "没有权限"}},
+    }
+    wrapped_unauthorized = {
+        "success": True,
+        "data": {"status": 401, "body": {"result": False, "message": "unauthorized"}},
+    }
+    assert classify_tool_failure_kind(wrapped_forbidden, status="success") == TOOL_FAILURE_AUTHZ
+    assert is_non_replanable_tool_failure(wrapped_forbidden, status="success")
+    assert is_tool_result_failure(wrapped_forbidden, status="success")
+    assert classify_tool_failure_kind(json.dumps(wrapped_unauthorized, ensure_ascii=False), status="success") == TOOL_FAILURE_AUTHN
+    assert is_non_replanable_tool_failure(json.dumps(wrapped_unauthorized, ensure_ascii=False), status="success")
+    assert classify_tool_failure_kind("403 Forbidden", status="success") == TOOL_FAILURE_AUTHZ
+    assert is_non_replanable_tool_failure("403 Forbidden", status="success")
     assert classify_tool_failure_kind(json.dumps(successful_alerts), status="error") == TOOL_FAILURE_AUTHZ
     assert classify_tool_failure_kind({"success": True, "error": "403 Forbidden"}) == TOOL_FAILURE_AUTHZ
     assert is_non_replanable_tool_failure('{"error": "401 Unauthorized"}')
