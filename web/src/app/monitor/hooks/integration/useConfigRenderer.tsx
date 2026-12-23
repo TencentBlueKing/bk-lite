@@ -57,18 +57,11 @@ export type FormFieldOptionControls = Record<
   }
 >;
 
-type SelectWithRefreshProps = React.ComponentProps<typeof Select> & {
-  onRefresh: () => void;
-  refreshLabel: string;
-  refreshTip: string;
-  regionLoading?: boolean;
-};
-
 // 更新配置弹窗 zIndex=2000。两种挂载都写 2100：在弹窗内容根里只参与弹层堆叠，
 // 落到 body 时高于遮罩，避免被盖住。
 const CLOUD_REGION_SELECT_POPUP_Z_INDEX = 2100;
 
-// 只给云地域 SelectWithRefresh 用。挂到弹窗内容根，避免窄 inline-flex 把浮层撑出窗外；
+// 只给云地域选择器用。挂到弹窗内容根，避免窄 inline-flex 把浮层撑出窗外；
 // 不在弹窗内（接入页）时落到 body。
 function cloudRegionSelectPopupContainer(triggerNode?: HTMLElement | null): HTMLElement {
   const modalContent = triggerNode?.closest?.('.ant-modal-content');
@@ -79,8 +72,8 @@ function cloudRegionSelectPopupContainer(triggerNode?: HTMLElement | null): HTML
 }
 
 function withCloudRegionPopupZIndex(
-  styles: SelectWithRefreshProps['styles']
-): SelectWithRefreshProps['styles'] {
+  styles: React.ComponentProps<typeof Select>['styles']
+): React.ComponentProps<typeof Select>['styles'] {
   return {
     ...styles,
     popup: {
@@ -92,46 +85,6 @@ function withCloudRegionPopupZIndex(
     },
   };
 }
-
-// Form.Item 只把 value/onChange 注入直接子节点。刷新按钮必须放在转发包装里，
-// 否则选中地域只改 Select 内部展示，表单仍为空，必填校验会误报。
-const SelectWithRefresh = React.forwardRef<any, SelectWithRefreshProps>(
-  function SelectWithRefresh(
-    { onRefresh, refreshLabel, refreshTip, regionLoading, ...selectProps },
-    ref
-  ) {
-    return (
-      <div
-        className="mr-[10px] inline-flex items-center gap-1"
-        onMouseDown={(event) => event.stopPropagation()}
-      >
-        <Select
-          ref={ref}
-          {...selectProps}
-          virtual={selectProps.virtual ?? false}
-          getPopupContainer={cloudRegionSelectPopupContainer}
-          styles={withCloudRegionPopupZIndex(selectProps.styles)}
-        />
-        <Tooltip title={refreshTip}>
-          <Button
-            type="text"
-            aria-label={refreshLabel}
-            disabled={Boolean(regionLoading)}
-            className="!inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--color-text-3)] hover:!bg-[var(--color-fill-2)] hover:!text-[var(--color-primary)]"
-            icon={
-              <SyncOutlined
-                spin={Boolean(regionLoading)}
-                className="text-[14px]"
-                aria-hidden
-              />
-            }
-            onClick={onRefresh}
-          />
-        </Tooltip>
-      </div>
-    );
-  }
-);
 
 interface CloudRegionOption {
   label?: unknown;
@@ -182,49 +135,69 @@ const LiveCloudRegionSelect = React.forwardRef<any, LiveCloudRegionSelectProps>(
       mode === 'multiple' ? rawMaxTagCount || 'responsive' : rawMaxTagCount;
 
     return (
-      <SelectWithRefresh
-        {...selectProps}
-        {...formControlProps}
-        ref={ref}
-        mode={mode}
-        loading={loading}
-        maxTagCount={maxTagCount}
-        placeholder={
-          selectProps.placeholder ||
-          t('monitor.integrations.selectCloudRegion', '请选择地域')
-        }
-        notFoundContent={
-          loading ? (
-            <div className="flex items-center justify-center gap-2 py-3 text-[var(--color-text-3)]">
-              <Spin size="small" />
-              <span>
-                {t('monitor.integrations.fetchingCloudRegions', '正在获取地域…')}
-              </span>
-            </div>
-          ) : (
-            t(
-              'monitor.integrations.cloudRegionNoOptions',
-              '暂无地域，请先填写密钥后点击刷新'
-            )
-          )
-        }
-        onRefresh={() => {
-          void onRefresh();
-        }}
-        refreshLabel={refreshLabel}
-        refreshTip={refreshTip}
-        regionLoading={loading}
+      <div
+        className="mr-[10px] inline-flex items-center gap-1"
+        onMouseDown={(event) => event.stopPropagation()}
       >
-        {optionList.map((option) => (
-          <Select.Option
-            key={String(option.value)}
-            value={option.value as string | number}
-            label={option.label as string}
-          >
-            {String(option.label ?? option.value ?? '')}
-          </Select.Option>
-        ))}
-      </SelectWithRefresh>
+        <Select
+          {...selectProps}
+          {...formControlProps}
+          ref={ref}
+          mode={mode}
+          loading={loading}
+          maxTagCount={maxTagCount}
+          virtual={selectProps.virtual ?? false}
+          getPopupContainer={cloudRegionSelectPopupContainer}
+          styles={withCloudRegionPopupZIndex(selectProps.styles)}
+          placeholder={
+            selectProps.placeholder ||
+            t('monitor.integrations.selectCloudRegion', '请选择地域')
+          }
+          notFoundContent={
+            loading ? (
+              <div className="flex items-center justify-center gap-2 py-3 text-[var(--color-text-3)]">
+                <Spin size="small" />
+                <span>
+                  {t('monitor.integrations.fetchingCloudRegions', '正在获取地域…')}
+                </span>
+              </div>
+            ) : (
+              t(
+                'monitor.integrations.cloudRegionNoOptions',
+                '暂无地域，请先填写密钥后点击刷新'
+              )
+            )
+          }
+        >
+          {optionList.map((option) => (
+            <Select.Option
+              key={String(option.value)}
+              value={option.value as string | number}
+              label={option.label as string}
+            >
+              {String(option.label ?? option.value ?? '')}
+            </Select.Option>
+          ))}
+        </Select>
+        <Tooltip title={refreshTip}>
+          <Button
+            type="text"
+            aria-label={refreshLabel}
+            disabled={Boolean(loading)}
+            className="!inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--color-text-3)] hover:!bg-[var(--color-fill-2)] hover:!text-[var(--color-primary)]"
+            icon={
+              <SyncOutlined
+                spin={Boolean(loading)}
+                className="text-[14px]"
+                aria-hidden
+              />
+            }
+            onClick={() => {
+              void onRefresh();
+            }}
+          />
+        </Tooltip>
+      </div>
     );
   }
 );
@@ -1022,6 +995,17 @@ export const useConfigRenderer = () => {
     );
   };
 
+  const renderCellControl = (
+    control: React.ReactNode,
+    error?: string,
+    warning?: string
+  ) => (
+    <div className="flex items-center gap-2">
+      {control}
+      {renderCellHint(error, warning)}
+    </div>
+  );
+
   const renderTableColumn = (
     columnConfig: any,
     dataSource: any[],
@@ -1109,41 +1093,53 @@ export const useConfigRenderer = () => {
 
     switch (type) {
       case 'input':
+      case 'inputNumber':
+      case 'password':
         column.render = (text: any, record: any, index: number) => {
-          const live = validateField(text);
-          const errorMsg = record[`${name}_error`] || live.error;
-          const warningMsg = record[`${name}_warning`] || live.warning;
-          return (
-            <div className="flex items-center gap-2">
+          const live = type === 'input' ? validateField(text) : undefined;
+          const errorMsg = record[`${name}_error`] || live?.error;
+          const warningMsg = record[`${name}_warning`] || live?.warning;
+          const onChange = (value: any) => handleChange(value, record, index);
+          if (type === 'input') {
+            return renderCellControl(
               <Input
                 value={text}
-                onChange={(e) => handleChange(e.target.value, record, index)}
+                onChange={(e) => onChange(e.target.value)}
                 placeholder={componentProps.placeholder || label}
                 status={errorMsg ? 'error' : warningMsg ? 'warning' : ''}
                 className="flex-1"
                 {...componentProps}
-              />
-              {renderCellHint(errorMsg, warningMsg)}
-            </div>
-          );
-        };
-        break;
-
-      case 'inputNumber':
-        column.render = (text: any, record: any, index: number) => {
-          const errorMsg = record[`${name}_error`];
-          return (
-            <div className="flex items-center gap-2">
+              />,
+              errorMsg,
+              warningMsg
+            );
+          }
+          if (type === 'inputNumber') {
+            return renderCellControl(
               <InputNumber
                 value={text}
-                onChange={(value) => handleChange(value, record, index)}
+                onChange={onChange}
                 placeholder={componentProps.placeholder || label}
                 className="flex-1"
                 status={errorMsg ? 'error' : ''}
                 {...componentProps}
-              />
-              {renderCellHint(errorMsg)}
-            </div>
+              />,
+              errorMsg
+            );
+          }
+          return renderCellControl(
+            <Password
+              value={text}
+              clickToEdit={false}
+              trimOuterWhitespace
+              trimmedHintMode="tooltip"
+              onChange={onChange}
+              placeholder={componentProps.placeholder || label}
+              status={errorMsg ? 'error' : ''}
+              className="flex-1"
+              {...componentProps}
+            />,
+            errorMsg
           );
         };
         break;
@@ -1286,40 +1282,16 @@ export const useConfigRenderer = () => {
             handleChange(groupArray, record, index);
           };
 
-          return (
-            <div className="flex items-center gap-2">
-              <div className="min-w-0 flex-1">
-                <GroupTreeSelector
-                  value={text}
-                  onChange={handleGroupChange}
-                  status={errorMsg ? 'error' : ''}
-                  {...componentProps}
-                />
-              </div>
-              {renderCellHint(errorMsg)}
-            </div>
-          );
-        };
-        break;
-
-      case 'password':
-        column.render = (text: any, record: any, index: number) => {
-          const errorMsg = record[`${name}_error`];
-          return (
-            <div className="flex items-center gap-2">
-              <Password
+          return renderCellControl(
+            <div className="min-w-0 flex-1">
+              <GroupTreeSelector
                 value={text}
-                clickToEdit={false}
-                trimOuterWhitespace
-                trimmedHintMode="tooltip"
-                onChange={(value) => handleChange(value, record, index)}
-                placeholder={componentProps.placeholder || label}
+                onChange={handleGroupChange}
                 status={errorMsg ? 'error' : ''}
-                className="flex-1"
                 {...componentProps}
               />
-              {renderCellHint(errorMsg)}
-            </div>
+            </div>,
+            errorMsg
           );
         };
         break;
