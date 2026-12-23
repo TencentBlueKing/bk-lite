@@ -1,5 +1,5 @@
-export { GuideTooltipContent, TitleWithGuide } from './guide-tooltip';
-export type { GuideTooltipStyles } from './guide-tooltip';
+export { GuideTooltipContent, TitleWithGuide } from '@/app/monitor/components/monitor-dashboard-widgets/guide-tooltip';
+export type { GuideTooltipStyles } from '@/app/monitor/components/monitor-dashboard-widgets/guide-tooltip';
 
 export { MiniTrendChart } from './mini-trend-chart';
 export type { MiniTrendChartStyles } from './mini-trend-chart';

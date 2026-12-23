@@ -11,7 +11,7 @@ import type {
 } from '@/app/monitor/components/monitor-dashboard-widgets/types';
 import EChartsLineChart from '@/app/monitor/components/monitor-dashboard-widgets/echarts-line-chart';
 import {
-  TitleWithGuide,
+  PanelTitleContent,
   type GuideTooltipStyles,
 } from '@/app/monitor/components/monitor-dashboard-widgets/guide-tooltip';
 
@@ -22,7 +22,6 @@ export interface TrendChartPanelStyles extends GuideTooltipStyles {
   chartPanelHeader?: string;
   panelTitle?: string;
   chartHeaderTitle?: string;
-  panelTitleWithGuide?: string;
   panelSubTitle?: string;
   chartHeaderSubTitle?: string;
   chartLegend?: string;
@@ -95,16 +94,7 @@ export const TrendChartPanel = ({
       <div className={`${styles.panelHeader} ${styles.chartPanelHeader}`}>
         <div className={styles.panelHeading}>
           <h3 className={`${styles.panelTitle} ${styles.chartHeaderTitle}`}>
-            {guide ? (
-              <TitleWithGuide
-                title={title}
-                items={guide}
-                className={styles.panelTitleWithGuide}
-                styles={styles}
-              />
-            ) : (
-              title
-            )}
+            <PanelTitleContent title={title} guide={guide} styles={styles} />
           </h3>
           {subtitle ? (
             <div className={`${styles.panelSubTitle} ${styles.chartHeaderSubTitle}`}>{subtitle}</div>

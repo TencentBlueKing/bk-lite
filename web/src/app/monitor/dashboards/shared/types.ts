@@ -18,7 +18,15 @@ export interface ProfessionalDashboardRegistryItem extends ProfessionalDashboard
   component: ProfessionalDashboardComponent;
 }
 
-export type { CompareFavorableDirection, EnumMetricOption, MetricEnumMap } from '@/app/monitor/components/monitor-dashboard-widgets/types';
+export type {
+  CollectionStatusResult,
+  CompareFavorableDirection,
+  EnumMetricOption,
+  GuideItem,
+  MetricEnumMap,
+  PeriodCompare,
+  TrendLegendItem,
+} from '@/app/monitor/components/monitor-dashboard-widgets/types';
 
 export type MetricUnit = WidgetMetricUnit | 'Bps' | 'pps' | 'tpm';
 
@@ -35,30 +43,4 @@ export interface BaseMetricConfig {
 export interface MetricSeriesBase extends BaseMetricConfig {
   viewData: ChartData[];
   loadState: 'success' | 'error';
-}
-
-export interface GuideItem {
-  label: string;
-  detail: string;
-}
-
-export interface CollectionStatusResult {
-  label: string;
-  tagColor?: 'success' | 'warning' | 'error';
-  accentColor?: string;
-  summary?: string;
-  detail: string;
-}
-
-export interface PeriodCompare {
-  direction: 'up' | 'down' | 'flat';
-  value: string;
-}
-
-
-export interface TrendLegendItem {
-  label: string;
-  color: string;
-  primary?: boolean;
-  dashed?: boolean;
 }

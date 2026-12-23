@@ -3,7 +3,7 @@
 import React from 'react';
 import type { GuideItem } from '@/app/monitor/components/monitor-dashboard-widgets/types';
 import {
-  TitleWithGuide,
+  PanelTitleContent,
   type GuideTooltipStyles,
 } from '@/app/monitor/components/monitor-dashboard-widgets/guide-tooltip';
 
@@ -12,7 +12,6 @@ export interface DetailPanelStyles extends GuideTooltipStyles {
   detailCard?: string;
   panelHeading?: string;
   panelTitle?: string;
-  panelTitleWithGuide?: string;
   panelSubTitle?: string;
   detailRowsFill?: string;
 }
@@ -41,16 +40,7 @@ export const DetailPanel = ({
       <div className={[styles.detailCard, bodyClassName].filter(Boolean).join(' ')}>
         <div className={styles.panelHeading}>
           <h3 className={styles.panelTitle}>
-            {guide ? (
-              <TitleWithGuide
-                title={title}
-                items={guide}
-                className={styles.panelTitleWithGuide}
-                styles={styles}
-              />
-            ) : (
-              title
-            )}
+            <PanelTitleContent title={title} guide={guide} styles={styles} />
           </h3>
           {subtitle ? <div className={styles.panelSubTitle}>{subtitle}</div> : null}
         </div>

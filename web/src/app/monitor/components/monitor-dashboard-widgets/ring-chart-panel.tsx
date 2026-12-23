@@ -4,7 +4,7 @@ import React, { useMemo } from 'react';
 import type { GuideItem } from '@/app/monitor/components/monitor-dashboard-widgets/types';
 import ChartEmptyState from '@/components/chart-empty-state';
 import {
-  TitleWithGuide,
+  PanelTitleContent,
   type GuideTooltipStyles,
 } from '@/app/monitor/components/monitor-dashboard-widgets/guide-tooltip';
 import { useECharts } from '@/app/monitor/components/monitor-dashboard-widgets/useECharts';
@@ -14,7 +14,6 @@ export interface RingChartPanelStyles extends GuideTooltipStyles {
   panelHeader?: string;
   panelHeading?: string;
   panelTitle?: string;
-  panelTitleWithGuide?: string;
   panelSubTitle?: string;
   ringCard?: string;
   ringChartWrap?: string;
@@ -123,16 +122,7 @@ export const RingChartPanel = ({
       <div className={styles.panelHeader}>
         <div className={styles.panelHeading}>
           <h3 className={styles.panelTitle}>
-            {guide ? (
-              <TitleWithGuide
-                title={title}
-                items={guide}
-                className={styles.panelTitleWithGuide}
-                styles={styles}
-              />
-            ) : (
-              title
-            )}
+            <PanelTitleContent title={title} guide={guide} styles={styles} />
           </h3>
           {subtitle ? <div className={styles.panelSubTitle}>{subtitle}</div> : null}
         </div>
