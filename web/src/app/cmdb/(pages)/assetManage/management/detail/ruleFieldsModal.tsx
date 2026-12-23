@@ -4,43 +4,41 @@ import React, { forwardRef, useImperativeHandle, useMemo, useState } from 'react
 import { Button, Form, Modal, Select } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 
-export interface DuplicateRuleField {
+interface RuleField {
   attr_id: string;
   attr_name: string;
   selectable: boolean;
   disabled_reason: string;
 }
 
-export interface DuplicateRuleItem {
+interface Rule {
   rule_id: string;
   field_ids: string[];
-  field_names: string[];
-  rule_type: 'single' | 'joint';
-  problem_group_count: number;
 }
 
 interface ModalConfig {
   mode: 'create' | 'edit';
-  rule?: DuplicateRuleItem;
-  candidateFields: DuplicateRuleField[];
+  rule?: Rule;
+  candidateFields: RuleField[];
 }
 
-export interface DuplicateRuleModalRef {
+export interface RuleFieldsModalRef {
   showModal: (config: ModalConfig) => void;
 }
 
 interface Props {
   onSubmit: (fieldIds: string[], ruleId?: string) => Promise<void>;
+  searchMode: 'label' | 'default';
 }
 
-const DuplicateRuleModal = forwardRef<DuplicateRuleModalRef, Props>(({ onSubmit }, ref) => {
+const RuleFieldsModal = forwardRef<RuleFieldsModalRef, Props>(({ onSubmit, searchMode }, ref) => {
   const { t } = useTranslation();
   const [form] = Form.useForm();
   const [visible, setVisible] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [mode, setMode] = useState<'create' | 'edit'>('create');
-  const [rule, setRule] = useState<DuplicateRuleItem | undefined>();
-  const [candidateFields, setCandidateFields] = useState<DuplicateRuleField[]>([]);
+  const [rule, setRule] = useState<Rule | undefined>();
+  const [candidateFields, setCandidateFields] = useState<RuleField[]>([]);
 
   useImperativeHandle(ref, () => ({
     showModal: (config) => {
@@ -88,13 +86,23 @@ const DuplicateRuleModal = forwardRef<DuplicateRuleModalRef, Props>(({ onSubmit 
     >
       <Form form={form} layout="vertical" className="mt-4">
         <Form.Item label={t('Model.uniqueRuleFields')} name="field_ids" rules={[{ required: true, message: t('required') }]}>
-          <Select mode="multiple" options={options} placeholder={t('common.selectMsg')} showSearch optionFilterProp="label" />
+          <Select
+            mode="multiple"
+            options={options}
+            placeholder={t('common.selectMsg')}
+            showSearch
+            optionFilterProp="label"
+            {...(searchMode === 'label' ? {
+              filterOption: (input: string, option?: { label?: React.ReactNode }) =>
+                String(option?.label || '').toLowerCase().includes(input.toLowerCase()),
+            } : {})}
+          />
         </Form.Item>
       </Form>
     </Modal>
   );
 });
 
-DuplicateRuleModal.displayName = 'DuplicateRuleModal';
+RuleFieldsModal.displayName = 'RuleFieldsModal';
 
-export default DuplicateRuleModal;
+export default RuleFieldsModal;
