@@ -46,91 +46,42 @@
    - extract_main_content: 提取主要内容
 """
 
-# 工具集构造参数元数据
-from apps.opspilot.metis.llm.tools.fetch.utils import (
-    prepare_fetch_config,
-    validate_url,
-    prepare_headers,
-    truncate_content,
-    format_response_info,
-)
-from apps.opspilot.metis.llm.tools.fetch.formatter import (
-    html_to_text,
-    html_to_markdown,
-    parse_json,
-    format_json,
-    extract_main_content,
-    clean_whitespace,
-)
-from apps.opspilot.metis.llm.tools.fetch.fetch import (
-    fetch_html,
-    fetch_txt,
-    fetch_markdown,
-    fetch_json,
-)
-from apps.opspilot.metis.llm.tools.fetch.http import (
-    http_get,
-    http_post,
-    http_put,
-    http_delete,
-    http_patch,
-)
+from apps.opspilot.metis.llm.tools.common.tool_exports import export_tools as _export_tools
+from apps.opspilot.metis.llm.tools.fetch import fetch, formatter, http, utils
+
 CONSTRUCTOR_PARAMS = [
-    {
-        "name": "default_timeout",
-        "type": "integer",
-        "required": False,
-        "description": "HTTP请求默认超时时间（秒），默认30秒"
-    },
-    {
-        "name": "default_limit",
-        "type": "integer",
-        "required": False,
-        "description": "默认内容长度限制，默认5000字符，0表示不限制"
-    },
-    {
-        "name": "user_agent",
-        "type": "string",
-        "required": False,
-        "description": "默认User-Agent字符串"
-    },
-    {
-        "name": "verify_ssl",
-        "type": "boolean",
-        "required": False,
-        "description": "是否验证SSL证书，默认True"
-    }
+    {"name": "default_timeout", "type": "integer", "required": False, "description": "HTTP请求默认超时时间（秒），默认30秒"},
+    {"name": "default_limit", "type": "integer", "required": False, "description": "默认内容长度限制，默认5000字符，0表示不限制"},
+    {"name": "user_agent", "type": "string", "required": False, "description": "默认User-Agent字符串"},
+    {"name": "verify_ssl", "type": "boolean", "required": False, "description": "是否验证SSL证书，默认True"},
 ]
 
-# 导入所有工具函数
 
-
-__all__ = [
+__all__ = _export_tools(
+    globals(),
     # HTTP请求工具
-    "http_get",
-    "http_post",
-    "http_put",
-    "http_delete",
-    "http_patch",
-
+    http.http_get,
+    http.http_post,
+    http.http_put,
+    http.http_delete,
+    http.http_patch,
     # 高级Fetch工具
-    "fetch_html",
-    "fetch_txt",
-    "fetch_markdown",
-    "fetch_json",
-
+    fetch.fetch_html,
+    fetch.fetch_txt,
+    fetch.fetch_markdown,
+    fetch.fetch_json,
     # 格式化工具
-    "html_to_text",
-    "html_to_markdown",
-    "parse_json",
-    "format_json",
-    "extract_main_content",
-    "clean_whitespace",
-
+    formatter.html_to_text,
+    formatter.html_to_markdown,
+    formatter.parse_json,
+    formatter.format_json,
+    formatter.extract_main_content,
+    formatter.clean_whitespace,
     # 辅助函数
-    "prepare_fetch_config",
-    "validate_url",
-    "prepare_headers",
-    "truncate_content",
-    "format_response_info",
-]
+    utils.prepare_fetch_config,
+    utils.validate_url,
+    utils.prepare_headers,
+    utils.truncate_content,
+    utils.format_response_info,
+    include_constructor=False,
+)

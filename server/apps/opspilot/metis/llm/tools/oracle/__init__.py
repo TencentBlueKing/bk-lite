@@ -10,103 +10,50 @@
 - connection: 多实例连接管理
 """
 
-# 工具集构造参数元数据
+from apps.opspilot.metis.llm.tools.common.tool_exports import export_tools as _export_tools
+from apps.opspilot.metis.llm.tools.oracle import diagnostics, dynamic_queries, monitoring, optimization, resources, utils
+
 CONSTRUCTOR_PARAMS = [
     {"name": "oracle_instances", "type": "string", "required": False, "description": "Oracle多实例JSON配置"},
     {"name": "oracle_default_instance_id", "type": "string", "required": False, "description": "默认Oracle实例ID"},
 ]
 
-# 基础资源查询工具
-from apps.opspilot.metis.llm.tools.oracle.resources import (  # noqa: E402
-    get_current_database_info,
-    get_database_config,
-    get_table_structure,
-    list_oracle_indexes,
-    list_oracle_tables,
-    list_oracle_tablespaces,
-    list_oracle_users,
-)
-
-# 动态SQL查询工具
-from apps.opspilot.metis.llm.tools.oracle.dynamic_queries import (  # noqa: E402
-    execute_safe_select,
-    explain_query_plan,
-    search_tables_by_keyword,
-)
-
-# 故障诊断工具
-from apps.opspilot.metis.llm.tools.oracle.diagnostics import (  # noqa: E402
-    check_database_health,
-    check_dataguard_status,
-    diagnose_connection_issues,
-    diagnose_lock_conflicts,
-    diagnose_slow_queries,
-)
-
-# 监控指标采集工具
-from apps.opspilot.metis.llm.tools.oracle.monitoring import (  # noqa: E402
-    check_redo_log_status,
-    get_database_metrics,
-    get_io_stats,
-    get_processlist,
-    get_sga_pga_stats,
-    get_table_metrics,
-)
-
-# 优化建议工具
-from apps.opspilot.metis.llm.tools.oracle.optimization import (  # noqa: E402
-    check_configuration_tuning,
-    check_table_fragmentation,
-    check_tablespace_usage,
-    check_unused_indexes,
-)
-
-# 通用工具函数
-from apps.opspilot.metis.llm.tools.oracle.utils import (  # noqa: E402
-    calculate_percentage,
-    format_duration,
-    format_size,
-    prepare_context,
-    safe_json_dumps,
-)
-
-__all__ = [
-    # 构造参数
-    "CONSTRUCTOR_PARAMS",
+__all__ = _export_tools(
+    globals(),
     # 基础资源查询工具
-    "get_current_database_info",
-    "list_oracle_tablespaces",
-    "list_oracle_tables",
-    "list_oracle_indexes",
-    "get_table_structure",
-    "list_oracle_users",
-    "get_database_config",
+    resources.get_current_database_info,
+    resources.list_oracle_tablespaces,
+    resources.list_oracle_tables,
+    resources.list_oracle_indexes,
+    resources.get_table_structure,
+    resources.list_oracle_users,
+    resources.get_database_config,
     # 动态SQL查询工具
-    "search_tables_by_keyword",
-    "execute_safe_select",
-    "explain_query_plan",
+    dynamic_queries.search_tables_by_keyword,
+    dynamic_queries.execute_safe_select,
+    dynamic_queries.explain_query_plan,
     # 故障诊断工具
-    "diagnose_slow_queries",
-    "diagnose_lock_conflicts",
-    "diagnose_connection_issues",
-    "check_database_health",
-    "check_dataguard_status",
+    diagnostics.diagnose_slow_queries,
+    diagnostics.diagnose_lock_conflicts,
+    diagnostics.diagnose_connection_issues,
+    diagnostics.check_database_health,
+    diagnostics.check_dataguard_status,
     # 监控指标采集工具
-    "get_database_metrics",
-    "get_table_metrics",
-    "get_sga_pga_stats",
-    "get_io_stats",
-    "check_redo_log_status",
-    "get_processlist",
+    monitoring.get_database_metrics,
+    monitoring.get_table_metrics,
+    monitoring.get_sga_pga_stats,
+    monitoring.get_io_stats,
+    monitoring.check_redo_log_status,
+    monitoring.get_processlist,
     # 优化建议工具
-    "check_tablespace_usage",
-    "check_unused_indexes",
-    "check_table_fragmentation",
-    "check_configuration_tuning",
+    optimization.check_tablespace_usage,
+    optimization.check_unused_indexes,
+    optimization.check_table_fragmentation,
+    optimization.check_configuration_tuning,
     # 通用工具函数
-    "prepare_context",
-    "format_size",
-    "format_duration",
-    "safe_json_dumps",
-    "calculate_percentage",
-]
+    utils.prepare_context,
+    utils.format_size,
+    utils.format_duration,
+    utils.safe_json_dumps,
+    utils.calculate_percentage,
+)

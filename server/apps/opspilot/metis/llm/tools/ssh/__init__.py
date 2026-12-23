@@ -24,85 +24,40 @@
 - 系统监控和巡检
 """
 
-# 工具集构造参数元数据
-from apps.opspilot.metis.llm.tools.ssh.utils import (
-    prepare_ssh_config,
-    resolve_key_path,
-    format_command_output,
-    validate_host_params,
-    format_file_size,
-    parse_ssh_uri,
-)
-from apps.opspilot.metis.llm.tools.ssh.batch import (
-    batch_execute_commands,
-    batch_upload_files,
-    check_hosts_availability,
-)
-from apps.opspilot.metis.llm.tools.ssh.transfer import (
-    upload_file,
-    download_file,
-    list_remote_directory,
-    delete_remote_file,
-)
-from apps.opspilot.metis.llm.tools.ssh.execute import (
-    ssh_execute_command,
-    ssh_execute_script,
-    ssh_get_command_output,
-)
-from apps.opspilot.metis.llm.tools.ssh.connection import (
-    test_ssh_connection,
-    get_ssh_server_info,
-)
+from apps.opspilot.metis.llm.tools.common.tool_exports import export_tools as _export_tools
+from apps.opspilot.metis.llm.tools.ssh import batch, connection, execute, transfer, utils
+
 CONSTRUCTOR_PARAMS = [
-    {
-        "name": "ssh_timeout",
-        "type": "integer",
-        "required": False,
-        "description": "SSH连接超时时间（秒），默认20秒"
-    },
-    {
-        "name": "ssh_port",
-        "type": "integer",
-        "required": False,
-        "description": "SSH默认端口，默认22"
-    },
-    {
-        "name": "ssh_key_path",
-        "type": "string",
-        "required": False,
-        "description": "SSH私钥文件路径，支持~符号，默认自动查找 ~/.ssh/id_rsa 等"
-    }
+    {"name": "ssh_timeout", "type": "integer", "required": False, "description": "SSH连接超时时间（秒），默认20秒"},
+    {"name": "ssh_port", "type": "integer", "required": False, "description": "SSH默认端口，默认22"},
+    {"name": "ssh_key_path", "type": "string", "required": False, "description": "SSH私钥文件路径，支持~符号，默认自动查找 ~/.ssh/id_rsa 等"},
 ]
 
-# 导入所有工具函数
 
-
-__all__ = [
+__all__ = _export_tools(
+    globals(),
     # 连接管理工具
-    "test_ssh_connection",
-    "get_ssh_server_info",
-
+    connection.test_ssh_connection,
+    connection.get_ssh_server_info,
     # 命令执行工具
-    "ssh_execute_command",
-    "ssh_execute_script",
-    "ssh_get_command_output",
-
+    execute.ssh_execute_command,
+    execute.ssh_execute_script,
+    execute.ssh_get_command_output,
     # 文件传输工具
-    "upload_file",
-    "download_file",
-    "list_remote_directory",
-    "delete_remote_file",
-
+    transfer.upload_file,
+    transfer.download_file,
+    transfer.list_remote_directory,
+    transfer.delete_remote_file,
     # 批量操作工具
-    "batch_execute_commands",
-    "batch_upload_files",
-    "check_hosts_availability",
-
+    batch.batch_execute_commands,
+    batch.batch_upload_files,
+    batch.check_hosts_availability,
     # 辅助函数
-    "prepare_ssh_config",
-    "resolve_key_path",
-    "format_command_output",
-    "validate_host_params",
-    "format_file_size",
-    "parse_ssh_uri",
-]
+    utils.prepare_ssh_config,
+    utils.resolve_key_path,
+    utils.format_command_output,
+    utils.validate_host_params,
+    utils.format_file_size,
+    utils.parse_ssh_uri,
+    include_constructor=False,
+)

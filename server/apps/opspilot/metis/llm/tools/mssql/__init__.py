@@ -8,110 +8,54 @@
 - utils: 通用辅助函数
 """
 
-# 工具集构造参数元数据
+from apps.opspilot.metis.llm.tools.common.tool_exports import export_tools as _export_tools
+from apps.opspilot.metis.llm.tools.mssql import diagnostics, dynamic, monitoring, resources, utils
+
 CONSTRUCTOR_PARAMS = [
     {"name": "mssql_instances", "type": "string", "required": False, "description": "MSSQL多实例JSON配置"},
     {"name": "mssql_default_instance_id", "type": "string", "required": False, "description": "默认MSSQL实例ID"},
 ]
 
-# 导入所有工具函数
-
-# 故障诊断工具
-from apps.opspilot.metis.llm.tools.mssql.diagnostics import (  # noqa: E402
-    check_database_health,
-    check_replication_lag,
-    diagnose_connection_issues,
-    diagnose_deadlocks,
-    diagnose_lock_conflicts,
-    diagnose_slow_queries,
-    get_failed_queries,
-)
-
-# 动态SQL查询工具
-from apps.opspilot.metis.llm.tools.mssql.dynamic import (  # noqa: E402
-    execute_fallback_readonly_sql,
-    execute_safe_select,
-    explain_query_plan,
-    get_sample_data,
-    get_table_schema_details,
-    search_tables_by_keyword,
-)
-
-# 监控指标采集工具
-from apps.opspilot.metis.llm.tools.mssql.monitoring import (  # noqa: E402
-    check_agent_jobs,
-    check_backup_status,
-    check_database_size_growth,
-    check_replication_status,
-    get_database_metrics,
-    get_instance_metrics,
-    get_io_stats,
-    get_table_metrics,
-    get_wait_stats,
-)
-
-# 基础资源查询工具
-from apps.opspilot.metis.llm.tools.mssql.resources import (  # noqa: E402
-    get_current_database_info,
-    get_database_config,
-    get_table_structure,
-    list_mssql_databases,
-    list_mssql_indexes,
-    list_mssql_logins,
-    list_mssql_schemas,
-    list_mssql_tables,
-)
-
-# 通用工具函数
-from apps.opspilot.metis.llm.tools.mssql.utils import (  # noqa: E402
-    calculate_percentage,
-    format_duration,
-    format_size,
-    parse_mssql_version,
-    prepare_context,
-)
-
-__all__ = [
-    # 构造参数
-    "CONSTRUCTOR_PARAMS",
+__all__ = _export_tools(
+    globals(),
     # 基础资源查询工具 (P0)
-    "get_current_database_info",
-    "list_mssql_databases",
-    "list_mssql_tables",
-    "list_mssql_indexes",
-    "list_mssql_schemas",
-    "get_table_structure",
-    "list_mssql_logins",
-    "get_database_config",
+    resources.get_current_database_info,
+    resources.list_mssql_databases,
+    resources.list_mssql_tables,
+    resources.list_mssql_indexes,
+    resources.list_mssql_schemas,
+    resources.get_table_structure,
+    resources.list_mssql_logins,
+    resources.get_database_config,
     # 动态SQL查询工具 (P0) - 安全的动态查询生成和执行
-    "get_table_schema_details",
-    "search_tables_by_keyword",
-    "execute_safe_select",
-    "execute_fallback_readonly_sql",
-    "explain_query_plan",
-    "get_sample_data",
+    dynamic.get_table_schema_details,
+    dynamic.search_tables_by_keyword,
+    dynamic.execute_safe_select,
+    dynamic.execute_fallback_readonly_sql,
+    dynamic.explain_query_plan,
+    dynamic.get_sample_data,
     # 故障诊断工具 (P0)
-    "diagnose_slow_queries",
-    "diagnose_lock_conflicts",
-    "diagnose_connection_issues",
-    "check_database_health",
-    "check_replication_lag",
-    "diagnose_deadlocks",
-    "get_failed_queries",
+    diagnostics.diagnose_slow_queries,
+    diagnostics.diagnose_lock_conflicts,
+    diagnostics.diagnose_connection_issues,
+    diagnostics.check_database_health,
+    diagnostics.check_replication_lag,
+    diagnostics.diagnose_deadlocks,
+    diagnostics.get_failed_queries,
     # 监控指标采集工具 (P1)
-    "get_database_metrics",
-    "get_table_metrics",
-    "get_wait_stats",
-    "get_instance_metrics",
-    "get_io_stats",
-    "check_backup_status",
-    "check_agent_jobs",
-    "check_replication_status",
-    "check_database_size_growth",
+    monitoring.get_database_metrics,
+    monitoring.get_table_metrics,
+    monitoring.get_wait_stats,
+    monitoring.get_instance_metrics,
+    monitoring.get_io_stats,
+    monitoring.check_backup_status,
+    monitoring.check_agent_jobs,
+    monitoring.check_replication_status,
+    monitoring.check_database_size_growth,
     # 通用工具函数
-    "prepare_context",
-    "format_size",
-    "format_duration",
-    "parse_mssql_version",
-    "calculate_percentage",
-]
+    utils.prepare_context,
+    utils.format_size,
+    utils.format_duration,
+    utils.parse_mssql_version,
+    utils.calculate_percentage,
+)
