@@ -244,54 +244,18 @@ class MonitorPolicyViewSet(viewsets.ModelViewSet):
 
     @HasPermission("strategy_list-Edit")
     def update(self, request, *args, **kwargs):
+        # DRF 的 partial_update 会回调 update。仅由最外层处理策略关联和审计。
         if kwargs.get("partial", False):
             return super().update(request, *args, **kwargs)
-
-        policy = self.get_object()
-        self._ensure_target_organizations(request.data.get("organizations", []))
-        request.data["updated_by"] = request.user.username
-        policy_id = policy.id
-
-        # 获取策略变更前的 enable 状态和无数据基准语义
-        old_enable = policy.enable if policy else None
-        old_baseline_state = self.get_baseline_state(policy)
-
-        with transaction.atomic():
-            response = super().update(request, *args, **kwargs)
-            updated_policy = MonitorPolicy.objects.filter(id=policy_id).first()
-
-            schedule = request.data.get("schedule")
-            if schedule:
-                self.update_or_create_task(policy_id, schedule)
-            organizations = request.data.get("organizations")
-            self.update_policy_organizations(policy_id, organizations)
-            if self.should_update_policy_baselines(policy, old_baseline_state, updated_policy):
-                self.update_policy_baselines(
-                    policy_id,
-                    updated_policy.enable_alerts,
-                    operator=request.user.username,
-                    reset_active_no_data_alerts=self.baseline_state_changed(old_baseline_state, updated_policy),
-                )
-
-            self.close_active_threshold_alerts_for_policy_config_change(
-                policy,
-                old_baseline_state,
-                updated_policy,
-                request.user.username,
-            )
-
-            # 处理 enable 字段变更
-            if "enable" in request.data and policy and updated_policy:
-                new_enable = updated_policy.enable
-                self.handle_policy_enable_change(policy_id, old_enable, new_enable)
-            log_saved(request, response, OperationAction.UPDATE, "编辑策略", target_type="monitor_policy", target_id=policy_id)
-
-        return response
+        return self._save_policy_update(request, args, kwargs, partial=False)
 
     @HasPermission("strategy_list-Edit")
     def partial_update(self, request, *args, **kwargs):
+        return self._save_policy_update(request, args, kwargs, partial=True)
+
+    def _save_policy_update(self, request, args, kwargs, *, partial):
         policy = self.get_object()
-        if "organizations" in request.data:
+        if not partial or "organizations" in request.data:
             self._ensure_target_organizations(request.data.get("organizations", []))
         request.data["updated_by"] = request.user.username
         policy_id = policy.id
@@ -301,14 +265,15 @@ class MonitorPolicyViewSet(viewsets.ModelViewSet):
         old_baseline_state = self.get_baseline_state(policy)
 
         with transaction.atomic():
-            response = super().partial_update(request, *args, **kwargs)
+            save = super().partial_update if partial else super().update
+            response = save(request, *args, **kwargs)
             updated_policy = MonitorPolicy.objects.filter(id=policy_id).first()
 
             schedule = request.data.get("schedule")
             if schedule:
                 self.update_or_create_task(policy_id, schedule)
             organizations = request.data.get("organizations")
-            if "organizations" in request.data:
+            if not partial or "organizations" in request.data:
                 self.update_policy_organizations(policy_id, organizations)
             if self.should_update_policy_baselines(policy, old_baseline_state, updated_policy):
                 self.update_policy_baselines(
