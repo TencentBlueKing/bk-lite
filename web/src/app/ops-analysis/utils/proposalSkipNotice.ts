@@ -1,26 +1,31 @@
-export type ProposalSkipReason =
-  | 'radar-required'
-  | 'card-title-required'
-  | 'card-leading-required'
-  | 'query-failed'
-  | 'no-overlap'
-  | 'filter-remove-ignored'
-  | 'filter-unmatched'
-  | 'dashboard-no-auto-scroll'
-  | 'overlay-series-conflict'
-  | 'query-concat'
-  | 'query-self'
-  | 'query-missing'
-  | 'query-type'
-  | 'query-ambiguous'
-  | 'query-cycle'
-  | 'query-depth'
-  | 'query-invalid'
-  | 'options-source-invalid'
-  | 'static-options-invalid'
-  | 'component-switch-unsupported'
-  | 'component-switch-extra'
-  | 'component-switch-control';
+const notice = (added: string, kept = added) => ({ added, kept });
+
+const NOTICE_KEYS = {
+  'radar-required': notice('dashboard.aiSkipRadarAdded', 'dashboard.aiSkipRadarKept'),
+  'card-title-required': notice('dashboard.aiSkipCardTitleAdded', 'dashboard.aiSkipCardTitleKept'),
+  'card-leading-required': notice('dashboard.aiSkipCardLeadingAdded', 'dashboard.aiSkipCardLeadingKept'),
+  'query-failed': notice('dashboard.aiSkipQueryFailedAdded', 'dashboard.aiSkipQueryFailedKept'),
+  'no-overlap': notice('dashboard.aiSkipNoOverlapAdded', 'dashboard.aiSkipNoOverlapKept'),
+  'filter-remove-ignored': notice('dashboard.aiSkipFilterKept'),
+  'filter-unmatched': notice('dashboard.aiSkipFilterUnmatched'),
+  'dashboard-no-auto-scroll': notice('dashboard.aiSkipDashboardScroll'),
+  'overlay-series-conflict': notice('dashboard.aiSkipOverlaySeriesConflict'),
+  'query-concat': notice('dashboard.aiSkipQueryConcat'),
+  'query-self': notice('dashboard.aiSkipQuerySelf'),
+  'query-missing': notice('dashboard.aiSkipQueryMissing'),
+  'query-type': notice('dashboard.aiSkipQueryType'),
+  'query-ambiguous': notice('dashboard.aiSkipQueryAmbiguous'),
+  'query-cycle': notice('dashboard.aiSkipQueryCycle'),
+  'query-depth': notice('dashboard.aiSkipQueryDepth'),
+  'query-invalid': notice('dashboard.aiSkipQueryInvalid'),
+  'options-source-invalid': notice('dashboard.aiSkipOptionsSourceAdded', 'dashboard.aiSkipOptionsSourceKept'),
+  'static-options-invalid': notice('dashboard.aiSkipStaticOptionsAdded', 'dashboard.aiSkipStaticOptionsKept'),
+  'component-switch-unsupported': notice('dashboard.aiSkipComponentSwitchUnsupported'),
+  'component-switch-extra': notice('dashboard.aiSkipComponentSwitchExtra'),
+  'component-switch-control': notice('dashboard.aiSkipComponentSwitchControl'),
+} as const;
+
+export type ProposalSkipReason = keyof typeof NOTICE_KEYS;
 
 export interface ProposalSkip {
   i?: string;
@@ -33,97 +38,6 @@ export interface ProposalSkip {
   path?: string;
   removed?: { i: string; name?: string }[];
 }
-
-const NOTICE_KEYS: Record<ProposalSkipReason, { added: string; kept: string }> = {
-  'radar-required': {
-    added: 'dashboard.aiSkipRadarAdded',
-    kept: 'dashboard.aiSkipRadarKept',
-  },
-  'card-title-required': {
-    added: 'dashboard.aiSkipCardTitleAdded',
-    kept: 'dashboard.aiSkipCardTitleKept',
-  },
-  'card-leading-required': {
-    added: 'dashboard.aiSkipCardLeadingAdded',
-    kept: 'dashboard.aiSkipCardLeadingKept',
-  },
-  'query-failed': {
-    added: 'dashboard.aiSkipQueryFailedAdded',
-    kept: 'dashboard.aiSkipQueryFailedKept',
-  },
-  'no-overlap': {
-    added: 'dashboard.aiSkipNoOverlapAdded',
-    kept: 'dashboard.aiSkipNoOverlapKept',
-  },
-  'filter-remove-ignored': {
-    added: 'dashboard.aiSkipFilterKept',
-    kept: 'dashboard.aiSkipFilterKept',
-  },
-  'filter-unmatched': {
-    added: 'dashboard.aiSkipFilterUnmatched',
-    kept: 'dashboard.aiSkipFilterUnmatched',
-  },
-  'dashboard-no-auto-scroll': {
-    added: 'dashboard.aiSkipDashboardScroll',
-    kept: 'dashboard.aiSkipDashboardScroll',
-  },
-  'overlay-series-conflict': {
-    added: 'dashboard.aiSkipOverlaySeriesConflict',
-    kept: 'dashboard.aiSkipOverlaySeriesConflict',
-  },
-  'query-concat': {
-    added: 'dashboard.aiSkipQueryConcat',
-    kept: 'dashboard.aiSkipQueryConcat',
-  },
-  'query-self': {
-    added: 'dashboard.aiSkipQuerySelf',
-    kept: 'dashboard.aiSkipQuerySelf',
-  },
-  'query-missing': {
-    added: 'dashboard.aiSkipQueryMissing',
-    kept: 'dashboard.aiSkipQueryMissing',
-  },
-  'query-type': {
-    added: 'dashboard.aiSkipQueryType',
-    kept: 'dashboard.aiSkipQueryType',
-  },
-  'query-ambiguous': {
-    added: 'dashboard.aiSkipQueryAmbiguous',
-    kept: 'dashboard.aiSkipQueryAmbiguous',
-  },
-  'query-cycle': {
-    added: 'dashboard.aiSkipQueryCycle',
-    kept: 'dashboard.aiSkipQueryCycle',
-  },
-  'query-depth': {
-    added: 'dashboard.aiSkipQueryDepth',
-    kept: 'dashboard.aiSkipQueryDepth',
-  },
-  'query-invalid': {
-    added: 'dashboard.aiSkipQueryInvalid',
-    kept: 'dashboard.aiSkipQueryInvalid',
-  },
-  'options-source-invalid': {
-    added: 'dashboard.aiSkipOptionsSourceAdded',
-    kept: 'dashboard.aiSkipOptionsSourceKept',
-  },
-  'static-options-invalid': {
-    added: 'dashboard.aiSkipStaticOptionsAdded',
-    kept: 'dashboard.aiSkipStaticOptionsKept',
-  },
-  'component-switch-unsupported': {
-    added: 'dashboard.aiSkipComponentSwitchUnsupported',
-    kept: 'dashboard.aiSkipComponentSwitchUnsupported',
-  },
-  'component-switch-extra': {
-    added: 'dashboard.aiSkipComponentSwitchExtra',
-    kept: 'dashboard.aiSkipComponentSwitchExtra',
-  },
-  'component-switch-control': {
-    added: 'dashboard.aiSkipComponentSwitchControl',
-    kept: 'dashboard.aiSkipComponentSwitchControl',
-  },
-};
 
 const WIDGET_SKIP_REASONS = new Set<ProposalSkipReason>([
   'radar-required',
