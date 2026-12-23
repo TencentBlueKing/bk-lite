@@ -9,6 +9,7 @@ import requests
 
 from apps.cmdb.constants.constants import VICTORIAMETRICS_HOST
 from apps.core.logger import cmdb_logger as logger
+from apps.core.utils.numeric import int_or_default
 
 """
 VM查询的封装
@@ -158,10 +159,7 @@ class Collection:
         if lookback_seconds is None:
             lookback = DEFAULT_LOOKBACK
         else:
-            try:
-                seconds = int(lookback_seconds)
-            except (TypeError, ValueError):
-                seconds = 0
+            seconds = int_or_default(lookback_seconds, 0)
             lookback = f"{seconds}s" if seconds > 0 else DEFAULT_LOOKBACK
         return f"last_over_time(({sql})[{lookback}])"
 

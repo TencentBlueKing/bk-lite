@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Iterable
 
+from apps.core.utils.numeric import int_or_default
 from apps.operation_analysis.models.datasource_models import DataSourceAPIModel
 from apps.operation_analysis.services.canvas_tree import iter_canvas_dicts
 
@@ -181,10 +182,7 @@ def _collect_option_refs(options_sources: Iterable[dict]) -> tuple[set[int], set
     for options_source in options_sources:
         source_id = options_source.get("sourceId")
         if source_id is not None:
-            try:
-                parsed = int(source_id)
-            except (TypeError, ValueError):
-                parsed = None
+            parsed = int_or_default(source_id)
             if parsed is not None:
                 source_ids.add(parsed)
         source_ref = options_source.get("sourceRef")

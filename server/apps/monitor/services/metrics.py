@@ -5,6 +5,7 @@ import re
 
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import monitor_logger as logger
+from apps.core.utils.numeric import int_or_default
 from apps.monitor.models.monitor_metrics import Metric
 from apps.monitor.models.monitor_object import MonitorObject
 from apps.monitor.utils.dimension import parse_instance_id
@@ -317,10 +318,7 @@ class Metrics:
 
         if detect_gaps:
             data = resp.setdefault("data", {})
-            try:
-                collection_interval = int(collection_interval_seconds)
-            except (TypeError, ValueError):
-                collection_interval = 0
+            collection_interval = int_or_default(collection_interval_seconds, 0)
 
             detection_limit = max_gap_detection_points or Metrics.MAX_GAP_DETECTION_POINTS
             detection_points = int((end_sec - start_sec) / collection_interval) + 1 if collection_interval > 0 else 0
@@ -708,10 +706,7 @@ class Metrics:
 
         # 列表维度预览：高维指标截断，避免浮层刷屏；完整明细走搜索页。
         if series_limit is not None:
-            try:
-                limit = int(series_limit)
-            except (TypeError, ValueError):
-                limit = 0
+            limit = int_or_default(series_limit, 0)
             if limit > 0:
                 mode = (series_mode or "top").lower()
                 if mode == "bottom":

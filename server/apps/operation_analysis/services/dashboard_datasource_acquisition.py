@@ -17,6 +17,7 @@ from django.db import transaction
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from apps.core.logger import operation_analysis_logger as logger
+from apps.core.utils.numeric import int_or_default
 from apps.core.utils.projection import pick_attrs
 from apps.module_link.dashboard_intent import user_utterance
 # 旧版 OpsPilot 仍直接读取再次确认新建的匹配规则。
@@ -634,10 +635,7 @@ def _saved_screen_or_report_uses(source_id: int) -> bool:
 def _plan_revision(
     text, intent, queries, sources, state, actor, team_id, namespace, secrets, failed_id, editing_dashboard_id=None, edit_state_too_long=False
 ) -> dict:
-    try:
-        failed_id = int(failed_id)
-    except (TypeError, ValueError):
-        failed_id = None
+    failed_id = int_or_default(failed_id)
     source = next((item for item in sources if item.id == failed_id), None)
     if source is None:
         state["staged"] = None
@@ -2042,10 +2040,7 @@ def _db_address(intent) -> dict:
     if not database:
         database = str(intent.get("database") or "").strip() or _query_field(intent, "database")
     if port not in (None, ""):
-        try:
-            port = int(port)
-        except (TypeError, ValueError):
-            port = None
+        port = int_or_default(port)
     return {"host": host, "port": port, "database": database}
 
 
@@ -2307,10 +2302,7 @@ def _collect_datasource_ids(node, found=None) -> set[int]:
     if isinstance(node, dict):
         for key, value in node.items():
             if key in _CANVAS_ID_KEYS:
-                try:
-                    parsed = int(value)
-                except (TypeError, ValueError):
-                    parsed = 0
+                parsed = int_or_default(value, 0)
                 if parsed > 0:
                     found.add(parsed)
             else:

@@ -19,6 +19,7 @@ from django.utils.dateparse import parse_datetime
 from apps.base.models import UserAPISecret
 from apps.core.logger import opspilot_logger as logger
 from apps.core.logger import safe_exception_info
+from apps.core.utils.numeric import int_or_default
 from apps.core.utils.team_utils import get_current_team
 from apps.module_link.dashboard_canvas import DashboardCanvas
 from apps.opspilot.enum import SKILL_CHANNEL_SKIP_ORG_CHECK, SkillChannelChoices
@@ -1264,10 +1265,7 @@ def history_before_last_user_message(conversation: SkillConversation, window: in
             last_index = index
     if last_index is None:
         return "", []
-    try:
-        size = int(window)
-    except (TypeError, ValueError):
-        size = 10
+    size = int_or_default(window, 10)
     prior = items[:last_index]
     if size > 0:
         prior = prior[-(size * 2) :]
@@ -1282,10 +1280,7 @@ def history_before_last_user_message(conversation: SkillConversation, window: in
 
 def truncate_chat_history(history: list[dict], window_size: int) -> list[dict]:
     """只保留最近 window_size 条，超出的不进入后续对话服务。"""
-    try:
-        window = int(window_size)
-    except (TypeError, ValueError):
-        window = 10
+    window = int_or_default(window_size, 10)
     if window <= 0:
         return []
     return list(history[-window:])

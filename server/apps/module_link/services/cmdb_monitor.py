@@ -13,6 +13,7 @@ from apps.cmdb.services.instance import InstanceManage
 from apps.cmdb.services.module_push import CmdbToMonitorPushService, build_cmdb_push_actor_scope
 from apps.cmdb.services.monitor_link import CANDIDATE_LIMIT, MonitorLinkService
 from apps.core.logger import module_link_logger as logger
+from apps.core.utils.numeric import int_or_default
 from apps.core.utils.projection import pick_attrs
 from apps.core.utils.team_utils import collect_group_tree_ids, get_current_team
 from apps.module_link.constants import (
@@ -141,10 +142,7 @@ def _snapshot(entity: dict[str, Any] | None, inst_uuid: str) -> dict[str, Any]:
 def _as_int_or_none(value: Any) -> int | None:
     if value in (None, ""):
         return None
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
+    return int_or_default(value)
 
 
 def _draft_row(item: MonitorLinkTaskItem) -> dict[str, Any]:

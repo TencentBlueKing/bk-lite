@@ -9,6 +9,7 @@ from django.utils import timezone as dj_timezone
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import node_logger as logger
 from apps.core.utils.current_team_scope import CurrentTeamDataScope, _normalize_organization_ids
+from apps.core.utils.numeric import int_or_default
 from apps.core.utils.permission_utils import get_permission_rules, permission_filter
 from apps.core.utils.projection import pick_attrs
 from apps.core.utils.safe_template import build_sandboxed_env
@@ -746,18 +747,12 @@ class NodeService:
 
     @staticmethod
     def _normalize_page(page):
-        try:
-            page = int(page)
-        except (TypeError, ValueError):
-            page = 1
+        page = int_or_default(page, 1)
         return max(1, page)
 
     @staticmethod
     def _normalize_page_size(page_size):
-        try:
-            page_size = int(page_size)
-        except (TypeError, ValueError):
-            page_size = 10
+        page_size = int_or_default(page_size, 10)
         if page_size == -1:
             return NodeService.NODE_LIST_PAGE_SIZE_MAX
         return max(1, min(page_size, NodeService.NODE_LIST_PAGE_SIZE_MAX))

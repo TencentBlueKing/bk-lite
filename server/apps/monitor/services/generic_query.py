@@ -12,6 +12,7 @@ from django.db.models.fields.json import KeyTextTransform
 from apps.core.utils.generic_query_params import QueryError, QueryParams, filled
 from apps.core.utils.loader import LanguageLoader
 from apps.core.utils.nats_reply_budget import NATS_REPLY_BODY_MAX_BYTES, REPLY_TOO_LARGE_MESSAGE, ReplyBodyBudget, json_size
+from apps.core.utils.numeric import float_or_default
 from apps.monitor.constants.language import LanguageConstants
 from apps.monitor.models.monitor_object import MonitorInstance
 from apps.monitor.services.active_alert_ranking import format_active_alert_local_time
@@ -213,10 +214,7 @@ def validate_metric_request(*, instance_ids, time_range, step, organization_ids=
 def _metric_number(raw):
     if raw in (None, "NaN", "nan", ""):
         return None
-    try:
-        return float(raw)
-    except (TypeError, ValueError):
-        return None
+    return float_or_default(raw)
 
 
 def metric_instance_labels(storage_ids) -> dict[str, str]:

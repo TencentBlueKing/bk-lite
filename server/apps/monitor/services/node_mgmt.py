@@ -8,6 +8,7 @@ from apps.core.logger import monitor_logger as logger
 from apps.core.models.maintainer_info import maintainer_kwargs
 from apps.core.utils.current_team_scope import _normalize_organization_ids, scope_permission_queryset
 from apps.core.utils.database import bulk_create_with_primary_keys
+from apps.core.utils.numeric import int_or_default
 from apps.core.utils.permission_utils import get_permission_rules
 from apps.core.utils.projection import pick_attrs
 from apps.monitor.constants.database import DatabaseConstants
@@ -871,10 +872,7 @@ class InstanceConfigService:
             raw_cloud = instance.get("cloud_region")
         if raw_cloud in (None, ""):
             return None
-        try:
-            return int(raw_cloud)
-        except (TypeError, ValueError):
-            return None
+        return int_or_default(raw_cloud)
 
     @staticmethod
     def _logical_id_from_host(host: MonitorInstance) -> str | None:

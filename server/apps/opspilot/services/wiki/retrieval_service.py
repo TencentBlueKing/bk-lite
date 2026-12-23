@@ -14,6 +14,7 @@ from django.core.cache import cache
 
 from apps.core.logger import opspilot_logger as logger
 from apps.core.logger import safe_exception_info
+from apps.core.utils.numeric import int_or_default
 from apps.opspilot.metis.llm.chain.entity import BasicLLMRequest
 from apps.opspilot.metis.llm.common.llm_client_factory import LLMClientFactory
 from apps.opspilot.metis.llm.common.vendor_tls import vendor_skips_ssl_verify
@@ -771,10 +772,7 @@ def _distinctive_terms_in_title(hit, terms):
 
 def _semantic_rank(hit):
     rank = (hit.get("explanation") or {}).get("semantic_rank")
-    try:
-        return int(rank)
-    except (TypeError, ValueError):
-        return None
+    return int_or_default(rank)
 
 
 def _is_vector_relevant(hit):

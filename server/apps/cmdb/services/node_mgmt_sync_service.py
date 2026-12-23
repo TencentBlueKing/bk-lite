@@ -42,6 +42,7 @@ from apps.cmdb.services.node_mgmt_sync_raw import (
     sanitize_node_mgmt_raw_data_item,
 )
 from apps.core.logger import cmdb_logger as logger
+from apps.core.utils.numeric import int_or_default
 from apps.core.utils.projection import pick_attrs
 from apps.rpc.node_mgmt import NodeMgmt
 
@@ -858,10 +859,7 @@ class NodeMgmtSyncService:
 
     @staticmethod
     def _safe_int(value: Any) -> int | None:
-        try:
-            return int(value)
-        except (TypeError, ValueError):
-            return None
+        return int_or_default(value)
 
     @classmethod
     def _extract_nodes(cls, payload: Any) -> list[dict[str, Any]]:

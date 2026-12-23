@@ -16,6 +16,7 @@ from apps.alerts.utils.monitor_source_rules import MonitorSourceRuleMatcher
 from apps.alerts.utils.rule_catalog import model_fields
 from apps.alerts.utils.time_range_checker import TimeRangeChecker
 from apps.core.logger import alert_logger as logger
+from apps.core.utils.numeric import int_or_default
 
 MONITOR_PUSH_SOURCE_ID = "lite-monitor"
 BATCH_SIZE = 200
@@ -104,10 +105,7 @@ def _in_effect_token(shields):
 
 def _load_batch(reset=False):
     cursor = 0 if reset else cache.get(CURSOR_KEY) or 0
-    try:
-        cursor = int(cursor)
-    except (TypeError, ValueError):
-        cursor = 0
+    cursor = int_or_default(cursor, 0)
     queryset = _unsettled_queryset().select_related("source").order_by("id")
     events = list(queryset.filter(id__gt=cursor)[:BATCH_SIZE])
     if events or not cursor:

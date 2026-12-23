@@ -6,6 +6,7 @@ from django.utils import timezone
 
 from apps.core.logger import node_mgmt_logger as logger
 from apps.core.logger import safe_exception_info, safe_log_value
+from apps.core.utils.numeric import int_or_default
 from apps.node_mgmt.constants.collector import CollectorConstants
 from apps.node_mgmt.models import Collector, Node
 from apps.node_mgmt.models.action import CollectorActionTaskNode
@@ -29,13 +30,6 @@ COMPLETED_LOG = (
 SKIPPED_LOG = "event=collector_auto_restart_skipped node_id=%s collector_id=%s reason=%s"
 DISPATCHED_LOG = "event=collector_auto_restart_dispatched collector_id=%s node_count=%s task_id=%s"
 FAILED_LOG = "event=collector_auto_restart_failed collector_id=%s failed_stage=%s error_type=%s"
-
-
-def _coerce_status(value):
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
 
 
 def _verbose_message(collector_item):
@@ -105,7 +99,7 @@ def _collect_restart_candidates(node_ids=None, collector_ids=None):
                 continue
             if wanted_collectors is not None and str(collector_id) not in wanted_collectors:
                 continue
-            status = _coerce_status(collector_item.get("status"))
+            status = int_or_default(collector_item.get("status"))
             if status in STOPPED_STATUSES:
                 skip_counts[SKIP_STOPPED] += 1
                 logger.debug(SKIPPED_LOG, safe_log_value(node.id), safe_log_value(collector_id), SKIP_STOPPED)

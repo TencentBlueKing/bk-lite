@@ -13,6 +13,7 @@ from apps.cmdb.models.collect_access_check import CollectAccessCheck
 from apps.cmdb.models.immediate_collection_run import ImmediateCollectionRun
 from apps.cmdb.tasks.celery_tasks import sync_collect_task
 from apps.core.logger import cmdb_logger as logger
+from apps.core.utils.numeric import int_or_default
 from apps.core.utils.projection import pick_attrs
 from apps.core.utils.web_utils import WebUtils
 from apps.rpc.node_mgmt import NodeMgmt
@@ -227,10 +228,7 @@ def _instance_label(row: dict) -> str:
 def _optional_count(value):
     if value is None or value == "":
         return None
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
+    return int_or_default(value)
 
 
 def _collect_result_text(message, *, failed: bool, error_code: str) -> str:

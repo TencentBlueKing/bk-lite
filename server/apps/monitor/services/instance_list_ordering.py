@@ -9,6 +9,7 @@ from __future__ import annotations
 import requests
 
 from apps.core.exceptions.base_app_exception import BaseAppException, ValidationAppException
+from apps.core.utils.numeric import float_or_default
 from apps.monitor.constants.instance_list_ordering import ORDERING_METRIC_BATCH_SIZE
 from apps.monitor.models.collect_config import CollectConfig
 from apps.monitor.models.monitor_metrics import Metric
@@ -237,10 +238,7 @@ def _time_sort_value(inst):
     raw = inst.get("time")
     if raw in (None, ""):
         return None
-    try:
-        return float(raw)
-    except (TypeError, ValueError):
-        return None
+    return float_or_default(raw)
 
 
 def _numeric_sort_value(raw):
@@ -250,10 +248,7 @@ def _numeric_sort_value(raw):
         raw = raw.get("value")
         if raw is None or raw == "":
             return None
-    try:
-        return float(raw)
-    except (TypeError, ValueError):
-        return None
+    return float_or_default(raw)
 
 
 def _sort_instances(instances, value_fn, order: str):

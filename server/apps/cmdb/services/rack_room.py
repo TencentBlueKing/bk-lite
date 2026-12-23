@@ -9,6 +9,7 @@ import re
 from apps.cmdb.services.instance import InstanceManage
 from apps.cmdb.services.instance_identity import optional_inst_uuid
 from apps.core.logger import cmdb_logger as logger
+from apps.core.utils.numeric import int_or_default
 
 RACK_LOCATION_PATTERN = re.compile(r"^([A-Z]+)(\d+)$")
 
@@ -158,10 +159,7 @@ def rack_u_occupancy(u_count, devices) -> tuple[int, int, int]:
 def _safe_int(value):
     if value in (None, ""):
         return None
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
+    return int_or_default(value)
 
 
 def _scalar(value):

@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from apps.core.logger import node_logger as logger
+from apps.core.utils.numeric import int_or_default
 from apps.node_mgmt.models.sidecar import Node
 
 HOST_MODEL_ID = "host"
@@ -169,7 +170,4 @@ class NodeAssociationService:
     def _normalize_cloud(value: Any) -> int | None:
         if value in (None, ""):
             return None
-        try:
-            return int(value)
-        except (TypeError, ValueError):
-            return None
+        return int_or_default(value)

@@ -41,6 +41,7 @@ from apps.core.exceptions.base_app_exception import BaseAppException, Validation
 from apps.core.logger import cmdb_logger as logger
 from apps.core.logger import safe_exception_info
 from apps.core.utils.celery_utils import CeleryUtils, crontab_format
+from apps.core.utils.numeric import int_or_default
 from apps.core.utils.web_utils import WebUtils
 from apps.rpc.node_mgmt import NodeMgmt
 from apps.rpc.stargazer import Stargazer
@@ -97,10 +98,7 @@ class CollectModelService(object):
 
     @staticmethod
     def _safe_int(value):
-        try:
-            return int(value)
-        except (TypeError, ValueError):
-            return None
+        return int_or_default(value)
 
     @staticmethod
     def _node_mgmt_client():

@@ -4,6 +4,7 @@ from django.db import transaction
 
 from apps.cmdb.models.collect_model import CollectModels
 from apps.cmdb.models.collect_task_credential_hit import CollectTaskCredentialHit
+from apps.core.utils.numeric import int_or_default
 
 
 class CollectHitStateService:
@@ -129,10 +130,7 @@ class CollectHitStateService:
         if event_id and event_id in recent_ids:
             return False
         result_id = str(result_id or "").strip()
-        try:
-            event_index = int(event_index)
-        except (TypeError, ValueError):
-            event_index = -1
+        event_index = int_or_default(event_index, -1)
         if state.last_result_at and event_at < state.last_result_at:
             return False
         if state.last_result_at == event_at and result_id and result_id == state.last_result_id and event_index <= state.last_result_event_index:
@@ -171,10 +169,7 @@ class CollectHitStateService:
             return True
         if event_at < current.last_result_at:
             return False
-        try:
-            normalized_index = int(event_index)
-        except (TypeError, ValueError):
-            normalized_index = -1
+        normalized_index = int_or_default(event_index, -1)
         return bool(result_id) and str(result_id) == current.last_result_id and normalized_index > current.last_result_event_index
 
     @staticmethod

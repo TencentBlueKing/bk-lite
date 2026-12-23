@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 import requests
 
 from apps.core.logger import log_logger as logger
+from apps.core.utils.numeric import int_or_default
 from apps.core.utils.time_util import format_rfc3339_utc, parse_rfc3339_utc
 from apps.log.constants.victoriametrics import VictoriaLogsConstants
 from apps.log.models import CollectConfig
@@ -101,10 +102,7 @@ def _collector_process(instance):
     if not fact.get("node_exists") or not fact.get("collector_found"):
         return _unknown_process()
     status = fact.get("status")
-    try:
-        status = int(status)
-    except (TypeError, ValueError):
-        status = None
+    status = int_or_default(status)
     return {
         "state": "reported",
         "status": status,
@@ -232,10 +230,7 @@ def _process_from_fact(fact):
     if not fact or not fact.get("node_exists") or not fact.get("collector_found"):
         return _unknown_process()
     status = fact.get("status")
-    try:
-        status = int(status)
-    except (TypeError, ValueError):
-        status = None
+    status = int_or_default(status)
     return {
         "state": "reported",
         "status": status,

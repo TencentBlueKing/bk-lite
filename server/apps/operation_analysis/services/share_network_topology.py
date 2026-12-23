@@ -10,6 +10,7 @@ from typing import Any
 
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
+from apps.core.utils.numeric import int_or_default
 from apps.operation_analysis.services.network_topology.canvas_config import parse_weops_inst_id
 from apps.operation_analysis.services.network_topology.runtime import _node_ref_from_view_set
 from apps.operation_analysis.services.user_messages import oa_message
@@ -61,10 +62,7 @@ def reject_forbidden_topology_body_keys(data: Any) -> None:
 def _as_int(value: Any, default: int = 0) -> int:
     if value is None or value == "":
         return default
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
+    return int_or_default(value, default)
 
 
 def _normalize_node_ref(ref: dict[str, Any]) -> tuple:

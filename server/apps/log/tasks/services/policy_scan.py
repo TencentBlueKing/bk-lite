@@ -22,6 +22,7 @@ from django.utils.dateparse import parse_datetime
 
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import celery_logger as logger
+from apps.core.utils.numeric import int_or_default
 from apps.log.constants.alert_policy import AlertConstants
 from apps.log.constants.database import DatabaseConstants
 from apps.log.constants.web import WebConstants
@@ -155,10 +156,7 @@ class LogPolicyScan:
     def _get_keyword_sample_limit(self, alert_condition):
         """样本条数：缺省 5，读取时钳到 1..SAMPLE_LIMIT_MAX。"""
         limit = alert_condition.get("limit", 5) if isinstance(alert_condition, dict) else 5
-        try:
-            limit = int(limit)
-        except (TypeError, ValueError):
-            limit = 5
+        limit = int_or_default(limit, 5)
         return min(max(limit, 1), AlertConstants.SAMPLE_LIMIT_MAX)
 
     def _normalize_group_by(self, group_by):

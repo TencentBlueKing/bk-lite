@@ -15,6 +15,7 @@ from django.db import transaction
 
 from apps.core.logger import monitor_logger as logger
 from apps.core.module_push_contract import EVENT_LIFECYCLE, EVENT_UPSERT, LINK_CONFLICT, IngestResult
+from apps.core.utils.numeric import int_or_default
 from apps.module_link.instance_identity import expand_cmdb_id_lookup_candidates
 from apps.module_link.monitor_catalog import CMDB_MODEL_TO_MONITOR_OBJECT
 from apps.monitor.models import CollectConfig, MonitorInstance, MonitorInstanceOrganization, MonitorObject
@@ -1195,10 +1196,7 @@ class MonitorModuleIngestService:
             return None, None
         cloud_part, ip_part = decoded.split(":", 1)
         ip_part = ip_part.strip()
-        try:
-            encoded_cloud = int(cloud_part)
-        except (TypeError, ValueError):
-            encoded_cloud = None
+        encoded_cloud = int_or_default(cloud_part)
         return encoded_cloud, ip_part or None
 
     @classmethod
@@ -1234,10 +1232,7 @@ class MonitorModuleIngestService:
         value = raw.get("cloud_region_id") if "cloud_region_id" in raw else raw.get("cloud")
         if value in (None, ""):
             return None
-        try:
-            return int(value)
-        except (TypeError, ValueError):
-            return None
+        return int_or_default(value)
 
     @classmethod
     def _extract_name(cls, raw: dict[str, Any], *, ip: str | None) -> str:

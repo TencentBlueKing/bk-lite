@@ -13,6 +13,7 @@ from apps.cmdb.services.instance import InstanceManage
 from apps.cmdb.services.model import ModelManage
 from apps.cmdb.utils.subscription_utils import truncate_value
 from apps.core.logger import cmdb_logger as logger
+from apps.core.utils.numeric import int_or_default
 
 
 def _optional_uuid(value: Any) -> str | None:
@@ -25,13 +26,6 @@ def _optional_uuid(value: Any) -> str | None:
     if parsed.version != 4:
         return None
     return str(parsed)
-
-
-def _optional_int(value: Any) -> int | None:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
 
 
 @dataclass
@@ -140,11 +134,11 @@ class SubscriptionTriggerService:
                 ).order_by("created_at")
             )
         snapshot = self.rule.snapshot_data or {}
-        previous_ids = [item for item in (_optional_int(value) for value in snapshot.get("instances") or []) if item is not None]
+        previous_ids = [item for item in (int_or_default(value) for value in snapshot.get("instances") or []) if item is not None]
         instances = [{"_id": item} for item in previous_ids]
         known = set(previous_ids)
         for record in records:
-            inst_id = _optional_int(record.inst_id)
+            inst_id = int_or_default(record.inst_id)
             if inst_id is None or inst_id in known or record.type != CREATE_INST:
                 continue
             payload = record.after_data or {}
@@ -328,7 +322,7 @@ class SubscriptionTriggerService:
         id_to_uuid: dict[int, str] = {}
         related_ids: list[int] = []
         for inst in instances:
-            graph_id = _optional_int(inst.get("_id"))
+            graph_id = int_or_default(inst.get("_id"))
             inst_uuid = _optional_uuid(inst.get("inst_uuid"))
             if graph_id is not None and inst_uuid:
                 id_to_uuid[graph_id] = inst_uuid
@@ -339,7 +333,7 @@ class SubscriptionTriggerService:
         if missing_ids:
             try:
                 for entity in InstanceManage.query_entity_by_ids(missing_ids) or []:
-                    graph_id = _optional_int(entity.get("_id"))
+                    graph_id = int_or_default(entity.get("_id"))
                     inst_uuid = _optional_uuid(entity.get("inst_uuid"))
                     if graph_id is not None and inst_uuid:
                         id_to_uuid[graph_id] = inst_uuid
@@ -354,7 +348,7 @@ class SubscriptionTriggerService:
         instance_ids: list[int] = []
         instance_uuids: list[str] = []
         for inst in instances:
-            graph_id = _optional_int(inst.get("_id"))
+            graph_id = int_or_default(inst.get("_id"))
             inst_uuid = _optional_uuid(inst.get("inst_uuid"))
             if graph_id is not None:
                 instance_ids.append(graph_id)
@@ -542,7 +536,7 @@ class SubscriptionTriggerService:
                 creator="",
             )
             for related_inst in related_instances:
-                key = _optional_uuid(related_inst.get("inst_uuid")) if by_uuid else _optional_int(related_inst.get("_id"))
+                key = _optional_uuid(related_inst.get("inst_uuid")) if by_uuid else int_or_default(related_inst.get("_id"))
                 if key is not None:
                     related_inst_name_map[key] = related_inst.get("inst_name") or related_inst.get("ip_addr") or str(key)
         except Exception as exc:
@@ -576,12 +570,12 @@ class SubscriptionTriggerService:
         instance_map = {int(inst.get("_id")): inst for inst in instances if inst.get("_id") is not None}
         uuid_by_id = {}
         for inst in instances:
-            graph_id = _optional_int(inst.get("_id"))
+            graph_id = int_or_default(inst.get("_id"))
             inst_uuid = _optional_uuid(inst.get("inst_uuid"))
             if graph_id is not None and inst_uuid:
                 uuid_by_id[graph_id] = inst_uuid
         snapshot = self.rule.snapshot_data or {}
-        previous_instance_ids = {gid for gid in (_optional_int(inst_id) for inst_id in snapshot.get("instances") or []) if gid is not None}
+        previous_instance_ids = {gid for gid in (int_or_default(inst_id) for inst_id in snapshot.get("instances") or []) if gid is not None}
         previous_uuids = {uid for uid in (_optional_uuid(value) for value in snapshot.get("instance_uuids") or []) if uid}
         candidate_instance_ids = sorted(set(instance_map.keys()) | previous_instance_ids)
         candidate_uuids = list(previous_uuids)
@@ -619,7 +613,7 @@ class SubscriptionTriggerService:
 
         merged_event_map: dict[int, dict[str, Any]] = {}
         for record in records:
-            inst_id = _optional_int(record.inst_id)
+            inst_id = int_or_default(record.inst_id)
             if inst_id is None:
                 continue
             before_data = record.before_data or {}
@@ -696,11 +690,11 @@ class SubscriptionTriggerService:
         if len(snapshot_uuids) == len(snapshot_ids):
             for digit, uuid_value in zip(snapshot_ids, snapshot_uuids):
                 uid = _optional_uuid(uuid_value)
-                gid = _optional_int(digit)
+                gid = int_or_default(digit)
                 if uid and gid is not None:
                     uuid_to_id[uid] = gid
         for inst in instances:
-            graph_id = _optional_int(inst.get("_id"))
+            graph_id = int_or_default(inst.get("_id"))
             inst_uuid = _optional_uuid(inst.get("inst_uuid"))
             if inst_uuid and graph_id is not None:
                 uuid_to_id[inst_uuid] = graph_id
@@ -837,7 +831,7 @@ class SubscriptionTriggerService:
                 continue
             if today <= expire_date <= target_date:
                 days_remaining = (expire_date - today).days
-                inst_id = _optional_int(inst.get("_id"))
+                inst_id = int_or_default(inst.get("_id"))
                 inst_uuid = _optional_uuid(inst.get("inst_uuid"))
                 if inst_id is None:
                     continue
@@ -969,7 +963,7 @@ class SubscriptionTriggerService:
 
             inst = instance_map_by_uuid.get(version_uuid or "", {}) or instance_map.get(version.instance_id, {})
             inst_name = inst.get("inst_name") or inst.get("ip_addr") or version.instance_id
-            inst_id = _optional_int(inst.get("_id")) or _optional_int(version.instance_id) or 0
+            inst_id = int_or_default(inst.get("_id")) or int_or_default(version.instance_id) or 0
 
             events.append(
                 TriggerEvent(

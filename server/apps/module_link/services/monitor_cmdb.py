@@ -16,6 +16,7 @@ from apps.cmdb.services.module_ingest import ensure_model_monitor_id_attr
 from apps.cmdb.services.monitor_link import MonitorLinkService
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import module_link_logger as logger
+from apps.core.utils.numeric import int_or_default
 from apps.core.utils.projection import pick_attrs
 from apps.module_link.constants import (
     BATCH_LIMIT,
@@ -80,10 +81,7 @@ def _log_id(value: Any) -> str:
 def _as_int_or_none(value: Any) -> int | None:
     if value in (None, ""):
         return None
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
+    return int_or_default(value)
 
 
 def _default_monitor_cloud_region_id() -> int:

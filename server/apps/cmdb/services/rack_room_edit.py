@@ -2,6 +2,7 @@
 """机房/机柜布局编辑：放置与移出。只改关联和位置字段，不删实例。"""
 from apps.cmdb.services.rack_room import format_rack_location_label, parse_rack_location
 from apps.core.logger import cmdb_logger as logger
+from apps.core.utils.numeric import int_or_default
 
 PLACEABLE_DEVICE_MODELS = (
     "switch",
@@ -58,10 +59,7 @@ def model_asst_id(src_model: str, asst_id: str, dst_model: str) -> str:
 def _safe_int(value):
     if value in (None, ""):
         return None
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
+    return int_or_default(value)
 
 
 def _id_set(values) -> set[int]:

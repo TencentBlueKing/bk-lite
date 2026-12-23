@@ -21,6 +21,7 @@ from apps.cmdb.services.encrypt_collect_password import get_collect_model_passwo
 from apps.core.models.maintainer_info import MaintainerInfo
 from apps.core.models.time_info import TimeInfo
 from apps.core.utils.crypto.password_crypto import PasswordCrypto
+from apps.core.utils.numeric import int_or_default
 
 # 加密密码的标记前缀
 ENCRYPTED_PREFIX = "enc:"
@@ -40,10 +41,7 @@ COLLECTION_ROLE_TOPOLOGY = "topology"
 
 
 def recommended_topology_interval_minutes(device_cycle_minutes) -> int:
-    try:
-        minutes = int(device_cycle_minutes)
-    except (TypeError, ValueError):
-        minutes = 0
+    minutes = int_or_default(device_cycle_minutes, 0)
     if minutes < 1:
         minutes = 30
     return minutes * DEFAULT_TOPOLOGY_INTERVAL_MULTIPLIER

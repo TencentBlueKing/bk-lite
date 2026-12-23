@@ -12,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from apps.core.logger import operation_analysis_logger as logger
+from apps.core.utils.numeric import int_or_default
 from apps.module_link.dashboard_canvas import DashboardCanvas
 from apps.module_link.dashboard_canvas import canvas_entries as _canvas_entries
 from apps.module_link.dashboard_canvas import empty_param_value as _empty_param_value
@@ -3348,10 +3349,7 @@ def _widget_source_id(item: dict):
     raw = item.get("dataSource")
     if raw in (None, ""):
         raw = config.get("dataSource")
-    try:
-        return int(raw)
-    except (TypeError, ValueError):
-        return None
+    return int_or_default(raw)
 
 
 def align_selected_proposal(proposal: dict, canvas, selected: dict, matches: list[dict], count: int, prior_ids: set[str] | None = None) -> dict:

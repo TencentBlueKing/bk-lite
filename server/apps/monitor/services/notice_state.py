@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from apps.core.utils.numeric import int_or_default
 from apps.monitor.models.monitor_policy import MonitorAlert, MonitorAlertCenterDelivery, MonitorPolicy
 from apps.system_mgmt.models.channel import Channel
 
@@ -104,13 +105,13 @@ def rollup_notice(alert, *, policy, deliveries, channels_by_id):
     consumed = set()
     for key, delivery in latest_delivery.items():
         consumed.add(key)
-        rows.append(_delivery_row(delivery, channels_by_id.get(_as_int(key)), last_log.get(key)))
+        rows.append(_delivery_row(delivery, channels_by_id.get(int_or_default(key)), last_log.get(key)))
 
     legacy_alert_center_seen = False
     for key, entry in last_log.items():
         if key in consumed:
             continue
-        channel = channels_by_id.get(_as_int(key))
+        channel = channels_by_id.get(int_or_default(key))
         if _is_alert_center(entry, channel):
             legacy_alert_center_seen = True
             rows.append(_legacy_alert_center_row(alert, entry, channel))
@@ -258,17 +259,10 @@ def _channel_ids_from_logs(logs):
     for entry in logs or []:
         if not isinstance(entry, dict):
             continue
-        channel_id = _as_int(entry.get("channel_id"))
+        channel_id = int_or_default(entry.get("channel_id"))
         if channel_id is not None:
             found.add(channel_id)
     return found
-
-
-def _as_int(value):
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
 
 
 def _public_message(value):
