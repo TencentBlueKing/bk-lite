@@ -343,10 +343,10 @@ describe('GrantDialog', () => {
     }));
   }, 15000);
 
-  it('batch-removes selected instances from the grant draft', async () => {
+  it('clears selected instances from the grant draft', async () => {
     const user = userEvent.setup({ pointerEventsCheck: 0 });
     const onConfirm = vi.fn();
-    const { getByRole, findByText } = render(
+    const { getByRole } = render(
       <GrantDialog
         open
         title="主机"
@@ -366,8 +366,7 @@ describe('GrantDialog', () => {
     await user.click(rowChecks()[1] as HTMLInputElement);
     expect(getByRole('checkbox', { name: '仅看已选（2）' })).toBeTruthy();
 
-    await user.click(getByRole('button', { name: /system.permission.batchApplySet/ }));
-    await user.click(await findByText('system.permission.batchRemoveSelected'));
+    await user.click(getByRole('button', { name: 'system.permission.clearSelected' }));
     expect(getByRole('checkbox', { name: '仅看已选（0）' })).toBeTruthy();
     expect((rowChecks()[0] as HTMLInputElement).checked).toBe(false);
     expect((rowChecks()[1] as HTMLInputElement).checked).toBe(false);
@@ -375,6 +374,49 @@ describe('GrantDialog', () => {
     await user.click(getByRole('button', { name: 'system.permission.confirmGrant' }));
     expect(onConfirm).not.toHaveBeenCalled();
   }, 15000);
+
+  it('shows grant object and resource type as disabled selects when editing', () => {
+    const { getAllByRole, getByText, queryByDisplayValue } = render(
+      <GrantDialog
+        open
+        title="编辑授权"
+        module="instances"
+        selectedTypeKey="instances:aliyun_ecs"
+        catalog={buildPermissionCatalog(['instances', 'model'], {
+          instances: {
+            name: 'instances',
+            display_name: '资产实例',
+            children: [{ name: 'aliyun_ecs', display_name: '阿里云ECS' }],
+          },
+          model: {
+            name: 'model',
+            display_name: '资产模型',
+            children: [{ name: 'biz', display_name: '业务' }],
+          },
+        })}
+        grant={{ key: 'g1', scope: 'specific', permission: 'view', instances: [] }}
+        loading={false}
+        rows={pageOne}
+        pagination={{ current: 1, pageSize: 2, total: 2 }}
+        onTableChange={() => undefined}
+        onCancel={() => undefined}
+        onConfirm={() => undefined}
+      />,
+    );
+
+    expect(getByText('system.permission.grantObject')).toBeTruthy();
+    expect(getByText('system.permission.resourceTypeField')).toBeTruthy();
+    expect(queryByDisplayValue('资产实例 · 阿里云ECS')).toBeNull();
+    const typeFields = getByText('system.permission.grantObject').parentElement?.parentElement;
+    expect(typeFields?.querySelectorAll('.ant-select-disabled').length).toBe(2);
+    const typeComboboxes = typeFields?.querySelectorAll('[role="combobox"]') ?? [];
+    expect(typeComboboxes).toHaveLength(2);
+    expect((typeComboboxes[0] as HTMLElement).closest('.ant-select-disabled')).toBeTruthy();
+    expect((typeComboboxes[1] as HTMLElement).closest('.ant-select-disabled')).toBeTruthy();
+    expect((typeComboboxes[0] as HTMLElement).closest('.ant-select')?.textContent).toContain('资产实例');
+    expect((typeComboboxes[1] as HTMLElement).closest('.ant-select')?.textContent).toContain('阿里云ECS');
+    expect(getAllByRole('combobox').length).toBeGreaterThan(typeComboboxes.length);
+  });
 
   it('hides the resource table when all instances are selected', async () => {
     const user = userEvent.setup();

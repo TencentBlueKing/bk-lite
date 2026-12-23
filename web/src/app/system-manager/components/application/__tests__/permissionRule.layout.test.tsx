@@ -17,6 +17,8 @@ const COPY: Record<string, string> = {
   'system.permission.actions': '操作',
   'system.permission.addGrant': '添加授权',
   'system.permission.removeType': '移除',
+  'system.permission.clearAdded': '清空',
+  'common.cancel': '取消',
   'system.permission.viewOnly': '仅查看',
   'system.permission.viewAndOperate': '可操作',
 };
@@ -153,7 +155,8 @@ describe('PermissionRule outer grant layout', () => {
     });
 
     expect(await waitFor(() => getByText('Host'))).toBeTruthy();
-    expect(getByText('资产实例（3）')).toBeTruthy();
+    expect(getByText('资产实例')).toBeTruthy();
+    expect(queryByText('资产实例（3）')).toBeNull();
     expect(queryByText('资源类型（3）')).toBeNull();
     const table = getByText('授权范围').closest('table');
     expect(table).toBeTruthy();
@@ -165,7 +168,6 @@ describe('PermissionRule outer grant layout', () => {
     expect(getComputedStyle(getAllByRole('columnheader', { name: '操作' })[0]).textAlign).not.toBe('right');
     expect(getComputedStyle(getAllByText('编辑')[0].closest('td') as HTMLElement).textAlign).not.toBe('right');
     expect(getAllByRole('columnheader', { name: '资源类型' })).toHaveLength(1);
-    expect(queryByText('资产实例')).toBeNull();
     expect(queryByText('批量添加')).toBeNull();
     expect(queryByText('权限预览')).toBeNull();
     expect(queryByRole('button', { name: 'Host 权限预览' })).toBeNull();
@@ -190,10 +192,17 @@ describe('PermissionRule outer grant layout', () => {
       },
     });
 
-    expect(await waitFor(() => getByText('资产实例（3）'))).toBeTruthy();
+    const instanceTitle = await waitFor(() => getByText('资产实例'));
+    const groupStack = instanceTitle.closest('button')?.parentElement?.parentElement;
+    const groupsStack = groupStack?.parentElement;
+    expect(groupStack?.className).toContain('gap-2');
+    expect(groupsStack?.className).toContain('gap-4');
+    expect(queryByText('资产实例（3）')).toBeNull();
     expect(queryByText('资源类型（6）')).toBeNull();
-    expect(getByText('资产模型（2）')).toBeTruthy();
-    expect(getByText('采集任务（1）')).toBeTruthy();
+    expect(getByText('资产模型')).toBeTruthy();
+    expect(getByText('采集任务')).toBeTruthy();
+    expect(queryByText('资产模型（2）')).toBeNull();
+    expect(queryByText('采集任务（1）')).toBeNull();
     expect(queryByText('资源类型（3）')).toBeNull();
     await user.click(getByText('全部收起'));
     expect(queryByText('Host')).toBeNull();
@@ -340,7 +349,7 @@ describe('PermissionRule outer grant layout', () => {
     expect(within(dialog).queryByRole('radio', { name: '全部实例' })).toBeNull();
     expect(queryByRole('menuitem')).toBeNull();
     await user.click(within(dialog).getAllByRole('combobox')[0]);
-    await user.click(await findByText('资产实例'));
+    await user.click(await findByText('资产实例', { selector: '.ant-select-item-option-content' }));
     await user.click(within(dialog).getAllByRole('combobox')[1]);
     await user.click(await findByText('Host', { selector: '.ant-select-item-option-content' }));
     expect(within(dialog).getByRole('radio', { name: '全部实例' })).toHaveProperty('checked', true);
@@ -380,10 +389,48 @@ describe('PermissionRule outer grant layout', () => {
     expect(getAllByText('仅查看')).toHaveLength(2);
   });
 
+  it('shows a compact batch count after selecting a type', async () => {
+    const user = userEvent.setup();
+    const { getByRole, getByText } = renderRule({
+      rules: {
+        instances: {
+          host: [{ id: '0', name: 'All', permission: ['View'] }],
+        },
+      },
+    });
+
+    expect(await waitFor(() => getByText('Host'))).toBeTruthy();
+    await user.click(getByRole('checkbox', { name: '选择 资产实例 · Host' }));
+    expect(getByRole('button', { name: /批量操作\(1\)/ })).toBeTruthy();
+  });
+
+  it('clears all added grants after confirm', async () => {
+    const user = userEvent.setup();
+    const { getByRole, getByText, queryByText } = renderRule({
+      rules: {
+        instances: {
+          host: [{ id: '0', name: 'All', permission: ['View'] }],
+          mysql: [{ id: '0', name: 'All', permission: ['View'] }],
+        },
+      },
+    });
+
+    expect(await waitFor(() => getByText('Host'))).toBeTruthy();
+    expect(getByText('MySQL')).toBeTruthy();
+    await user.click(getByRole('button', { name: '清空' }));
+    const confirmDialog = await screen.findByRole('dialog');
+    expect(within(confirmDialog).getByText('将移除已添加的 2 个资源类型及其全部授权记录，保存规则后生效。')).toBeTruthy();
+    await user.click(within(confirmDialog).getByRole('button', { name: '清空' }));
+    expect(await waitFor(() => getByText('暂未添加授权'))).toBeTruthy();
+    expect(queryByText('Host')).toBeNull();
+    expect(queryByText('MySQL')).toBeNull();
+  });
+
   it('shows a compact empty state when no grants are added', async () => {
-    const { getByText, container } = renderRule({ rules: {} });
+    const { getByText, queryByRole, container } = renderRule({ rules: {} });
     expect(await waitFor(() => getByText('暂未添加授权'))).toBeTruthy();
     expect(container.querySelector('.ant-empty')).toBeTruthy();
+    expect(queryByRole('button', { name: '清空' })).toBeNull();
   });
 
   it('hides the actions column in read-only preview', async () => {
@@ -404,6 +451,7 @@ describe('PermissionRule outer grant layout', () => {
     expect(getAllByRole('columnheader', { name: '权限' })).toHaveLength(1);
     expect(queryByRole('columnheader', { name: '操作' })).toBeNull();
     expect(queryByRole('button', { name: '添加授权' })).toBeNull();
+    expect(queryByRole('button', { name: '清空' })).toBeNull();
     expect(queryByRole('button', { name: '编辑' })).toBeNull();
     expect(queryByRole('button', { name: '权限预览' })).toBeNull();
     expect(queryByRole('button', { name: 'Host 权限预览' })).toBeNull();

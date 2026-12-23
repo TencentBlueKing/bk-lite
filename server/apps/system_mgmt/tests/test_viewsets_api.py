@@ -11,7 +11,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.test import APIClient
 
 from apps.core.logger import SafeLogException
-from apps.system_mgmt.models import CustomMenuGroup, ErrorLog, GroupDataRule, LoginModule, OperationLog
+from apps.system_mgmt.models import CustomMenuGroup, ErrorLog, Group, GroupDataRule, LoginModule, OperationLog
 
 pytestmark = pytest.mark.django_db
 
@@ -93,9 +93,7 @@ def test_catalog_for_logs_sanitized_failure(caplog):
 
     view = GroupDataRuleViewSet()
     fake_client = type("C", (), {"get_module_list": staticmethod(boom)})()
-    with patch.object(GroupDataRuleViewSet, "get_client", return_value=fake_client), caplog.at_level(
-        logging.ERROR, logger="system-manager"
-    ):
+    with patch.object(GroupDataRuleViewSet, "get_client", return_value=fake_client), caplog.at_level(logging.ERROR, logger="system-manager"):
         with pytest.raises(ValidationError, match="resource catalog is unavailable"):
             view._catalog_for("cmdb")
 
@@ -113,6 +111,20 @@ def test_catalog_for_logs_sanitized_failure(caplog):
     assert sentinel not in formatted
     assert sentinel not in caplog.text
     assert str(error) == sentinel
+
+
+def test_accessible_groups_hides_archived_organizations(super_client):
+    active = Group.objects.create(name="rule-active-org", parent_id=0, is_delete=False)
+    archived = Group.objects.create(name="rule-archived-org", parent_id=0, is_delete=True)
+    guest = Group.objects.create(name="OpsPilotGuest", parent_id=0, is_delete=False)
+
+    resp = super_client.get(f"{V}/group_data_rule/accessible_groups/")
+
+    assert resp.status_code == 200
+    ids = {item["id"] for item in resp.json()["data"]}
+    assert active.id in ids
+    assert archived.id not in ids
+    assert guest.id not in ids
 
 
 def test_group_data_rule_retrieve_disabled(super_client):
@@ -237,9 +249,7 @@ def test_group_data_rule_get_app_data_resource_failure_is_client_error(super_cli
         "get_client",
         return_value=fake_client,
     ), caplog.at_level(logging.ERROR, logger="system-manager"):
-        resp = super_client.get(
-            f"{V}/group_data_rule/get_app_data/?app=cmdb&module=instances&child_module=host&page=1&page_size=10&group_id=1"
-        )
+        resp = super_client.get(f"{V}/group_data_rule/get_app_data/?app=cmdb&module=instances&child_module=host&page=1&page_size=10&group_id=1")
 
     assert resp.status_code == 400
     assert resp.json() == {"result": False, "message": "Failed to load resource data. Try again later."}
