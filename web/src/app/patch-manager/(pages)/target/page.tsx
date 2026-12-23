@@ -1,14 +1,13 @@
 'use client';
 
 import { runWithLoading } from '@/utils/runWithLoading';
-import { triggerBlobDownload } from '@/utils/downloadBlob';
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Tag, Button, Input, InputNumber, Select, Space, Modal, Form, Radio, Upload, Alert, message, Tooltip, Typography } from 'antd';
-import { PlusOutlined, LinkOutlined, EditOutlined, InboxOutlined, CloseOutlined, CloudUploadOutlined, DownloadOutlined } from '@ant-design/icons';
+import { PlusOutlined, LinkOutlined, EditOutlined, InboxOutlined, CloseOutlined } from '@ant-design/icons';
 import PermissionWrapper from '@/components/permission';
 import usePermissions from '@/hooks/usePermissions';
-import ImportFileModalShell from '@/components/import-file-modal-shell';
+import TargetImportModal, { type TargetImportResult } from '@/components/target-import-modal';
 import TimeSelector from '@/components/time-selector';
 import Password from '@/components/password';
 import GroupTreeSelect from '@/components/group-tree-select';
@@ -53,12 +52,6 @@ const TARGET_IMPORT_HEADERS = [
   '用户名',
   'SSH 凭据类型',
 ];
-
-interface TargetImportResult {
-  created: Array<{ row: number; id: number; name: string }>;
-  updated: Array<{ row: number; id: number; name: string }>;
-  failed: Array<{ row: number; reason: string; values?: string[] }>;
-}
 
 interface HostRow {
   key: string;
@@ -181,6 +174,7 @@ function targetConnectionSignature(
 export default function TargetPage() {
   const { t } = useTranslation();
   const { hasPermission } = usePermissions();
+  const [importOpen, setImportOpen] = useState(false);
   const canImport = hasPermission(['Add', 'Edit']);
   const canCheckImportedConnectivity = hasPermission(['Edit']);
   const router = useScreenAwareRouter();
@@ -198,10 +192,6 @@ export default function TargetPage() {
   const [, setScanOpen] = useState(false);
   const [scanMethod, setScanMethod] = useState<'now' | 'cycle'>('now');
   const [manualOpen, setManualOpen] = useState(false);
-  const [importOpen, setImportOpen] = useState(false);
-  const [importFile, setImportFile] = useState<File | null>(null);
-  const [importLoading, setImportLoading] = useState(false);
-  const [importResult, setImportResult] = useState<TargetImportResult | null>(null);
   const [connectivityBatchLoading, setConnectivityBatchLoading] = useState(false);
   const [editingTarget, setEditingTarget] = useState<PatchTarget | null>(null);
   const [nodeOpen, setNodeOpen] = useState(false);
@@ -692,57 +682,7 @@ export default function TargetPage() {
     }
   };
 
-  const saveBlob = (blob: Blob, filename: string) => {
-    triggerBlobDownload(blob, filename, 'remove');
-  };
-
-  const handleDownloadTemplate = async () => {
-    try {
-      const blob = await api.downloadPatchTargetImportTemplate();
-      saveBlob(blob, '目标导入模板.xlsx');
-    } catch {
-      // error handled by interceptor
-    }
-  };
-
-  const handleImportTargets = async () => {
-    if (!importFile) return;
-    setImportLoading(true);
-    try {
-      const result = await api.importPatchTargets(importFile);
-      setImportOpen(false);
-      setImportFile(null);
-      setImportResult(result);
-      if (result.created.length || result.updated.length) {
-        await loadData();
-      }
-    } catch {
-      // error handled by interceptor
-    } finally {
-      setImportLoading(false);
-    }
-  };
-
-  const handleDownloadFailures = async () => {
-    if (!importResult?.failed.length) return;
-    const ExcelJS = await import('exceljs');
-    const workbook = new ExcelJS.Workbook();
-    const sheet = workbook.addWorksheet('目标');
-    sheet.addRow([...TARGET_IMPORT_HEADERS, '失败原因']);
-    importResult.failed.forEach((item) => {
-      const values = [...(item.values || [])];
-      while (values.length < TARGET_IMPORT_HEADERS.length) values.push('');
-      sheet.addRow([...values.slice(0, TARGET_IMPORT_HEADERS.length), item.reason]);
-    });
-    const buffer = await workbook.xlsx.writeBuffer();
-    saveBlob(
-      new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
-      '目标导入失败明细.xlsx',
-    );
-  };
-
-  const handleCheckImportedConnectivity = async () => {
-    if (!importResult) return;
+  const handleCheckImportedConnectivity = async (importResult: TargetImportResult) => {
     const targetIds = [...importResult.created, ...importResult.updated].map((item) => item.id);
     if (!targetIds.length) return;
     setConnectivityBatchLoading(true);
@@ -962,7 +902,7 @@ export default function TargetPage() {
               </Button></PermissionWrapper>
             </Tooltip>
             {canImport && (
-              <Button onClick={() => { setImportFile(null); setImportOpen(true); }}>
+              <Button onClick={() => setImportOpen(true)}>
                 {t('patchManager.targetPage.importTargets')}
               </Button>
             )}
@@ -1269,94 +1209,33 @@ export default function TargetPage() {
           getRemoveLabel={(record: PatchTarget) => t('patchManager.common.remove', undefined, { name: record.name || record.ip })}
         />
       </OperateDrawer>
-      {importOpen && (
-        <ImportFileModalShell
-          title={t('patchManager.targetPage.importTargetsTitle')}
-          open={importOpen}
-          width={600}
-          confirmLoading={importLoading}
-          confirmText={t('patchManager.confirm')}
-          cancelText={t('patchManager.cancel')}
-          confirmDisabled={!importFile}
-          onConfirm={handleImportTargets}
-          onCancel={() => { setImportOpen(false); setImportFile(null); }}
-          uploadProps={{
-            accept: '.xlsx',
-            maxCount: 1,
-            fileList: importFile
-              ? [{ uid: '-1', name: importFile.name, status: 'done' as const }]
-              : [],
-            beforeUpload: (file) => {
-              if (!file.name.toLowerCase().endsWith('.xlsx')) {
-                message.error(t('patchManager.targetPage.onlyXlsxAllowed'));
-                return Upload.LIST_IGNORE;
-              }
-              setImportFile(file);
-              return false;
-            },
-            onRemove: () => {
-              setImportFile(null);
-            },
-            icon: <CloudUploadOutlined />,
-            uploadText: (
-              <span className="inline-flex items-center justify-center">
-                {t('patchManager.targetPage.importTargetsUpload')}
-                <Button type="link">{t('patchManager.targetPage.importTargetsClickUpload')}</Button>
-              </span>
-            ),
-          }}
-          afterUploadPanel={(
-            <div className="mt-[16px]">
-              <p className="text-[12px] text-[var(--color-text-3)]">
-                {t('patchManager.targetPage.importTargetsLimitHint')}
-              </p>
-              <Button
-                type="link"
-                className="p-0"
-                icon={<DownloadOutlined />}
-                onClick={handleDownloadTemplate}
-              >
-                {t('patchManager.targetPage.downloadTargetTemplate')}
-              </Button>
-            </div>
-          )}
-        />
-      )}
-      <Modal
-        title={t('patchManager.targetPage.importTargetsTitle')}
-        open={importResult !== null}
-        onCancel={() => setImportResult(null)}
-        footer={[
-          importResult && canCheckImportedConnectivity && (importResult.created.length || importResult.updated.length) ? (
-            <Button key="check" loading={connectivityBatchLoading} onClick={handleCheckImportedConnectivity}>
-              {t('patchManager.targetPage.checkImportedConnectivity')}
-            </Button>
-          ) : null,
-          importResult?.failed.length ? (
-            <Button key="download" onClick={handleDownloadFailures}>
-              {t('patchManager.targetPage.downloadFailureDetails')}
-            </Button>
-          ) : null,
-          <Button key="ok" type="primary" onClick={() => setImportResult(null)}>
-            {t('patchManager.confirm')}
-          </Button>,
-        ]}
-      >
-        {importResult && (
-          <div className="space-y-2">
-            <div>
-              {t('patchManager.targetPage.importTargetsResult', undefined, {
-                created: importResult.created.length,
-                updated: importResult.updated.length,
-                failed: importResult.failed.length,
-              })}
-            </div>
-            {importResult.failed.map((item) => (
-              <div key={item.row}>{t('patchManager.targetPage.importTargetsRow', undefined, { row: item.row, reason: item.reason })}</div>
-            ))}
-          </div>
-        )}
-      </Modal>
+      <TargetImportModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        labels={{
+          title: t('patchManager.targetPage.importTargetsTitle'),
+          confirm: t('patchManager.confirm'),
+          resultConfirm: t('patchManager.confirm'),
+          cancel: t('patchManager.cancel'),
+          onlyXlsx: t('patchManager.targetPage.onlyXlsxAllowed'),
+          upload: t('patchManager.targetPage.importTargetsUpload'),
+          clickUpload: t('patchManager.targetPage.importTargetsClickUpload'),
+          limitHint: t('patchManager.targetPage.importTargetsLimitHint'),
+          downloadTemplate: t('patchManager.targetPage.downloadTargetTemplate'),
+          downloadFailures: t('patchManager.targetPage.downloadFailureDetails'),
+          result: counts => t('patchManager.targetPage.importTargetsResult', undefined, counts),
+          row: (row, reason) => t('patchManager.targetPage.importTargetsRow', undefined, { row, reason }),
+        }}
+        headers={TARGET_IMPORT_HEADERS}
+        downloadTemplate={() => api.downloadPatchTargetImportTemplate()}
+        importTargets={file => api.importPatchTargets(file)}
+        onImported={() => loadData()}
+        renderResultActions={result => canCheckImportedConnectivity && (result.created.length || result.updated.length) ? (
+          <Button key="check" loading={connectivityBatchLoading} onClick={() => handleCheckImportedConnectivity(result)}>
+            {t('patchManager.targetPage.checkImportedConnectivity')}
+          </Button>
+        ) : null}
+      />
     </div>
   );
 }

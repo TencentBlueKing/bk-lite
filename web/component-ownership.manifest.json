@@ -1312,14 +1312,15 @@
     "transitiveApps": [
       "job",
       "monitor",
-      "opspilot"
+      "opspilot",
+      "patch-manager"
     ],
     "stories": [
       "forms-upload-family.stories.tsx"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 3 apps",
+    "reason": "consumed transitively by 4 apps",
     "activeStories": [
       "forms-upload-family.stories.tsx"
     ]
@@ -1348,6 +1349,24 @@
       "integration-onboarding-family.stories.tsx",
       "integrations-family.stories.tsx",
       "k8s-family.stories.tsx"
+    ]
+  },
+  {
+    "component": "integration-instance-edit-modal",
+    "directApps": [
+      "log",
+      "monitor"
+    ],
+    "transitiveApps": [
+      "log",
+      "monitor"
+    ],
+    "stories": [],
+    "reverseAppImports": [],
+    "classification": "shared-cross-app",
+    "reason": "consumed transitively by 2 apps",
+    "activeStories": [
+      "integrations-family.stories.tsx"
     ]
   },
   {
@@ -2766,6 +2785,21 @@
     "activeStories": [
       "data-display-family.stories.tsx"
     ]
+  },
+  {
+    "component": "target-import-modal",
+    "directApps": [
+      "job",
+      "patch-manager"
+    ],
+    "transitiveApps": [
+      "job",
+      "patch-manager"
+    ],
+    "stories": [],
+    "reverseAppImports": [],
+    "classification": "shared-cross-app",
+    "reason": "consumed transitively by 2 apps"
   },
   {
     "component": "time-selector",

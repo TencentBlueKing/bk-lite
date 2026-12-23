@@ -66,6 +66,30 @@ async function openImportDialog() {
 }
 
 describe('目标导入弹窗', () => {
+  it('导入成功显示结果，关闭后重开时文件已清空', async () => {
+    api.importTargets.mockResolvedValue({
+      created: [{ row: 2, id: 1, name: 'host-1' }],
+      updated: [],
+      failed: [{ row: 3, reason: 'invalid', values: [] }],
+    });
+    const dialog = await openImportDialog();
+    const input = dialog.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File(['xlsx'], 'targets.xlsx')] } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'common.confirm' }));
+
+    await waitFor(() => expect(api.importTargets).toHaveBeenCalledOnce());
+    const result = await screen.findByRole('dialog');
+    expect(within(result).getByText('job.importTargetsRow')).toBeTruthy();
+    await waitFor(() => expect(api.getTargetList).toHaveBeenCalledTimes(2));
+    fireEvent.click(within(result).getByRole('button', { name: 'job.confirm' }));
+    fireEvent.click(screen.getByRole('button', { name: 'job.importTargets' }));
+    await waitFor(() => {
+      const reopened = screen.getAllByRole('dialog').find(item => within(item).queryByRole('button', { name: 'common.confirm' }));
+      expect(reopened).toBeTruthy();
+      expect(within(reopened!).getByRole('button', { name: 'common.confirm' })).toHaveProperty('disabled', true);
+    });
+  });
+
   it('上传区下方是 5MB/1000 行限制和下载模板，确认在取消左侧', async () => {
     const dialog = await openImportDialog();
     const dragger = dialog.querySelector('.ant-upload-drag');

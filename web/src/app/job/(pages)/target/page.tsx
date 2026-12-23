@@ -1,6 +1,5 @@
 'use client';
 
-import { triggerBlobDownload } from '@/utils/downloadBlob';
 
 import { required } from '@/utils/formRules';
 import { tableColumn } from '@/components/custom-table/tableColumn';
@@ -18,10 +17,9 @@ import {
   Alert,
   Upload,
   InputNumber,
-  Modal,
   Typography,
 } from 'antd';
-import { PlusOutlined, InboxOutlined, CloseOutlined, DownOutlined, CloudUploadOutlined, DownloadOutlined } from '@ant-design/icons';
+import { PlusOutlined, InboxOutlined, CloseOutlined, DownOutlined } from '@ant-design/icons';
 import CustomTable from '@/components/custom-table';
 import useBatchSelection from '@/app/job/components/use-batch-selection';
 import OperateModal from '@/components/operate-modal';
@@ -42,7 +40,7 @@ import TopSection from '@/components/top-section';
 import Password from '@/components/password';
 import OrganizationTags, { getOrganizationColumnWidth } from '@/app/job/components/organization-tags';
 import Permission from '@/components/permission';
-import ImportFileModalShell from '@/components/import-file-modal-shell';
+import TargetImportModal from '@/components/target-import-modal';
 
 const { Dragger } = Upload;
 const TARGET_DATA_COLUMN_COUNT = 8;
@@ -104,6 +102,7 @@ const TargetWorkspace = () => {
   const canAdd = hasPermission(['Add']);
   const canEdit = hasPermission(['Edit']);
   const canDelete = hasPermission(['Delete']);
+  const [importOpen, setImportOpen] = useState(false);
   const canImport = canAdd || canEdit;
   const canSelect = canEdit || canDelete;
   const [pagination, setPagination] = useState({
@@ -123,14 +122,6 @@ const TargetWorkspace = () => {
   const batchDisabled = !canSelect || !selectedIds.length || loading || selectingAll;
 
   const [modalOpen, setModalOpen] = useState(false);
-  const [importOpen, setImportOpen] = useState(false);
-  const [importFile, setImportFile] = useState<File | null>(null);
-  const [importLoading, setImportLoading] = useState(false);
-  const [importResult, setImportResult] = useState<{
-    created: Array<{ row: number; id: number; name: string }>;
-    updated: Array<{ row: number; id: number; name: string }>;
-    failed: Array<{ row: number; reason: string; values?: string[] }>;
-  } | null>(null);
   const [modalType, setModalType] = useState<'add' | 'edit'>('add');
   const [editingTarget, setEditingTarget] = useState<Target | null>(null);
   const [confirmLoading, setConfirmLoading] = useState(false);
@@ -279,55 +270,6 @@ const TargetWorkspace = () => {
 
   const handleTableChange = (pag: TablePaginationConfig) => {
     setPagination(prev => ({ ...prev, current: pag.current ?? 1, pageSize: pag.pageSize ?? prev.pageSize }));
-  };
-
-  const saveBlob = (blob: Blob, filename: string) => {
-    triggerBlobDownload(blob, filename, 'remove');
-  };
-
-  const handleDownloadTemplate = async () => {
-    try {
-      const blob = await downloadTargetImportTemplate();
-      saveBlob(blob, '目标导入模板.xlsx');
-    } catch {
-      // error handled by interceptor
-    }
-  };
-
-  const handleImportTargets = async () => {
-    if (!importFile) return;
-    setImportLoading(true);
-    try {
-      const result = await importTargets(importFile);
-      setImportOpen(false);
-      setImportFile(null);
-      setImportResult(result);
-      if (result.created.length || result.updated.length) {
-        void fetchData();
-      }
-    } catch {
-      // error handled by interceptor
-    } finally {
-      setImportLoading(false);
-    }
-  };
-
-  const handleDownloadFailures = async () => {
-    if (!importResult?.failed.length) return;
-    const ExcelJS = await import('exceljs');
-    const workbook = new ExcelJS.Workbook();
-    const sheet = workbook.addWorksheet('目标');
-    sheet.addRow([...TARGET_IMPORT_HEADERS, '失败原因']);
-    importResult.failed.forEach((item) => {
-      const values = [...(item.values || [])];
-      while (values.length < TARGET_IMPORT_HEADERS.length) values.push('');
-      sheet.addRow([...values.slice(0, TARGET_IMPORT_HEADERS.length), item.reason]);
-    });
-    const buffer = await workbook.xlsx.writeBuffer();
-    saveBlob(
-      new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
-      '目标导入失败明细.xlsx',
-    );
   };
 
   const getDriverSelectOptions = () => {
@@ -648,7 +590,7 @@ const TargetWorkspace = () => {
                 </Button>
               </Dropdown>
               {canImport && (
-                <Button onClick={() => { setImportFile(null); setImportOpen(true); }}>
+                <Button onClick={() => setImportOpen(true)}>
                   {t('job.importTargets')}
                 </Button>
               )}
@@ -948,89 +890,28 @@ const TargetWorkspace = () => {
           )}
         </Form>
       </OperateModal>
-      {importOpen && (
-        <ImportFileModalShell
-          title={t('job.importTargetsTitle')}
-          open={importOpen}
-          width={600}
-          confirmLoading={importLoading}
-          confirmText={t('common.confirm')}
-          cancelText={t('job.cancel')}
-          confirmDisabled={!importFile}
-          onConfirm={handleImportTargets}
-          onCancel={() => { setImportOpen(false); setImportFile(null); }}
-          uploadProps={{
-            accept: '.xlsx',
-            maxCount: 1,
-            fileList: importFile
-              ? [{ uid: '-1', name: importFile.name, status: 'done' as const }]
-              : [],
-            beforeUpload: (file) => {
-              if (!file.name.toLowerCase().endsWith('.xlsx')) {
-                message.error(t('job.onlyXlsxAllowed'));
-                return Upload.LIST_IGNORE;
-              }
-              setImportFile(file);
-              return false;
-            },
-            onRemove: () => {
-              setImportFile(null);
-            },
-            icon: <CloudUploadOutlined />,
-            uploadText: (
-              <span className="inline-flex items-center justify-center">
-                {t('job.importTargetsUpload')}
-                <Button type="link">{t('job.importTargetsClickUpload')}</Button>
-              </span>
-            ),
-          }}
-          afterUploadPanel={(
-            <div className="mt-[16px]">
-              <p className="text-[12px] text-[var(--color-text-3)]">
-                {t('job.importTargetsLimitHint')}
-              </p>
-              <Button
-                type="link"
-                className="p-0"
-                icon={<DownloadOutlined />}
-                onClick={handleDownloadTemplate}
-              >
-                {t('job.downloadTargetTemplate')}
-              </Button>
-            </div>
-          )}
-        />
-      )}
-      <Modal
-        title={t('job.importTargetsTitle')}
-        open={importResult !== null}
-        onCancel={() => setImportResult(null)}
-        footer={[
-          importResult?.failed.length ? (
-            <Button key="download" onClick={handleDownloadFailures}>
-              {t('job.downloadFailureDetails')}
-            </Button>
-          ) : null,
-          <Button key="ok" type="primary" onClick={() => setImportResult(null)}>
-            {t('job.confirm')}
-          </Button>,
-        ]}
-      >
-        {importResult && (
-          <div className="space-y-2">
-            <div>
-              {t('job.importTargetsResult', undefined, {
-                created: importResult.created.length,
-                updated: importResult.updated.length,
-                failed: importResult.failed.length,
-              })}
-            </div>
-            {importResult.failed.map((item) => (
-              <div key={item.row}>{t('job.importTargetsRow', undefined, { row: item.row, reason: item.reason })}</div>
-            ))}
-          </div>
-        )}
-      </Modal>
+      <TargetImportModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        labels={{
+          title: t('job.importTargetsTitle'),
+          confirm: t('common.confirm'),
+          resultConfirm: t('job.confirm'),
+          cancel: t('job.cancel'),
+          onlyXlsx: t('job.onlyXlsxAllowed'),
+          upload: t('job.importTargetsUpload'),
+          clickUpload: t('job.importTargetsClickUpload'),
+          limitHint: t('job.importTargetsLimitHint'),
+          downloadTemplate: t('job.downloadTargetTemplate'),
+          downloadFailures: t('job.downloadFailureDetails'),
+          result: counts => t('job.importTargetsResult', undefined, counts),
+          row: (row, reason) => t('job.importTargetsRow', undefined, { row, reason }),
+        }}
+        headers={TARGET_IMPORT_HEADERS}
+        downloadTemplate={downloadTargetImportTemplate}
+        importTargets={importTargets}
+        onImported={() => { void fetchData(); }}
+      />
     </div>
   );
 };

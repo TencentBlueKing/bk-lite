@@ -67,7 +67,7 @@ const apps = [
   {
     name: '日志',
     render: (ref: React.Ref<ModalRef>, onSuccess: () => void) => (
-      <LogEditInstance ref={ref} onSuccess={onSuccess} />
+      <LogEditInstance ref={ref} onSuccess={onSuccess} organizationList={[]} />
     ),
     form: { name: '日志实例', id: 'log-1', organization: ['21', '22'] },
     expectedName: '日志实例',
