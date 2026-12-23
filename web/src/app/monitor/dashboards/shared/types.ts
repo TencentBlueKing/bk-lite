@@ -1,5 +1,6 @@
 import { ComponentType } from 'react';
 import { ChartData } from '@/app/monitor/types';
+import type { MetricUnit as WidgetMetricUnit } from '@/app/monitor/components/monitor-dashboard-widgets/types';
 
 export type ProfessionalDashboardComponent = ComponentType;
 
@@ -17,64 +18,9 @@ export interface ProfessionalDashboardRegistryItem extends ProfessionalDashboard
   component: ProfessionalDashboardComponent;
 }
 
-export type MetricUnit =
-  | 'none'
-  | 'percent'
-  | 'percentunit'
-  | 'counts'
-  | 'thousand'
-  | 'million'
-  | 'billion'
-  | 'trillion'
-  | 'quadrillion'
-  | 'quintillion'
-  | 'sextillion'
-  | 'septillion'
-  | 'bits'
-  | 'kilobits'
-  | 'megabits'
-  | 'gigabits'
-  | 'terabits'
-  | 'petabits'
-  | 'bytes'
-  | 'kibibytes'
-  | 'mebibytes'
-  | 'gibibytes'
-  | 'tebibytes'
-  | 'pebibytes'
-  | 'bitps'
-  | 'kbitps'
-  | 'mbitps'
-  | 'gbitps'
-  | 'tbitps'
-  | 'pbitps'
-  | 'byteps'
-  | 'kibyteps'
-  | 'mibyteps'
-  | 'gibyteps'
-  | 'tibyteps'
-  | 'pibyteps'
-  | 'Bps'
-  | 'ns'
-  | 'µs'
-  | 'us'
-  | 'ms'
-  | 's'
-  | 'm'
-  | 'h'
-  | 'd'
-  | 'cps'
-  | 'pps'
-  | 'tpm'
-  | 'hertz'
-  | 'kilohertz'
-  | 'megahertz'
-  | 'msps'
-  | 'celsius'
-  | 'fahrenheit'
-  | 'kelvin'
-  | 'watts'
-  | 'volts';
+export type { CompareFavorableDirection, EnumMetricOption, MetricEnumMap } from '@/app/monitor/components/monitor-dashboard-widgets/types';
+
+export type MetricUnit = WidgetMetricUnit | 'Bps' | 'pps' | 'tpm';
 
 export interface BaseMetricConfig {
   name: string;
@@ -109,14 +55,6 @@ export interface PeriodCompare {
   value: string;
 }
 
-export type CompareFavorableDirection = 'up' | 'down';
-
-export interface EnumMetricOption {
-  label: string;
-  color?: string;
-}
-
-export type MetricEnumMap = Record<number, EnumMetricOption>;
 
 export interface TrendLegendItem {
   label: string;
