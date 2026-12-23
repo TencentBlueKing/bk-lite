@@ -205,6 +205,16 @@ function getMaskedSecret(value?: string) {
   return '••••••••••';
 }
 
+function secretPreview(label: string, value: string | undefined, visible: boolean, revealPlaceholder = false) {
+  return {
+    label,
+    value: visible && value && (revealPlaceholder || value !== PASSWORD_PLACEHOLDER)
+      ? value
+      : getMaskedSecret(value),
+    isSecret: true,
+  };
+}
+
 function getPreviewFields(
   item: CredentialPoolItem,
   shape: CredentialShape,
@@ -223,11 +233,7 @@ function getPreviewFields(
         label: t('Collection.WinSphereTask.user', 'WinSphere账号'),
         value: item.user || '--',
       },
-      {
-        label: t('password', '密码'),
-        value: passwordVisible ? item.password || '--' : getMaskedSecret(item.password),
-        isSecret: true,
-      },
+      secretPreview(t('password', '密码'), item.password, passwordVisible, true),
       {
         label: t('Collection.WinSphereTask.httpsPort', 'HTTPS端口'),
         value: String(item.https_port || 443),
@@ -240,16 +246,11 @@ function getPreviewFields(
   }
 
   if (shape === 'snmp') {
-    const secretValue = item.version === 'v3' ? item.authkey : item.community;
     return [
       { label: t('Collection.SNMPTask.version', '版本'), value: item.version || 'v2' },
-      {
-        label: item.version === 'v3'
-          ? t('Collection.SNMPTask.userName', '用户')
-          : t('Collection.SNMPTask.communityString', '团体字'),
-        value: item.version === 'v3' ? item.username || '--' : passwordVisible ? secretValue || '--' : getMaskedSecret(secretValue),
-        isSecret: item.version !== 'v3',
-      },
+      item.version === 'v3'
+        ? { label: t('Collection.SNMPTask.userName', '用户'), value: item.username || '--', isSecret: false }
+        : secretPreview(t('Collection.SNMPTask.communityString', '团体字'), item.community, passwordVisible, true),
       { label: t('Collection.port', '端口'), value: String(item.snmp_port || 161) },
     ];
   }
@@ -261,14 +262,11 @@ function getPreviewFields(
           || t('Collection.cloudTask.accessKey', '访问密钥'),
         value: item.accessKey || '--',
       },
-      {
-        label: cloudCredentialLabels?.accessSecret
-          || t('Collection.cloudTask.accessSecret', '访问密钥 Secret'),
-        value: passwordVisible && item.accessSecret && item.accessSecret !== PASSWORD_PLACEHOLDER
-          ? item.accessSecret
-          : getMaskedSecret(item.accessSecret),
-        isSecret: true,
-      },
+      secretPreview(
+        cloudCredentialLabels?.accessSecret || t('Collection.cloudTask.accessSecret', '访问密钥 Secret'),
+        item.accessSecret,
+        passwordVisible,
+      ),
       { label: t('Collection.cloudTask.region', '区域'), value: item.regionName || item.regionId || '--' },
     ];
     if (cloudCredentialLabels?.projectId) {
@@ -284,11 +282,7 @@ function getPreviewFields(
   if (shape === 'winrm') {
     return [
       { label: t('user', '用户'), value: item.username || '--' },
-      {
-        label: t('password', '密码'),
-        value: passwordVisible && item.password && item.password !== PASSWORD_PLACEHOLDER ? item.password : getMaskedSecret(item.password),
-        isSecret: true,
-      },
+      secretPreview(t('password', '密码'), item.password, passwordVisible),
       { label: t('Collection.port', '端口'), value: String(item.port || 5986) },
       { label: t('Collection.PCTask.scheme', '协议'), value: (item.scheme || 'https').toUpperCase() },
     ];
@@ -299,11 +293,7 @@ function getPreviewFields(
     const secretValue = isKeyAuth ? item.private_key : item.password;
     return [
       { label: t('user', '用户'), value: item.username || '--' },
-      {
-        label: isKeyAuth ? t('Collection.PCTask.privateKey', '私钥') : t('password', '密码'),
-        value: passwordVisible && secretValue && secretValue !== PASSWORD_PLACEHOLDER ? secretValue : getMaskedSecret(secretValue),
-        isSecret: true,
-      },
+      secretPreview(isKeyAuth ? t('Collection.PCTask.privateKey', '私钥') : t('password', '密码'), secretValue, passwordVisible),
       { label: t('Collection.port', '端口'), value: String(item.port || 22) },
     ];
   }
@@ -318,26 +308,14 @@ function getPreviewFields(
         label: t('Collection.port', '端口'),
         value: String(item.port || 8086),
       },
-      {
-        label: t('Collection.influxdbTask.operatorToken', 'Operator Token'),
-        value: passwordVisible && item.token && item.token !== PASSWORD_PLACEHOLDER
-          ? item.token
-          : getMaskedSecret(item.token),
-        isSecret: true,
-      },
+      secretPreview(t('Collection.influxdbTask.operatorToken', 'Operator Token'), item.token, passwordVisible),
     ];
   }
 
   if (shape === 'platform_api') {
     return [
       { label: t('user', '用户'), value: item.username || '--' },
-      {
-        label: t('password', '密码'),
-        value: passwordVisible && item.password && item.password !== PASSWORD_PLACEHOLDER
-          ? item.password
-          : getMaskedSecret(item.password),
-        isSecret: true,
-      },
+      secretPreview(t('password', '密码'), item.password, passwordVisible),
       { label: t('Collection.port', '端口'), value: String(item.port || 443) },
       {
         label: t('Collection.influxdbTask.verifyTls', '校验证书'),
@@ -349,11 +327,11 @@ function getPreviewFields(
   const username = shape === 'sql' ? item.user : item.username;
   const fields = [
     { label: shape === 'sql' || shape === 'vm' ? t('Collection.VMTask.username', '用户') : t('user', '用户'), value: username || '--' },
-    {
-      label: shape === 'sql' || shape === 'vm' ? t('Collection.VMTask.password', '密码') : t('password', '密码'),
-      value: passwordVisible && item.password && item.password !== PASSWORD_PLACEHOLDER ? item.password : getMaskedSecret(item.password),
-      isSecret: true,
-    },
+    secretPreview(
+      shape === 'sql' || shape === 'vm' ? t('Collection.VMTask.password', '密码') : t('password', '密码'),
+      item.password,
+      passwordVisible,
+    ),
   ];
   if (showPort) {
     fields.push({
@@ -375,13 +353,11 @@ function getPreviewFields(
       label: t('Collection.credentialPool.transportProtocol', '连接协议'),
       value: transportProtocol === 'telnet' ? 'Telnet' : 'SSH',
     });
-    fields.push({
-      label: t('Collection.credentialPool.enablePassword', '特权密码'),
-      value: passwordVisible && item.enable_password && item.enable_password !== PASSWORD_PLACEHOLDER
-        ? item.enable_password
-        : getMaskedSecret(item.enable_password),
-      isSecret: true,
-    });
+    fields.push(secretPreview(
+      t('Collection.credentialPool.enablePassword', '特权密码'),
+      item.enable_password,
+      passwordVisible,
+    ));
   }
   return fields;
 }
