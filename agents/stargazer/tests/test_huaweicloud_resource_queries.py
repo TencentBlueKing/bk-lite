@@ -40,7 +40,7 @@ def load_driver():
         node
         for node in tree.body
         if isinstance(node, (ast.ClassDef, ast.FunctionDef))
-        and node.name in ("Huaweicloud", "exception_handler", "_query_resource")
+        and node.name in ("Huaweicloud", "exception_handler", "_sdk_request", "_query_resource")
     ]
     namespace = {
         node.id: Request
@@ -179,10 +179,42 @@ def test_query_contract(
             namespace["logger"].exception.assert_called_once()
 
 
-def test_unknown_query_name_does_not_create_a_client():
+def test_rating_uses_global_credentials_and_billing_region():
     namespace = load_driver()
     driver = object.__new__(namespace["Huaweicloud"])
-    driver.name = "_query_resource"
+    driver.project_id = "project-1"
+    driver.region_id = "cn-test-1"
+    driver.global_credentials = object()
+    driver.get_client = Mock()
+    rate = driver.get_client.return_value.list_on_demand_resource_ratings
+    rate.return_value.status_code = 200
+    rate.return_value.to_dict.return_value = {
+        "product_rating_results": [{"id": "1", "official_website_amount": 3}]
+    }
+    assert driver.get_spec_price(spec="test") == {"result": True, "data": 3}
+    assert driver.get_client.call_args.kwargs == {
+        "credentials": driver.global_credentials,
+        "region_id": "cn-north-1",
+    }
+    assert rate.call_args.args[0].body.product_infos[0].region == "cn-test-1"
+
+
+def test_client_construction_error_uses_original_route_operation_name():
+    namespace = load_driver()
+    driver = object.__new__(namespace["Huaweicloud"])
+    driver.get_client = Mock(side_effect=RequestTimeoutException())
+    assert driver.modify_route_table("route-1") == {
+        "result": False,
+        "message": "修改路由表属性失败",
+    }
+    namespace["logger"].error.assert_called_once_with("modify_route_table：响应超时")
+
+
+@pytest.mark.parametrize("name", ["_query_resource", "_sdk_request"])
+def test_unknown_query_name_does_not_create_a_client(name):
+    namespace = load_driver()
+    driver = object.__new__(namespace["Huaweicloud"])
+    driver.name = name
     driver.get_client = Mock()
     assert driver() == {"result": True, "data": []}
     driver.get_client.assert_not_called()
