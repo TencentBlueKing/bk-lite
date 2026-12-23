@@ -1,3 +1,4 @@
+import { toChartNumber } from './chartData';
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import ReactEcharts from 'echarts-for-react';
 import ChartEmptyState from '@/components/chart-empty-state';
@@ -87,11 +88,6 @@ const splitValueAndUnit = (value: string) => {
   };
 };
 
-const toNumber = (value: unknown) => {
-  const parsed = Number.parseFloat(String(value ?? 0));
-  return Number.isNaN(parsed) ? 0 : parsed;
-};
-
 const resolveAccentColor = (colorKey: unknown, colors: ChartColors) => {
   switch (colorKey) {
     case 'primary':
@@ -137,7 +133,7 @@ const defaultCalculateMetric = (
     return { currentValue: undefined, changePercent: null, trendData: [] };
   }
 
-  const values = rawData.map((item: any) => toNumber(item[field]));
+  const values = rawData.map((item: any) => toChartNumber(item[field]));
   const metricMode = config?.metricMode === 'latest' ? 'latest' : 'sum';
   const total = values.reduce((sum: number, value: number) => sum + value, 0);
   const currentValue =
@@ -145,7 +141,7 @@ const defaultCalculateMetric = (
   let pct: number | null = null;
 
   if (Array.isArray(prevData) && prevData.length > 0) {
-    const prevValues = prevData.map((item: any) => toNumber(item[field]));
+    const prevValues = prevData.map((item: any) => toChartNumber(item[field]));
     const prevTotal = prevValues.reduce(
       (sum: number, value: number) => sum + value,
       0

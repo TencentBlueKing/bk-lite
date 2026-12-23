@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState, useCallback, useEffect } from 'react';
+import { renderChartLoading } from '../chartBody';
 import ReactEcharts from 'echarts-for-react';
 import ChartEmptyState from '@/components/chart-empty-state';
 import useChartColors from '@/hooks/useChartColors';
@@ -190,20 +191,7 @@ const DockerDonutChart: React.FC<DockerDonutChartProps> = ({
     };
   }, [rawData, config, colors, size]);
 
-  if (loading) {
-    return (
-      <div className="h-full flex items-center justify-center">
-        <div
-          className="w-5 h-5 rounded-full border-2 border-t-transparent animate-spin"
-          style={{
-            borderColor: `${colors.primary}33`,
-            borderTopColor: 'transparent'
-          }}
-        />
-      </div>
-    );
-  }
-
+  if (loading) return renderChartLoading(colors.primary);
   if (!chartOption) {
     return <ChartEmptyState compact />;
   }

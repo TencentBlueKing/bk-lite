@@ -1,5 +1,4 @@
-export { default as DockerAreaChart } from './dockerAreaChart';
-export { default as DockerDualLine } from './dockerDualLine';
+export { DockerAreaChart, DockerDualLine } from './dockerTrend';
 export { default as DockerDonutChart } from './dockerDonutChart';
 export { default as DockerSeverityDonut } from './dockerSeverityDonut';
 export { default as DockerErrorTable } from './dockerErrorTable';

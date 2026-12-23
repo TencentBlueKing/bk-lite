@@ -1,3 +1,4 @@
+import { toChartNumber } from '../chartData';
 import React, { useMemo } from 'react';
 import ReactEcharts from 'echarts-for-react';
 import { Spin } from 'antd';
@@ -7,11 +8,6 @@ import { createVerticalBarGradient } from '../chartStyle';
 
 const trimTrailingZeros = (value: string) =>
   value.replace(/\.0+$|(?<=\.\d*[1-9])0+$/g, '');
-
-const toNumber = (value: unknown) => {
-  const num = parseFloat(String(value ?? 0));
-  return Number.isNaN(num) ? 0 : num;
-};
 
 const HttpLatencyBar: React.FC<any> = ({
   rawData,
@@ -30,7 +26,7 @@ const HttpLatencyBar: React.FC<any> = ({
     const normalized = buckets.map(
       (bucket: { field: string; label: string }) => ({
         name: bucket.label,
-        value: Math.max(toNumber(summary[bucket.field]), 0)
+        value: Math.max(toChartNumber(summary[bucket.field]), 0)
       })
     );
     const total = normalized.reduce(

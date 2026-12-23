@@ -1,6 +1,5 @@
 import React, { useMemo } from 'react';
-import ReactEcharts from 'echarts-for-react';
-import ChartEmptyState from '@/components/chart-empty-state';
+import { renderLogChart } from '../chartBody';
 import useChartColors from '@/hooks/useChartColors';
 import { createHorizontalBarGradient } from '../chartStyle';
 
@@ -136,32 +135,7 @@ const DockerBarChart: React.FC<DockerBarChartProps> = ({
     };
   }, [rawData, config, colors]);
 
-  if (loading) {
-    return (
-      <div className="h-full flex items-center justify-center">
-        <div
-          className="w-5 h-5 rounded-full border-2 border-t-transparent animate-spin"
-          style={{
-            borderColor: `${colors.primary}33`,
-            borderTopColor: 'transparent'
-          }}
-        />
-      </div>
-    );
-  }
-
-  if (!chartOption) {
-    return <ChartEmptyState compact />;
-  }
-
-  return (
-    <ReactEcharts
-      option={chartOption}
-      style={{ height: '100%', width: '100%' }}
-      opts={{ renderer: 'canvas' }}
-      notMerge
-    />
-  );
+  return renderLogChart(loading, colors.primary, chartOption);
 };
 
 export default DockerBarChart;
