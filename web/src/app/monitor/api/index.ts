@@ -87,7 +87,7 @@ const useMonitorApi = () => {
 
   const getMonitorAlert = useCallback(async (
     params: {
-      status_in?: string[];
+      status_in?: string | string[];
       level_in?: string;
       monitor_instance_id?: string;
       process_host_id?: string;

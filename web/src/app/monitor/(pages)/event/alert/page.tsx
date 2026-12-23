@@ -23,7 +23,6 @@ import { AlertCreatedRangeTag, formatAlertCreatedStamp, stripAlertCreatedRange }
 import {
   ColumnItem,
   ModalRef,
-  Pagination,
   TableDataItem,
   UserItem,
   TabItem,
@@ -58,6 +57,7 @@ import { cloneDeep } from 'lodash';
 import UserAvatar from '@/components/user-avatar';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import { useHabitExpanded } from '@/hooks/useHabitExpanded';
+import { useAlertList, type AlertRefresh, type AlertRefreshOptions } from '@/hooks/useAlertList';
 import useMonitorUserHabitApi, {
   MONITOR_ALERT_CHART_HABIT_KEY
 } from '@/app/monitor/api/userHabit';
@@ -95,18 +95,13 @@ const Alert: React.FC = () => {
   const tabs: TabItem[] = useAlarmTabs();
   const { convertToLocalizedTime } = useLocalizedTime();
   const commonContext = useCommon();
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
   const detailRef = useRef<ModalRef>(null);
   const userList: UserItem[] = commonContext?.userList || [];
   const [searchText, setSearchText] = useState<string>('');
-  const [tableLoading, setTableLoading] = useState<boolean>(false);
-  const [chartLoading, setChartLoading] = useState<boolean>(false);
-  const [tableData, setTableData] = useState<TableDataItem[]>([]);
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const {
+    tableData, chartData, tableLoading, chartLoading,
+    pagination, setPagination, runTable, runChart, cancelAllRequests
+  } = useAlertList<TableDataItem, Record<string, any>>();
   const [frequence, setFrequence] = useState<number>(0);
   const router = useRouter();
   const pathname = usePathname();
@@ -126,16 +121,11 @@ const Alert: React.FC = () => {
       }
       : { selectValue: 10080, rangePickerVaule: null }
   )?.current || {}) as any;
-  const alertAbortControllerRef = useRef<AbortController | null>(null);
-  const alertRequestIdRef = useRef<number>(0);
-  const chartAbortControllerRef = useRef<AbortController | null>(null);
-  const chartRequestIdRef = useRef<number>(0);
   const [filters, setFilters] = useState<FiltersConfig>({
     level: [],
     state: []
   });
   const [activeTab, setActiveTab] = useState<string>('activeAlarms');
-  const [chartData, setChartData] = useState<Record<string, any>[]>([]);
   const loadChartHabit = useCallback(
     () => getUserHabit(MONITOR_ALERT_CHART_HABIT_KEY),
     [getUserHabit]
@@ -320,19 +310,14 @@ const Alert: React.FC = () => {
   }, [stateList, isActiveAlarm]);
 
   useEffect(() => {
-    if (!frequence) {
-      clearTimer();
-      return;
-    }
-    timerRef.current = setInterval(() => {
+    if (!frequence) return;
+    const timer = setInterval(() => {
       if (objectId) {
         getAssetInsts('timer');
         getChartData('timer');
       }
     }, frequence);
-    return () => {
-      clearTimer();
-    };
+    return () => clearInterval(timer);
   }, [
     frequence,
     timeValues,
@@ -367,11 +352,7 @@ const Alert: React.FC = () => {
     getObjects();
   }, [isLoading]);
 
-  useEffect(() => {
-    return () => {
-      cancelAllRequests();
-    };
-  }, []);
+  useEffect(() => cancelAllRequests, []);
 
   const changeTab = (val: string) => {
     setActiveTab(val);
@@ -429,16 +410,11 @@ const Alert: React.FC = () => {
     ];
   };
 
-  const clearTimer = () => {
-    if (timerRef.current) clearInterval(timerRef.current);
-    timerRef.current = null;
-  };
-
-  const getParams = (tab: string, filtersMap: FiltersConfig, mine = myAlert) => (
+  const getParams = (extra?: AlertRefreshOptions) => (
     buildMonitorAlertListParams({
-      tab,
-      filters: filtersMap,
-      mine: mine ?? myAlert,
+      tab: extra?.tab || activeTab,
+      filters: extra?.filtersConfig || filters,
+      mine: extra?.myAlert ?? myAlert,
       recentTimeRange: getRecentTimeRange(timeValues),
       objectId,
       searchText,
@@ -457,92 +433,32 @@ const Alert: React.FC = () => {
     );
   };
 
-  const handleTableChange = (pagination: any) => {
-    setPagination(pagination);
-  };
+  const getAssetInsts = (type: AlertRefresh, extra?: AlertRefreshOptions) => runTable(
+    type,
+    () => {
+      const params = getParams(extra);
+      if (extra?.text === 'clear') params.content = '';
+      return params;
+    },
+    (params, signal) => getMonitorAlert(params, { signal }),
+    (data) => ({ rows: data.results || [], total: data.count || 0 })
+  );
 
-  const getAssetInsts = async (
-    type: string,
-    extra?: {
-      text?: string;
-      tab?: string;
-      filtersConfig?: FiltersConfig;
-      myAlert?: boolean;
-    }
-  ) => {
-    alertAbortControllerRef.current?.abort();
-    const abortController = new AbortController();
-    alertAbortControllerRef.current = abortController;
-    const currentRequestId = ++alertRequestIdRef.current;
-    const params: any = getParams(
-      extra?.tab || activeTab,
-      extra?.filtersConfig || filters,
-      extra?.myAlert
-    );
-    if (extra?.text === 'clear') {
-      params.content = '';
-    }
-    try {
-      setTableLoading(type !== 'timer');
-      const data = await getMonitorAlert(params, {
-        signal: abortController.signal
-      });
-      if (currentRequestId !== alertRequestIdRef.current) return;
-      setTableData(data.results || []);
-      setPagination((pre) => ({
-        ...pre,
-        total: data.count || 0
-      }));
-    } finally {
-      if (currentRequestId === alertRequestIdRef.current) {
-        setTableLoading(false);
-      }
-    }
-  };
-
-  const getChartData = async (
-    type: string,
-    extra?: {
-      tab?: string;
-      filtersConfig?: FiltersConfig;
-      myAlert?: boolean;
-    }
-  ) => {
-    chartAbortControllerRef.current?.abort();
-    const abortController = new AbortController();
-    chartAbortControllerRef.current = abortController;
-    const currentRequestId = ++chartRequestIdRef.current;
-    const params = getParams(
-      extra?.tab || activeTab,
-      extra?.filtersConfig || filters,
-      extra?.myAlert
-    );
-    const chartParams: any = cloneDeep(params);
-    delete chartParams.page;
-    delete chartParams.page_size;
-    chartParams.content = '';
-    chartParams.type = 'count';
-    try {
-      setChartLoading(type !== 'timer');
-      const data = await getMonitorAlert(chartParams, {
-        signal: abortController.signal
-      });
-      if (currentRequestId !== chartRequestIdRef.current) return;
-      setChartData(
-        processDataForStackedBarChart(
-          (data.results || []).filter((item: TableDataItem) => !!item.level)
-        ) as any
-      );
-    } finally {
-      if (currentRequestId === chartRequestIdRef.current) {
-        setChartLoading(false);
-      }
-    }
-  };
-
-  const onFrequenceChange = (val: number) => {
-    setFrequence(val);
-  };
+  const getChartData = (type: AlertRefresh, extra?: AlertRefreshOptions) => runChart(
+    type,
+    () => {
+      const chartParams: any = cloneDeep(getParams(extra));
+      delete chartParams.page;
+      delete chartParams.page_size;
+      chartParams.content = '';
+      chartParams.type = 'count';
+      return chartParams;
+    },
+    (params, signal) => getMonitorAlert(params, { signal }),
+    (data) => processDataForStackedBarChart(
+      (data.results || []).filter((item: TableDataItem) => !!item.level)
+    ) as any
+  );
 
   const onRefresh = () => {
     getAssetInsts('refresh');
@@ -664,11 +580,6 @@ const Alert: React.FC = () => {
     getAssetInsts('refresh', { text: text || 'clear' });
   };
 
-  const cancelAllRequests = () => {
-    alertAbortControllerRef.current?.abort();
-    chartAbortControllerRef.current?.abort();
-  };
-
   const handleObjectChange = async (id: string) => {
     cancelAllRequests();
     setObjectId(id);
@@ -775,7 +686,7 @@ const Alert: React.FC = () => {
                 defaultValue={timeDefaultValue}
                 onlyRefresh={isActiveAlarm}
                 onChange={onTimeChange}
-                onFrequenceChange={onFrequenceChange}
+                onFrequenceChange={setFrequence}
                 onRefresh={onRefresh}
               />
             </div>
@@ -839,7 +750,7 @@ const Alert: React.FC = () => {
               pagination={pagination}
               loading={tableLoading}
               rowKey="id"
-              onChange={handleTableChange}
+              onChange={(next: typeof pagination) => setPagination(next)}
             />
             </div>
           </div>
