@@ -1,10 +1,15 @@
 import json
-from typing import Any, Dict, Sequence
+from typing import Any, Callable, Dict, Optional, Sequence
 
+from langchain_core.runnables import RunnableConfig
+from redis.exceptions import RedisError
+
+from apps.opspilot.metis.llm.tools.common.credentials import CredentialItem, NormalizedCredentials, execute_with_credentials
 from apps.opspilot.metis.llm.tools.common.tool_response import (
     build_success_response as build_success_response,
     ensure_json_serializable as ensure_json_serializable,
 )
+from apps.opspilot.metis.llm.tools.redis.connection import build_redis_normalized_from_runnable
 
 
 def safe_json_dumps(value: Any) -> str:
@@ -13,6 +18,26 @@ def safe_json_dumps(value: Any) -> str:
 
 def build_error_response(error: Any, error_type: str = "redis_error") -> Dict[str, Any]:
     return {"success": False, "error": str(error), "error_type": error_type}
+
+
+def run_redis(
+    config: Optional[RunnableConfig],
+    instance_name: Optional[str],
+    instance_id: Optional[str],
+    connect: Callable[[CredentialItem], Any],
+    operation: Callable[[Any], Any],
+    error_type: str = "redis_error",
+    normalize: Callable[..., NormalizedCredentials] = build_redis_normalized_from_runnable,
+) -> Any:
+    normalized = normalize(config, instance_name, instance_id)
+
+    def execute(item: CredentialItem) -> Any:
+        try:
+            return operation(connect(item))
+        except (RedisError, ValueError) as error:
+            return build_error_response(error, error_type=error_type)
+
+    return execute_with_credentials(normalized, execute)
 
 
 def truncate_sequence(items: Sequence[Any], max_items: int = 100) -> Dict[str, Any]:

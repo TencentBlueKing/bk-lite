@@ -1,4 +1,6 @@
-from typing import Any, Dict
+from typing import Any, Callable, Dict, Optional
+
+from langchain_core.runnables import RunnableConfig
 
 from apps.opspilot.metis.llm.tools.common.tool_response import (
     build_success_response as build_success_response,
@@ -8,6 +10,21 @@ from apps.opspilot.metis.llm.tools.common.tool_response import (
 
 def build_error_response(error: Any, error_type: str = "es_error") -> Dict[str, Any]:
     return {"success": False, "error": str(error), "error_type": error_type}
+
+
+def run_es(
+    config: Optional[RunnableConfig],
+    instance_name: Optional[str],
+    instance_id: Optional[str],
+    connect: Callable[..., Any],
+    operation: Callable[[Any], Any],
+    error_type: str = "es_error",
+) -> Dict[str, Any]:
+    try:
+        client = connect(config=config, instance_name=instance_name, instance_id=instance_id)
+        return operation(client)
+    except Exception as error:
+        return build_error_response(error, error_type=error_type)
 
 
 def require_confirm(confirm: bool, operation: str):

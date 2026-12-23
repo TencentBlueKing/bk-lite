@@ -3,15 +3,12 @@ from typing import Any, Optional
 
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
-from redis.exceptions import RedisError
 
-from apps.opspilot.metis.llm.tools.common.credentials import execute_with_credentials
 from apps.opspilot.metis.llm.tools.redis.connection import (
-    build_redis_normalized_from_runnable,
     get_binary_redis_connection_from_item,
     get_redis_connection_from_item,
 )
-from apps.opspilot.metis.llm.tools.redis.utils import build_error_response, build_success_response
+from apps.opspilot.metis.llm.tools.redis.utils import build_success_response, run_redis
 
 
 def _encode_value(value: Any) -> Any:
@@ -59,38 +56,28 @@ def redis_set(
     config: RunnableConfig = None,
 ):
     """设置 Redis string 值，可选过期时间。"""
-    normalized = build_redis_normalized_from_runnable(config, instance_name, instance_id)
 
-    def _executor(item):
-        try:
-            client = get_redis_connection_from_item(item)
-            encoded_value = _encode_value(value)
-            if expiration is not None:
-                client.setex(key, expiration, encoded_value)
-            else:
-                client.set(key, encoded_value)
-            return build_success_response({"key": key, "expiration": expiration})
-        except (RedisError, ValueError) as e:
-            return build_error_response(e)
+    def _operation(client):
+        encoded_value = _encode_value(value)
+        if expiration is not None:
+            client.setex(key, expiration, encoded_value)
+        else:
+            client.set(key, encoded_value)
+        return build_success_response({"key": key, "expiration": expiration})
 
-    return execute_with_credentials(normalized, _executor)
+    return run_redis(config, instance_name, instance_id, get_redis_connection_from_item, _operation)
 
 
 @tool()
 def redis_get(key: str, instance_name: Optional[str] = None, instance_id: Optional[str] = None, config: RunnableConfig = None):
     """读取指定 Redis string key 的值。"""
-    normalized = build_redis_normalized_from_runnable(config, instance_name, instance_id)
 
-    def _executor(item):
-        try:
-            client = get_binary_redis_connection_from_item(item)
-            value = client.get(key)
-            nval = _normalize_string_value(value)
-            return build_success_response({"key": key, **nval})
-        except (RedisError, ValueError) as e:
-            return build_error_response(e)
+    def _operation(client):
+        value = client.get(key)
+        nval = _normalize_string_value(value)
+        return build_success_response({"key": key, **nval})
 
-    return execute_with_credentials(normalized, _executor)
+    return run_redis(config, instance_name, instance_id, get_binary_redis_connection_from_item, _operation)
 
 
 @tool()
@@ -98,18 +85,13 @@ def redis_mget(
     keys: list[str], instance_name: Optional[str] = None, instance_id: Optional[str] = None, config: RunnableConfig = None
 ):
     """批量读取多个 Redis string key 的值。"""
-    normalized = build_redis_normalized_from_runnable(config, instance_name, instance_id)
 
-    def _executor(item):
-        try:
-            client = get_binary_redis_connection_from_item(item)
-            values = client.mget(keys)
-            normalized_values = [_normalize_string_value(value) for value in values]
-            return build_success_response({"keys": keys, "values": normalized_values})
-        except (RedisError, ValueError) as e:
-            return build_error_response(e)
+    def _operation(client):
+        values = client.mget(keys)
+        normalized_values = [_normalize_string_value(value) for value in values]
+        return build_success_response({"keys": keys, "values": normalized_values})
 
-    return execute_with_credentials(normalized, _executor)
+    return run_redis(config, instance_name, instance_id, get_binary_redis_connection_from_item, _operation)
 
 
 @tool()
@@ -117,44 +99,29 @@ def redis_append(
     key: str, value: str, instance_name: Optional[str] = None, instance_id: Optional[str] = None, config: RunnableConfig = None
 ):
     """向已有 Redis string 末尾追加字符串。"""
-    normalized = build_redis_normalized_from_runnable(config, instance_name, instance_id)
 
-    def _executor(item):
-        try:
-            client = get_redis_connection_from_item(item)
-            return build_success_response({"key": key, "length": client.append(key, value)})
-        except (RedisError, ValueError) as e:
-            return build_error_response(e)
+    def _operation(client):
+        return build_success_response({"key": key, "length": client.append(key, value)})
 
-    return execute_with_credentials(normalized, _executor)
+    return run_redis(config, instance_name, instance_id, get_redis_connection_from_item, _operation)
 
 
 @tool()
 def redis_strlen(key: str, instance_name: Optional[str] = None, instance_id: Optional[str] = None, config: RunnableConfig = None):
     """获取 Redis string 的长度。"""
-    normalized = build_redis_normalized_from_runnable(config, instance_name, instance_id)
 
-    def _executor(item):
-        try:
-            client = get_redis_connection_from_item(item)
-            return build_success_response({"key": key, "length": client.strlen(key)})
-        except (RedisError, ValueError) as e:
-            return build_error_response(e)
+    def _operation(client):
+        return build_success_response({"key": key, "length": client.strlen(key)})
 
-    return execute_with_credentials(normalized, _executor)
+    return run_redis(config, instance_name, instance_id, get_redis_connection_from_item, _operation)
 
 
 @tool()
 def redis_getdel(key: str, instance_name: Optional[str] = None, instance_id: Optional[str] = None, config: RunnableConfig = None):
     """读取指定 key 的值并删除该 key。"""
-    normalized = build_redis_normalized_from_runnable(config, instance_name, instance_id)
 
-    def _executor(item):
-        try:
-            client = get_binary_redis_connection_from_item(item)
-            nval = _normalize_string_value(client.getdel(key))
-            return build_success_response({"key": key, **nval})
-        except (RedisError, ValueError) as e:
-            return build_error_response(e)
+    def _operation(client):
+        nval = _normalize_string_value(client.getdel(key))
+        return build_success_response({"key": key, **nval})
 
-    return execute_with_credentials(normalized, _executor)
+    return run_redis(config, instance_name, instance_id, get_binary_redis_connection_from_item, _operation)
