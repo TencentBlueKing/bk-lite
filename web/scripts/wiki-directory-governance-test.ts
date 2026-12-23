@@ -29,9 +29,9 @@ assert.match(
   "409/CAS errors must retain HTTP and service details",
 );
 
-assert.match(api, /const fetchDirectoryTree =/);
+assert.match(api, /fetchDirectoryTree:/);
 assert.match(api, /directory\/tree/);
-assert.match(api, /const enableDirectoryGovernance =/);
+assert.match(api, /enableDirectoryGovernance:/);
 assert.match(api, /directory_enable/);
 assert.match(api, /directory\/structure/);
 assert.match(api, /directory\/operation_preview/);

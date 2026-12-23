@@ -8,8 +8,8 @@ const wikiModifyModal = fs.readFileSync(path.join(root, 'src/app/opspilot/compon
 const settingsTab = fs.readFileSync(path.join(root, 'src/app/opspilot/components/wiki/SettingsTab.tsx'), 'utf8');
 const pageTable = fs.readFileSync(path.join(root, 'src/app/opspilot/components/wiki/WikiPageTable.tsx'), 'utf8');
 
-assert.match(wikiApi, /fetchEmbedProviders,/);
-assert.match(wikiApi, /reindexPage,/);
+assert.match(wikiApi, /\bfetchEmbedProviders:\s*\(/);
+assert.match(wikiApi, /\breindexPage:\s*\(/);
 
 assert.match(wikiModifyModal, /fetchEmbedProviders/);
 assert.match(wikiModifyModal, /label=\{t\("wiki\.embedProvider"\)\}/);

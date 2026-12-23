@@ -10,9 +10,9 @@ const pageTab = read('src/app/opspilot/components/wiki/PageTab.tsx');
 const zh = JSON.parse(read('src/app/opspilot/locales/zh.json'));
 const en = JSON.parse(read('src/app/opspilot/locales/en.json'));
 
-assert.match(wikiApi, /const exportKnowledgeBaseOkf = \(id: number\): Promise<Blob> =>/);
+assert.match(wikiApi, /exportKnowledgeBaseOkf: \(id: number\): Promise<Blob> =>/);
 assert.match(wikiApi, /\/knowledge_base\/\$\{id\}\/export_okf\//);
-assert.match(wikiApi, /exportKnowledgeBaseOkf,/);
+assert.match(wikiApi, /\bexportKnowledgeBaseOkf:\s*\(/);
 
 assert.match(pageTab, /exportKnowledgeBaseOkf/);
 assert.match(pageTab, /handleExportOkf/);

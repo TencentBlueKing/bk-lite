@@ -166,67 +166,6 @@ const useMonitorApi = () => {
     });
   }, [get]);
 
-  const patchMonitorAlert = async (
-    id: React.Key,
-    data: {
-      status?: string;
-    }
-  ) => {
-    return await patch(`/monitor/api/monitor_alert/${String(id)}/`, data);
-  };
-
-  const claimMonitorAlert = async (id: React.Key) => {
-    return await post(`/monitor/api/monitor_alert/${String(id)}/claim/`);
-  };
-
-  const assignMonitorAlert = async (
-    id: React.Key,
-    handlers: Array<string | number>
-  ) => {
-    return await post(`/monitor/api/monitor_alert/${String(id)}/assign/`, {
-      handlers
-    });
-  };
-
-  const reassignMonitorAlert = async (
-    id: React.Key,
-    handlers: Array<string | number>
-  ) => {
-    return await post(`/monitor/api/monitor_alert/${String(id)}/reassign/`, {
-      handlers
-    });
-  };
-
-  const getAllUsers = async (organizationIds?: Array<string | number>) => {
-    const params =
-      organizationIds && organizationIds.length
-        ? { organization_ids: organizationIds.join(',') }
-        : undefined;
-    return await get(`/monitor/api/system_mgmt/user_all/`, { params });
-  };
-
-  const getUnitList = async () => {
-    return await get(`/monitor/api/unit/list`);
-  };
-
-  const getVmMetricNames = async (params: {
-    monitor_object_id: React.Key;
-    monitor_plugin_id: React.Key;
-    keyword?: string;
-  }) => {
-    return await get(`/monitor/api/metrics/vm-metric-names/`, { params });
-  };
-
-  const testMetricQuery = async (data: {
-    query: string;
-    monitor_object_id?: React.Key;
-    monitor_plugin_id?: React.Key;
-  }) => {
-    return await post(`/monitor/api/metrics/test_query/`, data, {
-      suppressErrorNotification: true
-    });
-  };
-
   return {
     getMonitorMetrics,
     getMetricsGroup,
@@ -236,14 +175,53 @@ const useMonitorApi = () => {
     lookupInstance,
     getEffectivePlugins,
     getMonitorPlugin,
-    patchMonitorAlert,
-    claimMonitorAlert,
-    assignMonitorAlert,
-    reassignMonitorAlert,
-    getAllUsers,
-    getUnitList,
-    getVmMetricNames,
-    testMetricQuery
+    patchMonitorAlert: async (
+      id: React.Key,
+      data: {
+        status?: string;
+      }
+    ) => await patch(`/monitor/api/monitor_alert/${String(id)}/`, data),
+
+    claimMonitorAlert: async (id: React.Key) => await post(`/monitor/api/monitor_alert/${String(id)}/claim/`),
+    assignMonitorAlert: async (
+      id: React.Key,
+      handlers: Array<string | number>
+    ) =>
+      await post(`/monitor/api/monitor_alert/${String(id)}/assign/`, {
+        handlers
+      }),
+
+    reassignMonitorAlert: async (
+      id: React.Key,
+      handlers: Array<string | number>
+    ) =>
+      await post(`/monitor/api/monitor_alert/${String(id)}/reassign/`, {
+        handlers
+      }),
+
+    getAllUsers: async (organizationIds?: Array<string | number>) => {
+      const params =
+        organizationIds && organizationIds.length
+          ? { organization_ids: organizationIds.join(',') }
+          : undefined;
+      return await get(`/monitor/api/system_mgmt/user_all/`, { params });
+    },
+
+    getUnitList: async () => await get(`/monitor/api/unit/list`),
+    getVmMetricNames: async (params: {
+      monitor_object_id: React.Key;
+      monitor_plugin_id: React.Key;
+      keyword?: string;
+    }) => await get(`/monitor/api/metrics/vm-metric-names/`, { params }),
+
+    testMetricQuery: async (data: {
+      query: string;
+      monitor_object_id?: React.Key;
+      monitor_plugin_id?: React.Key;
+    }) =>
+      await post(`/monitor/api/metrics/test_query/`, data, {
+        suppressErrorNotification: true
+      })
   };
 };
 

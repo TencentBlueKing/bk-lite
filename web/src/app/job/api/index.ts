@@ -80,103 +80,6 @@ const useJobApi = () => {
   const scripts = useTemplateLibrary('script', client);
   const playbooks = useTemplateLibrary('playbook', client);
 
-  const getDangerousRuleList = async (
-    params: DangerousRuleParams = {},
-    config?: AxiosRequestConfig
-  ): Promise<DangerousRuleListResponse> => {
-    return await get('/job_mgmt/api/dangerous_rule/', {
-      params,
-      ...config,
-    });
-  };
-
-  const getDangerousRuleDetail = async (
-    id: number,
-    config?: AxiosRequestConfig
-  ): Promise<DangerousRule> => {
-    return await get(`/job_mgmt/api/dangerous_rule/${id}/`, config);
-  };
-
-  const createDangerousRule = async (
-    data: DangerousRuleFormData
-  ): Promise<DangerousRule> => {
-    return await post('/job_mgmt/api/dangerous_rule/', data);
-  };
-
-  const updateDangerousRule = async (
-    id: number,
-    data: Partial<DangerousRuleFormData>
-  ): Promise<DangerousRule> => {
-    return await put(`/job_mgmt/api/dangerous_rule/${id}/`, data);
-  };
-
-  const patchDangerousRule = async (
-    id: number,
-    data: Partial<DangerousRule>
-  ): Promise<DangerousRule> => {
-    return await patch(`/job_mgmt/api/dangerous_rule/${id}/`, data);
-  };
-
-  const deleteDangerousRule = async (id: number): Promise<void> => {
-    return await del(`/job_mgmt/api/dangerous_rule/${id}/`);
-  };
-
-  // Get enabled dangerous rules for script validation
-  const getEnabledDangerousRules = async (
-    config?: AxiosRequestConfig
-  ): Promise<{ confirm: string[]; forbidden: string[] }> => {
-    return await get('/job_mgmt/api/dangerous_rule/enabled_rules/', config);
-  };
-
-  // Dangerous path management
-  const getDangerousPathList = async (
-    params: DangerousRuleParams = {},
-    config?: AxiosRequestConfig
-  ): Promise<DangerousRuleListResponse> => {
-    return await get('/job_mgmt/api/dangerous_path/', {
-      params,
-      ...config,
-    });
-  };
-
-  const getDangerousPathDetail = async (
-    id: number,
-    config?: AxiosRequestConfig
-  ): Promise<DangerousRule> => {
-    return await get(`/job_mgmt/api/dangerous_path/${id}/`, config);
-  };
-
-  const createDangerousPath = async (
-    data: DangerousRuleFormData
-  ): Promise<DangerousRule> => {
-    return await post('/job_mgmt/api/dangerous_path/', data);
-  };
-
-  const updateDangerousPath = async (
-    id: number,
-    data: Partial<DangerousRuleFormData>
-  ): Promise<DangerousRule> => {
-    return await put(`/job_mgmt/api/dangerous_path/${id}/`, data);
-  };
-
-  const patchDangerousPath = async (
-    id: number,
-    data: Partial<DangerousRule>
-  ): Promise<DangerousRule> => {
-    return await patch(`/job_mgmt/api/dangerous_path/${id}/`, data);
-  };
-
-  const deleteDangerousPath = async (id: number): Promise<void> => {
-    return await del(`/job_mgmt/api/dangerous_path/${id}/`);
-  };
-
-  // Get enabled dangerous paths for file distribution validation
-  const getEnabledDangerousPaths = async (
-    config?: AxiosRequestConfig
-  ): Promise<EnabledDangerousPaths> => {
-    return await get('/job_mgmt/api/dangerous_path/enabled_paths/', config);
-  };
-
   // Target management
   const getTargetList = useCallback(async (
     params: TargetParams = {},
@@ -187,80 +90,6 @@ const useJobApi = () => {
       ...config,
     });
   }, [get]);
-
-  const getTargetSelectionIds = (params: Pick<TargetParams, 'name'>): Promise<{ ids: number[] }> =>
-    get('/job_mgmt/api/target/selection_ids/', { params });
-
-  const adjustOrganizations = (
-    resource: BatchResource,
-    adjustment: OrganizationAdjustment
-  ): Promise<OrganizationPreview> =>
-    post(`/job_mgmt/api/${resource}/adjust_organizations/`, adjustment);
-
-  const createTarget = async (
-    data: FormData
-  ): Promise<Target> => {
-    return await post('/job_mgmt/api/target/', data, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-    });
-  };
-
-  const updateTarget = async (
-    id: number,
-    data: FormData
-  ): Promise<Target> => {
-    return await put(`/job_mgmt/api/target/${id}/`, data, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-    });
-  };
-
-  const deleteTarget = async (id: number): Promise<void> => {
-    return await del(`/job_mgmt/api/target/${id}/`);
-  };
-
-  const batchDeleteTargets = (ids: number[]): Promise<{ deleted_count: number }> =>
-    post('/job_mgmt/api/target/batch_delete/', { ids });
-
-  const syncTargets = async (data: { node_ids?: string[]; team: number[] }): Promise<void> => {
-    return await post('/job_mgmt/api/target/sync_from_nodes/', data);
-  };
-
-  const testTargetConnection = async (
-    data: FormData
-  ): Promise<{ success: boolean; message?: string }> => {
-    return await post('/job_mgmt/api/target/test_connection/', data, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-    });
-  };
-
-  const testSavedTargetConnection = async (
-    id: number,
-    data: FormData
-  ): Promise<{ success: boolean; message?: string }> => {
-    return await post(`/job_mgmt/api/target/${id}/test_connection/`, data, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-    });
-  };
-
-  const downloadTargetImportTemplate = async (): Promise<Blob> => {
-    return await get('/job_mgmt/api/target/import_template/', {
-      responseType: 'blob',
-    });
-  };
-
-  const importTargets = async (
-    file: File
-  ): Promise<{
-    created: Array<{ row: number; id: number; name: string }>;
-    updated: Array<{ row: number; id: number; name: string }>;
-    failed: Array<{ row: number; reason: string; values?: string[] }>;
-  }> => {
-    const formData = new FormData();
-    formData.append('file', file);
-    return await post('/job_mgmt/api/target/import/', formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-    });
-  };
 
   // Query nodes from Node Manager
   const queryNodes = async (
@@ -294,212 +123,12 @@ const useJobApi = () => {
     });
   };
 
-  // Script management
-  const createScript = async (
-    data: ScriptFormData
-  ): Promise<Script> => {
-    return await post('/job_mgmt/api/script/', data);
-  };
-
-  const updateScript = async (
-    id: number,
-    data: Partial<ScriptFormData>
-  ): Promise<Script> => {
-    return await put(`/job_mgmt/api/script/${id}/`, data);
-  };
-
-  const exportScripts = async (ids: number[]): Promise<Blob> => {
-    return await post('/job_mgmt/api/script/export/', { ids }, {
-      responseType: 'blob',
-    });
-  };
-
-  const importScripts = async (
-    file: File,
-    team: number[],
-  ): Promise<{
-    created: Array<{ name: string; id: number }>;
-    skipped: Array<{ name: string; reason: string }>;
-    failed: Array<{ name: string; reason: string }>;
-  }> => {
-    const formData = new FormData();
-    formData.append('file', file);
-    team.forEach((id) => {
-      formData.append('team', String(id));
-    });
-    return await post('/job_mgmt/api/script/import/', formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-    });
-  };
-
-  // Playbook management
-  const createPlaybook = async (
-    data: FormData
-  ): Promise<Playbook> => {
-    return await post('/job_mgmt/api/playbook/', data, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-    });
-  };
-
-  const updatePlaybook = async (
-    id: number,
-    data: Partial<PlaybookFormData>
-  ): Promise<Playbook> => {
-    return await patch(`/job_mgmt/api/playbook/${id}/`, data);
-  };
-
-  const upgradePlaybook = async (
-    id: number,
-    data: FormData
-  ): Promise<Playbook> => {
-    return await post(`/job_mgmt/api/playbook/${id}/upgrade/`, data, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-    });
-  };
-
-  const downloadPlaybook = async (id: number): Promise<Blob> => {
-    return await get(`/job_mgmt/api/playbook/${id}/download/`, {
-      responseType: 'blob',
-    });
-  };
-
-  const downloadPlaybookTemplate = async (): Promise<Blob> => {
-    return await get('/job_mgmt/api/playbook/download_template/', {
-      responseType: 'blob',
-    });
-  };
-
-  const previewPlaybookFile = async (
-    id: number,
-    filePath: string,
-    revision?: string,
-    asOf?: string,
-  ): Promise<PlaybookFilePreview> => {
-    return await get(`/job_mgmt/api/playbook/${id}/preview_file/`, {
-      params: {
-        file_path: filePath,
-        ...(revision ? { revision } : {}),
-        ...(asOf ? { as_of: asOf } : {}),
-      },
-    });
-  };
-
-  // File distribution - execute distribution with file IDs
-  const createFileDistribution = async (
-    data: {
-      name: string;
-      file_ids?: number[];
-      file_source?: 'upload' | 'target';
-      source_target_id?: number;
-      source_target_ids?: number[];
-      source_node_ids?: string[];
-      group_by_source?: boolean;
-      source_file_path?: string;
-      target_source: ExecutionTargetSource;
-      target_list: TargetListItem[];
-      target_path: string;
-      timeout?: number;
-      overwrite_strategy?: string;
-      team?: number[];
-    }
-  ): Promise<void> => {
-    return await post('/job_mgmt/api/execution/file_distribution/', data);
-  };
-
-  // Scheduled Task management
-  const getScheduledTaskList = async (
-    params: ScheduledTaskParams = {},
-    config?: AxiosRequestConfig
-  ): Promise<ScheduledTaskListResponse> => {
-    return await get('/job_mgmt/api/scheduled_task/', {
-      params,
-      ...config,
-    });
-  };
-
-  const getScheduledTaskDetail = async (
-    id: number,
-    config?: AxiosRequestConfig
-  ): Promise<ScheduledTask & Partial<ScheduledTaskFormData>> => {
-    return await get(`/job_mgmt/api/scheduled_task/${id}/`, config);
-  };
-
-  const createScheduledTask = async (
-    data: ScheduledTaskFormData
-  ): Promise<ScheduledTask> => {
-    return await post('/job_mgmt/api/scheduled_task/', data);
-  };
-
-  const updateScheduledTask = async (
-    id: number,
-    data: Partial<ScheduledTaskFormData>
-  ): Promise<ScheduledTask> => {
-    return await put(`/job_mgmt/api/scheduled_task/${id}/`, data);
-  };
-
-  const patchScheduledTask = async (
-    id: number,
-    data: Partial<ScheduledTask>
-  ): Promise<ScheduledTask> => {
-    return await patch(`/job_mgmt/api/scheduled_task/${id}/`, data);
-  };
-
-  const deleteScheduledTask = async (id: number): Promise<void> => {
-    return await del(`/job_mgmt/api/scheduled_task/${id}/`);
-  };
-
-  const runScheduledTaskNow = async (id: number): Promise<void> => {
-    return await post(`/job_mgmt/api/scheduled_task/${id}/run_now/`);
-  };
-
   // 自定义区间优先 start_date/end_date，否则回退 days（默认 7）
   const buildDashboardRangeQuery = (params: DashboardRangeParams) => {
     if (params.startDate && params.endDate) {
       return { start_date: params.startDate, end_date: params.endDate };
     }
     return { days: params.days ?? 7 };
-  };
-
-  const getDashboardTrend = async (
-    params: DashboardRangeParams,
-    config?: AxiosRequestConfig
-  ): Promise<DashboardTrend[]> => {
-    return await get('/job_mgmt/api/dashboard/trend/', {
-      params: buildDashboardRangeQuery(params),
-      ...config,
-    });
-  };
-
-  const getDashboardSuccessRateCompare = async (
-    params: DashboardRangeParams,
-    config?: AxiosRequestConfig
-  ): Promise<DashboardSuccessRateCompare> => {
-    return await get('/job_mgmt/api/dashboard/success_rate_compare/', {
-      params: buildDashboardRangeQuery(params),
-      ...config,
-    });
-  };
-
-  const getDashboardStats = async (
-    config?: AxiosRequestConfig
-  ): Promise<DashboardStats> => {
-    return await get('/job_mgmt/api/dashboard/stats/', config);
-  };
-
-  const getDashboardJobTypeDistribution = async (
-    config?: AxiosRequestConfig
-  ): Promise<DashboardJobTypeDistributionItem[]> => {
-    return await get('/job_mgmt/api/dashboard/job_type_distribution/', config);
-  };
-
-  const getDashboardExecutionStatusDistribution = async (
-    params: DashboardRangeParams,
-    config?: AxiosRequestConfig
-  ): Promise<DashboardExecutionStatusDistributionItem[]> => {
-    return await get('/job_mgmt/api/dashboard/execution_status_distribution/', {
-      params: buildDashboardRangeQuery(params),
-      ...config,
-    });
   };
 
   interface TemplateParamItem {
@@ -512,99 +141,144 @@ const useJobApi = () => {
     value: string;
   }
 
-  // Quick Execution
-  const quickExecute = async (data: {
-    name?: string;
-    script_id?: number;
-    script_type?: string;
-    script_content?: string;
-    target_source: ExecutionTargetSource;
-    target_list: TargetListItem[];
-    params?: TemplateParamItem[] | AdhocParamItem[];
-    timeout?: number;
-    team?: number[];
-  }): Promise<any> => {
-    return await post('/job_mgmt/api/execution/quick_execute/', data);
-  };
-
-  const playbookExecute = async (data: {
-    name?: string;
-    playbook_id: number;
-    playbook_version?: string;
-    playbook_as_of?: string;
-    target_source: ExecutionTargetSource;
-    target_list: TargetListItem[];
-    params?: TemplateParamItem[];
-    timeout?: number;
-    team?: number[];
-  }): Promise<any> => {
-    return await post('/job_mgmt/api/execution/quick_execute/', data);
-  };
-
-  // Job Record management
-  const getJobRecordList = async (
-    params: JobRecordParams = {},
-    config?: AxiosRequestConfig
-  ): Promise<JobRecordListResponse> => {
-    return await get('/job_mgmt/api/execution/', {
-      params,
-      ...config,
-    });
-  };
-
-  const getJobRecordDetail = async (
-    id: number,
-    config?: AxiosRequestConfig
-  ): Promise<JobRecordDetail> => {
-    return await get(`/job_mgmt/api/execution/${id}/`, config);
-  };
-
-  // Re-execute job
-  const reExecuteJob = async (id: number): Promise<JobRecordDetail> => {
-    return await post(`/job_mgmt/api/execution/${id}/re_execute/`);
-  };
-
-  // Cancel execution
-  // 后端按状态分流：pending 直接 cancelled；running 进入 cancelling（远端执行可能仍在进行）
-  const cancelExecution = async (id: number): Promise<{ message: string; status: 'cancelled' | 'cancelling' }> => {
-    return await post(`/job_mgmt/api/execution/${id}/cancel/`);
-  };
-
-  const getCrontabPreview = async (
-    cronExpression: string
-  ): Promise<{ result: boolean; data: { next_runs: string[] } }> => {
-    return await post('/job_mgmt/api/scheduled_task/crontab_preview/', {
-      cron_expression: cronExpression,
-    });
-  };
-
   return {
-    getDangerousRuleList,
-    getDangerousRuleDetail,
-    createDangerousRule,
-    updateDangerousRule,
-    patchDangerousRule,
-    deleteDangerousRule,
-    getEnabledDangerousRules,
-    getDangerousPathList,
-    getDangerousPathDetail,
-    createDangerousPath,
-    updateDangerousPath,
-    patchDangerousPath,
-    deleteDangerousPath,
-    getEnabledDangerousPaths,
+    getDangerousRuleList: async (
+      params: DangerousRuleParams = {},
+      config?: AxiosRequestConfig
+    ): Promise<DangerousRuleListResponse> =>
+      await get('/job_mgmt/api/dangerous_rule/', {
+        params,
+        ...config,
+      }),
+
+    getDangerousRuleDetail: async (
+      id: number,
+      config?: AxiosRequestConfig
+    ): Promise<DangerousRule> =>
+      await get(`/job_mgmt/api/dangerous_rule/${id}/`, config),
+
+    createDangerousRule: async (
+      data: DangerousRuleFormData
+    ): Promise<DangerousRule> => await post('/job_mgmt/api/dangerous_rule/', data),
+    updateDangerousRule: async (
+      id: number,
+      data: Partial<DangerousRuleFormData>
+    ): Promise<DangerousRule> => await put(`/job_mgmt/api/dangerous_rule/${id}/`, data),
+
+    patchDangerousRule: async (
+      id: number,
+      data: Partial<DangerousRule>
+    ): Promise<DangerousRule> =>
+      await patch(`/job_mgmt/api/dangerous_rule/${id}/`, data),
+
+    deleteDangerousRule: async (id: number): Promise<void> => await del(`/job_mgmt/api/dangerous_rule/${id}/`),
+
+    // Get enabled dangerous rules for script validation
+    getEnabledDangerousRules: async (
+      config?: AxiosRequestConfig
+    ): Promise<{ confirm: string[]; forbidden: string[] }> =>
+      await get('/job_mgmt/api/dangerous_rule/enabled_rules/', config),
+
+    // Dangerous path management
+    getDangerousPathList: async (
+      params: DangerousRuleParams = {},
+      config?: AxiosRequestConfig
+    ): Promise<DangerousRuleListResponse> =>
+      await get('/job_mgmt/api/dangerous_path/', {
+        params,
+        ...config,
+      }),
+
+    getDangerousPathDetail: async (
+      id: number,
+      config?: AxiosRequestConfig
+    ): Promise<DangerousRule> =>
+      await get(`/job_mgmt/api/dangerous_path/${id}/`, config),
+
+    createDangerousPath: async (
+      data: DangerousRuleFormData
+    ): Promise<DangerousRule> => await post('/job_mgmt/api/dangerous_path/', data),
+    updateDangerousPath: async (
+      id: number,
+      data: Partial<DangerousRuleFormData>
+    ): Promise<DangerousRule> => await put(`/job_mgmt/api/dangerous_path/${id}/`, data),
+
+    patchDangerousPath: async (
+      id: number,
+      data: Partial<DangerousRule>
+    ): Promise<DangerousRule> =>
+      await patch(`/job_mgmt/api/dangerous_path/${id}/`, data),
+
+    deleteDangerousPath: async (id: number): Promise<void> => await del(`/job_mgmt/api/dangerous_path/${id}/`),
+
+    // Get enabled dangerous paths for file distribution validation
+    getEnabledDangerousPaths: async (
+      config?: AxiosRequestConfig
+    ): Promise<EnabledDangerousPaths> =>
+      await get('/job_mgmt/api/dangerous_path/enabled_paths/', config),
     getTargetList,
-    getTargetSelectionIds,
-    adjustOrganizations,
-    createTarget,
-    updateTarget,
-    deleteTarget,
-    batchDeleteTargets,
-    syncTargets,
-    testTargetConnection,
-    testSavedTargetConnection,
-    downloadTargetImportTemplate,
-    importTargets,
+
+    getTargetSelectionIds: (params: Pick<TargetParams, 'name'>): Promise<{ ids: number[] }> =>
+      get('/job_mgmt/api/target/selection_ids/', { params }),
+    adjustOrganizations: (
+      resource: BatchResource,
+      adjustment: OrganizationAdjustment
+    ): Promise<OrganizationPreview> =>
+      post(`/job_mgmt/api/${resource}/adjust_organizations/`, adjustment),
+
+    createTarget: async (
+      data: FormData
+    ): Promise<Target> =>
+      await post('/job_mgmt/api/target/', data, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      }),
+
+    updateTarget: async (
+      id: number,
+      data: FormData
+    ): Promise<Target> =>
+      await put(`/job_mgmt/api/target/${id}/`, data, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      }),
+
+    deleteTarget: async (id: number): Promise<void> => await del(`/job_mgmt/api/target/${id}/`),
+    batchDeleteTargets: (ids: number[]): Promise<{ deleted_count: number }> =>
+      post('/job_mgmt/api/target/batch_delete/', { ids }),
+    syncTargets: async (data: { node_ids?: string[]; team: number[] }): Promise<void> =>
+      await post('/job_mgmt/api/target/sync_from_nodes/', data),
+    testTargetConnection: async (
+      data: FormData
+    ): Promise<{ success: boolean; message?: string }> =>
+      await post('/job_mgmt/api/target/test_connection/', data, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      }),
+
+    testSavedTargetConnection: async (
+      id: number,
+      data: FormData
+    ): Promise<{ success: boolean; message?: string }> =>
+      await post(`/job_mgmt/api/target/${id}/test_connection/`, data, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      }),
+
+    downloadTargetImportTemplate: async (): Promise<Blob> =>
+      await get('/job_mgmt/api/target/import_template/', {
+        responseType: 'blob',
+      }),
+
+    importTargets: async (
+      file: File
+    ): Promise<{
+      created: Array<{ row: number; id: number; name: string }>;
+      updated: Array<{ row: number; id: number; name: string }>;
+      failed: Array<{ row: number; reason: string; values?: string[] }>;
+    }> => {
+      const formData = new FormData();
+      formData.append('file', file);
+      return await post('/job_mgmt/api/target/import/', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+    },
     queryNodes,
     getScriptList: scripts.list,
     getScriptSelectionIds: scripts.selectionIds,
@@ -612,47 +286,238 @@ const useJobApi = () => {
     getScriptRevisions: scripts.revisions,
     compareScriptRevision: scripts.compare,
     restoreScriptRevision: scripts.restore,
-    createScript,
-    updateScript,
+
+    // Script management
+    createScript: async (
+      data: ScriptFormData
+    ): Promise<Script> => await post('/job_mgmt/api/script/', data),
+    updateScript: async (
+      id: number,
+      data: Partial<ScriptFormData>
+    ): Promise<Script> => await put(`/job_mgmt/api/script/${id}/`, data),
     deleteScript: scripts.remove,
     batchDeleteScripts: scripts.batchDelete,
-    exportScripts,
-    importScripts,
+
+    exportScripts: async (ids: number[]): Promise<Blob> =>
+      await post('/job_mgmt/api/script/export/', { ids }, {
+        responseType: 'blob',
+      }),
+
+    importScripts: async (
+      file: File,
+      team: number[],
+    ): Promise<{
+      created: Array<{ name: string; id: number }>;
+      skipped: Array<{ name: string; reason: string }>;
+      failed: Array<{ name: string; reason: string }>;
+    }> => {
+      const formData = new FormData();
+      formData.append('file', file);
+      team.forEach((id) => {
+        formData.append('team', String(id));
+      });
+      return await post('/job_mgmt/api/script/import/', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+    },
     getPlaybookList: playbooks.list,
     getPlaybookSelectionIds: playbooks.selectionIds,
     getPlaybookDetail: playbooks.detail,
-    createPlaybook,
-    updatePlaybook,
+
+    // Playbook management
+    createPlaybook: async (
+      data: FormData
+    ): Promise<Playbook> =>
+      await post('/job_mgmt/api/playbook/', data, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      }),
+
+    updatePlaybook: async (
+      id: number,
+      data: Partial<PlaybookFormData>
+    ): Promise<Playbook> => await patch(`/job_mgmt/api/playbook/${id}/`, data),
     deletePlaybook: playbooks.remove,
-    upgradePlaybook,
+
+    upgradePlaybook: async (
+      id: number,
+      data: FormData
+    ): Promise<Playbook> =>
+      await post(`/job_mgmt/api/playbook/${id}/upgrade/`, data, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      }),
     getPlaybookRevisions: playbooks.revisions,
     comparePlaybookRevision: playbooks.compare,
     restorePlaybookRevision: playbooks.restore,
-    downloadPlaybook,
-    downloadPlaybookTemplate,
+
+    downloadPlaybook: async (id: number): Promise<Blob> =>
+      await get(`/job_mgmt/api/playbook/${id}/download/`, {
+        responseType: 'blob',
+      }),
+
+    downloadPlaybookTemplate: async (): Promise<Blob> =>
+      await get('/job_mgmt/api/playbook/download_template/', {
+        responseType: 'blob',
+      }),
     batchDeletePlaybook: async (ids: number[]) => playbooks.batchDelete(ids),
-    previewPlaybookFile,
+
+    previewPlaybookFile: async (
+      id: number,
+      filePath: string,
+      revision?: string,
+      asOf?: string,
+    ): Promise<PlaybookFilePreview> =>
+      await get(`/job_mgmt/api/playbook/${id}/preview_file/`, {
+        params: {
+          file_path: filePath,
+          ...(revision ? { revision } : {}),
+          ...(asOf ? { as_of: asOf } : {}),
+        },
+      }),
     uploadDistributionFile: (file: File) => uploadJobFile(post, file),
-    createFileDistribution,
-    getScheduledTaskList,
-    getScheduledTaskDetail,
-    createScheduledTask,
-    updateScheduledTask,
-    patchScheduledTask,
-    deleteScheduledTask,
-    runScheduledTaskNow,
-    getDashboardTrend,
-    getDashboardSuccessRateCompare,
-    getDashboardStats,
-    getDashboardJobTypeDistribution,
-    getDashboardExecutionStatusDistribution,
-    getJobRecordList,
-    getJobRecordDetail,
-    reExecuteJob,
-    cancelExecution,
-    getCrontabPreview,
-    quickExecute,
-    playbookExecute,
+
+    // File distribution - execute distribution with file IDs
+    createFileDistribution: async (
+      data: {
+        name: string;
+        file_ids?: number[];
+        file_source?: 'upload' | 'target';
+        source_target_id?: number;
+        source_target_ids?: number[];
+        source_node_ids?: string[];
+        group_by_source?: boolean;
+        source_file_path?: string;
+        target_source: ExecutionTargetSource;
+        target_list: TargetListItem[];
+        target_path: string;
+        timeout?: number;
+        overwrite_strategy?: string;
+        team?: number[];
+      }
+    ): Promise<void> =>
+      await post('/job_mgmt/api/execution/file_distribution/', data),
+
+    // Scheduled Task management
+    getScheduledTaskList: async (
+      params: ScheduledTaskParams = {},
+      config?: AxiosRequestConfig
+    ): Promise<ScheduledTaskListResponse> =>
+      await get('/job_mgmt/api/scheduled_task/', {
+        params,
+        ...config,
+      }),
+
+    getScheduledTaskDetail: async (
+      id: number,
+      config?: AxiosRequestConfig
+    ): Promise<ScheduledTask & Partial<ScheduledTaskFormData>> =>
+      await get(`/job_mgmt/api/scheduled_task/${id}/`, config),
+
+    createScheduledTask: async (
+      data: ScheduledTaskFormData
+    ): Promise<ScheduledTask> => await post('/job_mgmt/api/scheduled_task/', data),
+    updateScheduledTask: async (
+      id: number,
+      data: Partial<ScheduledTaskFormData>
+    ): Promise<ScheduledTask> => await put(`/job_mgmt/api/scheduled_task/${id}/`, data),
+
+    patchScheduledTask: async (
+      id: number,
+      data: Partial<ScheduledTask>
+    ): Promise<ScheduledTask> =>
+      await patch(`/job_mgmt/api/scheduled_task/${id}/`, data),
+
+    deleteScheduledTask: async (id: number): Promise<void> => await del(`/job_mgmt/api/scheduled_task/${id}/`),
+    runScheduledTaskNow: async (id: number): Promise<void> =>
+      await post(`/job_mgmt/api/scheduled_task/${id}/run_now/`),
+    getDashboardTrend: async (
+      params: DashboardRangeParams,
+      config?: AxiosRequestConfig
+    ): Promise<DashboardTrend[]> =>
+      await get('/job_mgmt/api/dashboard/trend/', {
+        params: buildDashboardRangeQuery(params),
+        ...config,
+      }),
+
+    getDashboardSuccessRateCompare: async (
+      params: DashboardRangeParams,
+      config?: AxiosRequestConfig
+    ): Promise<DashboardSuccessRateCompare> =>
+      await get('/job_mgmt/api/dashboard/success_rate_compare/', {
+        params: buildDashboardRangeQuery(params),
+        ...config,
+      }),
+
+    getDashboardStats: async (
+      config?: AxiosRequestConfig
+    ): Promise<DashboardStats> => await get('/job_mgmt/api/dashboard/stats/', config),
+    getDashboardJobTypeDistribution: async (
+      config?: AxiosRequestConfig
+    ): Promise<DashboardJobTypeDistributionItem[]> =>
+      await get('/job_mgmt/api/dashboard/job_type_distribution/', config),
+
+    getDashboardExecutionStatusDistribution: async (
+      params: DashboardRangeParams,
+      config?: AxiosRequestConfig
+    ): Promise<DashboardExecutionStatusDistributionItem[]> =>
+      await get('/job_mgmt/api/dashboard/execution_status_distribution/', {
+        params: buildDashboardRangeQuery(params),
+        ...config,
+      }),
+
+    // Job Record management
+    getJobRecordList: async (
+      params: JobRecordParams = {},
+      config?: AxiosRequestConfig
+    ): Promise<JobRecordListResponse> =>
+      await get('/job_mgmt/api/execution/', {
+        params,
+        ...config,
+      }),
+
+    getJobRecordDetail: async (
+      id: number,
+      config?: AxiosRequestConfig
+    ): Promise<JobRecordDetail> => await get(`/job_mgmt/api/execution/${id}/`, config),
+
+    // Re-execute job
+    reExecuteJob: async (id: number): Promise<JobRecordDetail> =>
+      await post(`/job_mgmt/api/execution/${id}/re_execute/`),
+
+    // Cancel execution
+    // 后端按状态分流：pending 直接 cancelled；running 进入 cancelling（远端执行可能仍在进行）
+    cancelExecution: async (id: number): Promise<{ message: string; status: 'cancelled' | 'cancelling' }> =>
+      await post(`/job_mgmt/api/execution/${id}/cancel/`),
+    getCrontabPreview: async (
+      cronExpression: string
+    ): Promise<{ result: boolean; data: { next_runs: string[] } }> =>
+      await post('/job_mgmt/api/scheduled_task/crontab_preview/', {
+        cron_expression: cronExpression,
+      }),
+
+    // Quick Execution
+    quickExecute: async (data: {
+      name?: string;
+      script_id?: number;
+      script_type?: string;
+      script_content?: string;
+      target_source: ExecutionTargetSource;
+      target_list: TargetListItem[];
+      params?: TemplateParamItem[] | AdhocParamItem[];
+      timeout?: number;
+      team?: number[];
+    }): Promise<any> => await post('/job_mgmt/api/execution/quick_execute/', data),
+
+    playbookExecute: async (data: {
+      name?: string;
+      playbook_id: number;
+      playbook_version?: string;
+      playbook_as_of?: string;
+      target_source: ExecutionTargetSource;
+      target_list: TargetListItem[];
+      params?: TemplateParamItem[];
+      timeout?: number;
+      team?: number[];
+    }): Promise<any> => await post('/job_mgmt/api/execution/quick_execute/', data),
   };
 };
 

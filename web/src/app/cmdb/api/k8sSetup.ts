@@ -7,19 +7,16 @@ import useApiClient from '@/utils/request';
 export const useK8sSetupApi = () => {
   const { post } = useApiClient();
 
-  // 后端生成安装命令（URL 直连 Django open_api，不走 Next.js 代理）
-  const generateInstallCommand = (params: {
-    collector_cluster_id: string;
-    cloud_region_id: number | string;
-    tolerations?: K8sDaemonSetToleration[] | null;
-  }) => post('/cmdb/api/k8s_setup/install_command/', params);
-
-  // 探测采集器是否已上报到 VictoriaMetrics
-  const verifyCollectorReporting = (params: { collector_cluster_id: string }) =>
-    post('/cmdb/api/k8s_setup/verify/', params);
-
   return {
-    generateInstallCommand,
-    verifyCollectorReporting,
+    // 后端生成安装命令（URL 直连 Django open_api，不走 Next.js 代理）
+    generateInstallCommand: (params: {
+      collector_cluster_id: string;
+      cloud_region_id: number | string;
+      tolerations?: K8sDaemonSetToleration[] | null;
+    }) => post('/cmdb/api/k8s_setup/install_command/', params),
+
+    // 探测采集器是否已上报到 VictoriaMetrics
+    verifyCollectorReporting: (params: { collector_cluster_id: string }) =>
+      post('/cmdb/api/k8s_setup/verify/', params),
   };
 };

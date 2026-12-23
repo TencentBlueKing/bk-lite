@@ -126,41 +126,28 @@ export interface ImportUpdateResponse {
 export const useImportExportApi = () => {
   const { post } = useApiClient();
 
-  const exportObjects = async (params: ExportRequest): Promise<ExportResponse> => {
-    return post('/operation_analysis/api/import_export/export/', params);
-  };
-
-  const importPrecheck = async (params: PrecheckRequest): Promise<PrecheckResponse> => {
-    return post('/operation_analysis/api/import_export/import/precheck/', params);
-  };
-
-  const importSubmit = async (params: ImportSubmitRequest): Promise<ImportSubmitResponse> => {
-    return post('/operation_analysis/api/import_export/import/submit/', params);
-  };
-
-  const importUpdateCanvas = async (params: ImportUpdateRequest): Promise<ImportUpdateResponse> => {
-    return post(canvasImportUpdatePath(params.object_type, params.object_id), {
-      yaml_content: params.yaml_content,
-    });
-  };
-
-  const downloadYaml = (content: string, filename: string) => {
-    const blob = new Blob([content], { type: 'application/x-yaml;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${filename}.yaml`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-  };
-
   return {
-    exportObjects,
-    importPrecheck,
-    importSubmit,
-    importUpdateCanvas,
-    downloadYaml,
+    exportObjects: async (params: ExportRequest): Promise<ExportResponse> =>
+      post('/operation_analysis/api/import_export/export/', params),
+    importPrecheck: async (params: PrecheckRequest): Promise<PrecheckResponse> =>
+      post('/operation_analysis/api/import_export/import/precheck/', params),
+    importSubmit: async (params: ImportSubmitRequest): Promise<ImportSubmitResponse> =>
+      post('/operation_analysis/api/import_export/import/submit/', params),
+    importUpdateCanvas: async (params: ImportUpdateRequest): Promise<ImportUpdateResponse> =>
+      post(canvasImportUpdatePath(params.object_type, params.object_id), {
+        yaml_content: params.yaml_content,
+      }),
+
+    downloadYaml: (content: string, filename: string) => {
+      const blob = new Blob([content], { type: 'application/x-yaml;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${filename}.yaml`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    },
   };
 };

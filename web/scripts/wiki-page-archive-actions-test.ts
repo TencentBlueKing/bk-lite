@@ -18,7 +18,7 @@ for (const key of [
   assert.ok(en.wiki[key], `missing en wiki.${key}`);
 }
 
-assert.match(wikiApi, /const restorePageFromArchive = \(id: number\): Promise<KnowledgePage> =>/);
+assert.match(wikiApi, /restorePageFromArchive: \(id: number\): Promise<KnowledgePage> =>/);
 assert.match(wikiApi, /post\(`\$\{BASE\}\/page\/\$\{id\}\/restore_from_archive\/`, \{\}\)/);
 assert.match(pageTab, /const isArchivedPage = \(record: KnowledgePage\) => record\.status === 'archived'/);
 assert.match(pageTab, /const \[statusFilter, setStatusFilter\] = useState\('active'\)/);

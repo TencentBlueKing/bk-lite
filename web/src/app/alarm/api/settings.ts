@@ -10,42 +10,6 @@ import {
 export const useSettingApi = () => {
   const { get, post, del, put, patch } = useApiClient();
 
-  const getAssignmentList = (params: any) =>
-    get('/alerts/api/assignment/', { params });
-
-  const getAssignment = (id: string | number) =>
-    get(`/alerts/api/assignment/${id}/`);
-
-  const createAssignment = (params: any) =>
-    post('/alerts/api/assignment/', params);
-
-  const updateAssignment = (id: string | number, params: any) =>
-    put(`/alerts/api/assignment/${id}/`, params);
-
-  const deleteAssignment = (id: string | number) =>
-    del(`/alerts/api/assignment/${id}/`);
-
-  const patchAssignment = (id: string | number, params: any) =>
-    patch(`/alerts/api/assignment/${id}/`, params);
-
-  const getShieldList = (params: any) => get('/alerts/api/shield/', { params });
-
-  const getShield = (id: string | number) => get(`/alerts/api/shield/${id}/`);
-
-  const createShield = (params: any) => post('/alerts/api/shield/', params);
-
-  const updateShield = (id: string | number, params: any) =>
-    put(`/alerts/api/shield/${id}/`, params);
-
-  const deleteShield = (id: string | number) =>
-    del(`/alerts/api/shield/${id}/`);
-
-  const patchShield = (id: string | number, params: any) =>
-    patch(`/alerts/api/shield/${id}/`, params);
-
-  const getAggregationRule = (params: any) =>
-    get(`/alerts/api/aggregation_rule/`, { params });
-
   // Alarm Strategy API (告警策略)
   const getAlarmStrategyList = (params: any) =>
     get('/alerts/api/alarm_strategy/', { params });
@@ -59,169 +23,109 @@ export const useSettingApi = () => {
   const deleteAlarmStrategy = (id: string | number) =>
     del(`/alerts/api/alarm_strategy/${id}/`);
 
-  // Legacy aliases for backward compatibility (映射到新API)
-  const getCorrelationRuleList = (params: any) =>
-    getAlarmStrategyList(params);
-
-  const createCorrelationRule = (params: any) =>
-    createAlarmStrategy(params);
-
-  const updateCorrelationRule = (id: string | number, params: any) =>
-    updateAlarmStrategy(id, params);
-
-  const deleteCorrelationRule = (id: string | number) =>
-    deleteAlarmStrategy(id);
-
-  const getGlobalConfig = (key: any) =>
-    get(`/alerts/api/settings/get_setting_key/${key}/`);
-
-  const getLevelList = (params?: any) => get('/alerts/api/level/', { params });
-
-  const createLevel = (params: any) => post('/alerts/api/level/', params);
-
-  const updateLevel = (id: string | number, params: any) =>
-    put(`/alerts/api/level/${id}/`, params);
-
-  const deleteLevel = (id: string | number) => del(`/alerts/api/level/${id}/`);
-
-  const updateGlobalConfig = (id: any, params: any) =>
-    put(`/alerts/api/settings/${id}/`, params);
-
-  const toggleGlobalConfig = (id: any, params: any) =>
-    patch(`/alerts/api/settings/${id}/`, params);
-
-  const getLogList = (params: any) => get('/alerts/api/log/', { params });
-
-  const getChannelList = (params: any) =>
-    get('/alerts/api/settings/get_channel_list/', { params });
-
-  const getEnrichmentList = (params: any) =>
-    get('/alerts/api/enrichment/', { params });
-
-  const getEnrichment = (id: string | number) =>
-    get(`/alerts/api/enrichment/${id}/`);
-
-  const createEnrichment = (params: any) =>
-    post('/alerts/api/enrichment/', params);
-
-  const updateEnrichment = (id: string | number, params: any) =>
-    put(`/alerts/api/enrichment/${id}/`, params);
-
-  const deleteEnrichment = (id: string | number) =>
-    del(`/alerts/api/enrichment/${id}/`);
-
-  const patchEnrichment = (id: string | number, params: any) =>
-    patch(`/alerts/api/enrichment/${id}/`, params);
-
-  const getEnrichmentMetrics = () =>
-    get('/alerts/api/enrichment/metrics/');
-
-  const getCmdbContextFields = () =>
-    get('/alerts/api/enrichment/cmdb_context_fields/', { suppressErrorNotification: true });
-
-  const getNotificationTemplateList = (params?: NotificationTemplateListParams) =>
-    get('/alerts/api/notification_templates/', { params, suppressErrorNotification: true });
-
-  const getNotificationTemplate = (id: string | number) =>
-    get(`/alerts/api/notification_templates/${id}/`, { suppressErrorNotification: true });
-
-  const createNotificationTemplate = (params: NotificationTemplatePayload) =>
-    post('/alerts/api/notification_templates/', params, { suppressErrorNotification: true });
-
-  const updateNotificationTemplate = (id: string | number, params: NotificationTemplatePayload) =>
-    put(`/alerts/api/notification_templates/${id}/`, params, { suppressErrorNotification: true });
-
-  const deleteNotificationTemplate = (id: string | number) =>
-    del(`/alerts/api/notification_templates/${id}/`, { suppressErrorNotification: true });
-
-  const previewNotificationTemplate = (params: NotificationTemplatePreviewRequest) =>
-    post('/alerts/api/notification_templates/preview/', params, { suppressErrorNotification: true });
-
-  const getNotificationTemplateOptions = (params?: { channel_type?: string }) =>
-    get('/alerts/api/notification_templates/options/', { params });
-
-  const getNotificationTemplateCatalog = () =>
-    get('/alerts/api/notification_templates/catalog/', { suppressErrorNotification: true });
-
-  const testSendNotificationTemplate = (id: string | number, params: NotificationTemplateTestSendRequest) =>
-    post(`/alerts/api/notification_templates/${id}/test_send/`, params, { suppressErrorNotification: true });
-
-  const testSendDraftNotificationTemplate = (params: NotificationTemplateDraftTestSendRequest) =>
-    post('/alerts/api/notification_templates/test_send/', params, { suppressErrorNotification: true });
-
-  // Action Rule API (告警处理动作规则)
-  const getActionRuleList = (params: any) => get('/alerts/api/action_rule/', { params });
-  const getActionRule = (id: number) => get(`/alerts/api/action_rule/${id}/`);
-  const createActionRule = (params: any) => post('/alerts/api/action_rule/', params);
-  const updateActionRule = (id: number, params: any) => put(`/alerts/api/action_rule/${id}/`, params);
-  const deleteActionRule = (id: number) => del(`/alerts/api/action_rule/${id}/`);
-  const patchActionRule = (id: number, params: any) => patch(`/alerts/api/action_rule/${id}/`, params);
-  const getActionExecutions = (params: any) => get('/alerts/api/action_execution/', { params });
-  const manualTriggerAction = (params: any) =>
-    post('/alerts/api/action_execution/manual_trigger/', params, {
-      headers: { 'Idempotency-Key': crypto.randomUUID() },
-    });
-  const getActionJobScripts = (params: any) => get('/alerts/api/action_job/scripts/', { params });
-  const getActionJobScript = (id: number) => get(`/alerts/api/action_job/scripts/${id}/`);
-
   return {
-    getAssignmentList,
-    getAssignment,
-    createAssignment,
-    updateAssignment,
-    deleteAssignment,
-    patchAssignment,
-    getShieldList,
-    getShield,
-    createShield,
-    updateShield,
-    deleteShield,
-    patchShield,
-    getAggregationRule,
+    getAssignmentList: (params: any) =>
+      get('/alerts/api/assignment/', { params }),
+    getAssignment: (id: string | number) =>
+      get(`/alerts/api/assignment/${id}/`),
+    createAssignment: (params: any) =>
+      post('/alerts/api/assignment/', params),
+    updateAssignment: (id: string | number, params: any) =>
+      put(`/alerts/api/assignment/${id}/`, params),
+    deleteAssignment: (id: string | number) =>
+      del(`/alerts/api/assignment/${id}/`),
+    patchAssignment: (id: string | number, params: any) =>
+      patch(`/alerts/api/assignment/${id}/`, params),
+    getShieldList: (params: any) => get('/alerts/api/shield/', { params }),
+    getShield: (id: string | number) => get(`/alerts/api/shield/${id}/`),
+    createShield: (params: any) => post('/alerts/api/shield/', params),
+    updateShield: (id: string | number, params: any) =>
+      put(`/alerts/api/shield/${id}/`, params),
+    deleteShield: (id: string | number) =>
+      del(`/alerts/api/shield/${id}/`),
+    patchShield: (id: string | number, params: any) =>
+      patch(`/alerts/api/shield/${id}/`, params),
+    getAggregationRule: (params: any) =>
+      get(`/alerts/api/aggregation_rule/`, { params }),
     getAlarmStrategyList,
     createAlarmStrategy,
     updateAlarmStrategy,
     deleteAlarmStrategy,
-    getCorrelationRuleList,
-    createCorrelationRule,
-    updateCorrelationRule,
-    deleteCorrelationRule,
-    getLevelList,
-    createLevel,
-    updateLevel,
-    deleteLevel,
-    getGlobalConfig,
-    updateGlobalConfig,
-    toggleGlobalConfig,
-    getLogList,
-    getChannelList,
-    getEnrichmentList,
-    getEnrichment,
-    createEnrichment,
-    updateEnrichment,
-    deleteEnrichment,
-    patchEnrichment,
-    getEnrichmentMetrics,
-    getCmdbContextFields,
-    getNotificationTemplateList,
-    getNotificationTemplate,
-    createNotificationTemplate,
-    updateNotificationTemplate,
-    deleteNotificationTemplate,
-    previewNotificationTemplate,
-    getNotificationTemplateOptions,
-    getNotificationTemplateCatalog,
-    testSendNotificationTemplate,
-    testSendDraftNotificationTemplate,
-    getActionRuleList,
-    getActionRule,
-    createActionRule,
-    updateActionRule,
-    deleteActionRule,
-    patchActionRule,
-    getActionExecutions,
-    manualTriggerAction,
-    getActionJobScripts,
-    getActionJobScript,
+
+    // Legacy aliases for backward compatibility (映射到新API)
+    getCorrelationRuleList: (params: any) =>
+      getAlarmStrategyList(params),
+    createCorrelationRule: (params: any) =>
+      createAlarmStrategy(params),
+    updateCorrelationRule: (id: string | number, params: any) =>
+      updateAlarmStrategy(id, params),
+    deleteCorrelationRule: (id: string | number) =>
+      deleteAlarmStrategy(id),
+    getLevelList: (params?: any) => get('/alerts/api/level/', { params }),
+    createLevel: (params: any) => post('/alerts/api/level/', params),
+    updateLevel: (id: string | number, params: any) =>
+      put(`/alerts/api/level/${id}/`, params),
+    deleteLevel: (id: string | number) => del(`/alerts/api/level/${id}/`),
+    getGlobalConfig: (key: any) =>
+      get(`/alerts/api/settings/get_setting_key/${key}/`),
+    updateGlobalConfig: (id: any, params: any) =>
+      put(`/alerts/api/settings/${id}/`, params),
+    toggleGlobalConfig: (id: any, params: any) =>
+      patch(`/alerts/api/settings/${id}/`, params),
+    getLogList: (params: any) => get('/alerts/api/log/', { params }),
+    getChannelList: (params: any) =>
+      get('/alerts/api/settings/get_channel_list/', { params }),
+    getEnrichmentList: (params: any) =>
+      get('/alerts/api/enrichment/', { params }),
+    getEnrichment: (id: string | number) =>
+      get(`/alerts/api/enrichment/${id}/`),
+    createEnrichment: (params: any) =>
+      post('/alerts/api/enrichment/', params),
+    updateEnrichment: (id: string | number, params: any) =>
+      put(`/alerts/api/enrichment/${id}/`, params),
+    deleteEnrichment: (id: string | number) =>
+      del(`/alerts/api/enrichment/${id}/`),
+    patchEnrichment: (id: string | number, params: any) =>
+      patch(`/alerts/api/enrichment/${id}/`, params),
+    getEnrichmentMetrics: () =>
+      get('/alerts/api/enrichment/metrics/'),
+    getCmdbContextFields: () =>
+      get('/alerts/api/enrichment/cmdb_context_fields/', { suppressErrorNotification: true }),
+    getNotificationTemplateList: (params?: NotificationTemplateListParams) =>
+      get('/alerts/api/notification_templates/', { params, suppressErrorNotification: true }),
+    getNotificationTemplate: (id: string | number) =>
+      get(`/alerts/api/notification_templates/${id}/`, { suppressErrorNotification: true }),
+    createNotificationTemplate: (params: NotificationTemplatePayload) =>
+      post('/alerts/api/notification_templates/', params, { suppressErrorNotification: true }),
+    updateNotificationTemplate: (id: string | number, params: NotificationTemplatePayload) =>
+      put(`/alerts/api/notification_templates/${id}/`, params, { suppressErrorNotification: true }),
+    deleteNotificationTemplate: (id: string | number) =>
+      del(`/alerts/api/notification_templates/${id}/`, { suppressErrorNotification: true }),
+    previewNotificationTemplate: (params: NotificationTemplatePreviewRequest) =>
+      post('/alerts/api/notification_templates/preview/', params, { suppressErrorNotification: true }),
+    getNotificationTemplateOptions: (params?: { channel_type?: string }) =>
+      get('/alerts/api/notification_templates/options/', { params }),
+    getNotificationTemplateCatalog: () =>
+      get('/alerts/api/notification_templates/catalog/', { suppressErrorNotification: true }),
+    testSendNotificationTemplate: (id: string | number, params: NotificationTemplateTestSendRequest) =>
+      post(`/alerts/api/notification_templates/${id}/test_send/`, params, { suppressErrorNotification: true }),
+    testSendDraftNotificationTemplate: (params: NotificationTemplateDraftTestSendRequest) =>
+      post('/alerts/api/notification_templates/test_send/', params, { suppressErrorNotification: true }),
+
+    // Action Rule API (告警处理动作规则)
+    getActionRuleList: (params: any) => get('/alerts/api/action_rule/', { params }),
+    getActionRule: (id: number) => get(`/alerts/api/action_rule/${id}/`),
+    createActionRule: (params: any) => post('/alerts/api/action_rule/', params),
+    updateActionRule: (id: number, params: any) => put(`/alerts/api/action_rule/${id}/`, params),
+    deleteActionRule: (id: number) => del(`/alerts/api/action_rule/${id}/`),
+    patchActionRule: (id: number, params: any) => patch(`/alerts/api/action_rule/${id}/`, params),
+    getActionExecutions: (params: any) => get('/alerts/api/action_execution/', { params }),
+    manualTriggerAction: (params: any) =>
+      post('/alerts/api/action_execution/manual_trigger/', params, {
+        headers: { 'Idempotency-Key': crypto.randomUUID() },
+      }),
+
+    getActionJobScripts: (params: any) => get('/alerts/api/action_job/scripts/', { params }),
+    getActionJobScript: (id: number) => get(`/alerts/api/action_job/scripts/${id}/`),
   };
 };

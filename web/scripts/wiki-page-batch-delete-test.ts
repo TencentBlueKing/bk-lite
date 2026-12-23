@@ -22,7 +22,7 @@ for (const key of [
   assert.ok(en.wiki[key], `missing en wiki.${key}`);
 }
 
-assert.match(wikiApi, /const batchDeletePages = \(/);
+assert.match(wikiApi, /batchDeletePages: \(/);
 assert.match(wikiApi, /post\(`\$\{BASE\}\/page\/batch_delete\/`, \{ knowledge_base: kbId, ids \}\)/);
 assert.match(pageTab, /const \[nameFilter, setNameFilter\]/);
 assert.match(pageTab, /const \[typeFilter, setTypeFilter\]/);

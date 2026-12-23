@@ -72,10 +72,10 @@ assert.match(wikiTypes, /decision_type\?:\s*WikiDecisionType/);
 assert.match(wikiTypes, /decision_rule\?:\s*WikiDecisionRule/);
 assert.match(wikiTypes, /decision_operator\?:\s*string/);
 assert.match(wikiTypes, /decision_processed_at\?:\s*string/);
-assert.match(wikiApi, /const fetchDecisionItems\s*=/);
+assert.match(wikiApi, /fetchDecisionItems:/);
 assert.match(wikiApi, /decision_only:\s*true/);
-assert.match(wikiApi, /const decideCheck[\s\S]*CheckDecisionRequest[\s\S]*CheckDecisionResponse/);
-assert.match(wikiApi, /const revokeDecisionRule[\s\S]*RevokeDecisionRuleRequest/);
+assert.match(wikiApi, /decideCheck:[\s\S]*CheckDecisionRequest[\s\S]*CheckDecisionResponse/);
+assert.match(wikiApi, /revokeDecisionRule:[\s\S]*RevokeDecisionRuleRequest/);
 assert.match(wikiApi, /check_item\/\$\{id\}\/revoke_rule\//);
 
 assert.match(checkTab, /<WikiDecisionCenter/);

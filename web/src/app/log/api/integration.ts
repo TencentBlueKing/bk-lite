@@ -39,386 +39,279 @@ interface GetFieldsParams {
 const useIntegrationApi = () => {
   const { get, post, put, del, patch } = useApiClient();
 
-  const getCollectTypes = async (
-    params: {
-      collector?: React.Key | null;
-      collect_type_id?: React.Key | null;
-      add_policy_count?: boolean;
-      add_instance_count?: boolean;
-      name?: string;
+  return {
+    getCollectTypes: async (
+      params: {
+        collector?: React.Key | null;
+        collect_type_id?: React.Key | null;
+        add_policy_count?: boolean;
+        add_instance_count?: boolean;
+        name?: string;
+        page?: number;
+        page_size?: number;
+      } = {},
+      config?: AxiosRequestConfig
+    ) =>
+      await get('/log/collect_types/', {
+        params,
+        ...config
+      }),
+
+    getDisplayCategoryEnum: async () => await get('/log/collect_types/display_category_enum/'),
+    getLogNodeList: async (data: {
+      cloud_region_id?: number;
       page?: number;
       page_size?: number;
-    } = {},
-    config?: AxiosRequestConfig
-  ) => {
-    return await get('/log/collect_types/', {
-      params,
-      ...config
-    });
-  };
+      os?: 'linux' | 'windows';
+      is_active?: boolean;
+      is_container?: boolean;
+    }) => await post('/log/node_mgmt/nodes/', data),
 
-  const getDisplayCategoryEnum = async () => {
-    return await get('/log/collect_types/display_category_enum/');
-  };
+    getCloudRegionProxyAddress: async (data: {
+      cloud_region_id?: number | string | null;
+    }) => await post('/log/node_mgmt/cloud_region_proxy_address/', data),
+    batchCreateInstances: async (data: NodeConfigParam) =>
+      await post('/log/collect_instances/batch_create/', data),
+    getInstanceList: async (
+      data: {
+        collect_type_id?: React.Key;
+        page?: number;
+        page_size?: number;
+        name?: string;
+        unassigned?: boolean;
+      },
+      config?: AxiosRequestConfig
+    ) => await post('/log/collect_instances/search/', data, config),
 
-  const getFields = async (
-    params: GetFieldsParams = {},
-    config?: AxiosRequestConfig
-  ) => {
-    return await get('/log/collect_types/all_attrs/', {
-      params,
-      ...config
-    });
-  };
+    getCollectInstanceStatus: async (data: { instance_id: string }) =>
+      await post('/log/collect_instances/collect_status/', data),
+    getCollectInstanceStatusPage: async (
+      data: { instance_ids: string[] },
+      config?: AxiosRequestConfig
+    ) =>
+      await post(
+        '/log/collect_instances/collect_status_page/',
+        data,
+        config
+      ),
 
-  const getFieldValues = async (
-    params: {
-      filed?: string;
-      start_time?: string;
-      end_time?: string;
-      limit?: number;
-      log_groups?: React.Key[];
-    } = {},
-    config?: AxiosRequestConfig
-  ) => {
-    return await get(`/log/search/field_values/`, {
-      params,
-      ...config
-    });
-  };
+    getCloudRegionList: async () => await get('/log/k8s_collect/cloud_region_list/'),
+    createK8sInstance: async (
+      params: {
+        organizations?: React.Key[];
+        id?: string;
+        name?: string;
+        collect_type_id?: React.Key;
+      } = {}
+    ) => await post('/log/k8s_collect/create_instance/', params),
 
-  const getCollectTypesById = async (
-    params: {
-      collect_type_id?: React.Key | null;
-    } = {}
-  ) => {
-    return await get(`/log/collect_types/${String(params.collect_type_id)}`);
-  };
+    getK8sCommand: async (
+      params: {
+        instance_id?: string;
+        cloud_region_id?: React.Key;
+        image_registry_prefix?: string;
+      } = {}
+    ) => await post('/log/k8s_collect/generate_install_command/', params),
 
-  const batchCreateInstances = async (data: NodeConfigParam) => {
-    return await post('/log/collect_instances/batch_create/', data);
-  };
+    getK8sCollectSetting: async (instanceId: string) =>
+      await get('/log/k8s_collect/collect_setting/', {
+        params: { instance_id: instanceId }
+      }),
 
-  const getLogNodeList = async (data: {
-    cloud_region_id?: number;
-    page?: number;
-    page_size?: number;
-    os?: 'linux' | 'windows';
-    is_active?: boolean;
-    is_container?: boolean;
-  }) => {
-    return await post('/log/node_mgmt/nodes/', data);
-  };
-
-  const getCloudRegionProxyAddress = async (data: {
-    cloud_region_id?: number | string | null;
-  }) => {
-    return await post('/log/node_mgmt/cloud_region_proxy_address/', data);
-  };
-
-  const getCollectInstanceStatus = async (data: { instance_id: string }) => {
-    return await post('/log/collect_instances/collect_status/', data);
-  };
-
-  const getCollectInstanceStatusPage = async (
-    data: { instance_ids: string[] },
-    config?: AxiosRequestConfig
-  ) => {
-    return await post(
-      '/log/collect_instances/collect_status_page/',
-      data,
-      config
-    );
-  };
-
-  const getInstanceList = async (
-    data: {
-      collect_type_id?: React.Key;
-      page?: number;
-      page_size?: number;
-      name?: string;
-      unassigned?: boolean;
-    },
-    config?: AxiosRequestConfig
-  ) => {
-    return await post('/log/collect_instances/search/', data, config);
-  };
-
-  const getCloudRegionList = async () => {
-    return await get('/log/k8s_collect/cloud_region_list/');
-  };
-
-  const createK8sInstance = async (
-    params: {
-      organizations?: React.Key[];
-      id?: string;
-      name?: string;
-      collect_type_id?: React.Key;
-    } = {}
-  ) => {
-    return await post('/log/k8s_collect/create_instance/', params);
-  };
-
-  const getK8sCommand = async (
-    params: {
+    saveK8sCollectSetting: async (data: {
       instance_id?: string;
       cloud_region_id?: React.Key;
+      runtime_profile?: 'standard' | 'docker' | 'custom';
+      host_log_path?: string;
+      docker_container_log_path?: string;
+      namespace_patterns?: string;
+      pod_patterns?: string;
       image_registry_prefix?: string;
-    } = {}
-  ) => {
-    return await post('/log/k8s_collect/generate_install_command/', params);
-  };
+      tolerations?: K8sDaemonSetToleration[] | null;
+    }) => await post('/log/k8s_collect/collect_setting/', data),
 
-  const getK8sCollectSetting = async (instanceId: string) => {
-    return await get('/log/k8s_collect/collect_setting/', {
-      params: { instance_id: instanceId }
-    });
-  };
+    checkK8sCollectStatus: async (
+      params: {
+        instance_id?: string;
+      } = {}
+    ) => await post('/log/k8s_collect/check_collect_status/', params),
 
-  const saveK8sCollectSetting = async (data: {
-    instance_id?: string;
-    cloud_region_id?: React.Key;
-    runtime_profile?: 'standard' | 'docker' | 'custom';
-    host_log_path?: string;
-    docker_container_log_path?: string;
-    namespace_patterns?: string;
-    pod_patterns?: string;
-    image_registry_prefix?: string;
-    tolerations?: K8sDaemonSetToleration[] | null;
-  }) => {
-    return await post('/log/k8s_collect/collect_setting/', data);
-  };
+    getInstanceChildConfig: async (data: {
+      instance_id?: string | number;
+      instance_type?: string;
+    }) => await post(`/log/api/node_mgmt/get_instance_asso_config/`, data),
 
-  const checkK8sCollectStatus = async (
-    params: {
-      instance_id?: string;
-    } = {}
-  ) => {
-    return await post('/log/k8s_collect/check_collect_status/', params);
-  };
+    deleteLogInstance: async (data: {
+      instance_ids: any;
+      clean_child_config: boolean;
+    }) => await post(`/log/collect_instances/remove_collect_instance/`, data),
 
-  const getInstanceChildConfig = async (data: {
-    instance_id?: string | number;
-    instance_type?: string;
-  }) => {
-    return await post(`/log/api/node_mgmt/get_instance_asso_config/`, data);
-  };
+    clearRemovedCollector: async (data: { instance_id: React.Key }) =>
+      await post('/log/collect_instances/clear_removed_collector/', data),
+    reassignCollectorNode: async (data: {
+      instance_id: React.Key;
+      node_id: string;
+    }) => await post('/log/collect_instances/reassign_collector_node/', data),
 
-  const deleteLogInstance = async (data: {
-    instance_ids: any;
-    clean_child_config: boolean;
-  }) => {
-    return await post(`/log/collect_instances/remove_collect_instance/`, data);
-  };
+    updateMonitorInstance: async (data: InstanceInfo) =>
+      await post('/log/collect_instances/instance_update/', data),
+    setInstancesGroup: async (data: {
+      instance_ids: React.Key[];
+      organizations: React.Key[];
+    }) => await post(`/log/collect_instances/set_organizations/`, data),
 
-  const clearRemovedCollector = async (data: { instance_id: React.Key }) => {
-    return await post('/log/collect_instances/clear_removed_collector/', data);
-  };
-
-  const reassignCollectorNode = async (data: {
-    instance_id: React.Key;
-    node_id: string;
-  }) => {
-    return await post('/log/collect_instances/reassign_collector_node/', data);
-  };
-
-  const updateMonitorInstance = async (data: InstanceInfo) => {
-    return await post('/log/collect_instances/instance_update/', data);
-  };
-
-  const setInstancesGroup = async (data: {
-    instance_ids: React.Key[];
-    organizations: React.Key[];
-  }) => {
-    return await post(`/log/collect_instances/set_organizations/`, data);
-  };
-
-  const getConfigContent = async (data: { ids: React.Key[] }) => {
-    return await post('/log/collect_configs/get_config_content/', data);
-  };
-
-  const updateInstanceCollectConfig = async (data: {
-    instance_id?: React.Key;
-    collect_type_id?: React.Key;
-    child: {
-      id: string;
-      content_data: any;
-    };
-  }) => {
-    return await post(
-      `/log/collect_configs/update_instance_collect_config/`,
-      data
-    );
-  };
-
-  const createLogStreams = async (data: GroupInfo) => {
-    return await post(`/log/log_group/`, data);
-  };
-
-  const updateLogStreams = async (data: GroupInfo) => {
-    const params = cloneDeep(data);
-    delete params.id;
-    return await put(`/log/log_group/${String(data.id)}/`, params);
-  };
-
-  const updateDefaultLogStreams = async (data: GroupInfo) => {
-    const params = cloneDeep(data);
-    delete params.id;
-    return await patch(`/log/log_group/${String(data.id)}/`, params);
-  };
-
-  const getLogStreams = async (
-    params: {
-      name?: string;
-      page?: number;
-      page_size?: number;
+    getConfigContent: async (data: { ids: React.Key[] }) =>
+      await post('/log/collect_configs/get_config_content/', data),
+    updateInstanceCollectConfig: async (data: {
+      instance_id?: React.Key;
       collect_type_id?: React.Key;
-    } = {}
-  ) => {
-    return await get('/log/log_group/', {
-      params
-    });
-  };
+      child: {
+        id: string;
+        content_data: any;
+      };
+    }) =>
+      await post(
+        `/log/collect_configs/update_instance_collect_config/`,
+        data
+      ),
 
-  const deleteLogStream = async (id: React.Key) => {
-    return await del(`/log/log_group/${String(id)}/`);
-  };
+    getLogStreams: async (
+      params: {
+        name?: string;
+        page?: number;
+        page_size?: number;
+        collect_type_id?: React.Key;
+      } = {}
+    ) =>
+      await get('/log/log_group/', {
+        params
+      }),
 
-  const getSyslogSourceDevices = async (params: SyslogSourceDeviceQuery) => {
-    return await get<SyslogSourceDeviceListResponse>(
-      '/log/syslog_source_devices/',
-      { params }
-    );
-  };
+    createLogStreams: async (data: GroupInfo) => await post(`/log/log_group/`, data),
+    updateLogStreams: async (data: GroupInfo) => {
+      const params = cloneDeep(data);
+      delete params.id;
+      return await put(`/log/log_group/${String(data.id)}/`, params);
+    },
 
-  const getLogExtractors = async (scope: LogExtractorScopeQuery) => {
-    return await get<LogExtractorListResponse>('/log/log_extractors/', {
-      params: scope
-    });
-  };
+    deleteLogStream: async (id: React.Key) => await del(`/log/log_group/${String(id)}/`),
+    updateDefaultLogStreams: async (data: GroupInfo) => {
+      const params = cloneDeep(data);
+      delete params.id;
+      return await patch(`/log/log_group/${String(data.id)}/`, params);
+    },
 
-  const getGrokPatterns = async () => {
-    return await get<GrokPatternCatalogResponse>(
-      '/log/log_extractors/grok_patterns/',
-      { suppressErrorNotification: true }
-    );
-  };
+    getCollectTypesById: async (
+      params: {
+        collect_type_id?: React.Key | null;
+      } = {}
+    ) => await get(`/log/collect_types/${String(params.collect_type_id)}`),
 
-  const createLogExtractor = async (data: LogExtractorDraft) => {
-    return await post<{
-      resource: LogExtractorRule;
-      publication: ExtractorPublicationStatus;
-      generation: number;
-    }>('/log/log_extractors/', data);
-  };
+    getFields: async (
+      params: GetFieldsParams = {},
+      config?: AxiosRequestConfig
+    ) =>
+      await get('/log/collect_types/all_attrs/', {
+        params,
+        ...config
+      }),
 
-  const updateLogExtractor = async (
-    id: number,
-    data: LogExtractorDraft
-  ) => {
-    return await put<{
-      resource: LogExtractorRule;
-      publication: ExtractorPublicationStatus;
-      generation: number;
-    }>(`/log/log_extractors/${id}/`, data);
-  };
+    getFieldValues: async (
+      params: {
+        filed?: string;
+        start_time?: string;
+        end_time?: string;
+        limit?: number;
+        log_groups?: React.Key[];
+      } = {},
+      config?: AxiosRequestConfig
+    ) =>
+      await get(`/log/search/field_values/`, {
+        params,
+        ...config
+      }),
 
-  const deleteLogExtractor = async (id: number) => {
-    return await del<{
-      generation: number;
-      publication: ExtractorPublicationStatus;
-    }>(`/log/log_extractors/${id}/`);
-  };
+    getSyslogSourceDevices: async (params: SyslogSourceDeviceQuery) =>
+      await get<SyslogSourceDeviceListResponse>(
+        '/log/syslog_source_devices/',
+        { params }
+      ),
 
-  const reorderLogExtractors = async (
-    scope: LogExtractorScopeQuery,
-    ids: number[]
-  ) => {
-    return await post<{
-      generation: number;
-      publication: ExtractorPublicationStatus;
-    }>('/log/log_extractors/reorder/', { ...scope, ids });
-  };
+    getLogExtractors: async (scope: LogExtractorScopeQuery) =>
+      await get<LogExtractorListResponse>('/log/log_extractors/', {
+        params: scope
+      }),
 
-  const previewLogExtractor = async (
-    data: LogExtractorScopeQuery & {
-      event: Record<string, unknown>;
-      draft: LogExtractorDraft;
-      rule_id?: number;
-    }
-  ) => {
-    return await post<LogExtractorPreviewResult>(
-      '/log/log_extractors/preview/',
-      data
-    );
-  };
+    getGrokPatterns: async () =>
+      await get<GrokPatternCatalogResponse>(
+        '/log/log_extractors/grok_patterns/',
+        { suppressErrorNotification: true }
+      ),
 
-  const getLogExtractorSamples = async (scope: LogExtractorScopeQuery) => {
-    return await get<unknown>('/log/log_extractors/samples/', {
-      params: scope
-    });
-  };
+    createLogExtractor: async (data: LogExtractorDraft) =>
+      await post<{
+        resource: LogExtractorRule;
+        publication: ExtractorPublicationStatus;
+        generation: number;
+      }>('/log/log_extractors/', data),
 
-  const getLogExtractorPublicationStatus = async (
-    scope: LogExtractorScopeQuery
-  ) => {
-    return await get<ExtractorPublicationStatus>(
-      '/log/log_extractors/publication_status/',
-      { params: scope }
-    );
-  };
+    updateLogExtractor: async (
+      id: number,
+      data: LogExtractorDraft
+    ) =>
+      await put<{
+        resource: LogExtractorRule;
+        publication: ExtractorPublicationStatus;
+        generation: number;
+      }>(`/log/log_extractors/${id}/`, data),
 
-  const retryLogExtractorPublication = async (
-    scope: LogExtractorScopeQuery
-  ) => {
-    return await post<{
-      generation: number;
-      publication: ExtractorPublicationStatus;
-    }>('/log/log_extractors/retry/', scope);
-  };
+    deleteLogExtractor: async (id: number) =>
+      await del<{
+        generation: number;
+        publication: ExtractorPublicationStatus;
+      }>(`/log/log_extractors/${id}/`),
 
-  return {
-    getCollectTypes,
-    getDisplayCategoryEnum,
-    getLogNodeList,
-    getCloudRegionProxyAddress,
-    batchCreateInstances,
-    getInstanceList,
-    getCollectInstanceStatus,
-    getCollectInstanceStatusPage,
-    getCloudRegionList,
-    createK8sInstance,
-    getK8sCommand,
-    getK8sCollectSetting,
-    saveK8sCollectSetting,
-    checkK8sCollectStatus,
-    getInstanceChildConfig,
-    deleteLogInstance,
-    clearRemovedCollector,
-    reassignCollectorNode,
-    updateMonitorInstance,
-    setInstancesGroup,
-    getConfigContent,
-    updateInstanceCollectConfig,
-    getLogStreams,
-    createLogStreams,
-    updateLogStreams,
-    deleteLogStream,
-    updateDefaultLogStreams,
-    getCollectTypesById,
-    getFields,
-    getFieldValues,
-    getSyslogSourceDevices,
-    getLogExtractors,
-    getGrokPatterns,
-    createLogExtractor,
-    updateLogExtractor,
-    deleteLogExtractor,
-    reorderLogExtractors,
-    previewLogExtractor,
-    getLogExtractorSamples,
-    getLogExtractorPublicationStatus,
-    retryLogExtractorPublication
+    reorderLogExtractors: async (
+      scope: LogExtractorScopeQuery,
+      ids: number[]
+    ) =>
+      await post<{
+        generation: number;
+        publication: ExtractorPublicationStatus;
+      }>('/log/log_extractors/reorder/', { ...scope, ids }),
+
+    previewLogExtractor: async (
+      data: LogExtractorScopeQuery & {
+        event: Record<string, unknown>;
+        draft: LogExtractorDraft;
+        rule_id?: number;
+      }
+    ) =>
+      await post<LogExtractorPreviewResult>(
+        '/log/log_extractors/preview/',
+        data
+      ),
+
+    getLogExtractorSamples: async (scope: LogExtractorScopeQuery) =>
+      await get<unknown>('/log/log_extractors/samples/', {
+        params: scope
+      }),
+
+    getLogExtractorPublicationStatus: async (
+      scope: LogExtractorScopeQuery
+    ) =>
+      await get<ExtractorPublicationStatus>(
+        '/log/log_extractors/publication_status/',
+        { params: scope }
+      ),
+
+    retryLogExtractorPublication: async (
+      scope: LogExtractorScopeQuery
+    ) =>
+      await post<{
+        generation: number;
+        publication: ExtractorPublicationStatus;
+      }>('/log/log_extractors/retry/', scope)
   };
 };
 
