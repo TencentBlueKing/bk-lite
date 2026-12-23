@@ -19,7 +19,9 @@ from apps.core.logger import opspilot_logger as logger
 PENDING_QUESTION_PREFIX = "opspilot:pending_question"
 K8S_ANALYSIS_STASH_PREFIX = "opspilot:k8s_analysis_detail"
 PENDING_QUESTION_TTL_SECONDS = 30 * 60
-CLEARED_TOOL_RESULT_PLACEHOLDER = "[工具结果已移出上下文；如有结果文件请读取文件，不要因此重复执行有副作用的操作]"
+CLEARED_TOOL_RESULT_PLACEHOLDER = "[工具结果已移出上下文，不要因此重复执行有副作用的操作]"
+RESULT_PREVIEW = "opspilot_result_preview"
+EXPIRED_RESULT_FILE = "opspilot_expired_result_file"
 KEEP_RECENT_TOOL_RESULTS = 4
 KIND_USER_CHOICE = "user_choice"
 KIND_LIMIT_CONTINUE = "limit_continue"
@@ -210,23 +212,27 @@ def collect_evidence_messages(messages: list[Any] | None) -> list[BaseMessage]:
             continue
         if isinstance(message, ToolMessage) or message_type == "tool":
             evidence.append(message)
-    # 较早的回执只保留调用配对、附件和大结果文件入口，避免续接时重复执行。
+    # 清理早期结果的正文，保留调用配对、业务回执和宿主生成的大结果摘要。
     result_indexes = [
         i for i, message in enumerate(evidence) if isinstance(message, ToolMessage) and message.content != CLEARED_TOOL_RESULT_PLACEHOLDER
     ]
     for i in result_indexes[:-KEEP_RECENT_TOOL_RESULTS]:
         message = evidence[i]
-        evidence[i] = message.model_copy(update={"content": _result_reference(message.content)})
+        evidence[i] = message.model_copy(update={"content": CLEARED_TOOL_RESULT_PLACEHOLDER})
     return evidence
 
 
-def _result_reference(content: str | list) -> str:
-    blocks = [{"text": content}] if isinstance(content, str) else content
-    for block in blocks or []:
-        text = block.get("text", "") if isinstance(block, dict) else ""
-        if isinstance(text, str) and text.startswith("Tool result too large,") and "/large_tool_results/" in text:
-            return text.split("\n\n", 1)[0]
-    return CLEARED_TOOL_RESULT_PLACEHOLDER
+def _expire_result_file(message: ToolMessage) -> ToolMessage:
+    metadata = dict(message.response_metadata)
+    preview = metadata.pop(RESULT_PREVIEW, None)
+    if preview is None:
+        # 已发出的旧选择卡只有文件通知，可能已被裁掉摘要。
+        prefix = "Tool result too large, the result of this tool call was saved in the filesystem at this path: /large_tool_results/"
+        if not message.text.startswith(prefix):
+            return message
+        preview = message.text.partition("\n")[2].partition("\n")[2][:512]
+    metadata[EXPIRED_RESULT_FILE] = True
+    return message.model_copy(update={"content": f"[上一轮结果文件已失效，仅保留摘要]\n{preview}", "response_metadata": metadata})
 
 
 def serialize_evidence(messages: list[Any] | None) -> list[dict[str, Any]]:
@@ -246,7 +252,7 @@ def deserialize_evidence(raw: Any) -> list[BaseMessage]:
             continue
         loaded = load(item)
         if isinstance(loaded, BaseMessage):
-            messages.append(loaded)
+            messages.append(_expire_result_file(loaded) if isinstance(loaded, ToolMessage) else loaded)
     return messages
 
 

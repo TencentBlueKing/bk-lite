@@ -103,17 +103,26 @@ def test_choice_evidence_keeps_call_pairs_receipts_and_recent_results():
     for i in range(6):
         messages.append(AIMessage(content="", tool_calls=[{"name": "lookup", "args": {"i": i}, "id": f"c{i}"}]))
         content = [{"type": "text", "text": reference + "\n\npreview"}] if i == 0 else f"result-{i}"
-        messages.append(ToolMessage(content=content, tool_call_id=f"c{i}", name="lookup", artifact={"task_id": i}))
+        metadata = {"opspilot_result_preview": "preview"} if i == 0 else {}
+        messages.append(ToolMessage(content=content, tool_call_id=f"c{i}", name="lookup", artifact={"task_id": i}, response_metadata=metadata))
 
     evidence = deserialize_evidence(serialize_evidence(collect_evidence_messages(messages)))
     assert len(evidence) == 12
     for i, (call, result) in enumerate(zip(evidence[::2], evidence[1::2])):
         assert call.tool_calls[0]["id"] == result.tool_call_id == f"c{i}"
         assert result.artifact == {"task_id": i}
-    assert evidence[1].content == reference
+    assert "失效" in evidence[1].content and "preview" in evidence[1].content and reference not in evidence[1].content
     assert "工具结果已移出上下文" in evidence[3].content
     assert [result.content for result in evidence[5::2]] == [f"result-{i}" for i in range(2, 6)]
     assert messages[5].content == "result-1"
+
+
+def test_prior_release_pending_result_notice_is_not_a_readable_file():
+    notice = "Tool result too large, the result of this tool call was saved in the filesystem at this path: /large_tool_results/c1"
+    result = ToolMessage(content=notice + "\n用 read_file 分段读取，或 grep 搜索。\n摘要", tool_call_id="c1", name="lookup")
+    (restored,) = deserialize_evidence(serialize_evidence([result]))
+    assert "失效" in restored.text and "摘要" in restored.text
+    assert "/large_tool_results/" not in restored.text
 
 
 def test_terminal_choice_messages_are_detected():

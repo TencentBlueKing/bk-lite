@@ -68,7 +68,7 @@ from apps.opspilot.services.tool_policies.tool_runtime import (
     terminal_success_denial,
     tool_invoke_timeout_seconds,
 )
-from apps.opspilot.utils.pending_question import KIND_LIMIT_CONTINUE, allows_user_questions, deserialize_evidence
+from apps.opspilot.utils.pending_question import EXPIRED_RESULT_FILE, KIND_LIMIT_CONTINUE, RESULT_PREVIEW, allows_user_questions, deserialize_evidence
 
 
 def _credential_stop_tool(server_name: str, sentence: str) -> StructuredTool:
@@ -78,6 +78,22 @@ def _credential_stop_tool(server_name: str, sentence: str) -> StructuredTool:
         return sentence
 
     return StructuredTool.from_function(_stop, name=f"{safe}_credential_stop", description=sentence)
+
+
+class ReportEvidenceReader(StructuredTool):
+    """宿主为当前授权范围绑定的只读来源。普通工具与 MCP 元数据不能授予此能力。"""
+
+    async def read(self, call, config, evidence, limit):
+        result = await self.ainvoke({**call, "type": "tool_call"}, config=config)
+        if result.name != self.name or result.tool_call_id != call["id"]:
+            return ToolMessage(name=self.name, tool_call_id=call["id"], content="补充证据与本次调用不匹配。", status="error")
+        if result.status == "error" or is_tool_result_failure(result.text) or chat_vault_stop_in(result.text):
+            return result
+        try:
+            numbered = evidence.add(self.name, result.text, max_chars=limit)
+        except ValueError:
+            return result.model_copy(update={"content": "补充证据过长，请缩小读取范围。", "status": "error"})
+        return result.model_copy(update={"content": numbered or "未取得可引用的补充证据。"})
 
 
 class BusinessTools(ApprovalToolsMixin, KnowledgeToolsMixin, RepairReportTools):
@@ -246,6 +262,8 @@ class BusinessTools(ApprovalToolsMixin, KnowledgeToolsMixin, RepairReportTools):
                 tools = [tool for tool in tools if tool.name not in interrupt_on]
             interrupt_on = None
         self.interrupt_on = interrupt_on or {}
+        self.report_readers = [tool for tool in tools if isinstance(tool, ReportEvidenceReader)]
+        tools = [tool for tool in tools if not isinstance(tool, ReportEvidenceReader)]
         registered_tools = tools
         if request_extra.get("target_choice_hint"):
             return {"messages": [AIMessage(content=request_extra["target_choice_hint"])]}
@@ -336,7 +354,7 @@ class BusinessTools(ApprovalToolsMixin, KnowledgeToolsMixin, RepairReportTools):
         report_publisher = next((tool for tool in registered_tools if tool.name == REPORT_TOOL and tool.name not in (interrupt_on or {})), None)
         can_query_job_report = "job_mgmt_query" not in (interrupt_on or {}) and any(tool.name == "job_mgmt_query" for tool in registered_tools)
 
-        async def _finish_job_report(task, *, receipt=None, publish_call=None):
+        async def _finish_job_report(task, *, receipt=None, publish_call=None, evidence=None):
             async def progress(activity):
                 await self.emit("planned_execution_activity", {"activity": activity, "task_id": task.task_id})
 
@@ -358,6 +376,7 @@ class BusinessTools(ApprovalToolsMixin, KnowledgeToolsMixin, RepairReportTools):
                 receipt=receipt,
                 allow_query=can_query_job_report,
                 progress=progress,
+                evidence=evidence,
             )
             if publish_call:
                 result = next((item for item in outputs if isinstance(item, ToolMessage)), None)
@@ -654,7 +673,7 @@ class ToolSession:
         self.system_prompt = request.system_message_prompt
         self.terminal: str | None = None
         self._report = None
-        self._report_evidence = {}
+        self._report_evidence = None
         self.analysis_prefix = ""
         self.rejected = False
         self.expects_file = False
@@ -674,7 +693,7 @@ class ToolSession:
         self._failures = set()
         pending = self.config["configurable"].get("pending_question") or {}
         self.messages = deserialize_evidence(pending.get("evidence_messages")) + [HumanMessage(content=request.user_message)]
-        self.evidence = [{"tool": item.name, "result": item.content} for item in self.messages if isinstance(item, ToolMessage)]
+        self.evidence = []
         self.runtime = SimpleNamespace(config=self.config)
 
     @property
@@ -735,6 +754,12 @@ class ToolSession:
     def target_operation(self):
         return self.business.target_operation
 
+    @property
+    def delivery_feedback(self) -> str | None:
+        if self._report is None or self.published_file or self.rejected or self.terminal is not None:
+            return None
+        return "平台尚未收到本次任务的附件发布回执。请核对原任务和已有结果，自行判断是否继续。无法交付时请说明阻碍。"
+
     def finalize_answer(self, text: str) -> str:
         if self.terminal is not None:
             return self.terminal
@@ -780,6 +805,20 @@ class ToolSession:
             await self._flush_events()
         return self.terminal
 
+    def _restore_evidence(self):
+        calls = {call["id"]: call for message in self.messages if isinstance(message, AIMessage) for call in message.tool_calls}
+        for message in self.messages:
+            if not isinstance(message, ToolMessage):
+                continue
+            item = {"tool": message.name, "result": message.content}
+            call = calls.get(message.tool_call_id)
+            if message.response_metadata.get(EXPIRED_RESULT_FILE):
+                if message.name not in self._handlers:
+                    item["result"] = "上一轮结果文件已失效，当前工具不可用。"
+                elif call and call["name"] == message.name:
+                    item["args"] = call["args"]
+            self.evidence.append(item)
+
     async def _open(self):
         from apps.opspilot.harness.workspace import Workspace
         from apps.opspilot.services.ppt_master_runtime import apply_ppt_continuation_packages
@@ -824,6 +863,7 @@ class ToolSession:
             self._handlers[tool.name] = tool
             spec["active"] = tool.name in initial or tool.name in {"request_user_choice", "knowledge_retrieve"}
             self.tools.append(spec)
+        self._restore_evidence()
         if self._handlers or self.workspace.skills:
             for spec in self.workspace.tools():
                 name = spec["name"]
@@ -888,9 +928,10 @@ class ToolSession:
             if replay.receipt:
                 evidence_key = replay.receipt.tool_call_id
                 if self._report:
-                    from apps.opspilot.metis.llm.chain.job_report_delivery import indexed_report_receipt
+                    from apps.opspilot.metis.llm.chain.job_report_delivery import ReportEvidence, indexed_report_receipt
 
-                    indexed, self._report_evidence = indexed_report_receipt(replay.receipt_payload)
+                    indexed, stdout = indexed_report_receipt(replay.receipt_payload)
+                    self._report_evidence = ReportEvidence(self._report, stdout)
                     evidence_key = f"report-{evidence_key}"
                     evidence = await asyncio.to_thread(
                         self.workspace.offload,
@@ -918,9 +959,14 @@ class ToolSession:
                             **spec,
                             "name": REPORT_TOOL,
                             "active": True,
-                            "description": f"将分析发布为可下载的 {self._report.file_type} 报告。每条发现用 evidence_id 选择支持判断的 stdout 行首编号，平台自动引用原文。",
+                            "description": f"将分析发布为可下载的 {self._report.file_type} 报告。每条发现用 evidence_id 选择本轮回执中的证据编号，平台自动引用原文。",
                         }
                     )
+                    for reader in business.report_readers:
+                        if reader.name in self._handlers or reader.name in self._file_tools or reader.name == JOB_TOOL:
+                            raise ValueError("报告证据工具名称冲突。")
+                        self._handlers[reader.name] = reader
+                        self.tools.append({**convert_to_openai_tool(reader)["function"], "active": True})
                 self.system_prompt += "\n" + replay.analysis_prompt
                 self.evidence.append({"tool": JOB_TOOL, "result": evidence})
                 self.messages.append(HumanMessage(content=replay.analysis_prompt))
@@ -980,6 +1026,11 @@ class ToolSession:
     async def _run_tool(self, current):
         name = current.tool_call["name"]
         replay = self.business.replay
+        if self._report and isinstance(current.tool, ReportEvidenceReader):
+            call_id = current.tool_call["id"]
+            if self.published_file:
+                return ToolMessage(name=name, tool_call_id=call_id, content="报告已发布，不能再添加证据。", status="error")
+            return await current.tool.read(current.tool_call, self.config, self._report_evidence, 4 * result_token_limit_for_request(self.request))
         if self._report and name == "generate_attachment_file":
             from pydantic import ValidationError
 
@@ -991,11 +1042,13 @@ class ToolSession:
             try:
                 draft = IndexedReport.model_validate(current.tool_call["args"]).resolve(self._report_evidence)
             except KeyError:
-                return ToolMessage(name=name, tool_call_id=call_id, content="evidence_id 无效，请从本次成功目标的 stdout 行首选择已有编号。", status="error")
+                return ToolMessage(name=name, tool_call_id=call_id, content="evidence_id 无效，请从本轮回执中选择已有证据编号。", status="error")
             except ValidationError:
                 return ToolMessage(name=name, tool_call_id=call_id, content="请按工具结构提供完整标题、总结、发现及证据。", status="error")
             candidate = self._report.model_copy(update={"draft": draft})
-            result = await self.business.finish_report(candidate, receipt=replay.receipt_payload, publish_call=call_id)
+            result = await self.business.finish_report(
+                candidate, receipt=replay.receipt_payload, publish_call=call_id, evidence=self._report_evidence
+            )
             if candidate.collection_verified and result.status == "error":
                 # Publication was attempted. Only a deliberate resume may retry the checkpoint.
                 self.terminal = result.text
@@ -1068,6 +1121,18 @@ class ToolSession:
             result = ToolMessage(content="工具调用失败，请检查输入与连接配置。", name=name, tool_call_id=call_id, status="error")
         return await self._record_result(name, args, call_id, result)
 
+    async def _offload_result(self, call_id: str, result: ToolMessage) -> ToolMessage:
+        from apps.opspilot.services.python_sandbox.runtime import SandboxUnavailable
+
+        try:
+            content = await asyncio.to_thread(self.workspace.offload, call_id, result.content, result_token_limit_for_request(self.request))
+        except (SandboxUnavailable, OSError, ValueError):
+            content = "工具已运行，但完整结果保存失败，请检查原任务记录，不要重新提交。"
+        saved = result.model_copy(update={"content": content})
+        if self.workspace.result_path(call_id):
+            saved.response_metadata = {**result.response_metadata, RESULT_PREVIEW: result.text[:512]}
+        return saved
+
     async def _record_result(self, name, args, call_id, result):
         from apps.opspilot.metis.llm.chain.report_renderers import TOOL_RESULT_TO_CAPABILITY
 
@@ -1105,13 +1170,7 @@ class ToolSession:
                 self.messages.append(result.model_copy(update={"content": summary}))
                 return {"content": summary, "artifact": asdict(receipt), "error": False, "stop": False}
         if name not in {"read_file", "grep"}:
-            from apps.opspilot.services.python_sandbox.runtime import SandboxUnavailable
-
-            try:
-                content = await asyncio.to_thread(self.workspace.offload, call_id, result.content, result_token_limit_for_request(self.request))
-            except (SandboxUnavailable, OSError, ValueError):
-                content = "工具已运行，但完整结果保存失败，请检查原任务记录，不要重新提交。"
-            result = result.model_copy(update={"content": content})
+            result = await self._offload_result(call_id, result)
         self.messages.append(result)
         question = finalize_tool_question(messages=self.messages, config=self.config)
         if question:

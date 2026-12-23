@@ -394,3 +394,64 @@ async def test_large_confirmed_receipt_exposes_only_its_bound_file_to_pi():
         assert "END_OF_RECEIPT" in content["content"]
         denied = await session.call("read_file", {"file_path": "/large_tool_results/other"}, "other")
         assert denied["error"] and "只允许读取当前作业回执" in denied["content"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("access", ["read", "write", "unknown", "revoked", "rejected"])
+async def test_resume_large_result_only_allows_authorized_read_on_explicit_call(access):
+    from langchain_core.tools import tool
+
+    from apps.opspilot.metis.llm.chain.entity import BasicLLMRequest
+    from apps.opspilot.services.pi_tools import ToolSession
+    from apps.opspilot.utils.pending_question import collect_evidence_messages, serialize_evidence
+
+    calls = []
+
+    @tool
+    def lookup(metric: str):
+        """Retrieve the test metric."""
+        calls.append(metric)
+        return "原始摘要" + "x" * 90000 + "不可见尾部"
+
+    if access != "unknown":
+        lookup.metadata = {"readOnlyHint": access != "write"}
+    args = {"metric": "cpu"}
+    first = ToolSession(BasicLLMRequest(user_message="查询指标"), AsyncMock())
+    first.business.tools = [lookup]
+    async with first:
+        receipt = await first.call("lookup", args, "original")
+        assert "/large_tool_results/original" in receipt["content"]
+        assert (await first.call("lookup", args, "duplicate"))["error"]
+        pending = {"evidence_messages": serialize_evidence(collect_evidence_messages(first.messages))}
+    request = BasicLLMRequest(
+        user_message="继续",
+        thread_id="resume",
+        extra_config={"pending_question": pending},
+        approval_config={"enabled": access == "rejected"},
+    )
+    resumed = ToolSession(request, AsyncMock())
+    if access != "revoked":
+        resumed.business.tools = [lookup]
+    with patch("apps.opspilot.services.pi_tools.wait_for_approval", return_value={"decision": "reject"}) as approval:
+        async with resumed:
+            assert calls == ["cpu"]
+            assert "/large_tool_results/" not in str(resumed.evidence)
+            data = resumed.evidence[0]
+            assert data["tool"] == "lookup" and "失效" in data["result"]
+            assert "不可见尾部" not in data["result"]
+            if access == "revoked":
+                assert "原始摘要" not in data["result"] and "args" not in data
+            else:
+                assert "原始摘要" in data["result"]
+            if access == "read":
+                assert data["args"] == args
+            result = await resumed.call("lookup", args, "another")
+            if access == "read":
+                assert not result["error"] and "/large_tool_results/another" in result["content"]
+                assert (await resumed.call("lookup", args, "same-again"))["error"]
+                assert calls == ["cpu", "cpu"]
+            else:
+                assert result["error"] and calls == ["cpu"]
+                if access == "rejected":
+                    approval.assert_awaited_once()
+                    assert resumed.rejected and result["stop"]

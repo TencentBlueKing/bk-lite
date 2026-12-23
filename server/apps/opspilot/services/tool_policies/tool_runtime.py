@@ -12,7 +12,7 @@ from apps.opspilot.metis.llm.common.tool_failure import POLICY_RESULT_MARKER, is
 from apps.opspilot.metis.llm.common.tool_input import tool_input_request
 from apps.opspilot.services.python_sandbox.result_backend import RESULT_READ_TOOLS
 from apps.opspilot.services.workflow_attachment_service import MINIO_CONNECTION_FAILURE_MESSAGE
-from apps.opspilot.utils.pending_question import job_confirmation_owner
+from apps.opspilot.utils.pending_question import EXPIRED_RESULT_FILE, job_confirmation_owner
 
 
 def _canonical_tool_args(args: Any) -> str:
@@ -36,8 +36,6 @@ _SERVICE_UNREACHABLE_RE = re.compile(
     re.I,
 )
 _EMPTY_LIST_KEYS = ("items", "results", "rows", "series", "list", "logs", "alerts", "instances", "result")
-# 指标目录按 keyword 筛空不是「没有数据」。可以换 keyword，由工具让用户选，而不是逐个试。
-_EMPTY_RETRY_WITH_DIFFERENT_ARGS = frozenset({"monitor_list_object_metrics"})
 _EMPTY_COUNT_KEYS = ("count", "total", "hits", "total_count", "hit_count")
 
 
@@ -143,8 +141,13 @@ def _empty_result_scope(args: dict, fields: dict) -> tuple[str, ...]:
     return tuple(scope)
 
 
+def is_read_only_query(request: Any) -> bool:
+    metadata = getattr(getattr(request, "tool", None), "metadata", None) or {}
+    return metadata.get("readOnlyHint") is True
+
+
 def repeated_or_search_denial(request: Any) -> ToolMessage | None:
-    """全局重试：空结果和服务不可达不再调用；参数错误可以改正后再试。"""
+    """服务不可达时拦截同名调用。未指定范围的只读工具由同参成功策略去重。"""
     call = getattr(request, "tool_call", None) or {}
     name = str(call.get("name") or "")
     if not name:
@@ -152,6 +155,7 @@ def repeated_or_search_denial(request: Any) -> ToolMessage | None:
     call_id = str(call.get("id") or "")
     metadata = getattr(getattr(request, "tool", None), "metadata", None) or {}
     scope_fields = metadata.get("empty_result_scope") or {}
+    check_empty = bool(scope_fields) or not is_read_only_query(request)
     current_scope = _empty_result_scope(call.get("args") or {}, scope_fields)
     prior_scopes = {}
     saw_empty = False
@@ -173,10 +177,8 @@ def repeated_or_search_denial(request: Any) -> ToolMessage | None:
                 call_id,
                 f"{POLICY_RESULT_MARKER} 工具 {name} 调用的服务不可达。不要改参数重试，把失败原因告诉用户。",
             )
-        if _is_empty_success(content) and prior_scopes.get(message.tool_call_id, current_scope) == current_scope:
+        if check_empty and _is_empty_success(content) and prior_scopes.get(message.tool_call_id, current_scope) == current_scope:
             saw_empty = True
-    if saw_empty and name in _EMPTY_RETRY_WITH_DIFFERENT_ARGS:
-        return None
     if saw_empty:
         return _retry_denial(
             name,
@@ -304,6 +306,8 @@ def repeated_successful_tool_denial(request: Any) -> ToolMessage | None:
         if str(getattr(message, "status", "") or "").lower() == "error":
             continue
         content = str(getattr(message, "content", "") or "")
+        if message.response_metadata.get(EXPIRED_RESULT_FILE) and is_read_only_query(request):
+            continue
         if POLICY_RESULT_MARKER in content or is_tool_result_failure(content):
             continue
         return _retry_denial(

@@ -32,6 +32,27 @@ from apps.opspilot.metis.llm.tools.monitor.policies import (
 
 CONSTRUCTOR_PARAMS = []
 
+for _query in (
+    monitor_list_objects,
+    monitor_list_object_instances,
+    monitor_list_object_metrics,
+    monitor_list_instance_metrics,
+    monitor_query_metric_data,
+    monitor_summarize_metric_trend,
+    monitor_get_host_resource_snapshot,
+    monitor_get_host_resource_top_by_time,
+    monitor_list_active_alerts,
+    monitor_query_alert_segments,
+    monitor_list_policy_groups,
+    monitor_get_policy_group,
+    monitor_list_standalone_policies,
+    monitor_get_standalone_policy,
+    monitor_get_instance_policy,
+    monitor_list_condition_metrics,
+):
+    _query.metadata = {"readOnlyHint": True}
+del _query
+
 __all__ = [
     "CONSTRUCTOR_PARAMS",
     "monitor_list_objects",

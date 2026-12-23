@@ -54,6 +54,21 @@ class Read(_Args):
     file_path: str
     offset: int = Field(default=0, ge=0)
     limit: int = Field(default=2000, ge=1, le=2000)
+    char_offset: int | None = Field(default=None, ge=0)
+
+    def page(self, text: str) -> str:
+        start = self.char_offset
+        if start is None:
+            lines = text.splitlines(keepends=True)
+            selected = "".join(lines[self.offset : self.offset + self.limit])
+            if len(selected) <= _MAX_CHARS:
+                return "\n".join(selected.splitlines())
+            start = sum(map(len, lines[: self.offset]))
+        if len(text) - start <= _MAX_CHARS:
+            return text[start:]
+        notice = "\n[输出已截断，char_offset={}，remaining_chars={}]"
+        end = start + _MAX_CHARS - len(notice.format(len(text), len(text)))
+        return text[start:end] + notice.format(end, len(text) - end)
 
 
 class Search(_Args):
@@ -88,7 +103,7 @@ class Execute(_Args):
 
 
 _READERS = {
-    "read_file": (Read, "按行读取本轮文件。offset 从 0 开始，limit 最多 2000。"),
+    "read_file": (Read, "按行读取本轮文件。offset 从 0 开始，limit 最多 2000。传 char_offset 时改按从 0 开始的绝对字符位置读取原文，截断后用返回的 char_offset 续读。"),
     "grep": (Search, "在本轮文件或目录内搜索字面文本，返回匹配行和行号。"),
 }
 _SKILL_TOOLS = {
@@ -254,8 +269,7 @@ class Workspace(SkillSandboxMixin):
                 return self._search(args)
             target = self._path(args.file_path, write=not isinstance(args, Read))
             if isinstance(args, Read):
-                lines = self._read(target).splitlines()
-                return "\n".join(lines[args.offset : args.offset + args.limit])
+                return args.page(self._read(target))
             if isinstance(args, Edit):
                 current = self.sandbox.read_workspace_file(str(target)).decode()
                 count = current.count(args.old_string)

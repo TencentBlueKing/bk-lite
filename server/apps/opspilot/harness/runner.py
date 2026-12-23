@@ -24,6 +24,16 @@ def _budget(request):
         return 0
 
 
+def _delivery_feedback(ctx, events, session, limit):
+    if ctx.calls != 1 or ctx.steps or events.waiting or events.reason != "stop" or not events.answer.strip():
+        return None
+    # Allow for the tool decision and Pi's reply after the tool result.
+    max_calls = ctx.request.max_model_calls
+    if (limit and ctx.used >= limit) or (max_calls > 0 and max_calls - ctx.calls < 2):
+        return None
+    return getattr(session, "delivery_feedback", None)
+
+
 async def _drive(ctx, events, session):
     request = ctx.request
     if (model_input := getattr(session, "model_input", None)) and model_input != request.user_message:
@@ -104,6 +114,9 @@ async def _drive(ctx, events, session):
                 elif frame["type"] == "agent_settled":
                     if frame.get("aborted"):
                         raise asyncio.CancelledError
+                    if feedback := _delivery_feedback(ctx, events, session, limit):
+                        await pi_process.send(proc.stdin, {"type": "prompt", "id": f"{ctx.run_id}-feedback", "message": feedback})
+                        continue
                     return
 
         rpc = asyncio.create_task(consume())

@@ -1,5 +1,6 @@
 """Pi 工作区的结果读取、隔离、权限与预算。"""
 
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -36,13 +37,55 @@ async def test_result_search_and_range_read_without_execution_tools(work):
 
 
 @pytest.mark.asyncio
-async def test_result_is_run_scoped_and_rejects_symlinks(tmp_path, work):
+@pytest.mark.parametrize(
+    "start, prefix, body",
+    [
+        ({}, "", '{"data":"' + "监控🔎" * 50000 + '","last":42}'),
+        ({"offset": 1}, "首行\r\n", "第二行\r\n" + "日志" * 50000 + "\r尾行\n"),
+        ({"char_offset": 0}, "", "首行\r\n下一行\n尾行\r" * 12000),
+    ],
+    ids=["single-json-line", "line-offset", "character-offset"],
+)
+async def test_read_file_continues_without_losing_characters(work, start, prefix, body):
+    raw = prefix + body
+    work.offload("query", raw, 1)
+    path = "/large_tool_results/query"
+    page = await work.invoke("read_file", {"file_path": path, **start})
+    recovered = ""
+    while len(body) - len(recovered) > 65536:
+        assert len(page) <= 65536
+        cursor = re.search(r"\n\[输出已截断，char_offset=(\d+)，remaining_chars=(\d+)\]$", page)
+        assert cursor and cursor.start() > 0
+        recovered += page[: cursor.start()]
+        offset, remaining = map(int, cursor.groups())
+        assert offset == len(prefix) + len(recovered)
+        assert remaining == len(raw) - offset
+        page = await work.invoke("read_file", {"file_path": path, "char_offset": offset})
+    assert recovered + page == body
+    assert work.sandbox.read_workspace_file(path).decode() == raw
+
+
+@pytest.mark.asyncio
+async def test_read_file_character_boundaries_and_existing_line_ranges(work):
+    raw = "第一行\r\n第二行\n" + "a" * 65536
+    work.offload("query", raw, 1)
+    request = {"file_path": "/large_tool_results/query"}
+    assert await work.invoke("read_file", {**request, "offset": 1, "limit": 1}) == "第二行"
+    assert await work.invoke("read_file", {**request, "char_offset": len(raw) - 65536}) == "a" * 65536
+    assert await work.invoke("read_file", {**request, "char_offset": len(raw)}) == ""
+    with pytest.raises(ValueError):
+        await work.invoke("read_file", {**request, "char_offset": -1})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("paging", [{}, {"char_offset": 1}])
+async def test_result_is_run_scoped_and_rejects_symlinks(tmp_path, work, paging):
     work.offload("query", "RESULT_SENTINEL", 1)
     path = "/large_tool_results/query"
     other = Workspace(PythonSandbox())
     try:
         with pytest.raises(ValueError):
-            await other.invoke("read_file", {"file_path": path})
+            await other.invoke("read_file", {"file_path": path, **paging})
     finally:
         await other.close()
     secret = tmp_path / "secret.txt"
@@ -52,7 +95,7 @@ async def test_result_is_run_scoped_and_rejects_symlinks(tmp_path, work):
     target.symlink_to(secret)
     for invalid in (path, str(secret), "/large_tool_results/../../secret.txt"):
         with pytest.raises(ValueError):
-            await work.invoke("read_file", {"file_path": invalid})
+            await work.invoke("read_file", {"file_path": invalid, **paging})
     assert "PRIVATE_SENTINEL" not in await work.invoke("grep", {"pattern": "PRIVATE_SENTINEL"})
     await work.close()
     with pytest.raises(SandboxUnavailable):
@@ -131,13 +174,14 @@ async def test_loaded_skills_see_only_authorized_package_and_workspace(mocker):
 
 @pytest.mark.asyncio
 async def test_attachment_manifest_omits_download_credentials(mocker):
-    from apps.opspilot.services.python_sandbox.attachments import ATTACHMENT_GRANT_KEY
+    from apps.opspilot.services.python_sandbox.attachments import ATTACHMENT_GRANT_KEY, issue_attachment_grant
 
     mocker.patch(
         "apps.opspilot.services.python_sandbox.attachments.resolve_attachment_grant",
         return_value=[{"id": "upload-1", "name": "table.csv", "url": "https://example.invalid/secret"}],
     )
-    request = SimpleNamespace(extra_config={ATTACHMENT_GRANT_KEY: "grant"}, tools_servers=[], user_message="", thread_id="")
+    grant = issue_attachment_grant(owner_key="test-user", team_id="test-team")
+    request = SimpleNamespace(extra_config={ATTACHMENT_GRANT_KEY: grant}, tools_servers=[], user_message="", thread_id="")
     work = await Workspace.for_request(request, {"configurable": {}})
     try:
         manifest = await work.invoke("read_file", {"file_path": "/attachments/index.json"})

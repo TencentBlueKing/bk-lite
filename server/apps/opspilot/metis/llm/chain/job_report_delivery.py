@@ -14,6 +14,7 @@ from asgiref.sync import sync_to_async
 from django.core.cache import cache
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, SystemMessage, ToolMessage
 from pydantic import BaseModel, Field, ValidationError
+from pydantic.json_schema import SkipJsonSchema
 
 from apps.opspilot.metis.llm.chain.token_utils import count_llm_request_tokens
 from apps.opspilot.metis.llm.common.llm_error_diagnostics import LLM_ERROR_TIMEOUT, classify_llm_error
@@ -41,6 +42,7 @@ class JobReportFindingFields(BaseModel):
 
 class JobReportFinding(JobReportFindingFields):
     evidence: str = Field(min_length=1, max_length=_EVIDENCE_LENGTH, description="逐字引用单个目标成功采集的 stdout，保留值与单位")
+    evidence_source: SkipJsonSchema[str] = Field(default="", exclude_if=lambda value: not value)
 
 
 class JobReportFields(BaseModel):
@@ -54,14 +56,14 @@ class JobReportDraft(JobReportFields):
 
 
 class IndexedFinding(JobReportFindingFields):
-    evidence_id: int = Field(ge=1, strict=True, description="支持本条判断的成功目标 stdout 行首编号")
+    evidence_id: int = Field(ge=1, strict=True, description="支持本条判断的作业输出或已读取补充证据的行首编号")
 
 
 class IndexedReport(JobReportFields):
     findings: list[IndexedFinding] = Field(min_length=1, max_length=16)
 
-    def resolve(self, evidence: dict[int, str]) -> JobReportDraft:
-        findings = [JobReportFinding(evidence=evidence[item.evidence_id], **item.model_dump(exclude={"evidence_id"})) for item in self.findings]
+    def resolve(self, evidence: "ReportEvidence") -> JobReportDraft:
+        findings = [evidence.resolve(item) for item in self.findings]
         return JobReportDraft(findings=findings, **self.model_dump(exclude={"findings"}))
 
 
@@ -83,6 +85,45 @@ class JobReportTask(BaseModel):
     collection_verified: bool = False
     draft: JobReportDraft | None = None
     analysis_draft: JobReportDraft | None = None
+
+
+class ReportEvidence:
+    """本轮宿主提供给 Pi 的编号索引。仅选中的引文和来源随已核验草稿保存。"""
+
+    def __init__(self, report: JobReportTask, stdout: dict[int, str]):
+        self._binding = (report.execution_id, report.task_id)
+        self._stdout = stdout
+        self._supplements: dict[int, tuple[str, str]] = {}
+
+    def add(self, source: str, text: str, *, max_chars: int | None = None) -> str:
+        if not source.strip():
+            raise ValueError("补充证据缺少来源")
+        if max_chars is not None and len(text) > max_chars:
+            raise ValueError("补充证据超出单次读取限制")
+        pending = {}
+        size = 0
+        for line in text.splitlines():
+            for start in range(0, len(line), _EVIDENCE_LENGTH):
+                quote = line[start : start + _EVIDENCE_LENGTH]
+                if not quote.strip():
+                    continue
+                index = len(self._stdout) + len(self._supplements) + len(pending) + 1
+                size += len(str(index)) + 2 + len(quote) + bool(pending)
+                if max_chars is not None and size > max_chars:
+                    raise ValueError("补充证据超出单次读取限制")
+                pending[index] = (source, quote)
+        self._supplements.update(pending)
+        return "\n".join(f"{index}: {quote}" for index, (_, quote) in pending.items())
+
+    def resolve(self, item: IndexedFinding) -> JobReportFinding:
+        if item.evidence_id in self._stdout:
+            source, quote = "", self._stdout[item.evidence_id]
+        else:
+            source, quote = self._supplements[item.evidence_id]
+        return JobReportFinding(evidence=quote, evidence_source=source, **item.model_dump(exclude={"evidence_id"}))
+
+    def supports(self, report: JobReportTask, finding: JobReportFinding) -> bool:
+        return self._binding == (report.execution_id, report.task_id) and (finding.evidence_source, finding.evidence) in self._supplements.values()
 
 
 _submitting_report: ContextVar[tuple[str, str] | None] = ContextVar("opspilot_submitting_report", default=None)
@@ -234,7 +275,9 @@ async def _collect_report_stream(model, messages: list, config: dict) -> tuple[s
     return "".join(parts).strip(), ""
 
 
-def _has_report_evidence(finding: JobReportFinding, sources: list[str]) -> bool:
+def _has_report_evidence(finding: JobReportFinding, sources: list[str], *, report=None, evidence=None) -> bool:
+    if finding.evidence_source:
+        return evidence is not None and evidence.supports(report, finding)
     quoted = _lines(finding.evidence)
     return bool(quoted and any(quoted in source for source in sources))
 
@@ -367,7 +410,8 @@ def _report_markdown(report: JobReportTask) -> str:
     parts.extend(["## 结论", draft.summary, "## 配置分析与建议"])
     for item in draft.findings:
         evidence = _lines(item.evidence).replace("`", "'")
-        parts.extend((f"### {_lines(item.area)}", f"实测证据：`{evidence}`", f"判断：{item.assessment}", f"建议：{item.recommendation}"))
+        label = f"补充证据（{item.evidence_source}）" if item.evidence_source else "实测证据"
+        parts.extend((f"### {_lines(item.area)}", f"{label}：`{evidence}`", f"判断：{item.assessment}", f"建议：{item.recommendation}"))
     if draft.limitations:
         parts.extend(["## 尚需核实", *(f"- {_lines(item)}" for item in draft.limitations if item.strip())])
     return "\n\n".join(parts)
@@ -408,7 +452,7 @@ def _delivered_report_answer(job: str, report: JobReportTask) -> str:
     return "\n\n".join(parts)
 
 
-async def deliver_job_report(*, scope, report, config, model, publisher, receipt, allow_query, progress) -> tuple[list, str, str]:
+async def deliver_job_report(*, scope, report, config, model, publisher, receipt, allow_query, progress, evidence=None) -> tuple[list, str, str]:
     """Return attachment messages, the user conclusion and an optional plan failure reason."""
     job = f"作业 #{report.task_id}"
     if publisher is None:
@@ -455,7 +499,7 @@ async def deliver_job_report(*, scope, report, config, model, publisher, receipt
             draft, reason = await _draft_report(model, config, report, report_receipt, sources, checkpoint=save_checkpoint)
             if draft is None:
                 return [], f"{job}已返回，报告分析尚未完成。{reason}。回复「继续」可沿用这份回执。", reason
-        elif not all(_has_report_evidence(finding, sources) for finding in draft.findings):
+        elif not all(_has_report_evidence(finding, sources, report=report, evidence=evidence) for finding in draft.findings):
             return _no_report_data(job, report.task_id, status, "已保存草稿的引用缺少对应的采集输出")
 
         current = await restore_job_report(scope)
