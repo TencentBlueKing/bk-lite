@@ -16,6 +16,7 @@ from apps.apm.services.access import visible_organization_ids
 from apps.apm.services.contracts import SpanDetail, TraceDetail, TraceSearchQuery, TraceSummary
 from apps.apm.services.trace_access import TraceAccessResolver, collect_visible_page
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.utils.drf_response import drf_coded_detail
 from apps.core.utils.projection import pick_attrs
 
 _TRACE_ID_RE = re.compile(r"^[0-9a-fA-F]{16}(?:[0-9a-fA-F]{16})?$")
@@ -57,10 +58,7 @@ class ApmTraceViewSet(viewsets.ViewSet):
             return Response({"items": [], "next_cursor": None})
         serializer = TraceSearchSerializer(data=request.query_params, context={"request": request})
         if not serializer.is_valid():
-            return Response(
-                {"code": "invalid_query", "detail": serializer.errors},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_coded_detail("invalid_query", serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         data = serializer.validated_data
         query = TraceSearchQuery(
             started_at=data["started_at"],
@@ -91,10 +89,7 @@ class ApmTraceViewSet(viewsets.ViewSet):
                 encode_cursor=lambda item: _encode_cursor(item.started_at, item.trace_id),
             )
         except ValueError as exc:
-            return Response(
-                {"code": "invalid_query", "detail": str(exc)},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_coded_detail("invalid_query", str(exc), status=status.HTTP_400_BAD_REQUEST)
         except TelemetryStoreUnavailable as exc:
             return Response(telemetry_error_payload(exc), status=status.HTTP_503_SERVICE_UNAVAILABLE)
         return Response({"items": [_summary_data(item) for item in visible], "next_cursor": next_cursor})

@@ -11,6 +11,7 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.utils.drf_response import drf_detail
 from apps.core.utils.viewset_utils import AuthViewSet, build_json_membership_query
 from apps.patch_mgmt.constants import GovernanceTaskStatus, OSType, PackageStatus
 from apps.patch_mgmt.exceptions import PatchBusinessError
@@ -147,8 +148,8 @@ class PatchViewSet(GlobalSharedResourceMixin, AuthViewSet):
             id__in=patch_ids,
             baseline_requirements__isnull=False,
         ).exists():
-            return Response(
-                {"detail": patch_message(request, "error.patch_referenced", "Remove this patch from all baselines before deleting it")},
+            return drf_detail(
+                patch_message(request, "error.patch_referenced", "Remove this patch from all baselines before deleting it"),
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -158,14 +159,12 @@ class PatchViewSet(GlobalSharedResourceMixin, AuthViewSet):
             external_references |= build_json_membership_query(candidate_references, "dependency_ids", [patch_id])
             external_references |= build_json_membership_query(candidate_references, "replacement_ids", [patch_id])
         if candidate_references.filter(external_references).exists():
-            return Response(
-                {
-                    "detail": patch_message(
-                        request,
-                        "error.patch_dependency_referenced",
-                        "This patch is referenced by another patch dependency or replacement relationship",
-                    )
-                },
+            return drf_detail(
+                patch_message(
+                    request,
+                    "error.patch_dependency_referenced",
+                    "This patch is referenced by another patch dependency or replacement relationship",
+                ),
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -177,8 +176,8 @@ class PatchViewSet(GlobalSharedResourceMixin, AuthViewSet):
             active_reference |= Q(patch_list__contains=[patch_id])
             active_reference |= Q(risk_snapshot__contains=[{"patch_id": patch_id}])
         if active_tasks.filter(active_reference).exists():
-            return Response(
-                {"detail": patch_message(request, "error.patch_in_active_task", "This patch is in an active task and cannot be deleted")},
+            return drf_detail(
+                patch_message(request, "error.patch_in_active_task", "This patch is in an active task and cannot be deleted"),
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -194,8 +193,8 @@ class PatchViewSet(GlobalSharedResourceMixin, AuthViewSet):
             try:
                 detail.package_file.delete(save=False)
             except Exception:
-                return Response(
-                    {"detail": patch_message(request, "error.patch_file_delete_failed", "Failed to delete the patch file; try again later")},
+                return drf_detail(
+                    patch_message(request, "error.patch_file_delete_failed", "Failed to delete the patch file; try again later"),
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
@@ -217,15 +216,13 @@ class PatchViewSet(GlobalSharedResourceMixin, AuthViewSet):
         patches_by_id = self.get_queryset().in_bulk(ids)
         missing_ids = [patch_id for patch_id in ids if patch_id not in patches_by_id]
         if missing_ids:
-            return Response(
-                {
-                    "detail": patch_message(
-                        request,
-                        "error.patch_not_found",
-                        "Some selected patches do not exist: {ids}",
-                        ids=", ".join(str(value) for value in missing_ids),
-                    )
-                },
+            return drf_detail(
+                patch_message(
+                    request,
+                    "error.patch_not_found",
+                    "Some selected patches do not exist: {ids}",
+                    ids=", ".join(str(value) for value in missing_ids),
+                ),
                 status=status.HTTP_400_BAD_REQUEST,
             )
         return self._delete_patches(request, [patches_by_id[patch_id] for patch_id in ids])
@@ -244,9 +241,7 @@ class PatchViewSet(GlobalSharedResourceMixin, AuthViewSet):
         patch = self.get_object()
         uploaded_file = request.FILES.get("file")
         if uploaded_file is None:
-            return Response(
-                {"detail": patch_message(request, "error.patch_package_required", "Select a patch package")}, status=status.HTTP_400_BAD_REQUEST
-            )
+            return drf_detail(patch_message(request, "error.patch_package_required", "Select a patch package"), status=status.HTTP_400_BAD_REQUEST)
         try:
             save(
                 patch,
@@ -254,9 +249,6 @@ class PatchViewSet(GlobalSharedResourceMixin, AuthViewSet):
                 declared_dotnet_version=str(request.data.get("dotnet_version") or ""),
             )
         except WindowsPackageError as exc:
-            return Response(
-                {"detail": patch_message(request, f"error.{exc.code}", exc.default, **exc.params)},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_detail(patch_message(request, f"error.{exc.code}", exc.default, **exc.params), status=status.HTTP_400_BAD_REQUEST)
         patch.refresh_from_db()
         return Response(PatchDetailSerializer(patch, context={"request": request}).data)

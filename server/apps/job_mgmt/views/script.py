@@ -7,6 +7,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.utils.drf_response import drf_detail, drf_error
 from apps.core.utils.viewset_utils import AuthViewSet
 from apps.job_mgmt.filters.script import ScriptFilter
 from apps.job_mgmt.models import Script, ScriptRevision
@@ -130,15 +131,13 @@ class ScriptViewSet(OrganizationBatchMixin, AuthViewSet):
         check_result = DangerousChecker.check_command(script_content, team)
         if not check_result.can_execute:
             forbidden_rules = [r["rule_name"] for r in check_result.forbidden]
-            return Response(
-                {
-                    "error": job_message(
-                        request,
-                        "error.dangerous_command_create_forbidden",
-                        "Script contains high-risk commands and cannot be created: {rules}",
-                        rules=", ".join(forbidden_rules),
-                    )
-                },
+            return drf_error(
+                job_message(
+                    request,
+                    "error.dangerous_command_create_forbidden",
+                    "Script contains high-risk commands and cannot be created: {rules}",
+                    rules=", ".join(forbidden_rules),
+                ),
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -175,15 +174,13 @@ class ScriptViewSet(OrganizationBatchMixin, AuthViewSet):
         check_result = DangerousChecker.check_command(script_content, team)
         if not check_result.can_execute:
             forbidden_rules = [r["rule_name"] for r in check_result.forbidden]
-            return Response(
-                {
-                    "error": job_message(
-                        request,
-                        "error.dangerous_command_update_forbidden",
-                        "Script contains high-risk commands and cannot be updated: {rules}",
-                        rules=", ".join(forbidden_rules),
-                    )
-                },
+            return drf_error(
+                job_message(
+                    request,
+                    "error.dangerous_command_update_forbidden",
+                    "Script contains high-risk commands and cannot be updated: {rules}",
+                    rules=", ".join(forbidden_rules),
+                ),
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -226,15 +223,13 @@ class ScriptViewSet(OrganizationBatchMixin, AuthViewSet):
         scripts_by_id = {script.id: script for script in queryset}
         missing = sorted(set(ids) - scripts_by_id.keys())
         if missing:
-            return Response(
-                {
-                    "error": job_message(
-                        request,
-                        "error.scripts_export_missing",
-                        "Some scripts do not exist or cannot be exported: {ids}",
-                        ids=", ".join(str(i) for i in missing),
-                    )
-                },
+            return drf_error(
+                job_message(
+                    request,
+                    "error.scripts_export_missing",
+                    "Some scripts do not exist or cannot be exported: {ids}",
+                    ids=", ".join(str(i) for i in missing),
+                ),
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -263,7 +258,7 @@ class ScriptViewSet(OrganizationBatchMixin, AuthViewSet):
         try:
             drafts = ScriptPackService.parse_import_zip(upload)
         except ValueError as exc:
-            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_error(str(exc), status=status.HTTP_400_BAD_REQUEST)
 
         username = getattr(request.user, "username", "") or ""
         result = ScriptPackService.import_scripts(drafts, team, username=username)
@@ -317,15 +312,13 @@ class ScriptViewSet(OrganizationBatchMixin, AuthViewSet):
         check_result = DangerousChecker.check_command(revision.content, instance.team)
         if not check_result.can_execute:
             forbidden_rules = [item["rule_name"] for item in check_result.forbidden]
-            return Response(
-                {
-                    "error": job_message(
-                        request,
-                        "error.revision_restore_forbidden",
-                        "Script contains high-risk commands and cannot be restored: {rules}",
-                        rules=", ".join(forbidden_rules),
-                    )
-                },
+            return drf_error(
+                job_message(
+                    request,
+                    "error.revision_restore_forbidden",
+                    "Script contains high-risk commands and cannot be restored: {rules}",
+                    rules=", ".join(forbidden_rules),
+                ),
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -338,9 +331,8 @@ class ScriptViewSet(OrganizationBatchMixin, AuthViewSet):
         try:
             instance = TemplateRevisionService.restore_script(instance, revision, operator)
         except RevisionAlreadyCurrent:
-            return Response(
-                {"error": job_message(request, "error.revision_already_current", "This revision is already current")},
-                status=status.HTTP_400_BAD_REQUEST,
+            return drf_error(
+                job_message(request, "error.revision_already_current", "This revision is already current"), status=status.HTTP_400_BAD_REQUEST
             )
         log_operation(request, "update", "job", f"恢复脚本版本: {instance.name} -> {revision.label}")
         return Response(ScriptSerializer(instance).data)
@@ -376,14 +368,8 @@ def _revision_page(request):
 
 
 def _invalid_revision_page(request):
-    return Response(
-        {"detail": job_message(request, "error.revision_page_invalid", "Invalid pagination parameters")},
-        status=status.HTTP_400_BAD_REQUEST,
-    )
+    return drf_detail(job_message(request, "error.revision_page_invalid", "Invalid pagination parameters"), status=status.HTTP_400_BAD_REQUEST)
 
 
 def _revision_not_found(request):
-    return Response(
-        {"detail": job_message(request, "error.revision_not_found", "Revision not found")},
-        status=status.HTTP_404_NOT_FOUND,
-    )
+    return drf_detail(job_message(request, "error.revision_not_found", "Revision not found"), status=status.HTTP_404_NOT_FOUND)

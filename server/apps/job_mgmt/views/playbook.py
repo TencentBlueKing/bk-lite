@@ -12,6 +12,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.utils.drf_response import drf_detail, drf_error
 from apps.core.utils.viewset_utils import AuthViewSet
 from apps.job_mgmt.filters.playbook import PlaybookFilter
 from apps.job_mgmt.models import Playbook, PlaybookRevision
@@ -230,10 +231,7 @@ class PlaybookViewSet(OrganizationBatchMixin, AuthViewSet):
         instance = self.get_object()
 
         if not instance.file:
-            return Response(
-                {"detail": job_message(request, "error.file_not_found", "File not found")},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+            return drf_detail(job_message(request, "error.file_not_found", "File not found"), status=status.HTTP_404_NOT_FOUND)
 
         file_handle = instance.file.open("rb")
         response = FileResponse(file_handle, as_attachment=True, filename=instance.file_name)
@@ -297,9 +295,8 @@ class PlaybookViewSet(OrganizationBatchMixin, AuthViewSet):
         try:
             page, page_size = parse_page(request.query_params.get("page", 1), request.query_params.get("page_size", DEFAULT_PAGE_SIZE))
         except ValueError:
-            return Response(
-                {"detail": job_message(request, "error.revision_page_invalid", "Invalid pagination parameters")},
-                status=status.HTTP_400_BAD_REQUEST,
+            return drf_detail(
+                job_message(request, "error.revision_page_invalid", "Invalid pagination parameters"), status=status.HTTP_400_BAD_REQUEST
             )
         return Response(TemplateRevisionService.list_playbook_revisions(instance, page, page_size))
 
@@ -313,10 +310,7 @@ class PlaybookViewSet(OrganizationBatchMixin, AuthViewSet):
         try:
             payload = TemplateRevisionService.compare_playbook(instance, int(revision_id))
         except RevisionNotFound:
-            return Response(
-                {"detail": job_message(request, "error.revision_not_found", "Revision not found")},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+            return drf_detail(job_message(request, "error.revision_not_found", "Revision not found"), status=status.HTTP_404_NOT_FOUND)
         return Response(payload)
 
     @action(detail=True, methods=["post"], url_path=r"revisions/(?P<revision_id>[0-9]+)/restore")
@@ -329,17 +323,13 @@ class PlaybookViewSet(OrganizationBatchMixin, AuthViewSet):
             return denied
         revision = PlaybookRevision.objects.filter(playbook=instance, pk=revision_id).first()
         if revision is None:
-            return Response(
-                {"detail": job_message(request, "error.revision_not_found", "Revision not found")},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+            return drf_detail(job_message(request, "error.revision_not_found", "Revision not found"), status=status.HTTP_404_NOT_FOUND)
         operator = getattr(request.user, "username", "") or ""
         try:
             instance = TemplateRevisionService.restore_playbook(instance, revision, operator)
         except RevisionAlreadyCurrent:
-            return Response(
-                {"error": job_message(request, "error.revision_already_current", "This revision is already current")},
-                status=status.HTTP_400_BAD_REQUEST,
+            return drf_error(
+                job_message(request, "error.revision_already_current", "This revision is already current"), status=status.HTTP_400_BAD_REQUEST
             )
         log_operation(request, "update", "job", f"恢复作业版本: {instance.name} -> {revision.label}")
         return Response(PlaybookDetailSerializer(instance, context={"request": request}).data)
@@ -372,10 +362,7 @@ class PlaybookViewSet(OrganizationBatchMixin, AuthViewSet):
         # 获取 file_path 参数
         file_path = request.query_params.get("file_path")
         if not file_path:
-            return Response(
-                {"detail": job_message(request, "error.file_path_required", "file_path is required")},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_detail(job_message(request, "error.file_path_required", "file_path is required"), status=status.HTTP_400_BAD_REQUEST)
 
         label = (request.query_params.get("revision") or "").strip()
         not_after, invalid = _revision_as_of(request.query_params.get("as_of"))
@@ -387,10 +374,7 @@ class PlaybookViewSet(OrganizationBatchMixin, AuthViewSet):
             archive = resolve_playbook_archive(instance, label, not_after=not_after)
         archive_file = archive.file if archive is not None else None
         if not archive_file:
-            return Response(
-                {"detail": job_message(request, "error.playbook_file_not_found", "Playbook file not found")},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+            return drf_detail(job_message(request, "error.playbook_file_not_found", "Playbook file not found"), status=status.HTTP_404_NOT_FOUND)
 
         try:
             result = extract_file_from_archive(archive_file, file_path)
@@ -405,9 +389,9 @@ class PlaybookViewSet(OrganizationBatchMixin, AuthViewSet):
                     status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
                 )
             elif "不存在" in error_msg:
-                return Response({"detail": error_msg}, status=status.HTTP_404_NOT_FOUND)
+                return drf_detail(error_msg, status=status.HTTP_404_NOT_FOUND)
             else:
-                return Response({"detail": error_msg}, status=status.HTTP_400_BAD_REQUEST)
+                return drf_detail(error_msg, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             return exception_to_response(
                 e,

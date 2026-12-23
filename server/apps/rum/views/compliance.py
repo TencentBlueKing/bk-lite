@@ -5,6 +5,7 @@ from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.operation_log import OperationAction
+from apps.core.utils.drf_response import drf_coded_message
 from apps.rum.operation_log import log_rum
 from apps.rum.services.compliance import ComplianceService
 from apps.rum.services.control import ControlError
@@ -22,7 +23,7 @@ class RumComplianceViewSet(viewsets.ViewSet):
         try:
             return Response(_service().list_jobs(request.query_params, actor=actor_from_request(request)))
         except ValidationError as exc:
-            return Response({"code": "invalid_argument", "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_coded_message("invalid_argument", str(exc), status=status.HTTP_400_BAD_REQUEST)
         except ControlError as exc:
             return control_error_response(exc)
 
@@ -43,6 +44,6 @@ class RumComplianceViewSet(viewsets.ViewSet):
             )
             return with_revision(Response(data), revision)
         except ValidationError as exc:
-            return Response({"code": "invalid_argument", "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_coded_message("invalid_argument", str(exc), status=status.HTTP_400_BAD_REQUEST)
         except ControlError as exc:
             return control_error_response(exc)

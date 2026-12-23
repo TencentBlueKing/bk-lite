@@ -7,6 +7,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
+from apps.core.utils.drf_response import drf_detail
 from apps.core.utils.open_base import login_exempt
 from apps.operation_analysis.services.display_service import activate_display, set_display_cookie
 from apps.operation_analysis.services.share_audit import log_share_access
@@ -72,7 +73,7 @@ class ScreenDisplayAccessViewSet(viewsets.ViewSet):
             session = activate_display(token=token.strip())
         except ShareRateLimited:
             log_share_access(request, action="display_activate", result="reject", reason="rate_limited")
-            return Response({"detail": oa_message("messages.rate_limited", "请求过于频繁")}, status=status.HTTP_429_TOO_MANY_REQUESTS)
+            return drf_detail(oa_message("messages.rate_limited", "请求过于频繁"), status=status.HTTP_429_TOO_MANY_REQUESTS)
         except ShareLinkInvalid as exc:
             reason = exc.args[0] if exc.args else "invalid"
             log_share_access(request, action="display_activate", result="reject", reason=reason if reason in {"paused", "expired"} else "invalid")

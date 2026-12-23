@@ -9,6 +9,7 @@ from rest_framework import status
 from rest_framework.response import Response
 
 from apps.core.logger import mlops_logger as logger
+from apps.core.utils.drf_response import drf_error
 from apps.mlops.services import get_image_by_prefix, get_mlflow_tracking_uri
 from apps.mlops.utils.i18n import mlops_exception_message, mlops_message
 from apps.mlops.utils.webhook_client import WebhookClient, WebhookError
@@ -37,10 +38,7 @@ def _recover_expired_update(instance, container_id, expired_token):
     try:
         observed_runtime = WebhookClient.get_status([container_id])
     except Exception:
-        return Response(
-            {"error": "expired serving update could not be reconciled"},
-            status=status.HTTP_409_CONFLICT,
-        )
+        return drf_error("expired serving update could not be reconciled", status=status.HTTP_409_CONFLICT)
     runtime_state = next(
         (item for item in observed_runtime if item.get("id") == container_id),
         {},
@@ -49,10 +47,7 @@ def _recover_expired_update(instance, container_id, expired_token):
         current = type(instance).objects.select_for_update().get(pk=instance.pk)
         current_info = dict(current.container_info or {})
         if current_info.get("_image_update_token") != expired_token:
-            return Response(
-                {"error": "serving update ownership changed during recovery"},
-                status=status.HTTP_409_CONFLICT,
-            )
+            return drf_error("serving update ownership changed during recovery", status=status.HTTP_409_CONFLICT)
         current_info.pop("_image_update_token", None)
         current_info.pop("_image_update_started_at", None)
         current_info.update(runtime_state)
@@ -246,10 +241,7 @@ class BaseImageServingViewSet(BaseServingViewSet):
             transition_info = dict(current.container_info or {})
             expired_token = transition_info.get("_image_update_token")
             if expired_token and _transition_is_active(transition_info):
-                return Response(
-                    {"error": "serving update is already in progress"},
-                    status=status.HTTP_409_CONFLICT,
-                )
+                return drf_error("serving update is already in progress", status=status.HTTP_409_CONFLICT)
 
         if expired_token:
             conflict = _recover_expired_update(instance, container_id, expired_token)
@@ -262,10 +254,7 @@ class BaseImageServingViewSet(BaseServingViewSet):
             current = type(instance).objects.select_for_update().select_related("train_job").get(pk=instance.pk)
             current_container_info = dict(current.container_info or {})
             if _transition_is_active(current_container_info):
-                return Response(
-                    {"error": "serving update is already in progress"},
-                    status=status.HTTP_409_CONFLICT,
-                )
+                return drf_error("serving update is already in progress", status=status.HTTP_409_CONFLICT)
             current_container_info.pop("_image_update_token", None)
             current_container_info.pop("_image_update_started_at", None)
             old_container_info = current_container_info
@@ -303,19 +292,13 @@ class BaseImageServingViewSet(BaseServingViewSet):
         except Exception as e:
             _release_claim(instance, transition_token, old_container_info)
             self._log_failure("update_preflight", e, instance.id)
-            return Response(
-                {"error": mlops_exception_message(request, e)},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_error(mlops_exception_message(request, e), status=status.HTTP_400_BAD_REQUEST)
 
         try:
             with transaction.atomic():
                 current = type(instance).objects.select_for_update().get(pk=instance.pk)
                 if (current.container_info or {}).get("_image_update_token") != transition_token:
-                    return Response(
-                        {"error": "serving update ownership was lost"},
-                        status=status.HTTP_409_CONFLICT,
-                    )
+                    return drf_error("serving update ownership was lost", status=status.HTTP_409_CONFLICT)
                 response = super().update(request, *args, **kwargs)
                 instance.refresh_from_db()
         except Exception:
@@ -404,16 +387,13 @@ class BaseImageServingViewSet(BaseServingViewSet):
             mlflow_tracking_uri = get_mlflow_tracking_uri()
             if not mlflow_tracking_uri:
                 self._log_failure("tracking_uri", None, serving.id)
-                return Response(
-                    {"error": mlops_message(request, "error.system_configuration_error")},
-                    status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                )
+                return drf_error(mlops_message(request, "error.system_configuration_error"), status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
             # 解析 model_uri
             try:
                 model_uri = self._resolve_model_uri(serving)
             except ValueError as e:
-                return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_400_BAD_REQUEST)
+                return drf_error(mlops_exception_message(request, e), status=status.HTTP_400_BAD_REQUEST)
 
             # 构建 serving ID
             serving_id = self._container_id(serving.id)
@@ -438,26 +418,20 @@ class BaseImageServingViewSet(BaseServingViewSet):
 
                 # 处理端口冲突
                 if "端口已被占用" in error_msg or "port is already allocated" in error_msg:
-                    return Response(
-                        {"error": mlops_message(request, "error.serving_port_in_use", port=serving.port)},
-                        status=status.HTTP_409_CONFLICT,
-                    )
+                    return drf_error(mlops_message(request, "error.serving_port_in_use", port=serving.port), status=status.HTTP_409_CONFLICT)
 
                 # 处理模型不存在
                 if "Model" in error_msg and "not found" in error_msg:
-                    return Response(
-                        {"error": mlops_message(request, "error.serving_model_not_found", model_uri=model_uri)},
-                        status=status.HTTP_404_NOT_FOUND,
-                    )
+                    return drf_error(mlops_message(request, "error.serving_model_not_found", model_uri=model_uri), status=status.HTTP_404_NOT_FOUND)
 
                 raise
 
         except WebhookError as e:
             self._log_failure("start", e, kwargs.get("pk"))
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            return drf_error(mlops_exception_message(request, e), status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         except Exception as e:
             self._log_failure("start", e, kwargs.get("pk"))
-            return Response(
-                {"error": mlops_message(request, "error.serving_start_failed", detail=mlops_exception_message(request, e))},
+            return drf_error(
+                mlops_message(request, "error.serving_start_failed", detail=mlops_exception_message(request, e)),
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )

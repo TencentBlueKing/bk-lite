@@ -26,6 +26,7 @@ from apps.core.utils.projection import pick_attrs
 from apps.core.utils.ssrf_validator import SSRFError, SSRFValidator
 from apps.core.utils.team_utils import get_current_team
 from apps.core.utils.viewset_utils import AuthViewSet, LanguageViewSet, team_access_denied_message, user_group_id_set
+from apps.core.utils.web_utils import json_failure, json_success
 from apps.opspilot.metis.llm.common.llm_client_factory import DEFAULT_CHAT_TEMPERATURE
 from apps.opspilot.metis.llm.tools.elasticsearch.connection import normalize_es_instance, test_es_instance
 from apps.opspilot.metis.llm.tools.jenkins.connection import normalize_jenkins_instance, test_jenkins_instance
@@ -207,7 +208,7 @@ class LLMViewSet(PinMixin, AuthViewSet):
             )
             if self.loader:
                 message = message.format(validate_msg=validate_msg)
-            return JsonResponse({"result": False, "message": message})
+            return json_failure(message)
         params.setdefault("enable_conversation_history", True)
         supplied_prompt = params.get("skill_prompt")
         if not isinstance(supplied_prompt, str) or not supplied_prompt.strip():
@@ -226,13 +227,13 @@ class LLMViewSet(PinMixin, AuthViewSet):
                 validated = validate_package_params(params.get("skill_package_params"))
                 params["skill_package_params"] = merge_package_params(validated, {})
             except ValueError as exc:
-                return JsonResponse({"result": False, "message": str(exc)})
+                return json_failure(str(exc))
         if "tools" in params:
             params["tools"] = ToolsLoader.omit_catalog_hidden_skill_tools(params.get("tools"))
             try:
                 params["tools"] = seal_skill_tools(params.get("tools"), [], VaultActor.from_request(request))
             except VaultSaveRejected as exc:
-                return JsonResponse({"result": False, "message": str(exc)})
+                return json_failure(str(exc))
         serializer = self.get_serializer(data=params)
         serializer.is_valid(raise_exception=True)
         self.perform_create(serializer)
@@ -272,7 +273,7 @@ class LLMViewSet(PinMixin, AuthViewSet):
             validated = validate_package_params(params.get("skill_package_params"))
             params["skill_package_params"] = merge_package_params(validated, instance.skill_package_params or {})
         except ValueError as exc:
-            return JsonResponse({"result": False, "message": str(exc)})
+            return json_failure(str(exc))
         param_names = []
         for items in (params.get("skill_package_params") or {}).values():
             for item in items or []:
@@ -292,7 +293,7 @@ class LLMViewSet(PinMixin, AuthViewSet):
             run_model_call_limit = 0
         if not 1 <= run_model_call_limit <= 100:
             message = self.loader.get("error.run_model_call_limit_range") if self.loader else "每步调用次数须在 1 到 100 之间"
-            return JsonResponse({"result": False, "message": message or "每步调用次数须在 1 到 100 之间"})
+            return json_failure(message or "每步调用次数须在 1 到 100 之间")
         params["run_model_call_limit"] = run_model_call_limit
         return None
 
@@ -304,13 +305,8 @@ class LLMViewSet(PinMixin, AuthViewSet):
             include_children = request.COOKIES.get("include_children", "0") == "1"
             has_permission = self.get_has_permission(request.user, instance, current_team, include_children=include_children)
             if not has_permission:
-                return JsonResponse(
-                    {
-                        "result": False,
-                        "message": (
-                            self.loader.get("error.permission_update_denied") if self.loader else "You do not have permission to update this instance"
-                        ),
-                    }
+                return json_failure(
+                    self.loader.get("error.permission_update_denied") if self.loader else "You do not have permission to update this instance"
                 )
 
         params = request.data
@@ -328,7 +324,7 @@ class LLMViewSet(PinMixin, AuthViewSet):
             )
             if self.loader:
                 message = message.format(validate_msg=validate_msg)
-            return JsonResponse({"result": False, "message": message})
+            return json_failure(message)
         if "team" in params:
             delete_team = [i for i in instance.team if i not in params["team"]]
             self.delete_rules(instance.id, delete_team)
@@ -346,13 +342,13 @@ class LLMViewSet(PinMixin, AuthViewSet):
                 space_id = normalize_memory_space_id(raw_space)
                 validate_skill_memory_binding(space_id, request.user)
             except SkillMemoryConfigError as exc:
-                return JsonResponse({"result": False, "message": str(exc)})
+                return json_failure(str(exc))
             params["memory_space_id"] = space_id
         if "memory_write_rounds" in params:
             try:
                 params["memory_write_rounds"] = normalize_write_rounds(params.get("memory_write_rounds"))
             except SkillMemoryConfigError as exc:
-                return JsonResponse({"result": False, "message": str(exc)})
+                return json_failure(str(exc))
         limit_error = self._normalize_run_model_call_limit(params)
         if limit_error is not None:
             return limit_error
@@ -361,7 +357,7 @@ class LLMViewSet(PinMixin, AuthViewSet):
             try:
                 params["tools"] = seal_skill_tools(params.get("tools"), instance.tools, VaultActor.from_request(request))
             except VaultSaveRejected as exc:
-                return JsonResponse({"result": False, "message": str(exc)})
+                return json_failure(str(exc))
         for tool in params.get("tools", []):
             for i in tool.get("kwargs", []):
                 if i.get("type") == "password":
@@ -412,7 +408,7 @@ class LLMViewSet(PinMixin, AuthViewSet):
             has_permission = self.get_has_permission(request.user, obj, current_team, include_children=include_children)
             if not has_permission:
                 msg = self.loader.get("error.permission_update_denied") if self.loader else "You do not have permission to update this instance"
-                return JsonResponse({"result": False, "message": msg})
+                return json_failure(msg)
         requested = request.data.get("usage_team", []) or []
         extra_orgs = [org for org in requested if org not in obj.team]
         self._validate_org_field_permission(request, extra_orgs)
@@ -420,7 +416,7 @@ class LLMViewSet(PinMixin, AuthViewSet):
         obj.updated_by = request.user.username
         obj.save(update_fields=["usage_team", "updated_by"])
         sync_skill_channel_usage_teams(obj)
-        response = JsonResponse({"result": True, "data": {"usage_team": obj.usage_team}})
+        response = json_success({"usage_team": obj.usage_team})
         log_operation(request, "update", "opspilot", f"授权使用组织: {obj.name}")
         return response
 
@@ -428,25 +424,22 @@ class LLMViewSet(PinMixin, AuthViewSet):
     def export_agent(self, request, pk=None):
         denied = permission_denied_message(request.user, "skill_setting-Edit")
         if denied:
-            return JsonResponse({"result": False, "message": denied}, status=403)
+            return json_failure(denied, status=403)
         skill = self.get_object()
         if not getattr(request.user, "is_superuser", False):
             try:
                 current_team = self._validate_current_team_permission(request)
             except PermissionDenied as exc:
                 detail = getattr(exc, "detail", None)
-                return JsonResponse({"result": False, "message": str(detail if detail is not None else exc)}, status=403)
+                return json_failure(str(detail if detail is not None else exc), status=403)
             include_children = request.COOKIES.get("include_children", "0") == "1"
             if not self.get_has_permission(request.user, skill, current_team, include_children=include_children):
                 message = self.loader.get("error.permission_update_denied") if self.loader else ""
-                return JsonResponse(
-                    {"result": False, "message": message or "You do not have permission to update this instance"},
-                    status=403,
-                )
+                return json_failure(message or "You do not have permission to update this instance", status=403)
         try:
             payload = build_agent_zip(skill)
         except AgentArchiveError as exc:
-            return JsonResponse({"result": False, "message": str(exc)}, status=400)
+            return json_failure(str(exc), status=400)
         logger.info("agent export finished skill_id=%s", skill.id)
         response = HttpResponse(payload, content_type="application/zip")
         response["Content-Disposition"] = f'attachment; filename="agent-{skill.id}.zip"'
@@ -460,23 +453,23 @@ class LLMViewSet(PinMixin, AuthViewSet):
             data = read_bounded_upload(upload)
             recipe = read_agent_zip(data)
         except AgentArchiveError as exc:
-            return JsonResponse({"result": False, "message": str(exc)}, status=400)
+            return json_failure(str(exc), status=400)
         if recipe is None:
-            return JsonResponse({"result": False, "message": "文件无法识别，导入已取消"}, status=400)
+            return json_failure("文件无法识别，导入已取消", status=400)
         denied = permission_denied_message(request.user, "skill_list-Add")
         if denied:
-            return JsonResponse({"result": False, "message": denied}, status=403)
+            return json_failure(denied, status=403)
         if recipe.needs_tool_add:
             denied = permission_denied_message(request.user, "tool_list-Add")
             if denied:
-                return JsonResponse({"result": False, "message": denied}, status=403)
+                return json_failure(denied, status=403)
         try:
             team_id = self._validate_current_team_permission(request)
         except PermissionDenied:
-            return JsonResponse({"result": False, "message": "当前组织无效，导入已取消"}, status=400)
+            return json_failure("当前组织无效，导入已取消", status=400)
         missing = missing_builtin_message(recipe)
         if missing:
-            return JsonResponse({"result": False, "message": missing}, status=400)
+            return json_failure(missing, status=400)
         try:
             result = import_agent_recipe(
                 recipe,
@@ -485,13 +478,13 @@ class LLMViewSet(PinMixin, AuthViewSet):
                 name_taken=lambda name: bool(self._validate_name(name, request.user.group_list or [], [team_id])),
             )
         except AgentArchiveError as exc:
-            return JsonResponse({"result": False, "message": str(exc)}, status=400)
+            return json_failure(str(exc), status=400)
         except Exception:
             logger.exception("agent import failed")
-            return JsonResponse({"result": False, "message": "导入失败"}, status=500)
+            return json_failure("导入失败", status=500)
         logger.info("agent import finished skill_id=%s note_count=%s", result["id"], len(result["notes"]))
         log_operation(request, "create", "opspilot", f"导入智能体: {result['name']}")
-        return JsonResponse({"result": True, "data": result})
+        return json_success(result)
 
     @staticmethod
     def create_error_stream_response(error_message):
@@ -858,14 +851,14 @@ class LLMModelViewSet(VendorModelMixin, AuthViewSet):
     @HasPermission("provide_list-View")
     def search_by_groups(self, request):
         model_list = LLMModel.objects.all().values_list("name", flat=True)
-        return JsonResponse({"result": True, "data": list(model_list)})
+        return json_success(list(model_list))
 
     @HasPermission("provide_list-Add")
     def create(self, request, *args, **kwargs):
         params = request.data
         if not params.get("team"):
             message = self.loader.get("error.team_empty") if self.loader else "The team is empty."
-            return JsonResponse({"result": False, "message": message})
+            return json_failure(message)
         # 校验用户是否有目标组织的权限
         self._validate_org_field_permission(request, params["team"])
         validate_msg = self._validate_llm_model_name(
@@ -882,11 +875,11 @@ class LLMModelViewSet(VendorModelMixin, AuthViewSet):
             )
             if self.loader:
                 message = message.format(validate_msg=validate_msg)
-            return JsonResponse({"result": False, "message": message})
+            return json_failure(message)
         try:
             context_window_tokens = parse_context_window_tokens(params.get("context_window_tokens"))
         except ValueError as error:
-            return JsonResponse({"result": False, "message": str(error)})
+            return json_failure(str(error))
         LLMModel.objects.create(
             name=params["name"],
             vendor_id=params["vendor"],
@@ -923,7 +916,7 @@ class LLMModelViewSet(VendorModelMixin, AuthViewSet):
             )
             if self.loader:
                 message = message.format(validate_msg=validate_msg)
-            return JsonResponse({"result": False, "message": message})
+            return json_failure(message)
         response = super().update(request, *args, **kwargs)
         if response.status_code >= 200 and response.status_code < 300:
             model_name = response.data.get("name") if isinstance(response.data, dict) else None
@@ -965,13 +958,13 @@ class SkillRequestLogViewSet(LanguageViewSet):
         skill_id = request.GET.get("skill_id")
         if not skill_id:
             message = self.loader.get("error.skill_not_found") if self.loader else "Skill id not found"
-            return JsonResponse({"result": False, "message": message})
+            return json_failure(message)
 
         # 验证 skill 存在且用户有权限访问
         skill = LLMSkill.objects.filter(id=skill_id).first()
         if not skill:
             message = self.loader.get("error.skill_not_found") if self.loader else "Skill not found"
-            return JsonResponse({"result": False, "message": message})
+            return json_failure(message)
 
         # 验证 current_team 权限。模块角色不必属于该组织，但仍只能看当前组织下的技能日志。
         if not request.user.is_superuser:
@@ -987,7 +980,7 @@ class SkillRequestLogViewSet(LanguageViewSet):
 
     def retrieve(self, request, *args, **kwargs):
         """禁用 retrieve 接口"""
-        return JsonResponse({"result": False, "message": "接口未启用"}, status=405)
+        return json_failure("接口未启用", status=405)
 
 
 class SkillPackageViewSet(AuthViewSet):
@@ -1440,7 +1433,7 @@ class SkillToolsViewSet(AuthViewSet):
         try:
             data["params"] = seal_tool_params(data["params"], VaultActor.from_request(request))
         except VaultSaveRejected as exc:
-            return JsonResponse({"result": False, "message": str(exc)})
+            return json_failure(str(exc))
         return None
 
     @HasPermission("tool_list-Add")
@@ -1525,7 +1518,7 @@ class SkillToolsViewSet(AuthViewSet):
 
         if not server_url:
             message = self.loader.get("error.server_url_required") if self.loader else "MCP server URL is required"
-            return JsonResponse({"result": False, "message": message})
+            return json_failure(message)
 
         # SSRF 防护：复用统一校验器（与 fetch/browser 工具同款），阻断私网 /
         # 链路本地 / 回环 / 云元数据地址以及非 http(s) 协议，避免服务端被诱导
@@ -1535,13 +1528,13 @@ class SkillToolsViewSet(AuthViewSet):
         except SSRFError as error:
             logger.warning("Blocked MCP server URL by SSRF guard: server_url=%s, reason=%s", server_url, error)
             message = self.loader.get("error.mcp_server_url_forbidden") if self.loader else "MCP server URL is not allowed"
-            return JsonResponse({"result": False, "message": f"{message}: {error}"})
+            return json_failure(f"{message}: {error}")
 
         if isinstance(request.data, dict) and params_claim_vault(request.data):
             try:
                 _opened, vault_token = open_mcp_submission(request.data, VaultActor.from_request(request))
             except VaultTestRejected as exc:
-                return JsonResponse({"result": False, "message": str(exc)})
+                return json_failure(str(exc))
             if vault_token is not None:
                 auth_token = vault_token
                 enable_auth = True
@@ -1559,7 +1552,7 @@ class SkillToolsViewSet(AuthViewSet):
         if enable_auth:
             if not auth_token:
                 message = self.loader.get("error.auth_token_required") if self.loader else "Auth token is required when authentication is enabled"
-                return JsonResponse({"result": False, "message": message})
+                return json_failure(message)
 
             mcp_config["enable_auth"] = True
             mcp_config["auth_token"] = auth_token
@@ -1573,7 +1566,7 @@ class SkillToolsViewSet(AuthViewSet):
         except Exception as e:
             logger.exception("Failed to fetch MCP tools: server_url=%s", server_url)
             message = self.loader.get("error.mcp_server_error") if self.loader else "Error occurred while fetching MCP tools"
-            return JsonResponse({"result": False, "message": f"{message}: {str(e)}"})
+            return json_failure(f"{message}: {str(e)}")
 
     def _open_connection_for_test(self, request, kind):
         data = request.data
@@ -1601,14 +1594,14 @@ class SkillToolsViewSet(AuthViewSet):
         try:
             opened = self._open_connection_for_test(request, kind)
             if probe(normalize(opened)):
-                return JsonResponse({"result": True, "data": {"success": True}})
+                return json_success({"success": True})
         except SSRFError as error:
             return self._ssrf_error_response(error)
         except ValueError as error:
-            return JsonResponse({"result": False, "message": str(error)}, status=status.HTTP_400_BAD_REQUEST)
+            return json_failure(str(error), status=status.HTTP_400_BAD_REQUEST)
         except driver_errors as error:
-            return JsonResponse({"result": False, "message": f"{failure}: {error}"}, status=status.HTTP_400_BAD_REQUEST)
-        return JsonResponse({"result": False, "message": failure}, status=status.HTTP_400_BAD_REQUEST)
+            return json_failure(f"{failure}: {error}", status=status.HTTP_400_BAD_REQUEST)
+        return json_failure(failure, status=status.HTTP_400_BAD_REQUEST)
 
     @action(methods=["POST"], detail=False)
     @HasPermission("tool_list-View")

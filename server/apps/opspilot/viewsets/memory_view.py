@@ -1,11 +1,11 @@
 from django.db.models.functions import Length, Substr
-from django.http import JsonResponse
 from langchain_core.messages import HumanMessage, SystemMessage
 from rest_framework.decorators import action
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import opspilot_logger as logger
 from apps.core.utils.viewset_utils import AuthViewSet
+from apps.core.utils.web_utils import json_failure, json_success
 from apps.opspilot.memory.identity import resolve_owner_identity
 from apps.opspilot.memory.visibility import get_visible_memories_qs
 from apps.opspilot.metis.llm.chain.entity import BasicLLMRequest
@@ -41,7 +41,7 @@ class MemorySpaceViewSet(AuthViewSet):
     @HasPermission("memory_list-View")
     def retrieve(self, request, *args, **kwargs):
         serializer = self.get_detail(request, *args, **kwargs)
-        return JsonResponse({"result": True, "data": serializer.data})
+        return json_success(serializer.data)
 
     @HasPermission("memory_list-View")
     @action(methods=["GET"], detail=False, url_path="workflow_options")
@@ -49,7 +49,7 @@ class MemorySpaceViewSet(AuthViewSet):
         """返回工作流记忆节点可选择的记忆空间，不按 current_team 过滤。"""
         queryset = MemorySpace.objects.all().order_by("-id")
         serializer = WorkflowMemorySpaceOptionSerializer(queryset, many=True)
-        return JsonResponse({"result": True, "data": serializer.data})
+        return json_success(serializer.data)
 
     @HasPermission("memory_list-Add")
     def create(self, request, *args, **kwargs):
@@ -96,18 +96,18 @@ class MemorySpaceViewSet(AuthViewSet):
         model_id = request.data.get("model_id")
 
         if not input_text:
-            return JsonResponse({"result": False, "message": "input 为必填项"}, status=400)
+            return json_failure("input 为必填项", status=400)
 
         if not write_rule:
-            return JsonResponse({"result": True, "data": {"result": input_text}})
+            return json_success({"result": input_text})
 
         if not model_id:
-            return JsonResponse({"result": False, "message": "model_id 为必填项"}, status=400)
+            return json_failure("model_id 为必填项", status=400)
 
         try:
             llm_model = LLMModel.objects.get(id=model_id)
         except LLMModel.DoesNotExist:
-            return JsonResponse({"result": False, "message": "配置的模型不存在"}, status=404)
+            return json_failure("配置的模型不存在", status=404)
 
         # 构建 LLM 请求
         try:
@@ -129,10 +129,10 @@ class MemorySpaceViewSet(AuthViewSet):
             ]
             response = client.invoke(messages)
             result_text = response.content if hasattr(response, "content") else str(response)
-            return JsonResponse({"result": True, "data": {"result": result_text}})
+            return json_success({"result": result_text})
         except Exception as e:
             logger.exception("记忆写入测试失败")
-            return JsonResponse({"result": False, "message": f"LLM 调用失败: {str(e)}"}, status=500)
+            return json_failure(f"LLM 调用失败: {str(e)}", status=500)
 
 
 class MemoryViewSet(AuthViewSet):
@@ -165,7 +165,7 @@ class MemoryViewSet(AuthViewSet):
             serializer = MemoryListSerializer(page, many=True)
             return self.get_paginated_response(serializer.data)
         serializer = MemoryListSerializer(queryset, many=True)
-        return JsonResponse({"result": True, "data": serializer.data})
+        return json_success(serializer.data)
 
     @HasPermission("memory_list-View")
     def retrieve(self, request, *args, **kwargs):
@@ -174,7 +174,7 @@ class MemoryViewSet(AuthViewSet):
             content_limit = parse_memory_content_limit(request.query_params.get("content_limit"))
             content_offset = parse_memory_content_offset(request.query_params.get("content_offset"))
         except ValueError as exc:
-            return JsonResponse({"result": False, "message": str(exc)}, status=400)
+            return json_failure(str(exc), status=400)
 
         if content_offset > 0 and content_limit is None:
             content_limit = MEMORY_RETRIEVE_CONTENT_LIMIT_MAX
@@ -205,7 +205,7 @@ class MemoryViewSet(AuthViewSet):
         data["content_length"] = content_length
         data["content_offset"] = content_offset
         data["content_truncated"] = truncated
-        return JsonResponse({"result": True, "data": data})
+        return json_success(data)
 
     @HasPermission("memory_list-Add")
     def create(self, request, *args, **kwargs):

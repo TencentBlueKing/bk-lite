@@ -15,6 +15,7 @@ from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import opspilot_logger as logger
 from apps.core.utils.projection import pick_attrs
 from apps.core.utils.viewset_utils import AuthViewSet
+from apps.core.utils.web_utils import json_failure, json_success
 from apps.opspilot import tasks as _opspilot_tasks
 from apps.opspilot.models import BuildRecord, CheckItem, KnowledgePage, Material, PageEvidence, WikiDirectory, WikiKnowledgeBase
 from apps.opspilot.serializers.wiki_serializers import BuildRecordSerializer, KnowledgePageSerializer, PageVersionSerializer
@@ -270,7 +271,7 @@ def _parse_maintenance_retry_stages(request):
     if raw in (None, ""):
         return None, None
     if not isinstance(raw, list) or not raw:
-        return None, JsonResponse({"result": False, "message": "stages 必须为非空数组"}, status=400)
+        return None, json_failure("stages 必须为非空数组", status=400)
 
     valid_stages = set(MAINTENANCE_STAGE_KEYS)
     parsed = []
@@ -278,7 +279,7 @@ def _parse_maintenance_retry_stages(request):
     for item in raw:
         stage = str(item or "").strip()
         if stage not in valid_stages:
-            return None, JsonResponse({"result": False, "message": f"不支持的维护阶段: {stage}"}, status=400)
+            return None, json_failure(f"不支持的维护阶段: {stage}", status=400)
         if stage in seen:
             continue
         parsed.append(stage)
@@ -495,17 +496,11 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
         try:
             directory_id = int(raw_directory_id)
         except (TypeError, ValueError):
-            return None, JsonResponse(
-                {"result": False, "message": "directory_id 必须为整数"},
-                status=400,
-            )
+            return None, json_failure("directory_id 必须为整数", status=400)
 
         directory = WikiDirectory.objects.filter(pk=directory_id).values("id", "knowledge_base_id").first()
         if directory is None:
-            return None, JsonResponse(
-                {"result": False, "message": "目录不存在"},
-                status=400,
-            )
+            return None, json_failure("目录不存在", status=400)
         self.accessible_knowledge_base_or_none(directory["knowledge_base_id"])
 
         raw_knowledge_base_id = request.GET.get("knowledge_base")
@@ -513,15 +508,9 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
             try:
                 knowledge_base_id = int(raw_knowledge_base_id)
             except (TypeError, ValueError):
-                return None, JsonResponse(
-                    {"result": False, "message": "knowledge_base 必须为整数"},
-                    status=400,
-                )
+                return None, json_failure("knowledge_base 必须为整数", status=400)
             if knowledge_base_id != directory["knowledge_base_id"]:
-                return None, JsonResponse(
-                    {"result": False, "message": "目录不属于指定知识库"},
-                    status=400,
-                )
+                return None, json_failure("目录不属于指定知识库", status=400)
 
         include_descendants = str(request.GET.get("include_descendants", "")).lower() in {
             "1",
@@ -552,10 +541,7 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
     def list(self, request, *args, **kwargs):
         knowledge_base = self.accessible_knowledge_base_or_none(request.GET.get("knowledge_base"))
         if knowledge_base is None:
-            return JsonResponse(
-                {"result": False, "message": "knowledge_base 必填或知识库不存在"},
-                status=400,
-            )
+            return json_failure("knowledge_base 必填或知识库不存在", status=400)
         directory_ids, directory_error = self._directory_scope(request)
         if directory_error:
             return directory_error
@@ -590,7 +576,7 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
             data = serializer.data
         except ActiveGenerationReadError as error:
             return active_generation_conflict(error)
-        return JsonResponse({"result": True, "data": {"count": total, "items": data}})
+        return json_success({"count": total, "items": data})
 
     @HasPermission("wiki_list-View")
     def retrieve(self, request, *args, **kwargs):
@@ -615,12 +601,12 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
             data = serializer.data
         except ActiveGenerationReadError as error:
             return active_generation_conflict(error)
-        return JsonResponse({"result": True, "data": data})
+        return json_success(data)
 
     def _parse_ids(self, request):
         ids = request.data.get("ids")
         if not isinstance(ids, list) or not ids:
-            return None, JsonResponse({"result": False, "message": "ids 不能为空"}, status=400)
+            return None, json_failure("ids 不能为空", status=400)
 
         parsed_ids = []
         seen = set()
@@ -628,7 +614,7 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
             try:
                 page_id = int(raw_id)
             except (TypeError, ValueError):
-                return None, JsonResponse({"result": False, "message": "ids 必须为整数列表"}, status=400)
+                return None, json_failure("ids 必须为整数列表", status=400)
             if page_id not in seen:
                 parsed_ids.append(page_id)
                 seen.add(page_id)
@@ -639,10 +625,10 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
         try:
             kb_id = int(raw_id)
         except (TypeError, ValueError):
-            return None, JsonResponse({"result": False, "message": "knowledge_base 必填"}, status=400)
+            return None, json_failure("knowledge_base 必填", status=400)
         kb = self.accessible_knowledge_base_or_none(kb_id)
         if not kb:
-            return None, JsonResponse({"result": False, "message": "知识库不存在"}, status=400)
+            return None, json_failure("知识库不存在", status=400)
         return kb, None
 
     @HasPermission("wiki_list-Edit")
@@ -671,7 +657,7 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
             "opspilot",
             f"移动知识页面目录({result['changed']}项)",
         )
-        return JsonResponse({"result": True, "data": result})
+        return json_success(result)
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=False)
@@ -698,7 +684,7 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
             "opspilot",
             f"恢复知识页面自动归类({result['changed']}项)",
         )
-        return JsonResponse({"result": True, "data": result})
+        return json_success(result)
 
     @HasPermission("wiki_list-Edit")
     def create(self, request, *args, **kwargs):
@@ -720,7 +706,7 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
             return _directory_service_error(service_error, request, self.loader)
         cascade(kb, [page.id], "page_create")
         log_operation(request, "create", "opspilot", f"新增知识页面: {page.title}")
-        return JsonResponse({"result": True, "data": self.get_serializer(page).data}, status=201)
+        return json_success(self.get_serializer(page).data, status=201)
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=False)
@@ -738,7 +724,7 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
         ]
         for field, message in required_fields:
             if not str(data.get(field) or "").strip():
-                return JsonResponse({"result": False, "message": message}, status=400)
+                return json_failure(message, status=400)
 
         try:
             page = save_answer_page(
@@ -756,16 +742,13 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
             return _directory_service_error(service_error, request, self.loader)
         cascade(kb, [page.id], "qa_answer_save")
         log_operation(request, "create", "opspilot", f"保存问答为知识页面: {page.title}")
-        return JsonResponse({"result": True, "data": self.get_serializer(page).data}, status=201)
+        return json_success(self.get_serializer(page).data, status=201)
 
     @HasPermission("wiki_list-Edit")
     def update(self, request, *args, **kwargs):
         page = self.get_object()
         if page.status == "archived":
-            return JsonResponse(
-                {"result": False, "message": user_message(request, "error.archived_page_not_editable", "已归档知识页面不可编辑,请先恢复", self.loader)},
-                status=400,
-            )
+            return json_failure(user_message(request, "error.archived_page_not_editable", "已归档知识页面不可编辑,请先恢复", self.loader), status=400)
         old_title = page.title
         try:
             edit_page(
@@ -782,7 +765,7 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
         deleted_titles = [old_title] if old_title != page.title else None
         cascade(page.knowledge_base, [page.id], "page_update", deleted_titles=deleted_titles)
         log_operation(request, "update", "opspilot", f"编辑知识页面: {page.title}")
-        return JsonResponse({"result": True, "data": self.get_serializer(page).data})
+        return json_success(self.get_serializer(page).data)
 
     @HasPermission("wiki_list-Edit")
     def partial_update(self, request, *args, **kwargs):
@@ -807,7 +790,7 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
             "opspilot",
             f"归档知识页面: {page.title}",
         )
-        return JsonResponse({"result": True, "data": result})
+        return json_success(result)
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=False)
@@ -843,7 +826,7 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
             **result,
             "deleted": result["changed"],
         }
-        return JsonResponse({"result": True, "data": response_data})
+        return json_success(response_data)
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=True)
@@ -852,20 +835,11 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
         page = self.get_object()
         kb = page.knowledge_base
         if page.status != "active":
-            return JsonResponse(
-                {"result": False, "message": user_message(request, "error.page_reindex_requires_active", "只有启用中的知识页面可以重建索引", self.loader)},
-                status=400,
-            )
+            return json_failure(user_message(request, "error.page_reindex_requires_active", "只有启用中的知识页面可以重建索引", self.loader), status=400)
         if not kb.embed_provider_id:
-            return JsonResponse(
-                {"result": False, "message": user_message(request, "error.no_embedding_model", "知识库未配置向量模型,无法重建索引", self.loader)},
-                status=400,
-            )
+            return json_failure(user_message(request, "error.no_embedding_model", "知识库未配置向量模型,无法重建索引", self.loader), status=400)
         if not page.current_version_id:
-            return JsonResponse(
-                {"result": False, "message": user_message(request, "error.page_reindex_requires_version", "知识页面无当前版本,无法重建索引", self.loader)},
-                status=400,
-            )
+            return json_failure(user_message(request, "error.page_reindex_requires_version", "知识页面无当前版本,无法重建索引", self.loader), status=400)
 
         operator = getattr(request.user, "username", "")
         build = rebuild_page_indexes(
@@ -879,7 +853,7 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
             chunk_index_fn=reindex_page_chunks,
         )
         log_operation(request, "execute", "opspilot", f"重建知识页面索引: {page.title}")
-        return JsonResponse({"result": True, "data": BuildRecordSerializer(build).data})
+        return json_success(BuildRecordSerializer(build).data)
 
     @HasPermission("wiki_list-View")
     @action(methods=["GET"], detail=True)
@@ -888,14 +862,11 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
         page = self.get_object()
         evidences = PageEvidence.objects.filter(page=page).select_related("material", "material_version").order_by("id")
         sources = [_evidence_source_payload(evidence) for evidence in evidences]
-        return JsonResponse(
+        return json_success(
             {
-                "result": True,
-                "data": {
-                    "page_id": page.id,
-                    "page_title": page.title,
-                    "sources": sources,
-                },
+                "page_id": page.id,
+                "page_title": page.title,
+                "sources": sources,
             }
         )
 
@@ -905,7 +876,7 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
         """列出该页面的全部版本(用于 diff/恢复)。"""
         page = self.get_object()
         qs = page.page_versions.order_by("-no")
-        return JsonResponse({"result": True, "data": PageVersionSerializer(qs, many=True).data})
+        return json_success(PageVersionSerializer(qs, many=True).data)
 
     @HasPermission("wiki_list-View")
     @action(methods=["GET"], detail=True)
@@ -916,12 +887,12 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
             from_id = int(request.GET.get("from"))
             to_id = int(request.GET.get("to"))
         except (TypeError, ValueError):
-            return JsonResponse({"result": False, "message": "from/to 版本 id 必填"}, status=400)
+            return json_failure("from/to 版本 id 必填", status=400)
         try:
             lines = diff_versions(page, from_id, to_id)
         except ValueError:
-            return JsonResponse({"result": False, "message": "版本不存在"}, status=404)
-        return JsonResponse({"result": True, "data": {"diff": lines}})
+            return json_failure("版本不存在", status=404)
+        return json_success({"diff": lines})
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=True)
@@ -929,10 +900,10 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
         """恢复到指定历史版本(创建新版本,不删除历史)。"""
         page = self.get_object()
         if page.status == "archived":
-            return JsonResponse({"result": False, "message": "已归档知识页面不可恢复版本,请先恢复归档"}, status=400)
+            return json_failure("已归档知识页面不可恢复版本,请先恢复归档", status=400)
         version_id = request.data.get("version_id")
         if not version_id:
-            return JsonResponse({"result": False, "message": "version_id 必填"}, status=400)
+            return json_failure("version_id 必填", status=400)
         try:
             restore_version(page, version_id, operator=getattr(request.user, "username", ""))
         except PageServiceError as service_error:
@@ -940,7 +911,7 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
         page.refresh_from_db()
         cascade(page.knowledge_base, [page.id], "restore")
         log_operation(request, "execute", "opspilot", f"恢复知识页面版本: {page.title}")
-        return JsonResponse({"result": True, "data": self.get_serializer(page).data})
+        return json_success(self.get_serializer(page).data)
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=True)
@@ -964,13 +935,10 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
             "opspilot",
             f"恢复归档知识页面: {page.title}",
         )
-        return JsonResponse(
+        return json_success(
             {
-                "result": True,
-                "data": {
-                    "page": self.get_serializer(page).data,
-                    "generation": result,
-                },
+                "page": self.get_serializer(page).data,
+                "generation": result,
             }
         )
 
@@ -1018,7 +986,7 @@ class WikiBuildRecordViewSet(WikiTeamScopeMixin, AuthViewSet):
         maintenance_stage_filter = request.GET.get("maintenance_stage")
         maintenance_stage_status_filter = request.GET.get("maintenance_stage_status")
         if maintenance_stage_filter and maintenance_stage_filter not in MAINTENANCE_STAGE_KEYS:
-            return JsonResponse({"result": False, "message": f"不支持的维护阶段: {maintenance_stage_filter}"}, status=400)
+            return json_failure(f"不支持的维护阶段: {maintenance_stage_filter}", status=400)
         try:
             page = max(int(request.GET.get("page", 1)), 1)
             page_size = max(int(request.GET.get("page_size", 20)), 1)
@@ -1036,11 +1004,11 @@ class WikiBuildRecordViewSet(WikiTeamScopeMixin, AuthViewSet):
         else:
             total = queryset.count()
             page_items = queryset[(page - 1) * page_size : (page - 1) * page_size + page_size]
-        return JsonResponse({"result": True, "data": {"count": total, "items": self.get_serializer(page_items, many=True).data}})
+        return json_success({"count": total, "items": self.get_serializer(page_items, many=True).data})
 
     @HasPermission("wiki_list-View")
     def retrieve(self, request, *args, **kwargs):
-        return JsonResponse({"result": True, "data": self.get_serializer(self.get_object()).data})
+        return json_success(self.get_serializer(self.get_object()).data)
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=True)
@@ -1049,13 +1017,7 @@ class WikiBuildRecordViewSet(WikiTeamScopeMixin, AuthViewSet):
         record = self.get_object()
         operator = getattr(request.user, "username", "")
         if record.trigger in {"decision", "material_delete"}:
-            return JsonResponse(
-                {
-                    "result": False,
-                    "message": "该记录只能通过 retry_maintenance 重试维护",
-                },
-                status=400,
-            )
+            return json_failure("该记录只能通过 retry_maintenance 重试维护", status=400)
         if record.trigger not in {"rebuild", "material", "material_update"}:
             return JsonResponse(
                 {
@@ -1150,7 +1112,7 @@ class WikiBuildRecordViewSet(WikiTeamScopeMixin, AuthViewSet):
                 return error_response
             if enqueue_retry_material.pk in (queue_result.get("in_progress") or []):
                 return material_build_in_progress(request, self.loader)
-            return JsonResponse({"result": True, "data": {"async": True, "queue": queue_result}})
+            return json_success({"async": True, "queue": queue_result})
 
         try:
             task.delay(*task_args)
@@ -1158,7 +1120,7 @@ class WikiBuildRecordViewSet(WikiTeamScopeMixin, AuthViewSet):
             if record.trigger == "rebuild":
                 compensate_rebuild_failure(record, error, retry=True)
             return retry_dispatch_failed(request, self.loader)
-        return JsonResponse({"result": True, "data": {"async": True}})
+        return json_success({"async": True})
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=True)
@@ -1172,17 +1134,11 @@ class WikiBuildRecordViewSet(WikiTeamScopeMixin, AuthViewSet):
         try:
             record = _run_claimed_maintenance_retry(record, selected_stages)
         except MaintenanceRetryConflict as exc:
-            return JsonResponse(
-                {"result": False, "message": str(exc)},
-                status=409,
-            )
+            return json_failure(str(exc), status=409)
         if not record:
-            return JsonResponse(
-                {"result": False, "message": "该构建记录没有受影响页面,无法重试维护"},
-                status=400,
-            )
+            return json_failure("该构建记录没有受影响页面,无法重试维护", status=400)
         log_operation(request, "execute", "opspilot", f"重试构建记录维护: #{record.id}")
-        return JsonResponse({"result": True, "data": self.get_serializer(record).data})
+        return json_success(self.get_serializer(record).data)
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=False)
@@ -1190,14 +1146,14 @@ class WikiBuildRecordViewSet(WikiTeamScopeMixin, AuthViewSet):
         """批量重试选中构建记录的级联维护,用于处理筛选出的失败阶段。"""
         raw_ids = request.data.get("ids")
         if not isinstance(raw_ids, list) or not raw_ids:
-            return JsonResponse({"result": False, "message": "ids 不能为空"}, status=400)
+            return json_failure("ids 不能为空", status=400)
         record_ids = []
         seen = set()
         for raw_id in raw_ids:
             try:
                 record_id = int(raw_id)
             except (TypeError, ValueError):
-                return JsonResponse({"result": False, "message": "ids 必须为整数列表"}, status=400)
+                return json_failure("ids 必须为整数列表", status=400)
             if record_id not in seen:
                 record_ids.append(record_id)
                 seen.add(record_id)
@@ -1208,10 +1164,10 @@ class WikiBuildRecordViewSet(WikiTeamScopeMixin, AuthViewSet):
         try:
             kb_id = int(request.data.get("knowledge_base") or request.data.get("knowledge_base_id"))
         except (TypeError, ValueError):
-            return JsonResponse({"result": False, "message": "knowledge_base 必填"}, status=400)
+            return json_failure("knowledge_base 必填", status=400)
         kb = self.accessible_knowledge_base_or_none(kb_id)
         if not kb:
-            return JsonResponse({"result": False, "message": "知识库不存在"}, status=400)
+            return json_failure("知识库不存在", status=400)
 
         records = self.get_queryset().filter(knowledge_base=kb, id__in=record_ids)
         record_map = {record.id: record for record in records}
@@ -1235,15 +1191,12 @@ class WikiBuildRecordViewSet(WikiTeamScopeMixin, AuthViewSet):
                 continue
             retried_records.append(retried_record)
         log_operation(request, "execute", "opspilot", f"批量重试构建记录维护({len(retried_records)}项)")
-        return JsonResponse(
+        return json_success(
             {
-                "result": True,
-                "data": {
-                    "retried": len(retried_records),
-                    "skipped": len(skipped_ids),
-                    "skipped_ids": skipped_ids,
-                    "items": self.get_serializer(retried_records, many=True).data,
-                },
+                "retried": len(retried_records),
+                "skipped": len(skipped_ids),
+                "skipped_ids": skipped_ids,
+                "items": self.get_serializer(retried_records, many=True).data,
             }
         )
 
@@ -1264,4 +1217,4 @@ class WikiBuildRecordViewSet(WikiTeamScopeMixin, AuthViewSet):
                         record.knowledge_base_id,
                         operator=getattr(request.user, "username", "") or "",
                     )
-        return JsonResponse({"result": True, "data": self.get_serializer(record).data})
+        return json_success(self.get_serializer(record).data)

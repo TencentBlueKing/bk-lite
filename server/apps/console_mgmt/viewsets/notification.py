@@ -6,12 +6,13 @@ from django.http import JsonResponse
 from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
-from rest_framework.response import Response
 
 from apps.console_mgmt.i18n import console_message
 from apps.console_mgmt.models import Notification, NotificationRead
 from apps.console_mgmt.serializers import MarkBatchAsReadSerializer, NotificationSerializer
+from apps.core.utils.drf_response import drf_detail
 from apps.core.utils.viewset_utils import build_json_membership_query
+from apps.core.utils.web_utils import json_success
 
 MARK_ALL_READ_BATCH_SIZE = int(os.getenv("MARK_ALL_READ_BATCH_SIZE", 2000))
 
@@ -70,23 +71,18 @@ class NotificationViewSet(viewsets.ModelViewSet):
 
     def create(self, request, *args, **kwargs):
         """禁用创建接口，通过 RPC 创建"""
-        return Response(
-            {"detail": console_message(request, "error.use_rpc_create_notification", "请使用 RPC 接口创建通知")},
-            status=status.HTTP_405_METHOD_NOT_ALLOWED,
+        return drf_detail(
+            console_message(request, "error.use_rpc_create_notification", "请使用 RPC 接口创建通知"), status=status.HTTP_405_METHOD_NOT_ALLOWED
         )
 
     def update(self, request, *args, **kwargs):
         """禁用完整更新"""
-        return Response(
-            {"detail": console_message(request, "error.full_update_unsupported", "不支持完整更新")},
-            status=status.HTTP_405_METHOD_NOT_ALLOWED,
-        )
+        return drf_detail(console_message(request, "error.full_update_unsupported", "不支持完整更新"), status=status.HTTP_405_METHOD_NOT_ALLOWED)
 
     def partial_update(self, request, *args, **kwargs):
         """禁用部分更新，使用自定义的 mark_as_read 接口"""
-        return Response(
-            {"detail": console_message(request, "error.use_mark_as_read", "请使用 mark_as_read 接口标记已读")},
-            status=status.HTTP_405_METHOD_NOT_ALLOWED,
+        return drf_detail(
+            console_message(request, "error.use_mark_as_read", "请使用 mark_as_read 接口标记已读"), status=status.HTTP_405_METHOD_NOT_ALLOWED
         )
 
     def destroy(self, request, *args, **kwargs):
@@ -200,4 +196,4 @@ class NotificationViewSet(viewsets.ModelViewSet):
             user=user,
         ).filter(Q(is_deleted=True) | Q(is_read=True))
         count = self._visible_notifications().exclude(Exists(deleted_or_read)).count()
-        return JsonResponse({"result": True, "data": {"count": count}})
+        return json_success({"count": count})

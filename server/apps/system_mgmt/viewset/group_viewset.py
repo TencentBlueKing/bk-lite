@@ -14,6 +14,7 @@ from apps.core.utils.permission_cache import clear_users_permission_cache
 from apps.core.utils.platform_scope import has_unrestricted_org_scope
 from apps.core.utils.projection import pick_attrs
 from apps.core.utils.viewset_utils import LanguageViewSet
+from apps.core.utils.web_utils import json_failure, json_success
 from apps.rpc.cmdb import CMDB
 from apps.system_mgmt.models import Group, User, UserSyncSource
 from apps.system_mgmt.serializers.group_serializer import GroupSerializer
@@ -51,10 +52,10 @@ class GroupViewSet(LanguageViewSet, ViewSetUtils):
             group_id = int(raw)
         except (TypeError, ValueError):
             message = self._loader(request).get("error.invalid_group_id")
-            return None, JsonResponse({"result": False, "message": message}, status=400)
+            return None, json_failure(message, status=400)
         if group_id <= 0:
             message = self._loader(request).get("error.invalid_group_id")
-            return None, JsonResponse({"result": False, "message": message}, status=400)
+            return None, json_failure(message, status=400)
         return group_id, None
 
     @staticmethod
@@ -86,32 +87,32 @@ class GroupViewSet(LanguageViewSet, ViewSetUtils):
         user_group_ids = self._get_user_group_ids(request.user)
         if group_id not in user_group_ids:
             message = self._loader(request).get("error.no_permission_access_group")
-            return False, JsonResponse({"result": False, "message": message}, status=403)
+            return False, json_failure(message, status=403)
         return True, None
 
     def list(self, request, *args, **kwargs):
         """禁用内置 list 接口 - 使用 search_group_list action"""
-        return JsonResponse({"result": False, "message": self._loader(request).get("error.api_not_enabled")}, status=405)
+        return json_failure(self._loader(request).get("error.api_not_enabled"), status=405)
 
     def retrieve(self, request, *args, **kwargs):
         """禁用内置 retrieve 接口 - 使用 get_detail action"""
-        return JsonResponse({"result": False, "message": self._loader(request).get("error.api_not_enabled")}, status=405)
+        return json_failure(self._loader(request).get("error.api_not_enabled"), status=405)
 
     def create(self, request, *args, **kwargs):
         """禁用内置 create 接口 - 使用 create_group action"""
-        return JsonResponse({"result": False, "message": self._loader(request).get("error.api_not_enabled")}, status=405)
+        return json_failure(self._loader(request).get("error.api_not_enabled"), status=405)
 
     def update(self, request, *args, **kwargs):
         """禁用内置 update 接口 - 使用 update_group action"""
-        return JsonResponse({"result": False, "message": self._loader(request).get("error.api_not_enabled")}, status=405)
+        return json_failure(self._loader(request).get("error.api_not_enabled"), status=405)
 
     def partial_update(self, request, *args, **kwargs):
         """禁用内置 partial_update 接口 - 使用 update_group action"""
-        return JsonResponse({"result": False, "message": self._loader(request).get("error.api_not_enabled")}, status=405)
+        return json_failure(self._loader(request).get("error.api_not_enabled"), status=405)
 
     def destroy(self, request, *args, **kwargs):
         """禁用内置 destroy 接口 - 使用 delete_groups action"""
-        return JsonResponse({"result": False, "message": self._loader(request).get("error.api_not_enabled")}, status=405)
+        return json_failure(self._loader(request).get("error.api_not_enabled"), status=405)
 
     def _get_active_group_or_error(self, request, group_id, *, prefetch_roles=False):
         queryset = GroupUtils.active_queryset()
@@ -121,7 +122,7 @@ class GroupViewSet(LanguageViewSet, ViewSetUtils):
             return queryset.get(id=group_id), None
         except Group.DoesNotExist:
             message = self._loader(request).get("error.group_not_exist")
-            return None, JsonResponse({"result": False, "message": message}, status=404)
+            return None, json_failure(message, status=404)
 
     @action(detail=False, methods=["GET"])
     def get_teams(self, request):
@@ -140,7 +141,7 @@ class GroupViewSet(LanguageViewSet, ViewSetUtils):
             items_by_id[group_id] = item
         active_ids = set(GroupUtils.active_queryset(id__in=ordered_ids).values_list("id", flat=True))
         data = [items_by_id[group_id] for group_id in ordered_ids if group_id in active_ids]
-        return JsonResponse({"result": True, "data": data})
+        return json_success(data)
 
     @action(detail=False, methods=["GET"])
     @HasPermission("user_group-View")
@@ -152,7 +153,7 @@ class GroupViewSet(LanguageViewSet, ViewSetUtils):
         if not unrestricted:
             queryset = queryset.filter(id__in=groups).exclude(name="OpsPilotGuest", parent_id=0)
         groups_data = GroupUtils.build_group_tree(queryset, unrestricted, groups)
-        return JsonResponse({"result": True, "data": groups_data})
+        return json_success(groups_data)
 
     @action(detail=False, methods=["GET"])
     @HasPermission("user_group-View")
@@ -166,9 +167,7 @@ class GroupViewSet(LanguageViewSet, ViewSetUtils):
         group, error_response = self._get_active_group_or_error(request, group_id)
         if error_response is not None:
             return error_response
-        return JsonResponse(
-            {"result": True, "data": {"name": group.name, "id": group.id, "parent_id": group.parent_id, "is_virtual": group.is_virtual}}
-        )
+        return json_success({"name": group.name, "id": group.id, "parent_id": group.parent_id, "is_virtual": group.is_virtual})
 
     @action(detail=False, methods=["POST"])
     @HasPermission("user_group-Add Group")
@@ -180,11 +179,11 @@ class GroupViewSet(LanguageViewSet, ViewSetUtils):
         # 权限校验
         if not self._check_create_permission(request.user, parent_id):
             message = self.loader.get("error.no_permission_create_group")
-            return JsonResponse({"result": False, "message": message})
+            return json_failure(message)
         if parent_id and Group.objects.filter(id=parent_id, is_delete=True).exists():
-            return JsonResponse({"result": False, "message": self._loader(request).get("error.cannot_create_under_archived_group")})
+            return json_failure(self._loader(request).get("error.cannot_create_under_archived_group"))
         if parent_id and Group.objects.filter(id=parent_id, sync_source__isnull=False).exists():
-            return JsonResponse({"result": False, "message": self._loader(request).get("error.synced_group_child_creation_forbidden")})
+            return json_failure(self._loader(request).get("error.synced_group_child_creation_forbidden"))
 
         # 虚拟组校验并确定新组的虚拟属性
         is_virtual, error_response = self._validate_virtual_group_creation(parent_id, params.get("is_virtual", False))
@@ -198,14 +197,11 @@ class GroupViewSet(LanguageViewSet, ViewSetUtils):
         _record_group_change(request, "create", f"新增组织: {group_name}", target_id=group.id, target_name=group_name)
 
         # 返回结果
-        return JsonResponse(
+        return json_success(
             {
-                "result": True,
-                "data": {
-                    **pick_attrs(group, "id", "name", "parent_id", "is_virtual"),
-                    "subGroupCount": 0,
-                    "subGroups": [],
-                },
+                **pick_attrs(group, "id", "name", "parent_id", "is_virtual"),
+                "subGroupCount": 0,
+                "subGroups": [],
             }
         )
 
@@ -245,7 +241,7 @@ class GroupViewSet(LanguageViewSet, ViewSetUtils):
         if parent_id == 0:
             if request_is_virtual:
                 message = self.loader.get("error.cannot_create_top_level_virtual_group")
-                return False, JsonResponse({"result": False, "message": message})
+                return False, json_failure(message)
             return False, None
 
         # 非顶级组：检查父组
@@ -253,7 +249,7 @@ class GroupViewSet(LanguageViewSet, ViewSetUtils):
             parent_group = Group.objects.get(id=parent_id)
         except Group.DoesNotExist:
             message = self.loader.get("error.parent_group_not_found")
-            return False, JsonResponse({"result": False, "message": message})
+            return False, json_failure(message)
 
         # 父组不是虚拟组，子组也不是虚拟组
         if not parent_group.is_virtual:
@@ -263,7 +259,7 @@ class GroupViewSet(LanguageViewSet, ViewSetUtils):
         if parent_group.parent_id != 0:
             # 父组是虚拟子组，禁止创建
             message = self.loader.get("error.cannot_create_under_virtual_subgroup")
-            return False, JsonResponse({"result": False, "message": message})
+            return False, json_failure(message)
 
         # 父组是顶级虚拟组，子组继承虚拟属性
         return True, None
@@ -278,17 +274,17 @@ class GroupViewSet(LanguageViewSet, ViewSetUtils):
         from apps.core.utils.module_scope import module_builtin_role_ids
 
         if isinstance(role_ids, list) and {str(role_id) for role_id in role_ids}.intersection(str(role_id) for role_id in module_builtin_role_ids()):
-            return JsonResponse({"result": False, "message": self._loader(request).get("error.module_role_locked")}, status=400)
+            return json_failure(self._loader(request).get("error.module_role_locked"), status=400)
         group_name = request.data.get("group_name")
         if obj.sync_source_id and obj.parent_id != 0 and group_name != obj.name:
-            return JsonResponse({"result": False, "message": self._loader(request).get("error.synced_child_group_name_immutable")})
+            return json_failure(self._loader(request).get("error.synced_child_group_name_immutable"))
         if not request.user.is_superuser:
             groups = [i["id"] for i in request.user.group_list]
             if request.data.get("group_id") not in groups:
                 message = self.loader.get("error.no_permission_edit_group")
-                return JsonResponse({"result": False, "message": message})
+                return json_failure(message)
         if group_name != obj.name and Group.objects.filter(parent_id=obj.parent_id, name=group_name).exclude(id=obj.id).exists():
-            return JsonResponse({"result": False, "message": self._loader(request).get("error.group_name_exists")})
+            return json_failure(self._loader(request).get("error.group_name_exists"))
 
         # 准备更新的字段
         update_fields = {"name": group_name}
@@ -325,7 +321,7 @@ class GroupViewSet(LanguageViewSet, ViewSetUtils):
         except IntegrityError as error:
             if "system_mgmt_group_name_parent_id" not in str(error):
                 raise
-            return JsonResponse({"result": False, "message": self._loader(request).get("error.group_name_exists")})
+            return json_failure(self._loader(request).get("error.group_name_exists"))
 
         # 同步组织数据到CMDB
         try:
@@ -353,9 +349,9 @@ class GroupViewSet(LanguageViewSet, ViewSetUtils):
             page = int(request.GET.get("page", 1))
             page_size = int(request.GET.get("page_size", 50))
         except (TypeError, ValueError):
-            return None, JsonResponse({"result": False, "message": loader.get("error.invalid_pagination")}, status=400)
+            return None, json_failure(loader.get("error.invalid_pagination"), status=400)
         if page < 1 or page_size < 1 or page_size > 100:
-            return None, JsonResponse({"result": False, "message": loader.get("error.invalid_pagination")}, status=400)
+            return None, json_failure(loader.get("error.invalid_pagination"), status=400)
         return (page, page_size), None
 
     @action(detail=False, methods=["GET"])
@@ -366,13 +362,10 @@ class GroupViewSet(LanguageViewSet, ViewSetUtils):
             return error_response
         page, page_size = pagination
         listed = ArchivedGroupQuery.list_archived_roots(actor=request.user, page=page, page_size=page_size)
-        return JsonResponse(
+        return json_success(
             {
-                "result": True,
-                "data": {
-                    "items": [asdict(item) for item in listed.items],
-                    **pick_attrs(listed, "count", "page", "page_size"),
-                },
+                "items": [asdict(item) for item in listed.items],
+                **pick_attrs(listed, "count", "page", "page_size"),
             }
         )
 
@@ -428,18 +421,15 @@ class GroupViewSet(LanguageViewSet, ViewSetUtils):
                         inherited_role_source_map[str(role.id)] = parent.name
                 current_parent_id = parent.parent_id or 0
 
-        return JsonResponse(
+        return json_success(
             {
-                "result": True,
-                "data": {
-                    "group_id": group.id,
-                    "group_name": group.name,
-                    "allow_inherit_roles": group.allow_inherit_roles,
-                    "own_role_ids": own_role_ids,
-                    "inherited_role_ids": inherited_role_ids,
-                    "inherited_role_source": ", ".join(dict.fromkeys(inherited_role_source_map.values())),
-                    "inherited_role_source_map": inherited_role_source_map,
-                },
+                "group_id": group.id,
+                "group_name": group.name,
+                "allow_inherit_roles": group.allow_inherit_roles,
+                "own_role_ids": own_role_ids,
+                "inherited_role_ids": inherited_role_ids,
+                "inherited_role_source": ", ".join(dict.fromkeys(inherited_role_source_map.values())),
+                "inherited_role_source_map": inherited_role_source_map,
             }
         )
 
@@ -449,7 +439,7 @@ class GroupViewSet(LanguageViewSet, ViewSetUtils):
         """批量获取多个组织的角色详情，避免前端逐个请求"""
         group_ids = request.data.get("group_ids", [])
         if not group_ids or not isinstance(group_ids, list):
-            return JsonResponse({"result": False, "message": self._loader(request).get("error.group_ids_list_required")}, status=400)
+            return json_failure(self._loader(request).get("error.group_ids_list_required"), status=400)
 
         # 活动组织投影：继承链与目标组织均排除 is_delete=True（与 NATS 一致）
         all_groups = {g.id: g for g in GroupUtils.active_queryset().prefetch_related("roles")}
@@ -498,4 +488,4 @@ class GroupViewSet(LanguageViewSet, ViewSetUtils):
                 }
             )
 
-        return JsonResponse({"result": True, "data": results})
+        return json_success(results)

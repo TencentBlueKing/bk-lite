@@ -7,13 +7,13 @@
 import re
 import traceback
 
-from django.http import JsonResponse
 from django.utils.deprecation import MiddlewareMixin
 from rest_framework.exceptions import APIException
 
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import system_mgmt_logger
 from apps.core.utils.loader import LanguageLoader
+from apps.core.utils.web_utils import json_failure
 from apps.system_mgmt.tasks import write_error_log_async
 from apps.system_mgmt.utils.error_log_presentation import request_path_without_query
 
@@ -126,7 +126,7 @@ class ErrorLogMiddleware(MiddlewareMixin):
             # 没有自定义错误信息时，返回通用错误
             error_message = loader.get("error.system_error", "System error, please contact administrator")
 
-        return JsonResponse({"result": False, "message": error_message}, status=status_code)
+        return json_failure(error_message, status=status_code)
 
     def _parse_path(self, path):
         """

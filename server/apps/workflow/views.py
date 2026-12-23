@@ -22,6 +22,7 @@ from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import workflow_logger as logger
+from apps.core.utils.drf_response import drf_detail
 from apps.core.utils.loader import LanguageLoader
 from apps.core.utils.open_base import login_exempt
 from apps.core.utils.team_utils import get_current_team
@@ -200,14 +201,14 @@ def _audit(request, action_type: str, summary: str, *, target_type: str, target_
 def _pack_export_ids(request):
     raw = request.data.get("ids") if isinstance(request.data, dict) else None
     if not isinstance(raw, list) or not raw:
-        return None, Response({"detail": render_known_message(request, "请选择要导出的流程")}, status=status.HTTP_400_BAD_REQUEST)
+        return None, drf_detail(render_known_message(request, "请选择要导出的流程"), status=status.HTTP_400_BAD_REQUEST)
     if len(raw) > MAX_PACK_MEMBERS:
-        return None, Response({"detail": render_known_message(request, "一次导出的流程数量异常")}, status=status.HTTP_400_BAD_REQUEST)
+        return None, drf_detail(render_known_message(request, "一次导出的流程数量异常"), status=status.HTTP_400_BAD_REQUEST)
     ids = []
     seen = set()
     for item in raw:
         if isinstance(item, bool) or not isinstance(item, int) or item <= 0:
-            return None, Response({"detail": render_known_message(request, "请选择要导出的流程")}, status=status.HTTP_400_BAD_REQUEST)
+            return None, drf_detail(render_known_message(request, "请选择要导出的流程"), status=status.HTTP_400_BAD_REQUEST)
         if item in seen:
             continue
         seen.add(item)
@@ -325,7 +326,7 @@ def _launch_plan_response(request, workflow, version, *, original=None):
     try:
         target_fields = extract_target_fields(version.canvas_metadata)
     except ValueError as error:
-        return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_409_CONFLICT)
+        return drf_detail(render_workflow_error(request, error), status=status.HTTP_409_CONFLICT)
     return Response(
         build_launch_plan(
             workflow_id=workflow.pk if original is None else original.workflow_id,
@@ -343,7 +344,7 @@ def _launch_plan_response(request, workflow, version, *, original=None):
 
 def _target_error_response(request, error):
     response_status = status.HTTP_403_FORBIDDEN if "不存在或无权访问" in str(error) else status.HTTP_400_BAD_REQUEST
-    return Response({"detail": render_workflow_error(request, error)}, status=response_status)
+    return drf_detail(render_workflow_error(request, error), status=response_status)
 
 
 def _launch_inputs(request, team, version):
@@ -377,9 +378,9 @@ def _launch_inputs(request, team, version):
     except TargetResolutionError as error:
         return _target_error_response(request, error)
     except ValueError as error:
-        return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_400_BAD_REQUEST)
+        return drf_detail(render_workflow_error(request, error), status=status.HTTP_400_BAD_REQUEST)
     except TargetDependencyUnavailable as error:
-        return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        return drf_detail(render_workflow_error(request, error), status=status.HTTP_503_SERVICE_UNAVAILABLE)
     return inputs, target_snapshot
 
 
@@ -397,7 +398,7 @@ def _launch_execution(request, workflow, *, serialize, original=None):
             domain=domain,
         )
     except LaunchPlanTokenError as error:
-        return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_409_CONFLICT)
+        return drf_detail(render_workflow_error(request, error), status=status.HTTP_409_CONFLICT)
     if original is None:
         if launch_context.get("parent_execution_id") is not None:
             return _workflow_conflict(request, "重新执行凭证不能用于流程列表执行")
@@ -440,15 +441,15 @@ def _launch_execution(request, workflow, *, serialize, original=None):
         if original is not None and isinstance(error, TargetResolutionError):
             return _target_error_response(request, error)
         response_status = status.HTTP_409_CONFLICT if original is None else status.HTTP_400_BAD_REQUEST
-        return Response({"detail": render_workflow_error(request, error)}, status=response_status)
+        return drf_detail(render_workflow_error(request, error), status=response_status)
     except TargetDependencyUnavailable as error:
         if original is None:
             raise
-        return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        return drf_detail(render_workflow_error(request, error), status=status.HTTP_503_SERVICE_UNAVAILABLE)
     except ConductorRejected as error:
-        return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_400_BAD_REQUEST)
+        return drf_detail(render_workflow_error(request, error), status=status.HTTP_400_BAD_REQUEST)
     except ConductorUnavailable as error:
-        return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        return drf_detail(render_workflow_error(request, error), status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
     reused = bool(getattr(execution, "_launch_reused", False))
     if not reused:
@@ -470,7 +471,7 @@ class WorkflowViewSet(AuthViewSet):
     def _team_ids_from_payload(self, request, raw):
         team_ids = normalize_team_ids(raw)
         if team_ids is None:
-            return None, Response({"detail": render_known_message(request, TEAM_REQUIRED_MESSAGE)}, status=status.HTTP_400_BAD_REQUEST)
+            return None, drf_detail(render_known_message(request, TEAM_REQUIRED_MESSAGE), status=status.HTTP_400_BAD_REQUEST)
         self._validate_org_field_permission(request, team_ids)
         return team_ids, None
 
@@ -527,16 +528,16 @@ class WorkflowViewSet(AuthViewSet):
         elif list_status == "PUBLISHED":
             queryset = queryset.filter(current_version__gt=0)
         elif list_status:
-            return Response({"detail": render_known_message(request, "status 非法")}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(render_known_message(request, "status 非法"), status=status.HTTP_400_BAD_REQUEST)
         enabled_filter = str(request.query_params.get("enabled") or "").strip().lower()
         if enabled_filter in {"true", "false"}:
             queryset = queryset.filter(current_version__gt=0, enabled=enabled_filter == "true")
         elif enabled_filter:
-            return Response({"detail": render_known_message(request, "enabled 非法")}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(render_known_message(request, "enabled 非法"), status=status.HTTP_400_BAD_REQUEST)
         trigger_type = str(request.query_params.get("trigger_type") or "").upper()
         if trigger_type:
             if trigger_type not in WorkflowTrigger.Type.values:
-                return Response({"detail": render_known_message(request, "trigger_type 非法")}, status=status.HTTP_400_BAD_REQUEST)
+                return drf_detail(render_known_message(request, "trigger_type 非法"), status=status.HTTP_400_BAD_REQUEST)
             queryset = queryset.filter(build_json_membership_query(queryset, "trigger_types", [trigger_type]))
         builtin_filter = str(request.query_params.get("is_builtin") or "").strip().lower()
         if builtin_filter == "true":
@@ -548,7 +549,7 @@ class WorkflowViewSet(AuthViewSet):
                 return _deny_menu_permission(request)
             queryset = queryset.filter(is_builtin=False)
         elif builtin_filter:
-            return Response({"detail": render_known_message(request, "is_builtin 非法")}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(render_known_message(request, "is_builtin 非法"), status=status.HTTP_400_BAD_REQUEST)
         else:
             can_workflow = _has_menu_permission(request, "workflow-View")
             can_market = _has_menu_permission(request, "workflow_market-View")
@@ -661,7 +662,7 @@ class WorkflowViewSet(AuthViewSet):
         scoped = get_object_or_404(self._scoped_queryset(request, require_operate=True).select_for_update(), pk=pk)
         enabled = request.data.get("enabled")
         if not isinstance(enabled, bool):
-            return Response({"detail": render_known_message(request, "enabled 必须是布尔值")}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(render_known_message(request, "enabled 必须是布尔值"), status=status.HTTP_400_BAD_REQUEST)
         if enabled and not scoped.current_version:
             return _workflow_conflict(request, "请先发布流程")
         if enabled:
@@ -675,12 +676,10 @@ class WorkflowViewSet(AuthViewSet):
                     atom_catalog=catalog,
                 )
             except DefinitionValidationError as error:
-                return Response(
-                    {
-                        "detail": render_definition_error(
-                            request, error, definition=version.definition, metadata=version.canvas_metadata, atom_catalog=catalog
-                        )
-                    },
+                return drf_detail(
+                    render_definition_error(
+                        request, error, definition=version.definition, metadata=version.canvas_metadata, atom_catalog=catalog
+                    ),
                     status=status.HTTP_409_CONFLICT,
                 )
         username, domain = _identity(request)
@@ -718,9 +717,9 @@ class WorkflowViewSet(AuthViewSet):
                 deleted_by_domain=domain,
             )
         except WorkflowDeleteConflict as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_409_CONFLICT)
+            return drf_detail(render_workflow_error(request, error), status=status.HTTP_409_CONFLICT)
         except Workflow.DoesNotExist:
-            return Response({"detail": render_known_message(request, "流程不存在")}, status=status.HTTP_404_NOT_FOUND)
+            return drf_detail(render_known_message(request, "流程不存在"), status=status.HTTP_404_NOT_FOUND)
         transaction.on_commit(lambda workflow_id=workflow.pk: delete_workflow_nats_channels(workflow_id))
         _audit(
             request,
@@ -843,18 +842,16 @@ class WorkflowViewSet(AuthViewSet):
                     return _deny_menu_permission(request)
                 compiled_metadata = bind_published_schedules(compiled_metadata, user=request.user, current_team=team)
         except PermissionDenied as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_403_FORBIDDEN)
+            return drf_detail(render_workflow_error(request, error), status=status.HTTP_403_FORBIDDEN)
         except (DefinitionValidationError, ValueError) as error:
-            return Response(
-                {
-                    "detail": render_definition_error(
-                        request,
-                        error,
-                        definition=draft_definition,
-                        metadata=draft_metadata,
-                        atom_catalog=catalog,
-                    )
-                },
+            return drf_detail(
+                render_definition_error(
+                    request,
+                    error,
+                    definition=draft_definition,
+                    metadata=draft_metadata,
+                    atom_catalog=catalog,
+                ),
                 status=status.HTTP_400_BAD_REQUEST,
             )
         resource_snapshot = {
@@ -878,7 +875,7 @@ class WorkflowViewSet(AuthViewSet):
                         domain=domain,
                     )
         except ValueError as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_409_CONFLICT)
+            return drf_detail(render_workflow_error(request, error), status=status.HTTP_409_CONFLICT)
         static_task_names = {item["name"] for item in TASK_DEFINITIONS}
         client = ConductorClient()
         try:
@@ -889,10 +886,10 @@ class WorkflowViewSet(AuthViewSet):
             logger.warning("Conductor publish conflict workflow_id=%s", workflow.pk)
             return Response({"detail": render_workflow_error(request, error), "code": "ENGINE_DEFINITION_CONFLICT"}, status=status.HTTP_409_CONFLICT)
         except ConductorRejected as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(render_workflow_error(request, error), status=status.HTTP_400_BAD_REQUEST)
         except ConductorUnavailable as error:
             logger.warning("Conductor publish unavailable workflow_id=%s", workflow.pk)
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+            return drf_detail(render_workflow_error(request, error), status=status.HTTP_503_SERVICE_UNAVAILABLE)
         with transaction.atomic():
             workflow = Workflow.all_objects.select_for_update().get(pk=workflow.pk)
             if workflow.deleted_at is not None:
@@ -931,10 +928,7 @@ class WorkflowViewSet(AuthViewSet):
     def debug(self, request, pk=None):
         workflow = self._scoped_object(request, require_operate=True)
         if request.data.get("breakpoint_before"):
-            return Response(
-                {"detail": render_known_message(request, "MVP 不支持断点调试")},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_detail(render_known_message(request, "MVP 不支持断点调试"), status=status.HTTP_400_BAD_REQUEST)
         draft_definition = draft_metadata = catalog = None
         try:
             draft_definition, draft_metadata, _, _ = self._validated_request_draft(request, workflow)
@@ -1002,22 +996,20 @@ class WorkflowViewSet(AuthViewSet):
                 trigger_id=trigger_id,
             )
         except (DefinitionValidationError, ValueError) as error:
-            return Response(
-                {
-                    "detail": render_definition_error(
-                        request,
-                        error,
-                        definition=draft_definition,
-                        metadata=draft_metadata,
-                        atom_catalog=catalog,
-                    )
-                },
+            return drf_detail(
+                render_definition_error(
+                    request,
+                    error,
+                    definition=draft_definition,
+                    metadata=draft_metadata,
+                    atom_catalog=catalog,
+                ),
                 status=status.HTTP_400_BAD_REQUEST,
             )
         except ConductorRejected as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(render_workflow_error(request, error), status=status.HTTP_400_BAD_REQUEST)
         except ConductorUnavailable as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+            return drf_detail(render_workflow_error(request, error), status=status.HTTP_503_SERVICE_UNAVAILABLE)
         _audit(request, "debug", "启动流程草稿调试", target_type="execution", target_id=execution.id)
         return Response(
             WorkflowExecutionSerializer(execution, context={"request": request}).data,
@@ -1043,7 +1035,7 @@ class WorkflowViewSet(AuthViewSet):
         workflow = self._scoped_object(request, require_operate=True)
         uploaded_file = request.FILES.get("file")
         if uploaded_file is None:
-            return Response({"detail": render_known_message(request, "请选择要上传的文件")}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(render_known_message(request, "请选择要上传的文件"), status=status.HTTP_400_BAD_REQUEST)
         try:
             reference = store_uploaded_agent_knowledge(
                 uploaded_file,
@@ -1051,7 +1043,7 @@ class WorkflowViewSet(AuthViewSet):
                 team=_team_id(request),
             )
         except ValueError as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(render_workflow_error(request, error), status=status.HTTP_400_BAD_REQUEST)
         except Exception as error:
             safe_error = RuntimeError("workflow agent knowledge upload failed")
             logger.error(
@@ -1060,7 +1052,7 @@ class WorkflowViewSet(AuthViewSet):
                 type(error).__name__,
                 exc_info=(type(safe_error), safe_error, error.__traceback__),
             )
-            return Response({"detail": render_known_message(request, "知识文件存储暂不可用")}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+            return drf_detail(render_known_message(request, "知识文件存储暂不可用"), status=status.HTTP_503_SERVICE_UNAVAILABLE)
         _audit(request, "upload", "上传智能体知识文件", target_type="workflow", target_id=workflow.pk)
         return Response(reference, status=status.HTTP_201_CREATED)
 
@@ -1081,7 +1073,7 @@ class WorkflowViewSet(AuthViewSet):
                 domain=domain,
             )
         except LaunchPlanTokenError as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_409_CONFLICT)
+            return drf_detail(render_workflow_error(request, error), status=status.HTTP_409_CONFLICT)
         if workflow.current_version != launch_context["workflow_version"]:
             return _workflow_conflict(request, "流程生效版本已变化，请重新打开执行窗口")
         version = WorkflowVersion.objects.filter(workflow=workflow, version=workflow.current_version).first()
@@ -1089,11 +1081,11 @@ class WorkflowViewSet(AuthViewSet):
         input_schema = version.canvas_metadata.get("input_schema", {}) if version and isinstance(version.canvas_metadata, dict) else {}
         field_schema = (input_schema.get("properties") or {}).get(field_key) if isinstance(input_schema, dict) else None
         if not isinstance(field_schema, dict) or field_schema.get("x-widget") != "file-upload":
-            return Response({"detail": render_known_message(request, "上传字段不存在或不是文件上传字段")}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(render_known_message(request, "上传字段不存在或不是文件上传字段"), status=status.HTTP_400_BAD_REQUEST)
         file_options = field_schema.get("x-file-options") if isinstance(field_schema.get("x-file-options"), dict) else {}
         source_modes = file_options.get("sourceModes") if isinstance(file_options.get("sourceModes"), list) else []
         if "upload" not in source_modes:
-            return Response({"detail": render_known_message(request, "该字段不允许上传文件")}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(render_known_message(request, "该字段不允许上传文件"), status=status.HTTP_400_BAD_REQUEST)
         allowed_formats = tuple(str(item).lower() for item in file_options.get("accept", []) if isinstance(item, str))
         if not allowed_formats:
             return _workflow_conflict(request, "该字段没有配置允许的文件类型")
@@ -1102,7 +1094,7 @@ class WorkflowViewSet(AuthViewSet):
             return _workflow_conflict(request, "该字段的文件大小配置非法")
         uploaded_file = request.FILES.get("file")
         if uploaded_file is None:
-            return Response({"detail": render_known_message(request, "请选择要上传的文件")}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(render_known_message(request, "请选择要上传的文件"), status=status.HTTP_400_BAD_REQUEST)
         try:
             reference = store_uploaded_report_template(
                 uploaded_file,
@@ -1115,7 +1107,7 @@ class WorkflowViewSet(AuthViewSet):
                 max_bytes=int(max_size_mib * 1024 * 1024),
             )
         except (ReportTemplateError, ValueError) as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(render_workflow_error(request, error), status=status.HTTP_400_BAD_REQUEST)
         except Exception as error:
             safe_error = RuntimeError("workflow report template upload failed")
             logger.error(
@@ -1124,7 +1116,7 @@ class WorkflowViewSet(AuthViewSet):
                 type(error).__name__,
                 exc_info=(type(safe_error), safe_error, error.__traceback__),
             )
-            return Response({"detail": render_known_message(request, "报告模板存储暂不可用")}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+            return drf_detail(render_known_message(request, "报告模板存储暂不可用"), status=status.HTTP_503_SERVICE_UNAVAILABLE)
         return Response(reference, status=status.HTTP_201_CREATED)
 
     @action(methods=["POST"], detail=True, url_path="report-template-test-upload")
@@ -1133,7 +1125,7 @@ class WorkflowViewSet(AuthViewSet):
         workflow = self._scoped_object(request, require_operate=True)
         uploaded_file = request.FILES.get("file")
         if uploaded_file is None:
-            return Response({"detail": render_known_message(request, "请选择要上传的文件")}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(render_known_message(request, "请选择要上传的文件"), status=status.HTTP_400_BAD_REQUEST)
         team = _team_id(request)
         username, domain = _identity(request)
         try:
@@ -1148,7 +1140,7 @@ class WorkflowViewSet(AuthViewSet):
                 max_bytes=5 * 1024 * 1024,
             )
         except (ReportTemplateError, ValueError) as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(render_workflow_error(request, error), status=status.HTTP_400_BAD_REQUEST)
         except Exception as error:
             safe_error = RuntimeError("workflow report test template upload failed")
             logger.error(
@@ -1157,7 +1149,7 @@ class WorkflowViewSet(AuthViewSet):
                 type(error).__name__,
                 exc_info=(type(safe_error), safe_error, error.__traceback__),
             )
-            return Response({"detail": render_known_message(request, "报告模板存储暂不可用")}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+            return drf_detail(render_known_message(request, "报告模板存储暂不可用"), status=status.HTTP_503_SERVICE_UNAVAILABLE)
         return Response(reference, status=status.HTTP_201_CREATED)
 
     @action(methods=["POST"], detail=True)
@@ -1222,7 +1214,7 @@ class WorkflowViewSet(AuthViewSet):
         try:
             content, failures = export_workflow_pack(self._scoped_queryset(request), ids)
         except PackRejected as error:
-            return Response({"detail": render_known_message(request, str(error))}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(render_known_message(request, str(error)), status=status.HTTP_400_BAD_REQUEST)
         if content is None:
             return Response(
                 {
@@ -1259,12 +1251,12 @@ class WorkflowViewSet(AuthViewSet):
             return error
         upload = request.FILES.get("file")
         if upload is None:
-            return Response({"detail": render_known_message(request, "请选择要导入的压缩包")}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(render_known_message(request, "请选择要导入的压缩包"), status=status.HTTP_400_BAD_REQUEST)
         username, domain = _identity(request)
         try:
             result = import_workflow_pack(upload, request=request, team=team_ids, username=username, domain=domain)
         except PackRejected as error:
-            return Response({"detail": render_known_message(request, str(error))}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(render_known_message(request, str(error)), status=status.HTTP_400_BAD_REQUEST)
         target_id = result["created"][0]["id"] if result["created"] else 0
         _audit(
             request,
@@ -1284,7 +1276,7 @@ class WorkflowViewSet(AuthViewSet):
         payload = [{key: value for key, value in item.items() if key not in {"driver", "execution_config"}} for item in catalog.values()]
         payload.sort(key=lambda item: (item["category"], item["name"], item["key"]))
         if len(payload) > 100:
-            return Response({"detail": render_known_message(request, "当前组织可用原子超过 100 个上限")}, status=status.HTTP_409_CONFLICT)
+            return drf_detail(render_known_message(request, "当前组织可用原子超过 100 个上限"), status=status.HTTP_409_CONFLICT)
         return Response(payload)
 
     @action(methods=["GET"], detail=False, url_path=r"sample-templates/(?P<fmt>docx|xlsx)")
@@ -1295,9 +1287,9 @@ class WorkflowViewSet(AuthViewSet):
         try:
             path = builtin_health_template_path(str(fmt or ""))
         except ValueError:
-            return Response({"detail": render_known_message(request, "格式非法")}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(render_known_message(request, "格式非法"), status=status.HTTP_400_BAD_REQUEST)
         except FileNotFoundError:
-            return Response({"detail": render_known_message(request, "示例模板不存在")}, status=status.HTTP_404_NOT_FOUND)
+            return drf_detail(render_known_message(request, "示例模板不存在"), status=status.HTTP_404_NOT_FOUND)
         content_type = SAMPLE_TEMPLATE_CONTENT_TYPES[str(fmt)]
         return FileResponse(BytesIO(path.read_bytes()), content_type=content_type, as_attachment=True, filename=path.name)
 
@@ -1307,12 +1299,12 @@ class WorkflowViewSet(AuthViewSet):
         team = _team_id(request)
         source = request.query_params.get("source")
         if source not in {"node_mgmt", "job_mgmt"}:
-            return Response({"detail": render_known_message(request, "source 必须是 node_mgmt 或 job_mgmt")}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(render_known_message(request, "source 必须是 node_mgmt 或 job_mgmt"), status=status.HTTP_400_BAD_REQUEST)
         try:
             page = max(1, int(request.query_params.get("page", 1)))
             page_size = min(100, max(1, int(request.query_params.get("page_size", 20))))
         except (TypeError, ValueError):
-            return Response({"detail": render_known_message(request, "分页参数非法")}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(render_known_message(request, "分页参数非法"), status=status.HTTP_400_BAD_REQUEST)
         query = str(request.query_params.get("query") or "").strip()[:120]
         if source == "node_mgmt":
             query_data = {
@@ -1327,9 +1319,9 @@ class WorkflowViewSet(AuthViewSet):
                 result = NodeMgmt(is_local_client=True).node_list(query_data)
             except Exception:
                 logger.warning("Target source unavailable source=node_mgmt team=%s", team)
-                return Response({"detail": render_known_message(request, "节点管理目标暂时不可用")}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+                return drf_detail(render_known_message(request, "节点管理目标暂时不可用"), status=status.HTTP_503_SERVICE_UNAVAILABLE)
             if not isinstance(result, dict):
-                return Response({"detail": render_known_message(request, "节点管理目标暂时不可用")}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+                return drf_detail(render_known_message(request, "节点管理目标暂时不可用"), status=status.HTTP_503_SERVICE_UNAVAILABLE)
             return Response(
                 {
                     "source": source,
@@ -1348,9 +1340,9 @@ class WorkflowViewSet(AuthViewSet):
             )
         except Exception:
             logger.warning("Target source unavailable source=job_mgmt team=%s", team)
-            return Response({"detail": render_known_message(request, "作业平台目标暂时不可用")}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+            return drf_detail(render_known_message(request, "作业平台目标暂时不可用"), status=status.HTTP_503_SERVICE_UNAVAILABLE)
         if not job_response.get("result"):
-            return Response({"detail": render_known_message(request, "作业平台目标暂时不可用")}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+            return drf_detail(render_known_message(request, "作业平台目标暂时不可用"), status=status.HTTP_503_SERVICE_UNAVAILABLE)
         data = job_response.get("data") or {}
         return Response(
             {
@@ -1373,9 +1365,9 @@ class WorkflowViewSet(AuthViewSet):
         else:
             values = []
         if source not in {"node_mgmt", "job_mgmt"}:
-            return Response({"detail": render_known_message(request, "source 必须是 node_mgmt 或 job_mgmt")}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(render_known_message(request, "source 必须是 node_mgmt 或 job_mgmt"), status=status.HTTP_400_BAD_REQUEST)
         if not 1 <= len(values) <= 100:
-            return Response({"detail": render_known_message(request, "values 必须包含 1 到 100 个 IP")}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(render_known_message(request, "values 必须包含 1 到 100 个 IP"), status=status.HTTP_400_BAD_REQUEST)
         unique_values = list(dict.fromkeys(values))
         try:
             if source == "node_mgmt":
@@ -1397,12 +1389,12 @@ class WorkflowViewSet(AuthViewSet):
                     or {}
                 )
                 if not response.get("result"):
-                    return Response({"detail": render_known_message(request, "作业平台目标暂时不可用")}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+                    return drf_detail(render_known_message(request, "作业平台目标暂时不可用"), status=status.HTTP_503_SERVICE_UNAVAILABLE)
                 targets = [_manual_target(item) for item in (response.get("data") or {}).get("items", [])]
         except Exception:
             logger.warning("Target batch match unavailable source=%s team=%s", source, team)
-            return Response(
-                {"detail": render_known_message(request, f"{('节点管理' if source == 'node_mgmt' else '作业平台')}目标暂时不可用")},
+            return drf_detail(
+                render_known_message(request, f"{('节点管理' if source == 'node_mgmt' else '作业平台')}目标暂时不可用"),
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
         by_ip = {}
@@ -1452,7 +1444,7 @@ class AtomConfigTemplateViewSet(AuthViewSet):
         queryset, _ = self._scoped_queryset(request)
         atom_key = str(request.query_params.get("atom_key") or "").strip()
         if not atom_key:
-            return Response({"detail": render_known_message(request, "atom_key 必填")}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(render_known_message(request, "atom_key 必填"), status=status.HTTP_400_BAD_REQUEST)
         queryset = queryset.filter(atom_key=atom_key)
         query = str(request.query_params.get("query") or "").strip()
         if query:
@@ -1587,7 +1579,7 @@ class AtomDefinitionViewSet(AuthViewSet):
         if category:
             queryset = queryset.filter(category=category)
         if node_type and node_type not in {"TRIGGER", "ACTION", "CONTROL", "RETURN"}:
-            return Response({"detail": render_known_message(request, "node_type 非法")}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(render_known_message(request, "node_type 非法"), status=status.HTTP_400_BAD_REQUEST)
         if node_type and node_type != "ACTION":
             queryset = queryset.none()
         builtins = self._builtin_items(query, category, node_type)
@@ -1595,9 +1587,9 @@ class AtomDefinitionViewSet(AuthViewSet):
             page_number = int(request.query_params.get("page") or 1)
             page_size = int(request.query_params.get("page_size") or self.pagination_class.page_size)
         except (TypeError, ValueError):
-            return Response({"detail": render_known_message(request, "page 或 page_size 非法")}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(render_known_message(request, "page 或 page_size 非法"), status=status.HTTP_400_BAD_REQUEST)
         if page_number < 1 or not 1 <= page_size <= self.pagination_class.max_page_size:
-            return Response({"detail": render_known_message(request, "page 或 page_size 超出范围")}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(render_known_message(request, "page 或 page_size 超出范围"), status=status.HTTP_400_BAD_REQUEST)
         package_count = queryset.count()
         total = len(builtins) + package_count
         start = (page_number - 1) * page_size
@@ -1622,10 +1614,7 @@ class AtomDefinitionViewSet(AuthViewSet):
 
     @HasPermission("workflow-Manage", app_name=APP_NAME)
     def create(self, request, *args, **kwargs):
-        return Response(
-            {"detail": render_known_message(request, "MVP 原子由研发注册包同步，页面不支持在线创建")},
-            status=status.HTTP_405_METHOD_NOT_ALLOWED,
-        )
+        return drf_detail(render_known_message(request, "MVP 原子由研发注册包同步，页面不支持在线创建"), status=status.HTTP_405_METHOD_NOT_ALLOWED)
 
 
 class _WorkflowResourceViewSet(AuthViewSet):
@@ -1683,7 +1672,7 @@ class WorkflowExecutionViewSet(_WorkflowResourceViewSet):
 
     @HasPermission("workflow-Execute", app_name=APP_NAME)
     def create(self, request, *args, **kwargs):
-        return Response({"detail": render_known_message(request, "执行记录只能由流程或触发器创建")}, status=status.HTTP_405_METHOD_NOT_ALLOWED)
+        return drf_detail(render_known_message(request, "执行记录只能由流程或触发器创建"), status=status.HTTP_405_METHOD_NOT_ALLOWED)
 
     @HasPermission("workflow_execution-View", app_name=APP_NAME)
     def list(self, request, *args, **kwargs):
@@ -1726,7 +1715,7 @@ class WorkflowExecutionViewSet(_WorkflowResourceViewSet):
         mode = str(request.query_params.get("mode") or "").upper()
         if mode:
             if mode not in WorkflowExecution.Mode.values:
-                return Response({"detail": render_known_message(request, "mode 非法")}, status=status.HTTP_400_BAD_REQUEST)
+                return drf_detail(render_known_message(request, "mode 非法"), status=status.HTTP_400_BAD_REQUEST)
             queryset = queryset.filter(mode=mode)
         if request.query_params.get("mine") == "1":
             queryset = queryset.filter(pk__in=Subquery(actionable.values("execution_id")))
@@ -1874,20 +1863,20 @@ class WorkflowExecutionViewSet(_WorkflowResourceViewSet):
             request=request,
         )
         if detail is None:
-            return Response({"detail": render_known_message(request, "执行节点不存在")}, status=status.HTTP_404_NOT_FOUND)
+            return drf_detail(render_known_message(request, "执行节点不存在"), status=status.HTTP_404_NOT_FOUND)
         return Response(detail)
 
     def _control(self, request, *, action_name: str, source_statuses: set[str], target_status: str):
         execution = self._scoped_object(request, require_operate=True)
         if execution.status not in source_statuses:
-            return Response({"detail": render_known_message(request, "当前执行状态不支持该操作")}, status=status.HTTP_409_CONFLICT)
+            return drf_detail(render_known_message(request, "当前执行状态不支持该操作"), status=status.HTTP_409_CONFLICT)
         if not execution.conductor_workflow_id:
-            return Response({"detail": render_known_message(request, "执行记录缺少 Conductor Workflow ID")}, status=status.HTTP_409_CONFLICT)
+            return drf_detail(render_known_message(request, "执行记录缺少 Conductor Workflow ID"), status=status.HTTP_409_CONFLICT)
         conductor = ConductorClient()
         try:
             getattr(conductor, action_name)(execution.conductor_workflow_id)
         except ConductorUnavailable as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+            return drf_detail(render_workflow_error(request, error), status=status.HTTP_503_SERVICE_UNAVAILABLE)
         execution.status = target_status
         execution.save(update_fields=("status", "updated_at"))
         _audit(request, action_name, f"执行控制: {action_name}", target_type="execution", target_id=execution.id)
@@ -1902,16 +1891,16 @@ class WorkflowExecutionViewSet(_WorkflowResourceViewSet):
             WorkflowExecution.Status.RUNNING,
             WorkflowExecution.Status.WAITING_APPROVAL,
         }:
-            return Response({"detail": render_known_message(request, "当前执行已是终态")}, status=status.HTTP_409_CONFLICT)
+            return drf_detail(render_known_message(request, "当前执行已是终态"), status=status.HTTP_409_CONFLICT)
         if not execution.conductor_workflow_id:
-            return Response({"detail": render_known_message(request, "执行记录缺少 Conductor Workflow ID")}, status=status.HTTP_409_CONFLICT)
+            return drf_detail(render_known_message(request, "执行记录缺少 Conductor Workflow ID"), status=status.HTTP_409_CONFLICT)
         reason = str(request.data.get("reason") or "").strip()[:500]
         if not reason:
-            return Response({"detail": render_known_message(request, "终止原因必填")}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(render_known_message(request, "终止原因必填"), status=status.HTTP_400_BAD_REQUEST)
         try:
             ConductorClient().terminate_workflow(execution.conductor_workflow_id, reason=reason)
         except ConductorUnavailable as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+            return drf_detail(render_workflow_error(request, error), status=status.HTTP_503_SERVICE_UNAVAILABLE)
         username, domain = _identity(request)
         cancel_results = cancel_linked_job_tasks(
             execution,
@@ -1950,13 +1939,13 @@ class WorkflowExecutionViewSet(_WorkflowResourceViewSet):
     def launch_plan(self, request, pk=None):
         original = self._scoped_object(request, require_operate=True)
         if not self._rerunnable(original):
-            return Response({"detail": render_known_message(request, "只能重新执行已结束的正式版本")}, status=status.HTTP_409_CONFLICT)
+            return drf_detail(render_known_message(request, "只能重新执行已结束的正式版本"), status=status.HTTP_409_CONFLICT)
         version = WorkflowVersion.objects.filter(
             workflow=original.workflow,
             version=original.workflow_version,
         ).first()
         if version is None:
-            return Response({"detail": render_known_message(request, "原执行对应的流程版本不存在")}, status=status.HTTP_409_CONFLICT)
+            return drf_detail(render_known_message(request, "原执行对应的流程版本不存在"), status=status.HTTP_409_CONFLICT)
         return _launch_plan_response(request, original.workflow, version, original=original)
 
     @action(methods=["POST"], detail=True)
@@ -1964,7 +1953,7 @@ class WorkflowExecutionViewSet(_WorkflowResourceViewSet):
     def rerun(self, request, pk=None):
         original = self._scoped_object(request, require_operate=True)
         if not self._rerunnable(original):
-            return Response({"detail": render_known_message(request, "只能重新执行已结束的正式版本")}, status=status.HTTP_409_CONFLICT)
+            return drf_detail(render_known_message(request, "只能重新执行已结束的正式版本"), status=status.HTTP_409_CONFLICT)
         return _launch_execution(request, original.workflow, original=original, serialize=self.get_serializer)
 
 
@@ -1979,7 +1968,7 @@ class WorkflowInteractionViewSet(_WorkflowResourceViewSet):
 
     @HasPermission("workflow_execution-View", app_name=APP_NAME)
     def create(self, request, *args, **kwargs):
-        return Response({"detail": render_known_message(request, "人工处理项只能由执行引擎产生")}, status=status.HTTP_405_METHOD_NOT_ALLOWED)
+        return drf_detail(render_known_message(request, "人工处理项只能由执行引擎产生"), status=status.HTTP_405_METHOD_NOT_ALLOWED)
 
     @HasPermission("workflow_execution-View", app_name=APP_NAME)
     def list(self, request, *args, **kwargs):
@@ -2029,13 +2018,13 @@ class WorkflowInteractionViewSet(_WorkflowResourceViewSet):
                 client=ConductorClient(),
             )
         except InteractionForbidden as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_403_FORBIDDEN)
+            return drf_detail(render_workflow_error(request, error), status=status.HTTP_403_FORBIDDEN)
         except InteractionConflict as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_409_CONFLICT)
+            return drf_detail(render_workflow_error(request, error), status=status.HTTP_409_CONFLICT)
         except ValueError as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(render_workflow_error(request, error), status=status.HTTP_400_BAD_REQUEST)
         except ConductorUnavailable as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+            return drf_detail(render_workflow_error(request, error), status=status.HTTP_503_SERVICE_UNAVAILABLE)
         _audit(request, "approve", f"处理审批: {decided.status}", target_type="workflow_interaction", target_id=decided.id)
         return Response(self.get_serializer(decided).data)
 
@@ -2064,12 +2053,12 @@ class WorkflowTriggerViewSet(_WorkflowResourceViewSet):
         team, workflow = self._scoped_workflow(request, data["workflow_id"])
         label = {WorkflowTrigger.Type.NATS: "NATS", WorkflowTrigger.Type.WEBHOOK: "Webhook"}[kind]
         if session is not None and int(team) != int(session["team_id"]):
-            return None, Response({"detail": render_known_message(request, f"{label} 测试会话不属于当前组织")}, status=status.HTTP_403_FORBIDDEN)
+            return None, drf_detail(render_known_message(request, f"{label} 测试会话不属于当前组织"), status=status.HTTP_403_FORBIDDEN)
         nodes = workflow.canvas_metadata.get("trigger_nodes") or []
         for node in nodes:
             if isinstance(node, dict) and node.get("id") == data["node_key"] and node.get("trigger_type") == kind:
                 return {"team_id": int(team), "workflow_id": workflow.pk, "node_key": data["node_key"]}, None
-        return None, Response({"detail": render_known_message(request, f"{label} 触发节点不存在")}, status=status.HTTP_400_BAD_REQUEST)
+        return None, drf_detail(render_known_message(request, f"{label} 触发节点不存在"), status=status.HTTP_400_BAD_REQUEST)
 
     def _start_test_session(self, request, kind, create):
         scope, error = self._test_trigger(request, kind)
@@ -2088,7 +2077,7 @@ class WorkflowTriggerViewSet(_WorkflowResourceViewSet):
         try:
             session = read(token)
         except invalid as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(render_workflow_error(request, error), status=status.HTTP_400_BAD_REQUEST)
         _, error = self._test_trigger(request, kind, session=session)
         if error is not None:
             return error
@@ -2098,9 +2087,9 @@ class WorkflowTriggerViewSet(_WorkflowResourceViewSet):
             else:
                 result = wait_for_webhook_test_event(token)
         except timeout as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_408_REQUEST_TIMEOUT)
+            return drf_detail(render_workflow_error(request, error), status=status.HTTP_408_REQUEST_TIMEOUT)
         except invalid as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(render_workflow_error(request, error), status=status.HTTP_400_BAD_REQUEST)
         return Response(result)
 
     @HasPermission("workflow-View", app_name=APP_NAME)
@@ -2117,15 +2106,15 @@ class WorkflowTriggerViewSet(_WorkflowResourceViewSet):
 
     @HasPermission("workflow-Edit", app_name=APP_NAME)
     def create(self, request, *args, **kwargs):
-        return Response({"detail": render_known_message(request, "触发器必须在流程画布中创建并随版本发布")}, status=status.HTTP_405_METHOD_NOT_ALLOWED)
+        return drf_detail(render_known_message(request, "触发器必须在流程画布中创建并随版本发布"), status=status.HTTP_405_METHOD_NOT_ALLOWED)
 
     @HasPermission("workflow-Edit", app_name=APP_NAME)
     def partial_update(self, request, *args, **kwargs):
-        return Response({"detail": render_known_message(request, "触发器必须在流程画布中编辑")}, status=status.HTTP_405_METHOD_NOT_ALLOWED)
+        return drf_detail(render_known_message(request, "触发器必须在流程画布中编辑"), status=status.HTTP_405_METHOD_NOT_ALLOWED)
 
     @HasPermission("workflow-Edit", app_name=APP_NAME)
     def destroy(self, request, *args, **kwargs):
-        return Response({"detail": render_known_message(request, "触发器必须在流程画布中删除")}, status=status.HTTP_405_METHOD_NOT_ALLOWED)
+        return drf_detail(render_known_message(request, "触发器必须在流程画布中删除"), status=status.HTTP_405_METHOD_NOT_ALLOWED)
 
     @action(methods=["POST"], detail=False, url_path="schedule-preview")
     @HasPermission("workflow-Execute", app_name=APP_NAME)
@@ -2139,7 +2128,7 @@ class WorkflowTriggerViewSet(_WorkflowResourceViewSet):
                 count=request_serializer.validated_data["count"],
             )
         except DefinitionValidationError as error:
-            return Response({"detail": render_definition_error(request, error)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(render_definition_error(request, error), status=status.HTTP_400_BAD_REQUEST)
         return Response(payload)
 
     @action(methods=["POST"], detail=False, url_path="nats-test-session")
@@ -2178,22 +2167,20 @@ class WorkflowTriggerViewSet(_WorkflowResourceViewSet):
                 caller_identity=_workflow_caller_identity(request),
             )
         except DefinitionValidationError as error:
-            return Response(
-                {
-                    "detail": render_definition_error(
-                        request,
-                        error,
-                        definition=trigger.workflow.definition,
-                        metadata=trigger.workflow.canvas_metadata,
-                        atom_catalog=available_atom_catalog(_team_id(request)),
-                    )
-                },
+            return drf_detail(
+                render_definition_error(
+                    request,
+                    error,
+                    definition=trigger.workflow.definition,
+                    metadata=trigger.workflow.canvas_metadata,
+                    atom_catalog=available_atom_catalog(_team_id(request)),
+                ),
                 status=status.HTTP_400_BAD_REQUEST,
             )
         except TriggerConflict as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_409_CONFLICT)
+            return drf_detail(render_workflow_error(request, error), status=status.HTTP_409_CONFLICT)
         except ConductorUnavailable as error:
-            return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+            return drf_detail(render_workflow_error(request, error), status=status.HTTP_503_SERVICE_UNAVAILABLE)
         response_status = status.HTTP_201_CREATED if created else status.HTTP_200_OK
         _audit(request, "execute", "手动调用流程触发器", target_type="execution", target_id=execution.id)
         return Response(
@@ -2210,30 +2197,24 @@ def download_shared_artifact(request):
     try:
         payload = read_report_download_link(str(request.query_params.get("token") or ""))
     except ValueError as error:
-        return Response({"detail": render_workflow_error(request, error)}, status=status.HTTP_403_FORBIDDEN)
+        return drf_detail(render_workflow_error(request, error), status=status.HTTP_403_FORBIDDEN)
     artifact = ExecutionArtifact.objects.filter(pk=payload["artifact_id"]).first()
     if artifact is None or artifact.team != [payload["team"]] or str(artifact.execution_id) != str(payload["execution_id"]):
-        return Response({"detail": workflow_message(request, "message.report_link_invalid", "附件下载链接无效")}, status=status.HTTP_403_FORBIDDEN)
+        return drf_detail(workflow_message(request, "message.report_link_invalid", "附件下载链接无效"), status=status.HTTP_403_FORBIDDEN)
     return _download_artifact(request, artifact)
 
 
 def _download_artifact(request, artifact):
     if artifact.deleted_at or artifact.expires_at <= timezone.now():
-        return Response({"detail": workflow_message(request, "message.report_expired", "附件已过期")}, status=status.HTTP_410_GONE)
+        return drf_detail(workflow_message(request, "message.report_expired", "附件已过期"), status=status.HTTP_410_GONE)
     if artifact.size > MAX_ARTIFACT_DOWNLOAD_BYTES:
-        return Response(
-            {"detail": workflow_message(request, "message.report_too_large", "附件超过下载大小限制")},
-            status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-        )
+        return drf_detail(workflow_message(request, "message.report_too_large", "附件超过下载大小限制"), status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE)
     try:
         content, _, _ = WorkflowObjectStore().get(artifact.object_key)
     except ArtifactTooLarge:
-        return Response(
-            {"detail": workflow_message(request, "message.report_too_large", "附件超过下载大小限制")},
-            status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-        )
+        return drf_detail(workflow_message(request, "message.report_too_large", "附件超过下载大小限制"), status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE)
     except Exception:
-        return Response({"detail": workflow_message(request, "message.report_unavailable", "附件暂不可用")}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        return drf_detail(workflow_message(request, "message.report_unavailable", "附件暂不可用"), status=status.HTTP_503_SERVICE_UNAVAILABLE)
     response = FileResponse(BytesIO(content), content_type=artifact.content_type, as_attachment=True, filename=artifact.filename)
     response["X-Content-Type-Options"] = "nosniff"
     return response

@@ -8,6 +8,7 @@ from typing import Any
 from django.http import HttpRequest, HttpResponse, JsonResponse
 
 from apps.core.logger import opspilot_logger as logger
+from apps.core.utils.web_utils import json_failure
 from apps.opspilot.enum import SkillChannelChoices
 from apps.opspilot.models import SkillChannel
 from apps.opspilot.services.dingtalk_chat_flow_utils import DingTalkChatFlowUtils
@@ -46,7 +47,7 @@ class SkillChannelDingtalkUtils(DingTalkChatFlowUtils):
         if not channel or not channel.enabled:
             if request.method == "GET":
                 return HttpResponse("fail", status=403)
-            return JsonResponse({"result": False, "message": "渠道不存在或已下线"}, status=403)
+            return json_failure("渠道不存在或已下线", status=403)
 
         config = normalize_dingtalk_channel_config(channel.channel_config)
         missing = validate_dingtalk_channel_config(config)

@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import mlops_logger as logger
 from apps.core.logger import safe_exception_info
+from apps.core.utils.drf_response import drf_error
 from apps.mlops.filters.log_clustering import (
     LogClusteringDatasetFilter,
     LogClusteringDatasetReleaseFilter,
@@ -278,7 +279,7 @@ class LogClusteringServingViewSet(BaseModelServingViewSet):
     start_transport_errors = ()
 
     def _missing_create_config(self, request, response, serving):
-        return Response({"error": mlops_message(request, "error.system_configuration_error")}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return drf_error(mlops_message(request, "error.system_configuration_error"), status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     def get_queryset(self):
         return exclude_hidden_builtin(super().get_queryset())

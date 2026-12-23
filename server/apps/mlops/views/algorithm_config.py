@@ -3,6 +3,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.utils.drf_response import drf_error
 from apps.mlops.filters.algorithm_config import AlgorithmConfigFilter
 from apps.mlops.models import AlgorithmConfig
 from apps.mlops.models.anomaly_detection import AnomalyDetectionTrainJob
@@ -90,14 +91,14 @@ class BaseAlgorithmConfigViewSet(ModelViewSet):
         name = request.query_params.get("name")
         if not algorithm_type or not name:
             key = "error.algorithm_name_required" if self.algorithm_type else "error.algorithm_type_and_name_required"
-            return Response({"error": mlops_message(request, key)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_error(mlops_message(request, key), status=status.HTTP_400_BAD_REQUEST)
 
         try:
             config = AlgorithmConfig.objects.get(algorithm_type=algorithm_type, name=name, is_active=True)
             return Response({"image": config.image})
         except AlgorithmConfig.DoesNotExist:
-            return Response(
-                {"error": mlops_message(request, "error.algorithm_config_not_found", algorithm=f"{algorithm_type}/{name}")},
+            return drf_error(
+                mlops_message(request, "error.algorithm_config_not_found", algorithm=f"{algorithm_type}/{name}"),
                 status=status.HTTP_404_NOT_FOUND,
             )
 

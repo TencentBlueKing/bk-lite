@@ -1,4 +1,3 @@
-from django.http import JsonResponse
 from django_filters import rest_framework as filters
 from openpyxl import Workbook
 from rest_framework import permissions
@@ -6,6 +5,7 @@ from rest_framework.decorators import action
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.utils.viewset_utils import LanguageViewSet
+from apps.core.utils.web_utils import json_failure
 from apps.system_mgmt.models import ErrorLog
 from apps.system_mgmt.serializers.error_log_serializer import ErrorLogSerializer
 from apps.system_mgmt.utils.audit_log_export import AuditLogExportMixin, append_aligned_row, excel_download, write_export_header
@@ -53,19 +53,19 @@ class ErrorLogViewSet(AuditLogExportMixin, GroupFilterMixin, LanguageViewSet):
 
     def retrieve(self, request, *args, **kwargs):
         message = self.loader.get("error.detail_not_supported") if self.loader else "不支持详情查询"
-        return JsonResponse({"result": False, "message": message}, status=405)
+        return json_failure(message, status=405)
 
     def create(self, request, *args, **kwargs):
         message = self.loader.get("error.create_not_supported") if self.loader else "不支持手动创建"
-        return JsonResponse({"result": False, "message": message}, status=405)
+        return json_failure(message, status=405)
 
     def update(self, request, *args, **kwargs):
         message = self.loader.get("error.update_not_supported") if self.loader else "不支持修改"
-        return JsonResponse({"result": False, "message": message}, status=405)
+        return json_failure(message, status=405)
 
     def destroy(self, request, *args, **kwargs):
         message = self.loader.get("error.delete_not_supported") if self.loader else "不支持删除"
-        return JsonResponse({"result": False, "message": message}, status=405)
+        return json_failure(message, status=405)
 
     @action(detail=False, methods=["post"])
     @HasPermission("error_logs-View")

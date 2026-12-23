@@ -9,6 +9,7 @@ from apps.apm.services.access import visible_organization_ids
 from apps.apm.services.dashboard import ApmDashboardService
 from apps.apm.services.reliability import DjangoApmReliabilityService
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.utils.drf_response import drf_coded_detail
 
 
 class ApmDashboardViewSet(viewsets.ViewSet):
@@ -34,10 +35,7 @@ class ApmDashboardViewSet(viewsets.ViewSet):
             )
         serializer = ApmDashboardQuerySerializer(data=request.query_params, context={"request": request})
         if not serializer.is_valid():
-            return Response(
-                {"code": "invalid_query", "detail": serializer.errors},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_coded_detail("invalid_query", serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         traces = VictoriaTracesTelemetryStore()
         service = ApmDashboardService(
             metric_store=traces,

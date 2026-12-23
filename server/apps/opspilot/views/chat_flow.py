@@ -17,6 +17,7 @@ from apps.core.logger import opspilot_logger as logger
 from apps.core.utils.exempt import api_exempt
 from apps.core.utils.loader import LanguageLoader
 from apps.core.utils.team_utils import get_current_team
+from apps.core.utils.web_utils import json_failure, json_success
 from apps.opspilot.enum import WorkFlowTaskStatus
 from apps.opspilot.metis.llm.common.llm_client_factory import DEFAULT_CHAT_TEMPERATURE
 from apps.opspilot.models import Bot, BotChannel, BotWebChatSession, BotWorkFlow, LLMSkill, WorkFlowTaskResult
@@ -127,11 +128,11 @@ def download_workflow_attachment(request, download_token):  # pragma: no cover
     try:
         asset = resolve_signed_attachment_token(download_token)
     except signing.SignatureExpired:
-        return JsonResponse({"result": False, "message": "Download link expired"}, status=403)
+        return json_failure("Download link expired", status=403)
     except signing.BadSignature:
-        return JsonResponse({"result": False, "message": "Invalid download token"}, status=403)
+        return json_failure("Invalid download token", status=403)
     if not asset:
-        return JsonResponse({"result": False, "message": "Attachment not found"}, status=404)
+        return json_failure("Attachment not found", status=404)
 
     asset.file.open("rb")
     response = FileResponse(asset.file, as_attachment=True, filename=asset.filename)
@@ -440,21 +441,21 @@ async def execute_chat_flow(request, bot_id, node_id):  # pragma: no cover
     """执行ChatFlow流程（支持流式响应）"""
     loader = await sync_to_async(get_loader, thread_sensitive=True)(request)
     if not bot_id or not node_id:
-        return JsonResponse({"result": False, "message": loader.get("error.bot_node_id_required", "Bot ID and Node ID are required.")})
+        return json_failure(loader.get("error.bot_node_id_required", "Bot ID and Node ID are required."))
 
     # 读取请求体
     kwargs, parse_error = parse_json_body(request)
     if parse_error:
-        return JsonResponse({"result": False, "message": parse_error}, status=400)
+        return json_failure(parse_error, status=400)
     try:
         choice_options = read_chat_choice_options(kwargs)
     except ValueError as e:
-        return JsonResponse({"result": False, "message": str(e)}, status=400)
+        return json_failure(str(e), status=400)
     message = kwargs.get("message", "") or kwargs.get("user_message", "")
     session_id = kwargs.get("session_id", "")
     is_test = _parse_chat_flow_test_flag(kwargs.get("is_test", False))
     if is_test is None:
-        return JsonResponse({"result": False, "message": loader.get("error.invalid_is_test", "is_test must be true or false")}, status=400)
+        return json_failure(loader.get("error.invalid_is_test", "is_test must be true or false"), status=400)
 
     # 验证token
     token = extract_api_token(request)
@@ -468,20 +469,20 @@ async def execute_chat_flow(request, bot_id, node_id):  # pragma: no cover
     try:
         caller_snapshot = capture_caller_identity(request, user)
     except CallerIdentityError as e:
-        return JsonResponse({"result": False, "message": str(e)}, status=e.status_code)
+        return json_failure(str(e), status=e.status_code)
     bot_query = _chat_flow_bot_query(bot_id, user, caller_snapshot["team_id"], is_test)
     bot_obj = await sync_to_async(bot_query.first, thread_sensitive=False)()
     if not bot_obj:
-        return JsonResponse({"result": False, "message": loader.get("error.bot_not_online", "No bot online")})
+        return json_failure(loader.get("error.bot_not_online", "No bot online"))
 
     # 获取Bot的工作流配置
     bot_chat_flow = await sync_to_async(BotWorkFlow.objects.filter(bot_id=bot_obj.id).first, thread_sensitive=False)()
     if not bot_chat_flow:
-        return JsonResponse({"result": False, "message": loader.get("error.no_chat_flow_configured", "No chat flow configured for this bot.")})
+        return json_failure(loader.get("error.no_chat_flow_configured", "No chat flow configured for this bot."))
 
     # 检查工作流是否有配置数据
     if not bot_chat_flow.flow_json:
-        return JsonResponse({"result": False, "message": loader.get("error.chat_flow_config_empty", "Chat flow configuration is empty.")})
+        return json_failure(loader.get("error.chat_flow_config_empty", "Chat flow configuration is empty."))
 
     try:
         # 续接上一轮终止式提问：在此只读路由，由被选中的对话节点消费。
@@ -493,7 +494,7 @@ async def execute_chat_flow(request, bot_id, node_id):  # pragma: no cover
                 thread_sensitive=False,
             )()
             if web_session is not None and not web_session.is_participant(user):
-                return JsonResponse({"result": False, "message": loader.get("error.session_not_participant", "当前用户不在该会话的干系人列表中")}, status=403)
+                return json_failure(loader.get("error.session_not_participant", "当前用户不在该会话的干系人列表中"), status=403)
 
         # 创建ChatFlow引擎 - 使用数据库中的工作流配置
         engine = create_chat_flow_engine(bot_chat_flow, node_id)
@@ -541,14 +542,14 @@ async def execute_chat_flow(request, bot_id, node_id):  # pragma: no cover
             )()
             if has_running_test:
                 msg = loader.get("error.chat_flow_test_running", "A workflow test execution is already running for this bot.")
-                return JsonResponse({"result": False, "message": msg})
+                return json_failure(msg)
 
             execution_id = str(uuid.uuid4())
             input_data["entry_type"] = node_type
             input_data["execution_id"] = execution_id
 
             async_task = chat_flow_test_execute_task.delay(bot_chat_flow.id, node_id, input_data, node_type, execution_id)
-            return JsonResponse({"result": True, "data": {"status": "accepted", "execution_id": execution_id, "task_id": async_task.id}})
+            return json_success({"status": "accepted", "execution_id": execution_id, "task_id": async_task.id})
 
         # 区分流式响应节点类型：openai、agui、embedded_chat、mobile、web_chat
         stream_node_types = ["openai", "agui", "embedded_chat", "mobile", "web_chat"]
@@ -562,7 +563,7 @@ async def execute_chat_flow(request, bot_id, node_id):  # pragma: no cover
 
         # 非流式节点，使用普通执行（在线程池中执行，不阻塞事件循环）
         result = await sync_to_async(engine.execute, thread_sensitive=False)(input_data)
-        return JsonResponse({"result": True, "data": {"content": result, "execution_time": time.time()}})
+        return json_success({"content": result, "execution_time": time.time()})
 
     except Exception as e:
         logger.exception("ChatFlow execution failed: bot_id=%s, node_id=%s", bot_id, node_id)
@@ -575,11 +576,11 @@ def interrupt_chat_flow_execution(request):  # pragma: no cover
     loader = get_loader(request)
     kwargs, parse_error = parse_json_body(request)
     if parse_error:
-        return JsonResponse({"result": False, "message": parse_error}, status=400)
+        return json_failure(parse_error, status=400)
 
     serializer = InterruptChatFlowRequestSerializer(data=kwargs)
     if not serializer.is_valid():
-        return JsonResponse({"result": False, "message": loader.get("error.execution_id_required", "execution_id is required")}, status=400)
+        return json_failure(loader.get("error.execution_id_required", "execution_id is required"), status=400)
     validated = serializer.validated_data
     execution_id = validated["execution_id"]
 
@@ -601,19 +602,13 @@ def interrupt_chat_flow_execution(request):  # pragma: no cover
     )
     if not task_result:
         if WorkFlowTaskResult.objects.filter(execution_id=execution_id).exists():
-            return JsonResponse(
-                {"result": False, "message": loader.get("error.execution_not_found", "Execution not found")},
-                status=404,
-            )
+            return json_failure(loader.get("error.execution_not_found", "Execution not found"), status=404)
         request_interrupt(execution_id, reason=validated["reason"])
-        return JsonResponse(
+        return json_success(
             {
-                "result": True,
-                "data": {
-                    "execution_id": execution_id,
-                    "status": WorkFlowTaskStatus.INTERRUPTED,
-                    "interrupt_requested": True,
-                },
+                "execution_id": execution_id,
+                "status": WorkFlowTaskStatus.INTERRUPTED,
+                "interrupt_requested": True,
             }
         )
 
@@ -623,14 +618,11 @@ def interrupt_chat_flow_execution(request):  # pragma: no cover
         task_result.finished_at = datetime.datetime.now(datetime.UTC)
         task_result.save(update_fields=["status", "finished_at"])
 
-    return JsonResponse(
+    return json_success(
         {
-            "result": True,
-            "data": {
-                "execution_id": execution_id,
-                "status": WorkFlowTaskStatus.INTERRUPTED,
-                "interrupt_requested": True,
-            },
+            "execution_id": execution_id,
+            "status": WorkFlowTaskStatus.INTERRUPTED,
+            "interrupt_requested": True,
         }
     )
 

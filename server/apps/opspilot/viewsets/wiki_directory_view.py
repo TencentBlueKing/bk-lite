@@ -4,6 +4,7 @@ from rest_framework.decorators import action
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import opspilot_logger as logger
 from apps.core.utils.viewset_utils import AuthViewSet
+from apps.core.utils.web_utils import json_failure, json_success
 from apps.opspilot.models import WikiDirectory
 from apps.opspilot.services.wiki.active_generation_query_service import ActiveGenerationReadError, directory_page_counts
 from apps.opspilot.services.wiki.directory_operation_service import execute_directory_operation, preview_directory_operation
@@ -83,7 +84,7 @@ class WikiDirectoryViewSet(WikiTeamScopeMixin, AuthViewSet):
             _log_structure_conflict(knowledge_base, error)
             return service_error_response(error)
 
-        return JsonResponse({"result": True, "data": data})
+        return json_success(data)
 
     @HasPermission("wiki_list-Edit")
     @structure.mapping.put
@@ -103,7 +104,7 @@ class WikiDirectoryViewSet(WikiTeamScopeMixin, AuthViewSet):
             _log_structure_conflict(knowledge_base, error)
             return service_error_response(error)
 
-        return JsonResponse({"result": True, "data": data})
+        return json_success(data)
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=False)
@@ -124,7 +125,7 @@ class WikiDirectoryViewSet(WikiTeamScopeMixin, AuthViewSet):
         except StructureServiceError as error:
             _log_structure_conflict(knowledge_base, error)
             return service_error_response(error)
-        return JsonResponse({"result": True, "data": data})
+        return json_success(data)
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=False)
@@ -139,7 +140,7 @@ class WikiDirectoryViewSet(WikiTeamScopeMixin, AuthViewSet):
             )
         except DirectoryServiceError as error:
             return service_error_response(error)
-        return JsonResponse({"result": True, "data": data})
+        return json_success(data)
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=False)
@@ -155,17 +156,14 @@ class WikiDirectoryViewSet(WikiTeamScopeMixin, AuthViewSet):
             )
         except DirectoryServiceError as error:
             return service_error_response(error)
-        return JsonResponse({"result": True, "data": data})
+        return json_success(data)
 
     @HasPermission("wiki_list-View")
     @action(methods=["GET"], detail=False)
     def tree(self, request):
         knowledge_base = self.accessible_knowledge_base_or_none(request.GET.get("knowledge_base"))
         if knowledge_base is None:
-            return JsonResponse(
-                {"result": False, "message": "knowledge_base 必填或知识库不存在"},
-                status=400,
-            )
+            return json_failure("knowledge_base 必填或知识库不存在", status=400)
         _ensure_stock_frozen_structure(knowledge_base, request)
         knowledge_base.refresh_from_db()
 
@@ -229,20 +227,17 @@ class WikiDirectoryViewSet(WikiTeamScopeMixin, AuthViewSet):
         for root in roots:
             populate_total_page_count(root)
 
-        return JsonResponse(
+        return json_success(
             {
-                "result": True,
-                "data": {
-                    "enabled": knowledge_base.directory_enabled,
-                    "migration_state": knowledge_base.directory_migration_state,
-                    "unclassified_directory_id": unclassified_directory_id,
-                    "structure_revision_id": (knowledge_base.active_structure_revision_id),
-                    "structure_version": (
-                        knowledge_base.active_structure_revision.revision_no if knowledge_base.active_structure_revision_id else None
-                    ),
-                    "active_generation_id": knowledge_base.active_generation_id,
-                    "directories": roots,
-                    "tombstones": tombstones,
-                },
+                "enabled": knowledge_base.directory_enabled,
+                "migration_state": knowledge_base.directory_migration_state,
+                "unclassified_directory_id": unclassified_directory_id,
+                "structure_revision_id": (knowledge_base.active_structure_revision_id),
+                "structure_version": (
+                    knowledge_base.active_structure_revision.revision_no if knowledge_base.active_structure_revision_id else None
+                ),
+                "active_generation_id": knowledge_base.active_generation_id,
+                "directories": roots,
+                "tombstones": tombstones,
             }
         )

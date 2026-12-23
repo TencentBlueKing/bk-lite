@@ -7,6 +7,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.utils.drf_response import drf_coded_message
 from apps.rum.services.control import ControlError
 from apps.rum.services.sessions import SessionsService
 from apps.rum.services.validation import ValidationError
@@ -25,7 +26,7 @@ class RumSessionViewSet(viewsets.ViewSet):
         try:
             return Response(_service().list_sessions(actor_from_request(request), request.query_params))
         except ValidationError as exc:
-            return Response({"code": "invalid_argument", "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_coded_message("invalid_argument", str(exc), status=status.HTTP_400_BAD_REQUEST)
         except ControlError as exc:
             return control_error_response(exc)
 
@@ -34,7 +35,7 @@ class RumSessionViewSet(viewsets.ViewSet):
         try:
             return Response(_service().get_session(actor_from_request(request), pk, request.query_params))
         except ValidationError as exc:
-            return Response({"code": "invalid_argument", "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_coded_message("invalid_argument", str(exc), status=status.HTTP_400_BAD_REQUEST)
         except ControlError as exc:
             return control_error_response(exc)
 
@@ -44,7 +45,7 @@ class RumSessionViewSet(viewsets.ViewSet):
         try:
             return Response(_service().session_trend(actor_from_request(request), request.query_params))
         except ValidationError as exc:
-            return Response({"code": "invalid_argument", "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_coded_message("invalid_argument", str(exc), status=status.HTTP_400_BAD_REQUEST)
         except ControlError as exc:
             return control_error_response(exc)
 
@@ -55,14 +56,11 @@ class RumReplayManifestView(APIView):
         try:
             return Response(_service().replay_manifest(actor_from_request(request), request.query_params))
         except ValidationError as exc:
-            return Response({"code": "invalid_argument", "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_coded_message("invalid_argument", str(exc), status=status.HTTP_400_BAD_REQUEST)
         except ControlError as exc:
             return control_error_response(exc)
         except RuntimeError as exc:
-            return Response(
-                {"code": "replay_signing_unavailable", "message": str(exc)},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
-            )
+            return drf_coded_message("replay_signing_unavailable", str(exc), status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
 
 class RumReplayGrantView(APIView):
@@ -71,14 +69,11 @@ class RumReplayGrantView(APIView):
         try:
             return Response(_service().replay_grant(actor_from_request(request), request.data))
         except ValidationError as exc:
-            return Response({"code": "invalid_argument", "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_coded_message("invalid_argument", str(exc), status=status.HTTP_400_BAD_REQUEST)
         except ControlError as exc:
             return control_error_response(exc)
         except RuntimeError as exc:
-            return Response(
-                {"code": "replay_signing_unavailable", "message": str(exc)},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
-            )
+            return drf_coded_message("replay_signing_unavailable", str(exc), status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
 
 class RumReplaySegmentView(APIView):
@@ -97,10 +92,6 @@ class RumReplaySegmentView(APIView):
             response["Content-Length"] = str(len(blob))
             return response
         # Object store lands with T14/T28 wiring; keep contract explicit.
-        return Response(
-            {
-                "code": "replay_storage_unavailable",
-                "message": "Replay object storage is not configured on the RUM BFF",
-            },
-            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        return drf_coded_message(
+            "replay_storage_unavailable", "Replay object storage is not configured on the RUM BFF", status=status.HTTP_503_SERVICE_UNAVAILABLE
         )

@@ -4,6 +4,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
 from apps.core.utils import viewset_utils
+from apps.core.utils.drf_response import drf_detail
 from apps.job_mgmt.serializers.organization_batch import SelectionSerializer
 from apps.job_mgmt.services.resource_organizations import SELECTION_LIMIT, plan_organizations, write_organizations
 from apps.job_mgmt.utils.team_authz import normalize_team
@@ -29,7 +30,7 @@ class OrganizationBatchMixin(BatchDeleteMixin):
         ids = list(visible.order_by(self.ORDERING_FIELD).values_list("pk", flat=True)[: SELECTION_LIMIT + 1])
         if len(ids) > SELECTION_LIMIT:
             message = self.loader.get("error.batch_selection_limit", "Select up to {limit} resources at a time.")
-            return Response({"detail": message.format(limit=SELECTION_LIMIT)}, status=400)
+            return drf_detail(message.format(limit=SELECTION_LIMIT), status=400)
         return Response({"ids": ids})
 
     def _check_batch_operate_access(self, request, resources, ids, current_team, *, allow_descendants=False):
@@ -85,7 +86,7 @@ class OrganizationBatchMixin(BatchDeleteMixin):
             organizations = organizations.select_for_update()
             resources = resources.select_for_update()
         if not organizations.exists():
-            return Response({"detail": self.loader.get("error.batch_organization_missing", "This organization is unavailable.")}, status=400)
+            return drf_detail(self.loader.get("error.batch_organization_missing", "This organization is unavailable."), status=400)
         resources = list(resources)
         self._check_batch_operate_access(request, resources, ids, current_team)
         changed, preview = plan_organizations(
@@ -100,10 +101,10 @@ class OrganizationBatchMixin(BatchDeleteMixin):
             return Response(preview)
         if not constant_time_compare(preview["preview_token"], command["preview_token"]):
             message = self.loader.get("error.batch_preview_changed", "Resource organizations have changed. Refresh the preview.")
-            return Response({"detail": message}, status=409)
+            return drf_detail(message, status=409)
         if preview["blocked"] and not command["exclude_blocked"]:
             message = self.loader.get("error.batch_exclude_required", "Exclude resources that would lose their last organization.")
-            return Response({"detail": message}, status=400)
+            return drf_detail(message, status=400)
         if changed:
             self.write_changed_organizations(changed, operation, organization, request.user)
             log_operation(

@@ -21,6 +21,7 @@ from django.http import HttpRequest, HttpResponse, JsonResponse
 
 from apps.core.logger import opspilot_logger as logger
 from apps.core.logger import safe_log_value
+from apps.core.utils.web_utils import json_failure
 from apps.opspilot.enum import SkillChannelChoices
 from apps.opspilot.models import SkillChannel
 from apps.opspilot.utils.base_chat_flow_utils import BaseChatFlowUtils
@@ -204,7 +205,7 @@ class SkillChannelFeishuUtils(BaseChatFlowUtils):
         ).first()
         # URL 校验允许未启用：飞书保存回调地址时就会发 challenge，此时渠道常尚未上线。
         if not channel:
-            return JsonResponse({"result": False, "message": "渠道不存在或已下线"}, status=403)
+            return json_failure("渠道不存在或已下线", status=403)
 
         config = normalize_feishu_channel_config(channel.channel_config)
         if config.get("connectionMode") == "websocket":
@@ -216,7 +217,7 @@ class SkillChannelFeishuUtils(BaseChatFlowUtils):
                 self.channel_id,
                 ",".join(missing),
             )
-            return JsonResponse({"result": False, "message": f"Missing config: {', '.join(missing)}"}, status=400)
+            return json_failure(f"Missing config: {', '.join(missing)}", status=400)
 
         try:
             payload = self._load_payload(request, config)
@@ -227,13 +228,13 @@ class SkillChannelFeishuUtils(BaseChatFlowUtils):
                 exc.status,
                 exc.message,
             )
-            return JsonResponse({"result": False, "message": exc.message}, status=exc.status)
+            return json_failure(exc.message, status=exc.status)
 
         if payload.get("type") == "url_verification":
             return JsonResponse({"challenge": payload.get("challenge", "")})
 
         if not channel.enabled:
-            return JsonResponse({"result": False, "message": "渠道不存在或已下线"}, status=403)
+            return json_failure("渠道不存在或已下线", status=403)
 
         header = payload.get("header") or {}
         if header.get("event_type") != FEISHU_TEXT_EVENT:

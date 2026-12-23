@@ -1,5 +1,4 @@
 from django.db import IntegrityError, transaction
-from django.http import JsonResponse
 from django_filters import filters
 from django_filters.rest_framework import FilterSet
 from rest_framework.decorators import action
@@ -13,6 +12,7 @@ from apps.core.utils.permission_cache import clear_users_permission_cache
 from apps.core.utils.team_utils import get_current_team
 from apps.core.utils.user_group import normalize_user_group_ids
 from apps.core.utils.viewset_utils import LanguageViewSet
+from apps.core.utils.web_utils import json_failure, json_success
 from apps.rpc.alerts import Alerts
 from apps.rpc.apm import Apm
 from apps.rpc.cmdb import CMDB
@@ -40,13 +40,13 @@ def _build_actor_context(request, loader=None):
     current_team = get_current_team(request)
     if current_team in (None, ""):
         message = loader.get("error.current_team_required")
-        return None, JsonResponse({"result": False, "message": message}, status=400)
+        return None, json_failure(message, status=400)
 
     try:
         current_team = int(current_team)
     except (TypeError, ValueError):
         message = loader.get("error.invalid_current_team")
-        return None, JsonResponse({"result": False, "message": message}, status=400)
+        return None, json_failure(message, status=400)
 
     return {
         "username": request.user.username,
@@ -106,7 +106,7 @@ class GroupDataRuleViewSet(LanguageViewSet):
         user_group_ids = self._get_user_group_ids(request.user)
         if group_id not in user_group_ids:
             message = self._loader(request).get("error.no_permission_access_group")
-            return False, JsonResponse({"result": False, "message": message}, status=403)
+            return False, json_failure(message, status=403)
         return True, None
 
     def _filter_by_accessible_groups(self, queryset, user):
@@ -131,7 +131,7 @@ class GroupDataRuleViewSet(LanguageViewSet):
 
     def retrieve(self, request, *args, **kwargs):
         """禁用内置 retrieve 接口"""
-        return JsonResponse({"result": False, "message": self._loader(request).get("error.api_not_enabled")}, status=405)
+        return json_failure(self._loader(request).get("error.api_not_enabled"), status=405)
 
     @HasPermission("data_permission-Delete")
     def destroy(self, request, *args, **kwargs):
@@ -258,10 +258,10 @@ class GroupDataRuleViewSet(LanguageViewSet):
             created = copy_rule(source, app=app, org_id=org_id, name=name)
         except IntegrityError:
             message = self._loader(request).get("error.duplicate_name", "A rule with this name already exists")
-            return JsonResponse({"result": False, "message": message}, status=400)
+            return json_failure(message, status=400)
         if created is None:
-            return JsonResponse({"result": True, "data": None})
-        return JsonResponse({"result": True, "data": GroupDataRuleSerializer(created).data})
+            return json_success(None)
+        return json_success(GroupDataRuleSerializer(created).data)
 
     @HasPermission("data_permission-View")
     def list(self, request, *args, **kwargs):
@@ -275,7 +275,7 @@ class GroupDataRuleViewSet(LanguageViewSet):
             return self.get_paginated_response(serializer.data)
 
         serializer = self.get_serializer(queryset, many=True)
-        return JsonResponse({"result": True, "data": serializer.data})
+        return json_success(serializer.data)
 
     @action(methods=["GET"], detail=False)
     @HasPermission("data_permission-View")
@@ -287,7 +287,7 @@ class GroupDataRuleViewSet(LanguageViewSet):
             try:
                 group_id = int(params.get("group_id"))
             except (TypeError, ValueError):
-                return JsonResponse({"result": False, "message": self._loader(request).get("error.invalid_group_id")}, status=400)
+                return json_failure(self._loader(request).get("error.invalid_group_id"), status=400)
 
             is_valid, error_response = self._validate_group_permission(request, group_id)
             if not is_valid:
@@ -317,10 +317,10 @@ class GroupDataRuleViewSet(LanguageViewSet):
             page_size = int(raw_page_size)
         except (TypeError, ValueError):
             message = self._loader(request).get("error.invalid_page", "page and page_size must be positive integers")
-            return JsonResponse({"result": False, "message": message}, status=400)
+            return json_failure(message, status=400)
         if page < 1 or page_size < 1:
             message = self._loader(request).get("error.invalid_page", "page and page_size must be positive integers")
-            return JsonResponse({"result": False, "message": message}, status=400)
+            return json_failure(message, status=400)
         params["page"] = page
         params["page_size"] = page_size
         # 对 CMDB 权限实例查询注入调用方用户上下文，供 NATS handler 构建真实权限 map
@@ -331,7 +331,7 @@ class GroupDataRuleViewSet(LanguageViewSet):
                 team = int(current_team) if current_team not in (None, "") else None
             except (TypeError, ValueError):
                 message = self._loader(request).get("error.invalid_current_team")
-                return JsonResponse({"result": False, "message": message}, status=400)
+                return json_failure(message, status=400)
             params["user_info"] = {
                 "user": getattr(user, "username", ""),
                 "domain": getattr(user, "domain", "domain.com"),
@@ -340,8 +340,8 @@ class GroupDataRuleViewSet(LanguageViewSet):
             }
         return_data = fun(**params)
         if isinstance(return_data, dict) and not return_data.get("result", True):
-            return JsonResponse({"result": False, "message": return_data.get("message", "")}, status=400)
-        return JsonResponse({"result": True, "data": return_data})
+            return json_failure(return_data.get("message", ""), status=400)
+        return json_success(return_data)
 
     @action(methods=["GET"], detail=False)
     @HasPermission("data_permission-View")
@@ -359,7 +359,7 @@ class GroupDataRuleViewSet(LanguageViewSet):
                 for child in i["children"]:
                     translated_child_name = self.loader.get(child["display_name"]) if self.loader else None
                     child["display_name"] = translated_child_name or child["display_name"]
-        return JsonResponse({"result": True, "data": return_data})
+        return json_success(return_data)
 
     @staticmethod
     def get_client(params):
@@ -387,8 +387,8 @@ class GroupDataRuleViewSet(LanguageViewSet):
     def _require_catalog_method(self, request, client, method_name):
         loader = self._loader(request)
         if client is None:
-            return None, JsonResponse({"result": False, "message": loader.get("error.app_not_found")}, status=400)
+            return None, json_failure(loader.get("error.app_not_found"), status=400)
         method = getattr(client, method_name, None)
         if method is None:
-            return None, JsonResponse({"result": False, "message": loader.get("error.data_object_api_unavailable")}, status=400)
+            return None, json_failure(loader.get("error.data_object_api_unavailable"), status=400)
         return method, None

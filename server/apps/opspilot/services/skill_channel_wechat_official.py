@@ -5,11 +5,12 @@ from __future__ import annotations
 from typing import Any
 
 import xmltodict
-from django.http import HttpRequest, HttpResponse, JsonResponse
+from django.http import HttpRequest, HttpResponse
 from wechatpy import parse_message
 from wechatpy.utils import to_text
 
 from apps.core.logger import opspilot_logger as logger
+from apps.core.utils.web_utils import json_failure
 from apps.opspilot.enum import SkillChannelChoices
 from apps.opspilot.models import SkillChannel
 from apps.opspilot.services.wechat_official_chat_flow_utils import WechatOfficialChatFlowUtils
@@ -46,7 +47,7 @@ class SkillChannelWechatOfficialUtils(WechatOfficialChatFlowUtils):
         if not channel or not channel.enabled:
             if request.method == "GET":
                 return HttpResponse("fail", status=403)
-            return JsonResponse({"result": False, "message": "渠道不存在或已下线"}, status=403)
+            return json_failure("渠道不存在或已下线", status=403)
 
         config = normalize_wechat_official_channel_config(channel.channel_config)
         missing = validate_wechat_official_channel_config(config)

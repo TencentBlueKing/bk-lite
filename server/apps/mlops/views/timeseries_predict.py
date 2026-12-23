@@ -11,6 +11,7 @@ from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import mlops_logger as logger
+from apps.core.utils.drf_response import drf_error
 from apps.mlops.filters.timeseries_predict import (
     TimeSeriesPredictDatasetFilter,
     TimeSeriesPredictDatasetReleaseFilter,
@@ -777,10 +778,7 @@ class TimeSeriesPredictServingViewSet(BaseServingViewSet):
                 old_train_image = get_image_by_prefix(self.MLFLOW_PREFIX, instance.train_job.algorithm)
             except Exception as e:
                 logger.error(f"时序预测重启前置配置无效: {e}")
-                return Response(
-                    {"error": mlops_message(request, "error.system_configuration_error")},
-                    status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                )
+                return drf_error(mlops_message(request, "error.system_configuration_error"), status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
         # 更新数据库
         response = super().update(request, *args, **kwargs)
@@ -827,8 +825,8 @@ class TimeSeriesPredictServingViewSet(BaseServingViewSet):
             except Exception as e:
                 self._restore_database_state(instance, old_database_state, applied_database_state)
                 logger.error(f"新 serving 配置校验失败，保留旧服务: {e}", exc_info=True)
-                return Response(
-                    {"error": mlops_message(request, "error.serving_update_configuration_failed", detail=mlops_exception_message(request, e))},
+                return drf_error(
+                    mlops_message(request, "error.serving_update_configuration_failed", detail=mlops_exception_message(request, e)),
                     status=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 )
 
@@ -1044,16 +1042,13 @@ class TimeSeriesPredictServingViewSet(BaseServingViewSet):
             mlflow_tracking_uri = get_mlflow_tracking_uri()
             if not mlflow_tracking_uri:
                 logger.error("MLflow tracking URI not configured")
-                return Response(
-                    {"error": mlops_message(request, "error.system_configuration_error")},
-                    status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                )
+                return drf_error(mlops_message(request, "error.system_configuration_error"), status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
             # 解析 model_uri
             try:
                 model_uri = self._resolve_model_uri(serving)
             except ValueError as e:
-                return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_400_BAD_REQUEST)
+                return drf_error(mlops_exception_message(request, e), status=status.HTTP_400_BAD_REQUEST)
 
             # 构建 serving ID
             serving_id = f"TimeseriesPredict_Serving_{serving.id}"
@@ -1116,39 +1111,34 @@ class TimeSeriesPredictServingViewSet(BaseServingViewSet):
                         )
                     except WebhookError as sync_error:
                         logger.error(f"同步容器状态失败: {sync_error}")
-                        return Response(
-                            {
-                                "error": mlops_message(
-                                    request,
-                                    "error.serving_container_sync_failed",
-                                    detail=mlops_exception_message(request, sync_error),
-                                )
-                            },
+                        return drf_error(
+                            mlops_message(
+                                request,
+                                "error.serving_container_sync_failed",
+                                detail=mlops_exception_message(request, sync_error),
+                            ),
                             status=status.HTTP_500_INTERNAL_SERVER_ERROR,
                         )
                 else:
                     # 其他错误直接返回
                     logger.error(f"启动 serving 失败: {error_msg}")
                     self._reconcile_runtime_transition(serving, serving_id, "start", e, request)
-                    return Response(
-                        {"error": mlops_exception_message(request, e)},
-                        status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    )
+                    return drf_error(mlops_exception_message(request, e), status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
         except WebhookTimeoutError as e:
             if serving is not None and serving_id is not None:
                 self._reconcile_runtime_transition(serving, serving_id, "start", e, request)
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            return drf_error(mlops_exception_message(request, e), status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         except WebhookConnectionError as e:
             if serving is not None and serving_id is not None:
                 self._reconcile_runtime_transition(serving, serving_id, "start", e, request)
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            return drf_error(mlops_exception_message(request, e), status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         except Exception as e:
             logger.error(f"启动 serving 服务失败: {str(e)}", exc_info=True)
             if serving is not None and serving_id is not None:
                 self._reconcile_runtime_transition(serving, serving_id, "start", e, request)
-            return Response(
-                {"error": mlops_message(request, "error.serving_start_failed", detail=mlops_exception_message(request, e))},
+            return drf_error(
+                mlops_message(request, "error.serving_start_failed", detail=mlops_exception_message(request, e)),
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
@@ -1202,7 +1192,7 @@ class TimeSeriesPredictServingViewSet(BaseServingViewSet):
             if not isinstance(error, WebhookError):
                 key = "error.serving_container_delete_failed" if remove else "error.serving_stop_failed"
                 detail = mlops_message(request, key, detail=detail)
-            return Response({"error": detail}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            return drf_error(detail, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     @action(detail=True, methods=["post"], url_path="predict")
     @HasPermission("timeseries_predict-Predict")

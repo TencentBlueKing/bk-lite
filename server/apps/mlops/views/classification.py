@@ -1,9 +1,9 @@
 import requests
 from rest_framework import status
 from rest_framework.decorators import action
-from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.utils.drf_response import drf_error
 from apps.mlops.filters.classification import (
     ClassificationDatasetFilter,
     ClassificationDatasetReleaseFilter,
@@ -83,28 +83,20 @@ class ClassificationServingViewSet(_StandardServingActions, BaseModelServingView
             return predict_batch(self, request, serving, field="texts", build_url=build_predict_url, post=requests.post)
         except requests.exceptions.Timeout as e:
             self._log_failure("predict_timeout", e, serving.id)
-            return Response(
-                {"error": mlops_message(request, "error.serving_prediction_timeout_exceeded", seconds=60)},
-                status=status.HTTP_504_GATEWAY_TIMEOUT,
-            )
+            return drf_error(mlops_message(request, "error.serving_prediction_timeout_exceeded", seconds=60), status=status.HTTP_504_GATEWAY_TIMEOUT)
         except requests.exceptions.ConnectionError as e:
             self._log_failure("predict_connect", e, serving.id)
-            return Response(
-                {"error": mlops_message(request, "error.serving_prediction_connection_failed", detail=str(e))},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            return drf_error(
+                mlops_message(request, "error.serving_prediction_connection_failed", detail=str(e)), status=status.HTTP_503_SERVICE_UNAVAILABLE
             )
         except requests.exceptions.RequestException as e:
             self._log_failure("predict_request", e, serving.id)
-            return Response(
-                {"error": mlops_message(request, "error.serving_prediction_request_failed", detail=str(e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            return drf_error(
+                mlops_message(request, "error.serving_prediction_request_failed", detail=str(e)), status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         except Exception as e:
             self._log_failure("predict", e, serving.id)
-            return Response(
-                {"error": mlops_message(request, "error.serving_prediction_failed", detail=str(e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+            return drf_error(mlops_message(request, "error.serving_prediction_failed", detail=str(e)), status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 class ClassificationTrainDataViewSet(_CrudPermissions, DatasetChildViewSet):

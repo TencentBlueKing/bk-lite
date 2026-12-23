@@ -92,6 +92,7 @@ from apps.core.decorators.api_permission import HasPermission
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import apm_logger as logger
 from apps.core.operation_log import OperationAction
+from apps.core.utils.drf_response import drf_coded_detail, drf_detail
 from apps.core.utils.projection import pick_attrs
 from apps.core.utils.user_group import normalize_user_group_ids
 from apps.rpc.node_mgmt import NodeMgmt
@@ -308,7 +309,7 @@ class ApmApplicationViewSet(viewsets.GenericViewSet):
         try:
             validate_assignable_organizations(request, data["organization_ids"])
         except PermissionError as exc:
-            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+            return drf_detail(str(exc), status=status.HTTP_403_FORBIDDEN)
         application = self.service.create(
             application_id=data["application_id"],
             name=data["name"],
@@ -332,7 +333,7 @@ class ApmApplicationViewSet(viewsets.GenericViewSet):
         try:
             validate_assignable_organizations(request, data["organization_ids"])
         except PermissionError as exc:
-            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+            return drf_detail(str(exc), status=status.HTTP_403_FORBIDDEN)
         updated = self.service.update(
             application.id,
             name=data["name"],
@@ -380,11 +381,12 @@ class ApmIntegrationConfigurationViewSet(viewsets.GenericViewSet):
         try:
             return Response(self.service.list_regions(NodeMgmt()))
         except CloudRegionConfigurationError as exc:
-            return Response({"code": exc.code, "detail": public_detail(exc, request)}, status=status.HTTP_502_BAD_GATEWAY)
+            return drf_coded_detail(exc.code, public_detail(exc, request), status=status.HTTP_502_BAD_GATEWAY)
         except Exception as exc:
             logger.warning("APM cloud region listing failed: %s", type(exc).__name__)
-            return Response(
-                {"code": "cloud_region_unavailable", "detail": request_text(request, "error.cloud_region_catalog_unavailable")},
+            return drf_coded_detail(
+                "cloud_region_unavailable",
+                request_text(request, "error.cloud_region_catalog_unavailable"),
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 
@@ -395,7 +397,7 @@ class ApmIntegrationConfigurationViewSet(viewsets.GenericViewSet):
         data = serializer.validated_data
         organization_id = current_organization_id(request)
         if organization_id is None:
-            return Response({"detail": request_text(request, "error.organization_out_of_scope")}, status=status.HTTP_403_FORBIDDEN)
+            return drf_detail(request_text(request, "error.organization_out_of_scope"), status=status.HTTP_403_FORBIDDEN)
         applications = filter_current_organization(
             ApmApplication.objects.filter(is_builtin=False),
             request,
@@ -420,11 +422,12 @@ class ApmIntegrationConfigurationViewSet(viewsets.GenericViewSet):
                 if exc.code in {"cloud_region_not_found", "cloud_region_receiver_unavailable", "probe_download_unavailable"}
                 else status.HTTP_400_BAD_REQUEST
             )
-            return Response({"code": exc.code, "detail": public_detail(exc, request)}, status=response_status)
+            return drf_coded_detail(exc.code, public_detail(exc, request), status=response_status)
         except Exception as exc:
             logger.warning("APM cloud region endpoint resolution failed: %s", type(exc).__name__)
-            return Response(
-                {"code": "cloud_region_unavailable", "detail": request_text(request, "error.cloud_region_config_unavailable")},
+            return drf_coded_detail(
+                "cloud_region_unavailable",
+                request_text(request, "error.cloud_region_config_unavailable"),
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
         try:
@@ -444,25 +447,16 @@ class ApmIntegrationConfigurationViewSet(viewsets.GenericViewSet):
                 )
             )
         except ProbeSelectionError as exc:
-            return Response(
-                {"code": exc.code, "detail": request_text(request, f"error.{exc.code}")},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_coded_detail(exc.code, request_text(request, f"error.{exc.code}"), status=status.HTTP_400_BAD_REQUEST)
         except ProbeArtifactNotFound:
-            return Response(
-                {
-                    "code": "probe_artifact_not_found",
-                    "detail": request_text(request, "error.probe_artifact_missing"),
-                },
-                status=status.HTTP_404_NOT_FOUND,
+            return drf_coded_detail(
+                "probe_artifact_not_found", request_text(request, "error.probe_artifact_missing"), status=status.HTTP_404_NOT_FOUND
             )
         except Exception as exc:
             logger.warning("APM ingest snippet rendering failed: %s", type(exc).__name__)
-            return Response(
-                {
-                    "code": "probe_artifact_unavailable",
-                    "detail": request_text(request, "error.probe_artifact_unavailable"),
-                },
+            return drf_coded_detail(
+                "probe_artifact_unavailable",
+                request_text(request, "error.probe_artifact_unavailable"),
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
         return Response(
@@ -536,7 +530,7 @@ class ApmServiceViewSet(viewsets.ReadOnlyModelViewSet):
         try:
             validate_assignable_organizations(request, organization_ids)
         except PermissionError as exc:
-            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+            return drf_detail(str(exc), status=status.HTTP_403_FORBIDDEN)
         updated = self.catalog.set_service_organizations(
             service.id,
             organization_ids,
@@ -574,10 +568,7 @@ class ApmServiceViewSet(viewsets.ReadOnlyModelViewSet):
         service = self.get_object()
         serializer = ServiceMetricQuerySerializer(data=request.query_params, context={"request": request})
         if not serializer.is_valid():
-            return Response(
-                {"code": "invalid_query", "detail": serializer.errors},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_coded_detail("invalid_query", serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         data = serializer.validated_data
         query = ServiceMetricQuery(
             service_namespace=service.namespace,
@@ -591,10 +582,7 @@ class ApmServiceViewSet(viewsets.ReadOnlyModelViewSet):
         try:
             red = DjangoTelemetryQueryService(apm_entry_red_store()).service_red(query)
         except ValueError as exc:
-            return Response(
-                {"code": "invalid_query", "detail": str(exc)},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_coded_detail("invalid_query", str(exc), status=status.HTTP_400_BAD_REQUEST)
         except TelemetryStoreUnavailable as exc:
             return Response(telemetry_error_payload(exc), status=status.HTTP_503_SERVICE_UNAVAILABLE)
         return Response(_service_red_payload(service.id, data["environment"], data["started_at"], data["ended_at"], red))
@@ -604,10 +592,7 @@ class ApmServiceViewSet(viewsets.ReadOnlyModelViewSet):
     def metrics_batch(self, request, *args, **kwargs):
         serializer = ServiceMetricBatchSerializer(data=request.data, context={"request": request})
         if not serializer.is_valid():
-            return Response(
-                {"code": "invalid_query", "detail": serializer.errors},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_coded_detail("invalid_query", serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         data = serializer.validated_data
         targets = data["targets"][:MAX_METRIC_BATCH_TARGETS]
         service_ids = [target["service_id"] for target in targets]
@@ -670,10 +655,7 @@ class ApmServiceViewSet(viewsets.ReadOnlyModelViewSet):
         service = self.get_object()
         serializer = ServiceErrorBreakdownQuerySerializer(data=request.query_params, context={"request": request})
         if not serializer.is_valid():
-            return Response(
-                {"code": "invalid_query", "detail": serializer.errors},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_coded_detail("invalid_query", serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         data = serializer.validated_data
         query = ServiceErrorBreakdownQuery(
             service_namespace=service.namespace,
@@ -687,10 +669,7 @@ class ApmServiceViewSet(viewsets.ReadOnlyModelViewSet):
         try:
             breakdown = DjangoTelemetryQueryService(metric_store=store, trace_store=store).service_error_breakdown(query)
         except ValueError as exc:
-            return Response(
-                {"code": "invalid_query", "detail": str(exc)},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_coded_detail("invalid_query", str(exc), status=status.HTTP_400_BAD_REQUEST)
         except TelemetryStoreUnavailable as exc:
             return Response(telemetry_error_payload(exc), status=status.HTTP_503_SERVICE_UNAVAILABLE)
         from apps.apm.views.spans import _span_summary_data
@@ -728,10 +707,7 @@ class ApmServiceViewSet(viewsets.ReadOnlyModelViewSet):
         service = self.get_object()
         serializer = ServiceMetricQuerySerializer(data=request.query_params, context={"request": request})
         if not serializer.is_valid():
-            return Response(
-                {"code": "invalid_query", "detail": serializer.errors},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_coded_detail("invalid_query", serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         data = serializer.validated_data
         try:
             rows = VictoriaTracesTelemetryStore().client_db_rollups(
@@ -742,20 +718,11 @@ class ApmServiceViewSet(viewsets.ReadOnlyModelViewSet):
                 data["ended_at"],
             )
         except ValueError:
-            return Response(
-                {"code": "invalid_query", "detail": "invalid_query"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_coded_detail("invalid_query", "invalid_query", status=status.HTTP_400_BAD_REQUEST)
         except TelemetryQueryTooLarge:
-            return Response(
-                {"code": QUERY_TOO_LARGE_CODE, "detail": "query_too_large"},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
-            )
+            return drf_coded_detail(QUERY_TOO_LARGE_CODE, "query_too_large", status=status.HTTP_503_SERVICE_UNAVAILABLE)
         except TelemetryStoreUnavailable:
-            return Response(
-                {"code": TELEMETRY_UNAVAILABLE_CODE, "detail": "telemetry_unavailable"},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
-            )
+            return drf_coded_detail(TELEMETRY_UNAVAILABLE_CODE, "telemetry_unavailable", status=status.HTTP_503_SERVICE_UNAVAILABLE)
         return Response(
             {
                 "service_id": str(service.id),
@@ -830,7 +797,7 @@ class ApmServiceInstanceViewSet(viewsets.ReadOnlyModelViewSet):
         try:
             validate_assignable_organizations(request, organization_ids)
         except PermissionError as exc:
-            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+            return drf_detail(str(exc), status=status.HTTP_403_FORBIDDEN)
         updated = self.catalog.set_instance_organizations(
             instance.id,
             organization_ids,
@@ -1050,7 +1017,7 @@ class ApmPolicyViewSet(viewsets.GenericViewSet):
         except ValueError as exc:
             raise ValidationError({"organizations": str(exc)}) from exc
         except PermissionError as exc:
-            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+            return drf_detail(str(exc), status=status.HTTP_403_FORBIDDEN)
         return organizations
 
     @staticmethod
@@ -1402,10 +1369,7 @@ class ApmAlertViewSet(viewsets.GenericViewSet):
                 occurred_at=timezone.now(),
             )
         except AlertHandlerConflict as exc:
-            return Response(
-                {"code": "handler_conflict", "detail": str(exc)},
-                status=status.HTTP_409_CONFLICT,
-            )
+            return drf_coded_detail("handler_conflict", str(exc), status=status.HTTP_409_CONFLICT)
         return Response(self.alert_service.serialize(closed))
 
     @action(methods=("post",), detail=True)
@@ -1419,15 +1383,9 @@ class ApmAlertViewSet(viewsets.GenericViewSet):
                 operable_qs=self.get_queryset(),
             )
         except AlertHandlerForbidden as exc:
-            return Response(
-                {"code": "handler_forbidden", "detail": str(exc)},
-                status=status.HTTP_403_FORBIDDEN,
-            )
+            return drf_coded_detail("handler_forbidden", str(exc), status=status.HTTP_403_FORBIDDEN)
         except AlertHandlerConflict as exc:
-            return Response(
-                {"code": "handler_conflict", "detail": str(exc)},
-                status=status.HTTP_409_CONFLICT,
-            )
+            return drf_coded_detail("handler_conflict", str(exc), status=status.HTTP_409_CONFLICT)
         return Response(self.alert_service.serialize(claimed))
 
     @action(methods=("post",), detail=True)
@@ -1452,20 +1410,11 @@ class ApmAlertViewSet(viewsets.GenericViewSet):
                 operable_qs=self.get_queryset(),
             )
         except AlertHandlerForbidden as exc:
-            return Response(
-                {"code": "handler_forbidden", "detail": str(exc)},
-                status=status.HTTP_403_FORBIDDEN,
-            )
+            return drf_coded_detail("handler_forbidden", str(exc), status=status.HTTP_403_FORBIDDEN)
         except AlertHandlerInvalid as exc:
-            return Response(
-                {"code": "handler_invalid", "detail": str(exc)},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_coded_detail("handler_invalid", str(exc), status=status.HTTP_400_BAD_REQUEST)
         except AlertHandlerConflict as exc:
-            return Response(
-                {"code": "handler_conflict", "detail": str(exc)},
-                status=status.HTTP_409_CONFLICT,
-            )
+            return drf_coded_detail("handler_conflict", str(exc), status=status.HTTP_409_CONFLICT)
         return Response(self.alert_service.serialize(assigned))
 
     @action(methods=("get",), detail=True)
@@ -1548,10 +1497,7 @@ class ApmNotificationDeliveryViewSet(viewsets.GenericViewSet):
                 recipients=serializer.validated_data.get("recipients"),
             )
         except DeliveryStateConflict as exc:
-            return Response(
-                {"code": "state_conflict", "detail": str(exc)},
-                status=status.HTTP_409_CONFLICT,
-            )
+            return drf_coded_detail("state_conflict", str(exc), status=status.HTTP_409_CONFLICT)
         return Response(self.delivery_service.serialize(retried))
 
 
@@ -1573,7 +1519,7 @@ class ApmNotificationRecipientViewSet(viewsets.GenericViewSet):
             except ValueError as exc:
                 raise ValidationError({"organization_ids": str(exc)}) from exc
             except PermissionError as exc:
-                return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+                return drf_detail(str(exc), status=status.HTTP_403_FORBIDDEN)
         actor_context = _notification_actor_context(request, organization_id)
         try:
             recipients = self.directory.search_recipients(

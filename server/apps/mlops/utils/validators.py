@@ -7,6 +7,7 @@ from typing import Optional
 from rest_framework import status
 from rest_framework.response import Response
 
+from apps.core.utils.drf_response import drf_error
 from apps.mlops.utils.i18n import mlops_message
 
 
@@ -25,8 +26,5 @@ def validate_serving_status_change(request, instance, new_status: str) -> Option
     if new_status == "active":
         container_info = instance.container_info or {}
         if container_info.get("state") != "running":
-            return Response(
-                {"error": mlops_message(request, "error.serving_active_requires_running_container")},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_error(mlops_message(request, "error.serving_active_requires_running_container"), status=status.HTTP_400_BAD_REQUEST)
     return None

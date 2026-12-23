@@ -2,6 +2,7 @@
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import patch_mgmt_logger as logger
+from apps.core.utils.drf_response import drf_detail, drf_error
 from apps.core.utils.viewset_utils import AuthViewSet
 from apps.patch_mgmt.filters.patch_source import PatchSourceFilter
 from apps.patch_mgmt.models import PatchSource
@@ -165,14 +166,12 @@ class PatchSourceViewSet(GlobalSharedResourceMixin, AuthViewSet):
                 )
             )
         if source.sync_in_progress:
-            return Response(
-                {
-                    "detail": patch_message(
-                        request,
-                        "error.source_sync_in_progress",
-                        "The patch source is being synchronized and cannot be deleted",
-                    )
-                },
+            return drf_detail(
+                patch_message(
+                    request,
+                    "error.source_sync_in_progress",
+                    "The patch source is being synchronized and cannot be deleted",
+                ),
                 status=409,
             )
         snapshot_deleted_source(source)
@@ -218,19 +217,17 @@ class PatchSourceViewSet(GlobalSharedResourceMixin, AuthViewSet):
 
         source = self.get_object()
         if source.is_builtin:
-            return Response(
-                {
-                    "error": patch_message(
-                        request,
-                        "error.builtin_source_selected_ingest_required",
-                        "Use preview and selected ingestion for built-in patch sources",
-                    )
-                },
+            return drf_error(
+                patch_message(
+                    request,
+                    "error.builtin_source_selected_ingest_required",
+                    "Use preview and selected ingestion for built-in patch sources",
+                ),
                 status=drf_status.HTTP_400_BAD_REQUEST,
             )
         if not self._begin_sync(source.id):
-            return Response(
-                {"error": patch_message(request, "error.source_sync_in_progress", "The patch source is already being synchronized")},
+            return drf_error(
+                patch_message(request, "error.source_sync_in_progress", "The patch source is already being synchronized"),
                 status=drf_status.HTTP_409_CONFLICT,
             )
         try:
@@ -239,15 +236,19 @@ class PatchSourceViewSet(GlobalSharedResourceMixin, AuthViewSet):
             elif source.source_type == "wsus":
                 result = SourceSyncService.sync_wsus(source)
             else:
-                return Response(
-                    {"error": patch_message(request, "error.source_sync_unsupported", "This source type does not support synchronization (yum/dnf/apt/WSUS only)")},
+                return drf_error(
+                    patch_message(
+                        request, "error.source_sync_unsupported", "This source type does not support synchronization (yum/dnf/apt/WSUS only)"
+                    ),
                     status=drf_status.HTTP_400_BAD_REQUEST,
                 )
         except (SourceSyncError, RepoSyncError) as exc:
-            return Response({"error": str(exc)}, status=drf_status.HTTP_400_BAD_REQUEST)
+            return drf_error(str(exc), status=drf_status.HTTP_400_BAD_REQUEST)
         except Exception as exc:  # noqa: BLE001 兜底,避免 500
             logger.warning("sync 失败 source_id=%s: %s", source.id, exc, exc_info=True)
-            return Response({"error": patch_message(request, "error.sync_failed", "Sync failed: {detail}", detail=str(exc))}, status=drf_status.HTTP_400_BAD_REQUEST)
+            return drf_error(
+                patch_message(request, "error.sync_failed", "Sync failed: {detail}", detail=str(exc)), status=drf_status.HTTP_400_BAD_REQUEST
+            )
         finally:
             self._finish_sync(source.id)
         log_source_changed(request, "sync", source.name)
@@ -273,10 +274,12 @@ class PatchSourceViewSet(GlobalSharedResourceMixin, AuthViewSet):
         try:
             candidates = SourceSyncService.preview_sync_candidates(source)
         except (SourceSyncError, RepoSyncError) as exc:
-            return Response({"error": str(exc)}, status=drf_status.HTTP_400_BAD_REQUEST)
+            return drf_error(str(exc), status=drf_status.HTTP_400_BAD_REQUEST)
         except Exception as exc:  # noqa: BLE001
             logger.warning("preview_sync 失败 source_id=%s: %s", source.id, exc, exc_info=True)
-            return Response({"error": patch_message(request, "error.fetch_failed", "Fetch failed: {detail}", detail=str(exc))}, status=drf_status.HTTP_400_BAD_REQUEST)
+            return drf_error(
+                patch_message(request, "error.fetch_failed", "Fetch failed: {detail}", detail=str(exc)), status=drf_status.HTTP_400_BAD_REQUEST
+            )
 
         if search:
             candidates = [
@@ -327,8 +330,8 @@ class PatchSourceViewSet(GlobalSharedResourceMixin, AuthViewSet):
         # WSUS 需远程获取并批量写入元数据，继续走异步任务。
         if source.source_type == "wsus":
             if not self._begin_sync(source.id):
-                return Response(
-                    {"error": patch_message(request, "error.source_sync_in_progress", "The patch source is already being synchronized")},
+                return drf_error(
+                    patch_message(request, "error.source_sync_in_progress", "The patch source is already being synchronized"),
                     status=drf_status.HTTP_409_CONFLICT,
                 )
             try:
@@ -340,8 +343,8 @@ class PatchSourceViewSet(GlobalSharedResourceMixin, AuthViewSet):
             return Response({"accepted": True, "task_id": task.id})
 
         if not self._begin_sync(source.id):
-            return Response(
-                {"error": patch_message(request, "error.source_sync_in_progress", "The patch source is already being synchronized")},
+            return drf_error(
+                patch_message(request, "error.source_sync_in_progress", "The patch source is already being synchronized"),
                 status=drf_status.HTTP_409_CONFLICT,
             )
         try:
@@ -352,10 +355,13 @@ class PatchSourceViewSet(GlobalSharedResourceMixin, AuthViewSet):
                 team_id=current_team,
             )
         except (SourceSyncError, RepoSyncError) as exc:
-            return Response({"error": str(exc)}, status=drf_status.HTTP_400_BAD_REQUEST)
+            return drf_error(str(exc), status=drf_status.HTTP_400_BAD_REQUEST)
         except Exception as exc:  # noqa: BLE001
             logger.warning("ingest 失败 source_id=%s: %s", source.id, exc, exc_info=True)
-            return Response({"error": patch_message(request, "error.ingest_failed", "Ingestion failed: {detail}", detail=str(exc))}, status=drf_status.HTTP_400_BAD_REQUEST)
+            return drf_error(
+                patch_message(request, "error.ingest_failed", "Ingestion failed: {detail}", detail=str(exc)),
+                status=drf_status.HTTP_400_BAD_REQUEST,
+            )
         finally:
             self._finish_sync(source.id)
         log_source_changed(request, "sync", source.name)

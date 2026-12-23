@@ -7,6 +7,7 @@ from rest_framework.response import Response
 
 from apps.core.logger import mlops_logger as logger
 from apps.core.logger import safe_exception_info, safe_log_value
+from apps.core.utils.drf_response import drf_error
 from apps.mlops.constants import MLflowRunStatus, TrainJobStatus
 from apps.mlops.services import ConfigurationError, get_image_by_prefix, get_mlflow_train_config
 from apps.mlops.utils import mlflow_service
@@ -78,18 +79,18 @@ class BaseTrainJobViewSet(TeamModelViewSet):
             if denied is not None:
                 return denied
             if train_job.status == TrainJobStatus.RUNNING:
-                return Response({"error": mlops_message(request, "error.training_task_already_running")}, status=status.HTTP_400_BAD_REQUEST)
+                return drf_error(mlops_message(request, "error.training_task_already_running"), status=status.HTTP_400_BAD_REQUEST)
 
             try:
                 config = get_mlflow_train_config()
             except ConfigurationError as error:
                 self._log_failure("configuration", train_job, error)
-                return Response({"error": mlops_message(request, "error.system_configuration_error")}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+                return drf_error(mlops_message(request, "error.system_configuration_error"), status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
             if not train_job.dataset_version or not train_job.dataset_version.dataset_file:
-                return Response({"error": mlops_message(request, "error.dataset_file_not_found")}, status=status.HTTP_400_BAD_REQUEST)
+                return drf_error(mlops_message(request, "error.dataset_file_not_found"), status=status.HTTP_400_BAD_REQUEST)
             if not train_job.config_url:
-                return Response({"error": mlops_message(request, "error.training_config_file_not_found")}, status=status.HTTP_400_BAD_REQUEST)
+                return drf_error(mlops_message(request, "error.training_config_file_not_found"), status=status.HTTP_400_BAD_REQUEST)
             scope_error = self.ensure_train_job_dataset_scope(request, train_job)
             if scope_error is not None:
                 return scope_error
@@ -102,7 +103,7 @@ class BaseTrainJobViewSet(TeamModelViewSet):
             expected_run_count = self._expected_run_count(train_job)
             previous_status = self.claim_train_job_running(train_job)
             if previous_status is None:
-                return Response({"error": mlops_message(request, "error.training_task_already_running")}, status=status.HTTP_400_BAD_REQUEST)
+                return drf_error(mlops_message(request, "error.training_task_already_running"), status=status.HTTP_400_BAD_REQUEST)
 
             # 尝试清理同名残留容器，清理失败不阻止本次启动。
             try:
@@ -144,7 +145,7 @@ class BaseTrainJobViewSet(TeamModelViewSet):
             if denied is not None:
                 return denied
             if train_job.status != TrainJobStatus.RUNNING:
-                return Response({"error": mlops_message(request, "error.training_task_not_running")}, status=status.HTTP_400_BAD_REQUEST)
+                return drf_error(mlops_message(request, "error.training_task_not_running"), status=status.HTTP_400_BAD_REQUEST)
 
             job_id = self._job_id(train_job)
             result = WebhookClient.stop(job_id)
@@ -165,11 +166,11 @@ class BaseTrainJobViewSet(TeamModelViewSet):
         if not isinstance(error, WebhookError):
             key = "error.training_task_stop_failed" if stage == "stop" else "error.training_task_start_failed"
             message = mlops_message(request, key, detail=message)
-        return Response({"error": message}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return drf_error(message, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     def _run_error(self, request, error, stage, key):
         self._log_failure(stage, None, error)
-        return Response({"error": mlops_message(request, key, detail=str(error))}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return drf_error(mlops_message(request, key, detail=str(error)), status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     def _empty_model_versions(self, model_name):
         return {"model_name": model_name, "versions": [], "total": 0}
@@ -272,7 +273,7 @@ class BaseTrainJobViewSet(TeamModelViewSet):
         try:
             pagination = self.parse_run_list_pagination(request)
             if pagination is None:
-                return Response({"error": mlops_message(request, "error.pagination_must_be_positive_integer")}, status=status.HTTP_400_BAD_REQUEST)
+                return drf_error(mlops_message(request, "error.pagination_must_be_positive_integer"), status=status.HTTP_400_BAD_REQUEST)
             page, page_size, use_pagination = pagination
             train_job = self.get_object()
             denied = self._check_builtin(request, train_job)

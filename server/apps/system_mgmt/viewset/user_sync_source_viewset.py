@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import logger
 from apps.core.utils.viewset_utils import MaintainerViewSet
+from apps.core.utils.web_utils import json_failure
 from apps.system_mgmt.models import Group, IntegrationInstance, IntegrationInstanceStatusChoices, UserSyncRun, UserSyncSource
 from apps.system_mgmt.providers import RuntimeApplicationService
 from apps.system_mgmt.serializers.user_sync_source_serializer import UserSyncRunSerializer, UserSyncSourceSerializer
@@ -123,27 +124,21 @@ class UserSyncSourceViewSet(MaintainerViewSet):
         department_id_type = str(request.query_params.get("department_id_type") or "")
 
         if not integration_instance_id:
-            return JsonResponse({"result": False, "message": "Integration instance is required"}, status=400)
+            return json_failure("Integration instance is required", status=400)
 
         integration_instance = IntegrationInstance.objects.filter(id=integration_instance_id).first()
         if not integration_instance:
-            return JsonResponse({"result": False, "message": "Integration instance not found"}, status=404)
+            return json_failure("Integration instance not found", status=404)
         if (
             not integration_instance.enabled
             or integration_instance.status != IntegrationInstanceStatusChoices.READY
             or integration_instance.capability_status.get("user_sync") != IntegrationInstanceStatusChoices.READY
         ):
-            return JsonResponse({"result": False, "message": "Integration instance user_sync capability is not ready"}, status=400)
+            return json_failure("Integration instance user_sync capability is not ready", status=400)
 
         input_mode = get_user_sync_root_department_input_mode(integration_instance.provider_key)
         if input_mode == "manual_input":
-            return JsonResponse(
-                {
-                    "result": False,
-                    "message": "Current provider uses manual_input mode and does not support department tree options",
-                },
-                status=400,
-            )
+            return json_failure("Current provider uses manual_input mode and does not support department tree options", status=400)
 
         runtime_service = RuntimeApplicationService()
         business_config = {"root_department_id": current_root_department_id}
@@ -219,7 +214,7 @@ class UserSyncSourceViewSet(MaintainerViewSet):
                 outcome="failure",
                 failure_reason=message,
             )
-            return JsonResponse({"result": False, "message": message}, status=400)
+            return json_failure(message, status=400)
         sync_source_now(source.id)
         log_operation(
             request,
@@ -251,16 +246,16 @@ class UserSyncSourceViewSet(MaintainerViewSet):
         """
         run = UserSyncRun.objects.select_related("source").filter(id=run_id).first()
         if not run:
-            return JsonResponse({"result": False, "message": "Run not found"}, status=404)
+            return json_failure("Run not found", status=404)
 
         source = run.source
         if source is None:
-            return JsonResponse({"result": False, "message": "Source not found"}, status=404)
+            return json_failure("Source not found", status=404)
 
         # 沿用 records 端点的源可见性判定
         visible_sources = self.get_queryset_by_permission(request, UserSyncSource.objects.filter(id=source.id))
         if not visible_sources.exists():
-            return JsonResponse({"result": False, "message": "Permission denied"}, status=403)
+            return json_failure("Permission denied", status=403)
 
         return Response(UserSyncRunSerializer(run).data)
 
@@ -279,7 +274,7 @@ class UserSyncSourceViewSet(MaintainerViewSet):
             source = UserSyncSource.objects.select_related("integration_instance").filter(id=source_id).first()
             if not source:
                 logger.warning(f"User sync preview source not found: source_id={source_id}, payload={request.data}")
-                return JsonResponse({"result": False, "message": "User sync source not found"}, status=404)
+                return json_failure("User sync source not found", status=404)
             serializer = UserSyncSourceSerializer(instance=source, data=request.data, partial=True, context={"request": request})
         else:
             source = None

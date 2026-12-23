@@ -5,6 +5,7 @@ from rest_framework.response import Response
 
 from apps.core.logger import mlops_logger as logger
 from apps.core.logger import safe_exception_info, safe_log_value
+from apps.core.utils.drf_response import drf_error
 from apps.mlops.utils import mlflow_service
 from apps.mlops.utils.i18n import mlops_exception_message, mlops_message
 from apps.mlops.utils.webhook_client import WebhookClient, WebhookError
@@ -126,11 +127,10 @@ class BaseServingViewSet(TeamModelViewSet):
             return Response({"message": mlops_message(request, message), "serving_id": serving_id, "webhook_response": result})
         except WebhookError as error:
             self._log_failure(stage, error, self.kwargs.get("pk"))
-            return Response({"error": mlops_exception_message(request, error)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            return drf_error(mlops_exception_message(request, error), status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         except Exception as error:
             self._log_failure(stage, error, self.kwargs.get("pk"))
             key = "error.serving_container_delete_failed" if remove else "error.serving_stop_failed"
-            return Response(
-                {"error": mlops_message(request, key, detail=mlops_exception_message(request, error))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            return drf_error(
+                mlops_message(request, key, detail=mlops_exception_message(request, error)), status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )

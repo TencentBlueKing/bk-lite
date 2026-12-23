@@ -9,6 +9,7 @@ from rest_framework.permissions import AllowAny
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.utils.loader import LanguageLoader
+from apps.core.utils.web_utils import json_failure, json_success
 from apps.system_mgmt.models import Channel, ChannelChoices, SystemSettings, User
 from apps.system_mgmt.serializers.system_settings_serializer import SystemSettingsSerializer
 from apps.system_mgmt.utils.i18n import resolve_system_mgmt_language, system_mgmt_request_message
@@ -116,13 +117,13 @@ class SystemSettingsViewSet(viewsets.ModelViewSet):
         settings["user_create_initial_password_configured"] = "1" if password_hash else "0"
         mode = settings.get(self.INITIAL_PASSWORD_MODE_KEY, "none")
         settings.setdefault(self.INITIAL_PASSWORD_MODE_KEY, mode)
-        return JsonResponse({"result": True, "data": settings})
+        return json_success(settings)
 
     @action(methods=["GET"], detail=False, permission_classes=[AllowAny])
     def public_portal_branding(self, request):
         self._ensure_portal_settings()
         branding_settings = SystemSettings.objects.filter(key__in=self.PORTAL_BRANDING_KEYS).values_list("key", "value")
-        return JsonResponse({"result": True, "data": dict(branding_settings)})
+        return json_success(dict(branding_settings))
 
     @action(methods=["POST"], detail=False)
     @HasPermission("security_settings-Edit")
@@ -140,10 +141,7 @@ class SystemSettingsViewSet(viewsets.ModelViewSet):
         if enable_otp == "1":
             apps_value = kwargs["otp_recommended_apps"] if "otp_recommended_apps" in kwargs else current_settings.get("otp_recommended_apps", "")
             if not parse_otp_recommended_apps(apps_value):
-                return JsonResponse(
-                    {"result": False, "message": system_mgmt_request_message(request, "error.otp_recommended_apps_required")},
-                    status=400,
-                )
+                return json_failure(system_mgmt_request_message(request, "error.otp_recommended_apps_required"), status=400)
         if "otp_whitelist" in kwargs:
             raw_whitelist = kwargs["otp_whitelist"]
             if isinstance(raw_whitelist, str):
@@ -152,41 +150,26 @@ class SystemSettingsViewSet(viewsets.ModelViewSet):
                 except json.JSONDecodeError:
                     raw_whitelist = None
             if not isinstance(raw_whitelist, list) or any(isinstance(item, bool) for item in raw_whitelist):
-                return JsonResponse(
-                    {"result": False, "message": system_mgmt_request_message(request, "error.otp_whitelist_must_be_user_ids")},
-                    status=400,
-                )
+                return json_failure(system_mgmt_request_message(request, "error.otp_whitelist_must_be_user_ids"), status=400)
             try:
                 whitelist = [int(item) for item in raw_whitelist]
             except (TypeError, ValueError):
-                return JsonResponse(
-                    {"result": False, "message": system_mgmt_request_message(request, "error.otp_whitelist_must_be_user_ids")},
-                    status=400,
-                )
+                return json_failure(system_mgmt_request_message(request, "error.otp_whitelist_must_be_user_ids"), status=400)
             if len(set(whitelist)) != len(whitelist):
-                return JsonResponse(
-                    {"result": False, "message": system_mgmt_request_message(request, "error.otp_whitelist_duplicate_user_ids")},
-                    status=400,
-                )
+                return json_failure(system_mgmt_request_message(request, "error.otp_whitelist_duplicate_user_ids"), status=400)
             if User.objects.filter(id__in=whitelist).count() != len(whitelist):
-                return JsonResponse(
-                    {"result": False, "message": system_mgmt_request_message(request, "error.otp_whitelist_unknown_user")},
-                    status=400,
-                )
+                return json_failure(system_mgmt_request_message(request, "error.otp_whitelist_unknown_user"), status=400)
             kwargs["otp_whitelist"] = json.dumps(whitelist)
         current_mode = current_settings.get(self.INITIAL_PASSWORD_MODE_KEY, "none")
         if self.INITIAL_PASSWORD_MODE_KEY in kwargs:
             requested_mode = str(kwargs[self.INITIAL_PASSWORD_MODE_KEY])
             if requested_mode not in self.INITIAL_PASSWORD_MODES:
-                return JsonResponse(
-                    {
-                        "result": False,
-                        "message": system_mgmt_request_message(
-                            request,
-                            "error.initial_password_mode_invalid",
-                            mode=requested_mode,
-                        ),
-                    },
+                return json_failure(
+                    system_mgmt_request_message(
+                        request,
+                        "error.initial_password_mode_invalid",
+                        mode=requested_mode,
+                    ),
                     status=400,
                 )
             current_mode = requested_mode
@@ -211,26 +194,17 @@ class SystemSettingsViewSet(viewsets.ModelViewSet):
                     item.strip() for item in str(kwargs["pwd_set_required_char_types"]).split(",") if item.strip()
                 ]
         except (TypeError, ValueError):
-            return JsonResponse(
-                {"result": False, "message": system_mgmt_request_message(request, "error.password_policy_invalid")},
-                status=400,
-            )
+            return json_failure(system_mgmt_request_message(request, "error.password_policy_invalid"), status=400)
 
         if current_mode == "fixed":
             if policy_changed and not initial_password:
-                return JsonResponse(
-                    {"result": False, "message": system_mgmt_request_message(request, "error.initial_password_reset_required")},
-                    status=400,
-                )
+                return json_failure(system_mgmt_request_message(request, "error.initial_password_reset_required"), status=400)
             if initial_password:
                 is_valid, error_message = PasswordValidator.validate_password_with_config(initial_password, effective_policy)
                 if not is_valid:
-                    return JsonResponse({"result": False, "message": error_message}, status=400)
+                    return json_failure(error_message, status=400)
             if not initial_password and not current_settings.get(self.INITIAL_PASSWORD_HASH_KEY):
-                return JsonResponse(
-                    {"result": False, "message": system_mgmt_request_message(request, "error.initial_password_required")},
-                    status=400,
-                )
+                return json_failure(system_mgmt_request_message(request, "error.initial_password_required"), status=400)
             if initial_password:
                 kwargs[self.INITIAL_PASSWORD_HASH_KEY] = make_password(initial_password)
                 kwargs[self.INITIAL_PASSWORD_ENCRYPTED_KEY] = encrypt_for_vault(initial_password)
@@ -243,7 +217,7 @@ class SystemSettingsViewSet(viewsets.ModelViewSet):
             )
             channel, channel_error = self._get_initial_password_email_channel(request, channel_id_raw)
             if channel_error:
-                return JsonResponse({"result": False, "message": channel_error}, status=400)
+                return json_failure(channel_error, status=400)
             kwargs[self.INITIAL_PASSWORD_RANDOM_EMAIL_CHANNEL_ID_KEY] = str(channel.id)
         else:
             kwargs[self.INITIAL_PASSWORD_RANDOM_EMAIL_CHANNEL_ID_KEY] = ""
@@ -256,7 +230,7 @@ class SystemSettingsViewSet(viewsets.ModelViewSet):
             except ImportError:
                 locale = resolve_system_mgmt_language(getattr(getattr(request, "user", None), "locale", None))
                 message = LanguageLoader(app="core", default_lang=locale).get("error.system_error") or "system_error"
-                return JsonResponse({"result": False, "message": message}, status=400)
+                return json_failure(message, status=400)
             failure = self_check_failure()
             if failure:
                 locale = resolve_system_mgmt_language(getattr(getattr(request, "user", None), "locale", None))
@@ -318,20 +292,17 @@ class SystemSettingsViewSet(viewsets.ModelViewSet):
         locale = getattr(getattr(request, "user", None), "locale", "zh-Hans") or "zh-Hans"
         policy_description = PasswordValidator.get_password_policy_description(locale=locale)
 
-        return JsonResponse({"result": True, "data": {"settings": settings_dict, "policy_description": policy_description}})
+        return json_success({"settings": settings_dict, "policy_description": policy_description})
 
     @action(methods=["GET"], detail=False, url_path="password_policy")
     def password_policy(self, request):
         """已登录用户改密时读取长度和字符类型。不返回其余系统设置。"""
         config = PasswordValidator.get_password_settings()
         required_types = config.get("required_char_types") or []
-        return JsonResponse(
+        return json_success(
             {
-                "result": True,
-                "data": {
-                    "pwd_set_min_length": str(config["min_length"]),
-                    "pwd_set_max_length": str(config["max_length"]),
-                    "pwd_set_required_char_types": ",".join(required_types),
-                },
+                "pwd_set_min_length": str(config["min_length"]),
+                "pwd_set_max_length": str(config["max_length"]),
+                "pwd_set_required_char_types": ",".join(required_types),
             }
         )

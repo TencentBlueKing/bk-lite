@@ -6,6 +6,7 @@ from rest_framework.response import Response
 
 from apps.core.logger import mlops_logger as logger
 from apps.core.logger import safe_exception_info, safe_log_value
+from apps.core.utils.drf_response import drf_error
 from apps.mlops.constants import DatasetReleaseStatus
 from apps.mlops.utils.group_scope import filter_queryset_by_parent_team
 from apps.mlops.utils.i18n import mlops_message
@@ -34,7 +35,7 @@ class DatasetChildViewSet(ModelViewSet):
             type(error).__name__,
             exc_info=safe_exception_info(error),
         )
-        return Response({"error": mlops_message(request, key, detail=str(error))}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return drf_error(mlops_message(request, key, detail=str(error)), status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 class BaseImageTrainDataViewSet(DatasetChildViewSet):
@@ -49,7 +50,7 @@ class BaseImageTrainDataViewSet(DatasetChildViewSet):
         try:
             instance = self.get_object()
             if not instance.train_data:
-                return Response({"error": mlops_message(request, "error.training_data_file_not_found")}, status=status.HTTP_404_NOT_FOUND)
+                return drf_error(mlops_message(request, "error.training_data_file_not_found"), status=status.HTTP_404_NOT_FOUND)
             stream = instance.train_data.open("rb")
             response = _zip_response(stream, f"{instance.name}_{instance.id}.zip")
             response["Content-Length"] = instance.train_data.size
@@ -66,7 +67,7 @@ class BaseDatasetReleaseViewSet(DatasetChildViewSet):
         try:
             release = self.get_object()
             if not release.dataset_file or (self.require_file_name and not release.dataset_file.name):
-                return Response({"error": mlops_message(request, "error.dataset_file_not_found")}, status=status.HTTP_404_NOT_FOUND)
+                return drf_error(mlops_message(request, "error.dataset_file_not_found"), status=status.HTTP_404_NOT_FOUND)
             stream = release.dataset_file.open("rb")
             filename = f"{release.dataset.name}_{release.version}.zip"
             return _zip_response(stream, filename)
@@ -77,7 +78,7 @@ class BaseDatasetReleaseViewSet(DatasetChildViewSet):
         try:
             release = self.get_object()
             if release.status == DatasetReleaseStatus.ARCHIVED:
-                return Response({"error": mlops_message(request, "error.dataset_release_already_archived")}, status=status.HTTP_400_BAD_REQUEST)
+                return drf_error(mlops_message(request, "error.dataset_release_already_archived"), status=status.HTTP_400_BAD_REQUEST)
             release.status = DatasetReleaseStatus.ARCHIVED
             fields = ["status"]
             if self.mark_archive_description:
@@ -92,7 +93,7 @@ class BaseDatasetReleaseViewSet(DatasetChildViewSet):
         try:
             release = self.get_object()
             if release.status != DatasetReleaseStatus.ARCHIVED:
-                return Response({"error": mlops_message(request, "error.dataset_release_not_archived")}, status=status.HTTP_400_BAD_REQUEST)
+                return drf_error(mlops_message(request, "error.dataset_release_not_archived"), status=status.HTTP_400_BAD_REQUEST)
             fields = ["status"]
             if self.mark_archive_description:
                 release.description = without_archive_description(release.description)

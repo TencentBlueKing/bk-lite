@@ -4,6 +4,7 @@ from rest_framework import status
 from rest_framework.response import Response
 
 from apps.core.logger import mlops_logger as logger
+from apps.core.utils.drf_response import drf_error
 from apps.mlops.services import ConfigurationError, get_image_by_prefix, get_mlflow_tracking_uri
 from apps.mlops.utils.i18n import mlops_exception_message, mlops_message
 from apps.mlops.utils.webhook_client import WebhookClient, WebhookConnectionError, WebhookError, WebhookTimeoutError
@@ -175,11 +176,11 @@ class BaseModelServingViewSet(BaseServingViewSet):
             tracking_uri, missing = self._load_tracker()
             if missing:
                 self._log_failure("start_tracker", None, serving.id)
-                return Response({"error": mlops_message(request, self.missing_tracker_key)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+                return drf_error(mlops_message(request, self.missing_tracker_key), status=status.HTTP_500_INTERNAL_SERVER_ERROR)
             try:
                 model_uri = self._resolve_model_uri(serving)
             except ValueError as error:
-                return Response({"error": mlops_exception_message(request, error)}, status=status.HTTP_400_BAD_REQUEST)
+                return drf_error(mlops_exception_message(request, error), status=status.HTTP_400_BAD_REQUEST)
 
             container_id = self._container_id(serving.id)
             try:
@@ -188,7 +189,7 @@ class BaseModelServingViewSet(BaseServingViewSet):
             except WebhookError as error:
                 if error.code != "CONTAINER_ALREADY_EXISTS":
                     self._log_failure("start_container", error, serving.id)
-                    return Response({"error": mlops_exception_message(request, error)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+                    return drf_error(mlops_exception_message(request, error), status=status.HTTP_500_INTERNAL_SERVER_ERROR)
                 try:
                     info = self._sync_existing(request, serving, container_id)
                     return Response(
@@ -201,10 +202,10 @@ class BaseModelServingViewSet(BaseServingViewSet):
                 except WebhookError as sync_error:
                     self._log_failure("start_sync", sync_error, serving.id)
                     message = mlops_message(request, "error.serving_container_sync_failed", detail=mlops_exception_message(request, sync_error))
-                    return Response({"error": message}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+                    return drf_error(message, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         except self.start_transport_errors as error:
-            return Response({"error": mlops_exception_message(request, error)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            return drf_error(mlops_exception_message(request, error), status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         except Exception as error:
             self._log_failure("start", error, kwargs.get("pk"))
             message = mlops_message(request, "error.serving_start_failed", detail=mlops_exception_message(request, error))
-            return Response({"error": message}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            return drf_error(message, status=status.HTTP_500_INTERNAL_SERVER_ERROR)

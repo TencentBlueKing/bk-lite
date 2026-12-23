@@ -5,6 +5,7 @@ from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import mlops_logger as logger
+from apps.core.utils.drf_response import drf_error
 from apps.mlops.filters.image_classification import (
     ImageClassificationDatasetFilter,
     ImageClassificationDatasetReleaseFilter,
@@ -106,18 +107,15 @@ class ImageClassificationTrainDataViewSet(BaseImageTrainDataViewSet):
             instance = self.get_object()
 
             if not instance.metadata:
-                return Response(
-                    {"error": mlops_message(request, "error.training_data_metadata_not_found")},
-                    status=status.HTTP_404_NOT_FOUND,
-                )
+                return drf_error(mlops_message(request, "error.training_data_metadata_not_found"), status=status.HTTP_404_NOT_FOUND)
 
             # 返回 JSON 格式的 metadata
             return Response(instance.metadata, status=status.HTTP_200_OK)
 
         except Exception as e:
             logger.error(f"获取 metadata 失败: {str(e)}", exc_info=True)
-            return Response(
-                {"error": mlops_message(request, "error.training_data_metadata_fetch_failed", detail=str(e))},
+            return drf_error(
+                mlops_message(request, "error.training_data_metadata_fetch_failed", detail=str(e)),
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
@@ -235,21 +233,16 @@ class ImageClassificationServingViewSet(_StandardServingActions, BaseImageServin
             return predict_batch(self, request, serving, field="images", build_url=build_predict_url, post=requests.post)
         except requests.exceptions.Timeout as e:
             self._log_failure("predict_timeout", e, serving.id)
-            return Response(
-                {"error": mlops_message(request, "error.serving_prediction_timeout")},
-                status=status.HTTP_504_GATEWAY_TIMEOUT,
-            )
+            return drf_error(mlops_message(request, "error.serving_prediction_timeout"), status=status.HTTP_504_GATEWAY_TIMEOUT)
         except requests.exceptions.ConnectionError as e:
             self._log_failure("predict_connect", e, serving.id)
-            return Response(
-                {"error": mlops_message(request, "error.serving_prediction_connection_failed", detail=str(e))},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            return drf_error(
+                mlops_message(request, "error.serving_prediction_connection_failed", detail=str(e)), status=status.HTTP_503_SERVICE_UNAVAILABLE
             )
         except Exception as e:
             self._log_failure("predict", e, kwargs.get("pk"))
-            return Response(
-                {"error": mlops_message(request, "error.serving_prediction_request_failed", detail=str(e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            return drf_error(
+                mlops_message(request, "error.serving_prediction_request_failed", detail=str(e)), status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
 

@@ -6,23 +6,24 @@ from rest_framework import status
 from rest_framework.response import Response
 
 from apps.core.logger import mlops_logger as logger
+from apps.core.utils.drf_response import drf_error
 from apps.mlops.predict_response import map_predict_upstream_status
 from apps.mlops.utils.i18n import mlops_message
 
 
 def validate_batch(request, field, items):
     if not items:
-        return Response({"error": mlops_message(request, "error.predict_input_required", field=field)}, status=status.HTTP_400_BAD_REQUEST)
+        return drf_error(mlops_message(request, "error.predict_input_required", field=field), status=status.HTTP_400_BAD_REQUEST)
     if not isinstance(items, list):
-        return Response({"error": mlops_message(request, "error.predict_input_must_be_array", field=field)}, status=status.HTTP_400_BAD_REQUEST)
+        return drf_error(mlops_message(request, "error.predict_input_must_be_array", field=field), status=status.HTTP_400_BAD_REQUEST)
 
     if field == "images":
         limit = int(os.getenv("MLOPS_PREDICT_MAX_IMAGE_BATCH_SIZE", "100"))
     else:
         limit = int(os.getenv("MLOPS_PREDICT_MAX_BATCH_SIZE", "10000"))
     if len(items) > limit:
-        return Response(
-            {"error": mlops_message(request, "error.predict_batch_limit_exceeded", limit=limit, count=len(items))},
+        return drf_error(
+            mlops_message(request, "error.predict_batch_limit_exceeded", limit=limit, count=len(items)),
             status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
         )
 
@@ -30,9 +31,8 @@ def validate_batch(request, field, items):
         max_bytes = int(os.getenv("MLOPS_PREDICT_MAX_IMAGE_BYTES", str(10 * 1024 * 1024)))
         for image in items:
             if isinstance(image, str) and len(image) > max_bytes:
-                return Response(
-                    {"error": mlops_message(request, "error.image_base64_too_large", limit=max_bytes)},
-                    status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                return drf_error(
+                    mlops_message(request, "error.image_base64_too_large", limit=max_bytes), status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE
                 )
     return None
 
@@ -47,7 +47,7 @@ def predict_batch(view, request, serving, *, field, build_url, post):
     try:
         url = build_url(serving_id=view._container_id(serving.id), container_info=serving.container_info)
     except ValueError as error:
-        return Response({"error": mlops_message(request, str(error))}, status=status.HTTP_400_BAD_REQUEST)
+        return drf_error(mlops_message(request, str(error)), status=status.HTTP_400_BAD_REQUEST)
 
     payload = {field: items}
     if config is not None:

@@ -9,6 +9,7 @@ from rest_framework.views import APIView
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.operation_log import OperationAction
+from apps.core.utils.drf_response import drf_coded_message
 from apps.rum.operation_log import log_rum
 from apps.rum.services.control import ControlError
 from apps.rum.services.releases import ReleasesService
@@ -28,7 +29,7 @@ class RumReleaseViewSet(viewsets.ViewSet):
         try:
             return Response(_service().list_releases(actor_from_request(request), request.query_params))
         except ValidationError as exc:
-            return Response({"code": "invalid_argument", "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_coded_message("invalid_argument", str(exc), status=status.HTTP_400_BAD_REQUEST)
         except ControlError as exc:
             return control_error_response(exc)
 
@@ -48,7 +49,7 @@ class RumReleaseViewSet(viewsets.ViewSet):
             )
             return Response(saved)
         except ValidationError as exc:
-            return Response({"code": "invalid_argument", "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_coded_message("invalid_argument", str(exc), status=status.HTTP_400_BAD_REQUEST)
         except ControlError as exc:
             return control_error_response(exc)
 
@@ -62,7 +63,7 @@ class RumSourcemapView(APIView):
         try:
             return Response(_service().list_sourcemaps(actor_from_request(request), request.query_params))
         except ValidationError as exc:
-            return Response({"code": "invalid_argument", "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_coded_message("invalid_argument", str(exc), status=status.HTTP_400_BAD_REQUEST)
         except ControlError as exc:
             return control_error_response(exc)
 
@@ -70,10 +71,7 @@ class RumSourcemapView(APIView):
     def post(self, request):
         upload = request.FILES.get("file")
         if upload is None:
-            return Response(
-                {"code": "invalid_argument", "message": "file is required"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_coded_message("invalid_argument", "file is required", status=status.HTTP_400_BAD_REQUEST)
         raw = upload.read(_MAX_UPLOAD_READ)
         form = {
             "application": request.data.get("application"),
@@ -92,7 +90,7 @@ class RumSourcemapView(APIView):
             )
             return Response(saved)
         except ValidationError as exc:
-            return Response({"code": "invalid_argument", "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_coded_message("invalid_argument", str(exc), status=status.HTTP_400_BAD_REQUEST)
         except ControlError as exc:
             return control_error_response(exc)
 
@@ -113,7 +111,7 @@ class RumSourcemapCredentialRotateView(APIView):
             )
             return Response(saved)
         except ValidationError as exc:
-            return Response({"code": "invalid_argument", "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_coded_message("invalid_argument", str(exc), status=status.HTTP_400_BAD_REQUEST)
         except ControlError as exc:
             return control_error_response(exc)
 
@@ -135,10 +133,7 @@ class RumSourcemapIngestView(APIView):
     def post(self, request):
         raw = request.body or b""
         if len(raw) > _MAX_UPLOAD_READ:
-            return Response(
-                {"code": "invalid_argument", "message": "sourcemap exceeds upload size limit"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_coded_message("invalid_argument", "sourcemap exceeds upload size limit", status=status.HTTP_400_BAD_REQUEST)
         try:
             return Response(
                 _service().ingest_sourcemap(
@@ -148,6 +143,6 @@ class RumSourcemapIngestView(APIView):
                 )
             )
         except ValidationError as exc:
-            return Response({"code": "invalid_argument", "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_coded_message("invalid_argument", str(exc), status=status.HTTP_400_BAD_REQUEST)
         except ControlError as exc:
             return control_error_response(exc)

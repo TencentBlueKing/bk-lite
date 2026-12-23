@@ -8,6 +8,7 @@ from apps.core.decorators.api_permission import HasPermission
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.operation_log import OperationAction
 from apps.core.utils.current_team_scope import resolve_assignable_organization_ids, resolve_current_team_data_scope
+from apps.core.utils.drf_response import drf_coded_message
 from apps.core.utils.user_group import normalize_user_group_ids
 from apps.rum.operation_log import log_rum
 from apps.rum.services.control import ControlError
@@ -61,7 +62,7 @@ class RumMonitorViewSet(viewsets.ViewSet):
             )
             return Response(saved)
         except ValidationError as exc:
-            return Response({"code": "invalid_argument", "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_coded_message("invalid_argument", str(exc), status=status.HTTP_400_BAD_REQUEST)
         except ControlError as exc:
             return control_error_response(exc)
 
@@ -86,7 +87,7 @@ class RumMonitorViewSet(viewsets.ViewSet):
             )
             return Response(saved)
         except ValidationError as exc:
-            return Response({"code": "invalid_argument", "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_coded_message("invalid_argument", str(exc), status=status.HTTP_400_BAD_REQUEST)
         except ControlError as exc:
             return control_error_response(exc)
 
@@ -183,7 +184,7 @@ class RumNotificationChannelView(APIView):
         try:
             channels = _directory().list_channels(request, organization_ids)
         except RuntimeError as exc:
-            return Response({"code": "notification_channels_unavailable", "message": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+            return drf_coded_message("notification_channels_unavailable", str(exc), status=status.HTTP_503_SERVICE_UNAVAILABLE)
         return Response(channels)
 
 
@@ -201,7 +202,7 @@ class RumNotificationRecipientView(APIView):
         try:
             recipients = _directory().search_recipients(request, organization_ids, search=search, limit=limit)
         except RuntimeError as exc:
-            return Response({"code": "notification_recipients_unavailable", "message": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+            return drf_coded_message("notification_recipients_unavailable", str(exc), status=status.HTTP_503_SERVICE_UNAVAILABLE)
         return Response(recipients)
 
 

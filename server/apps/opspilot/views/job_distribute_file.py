@@ -1,9 +1,9 @@
 """分发文件暂存。确认分发前不写入作业平台。"""
 
-from django.http import JsonResponse
 
 from apps.core.utils.exempt import api_exempt
 from apps.core.utils.team_utils import get_current_team
+from apps.core.utils.web_utils import json_failure, json_success
 from apps.opspilot.services.chat_attachment_service import ChatAttachmentError
 from apps.opspilot.services.job_tool_service import (
     JobToolError,
@@ -56,28 +56,28 @@ def _distribute_actor(request):
 @api_exempt
 def list_job_distribute_files(request):
     if request.method != "GET":
-        return JsonResponse({"result": False, "message": "方法不允许"}, status=405)
+        return json_failure("方法不允许", status=405)
     session_key = str(request.GET.get("session_id") or "").strip()
     if not session_key:
-        return JsonResponse({"result": False, "message": "当前会话缺失，不能查看暂存文件"}, status=400)
+        return json_failure("当前会话缺失，不能查看暂存文件", status=400)
     try:
         owner_key, team_id = _distribute_actor(request)
     except ChatAttachmentError as exc:
-        return JsonResponse({"result": False, "message": exc.message}, status=exc.status)
+        return json_failure(exc.message, status=exc.status)
     except SkillChannelChatError as exc:
-        return JsonResponse({"result": False, "message": exc.message}, status=exc.status)
+        return json_failure(exc.message, status=exc.status)
     files = list_staged_distribute_files(owner_key=owner_key, team_id=team_id, session_key=session_key)
-    return JsonResponse({"result": True, "data": files})
+    return json_success(files)
 
 
 @api_exempt
 def upload_job_distribute_file(request):
     if request.method != "POST":
-        return JsonResponse({"result": False, "message": "方法不允许"}, status=405)
+        return json_failure("方法不允许", status=405)
     upload = request.FILES.get("file")
     session_key = str(request.POST.get("session_id") or "").strip()
     if upload is None:
-        return JsonResponse({"result": False, "message": "file 必填"}, status=400)
+        return json_failure("file 必填", status=400)
     try:
         owner_key, team_id = _distribute_actor(request)
         data = _read_upload(upload)
@@ -89,14 +89,9 @@ def upload_job_distribute_file(request):
             data=data,
         )
     except JobToolError as exc:
-        return JsonResponse({"result": False, "message": exc.message}, status=400)
+        return json_failure(exc.message, status=400)
     except ChatAttachmentError as exc:
-        return JsonResponse({"result": False, "message": exc.message}, status=exc.status)
+        return json_failure(exc.message, status=exc.status)
     except SkillChannelChatError as exc:
-        return JsonResponse({"result": False, "message": exc.message}, status=exc.status)
-    return JsonResponse(
-        {
-            "result": True,
-            "data": {"id": staged.id, "name": staged.original_name, "size": staged.size},
-        }
-    )
+        return json_failure(exc.message, status=exc.status)
+    return json_success({"id": staged.id, "name": staged.original_name, "size": staged.size})

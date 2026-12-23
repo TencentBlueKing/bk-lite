@@ -6,6 +6,7 @@ from rest_framework.decorators import action
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import opspilot_logger as logger
 from apps.core.utils.viewset_utils import AuthViewSet
+from apps.core.utils.web_utils import json_failure, json_success
 from apps.opspilot import tasks as _opspilot_tasks
 from apps.opspilot.models import BuildRecord, KnowledgePage, Material, MaterialVersion, PageEvidence
 from apps.opspilot.serializers.wiki_serializers import BuildRecordSerializer, MaterialSerializer
@@ -154,12 +155,12 @@ class WikiMaterialViewSet(WikiTeamScopeMixin, AuthViewSet):
         page_items = list(queryset[(page - 1) * page_size : (page - 1) * page_size + page_size])
         # 最新构建时间字段由 MaterialSerializer.__init__ 一次预取,避免列表 N+1
         serializer = self.get_serializer(page_items, many=True)
-        return JsonResponse({"result": True, "data": {"count": total, "items": serializer.data}})
+        return json_success({"count": total, "items": serializer.data})
 
     @HasPermission("wiki_list-View")
     def retrieve(self, request, *args, **kwargs):
         instance = self.get_object()
-        return JsonResponse({"result": True, "data": self.get_serializer(instance).data})
+        return json_success(self.get_serializer(instance).data)
 
     @staticmethod
     def _enqueue_ingest(material, llm_model_id):
@@ -230,7 +231,7 @@ class WikiMaterialViewSet(WikiTeamScopeMixin, AuthViewSet):
             material.save(update_fields=list(dict.fromkeys(update_fields)))
 
         log_operation(request, "update", "opspilot", f"编辑资料: {material.name}")
-        return JsonResponse({"result": True, "data": self.get_serializer(material).data})
+        return json_success(self.get_serializer(material).data)
 
     @HasPermission("wiki_list-Edit")
     def partial_update(self, request, *args, **kwargs):
@@ -240,7 +241,7 @@ class WikiMaterialViewSet(WikiTeamScopeMixin, AuthViewSet):
     def create(self, request, *args, **kwargs):
         knowledge_base = self.accessible_knowledge_base_or_none(request.data.get("knowledge_base"))
         if knowledge_base is None:
-            return JsonResponse({"result": False, "message": "知识库不存在"}, status=400)
+            return json_failure("知识库不存在", status=400)
 
         data = request.data
         try:
@@ -251,7 +252,7 @@ class WikiMaterialViewSet(WikiTeamScopeMixin, AuthViewSet):
                 classification_root_id=data.get("classification_root") or data.get("classification_root_id"),
             )
         except MaterialSourceError as error:
-            return JsonResponse({"result": False, "message": str(error)}, status=400)
+            return json_failure(str(error), status=400)
         serializer = self.get_serializer(data=data)
         serializer.is_valid(raise_exception=True)
         try:
@@ -269,11 +270,11 @@ class WikiMaterialViewSet(WikiTeamScopeMixin, AuthViewSet):
                 knowledge_base.id,
                 type(error).__name__,
             )
-            return JsonResponse({"result": False, "message": str(error)}, status=503)
+            return json_failure(str(error), status=503)
         # 新资料保持 pending；管理员点击「构建」后由统一任务依次解析并构建。
         serializer = self.get_serializer(material)
         log_operation(request, "create", "opspilot", f"新增资料: {material.name}")
-        return JsonResponse({"result": True, "data": serializer.data}, status=201)
+        return json_success(serializer.data, status=201)
 
     @HasPermission("wiki_list-Edit")
     def destroy(self, request, *args, **kwargs):
@@ -288,18 +289,15 @@ class WikiMaterialViewSet(WikiTeamScopeMixin, AuthViewSet):
             return self._batch_delete_error(request, exc.code, str(exc), 409)
         log_operation(request, "delete", "opspilot", f"删除资料: {name}")
         counts = build.counts or {}
-        return JsonResponse(
+        return json_success(
             {
-                "result": True,
-                "data": {
-                    "deleted": True,
-                    "material_id": material_id,
-                    "build_record_id": build.id,
-                    "status": build.status,
-                    "counts": counts,
-                    "maintenance": build.maintenance or {},
-                    "pending_review": counts.get("pending_review", 0),
-                },
+                "deleted": True,
+                "material_id": material_id,
+                "build_record_id": build.id,
+                "status": build.status,
+                "counts": counts,
+                "maintenance": build.maintenance or {},
+                "pending_review": counts.get("pending_review", 0),
             }
         )
 
@@ -308,14 +306,14 @@ class WikiMaterialViewSet(WikiTeamScopeMixin, AuthViewSet):
     def delete_impact(self, request, pk=None):
         """删除资料前的只读影响预览:受影响页面、会失去来源页面、共享来源保护页面。"""
         material = self.get_object()
-        return JsonResponse({"result": True, "data": preview_material_deletion(material)})
+        return json_success(preview_material_deletion(material))
 
     @HasPermission("wiki_list-View")
     @action(methods=["GET"], detail=True)
     def update_impact(self, request, pk=None):
         """资料更新前的只读影响预览:受影响页面预计统一进入人工审核。"""
         material = self.get_object()
-        return JsonResponse({"result": True, "data": preview_material_update(material)})
+        return json_success(preview_material_update(material))
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=True)
@@ -323,7 +321,7 @@ class WikiMaterialViewSet(WikiTeamScopeMixin, AuthViewSet):
         """手动触发资料解析(异步:抽取文本 + AI 摘要)。资料置「解析中」,前端轮询出结果。"""
         material = self.get_object()
         self._enqueue_ingest(material, material.knowledge_base.llm_model_id)
-        return JsonResponse({"result": True, "data": self.get_serializer(material).data})
+        return json_success(self.get_serializer(material).data)
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=True)
@@ -345,13 +343,10 @@ class WikiMaterialViewSet(WikiTeamScopeMixin, AuthViewSet):
             if error_response is not None:
                 return error_response
             material.refresh_from_db()
-            return JsonResponse(
+            return json_success(
                 {
-                    "result": True,
-                    "data": {
-                        **self.get_serializer(material).data,
-                        "queue": result,
-                    },
+                    **self.get_serializer(material).data,
+                    "queue": result,
                 }
             )
 
@@ -371,7 +366,7 @@ class WikiMaterialViewSet(WikiTeamScopeMixin, AuthViewSet):
             source_status=source_status,
         )
         record = BuildRecord.objects.get(pk=build_id)
-        return JsonResponse({"result": True, "data": BuildRecordSerializer(record).data})
+        return json_success(BuildRecordSerializer(record).data)
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=False, url_path="batch_build")
@@ -383,9 +378,9 @@ class WikiMaterialViewSet(WikiTeamScopeMixin, AuthViewSet):
             kb_id = 0
         material_ids = request.data.get("material_ids") or []
         if not kb_id:
-            return JsonResponse({"result": False, "message": "knowledge_base 必填"}, status=400)
+            return json_failure("knowledge_base 必填", status=400)
         if self.accessible_knowledge_base_or_none(kb_id) is None:
-            return JsonResponse({"result": False, "message": "知识库不存在或无权限"}, status=404)
+            return json_failure("知识库不存在或无权限", status=404)
         result, error_response = queue_materials(
             request,
             self.loader,
@@ -396,7 +391,7 @@ class WikiMaterialViewSet(WikiTeamScopeMixin, AuthViewSet):
         )
         if error_response is not None:
             return error_response
-        return JsonResponse({"result": True, "data": result})
+        return json_success(result)
 
     def _parse_material_batch(self, request):
         try:
@@ -433,7 +428,7 @@ class WikiMaterialViewSet(WikiTeamScopeMixin, AuthViewSet):
             )
         knowledge_base = self.accessible_knowledge_base_or_none(kb_id)
         if knowledge_base is None:
-            return None, None, JsonResponse({"result": False, "message": "知识库不存在或无权限"}, status=404)
+            return None, None, json_failure("知识库不存在或无权限", status=404)
         return knowledge_base, material_ids, None
 
     def _batch_delete_error(self, request, code, message, status):
@@ -466,7 +461,7 @@ class WikiMaterialViewSet(WikiTeamScopeMixin, AuthViewSet):
         materials, error = self._materials_for_batch_delete(request, knowledge_base, material_ids)
         if error:
             return error
-        return JsonResponse({"result": True, "data": preview_materials_deletion(materials)})
+        return json_success(preview_materials_deletion(materials))
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=False, url_path="batch_delete")
@@ -480,7 +475,7 @@ class WikiMaterialViewSet(WikiTeamScopeMixin, AuthViewSet):
             return error
         result = delete_materials(materials, operator=getattr(request.user, "username", "") or "")
         log_operation(request, "delete", "opspilot", f"批量删除资料({result['deleted_count']}项)")
-        return JsonResponse({"result": True, "data": result})
+        return json_success(result)
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=True)
@@ -492,7 +487,7 @@ class WikiMaterialViewSet(WikiTeamScopeMixin, AuthViewSet):
             llm_model_id=material.knowledge_base.llm_model_id,
             operator=getattr(request.user, "username", ""),
         )
-        return JsonResponse({"result": True, "data": BuildRecordSerializer(record).data})
+        return json_success(BuildRecordSerializer(record).data)
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=True)
@@ -501,10 +496,7 @@ class WikiMaterialViewSet(WikiTeamScopeMixin, AuthViewSet):
         material = self.get_object()
         kb = material.knowledge_base
         if not kb.embed_provider_id:
-            return JsonResponse(
-                {"result": False, "message": user_message(request, "error.no_embedding_model", "知识库未配置向量模型,无法重建索引", self.loader)},
-                status=400,
-            )
+            return json_failure(user_message(request, "error.no_embedding_model", "知识库未配置向量模型,无法重建索引", self.loader), status=400)
 
         evidences = (
             PageEvidence.objects.filter(material=material, page__status="active").select_related("page", "page__current_version").order_by("page_id")
@@ -527,7 +519,7 @@ class WikiMaterialViewSet(WikiTeamScopeMixin, AuthViewSet):
             chunk_index_fn=reindex_page_chunks,
         )
         log_operation(request, "execute", "opspilot", f"重建资料关联索引: {material.name}")
-        return JsonResponse({"result": True, "data": BuildRecordSerializer(record).data})
+        return json_success(BuildRecordSerializer(record).data)
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=False, url_path="batch_create")
@@ -546,21 +538,18 @@ class WikiMaterialViewSet(WikiTeamScopeMixin, AuthViewSet):
         """
         kb_id = request.data.get("knowledge_base")
         if not kb_id:
-            return JsonResponse({"result": False, "message": "knowledge_base 必填"}, status=400)
+            return json_failure("knowledge_base 必填", status=400)
         kb = self.accessible_knowledge_base_or_none(kb_id)
         if kb is None:
-            return JsonResponse({"result": False, "message": "知识库不存在"}, status=400)
+            return json_failure("知识库不存在", status=400)
 
         ocr_enhance = str(request.data.get("ocr_enhance", "")).lower() in ("1", "true", "yes")
         files = request.FILES.getlist("files")
         if not files:
-            return JsonResponse({"result": False, "message": "files 必填,至少上传一个文件"}, status=400)
+            return json_failure("files 必填,至少上传一个文件", status=400)
         source_relative_paths = request.data.getlist("source_relative_paths")
         if source_relative_paths and len(source_relative_paths) != len(files):
-            return JsonResponse(
-                {"result": False, "message": "source_relative_paths 必须与 files 一一对应"},
-                status=400,
-            )
+            return json_failure("source_relative_paths 必须与 files 一一对应", status=400)
         classification_root_id = request.data.get("classification_root_id") or request.data.get("classification_root")
 
         items = []
@@ -625,10 +614,7 @@ class WikiMaterialViewSet(WikiTeamScopeMixin, AuthViewSet):
                 },
                 status=503,
             )
-        return JsonResponse(
-            {"result": True, "data": {"items": items, "errors": errors}},
-            status=201 if items and not errors else 200,
-        )
+        return json_success({"items": items, "errors": errors}, status=201 if items and not errors else 200)
 
     @HasPermission("wiki_list-View")
     @action(methods=["GET"], detail=True)
@@ -664,18 +650,15 @@ class WikiMaterialViewSet(WikiTeamScopeMixin, AuthViewSet):
                 len(bare_left),
                 bare_left[0][2],
             )
-        return JsonResponse(
+        return json_success(
             {
-                "result": True,
-                "data": {
-                    "material": self.get_serializer(material).data,
-                    "original": original,
-                    "parsed_markdown": parsed_markdown,
-                    "file_url": file_url,
-                    "ai_summary": ai_summary,
-                    "versions": versions,
-                    "contributed_pages": pages,
-                },
+                "material": self.get_serializer(material).data,
+                "original": original,
+                "parsed_markdown": parsed_markdown,
+                "file_url": file_url,
+                "ai_summary": ai_summary,
+                "versions": versions,
+                "contributed_pages": pages,
             }
         )
 
@@ -690,17 +673,11 @@ class WikiMaterialViewSet(WikiTeamScopeMixin, AuthViewSet):
         material = self.get_object()
         file_field = material.file
         if not file_field or not file_field.name:
-            return JsonResponse(
-                {"result": False, "message": user_message(request, "error.material_no_source_file", "该资料没有可下载的原始文件", self.loader)},
-                status=404,
-            )
+            return json_failure(user_message(request, "error.material_no_source_file", "该资料没有可下载的原始文件", self.loader), status=404)
         try:
             fileobj = file_field.storage.open(file_field.name, "rb")
         except FileNotFoundError:
-            return JsonResponse(
-                {"result": False, "message": user_message(request, "error.material_source_file_missing", "原始文件不存在", self.loader)},
-                status=404,
-            )
+            return json_failure(user_message(request, "error.material_source_file_missing", "原始文件不存在", self.loader), status=404)
         except Exception as exc:
             logger.warning(
                 "wiki material download open failed material=%s error_type=%s failed_stage=%s",
@@ -708,10 +685,7 @@ class WikiMaterialViewSet(WikiTeamScopeMixin, AuthViewSet):
                 type(exc).__name__,
                 "storage_open",
             )
-            return JsonResponse(
-                {"result": False, "message": user_message(request, "error.object_storage_unavailable", "对象存储不可用，请稍后重试", self.loader)},
-                status=503,
-            )
+            return json_failure(user_message(request, "error.object_storage_unavailable", "对象存储不可用，请稍后重试", self.loader), status=503)
 
         filename = file_field.name.rsplit("/", 1)[-1] or "download"
         content_type = _material_download_content_type(filename)
@@ -726,10 +700,10 @@ class WikiMaterialViewSet(WikiTeamScopeMixin, AuthViewSet):
         material = self.get_object()
         locators = request.data.get("locators") if isinstance(request.data, dict) else None
         if not isinstance(locators, list):
-            return JsonResponse({"result": False, "message": "locators 必须为列表"}, status=400)
+            return json_failure("locators 必须为列表", status=400)
         urls = sign_media_locators(
             locators,
             knowledge_base_id=material.knowledge_base_id,
             material_id=material.id,
         )
-        return JsonResponse({"result": True, "data": {"urls": urls}})
+        return json_success({"urls": urls})

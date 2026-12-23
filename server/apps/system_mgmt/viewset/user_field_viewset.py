@@ -4,6 +4,7 @@ from rest_framework.decorators import action
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.operation_log import success_logger_for
 from apps.core.utils.loader import LanguageLoader
+from apps.core.utils.web_utils import json_failure, json_success
 from apps.system_mgmt.models.user_field import UserFieldDefinition
 from apps.system_mgmt.services.user_field_catalog import (
     UserFieldError,
@@ -38,7 +39,7 @@ def _loader(request):
 def _error(request, error):
     loader = _loader(request)
     key = _ERROR_KEYS.get(error.message, "error.invalid_profile")
-    return JsonResponse({"result": False, "message": loader.get(key, error.message)}, status=400)
+    return json_failure(loader.get(key, error.message), status=400)
 
 
 USER_FIELD_LIST_LIMIT = 200
@@ -52,7 +53,7 @@ class UserFieldViewSet(ViewSetUtils):
         if request.GET.get("enabled_only") == "1":
             queryset = queryset.filter(is_enabled=True)
         rows = [serialize_definition(item) for item in queryset[:USER_FIELD_LIST_LIMIT]]
-        return JsonResponse({"result": True, "data": rows})
+        return json_success(rows)
 
     @action(detail=False, methods=["POST"])
     @HasPermission("user_fields-Add")
@@ -73,14 +74,14 @@ class UserFieldViewSet(ViewSetUtils):
             target_id=definition.id,
             target_name=definition.name,
         )
-        return JsonResponse({"result": True, "data": serialize_definition(definition)})
+        return json_success(serialize_definition(definition))
 
     @action(detail=False, methods=["POST"])
     @HasPermission("user_fields-Edit")
     def update_field(self, request):
         definition = UserFieldDefinition.objects.filter(id=request.data.get("id")).first()
         if definition is None:
-            return JsonResponse({"result": False, "message": _loader(request).get("error.field_not_found", "field not found")}, status=404)
+            return json_failure(_loader(request).get("error.field_not_found", "field not found"), status=404)
         try:
             definition = update_definition(
                 definition,
@@ -98,14 +99,14 @@ class UserFieldViewSet(ViewSetUtils):
             target_id=definition.id,
             target_name=definition.name,
         )
-        return JsonResponse({"result": True, "data": serialize_definition(definition)})
+        return json_success(serialize_definition(definition))
 
     @action(detail=False, methods=["POST"])
     @HasPermission("user_fields-Edit")
     def disable_field(self, request):
         definition = UserFieldDefinition.objects.filter(id=request.data.get("id")).first()
         if definition is None:
-            return JsonResponse({"result": False, "message": _loader(request).get("error.field_not_found", "field not found")}, status=404)
+            return json_failure(_loader(request).get("error.field_not_found", "field not found"), status=404)
         try:
             definition = disable_definition(definition)
         except UserFieldError as error:
@@ -117,14 +118,14 @@ class UserFieldViewSet(ViewSetUtils):
             target_id=definition.id,
             target_name=definition.name,
         )
-        return JsonResponse({"result": True, "data": serialize_definition(definition)})
+        return json_success(serialize_definition(definition))
 
     @action(detail=False, methods=["POST"])
     @HasPermission("user_fields-Edit")
     def enable_field(self, request):
         definition = UserFieldDefinition.objects.filter(id=request.data.get("id")).first()
         if definition is None:
-            return JsonResponse({"result": False, "message": _loader(request).get("error.field_not_found", "field not found")}, status=404)
+            return json_failure(_loader(request).get("error.field_not_found", "field not found"), status=404)
         definition = enable_definition(definition)
         _record_user_field_change(
             request,
@@ -133,14 +134,14 @@ class UserFieldViewSet(ViewSetUtils):
             target_id=definition.id,
             target_name=definition.name,
         )
-        return JsonResponse({"result": True, "data": serialize_definition(definition)})
+        return json_success(serialize_definition(definition))
 
     @action(detail=False, methods=["POST"])
     @HasPermission("user_fields-Delete")
     def delete_field(self, request):
         definition = UserFieldDefinition.objects.filter(id=request.data.get("id")).first()
         if definition is None:
-            return JsonResponse({"result": False, "message": _loader(request).get("error.field_not_found", "field not found")}, status=404)
+            return json_failure(_loader(request).get("error.field_not_found", "field not found"), status=404)
         label = f"{definition.name} ({definition.key})"
         try:
             delete_definition(definition)

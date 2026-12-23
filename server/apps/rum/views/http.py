@@ -3,6 +3,7 @@ from __future__ import annotations
 from rest_framework import status
 from rest_framework.response import Response
 
+from apps.core.utils.drf_response import drf_coded_message
 from apps.rum.services.control import ControlError
 
 
@@ -27,10 +28,7 @@ def control_error_response(exc: ControlError) -> Response:
         "internal_error": status.HTTP_502_BAD_GATEWAY,
     }
     http_status = mapping.get(exc.code, status.HTTP_502_BAD_GATEWAY)
-    return Response(
-        {"code": exc.code, "message": exc.message},
-        status=http_status,
-    )
+    return drf_coded_message(exc.code, exc.message, status=http_status)
 
 
 def with_revision(response: Response, revision: int) -> Response:

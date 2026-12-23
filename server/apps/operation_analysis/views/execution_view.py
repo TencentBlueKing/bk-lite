@@ -7,6 +7,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.utils.drf_response import drf_detail
 from apps.core.utils.open_base import login_exempt
 from apps.operation_analysis.models.subscription_models import DashboardReportExecution
 from apps.operation_analysis.serializers.execution_serializers import (
@@ -133,18 +134,12 @@ class DashboardReportExecutionViewSet(
     def render_token_exchange(self, request, *args, **kwargs):
         plaintext = request.data.get("token")
         if not isinstance(plaintext, str) or not plaintext:
-            return Response(
-                {"detail": oa_message("messages.render_token_invalid", "Render Token 无效或已失效")},
-                status=status.HTTP_403_FORBIDDEN,
-            )
+            return drf_detail(oa_message("messages.render_token_invalid", "Render Token 无效或已失效"), status=status.HTTP_403_FORBIDDEN)
         try:
             session_user = DashboardReportRenderTokenService.consume(
                 execution_id=int(kwargs["pk"]),
                 plaintext=plaintext,
             )
         except (DashboardReportRenderTokenError, ValueError):
-            return Response(
-                {"detail": oa_message("messages.render_token_invalid", "Render Token 无效或已失效")},
-                status=status.HTTP_403_FORBIDDEN,
-            )
+            return drf_detail(oa_message("messages.render_token_invalid", "Render Token 无效或已失效"), status=status.HTTP_403_FORBIDDEN)
         return Response({"session_user": session_user})

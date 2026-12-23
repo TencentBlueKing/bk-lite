@@ -41,6 +41,7 @@ from apps.alerts.utils.permission_scope import (
     get_query_group_ids,
 )
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.utils.drf_response import drf_detail
 from apps.system_mgmt.models.channel import Channel
 from apps.system_mgmt.models.im_notification_channel import IMNotificationChannel
 from config.drf.pagination import CustomPageNumberPagination
@@ -351,10 +352,7 @@ class NotificationTemplateViewSet(ModelViewSet):
             raise ValidationError({"receivers": alerts_message(request, "error.receivers_missing", receivers="、".join(missing_receivers))})
         result = notifier.notify()
         if isinstance(result, dict) and result.get("result") is False:
-            return Response(
-                {"detail": result.get("message") or alerts_message(request, "error.test_send_failed")},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_detail(result.get("message") or alerts_message(request, "error.test_send_failed"), status=status.HTTP_400_BAD_REQUEST)
         return Response({"result": result, "subject": subject, "body": body})
 
     @HasPermission("notification_templates-Edit")

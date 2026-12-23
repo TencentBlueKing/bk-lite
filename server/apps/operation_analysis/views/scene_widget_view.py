@@ -5,6 +5,7 @@ from rest_framework.response import Response
 from rest_framework.viewsets import ViewSet
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.utils.drf_response import drf_coded_detail
 from apps.operation_analysis.serializers.scene_widget_serializers import (
     Application3DAlarmDetailRequestSerializer,
     Application3DApplicationDetailRequestSerializer,
@@ -120,9 +121,8 @@ class SceneWidgetViewSet(ViewSet):
                 )
             )
         except RelatedTopologyError as exc:
-            return Response(
-                {"code": exc.code, "detail": exc.message},
-                status=self._APPLICATION3D_ERROR_STATUS.get(exc.code, status.HTTP_500_INTERNAL_SERVER_ERROR),
+            return drf_coded_detail(
+                exc.code, exc.message, status=self._APPLICATION3D_ERROR_STATUS.get(exc.code, status.HTTP_500_INTERNAL_SERVER_ERROR)
             )
 
     @action(detail=False, methods=["post"], url_path="application_topology")
@@ -139,16 +139,12 @@ class SceneWidgetViewSet(ViewSet):
                 )
             )
         except ApplicationTopologyError as exc:
-            return Response(
-                {"code": exc.code, "detail": exc.message},
-                status=self._APPLICATION3D_ERROR_STATUS.get(exc.code, status.HTTP_500_INTERNAL_SERVER_ERROR),
+            return drf_coded_detail(
+                exc.code, exc.message, status=self._APPLICATION3D_ERROR_STATUS.get(exc.code, status.HTTP_500_INTERNAL_SERVER_ERROR)
             )
 
     def _room3d_error_response(self, exc: Room3DError):
-        return Response(
-            {"code": exc.code, "detail": exc.message},
-            status=self._APPLICATION3D_ERROR_STATUS.get(exc.code, status.HTTP_500_INTERNAL_SERVER_ERROR),
-        )
+        return drf_coded_detail(exc.code, exc.message, status=self._APPLICATION3D_ERROR_STATUS.get(exc.code, status.HTTP_500_INTERNAL_SERVER_ERROR))
 
     @HasPermission("view-View")
     @action(detail=False, methods=["post"], url_path="room3d/rooms")

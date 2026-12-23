@@ -1,11 +1,11 @@
 from django.db import transaction
 from django.db.models import Q
-from django.http import JsonResponse
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.operation_log import success_logger_for
 from apps.core.utils.permission_cache import clear_users_permission_cache
 from apps.core.utils.viewset_utils import LanguageViewSet
+from apps.core.utils.web_utils import json_failure
 from apps.system_mgmt.models import App, Group, Role, User
 from apps.system_mgmt.serializers.app_serializer import AppSerializer
 from apps.system_mgmt.utils.group_utils import GroupUtils
@@ -34,7 +34,7 @@ class AppViewSet(LanguageViewSet):
         obj = self.get_object()
         if obj.is_build_in:
             message = self.loader.get("error.cannot_delete_builtin_app") if self.loader else "Cannot delete built-in application"
-            return JsonResponse({"result": False, "message": message})
+            return json_failure(message)
 
         app_name = obj.name
         role_ids = list(Role.objects.filter(app=app_name).values_list("id", flat=True))

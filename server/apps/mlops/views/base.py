@@ -6,6 +6,7 @@ from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import mlops_logger as logger
+from apps.core.utils.drf_response import drf_error
 from apps.core.utils.viewset_utils import AuthViewSet
 from apps.mlops.constants import MLflowRunStatus, TrainJobStatus
 from apps.mlops.utils import mlflow_service
@@ -44,10 +45,7 @@ def algorithm_crud_permissions(algorithm):
 def reject_builtin_mutation(request, instance):
     """内置记录不启停、不编辑、不删除，也不拿去查询 MLflow。"""
     if getattr(instance, "is_builtin", False):
-        return Response(
-            {"error": mlops_message(request, "error.builtin_record_operation_rejected")},
-            status=status.HTTP_400_BAD_REQUEST,
-        )
+        return drf_error(mlops_message(request, "error.builtin_record_operation_rejected"), status=status.HTTP_400_BAD_REQUEST)
     return None
 
 
@@ -165,8 +163,8 @@ class TeamModelViewSet(AuthViewSet):
                 f"serving_id={serving.id}, error={str(e)}",
                 exc_info=True,
             )
-            return Response(
-                {"error": mlops_message(self.request, "error.serving_runtime_cleanup_failed", detail=mlops_exception_message(self.request, e))},
+            return drf_error(
+                mlops_message(self.request, "error.serving_runtime_cleanup_failed", detail=mlops_exception_message(self.request, e)),
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
         except WebhookError as e:
@@ -181,8 +179,8 @@ class TeamModelViewSet(AuthViewSet):
                     f"serving_id={serving.id}, error={str(e)}",
                     exc_info=True,
                 )
-                return Response(
-                    {"error": mlops_message(self.request, "error.serving_runtime_cleanup_failed", detail=mlops_exception_message(self.request, e))},
+                return drf_error(
+                    mlops_message(self.request, "error.serving_runtime_cleanup_failed", detail=mlops_exception_message(self.request, e)),
                     status=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 )
 
@@ -256,7 +254,7 @@ class TeamModelViewSet(AuthViewSet):
                 message = "；".join(errors) if errors else mlops_message(request, "error.train_job_dataset_version_access_denied")
             else:
                 message = mlops_message(request, "error.train_job_dataset_version_access_denied")
-            return Response({"error": message}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_error(message, status=status.HTTP_400_BAD_REQUEST)
         return None
 
     @staticmethod

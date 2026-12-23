@@ -8,6 +8,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.test import APIRequestFactory, force_authenticate
 
+from apps.core.utils.drf_response import drf_detail
 from apps.core.utils.open_base import login_exempt
 from apps.core.utils.user_group import normalize_user_group_ids
 from apps.operation_analysis.common.get_nats_source_data import is_organization_param_spec
@@ -347,7 +348,7 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
             log_share_access(request, action="prepare", result="reject", reason="invalid_token")
             invalid_throttle = DashboardShareInvalidTokenThrottle()
             if not invalid_throttle.allow_request(request, self):
-                return Response({"detail": oa_message("messages.rate_limited", "请求过于频繁")}, status=status.HTTP_429_TOO_MANY_REQUESTS)
+                return drf_detail(oa_message("messages.rate_limited", "请求过于频繁"), status=status.HTTP_429_TOO_MANY_REQUESTS)
             return Response(invalid_share_response(), status=status.HTTP_404_NOT_FOUND)
         log_share_access(request, action="prepare", result="ok")
         response = Response({"state": state})
@@ -374,7 +375,7 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
             )
         except ShareRateLimited:
             log_share_access(request, action="exchange", result="reject", reason="rate_limited")
-            return Response({"detail": oa_message("messages.rate_limited", "请求过于频繁")}, status=status.HTTP_429_TOO_MANY_REQUESTS)
+            return drf_detail(oa_message("messages.rate_limited", "请求过于频繁"), status=status.HTTP_429_TOO_MANY_REQUESTS)
         except ShareLinkInvalid as exc:
             log_share_access(
                 request,
@@ -384,7 +385,7 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
             )
             invalid_throttle = DashboardShareInvalidTokenThrottle()
             if not invalid_throttle.allow_request(request, self):
-                return Response({"detail": oa_message("messages.rate_limited", "请求过于频繁")}, status=status.HTTP_429_TOO_MANY_REQUESTS)
+                return drf_detail(oa_message("messages.rate_limited", "请求过于频繁"), status=status.HTTP_429_TOO_MANY_REQUESTS)
             return Response(invalid_share_response(), status=status.HTTP_404_NOT_FOUND)
 
         log_share_access(
@@ -417,7 +418,7 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
         except ShareRateLimited:
             if audit_rate_limit:
                 log_share_access(request, action=action_name, result="reject", reason="rate_limited")
-            return None, Response({"detail": oa_message("messages.rate_limited", "请求过于频繁")}, status=status.HTTP_429_TOO_MANY_REQUESTS)
+            return None, drf_detail(oa_message("messages.rate_limited", "请求过于频繁"), status=status.HTTP_429_TOO_MANY_REQUESTS)
         except ShareLinkInvalid:
             log_share_access(request, action=action_name, result="reject", reason="invalid")
             return None, Response(invalid_share_response(), status=status.HTTP_404_NOT_FOUND)
@@ -450,7 +451,7 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
                 result="reject",
                 reason="resource_type_not_queryable",
             )
-            return Response({"detail": oa_message("messages.share_query_unsupported", "当前画布不支持数据源查询")}, status=status.HTTP_403_FORBIDDEN)
+            return drf_detail(oa_message("messages.share_query_unsupported", "当前画布不支持数据源查询"), status=status.HTTP_403_FORBIDDEN)
 
         if int(data_source_id) not in _canvas_data_source_ids(principal.resource):
             log_share_access(
@@ -461,7 +462,7 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
                 result="reject",
                 reason="datasource_not_declared",
             )
-            return Response({"detail": oa_message("messages.datasource_access_denied", "无权访问当前数据源")}, status=status.HTTP_403_FORBIDDEN)
+            return drf_detail(oa_message("messages.datasource_access_denied", "无权访问当前数据源"), status=status.HTTP_403_FORBIDDEN)
 
         try:
             safe_params = filter_share_query_params(
@@ -478,10 +479,7 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
                 result="reject",
                 reason="undeclared_params",
             )
-            return Response(
-                {"detail": str(exc) or oa_message("messages.undeclared_params_fallback", "存在未声明参数")},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_detail(str(exc) or oa_message("messages.undeclared_params_fallback", "存在未声明参数"), status=status.HTTP_400_BAD_REQUEST)
 
         factory = APIRequestFactory()
         delegated_request = factory.post("/", safe_params, format="json")
@@ -570,14 +568,11 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
                 result="reject",
                 reason="resource_type_not_queryable",
             )
-            return Response({"detail": oa_message("messages.share_query_unsupported", "当前画布不支持数据源查询")}, status=status.HTTP_403_FORBIDDEN)
+            return drf_detail(oa_message("messages.share_query_unsupported", "当前画布不支持数据源查询"), status=status.HTTP_403_FORBIDDEN)
 
         parsed = _parse_option_source_body(request.data)
         if parsed is None:
-            return Response(
-                {"detail": oa_message("messages.datasource_missing_or_deleted", "数据源不存在或已删除")},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_detail(oa_message("messages.datasource_missing_or_deleted", "数据源不存在或已删除"), status=status.HTTP_400_BAD_REQUEST)
         from apps.operation_analysis.services.option_source_identity import FORBIDDEN, RESOLVED, resolve_option_source
 
         result = resolve_option_source(
@@ -627,7 +622,7 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
                 result="reject",
                 reason=undeclared_reason,
             )
-            return Response({"detail": undeclared_detail}, status=status.HTTP_403_FORBIDDEN)
+            return drf_detail(undeclared_detail, status=status.HTTP_403_FORBIDDEN)
 
         if extra_reject is not None:
             rejected = extra_reject(request, principal)
@@ -673,10 +668,7 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
         data = request.data if isinstance(request.data, dict) else {}
         raw_ids = data.get("inst_uuids")
         if not isinstance(raw_ids, list):
-            return Response(
-                {"detail": oa_message("messages.share_nst_devices_undeclared", "请求的设备不在投屏大屏配置中")},
-                status=status.HTTP_403_FORBIDDEN,
-            )
+            return drf_detail(oa_message("messages.share_nst_devices_undeclared", "请求的设备不在投屏大屏配置中"), status=status.HTTP_403_FORBIDDEN)
         requested = {str(item).strip() for item in raw_ids if str(item).strip()}
         declarations = declared_network_status_topology_queries(getattr(principal.resource, "view_sets", None))
         matches = [item for item in declarations if requested and requested <= item["inst_uuids"]]
@@ -689,18 +681,12 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
                 result="reject",
                 reason="network_status_topology_device_not_declared",
             )
-            return Response(
-                {"detail": oa_message("messages.share_nst_devices_undeclared", "请求的设备不在投屏大屏配置中")},
-                status=status.HTTP_403_FORBIDDEN,
-            )
+            return drf_detail(oa_message("messages.share_nst_devices_undeclared", "请求的设备不在投屏大屏配置中"), status=status.HTTP_403_FORBIDDEN)
         raw_limit = data.get("node_limit", NETWORK_STATUS_TOPOLOGY_DEFAULT_NODES)
         try:
             node_limit = int(raw_limit)
         except (TypeError, ValueError):
-            return Response(
-                {"detail": oa_message("messages.nst_node_limit", "node_limit 无效")},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_detail(oa_message("messages.nst_node_limit", "node_limit 无效"), status=status.HTTP_400_BAD_REQUEST)
         matches = [item for item in matches if node_limit <= item["node_limit"]]
         if not matches:
             log_share_access(
@@ -711,10 +697,7 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
                 result="reject",
                 reason="network_status_topology_node_limit",
             )
-            return Response(
-                {"detail": oa_message("messages.share_nst_node_limit", "节点上限超过投屏大屏配置")},
-                status=status.HTTP_403_FORBIDDEN,
-            )
+            return drf_detail(oa_message("messages.share_nst_node_limit", "节点上限超过投屏大屏配置"), status=status.HTTP_403_FORBIDDEN)
         if data.get("depth") is not None:
             matches = [item for item in matches if item["one_hop"] and len(requested) == 1]
             if not matches:
@@ -726,10 +709,7 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
                     result="reject",
                     reason="network_status_topology_one_hop",
                 )
-                return Response(
-                    {"detail": oa_message("messages.share_nst_one_hop", "当前组件未允许一跳展开")},
-                    status=status.HTTP_403_FORBIDDEN,
-                )
+                return drf_detail(oa_message("messages.share_nst_one_hop", "当前组件未允许一跳展开"), status=status.HTTP_403_FORBIDDEN)
         return None
 
     def _application3d_operation(self, request, session_id, action_name: str):
@@ -757,10 +737,7 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
             result="reject",
             reason="related_topology_inst_not_declared",
         )
-        return Response(
-            {"detail": oa_message("messages.share_topology_instance_undeclared", "分享画布未声明该关联拓扑实例")},
-            status=status.HTTP_403_FORBIDDEN,
-        )
+        return drf_detail(oa_message("messages.share_topology_instance_undeclared", "分享画布未声明该关联拓扑实例"), status=status.HTTP_403_FORBIDDEN)
 
     @action(
         detail=False,
@@ -813,10 +790,7 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
             return error
 
         if principal.resource_type not in frozenset({"dashboard", "screen"}):
-            return Response(
-                {"detail": oa_message("messages.share_topology_widget_undeclared", "分享画布未声明关联拓扑组件")},
-                status=status.HTTP_403_FORBIDDEN,
-            )
+            return drf_detail(oa_message("messages.share_topology_widget_undeclared", "分享画布未声明关联拓扑组件"), status=status.HTTP_403_FORBIDDEN)
 
         view_sets = getattr(principal.resource, "view_sets", None)
         if not (_view_sets_has_scene_widget(view_sets, "relatedTopology") or _view_sets_has_scene_widget(view_sets, "applicationTopology")):
@@ -828,10 +802,7 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
                 result="reject",
                 reason="scene_permission_not_declared",
             )
-            return Response(
-                {"detail": oa_message("messages.share_topology_widget_undeclared", "分享画布未声明关联拓扑组件")},
-                status=status.HTTP_403_FORBIDDEN,
-            )
+            return drf_detail(oa_message("messages.share_topology_widget_undeclared", "分享画布未声明关联拓扑组件"), status=status.HTTP_403_FORBIDDEN)
 
         return self._forward_scene_widget(request, principal, "dashboard_scene_permissions")
 
@@ -909,10 +880,7 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
                 result="reject",
                 reason="resource_type_mismatch",
             )
-            return None, Response(
-                {"detail": oa_message("messages.share_not_network_topology", "当前分享会话不是网络拓扑")},
-                status=status.HTTP_403_FORBIDDEN,
-            )
+            return None, drf_detail(oa_message("messages.share_not_network_topology", "当前分享会话不是网络拓扑"), status=status.HTTP_403_FORBIDDEN)
         return principal, None
 
     @action(
@@ -969,7 +937,7 @@ class DashboardShareAccessViewSet(viewsets.ViewSet):
                 result="reject",
                 reason="not_in_view_sets",
             )
-            return Response({"detail": str(exc.detail)}, status=status.HTTP_403_FORBIDDEN)
+            return drf_detail(str(exc.detail), status=status.HTTP_403_FORBIDDEN)
         except WeOpsTopologyAdapterError as exc:
             log_share_access(
                 request,

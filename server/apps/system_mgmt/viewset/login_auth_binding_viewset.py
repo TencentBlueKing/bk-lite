@@ -1,10 +1,10 @@
-from django.http import JsonResponse
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.operation_log import success_logger_for
 from apps.core.utils.viewset_utils import MaintainerViewSet
+from apps.core.utils.web_utils import json_failure
 from apps.system_mgmt.models import LoginAuthBinding
 from apps.system_mgmt.serializers import LoginAuthBindingSerializer
 from apps.system_mgmt.services.login_auth_binding_service import build_login_auth_redirect
@@ -57,7 +57,7 @@ class LoginAuthBindingViewSet(MaintainerViewSet):
     def destroy(self, request, *args, **kwargs):
         obj = self.get_object()
         if self._is_builtin_binding(obj):
-            return JsonResponse({"result": False, "message": "Built-in login auth binding cannot be deleted"}, status=403)
+            return json_failure("Built-in login auth binding cannot be deleted", status=403)
         binding_name = obj.name
         response = super().destroy(request, *args, **kwargs)
         if response.status_code == 204:
@@ -71,6 +71,6 @@ class LoginAuthBindingViewSet(MaintainerViewSet):
         redirect_uri = request.data.get("redirect_uri", "")
         state = request.data.get("state", "")
         if not redirect_uri:
-            return JsonResponse({"result": False, "message": "redirect_uri is required"}, status=400)
+            return json_failure("redirect_uri is required", status=400)
         result = build_login_auth_redirect(binding, redirect_uri=redirect_uri, state=state)
         return Response({"result": result.success, "data": result.to_dict(), "message": result.summary}, status=200 if result.success else 400)

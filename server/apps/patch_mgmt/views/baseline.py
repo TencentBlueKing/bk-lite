@@ -10,6 +10,7 @@ from rest_framework.fields import DateTimeField
 from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.utils.drf_response import drf_coded_detail
 from apps.core.utils.viewset_utils import AuthViewSet
 from apps.patch_mgmt.constants import ComplianceStatus, GovernanceTaskStatus, GovernanceTaskType
 from apps.patch_mgmt.filters.baseline import PatchBaselineFilter
@@ -118,15 +119,13 @@ class PatchBaselineViewSet(GlobalSharedResourceMixin, AuthViewSet):
         with transaction.atomic():
             baseline = PatchBaseline.objects.select_for_update().get(pk=baseline.pk)
             if not self._same_baseline_version(baseline.updated_at, payload["expected_updated_at"]):
-                return Response(
-                    {
-                        "code": "stale_baseline",
-                        "detail": patch_message(
-                            request,
-                            "error.stale_baseline",
-                            "The baseline was updated by another request; reload and try again",
-                        ),
-                    },
+                return drf_coded_detail(
+                    "stale_baseline",
+                    patch_message(
+                        request,
+                        "error.stale_baseline",
+                        "The baseline was updated by another request; reload and try again",
+                    ),
                     status=status.HTTP_409_CONFLICT,
                 )
             subject = PatchBaselineListSerializer(
@@ -325,13 +324,9 @@ class PatchBaselineViewSet(GlobalSharedResourceMixin, AuthViewSet):
         baseline = self.get_object()
         requirements = list(baseline.requirements.order_by("id"))
         if not requirements:
-            return Response(
-                {
-                    "code": "no_requirements",
-                    "detail": patch_message(
-                        request, "error.baseline_no_requirements", "The baseline has no patch requirements and cannot be assessed"
-                    ),
-                },
+            return drf_coded_detail(
+                "no_requirements",
+                patch_message(request, "error.baseline_no_requirements", "The baseline has no patch requirements and cannot be assessed"),
                 status=status.HTTP_400_BAD_REQUEST,
             )
         bindings = list(
@@ -340,11 +335,9 @@ class PatchBaselineViewSet(GlobalSharedResourceMixin, AuthViewSet):
             .order_by("id")
         )
         if not bindings:
-            return Response(
-                {
-                    "code": "no_hosts",
-                    "detail": patch_message(request, "error.baseline_no_targets", "The baseline has no bound targets and cannot be assessed"),
-                },
+            return drf_coded_detail(
+                "no_hosts",
+                patch_message(request, "error.baseline_no_targets", "The baseline has no bound targets and cannot be assessed"),
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -422,10 +415,7 @@ class PatchBaselineViewSet(GlobalSharedResourceMixin, AuthViewSet):
                 status=status.HTTP_409_CONFLICT,
             )
         except (RuntimeError, ValueError) as exc:
-            return Response(
-                {"code": "dispatch_failed", "detail": str(exc)},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
-            )
+            return drf_coded_detail("dispatch_failed", str(exc), status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
         HostBaselineBinding.objects.filter(pk__in=[binding.id for binding in bindings]).update(
             compliance_status=ComplianceStatus.EVALUATING,

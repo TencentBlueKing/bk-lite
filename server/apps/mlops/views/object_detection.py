@@ -5,6 +5,7 @@ from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import mlops_logger as logger
+from apps.core.utils.drf_response import drf_error
 from apps.mlops.filters.object_detection import (
     ObjectDetectionDatasetFilter,
     ObjectDetectionDatasetReleaseFilter,
@@ -215,10 +216,7 @@ class ObjectDetectionServingViewSet(_StandardServingActions, BaseImageServingVie
 
         # 验证容器信息
         if not serving.container_info or not isinstance(serving.container_info, dict):
-            return Response(
-                {"error": mlops_message(request, "error.serving_not_started")},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_error(mlops_message(request, "error.serving_not_started"), status=status.HTTP_400_BAD_REQUEST)
 
         try:
             predict_url = build_predict_url(
@@ -226,10 +224,7 @@ class ObjectDetectionServingViewSet(_StandardServingActions, BaseImageServingVie
                 container_info=serving.container_info,
             )
         except ValueError as e:
-            return Response(
-                {"error": mlops_message(request, str(e))},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_error(mlops_message(request, str(e)), status=status.HTTP_400_BAD_REQUEST)
         images = request.data.get("images")
         config = request.data.get("config")
         invalid = validate_batch(request, "images", images)
@@ -245,14 +240,12 @@ class ObjectDetectionServingViewSet(_StandardServingActions, BaseImageServingVie
             response = requests.post(predict_url, json=payload, timeout=60)
             mapped_status = map_predict_upstream_status(response.status_code)
             if mapped_status != status.HTTP_500_INTERNAL_SERVER_ERROR:
-                return Response(
-                    {
-                        "error": mlops_message(
-                            request,
-                            "error.serving_inference_service_error",
-                            detail=response.text,
-                        )
-                    },
+                return drf_error(
+                    mlops_message(
+                        request,
+                        "error.serving_inference_service_error",
+                        detail=response.text,
+                    ),
                     status=mapped_status,
                 )
             response.raise_for_status()
@@ -263,28 +256,20 @@ class ObjectDetectionServingViewSet(_StandardServingActions, BaseImageServingVie
 
         except requests.exceptions.Timeout:
             logger.error(f"推理请求超时: {predict_url}")
-            return Response(
-                {"error": mlops_message(request, "error.serving_inference_timeout")},
-                status=status.HTTP_504_GATEWAY_TIMEOUT,
-            )
+            return drf_error(mlops_message(request, "error.serving_inference_timeout"), status=status.HTTP_504_GATEWAY_TIMEOUT)
         except requests.exceptions.ConnectionError as e:
             logger.error(f"无法连接推理服务: {predict_url}, 错误: {e}")
-            return Response(
-                {"error": mlops_message(request, "error.serving_inference_connection_failed", detail=str(e))},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            return drf_error(
+                mlops_message(request, "error.serving_inference_connection_failed", detail=str(e)), status=status.HTTP_503_SERVICE_UNAVAILABLE
             )
         except requests.exceptions.HTTPError as e:
             logger.error(f"推理服务返回错误: {e}")
-            return Response(
-                {"error": mlops_message(request, "error.serving_inference_service_error", detail=str(e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            return drf_error(
+                mlops_message(request, "error.serving_inference_service_error", detail=str(e)), status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         except Exception as e:
             logger.error(f"目标检测推理失败: {str(e)}", exc_info=True)
-            return Response(
-                {"error": mlops_message(request, "error.serving_inference_failed", detail=str(e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+            return drf_error(mlops_message(request, "error.serving_inference_failed", detail=str(e)), status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 class ObjectDetectionAlgorithmConfigViewSet(_AlgorithmConfigActions, _CrudPermissions, BaseAlgorithmConfigViewSet):

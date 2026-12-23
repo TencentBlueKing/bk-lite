@@ -26,6 +26,7 @@ from apps.core.utils.loader import LanguageLoader
 from apps.core.utils.module_scope import ModuleRoleGrantError, ModuleRoleIdentityTransitionError, sanitize_submitted_roles
 from apps.core.utils.permission_cache import clear_user_permission_cache, clear_users_permission_cache
 from apps.core.utils.platform_scope import has_unrestricted_org_scope
+from apps.core.utils.web_utils import json_failure, json_success
 from apps.rpc.cmdb import CMDB
 from apps.system_mgmt.models import Channel, ChannelChoices, Group, GroupDataRule, Role, SystemSettings, User, UserRule
 from apps.system_mgmt.serializers.user_serializer import UserSerializer
@@ -74,7 +75,7 @@ _PROFILE_ERROR_KEYS = {
 
 def _profile_error_response(loader, error):
     key = _PROFILE_ERROR_KEYS.get(error.message, "error.invalid_profile")
-    return JsonResponse({"result": False, "message": loader.get(key, error.message)}, status=400)
+    return json_failure(loader.get(key, error.message), status=400)
 
 
 def _generate_random_initial_password(locale="zh-Hans"):
@@ -145,7 +146,7 @@ def _get_synced_group_ids(groups):
 
 def _invalid_group_response(loader, group_ids):
     message = loader.get("error.invalid_group_ids", "Invalid group IDs: {ids}").format(ids=group_ids)
-    return JsonResponse({"result": False, "message": message})
+    return json_failure(message)
 
 
 def _resolve_synced_user_groups(target_user, submitted_groups, loader, privileged):
@@ -162,7 +163,7 @@ def _resolve_synced_user_groups(target_user, submitted_groups, loader, privilege
     if unknown_ids:
         return None, None, _invalid_group_response(loader, unknown_ids)
     if submitted_foreign:
-        return None, None, JsonResponse({"result": False, "message": loader.get("error.synced_group_membership_immutable")})
+        return None, None, json_failure(loader.get("error.synced_group_membership_immutable"))
 
     existing_local_set = set(existing_local)
     archived_submitted = set(Group.objects.filter(id__in=submitted_local, is_delete=True).values_list("id", flat=True)) if submitted_local else set()
@@ -186,7 +187,7 @@ def _resolve_synced_user_groups(target_user, submitted_groups, loader, privilege
     if not privileged or active_merged:
         validation_error = _validate_selected_groups(active_merged, loader)
         if validation_error:
-            return None, None, JsonResponse({"result": False, "message": validation_error})
+            return None, None, json_failure(validation_error)
 
     new_local_ids = [group_id for group_id in active_local if group_id not in existing_local_set]
     return merged, new_local_ids, None
@@ -327,7 +328,7 @@ class UserViewSet(ViewSetUtils):
         unauthorized_group_ids = get_unauthorized_group_ids(request.user, group_ids)
         if unauthorized_group_ids:
             message = loader.get("error.no_permission_access_group", "无权访问该组织")
-            return JsonResponse({"result": False, "message": message}, status=403)
+            return json_failure(message, status=403)
         return None
 
     def _resolve_user_groups(self, request, submitted, loader, privileged, target_user=None):
@@ -340,13 +341,13 @@ class UserViewSet(ViewSetUtils):
             if not privileged or submitted:
                 message = _validate_selected_groups(submitted, loader)
                 if message:
-                    return None, JsonResponse({"result": False, "message": message})
+                    return None, json_failure(message)
             scope_ids, _ = _normalize_group_ids(submitted)
             existing = target_user.group_list if target_user is not None else None
             groups = _merge_retained_archived_groups(scope_ids, existing) if target_user is not None else scope_ids
             message = _validate_local_user_group_changes(groups, existing, loader=loader)
             if message:
-                return None, JsonResponse({"result": False, "message": message})
+                return None, json_failure(message)
         return groups, self._validate_group_scope_for_request(request, scope_ids, loader)
 
     def _validate_target_user_permission(self, request, target_user):
@@ -369,7 +370,7 @@ class UserViewSet(ViewSetUtils):
         if not user_group_ids.intersection(target_group_ids):
             loader = self._get_loader(request)
             message = loader.get("error.no_permission_access_user", "无权访问该用户")
-            return False, JsonResponse({"result": False, "message": message}, status=403)
+            return False, json_failure(message, status=403)
         return True, None
 
     def _filter_users_by_accessible_groups(self, queryset, user):
@@ -393,27 +394,27 @@ class UserViewSet(ViewSetUtils):
 
     def list(self, request, *args, **kwargs):
         """禁用内置 list 接口 - 使用 search_user_list action"""
-        return JsonResponse({"result": False, "message": self._get_loader(request).get("error.api_not_enabled")}, status=405)
+        return json_failure(self._get_loader(request).get("error.api_not_enabled"), status=405)
 
     def retrieve(self, request, *args, **kwargs):
         """禁用内置 retrieve 接口 - 使用 get_user_detail action"""
-        return JsonResponse({"result": False, "message": self._get_loader(request).get("error.api_not_enabled")}, status=405)
+        return json_failure(self._get_loader(request).get("error.api_not_enabled"), status=405)
 
     def create(self, request, *args, **kwargs):
         """禁用内置 create 接口 - 使用 create_user action"""
-        return JsonResponse({"result": False, "message": self._get_loader(request).get("error.api_not_enabled")}, status=405)
+        return json_failure(self._get_loader(request).get("error.api_not_enabled"), status=405)
 
     def update(self, request, *args, **kwargs):
         """禁用内置 update 接口 - 使用 update_user action"""
-        return JsonResponse({"result": False, "message": self._get_loader(request).get("error.api_not_enabled")}, status=405)
+        return json_failure(self._get_loader(request).get("error.api_not_enabled"), status=405)
 
     def partial_update(self, request, *args, **kwargs):
         """禁用内置 partial_update 接口 - 使用 update_user action"""
-        return JsonResponse({"result": False, "message": self._get_loader(request).get("error.api_not_enabled")}, status=405)
+        return json_failure(self._get_loader(request).get("error.api_not_enabled"), status=405)
 
     def destroy(self, request, *args, **kwargs):
         """禁用内置 destroy 接口 - 使用 delete_user action"""
-        return JsonResponse({"result": False, "message": self._get_loader(request).get("error.api_not_enabled")}, status=405)
+        return json_failure(self._get_loader(request).get("error.api_not_enabled"), status=405)
 
     @staticmethod
     def _is_valid_phone(phone):
@@ -522,7 +523,7 @@ class UserViewSet(ViewSetUtils):
             user_data["roles"] = [role_map.get(role_id, "") for role_id in user_data.get("role_list", [])]
         data = self._mask_user_payload_list(data, request)
 
-        return JsonResponse({"result": True, "data": {"count": total, "users": data}})
+        return json_success({"count": total, "users": data})
 
     @action(detail=False, methods=["GET"])
     @HasPermission("user_group-View")
@@ -537,7 +538,7 @@ class UserViewSet(ViewSetUtils):
             role_ids = set(row.get("role_list") or [])
             row["is_superuser"] = bool(platform_admin_ids.intersection(role_ids))
             row["is_auditor"] = bool(platform_auditor_ids.intersection(role_ids)) and not row["is_superuser"]
-        return JsonResponse({"result": True, "data": self._mask_user_payload_list(data, request)})
+        return json_success(self._mask_user_payload_list(data, request))
 
     @action(detail=False, methods=["GET"])
     @HasPermission("user_group-View")
@@ -546,7 +547,7 @@ class UserViewSet(ViewSetUtils):
         # 按用户有权限的组筛选
         queryset = self._filter_users_by_accessible_groups(queryset, request.user)
         data = queryset.values("id", "user_id", "display_name", "username")
-        return JsonResponse({"result": True, "data": list(data)})
+        return json_success(list(data))
 
     @action(detail=False, methods=["POST"])
     @HasPermission("user_group-View")
@@ -580,7 +581,7 @@ class UserViewSet(ViewSetUtils):
 
         data = self._mask_user_payload(data, request)
 
-        return JsonResponse({"result": True, "data": data})
+        return json_success(data)
 
     # @action(detail=False, methods=["GET"])
     # def get_users_in_role(self, request, role_name: str):
@@ -602,7 +603,7 @@ class UserViewSet(ViewSetUtils):
         privileged = bool(is_superuser) or bool(is_auditor)
         requested_identity = platform_identity_kind(is_superuser=bool(is_superuser), is_auditor=bool(is_auditor))
         if not can_assign_platform_identities(request.user) and requested_identity != "normal":
-            return JsonResponse({"result": False, "message": loader.get("error.platform_identity_grant_forbidden")}, status=403)
+            return json_failure(loader.get("error.platform_identity_grant_forbidden"), status=403)
 
         groups, group_error = self._resolve_user_groups(request, kwargs.get("groups", []), loader, privileged)
         if group_error:
@@ -615,9 +616,9 @@ class UserViewSet(ViewSetUtils):
             invalid_role_ids = set(roles) - valid_role_ids
             if invalid_role_ids:
                 message = loader.get("error.invalid_role_ids", "Invalid role IDs: {ids}").format(ids=list(invalid_role_ids))
-                return JsonResponse({"result": False, "message": message})
+                return json_failure(message)
         if not self._is_valid_phone(kwargs.get("phone")):
-            return JsonResponse({"result": False, "message": loader.get("error.invalid_phone")})
+            return json_failure(loader.get("error.invalid_phone"))
         if is_superuser:
             roles = [Role.objects.get(name="admin", app="").id]
         elif is_auditor:
@@ -628,7 +629,7 @@ class UserViewSet(ViewSetUtils):
         try:
             roles = sanitize_submitted_roles(request.user, roles, existing_ids=[])
         except ModuleRoleGrantError:
-            return JsonResponse({"result": False, "message": loader.get("error.module_role_grant_forbidden")}, status=403)
+            return json_failure(loader.get("error.module_role_grant_forbidden"), status=403)
 
         initial_password_settings = dict(
             SystemSettings.objects.filter(
@@ -647,25 +648,25 @@ class UserViewSet(ViewSetUtils):
 
         initial_password_active = initial_password_mode in ("fixed", "random")
         if initial_password_mode == "fixed" and not initial_password_hash:
-            return JsonResponse({"result": False, "message": loader.get("error.initial_password_not_configured")}, status=400)
+            return json_failure(loader.get("error.initial_password_not_configured"), status=400)
         if initial_password_mode == "fixed" and not initial_password_encrypted:
-            return JsonResponse({"result": False, "message": loader.get("error.initial_password_not_configured")}, status=400)
+            return json_failure(loader.get("error.initial_password_not_configured"), status=400)
         if initial_password_active:
             try:
                 email_channel = Channel.objects.get(id=int(random_email_channel_id))
             except (Channel.DoesNotExist, ValueError, TypeError):
-                return JsonResponse({"result": False, "message": loader.get("error.initial_password_email_channel_unavailable")}, status=400)
+                return json_failure(loader.get("error.initial_password_email_channel_unavailable"), status=400)
             if email_channel.channel_type != ChannelChoices.EMAIL:
-                return JsonResponse({"result": False, "message": loader.get("error.initial_password_email_channel_invalid")}, status=400)
+                return json_failure(loader.get("error.initial_password_email_channel_invalid"), status=400)
             if not kwargs.get("email"):
-                return JsonResponse({"result": False, "message": loader.get("error.initial_password_email_required")}, status=400)
+                return json_failure(loader.get("error.initial_password_email_required"), status=400)
 
         # 准备本地用户初始密码:三种模式与用户同步处的 random/uniform/none 对齐。
         if initial_password_mode == "random":
             try:
                 raw_password = _generate_random_initial_password(locale)
             except ValueError as error:
-                return JsonResponse({"result": False, "message": str(error)}, status=400)
+                return json_failure(str(error), status=400)
             initial_password_value = make_password(raw_password)
             temporary_pwd = True
         elif initial_password_mode == "fixed":
@@ -683,7 +684,7 @@ class UserViewSet(ViewSetUtils):
             try:
                 email_password = decrypt_from_vault(initial_password_encrypted)
             except ValueError:
-                return JsonResponse({"result": False, "message": loader.get("error.initial_password_decrypt_failed")}, status=400)
+                return json_failure(loader.get("error.initial_password_decrypt_failed"), status=400)
 
         profile_user = User(username=kwargs["username"], domain="domain.com")
         try:
@@ -731,10 +732,10 @@ class UserViewSet(ViewSetUtils):
                     outcome="success",
                 )
         except InitialPasswordDeliveryError as error:
-            return JsonResponse({"result": False, "message": str(error)}, status=400)
+            return json_failure(str(error), status=400)
 
         if initial_password_active:
-            return JsonResponse({"result": True, "data": {"email_sent": True}})
+            return json_success({"email_sent": True})
         return JsonResponse({"result": True})
 
     @action(detail=False, methods=["POST"])
@@ -746,23 +747,20 @@ class UserViewSet(ViewSetUtils):
         rows = request.data.get("users")
         file_name = str(request.data.get("file_name") or "")
         if not isinstance(rows, list) or not rows:
-            return JsonResponse({"result": False, "message": loader.get("error.import_users_empty")}, status=400)
+            return json_failure(loader.get("error.import_users_empty"), status=400)
         if len(rows) > 500:
-            return JsonResponse({"result": False, "message": loader.get("error.import_users_limit")}, status=400)
+            return json_failure(loader.get("error.import_users_limit"), status=400)
 
         group_error = _validate_selected_groups([group_id], loader)
         if group_error:
-            return JsonResponse({"result": False, "message": group_error}, status=400)
+            return json_failure(group_error, status=400)
         groups, _ = _normalize_group_ids([group_id])
         scope_error = self._validate_group_scope_for_request(request, groups, loader)
         if scope_error:
             return scope_error
         group = GroupUtils.active_queryset().filter(id=groups[0]).first()
         if group is None:
-            return JsonResponse(
-                {"result": False, "message": loader.get("error.invalid_group_ids", "Invalid group IDs: {ids}").format(ids=groups)},
-                status=400,
-            )
+            return json_failure(loader.get("error.invalid_group_ids", "Invalid group IDs: {ids}").format(ids=groups), status=400)
 
         settings = dict(
             SystemSettings.objects.filter(key__in=["user_create_initial_password_enabled", "user_create_initial_password_hash"]).values_list(
@@ -772,7 +770,7 @@ class UserViewSet(ViewSetUtils):
         initial_password_enabled = settings.get("user_create_initial_password_enabled") == "1"
         initial_password_hash = settings.get("user_create_initial_password_hash", "")
         if initial_password_enabled and not initial_password_hash:
-            return JsonResponse({"result": False, "message": loader.get("error.initial_password_not_configured")}, status=400)
+            return json_failure(loader.get("error.initial_password_not_configured"), status=400)
 
         failures = []
         successful_usernames = set()
@@ -842,7 +840,7 @@ class UserViewSet(ViewSetUtils):
             outcome=import_outcome,
             failure_reason=import_failure_reason,
         )
-        return JsonResponse({"result": True, "data": result})
+        return json_success(result)
 
     @action(detail=False, methods=["POST"])
     @HasPermission("user_group-Edit User")
@@ -853,13 +851,13 @@ class UserViewSet(ViewSetUtils):
 
         # 校验密码是否为空
         if not password:
-            return JsonResponse({"result": False, "message": self._get_loader(request).get("error.password_required")}, status=400)
+            return json_failure(self._get_loader(request).get("error.password_required"), status=400)
 
         # 校验密码复杂度
         locale = getattr(request.user, "locale", "en") if hasattr(request, "user") else "en"
         is_valid, error_message = PasswordValidator.validate_password(password, locale=locale)
         if not is_valid:
-            return JsonResponse({"result": False, "message": error_message}, status=400)
+            return json_failure(error_message, status=400)
 
         user = User.objects.get(id=user_id)
 
@@ -911,12 +909,7 @@ class UserViewSet(ViewSetUtils):
                 outcome="failure",
                 failure_reason=message,
             )
-            return JsonResponse(
-                {
-                    "result": False,
-                    "message": message,
-                }
-            )
+            return json_failure(message)
 
         usernames = list(users.values_list("username", flat=True))
 
@@ -963,20 +956,14 @@ class UserViewSet(ViewSetUtils):
         action_name = request.data.get("action")
 
         if not isinstance(user_ids, list) or not user_ids:
-            return JsonResponse({"result": False, "message": self._get_loader(request).get("error.user_ids_list_required")}, status=400)
+            return json_failure(self._get_loader(request).get("error.user_ids_list_required"), status=400)
 
         if action_name not in {"enable", "disable", "unlock", "unbind_otp"}:
-            return JsonResponse({"result": False, "message": self._get_loader(request).get("error.invalid_user_status_action")}, status=400)
+            return json_failure(self._get_loader(request).get("error.invalid_user_status_action"), status=400)
 
         normalized_user_ids, invalid_user_ids = self._normalize_user_ids(user_ids)
         if invalid_user_ids:
-            return JsonResponse(
-                {
-                    "result": False,
-                    "message": self._get_loader(request).get("error.invalid_user_ids").format(ids=invalid_user_ids),
-                },
-                status=400,
-            )
+            return json_failure(self._get_loader(request).get("error.invalid_user_ids").format(ids=invalid_user_ids), status=400)
 
         now = timezone.now()
         users = User.objects.filter(id__in=normalized_user_ids)
@@ -1033,15 +1020,12 @@ class UserViewSet(ViewSetUtils):
                 outcome="success",
             )
 
-        return JsonResponse(
+        return json_success(
             {
-                "result": True,
-                "data": {
-                    "action": action_name,
-                    "total": len(normalized_user_ids),
-                    "success_ids": success_ids,
-                    "skipped": skipped,
-                },
+                "action": action_name,
+                "total": len(normalized_user_ids),
+                "success_ids": success_ids,
+                "skipped": skipped,
             }
         )
 
@@ -1069,7 +1053,7 @@ class UserViewSet(ViewSetUtils):
         requested_identity = platform_identity_kind(is_superuser=bool(is_superuser), is_auditor=bool(is_auditor))
         existing_identity = identity_kind_from_role_ids(target_user.role_list, admin_role_id, auditor_role_id)
         if not can_assign_platform_identities(request.user) and requested_identity != existing_identity:
-            return JsonResponse({"result": False, "message": loader.get("error.platform_identity_grant_forbidden")}, status=403)
+            return json_failure(loader.get("error.platform_identity_grant_forbidden"), status=403)
         groups, group_error = self._resolve_user_groups(request, params.get("groups", []), loader, privileged, target_user)
         if group_error:
             return group_error
@@ -1077,13 +1061,13 @@ class UserViewSet(ViewSetUtils):
         if "email" in params:
             email_value = params.get("email")
             if not isinstance(email_value, str) or not email_value.strip():
-                return JsonResponse({"result": False, "message": loader.get("error.email_required")}, status=400)
+                return json_failure(loader.get("error.email_required"), status=400)
             params["email"] = email_value.strip()
         if "phone" in params and isinstance(params.get("phone"), str):
             params["phone"] = params["phone"].strip()
         should_validate_phone = (not is_synced_user) or ("phone" in params)
         if should_validate_phone and not self._is_valid_phone(params.get("phone")):
-            return JsonResponse({"result": False, "message": loader.get("error.invalid_phone")}, status=400)
+            return json_failure(loader.get("error.invalid_phone"), status=400)
         try:
             profile_fields = form_profile_fields(params, target_user)
             custom_writes = form_custom_values(target_user, params.get("custom_fields") or {}) if "custom_fields" in params else {}
@@ -1104,9 +1088,9 @@ class UserViewSet(ViewSetUtils):
                 identity_transition=privileged,
             )
         except ModuleRoleIdentityTransitionError:
-            return JsonResponse({"result": False, "message": loader.get("error.module_role_identity_transition_forbidden")}, status=403)
+            return json_failure(loader.get("error.module_role_identity_transition_forbidden"), status=403)
         except ModuleRoleGrantError:
-            return JsonResponse({"result": False, "message": loader.get("error.module_role_grant_forbidden")}, status=403)
+            return json_failure(loader.get("error.module_role_grant_forbidden"), status=403)
         with transaction.atomic():
             # 删除旧的规则
             UserRule.objects.filter(

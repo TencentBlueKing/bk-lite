@@ -9,6 +9,7 @@ from apps.core.logger import safe_log_value
 from apps.core.utils.exempt import api_exempt
 from apps.core.utils.loader import LanguageLoader
 from apps.core.utils.team_utils import get_current_team
+from apps.core.utils.web_utils import json_failure, json_success
 from apps.opspilot.enum import SkillChannelChoices
 from apps.opspilot.memory.identity import resolve_system_user_uuid
 from apps.opspilot.models import SkillChannel, SkillConversationMessage, UserWebchatPreference
@@ -90,7 +91,7 @@ def list_platform_skill_channels(request):
     """
     _bind_channel_locale(request)
     if not getattr(request, "user", None) or not request.user.is_authenticated:
-        return JsonResponse({"result": False, "message": "未登录"}, status=401)
+        return json_failure("未登录", status=401)
     current_team = request.COOKIES.get("current_team") or get_current_team(request) or "0"
     group_list = getattr(request.user, "group_list", None) or []
     qs = platform_channels_for_team(current_team, group_list)
@@ -108,17 +109,17 @@ def save_platform_webchat_width(request):
     """保存当前用户的悬浮对话栏宽度。"""
     _bind_channel_locale(request)
     if request.method != "POST":
-        return JsonResponse({"result": False, "message": "method not allowed"}, status=405)
+        return json_failure("method not allowed", status=405)
     if not getattr(request, "user", None) or not request.user.is_authenticated:
-        return JsonResponse({"result": False, "message": "未登录"}, status=401)
+        return json_failure("未登录", status=401)
     user_id = resolve_system_user_uuid(request.user, assign_if_missing=True)
     if not user_id:
-        return JsonResponse({"result": False, "message": "用户标识缺失"}, status=400)
+        return json_failure("用户标识缺失", status=400)
     payload, error = parse_json_body(request)
     if error:
-        return JsonResponse({"result": False, "message": error}, status=400)
+        return json_failure(error, status=400)
     if "width" not in payload:
-        return JsonResponse({"result": False, "message": "width 必填"}, status=400)
+        return json_failure("width 必填", status=400)
     width = UserWebchatPreference.save_width_for_user_id(user_id, payload.get("width"))
     return JsonResponse({"result": True, "webchat_width": width})
 
@@ -127,11 +128,11 @@ def list_web_chat_skill_channels(request):
     """当前用户有权限的已启用 Web 对话渠道列表（供独立对话页消费）。"""
     _bind_channel_locale(request)
     if not getattr(request, "user", None) or not request.user.is_authenticated:
-        return JsonResponse({"result": False, "message": "未登录"}, status=401)
+        return json_failure("未登录", status=401)
     current_team = request.COOKIES.get("current_team") or get_current_team(request) or "0"
     group_list = getattr(request.user, "group_list", None) or []
     qs = web_chat_channels_for_team(current_team, group_list)
-    return JsonResponse({"result": True, "data": _serialize_saas_skill_channels(qs)})
+    return json_success(_serialize_saas_skill_channels(qs))
 
 
 def _serialize_published_web_skills(skills):
@@ -152,11 +153,11 @@ def list_published_web_skills(request):
     """当前组可用的已发布 Web 智能体列表（按 skill_id，使用组包含当前组）。"""
     _bind_channel_locale(request)
     if not getattr(request, "user", None) or not request.user.is_authenticated:
-        return JsonResponse({"result": False, "message": "未登录"}, status=401)
+        return json_failure("未登录", status=401)
     current_team = request.COOKIES.get("current_team") or get_current_team(request) or "0"
     group_list = getattr(request.user, "group_list", None) or []
     skills = published_web_skills_for_team(current_team, group_list)
-    return JsonResponse({"result": True, "data": _serialize_published_web_skills(skills)})
+    return json_success(_serialize_published_web_skills(skills))
 
 
 def execute_published_web_skill_chat(request, skill_id):
@@ -206,18 +207,18 @@ def execute_published_web_skill_chat(request, skill_id):
 def _require_login_and_web_channel(request):
     _bind_channel_locale(request)
     if not getattr(request, "user", None) or not request.user.is_authenticated:
-        return None, JsonResponse({"result": False, "message": "未登录"}, status=401)
+        return None, json_failure("未登录", status=401)
     channel_id = request.GET.get("channel_id")
     if not channel_id:
-        return None, JsonResponse({"result": False, "message": "channel_id 必填"}, status=400)
+        return None, json_failure("channel_id 必填", status=400)
     try:
         channel = get_enabled_channel(int(channel_id), PLATFORM_OR_WEB)
         current_team = request.COOKIES.get("current_team") or get_current_team(request) or "0"
         assert_org_access(channel, current_team, getattr(request.user, "group_list", None))
     except (TypeError, ValueError):
-        return None, JsonResponse({"result": False, "message": "channel_id 无效"}, status=400)
+        return None, json_failure("channel_id 无效", status=400)
     except SkillChannelChatError as e:
-        return None, JsonResponse({"result": False, "message": e.message}, status=e.status)
+        return None, json_failure(e.message, status=e.status)
     return channel, None
 
 
@@ -232,7 +233,7 @@ def list_skill_channel_conversations(request):
         external_user_id=saas_external_user_id(request.user),
         channel_id=channel.id,
     )
-    return JsonResponse({"result": True, "data": data})
+    return json_success(data)
 
 
 @require_POST
@@ -241,13 +242,13 @@ def set_platform_answer_feedback(request, message_id):
     if error:
         return error
     if channel.channel_type != SkillChannelChoices.PLATFORM:
-        return JsonResponse({"result": False, "message": "渠道类型不匹配"}, status=400)
+        return json_failure("渠道类型不匹配", status=400)
     body, error = parse_json_body(request)
     if error or not isinstance(body, dict) or not isinstance(body.get("session_id"), str) or not body["session_id"]:
-        return JsonResponse({"result": False, "message": "session_id 必填"}, status=400)
+        return json_failure("session_id 必填", status=400)
     feedback = body.get("feedback")
     if "feedback" not in body or (feedback is not None and feedback not in SkillConversationMessage.Feedback.values):
-        return JsonResponse({"result": False, "message": "评价无效"}, status=400)
+        return json_failure("评价无效", status=400)
     answers = SkillConversationMessage.objects.filter(
         pk=message_id,
         role=SkillConversationMessage.ROLE_ASSISTANT,
@@ -260,7 +261,7 @@ def set_platform_answer_feedback(request, message_id):
     if "feedback_detail" in body:
         detail = body["feedback_detail"]
         if feedback is None or not isinstance(detail, dict):
-            return JsonResponse({"result": False, "message": "请先评价回复"}, status=400)
+            return json_failure("请先评价回复", status=400)
         # 0095 版窗口只发送单个 reason。
         reasons = detail.get("reasons", [detail["reason"]] if detail.get("reason") else [])
         allowed = SkillConversationMessage.FEEDBACK_REASONS[feedback]
@@ -273,40 +274,37 @@ def set_platform_answer_feedback(request, message_id):
             or not isinstance(comment, str)
             or len(comment) > 500
         ):
-            return JsonResponse({"result": False, "message": "评价标签或说明无效"}, status=400)
+            return json_failure("评价标签或说明无效", status=400)
         comment = comment.strip()
         if not answers.filter(feedback=feedback).update(feedback_reasons=reasons, feedback_comment=comment):
-            return JsonResponse({"result": False, "message": "回复不存在或评价已更改"}, status=404)
+            return json_failure("回复不存在或评价已更改", status=404)
         result["feedback_detail"] = {"reasons": reasons, "reason": reasons[0] if reasons else "", "comment": comment}
     else:
         with transaction.atomic():
             answer = answers.select_for_update().only("feedback").first()
             if answer is None:
-                return JsonResponse({"result": False, "message": "回答不存在"}, status=404)
+                return json_failure("回答不存在", status=404)
             if answer.feedback != feedback:
                 answers.update(feedback=feedback, feedback_reasons=[], feedback_comment="")
-    return JsonResponse({"result": True, "data": result})
+    return json_success(result)
 
 
 def list_skill_channel_session_messages(request):
     """当前用户指定会话的消息列表。"""
     _bind_channel_locale(request)
     if not getattr(request, "user", None) or not request.user.is_authenticated:
-        return JsonResponse({"result": False, "message": "未登录"}, status=401)
+        return json_failure("未登录", status=401)
     session_id = request.GET.get("session_id") or ""
     if not session_id:
-        return JsonResponse({"result": False, "message": "session_id 必填"}, status=400)
+        return json_failure("session_id 必填", status=400)
     try:
         messages, conversation = get_skill_session_history(session_id=session_id, external_user_id=saas_external_user_id(request.user))
     except SkillChannelChatError as e:
-        return JsonResponse({"result": False, "message": e.message}, status=e.status)
-    return JsonResponse(
+        return json_failure(e.message, status=e.status)
+    return json_success(
         {
-            "result": True,
-            "data": {
-                "messages": messages,
-                "llm_context_usage": summarize_skill_session_usage(conversation),
-            },
+            "messages": messages,
+            "llm_context_usage": summarize_skill_session_usage(conversation),
         }
     )
 
@@ -315,7 +313,7 @@ def delete_skill_channel_session(request):
     """删除当前用户的一条智能体会话（级联消息）。"""
     _bind_channel_locale(request)
     if not getattr(request, "user", None) or not request.user.is_authenticated:
-        return JsonResponse({"result": False, "message": "未登录"}, status=401)
+        return json_failure("未登录", status=401)
     session_id = ""
     keep_memory = False
     try:
@@ -325,7 +323,7 @@ def delete_skill_channel_session(request):
     except Exception:
         session_id = request.POST.get("session_id") or ""
     if not session_id:
-        return JsonResponse({"result": False, "message": "session_id 必填"}, status=400)
+        return json_failure("session_id 必填", status=400)
     try:
         delete_skill_session(
             session_id=session_id,
@@ -333,7 +331,7 @@ def delete_skill_channel_session(request):
             keep_memory=keep_memory,
         )
     except SkillChannelChatError as e:
-        return JsonResponse({"result": False, "message": e.message}, status=e.status)
+        return json_failure(e.message, status=e.status)
     return JsonResponse({"result": True})
 
 
@@ -386,11 +384,11 @@ def execute_skill_embedded_chat(request, skill_id, channel_id=None, public_id=No
     _bind_channel_locale(request)
     kwargs, parse_error = parse_json_body(request)
     if parse_error:
-        return JsonResponse({"result": False, "message": parse_error}, status=400)
+        return json_failure(parse_error, status=400)
     try:
         choice_options = read_chat_choice_options(kwargs)
     except ValueError as e:
-        return JsonResponse({"result": False, "message": str(e)}, status=400)
+        return json_failure(str(e), status=400)
     message = (kwargs or {}).get("message", "") or (kwargs or {}).get("user_message", "")
     attachment_ids = (kwargs or {}).get("attachment_ids") or []
     if not message and not attachment_ids:
@@ -447,7 +445,7 @@ def execute_skill_channel_im(request, channel_id=None, channel_type=None, public
     if resolved_id is None:
         if request.method == "GET":
             return HttpResponse("fail", status=403)
-        return JsonResponse({"result": False, "message": "渠道不存在或已下线"}, status=403)
+        return json_failure("渠道不存在或已下线", status=403)
     channel_id = resolved_id
     if channel_type == SkillChannelChoices.ENTERPRISE_WECHAT_AIBOT:
         from apps.opspilot.services.skill_channel_aibot import SkillChannelAibotUtils
@@ -478,9 +476,9 @@ def execute_skill_channel_im(request, channel_id=None, channel_type=None, public
     if not channel or not channel.enabled:
         if request.method == "GET":
             return HttpResponse("fail", status=403)
-        return JsonResponse({"result": False, "message": "渠道不存在或已下线"}, status=403)
+        return json_failure("渠道不存在或已下线", status=403)
 
     if request.method == "GET":
         return HttpResponse("success")
 
-    return JsonResponse({"result": False, "message": f"不支持的渠道类型: {channel_type}"}, status=400)
+    return json_failure(f"不支持的渠道类型: {channel_type}", status=400)

@@ -7,6 +7,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.utils.drf_response import drf_detail
 from apps.core.utils.viewset_utils import AuthViewSet
 from apps.operation_analysis.common.audit_log import get_response_name, log_ops_analysis_success
 from apps.operation_analysis.common.visibility_update import partial_update_groups_with_auth
@@ -573,7 +574,7 @@ class ScreenModelViewSet(SubscribableCanvasViewSet):
                 duration_days=request.data.get("duration_days"),
             )
         except DisplayDurationInvalid:
-            return Response({"detail": "有效期只能是 1、7、30 或 90 天"}, status=400)
+            return drf_detail("有效期只能是 1、7、30 或 90 天", status=400)
         except DisplayGrantExists:
             return Response(
                 {"detail": "该大屏已有投屏授权", "reason": "exists", "data": {"reason": "exists"}},
@@ -581,7 +582,7 @@ class ScreenModelViewSet(SubscribableCanvasViewSet):
             )
         except SharePermissionDenied:
             log_share_access(request, action="display_create", dashboard=screen, visitor=request.user, result="reject", reason="permission_denied")
-            return Response({"detail": oa_message("messages.share_denied_screen", "无权分享该大屏")}, status=403)
+            return drf_detail(oa_message("messages.share_denied_screen", "无权分享该大屏"), status=403)
         log_share_access(request, action="display_create", dashboard=screen, visitor=request.user, result="ok")
         return Response(serialize_grant(grant))
 
@@ -594,7 +595,7 @@ class ScreenModelViewSet(SubscribableCanvasViewSet):
         try:
             grant = pause_grant(screen=screen)
         except ShareLinkInvalid:
-            return Response({"detail": "尚未配置投屏"}, status=404)
+            return drf_detail("尚未配置投屏", status=404)
         log_share_access(request, action="display_pause", dashboard=screen, visitor=request.user, result="ok")
         return Response(serialize_grant(grant))
 
@@ -613,7 +614,7 @@ class ScreenModelViewSet(SubscribableCanvasViewSet):
                     {"detail": "展示已过期，请重新生成", "reason": "expired", "data": {"reason": "expired"}},
                     status=409,
                 )
-            return Response({"detail": "尚未配置投屏"}, status=404)
+            return drf_detail("尚未配置投屏", status=404)
         log_share_access(request, action="display_resume", dashboard=screen, visitor=request.user, result="ok")
         return Response(serialize_grant(grant))
 
@@ -631,14 +632,14 @@ class ScreenModelViewSet(SubscribableCanvasViewSet):
                 duration_days=request.data.get("duration_days"),
             )
         except DisplayDurationInvalid:
-            return Response({"detail": "有效期只能是 1、7、30 或 90 天"}, status=400)
+            return drf_detail("有效期只能是 1、7、30 或 90 天", status=400)
         except SharePermissionDenied:
             log_share_access(
                 request, action="display_regenerate", dashboard=screen, visitor=request.user, result="reject", reason="permission_denied"
             )
-            return Response({"detail": oa_message("messages.share_denied_screen", "无权分享该大屏")}, status=403)
+            return drf_detail(oa_message("messages.share_denied_screen", "无权分享该大屏"), status=403)
         except ShareLinkInvalid:
-            return Response({"detail": "尚未配置投屏"}, status=404)
+            return drf_detail("尚未配置投屏", status=404)
         log_share_access(request, action="display_regenerate", dashboard=screen, visitor=request.user, result="ok")
         return Response(serialize_grant(grant))
 
