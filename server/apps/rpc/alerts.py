@@ -18,8 +18,7 @@ class AlertOperationAnaRpc(BaseOperationAnaRpc):
         super().__init__(*args, **kwargs)
 
     def get_alert_trend_data(self, *args, **kwargs):
-        return_data = self.client.run("get_alert_trend_data", *args, **kwargs)
-        return return_data
+        return self.client.run("get_alert_trend_data", *args, **kwargs)
 
     def get_alert_open_close_trend(self, *args, **kwargs):
         return self.client.run("get_alert_open_close_trend", *args, **kwargs)

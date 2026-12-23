@@ -21,16 +21,14 @@ class Log(object):
         :param page_size: 页条目数
         :param group_id: 组ID
         """
-        return_data = self.client.run("get_log_module_data", **kwargs)
-        return return_data
+        return self.client.run("get_log_module_data", **kwargs)
 
     def get_module_list(self, **kwargs):
         """
         :param module: 模块
         :return: 模块的枚举值列表
         """
-        return_data = self.client.run("get_log_module_list", **kwargs)
-        return return_data
+        return self.client.run("get_log_module_list", **kwargs)
 
     def query_active_alerts_from_alert_center(self, alert_ids):
         """告警中心关闭前查询仍活跃的日志告警 ID。"""
