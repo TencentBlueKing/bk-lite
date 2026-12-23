@@ -134,29 +134,47 @@ def _center_queryset(query_object, user_info):
 
 
 def _run_center(
-    *,
-    queryset,
-    target,
-    analysis_mode,
-    source,
-    level,
-    status,
-    time_field,
-    time_range,
-    group_by,
-    order_by,
-    order_dir,
-    page,
-    page_size,
-    title,
-    resource_name,
-    content,
+    mode,
+    /,
+    query_object=None,
+    analysis_mode=None,
+    source=None,
+    level=None,
+    status=None,
+    time_field=None,
+    time_range=None,
+    group_by=None,
+    order_by=None,
+    order_dir=None,
+    page=None,
+    page_size=None,
+    title=None,
+    resource_name=None,
+    content=None,
+    user_info=None,
+    **kwargs,
 ):
-    return _ok(
+    del kwargs
+    queryset, target = _center_queryset(query_object, user_info)
+    _reject_center_mode(analysis_mode)
+    if mode == "distribution":
+        if not str(group_by or "").strip():
+            raise GenericQueryError("请选择分组")
+    else:
+        if group_by not in (None, ""):
+            raise GenericQueryError("当前查询不支持分组")
+        group_by = None
+    if mode == "count":
+        if order_by not in (None, "") or order_dir not in (None, ""):
+            raise GenericQueryError("当前查询不支持排序")
+        if page not in (None, "") or page_size not in (None, ""):
+            raise GenericQueryError("计数不支持分页")
+        order_by = order_dir = page = page_size = None
+    payload = _ok(
         run_alert_center_query(
             queryset,
             query_object=target,
-            analysis_mode=analysis_mode,
+            analysis_mode=mode,
             source=source,
             level=level,
             status=status,
@@ -172,149 +190,25 @@ def _run_center(
             content=content,
         )
     )
+    return _ok([payload["data"]]) if mode == "count" else payload
 
 
 @nats_client.register
 @_guard("query_alert_center")
-def query_alert_center(
-    query_object=None,
-    analysis_mode=None,
-    source=None,
-    level=None,
-    status=None,
-    time_field=None,
-    time_range=None,
-    group_by=None,
-    order_by=None,
-    order_dir=None,
-    page=None,
-    page_size=None,
-    title=None,
-    resource_name=None,
-    content=None,
-    user_info=None,
-    **kwargs,
-):
-    del kwargs
-    queryset, target = _center_queryset(query_object, user_info)
-    _reject_center_mode(analysis_mode)
-    if group_by not in (None, ""):
-        raise GenericQueryError("当前查询不支持分组")
-    return _run_center(
-        queryset=queryset,
-        target=target,
-        analysis_mode="detail",
-        source=source,
-        level=level,
-        status=status,
-        time_field=time_field,
-        time_range=time_range,
-        group_by=None,
-        order_by=order_by,
-        order_dir=order_dir,
-        page=page,
-        page_size=page_size,
-        title=title,
-        resource_name=resource_name,
-        content=content,
-    )
+def query_alert_center(*args, **kwargs):
+    return _run_center("detail", *args, **kwargs)
 
 
 @nats_client.register
 @_guard("query_alert_center_counts")
-def query_alert_center_counts(
-    query_object=None,
-    analysis_mode=None,
-    source=None,
-    level=None,
-    status=None,
-    time_field=None,
-    time_range=None,
-    group_by=None,
-    order_by=None,
-    order_dir=None,
-    page=None,
-    page_size=None,
-    title=None,
-    resource_name=None,
-    content=None,
-    user_info=None,
-    **kwargs,
-):
-    del kwargs
-    queryset, target = _center_queryset(query_object, user_info)
-    _reject_center_mode(analysis_mode)
-    if group_by not in (None, ""):
-        raise GenericQueryError("当前查询不支持分组")
-    if order_by not in (None, "") or order_dir not in (None, ""):
-        raise GenericQueryError("当前查询不支持排序")
-    if page not in (None, "") or page_size not in (None, ""):
-        raise GenericQueryError("计数不支持分页")
-    payload = _run_center(
-        queryset=queryset,
-        target=target,
-        analysis_mode="count",
-        source=source,
-        level=level,
-        status=status,
-        time_field=time_field,
-        time_range=time_range,
-        group_by=None,
-        order_by=None,
-        order_dir=None,
-        page=None,
-        page_size=None,
-        title=title,
-        resource_name=resource_name,
-        content=content,
-    )
-    return _ok([payload["data"]])
+def query_alert_center_counts(*args, **kwargs):
+    return _run_center("count", *args, **kwargs)
 
 
 @nats_client.register
 @_guard("query_alert_center_distribution")
-def query_alert_center_distribution(
-    query_object=None,
-    analysis_mode=None,
-    source=None,
-    level=None,
-    status=None,
-    time_field=None,
-    time_range=None,
-    group_by=None,
-    order_by=None,
-    order_dir=None,
-    page=None,
-    page_size=None,
-    title=None,
-    resource_name=None,
-    content=None,
-    user_info=None,
-    **kwargs,
-):
-    del kwargs
-    queryset, target = _center_queryset(query_object, user_info)
-    _reject_center_mode(analysis_mode)
-    if not str(group_by or "").strip():
-        raise GenericQueryError("请选择分组")
-    return _run_center(
-        queryset=queryset,
-        target=target,
-        analysis_mode="distribution",
-        source=source,
-        level=level,
-        status=status,
-        time_field=time_field,
-        time_range=time_range,
-        group_by=group_by,
-        order_by=order_by,
-        order_dir=order_dir,
-        page=page,
-        page_size=page_size,
-        title=title,
-        resource_name=resource_name,
-        content=content,
-    )
+def query_alert_center_distribution(*args, **kwargs):
+    return _run_center("distribution", *args, **kwargs)
 
 
 @nats_client.register

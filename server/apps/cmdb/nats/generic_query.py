@@ -441,15 +441,27 @@ def _selected_one_hop_associations(start_model_id, model_asst_id, associations, 
 
 
 def _execute_one_hop(
-    *,
-    start_model_id,
-    classification_id,
-    model_asst_id,
-    analysis_mode,
-    page,
-    page_size,
-    user_info,
+    mode,
+    /,
+    start_model_id=None,
+    classification_id=None,
+    model_asst_id=None,
+    analysis_mode=None,
+    page=None,
+    page_size=None,
+    user_info=None,
+    **kwargs,
 ):
+    del kwargs
+    _reject_split_mode(analysis_mode, _ONE_HOP_SPLIT)
+    if mode == "count":
+        if page not in (None, "") or page_size not in (None, ""):
+            raise GenericQueryError("数量不支持分页")
+        page = page_size = None
+    elif mode == "distribution":
+        if page not in (None, ""):
+            raise GenericQueryError("排行不支持页码")
+        page = None
     if not start_model_id or model_asst_id in (None, "", []):
         raise GenericQueryError("起点模型和关系不能为空")
     models, instance_permissions, _names = _visible_models(user_info)
@@ -462,7 +474,7 @@ def _execute_one_hop(
     chosen = _selected_one_hop_associations(start_model_id, model_asst_id, associations, visible_ids)
     relation_ids = [str(item.get("model_asst_id") or "") for item in chosen]
     association_names = {relation_id: str(item.get("asst_name") or item.get("label") or "") for relation_id, item in zip(relation_ids, chosen)}
-    plan = one_hop_query_plan(analysis_mode, page, page_size)
+    plan = one_hop_query_plan(mode, page, page_size)
     graph_result = query_one_hop(
         start_model_id=str(start_model_id),
         model_asst_ids=relation_ids,
@@ -472,96 +484,32 @@ def _execute_one_hop(
         limit=plan.get("limit"),
     )
     data = query_one_hop_relations(
-        analysis_mode=analysis_mode,
+        analysis_mode=mode,
         graph_result=graph_result,
         page=page,
         page_size=page_size,
         association_names=association_names,
     )
-    return _ok(data)
+    payload = _ok(data)
+    return _ok([payload["data"]]) if mode == "count" else payload
 
 
 @nats_client.register
 @_guard("query_cmdb_one_hop")
-def query_cmdb_one_hop(
-    start_model_id=None,
-    classification_id=None,
-    model_asst_id=None,
-    analysis_mode=None,
-    page=None,
-    page_size=None,
-    user_info=None,
-    **kwargs,
-):
-    """kwargs 吃掉已取消的起点条件和终点条件，避免旧组件请求失败。"""
-    del kwargs
-    _reject_split_mode(analysis_mode, _ONE_HOP_SPLIT)
-    return _execute_one_hop(
-        start_model_id=start_model_id,
-        classification_id=classification_id,
-        model_asst_id=model_asst_id,
-        analysis_mode="detail",
-        page=page,
-        page_size=page_size,
-        user_info=user_info,
-    )
+def query_cmdb_one_hop(*args, **kwargs):
+    return _execute_one_hop("detail", *args, **kwargs)
 
 
 @nats_client.register
 @_guard("query_cmdb_one_hop_counts")
-def query_cmdb_one_hop_counts(
-    start_model_id=None,
-    classification_id=None,
-    model_asst_id=None,
-    analysis_mode=None,
-    page=None,
-    page_size=None,
-    user_info=None,
-    **kwargs,
-):
-    """kwargs 吃掉已取消的起点条件和终点条件，避免旧组件请求失败。"""
-    del kwargs
-    _reject_split_mode(analysis_mode, _ONE_HOP_SPLIT)
-    if page not in (None, "") or page_size not in (None, ""):
-        raise GenericQueryError("数量不支持分页")
-    payload = _execute_one_hop(
-        start_model_id=start_model_id,
-        classification_id=classification_id,
-        model_asst_id=model_asst_id,
-        analysis_mode="count",
-        page=None,
-        page_size=None,
-        user_info=user_info,
-    )
-    return _ok([payload["data"]])
+def query_cmdb_one_hop_counts(*args, **kwargs):
+    return _execute_one_hop("count", *args, **kwargs)
 
 
 @nats_client.register
 @_guard("query_cmdb_one_hop_distribution")
-def query_cmdb_one_hop_distribution(
-    start_model_id=None,
-    classification_id=None,
-    model_asst_id=None,
-    analysis_mode=None,
-    page=None,
-    page_size=None,
-    user_info=None,
-    **kwargs,
-):
-    """kwargs 吃掉已取消的起点条件和终点条件，避免旧组件请求失败。"""
-    del kwargs
-    _reject_split_mode(analysis_mode, _ONE_HOP_SPLIT)
-    if page not in (None, ""):
-        raise GenericQueryError("排行不支持页码")
-    return _execute_one_hop(
-        start_model_id=start_model_id,
-        classification_id=classification_id,
-        model_asst_id=model_asst_id,
-        analysis_mode="distribution",
-        page=None,
-        page_size=page_size,
-        user_info=user_info,
-    )
+def query_cmdb_one_hop_distribution(*args, **kwargs):
+    return _execute_one_hop("distribution", *args, **kwargs)
 
 
 @nats_client.register

@@ -1027,6 +1027,40 @@ def test_one_hop_loads_associations_after_classification_matches(monkeypatch):
     assert listed == ["host"]
 
 
+def test_one_hop_split_handlers_bind_positions_and_ignore_retired_fields(monkeypatch):
+    from apps.cmdb.nats import generic_query as handler
+
+    plans = []
+    monkeypatch.setattr(handler, "_visible_models", lambda user_info: _visible_cmdb_models())
+    monkeypatch.setattr(
+        handler,
+        "list_model_association_options",
+        lambda language, model_id: [{"model_asst_id": "host_belong_app", "src_model_id": "host", "dst_model_id": "app"}],
+    )
+    monkeypatch.setattr(handler, "query_one_hop", lambda **kwargs: {"pair_count": 2, "groups": [], "pairs": []})
+    monkeypatch.setattr(
+        handler,
+        "one_hop_query_plan",
+        lambda mode, page, page_size: plans.append((mode, page, page_size)) or {"part": "count"},
+    )
+    monkeypatch.setattr(
+        handler,
+        "query_one_hop_relations",
+        lambda **kwargs: {"record_count": 2} if kwargs["analysis_mode"] == "count" else {"items": []},
+    )
+    args = ("host", "compute", "host_belong_app", None, None, None, {"user": "demo"})
+    counted = handler.query_cmdb_one_hop_counts(*args, mode="detail", start_conditions={"retired": True})
+    assert counted["data"] == [{"record_count": 2}]
+    assert plans[-1] == ("count", None, None)
+    assert handler.query_cmdb_one_hop(*args, mode="count")["data"] == {"items": []}
+    assert plans[-1][0] == "detail"
+    assert handler.query_cmdb_one_hop_distribution("host", "compute", "host_belong_app", page_size=3, mode="detail")["result"] is True
+    assert plans[-1] == ("distribution", None, 3)
+    assert handler.query_cmdb_one_hop_counts("host", page=1)["message"] == "数量不支持分页"
+    assert handler.query_cmdb_one_hop_distribution("host", page=1)["message"] == "排行不支持页码"
+    assert handler.query_cmdb_one_hop("host", analysis_mode="count")["message"] == "当前查询不支持该参数"
+
+
 def test_one_hop_direction_follows_the_side_where_the_start_sits(monkeypatch):
     from apps.cmdb.nats.generic_query import query_cmdb_one_hop_counts
 
