@@ -21,8 +21,8 @@ assert.equal(formatUserDisplayName('deleted-user', users), 'deleted-user');
 assert.equal(formatUserDisplayName('', users), '--');
 
 const assertHandlersColumn = (source: string) => {
-  assert.match(source, /dataIndex: 'handlers'/);
-  assert.equal(source.includes("dataIndex: 'operator'"), false);
+  assert.match(source, /tableColumn\('handlers',/);
+  assert.doesNotMatch(source, /(?:dataIndex:\s*|tableColumn\()'operator'/);
   assert.equal(source.includes('formatAlertHandlers('), true);
 };
 
@@ -31,9 +31,9 @@ const logAlertPagePath = fileURLToPath(
 );
 const logAlertPageSource = readFileSync(logAlertPagePath, 'utf8');
 
-assert.equal(
-  logAlertPageSource.includes("dataIndex: 'collect_type_name'"),
-  false
+assert.doesNotMatch(
+  logAlertPageSource,
+  /(?:dataIndex:\s*|tableColumn\()'collect_type_name'/
 );
 assertHandlersColumn(logAlertPageSource);
 assert.equal(logAlertPageSource.includes('<UserAvatar'), true);

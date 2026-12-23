@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import './register-object-pilot';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import { Button, Switch, Popconfirm, message } from 'antd';
@@ -84,10 +85,7 @@ const ObjectPage = () => {
   // 表格列配置
   const columns: ColumnItem[] = useMemo(
     () => [
-      {
-        title: t('monitor.object.objectName'),
-        dataIndex: 'name',
-        key: 'name',
+      tableColumn('name', t('monitor.object.objectName'), {
         render: (_: unknown, record: TableDataItem) => (
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded flex items-center justify-center bg-[var(--color-fill-2)]">
@@ -110,17 +108,11 @@ const ObjectPage = () => {
             </span>
           </div>
         )
-      },
-      {
-        title: t('monitor.object.objectId'),
-        dataIndex: 'name',
-        key: 'name',
+      }),
+      tableColumn('name', t('monitor.object.objectId'), {
         width: 180
-      },
-      {
-        title: t('monitor.object.childObjectCount'),
-        dataIndex: 'children_count',
-        key: 'children_count',
+      }),
+      tableColumn('children_count', t('monitor.object.childObjectCount'), {
         width: 100,
         render: (_: unknown, record: TableDataItem) => {
           const count = (record as MonitorObjectItem).children_count ?? 0;
@@ -130,11 +122,8 @@ const ObjectPage = () => {
             </span>
           );
         }
-      },
-      {
-        title: t('monitor.object.source'),
-        dataIndex: 'is_builtin',
-        key: 'is_builtin',
+      }),
+      tableColumn('is_builtin', t('monitor.object.source'), {
         width: 80,
         render: (_: unknown, record: TableDataItem) => {
           const isBuiltin = (record as MonitorObjectItem).is_builtin;
@@ -149,11 +138,8 @@ const ObjectPage = () => {
             />
           );
         }
-      },
-      {
-        title: t('monitor.object.visible'),
-        dataIndex: 'is_visible',
-        key: 'is_visible',
+      }),
+      tableColumn('is_visible', t('monitor.object.visible'), {
         width: 100,
         render: (_: unknown, record: TableDataItem) => (
           <Switch
@@ -163,7 +149,7 @@ const ObjectPage = () => {
             }
           />
         )
-      },
+      }),
       {
         title: t('common.actions'),
         key: 'action',

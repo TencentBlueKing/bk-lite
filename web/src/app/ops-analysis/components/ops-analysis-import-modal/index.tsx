@@ -1,3 +1,4 @@
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState } from 'react';
 import {
   Upload,
@@ -211,10 +212,7 @@ const OpsAnalysisImportModal: React.FC<OpsAnalysisImportModalProps> = ({
 
       case 1: {
         const columns = [
-          {
-            title: t('opsAnalysisSidebar.objectName'),
-            dataIndex: 'object_key',
-            key: 'object_key',
+          tableColumn('object_key', t('opsAnalysisSidebar.objectName'), {
             width: '34%',
             render: (value: string) => (
               <EllipsisWithTooltip
@@ -222,21 +220,15 @@ const OpsAnalysisImportModal: React.FC<OpsAnalysisImportModalProps> = ({
                 className="block w-full overflow-hidden text-ellipsis whitespace-nowrap"
               />
             ),
-          },
-          {
-            title: t('opsAnalysisSidebar.objectType'),
-            dataIndex: 'object_type',
-            key: 'object_type',
+          }),
+          tableColumn('object_type', t('opsAnalysisSidebar.objectType'), {
             width: '14%',
             render: (value: string) => getObjectTypeLabel(value),
-          },
-          {
-            title: t('opsAnalysisSidebar.conflictReason'),
-            dataIndex: 'reason',
-            key: 'reason',
+          }),
+          tableColumn('reason', t('opsAnalysisSidebar.conflictReason'), {
             width: '14%',
             render: (value: string) => getConflictReasonLabel(value),
-          },
+          }),
           {
             title: t('opsAnalysisSidebar.conflictAction'),
             key: 'action',
@@ -366,27 +358,18 @@ const OpsAnalysisImportModal: React.FC<OpsAnalysisImportModalProps> = ({
         if (!submitResult) return null;
 
         const resultColumns = [
-          {
-            title: t('opsAnalysisSidebar.objectName'),
-            dataIndex: 'object_key',
-            key: 'object_key',
+          tableColumn('object_key', t('opsAnalysisSidebar.objectName'), {
             render: (value: string) => (
               <EllipsisWithTooltip
                 text={value}
                 className="block w-full overflow-hidden text-ellipsis whitespace-nowrap"
               />
             ),
-          },
-          {
-            title: t('opsAnalysisSidebar.objectType'),
-            dataIndex: 'object_type',
-            key: 'object_type',
+          }),
+          tableColumn('object_type', t('opsAnalysisSidebar.objectType'), {
             render: (value: string) => getObjectTypeLabel(value),
-          },
-          {
-            title: t('opsAnalysisSidebar.status'),
-            dataIndex: 'status',
-            key: 'status',
+          }),
+          tableColumn('status', t('opsAnalysisSidebar.status'), {
             render: (status: string) => {
               if (status === 'success') {
                 return (
@@ -412,18 +395,15 @@ const OpsAnalysisImportModal: React.FC<OpsAnalysisImportModalProps> = ({
               }
               return status;
             },
-          },
-          {
-            title: t('opsAnalysisSidebar.message'),
-            dataIndex: 'message',
-            key: 'message',
+          }),
+          tableColumn('message', t('opsAnalysisSidebar.message'), {
             render: (value: string) => (
               <EllipsisWithTooltip
                 text={value}
                 className="block w-full overflow-hidden text-ellipsis whitespace-nowrap"
               />
             ),
-          },
+          }),
         ];
 
         return (

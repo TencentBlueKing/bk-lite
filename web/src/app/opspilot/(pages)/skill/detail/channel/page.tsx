@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
@@ -630,10 +631,7 @@ const SkillChannelPage: React.FC = () => {
 
   const columns = useMemo(
     () => [
-      {
-        title: t('skill.channel.name', '名称'),
-        dataIndex: 'name',
-        key: 'name',
+      tableColumn('name', t('skill.channel.name', '名称'), {
         render: (name: string, item: TableItem) => {
           if (item.isSkeleton) {
             return (
@@ -668,11 +666,8 @@ const SkillChannelPage: React.FC = () => {
             </div>
           );
         },
-      },
-      {
-        title: t('skill.channel.type', '渠道类型'),
-        dataIndex: 'channel_type',
-        key: 'channel_type',
+      }),
+      tableColumn('channel_type', t('skill.channel.type', '渠道类型'), {
         width: 150,
         render: (type: string, item: TableItem) => {
           if (item.isSkeleton) {
@@ -685,11 +680,8 @@ const SkillChannelPage: React.FC = () => {
             </Tag>
           );
         },
-      },
-      {
-        title: t('skill.channel.status', '启停'),
-        dataIndex: 'enabled',
-        key: 'enabled',
+      }),
+      tableColumn('enabled', t('skill.channel.status', '启停'), {
         width: 130,
         render: (_: boolean, item: TableItem) => {
           if (item.isSkeleton) {
@@ -722,7 +714,7 @@ const SkillChannelPage: React.FC = () => {
             </div>
           );
         },
-      },
+      }),
       {
         title: t('common.action', '操作'),
         key: 'action',

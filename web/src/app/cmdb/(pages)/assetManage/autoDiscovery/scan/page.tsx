@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PlusOutlined } from '@ant-design/icons';
 import { Button, Modal, Progress, Space, Tag, message } from 'antd';
@@ -187,10 +188,7 @@ const ScanPage: React.FC = () => {
   };
 
   const columns = [
-    {
-      title: t('Scan.taskName'),
-      dataIndex: 'name',
-      key: 'name',
+    tableColumn('name', t('Scan.taskName'), {
       render: (name: string, record: ScanTaskItem) => (
         <span
           className="cursor-pointer font-medium text-[var(--color-text-1)] hover:text-[var(--color-primary)] transition-colors"
@@ -202,11 +200,8 @@ const ScanPage: React.FC = () => {
           {name || '--'}
         </span>
       ),
-    },
-    {
-      title: t('Scan.families'),
-      dataIndex: 'families',
-      key: 'families',
+    }),
+    tableColumn('families', t('Scan.families'), {
       render: (families: string[] = []) => (
         <div className="flex flex-wrap gap-1.5">
           {families.map((item) => {
@@ -235,7 +230,7 @@ const ScanPage: React.FC = () => {
           })}
         </div>
       ),
-    },
+    }),
     {
       title: t('Scan.progress'),
       key: 'progress',

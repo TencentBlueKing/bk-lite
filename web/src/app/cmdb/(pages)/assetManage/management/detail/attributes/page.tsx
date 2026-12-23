@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Button, Modal, message, Space, Form, Input, Tag, type FormInstance } from 'antd';
 import {
@@ -75,22 +76,13 @@ const attrRef = useRef<AttrModalRef>(null);
   } | null>(null);
 
   const baseColumns: ColumnItem[] = [
-    {
-      title: 'ID',
-      dataIndex: 'attr_id',
-      key: 'attr_id',
+    tableColumn('attr_id', 'ID', {
       width: 200,
-    },
-    {
-      title: t('name'),
-      dataIndex: 'attr_name',
-      key: 'attr_name',
+    }),
+    tableColumn('attr_name', t('name'), {
       width: 200,
-    },
-    {
-      title: t('type'),
-      dataIndex: 'attr_type',
-      key: 'attr_type',
+    }),
+    tableColumn('attr_type', t('type'), {
       width: 150,
       render: (attr_type: unknown) => {
         const typeName = ATTR_TYPE_LIST.find(
@@ -98,7 +90,7 @@ const attrRef = useRef<AttrModalRef>(null);
         )?.name;
         return <span>{typeName ? t(typeName) : '--'}</span>;
       },
-    },
+    }),
     {
       title: t('editable'),
       key: 'editable',

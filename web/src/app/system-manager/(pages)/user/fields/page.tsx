@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Button, Form, Input, Popconfirm, Select, Space, message } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
@@ -137,22 +138,16 @@ const UserFieldsPage: React.FC = () => {
   const columns = [
     { title: t('common.name'), dataIndex: 'name', key: 'name' },
     { title: t('system.user.fields.key'), dataIndex: 'key', key: 'key' },
-    {
-      title: t('system.user.fields.type'),
-      dataIndex: 'field_type',
-      key: 'field_type',
+    tableColumn('field_type', t('system.user.fields.type'), {
       width: 100,
       render: (value: UserFieldRow['field_type']) =>
         typeOptions.find((item) => item.value === value)?.label || value,
-    },
+    }),
     { title: t('system.user.fields.description'), dataIndex: 'description', key: 'description', ellipsis: true },
-    {
-      title: t('system.user.table.status'),
-      dataIndex: 'is_enabled',
-      key: 'is_enabled',
+    tableColumn('is_enabled', t('system.user.table.status'), {
       width: 100,
       render: (value: boolean) => (value ? t('system.user.fields.enabled') : t('system.user.fields.disabled')),
-    },
+    }),
     {
       title: t('common.actions'),
       key: 'actions',

@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, {
   useState,
   forwardRef,
@@ -407,19 +408,13 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
 
     // 子配置表格列定义
     const subConfigColumns = [
-      {
-        title: t('node-manager.cloudregion.Configuration.collectionType'),
-        dataIndex: 'collect_type',
-        key: 'collect_type',
+      tableColumn('collect_type', t('node-manager.cloudregion.Configuration.collectionType'), {
         width: 150,
         render: (text: string) => <Tag color="green">{text}</Tag>
-      },
-      {
-        title: t('node-manager.cloudregion.Configuration.configurationType'),
-        dataIndex: 'config_type',
-        key: 'config_type',
+      }),
+      tableColumn('config_type', t('node-manager.cloudregion.Configuration.configurationType'), {
         width: 150
-      },
+      }),
       {
         title: t('common.action'),
         key: 'action',

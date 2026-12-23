@@ -1,4 +1,5 @@
 'use client';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useRef } from 'react';
 import { Button, message, Popconfirm } from 'antd';
 import SearchActionBar from '@/components/search-action-bar';
@@ -52,11 +53,7 @@ const Grouping = () => {
     useState<LogGroupFieldSource>('fallback');
 
   const columns: ColumnItem[] = [
-    {
-      title: t('common.name'),
-      dataIndex: 'name',
-      key: 'name'
-    },
+    tableColumn('name', t('common.name')),
     {
       title: t('log.integration.ruleDes'),
       dataIndex: 'rule',
@@ -79,14 +76,11 @@ const Grouping = () => {
         />
       )
     },
-    {
-      title: t('common.createTime'),
-      dataIndex: 'created_at',
-      key: 'created_at',
+    tableColumn('created_at', t('common.createTime'), {
       render: (val: any) => {
         return <>{convertToLocalizedTime(val, 'YYYY-MM-DD HH:mm:ss')}</>;
       }
-    },
+    }),
     {
       title: t('common.creator'),
       dataIndex: 'created_by',

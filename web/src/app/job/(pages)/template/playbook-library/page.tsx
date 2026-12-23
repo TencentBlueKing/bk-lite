@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState, useMemo } from 'react';
 import {
   Button,
@@ -442,33 +443,21 @@ const PlaybookLibrary = () => {
       key: 'name',
       width: 200,
     },
-    {
-      title: t('job.organization'),
-      dataIndex: 'team_name',
-      key: 'team_name',
+    tableColumn('team_name', t('job.organization'), {
       width: organizationColumnWidth,
       render: (_: unknown, record: Playbook) => <OrganizationTags names={record.team_name} />,
-    },
-    {
-      title: t('job.creator'),
-      dataIndex: 'created_by',
-      key: 'created_by',
+    }),
+    tableColumn('created_by', t('job.creator'), {
       width: 120,
-    },
-    {
-      title: t('job.version'),
-      dataIndex: 'current_revision_label',
-      key: 'current_revision_label',
+    }),
+    tableColumn('current_revision_label', t('job.version'), {
       width: 160,
       render: (value: string) => <VersionBadge value={value} fallback="--" />,
-    },
-    {
-      title: t('job.updateTime'),
-      dataIndex: 'updated_at',
-      key: 'updated_at',
+    }),
+    tableColumn('updated_at', t('job.updateTime'), {
       width: 180,
       render: (_: unknown, record: Playbook) => <span>{formatTime(record.updated_at)}</span>,
-    },
+    }),
     {
       title: t('job.playbookDescription'),
       dataIndex: 'description',
@@ -476,10 +465,7 @@ const PlaybookLibrary = () => {
       width: 200,
       ellipsis: true,
     },
-    {
-      title: t('job.operation'),
-      dataIndex: 'action',
-      key: 'action',
+    tableColumn('action', t('job.operation'), {
       width: 260,
       fixed: 'right',
       render: (_: unknown, record: Playbook) => (
@@ -528,7 +514,7 @@ const PlaybookLibrary = () => {
           </Permission>
         </div>
       ),
-    },
+    }),
   ];
 
   return (

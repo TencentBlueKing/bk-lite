@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState, useRef } from 'react';
 import {
   Button,
@@ -446,47 +447,28 @@ const ScriptLibrary = () => {
 
   // name / default / description 不写 render，交给 CustomTable 的 EllipsisWithTooltip
   const paramColumns = [
-    {
-      title: t('job.paramName'),
-      dataIndex: 'name',
-      key: 'name',
+    tableColumn('name', t('job.paramName'), {
       width: 120,
-    },
-    {
-      title: t('job.paramType'),
-      dataIndex: 'type',
-      key: 'type',
+    }),
+    tableColumn('type', t('job.paramType'), {
       width: 72,
       render: (val: ScriptParamType | undefined) =>
         val === 'enum' ? t('job.paramTypeEnum') : t('job.paramTypeText'),
-    },
-    {
-      title: t('job.defaultValue'),
-      dataIndex: 'default',
-      key: 'default',
+    }),
+    tableColumn('default', t('job.defaultValue'), {
       width: 100,
-    },
-    {
-      title: t('job.isRequired'),
-      dataIndex: 'is_required',
-      key: 'is_required',
+    }),
+    tableColumn('is_required', t('job.isRequired'), {
       width: 88,
       render: (val: boolean) =>
         val ? <CheckOutlined className="text-green-500" /> : <CloseOutlined className="text-gray-400" />,
-    },
-    {
-      title: t('job.isEncrypted'),
-      dataIndex: 'is_encrypted',
-      key: 'is_encrypted',
+    }),
+    tableColumn('is_encrypted', t('job.isEncrypted'), {
       width: 88,
       render: (val: boolean) =>
         val ? <CheckOutlined className="text-green-500" /> : <CloseOutlined className="text-gray-400" />,
-    },
-    {
-      title: t('job.paramDescription'),
-      dataIndex: 'description',
-      key: 'description',
-    },
+    }),
+    tableColumn('description', t('job.paramDescription')),
     {
       title: t('job.operation'),
       key: 'action',
@@ -522,61 +504,37 @@ const ScriptLibrary = () => {
   const organizationColumnWidth = getOrganizationColumnWidth(data);
 
   const columns: ColumnItem[] = [
-    {
-      title: t('job.scriptName'),
-      dataIndex: 'name',
-      key: 'name',
+    tableColumn('name', t('job.scriptName'), {
       width: 180,
-    },
-    {
-      title: t('job.scriptType'),
-      dataIndex: 'script_type',
-      key: 'script_type',
+    }),
+    tableColumn('script_type', t('job.scriptType'), {
       width: 120,
       render: (_: unknown, record: Script) => (
         <Tag color={SCRIPT_TYPE_COLOR[record.script_type] || 'default'} className="m-0">
           {record.script_type_display || record.script_type?.toUpperCase()}
         </Tag>
       ),
-    },
-    {
-      title: t('job.organization'),
-      dataIndex: 'team_name',
-      key: 'team_name',
+    }),
+    tableColumn('team_name', t('job.organization'), {
       width: organizationColumnWidth,
       render: (_: unknown, record: Script) => <OrganizationTags names={record.team_name} />,
-    },
-    {
-      title: t('job.creator'),
-      dataIndex: 'created_by',
-      key: 'created_by',
+    }),
+    tableColumn('created_by', t('job.creator'), {
       width: 120,
-    },
-    {
-      title: t('job.version'),
-      dataIndex: 'current_revision_label',
-      key: 'current_revision_label',
+    }),
+    tableColumn('current_revision_label', t('job.version'), {
       width: 160,
       render: (value: string) => <VersionBadge value={value} fallback="--" />,
-    },
-    {
-      title: t('job.updateTime'),
-      dataIndex: 'updated_at',
-      key: 'updated_at',
+    }),
+    tableColumn('updated_at', t('job.updateTime'), {
       width: 180,
       render: (_: unknown, record: Script) => <span>{formatTime(record.updated_at)}</span>,
-    },
-    {
-      title: t('job.scriptDescription'),
-      dataIndex: 'description',
-      key: 'description',
+    }),
+    tableColumn('description', t('job.scriptDescription'), {
       width: 200,
       ellipsis: true,
-    },
-    {
-      title: t('job.operation'),
-      dataIndex: 'action',
-      key: 'action',
+    }),
+    tableColumn('action', t('job.operation'), {
       width: 260,
       fixed: 'right',
       render: (_: unknown, record: Script) => (
@@ -625,7 +583,7 @@ const ScriptLibrary = () => {
           </Permission>
         </div>
       ),
-    },
+    }),
   ];
 
   const isViewMode = modalType === 'view';

@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState, useEffect, useRef } from 'react';
 import styles from './index.module.scss';
 import type { Dayjs } from 'dayjs';
@@ -134,40 +135,25 @@ const OperationLog: React.FC = () => {
 
   const buildColumns = () => {
     return [
-      {
-        title: t('OperationLog.operator'),
-        dataIndex: 'operator',
-        key: 'operator',
+      tableColumn('operator', t('OperationLog.operator'), {
         width: 160,
-      },
-      {
-        title: t('OperationLog.operationObject'),
-        dataIndex: 'operator_object',
-        key: 'operator_object',
+      }),
+      tableColumn('operator_object', t('OperationLog.operationObject'), {
         width: 160,
-      },
-      {
-        title: t('OperationLog.operationType'),
-        dataIndex: 'action',
-        key: 'action',
+      }),
+      tableColumn('action', t('OperationLog.operationType'), {
         width: 120,
         render: (action: string) =>
           t(`settings.operationLog.operationOpts.${action}`),
-      },
-      {
-        title: t('OperationLog.operationTime'),
-        dataIndex: 'created_at',
-        key: 'created_at',
+      }),
+      tableColumn('created_at', t('OperationLog.operationTime'), {
         width: 200,
         // TODO(timezone): 与全站 convertToLocalizedTime 约定不一致——当前原样显示后端 DRF 输出的用户时区串，
         // 数值恰好正确，但属隐式依赖。后续统一为 convertToLocalizedTime 以消除约定分裂。
-      },
-      {
-        title: t('OperationLog.summary'),
-        dataIndex: 'overview',
-        key: 'overview',
+      }),
+      tableColumn('overview', t('OperationLog.summary'), {
         width: 300,
-      },
+      }),
     ];
   };
 

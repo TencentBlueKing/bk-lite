@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState } from 'react';
 import { useSettingsList } from '../useSettingsList';
 import OperateModal from './operateModal';
@@ -145,10 +146,7 @@ const Datasource: React.FC = () => {
   };
 
   const columns = [
-    {
-      title: t('dataSource.name'),
-      dataIndex: 'name',
-      key: 'name',
+    tableColumn('name', t('dataSource.name'), {
       width: 180,
       render: (name: string, row: DatasourceItem) => (
         <Space size={6}>
@@ -172,15 +170,12 @@ const Datasource: React.FC = () => {
           ) : null}
         </Space>
       ),
-    },
-    {
-      title: t('dataSource.sourceType'),
-      dataIndex: 'source_type',
-      key: 'source_type',
+    }),
+    tableColumn('source_type', t('dataSource.sourceType'), {
       width: 100,
       render: (value: DataSourceSourceType | string) =>
         sourceTypeLabels[(value || 'nats') as DataSourceSourceType] || value || '-',
-    },
+    }),
     {
       title: t('dataSource.sourceObject'),
       key: 'source_object',
@@ -188,19 +183,13 @@ const Datasource: React.FC = () => {
       ellipsis: true,
       render: renderSourceObject,
     },
-    {
-      title: t('dataSource.describe'),
-      dataIndex: 'desc',
-      key: 'desc',
+    tableColumn('desc', t('dataSource.describe'), {
       width: 256,
-    },
-    {
-      title: t('dataSource.createdTime'),
-      dataIndex: 'created_at',
-      key: 'created_at',
+    }),
+    tableColumn('created_at', t('dataSource.createdTime'), {
       width: 164,
       render: (text: string) => (text ? convertToLocalizedTime(text) : '-'),
-    },
+    }),
     {
       title: t('common.actions'),
       key: 'operation',

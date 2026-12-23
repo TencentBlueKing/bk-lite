@@ -1,3 +1,4 @@
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useMemo } from 'react';
 import { Button, Popconfirm, Form, Select, Modal } from 'antd';
 import CustomTable from '@/components/custom-table';
@@ -62,16 +63,8 @@ const UserTab: React.FC<UserTabProps> = ({
   const [addUserForm] = Form.useForm();
 
   const columns = useMemo(() => [
-    {
-      title: t('system.user.table.username'),
-      dataIndex: 'username',
-      key: 'username',
-    },
-    {
-      title: t('system.user.table.lastName'),
-      dataIndex: 'display_name',
-      key: 'display_name',
-    },
+    tableColumn('username', t('system.user.table.username')),
+    tableColumn('display_name', t('system.user.table.lastName')),
     {
       title: t('common.actions'),
       key: 'actions',

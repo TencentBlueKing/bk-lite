@@ -1,4 +1,5 @@
 'use client';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import './register-alert-pilot';
 import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
@@ -184,12 +185,9 @@ const Alert: React.FC = () => {
         <>{updated_at ? convertToLocalizedTime(updated_at) : '--'}</>
       )
     },
-    {
-      title: t('monitor.events.alertName'),
-      dataIndex: 'content',
-      key: 'content',
+    tableColumn('content', t('monitor.events.alertName'), {
       width: 220
-    },
+    }),
     {
       title: t('monitor.events.alertType'),
       dataIndex: 'alert_type',
@@ -287,10 +285,7 @@ const Alert: React.FC = () => {
         return <StatusToneBadge tone="neutral" label={t(`monitor.events.noticeState.${result.state}`)} />;
       }
     },
-    {
-      title: t('monitor.events.handler'),
-      dataIndex: 'handlers',
-      key: 'handlers',
+    tableColumn('handlers', t('monitor.events.handler'), {
       width: 120,
       lockWidth: true,
       render: (_: unknown, record: TableDataItem) => {
@@ -305,7 +300,7 @@ const Alert: React.FC = () => {
           <>--</>
         );
       }
-    },
+    }),
     {
       title: t('common.action'),
       key: 'action',

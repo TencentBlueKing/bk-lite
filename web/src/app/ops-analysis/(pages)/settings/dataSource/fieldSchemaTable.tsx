@@ -1,5 +1,6 @@
 "use client";
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useImperativeHandle } from "react";
 import { useSourceRows } from "./useSourceRows";
 import { Button, Input, Select } from "antd";
@@ -49,10 +50,7 @@ const FieldSchemaTable = React.forwardRef<
   }));
 
   const schemaFieldColumns = [
-    {
-      title: t("dataSource.fieldKey"),
-      dataIndex: "key",
-      key: "key",
+    tableColumn("key", t("dataSource.fieldKey"), {
       width: 140,
       render: (_: unknown, record: SchemaField) => (
         <Input
@@ -69,11 +67,8 @@ const FieldSchemaTable = React.forwardRef<
           }
         />
       ),
-    },
-    {
-      title: t("dataSource.fieldTitle"),
-      dataIndex: "title",
-      key: "title",
+    }),
+    tableColumn("title", t("dataSource.fieldTitle"), {
       width: 140,
       render: (_: unknown, record: SchemaField) => (
         <Input
@@ -84,11 +79,8 @@ const FieldSchemaTable = React.forwardRef<
           onChange={(e) => edit(record.id, { title: e.target.value })}
         />
       ),
-    },
-    {
-      title: t("dataSource.fieldValueType"),
-      dataIndex: "value_type",
-      key: "value_type",
+    }),
+    tableColumn("value_type", t("dataSource.fieldValueType"), {
       width: 120,
       render: (_: unknown, record: SchemaField) => (
         <Select
@@ -100,11 +92,8 @@ const FieldSchemaTable = React.forwardRef<
           onChange={(value_type: ResponseFieldDefinition["value_type"]) => edit(record.id, { value_type })}
         />
       ),
-    },
-    {
-      title: t("dataSource.fieldDescription"),
-      dataIndex: "description",
-      key: "description",
+    }),
+    tableColumn("description", t("dataSource.fieldDescription"), {
       width: 160,
       render: (_: unknown, record: SchemaField) => (
         <Input
@@ -115,7 +104,7 @@ const FieldSchemaTable = React.forwardRef<
           onChange={(e) => edit(record.id, { description: e.target.value })}
         />
       ),
-    },
+    }),
     ...(readOnly
       ? []
       : [

@@ -1,4 +1,5 @@
 'use client';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import { useState, useRef, useEffect } from "react";
 import { useParams } from 'next/navigation';
 import { useLocalizedTime } from "@/hooks/useLocalizedTime";
@@ -71,15 +72,8 @@ const ServingPage = () => {
   const [selectedServing, setSelectedServing] = useState<TableData | null>(null);
 
   const columns: ColumnItem[] = [
-    {
-      title: t(`model-release.modelName`),
-      dataIndex: 'name',
-      key: 'name'
-    },
-    {
-      title: t('model-release.modelVersion'),
-      dataIndex: 'model_version',
-      key: 'model_version',
+    tableColumn('name', t(`model-release.modelName`)),
+    tableColumn('model_version', t('model-release.modelVersion'), {
       width: 120,
       render: (_: unknown, record: TableData) => {
         const version = record.model_version;
@@ -88,7 +82,7 @@ const ServingPage = () => {
         }
         return <span>{`Version_${version}` || '--'}</span>;
       }
-    },
+    }),
     {
       title: t(`mlops-common.containerStatus`),
       dataIndex: 'container_info',

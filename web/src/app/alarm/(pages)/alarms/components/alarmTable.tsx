@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useRef, useState } from 'react';
 import CustomTable from '@/components/custom-table';
 import AlarmAction from './alarmAction';
@@ -95,30 +96,21 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
         );
       },
     },
-    {
-      title: t('alarms.firstEventTime'),
-      dataIndex: 'first_event_time',
-      key: 'first_event_time',
+    tableColumn('first_event_time', t('alarms.firstEventTime'), {
       width: 180,
       render: (_: any, { first_event_time }: AlarmTableDataItem) =>
         first_event_time ? convertToLocalizedTime(first_event_time) : '--',
-    },
-    {
-      title: t('alarms.lastEventTime'),
-      dataIndex: 'last_event_time',
-      key: 'last_event_time',
+    }),
+    tableColumn('last_event_time', t('alarms.lastEventTime'), {
       width: 180,
       render: (_: any, { last_event_time }: AlarmTableDataItem) =>
         last_event_time ? convertToLocalizedTime(last_event_time) : '--',
-    },
-    {
-      title: t('alarms.closeTime'),
-      dataIndex: 'closed_at',
-      key: 'closed_at',
+    }),
+    tableColumn('closed_at', t('alarms.closeTime'), {
       width: 180,
       render: (_: any, { closed_at }: AlarmTableDataItem) =>
         closed_at ? convertToLocalizedTime(closed_at) : '--',
-    },
+    }),
     {
       title: t('alarms.alertName'),
       dataIndex: 'title',
@@ -135,15 +127,12 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
         );
       },
     },
-    {
-      title: t('alarms.alertObject'),
-      dataIndex: 'resource_name',
-      key: 'resource_name',
+    tableColumn('resource_name', t('alarms.alertObject'), {
       width: 180,
       render: (_: unknown, { resource_name }: AlarmTableDataItem) => (
         <EllipsisWithTooltip text={resource_name || '--'} className="block w-full truncate" />
       ),
-    },
+    }),
     {
       title: t('alarms.alertContent'),
       dataIndex: 'content',
@@ -160,12 +149,9 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
         );
       },
     },
-    {
-      title: t('alarms.incidentName'),
-      dataIndex: 'incident_name',
-      key: 'incident_name',
+    tableColumn('incident_name', t('alarms.incidentName'), {
       width: 250,
-    },
+    }),
     {
       title: t('alarms.eventCount'),
       dataIndex: 'event_count',
@@ -193,17 +179,11 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
         </span>
       ),
     },
-    {
-      title: t('alarms.duration'),
-      dataIndex: 'duration',
-      key: 'duration',
+    tableColumn('duration', t('alarms.duration'), {
       width: 140,
       render: (duration: string) => duration || '--',
-    },
-    {
-      title: t('alarmCommon.operator'),
-      dataIndex: 'operator_user',
-      key: 'operator_user',
+    }),
+    tableColumn('operator_user', t('alarmCommon.operator'), {
       width: 240,
       shouldCellUpdate: (prev: AlarmTableDataItem, next: AlarmTableDataItem) =>
         prev?.operator_user !== next?.operator_user ||
@@ -211,11 +191,8 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
       render: (_: any, { operator_user, team }: AlarmTableDataItem) => (
         <OperatorWithOrgCell operatorUser={operator_user} team={team} />
       ),
-    },
-    {
-      title: t('alarms.owners'),
-      dataIndex: 'owners',
-      key: 'owners',
+    }),
+    tableColumn('owners', t('alarms.owners'), {
       width: 180,
       render: (_: unknown, { owners }: AlarmTableDataItem) => (
         <EllipsisWithTooltip
@@ -223,11 +200,8 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
           className="block w-full truncate"
         />
       ),
-    },
-    {
-      title: t('alarms.notificationStatus'),
-      dataIndex: 'notify_status',
-      key: 'notify_status',
+    }),
+    tableColumn('notify_status', t('alarms.notificationStatus'), {
       width: 150,
       render: (_: any, { notify_status, notify_total, notify_records }: AlarmTableDataItem) => (
         <NotificationStatusTooltip
@@ -236,21 +210,18 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
           records={notify_records}
         />
       ),
-    },
+    }),
     // {
     //   title: t('alarms.ruleId'),
     //   dataIndex: 'rule_id',
     //   key: 'rule_id',
     //   width: 250,
     // },
-    {
-      title: t('alarms.createTime'),
-      dataIndex: 'created_at',
-      key: 'created_at',
+    tableColumn('created_at', t('alarms.createTime'), {
       width: 180,
       render: (_: any, { created_at }: AlarmTableDataItem) =>
         created_at ? convertToLocalizedTime(created_at) : '--',
-    },
+    }),
     {
       title: t('alarmCommon.action'),
       key: ALARM_TABLE_ACTION_COLUMN_KEY,

@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState, useEffect } from 'react';
 import styles from './index.module.scss';
 import type { Dayjs } from 'dayjs';
@@ -219,49 +220,31 @@ const OperationLog: React.FC = () => {
 
   const buildColumns = () => {
     return [
-      {
-        title: t('OperationLog.operator'),
-        dataIndex: 'operator',
-        key: 'operator',
+      tableColumn('operator', t('OperationLog.operator'), {
         width: 160,
-      },
-      {
-        title: t('OperationLog.operationObject'),
-        dataIndex: 'model_object',
-        key: 'model_object',
+      }),
+      tableColumn('model_object', t('OperationLog.operationObject'), {
         width: 160,
         render: (value: string) => localizedModelObject(t, value),
-      },
-      {
-        title: t('OperationLog.operationType'),
-        dataIndex: 'type',
-        key: 'type',
+      }),
+      tableColumn('type', t('OperationLog.operationType'), {
         width: 120,
         render: (type: string) => t(`OperationLog.operationOpts.${type}`),
-      },
-      {
-        title: t('OperationLog.scenario'),
-        dataIndex: 'scenario',
-        key: 'scenario',
+      }),
+      tableColumn('scenario', t('OperationLog.scenario'), {
         width: 140,
         render: (scenario: string) =>
           scenario
             ? localizedEnumLabel(t, 'OperationLog.scenarioOpts', scenario, scenarioEnum)
             : '--',
-      },
-      {
-        title: t('OperationLog.operationTime'),
-        dataIndex: 'created_at',
-        key: 'created_at',
+      }),
+      tableColumn('created_at', t('OperationLog.operationTime'), {
         width: 240,
         render: (time: string) => dayjs(time).format('YYYY-MM-DD HH:mm:ss'),
-      },
-      {
-        title: t('OperationLog.summary'),
-        dataIndex: 'message',
-        key: 'message',
+      }),
+      tableColumn('message', t('OperationLog.summary'), {
         width: 300,
-      },
+      }),
     ];
   };
 

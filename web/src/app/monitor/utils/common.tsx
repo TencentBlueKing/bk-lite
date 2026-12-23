@@ -1,3 +1,4 @@
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import {
   CascaderItem,
   OriginOrganization,
@@ -586,18 +587,12 @@ export const getBaseInstanceColumn = (config: {
     columnItems.splice(
       1,
       0,
-      {
-        title: config.t('monitor.views.processName'),
-        dataIndex: 'process_name',
-        key: 'process_name',
+      tableColumn('process_name', config.t('monitor.views.processName'), {
         onCell: () => ({ style: { minWidth: 120 } }),
         render: (_: unknown, record: TableDataItem) =>
           renderAssetText(showProcessName(record))
-      },
-      {
-        title: config.t('monitor.views.hostName'),
-        dataIndex: 'base_instance_name',
-        key: 'base_instance_name',
+      }),
+      tableColumn('base_instance_name', config.t('monitor.views.hostName'), {
         onCell: () => ({ style: { minWidth: 150 } }),
         filterMultiple: true,
         filterSearch: true,
@@ -615,7 +610,7 @@ export const getBaseInstanceColumn = (config: {
           }
           return renderAssetText(displayName);
         }
-      }
+      })
     );
   }
   if (isDerivative) {

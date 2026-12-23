@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useMemo } from 'react';
 import dayjs from 'dayjs';
 import OperateModal from './components/operateModal';
@@ -28,16 +29,10 @@ const AlertAssign: React.FC = () => {
   const { convertToLocalizedTime } = useLocalizedTime();
 
   const columns = useMemo(() => [
-    {
-      title: t('settings.assignName'),
-      dataIndex: 'name',
-      key: 'name',
+    tableColumn('name', t('settings.assignName'), {
       width: 150,
-    },
-    {
-      title: t('settings.assignPersonnel'),
-      dataIndex: 'personnel',
-      key: 'personnel',
+    }),
+    tableColumn('personnel', t('settings.assignPersonnel'), {
       width: 180,
       shouldCellUpdate: (
         prev: AlertAssignListItem,
@@ -82,7 +77,7 @@ const AlertAssign: React.FC = () => {
           </div>
         );
       },
-    },
+    }),
     {
       title: t('settings.assignTime'),
       key: 'assignTime',
@@ -110,10 +105,7 @@ const AlertAssign: React.FC = () => {
         return `${label} ${fmt(start_time)} - ${fmt(end_time)}`;
       },
     },
-    {
-      title: t('settings.assignStatus'),
-      dataIndex: 'assignStatus',
-      key: 'assignStatus',
+    tableColumn('assignStatus', t('settings.assignStatus'), {
       width: 100,
       render: (_: unknown, row: AlertAssignListItem) => {
         const { is_active } = row;
@@ -125,7 +117,7 @@ const AlertAssign: React.FC = () => {
           </span>
         );
       },
-    },
+    }),
     {
       title: (
         <span className="inline-flex items-center gap-1">
@@ -139,15 +131,12 @@ const AlertAssign: React.FC = () => {
       key: 'priority',
       width: 100,
     },
-    {
-      title: t('settings.assignCreateTime'),
-      dataIndex: 'created_at',
-      key: 'created_at',
+    tableColumn('created_at', t('settings.assignCreateTime'), {
       width: 180,
       render: (val: string) => {
         return convertToLocalizedTime(val, 'YYYY-MM-DD HH:mm:ss');
       },
-    },
+    }),
   ], [t, groupTree, convertToLocalizedTime]);
 
   return (

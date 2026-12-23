@@ -1,4 +1,5 @@
 'use client';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import {
   Input,
@@ -150,11 +151,7 @@ const Alert: React.FC = () => {
         <>{updated_at ? convertToLocalizedTime(updated_at) : '--'}</>
       )
     },
-    {
-      title: t('log.event.alertName'),
-      dataIndex: 'alert_name',
-      key: 'alert_name'
-    },
+    tableColumn('alert_name', t('log.event.alertName')),
     {
       title: t('log.event.alertType'),
       dataIndex: 'alert_type',
@@ -196,10 +193,7 @@ const Alert: React.FC = () => {
         <>{t(`log.event.${record.notice ? 'notified' : 'unnotified'}`)}</>
       )
     },
-    {
-      title: t('log.event.handler'),
-      dataIndex: 'handlers',
-      key: 'handlers',
+    tableColumn('handlers', t('log.event.handler'), {
       render: (_: unknown, record: TableDataItem) => {
         const text = formatAlertHandlers(
           record.handlers,
@@ -212,7 +206,7 @@ const Alert: React.FC = () => {
           <>--</>
         );
       }
-    },
+    }),
     {
       title: t('common.action'),
       key: 'action',

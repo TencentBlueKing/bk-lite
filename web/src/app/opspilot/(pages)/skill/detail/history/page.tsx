@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Drawer, Input, Select, Tooltip } from 'antd';
 import { FundOutlined, SyncOutlined } from '@ant-design/icons';
@@ -196,35 +197,23 @@ const SkillHistoryPage: React.FC = () => {
           <EllipsisWithTooltip text={value} className="truncate block" />
         ),
       },
-      {
-        title: t('skill.history.title', '标题'),
-        dataIndex: 'title',
-        key: 'title',
+      tableColumn('title', t('skill.history.title', '标题'), {
         render: (text: string) => (
           <EllipsisWithTooltip text={text} className="truncate block w-full" />
         ),
-      },
-      {
-        title: t('skill.history.createdAt', '创建时间'),
-        dataIndex: 'created_at',
-        key: 'created_at',
+      }),
+      tableColumn('created_at', t('skill.history.createdAt', '创建时间'), {
         width: 180,
         render: (value: string) => formatTime(value),
-      },
-      {
-        title: t('skill.history.updatedAt', '更新时间'),
-        dataIndex: 'updated_at',
-        key: 'updated_at',
+      }),
+      tableColumn('updated_at', t('skill.history.updatedAt', '更新时间'), {
         width: 180,
         render: (value: string) => formatTime(value),
-      },
-      {
-        title: t('skill.history.count', '数量'),
-        dataIndex: 'count',
-        key: 'count',
+      }),
+      tableColumn('count', t('skill.history.count', '数量'), {
         width: 80,
         render: (value: number) => value ?? 0,
-      },
+      }),
       {
         title: t('common.actions', '操作'),
         key: 'actions',

@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Spin, Tag, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -238,10 +239,7 @@ const OpenApiDocsPage: React.FC = () => {
         </div>
       ),
     },
-    {
-      title: t('system.settings.openapiDocs.path'),
-      dataIndex: 'path',
-      key: 'path',
+    tableColumn('path', t('system.settings.openapiDocs.path'), {
       width: 220,
       ellipsis: { showTitle: false },
       render: (path: string) => {
@@ -264,11 +262,8 @@ const OpenApiDocsPage: React.FC = () => {
           </div>
         );
       },
-    },
-    {
-      title: t('system.settings.openapiDocs.service'),
-      dataIndex: 'service',
-      key: 'service',
+    }),
+    tableColumn('service', t('system.settings.openapiDocs.service'), {
       width: 112,
       ellipsis: { showTitle: false },
       render: (service: string) => (
@@ -278,7 +273,7 @@ const OpenApiDocsPage: React.FC = () => {
           getPopupContainer={() => document.body}
         />
       ),
-    },
+    }),
     {
       title: t('system.settings.openapiDocs.summary'),
       dataIndex: 'summary',

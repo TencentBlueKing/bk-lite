@@ -1,4 +1,5 @@
 "use client";
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Popconfirm } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
@@ -86,28 +87,17 @@ const DataManagement: React.FC = () => {
   }, [handleModalCancel]);
 
   const columns = useMemo(() => [
-    {
-      title: t('common.name'),
-      dataIndex: 'name',
-      key: 'name',
-    },
-    {
-      title: t('system.data.description'),
-      dataIndex: 'description',
-      key: 'description',
-    },
+    tableColumn('name', t('common.name')),
+    tableColumn('description', t('system.data.description')),
     {
       title: t('system.user.form.ruleRange'),
       dataIndex: 'rangeText',
       key: 'rangeText',
       ellipsis: true,
     },
-    {
-      title: t('system.data.group'),
-      dataIndex: 'group_name',
-      key: 'group_name',
+    tableColumn('group_name', t('system.data.group'), {
       render: (group_name: string) => group_name || '-'
-    },
+    }),
     {
       title: t('common.actions'),
       key: 'actions',

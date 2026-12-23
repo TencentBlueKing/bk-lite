@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useMemo } from 'react';
 import OperateModal from './components/operateModal';
 import RuleList from '../components/ruleList';
@@ -16,26 +17,17 @@ const AlertEnrichment: React.FC = () => {
 
   const columns = useMemo(
     () => [
-      {
-        title: t('settings.enrichmentName'),
-        dataIndex: 'name',
-        key: 'name',
+      tableColumn('name', t('settings.enrichmentName'), {
         width: 200,
-      },
-      {
-        title: t('settings.enrichmentProvider'),
-        dataIndex: 'provider_type',
-        key: 'provider_type',
+      }),
+      tableColumn('provider_type', t('settings.enrichmentProvider'), {
         width: 120,
-      },
-      {
-        title: t('settings.enrichmentNamespace'),
-        dataIndex: 'namespace',
-        key: 'namespace',
+      }),
+      tableColumn('namespace', t('settings.enrichmentNamespace'), {
         width: 140,
         render: (val: string, row: EnrichmentRuleListItem) =>
           val || row.provider_type,
-      },
+      }),
       {
         title: t('settings.assignStatus'),
         key: 'assignStatus',
@@ -51,14 +43,11 @@ const AlertEnrichment: React.FC = () => {
             </span>
           ),
       },
-      {
-        title: t('settings.assignCreateTime'),
-        dataIndex: 'created_at',
-        key: 'created_at',
+      tableColumn('created_at', t('settings.assignCreateTime'), {
         width: 180,
         render: (val: string) =>
           convertToLocalizedTime(val, 'YYYY-MM-DD HH:mm:ss'),
-      },
+      }),
     ],
     [t, convertToLocalizedTime]
   );

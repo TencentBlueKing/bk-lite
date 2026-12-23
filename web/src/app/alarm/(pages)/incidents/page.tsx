@@ -1,4 +1,5 @@
 'use client';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import './register-incidents-pilot';
 import React, { useState, useEffect } from 'react';
 import AlarmStatusText from '@/app/alarm/components/alarm-status-text';
@@ -87,14 +88,11 @@ const IncidentsPage: React.FC = () => {
         );
       },
     },
-    {
-      title: t('alarms.createTime'),
-      dataIndex: 'created_at',
-      key: 'created_at',
+    tableColumn('created_at', t('alarms.createTime'), {
       width: 170,
       // TODO(timezone): 与全站 convertToLocalizedTime 约定不一致——当前原样显示后端 DRF 输出的用户时区串，
       // 数值恰好正确，但属隐式依赖。后续统一为 convertToLocalizedTime 以消除约定分裂。
-    },
+    }),
     {
       title: t('alarms.incidentName'),
       dataIndex: 'title',
@@ -103,12 +101,9 @@ const IncidentsPage: React.FC = () => {
       onCell: (record) =>
         getIncidentDetailTriggerCellProps(record, 'title', onOpenDetail),
     },
-    {
-      title: t('alarms.source'),
-      dataIndex: 'sources',
-      key: 'sources',
+    tableColumn('sources', t('alarms.source'), {
       width: 140,
-    },
+    }),
     {
       title: t('incidents.alarmCount'),
       dataIndex: 'alert_count',
@@ -136,10 +131,7 @@ const IncidentsPage: React.FC = () => {
       onCell: (record) =>
         getIncidentDetailTriggerCellProps(record, 'duration', onOpenDetail),
     },
-    {
-      title: t('alarms.assignee'),
-      dataIndex: 'operator_users',
-      key: 'operator_users',
+    tableColumn('operator_users', t('alarms.assignee'), {
       width: 200,
       shouldCellUpdate: (
         prev: IncidentTableDataItem,
@@ -147,7 +139,7 @@ const IncidentsPage: React.FC = () => {
       ) => prev?.operator_users !== next?.operator_users,
       render: (_: any, { operator_users }: IncidentTableDataItem) =>
         operator_users ? <UserAvatar userName={operator_users} /> : '--',
-    },
+    }),
     {
       title: t('alarmCommon.action'),
       key: 'action',

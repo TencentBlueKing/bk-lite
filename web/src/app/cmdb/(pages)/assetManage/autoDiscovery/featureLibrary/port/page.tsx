@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React from 'react';
 import { Form, Input, InputNumber, Tag } from 'antd';
 import { usePortFingerprintApi } from '@/app/cmdb/api';
@@ -29,26 +30,20 @@ export default function PortFingerprintPage() {
         protocol: 'tcp',
       })}
       columns={[
-        {
-          title: t('OidLibrary.port'),
-          dataIndex: 'port',
-          key: 'port',
+        tableColumn('port', t('OidLibrary.port'), {
           width: 140,
           render: (port: number) => (
             <span className="font-mono font-medium text-[var(--color-text-1)]">{port}</span>
           ),
-        },
-        {
-          title: t('OidLibrary.protocol'),
-          dataIndex: 'protocol',
-          key: 'protocol',
+        }),
+        tableColumn('protocol', t('OidLibrary.protocol'), {
           width: 120,
           render: (proto: string) => (
             <Tag className="!m-0 !rounded !border-0 !bg-[var(--color-fill-2)] !px-1.5 !text-xs font-mono !text-[var(--color-text-2)] uppercase">
               {proto || 'tcp'}
             </Tag>
           ),
-        },
+        }),
       ]}
     >
       {(targetFields) => (

@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState } from 'react';
 import { Tag } from 'antd';
 import { useTranslation } from '@/utils/i18n';
@@ -89,12 +90,9 @@ const SourceDevice = () => {
   );
 
   const columns: ColumnItem[] = [
-    {
-      title: t('log.sourceDevice.receiveType'),
-      dataIndex: 'receive_type',
-      key: 'receive_type',
+    tableColumn('receive_type', t('log.sourceDevice.receiveType'), {
       render: () => t('log.sourceDevice.syslog')
-    },
+    }),
     {
       title: t('log.sourceDevice.cloudRegion'),
       dataIndex: 'cloud_region_id',
@@ -106,46 +104,31 @@ const SourceDevice = () => {
         />
       )
     },
-    {
-      title: t('log.sourceDevice.sourceIp'),
-      dataIndex: 'source_ip',
-      key: 'source_ip',
+    tableColumn('source_ip', t('log.sourceDevice.sourceIp'), {
       render: (value: string) => (
         <EllipsisWithTooltip
           className="w-full overflow-hidden text-ellipsis whitespace-nowrap"
           text={value}
         />
       )
-    },
-    {
-      title: t('log.sourceDevice.hostname'),
-      dataIndex: 'hostname',
-      key: 'hostname',
+    }),
+    tableColumn('hostname', t('log.sourceDevice.hostname'), {
       render: (value: string) => (
         <EllipsisWithTooltip
           className="w-full overflow-hidden text-ellipsis whitespace-nowrap"
           text={value}
         />
       )
-    },
-    {
-      title: t('log.sourceDevice.firstSeen'),
-      dataIndex: 'first_seen',
-      key: 'first_seen',
+    }),
+    tableColumn('first_seen', t('log.sourceDevice.firstSeen'), {
       render: (value: string) =>
         convertToLocalizedTime(value, 'YYYY-MM-DD HH:mm:ss')
-    },
-    {
-      title: t('log.sourceDevice.lastSeen'),
-      dataIndex: 'last_seen',
-      key: 'last_seen',
+    }),
+    tableColumn('last_seen', t('log.sourceDevice.lastSeen'), {
       render: (value: string) =>
         convertToLocalizedTime(value, 'YYYY-MM-DD HH:mm:ss')
-    },
-    {
-      title: t('log.sourceDevice.status'),
-      dataIndex: 'status',
-      key: 'status',
+    }),
+    tableColumn('status', t('log.sourceDevice.status'), {
       filters: [
         { text: renderStatus('active'), value: 'active' },
         { text: renderStatus('silent'), value: 'silent' }
@@ -153,7 +136,7 @@ const SourceDevice = () => {
       filterMultiple: false,
       filteredValue: applied.status ? [applied.status] : null,
       render: renderStatus
-    }
+    })
   ];
 
   return (

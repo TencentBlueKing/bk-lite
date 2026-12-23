@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Drawer, Modal, Pagination, Space, Tag, Tabs, Tooltip, message } from 'antd';
 import type { TableProps } from 'antd';
@@ -934,18 +935,12 @@ const InstallPage = () => {
       width: 84,
       render: (value: string) => osLabel(value || '', linuxLabel, windowsLabel)
     },
-    {
-      title: t('node-manager.cloudregion.installPage.username'),
-      dataIndex: 'username',
-      key: 'username',
+    tableColumn('username', t('node-manager.cloudregion.installPage.username'), {
       width: 88
-    },
-    {
-      title: t('node-manager.cloudregion.installPage.port'),
-      dataIndex: 'port',
-      key: 'port',
+    }),
+    tableColumn('port', t('node-manager.cloudregion.installPage.port'), {
       width: 64
-    },
+    }),
     {
       title: t('node-manager.cloudregion.node.status'),
       dataIndex: 'status',

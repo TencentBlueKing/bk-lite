@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import OperateModal from './components/operateModal';
 import AlertListDrawer from './components/alertListDrawer';
@@ -126,16 +127,10 @@ const CorrelationRulesPage: React.FC = () => {
   };
 
   const columns = useMemo(() => [
-    {
-      title: t('settings.name'),
-      dataIndex: 'name',
-      key: 'name',
+    tableColumn('name', t('settings.name'), {
       width: 150,
-    },
-    {
-      title: t('settings.correlation.type'),
-      dataIndex: 'strategy_type',
-      key: 'strategy_type',
+    }),
+    tableColumn('strategy_type', t('settings.correlation.type'), {
       width: 150,
       render: (text: string) => {
         if (text === 'smart_denoise') return t('settings.correlation.noiseReduction');
@@ -143,7 +138,7 @@ const CorrelationRulesPage: React.FC = () => {
         if (text === 'instant') return t('settings.correlation.instantAlert');
         return text || '-';
       },
-    },
+    }),
     {
       title: t('settings.correlation.scope'),
       dataIndex: 'match_rules',
@@ -154,27 +149,18 @@ const CorrelationRulesPage: React.FC = () => {
         return hasRules ? t('settings.correlation.filter') : t('alarmCommon.all');
       },
     },
-    {
-      title: t('settings.assignCreateTime'),
-      dataIndex: 'created_at',
-      key: 'created_at',
+    tableColumn('created_at', t('settings.assignCreateTime'), {
       width: 180,
       render: (text: string) => text ? convertToLocalizedTime(text) : '-',
-    },
-    {
-      title: t('settings.correlation.executionTime'),
-      dataIndex: 'last_execute_time',
-      key: 'last_execute_time',
+    }),
+    tableColumn('last_execute_time', t('settings.correlation.executionTime'), {
       width: 180,
       render: (text: string) => text ? convertToLocalizedTime(text) : '-',
-    },
-    {
-      title: t('settings.correlation.lastUpdateTime'),
-      dataIndex: 'updated_at',
-      key: 'updated_at',
+    }),
+    tableColumn('updated_at', t('settings.correlation.lastUpdateTime'), {
       width: 180,
       render: (text: string) => text ? convertToLocalizedTime(text) : '-',
-    },
+    }),
     {
       title: t('settings.assignActions'),
       key: 'operation',

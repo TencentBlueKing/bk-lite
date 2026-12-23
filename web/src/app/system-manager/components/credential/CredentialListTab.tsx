@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { Button, Empty, message, Popconfirm, Space, Switch, Tabs, Tag } from 'antd';
@@ -253,28 +254,19 @@ const CredentialListTab: React.FC<CredentialListTabProps> = ({ onGoTypes, active
         </Button>
       ),
     },
-    {
-      title: t('system.credential.type'),
-      dataIndex: 'type',
-      key: 'type',
+    tableColumn('type', t('system.credential.type'), {
       width: 140,
       render: (key: string) => (
         <span className="text-sm text-[var(--color-text-2)]">
           {types.find((item) => item.key === key)?.name || key}
         </span>
       ),
-    },
-    {
-      title: t('system.credential.organization'),
-      dataIndex: 'group_id',
-      key: 'group_id',
+    }),
+    tableColumn('group_id', t('system.credential.organization'), {
       width: 140,
       render: (id: number) => <span className="text-sm text-[var(--color-text-2)]">{groupName(id)}</span>,
-    },
-    {
-      title: t('system.credential.refs'),
-      dataIndex: 'refs',
-      key: 'refs',
+    }),
+    tableColumn('refs', t('system.credential.refs'), {
       width: 110,
       render: (refs: unknown) => {
         const display = classifyCredentialRefs(refs);
@@ -312,11 +304,8 @@ const CredentialListTab: React.FC<CredentialListTabProps> = ({ onGoTypes, active
         }
         return <span className="text-sm text-[var(--color-text-2)]">{display.value}</span>;
       },
-    },
-    {
-      title: t('system.credential.enabled'),
-      dataIndex: 'disabled',
-      key: 'disabled',
+    }),
+    tableColumn('disabled', t('system.credential.enabled'), {
       width: 90,
       align: 'center',
       render: (disabled: boolean, record: CredentialItem) => (
@@ -351,7 +340,7 @@ const CredentialListTab: React.FC<CredentialListTabProps> = ({ onGoTypes, active
           </span>
         )
       ),
-    },
+    }),
     {
       title: t('common.actions'),
       key: 'actions',

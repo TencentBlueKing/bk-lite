@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import { formatMatchRules } from '@/app/alarm/utils/multivalueRules';
 
 import React, { useMemo } from 'react';
@@ -32,16 +33,10 @@ const ActionRules: React.FC = () => {
 
   const columns = useMemo(
     () => [
-      {
-        title: t('settings.actionRuleName'),
-        dataIndex: 'name',
-        key: 'name',
+      tableColumn('name', t('settings.actionRuleName'), {
         width: 150,
-      },
-      {
-        title: t('settings.actionTriggerEvent'),
-        dataIndex: 'trigger_events',
-        key: 'trigger_events',
+      }),
+      tableColumn('trigger_events', t('settings.actionTriggerEvent'), {
         width: 220,
         render: (events: string[]) =>
           events && events.length > 0 ? (
@@ -53,11 +48,8 @@ const ActionRules: React.FC = () => {
           ) : (
             '--'
           ),
-      },
-      {
-        title: t('settings.assignStrategy.formMatchingRules'),
-        dataIndex: 'match_rules',
-        key: 'match_rules',
+      }),
+      tableColumn('match_rules', t('settings.assignStrategy.formMatchingRules'), {
         width: 250,
         render: (matchRules: ActionRuleListItem['match_rules']) => (
           <Tooltip title={renderMatchRulesSummary(matchRules)}>
@@ -66,16 +58,13 @@ const ActionRules: React.FC = () => {
             </span>
           </Tooltip>
         ),
-      },
-      {
-        title: t('settings.actionType'),
-        dataIndex: 'action_type',
-        key: 'action_type',
+      }),
+      tableColumn('action_type', t('settings.actionType'), {
         width: 120,
         render: (type: ActionRuleListItem['action_type']) => (
           <Tag>{actionTypeLabelMap[type] || type}</Tag>
         ),
-      },
+      }),
     ],
     [t, triggerEventLabelMap, actionTypeLabelMap]
   );

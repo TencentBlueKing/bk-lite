@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState } from 'react';
 import { useSettingsList } from '../useSettingsList';
 import OperateModal from './operateModal';
@@ -106,38 +107,23 @@ const DataConnectionPage: React.FC = () => {
   };
 
   const columns = [
-    {
-      title: t('dataConnection.name'),
-      dataIndex: 'name',
-      key: 'name',
+    tableColumn('name', t('dataConnection.name'), {
       width: 180,
-    },
-    {
-      title: t('dataConnection.type'),
-      dataIndex: 'connection_type',
-      key: 'connection_type',
+    }),
+    tableColumn('connection_type', t('dataConnection.type'), {
       width: 140,
       render: (value: string) => typeLabels[value] || value || '-',
-    },
-    {
-      title: t('dataConnection.endpoint'),
-      dataIndex: 'endpoint_summary',
-      key: 'endpoint_summary',
+    }),
+    tableColumn('endpoint_summary', t('dataConnection.endpoint'), {
       width: 220,
       ellipsis: true,
       render: (value: string) => value || '-',
-    },
-    {
-      title: t('dataConnection.references'),
-      dataIndex: 'reference_count',
-      key: 'reference_count',
+    }),
+    tableColumn('reference_count', t('dataConnection.references'), {
       width: 100,
       render: (value: number) => value ?? 0,
-    },
-    {
-      title: t('dataConnection.enabled'),
-      dataIndex: 'is_active',
-      key: 'is_active',
+    }),
+    tableColumn('is_active', t('dataConnection.enabled'), {
       width: 100,
       render: (value: boolean, row: DataConnectionItem) => (
         <PermissionWrapper requiredPermissions={['Edit']}>
@@ -150,22 +136,16 @@ const DataConnectionPage: React.FC = () => {
           />
         </PermissionWrapper>
       ),
-    },
-    {
-      title: t('dataConnection.describe'),
-      dataIndex: 'description',
-      key: 'description',
+    }),
+    tableColumn('description', t('dataConnection.describe'), {
       width: 200,
       ellipsis: true,
       render: (value: string) => value || '-',
-    },
-    {
-      title: t('dataConnection.createdTime'),
-      dataIndex: 'created_at',
-      key: 'created_at',
+    }),
+    tableColumn('created_at', t('dataConnection.createdTime'), {
       width: 180,
       render: (text: string) => (text ? convertToLocalizedTime(text) : '-'),
-    },
+    }),
     {
       title: t('common.actions'),
       key: 'operation',

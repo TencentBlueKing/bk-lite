@@ -1,4 +1,5 @@
 'use client';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useCallback } from 'react';
 import { Input, Spin, Drawer, Button, Tag, Tooltip, Timeline, Segmented } from 'antd';
 import { ClockCircleOutlined, SyncOutlined, RightOutlined } from '@ant-design/icons';
@@ -633,16 +634,10 @@ const StudioLogsPage: React.FC = () => {
 
   // Columns for workflow task results (bot_type === 3)
   const workflowColumns: ColumnType<WorkflowTaskResult>[] = [
-    {
-      title: t('studio.logs.table.runTime'),
-      dataIndex: 'run_time',
-      key: 'run_time',
+    tableColumn('run_time', t('studio.logs.table.runTime'), {
       render: (text) => convertToLocalizedTime(text),
-    },
-    {
-      title: t('studio.logs.table.executeType'),
-      dataIndex: 'execute_type',
-      key: 'execute_type',
+    }),
+    tableColumn('execute_type', t('studio.logs.table.executeType'), {
       render: (text) => {
         if (!text) return '-';
         return (
@@ -651,7 +646,7 @@ const StudioLogsPage: React.FC = () => {
           </Tag>
         );
       },
-    },
+    }),
     {
       title: t('studio.logs.table.status'),
       dataIndex: 'status',
@@ -686,12 +681,9 @@ const StudioLogsPage: React.FC = () => {
         return <Tag color={statusColor}>{statusText}</Tag>;
       },
     },
-    {
-      title: t('studio.logs.table.executionDuration'),
-      dataIndex: 'execution_duration',
-      key: 'execution_duration',
+    tableColumn('execution_duration', t('studio.logs.table.executionDuration'), {
       render: (duration) => formatDurationMs(duration, t),
-    },
+    }),
     {
       title: t('common.actions'),
       key: 'actions',

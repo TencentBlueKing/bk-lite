@@ -1,3 +1,4 @@
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useMemo } from 'react';
 import { Tag } from 'antd';
 import ComTable from '../comTable';
@@ -11,40 +12,28 @@ interface DockerLogTailProps {
 
 /** 列定义（静态，不依赖 hooks，可在模块顶层定义） */
 const LOG_COLUMNS = [
-  {
-    title: '时间',
-    dataIndex: 'time',
-    key: 'time',
+  tableColumn('time', '时间', {
     width: 72,
     render: (text: string) => (
       <span className="font-mono text-xs text-[var(--color-text-3)]">
         {text}
       </span>
     )
-  },
-  {
-    title: '容器',
-    dataIndex: 'container',
-    key: 'container',
+  }),
+  tableColumn('container', '容器', {
     width: 88,
     ellipsis: true,
     render: (text: string) => (
       <span className="text-xs font-medium">{text}</span>
     )
-  },
-  {
-    title: '日志流',
-    dataIndex: 'stream',
-    key: 'stream',
+  }),
+  tableColumn('stream', '日志流', {
     width: 60,
     render: (text: string) => (
       <span className="text-xs text-[var(--color-text-3)]">{text}</span>
     )
-  },
-  {
-    title: '级别',
-    dataIndex: 'level',
-    key: 'level',
+  }),
+  tableColumn('level', '级别', {
     width: 56,
     render: (text: string) => {
       if (!text)
@@ -61,11 +50,8 @@ const LOG_COLUMNS = [
         </Tag>
       );
     }
-  },
-  {
-    title: '日志内容',
-    dataIndex: 'message',
-    key: 'message',
+  }),
+  tableColumn('message', '日志内容', {
     ellipsis: true,
     render: (text: string, record: any) => {
       const isError = record.level === 'ERROR' || record.level === 'FATAL';
@@ -78,7 +64,7 @@ const LOG_COLUMNS = [
         </span>
       );
     }
-  }
+  })
 ];
 
 const DockerLogTail: React.FC<DockerLogTailProps> = ({

@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import {
   Segmented,
@@ -434,13 +435,10 @@ const JobRecordPage = () => {
   };
 
   const columns: ColumnItem[] = [
-    {
-      title: t('job.jobId'),
-      dataIndex: 'id',
-      key: 'id',
+    tableColumn('id', t('job.jobId'), {
       width: 100,
       render: (value: number) => <span>{`#${value}`}</span>,
-    },
+    }),
     {
       title: t('job.jobName'),
       dataIndex: 'name',
@@ -461,10 +459,7 @@ const JobRecordPage = () => {
         return <Tag color={colorMap[record.job_type] || 'default'}>{text}</Tag>;
       },
     },
-    {
-      title: t('job.triggerSource'),
-      dataIndex: 'trigger_source',
-      key: 'trigger_source',
+    tableColumn('trigger_source', t('job.triggerSource'), {
       width: 120,
       render: (_: unknown, record: JobRecord) => {
         const source = record.trigger_source || record.source;
@@ -472,48 +467,30 @@ const JobRecordPage = () => {
         const label = record.trigger_source_display || record.source_display || config.label;
         return <Tag color={config.color}>{label}</Tag>;
       },
-    },
-    {
-      title: t('job.organization'),
-      dataIndex: 'team_name',
-      key: 'team_name',
+    }),
+    tableColumn('team_name', t('job.organization'), {
       width: getOrganizationColumnWidth(data),
       render: (_: unknown, record: JobRecord) => <OrganizationTags names={record.team_name} />,
-    },
-    {
-      title: t('job.executionStatus'),
-      dataIndex: 'status',
-      key: 'status',
+    }),
+    tableColumn('status', t('job.executionStatus'), {
       width: 120,
       render: (value: JobRecordStatus) => (
         <ExecutionStatusBadge status={value} label={getStatusLabel(value)} />
       ),
-    },
-    {
-      title: t('job.initiator'),
-      dataIndex: 'created_by',
-      key: 'created_by',
+    }),
+    tableColumn('created_by', t('job.initiator'), {
       width: 120,
-    },
-    {
-      title: t('job.startTime'),
-      dataIndex: 'created_at',
-      key: 'created_at',
+    }),
+    tableColumn('created_at', t('job.startTime'), {
       width: 180,
       render: (text: string) =>
         <span>{text ? dayjs(text).format('YYYY-MM-DD HH:mm:ss') : '-'}</span>,
-    },
-    {
-      title: t('job.duration'),
-      dataIndex: 'duration',
-      key: 'duration',
+    }),
+    tableColumn('duration', t('job.duration'), {
       width: 100,
       render: (value: number | null) => <span>{formatDuration(value)}</span>,
-    },
-    {
-      title: t('job.operation'),
-      dataIndex: 'action',
-      key: 'action',
+    }),
+    tableColumn('action', t('job.operation'), {
       fixed: 'right',
       width: 120,
       render: (_: unknown, record: JobRecord) => (
@@ -524,7 +501,7 @@ const JobRecordPage = () => {
           {t('job.viewDetail')}
         </a>
       ),
-    },
+    }),
   ];
 
   const copyToClipboard = async (text: string) => {

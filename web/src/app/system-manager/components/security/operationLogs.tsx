@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState, useEffect, useRef } from 'react';
 import { Input, Select, Button, message, Drawer, Descriptions, Tag } from 'antd';
 import { DownloadOutlined, SearchOutlined, ReloadOutlined } from '@ant-design/icons';
@@ -243,38 +244,23 @@ const OperationLogs: React.FC = () => {
   };
 
   const columns = [
-    {
-      title: t('system.security.operationTime'),
-      dataIndex: 'operation_time',
-      key: 'operation_time',
+    tableColumn('operation_time', t('system.security.operationTime'), {
       width: 170,
       render: (time: string) => convertToLocalizedTime(time),
-    },
-    {
-      title: t('system.security.operator'),
-      dataIndex: 'username',
-      key: 'username',
+    }),
+    tableColumn('username', t('system.security.operator'), {
       width: 130,
-    },
-    {
-      title: t('system.security.sourceIp'),
-      dataIndex: 'source_ip',
-      key: 'source_ip',
+    }),
+    tableColumn('source_ip', t('system.security.sourceIp'), {
       width: 130,
-    },
-    {
-      title: t('system.security.appName'),
-      dataIndex: 'app_name',
-      key: 'app_name',
+    }),
+    tableColumn('app_name', t('system.security.appName'), {
       width: 140,
       render: (_: string, record: OperationLog) => formatRecorded(formatAppName(record)),
-    },
-    {
-      title: t('system.security.operationType'),
-      dataIndex: 'action_type_display',
-      key: 'action_type_display',
+    }),
+    tableColumn('action_type_display', t('system.security.operationType'), {
       width: 120,
-    },
+    }),
     {
       title: t('system.security.operationObject'),
       key: 'target',
@@ -302,12 +288,9 @@ const OperationLogs: React.FC = () => {
         );
       },
     },
-    {
-      title: t('system.security.operationDetail'),
-      dataIndex: 'summary',
-      key: 'summary',
+    tableColumn('summary', t('system.security.operationDetail'), {
       ellipsis: true,
-    },
+    }),
     {
       title: t('common.actions'),
       key: 'detail',

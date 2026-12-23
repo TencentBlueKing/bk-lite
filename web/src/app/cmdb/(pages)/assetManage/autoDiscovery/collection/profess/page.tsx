@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import dayjs from 'dayjs';
 import styles from './index.module.scss';
@@ -1172,15 +1173,12 @@ const ProfessionalCollection: React.FC = () => {
 
   const getColumns = useCallback(
     (): TableColumnType<CollectTask>[] => [
-      {
-        title: t('Collection.table.taskName'),
-        dataIndex: 'name',
-        key: 'name',
+      tableColumn('name', t('Collection.table.taskName'), {
         fixed: 'left',
         width: 150,
         ellipsis: true,
         render: (text: string) => <span title={text || undefined}>{text || '--'}</span>,
-      },
+      }),
       {
         title: t('Collection.table.pluginName'),
         dataIndex: 'model_id',
@@ -1204,10 +1202,7 @@ const ProfessionalCollection: React.FC = () => {
           );
         },
       },
-      {
-        title: t('Collection.table.syncStatus'),
-        dataIndex: 'exec_status',
-        key: 'exec_status',
+      tableColumn('exec_status', t('Collection.table.syncStatus'), {
         width: 104,
         filters: statusFilters,
         filterMultiple: false,
@@ -1224,11 +1219,8 @@ const ProfessionalCollection: React.FC = () => {
             </div>
           );
         },
-      },
-      {
-        title: t('Collection.table.latestOverview'),
-        dataIndex: 'collect_digest',
-        key: 'collect_digest',
+      }),
+      tableColumn('collect_digest', t('Collection.table.latestOverview'), {
         width: 248,
         render: (_value, record: CollectTask) => {
           const digest = (record.message || {}) as CollectTaskMessage;
@@ -1295,20 +1287,14 @@ const ProfessionalCollection: React.FC = () => {
             <span>--</span>
           );
         },
-      },
-      {
-        title: t('Collection.table.syncTime'),
-        dataIndex: 'exec_time',
-        key: 'exec_time',
+      }),
+      tableColumn('exec_time', t('Collection.table.syncTime'), {
         width: 168,
         render: (text: string) => (
           <span>{text ? dayjs(text).format('YYYY-MM-DD HH:mm:ss') : '--'}</span>
         ),
-      },
-      {
-        title: t('Collection.table.reportTime'),
-        dataIndex: 'last_time',
-        key: 'last_time',
+      }),
+      tableColumn('last_time', t('Collection.table.reportTime'), {
         width: 168,
         render: (_, record: CollectTask) => {
           const lastTime = (record.message as CollectTaskMessage)?.last_time;
@@ -1316,14 +1302,11 @@ const ProfessionalCollection: React.FC = () => {
             <span>{lastTime ? formatCollectReportTime(lastTime) : '--'}</span>
           );
         },
-      },
-      {
-        title: t('Collection.table.creator'),
-        dataIndex: 'created_by',
-        key: 'created_by',
+      }),
+      tableColumn('created_by', t('Collection.table.creator'), {
         width: 88,
         render: (text: string) => <span>{text || '--'}</span>,
-      },
+      }),
       {
         title: (
           <Tooltip title={t('Collection.table.collectionSwitchHint')}>

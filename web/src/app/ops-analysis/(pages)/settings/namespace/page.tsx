@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState } from 'react';
 import { useSettingsList } from '../useSettingsList';
 import OperateModal from './operateModal';
@@ -43,48 +44,30 @@ const Namespace: React.FC = () => {
 
   const columns = [
     { title: t('namespace.name'), dataIndex: 'name', key: 'name', width: 150 },
-    {
-      title: t('namespace.account'),
-      dataIndex: 'account',
-      key: 'account',
+    tableColumn('account', t('namespace.account'), {
       width: 150,
-    },
-    {
-      title: t('namespace.domain'),
-      dataIndex: 'domain',
-      key: 'domain',
+    }),
+    tableColumn('domain', t('namespace.domain'), {
       width: 150,
-    },
-    {
-      title: t('namespace.title'),
-      dataIndex: 'namespace',
-      key: 'namespace',
+    }),
+    tableColumn('namespace', t('namespace.title'), {
       width: 150,
-    },
-    {
-      title: t('namespace.tls'),
-      dataIndex: 'enable_tls',
-      key: 'enable_tls',
+    }),
+    tableColumn('enable_tls', t('namespace.tls'), {
       width: 80,
       render: (enable_tls: boolean) => (
         <Tag color={enable_tls ? 'green' : 'default'}>
           {enable_tls ? t('namespace.tlsEnabled') : t('namespace.tlsDisabled')}
         </Tag>
       ),
-    },
-    {
-      title: t('namespace.describe'),
-      dataIndex: 'desc',
-      key: 'desc',
+    }),
+    tableColumn('desc', t('namespace.describe'), {
       width: 200,
-    },
-    {
-      title: t('namespace.createdTime'),
-      dataIndex: 'created_at',
-      key: 'created_at',
+    }),
+    tableColumn('created_at', t('namespace.createdTime'), {
       width: 180,
       render: (text: string) => (text ? convertToLocalizedTime(text) : '-'),
-    },
+    }),
     {
       title: t('common.actions'),
       key: 'operation',

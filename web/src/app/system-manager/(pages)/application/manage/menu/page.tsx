@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useMemo, useCallback } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { Button, Form, Tag, message } from 'antd';
@@ -73,22 +74,13 @@ const CustomMenuPage = () => {
 
   const columns = useMemo(
     () => [
-      {
-        title: t('system.menu.name'),
-        dataIndex: 'display_name',
-        key: 'display_name',
+      tableColumn('display_name', t('system.menu.name'), {
         render: (text: string) => <span className={styles.textEllipsis}>{text}</span>,
-      },
-      {
-        title: t('system.menu.updatedBy'),
-        dataIndex: 'updated_by',
-        key: 'updated_by',
+      }),
+      tableColumn('updated_by', t('system.menu.updatedBy'), {
         render: (text: string) => <span className={styles.textEllipsis}>{text}</span>,
-      },
-      {
-        title: t('system.menu.updatedAt'),
-        dataIndex: 'updated_at',
-        key: 'updated_at',
+      }),
+      tableColumn('updated_at', t('system.menu.updatedAt'), {
         render: (text: string) => {
           if (!text) return '-';
           try {
@@ -98,17 +90,14 @@ const CustomMenuPage = () => {
             return text;
           }
         },
-      },
-      {
-        title: t('system.menu.enabled'),
-        dataIndex: 'is_enabled',
-        key: 'is_enabled',
+      }),
+      tableColumn('is_enabled', t('system.menu.enabled'), {
         render: (enabled: boolean) => (
           <Tag color={enabled ? 'green' : 'red'}>
             {enabled ? t('system.menu.enable') : t('system.menu.disable')}
           </Tag>
         ),
-      },
+      }),
       {
         title: t('common.actions'),
         key: 'actions',

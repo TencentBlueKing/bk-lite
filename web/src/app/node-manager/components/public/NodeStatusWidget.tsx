@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import { RefreshAction } from '@/components/refresh-icon-button';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, Spin, Table, Tag, Tooltip } from 'antd';
@@ -170,10 +171,7 @@ const NodeStatusWidget = ({ nodeId }: NodeStatusWidgetProps) => {
   }, [hostedCollectors, collectorVersions]);
 
   const columns = useMemo(() => [
-    {
-      title: t('node-manager.cloudregion.node.collector'),
-      dataIndex: 'name',
-      key: 'name',
+    tableColumn('name', t('node-manager.cloudregion.node.collector'), {
       width: 180,
       render: (_: unknown, record: (typeof collectorRows)[number]) => (
         <div className="flex flex-col gap-0.5">
@@ -187,22 +185,16 @@ const NodeStatusWidget = ({ nodeId }: NodeStatusWidgetProps) => {
           ) : null}
         </div>
       ),
-    },
-    {
-      title: t('node-manager.cloudregion.node.status'),
-      dataIndex: 'status',
-      key: 'status',
+    }),
+    tableColumn('status', t('node-manager.cloudregion.node.status'), {
       width: 110,
       render: (_: unknown, record: (typeof collectorRows)[number]) => (
         <Tag color={record.tagColor} className="m-0 text-xs">
           {t(record.i18nKey)}
         </Tag>
       ),
-    },
-    {
-      title: t('node-manager.cloudregion.node.version'),
-      dataIndex: 'version',
-      key: 'version',
+    }),
+    tableColumn('version', t('node-manager.cloudregion.node.version'), {
       width: 130,
       render: (_: unknown, record: (typeof collectorRows)[number]) => {
         if (!record.version) {
@@ -227,11 +219,8 @@ const NodeStatusWidget = ({ nodeId }: NodeStatusWidgetProps) => {
           </div>
         );
       },
-    },
-    {
-      title: t('node-manager.cloudregion.node.runningStatus'),
-      dataIndex: 'message',
-      key: 'message',
+    }),
+    tableColumn('message', t('node-manager.cloudregion.node.runningStatus'), {
       render: (_: unknown, record: (typeof collectorRows)[number]) => {
         const isAbnormal =
           record.tagColor === 'error' || record.tagColor === 'warning';
@@ -253,7 +242,7 @@ const NodeStatusWidget = ({ nodeId }: NodeStatusWidgetProps) => {
           </div>
         );
       },
-    },
+    }),
   ], [collectorRows, t]);
 
   if (loading && !node) {

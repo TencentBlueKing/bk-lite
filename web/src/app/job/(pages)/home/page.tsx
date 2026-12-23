@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { DatePicker, Segmented, Skeleton, Tag } from 'antd';
 import CompactEmptyState from '@/components/compact-empty-state';
@@ -739,19 +740,13 @@ const JobHomePage = () => {
 
   const recentJobColumns = [
     { title: t('job.jobName'), dataIndex: 'name', key: 'name', width: 200 },
-    {
-      title: t('job.jobType'),
-      dataIndex: 'job_type_display',
-      key: 'job_type_display',
+    tableColumn('job_type_display', t('job.jobType'), {
       width: 120,
       render: (text: string) => (
         <Tag className="!m-0 !border-[var(--color-border-1)] !bg-[var(--color-bg)] !text-[var(--color-text-3)]">{text}</Tag>
       ),
-    },
-    {
-      title: t('job.triggerSource'),
-      dataIndex: 'trigger_source',
-      key: 'trigger_source',
+    }),
+    tableColumn('trigger_source', t('job.triggerSource'), {
       width: 120,
       render: (_: unknown, record: JobRecord) => {
         const source = record.trigger_source || record.source;
@@ -763,11 +758,8 @@ const JobHomePage = () => {
           </Tag>
         );
       },
-    },
-    {
-      title: t('job.executionStatus'),
-      dataIndex: 'status',
-      key: 'status',
+    }),
+    tableColumn('status', t('job.executionStatus'), {
       width: 120,
       render: (_: unknown, record: JobRecord) => {
         const color = STATUS_COLOR_MAP[record.status] || '#8c8c8c';
@@ -777,21 +769,15 @@ const JobHomePage = () => {
           </Tag>
         );
       },
-    },
-    {
-      title: t('job.startTime'),
-      dataIndex: 'started_at',
-      key: 'started_at',
+    }),
+    tableColumn('started_at', t('job.startTime'), {
       width: 180,
       render: (_: unknown, record: JobRecord) => formatTime(record.started_at),
-    },
-    {
-      title: t('job.executor'),
-      dataIndex: 'created_by',
-      key: 'created_by',
+    }),
+    tableColumn('created_by', t('job.executor'), {
       width: 120,
       render: (text: string) => text || '-',
-    },
+    }),
     {
       title: t('job.operation'),
       key: 'action',

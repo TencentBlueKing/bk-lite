@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React from 'react';
 import { Form, Input } from 'antd';
 import { useProcessFingerprintApi } from '@/app/cmdb/api';
@@ -43,19 +44,13 @@ export default function ProcessFingerprintPage() {
         windows_image: (values.windows_image || '').trim(),
       })}
       columns={[
-        {
-          title: t('OidLibrary.linuxProcess'),
-          dataIndex: 'linux_process',
-          key: 'linux_process',
+        tableColumn('linux_process', t('OidLibrary.linuxProcess'), {
           render: renderPattern,
-        },
-        {
-          title: t('OidLibrary.windowsImage'),
-          dataIndex: 'windows_image',
-          key: 'windows_image',
+        }),
+        tableColumn('windows_image', t('OidLibrary.windowsImage'), {
           width: 180,
           render: renderPattern,
-        },
+        }),
       ]}
     >
       {(targetFields) => (

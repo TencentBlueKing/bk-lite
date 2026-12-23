@@ -1,3 +1,4 @@
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import CustomTable from "@/components/custom-table";
 import { useSearchParams, useParams } from 'next/navigation';
 import { useEffect, useMemo, useState } from "react";
@@ -37,18 +38,12 @@ const TableContent = () => {
       },
     ],
     [DatasetType.CLASSIFICATION]: [
-      {
-        title: t('datasets.textContent'),
-        dataIndex: 'text',
-        key: 'text',
+      tableColumn('text', t('datasets.textContent'), {
         align: 'center',
-      },
-      {
-        title: t('datasets.label'),
-        dataIndex: 'label',
-        key: 'label',
+      }),
+      tableColumn('label', t('datasets.label'), {
         align: 'center'
-      }
+      })
     ]
   };
 

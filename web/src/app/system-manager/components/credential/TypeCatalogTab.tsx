@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState } from 'react';
 import { Button, Form, Input, message, Popconfirm, Space, Tag, Tooltip } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
@@ -168,18 +169,12 @@ const TypeCatalogTab: React.FC = () => {
         </span>
       ),
     },
-    {
-      title: t('system.credential.typeKey'),
-      dataIndex: 'key',
-      key: 'key',
+    tableColumn('key', t('system.credential.typeKey'), {
       render: (key: string) => (
         <span className="text-[var(--color-text-3)]">{key}</span>
       ),
-    },
-    {
-      title: t('system.credential.category'),
-      dataIndex: 'categories',
-      key: 'categories',
+    }),
+    tableColumn('categories', t('system.credential.category'), {
       render: (categories: string[]) => (
         <div className="flex flex-wrap gap-1">
           {(categories || []).map((id) => (
@@ -197,13 +192,10 @@ const TypeCatalogTab: React.FC = () => {
           ))}
         </div>
       ),
-    },
-    {
-      title: t('system.credential.credentialCount'),
-      dataIndex: 'credential_count',
-      key: 'credential_count',
+    }),
+    tableColumn('credential_count', t('system.credential.credentialCount'), {
       render: (count: number) => count ?? 0,
-    },
+    }),
     {
       title: t('common.actions'),
       key: 'actions',

@@ -1,4 +1,5 @@
 'use client';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import {
   Button,
@@ -159,10 +160,7 @@ const Asset = () => {
   };
 
   const columns: ColumnItem[] = [
-    {
-      title: t('common.name'),
-      dataIndex: 'name',
-      key: 'name',
+    tableColumn('name', t('common.name'), {
       render: (name: string, record: TableDataItem) => (
         <Button
           type="link"
@@ -178,11 +176,8 @@ const Asset = () => {
           {name}
         </Button>
       )
-    },
-    {
-      title: t('log.integration.collectionNode'),
-      dataIndex: 'node_name',
-      key: 'node_name',
+    }),
+    tableColumn('node_name', t('log.integration.collectionNode'), {
       render: (_: string, record: TableDataItem) => {
         if (!record.collector_node_removed) {
           return record.node_name || '--';
@@ -224,11 +219,8 @@ const Asset = () => {
           </div>
         );
       }
-    },
-    {
-      title: t('log.integration.collectionMethod'),
-      dataIndex: 'collect_type__name',
-      key: 'collect_type__name',
+    }),
+    tableColumn('collect_type__name', t('log.integration.collectionMethod'), {
       render: (_: string, record: TableDataItem) => {
         return (
           collectTypeMap[record.collect_type_id] ||
@@ -236,11 +228,8 @@ const Asset = () => {
           '--'
         );
       }
-    },
-    {
-      title: t('log.integration.collector'),
-      dataIndex: 'collect_type__collector',
-      key: 'collect_type__collector',
+    }),
+    tableColumn('collect_type__collector', t('log.integration.collector'), {
       render: (collector: string, record: TableDataItem) => {
         const name = collector || '--';
         const cells = cellsFor(record);
@@ -267,19 +256,13 @@ const Asset = () => {
           </div>
         );
       }
-    },
-    {
-      title: t('log.integration.collectStatus.configPublishTime'),
-      dataIndex: 'config_publish',
-      key: 'config_publish',
+    }),
+    tableColumn('config_publish', t('log.integration.collectStatus.configPublishTime'), {
       render: (_: unknown, record: TableDataItem) => cellsFor(record).publishText
-    },
-    {
-      title: t('log.integration.collectStatus.lastIngestedColumn'),
-      dataIndex: 'last_log',
-      key: 'last_log',
+    }),
+    tableColumn('last_log', t('log.integration.collectStatus.lastIngestedColumn'), {
       render: (_: unknown, record: TableDataItem) => cellsFor(record).lastLogText
-    },
+    }),
     {
       title: t('common.belongingGroup'),
       dataIndex: 'organization',

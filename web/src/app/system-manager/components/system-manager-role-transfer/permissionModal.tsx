@@ -1,3 +1,4 @@
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Form, Input, Select } from 'antd';
 import { useTranslation } from '@/utils/i18n';
@@ -117,16 +118,10 @@ const PermissionModal: React.FC<PermissionModalProps & PermissionModalStoryProps
   };
 
   const columns = [
-    {
-      title: t('system.permission.app'),
-      dataIndex: 'app',
-      key: 'app',
+    tableColumn('app', t('system.permission.app'), {
       width: 150,
-    },
-    {
-      title: t('system.permission.dataPermission'),
-      dataIndex: 'permission',
-      key: 'permission',
+    }),
+    tableColumn('permission', t('system.permission.dataPermission'), {
       render: (_text: unknown, record: AppPermission, index: number) => {
         const options = [
           { value: 0, label: t('system.permission.fullPermission') }
@@ -165,7 +160,7 @@ const PermissionModal: React.FC<PermissionModalProps & PermissionModalStoryProps
           />
         );
       },
-    },
+    }),
   ];
 
   const isAnyAppLoading = Object.values(appLoadingStates).some(loading => loading);

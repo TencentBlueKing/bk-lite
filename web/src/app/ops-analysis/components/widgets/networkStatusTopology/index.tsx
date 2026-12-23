@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Empty, Alert, Button, Modal, Spin, Table } from 'antd';
 import type { Graph } from '@antv/x6';
@@ -1400,26 +1401,10 @@ const NetworkStatusTopology: React.FC<NetworkStatusTopologyProps> = ({
     ? `${alertModalNode.name || alertModalNode.id} · ${t('dashboard.networkTopoPopoverAlerts')} ${alertModalCount}（${t('dashboard.networkTopoLatestItems', undefined, { n: alertItems.length })}）`
     : '';
   const alertModalColumns = [
-    {
-      title: t('dashboard.networkTopoAlertLevel', '级别'),
-      dataIndex: 'level',
-      key: 'level',
-    },
-    {
-      title: t('dashboard.networkTopoAlertType', '类型'),
-      dataIndex: 'alert_type',
-      key: 'alert_type',
-    },
-    {
-      title: t('dashboard.networkTopoAlertContent', '内容'),
-      dataIndex: 'content',
-      key: 'content',
-    },
-    {
-      title: t('dashboard.networkTopoAlertStartTime', '开始时间'),
-      dataIndex: 'start_event_time',
-      key: 'start_event_time',
-    },
+    tableColumn('level', t('dashboard.networkTopoAlertLevel', '级别')),
+    tableColumn('alert_type', t('dashboard.networkTopoAlertType', '类型')),
+    tableColumn('content', t('dashboard.networkTopoAlertContent', '内容')),
+    tableColumn('start_event_time', t('dashboard.networkTopoAlertStartTime', '开始时间')),
   ];
   
   return (

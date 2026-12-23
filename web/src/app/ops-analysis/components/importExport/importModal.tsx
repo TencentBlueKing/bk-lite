@@ -1,3 +1,4 @@
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState } from 'react';
 import {
   Modal,
@@ -219,10 +220,7 @@ const ImportModal: React.FC<ImportModalProps> = ({
 
       case 1: {
         const columns = [
-          {
-            title: t('opsAnalysisSidebar.objectName'),
-            dataIndex: 'object_key',
-            key: 'object_key',
+          tableColumn('object_key', t('opsAnalysisSidebar.objectName'), {
             width: '30%',
             render: (value: string) => (
               <EllipsisWithTooltip
@@ -230,21 +228,15 @@ const ImportModal: React.FC<ImportModalProps> = ({
                 className="block w-full overflow-hidden text-ellipsis whitespace-nowrap"
               />
             ),
-          },
-          {
-            title: t('opsAnalysisSidebar.objectType'),
-            dataIndex: 'object_type',
-            key: 'object_type',
+          }),
+          tableColumn('object_type', t('opsAnalysisSidebar.objectType'), {
             width: '14%',
             render: (value: string) => getObjectTypeLabel(value),
-          },
-          {
-            title: t('opsAnalysisSidebar.conflictReason'),
-            dataIndex: 'reason',
-            key: 'reason',
+          }),
+          tableColumn('reason', t('opsAnalysisSidebar.conflictReason'), {
             width: '12%',
             render: (value: string) => getConflictReasonLabel(value),
-          },
+          }),
           {
             title: t('opsAnalysisSidebar.conflictAction'),
             key: 'action',
@@ -392,27 +384,18 @@ const ImportModal: React.FC<ImportModalProps> = ({
         if (!submitResult) return null;
 
         const resultColumns = [
-          {
-            title: t('opsAnalysisSidebar.objectName'),
-            dataIndex: 'object_key',
-            key: 'object_key',
+          tableColumn('object_key', t('opsAnalysisSidebar.objectName'), {
             render: (value: string) => (
               <EllipsisWithTooltip
                 text={value}
                 className="block w-full overflow-hidden text-ellipsis whitespace-nowrap"
               />
             ),
-          },
-          {
-            title: t('opsAnalysisSidebar.objectType'),
-            dataIndex: 'object_type',
-            key: 'object_type',
+          }),
+          tableColumn('object_type', t('opsAnalysisSidebar.objectType'), {
             render: (value: string) => getObjectTypeLabel(value),
-          },
-          {
-            title: t('opsAnalysisSidebar.status'),
-            dataIndex: 'status',
-            key: 'status',
+          }),
+          tableColumn('status', t('opsAnalysisSidebar.status'), {
             render: (status: string) => {
               if (status === 'success') return <Text type="success"><CheckCircleOutlined className="mr-1"/>{t('opsAnalysisSidebar.statusSuccess')}</Text>;
               if (status === 'failed') return <Text type="danger"><CloseCircleOutlined className="mr-1"/>{t('opsAnalysisSidebar.statusFailed')}</Text>;
@@ -420,18 +403,15 @@ const ImportModal: React.FC<ImportModalProps> = ({
               if (status === 'overwritten') return <Text type="warning">{t('opsAnalysisSidebar.statusOverwritten')}</Text>;
               return status;
             },
-          },
-          {
-            title: t('opsAnalysisSidebar.message'),
-            dataIndex: 'message',
-            key: 'message',
+          }),
+          tableColumn('message', t('opsAnalysisSidebar.message'), {
             render: (value: string) => (
               <EllipsisWithTooltip
                 text={value}
                 className="block w-full overflow-hidden text-ellipsis whitespace-nowrap"
               />
             ),
-          },
+          }),
         ];
 
         return (

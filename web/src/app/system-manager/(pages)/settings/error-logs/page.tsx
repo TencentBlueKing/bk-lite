@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState } from 'react';
 import dayjs from 'dayjs';
 import { Button, Drawer, Descriptions, Input, message, Select, Typography } from 'antd';
@@ -197,20 +198,14 @@ const ErrorLogsPage: React.FC = () => {
   };
 
   const columns = [
-    {
-      title: t('system.security.operationTime'),
-      dataIndex: 'created_at',
-      key: 'created_at',
+    tableColumn('created_at', t('system.security.operationTime'), {
       width: 180,
       render: (time: string) => convertToLocalizedTime(time),
-    },
-    {
-      title: t('system.security.businessModule'),
-      dataIndex: 'app_name',
-      key: 'app_name',
+    }),
+    tableColumn('app_name', t('system.security.businessModule'), {
       width: 160,
       render: (_: string, record: ErrorLog) => record.app_name || record.app,
-    },
+    }),
     {
       title: t('system.security.errorInfo'),
       key: 'error_info',
@@ -243,12 +238,9 @@ const ErrorLogsPage: React.FC = () => {
         );
       },
     },
-    {
-      title: t('system.security.relatedUser'),
-      dataIndex: 'username',
-      key: 'username',
+    tableColumn('username', t('system.security.relatedUser'), {
       width: 140,
-    },
+    }),
     {
       title: t('common.actions'),
       key: 'detail',

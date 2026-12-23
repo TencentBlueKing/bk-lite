@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, {
   useState,
   forwardRef,
@@ -70,21 +71,15 @@ const SavedQueryDrawer = forwardRef<SavedQueryDrawerRef, SavedQueryDrawerProps>(
     });
 
     const columns = [
-      {
-        title: t('common.name'),
-        dataIndex: 'name',
-        key: 'name',
+      tableColumn('name', t('common.name'), {
         width: 200
-      },
-      {
-        title: t('monitor.search.saveTime'),
-        dataIndex: 'created_at',
-        key: 'created_at',
+      }),
+      tableColumn('created_at', t('monitor.search.saveTime'), {
         width: 200,
         render: (text: string) => (
           <>{text ? convertToLocalizedTime(text) : '--'}</>
         )
-      },
+      }),
       {
         title: t('common.action'),
         key: 'action',

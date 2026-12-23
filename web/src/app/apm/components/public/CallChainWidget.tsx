@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Button, Select, Segmented, Spin, Table, Tag } from 'antd';
@@ -193,10 +194,7 @@ const CallChainWidget = ({
           </span>
         ),
       },
-      {
-        title: t('apm.common.status'),
-        dataIndex: 'status',
-        key: 'status',
+      tableColumn('status', t('apm.common.status'), {
         width: 80,
         align: 'center' as const,
         render: (status: ApmTraceSummary['status']) =>
@@ -209,11 +207,8 @@ const CallChainWidget = ({
               {t('apm.status.ok')}
             </Tag>
           ),
-      },
-      {
-        title: t('apm.common.latency'),
-        dataIndex: 'duration_ms',
-        key: 'duration_ms',
+      }),
+      tableColumn('duration_ms', t('apm.common.latency'), {
         width: 96,
         align: 'right' as const,
         className: 'tabular-nums',
@@ -222,11 +217,8 @@ const CallChainWidget = ({
             {formatLatency(val, false, t)}
           </span>
         ),
-      },
-      {
-        title: t('apm.explore.spanCount'),
-        dataIndex: 'span_count',
-        key: 'span_count',
+      }),
+      tableColumn('span_count', t('apm.explore.spanCount'), {
         width: 80,
         align: 'right' as const,
         className: 'tabular-nums',
@@ -235,7 +227,7 @@ const CallChainWidget = ({
             {val != null ? val : '--'}
           </span>
         ),
-      },
+      }),
       {
         title: t('apm.explore.traceId'),
         dataIndex: 'trace_id',
@@ -254,17 +246,14 @@ const CallChainWidget = ({
           </Link>
         ),
       },
-      {
-        title: t('apm.common.time'),
-        dataIndex: 'started_at',
-        key: 'started_at',
+      tableColumn('started_at', t('apm.common.time'), {
         width: 160,
         render: (val: string) => (
           <span className="font-mono text-xs text-[var(--color-text-3)]">
             {val ? convertToLocalizedTime(val) : '--'}
           </span>
         ),
-      },
+      }),
     ],
     [convertToLocalizedTime, t],
   );

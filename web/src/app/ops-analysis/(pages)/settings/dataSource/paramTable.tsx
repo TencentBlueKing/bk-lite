@@ -1,5 +1,6 @@
 "use client";
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useImperativeHandle } from "react";
 import { useSourceRows } from "./useSourceRows";
 import dayjs, { Dayjs } from "dayjs";
@@ -179,10 +180,7 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
     };
 
     const columns = [
-      {
-        title: t("dataSource.name"),
-        dataIndex: "name",
-        key: "name",
+      tableColumn("name", t("dataSource.name"), {
         width: 120,
         render: (_: any, record: ParamItem) => (
           <Input
@@ -200,11 +198,8 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
             }
           />
         ),
-      },
-      {
-        title: t("dataSource.aliasName"),
-        dataIndex: "alias_name",
-        key: "alias_name",
+      }),
+      tableColumn("alias_name", t("dataSource.aliasName"), {
         width: 120,
         render: (_: any, record: ParamItem) => (
           <Input
@@ -217,11 +212,8 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
             status={validation.emptyAliases.includes(record.id!) ? "error" : undefined}
           />
         ),
-      },
-      {
-        title: t("dataSource.paramType"),
-        dataIndex: "type",
-        key: "type",
+      }),
+      tableColumn("type", t("dataSource.paramType"), {
         width: 110,
         render: (_: any, record: ParamItem) => (
           <Select
@@ -233,11 +225,8 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
             onChange={(val) => handleTypeChange(val, record.id)}
           />
         ),
-      },
-      {
-        title: t("dataSource.filterType"),
-        dataIndex: "filterType",
-        key: "filterType",
+      }),
+      tableColumn("filterType", t("dataSource.filterType"), {
         width: 100,
         render: (_: any, record: ParamItem) => {
           const availableFilterTypeOptions = isBindableDataSourceParamType(
@@ -263,11 +252,8 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
             />
           );
         },
-      },
-      {
-        title: t("dataSource.required"),
-        dataIndex: "required",
-        key: "required",
+      }),
+      tableColumn("required", t("dataSource.required"), {
         width: 76,
         render: (_: unknown, record: ParamItem) => (
           <Switch
@@ -278,11 +264,8 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
             onChange={(required) => edit(record.id, { required })}
           />
         ),
-      },
-      {
-        title: t("dataSource.defaultValue"),
-        dataIndex: "value",
-        key: "value",
+      }),
+      tableColumn("value", t("dataSource.defaultValue"), {
         width: 200,
         render: (text: any, record: ParamItem) => {
           const type = record.type || "string";
@@ -387,7 +370,7 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
             />
           );
         },
-      },
+      }),
       ...(readOnly
         ? []
         : [

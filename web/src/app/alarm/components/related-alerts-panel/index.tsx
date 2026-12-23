@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Card, Select, Space, Spin, Table, Tag, Tooltip, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -253,18 +254,12 @@ const RelatedAlertsPanel: React.FC<RelatedAlertsPanelProps> = ({
       : '--';
 
   const columns: ColumnsType<RelatedAlertItem> = [
-    {
-      title: t('alarms.alarmName', '告警名称'),
-      dataIndex: 'title',
-      key: 'title',
+    tableColumn('title', t('alarms.alarmName', '告警名称'), {
       render: (text: string) => (
         <span className="font-medium text-[var(--color-text-1)]">{text}</span>
       ),
-    },
-    {
-      title: t('alarms.level', '级别'),
-      dataIndex: 'level',
-      key: 'level',
+    }),
+    tableColumn('level', t('alarms.level', '级别'), {
       render: (level: string) => {
         const target = levelOptions.find((item) => item.value === String(level));
 
@@ -276,24 +271,18 @@ const RelatedAlertsPanel: React.FC<RelatedAlertsPanelProps> = ({
           />
         );
       },
-    },
-    {
-      title: t('alarms.similarity', '相似度'),
-      dataIndex: 'similarity_score',
-      key: 'similarity_score',
+    }),
+    tableColumn('similarity_score', t('alarms.similarity', '相似度'), {
       render: (score: number) => `${score}%`,
-    },
-    {
-      title: t('alarms.matchReason', '关联原因'),
-      dataIndex: 'match_reason',
-      key: 'match_reason',
+    }),
+    tableColumn('match_reason', t('alarms.matchReason', '关联原因'), {
       render: (reason: string, record: RelatedAlertItem) => (
         <Tooltip title={getMatchedDimensionsText(record.matched_dimensions || {})}>
           <Tag color={MATCH_REASON_COLORS[reason] || 'default'}>{reason}</Tag>
           <InfoCircleOutlined className="ml-1 text-xs text-[var(--color-text-2)]" />
         </Tooltip>
       ),
-    },
+    }),
     {
       title: t('common.actions', '操作'),
       key: 'actions',

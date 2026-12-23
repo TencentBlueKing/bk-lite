@@ -1,3 +1,4 @@
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import { useTranslation } from '@/utils/i18n';
 import { logPanel } from './logPanel';
 import { formatNumericValue } from '@/app/log/utils/common';
@@ -212,38 +213,16 @@ export const usePacketbeatDashboard = () => {
           chartType: 'flowTable',
           showIndex: true,
           columns: [
-            {
-              title: t('log.analysis.packetbeat.sourceIP'),
-              dataIndex: 'source.ip',
-              key: 'source.ip'
-            },
-            {
-              title: t('log.analysis.packetbeat.destinationIP'),
-              dataIndex: 'destination.ip',
-              key: 'destination.ip'
-            },
-            {
-              title: t('log.analysis.packetbeat.transport'),
-              dataIndex: 'network.transport',
-              key: 'network.transport'
-            },
-            {
-              title: t('log.analysis.packetbeat.destinationPort'),
-              dataIndex: 'destination.port',
-              key: 'destination.port'
-            },
-            {
-              title: t('log.analysis.packetbeat.networkTrafficMB'),
-              dataIndex: 'flow_bytes',
-              key: 'flow_bytes',
+            tableColumn('source.ip', t('log.analysis.packetbeat.sourceIP')),
+            tableColumn('destination.ip', t('log.analysis.packetbeat.destinationIP')),
+            tableColumn('network.transport', t('log.analysis.packetbeat.transport')),
+            tableColumn('destination.port', t('log.analysis.packetbeat.destinationPort')),
+            tableColumn('flow_bytes', t('log.analysis.packetbeat.networkTrafficMB'), {
               render: (val: string) => formatNumericValue(val)
-            },
-            {
-              title: t('log.analysis.packetbeat.flowDurationSec'),
-              dataIndex: 'duration_sec',
-              key: 'duration_sec',
+            }),
+            tableColumn('duration_sec', t('log.analysis.packetbeat.flowDurationSec'), {
               render: (val: string) => formatNumericValue(val)
-            }
+            })
           ]
         },
         {

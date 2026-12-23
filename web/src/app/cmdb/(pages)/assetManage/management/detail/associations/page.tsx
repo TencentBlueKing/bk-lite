@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState, useEffect, useRef } from 'react';
 import { Alert, Button, Dropdown, Modal, Switch, Tooltip, message } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
@@ -60,10 +61,7 @@ const Associations: React.FC = () => {
   const [groups, setGroups] = useState<GroupItem[]>([]);
   const [islandCounts, setIslandCounts] = useState<Record<string, number>>({});
   const columns: TableColumnsType<any> = [
-    {
-      title: t('name'),
-      dataIndex: 'model_asst_id',
-      key: 'model_asst_id',
+    tableColumn('model_asst_id', t('name'), {
       ellipsis: {
         showTitle: false,
       },
@@ -86,27 +84,18 @@ const Associations: React.FC = () => {
           </a>
         );
       },
-    },
-    {
-      title: t('Model.sourceModel'),
-      dataIndex: 'src_model_id',
-      key: 'src_model_id',
+    }),
+    tableColumn('src_model_id', t('Model.sourceModel'), {
       render: (_, { src_model_id }) => <>{showModelName(src_model_id)}</>,
-    },
-    {
-      title: t('Model.targetModel'),
-      dataIndex: 'dst_model_id',
-      key: 'dst_model_id',
+    }),
+    tableColumn('dst_model_id', t('Model.targetModel'), {
       render: (_, { dst_model_id }) => <>{showModelName(dst_model_id)}</>,
-    },
-    {
-      title: t('Model.constraint'),
-      dataIndex: 'mapping',
-      key: 'mapping',
+    }),
+    tableColumn('mapping', t('Model.constraint'), {
       render: (_, { mapping }) => (
         <>{CONSTRAINT_List.find((item) => item.id === mapping)?.name || '--'}</>
       ),
-    },
+    }),
     {
       title: (
         <Tooltip title={t('Model.quickFilterHint')}>
@@ -125,10 +114,7 @@ const Associations: React.FC = () => {
         </PermissionWrapper>
       ),
     },
-    {
-      title: t('Governance.requiredRelation'),
-      dataIndex: 'required',
-      key: 'required',
+    tableColumn('required', t('Governance.requiredRelation'), {
       width: 90,
       render: (_, record) => (
         <PermissionWrapper requiredPermissions={['Edit Model']} instPermissions={modelPermission}>
@@ -138,7 +124,7 @@ const Associations: React.FC = () => {
           />
         </PermissionWrapper>
       ),
-    },
+    }),
     {
       title: (
         <Tooltip title={t('Governance.islandSourceHint')}>

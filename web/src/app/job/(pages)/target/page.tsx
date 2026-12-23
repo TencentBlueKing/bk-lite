@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import {
   Button,
@@ -525,52 +526,31 @@ const TargetWorkspace = () => {
   const organizationColumnWidth = getOrganizationColumnWidth(data, targetDataColumnWidth);
 
   const columns: ColumnItem[] = [
-    {
-      title: t('job.targetNumber'),
-      dataIndex: 'id',
-      key: 'id',
+    tableColumn('id', t('job.targetNumber'), {
       width: targetDataColumnWidth,
       render: (value: number) => <Typography.Text copyable>{value}</Typography.Text>,
-    },
-    {
-      title: t('job.targetName'),
-      dataIndex: 'name',
-      key: 'name',
+    }),
+    tableColumn('name', t('job.targetName'), {
       width: targetDataColumnWidth,
-    },
-    {
-      title: t('job.ipAddress'),
-      dataIndex: 'ip',
-      key: 'ip',
+    }),
+    tableColumn('ip', t('job.ipAddress'), {
       width: targetDataColumnWidth,
-    },
-    {
-      title: t('job.cloudRegion'),
-      dataIndex: 'cloud_region_name',
-      key: 'cloud_region_name',
+    }),
+    tableColumn('cloud_region_name', t('job.cloudRegion'), {
       width: targetDataColumnWidth,
-    },
-    {
-      title: t('job.osType'),
-      dataIndex: 'os_type_display',
-      key: 'os_type_display',
+    }),
+    tableColumn('os_type_display', t('job.osType'), {
       width: targetDataColumnWidth,
-    },
-    {
-      title: t('job.currentDriver'),
-      dataIndex: 'driver',
-      key: 'driver',
+    }),
+    tableColumn('driver', t('job.currentDriver'), {
       width: targetDataColumnWidth,
       render: (_: unknown, record: Target) => (
         <span style={{ color: getDriverColor(record.driver) }}>
           {record.driver_display || record.driver}
         </span>
       ),
-    },
-    {
-      title: t('job.credential'),
-      dataIndex: 'credential',
-      key: 'credential',
+    }),
+    tableColumn('credential', t('job.credential'), {
       width: targetDataColumnWidth,
       render: (_: unknown, record: Target) => {
         if (record.credential_source === 'credential') {
@@ -591,18 +571,12 @@ const TargetWorkspace = () => {
           </Tag>
         );
       },
-    },
-    {
-      title: t('job.organization'),
-      dataIndex: 'team_name',
-      key: 'team_name',
+    }),
+    tableColumn('team_name', t('job.organization'), {
       width: organizationColumnWidth,
       render: (_: unknown, record: Target) => <OrganizationTags names={record.team_name} />,
-    },
-    {
-      title: t('job.operation'),
-      dataIndex: 'action',
-      key: 'action',
+    }),
+    tableColumn('action', t('job.operation'), {
       width: TARGET_ACTION_COLUMN_WIDTH,
       fixed: 'right',
       render: (_: unknown, record: Target) => (
@@ -631,7 +605,7 @@ const TargetWorkspace = () => {
           </Permission>
         </div>
       ),
-    },
+    }),
   ];
 
   return (

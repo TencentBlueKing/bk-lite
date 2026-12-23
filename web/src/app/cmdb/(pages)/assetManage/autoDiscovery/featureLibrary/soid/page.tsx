@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import OperateOid from './components/operateOid';
 import CustomTable from '@/components/custom-table';
@@ -226,29 +227,14 @@ const OidLibrary: React.FC = () => {
     }));
 
     return [
-      {
-        title: t('OidLibrary.model'),
-        dataIndex: 'model',
-        key: 'model',
-      },
-      {
-        title: t('OidLibrary.brand'),
-        dataIndex: 'brand',
-        key: 'brand',
-      },
-      {
-        title: 'OID',
-        dataIndex: 'oid',
-        key: 'oid',
-      },
-      {
-        title: t('OidLibrary.deviceType'),
-        dataIndex: 'device_type',
-        key: 'device_type',
+      tableColumn('model', t('OidLibrary.model')),
+      tableColumn('brand', t('OidLibrary.brand')),
+      tableColumn('oid', 'OID'),
+      tableColumn('device_type', t('OidLibrary.deviceType'), {
         filters: deviceTypeFilters,
         filterMultiple: false,
         render: (type: string) => getDeviceType(type),
-      },
+      }),
       {
         title: t('common.actions'),
         key: 'operation',
