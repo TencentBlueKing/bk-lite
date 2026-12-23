@@ -117,9 +117,8 @@ const SubscriptionRuleList: React.FC<SubscriptionRuleListProps> = ({
             width: 110,
             ellipsis: true,
           }),
-          recordColumn('is_enabled', t('subscription.status'), {
-            width: 70,
-            render: (_, record) => (
+          recordColumn('is_enabled', t('subscription.status'), 70,
+            (_, record) => (
               <Tooltip
                 title={
                   record.is_enabled
@@ -134,12 +133,11 @@ const SubscriptionRuleList: React.FC<SubscriptionRuleListProps> = ({
                   onChange={() => onToggle(record.id)}
                 />
               </Tooltip>
-            ),
-          }),
-          recordColumn('last_triggered_at', t('subscription.lastTriggeredAt'), {
-            width: 160,
-            render: (v) => (v ? dayjs(v).format('YYYY-MM-DD HH:mm:ss') : '-'),
-          }),
+            )
+          ),
+          recordColumn('last_triggered_at', t('subscription.lastTriggeredAt'), 160,
+            (v) => (v ? dayjs(v).format('YYYY-MM-DD HH:mm:ss') : '-')
+          ),
           {
             title: t('common.actions'),
             key: 'actions',

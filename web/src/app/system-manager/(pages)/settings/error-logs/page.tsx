@@ -126,14 +126,12 @@ const ErrorLogsPage: React.FC = () => {
     table.exportRows(exportErrorLogs, buildErrorFilters, 'error_logs');
 
   const columns = [
-    tableColumn('created_at', t('system.security.operationTime'), {
-      width: 180,
-      render: (time: string) => convertToLocalizedTime(time),
-    }),
-    tableColumn('app_name', t('system.security.businessModule'), {
-      width: 160,
-      render: (_: string, record: ErrorLog) => record.app_name || record.app,
-    }),
+    tableColumn('created_at', t('system.security.operationTime'), 180,
+      (time: string) => convertToLocalizedTime(time)
+    ),
+    tableColumn('app_name', t('system.security.businessModule'), 160,
+      (_: string, record: ErrorLog) => record.app_name || record.app
+    ),
     {
       title: t('system.security.errorInfo'),
       key: 'error_info',

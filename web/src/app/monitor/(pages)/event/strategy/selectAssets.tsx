@@ -1,5 +1,6 @@
 'use client';
 
+import { createPagination } from '@/utils/pagination';
 import { renderConfirmCancel } from '@/components/form-feedback-footer';
 import React, {
   useState,
@@ -92,11 +93,7 @@ const SelectAssets = forwardRef<ModalRef, ModalConfig>(
     const { getEnumValueUnit } = useUnitTransform();
     const groupTree = useOperableGroupTree();
     const [groupVisible, setGroupVisible] = useState<boolean>(false);
-    const [pagination, setPagination] = useState<Pagination>({
-      current: 1,
-      total: 0,
-      pageSize: 20,
-    });
+    const [pagination, setPagination] = useState<Pagination>(createPagination(20));
     const [activeTab, setActiveTab] = useState<string>('instance');
     const isInstance = activeTab === 'instance';
     const [title, setTitle] = useState<string>('');

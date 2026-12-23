@@ -1,5 +1,6 @@
 'use client';
 
+import { createPagination } from '@/utils/pagination';
 import PermissionButton from '@/components/permission/PermissionButton';
 import { confirmCentered } from '@/utils/confirmCentered';
 import { triggerBlobDownload } from '@/utils/downloadBlob';
@@ -153,11 +154,7 @@ const Node = () => {
   );
   const [unassignedOnly, setUnassignedOnly] = useState(false);
   const [exporting, setExporting] = useState<boolean>(false);
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
 
   const clearNodeSelection = () => {
     setSelectedRowKeys([]);

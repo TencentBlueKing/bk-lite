@@ -1,4 +1,5 @@
 'use client';
+import { createPagination } from '@/utils/pagination';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import './register-incidents-pilot';
 import React, { useState, useEffect } from 'react';
@@ -41,11 +42,7 @@ const IncidentsPage: React.FC = () => {
     push_source_ids: [],
     resource_names: [],
   });
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20,
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
 
   const timeDefaultValue: TimeSelectorDefaultValue = {
     selectValue: 0,

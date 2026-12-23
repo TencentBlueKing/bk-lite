@@ -7,14 +7,13 @@ import { DOCKER_LEVEL_COLORS, normalizeDockerLevel } from './dockerLogLevel';
 
 /** 列定义（静态，不依赖 hooks，可在模块顶层定义） */
 const LOG_COLUMNS = [
-  tableColumn('time', '时间', {
-    width: 72,
-    render: (text: string) => (
+  tableColumn('time', '时间', 72,
+    (text: string) => (
       <span className="font-mono text-xs text-[var(--color-text-3)]">
         {text}
       </span>
     )
-  }),
+  ),
   tableColumn('container', '容器', {
     width: 88,
     ellipsis: true,
@@ -22,15 +21,13 @@ const LOG_COLUMNS = [
       <span className="text-xs font-medium">{text}</span>
     )
   }),
-  tableColumn('stream', '日志流', {
-    width: 60,
-    render: (text: string) => (
+  tableColumn('stream', '日志流', 60,
+    (text: string) => (
       <span className="text-xs text-[var(--color-text-3)]">{text}</span>
     )
-  }),
-  tableColumn('level', '级别', {
-    width: 56,
-    render: (text: string) => {
+  ),
+  tableColumn('level', '级别', 56,
+    (text: string) => {
       if (!text)
         return <span className="text-xs text-[var(--color-text-3)]">--</span>;
       const color =
@@ -45,7 +42,7 @@ const LOG_COLUMNS = [
         </Tag>
       );
     }
-  }),
+  ),
   tableColumn('message', '日志内容', {
     ellipsis: true,
     render: (text: string, record: any) => {

@@ -1,5 +1,6 @@
 'use client';
 
+import { createPagination } from '@/utils/pagination';
 import PermissionButton from '@/components/permission/PermissionButton';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, {
@@ -107,11 +108,7 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
     const [modulePushLoading, setModulePushLoading] = useState<
       ModulePushTarget | null
     >(null);
-    const [subConfigPagination, setSubConfigPagination] = useState<Pagination>({
-      current: 1,
-      total: 0,
-      pageSize: 10
-    });
+    const [subConfigPagination, setSubConfigPagination] = useState<Pagination>(createPagination(10));
     const [searchKeyword, setSearchKeyword] = useState<string>('');
     const [inputValue, setInputValue] = useState<string>('');
     const [detailTab, setDetailTab] = useState<'config' | 'log'>('config');
@@ -408,10 +405,9 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
 
     // 子配置表格列定义
     const subConfigColumns = [
-      tableColumn('collect_type', t('node-manager.cloudregion.Configuration.collectionType'), {
-        width: 150,
-        render: (text: string) => <Tag color="green">{text}</Tag>
-      }),
+      tableColumn('collect_type', t('node-manager.cloudregion.Configuration.collectionType'), 150,
+        (text: string) => <Tag color="green">{text}</Tag>
+      ),
       tableColumn('config_type', t('node-manager.cloudregion.Configuration.configurationType'), {
         width: 150
       }),

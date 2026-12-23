@@ -112,24 +112,20 @@ const NetworkWhitelistPage: React.FC = () => {
   };
 
   const columns = [
-    tableColumn('entry_type', t('system.settings.networkWhitelist.entryType'), {
-      width: 100,
-      render: (_: unknown, record: NetworkWhiteListItem) =>
-        record.domain_name ? t('system.settings.networkWhitelist.typeDomain') : t('system.settings.networkWhitelist.typeCidr'),
-    }),
-    tableColumn('entry', t('system.settings.networkWhitelist.entry'), {
-      width: 260,
-      render: (_: unknown, record: NetworkWhiteListItem) => record.domain_name || record.network || '-',
-    }),
+    tableColumn('entry_type', t('system.settings.networkWhitelist.entryType'), 100,
+      (_: unknown, record: NetworkWhiteListItem) =>
+        record.domain_name ? t('system.settings.networkWhitelist.typeDomain') : t('system.settings.networkWhitelist.typeCidr')
+    ),
+    tableColumn('entry', t('system.settings.networkWhitelist.entry'), 260,
+      (_: unknown, record: NetworkWhiteListItem) => record.domain_name || record.network || '-'
+    ),
     { title: t('system.settings.networkWhitelist.remark'), dataIndex: 'remark', key: 'remark', ellipsis: true },
-    tableColumn('enabled', t('system.settings.networkWhitelist.enabled'), {
-      width: 100,
-      render: (v: boolean) => (v ? t('common.yes') : t('common.no')),
-    }),
-    tableColumn('created_at', t('system.settings.networkWhitelist.createdAt'), {
-      width: 170,
-      render: (text: string) => (text ? convertToLocalizedTime(text) : '-'),
-    }),
+    tableColumn('enabled', t('system.settings.networkWhitelist.enabled'), 100,
+      (v: boolean) => (v ? t('common.yes') : t('common.no'))
+    ),
+    tableColumn('created_at', t('system.settings.networkWhitelist.createdAt'), 170,
+      (text: string) => (text ? convertToLocalizedTime(text) : '-')
+    ),
     {
       title: t('common.actions'),
       key: 'actions',

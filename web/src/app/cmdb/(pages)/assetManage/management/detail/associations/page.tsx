@@ -1,5 +1,6 @@
 'use client';
 
+import { createPagination } from '@/utils/pagination';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState, useEffect, useRef } from 'react';
 import { Alert, Button, Dropdown, Modal, Switch, Tooltip, message } from 'antd';
@@ -47,11 +48,7 @@ const Associations: React.FC = () => {
   const { t } = useTranslation();
   const assoRef = useRef<any>(null);
   const [searchText, setSearchText] = useState<string>('');
-  const [pagination, setPagination] = useState<any>({
-    current: 1,
-    total: 0,
-    pageSize: 20,
-  });
+  const [pagination, setPagination] = useState<any>(createPagination(20));
   const [loading, setLoading] = useState<boolean>(false);
   const [batchDeleting, setBatchDeleting] = useState<boolean>(false);
   const [tableData, setTableData] = useState<any[]>([]);
@@ -114,17 +111,16 @@ const Associations: React.FC = () => {
         </PermissionWrapper>
       ),
     },
-    tableColumn('required', t('Governance.requiredRelation'), {
-      width: 90,
-      render: (_, record) => (
+    tableColumn('required', t('Governance.requiredRelation'), 90,
+      (_, record) => (
         <PermissionWrapper requiredPermissions={['Edit Model']} instPermissions={modelPermission}>
           <Switch
             checked={record.required === true}
             onChange={(checked) => updateRequired(record, checked)}
           />
         </PermissionWrapper>
-      ),
-    }),
+      )
+    ),
     {
       title: (
         <Tooltip title={t('Governance.islandSourceHint')}>

@@ -202,17 +202,16 @@ export default function TaskTable({
     recordColumn('name', t('name'), {
       width: 220,
     }),
-    recordColumn('team', t('CustomReporting.teamScope'), {
-      width: 240,
-      render: (team: number[]) => {
+    recordColumn('team', t('CustomReporting.teamScope'), 240,
+      (team: number[]) => {
         const labels = getGroupLabels(team);
         return (
           <Space size={[4, 4]} wrap>
             {labels.length ? labels.map((item) => <Tag key={item}>{item}</Tag>) : '--'}
           </Space>
         );
-      },
-    }),
+      }
+    ),
     {
       title: t('CustomReporting.mode'),
       key: 'mode',
@@ -240,11 +239,10 @@ export default function TaskTable({
         return t(`CustomReporting.cleanupLabel.${strategy}`);
       },
     },
-    recordColumn('last_reported_at', t('CustomReporting.lastReportedAt'), {
-      width: 180,
-      render: (value: string) =>
-        value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '--',
-    }),
+    recordColumn('last_reported_at', t('CustomReporting.lastReportedAt'), 180,
+      (value: string) =>
+        value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '--'
+    ),
     {
       title: t('CustomReporting.recentBatches24h'),
       key: 'trend',
@@ -282,11 +280,10 @@ export default function TaskTable({
         />
       ),
     },
-    recordColumn('updated_at', t('updateTime'), {
-      width: 180,
-      render: (value: string) =>
-        value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '--',
-    }),
+    recordColumn('updated_at', t('updateTime'), 180,
+      (value: string) =>
+        value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '--'
+    ),
     {
       title: t('common.actions'),
       key: 'action',

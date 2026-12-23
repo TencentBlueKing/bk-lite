@@ -9,12 +9,6 @@ interface MonitorIdentityEvent {
 export const getMonitorIdentityColumns = <T extends MonitorIdentityEvent>(
   t: (key: string) => string
 ): ColumnsType<T> => [
-    recordColumn('monitor_id', t('alarms.monitorId'), {
-      width: 160,
-      render: (text?: string | null) => text || '--',
-    }),
-    recordColumn('cmdb_id', t('alarms.cmdbId'), {
-      width: 160,
-      render: (text?: string | null) => text || '--',
-    }),
+    recordColumn('monitor_id', t('alarms.monitorId'), 160, (text?: string | null) => text || '--'),
+    recordColumn('cmdb_id', t('alarms.cmdbId'), 160, (text?: string | null) => text || '--'),
   ];

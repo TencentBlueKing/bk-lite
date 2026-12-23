@@ -312,10 +312,9 @@ const NodeMgmtSyncDetail: React.FC<NodeMgmtSyncDetailProps> = ({ open }) => {
           dataIndex: 'ip_addr',
           render: (_: string, record: NodeMgmtSyncItem) => record.ip_addr || record.ip || '--',
         },
-        tableColumn('__time__', t('Collection.nodeMgmtSync.table.reportedAt'), {
-          width: 188,
-          render: (value: string) => (value ? convertToLocalizedTime(value) : '--'),
-        }),
+        tableColumn('__time__', t('Collection.nodeMgmtSync.table.reportedAt'), 188,
+          (value: string) => (value ? convertToLocalizedTime(value) : '--')
+        ),
         {
           title: t('Collection.nodeMgmtSync.table.status'),
           dataIndex: '_status',

@@ -50,9 +50,8 @@ const FieldSchemaTable = React.forwardRef<
   }));
 
   const schemaFieldColumns = [
-    tableColumn("key", t("dataSource.fieldKey"), {
-      width: 140,
-      render: (_: unknown, record: SchemaField) => (
+    tableColumn("key", t("dataSource.fieldKey"), 140,
+      (_: unknown, record: SchemaField) => (
         <Input
           size="small"
           disabled={readOnly}
@@ -66,11 +65,10 @@ const FieldSchemaTable = React.forwardRef<
               : undefined
           }
         />
-      ),
-    }),
-    tableColumn("title", t("dataSource.fieldTitle"), {
-      width: 140,
-      render: (_: unknown, record: SchemaField) => (
+      )
+    ),
+    tableColumn("title", t("dataSource.fieldTitle"), 140,
+      (_: unknown, record: SchemaField) => (
         <Input
           size="small"
           disabled={readOnly}
@@ -78,11 +76,10 @@ const FieldSchemaTable = React.forwardRef<
           placeholder={t("dataSource.fieldTitle")}
           onChange={(e) => edit(record.id, { title: e.target.value })}
         />
-      ),
-    }),
-    tableColumn("value_type", t("dataSource.fieldValueType"), {
-      width: 120,
-      render: (_: unknown, record: SchemaField) => (
+      )
+    ),
+    tableColumn("value_type", t("dataSource.fieldValueType"), 120,
+      (_: unknown, record: SchemaField) => (
         <Select
           size="small"
           disabled={readOnly}
@@ -91,11 +88,10 @@ const FieldSchemaTable = React.forwardRef<
           style={{ width: "100%" }}
           onChange={(value_type: ResponseFieldDefinition["value_type"]) => edit(record.id, { value_type })}
         />
-      ),
-    }),
-    tableColumn("description", t("dataSource.fieldDescription"), {
-      width: 160,
-      render: (_: unknown, record: SchemaField) => (
+      )
+    ),
+    tableColumn("description", t("dataSource.fieldDescription"), 160,
+      (_: unknown, record: SchemaField) => (
         <Input
           size="small"
           disabled={readOnly}
@@ -103,8 +99,8 @@ const FieldSchemaTable = React.forwardRef<
           placeholder={t("dataSource.fieldDescription")}
           onChange={(e) => edit(record.id, { description: e.target.value })}
         />
-      ),
-    }),
+      )
+    ),
     ...(readOnly
       ? []
       : [

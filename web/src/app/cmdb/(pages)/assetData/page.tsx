@@ -1,5 +1,6 @@
 'use client';
 
+import { createPagination } from '@/utils/pagination';
 import { TooltipIconButton } from '@/components/tooltip-icon-button';
 import { runWithLoading } from '@/utils/runWithLoading';
 import PermissionButton from '@/components/permission/PermissionButton';
@@ -330,11 +331,7 @@ const AssetDataContent = () => {
     { proxy_id: string; proxy_name: string }[]
   >([]);
   const [listOrder, setListOrder] = useState('');
-  const [pagination, setPagination] = useState<TablePaginationConfig>({
-    current: 1,
-    total: 0,
-    pageSize: 20,
-  });
+  const [pagination, setPagination] = useState<TablePaginationConfig>(createPagination(20));
   const [treeSearchText, setTreeSearchText] = useState('');
   const appliedTreeSearchRef = useRef('');
   const {

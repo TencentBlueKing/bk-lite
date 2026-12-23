@@ -85,10 +85,9 @@ const FieldBindingTable: React.FC<FieldBindingTableProps> = ({
   );
 
   const columns = [
-    tableColumn('label', t('settings.actionBindingField'), {
-      width: 160,
-      render: (_: unknown, record: ScriptParam) => record.label || record.name,
-    }),
+    tableColumn('label', t('settings.actionBindingField'), 160,
+      (_: unknown, record: ScriptParam) => record.label || record.name
+    ),
     {
       title: t('settings.actionParamFrom'),
       key: 'from',

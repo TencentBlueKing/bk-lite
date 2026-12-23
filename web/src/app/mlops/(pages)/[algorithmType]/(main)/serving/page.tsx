@@ -1,4 +1,5 @@
 'use client';
+import { createPagination } from '@/utils/pagination';
 import PermissionButton from '@/components/permission/PermissionButton';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import { useState, useRef, useEffect } from "react";
@@ -64,26 +65,21 @@ const ServingPage = () => {
   const [tableData, setTableData] = useState<TableData[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const [searchName, setSearchName] = useState<string>('');
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
   const [guideOpen, setGuideOpen] = useState<boolean>(false);
   const [selectedServing, setSelectedServing] = useState<TableData | null>(null);
 
   const columns: ColumnItem[] = [
     tableColumn('name', t(`model-release.modelName`)),
-    tableColumn('model_version', t('model-release.modelVersion'), {
-      width: 120,
-      render: (_: unknown, record: TableData) => {
+    tableColumn('model_version', t('model-release.modelVersion'), 120,
+      (_: unknown, record: TableData) => {
         const version = record.model_version;
         if (version === 'best' || version === 'latest') {
           return <span>{version}</span>;
         }
         return <span>{`Version_${version}` || '--'}</span>;
       }
-    }),
+    ),
     {
       ...tableColumn('container_info', t(`mlops-common.containerStatus`)),
       width: 80,

@@ -1,3 +1,4 @@
+import { createPagination } from '@/utils/pagination';
 import type { Pagination } from '@/types';
 import { confirmDelete } from '@/utils/confirmCentered';
 import { useState, useRef, useCallback, useEffect } from 'react';
@@ -30,11 +31,7 @@ export function useSettingsTable<T>({
   const [searchKey, setSearchKey] = useState<string>('');
   const [dataList, setDataList] = useState<T[]>([]);
   const [currentRow, setCurrentRow] = useState<T | null>(null);
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20,
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
 
   const getTableList = useCallback(async (params: { current?: number; pageSize?: number; searchKey?: string } = {}) => {
     const requestId = requestGuard.begin();

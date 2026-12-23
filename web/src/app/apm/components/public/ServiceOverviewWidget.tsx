@@ -316,17 +316,15 @@ const ServiceOverviewWidget = ({
                       </span>
                     ),
                   }),
-                  recordColumn('request_rate', t('apm.common.throughput'), {
-                    width: 110,
-                    render: (val: number | null) => (
+                  recordColumn('request_rate', t('apm.common.throughput'), 110,
+                    (val: number | null) => (
                       <span className="font-mono text-xs tabular-nums text-[var(--color-text-2)]">
                         {formatThroughput(val, false, t)} {t('apm.common.requestsPerSecondUnit')}
                       </span>
-                    ),
-                  }),
-                  recordColumn('error_rate', t('apm.common.errorRate'), {
-                    width: 90,
-                    render: (val: number | null) => (
+                    )
+                  ),
+                  recordColumn('error_rate', t('apm.common.errorRate'), 90,
+                    (val: number | null) => (
                       <span
                         className={`font-mono text-xs tabular-nums ${
                           isErrorRateDanger(val)
@@ -336,24 +334,22 @@ const ServiceOverviewWidget = ({
                       >
                         {formatErrorRate(val, false, t)}
                       </span>
-                    ),
-                  }),
-                  recordColumn('p95_ms', t('apm.common.p95'), {
-                    width: 90,
-                    render: (val: number | null) => (
+                    )
+                  ),
+                  recordColumn('p95_ms', t('apm.common.p95'), 90,
+                    (val: number | null) => (
                       <span className="font-mono text-xs tabular-nums text-[var(--color-text-2)]">
                         {formatLatency(val, false, t)}
                       </span>
-                    ),
-                  }),
-                  recordColumn('p99_ms', t('apm.common.p99'), {
-                    width: 90,
-                    render: (val: number | null) => (
+                    )
+                  ),
+                  recordColumn('p99_ms', t('apm.common.p99'), 90,
+                    (val: number | null) => (
                       <span className="font-mono text-xs tabular-nums text-[var(--color-text-2)]">
                         {formatLatency(val, false, t)}
                       </span>
-                    ),
-                  }),
+                    )
+                  ),
                 ]}
                 className="overflow-hidden rounded-md border border-[var(--color-border)]"
               />

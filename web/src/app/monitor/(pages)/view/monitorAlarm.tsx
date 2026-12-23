@@ -1,4 +1,5 @@
 'use client';
+import { createPagination } from '@/utils/pagination';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useRef } from 'react';
 import { Input, Button, Tag, message, Segmented, Popconfirm } from 'antd';
@@ -53,11 +54,7 @@ const Alert: React.FC<ViewModalProps & { processHostId?: string }> = ({
   const [searchText, setSearchText] = useState<string>('');
   const [tableLoading, setTableLoading] = useState<boolean>(false);
   const [tableData, setTableData] = useState<TableDataItem[]>([]);
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
   const [timeValues, setTimeValues] = useState<TimeValuesProps>({
     timeRange: [],
     originValue: 10080

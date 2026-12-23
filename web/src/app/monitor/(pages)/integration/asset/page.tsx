@@ -1,4 +1,5 @@
 'use client';
+import { createPagination } from '@/utils/pagination';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import './register-asset-pilot';
 import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
@@ -198,11 +199,7 @@ const Asset = () => {
   const [chainProblem, setChainProblem] = useState(false);
   const [chainTarget, setChainTarget] = useState<{ id: string; name: string } | null>(null);
   const assetMenuItems = useAssetMenuItems();
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
   const [tableLoading, setTableLoading] = useState<boolean>(false);
   const { isSuperUser } = useUserInfoContext();
   const { clientData, loading: clientLoading } = useClientData();

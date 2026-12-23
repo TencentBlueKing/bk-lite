@@ -1,4 +1,5 @@
 'use client';
+import { createPagination } from '@/utils/pagination';
 import { runWithLoading } from '@/utils/runWithLoading';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useRef } from 'react';
@@ -44,11 +45,7 @@ const Strategy: React.FC = () => {
   const router = useScreenAwareRouter();
   const tableAbortControllerRef = useRef<AbortController | null>(null);
   const tableRequestIdRef = useRef<number>(0);
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
   const [tableLoading, setTableLoading] = useState<boolean>(false);
   const [tableData, setTableData] = useState<TableDataItem[]>([]);
   const [searchText, setSearchText] = useState<string>('');

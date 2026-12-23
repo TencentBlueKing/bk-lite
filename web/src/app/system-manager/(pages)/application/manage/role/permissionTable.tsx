@@ -99,9 +99,8 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
         );
       },
     },
-    tableColumn('operation', t('system.role.permission.operation'), {
-      width: 720,
-      render: (operations: string[], record: Menu) => (
+    tableColumn('operation', t('system.role.permission.operation'), 720,
+      (operations: string[], record: Menu) => (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1" key={record.name}>
           {(operations || []).map((operation: string) => (
             <Checkbox
@@ -115,8 +114,8 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
             </Checkbox>
           ))}
         </div>
-      ),
-    }),
+      )
+    ),
   ];
 
   return (

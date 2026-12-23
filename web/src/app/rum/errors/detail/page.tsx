@@ -217,14 +217,13 @@ export default function RumErrorDetailPage() {
           );
         },
       }),
-      recordColumn('timestamp', t('rum.errors.lastSeen', '最近出现'), {
-        width: 132,
-        render: (value: string) => (
+      recordColumn('timestamp', t('rum.errors.lastSeen', '最近出现'), 132,
+        (value: string) => (
           <span className="whitespace-nowrap text-xs tabular-nums text-[var(--color-text-2)]">
             {formatWhen(value)}
           </span>
-        ),
-      }),
+        )
+      ),
       {
         title: t('rum.common.actions', '操作'),
         key: 'actions',

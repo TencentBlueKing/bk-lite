@@ -1,4 +1,5 @@
 'use client'
+import { createPagination } from '@/utils/pagination';
 import { copyFields } from '@/utils/copyFields';
 import PermissionButton from '@/components/permission/PermissionButton';
 import { confirmCentered } from '@/utils/confirmCentered';
@@ -54,11 +55,7 @@ const TrainingPage = () => {
   const [selectedTrain, setSelectTrain] = useState<number | null>(null);
   const [drawerOpen, setDrawOpen] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(false);
-  const [pagination, setPagination] = useState({
-    current: 1,
-    total: 0,
-    pageSize: 10,
-  });
+  const [pagination, setPagination] = useState(createPagination(10));
 
   const columns: ColumnItem[] = [
     {

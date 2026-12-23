@@ -426,14 +426,12 @@ const PlaybookLibrary = () => {
     tableColumn('created_by', t('job.creator'), {
       width: 120,
     }),
-    tableColumn('current_revision_label', t('job.version'), {
-      width: 160,
-      render: (value: string) => <VersionBadge value={value} fallback="--" />,
-    }),
-    tableColumn('updated_at', t('job.updateTime'), {
-      width: 180,
-      render: (_: unknown, record: Playbook) => <span>{formatTime(record.updated_at)}</span>,
-    }),
+    tableColumn('current_revision_label', t('job.version'), 160,
+      (value: string) => <VersionBadge value={value} fallback="--" />
+    ),
+    tableColumn('updated_at', t('job.updateTime'), 180,
+      (_: unknown, record: Playbook) => <span>{formatTime(record.updated_at)}</span>
+    ),
     tableColumn('description', t('job.playbookDescription'), {
       width: 200,
       ellipsis: true,

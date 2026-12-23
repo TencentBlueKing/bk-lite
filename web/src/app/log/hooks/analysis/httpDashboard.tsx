@@ -331,10 +331,9 @@ export const getHttpDashboardSections = (
           metricColumn('reqcount', t('log.analysis.http.requestCountTimes'), 108),
           metricColumn('error_count', t('log.analysis.http.errorCountTimes'), 104),
           metricColumn('error_rate', t('log.analysis.http.errorRateSimple'), 92, formatPercent),
-          tableColumn('primary_status_code', t('log.analysis.http.primaryStatusCode'), {
-            width: 168,
-            render: (value: unknown) => toDisplay(value)
-          })
+          tableColumn('primary_status_code', t('log.analysis.http.primaryStatusCode'), 168,
+            (value: unknown) => toDisplay(value)
+          )
         ],
         dataSourceParams: {
           searchQuery: `${urlScopedQuery} status:"Error"`,

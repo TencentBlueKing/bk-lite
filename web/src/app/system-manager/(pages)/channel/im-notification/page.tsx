@@ -1,6 +1,7 @@
 // Route: /system-manager/channel/im-notification
 'use client';
 
+import { createPagination } from '@/utils/pagination';
 import { runWithLoading } from '@/utils/runWithLoading';
 import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -91,11 +92,7 @@ const ImNotificationPage: React.FC = () => {
   const [sendMappings, setSendMappings] = useState<IMNotificationUserMapping[]>([]);
   const [sendMappingsLoading, setSendMappingsLoading] = useState(false);
 
-  const [pagination, setPagination] = useState<PaginationState>({
-    current: 1,
-    total: 0,
-    pageSize: 10,
-  });
+  const [pagination, setPagination] = useState<PaginationState>(createPagination(10));
 
   const fetchChannels = async (current = pagination.current, pageSize = pagination.pageSize) => {
     setLoading(true);

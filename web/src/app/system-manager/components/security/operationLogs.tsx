@@ -188,20 +188,18 @@ const OperationLogs: React.FC = () => {
   };
 
   const columns = [
-    tableColumn('operation_time', t('system.security.operationTime'), {
-      width: 170,
-      render: (time: string) => convertToLocalizedTime(time),
-    }),
+    tableColumn('operation_time', t('system.security.operationTime'), 170,
+      (time: string) => convertToLocalizedTime(time)
+    ),
     tableColumn('username', t('system.security.operator'), {
       width: 130,
     }),
     tableColumn('source_ip', t('system.security.sourceIp'), {
       width: 130,
     }),
-    tableColumn('app_name', t('system.security.appName'), {
-      width: 140,
-      render: (_: string, record: OperationLog) => formatRecorded(formatAppName(record)),
-    }),
+    tableColumn('app_name', t('system.security.appName'), 140,
+      (_: string, record: OperationLog) => formatRecorded(formatAppName(record))
+    ),
     tableColumn('action_type_display', t('system.security.operationType'), {
       width: 120,
     }),

@@ -1,4 +1,5 @@
 'use client';
+import { createPagination } from '@/utils/pagination';
 import './register-list-pilot';
 import React, { useEffect, useState, useRef } from 'react';
 import {
@@ -170,11 +171,7 @@ const Integration = () => {
   const [objectType, setObjectType] = useState<string>(
     initialSelection.objectType
   );
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
 
   // objects 与 plugins 并行:plugins 不再等 objects 就绪
   useEffect(() => {

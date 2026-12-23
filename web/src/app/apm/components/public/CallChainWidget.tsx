@@ -221,14 +221,13 @@ const CallChainWidget = ({
           </Link>
         ),
       },
-      tableColumn('started_at', t('apm.common.time'), {
-        width: 160,
-        render: (val: string) => (
+      tableColumn('started_at', t('apm.common.time'), 160,
+        (val: string) => (
           <span className="font-mono text-xs text-[var(--color-text-3)]">
             {val ? convertToLocalizedTime(val) : '--'}
           </span>
-        ),
-      }),
+        )
+      ),
     ],
     [convertToLocalizedTime, t],
   );

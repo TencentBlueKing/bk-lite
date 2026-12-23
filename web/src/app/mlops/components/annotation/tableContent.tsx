@@ -1,3 +1,4 @@
+import { createPagination } from '@/utils/pagination';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import CustomTable from "@/components/custom-table";
 import { useSearchParams, useParams } from 'next/navigation';
@@ -16,11 +17,7 @@ const TableContent = () => {
   const [tableData, setTableData] = useState<TableDataItem[]>([]);
   const [allData, setAllData] = useState<TableDataItem[]>([]); // 存储所有数据
   const [loading, setLoading] = useState<boolean>(false);
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20,
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
   
   const algorithmType = params.algorithmType as DatasetType;
   const fileId = useMemo(() => {

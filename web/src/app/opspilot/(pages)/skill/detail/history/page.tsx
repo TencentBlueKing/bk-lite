@@ -173,18 +173,13 @@ const SkillHistoryPage: React.FC = () => {
           <EllipsisWithTooltip text={text} className="truncate block w-full" />
         ),
       }),
-      tableColumn('created_at', t('skill.history.createdAt', '创建时间'), {
-        width: 180,
-        render: (value: string) => formatTime(value),
-      }),
-      tableColumn('updated_at', t('skill.history.updatedAt', '更新时间'), {
-        width: 180,
-        render: (value: string) => formatTime(value),
-      }),
-      tableColumn('count', t('skill.history.count', '数量'), {
-        width: 80,
-        render: (value: number) => value ?? 0,
-      }),
+      tableColumn('created_at', t('skill.history.createdAt', '创建时间'), 180,
+        (value: string) => formatTime(value)
+      ),
+      tableColumn('updated_at', t('skill.history.updatedAt', '更新时间'), 180,
+        (value: string) => formatTime(value)
+      ),
+      tableColumn('count', t('skill.history.count', '数量'), 80, (value: number) => value ?? 0),
       {
         title: t('common.actions', '操作'),
         key: 'actions',

@@ -1,4 +1,5 @@
 'use client';
+import { createPagination } from '@/utils/pagination';
 import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useEffect, useState, useRef } from 'react';
 import { useTranslation } from '@/utils/i18n';
@@ -17,11 +18,7 @@ const Collectordetail = () => {
   const { getPackageList, deletePackage } = useNodeManagerApi();
   const { isLoading } = useApiClient();
   const modalRef = useRef<ModalRef>(null);
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
   const [tableData, setTableData] = useState<TableDataItem[]>([]);
   const [tableLoading, setTableLoading] = useState<boolean>(false);
 

@@ -1,5 +1,6 @@
 'use client';
 
+import { createPagination } from '@/utils/pagination';
 import type { Pagination } from '@/types';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -19,11 +20,7 @@ const ActionRecords: React.FC = () => {
   const [tableLoading, setTableLoading] = useState<boolean>(false);
   const [dataList, setDataList] = useState<ActionExecutionItem[]>([]);
   const [statusFilter, setStatusFilter] = useState<string | undefined>(undefined);
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20,
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
 
   const triggerEventLabelMap = useMemo(
     () => Object.fromEntries(ACTION_TRIGGER_EVENTS.map(({ value, labelKey }) => [value, t(labelKey)])),
@@ -95,48 +92,38 @@ const ActionRecords: React.FC = () => {
 
   const columns = useMemo(
     () => [
-      tableColumn('rule_name', t('settings.actionRecordsRuleName'), {
-        width: 160,
-        render: (val: string | null) => val || '-',
-      }),
-      tableColumn('alert_title', t('settings.actionRecordsAlert'), {
-        width: 200,
-        render: (val: string | null) => val || '-',
-      }),
-      tableColumn('trigger_type', t('settings.actionRecordsTriggerType'), {
-        width: 100,
-        render: (val: ActionExecutionItem['trigger_type']) => (
+      tableColumn('rule_name', t('settings.actionRecordsRuleName'), 160, (val: string | null) => val || '-'),
+      tableColumn('alert_title', t('settings.actionRecordsAlert'), 200, (val: string | null) => val || '-'),
+      tableColumn('trigger_type', t('settings.actionRecordsTriggerType'), 100,
+        (val: ActionExecutionItem['trigger_type']) => (
           <Tag color={val === 'auto' ? 'blue' : 'default'}>
             {val === 'auto' ? t('settings.actionAuto') : t('settings.actionManual')}
           </Tag>
-        ),
-      }),
-      tableColumn('trigger_event', t('settings.actionTriggerEvent'), {
-        width: 120,
-        render: (val: string) =>
-          triggerEventLabelMap[val] ?? val ?? '-',
-      }),
-      tableColumn('status', t('settings.actionRecordsStatus'), {
-        width: 100,
-        render: (val: ActionExecutionItem['status']) => {
+        )
+      ),
+      tableColumn('trigger_event', t('settings.actionTriggerEvent'), 120,
+        (val: string) =>
+          triggerEventLabelMap[val] ?? val ?? '-'
+      ),
+      tableColumn('status', t('settings.actionRecordsStatus'), 100,
+        (val: ActionExecutionItem['status']) => {
           const statusConf = ACTION_EXEC_STATUS[val];
           if (statusConf) {
             return <Tag color={statusConf.color}>{t(statusConf.textKey)}</Tag>;
           }
           return <Tag>{val}</Tag>;
-        },
-      }),
-      tableColumn('job_detail_url', t('settings.actionTypeJob'), {
-        width: 100,
-        render: (url: string | null) =>
+        }
+      ),
+      tableColumn('job_detail_url', t('settings.actionTypeJob'), 100,
+        (url: string | null) =>
           url ? (
             <a href={url} target="_blank" rel="noopener noreferrer">
               {t('settings.actionViewJob')}
             </a>
           ) : (
             '-'
-          ),
-      }),
+          )
+      ),
       tableColumn('created_at', t('settings.actionRecordsTime'), {
         width: 180,
         // TODO(timezone): 与全站 convertToLocalizedTime 约定不一致——当前原样显示后端 DRF 输出的用户时区串，

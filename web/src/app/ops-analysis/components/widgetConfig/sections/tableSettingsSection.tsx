@@ -87,9 +87,8 @@ export const TableSettingsSection: React.FC<TableSettingsSectionProps> = ({
   ];
 
   const filterFieldColumns = [
-    tableColumn('key', t('dashboard.filterFieldKey'), {
-      width: 160,
-      render: (_: unknown, record: FilterFieldRow) => (
+    tableColumn('key', t('dashboard.filterFieldKey'), 160,
+      (_: unknown, record: FilterFieldRow) => (
         <Select
           value={record.key || undefined}
           placeholder={t('common.selectTip')}
@@ -101,11 +100,10 @@ export const TableSettingsSection: React.FC<TableSettingsSectionProps> = ({
           showSearch
           optionFilterProp="label"
         />
-      ),
-    }),
-    tableColumn('label', t('dashboard.filterFieldLabel'), {
-      width: 140,
-      render: (_: unknown, record: FilterFieldRow) => (
+      )
+    ),
+    tableColumn('label', t('dashboard.filterFieldLabel'), 140,
+      (_: unknown, record: FilterFieldRow) => (
         <Input
           value={record.label}
           placeholder={t('dashboard.filterFieldLabel')}
@@ -118,11 +116,10 @@ export const TableSettingsSection: React.FC<TableSettingsSectionProps> = ({
             )
           }
         />
-      ),
-    }),
-    tableColumn('inputType', t('dashboard.filterInputType'), {
-      width: 120,
-      render: (_: unknown, record: FilterFieldRow) => (
+      )
+    ),
+    tableColumn('inputType', t('dashboard.filterInputType'), 120,
+      (_: unknown, record: FilterFieldRow) => (
         <Select
           value={record.inputType}
           options={localizedFilterInputTypeOptions}
@@ -131,8 +128,8 @@ export const TableSettingsSection: React.FC<TableSettingsSectionProps> = ({
             onFilterFieldChange(record.id, 'inputType', val, filterFieldOptions)
           }
         />
-      ),
-    }),
+      )
+    ),
     {
       title: t('dataSource.operation'),
       key: 'action',
@@ -159,9 +156,8 @@ export const TableSettingsSection: React.FC<TableSettingsSectionProps> = ({
   ];
 
   const displayColumnTableColumns = [
-    tableColumn('key', t('dashboard.filterFieldKey'), {
-      width: 180,
-      render: (_: unknown, record: DisplayColumnRow) => (
+    tableColumn('key', t('dashboard.filterFieldKey'), 180,
+      (_: unknown, record: DisplayColumnRow) => (
         <AutoComplete
           value={record.key}
           placeholder={t('dashboard.selectOrInputField')}
@@ -177,11 +173,10 @@ export const TableSettingsSection: React.FC<TableSettingsSectionProps> = ({
           onChange={(value) => onDisplayColumnChange(record.id, 'key', value)}
           onBlur={() => onDisplayColumnKeyBlur(record.id)}
         />
-      ),
-    }),
-    tableColumn('title', t('dashboard.filterFieldLabel'), {
-      width: 180,
-      render: (_: unknown, record: DisplayColumnRow) => (
+      )
+    ),
+    tableColumn('title', t('dashboard.filterFieldLabel'), 180,
+      (_: unknown, record: DisplayColumnRow) => (
         <Input
           value={record.title}
           placeholder={t('dashboard.filterFieldLabel')}
@@ -189,18 +184,17 @@ export const TableSettingsSection: React.FC<TableSettingsSectionProps> = ({
             onDisplayColumnChange(record.id, 'title', e.target.value)
           }
         />
-      ),
-    }),
-    tableColumn('visible', t('dashboard.columnVisible') || 'Visible', {
-      width: 90,
-      render: (_: unknown, record: DisplayColumnRow) => (
+      )
+    ),
+    tableColumn('visible', t('dashboard.columnVisible') || 'Visible', 90,
+      (_: unknown, record: DisplayColumnRow) => (
         <Switch
           size="small"
           checked={record.visible}
           onChange={(e) => onDisplayColumnChange(record.id, 'visible', e)}
         />
-      ),
-    }),
+      )
+    ),
     {
       title: t('dataSource.operation'),
       key: 'action',

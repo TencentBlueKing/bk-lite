@@ -1,5 +1,6 @@
 'use client';
 
+import { createPagination } from '@/utils/pagination';
 import { copyFields } from '@/utils/copyFields';
 import PermissionButton from '@/components/permission/PermissionButton';
 import { confirmDelete } from '@/utils/confirmCentered';
@@ -38,11 +39,7 @@ const OidLibrary: React.FC = () => {
   const listCount = useRef<number>(0);
   const searchKeyRef = useRef<string>('');
   const deviceTypeRef = useRef<string[]>([]);
-  const paginationRef = useRef({
-    current: 1,
-    total: 0,
-    pageSize: 20,
-  });
+  const paginationRef = useRef(createPagination(20));
 
   const deviceTypeList = useMemo(() => getNetworkDeviceOptions(t), [t]);
   const [deviceType, setDeviceType] = useState<string[]>([]);
@@ -53,11 +50,7 @@ const OidLibrary: React.FC = () => {
   const [dataList, setDataList] = useState<ListItem[]>([]);
   const [columns, setColumns] = useState<any[]>([]);
   const [currentRow, setCurrentRow] = useState<ListItem | null>(null);
-  const [pagination, setPagination] = useState({
-    current: 1,
-    total: 0,
-    pageSize: 20,
-  });
+  const [pagination, setPagination] = useState(createPagination(20));
 
   useEffect(() => {
     searchKeyRef.current = searchKey;

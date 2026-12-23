@@ -47,10 +47,7 @@ export default function ProcessFingerprintPage() {
         tableColumn('linux_process', t('OidLibrary.linuxProcess'), {
           render: renderPattern,
         }),
-        tableColumn('windows_image', t('OidLibrary.windowsImage'), {
-          width: 180,
-          render: renderPattern,
-        }),
+        tableColumn('windows_image', t('OidLibrary.windowsImage'), 180, renderPattern),
       ]}
     >
       {(targetFields) => (

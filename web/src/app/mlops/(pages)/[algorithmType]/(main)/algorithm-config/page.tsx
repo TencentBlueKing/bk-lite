@@ -1,4 +1,5 @@
 'use client';
+import { createPagination } from '@/utils/pagination';
 import PermissionButton from '@/components/permission/PermissionButton';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams } from 'next/navigation';
@@ -37,11 +38,7 @@ const AlgorithmConfigPage = () => {
   const modalRef = useRef<ModalRef>(null);
   const [tableData, setTableData] = useState<AlgorithmConfigListItem[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
-  const [pagination, setPagination] = useState({
-    current: 1,
-    total: 0,
-    pageSize: 10,
-  });
+  const [pagination, setPagination] = useState(createPagination(10));
 
   const columns: ColumnItem[] = [
     {

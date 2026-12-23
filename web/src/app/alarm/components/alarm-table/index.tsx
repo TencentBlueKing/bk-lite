@@ -169,45 +169,40 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
         );
       },
     }),
-    tableColumn('first_event_time', t('alarms.firstEventTime'), {
-      width: 180,
-      render: (_: unknown, { first_event_time }: AlarmTableRow) =>
-        first_event_time ? convertToLocalizedTime(first_event_time) : '--',
-    }),
-    tableColumn('last_event_time', t('alarms.lastEventTime'), {
-      width: 180,
-      render: (_: unknown, { last_event_time }: AlarmTableRow) =>
-        last_event_time ? convertToLocalizedTime(last_event_time) : '--',
-    }),
-    tableColumn('closed_at', t('alarms.closeTime'), {
-      width: 180,
-      render: (_: unknown, { closed_at }: AlarmTableRow) =>
-        closed_at ? convertToLocalizedTime(closed_at) : '--',
-    }),
+    tableColumn('first_event_time', t('alarms.firstEventTime'), 180,
+      (_: unknown, { first_event_time }: AlarmTableRow) =>
+        first_event_time ? convertToLocalizedTime(first_event_time) : '--'
+    ),
+    tableColumn('last_event_time', t('alarms.lastEventTime'), 180,
+      (_: unknown, { last_event_time }: AlarmTableRow) =>
+        last_event_time ? convertToLocalizedTime(last_event_time) : '--'
+    ),
+    tableColumn('closed_at', t('alarms.closeTime'), 180,
+      (_: unknown, { closed_at }: AlarmTableRow) =>
+        closed_at ? convertToLocalizedTime(closed_at) : '--'
+    ),
     tableColumn('title', t('alarms.alertName'), {
       width: 280,
     }),
     tableColumn('incident_name', t('alarms.incidentName'), {
       width: 250,
     }),
-    tableColumn('event_count', t('alarms.eventCount'), {
-      width: 100,
-      render: (_: unknown, record: AlarmTableRow) => (
+    tableColumn('event_count', t('alarms.eventCount'), 100,
+      (_: unknown, record: AlarmTableRow) => (
         <Button type="link" onClick={() => onOpenDetail(record, 'event')}>
           <span className="text-blue-500">{record.event_count}</span>
         </Button>
-      ),
-    }),
-    tableColumn('status', t('alarms.state'), {
-      width: 100,
-      render: (_: unknown, { status }: AlarmTableRow) => (
+      )
+    ),
+    tableColumn('status', t('alarms.state'), 100,
+      (_: unknown, { status }: AlarmTableRow) => (
         <AlarmStatusText
           quiet
           status={status}
           label={(status && stateLabelMap[status as keyof typeof stateLabelMap]) || '--'}
         />
-      ),
-    }),
+      )
+    ),
     tableColumn('duration', t('alarms.duration'), {
       width: 170,
     }),
@@ -220,16 +215,14 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
         <OperatorWithOrgCell operatorUser={operator_user} team={team} />
       ),
     }),
-    tableColumn('owners', t('alarms.owners'), {
-      width: 180,
-      render: (_: unknown, record: AlarmTableRow) => {
+    tableColumn('owners', t('alarms.owners'), 180,
+      (_: unknown, record: AlarmTableRow) => {
         const owners = Array.isArray(record.owners) ? record.owners.map(String) : [];
         return owners.length ? owners.join('、') : '--';
-      },
-    }),
-    tableColumn('notify_status', t('alarms.notificationStatus'), {
-      width: 150,
-      render: (_: unknown, { notify_status }: AlarmTableRow) => {
+      }
+    ),
+    tableColumn('notify_status', t('alarms.notificationStatus'), 150,
+      (_: unknown, { notify_status }: AlarmTableRow) => {
         const COLOR_MAP: Record<string, string> = {
           success: 'success',
           failed: 'error',
@@ -239,16 +232,15 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
         const color = COLOR_MAP[key] || 'default';
         const text = notifiedStateLabelMap[key as keyof typeof notifiedStateLabelMap] || '--';
         return <Tag color={color}>{text}</Tag>;
-      },
-    }),
+      }
+    ),
     tableColumn('content', t('alarms.alertContent'), {
       width: 250,
     }),
-    tableColumn('created_at', t('alarms.createTime'), {
-      width: 180,
-      render: (_: unknown, { created_at }: AlarmTableRow) =>
-        created_at ? convertToLocalizedTime(created_at) : '--',
-    }),
+    tableColumn('created_at', t('alarms.createTime'), 180,
+      (_: unknown, { created_at }: AlarmTableRow) =>
+        created_at ? convertToLocalizedTime(created_at) : '--'
+    ),
     {
       title: t('alarmCommon.action'),
       key: 'action',

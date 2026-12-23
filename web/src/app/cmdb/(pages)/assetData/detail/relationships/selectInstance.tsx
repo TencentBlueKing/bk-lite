@@ -1,5 +1,6 @@
 'use client';
 
+import { createPagination } from '@/utils/pagination';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, {
   useState,
@@ -61,11 +62,7 @@ const SelectInstance = forwardRef<RelationInstanceRef, SelectInstanceProps>(
     const [intancePropertyList, setIntancePropertyList] = useState<
       AttrFieldType[]
     >([]);
-    const [pagination, setPagination] = useState<TablePaginationConfig>({
-      current: 1,
-      total: 0,
-      pageSize: 20,
-    });
+    const [pagination, setPagination] = useState<TablePaginationConfig>(createPagination(20));
     const [searchResetKey, setSearchResetKey] = useState(0);
 
     useEffect(() => {

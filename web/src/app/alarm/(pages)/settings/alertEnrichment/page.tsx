@@ -23,11 +23,10 @@ const AlertEnrichment: React.FC = () => {
       tableColumn('provider_type', t('settings.enrichmentProvider'), {
         width: 120,
       }),
-      tableColumn('namespace', t('settings.enrichmentNamespace'), {
-        width: 140,
-        render: (val: string, row: EnrichmentRuleListItem) =>
-          val || row.provider_type,
-      }),
+      tableColumn('namespace', t('settings.enrichmentNamespace'), 140,
+        (val: string, row: EnrichmentRuleListItem) =>
+          val || row.provider_type
+      ),
       {
         title: t('settings.assignStatus'),
         key: 'assignStatus',
@@ -43,11 +42,10 @@ const AlertEnrichment: React.FC = () => {
             </span>
           ),
       },
-      tableColumn('created_at', t('settings.assignCreateTime'), {
-        width: 180,
-        render: (val: string) =>
-          convertToLocalizedTime(val, 'YYYY-MM-DD HH:mm:ss'),
-      }),
+      tableColumn('created_at', t('settings.assignCreateTime'), 180,
+        (val: string) =>
+          convertToLocalizedTime(val, 'YYYY-MM-DD HH:mm:ss')
+      ),
     ],
     [t, convertToLocalizedTime]
   );

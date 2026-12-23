@@ -224,17 +224,16 @@ const OpenApiDocsPage: React.FC = () => {
     Boolean(query) || serviceFilter !== 'all' || methodFilter !== 'ALL' || kindFilter !== 'all';
 
   const columns: ColumnsType<OpenAPIDocRow> = [
-    tableColumn('method', t('system.settings.openapiDocs.method'), {
-      width: 80,
-      render: (method: string, row) => (
+    tableColumn('method', t('system.settings.openapiDocs.method'), 80,
+      (method: string, row) => (
         <div className="relative flex items-center pl-1">
           {row.key === selectedKey ? (
             <span className="absolute -left-2 top-0.5 bottom-0.5 w-[3px] rounded-r bg-[var(--color-primary)]" />
           ) : null}
           {renderMethodBadge(method, row.kind)}
         </div>
-      ),
-    }),
+      )
+    ),
     tableColumn('path', t('system.settings.openapiDocs.path'), {
       width: 220,
       ellipsis: { showTitle: false },

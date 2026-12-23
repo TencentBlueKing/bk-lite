@@ -1,4 +1,5 @@
 'use client';
+import { createPagination } from '@/utils/pagination';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
@@ -88,11 +89,7 @@ const Asset = () => {
   const treeAbortControllerRef = useRef<AbortController | null>(null);
   const treeRequestIdRef = useRef<number>(0);
   const assetMenuItems = useAssetMenuItems();
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
   const [tableLoading, setTableLoading] = useState<boolean>(false);
   const [tableData, setTableData] = useState<TableDataItem[]>([]);
   const [statusById, setStatusById] = useState<

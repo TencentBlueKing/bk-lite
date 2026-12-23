@@ -1,6 +1,7 @@
 // Route: /system-manager/user/login-auth
 'use client';
 
+import { createPagination } from '@/utils/pagination';
 import { runWithLoading } from '@/utils/runWithLoading';
 import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -77,11 +78,7 @@ const LoginAuthPage: React.FC = () => {
   const [providers, setProviders] = useState<ProviderManifest[]>([]);
   const watchedIntegrationInstance = Form.useWatch('integration_instance', form);
   const watchedUnmatchedUserAction = Form.useWatch('unmatched_user_action', form);
-  const [pagination, setPagination] = useState({
-    current: 1,
-    total: 0,
-    pageSize: 10,
-  });
+  const [pagination, setPagination] = useState(createPagination(10));
   const fetchBindings = async (page = pagination.current, pageSize = pagination.pageSize) => {
     try {
       setLoading(true);

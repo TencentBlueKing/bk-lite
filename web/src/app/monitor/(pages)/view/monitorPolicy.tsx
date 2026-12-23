@@ -1,4 +1,5 @@
 'use client';
+import { createPagination } from '@/utils/pagination';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useRef } from 'react';
 import { Button, Select, Tag, message } from 'antd';
@@ -51,11 +52,7 @@ const MonitorPolicy: React.FC<ViewModalProps> = ({
   const [metricCatalog, setMetricCatalog] = useState<PolicyMetricCatalogItem[]>(
     []
   );
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
   const [membership, setMembership] = useState<{
     state: string | null;
     group_id: number | null;

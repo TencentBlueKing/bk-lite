@@ -1,4 +1,5 @@
 'use client';
+import { createPagination } from '@/utils/pagination';
 import { confirmCentered } from '@/utils/confirmCentered';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
@@ -104,11 +105,7 @@ const ViewList: React.FC<ViewListProps> = ({
   const columnFiltersRef = useRef<Record<string, string[]>>({});
   const searchTextRef = useRef('');
   const unassignedOnlyRef = useRef(false);
-  const paginationRef = useRef<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const paginationRef = useRef<Pagination>(createPagination(20));
   const tableSortRef = useRef<{
     key: string;
     order: 'ascend' | 'descend';
@@ -124,11 +121,7 @@ const ViewList: React.FC<ViewListProps> = ({
   const [batchGroupId, setBatchGroupId] = useState<number>();
   const [joinOpen, setJoinOpen] = useState(false);
   const [joinSubmitting, setJoinSubmitting] = useState(false);
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
   const [tableSort, setTableSort] = useState<{
     key: string;
     order: 'ascend' | 'descend';

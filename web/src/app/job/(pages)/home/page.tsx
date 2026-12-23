@@ -737,15 +737,13 @@ const JobHomePage = () => {
 
   const recentJobColumns = [
     { title: t('job.jobName'), dataIndex: 'name', key: 'name', width: 200 },
-    tableColumn('job_type_display', t('job.jobType'), {
-      width: 120,
-      render: (text: string) => (
+    tableColumn('job_type_display', t('job.jobType'), 120,
+      (text: string) => (
         <Tag className="!m-0 !border-[var(--color-border-1)] !bg-[var(--color-bg)] !text-[var(--color-text-3)]">{text}</Tag>
-      ),
-    }),
-    tableColumn('trigger_source', t('job.triggerSource'), {
-      width: 120,
-      render: (_: unknown, record: JobRecord) => {
+      )
+    ),
+    tableColumn('trigger_source', t('job.triggerSource'), 120,
+      (_: unknown, record: JobRecord) => {
         const source = record.trigger_source || record.source;
         const display = record.trigger_source_display || record.source_display;
         const style = getSourceConfig(source);
@@ -754,27 +752,22 @@ const JobHomePage = () => {
             {display || getSourceText(source as JobRecordSource)}
           </Tag>
         );
-      },
-    }),
-    tableColumn('status', t('job.executionStatus'), {
-      width: 120,
-      render: (_: unknown, record: JobRecord) => {
+      }
+    ),
+    tableColumn('status', t('job.executionStatus'), 120,
+      (_: unknown, record: JobRecord) => {
         const color = STATUS_COLOR_MAP[record.status] || '#8c8c8c';
         return (
           <Tag style={{ color, backgroundColor: `${color}10`, borderColor: color, margin: 0 }}>
             {getStatusText(record.status)}
           </Tag>
         );
-      },
-    }),
-    tableColumn('started_at', t('job.startTime'), {
-      width: 180,
-      render: (_: unknown, record: JobRecord) => formatTime(record.started_at),
-    }),
-    tableColumn('created_by', t('job.executor'), {
-      width: 120,
-      render: (text: string) => text || '-',
-    }),
+      }
+    ),
+    tableColumn('started_at', t('job.startTime'), 180,
+      (_: unknown, record: JobRecord) => formatTime(record.started_at)
+    ),
+    tableColumn('created_by', t('job.executor'), 120, (text: string) => text || '-'),
     {
       title: t('job.operation'),
       key: 'action',

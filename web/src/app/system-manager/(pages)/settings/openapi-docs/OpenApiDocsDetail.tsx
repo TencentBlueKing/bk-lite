@@ -73,9 +73,8 @@ const OpenApiDocsDetail: React.FC<OpenApiDocsDetailProps> = ({
   const schemaColumns = useMemo(() => {
     const allRows = [...requestSchemaRows, ...responseSchemaRows];
     const columns: ColumnsType<OpenAPISchemaFieldRow> = [
-      tableColumn('name', t('system.settings.openapiDocs.fieldName'), {
-        width: 176,
-        render: (name: string, record) => (
+      tableColumn('name', t('system.settings.openapiDocs.fieldName'), 176,
+        (name: string, record) => (
           <div className="min-w-0 py-0.5">
             <div className="flex min-w-0 items-center gap-1.5">
               <EllipsisWithTooltip
@@ -92,8 +91,8 @@ const OpenApiDocsDetail: React.FC<OpenApiDocsDetailProps> = ({
               </div>
             ) : null}
           </div>
-        ),
-      }),
+        )
+      ),
       {
         title: t('system.settings.openapiDocs.fieldType'),
         key: 'type',
@@ -110,17 +109,16 @@ const OpenApiDocsDetail: React.FC<OpenApiDocsDetailProps> = ({
           );
         },
       },
-      tableColumn('required', t('system.settings.openapiDocs.required'), {
-        width: 52,
-        render: (required: boolean) =>
+      tableColumn('required', t('system.settings.openapiDocs.required'), 52,
+        (required: boolean) =>
           required ? (
             <span className="text-xs font-medium text-[var(--color-fail)]">
               {t('system.settings.openapiDocs.yes')}
             </span>
           ) : (
             <span className="text-xs text-[var(--color-text-3)]">{t('system.settings.openapiDocs.no')}</span>
-          ),
-      }),
+          )
+      ),
     ];
 
     if (allRows.some((row) => fieldHasRange(row.schema))) {

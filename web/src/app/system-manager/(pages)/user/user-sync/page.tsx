@@ -1,5 +1,6 @@
 'use client';
 
+import { createPagination } from '@/utils/pagination';
 import { runWithLoading } from '@/utils/runWithLoading';
 import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -115,11 +116,7 @@ const UserSyncPage: React.FC = () => {
   const [recordsOpen, setRecordsOpen] = useState(false);
   const [records, setRecords] = useState<RecordRow[]>([]);
   const [recordsLoading, setRecordsLoading] = useState(false);
-  const [recordsPagination, setRecordsPagination] = useState({
-    current: 1,
-    total: 0,
-    pageSize: 10,
-  });
+  const [recordsPagination, setRecordsPagination] = useState(createPagination(10));
   const [recordsSearch, setRecordsSearch] = useState('');
 
   // 同步进度 Drawer 状态(用户从 records 表格点击行进入)

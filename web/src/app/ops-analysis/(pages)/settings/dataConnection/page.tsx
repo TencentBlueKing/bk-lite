@@ -111,22 +111,17 @@ const DataConnectionPage: React.FC = () => {
     tableColumn('name', t('dataConnection.name'), {
       width: 180,
     }),
-    tableColumn('connection_type', t('dataConnection.type'), {
-      width: 140,
-      render: (value: string) => typeLabels[value] || value || '-',
-    }),
+    tableColumn('connection_type', t('dataConnection.type'), 140,
+      (value: string) => typeLabels[value] || value || '-'
+    ),
     tableColumn('endpoint_summary', t('dataConnection.endpoint'), {
       width: 220,
       ellipsis: true,
       render: (value: string) => value || '-',
     }),
-    tableColumn('reference_count', t('dataConnection.references'), {
-      width: 100,
-      render: (value: number) => value ?? 0,
-    }),
-    tableColumn('is_active', t('dataConnection.enabled'), {
-      width: 100,
-      render: (value: boolean, row: DataConnectionItem) => (
+    tableColumn('reference_count', t('dataConnection.references'), 100, (value: number) => value ?? 0),
+    tableColumn('is_active', t('dataConnection.enabled'), 100,
+      (value: boolean, row: DataConnectionItem) => (
         <PermissionWrapper requiredPermissions={['Edit']}>
           <Switch
             size="small"
@@ -136,17 +131,16 @@ const DataConnectionPage: React.FC = () => {
             onChange={(checked) => handleToggleActive(row, checked)}
           />
         </PermissionWrapper>
-      ),
-    }),
+      )
+    ),
     tableColumn('description', t('dataConnection.describe'), {
       width: 200,
       ellipsis: true,
       render: (value: string) => value || '-',
     }),
-    tableColumn('created_at', t('dataConnection.createdTime'), {
-      width: 180,
-      render: (text: string) => (text ? convertToLocalizedTime(text) : '-'),
-    }),
+    tableColumn('created_at', t('dataConnection.createdTime'), 180,
+      (text: string) => (text ? convertToLocalizedTime(text) : '-')
+    ),
     {
       title: t('common.actions'),
       key: 'operation',

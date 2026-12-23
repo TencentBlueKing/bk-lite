@@ -249,10 +249,7 @@ const ConfigFilesPage = () => {
           <Text className="font-mono text-[13px]">{value}</Text>
         ),
       }),
-      recordColumn('status', t('ConfigFile.status'), {
-        width: '16%',
-        render: (value: string) => versionStatusTag(value),
-      }),
+      recordColumn('status', t('ConfigFile.status'), '16%', (value: string) => versionStatusTag(value)),
       recordColumn('file_size', t('ConfigFile.fileSize'), {
         render: (value: number) => {
           if (!value) return '--';
@@ -261,10 +258,7 @@ const ConfigFilesPage = () => {
           return `${(value / 1024 / 1024).toFixed(1)} MB`;
         },
       }),
-      recordColumn('created_at', t('ConfigFile.collectTime'), {
-        width: '22%',
-        render: (value: string) => formatDateTime(value),
-      }),
+      recordColumn('created_at', t('ConfigFile.collectTime'), '22%', (value: string) => formatDateTime(value)),
       {
         title: t('ConfigFile.actions'),
         key: 'actions',
@@ -340,22 +334,20 @@ const ConfigFilesPage = () => {
   };
 
   const columns: ColumnsType<ConfigFileItem> = [
-    recordColumn('file_name', t('ConfigFile.name'), {
-      width: 160,
-      render: (_, record) => (
+    recordColumn('file_name', t('ConfigFile.name'), 160,
+      (_, record) => (
         <div className="font-medium text-[14px] text-[var(--color-text-primary)]">
           {record.file_name}
         </div>
-      ),
-    }),
-    recordColumn('latest_version', t('ConfigFile.latestVersion'), {
-      width: 160,
-      render: (value) => (
+      )
+    ),
+    recordColumn('latest_version', t('ConfigFile.latestVersion'), 160,
+      (value) => (
         <Text className="font-mono text-[13px] text-[var(--color-text-primary)]">
           {value}
         </Text>
-      ),
-    }),
+      )
+    ),
     recordColumn('file_path', t('ConfigFile.collectPath'), {
       width: 200,
       ellipsis: { showTitle: false },
@@ -377,10 +369,7 @@ const ConfigFilesPage = () => {
           <StatusToneBadge tone="neutral" label={t('ConfigFile.sourceManual')} />
         ),
     },
-    recordColumn('latest_created_at', t('ConfigFile.latestTime'), {
-      width: 180,
-      render: (value) => formatDateTime(value),
-    }),
+    recordColumn('latest_created_at', t('ConfigFile.latestTime'), 180, (value) => formatDateTime(value)),
     {
       title: t('ConfigFile.actions'),
       key: 'actions',

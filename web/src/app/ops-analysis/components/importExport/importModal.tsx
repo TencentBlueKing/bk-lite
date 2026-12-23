@@ -220,23 +220,20 @@ const ImportModal: React.FC<ImportModalProps> = ({
 
       case 1: {
         const columns = [
-          tableColumn('object_key', t('opsAnalysisSidebar.objectName'), {
-            width: '30%',
-            render: (value: string) => (
+          tableColumn('object_key', t('opsAnalysisSidebar.objectName'), '30%',
+            (value: string) => (
               <EllipsisWithTooltip
                 text={value}
                 className="block w-full overflow-hidden text-ellipsis whitespace-nowrap"
               />
-            ),
-          }),
-          tableColumn('object_type', t('opsAnalysisSidebar.objectType'), {
-            width: '14%',
-            render: (value: string) => getObjectTypeLabel(value),
-          }),
-          tableColumn('reason', t('opsAnalysisSidebar.conflictReason'), {
-            width: '12%',
-            render: (value: string) => getConflictReasonLabel(value),
-          }),
+            )
+          ),
+          tableColumn('object_type', t('opsAnalysisSidebar.objectType'), '14%',
+            (value: string) => getObjectTypeLabel(value)
+          ),
+          tableColumn('reason', t('opsAnalysisSidebar.conflictReason'), '12%',
+            (value: string) => getConflictReasonLabel(value)
+          ),
           {
             title: t('opsAnalysisSidebar.conflictAction'),
             key: 'action',

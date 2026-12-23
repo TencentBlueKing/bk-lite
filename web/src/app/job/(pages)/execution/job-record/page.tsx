@@ -1,5 +1,6 @@
 'use client';
 
+import { createPagination } from '@/utils/pagination';
 import { triggerBlobDownload } from '@/utils/downloadBlob';
 
 import { recordColumn, tableColumn } from '@/components/custom-table/tableColumn';
@@ -84,11 +85,7 @@ const JobRecordPage = () => {
   const [searchKey, setSearchKey] = useState('');
   const [timeRange, setTimeRange] = useState<JobRecordTimeRange>(scopedTaskId ? 'all' : 'today');
   const [customRange, setCustomRange] = useState<[Dayjs, Dayjs] | null>(null);
-  const [pagination, setPagination] = useState({
-    current: 1,
-    total: 0,
-    pageSize: 20,
-  });
+  const [pagination, setPagination] = useState(createPagination(20));
 
   // Detail state
   const [detail, setDetail] = useState<JobRecordDetail | null>(null);
@@ -437,10 +434,7 @@ const JobRecordPage = () => {
   };
 
   const columns: ColumnItem[] = [
-    tableColumn('id', t('job.jobId'), {
-      width: 100,
-      render: (value: number) => <span>{`#${value}`}</span>,
-    }),
+    tableColumn('id', t('job.jobId'), 100, (value: number) => <span>{`#${value}`}</span>),
     tableColumn('name', t('job.jobName'), {
       width: 200,
     }),
@@ -458,37 +452,33 @@ const JobRecordPage = () => {
         return <Tag color={colorMap[record.job_type] || 'default'}>{text}</Tag>;
       },
     },
-    tableColumn('trigger_source', t('job.triggerSource'), {
-      width: 120,
-      render: (_: unknown, record: JobRecord) => {
+    tableColumn('trigger_source', t('job.triggerSource'), 120,
+      (_: unknown, record: JobRecord) => {
         const source = record.trigger_source || record.source;
         const config = getSourceConfig(source);
         const label = record.trigger_source_display || record.source_display || config.label;
         return <Tag color={config.color}>{label}</Tag>;
-      },
-    }),
+      }
+    ),
     tableColumn('team_name', t('job.organization'), {
       width: getOrganizationColumnWidth(data),
       render: (_: unknown, record: JobRecord) => <OrganizationTags names={record.team_name} />,
     }),
-    tableColumn('status', t('job.executionStatus'), {
-      width: 120,
-      render: (value: JobRecordStatus) => (
+    tableColumn('status', t('job.executionStatus'), 120,
+      (value: JobRecordStatus) => (
         <ExecutionStatusBadge status={value} label={getStatusLabel(value)} />
-      ),
-    }),
+      )
+    ),
     tableColumn('created_by', t('job.initiator'), {
       width: 120,
     }),
-    tableColumn('created_at', t('job.startTime'), {
-      width: 180,
-      render: (text: string) =>
-        <span>{text ? dayjs(text).format('YYYY-MM-DD HH:mm:ss') : '-'}</span>,
-    }),
-    tableColumn('duration', t('job.duration'), {
-      width: 100,
-      render: (value: number | null) => <span>{formatDuration(value)}</span>,
-    }),
+    tableColumn('created_at', t('job.startTime'), 180,
+      (text: string) =>
+        <span>{text ? dayjs(text).format('YYYY-MM-DD HH:mm:ss') : '-'}</span>
+    ),
+    tableColumn('duration', t('job.duration'), 100,
+      (value: number | null) => <span>{formatDuration(value)}</span>
+    ),
     tableColumn('action', t('job.operation'), {
       fixed: 'right',
       width: 120,

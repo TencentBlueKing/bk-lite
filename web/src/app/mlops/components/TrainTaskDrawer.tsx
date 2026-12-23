@@ -1,3 +1,4 @@
+import { createPagination } from '@/utils/pagination';
 import { triggerBlobDownload } from '@/utils/downloadBlob';
 import { Drawer, message, Button } from "antd";
 import { useTranslation } from "@/utils/i18n";
@@ -29,11 +30,7 @@ const TrainTaskDrawer = ({ open, onCancel, selectId, activeTag }:
   const key = isValidAlgorithmType(rawKey) ? rawKey : undefined;
 
   // 分页状态
-  const [pagination, setPagination] = useState({
-    current: 1,
-    total: 0,
-    pageSize: 10,
-  });
+  const [pagination, setPagination] = useState(createPagination(10));
 
   const currentDetail = useMemo(() => {
     return historyData?.find((item) => item.run_id === activeRunID);

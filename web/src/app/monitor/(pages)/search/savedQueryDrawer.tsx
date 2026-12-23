@@ -1,5 +1,6 @@
 'use client';
 
+import { createPagination } from '@/utils/pagination';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, {
   useState,
@@ -64,22 +65,17 @@ const SavedQueryDrawer = forwardRef<SavedQueryDrawerRef, SavedQueryDrawerProps>(
     const [tableLoading, setTableLoading] = useState<boolean>(false);
     const [confirmLoading, setConfirmLoading] = useState(false);
     const [searchText, setSearchText] = useState<string>('');
-    const [pagination, setPagination] = useState({
-      current: 1,
-      total: 0,
-      pageSize: 20
-    });
+    const [pagination, setPagination] = useState(createPagination(20));
 
     const columns = [
       tableColumn('name', t('common.name'), {
         width: 200
       }),
-      tableColumn('created_at', t('monitor.search.saveTime'), {
-        width: 200,
-        render: (text: string) => (
+      tableColumn('created_at', t('monitor.search.saveTime'), 200,
+        (text: string) => (
           <>{text ? convertToLocalizedTime(text) : '--'}</>
         )
-      }),
+      ),
       {
         title: t('common.action'),
         key: 'action',

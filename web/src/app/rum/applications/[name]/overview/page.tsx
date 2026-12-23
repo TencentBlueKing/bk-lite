@@ -320,17 +320,15 @@ function RecentSessions({
   const { t } = useTranslation();
   const router = useRouter();
   const columns: TableColumnsType<RumSessionRow> = [
-    recordColumn('sessionId', t('rum.sessions.session', '会话'), {
-      width: '22%',
-      render: (value: string) => (
+    recordColumn('sessionId', t('rum.sessions.session', '会话'), '22%',
+      (value: string) => (
         <code className="font-mono text-xs text-[var(--color-primary)] transition-colors hover:underline" title={value}>
           {truncateMiddle(value, 20)}
         </code>
-      ),
-    }),
-    recordColumn('startTime', t('rum.sessions.started', '开始时间'), {
-      width: '18%',
-      render: (value?: string) => (
+      )
+    ),
+    recordColumn('startTime', t('rum.sessions.started', '开始时间'), '18%',
+      (value?: string) => (
         <span className="text-xs tabular-nums text-[var(--color-text-2)]">
           {value
             ? new Date(value).toLocaleString(undefined, {
@@ -341,26 +339,23 @@ function RecentSessions({
             })
             : '—'}
         </span>
-      ),
-    }),
-    recordColumn('viewCount', t('rum.overview.countryViews', '浏览'), {
-      width: '12%',
-      render: (value?: number) => <span className="text-xs tabular-nums text-[var(--color-text-2)]">{value ?? 0}</span>,
-    }),
-    recordColumn('errorCount', t('rum.sessions.errored', '出错'), {
-      width: '12%',
-      render: (value?: number) => (
+      )
+    ),
+    recordColumn('viewCount', t('rum.overview.countryViews', '浏览'), '12%',
+      (value?: number) => <span className="text-xs tabular-nums text-[var(--color-text-2)]">{value ?? 0}</span>
+    ),
+    recordColumn('errorCount', t('rum.sessions.errored', '出错'), '12%',
+      (value?: number) => (
         <span className={`text-xs tabular-nums ${value ? 'font-medium text-[var(--color-fail)]' : 'text-[var(--color-text-3)]'}`}>
           {value ?? 0}
         </span>
-      ),
-    }),
-    recordColumn('geoCountry', t('rum.overview.country', '国家/地区'), {
-      width: '14%',
-      render: (value?: string) => (
+      )
+    ),
+    recordColumn('geoCountry', t('rum.overview.country', '国家/地区'), '14%',
+      (value?: string) => (
         <span className="text-xs text-[var(--color-text-2)]">{value || '—'}</span>
-      ),
-    }),
+      )
+    ),
     recordColumn('entryRoute', t('rum.sessions.landing', '落地页'), {
       render: (value?: string) => {
         const route = displayRoute(value);

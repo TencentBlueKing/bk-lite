@@ -666,27 +666,19 @@ const BuildRecordTab: React.FC<{ kbId: number }> = ({ kbId }) => {
         </div>
       ),
     },
-    tableColumn("status", t("wiki.status"), {
-      width: 110,
-      render: (s: string) => (
+    tableColumn("status", t("wiki.status"), 110,
+      (s: string) => (
         <Tag color={STATUS_COLOR[s] || "default"}>
           {labelOf(BUILD_STATUS_LABEL, s)}
         </Tag>
-      ),
-    }),
-    tableColumn("counts", t("wiki.counts"), {
-      width: 220,
-      render: (c: Record<string, number>) => renderCounts(c),
-    }),
-    tableColumn("created_at", t("wiki.buildTimeStart"), {
-      width: 170,
-      render: (v: string) => formatWikiTime(v),
-    }),
-    tableColumn("updated_at", t("wiki.buildTimeEnd"), {
-      width: 170,
-      render: (v: string, record) =>
-        record.status === "running" ? "--" : formatWikiTime(v),
-    }),
+      )
+    ),
+    tableColumn("counts", t("wiki.counts"), 220, (c: Record<string, number>) => renderCounts(c)),
+    tableColumn("created_at", t("wiki.buildTimeStart"), 170, (v: string) => formatWikiTime(v)),
+    tableColumn("updated_at", t("wiki.buildTimeEnd"), 170,
+      (v: string, record) =>
+        record.status === "running" ? "--" : formatWikiTime(v)
+    ),
     {
       title: t("common.actions"),
       key: "action",

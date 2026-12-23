@@ -1,5 +1,6 @@
 'use client';
 
+import { createPagination } from '@/utils/pagination';
 import { triggerBlobDownload } from '@/utils/downloadBlob';
 
 import { tableColumn } from '@/components/custom-table/tableColumn';
@@ -56,11 +57,7 @@ const OperationLog: React.FC = () => {
   const [columns, setColumns] = useState<any[]>([]);
   const [inputValue, setInputValue] = useState('');
   const [scenarioEnum, setScenarioEnum] = useState<Record<string, string>>({});
-  const [pagination, setPagination] = useState({
-    current: 1,
-    total: 0,
-    pageSize: 20,
-  });
+  const [pagination, setPagination] = useState(createPagination(20));
   const [filters, setFilters] = useState<Filters>({
     operator: undefined,
     type: undefined,
@@ -218,25 +215,21 @@ const OperationLog: React.FC = () => {
       tableColumn('operator', t('OperationLog.operator'), {
         width: 160,
       }),
-      tableColumn('model_object', t('OperationLog.operationObject'), {
-        width: 160,
-        render: (value: string) => localizedModelObject(t, value),
-      }),
-      tableColumn('type', t('OperationLog.operationType'), {
-        width: 120,
-        render: (type: string) => t(`OperationLog.operationOpts.${type}`),
-      }),
-      tableColumn('scenario', t('OperationLog.scenario'), {
-        width: 140,
-        render: (scenario: string) =>
+      tableColumn('model_object', t('OperationLog.operationObject'), 160,
+        (value: string) => localizedModelObject(t, value)
+      ),
+      tableColumn('type', t('OperationLog.operationType'), 120,
+        (type: string) => t(`OperationLog.operationOpts.${type}`)
+      ),
+      tableColumn('scenario', t('OperationLog.scenario'), 140,
+        (scenario: string) =>
           scenario
             ? localizedEnumLabel(t, 'OperationLog.scenarioOpts', scenario, scenarioEnum)
-            : '--',
-      }),
-      tableColumn('created_at', t('OperationLog.operationTime'), {
-        width: 240,
-        render: (time: string) => dayjs(time).format('YYYY-MM-DD HH:mm:ss'),
-      }),
+            : '--'
+      ),
+      tableColumn('created_at', t('OperationLog.operationTime'), 240,
+        (time: string) => dayjs(time).format('YYYY-MM-DD HH:mm:ss')
+      ),
       tableColumn('message', t('OperationLog.summary'), {
         width: 300,
       }),

@@ -1,5 +1,6 @@
 'use client';
 
+import { createPagination } from '@/utils/pagination';
 import { renderConfirmCancel } from '@/components/form-feedback-footer';
 import React, {
   useState,
@@ -34,11 +35,7 @@ const SelectInstance = forwardRef<ModalRef, ModalConfig>(
     const { getInstanceList } = useMonitorApi();
     const { convertToLocalizedTime } = useLocalizedTime();
     const [groupVisible, setGroupVisible] = useState<boolean>(false);
-    const [pagination, setPagination] = useState<Pagination>({
-      current: 1,
-      total: 0,
-      pageSize: 20,
-    });
+    const [pagination, setPagination] = useState<Pagination>(createPagination(20));
     const [title, setTitle] = useState<string>('');
     const [tableLoading, setTableLoading] = useState<boolean>(false);
     const [selectedRowKeys, setSelectedRowKeys] = useState<Array<any>>([]);

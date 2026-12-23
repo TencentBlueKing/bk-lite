@@ -1,5 +1,6 @@
 'use client';
 
+import { createPagination } from '@/utils/pagination';
 import { recordColumn, tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useRef, useState } from 'react';
 import Cookies from 'js-cookie';
@@ -185,11 +186,7 @@ const PolicyGroupPage: React.FC = () => {
   const [groups, setGroups] = useState<PolicyGroupRow[]>([]);
   const [switchGroups, setSwitchGroups] = useState<PolicyGroupRow[]>([]);
   const [loading, setLoading] = useState(false);
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20,
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
   const [searchText, setSearchText] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
   const [defaultRemoved, setDefaultRemoved] = useState(false);
@@ -206,32 +203,20 @@ const PolicyGroupPage: React.FC = () => {
   const [memberTemplateFilter, setMemberTemplateFilter] = useState<string | null>(null);
   const [memberLoading, setMemberLoading] = useState(false);
   const [memberKeyword, setMemberKeyword] = useState('');
-  const [memberPagination, setMemberPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 10,
-  });
+  const [memberPagination, setMemberPagination] = useState<Pagination>(createPagination(10));
   const [joinOpen, setJoinOpen] = useState(false);
   const [joinKeyword, setJoinKeyword] = useState('');
   const [joinRows, setJoinRows] = useState<InstanceCandidate[]>([]);
   const [joinLoading, setJoinLoading] = useState(false);
   const [joinSelected, setJoinSelected] = useState<string[]>([]);
   const [joinLabels, setJoinLabels] = useState<Record<string, string>>({});
-  const [joinPagination, setJoinPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 10,
-  });
+  const [joinPagination, setJoinPagination] = useState<Pagination>(createPagination(10));
   const [viewMode, setViewMode] = useState<'rules' | 'groups'>('rules');
   const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null);
   const [ruleKeyword, setRuleKeyword] = useState('');
   const [rulePluginFilter, setRulePluginFilter] = useState('all');
   const [ruleNoData, setRuleNoData] = useState<'on' | 'off' | null>(null);
-  const [rulePagination, setRulePagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 15,
-  });
+  const [rulePagination, setRulePagination] = useState<Pagination>(createPagination(15));
   const [configGroup, setConfigGroup] = useState<PolicyGroupRow | null>(null);
   const [detectionInitial, setDetectionInitial] = useState<DetectionDraft>(() => detectionDraftFromGroup({}));
   const [detectionDraft, setDetectionDraft] = useState<DetectionDraft>(() => detectionDraftFromGroup({}));

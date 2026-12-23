@@ -71,15 +71,14 @@ export default function NotificationTemplatesPage() {
   };
 
   const columns = useMemo(() => [
-    tableColumn('name', t('settings.notificationTemplate.name'), {
-      width: 220,
-      render: (name: string, row: NotificationTemplateItem) => (
+    tableColumn('name', t('settings.notificationTemplate.name'), 220,
+      (name: string, row: NotificationTemplateItem) => (
         <Space size={6}>
           <span>{name}</span>
           {row.scope === 'alert_operation' && <Tag color="blue">{t('settings.notificationTemplate.builtin')}</Tag>}
         </Space>
-      ),
-    }),
+      )
+    ),
     {
       title: t('settings.notificationTemplate.channels'),
       key: 'channels',
@@ -94,26 +93,23 @@ export default function NotificationTemplatesPage() {
         </Space>
       ),
     },
-    tableColumn('scope', t('settings.notificationTemplate.scope'), {
-      width: 140,
-      render: (scope: string) => scope === 'alert_operation'
+    tableColumn('scope', t('settings.notificationTemplate.scope'), 140,
+      (scope: string) => scope === 'alert_operation'
         ? t('settings.notificationTemplate.alertOperation')
         : scope === 'single_alert'
           ? t('settings.notificationTemplate.singleAlert')
-          : t('settings.notificationTemplate.alertSummary'),
-    }),
-    tableColumn('assignment_count', t('settings.notificationTemplate.usage'), {
-      width: 160,
-      render: (count: number, row: NotificationTemplateItem) => row.scope === 'alert_operation'
+          : t('settings.notificationTemplate.alertSummary')
+    ),
+    tableColumn('assignment_count', t('settings.notificationTemplate.usage'), 160,
+      (count: number, row: NotificationTemplateItem) => row.scope === 'alert_operation'
         ? <Tag color="processing">{t('settings.notificationTemplate.systemEffective')}</Tag>
         : count > 0
           ? <Tag color="processing">{t('settings.notificationTemplate.boundAssignments', undefined, { count })}</Tag>
-          : <Tag>{t('settings.notificationTemplate.unused')}</Tag>,
-    }),
-    tableColumn('updated_at', t('settings.notificationTemplate.updatedAt'), {
-      width: 180,
-      render: (value: string) => convertToLocalizedTime(value, 'YYYY-MM-DD HH:mm:ss'),
-    }),
+          : <Tag>{t('settings.notificationTemplate.unused')}</Tag>
+    ),
+    tableColumn('updated_at', t('settings.notificationTemplate.updatedAt'), 180,
+      (value: string) => convertToLocalizedTime(value, 'YYYY-MM-DD HH:mm:ss')
+    ),
     {
       title: t('settings.assignActions'),
       key: 'actions',

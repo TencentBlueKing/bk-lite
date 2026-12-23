@@ -30,37 +30,33 @@ const ShieldStrategy: React.FC = () => {
       width: 280,
       render: (_: unknown, row: AlertShieldListItem) => formatSuppressionTime(row.suppression_time, t),
     },
-    tableColumn('runtime_status', t('settings.shieldDisplay.runtimeStatus'), {
-      width: 110,
-      render: (val: string) => {
+    tableColumn('runtime_status', t('settings.shieldDisplay.runtimeStatus'), 110,
+      (val: string) => {
         const labelKey = shieldRuntimeLabelKey(val);
         return (
           <span style={{ color: shieldRuntimeColor(val) }}>
             {labelKey ? t(labelKey) : '--'}
           </span>
         );
-      },
-    }),
-    tableColumn('enableStatus', t('settings.shieldDisplay.enableStatus'), {
-      width: 100,
-      render: (_: unknown, row: AlertShieldListItem) => (
+      }
+    ),
+    tableColumn('enableStatus', t('settings.shieldDisplay.enableStatus'), 100,
+      (_: unknown, row: AlertShieldListItem) => (
         row.is_active ? (
           <span style={{ color: STATUS_TEXT.ACTIVE_GREEN }}>{t('settings.shieldDisplay.enabled')}</span>
         ) : (
           <span style={{ color: STATUS_TEXT.INACTIVE_RED }}>{t('settings.shieldDisplay.disabled')}</span>
         )
-      ),
-    }),
-    tableColumn('created_by', t('settings.shieldDisplay.creator'), {
-      width: 160,
-      render: (val: string) => formatUserDisplayName(val, creators),
-    }),
-    tableColumn('created_at', t('settings.assignCreateTime'), {
-      width: 180,
-      render: (val: string) => {
+      )
+    ),
+    tableColumn('created_by', t('settings.shieldDisplay.creator'), 160,
+      (val: string) => formatUserDisplayName(val, creators)
+    ),
+    tableColumn('created_at', t('settings.assignCreateTime'), 180,
+      (val: string) => {
         return convertToLocalizedTime(val, 'YYYY-MM-DD HH:mm:ss');
-      },
-    }),
+      }
+    ),
   ], [t, creators, convertToLocalizedTime]);
 
   return (

@@ -1,5 +1,6 @@
 'use client';
 
+import { createPagination } from '@/utils/pagination';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
@@ -33,11 +34,7 @@ const SourceDevice = () => {
   const [applied, setApplied] = useState<SourceDeviceQuery>(EMPTY_QUERY);
   const [tableData, setTableData] = useState<SyslogSourceDeviceRow[]>([]);
   const [tableLoading, setTableLoading] = useState(false);
-  const [pagination, setPagination] = useState({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const [pagination, setPagination] = useState(createPagination(20));
 
   useCurrentEffect(({ isCurrent }) => {
     if (isLoading) return;

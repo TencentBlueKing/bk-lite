@@ -1,5 +1,6 @@
 'use client';
 
+import { createPagination } from '@/utils/pagination';
 import { copyFields } from '@/utils/copyFields';
 import ItsmTicket from '@/app/alarm/components/itsm-ticket';
 
@@ -89,11 +90,7 @@ const AlertDetail = forwardRef<ModalRef, ModalConfig & { readonly?: boolean }>(
     const [timeLineData, setTimeLineData] = useState<TimeLineItem[]>([]);
     const timelineRef = useRef<HTMLDivElement>(null);
     const isFetchingRef = useRef<boolean>(false);
-    const [pagination, setPagination] = useState<Pagination>({
-      current: 1,
-      total: 0,
-      pageSize: 100,
-    });
+    const [pagination, setPagination] = useState<Pagination>(createPagination(100));
     const isBaseInfo = activeTab === 'baseInfo';
     const isEventTab = activeTab === 'event';
     const publicWidgets = useAlarmPublicWidgets({
@@ -318,11 +315,7 @@ const AlertDetail = forwardRef<ModalRef, ModalConfig & { readonly?: boolean }>(
     const changeTab = (val: string) => {
       setActiveTab(val);
       setTimeLineData([]);
-      setPagination({
-        current: 1,
-        total: 0,
-        pageSize: 20,
-      });
+      setPagination(createPagination(20));
       setRecordLoading(false);
     };
 

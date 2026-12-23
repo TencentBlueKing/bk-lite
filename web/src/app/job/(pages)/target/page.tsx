@@ -1,6 +1,7 @@
 'use client';
 
 
+import { createPagination } from '@/utils/pagination';
 import { required } from '@/utils/formRules';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
@@ -105,11 +106,7 @@ const TargetWorkspace = () => {
   const [importOpen, setImportOpen] = useState(false);
   const canImport = canAdd || canEdit;
   const canSelect = canEdit || canDelete;
-  const [pagination, setPagination] = useState({
-    current: 1,
-    total: 0,
-    pageSize: 20,
-  });
+  const [pagination, setPagination] = useState(createPagination(20));
 
   const { selectedIds, selectingAll, selectionVersion, clearSelection, removeFromSelection, rowSelection } = useBatchSelection({
     resource: 'target',

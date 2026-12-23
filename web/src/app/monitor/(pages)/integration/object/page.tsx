@@ -1,5 +1,6 @@
 'use client';
 
+import { createPagination } from '@/utils/pagination';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import './register-object-pilot';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
@@ -70,11 +71,7 @@ const ObjectPage = () => {
   const [objectLoading, setObjectLoading] = useState(false);
   const [objectList, setObjectList] = useState<MonitorObjectItem[]>([]);
   const [objectSearchText, setObjectSearchText] = useState('');
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
 
   // 将对象类型列表转换为 TreeSelector 需要的数据格式
   const treeData: TreeItem[] = useMemo(
@@ -112,9 +109,8 @@ const ObjectPage = () => {
       tableColumn('name', t('monitor.object.objectId'), {
         width: 180
       }),
-      tableColumn('children_count', t('monitor.object.childObjectCount'), {
-        width: 100,
-        render: (_: unknown, record: TableDataItem) => {
+      tableColumn('children_count', t('monitor.object.childObjectCount'), 100,
+        (_: unknown, record: TableDataItem) => {
           const count = (record as MonitorObjectItem).children_count ?? 0;
           return (
             <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-primary)_12%,var(--color-bg))] px-1.5 text-xs font-semibold tabular-nums text-[var(--color-primary)]">
@@ -122,10 +118,9 @@ const ObjectPage = () => {
             </span>
           );
         }
-      }),
-      tableColumn('is_builtin', t('monitor.object.source'), {
-        width: 80,
-        render: (_: unknown, record: TableDataItem) => {
+      ),
+      tableColumn('is_builtin', t('monitor.object.source'), 80,
+        (_: unknown, record: TableDataItem) => {
           const isBuiltin = (record as MonitorObjectItem).is_builtin;
           return (
             <SourceOriginBadge
@@ -138,10 +133,9 @@ const ObjectPage = () => {
             />
           );
         }
-      }),
-      tableColumn('is_visible', t('monitor.object.visible'), {
-        width: 100,
-        render: (_: unknown, record: TableDataItem) => (
+      ),
+      tableColumn('is_visible', t('monitor.object.visible'), 100,
+        (_: unknown, record: TableDataItem) => (
           <Switch
             checked={record.is_visible}
             onChange={(checked) =>
@@ -149,7 +143,7 @@ const ObjectPage = () => {
             }
           />
         )
-      }),
+      ),
       {
         title: t('common.actions'),
         key: 'action',

@@ -146,9 +146,8 @@ const Datasource: React.FC = () => {
   };
 
   const columns = [
-    tableColumn('name', t('dataSource.name'), {
-      width: 180,
-      render: (name: string, row: DatasourceItem) => (
+    tableColumn('name', t('dataSource.name'), 180,
+      (name: string, row: DatasourceItem) => (
         <Space size={6}>
           <span>{name}</span>
           {isBuiltinDatasource(row) ? (
@@ -169,13 +168,12 @@ const Datasource: React.FC = () => {
             </Tag>
           ) : null}
         </Space>
-      ),
-    }),
-    tableColumn('source_type', t('dataSource.sourceType'), {
-      width: 100,
-      render: (value: DataSourceSourceType | string) =>
-        sourceTypeLabels[(value || 'nats') as DataSourceSourceType] || value || '-',
-    }),
+      )
+    ),
+    tableColumn('source_type', t('dataSource.sourceType'), 100,
+      (value: DataSourceSourceType | string) =>
+        sourceTypeLabels[(value || 'nats') as DataSourceSourceType] || value || '-'
+    ),
     {
       title: t('dataSource.sourceObject'),
       key: 'source_object',
@@ -186,10 +184,9 @@ const Datasource: React.FC = () => {
     tableColumn('desc', t('dataSource.describe'), {
       width: 256,
     }),
-    tableColumn('created_at', t('dataSource.createdTime'), {
-      width: 164,
-      render: (text: string) => (text ? convertToLocalizedTime(text) : '-'),
-    }),
+    tableColumn('created_at', t('dataSource.createdTime'), 164,
+      (text: string) => (text ? convertToLocalizedTime(text) : '-')
+    ),
     {
       title: t('common.actions'),
       key: 'operation',

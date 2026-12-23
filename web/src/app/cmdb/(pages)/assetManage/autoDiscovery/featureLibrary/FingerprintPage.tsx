@@ -1,3 +1,4 @@
+import { createPagination } from '@/utils/pagination';
 import { confirmDelete } from '@/utils/confirmCentered';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useEffectEvent, useRef, useState } from 'react';
@@ -57,11 +58,7 @@ export default function FingerprintPage({
   const [dataList, setDataList] = useState<FingerprintItem[]>([]);
   const [selectedType, setSelectedType] = useState(typeFromUrl);
   const [searchKeyword, setSearchKeyword] = useState('');
-  const [pagination, setPagination] = useState({
-    current: 1,
-    total: 0,
-    pageSize: 20,
-  });
+  const [pagination, setPagination] = useState(createPagination(20));
 
   const [modalOpen, setModalOpen] = useState(false);
   const [modalLoading, setModalLoading] = useState(false);
@@ -171,15 +168,13 @@ export default function FingerprintPage({
   });
   const tableColumns: TableColumnsType<FingerprintItem> = [
     ...(isPort ? [...columns, targetColumn] : [targetColumn, ...columns]),
-    tableColumn('built_in', t('OidLibrary.builtIn'), {
-      width: 140,
-      render: (builtIn: boolean) => (
+    tableColumn('built_in', t('OidLibrary.builtIn'), 140,
+      (builtIn: boolean) => (
         <SourceOriginBadge kind={builtIn ? 'builtin' : 'custom'} />
-      ),
-    }),
-    tableColumn('enabled', t('OidLibrary.enabled'), {
-      width: 100,
-      render: (_: boolean, record: FingerprintItem) => (
+      )
+    ),
+    tableColumn('enabled', t('OidLibrary.enabled'), 100,
+      (_: boolean, record: FingerprintItem) => (
         <PermissionWrapper
           requiredPermissions={['Add']}
           permissionPath={FEATURE_LIBRARY_PERMISSION_PATH}
@@ -193,8 +188,8 @@ export default function FingerprintPage({
             }
           />
         </PermissionWrapper>
-      ),
-    }),
+      )
+    ),
     {
       title: t('common.actions'),
       key: 'operation',

@@ -171,14 +171,13 @@ const DryRunResultModal = ({
         return <EllipsisWithTooltip className="truncate" text={text} />;
       },
     },
-    recordColumn('verdict', translate('monitor.events.dryRunVerdict', '判定'), {
-      width: 96,
-      render: (verdict: string) => (
+    recordColumn('verdict', translate('monitor.events.dryRunVerdict', '判定'), 96,
+      (verdict: string) => (
         <Tag className="mr-0" color={VERDICT_TAG_COLOR[verdict] || 'default'}>
           {verdictLabel(verdict)}
         </Tag>
-      ),
-    }),
+      )
+    ),
     {
       title: translate('monitor.events.dryRunConditions', '条件'),
       key: 'conditions',
@@ -219,27 +218,23 @@ const DryRunResultModal = ({
           } satisfies ColumnsType<DryRunItem>[number],
       ]
       : []),
-    recordColumn('current_value', t('monitor.events.dryRunCurrentValue', '当前值'), {
-      width: 112,
-      render: (value, record) => formatDryRunValue(value, record.result_unit),
-    }),
+    recordColumn('current_value', t('monitor.events.dryRunCurrentValue', '当前值'), 112,
+      (value, record) => formatDryRunValue(value, record.result_unit)
+    ),
     ...(showBaseline
       ? [
-          recordColumn('baseline_value', t('monitor.events.dryRunBaselineValue', '对照值'), {
-            width: 112,
-            render: (value: unknown, record: DryRunItem) =>
-              formatDryRunValue(value, record.result_unit),
-          }) satisfies ColumnsType<DryRunItem>[number],
+          recordColumn('baseline_value', t('monitor.events.dryRunBaselineValue', '对照值'), 112,
+            (value: unknown, record: DryRunItem) =>
+              formatDryRunValue(value, record.result_unit)
+          ) satisfies ColumnsType<DryRunItem>[number],
       ]
       : []),
-    recordColumn('compared_value', t('monitor.events.dryRunComparedValue', '比较值'), {
-      width: 112,
-      render: (value, record) => formatDryRunValue(value, record.result_unit),
-    }),
-    recordColumn('matched_threshold', t('monitor.events.dryRunMatchedThreshold', '命中阈值'), {
-      width: 120,
-      render: (value, record) => formatThresholdValue(value, record.result_unit),
-    }),
+    recordColumn('compared_value', t('monitor.events.dryRunComparedValue', '比较值'), 112,
+      (value, record) => formatDryRunValue(value, record.result_unit)
+    ),
+    recordColumn('matched_threshold', t('monitor.events.dryRunMatchedThreshold', '命中阈值'), 120,
+      (value, record) => formatThresholdValue(value, record.result_unit)
+    ),
     ...(showReason
       ? [
           {

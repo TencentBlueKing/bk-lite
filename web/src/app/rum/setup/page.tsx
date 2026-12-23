@@ -95,10 +95,9 @@ export default function RumSetupIndexPage() {
   }
 
   const columns: TableColumnsType<RumApplicationView> = [
-    tableColumn('application', t('rum.applications.application', '应用'), {
-      width: 220,
-      render: (name: string) => <span>{name}</span>,
-    }),
+    tableColumn('application', t('rum.applications.application', '应用'), 220,
+      (name: string) => <span>{name}</span>
+    ),
     {
       title: t('rum.setup.status', '接入状态'),
       key: 'status',

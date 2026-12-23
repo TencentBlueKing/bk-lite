@@ -1,4 +1,5 @@
 'use client';
+import { createPagination } from '@/utils/pagination';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import './register-group-pilot';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
@@ -48,11 +49,7 @@ const GroupPage = () => {
   const deleteModalRef = useRef<ModalRef>(null);
   const ruleAbortControllerRef = useRef<AbortController | null>(null);
   const ruleRequestIdRef = useRef<number>(0);
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
   const [ruleLoading, setRuleLoading] = useState<boolean>(false);
   const [treeLoading, setTreeLoading] = useState<boolean>(false);
   const [treeData, setTreeData] = useState<TreeItem[]>([]);
