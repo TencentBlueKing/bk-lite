@@ -1,5 +1,6 @@
 'use client';
 
+import type { Pagination } from '@/types';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import CustomTable from '@/components/custom-table';
@@ -10,12 +11,6 @@ import { useSettingApi } from '@/app/alarm/api/settings';
 import { Select, Tag } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import { ACTION_EXEC_STATUS, ACTION_TRIGGER_EVENTS } from '@/app/alarm/constants/settings';
-
-interface Pagination {
-  current: number;
-  total: number;
-  pageSize: number;
-}
 
 const ActionRecords: React.FC = () => {
   const { t } = useTranslation();

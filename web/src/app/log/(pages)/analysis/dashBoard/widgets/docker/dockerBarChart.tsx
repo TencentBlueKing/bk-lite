@@ -1,3 +1,4 @@
+import type { DashboardWidgetProps } from '@/app/log/types';
 import { formatCompactNumber } from '@/app/log/utils/chartNumber';
 import React, { useMemo } from 'react';
 import { renderLogChart } from '../chartBody';
@@ -18,13 +19,7 @@ const getFieldValue = (item: any, field: string) => {
   return undefined;
 };
 
-interface DockerBarChartProps {
-  rawData: any;
-  loading?: boolean;
-  config?: any;
-}
-
-const DockerBarChart: React.FC<DockerBarChartProps> = ({
+const DockerBarChart: React.FC<DashboardWidgetProps> = ({
   rawData,
   loading = false,
   config

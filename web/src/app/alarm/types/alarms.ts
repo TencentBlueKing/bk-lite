@@ -1,5 +1,8 @@
 import type { ReactNode } from 'react';
 import type { Pagination, TableDataItem } from '@/app/alarm/types/types';
+import type { ThresholdField } from '@/types';
+
+export type { ThresholdField } from '@/types';
 
 export interface MonitorObjectSnapshot {
   monitor_id: string;
@@ -201,12 +204,6 @@ export interface FiltersConfig {
   push_source_ids: string[];
   resource_names: string[];
 }
-export interface ThresholdField {
-  level: string;
-  method: string;
-  value: number | null;
-}
-
 export interface AlertProps {
   objects: ObjectItem[];
   groupObjects?: ObjectItem[];

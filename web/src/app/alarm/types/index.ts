@@ -1,6 +1,18 @@
 import React from 'react';
 import { Dayjs } from 'dayjs';
 
+export type {
+  CascaderItem,
+  Organization,
+  OriginOrganization,
+  OriginSubGroupItem,
+  Pagination,
+  SubGroupItem,
+  TabItem,
+  TimeLineItem,
+  ViewQueryKeyValuePairs
+} from '@/types';
+
 export interface ColumnItem {
   title: string;
   dataIndex: string;
@@ -21,12 +33,6 @@ export interface ModalRef {
   showModal: (config: ModalConfig) => void;
 }
 
-export interface CascaderItem {
-  label: string;
-  value: string | number;
-  children: CascaderItem[];
-}
-
 export interface TreeItem {
   title: React.ReactElement | string;
   key: string | number;
@@ -38,42 +44,6 @@ export interface UserItem {
   id: string;
   username: string;
   [key: string]: unknown;
-}
-
-export interface Organization {
-  id: string;
-  name: string;
-  label?: string;
-  value?: string;
-  children: Array<SubGroupItem>;
-  [key: string]: unknown;
-}
-
-export interface SubGroupItem {
-  value?: string;
-  label?: string;
-  children?: Array<SubGroupItem>;
-}
-
-export interface OriginSubGroupItem {
-  id: string;
-  name: string;
-  parentId: string;
-  subGroupCount: number;
-  subGroups: Array<OriginSubGroupItem>;
-}
-export interface OriginOrganization {
-  id: string;
-  name: string;
-  subGroupCount: number;
-  subGroups: Array<OriginSubGroupItem>;
-  [key: string]: unknown;
-}
-export interface TabItem {
-  key: string;
-  label: string;
-  name?: string;
-  children?: React.ReactElement | string;
 }
 
 export interface ChartData {
@@ -89,12 +59,6 @@ export interface SegmentedItem {
   value: string;
 }
 
-export interface Pagination {
-  current: number;
-  total: number;
-  pageSize: number;
-}
-
 export interface TableDataItem {
   id?: number | string;
   [key: string]: any;
@@ -103,16 +67,6 @@ export interface TableDataItem {
 export interface TimeSelectorDefaultValue {
   selectValue: number | null;
   rangePickerValue: [Dayjs, Dayjs] | null;
-}
-
-export interface TimeLineItem {
-  color: string;
-  children: React.ReactElement;
-}
-
-export interface ViewQueryKeyValuePairs {
-  keys: string[];
-  values: string[];
 }
 
 export interface ModalProps {

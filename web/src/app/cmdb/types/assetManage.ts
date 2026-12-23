@@ -1,4 +1,8 @@
 import React from 'react';
+import type { SubGroupItem } from '@/types';
+
+export type { OriginOrganization, OriginSubGroupItem, SubGroupItem } from '@/types';
+
 export interface GroupItem {
   classification_name: string;
   classification_id: string;
@@ -105,31 +109,11 @@ export interface UserItem {
   username: string;
   [key: string]: unknown;
 }
-export interface SubGroupItem {
-  value?: string;
-  label?: string;
-  children?: Array<SubGroupItem>;
-}
 export interface Organization {
   id: string;
   name: string;
   value?: string;
   children: Array<SubGroupItem>;
-  [key: string]: unknown;
-}
-
-export interface OriginSubGroupItem {
-  id: string;
-  name: string;
-  parentId: string;
-  subGroupCount: number;
-  subGroups: Array<OriginSubGroupItem>;
-}
-export interface OriginOrganization {
-  id: string;
-  name: string;
-  subGroupCount: number;
-  subGroups: Array<OriginSubGroupItem>;
   [key: string]: unknown;
 }
 

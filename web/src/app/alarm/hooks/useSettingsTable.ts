@@ -1,3 +1,4 @@
+import type { Pagination } from '@/types';
 import { confirmDelete } from '@/utils/confirmCentered';
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { message } from 'antd';
@@ -8,12 +9,6 @@ import {
   commitSettingsTableListSettled,
   commitSettingsTableListSuccess,
 } from '@/app/alarm/utils/settingsTableRequest';
-
-interface Pagination {
-  current: number;
-  total: number;
-  pageSize: number;
-}
 
 export interface UseSettingsTableOptions<T> {
   fetchList: (params: { page: number; page_size: number; name?: string }) => Promise<{ items: T[]; count: number }>;

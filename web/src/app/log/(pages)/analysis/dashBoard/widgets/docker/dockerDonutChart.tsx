@@ -1,3 +1,4 @@
+import type { DashboardWidgetProps } from '@/app/log/types';
 import { formatCompactNumber } from '@/app/log/utils/chartNumber';
 import React, { useMemo, useRef, useState, useCallback, useEffect } from 'react';
 import { renderChartLoading } from '../chartBody';
@@ -13,13 +14,7 @@ const getDisplayName = (value: unknown, fallback: string) => {
   return text || fallback;
 };
 
-interface DockerDonutChartProps {
-  rawData: any;
-  loading?: boolean;
-  config?: any;
-}
-
-const DockerDonutChart: React.FC<DockerDonutChartProps> = ({
+const DockerDonutChart: React.FC<DashboardWidgetProps> = ({
   rawData,
   loading = false,
   config

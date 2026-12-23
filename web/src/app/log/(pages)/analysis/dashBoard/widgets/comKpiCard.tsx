@@ -1,3 +1,4 @@
+import type { DashboardWidgetProps } from '@/app/log/types';
 import { trimTrailingZeros } from '@/app/log/utils/chartNumber';
 import { toChartNumber } from './chartData';
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -113,11 +114,8 @@ interface MetricResult {
   trendData: number[];
 }
 
-interface SharedKpiCardProps {
-  rawData: any;
+interface SharedKpiCardProps extends DashboardWidgetProps {
   prevData?: any;
-  loading?: boolean;
-  config?: any;
   calculateMetric?: (rawData: any, prevData: any, config: any) => MetricResult;
 }
 

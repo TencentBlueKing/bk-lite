@@ -1,3 +1,4 @@
+import type { DashboardWidgetProps } from '@/app/log/types';
 import React, { useEffect, useState, useRef } from 'react';
 import CustomTable from '@/components/custom-table';
 import { TableDataItem } from '@/app/log/types';
@@ -7,13 +8,7 @@ import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import { useCopy } from '@/hooks/useCopy';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 
-interface MsgtableProps {
-  rawData: any;
-  loading?: boolean;
-  config?: any;
-}
-
-const Msgtable: React.FC<MsgtableProps> = ({
+const Msgtable: React.FC<DashboardWidgetProps> = ({
   rawData,
   loading = false,
   config,

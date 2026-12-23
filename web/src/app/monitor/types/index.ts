@@ -1,9 +1,20 @@
 import React from 'react';
-import { Dayjs } from 'dayjs';
 import { InterfaceTableItem } from './view';
-import type { SubGroupItem } from '@/types';
 
-export type { CascaderItem, SubGroupItem, TimeValuesProps } from '@/types';
+export type {
+  CascaderItem,
+  Organization,
+  OriginOrganization,
+  OriginSubGroupItem,
+  Pagination,
+  SubGroupItem,
+  TabItem,
+  ThresholdField,
+  TimeLineItem,
+  TimeSelectorDefaultValue,
+  TimeValuesProps,
+  ViewQueryKeyValuePairs
+} from '@/types';
 
 export interface ColumnItem {
   title: string;
@@ -67,23 +78,6 @@ export interface UserItem {
   [key: string]: unknown;
 }
 
-export interface Organization {
-  id: string;
-  name: string;
-  label?: string;
-  value?: string;
-  children: Array<SubGroupItem>;
-  [key: string]: unknown;
-}
-
-export interface OriginSubGroupItem {
-  id: string;
-  name: string;
-  parentId: string;
-  subGroupCount: number;
-  subGroups: Array<OriginSubGroupItem>;
-}
-
 export interface OrganizationNode {
   id: string;
   name: string;
@@ -106,20 +100,6 @@ export interface GroupedUnitItem {
 export interface GroupedUnitList {
   label: string;
   children: GroupedUnitItem[];
-}
-
-export interface OriginOrganization {
-  id: string;
-  name: string;
-  subGroupCount: number;
-  subGroups: Array<OriginSubGroupItem>;
-  [key: string]: unknown;
-}
-export interface TabItem {
-  key: string;
-  label: string;
-  name?: string;
-  children?: React.ReactElement | string;
 }
 
 export interface ChartData {
@@ -151,30 +131,9 @@ export interface SegmentedItem {
   value: string | number;
 }
 
-export interface Pagination {
-  current: number;
-  total: number;
-  pageSize: number;
-}
-
 export interface TableDataItem {
   id?: number | string;
   [key: string]: any;
-}
-
-export interface TimeSelectorDefaultValue {
-  selectValue: number | null;
-  rangePickerVaule: [Dayjs, Dayjs] | null;
-}
-
-export interface TimeLineItem {
-  color: string;
-  children: React.ReactElement;
-}
-
-export interface ViewQueryKeyValuePairs {
-  keys: string[];
-  values: string[];
 }
 
 export interface ModalProps {
@@ -335,12 +294,6 @@ export interface IndexViewItem {
   id: number;
   isLoading?: boolean;
   child?: any[];
-}
-
-export interface ThresholdField {
-  level: string;
-  method: string;
-  value: number | null;
 }
 
 export interface FilterItem {

@@ -1,5 +1,7 @@
 import React from 'react';
 
+export type { Pagination, ThresholdField } from '@/types';
+
 /**
  * Dataset types supported by the ML Ops platform
  * 
@@ -101,12 +103,6 @@ export interface TableDataItem {
   [key: string]: any;
 }
 
-export interface ThresholdField {
-  level: string;
-  method: string;
-  value: number | null;
-}
-
 export interface LevelMap {
   critical: string;
   error: string;
@@ -135,12 +131,6 @@ export interface ModalConfig {
   ids?: string[];
   selectedsystem?: string;
   nodes?: string[];
-}
-
-export interface Pagination {
-  current: number;
-  total: number;
-  pageSize: number;
 }
 
 export interface TableData {

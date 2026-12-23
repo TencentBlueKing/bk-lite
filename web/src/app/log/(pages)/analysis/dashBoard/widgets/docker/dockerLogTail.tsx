@@ -1,14 +1,9 @@
+import type { DashboardWidgetProps } from '@/app/log/types';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useMemo } from 'react';
 import { Tag } from 'antd';
 import ComTable from '../comTable';
 import { DOCKER_LEVEL_COLORS, normalizeDockerLevel } from './dockerLogLevel';
-
-interface DockerLogTailProps {
-  rawData: any;
-  loading?: boolean;
-  config?: any;
-}
 
 /** 列定义（静态，不依赖 hooks，可在模块顶层定义） */
 const LOG_COLUMNS = [
@@ -67,7 +62,7 @@ const LOG_COLUMNS = [
   })
 ];
 
-const DockerLogTail: React.FC<DockerLogTailProps> = ({
+const DockerLogTail: React.FC<DashboardWidgetProps> = ({
   rawData,
   loading = false,
   config

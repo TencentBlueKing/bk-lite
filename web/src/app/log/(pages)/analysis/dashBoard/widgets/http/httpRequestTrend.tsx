@@ -1,3 +1,4 @@
+import type { DashboardWidgetProps } from '@/app/log/types';
 import { formatCompactNumber } from '@/app/log/utils/chartNumber';
 import React, { useMemo } from 'react';
 import ReactEcharts from 'echarts-for-react';
@@ -7,13 +8,7 @@ import { ChartDataTransformer } from '@/app/log/utils/chartDataTransform';
 import useChartColors from '@/hooks/useChartColors';
 import { createSoftLineArea, createVerticalBarGradient } from '../chartStyle';
 
-interface HttpRequestTrendProps {
-  rawData: any;
-  loading?: boolean;
-  config?: any;
-}
-
-const HttpRequestTrend: React.FC<HttpRequestTrendProps> = ({
+const HttpRequestTrend: React.FC<DashboardWidgetProps> = ({
   rawData,
   loading = false,
   config

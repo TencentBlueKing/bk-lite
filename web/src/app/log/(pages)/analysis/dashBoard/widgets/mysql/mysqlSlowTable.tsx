@@ -1,13 +1,8 @@
+import type { DashboardWidgetProps } from '@/app/log/types';
 import React, { useEffect, useState, useRef } from 'react';
 import { Tooltip } from 'antd';
 import CustomTable from '@/components/custom-table';
 import { TableDataItem } from '@/app/log/types';
-
-interface MysqlSlowTableProps {
-  rawData: any;
-  loading?: boolean;
-  config?: any;
-}
 
 // 格式化秒数，保留 3 位小数
 const formatSeconds = (val: any): string => {
@@ -109,7 +104,7 @@ const SLOW_TABLE_COLUMNS = [
   }
 ];
 
-const MysqlSlowTable: React.FC<MysqlSlowTableProps> = ({
+const MysqlSlowTable: React.FC<DashboardWidgetProps> = ({
   rawData,
   loading = false
 }) => {
