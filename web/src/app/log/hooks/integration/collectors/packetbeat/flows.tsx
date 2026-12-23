@@ -3,7 +3,7 @@ import { IntegrationLogInstance } from '@/app/log/types/integration';
 import { TableDataItem } from '@/app/log/types';
 import { useFlowsPacketbeatFormItems } from '../../common/flowsPacketbeatFormItems';
 import { cloneDeep } from 'lodash';
-import { v4 as uuidv4 } from 'uuid';
+import { getAutoParams, getManualConfig, getInitTableItems } from '../config';
 
 // 解析带单位的值，如 "10s" 或 "10ss" → 10
 const parseValueWithUnit = (
@@ -26,6 +26,21 @@ const getHttpConfig = (content: any) => {
   const protocols = content?.['packetbeat.protocols'];
   if (!Array.isArray(protocols)) return {};
   return protocols.find((item) => item?.type === 'http') || {};
+};
+
+const getContent = (row: TableDataItem) => {
+  if (!row.enable_http && !row.enable_tcp_udp) {
+    throw new Error('网络流量采集至少开启 HTTP 或 TCP/UDP');
+  }
+  return {
+    device: (row.device || '').trim(),
+    enable_http: row.enable_http ?? true,
+    enable_tcp_udp: row.enable_tcp_udp ?? true,
+    ports: normalizePorts(row.ports),
+    capture_body: row.capture_body || false,
+    flows_period: row.flows_period || DEFAULT_FLOWS_PERIOD,
+    flows_timeout: row.flows_timeout || DEFAULT_FLOWS_TIMEOUT
+  };
 };
 
 export const usePacketbeatConfig = () => {
@@ -53,11 +68,7 @@ export const usePacketbeatConfig = () => {
       const configs = {
         auto: {
           formItems: commonFormItems.getCommonFormItems(),
-          initTableItems: {
-            instance_id: `${pluginConfig.collector}-${
-              pluginConfig.collect_type
-            }-${uuidv4()}`
-          },
+          initTableItems: getInitTableItems(pluginConfig),
           defaultForm: {
             device: '',
             enable_http: true,
@@ -68,35 +79,8 @@ export const usePacketbeatConfig = () => {
             flows_timeout: DEFAULT_FLOWS_TIMEOUT
           },
           columns: [],
-          getParams: (row: IntegrationLogInstance, config: TableDataItem) => {
-            const dataSource = cloneDeep(config.dataSource || []);
-            if (!row.enable_http && !row.enable_tcp_udp) {
-              throw new Error('网络流量采集至少开启 HTTP 或 TCP/UDP');
-            }
-            const ports = normalizePorts(row.ports);
-            return {
-              collector: pluginConfig.collector,
-              collect_type: pluginConfig.collect_type,
-              configs: [
-                {
-                  ...row,
-                  device: (row.device || '').trim(),
-                  enable_http: row.enable_http ?? true,
-                  enable_tcp_udp: row.enable_tcp_udp ?? true,
-                  ports,
-                  capture_body: row.capture_body || false,
-                  flows_period: row.flows_period || DEFAULT_FLOWS_PERIOD,
-                  flows_timeout: row.flows_timeout || DEFAULT_FLOWS_TIMEOUT
-                }
-              ],
-              instances: dataSource.map((item: TableDataItem) => {
-                return {
-                  ...item,
-                  node_ids: [item.node_ids].flat()
-                };
-              })
-            };
-          }
+          getParams: (row: IntegrationLogInstance, config: TableDataItem) =>
+            getAutoParams(pluginConfig, { ...row, ...getContent(row) }, config)
         },
         edit: {
           formItems,
@@ -130,45 +114,21 @@ export const usePacketbeatConfig = () => {
           },
           getParams: (formData: TableDataItem, configForm: TableDataItem) => {
             const originalChild = cloneDeep(configForm?.child || {});
-            if (!formData.enable_http && !formData.enable_tcp_udp) {
-              throw new Error('网络流量采集至少开启 HTTP 或 TCP/UDP');
-            }
-            const ports = normalizePorts(formData.ports);
-            const device = (formData.device || '').trim();
+            const content = getContent(formData);
             return {
               child: {
                 ...originalChild,
                 env_config: {
                   ...(originalChild.env_config || {}),
-                  PACKETBEAT_DEVICE_INPUT: device,
-                  PACKETBEAT_DEVICE: device
+                  PACKETBEAT_DEVICE_INPUT: content.device,
+                  PACKETBEAT_DEVICE: content.device
                 },
-                content: {
-                  device,
-                  enable_http: formData.enable_http ?? true,
-                  enable_tcp_udp: formData.enable_tcp_udp ?? true,
-                  ports,
-                  capture_body: formData.capture_body || false,
-                  flows_period:
-                    formData.flows_period || DEFAULT_FLOWS_PERIOD,
-                  flows_timeout:
-                    formData.flows_timeout || DEFAULT_FLOWS_TIMEOUT
-                }
+                content
               }
             };
           }
         },
-        manual: {
-          defaultForm: {},
-          formItems,
-          getParams: (row: TableDataItem) => {
-            return {
-              instance_name: row.instance_name,
-              instance_id: row.instance_id
-            };
-          },
-          getConfigText: () => '--'
-        }
+        manual: getManualConfig(formItems)
       };
       return {
         ...pluginConfig,

@@ -3,7 +3,17 @@ import { IntegrationLogInstance } from '@/app/log/types/integration';
 import { TableDataItem } from '@/app/log/types';
 import { useFileIntegrityAuditbeatFormItems } from '../../common/fileIntegrityAuditbeatFormItems';
 import { cloneDeep } from 'lodash';
-import { v4 as uuidv4 } from 'uuid';
+import { getAutoParams, getManualConfig, getInitTableItems, getEditParams } from '../config';
+
+const getContent = (row: TableDataItem): Record<string, unknown> => {
+  const formData = cloneDeep(row);
+  return {
+    paths: formData.monitor_paths || [],
+    exclude_files: formData.exclude_paths || [],
+    hash_types: [formData.hash_algorithm || 'sha256'],
+    recursive: formData.recursive_monitor || false
+  };
+};
 
 export const useAuditbeatConfig = () => {
   const commonFormItems = useFileIntegrityAuditbeatFormItems();
@@ -32,11 +42,7 @@ export const useAuditbeatConfig = () => {
       const configs = {
         auto: {
           formItems: commonFormItems.getCommonFormItems(),
-          initTableItems: {
-            instance_id: `${pluginConfig.collector}-${
-              pluginConfig.collect_type
-            }-${uuidv4()}`
-          },
+          initTableItems: getInitTableItems(pluginConfig),
           defaultForm: {
             monitor_paths: ['/etc/passwd', '/etc/shadow', '/etc/sudoers'],
             exclude_paths: [],
@@ -44,30 +50,8 @@ export const useAuditbeatConfig = () => {
             recursive_monitor: false
           },
           columns: [],
-          getParams: (row: IntegrationLogInstance, config: TableDataItem) => {
-            const dataSource = cloneDeep(config.dataSource || []);
-            const formDataCopy = cloneDeep(row);
-
-            // 构建 content，只需要4个参数
-            const content: Record<string, unknown> = {
-              paths: formDataCopy.monitor_paths || [],
-              exclude_files: formDataCopy.exclude_paths || [],
-              hash_types: [formDataCopy.hash_algorithm || 'sha256'],
-              recursive: formDataCopy.recursive_monitor || false
-            };
-
-            return {
-              collector: pluginConfig.collector,
-              collect_type: pluginConfig.collect_type,
-              configs: [content],
-              instances: dataSource.map((item: TableDataItem) => {
-                return {
-                  ...item,
-                  node_ids: [item.node_ids].flat()
-                };
-              })
-            };
-          }
+          getParams: (row: IntegrationLogInstance, config: TableDataItem) =>
+            getAutoParams(pluginConfig, getContent(row), config)
         },
         edit: {
           formItems,
@@ -83,34 +67,10 @@ export const useAuditbeatConfig = () => {
               recursive_monitor: content.recursive ?? false
             };
           },
-          getParams: (formData: TableDataItem, configForm: TableDataItem) => {
-            const originalChild = cloneDeep(configForm?.child || {});
-            const formDataCopy = cloneDeep(formData);
-
-            return {
-              child: {
-                ...originalChild,
-                content: {
-                  paths: formDataCopy.monitor_paths || [],
-                  exclude_files: formDataCopy.exclude_paths || [],
-                  hash_types: [formDataCopy.hash_algorithm || 'sha256'],
-                  recursive: formDataCopy.recursive_monitor || false
-                }
-              }
-            };
-          }
+          getParams: (formData: TableDataItem, configForm: TableDataItem) =>
+            getEditParams(formData, configForm, getContent)
         },
-        manual: {
-          defaultForm: {},
-          formItems,
-          getParams: (row: TableDataItem) => {
-            return {
-              instance_name: row.instance_name,
-              instance_id: row.instance_id
-            };
-          },
-          getConfigText: () => '--'
-        }
+        manual: getManualConfig(formItems)
       };
       return {
         ...pluginConfig,

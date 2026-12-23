@@ -6,6 +6,7 @@ import {
   getVectorFileDefaultForm,
   getVectorFileParams
 } from './fileDefaults';
+import { getAutoParams, getManualConfig } from '../config';
 
 export const useVectorConfig = () => {
   const commonFormItems = useFileVectorFormItems();
@@ -54,7 +55,6 @@ export const useVectorConfig = () => {
           getParams: (row: IntegrationLogInstance, config: TableDataItem) => {
             // auto 模式保留旧实现：它构造的是一个数组项（configs: [content]），
             // 与 edit 模式的 child.content 结构不同，不复用 getVectorFileParams。
-            const dataSource = config.dataSource || [];
             const formDataCopy = { ...row };
 
             const content: Record<string, unknown> = {
@@ -78,17 +78,7 @@ export const useVectorConfig = () => {
               };
             }
 
-            return {
-              collector: pluginConfig.collector,
-              collect_type: pluginConfig.collect_type,
-              configs: [content],
-              instances: dataSource.map((item: TableDataItem) => {
-                return {
-                  ...item,
-                  node_ids: [item.node_ids].flat()
-                };
-              })
-            };
+            return getAutoParams(pluginConfig, content, config, 'shallow');
           }
         },
         edit: {
@@ -97,17 +87,7 @@ export const useVectorConfig = () => {
           getDefaultForm: getVectorFileDefaultForm,
           getParams: getVectorFileParams
         },
-        manual: {
-          defaultForm: {},
-          formItems,
-          getParams: (row: TableDataItem) => {
-            return {
-              instance_name: row.instance_name,
-              instance_id: row.instance_id
-            };
-          },
-          getConfigText: () => '--'
-        }
+        manual: getManualConfig(formItems)
       };
       return {
         ...pluginConfig,

@@ -1,8 +1,26 @@
 import { IntegrationLogInstance } from '@/app/log/types/integration';
 import { TableDataItem } from '@/app/log/types';
 import { useWinlogbeatFormItems } from '../../common/winlogbeatFormItems';
-import { cloneDeep } from 'lodash';
-import { v4 as uuidv4 } from 'uuid';
+import { getAutoParams, getManualConfig, getInitTableItems, getEditParams } from '../config';
+
+const getContent = (row: TableDataItem) => ({
+  security_enabled: !!row.security?.enabled,
+  security_level: (row.security?.level || []).join(','),
+  security_event_id: row.security?.event_id || '',
+  system_enabled: !!row.system?.enabled,
+  system_level: (row.system?.level || []).join(','),
+  application_enabled: !!row.application?.enabled,
+  application_level: (row.application?.level || []).join(','),
+  sysmon_enabled: !!row.sysmon?.enabled,
+  sysmon_level: (row.sysmon?.level || []).join(','),
+  powershell_enabled: !!row.powershell?.enabled,
+  powershell_level: (row.powershell?.level || []).join(','),
+  defender_enabled: !!row.defender?.enabled,
+  defender_level: (row.defender?.level || []).join(','),
+  task_scheduler_enabled: !!row.task_scheduler?.enabled,
+  task_scheduler_level: (row.task_scheduler?.level || []).join(','),
+  ignore_older: row.ignore_older || '72h'
+});
 
 export const useWinlogbeatConfig = () => {
   const commonFormItems = useWinlogbeatFormItems();
@@ -27,11 +45,7 @@ export const useWinlogbeatConfig = () => {
             disabledFormItems: {},
             hiddenFormItems: {}
           }),
-          initTableItems: {
-            instance_id: `${pluginConfig.collector}-${
-              pluginConfig.collect_type
-            }-${uuidv4()}`
-          },
+          initTableItems: getInitTableItems(pluginConfig),
           defaultForm: {
             security: {
               enabled: true,
@@ -66,41 +80,8 @@ export const useWinlogbeatConfig = () => {
             ignore_older: '72h'
           },
           columns: [],
-          getParams: (row: IntegrationLogInstance, config: TableDataItem) => {
-            const dataSource = cloneDeep(config.dataSource || []);
-
-            // Flat structure
-            const configData = {
-              security_enabled: !!row.security?.enabled,
-              security_level: (row.security?.level || []).join(','),
-              security_event_id: row.security?.event_id || '',
-              system_enabled: !!row.system?.enabled,
-              system_level: (row.system?.level || []).join(','),
-              application_enabled: !!row.application?.enabled,
-              application_level: (row.application?.level || []).join(','),
-              sysmon_enabled: !!row.sysmon?.enabled,
-              sysmon_level: (row.sysmon?.level || []).join(','),
-              powershell_enabled: !!row.powershell?.enabled,
-              powershell_level: (row.powershell?.level || []).join(','),
-              defender_enabled: !!row.defender?.enabled,
-              defender_level: (row.defender?.level || []).join(','),
-              task_scheduler_enabled: !!row.task_scheduler?.enabled,
-              task_scheduler_level: (row.task_scheduler?.level || []).join(','),
-              ignore_older: row.ignore_older || '72h'
-            };
-
-            return {
-              collector: pluginConfig.collector,
-              collect_type: pluginConfig.collect_type,
-              configs: [configData],
-              instances: dataSource.map((item: TableDataItem) => {
-                return {
-                  ...item,
-                  node_ids: [item.node_ids].flat()
-                };
-              })
-            };
-          }
+          getParams: (row: IntegrationLogInstance, config: TableDataItem) =>
+            getAutoParams(pluginConfig, getContent(row), config)
         },
         edit: {
           getFormItems: () => {
@@ -177,50 +158,10 @@ export const useWinlogbeatConfig = () => {
               ignore_older: ignoreOlder
             };
           },
-          getParams: (formData: TableDataItem, configForm: TableDataItem) => {
-            const originalChild = cloneDeep(configForm?.child || {});
-
-            // 扁平化的 content（15个参数，和新增一致）
-            const content = {
-              security_enabled: !!formData.security?.enabled,
-              security_level: (formData.security?.level || []).join(','),
-              security_event_id: formData.security?.event_id || '',
-              system_enabled: !!formData.system?.enabled,
-              system_level: (formData.system?.level || []).join(','),
-              application_enabled: !!formData.application?.enabled,
-              application_level: (formData.application?.level || []).join(','),
-              sysmon_enabled: !!formData.sysmon?.enabled,
-              sysmon_level: (formData.sysmon?.level || []).join(','),
-              powershell_enabled: !!formData.powershell?.enabled,
-              powershell_level: (formData.powershell?.level || []).join(','),
-              defender_enabled: !!formData.defender?.enabled,
-              defender_level: (formData.defender?.level || []).join(','),
-              task_scheduler_enabled: !!formData.task_scheduler?.enabled,
-              task_scheduler_level: (formData.task_scheduler?.level || []).join(
-                ','
-              ),
-              ignore_older: formData.ignore_older || '72h'
-            };
-
-            return {
-              child: {
-                ...originalChild,
-                content
-              }
-            };
-          }
+          getParams: (formData: TableDataItem, configForm: TableDataItem) =>
+            getEditParams(formData, configForm, getContent)
         },
-        manual: {
-          defaultForm: {},
-          formItems: commonFormItems.getCommonFormItems(),
-          getParams: (row: TableDataItem) => {
-            return {
-              instance_name: row.instance_name,
-              instance_id: row.instance_id
-            };
-          },
-          getConfigText: () => '--'
-        }
+        manual: getManualConfig(commonFormItems.getCommonFormItems())
       };
       return {
         ...pluginConfig,
