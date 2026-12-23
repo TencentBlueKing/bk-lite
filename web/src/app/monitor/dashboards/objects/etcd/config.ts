@@ -5,6 +5,8 @@ import {
   instanceCountRate,
   instanceMax,
   instanceSum,
+  lowerIsBetter,
+  metricGuide,
   palette
 } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
@@ -20,7 +22,7 @@ const IS_LEADER_ENUM = {
   0: { label: '从节点', color: '#8c8c8c' }
 };
 
-const { metrics, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, chart } = dashboardMetrics([
   instanceMax('etcd_has_leader', '集群主节点', display('none', palette.green, '集群是否具备可用的主节点。'), 'etcd_server_has_leader_gauge'),
   instanceMax('etcd_is_leader', '本机角色', display('none', palette.blue, '当前实例是主节点还是从节点。'), 'etcd_server_is_leader_gauge'),
   formulaMetric('etcd_backend_usage_pct', '后端存储使用率',
@@ -131,33 +133,20 @@ export const ETCD_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     },
     card('etcd_backend_usage_pct', {
       icon: 'database',
-      compare: true,
-      compareFavorableDirection: 'down',
-      guide: [
-        {
-          label: '后端配额',
-          detail: '已分配空间占配额比例。接近上限会触发写保护；配合碎片率判断是否需 defrag。'
-        }
-      ],
-      footer: [{ label: '剩余', metric: 'etcd_backend_remaining', unit: 'bytes' }]
+      ...lowerIsBetter,
+      guide: metricGuide('后端配额', '已分配空间占配额比例。接近上限会触发写保护；配合碎片率判断是否需 defrag。'),
+      footer: [field('etcd_backend_remaining', '剩余')]
     }),
     card('etcd_proposals_pending', {
       icon: 'backlog',
-      compare: true,
-      compareFavorableDirection: 'down',
+      ...lowerIsBetter,
       guide: '待处理提案数。持续非零常伴随 apply lag 或磁盘时延升高。',
-      footer: [{ label: 'Apply Lag', metric: 'etcd_apply_lag', unit: 'counts' }]
+      footer: [field('etcd_apply_lag', 'Apply Lag')]
     }),
     card('etcd_wal_fsync_p99', {
       icon: 'clock',
-      compare: true,
-      compareFavorableDirection: 'down',
-      guide: [
-        {
-          label: 'WAL fsync',
-          detail: 'WAL 刷盘 P99 延迟。升高通常指向慢盘，是 etcd 性能与稳定性的关键信号。'
-        }
-      ]
+      ...lowerIsBetter,
+      guide: metricGuide('WAL fsync', 'WAL 刷盘 P99 延迟。升高通常指向慢盘，是 etcd 性能与稳定性的关键信号。')
     }),
   ],
   charts: [
@@ -203,13 +192,13 @@ export const ETCD_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '后端碎片率',
       subtitle: '已分配与实际使用之间的碎片',
-      guide: [{ label: '碎片', detail: '后端碎片率升高时考虑 defrag。' }],
+      guide: metricGuide('碎片', '后端碎片率升高时考虑 defrag。'),
       series: [series('etcd_fragmentation_pct', '碎片率')]
     }),
     chart({
       title: 'Put / Delete',
       subtitle: '写入与删除频率',
-      guide: [{ label: '写入', detail: 'Put/Delete 操作频率。' }],
+      guide: metricGuide('写入', 'Put/Delete 操作频率。'),
       series: [
         series('etcd_put_rate', 'Put'),
         series('etcd_delete_rate', 'Delete')

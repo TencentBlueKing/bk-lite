@@ -1,4 +1,4 @@
-import { dashboardMetrics, display, formulaMetric, rateMetric } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, higherIsBetter, metricGuide, rateMetric } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 import {
   POSTGRES_FLUSH_LAG_QUERY,
@@ -26,7 +26,7 @@ export const PG_PALETTE = {
   rose: '#EF4444'       // 事务回滚、死锁、行删除
 } as const;
 
-const { metrics, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, chart } = dashboardMetrics([
   formulaMetric('postgresql_numbackends', '活跃连接数',
     display('counts', PG_PALETTE.blue, '活跃数据库会话数量。'),
     'sum without (db) (postgresql_numbackends{__$labels__})'
@@ -108,21 +108,21 @@ export const POSTGRESQL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     card('postgresql_numbackends', {
       unit: false,
       icon: 'node',
-      guide: [{ label: '活跃连接', detail: '当前活跃数据库会话数量，用于评估并发负载。' }],
-      footer: [{ label: '冲突速率', metric: 'postgresql_conflicts_rate', unit: 'cps' }]
+      guide: metricGuide('活跃连接', '当前活跃数据库会话数量，用于评估并发负载。'),
+      footer: [field('postgresql_conflicts_rate', '冲突速率')]
     }),
     card('postgresql_xact_commit_rate', {
       unit: false,
       icon: 'thunder',
-      guide: [{ label: '事务提交', detail: '每秒成功提交的事务数(次/秒);越高代表写入业务越繁忙。' }],
-      footer: [{ label: '回滚速率', metric: 'postgresql_xact_rollback_rate', unit: 'cps' }]
+      guide: metricGuide('事务提交', '每秒成功提交的事务数(次/秒);越高代表写入业务越繁忙。'),
+      footer: [field('postgresql_xact_rollback_rate', '回滚速率')]
     }),
     card('postgresql_xact_rollback_rate', {
       unit: false,
       icon: 'thunder',
       compare: true,
-      guide: [{ label: '事务回滚', detail: '回滚事务速率，持续升高需检查失败或冲突原因。' }],
-      footer: [{ label: '死锁速率', metric: 'postgresql_deadlocks_rate', unit: 'cps' }]
+      guide: metricGuide('事务回滚', '回滚事务速率，持续升高需检查失败或冲突原因。'),
+      footer: [field('postgresql_deadlocks_rate')]
     }),
     card('postgresql_blks_read_rate', {
       title: '磁盘块读取',
@@ -130,32 +130,31 @@ export const POSTGRESQL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       icon: 'database',
       guide: '需从磁盘读取块的速率，高值通常表示缓存未命中较多。',
       footer: [
-        { label: '缓存命中', metric: 'postgresql_blks_hit_rate', unit: 'cps' },
-        { label: '命中率', metric: 'postgresql_cache_hit_ratio', unit: 'percent' }
+        field('postgresql_blks_hit_rate', '缓存命中'),
+        field('postgresql_cache_hit_ratio', '命中率')
       ]
     }),
     card('postgresql_cache_hit_ratio', {
       unit: false,
       icon: 'database',
-      compare: true,
-      compareFavorableDirection: 'up',
+      ...higherIsBetter,
       guide: '共享缓冲区缓存命中比例，偏低时要关注内存配置和热点数据是否频繁落盘。',
-      footer: [{ label: '磁盘读取', metric: 'postgresql_blks_read_rate', unit: 'cps' }]
+      footer: [field('postgresql_blks_read_rate', '磁盘读取')]
     }),
     card('postgresql_deadlocks_rate', {
       unit: false,
       icon: 'api',
       compare: true,
       guide: '事务死锁发生速率，非零时需要关注事务设计。',
-      footer: [{ label: '并发冲突', metric: 'postgresql_conflicts_rate', unit: 'cps' }]
+      footer: [field('postgresql_conflicts_rate', '并发冲突')]
     }),
     card('postgresql_temp_files_rate', {
       title: '临时文件速率',
       unit: false,
       icon: 'thunder',
       compare: true,
-      guide: [{ label: '临时文件', detail: '临时文件创建速率，高值通常与复杂查询和 work_mem 配置相关。' }],
-      footer: [{ label: '写入吞吐', metric: 'postgresql_temp_bytes_rate', unit: 'byteps' }]
+      guide: metricGuide('临时文件', '临时文件创建速率，高值通常与复杂查询和 work_mem 配置相关。'),
+      footer: [field('postgresql_temp_bytes_rate', '写入吞吐')]
     })
   ],
   charts: [
@@ -174,7 +173,7 @@ export const POSTGRESQL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '数据操作速率',
       subtitle: '插入、更新、删除',
-      guide: [{ label: '数据操作', detail: '行级插入、更新、删除操作速率。' }],
+      guide: metricGuide('数据操作', '行级插入、更新、删除操作速率。'),
       series: [
         series('postgresql_tup_inserted_rate', '插入'),
         series('postgresql_tup_updated_rate', '更新'),
@@ -192,7 +191,7 @@ export const POSTGRESQL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '缓冲区写入活动',
       subtitle: '检查点与后端写入',
-      guide: [{ label: '缓冲区写入', detail: '检查点、后端和后台清理写出缓冲区的速率。' }],
+      guide: metricGuide('缓冲区写入', '检查点、后端和后台清理写出缓冲区的速率。'),
       series: [
         series('postgresql_buffers_checkpoint_rate', '检查点写入'),
         series('postgresql_buffers_backend_rate', '后端写入'),
@@ -221,7 +220,7 @@ export const POSTGRESQL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       title: '异常事件热点',
       subtitle: '回滚、死锁、冲突与临时文件',
       showTrend: true,
-      guide: [{ label: '异常事件', detail: '回滚、死锁、并发冲突与临时文件创建速率，用于快速定位异常负载。' }],
+      guide: metricGuide('异常事件', '回滚、死锁、并发冲突与临时文件创建速率，用于快速定位异常负载。'),
       items: [
         { label: '回滚速率', metric: 'postgresql_xact_rollback_rate', color: PG_PALETTE.rose, unit: 'cps' },
         { label: '死锁速率', metric: 'postgresql_deadlocks_rate', color: PG_PALETTE.orange, unit: 'cps' },
@@ -233,7 +232,7 @@ export const POSTGRESQL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       title: '缓冲区写入来源',
       subtitle: '检查点、后端与后台',
       showTrend: true,
-      guide: [{ label: '写入来源', detail: '比较检查点、后端和后台清理写出缓冲区的压力来源。' }],
+      guide: metricGuide('写入来源', '比较检查点、后端和后台清理写出缓冲区的压力来源。'),
       items: [
         { label: '检查点写入', metric: 'postgresql_buffers_checkpoint_rate', color: PG_PALETTE.blue, unit: 'cps' },
         { label: '后端写入', metric: 'postgresql_buffers_backend_rate', color: PG_PALETTE.orange, unit: 'cps' },

@@ -1,4 +1,4 @@
-import { dashboardMetrics, display, formulaMetric, palette } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, lowerIsBetter, metricGuide, palette } from '../common/metric-config';
 import { HTTP_PROBE_ENUM, windowsCounter } from '../common/windows-counter';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
@@ -14,7 +14,7 @@ const maxWorker = (field: string) =>
 const sumQueue = (field: string) =>
   `sum(win_iis_http_queue_${field}{instance_type="iis", instance!="_Total", __$labels__})`;
 
-const { metrics, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, chart } = dashboardMetrics([
   site('Current_Connections', '当前连接', display('counts', palette.blue, '全部站点当前连接数。')),
   site('Maximum_Connections', '最大连接', display('counts', palette.indigo, '全部站点观察到的最大并发连接数。')),
   site('Service_Uptime', '服务运行时间', display('s', palette.green, 'Web Service 运行时间。')),
@@ -97,42 +97,40 @@ export const IIS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     card('iis_current_connections', {
       icon: 'node',
       compare: true,
-      guide: [{ label: 'Web Service', detail: '全部站点当前连接数。连接持续抬升而请求速率不升时，优先看慢请求和应用程序池。' }],
-      footer: [{ label: '最大连接', metric: 'iis_maximum_connections', unit: 'counts' }]
+      guide: metricGuide('Web Service', '全部站点当前连接数。连接持续抬升而请求速率不升时，优先看慢请求和应用程序池。'),
+      footer: [field('iis_maximum_connections')]
     }),
     card('iis_total_method_requests_persec', {
       icon: 'api',
       compare: true,
-      guide: [{ label: '吞吐', detail: '全部 HTTP 方法的每秒请求数，反映站点整体流量。' }],
-      footer: [{ label: 'GET/s', metric: 'iis_get_requests_persec', unit: 'cps' }]
+      guide: metricGuide('吞吐', '全部 HTTP 方法的每秒请求数，反映站点整体流量。'),
+      footer: [field('iis_get_requests_persec', 'GET/s')]
     }),
     card('iis_queue_current_size', {
       icon: 'database',
-      compare: true,
-      compareFavorableDirection: 'down',
-      guide: [{ label: 'HTTP.sys', detail: '请求进入工作进程前的队列长度。持续非零说明应用程序池处理跟不上到达速率。' }],
-      footer: [{ label: '最老请求', metric: 'iis_queue_max_item_age', unit: 'ms' }]
+      ...lowerIsBetter,
+      guide: metricGuide('HTTP.sys', '请求进入工作进程前的队列长度。持续非零说明应用程序池处理跟不上到达速率。'),
+      footer: [field('iis_queue_max_item_age', '最老请求')]
     }),
     card('iis_unhealthy_app_pools', {
       icon: 'thunder',
-      compare: true,
-      compareFavorableDirection: 'down',
-      guide: [{ label: 'APP_POOL_WAS', detail: '状态不是运行中的应用程序池数量。非零时检查禁用、关闭或删除中的池。' }],
-      footer: [{ label: '近期故障', metric: 'iis_recent_worker_process_failures', unit: 'counts' }]
+      ...lowerIsBetter,
+      guide: metricGuide('APP_POOL_WAS', '状态不是运行中的应用程序池数量。非零时检查禁用、关闭或删除中的池。'),
+      footer: [field('iis_recent_worker_process_failures', '近期故障')]
     }),
     card('iis_site_probe_result_code', {
       unit: false,
       icon: 'api',
       enumMap: HTTP_PROBE_ENUM,
-      guide: [{ label: '可用性', detail: 'IIS 本机对站点 URL 的 HTTP 探测。失败表示页面入口不可达。' }],
-      footer: [{ label: '探测耗时', metric: 'iis_site_probe_response_time', unit: 's' }]
+      guide: metricGuide('可用性', 'IIS 本机对站点 URL 的 HTTP 探测。失败表示页面入口不可达。'),
+      footer: [field('iis_site_probe_response_time', '探测耗时')]
     }),
   ],
   charts: [
     chart({
       title: '连接与吞吐',
       subtitle: '连接 / 接收 / 发送',
-      guide: [{ label: 'Web Service', detail: '站点连接数与收发吞吐。吞吐下降同时连接升高，通常是响应变慢。' }],
+      guide: metricGuide('Web Service', '站点连接数与收发吞吐。吞吐下降同时连接升高，通常是响应变慢。'),
       series: [
         series('iis_current_connections'),
         series('iis_bytes_received_persec', '接收'),
@@ -142,7 +140,7 @@ export const IIS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '请求方法',
       subtitle: '总量 / GET / POST',
-      guide: [{ label: '方法分布', detail: '全部方法、GET 与 POST 的请求速率，用来区分读流量和写流量。' }],
+      guide: metricGuide('方法分布', '全部方法、GET 与 POST 的请求速率，用来区分读流量和写流量。'),
       series: [
         series('iis_total_method_requests_persec', '全部方法'),
         series('iis_get_requests_persec', 'GET'),
@@ -152,7 +150,7 @@ export const IIS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: 'HTTP 错误',
       subtitle: '404/s / 锁定 / 5xx 占比',
-      guide: [{ label: '错误', detail: '404 与锁定错误是站点计数器速率；500/404 占比取工作进程中的最大值。' }],
+      guide: metricGuide('错误', '404 与锁定错误是站点计数器速率；500/404 占比取工作进程中的最大值。'),
       series: [
         series('iis_not_found_errors_persec', '404/s'),
         series('iis_locked_errors_persec', '锁定/s'),
@@ -162,7 +160,7 @@ export const IIS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '应用程序池',
       subtitle: '进程 / 近期故障 / 回收',
-      guide: [{ label: 'APP_POOL_WAS', detail: '工作进程数、快速失败窗口内的故障，以及累计回收次数。' }],
+      guide: metricGuide('APP_POOL_WAS', '工作进程数、快速失败窗口内的故障，以及累计回收次数。'),
       series: [
         series('iis_current_worker_processes'),
         { metric: 'iis_recent_worker_process_failures', label: '近期故障', color: '#ff4d4f', unit: 'counts' },
@@ -172,7 +170,7 @@ export const IIS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '工作进程',
       subtitle: '活动请求 / 活动线程',
-      guide: [{ label: 'W3SVC_W3WP', detail: '正在执行的请求和活动线程。请求不降、线程持续升高时，应用可能阻塞。' }],
+      guide: metricGuide('W3SVC_W3WP', '正在执行的请求和活动线程。请求不降、线程持续升高时，应用可能阻塞。'),
       series: [
         series('iis_active_requests'),
         series('iis_active_threads'),
@@ -181,7 +179,7 @@ export const IIS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: 'HTTP.sys 队列',
       subtitle: '长度 / 到达 / 拒绝',
-      guide: [{ label: '排队', detail: '请求进入 w3wp 之前的队列。拒绝数上升说明队列已满或应用池不可用。' }],
+      guide: metricGuide('排队', '请求进入 w3wp 之前的队列。拒绝数上升说明队列已满或应用池不可用。'),
       series: [
         series('iis_queue_current_size', '队列长度'),
         series('iis_queue_arrival_rate', '到达速率'),
@@ -191,7 +189,7 @@ export const IIS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '站点探测延迟',
       subtitle: 'HTTP 往返时间',
-      guide: [{ label: '探测', detail: '本机对站点 URL 的 HTTP 往返时延，用来确认入口是否变慢。' }],
+      guide: metricGuide('探测', '本机对站点 URL 的 HTTP 往返时延，用来确认入口是否变慢。'),
       series: [series('iis_site_probe_response_time', '站点 RTT')],
     }),
   ],
@@ -202,7 +200,7 @@ export const IIS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       centerMetric: 'iis_current_connections',
       centerCaption: '当前连接',
       centerUnit: 'counts',
-      guide: [{ label: '用户', detail: '按当前匿名用户和已认证用户拆分访问构成。' }],
+      guide: metricGuide('用户', '按当前匿名用户和已认证用户拆分访问构成。'),
       segments: [
         { label: '匿名用户', metric: 'iis_current_anonymous_users', color: '#597ef7', unit: 'counts' },
         { label: '认证用户', metric: 'iis_current_nonanonymous_users', color: '#27c274', unit: 'counts' },

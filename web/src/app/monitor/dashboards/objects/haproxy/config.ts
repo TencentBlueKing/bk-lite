@@ -1,4 +1,4 @@
-import { dashboardMetrics, display, formulaMetric, palette } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, higherIsBetter, lowerIsBetter, metricGuide, palette } from '../common/metric-config';
 import type { SimpleDashboardConfig, SimpleMetricConfig } from '../common/simple-dashboard-core';
 
 type ProxyRole = 'FRONTEND' | 'BACKEND';
@@ -18,7 +18,7 @@ const haproxyMetric = (
   return { name, display_name, description, unit, query, color };
 };
 
-const { metrics, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, chart } = dashboardMetrics([
   haproxyMetric('haproxy_fe_sessions', '前端当前会话', 'haproxy_scur', 'FRONTEND', 'sum',
     display('counts', palette.blue, 'FRONTEND 当前活跃会话数（按前端代理汇总）。')
   ),
@@ -102,40 +102,28 @@ export const HAPROXY_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       title: 'HTTP 请求速率',
       icon: 'thunder',
       compare: true,
-      guide: [
-        {
-          label: '请求速率',
-          detail: 'FRONTEND HTTP 请求速率，衡量入口负载。'
-        }
-      ]
+      guide: metricGuide('请求速率', 'FRONTEND HTTP 请求速率，衡量入口负载。')
     }),
     card('haproxy_be_rtime', {
       title: '平均响应时间',
       icon: 'clock',
-      compare: true,
-      compareFavorableDirection: 'down',
-      guide: [
-        {
-          label: '响应时间',
-          detail: 'BACKEND 平均响应时间。升高时结合排队时间与建连时间拆分瓶颈。'
-        }
-      ],
-      footer: [{ label: '排队', metric: 'haproxy_be_qtime', unit: 'ms' }]
+      ...lowerIsBetter,
+      guide: metricGuide('响应时间', 'BACKEND 平均响应时间。升高时结合排队时间与建连时间拆分瓶颈。'),
+      footer: [field('haproxy_be_qtime', '排队')]
     }),
     card('haproxy_be_act', {
       title: '活跃服务器',
       icon: 'health',
-      compare: true,
-      compareFavorableDirection: 'up',
+      ...higherIsBetter,
       guide: 'BACKEND 池中当前活跃服务器数（按 proxy 去重后汇总）。下跌结合健康检查失败/宕机切换排查。',
-      footer: [{ label: '备份', metric: 'haproxy_be_bck', unit: 'counts' }]
+      footer: [field('haproxy_be_bck', '备份')]
     })
   ],
   charts: [
     chart({
       title: '前端会话',
       subtitle: 'FRONTEND 当前会话数',
-      guide: [{ label: '会话', detail: 'FRONTEND 当前活跃会话数。' }],
+      guide: metricGuide('会话', 'FRONTEND 当前活跃会话数。'),
       series: [series('haproxy_fe_sessions', '当前会话')]
     }),
     chart({
@@ -154,12 +142,7 @@ export const HAPROXY_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       title: '后端时延拆分',
       subtitle: '排队 / 建连 / 响应 / 端到端',
       metric: 'haproxy_be_rtime',
-      guide: [
-        {
-          label: '时延',
-          detail: 'BACKEND 时延拆分：排队(qtime)、建连(ctime)、响应(rtime)、端到端(ttime)。'
-        }
-      ],
+      guide: metricGuide('时延', 'BACKEND 时延拆分：排队(qtime)、建连(ctime)、响应(rtime)、端到端(ttime)。'),
       series: [
         series('haproxy_be_qtime', '排队'),
         series('haproxy_be_ctime', '建连'),
@@ -170,9 +153,7 @@ export const HAPROXY_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: 'HTTP 状态速率',
       subtitle: 'BACKEND 2xx / 4xx / 5xx',
-      guide: [
-        { label: '状态码', detail: 'BACKEND 响应状态码速率。关注 5xx 抬升。' }
-      ],
+      guide: metricGuide('状态码', 'BACKEND 响应状态码速率。关注 5xx 抬升。'),
       series: [
         series('haproxy_be_2xx_rate', '2xx'),
         series('haproxy_be_4xx_rate', '4xx'),
@@ -182,12 +163,7 @@ export const HAPROXY_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '后端健康与错误',
       subtitle: '检查失败 / 宕机 / 连接错误 / 重试',
-      guide: [
-        {
-          label: '健康与错误',
-          detail: '健康检查失败、宕机切换、连接/响应错误与重试再分发。'
-        }
-      ],
+      guide: metricGuide('健康与错误', '健康检查失败、宕机切换、连接/响应错误与重试再分发。'),
       series: [
         series('haproxy_be_chkfail_rate', '检查失败'),
         { metric: 'haproxy_be_chkdown_rate', label: '宕机切换', color: '#ff8a1f', unit: 'cps' },
@@ -198,9 +174,7 @@ export const HAPROXY_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '前端流量',
       subtitle: '入向 / 出向字节速率',
-      guide: [
-        { label: '流量', detail: 'FRONTEND 入向与出向字节速率。' }
-      ],
+      guide: metricGuide('流量', 'FRONTEND 入向与出向字节速率。'),
       series: [
         series('haproxy_fe_bin_rate', '入向'),
         series('haproxy_fe_bout_rate', '出向')

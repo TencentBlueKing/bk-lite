@@ -1,5 +1,5 @@
 import type { BaseMetricConfig, MetricUnit } from '../../shared/types';
-import type { ChartConfig, SimpleMetricConfig, SummaryCardConfig } from './simple-dashboard-core';
+import type { ChartConfig, SimpleMetricConfig, SummaryCardConfig, SummaryFieldConfig } from './simple-dashboard-core';
 
 type MetricDisplay<Unit extends MetricUnit> = Pick<BaseMetricConfig, 'description' | 'color'> & {
   unit: Unit;
@@ -99,8 +99,15 @@ type MetricCard = Omit<SummaryCardConfig, 'metric' | 'title' | 'unit' | 'color' 
   guide: Guide;
 };
 
+export const higherIsBetter = { compare: true, compareFavorableDirection: 'up' } as const;
+export const lowerIsBetter = { compare: true, compareFavorableDirection: 'down' } as const;
+
+export function metricGuide(label: string, detail: string): ChartConfig['guide'] {
+  return [{ label, detail }];
+}
+
 const panelGuide = (title: string, guide: Guide) =>
-  typeof guide === 'string' ? [{ label: title, detail: guide }] : guide;
+  typeof guide === 'string' ? metricGuide(title, guide) : guide;
 
 interface MetricLine {
   metric: string;
@@ -120,6 +127,11 @@ export function dashboardMetrics(metrics: SimpleMetricConfig[]) {
     const metric = byName.get(name);
     if (!metric) throw new Error(`Unknown dashboard metric: ${name}`);
     return metric;
+  }
+
+  function field(metric: string, label?: string): SummaryFieldConfig {
+    const { display_name, unit } = lookup(metric);
+    return { label: label ?? display_name, metric, unit };
   }
 
   function series(metric: string, label?: string): Series {
@@ -151,5 +163,5 @@ export function dashboardMetrics(metrics: SimpleMetricConfig[]) {
     return { title, subtitle, metric: spec.series[0].metric, guide: panelGuide(title, spec.guide), series: spec.series };
   }
 
-  return { metrics, series, card, chart };
+  return { metrics, field, series, card, chart };
 }

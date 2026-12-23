@@ -1,7 +1,7 @@
-import { dashboardMetrics, display, formulaMetric, palette, rateMetric, rawMetric } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, lowerIsBetter, metricGuide, palette, rateMetric, rawMetric } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
-const { metrics, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, chart } = dashboardMetrics([
   // ── Raw metrics ──
   rawMetric('tomcat_connector_request_count', '请求处理总量', display('counts', palette.blue, 'Tomcat Connector 累计处理请求数量。')),
   rawMetric('tomcat_connector_error_count', '错误请求总量', display('counts', palette.red, 'Tomcat Connector 累计错误请求数量。')),
@@ -55,54 +55,44 @@ export const TOMCAT_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   summaryCards: [
     card('tomcat_connector_current_thread_utilization', {
       icon: 'node',
-      compare: true,
-      compareFavorableDirection: 'down',
+      ...lowerIsBetter,
       guide: '忙碌线程相对线程池容量的比例，持续逼近 100% 说明线程池面临饱和风险，需扩容或限流。',
       footer: [
-        { label: '忙碌线程', metric: 'tomcat_connector_current_threads_busy', unit: 'counts' },
-        { label: '最大线程', metric: 'tomcat_connector_max_threads', unit: 'counts' }
+        field('tomcat_connector_current_threads_busy', '忙碌线程'),
+        field('tomcat_connector_max_threads', '最大线程')
       ]
     }),
     card('tomcat_connector_error_rate_pct', {
       title: '错误占比',
       color: '#ff4d4f',
       icon: 'api',
-      compare: true,
-      compareFavorableDirection: 'down',
+      ...lowerIsBetter,
       guide: '错误请求数占总请求数的百分比;持续偏高需排查接口报错与下游依赖。',
-      footer: [
-        { label: '错误速率', metric: 'tomcat_connector_error_count_rate', unit: 'cps' }
-      ]
+      footer: [field('tomcat_connector_error_count_rate', '错误速率')]
     }),
     card('tomcat_connector_request_count_rate', {
       icon: 'thunder',
       guide: 'Tomcat 每秒处理请求数量，反映实时业务吞吐，结合错误速率判断服务健康度。',
-      footer: [{ label: '错误速率', metric: 'tomcat_connector_error_count_rate', unit: 'cps' }]
+      footer: [field('tomcat_connector_error_count_rate', '错误速率')]
     }),
     card('tomcat_jvm_heap_used_pct', {
       icon: 'memory',
-      compare: true,
-      compareFavorableDirection: 'down',
+      ...lowerIsBetter,
       guide: 'JVM 堆已用内存占最大堆大小的比例，逼近 100% 时触发 GC 频繁或 OOM，需扩容堆或排查内存泄漏。',
-      footer: [
-        { label: '空闲内存', metric: 'tomcat_jvm_memory_free', unit: 'bytes' }
-      ]
+      footer: [field('tomcat_jvm_memory_free', '空闲内存')]
     }),
     card('tomcat_connector_max_time', {
       icon: 'clock',
-      compare: true,
-      compareFavorableDirection: 'down',
+      ...lowerIsBetter,
       guide: '单次请求最大处理耗时，反映极端慢请求表现，持续偏高需排查慢接口或下游依赖。',
-      footer: [
-        { label: '请求速率', metric: 'tomcat_connector_request_count_rate', unit: 'cps' }
-      ]
+      footer: [field('tomcat_connector_request_count_rate', '请求速率')]
     })
   ],
   charts: [
     chart({
       title: '请求错误趋势',
       subtitle: '请求速率、错误速率',
-      guide: [{ label: '请求错误', detail: '对比请求处理速率与错误请求速率（均为每秒次数），识别可靠性波动。' }],
+      guide: metricGuide('请求错误', '对比请求处理速率与错误请求速率（均为每秒次数），识别可靠性波动。'),
       series: [
         series('tomcat_connector_request_count_rate', '请求速率'),
         series('tomcat_connector_error_count_rate', '错误速率')
@@ -111,7 +101,7 @@ export const TOMCAT_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '线程池趋势',
       subtitle: '当前、忙碌、最大',
-      guide: [{ label: '线程池', detail: '对比当前线程、忙碌线程和最大线程数，判断线程池容量压力。忙碌线程持续逼近最大线程数说明线程池趋于饱和。' }],
+      guide: metricGuide('线程池', '对比当前线程、忙碌线程和最大线程数，判断线程池容量压力。忙碌线程持续逼近最大线程数说明线程池趋于饱和。'),
       series: [
         series('tomcat_connector_current_thread_count', '当前线程'),
         series('tomcat_connector_current_threads_busy', '忙碌线程'),
@@ -122,7 +112,7 @@ export const TOMCAT_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       title: 'JVM 内存趋势',
       subtitle: '空闲、已分配、最大',
       metric: 'tomcat_jvm_memory_total',
-      guide: [{ label: 'JVM 内存', detail: '对比 JVM 空闲、已分配和最大内存，判断 JVM 堆容量状态。虚线为最大堆上限，实线收敛说明内存压力增大。' }],
+      guide: metricGuide('JVM 内存', '对比 JVM 空闲、已分配和最大内存，判断 JVM 堆容量状态。虚线为最大堆上限，实线收敛说明内存压力增大。'),
       series: [
         series('tomcat_jvm_memory_free', '空闲内存'),
         series('tomcat_jvm_memory_total', '已分配内存'),
@@ -139,7 +129,7 @@ export const TOMCAT_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: 'MemoryPool 趋势',
       subtitle: '已用、提交、最大',
-      guide: [{ label: 'MemoryPool', detail: '对比 MemoryPool 已用、已提交和最大内存，识别内存池压力。虚线为内存池上限。' }],
+      guide: metricGuide('MemoryPool', '对比 MemoryPool 已用、已提交和最大内存，识别内存池压力。虚线为内存池上限。'),
       series: [
         series('tomcat_jvm_memorypool_used', '已用'),
         series('tomcat_jvm_memorypool_committed', '已提交'),
@@ -154,7 +144,7 @@ export const TOMCAT_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       centerMetric: 'tomcat_connector_current_thread_utilization',
       centerCaption: '线程池利用率',
       centerUnit: 'percent',
-      guide: [{ label: '线程池分布', detail: '按忙碌和空闲线程拆分当前线程池使用状态，中心为利用率百分比。' }],
+      guide: metricGuide('线程池分布', '按忙碌和空闲线程拆分当前线程池使用状态，中心为利用率百分比。'),
       segments: [
         { label: '忙碌线程', metric: 'tomcat_connector_current_threads_busy', color: '#ff8a1f', unit: 'counts' },
         { label: '空闲线程', metric: 'tomcat_connector_current_threads_free', color: '#27c274', unit: 'counts' }

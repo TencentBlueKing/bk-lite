@@ -1,4 +1,4 @@
-import { dashboardMetrics, display, formulaMetric } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, metricGuide } from '../common/metric-config';
 import { procstatReading, type ProcstatMetric } from '../common/procstat';
 import type { SimpleDashboardConfig, SimpleMetricConfig } from '../common/simple-dashboard-core';
 import type { MetricEnumMap } from '../../shared/types';
@@ -47,7 +47,7 @@ function portAvailability() {
   return `((floor(${ratio}) + ceil(${ratio})) / 2)`;
 }
 
-const { metrics, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, chart } = dashboardMetrics([
   processMetric('process_alive', '进程存活', {
     description: '是否至少有一个匹配进程正在上报指标。',
     color: PROCESS_PALETTE.emerald
@@ -105,52 +105,32 @@ export const PROCESS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       hideWhenNoData: true,
       emptyValue: '未配置',
       hideTrend: true,
-      guide: [
-        {
-          label: '端口存活',
-          detail: '仅在采集配置了 ports 时展示。全部存活 / 部分失活 / 全部失活；未配置端口时不展示本卡片。'
-        }
-      ]
+      guide: metricGuide('端口存活', '仅在采集配置了 ports 时展示。全部存活 / 部分失活 / 全部失活；未配置端口时不展示本卡片。')
     },
     card('process_cpu_usage', {
       title: 'CPU 使用率',
       icon: 'thunder',
       compare: true,
-      guide: [
-        {
-          label: '进程 CPU',
-          detail: '匹配进程 CPU 使用率合计。持续偏高时对照线程数与主机 CPU，区分单进程打满与主机整体争用。'
-        }
-      ]
+      guide: metricGuide('进程 CPU', '匹配进程 CPU 使用率合计。持续偏高时对照线程数与主机 CPU，区分单进程打满与主机整体争用。')
     }),
     card('process_mem_usage', {
       icon: 'memory',
       compare: true,
-      guide: [
-        {
-          label: '应用内存',
-          detail: '相对系统内存的进程内存占比合计。可与下方 RSS 趋势对照判断绝对占用与相对压力。'
-        }
-      ],
-      footer: [{ label: '内存 RSS', metric: 'process_memory_rss', unit: 'bytes' }]
+      guide: metricGuide('应用内存', '相对系统内存的进程内存占比合计。可与下方 RSS 趋势对照判断绝对占用与相对压力。'),
+      footer: [field('process_memory_rss')]
     }),
     card('process_num_threads', {
       icon: 'node',
       compare: true,
       guide: '匹配进程线程数合计。异常飙升可能伴随 CPU 争用或线程泄漏。',
-      footer: [{ label: '打开文件数', metric: 'process_num_fds', unit: 'counts' }]
+      footer: [field('process_num_fds')]
     })
   ],
   charts: [
     chart({
       title: '资源使用趋势',
       subtitle: 'CPU 与应用内存',
-      guide: [
-        {
-          label: '资源使用',
-          detail: '对比进程 CPU 使用率与应用内存使用率随时间的变化。'
-        }
-      ],
+      guide: metricGuide('资源使用', '对比进程 CPU 使用率与应用内存使用率随时间的变化。'),
       series: [
         series('process_cpu_usage', 'CPU 使用率'),
         series('process_mem_usage')

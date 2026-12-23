@@ -1,4 +1,4 @@
-import { dashboardMetrics, display, formulaMetric } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, metricGuide } from '../common/metric-config';
 import { diskByteRate, diskUsage, gpuSeries, hostGauge, networkRate } from './metric-sources';
 import type { SimpleDashboardConfig, SimpleMetricConfig } from '../common/simple-dashboard-core';
 
@@ -83,7 +83,7 @@ function gaugeMetric(
   return { name, display_name, description, unit, query: hostGauge(name), color, ...visibility };
 }
 
-const { metrics, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, chart } = dashboardMetrics([
   {
     name: 'cpu_usage_total',
     display_name: 'CPU 使用率',
@@ -284,7 +284,7 @@ export const HOST_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       isUptimeCard: true,
       icon: 'clock',
       color: '#1F2329',
-      guide: [{ label: '运行时长', detail: '主机自上次启动后的持续运行时间；期间发生重启会重新计时。' }],
+      guide: metricGuide('运行时长', '主机自上次启动后的持续运行时间；期间发生重启会重新计时。'),
       footer: [{ label: '启动', metric: 'system_uptime', formatter: 'startedAt' }]
     },
     card('cpu_usage_total', {
@@ -292,15 +292,15 @@ export const HOST_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       icon: 'thunder',
       guide: '主机整体 CPU 已用时间百分比;持续接近 100% 表示 CPU 紧张。',
       footer: [
-        { label: '用户态', metric: 'cpu_usage_user_total', unit: 'percent' },
-        { label: '内核态', metric: 'cpu_usage_system_total', unit: 'percent' }
+        field('cpu_usage_user_total', '用户态'),
+        field('cpu_usage_system_total', '内核态')
       ]
     }),
     card('mem_used_percent', {
       unit: false,
       icon: 'database',
       guide: '已用内存占总内存的百分比;越高表示可用内存越少。',
-      footer: [{ label: '可用内存', metric: 'mem_available', unit: 'bytes' }]
+      footer: [field('mem_available')]
     }),
     card('disk_used_percent', {
       unit: false,
@@ -311,20 +311,15 @@ export const HOST_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       unit: false,
       icon: 'node',
       linuxOnly: true,
-      guide: [{
-        label: '系统负载',
-        detail: '主机最近 1 分钟平均负载（可运行 + 不可中断等待的进程数）。结合 CPU 使用率与 I/O Wait 区分算力打满还是卡在 I/O。'
-      }],
-      footer: [
-        { label: '5 分钟负载', metric: 'system_load5', unit: 'none' }
-      ]
+      guide: metricGuide('系统负载', '主机最近 1 分钟平均负载（可运行 + 不可中断等待的进程数）。结合 CPU 使用率与 I/O Wait 区分算力打满还是卡在 I/O。'),
+      footer: [field('system_load5')]
     })
   ],
   charts: [
     chart({
       title: '资源使用趋势',
       subtitle: 'CPU、内存、磁盘、I/O Wait',
-      guide: [{ label: '资源使用', detail: '对比 CPU、内存、最满分区磁盘使用率与 I/O Wait 变化。' }],
+      guide: metricGuide('资源使用', '对比 CPU、内存、最满分区磁盘使用率与 I/O Wait 变化。'),
       series: [
         series('cpu_usage_total'),
         series('mem_used_percent'),
@@ -337,7 +332,7 @@ export const HOST_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       subtitle: '1 / 5 / 15 分钟',
       metric: 'system_load1',
       linuxOnly: true,
-      guide: [{ label: '系统负载', detail: '1 / 5 / 15 分钟平均负载（运行 + 等待的进程数）。持续偏高时结合 CPU 使用率与 I/O Wait 判断是算力不足还是等待 I/O。' }],
+      guide: metricGuide('系统负载', '1 / 5 / 15 分钟平均负载（运行 + 等待的进程数）。持续偏高时结合 CPU 使用率与 I/O Wait 判断是算力不足还是等待 I/O。'),
       series: [
         series('system_load1', '1 分钟'),
         series('system_load5', '5 分钟'),
@@ -347,10 +342,10 @@ export const HOST_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '网络吞吐趋势',
       subtitle: '入流量与出流量合计',
-      guide: [{
-        label: '网络吞吐',
-        detail: '主机所有网卡入/出流量合计。速率计算窗口与时间选择器一致（长窗会更平滑）。与右侧错误对照：吞吐正常但错误持续非零，优先查网卡/驱动/对端；两者同时抬升，再看是否流量冲击。'
-      }],
+      guide: metricGuide(
+        '网络吞吐',
+        '主机所有网卡入/出流量合计。速率计算窗口与时间选择器一致（长窗会更平滑）。与右侧错误对照：吞吐正常但错误持续非零，优先查网卡/驱动/对端；两者同时抬升，再看是否流量冲击。'
+      ),
       series: [
         series('net_bytes_recv_rate', '入流量'),
         series('net_bytes_sent_rate', '出流量')
@@ -368,10 +363,7 @@ export const HOST_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '磁盘吞吐趋势',
       subtitle: '读吞吐与写吞吐合计',
-      guide: [{
-        label: '磁盘吞吐',
-        detail: '主机所有磁盘设备读写吞吐合计。可与 I/O Wait、阻塞进程对照判断是否卡在磁盘。速率计算窗口与时间选择器一致。'
-      }],
+      guide: metricGuide('磁盘吞吐', '主机所有磁盘设备读写吞吐合计。可与 I/O Wait、阻塞进程对照判断是否卡在磁盘。速率计算窗口与时间选择器一致。'),
       series: [
         series('diskio_read_bytes_rate', '读吞吐'),
         series('diskio_write_bytes_rate', '写吞吐')
@@ -382,10 +374,7 @@ export const HOST_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       subtitle: '阻塞与僵尸进程',
       metric: 'processes_blocked',
       linuxOnly: true,
-      guide: [{
-        label: '进程异常',
-        detail: '阻塞进程持续非零多与慢 I/O / 不可中断等待相关；僵尸进程非零查父进程未回收。I/O Wait 见上方 KPI 与资源趋势（Linux）。'
-      }],
+      guide: metricGuide('进程异常', '阻塞进程持续非零多与慢 I/O / 不可中断等待相关；僵尸进程非零查父进程未回收。I/O Wait 见上方 KPI 与资源趋势（Linux）。'),
       series: [
         series('processes_blocked', '阻塞进程'),
         series('processes_zombies', '僵尸进程')
@@ -401,7 +390,7 @@ export const HOST_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       centerMetric: 'cpu_usage_total',
       centerCaption: 'CPU 使用率',
       centerUnit: 'percent',
-      guide: [{ label: 'CPU 结构', detail: '拆分当前 CPU 使用率中的用户态、内核态和 I/O Wait。' }],
+      guide: metricGuide('CPU 结构', '拆分当前 CPU 使用率中的用户态、内核态和 I/O Wait。'),
       segments: [
         { label: '用户态', metric: 'cpu_usage_user_total', color: HOST_PALETTE.blue, unit: 'percent' },
         { label: '内核态', metric: 'cpu_usage_system_total', color: HOST_PALETTE.indigo, unit: 'percent' },

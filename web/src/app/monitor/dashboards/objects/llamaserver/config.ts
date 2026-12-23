@@ -1,7 +1,7 @@
-import { dashboardMetrics, display, formulaMetric, palette } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, higherIsBetter, lowerIsBetter, metricGuide, palette } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
-const { metrics, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, chart } = dashboardMetrics([
   formulaMetric('llamacpp_processing', '处理中请求数',
     display('counts', palette.blue, '当前正在处理的请求数量。'),
     "sum(llamacpp:requests_processing_gauge{__$labels__})"
@@ -64,66 +64,36 @@ export const LLAMASERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   summaryCards: [
     card('llamacpp_processing', {
       icon: 'api',
-      compare: true,
-      compareFavorableDirection: 'down',
-      guide: [
-        {
-          label: '处理中请求',
-          detail: '正在处理的请求数，与延迟请求同步抬升时需关注服务容量。'
-        }
-      ],
-      footer: [{ label: '延迟请求', metric: 'llamacpp_deferred', unit: 'counts' }]
+      ...lowerIsBetter,
+      guide: metricGuide('处理中请求', '正在处理的请求数，与延迟请求同步抬升时需关注服务容量。'),
+      footer: [field('llamacpp_deferred', '延迟请求')]
     }),
     card('llamacpp_deferred', {
       icon: 'api',
-      compare: true,
-      compareFavorableDirection: 'down',
-      guide: [
-        {
-          label: '延迟请求',
-          detail: 'deferred 请求数，持续非零说明服务已开始积压。'
-        }
-      ],
-      footer: [{ label: '处理中', metric: 'llamacpp_processing', unit: 'counts' }]
+      ...lowerIsBetter,
+      guide: metricGuide('延迟请求', 'deferred 请求数，持续非零说明服务已开始积压。'),
+      footer: [field('llamacpp_processing', '处理中')]
     }),
     card('llamacpp_kv_usage', {
       icon: 'node',
-      compare: true,
-      compareFavorableDirection: 'down',
-      guide: [
-        {
-          label: 'KV 缓存',
-          detail: 'KV cache 占用比例，接近满载时新请求更容易被延迟。'
-        }
-      ],
-      footer: [{ label: '延迟请求', metric: 'llamacpp_deferred', unit: 'counts' }]
+      ...lowerIsBetter,
+      guide: metricGuide('KV 缓存', 'KV cache 占用比例，接近满载时新请求更容易被延迟。'),
+      footer: [field('llamacpp_deferred', '延迟请求')]
     }),
     card('llamacpp_predicted_tps', {
       icon: 'node',
-      compare: true,
-      compareFavorableDirection: 'up',
-      guide: [
-        {
-          label: '生成吞吐',
-          detail: '生成平均吞吐（tokens/s），反映 decode 阶段能力。'
-        }
-      ],
-      footer: [{ label: 'Prompt 吞吐', metric: 'llamacpp_prompt_tps', unit: 'cps' }]
+      ...higherIsBetter,
+      guide: metricGuide('生成吞吐', '生成平均吞吐（tokens/s），反映 decode 阶段能力。'),
+      footer: [field('llamacpp_prompt_tps', 'Prompt 吞吐')]
     }),
     card('llamacpp_predicted_tokens_rate', {
       color: '#597ef7',
       icon: 'api',
-      compare: true,
-      compareFavorableDirection: 'up',
-      guide: [
-        {
-          label: '生成速率',
-          detail: '最近 5 分钟 predicted token 速率。'
-        }
-      ],
+      ...higherIsBetter,
+      guide: metricGuide('生成速率', '最近 5 分钟 predicted token 速率。'),
       footer: [
-        { label: 'Decode 速率', metric: 'llamacpp_decode_rate', unit: 'cps' },
-        { label: 'Tokens/Decode', metric: 'llamacpp_tokens_per_decode', unit: 'counts' }
+        field('llamacpp_decode_rate', 'Decode 速率'),
+        field('llamacpp_tokens_per_decode', 'Tokens/Decode')
       ]
     })
   ],
@@ -131,12 +101,7 @@ export const LLAMASERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '请求队列趋势',
       subtitle: '处理中 / 延迟',
-      guide: [
-        {
-          label: '队列趋势',
-          detail: '处理中与 deferred 请求随时间变化，延迟曲线抬升即需关注。'
-        }
-      ],
+      guide: metricGuide('队列趋势', '处理中与 deferred 请求随时间变化，延迟曲线抬升即需关注。'),
       series: [
         series('llamacpp_processing', '处理中'),
         series('llamacpp_deferred', '延迟')
@@ -146,12 +111,7 @@ export const LLAMASERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       title: 'Token 吞吐趋势',
       subtitle: '累计速率 / 平均吞吐',
       metric: 'llamacpp_predicted_tokens_rate',
-      guide: [
-        {
-          label: 'Token 吞吐',
-          detail: 'Prompt/生成累计速率与平均吞吐对比。'
-        }
-      ],
+      guide: metricGuide('Token 吞吐', 'Prompt/生成累计速率与平均吞吐对比。'),
       series: [
         series('llamacpp_prompt_tokens_rate', 'Prompt 速率'),
         series('llamacpp_predicted_tokens_rate', '生成速率'),
@@ -166,12 +126,7 @@ export const LLAMASERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '平均吞吐对比',
       subtitle: 'Prompt / Generation',
-      guide: [
-        {
-          label: '平均吞吐',
-          detail: 'Prompt 与生成平均吞吐对比，评估两侧能力是否失衡。'
-        }
-      ],
+      guide: metricGuide('平均吞吐', 'Prompt 与生成平均吞吐对比，评估两侧能力是否失衡。'),
       series: [
         {
           metric: 'llamacpp_prompt_tps',
@@ -185,12 +140,7 @@ export const LLAMASERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: 'Decode 效率',
       subtitle: '调用速率 / 忙槽位 / Tokens per Decode',
-      guide: [
-        {
-          label: 'Decode',
-          detail: 'decode 调用速率、连续批处理忙槽位与每次 decode 处理的 token 数。'
-        }
-      ],
+      guide: metricGuide('Decode', 'decode 调用速率、连续批处理忙槽位与每次 decode 处理的 token 数。'),
       series: [
         series('llamacpp_decode_rate', 'Decode 速率'),
         series('llamacpp_busy_slots', '忙槽位'),
@@ -201,12 +151,7 @@ export const LLAMASERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       title: '累计 Token',
       subtitle: 'Prompt / Generation 总量',
       metric: 'llamacpp_predicted_tokens_total',
-      guide: [
-        {
-          label: '累计 Token',
-          detail: '自启动以来累计 prompt 与生成 token 总量。'
-        }
-      ],
+      guide: metricGuide('累计 Token', '自启动以来累计 prompt 与生成 token 总量。'),
       series: [
         series('llamacpp_prompt_tokens_total', 'Prompt 累计'),
         series('llamacpp_predicted_tokens_total', '生成累计')
@@ -224,12 +169,7 @@ export const LLAMASERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       centerUnit: 'counts',
       // 空闲实例 gauge 常为 0；全 0 占比无业务含义，与时延等面板统一为空态。
       emptyWhenAllZero: true,
-      guide: [
-        {
-          label: '队列分布',
-          detail: '处理中与 deferred 请求占比，延迟段扩大表示积压升高。'
-        }
-      ],
+      guide: metricGuide('队列分布', '处理中与 deferred 请求占比，延迟段扩大表示积压升高。'),
       segments: [
         {
           label: '处理中',

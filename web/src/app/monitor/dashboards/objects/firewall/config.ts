@@ -1,4 +1,4 @@
-import { dashboardMetrics, display, formulaMetric, palette } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, lowerIsBetter, palette } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 import { buildDeviceResources } from '../common/snmp/device-panels';
 import { memoryUsage } from '../common/snmp/memory-usage';
@@ -65,14 +65,12 @@ export const FIREWALL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     ...resources.cards,
     card('firewall_sessions', {
       icon: 'api',
-      compare: true,
-      compareFavorableDirection: 'down',
+      ...lowerIsBetter,
       guide: '当前活动会话或连接数，快速攀升可能是连接洪泛或会话表逼近上限。'
     }),
     card('firewall_session_utilization', {
       icon: 'api',
-      compare: true,
-      compareFavorableDirection: 'down',
+      ...lowerIsBetter,
       guide: '会话表利用率，逼近 100% 说明会话表将满、新连接会被丢弃；无会话上限的品牌显示「--」。'
     }),
     traffic.incomingCard

@@ -1,4 +1,4 @@
-import { dashboardMetrics, display, formulaMetric, palette } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, metricGuide, palette } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 import {
   buildDeviceResources,
@@ -146,7 +146,7 @@ export const SWITCH_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '接口错包/丢包速率',
       subtitle: '错包、丢包',
-      guide: [{ label: '错包/丢包', detail: '设备各接口错误包与丢弃包速率之和随时间变化。错包多指向物理层/线路质量，丢包多指向缓冲不足或拥塞；持续非零需逐口排查。无该计数的实例显示空。' }],
+      guide: metricGuide('错包/丢包', '设备各接口错误包与丢弃包速率之和随时间变化。错包多指向物理层/线路质量，丢包多指向缓冲不足或拥塞；持续非零需逐口排查。无该计数的实例显示空。'),
       series: [
         series('device_total_in_errors', '入向错包'),
         series('device_total_out_errors', '出向错包'),

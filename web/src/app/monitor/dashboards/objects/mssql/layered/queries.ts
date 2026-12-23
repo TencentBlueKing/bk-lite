@@ -1,5 +1,6 @@
 import type { Dimension } from '@/app/monitor/types';
 import type { SimpleMetricConfig } from '../../common/simple-dashboard-core';
+import { display, formulaMetric } from '../../common/metric-config';
 
 /** 与传统盘同一套色，专业盘不另起一套主题色。 */
 export const MSSQL_PRO_PALETTE = {
@@ -19,15 +20,10 @@ const metric = (
   description: string,
   unit: SimpleMetricConfig['unit'],
   query: string,
-  color: string,
+  color: `#${string}`,
   dimensions?: Dimension[]
 ): SimpleMetricConfig => ({
-  name,
-  display_name: displayName,
-  description,
-  unit,
-  query,
-  color,
+  ...formulaMetric(name, displayName, display(unit, color, description), query),
   ...(dimensions ? { dimensions } : {})
 });
 

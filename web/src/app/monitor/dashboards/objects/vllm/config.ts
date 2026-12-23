@@ -1,4 +1,13 @@
-import { dashboardMetrics, display, formulaMetric, instanceSum, palette } from '../common/metric-config';
+import {
+  dashboardMetrics,
+  display,
+  formulaMetric,
+  higherIsBetter,
+  instanceSum,
+  lowerIsBetter,
+  metricGuide,
+  palette
+} from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 import { telegrafHistogramQuantile as histQuantile } from '../../shared/utils/telegrafHistogram';
 import { percentileMetric } from '../common/percentile-metric';
@@ -25,7 +34,7 @@ const generationTokens = percentileMetric({
   unit: 'counts',
 });
 
-const { metrics, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, chart } = dashboardMetrics([
   instanceSum('vllm_requests_running', '运行中请求数',
     display('counts', palette.blue, '当前正在模型执行批次中的请求数量。'),
     'vllm:num_requests_running_gauge'
@@ -116,64 +125,44 @@ export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   summaryCards: [
     card('vllm_requests_waiting', {
       icon: 'api',
-      compare: true,
-      compareFavorableDirection: 'down',
-      guide: [
-        {
-          label: '排队请求',
-          detail: '等待调度的请求数。'
-        }
-      ],
+      ...lowerIsBetter,
+      guide: metricGuide('排队请求', '等待调度的请求数。'),
       footer: [
-        { label: '运行中', metric: 'vllm_requests_running', unit: 'counts' },
-        { label: '排队时延 P95', metric: 'vllm_queue_p95', unit: 's' }
+        field('vllm_requests_running', '运行中'),
+        field('vllm_queue_p95')
       ]
     }),
     card('vllm_ttft_p95', {
       icon: 'clock',
-      compare: true,
-      compareFavorableDirection: 'down',
-      guide: [
-        {
-          label: 'TTFT P95',
-          detail: '首 Token 时延 P95。'
-        }
-      ],
+      ...lowerIsBetter,
+      guide: metricGuide('TTFT P95', '首 Token 时延 P95。'),
       footer: [
-        { label: 'Queue P95', metric: 'vllm_queue_p95', unit: 's' },
-        { label: 'Prefill P95', metric: 'vllm_prefill_p95', unit: 's' }
+        field('vllm_queue_p95', 'Queue P95'),
+        field('vllm_prefill_p95', 'Prefill P95')
       ]
     }),
     card('vllm_kv_cache_usage', {
       icon: 'memory',
-      compare: true,
-      compareFavorableDirection: 'down',
-      guide: [
-        {
-          label: 'KV 缓存',
-          detail: 'KV cache 最高占用。'
-        }
-      ],
-      footer: [{ label: '排队请求', metric: 'vllm_requests_waiting', unit: 'counts' }]
+      ...lowerIsBetter,
+      guide: metricGuide('KV 缓存', 'KV cache 最高占用。'),
+      footer: [field('vllm_requests_waiting', '排队请求')]
     }),
     card('vllm_tpot_p95', {
       icon: 'thunder',
-      compare: true,
-      compareFavorableDirection: 'down',
+      ...lowerIsBetter,
       guide: '逐 Token 时延 P95。',
       footer: [
-        { label: 'E2E P95', metric: 'vllm_e2e_p95', unit: 's' },
-        { label: 'Decode P95', metric: 'vllm_decode_p95', unit: 's' }
+        field('vllm_e2e_p95', 'E2E P95'),
+        field('vllm_decode_p95', 'Decode P95')
       ]
     }),
     card('vllm_qps', {
       icon: 'node',
-      compare: true,
-      compareFavorableDirection: 'up',
+      ...higherIsBetter,
       guide: '成功完成请求速率。',
       footer: [
-        { label: '输入 TPM', metric: 'vllm_input_tpm', unit: 'tpm' },
-        { label: '输出 TPM', metric: 'vllm_output_tpm', unit: 'tpm' }
+        field('vllm_input_tpm'),
+        field('vllm_output_tpm')
       ]
     })
   ],
@@ -181,12 +170,7 @@ export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '请求队列趋势',
       subtitle: '运行中 / 排队',
-      guide: [
-        {
-          label: '队列趋势',
-          detail: '运行中与排队请求趋势。'
-        }
-      ],
+      guide: metricGuide('队列趋势', '运行中与排队请求趋势。'),
       series: [
         series('vllm_requests_running', '运行中'),
         series('vllm_requests_waiting', '排队')
@@ -196,12 +180,7 @@ export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       title: '时延拆解',
       subtitle: 'Queue / Prefill / Decode / TTFT P95',
       metric: 'vllm_ttft_p95',
-      guide: [
-        {
-          label: '时延拆解',
-          detail: '排队、Prefill、Decode 与 TTFT 的 P95。'
-        }
-      ],
+      guide: metricGuide('时延拆解', '排队、Prefill、Decode 与 TTFT 的 P95。'),
       series: [
         series('vllm_queue_p95', 'Queue P95'),
         series('vllm_prefill_p95', 'Prefill P95'),
@@ -212,12 +191,7 @@ export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: 'KV 缓存占用',
       subtitle: '最高占用',
-      guide: [
-        {
-          label: 'KV 缓存',
-          detail: '按实例取最高 KV 占用。'
-        }
-      ],
+      guide: metricGuide('KV 缓存', '按实例取最高 KV 占用。'),
       series: [
         series('vllm_kv_cache_usage', 'KV max')
       ]
@@ -237,12 +211,7 @@ export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       title: '输入 / 输出 TPM',
       subtitle: 'tpm',
       metric: 'vllm_output_tpm',
-      guide: [
-        {
-          label: 'TPM',
-          detail: '输入与输出 tokens per minute。'
-        }
-      ],
+      guide: metricGuide('TPM', '输入与输出 tokens per minute。'),
       series: [
         series('vllm_input_tpm'),
         series('vllm_output_tpm')
@@ -252,12 +221,7 @@ export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       title: '输入 Token 长度',
       subtitle: 'P50 / P90 / P99 / 均值',
       metric: 'vllm_prompt_tokens_p99',
-      guide: [
-        {
-          label: '输入长度',
-          detail: '请求 prompt token 数分布。'
-        }
-      ],
+      guide: metricGuide('输入长度', '请求 prompt token 数分布。'),
       series: [
         series('vllm_prompt_tokens_p50', 'P50'),
         series('vllm_prompt_tokens_p90', 'P90'),
@@ -269,12 +233,7 @@ export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       title: '输出 Token 长度',
       subtitle: 'P50 / P90 / P99 / 均值',
       metric: 'vllm_generation_tokens_p99',
-      guide: [
-        {
-          label: '输出长度',
-          detail: '请求生成 token 数分布。'
-        }
-      ],
+      guide: metricGuide('输出长度', '请求生成 token 数分布。'),
       series: [
         series('vllm_generation_tokens_p50', 'P50'),
         series('vllm_generation_tokens_p90', 'P90'),
@@ -294,12 +253,7 @@ export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       centerUnit: 'counts',
       // 空闲实例 gauge 常为 0；全 0 占比无业务含义，与时延等面板统一为空态。
       emptyWhenAllZero: true,
-      guide: [
-        {
-          label: '队列分布',
-          detail: '运行中与排队请求占比。'
-        }
-      ],
+      guide: metricGuide('队列分布', '运行中与排队请求占比。'),
       segments: [
         {
           label: '运行中',

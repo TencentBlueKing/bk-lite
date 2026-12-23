@@ -1,5 +1,5 @@
 import { probeResultRates } from '../common/probe-metrics';
-import { dashboardMetrics, display, formulaMetric } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, lowerIsBetter, metricGuide } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 /** Ping 拨测监控高对比鲜活色板 */
@@ -14,7 +14,7 @@ const PING_PALETTE = {
 
 const resultRate = probeResultRates('ping_result_code');
 
-const { metrics, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, chart } = dashboardMetrics([
   formulaMetric('ping_latency_avg', '平均延迟',
     display('ms', PING_PALETTE.blue, 'Ping 探测节点的平均延迟。'),
     'avg(ping_average_response_ms{__$labels__})'
@@ -53,8 +53,7 @@ export const PING_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     card('ping_packet_loss_avg', {
       unit: false,
       icon: 'api',
-      compare: true,
-      compareFavorableDirection: 'down',
+      ...lowerIsBetter,
       guide: [
         {
           label: '平均丢包率',
@@ -65,9 +64,7 @@ export const PING_DASHBOARD_CONFIG: SimpleDashboardConfig = {
           detail: '由 100−丢包率换算，与丢包互为镜像，故不单独占主卡。'
         }
       ],
-      footer: [
-        { label: '连通成功率', metric: 'ping_success_rate_avg', unit: 'percent' }
-      ]
+      footer: [field('ping_success_rate_avg')]
     }),
     card('ping_latency_avg', {
       unit: false,
@@ -75,8 +72,8 @@ export const PING_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       compare: true,
       guide: '往返时延均值；持续升高结合最大延迟判断是整体变慢还是尖刺抖动。',
       footer: [
-        { label: '最大延迟', metric: 'ping_latency_max', unit: 'ms' },
-        { label: '最小延迟', metric: 'ping_latency_min', unit: 'ms' }
+        field('ping_latency_max'),
+        field('ping_latency_min')
       ]
     })
   ],
@@ -84,7 +81,7 @@ export const PING_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '丢包率趋势',
       subtitle: '链路稳定性',
-      guide: [{ label: '丢包趋势', detail: '丢包升高时对照延迟与结果码分布；持续高位优先查链路与目标可达性。' }],
+      guide: metricGuide('丢包趋势', '丢包升高时对照延迟与结果码分布；持续高位优先查链路与目标可达性。'),
       series: [series('ping_packet_loss_avg')]
     }),
     chart({
@@ -101,12 +98,7 @@ export const PING_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     {
       title: '结果码分布',
       subtitle: '失败形态归因',
-      guide: [
-        {
-          label: '结果码分布',
-          detail: '按 Telegraf ping result_code：成功、错误、无法解析。丢包升高时用于区分对端不可达与域名解析失败。'
-        }
-      ],
+      guide: metricGuide('结果码分布', '按 Telegraf ping result_code：成功、错误、无法解析。丢包升高时用于区分对端不可达与域名解析失败。'),
       centerMetric: 'ping_result_success_rate',
       centerCaption: '成功占比',
       centerUnit: 'percent',

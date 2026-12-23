@@ -1,7 +1,7 @@
-import { dashboardMetrics, display, formulaMetric, palette, rateMetric, rawMetric } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, lowerIsBetter, metricGuide, palette, rateMetric, rawMetric } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
-const { metrics, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, chart } = dashboardMetrics([
   rawMetric('apache_ServerUptimeSeconds', '运行时长', display('s', palette.indigo, 'Apache 实例自上次启动后的持续运行时间(秒)。')),
   rawMetric('apache_ReqPerSec', '请求处理速率', display('cps', palette.blue, 'Apache 每秒处理请求数量。')),
   rawMetric('apache_BytesPerSec', '数据传输速率', display('kibyteps', palette.teal, 'Apache 每秒传输数据量。')),
@@ -43,27 +43,26 @@ export const APACHE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       isUptimeCard: true,
       icon: 'clock',
       color: '#597ef7',
-      guide: [{ label: '运行时长', detail: '实例自上次启动后的持续运行时间；期间发生重启会重新计时。' }],
+      guide: metricGuide('运行时长', '实例自上次启动后的持续运行时间；期间发生重启会重新计时。'),
       footer: [{ label: '启动', metric: 'apache_ServerUptimeSeconds', formatter: 'startedAt' }]
     },
     card('apache_ReqPerSec', {
       unit: false,
       icon: 'thunder',
-      guide: [{ label: '请求速率', detail: 'Apache 每秒处理请求数量，反映实时吞吐。' }],
-      footer: [{ label: '访问变化', metric: 'apache_TotalAccesses_rate', unit: 'cps' }]
+      guide: metricGuide('请求速率', 'Apache 每秒处理请求数量，反映实时吞吐。'),
+      footer: [field('apache_TotalAccesses_rate', '访问变化')]
     }),
     card('apache_BytesPerSec', {
       unit: false,
       icon: 'api',
-      guide: [{ label: '传输速率', detail: 'Apache 每秒传输数据量，反映网络输出压力。' }],
-      footer: [{ label: '忙碌 Worker', metric: 'apache_BusyWorkers', unit: 'counts' }]
+      guide: metricGuide('传输速率', 'Apache 每秒传输数据量，反映网络输出压力。'),
+      footer: [field('apache_BusyWorkers')]
     }),
     card('apache_worker_saturation_pct', {
       icon: 'node',
-      compare: true,
-      compareFavorableDirection: 'down',
+      ...lowerIsBetter,
       guide: '忙碌 Worker 占总 Worker 比例。逼近 100% 说明处理容量即将耗尽，新请求将排队等待。',
-      footer: [{ label: '空闲 Worker', metric: 'apache_IdleWorkers', unit: 'counts' }]
+      footer: [field('apache_IdleWorkers')]
     }),
     card('apache_TotalAccesses_rate', {
       icon: 'thunder',
@@ -74,7 +73,7 @@ export const APACHE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '请求速率趋势',
       subtitle: '请求处理速率',
-      guide: [{ label: '请求速率', detail: '请求处理速率（req/s）。' }],
+      guide: metricGuide('请求速率', '请求处理速率（req/s）。'),
       series: [
         series('apache_ReqPerSec')
       ]
@@ -82,12 +81,7 @@ export const APACHE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '传输速率趋势',
       subtitle: '数据传输速率',
-      guide: [
-        {
-          label: '传输速率',
-          detail: '字节传输速率；与请求速率分开展示。流量飙升而请求平稳可能有大文件传输。'
-        }
-      ],
+      guide: metricGuide('传输速率', '字节传输速率；与请求速率分开展示。流量飙升而请求平稳可能有大文件传输。'),
       series: [
         series('apache_BytesPerSec')
       ]
@@ -95,7 +89,7 @@ export const APACHE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: 'Worker 状态趋势',
       subtitle: '忙碌、空闲',
-      guide: [{ label: 'Worker 状态', detail: '对比忙碌和空闲 Worker 数量，识别处理容量是否紧张。' }],
+      guide: metricGuide('Worker 状态', '对比忙碌和空闲 Worker 数量，识别处理容量是否紧张。'),
       series: [
         series('apache_BusyWorkers'),
         series('apache_IdleWorkers')
@@ -104,7 +98,7 @@ export const APACHE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: 'Scoreboard 状态趋势',
       subtitle: '连接状态变化',
-      guide: [{ label: '连接槽位', detail: '空闲槽位/等待/读取/发送状态变化；发送与读取持续升高表示处理压力增大。' }],
+      guide: metricGuide('连接槽位', '空闲槽位/等待/读取/发送状态变化；发送与读取持续升高表示处理压力增大。'),
       series: [
         { metric: 'apache_scboard_open', label: '空闲槽位', color: '#8a5cff', unit: 'counts' },
         series('apache_scboard_waiting', '等待连接'),
@@ -133,7 +127,7 @@ export const APACHE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       centerMetric: 'apache_worker_saturation_pct',
       centerCaption: 'Worker 饱和度',
       centerUnit: 'percent',
-      guide: [{ label: 'Worker 分布', detail: '当前忙碌与空闲 Worker 数量分布，中心为饱和度百分比。' }],
+      guide: metricGuide('Worker 分布', '当前忙碌与空闲 Worker 数量分布，中心为饱和度百分比。'),
       segments: [
         { label: '忙碌 Worker', metric: 'apache_BusyWorkers', color: '#ff8a1f', unit: 'counts' },
         { label: '空闲 Worker', metric: 'apache_IdleWorkers', color: '#27c274', unit: 'counts' }
@@ -145,9 +139,9 @@ export const APACHE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       title: '运行细节',
       subtitle: '连接速率 · 缓存 · 配置',
       rows: [
-        { label: 'Open 连接变化速率', metric: 'apache_scboard_open_rate', unit: 'cps' },
-        { label: '缓存当前条目', metric: 'apache_CacheCurrentEntries', unit: 'counts' },
-        { label: '配置重载次数', metric: 'apache_ParentServerConfigGeneration', unit: 'counts' }
+        field('apache_scboard_open_rate'),
+        field('apache_CacheCurrentEntries'),
+        field('apache_ParentServerConfigGeneration')
       ]
     }
   ]

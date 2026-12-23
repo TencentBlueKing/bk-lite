@@ -1,4 +1,4 @@
-import { dashboardMetrics, display, palette } from '../common/metric-config';
+import { dashboardMetrics, display, lowerIsBetter, metricGuide, palette } from '../common/metric-config';
 import type { SimpleDashboardConfig, SimpleMetricConfig } from '../common/simple-dashboard-core';
 
 export const HEALTH_ENUM = {
@@ -96,8 +96,7 @@ export const HARDWARE_SERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     }),
     card('redfish_power_consumed_watts', {
       icon: 'thunder',
-      compare: true,
-      compareFavorableDirection: 'down',
+      ...lowerIsBetter,
       guide: '系统当前消耗功率。'
     }),
     card('redfish_processor_health_rollup', {
@@ -123,12 +122,7 @@ export const HARDWARE_SERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       subtitle: '按传感器',
       metric: 'redfish_temperature_celsius',
       keepDimensionSeries: true,
-      guide: [
-        {
-          label: '温度',
-          detail: '进风口、CPU 等温度传感器，按传感器分线。'
-        }
-      ],
+      guide: metricGuide('温度', '进风口、CPU 等温度传感器，按传感器分线。'),
       series: [series('redfish_temperature_celsius')]
     },
     chart({
@@ -142,12 +136,7 @@ export const HARDWARE_SERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       subtitle: '按风扇 · RPM',
       metric: 'redfish_fan_speed',
       keepDimensionSeries: true,
-      guide: [
-        {
-          label: '风扇转速',
-          detail: '各风扇转速；健康状态见右侧表。'
-        }
-      ],
+      guide: metricGuide('风扇转速', '各风扇转速；健康状态见右侧表。'),
       series: [{ metric: 'redfish_fan_speed', label: '转速', color: '#13c2c2' }]
     },
     {
@@ -155,7 +144,7 @@ export const HARDWARE_SERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       subtitle: 'BMC / BIOS 版本',
       metric: 'redfish_firmware_info',
       keepDimensionSeries: true,
-      guide: [{ label: '固件', detail: '展示 BMC 与 BIOS 版本。' }],
+      guide: metricGuide('固件', '展示 BMC 与 BIOS 版本。'),
       series: [{ metric: 'redfish_firmware_info', label: '固件', color: '#597ef7' }]
     },
     {
@@ -163,12 +152,7 @@ export const HARDWARE_SERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       subtitle: '按风扇',
       metric: 'redfish_fan_health',
       keepDimensionSeries: true,
-      guide: [
-        {
-          label: '风扇健康',
-          detail: '各风扇健康状态：OK 正常，Warning 警告，Critical 严重。'
-        }
-      ],
+      guide: metricGuide('风扇健康', '各风扇健康状态：OK 正常，Warning 警告，Critical 严重。'),
       series: [{ metric: 'redfish_fan_health', label: '健康', color: '#27c274' }]
     },
     {
@@ -176,12 +160,7 @@ export const HARDWARE_SERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       subtitle: '按电源模块',
       metric: 'redfish_psu_health',
       keepDimensionSeries: true,
-      guide: [
-        {
-          label: '电源健康',
-          detail: '各电源模块健康状态：OK 正常，Warning 警告，Critical 严重。'
-        }
-      ],
+      guide: metricGuide('电源健康', '各电源模块健康状态：OK 正常，Warning 警告，Critical 严重。'),
       series: [{ metric: 'redfish_psu_health', label: '健康', color: '#722ed1' }]
     },
     {
@@ -189,7 +168,7 @@ export const HARDWARE_SERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       subtitle: '按电源模块',
       metric: 'redfish_psu_input_watts',
       keepDimensionSeries: true,
-      guide: [{ label: '输入功率', detail: '热备电源输入功率通常接近 0。' }],
+      guide: metricGuide('输入功率', '热备电源输入功率通常接近 0。'),
       series: [series('redfish_psu_input_watts', '输入功率')]
     },
     {
@@ -197,7 +176,7 @@ export const HARDWARE_SERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       subtitle: '按电源模块',
       metric: 'redfish_psu_input_voltage',
       keepDimensionSeries: true,
-      guide: [{ label: '输入电压', detail: '各电源模块的输入电压。' }],
+      guide: metricGuide('输入电压', '各电源模块的输入电压。'),
       series: [series('redfish_psu_input_voltage', '输入电压')]
     },
     {
@@ -205,12 +184,7 @@ export const HARDWARE_SERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       subtitle: '按子系统',
       metric: 'redfish_storage_health',
       keepDimensionSeries: true,
-      guide: [
-        {
-          label: '存储健康',
-          detail: '存储子系统汇总健康（不含逐盘）：OK 正常，Warning 警告，Critical 严重。'
-        }
-      ],
+      guide: metricGuide('存储健康', '存储子系统汇总健康（不含逐盘）：OK 正常，Warning 警告，Critical 严重。'),
       series: [{ metric: 'redfish_storage_health', label: '健康', color: '#2f6bff' }]
     },
     {
@@ -218,12 +192,7 @@ export const HARDWARE_SERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       subtitle: '按控制器',
       metric: 'redfish_storage_controller_health',
       keepDimensionSeries: true,
-      guide: [
-        {
-          label: '控制器健康',
-          detail: '各存储控制器健康状态：OK 正常，Warning 警告，Critical 严重。'
-        }
-      ],
+      guide: metricGuide('控制器健康', '各存储控制器健康状态：OK 正常，Warning 警告，Critical 严重。'),
       series: [{ metric: 'redfish_storage_controller_health', label: '健康', color: '#597ef7' }]
     },
     {
@@ -231,12 +200,7 @@ export const HARDWARE_SERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       subtitle: '按端口',
       metric: 'redfish_nic_port_link_up',
       keepDimensionSeries: true,
-      guide: [
-        {
-          label: '网口链路',
-          detail: '各网口链路状态：Up 连通，Down 断开。'
-        }
-      ],
+      guide: metricGuide('网口链路', '各网口链路状态：Up 连通，Down 断开。'),
       series: [{ metric: 'redfish_nic_port_link_up', label: '链路', color: '#27c274' }]
     },
     {
@@ -244,12 +208,7 @@ export const HARDWARE_SERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       subtitle: '按端口',
       metric: 'redfish_nic_port_health',
       keepDimensionSeries: true,
-      guide: [
-        {
-          label: '网口健康',
-          detail: '各网口健康状态：OK 正常，Warning 警告，Critical 严重。'
-        }
-      ],
+      guide: metricGuide('网口健康', '各网口健康状态：OK 正常，Warning 警告，Critical 严重。'),
       series: [{ metric: 'redfish_nic_port_health', label: '健康', color: '#13c2c2' }]
     },
     {
@@ -257,7 +216,7 @@ export const HARDWARE_SERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       subtitle: 'Mbps',
       metric: 'redfish_nic_port_speed_mbps',
       keepDimensionSeries: true,
-      guide: [{ label: '速率', detail: '网口当前链路速率。' }],
+      guide: metricGuide('速率', '网口当前链路速率。'),
       series: [{ metric: 'redfish_nic_port_speed_mbps', label: '速率', color: '#2f6bff' }]
     }
   ],

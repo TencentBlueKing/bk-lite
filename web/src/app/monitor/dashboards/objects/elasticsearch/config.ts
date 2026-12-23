@@ -1,4 +1,4 @@
-import { dashboardMetrics, display, formulaMetric, rateMetric, rawMetric } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, higherIsBetter, metricGuide, rateMetric, rawMetric } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 /** Elasticsearch 监控高对比鲜活科技色板 */
@@ -12,7 +12,7 @@ const ES_PALETTE = {
   rose: '#EF4444'       // 未分配分片、Fielddata 熔断、集群健康严重
 } as const;
 
-const { metrics, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, chart } = dashboardMetrics([
   rawMetric('elasticsearch_cluster_health_status_code', '集群健康状态',
     display('counts', ES_PALETTE.emerald, '集群健康状态编码，1 正常、2 警告、3 严重。')
   ),
@@ -68,9 +68,9 @@ export const ELASTICSEARCH_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       formatter: 'enumHealth',
       color: ES_PALETTE.emerald,
       icon: 'node',
-      guide: [{ label: '健康状态', detail: '集群健康编码:1 绿(正常)、2 黄(副本未分配)、3 红(主分片缺失)。非 1 时查未分配分片与节点状态。' }],
+      guide: metricGuide('健康状态', '集群健康编码:1 绿(正常)、2 黄(副本未分配)、3 红(主分片缺失)。非 1 时查未分配分片与节点状态。'),
       footer: [
-        { label: '未分配分片', metric: 'elasticsearch_cluster_health_unassigned_shards', unit: 'counts' },
+        field('elasticsearch_cluster_health_unassigned_shards', '未分配分片'),
         { label: '状态编码', metric: 'elasticsearch_cluster_health_status_code', formatter: 'enumHealth' }
       ]
     },
@@ -79,8 +79,8 @@ export const ELASTICSEARCH_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       unit: false,
       icon: 'database',
       compare: true,
-      guide: [{ label: 'JVM 堆', detail: 'JVM 堆内存使用率，持续高值会增加 GC 压力。' }],
-      footer: [{ label: 'Young GC', metric: 'elasticsearch_jvm_gc_collectors_young_collection_time_in_millis_rate', unit: 'ms' }]
+      guide: metricGuide('JVM 堆', 'JVM 堆内存使用率，持续高值会增加 GC 压力。'),
+      footer: [field('elasticsearch_jvm_gc_collectors_young_collection_time_in_millis_rate', 'Young GC')]
     }),
     card('elasticsearch_process_cpu_percent', {
       title: '进程 CPU',
@@ -88,36 +88,35 @@ export const ELASTICSEARCH_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       icon: 'api',
       compare: true,
       guide: 'Elasticsearch 进程 CPU 使用率，高负载会影响读写性能。',
-      footer: [{ label: '打开文件', metric: 'elasticsearch_process_open_file_descriptors', unit: 'counts' }]
+      footer: [field('elasticsearch_process_open_file_descriptors', '打开文件')]
     }),
     card('elasticsearch_fs_data_0_available_in_bytes', {
       title: '节点可用磁盘',
       unit: false,
       icon: 'database',
-      guide: [{ label: '可用磁盘', detail: '节点数据目录可用磁盘空间，空间不足会触发分片迁移或写入保护。' }],
-      footer: [{ label: '主分片', metric: 'elasticsearch_cluster_health_active_primary_shards', unit: 'counts' }]
+      guide: metricGuide('可用磁盘', '节点数据目录可用磁盘空间，空间不足会触发分片迁移或写入保护。'),
+      footer: [field('elasticsearch_cluster_health_active_primary_shards', '主分片')]
     }),
     card('elasticsearch_cluster_health_unassigned_shards', {
       title: '未分配分片',
       unit: false,
       icon: 'thunder',
       guide: '未能分配到节点的分片数(个);非零会降低冗余 / 可用性。排查节点掉线、磁盘水位或分配规则。',
-      footer: [{ label: '健康状态', metric: 'elasticsearch_cluster_health_status_code', unit: 'counts' }]
+      footer: [field('elasticsearch_cluster_health_status_code', '健康状态')]
     }),
     card('elasticsearch_shard_assignment_ratio', {
       unit: false,
       icon: 'database',
-      compare: true,
-      compareFavorableDirection: 'up',
-      guide: [{ label: '分配率', detail: '活跃主分片占主分片总数的比例，低于 100% 时说明仍有分片未恢复。' }],
-      footer: [{ label: '未分配分片', metric: 'elasticsearch_cluster_health_unassigned_shards', unit: 'counts' }]
+      ...higherIsBetter,
+      guide: metricGuide('分配率', '活跃主分片占主分片总数的比例，低于 100% 时说明仍有分片未恢复。'),
+      footer: [field('elasticsearch_cluster_health_unassigned_shards', '未分配分片')]
     }),
     card('elasticsearch_http_current_open', {
       title: 'HTTP 当前连接',
       unit: false,
       icon: 'node',
-      guide: [{ label: 'HTTP 连接', detail: 'HTTP 服务当前打开连接数。' }],
-      footer: [{ label: '新建速率', metric: 'elasticsearch_http_total_opened_rate', unit: 'cps' }]
+      guide: metricGuide('HTTP 连接', 'HTTP 服务当前打开连接数。'),
+      footer: [field('elasticsearch_http_total_opened_rate', '新建速率')]
     })
   ],
   charts: [
@@ -136,7 +135,7 @@ export const ELASTICSEARCH_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: 'GC 耗时速率趋势',
       subtitle: 'Young GC',
-      guide: [{ label: 'GC 耗时', detail: '新生代 GC 每秒累计耗时。' }],
+      guide: metricGuide('GC 耗时', '新生代 GC 每秒累计耗时。'),
       series: [
         series('elasticsearch_jvm_gc_collectors_young_collection_time_in_millis_rate', 'Young GC 耗时')
       ]
@@ -153,7 +152,7 @@ export const ELASTICSEARCH_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: 'HTTP 新建连接',
       subtitle: '新建连接速率',
-      guide: [{ label: '新建连接', detail: 'HTTP 服务新建连接速率。' }],
+      guide: metricGuide('新建连接', 'HTTP 服务新建连接速率。'),
       series: [
         series('elasticsearch_http_total_opened_rate', '新建速率')
       ]

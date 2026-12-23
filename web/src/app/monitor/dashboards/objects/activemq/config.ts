@@ -1,4 +1,4 @@
-import { dashboardMetrics, display, formulaMetric, palette, rawMetric } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, lowerIsBetter, metricGuide, palette, rawMetric } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 const { metrics, series, card, chart } = dashboardMetrics([
@@ -33,21 +33,19 @@ export const ACTIVEMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       title: '当前积压',
       unit: false,
       icon: 'database',
-      compare: true,
-      compareFavorableDirection: 'down',
+      ...lowerIsBetter,
       guide: 'Topic 当前存储消息数量，持续升高时说明消费落后于生产。'
     }),
     card('activemq_topics_net_enqueue_rate', {
       icon: 'thunder',
-      compare: true,
-      compareFavorableDirection: 'down',
+      ...lowerIsBetter,
       guide: '入队速率 − 出队速率；持续 >0 积压扩大，<0 积压在缩小。'
     }),
     card('activemq_topics_consumer_count', {
       title: '消费者数',
       unit: false,
       icon: 'node',
-      guide: [{ label: '消费者', detail: '当前 Topic 消费者数量。消费者 = 0 即积压无人处理，需立即关注。' }]
+      guide: metricGuide('消费者', '当前 Topic 消费者数量。消费者 = 0 即积压无人处理，需立即关注。')
     }),
     card('activemq_topics_enqueue_rate', {
       title: '入队速率',
@@ -65,7 +63,7 @@ export const ACTIVEMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '消息吞吐趋势',
       subtitle: '入队、出队速率对比',
-      guide: [{ label: '消息吞吐', detail: '对比 Topic 入队和出队速率，判断生产与消费是否平衡。剪刀差持续扩大说明消费滞后。' }],
+      guide: metricGuide('消息吞吐', '对比 Topic 入队和出队速率，判断生产与消费是否平衡。剪刀差持续扩大说明消费滞后。'),
       series: [
         series('activemq_topics_enqueue_rate', '入队速率'),
         series('activemq_topics_dequeue_rate', '出队速率')

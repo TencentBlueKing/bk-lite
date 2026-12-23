@@ -1,4 +1,4 @@
-import { dashboardMetrics, display, formulaMetric, instanceMax, palette } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, instanceMax, lowerIsBetter, metricGuide, palette } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 const { metrics, series, card, chart } = dashboardMetrics([
@@ -50,7 +50,7 @@ export const KAFKA_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     card('kafka_up_gauge', {
       icon: 'health',
       enumMap: { 0: { label: '异常', color: '#ff4d4f' }, 1: { label: '正常', color: '#52c41a' } },
-      guide: [{ label: '探针连接', detail: '0 表示 Exporter 本轮无法连接 Kafka；无数据则需同时检查探针进程和 Telegraf 采集链路。' }]
+      guide: metricGuide('探针连接', '0 表示 Exporter 本轮无法连接 Kafka；无数据则需同时检查探针进程和 Telegraf 采集链路。')
     }),
     card('kafka_brokers_gauge', {
       icon: 'node',
@@ -58,46 +58,43 @@ export const KAFKA_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     }),
     card('kafka_under_replicated_partitions', {
       icon: 'health',
-      compare: true,
-      compareFavorableDirection: 'down',
-      guide: [{ label: '副本同步', detail: '正常状态为 0；非零表示至少一个分区未达到 ISR 副本要求。' }]
+      ...lowerIsBetter,
+      guide: metricGuide('副本同步', '正常状态为 0；非零表示至少一个分区未达到 ISR 副本要求。')
     }),
     card('kafka_max_consumergroup_lag', {
       icon: 'backlog',
-      compare: true,
-      compareFavorableDirection: 'down',
-      guide: [{ label: '消费者 Lag', detail: '取当前最严重的消费者组分区滞后；持续升高说明消费速度落后于生产。' }]
+      ...lowerIsBetter,
+      guide: metricGuide('消费者 Lag', '取当前最严重的消费者组分区滞后；持续升高说明消费速度落后于生产。')
     }),
     card('kafka_topic_partition_count', {
       icon: 'database',
-      guide: [{ label: '分区规模', detail: '分区总数反映当前被监控集群的 Topic 和并行度规模。' }]
+      guide: metricGuide('分区规模', '分区总数反映当前被监控集群的 Topic 和并行度规模。')
     }),
     card('kafka_topic_count', {
       icon: 'database',
-      guide: [{ label: 'Topic 规模', detail: '仅展示当前采集范围内的 Topic 总数。' }]
+      guide: metricGuide('Topic 规模', '仅展示当前采集范围内的 Topic 总数。')
     }),
     card('kafka_consumergroup_lag_anomalies', {
       icon: 'backlog',
-      compare: true,
-      compareFavorableDirection: 'down',
-      guide: [{ label: '异常 Lag', detail: '表示已提交 Offset 大于同轮 LEO；保留原始负 Lag 供排查。' }]
+      ...lowerIsBetter,
+      guide: metricGuide('异常 Lag', '表示已提交 Offset 大于同轮 LEO；保留原始负 Lag 供排查。')
     }),
     card('kafka_consumergroup_uncommitted_offsets', {
       icon: 'backlog',
-      guide: [{ label: '未提交 Offset', detail: 'Lag 为 -1 且未标记为异常，表示该消费者组分区没有提交 Offset。无此类分区时显示 0。' }]
+      guide: metricGuide('未提交 Offset', 'Lag 为 -1 且未标记为异常，表示该消费者组分区没有提交 Offset。无此类分区时显示 0。')
     }),
   ],
   charts: [
     chart({
       title: '消费者 Lag 趋势',
       subtitle: '最大消费者组分区 Lag',
-      guide: [{ label: 'Lag 趋势', detail: '折线展示最大 Lag 的时间变化；悬浮任一点可查看精确数值和时间。' }],
+      guide: metricGuide('Lag 趋势', '折线展示最大 Lag 的时间变化；悬浮任一点可查看精确数值和时间。'),
       series: [series('kafka_max_consumergroup_lag', '最大 Lag')],
     }),
     chart({
       title: '分区副本健康趋势',
       subtitle: '不同步副本分区数',
-      guide: [{ label: '副本健康', detail: '折线应稳定在 0；非零点表示需要检查 Broker、网络或磁盘同步。' }],
+      guide: metricGuide('副本健康', '折线应稳定在 0；非零点表示需要检查 Broker、网络或磁盘同步。'),
       series: [series('kafka_under_replicated_partitions', '不同步分区')],
     }),
   ],

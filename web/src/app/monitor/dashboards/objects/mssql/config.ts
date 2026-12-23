@@ -1,4 +1,4 @@
-import { dashboardMetrics, display, formulaMetric, rateMetric, rawMetric } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, higherIsBetter, metricGuide, rateMetric, rawMetric } from '../common/metric-config';
 import type { SimpleDashboardConfig, SimpleMetricConfig } from '../common/simple-dashboard-core';
 
 const sqlCounterMetric = (
@@ -25,7 +25,7 @@ const MSSQL_PALETTE = {
   neutral: '#94A3B8'    // 系统空闲 CPU、总空间、目标内存
 } as const;
 
-const { metrics, card, chart } = dashboardMetrics([
+const { metrics, field, card, chart } = dashboardMetrics([
   rawMetric('sqlserver_server_properties_uptime', '运行时长',
     display('s', MSSQL_PALETTE.indigo, 'SQL Server 实例自上次启动以来的持续运行时间。')
   ),
@@ -163,21 +163,20 @@ export const MSSQL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       icon: 'clock',
       isUptimeCard: true,
       hideTrend: true,
-      guide: [{ label: '运行时长', detail: '实例自上次启动以来的持续运行时间。' }],
+      guide: metricGuide('运行时长', '实例自上次启动以来的持续运行时间。'),
       footer: [{ label: '启动', metric: 'sqlserver_server_properties_uptime', formatter: 'startedAt' }]
     },
     card('sqlserver_performance_value_rate', {
       unit: false,
       icon: 'thunder',
-      guide: [{ label: '批量请求', detail: '每秒处理的 SQL 批量请求数(次/秒),无固定阈值,按业务基线看突增突降。' }],
-      footer: [{ label: '当前连接', metric: 'sqlserver_user_connections_rate', unit: 'counts' }]
+      guide: metricGuide('批量请求', '每秒处理的 SQL 批量请求数(次/秒),无固定阈值,按业务基线看突增突降。'),
+      footer: [field('sqlserver_user_connections_rate', '当前连接')]
     }),
     card('sqlserver_buffer_cache_hit_ratio', {
       title: '缓存命中率',
       unit: false,
       icon: 'database',
-      compare: true,
-      compareFavorableDirection: 'up',
+      ...higherIsBetter,
       guide: '缓冲池满足数据页读取的比例，低值说明内存或缓存压力偏高。'
     }),
     card('sqlserver_database_io_read_latency_ms', {
@@ -191,9 +190,7 @@ export const MSSQL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       unit: false,
       icon: 'database',
       guide: '数据库所在卷剩余空间，空间不足会影响写入和维护任务。',
-      footer: [
-        { label: '总空间', metric: 'sqlserver_volume_space_total_space_bytes', unit: 'bytes' }
-      ]
+      footer: [field('sqlserver_volume_space_total_space_bytes', '总空间')]
     })
   ],
   charts: [
@@ -303,7 +300,7 @@ export const MSSQL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       centerMetric: 'sqlserver_volume_space_used_ratio',
       centerCaption: '使用率',
       centerUnit: 'percent',
-      guide: [{ label: '存储空间', detail: '数据库所在卷已用空间与可用空间占比。' }],
+      guide: metricGuide('存储空间', '数据库所在卷已用空间与可用空间占比。'),
       segments: [
         { label: '已用空间', metric: 'sqlserver_volume_space_used_ratio', color: MSSQL_PALETTE.blue, unit: 'percent' },
         { label: '可用空间', metric: 'sqlserver_volume_space_used_ratio', color: MSSQL_PALETTE.neutral, unit: 'percent', transform: 'percentRemaining' }
@@ -315,7 +312,7 @@ export const MSSQL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       title: '调度器压力',
       subtitle: '工作线程与等待',
       showTrend: true,
-      guide: [{ label: '调度器压力', detail: '活跃工作线程、可运行任务的当前个数，以及等待任务每秒发生的次数。' }],
+      guide: metricGuide('调度器压力', '活跃工作线程、可运行任务的当前个数，以及等待任务每秒发生的次数。'),
       items: [
         { label: '活跃工作线程', metric: 'sqlserver_schedulers_active_workers_count', color: MSSQL_PALETTE.blue, unit: 'counts' },
         { label: '可运行任务', metric: 'sqlserver_schedulers_runnable_tasks_count', color: MSSQL_PALETTE.amber, unit: 'counts' },

@@ -1,4 +1,4 @@
-import { dashboardMetrics, display, formulaMetric, palette } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, higherIsBetter, metricGuide, palette } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 const minioFallback = (aggregation: 'max' | 'min' | 'sum', v3: string, v2: string) =>
@@ -17,7 +17,7 @@ const ERASURE_STATUS_ENUM = {
   0: { label: '降级', color: '#ff4d4f' }
 };
 
-const { metrics, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, chart } = dashboardMetrics([
   formulaMetric('minio_cluster_health', '集群健康状态',
     display('none', palette.green, '集群整体健康：1 健康、0 不健康。'),
     minioFallback('max', 'minio_cluster_erasure_set_overall_health_gauge', 'minio_cluster_health_status_gauge')
@@ -126,41 +126,24 @@ export const MINIO_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     }),
     card('minio_usable_free', {
       icon: 'database',
-      compare: true,
-      compareFavorableDirection: 'up',
-      guide: [
-        {
-          label: '空闲容量',
-          detail: '纠删编码后的可用逻辑空闲容量。持续下降需扩容或清理对象。'
-        }
-      ],
-      footer: [{ label: '使用率', metric: 'minio_usable_used_pct', unit: 'percent' }]
+      ...higherIsBetter,
+      guide: metricGuide('空闲容量', '纠删编码后的可用逻辑空闲容量。持续下降需扩容或清理对象。'),
+      footer: [field('minio_usable_used_pct', '使用率')]
     }),
     card('minio_drives_online', {
       title: '在线驱动器',
       icon: 'node',
-      compare: true,
-      compareFavorableDirection: 'up',
-      guide: [
-        {
-          label: '在线盘',
-          detail: '在线驱动器数。下跌会削弱纠删冗余与吞吐。'
-        }
-      ],
-      footer: [{ label: '在线节点', metric: 'minio_nodes_online', unit: 'counts' }]
+      ...higherIsBetter,
+      guide: metricGuide('在线盘', '在线驱动器数。下跌会削弱纠删冗余与吞吐。'),
+      footer: [field('minio_nodes_online', '在线节点')]
     }),
     card('minio_s3_rx_rate', {
       icon: 'publish',
       compare: true,
-      guide: [
-        {
-          label: 'S3 入向',
-          detail: 'S3 接收流量速率，反映上传负载。'
-        }
-      ],
+      guide: metricGuide('S3 入向', 'S3 接收流量速率，反映上传负载。'),
       footer: [
-        { label: '发送', metric: 'minio_s3_tx_rate', unit: 'byteps' },
-        { label: '等待', metric: 'minio_s3_waiting', unit: 'counts' }
+        field('minio_s3_tx_rate', '发送'),
+        field('minio_s3_waiting', '等待')
       ]
     })
   ],
@@ -168,24 +151,19 @@ export const MINIO_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '空闲容量',
       subtitle: '可用逻辑空闲空间',
-      guide: [{ label: '空闲', detail: '纠删编码后的可用逻辑空闲容量。' }],
+      guide: metricGuide('空闲', '纠删编码后的可用逻辑空闲容量。'),
       series: [series('minio_usable_free', '空闲容量')]
     }),
     chart({
       title: '容量使用率',
       subtitle: '已用占可用总容量比例',
-      guide: [{ label: '使用率', detail: '已用占可用总容量比例，接近 100% 需扩容。' }],
+      guide: metricGuide('使用率', '已用占可用总容量比例，接近 100% 需扩容。'),
       series: [series('minio_usable_used_pct', '使用率')]
     }),
     chart({
       title: '冗余与成员',
       subtitle: '在线盘 / 节点 / 纠删组在线盘',
-      guide: [
-        {
-          label: '冗余',
-          detail: '用在线盘、节点与纠删组在线盘观察集群冗余和成员健康。'
-        }
-      ],
+      guide: metricGuide('冗余', '用在线盘、节点与纠删组在线盘观察集群冗余和成员健康。'),
       series: [
         series('minio_drives_online', '在线驱动器'),
         series('minio_nodes_online', '在线节点'),
@@ -195,9 +173,7 @@ export const MINIO_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: 'S3 流量',
       subtitle: '接收 / 发送',
-      guide: [
-        { label: '流量', detail: 'S3 收发字节速率。' }
-      ],
+      guide: metricGuide('流量', 'S3 收发字节速率。'),
       series: [
         series('minio_s3_rx_rate', '接收'),
         series('minio_s3_tx_rate', '发送')
@@ -206,7 +182,7 @@ export const MINIO_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: 'S3 请求队列',
       subtitle: '进行中 / 等待',
-      guide: [{ label: '请求', detail: '进行中与等待中的 S3 请求数。' }],
+      guide: metricGuide('请求', '进行中与等待中的 S3 请求数。'),
       series: [
         series('minio_s3_incoming', '进行中'),
         series('minio_s3_waiting', '等待')
@@ -223,7 +199,7 @@ export const MINIO_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '服务端错误',
       subtitle: 'S3/API 5xx 错误速率',
-      guide: [{ label: '5xx 错误', detail: '服务端内部错误速率，持续大于零需检查 MinIO 日志与节点健康。' }],
+      guide: metricGuide('5xx 错误', '服务端内部错误速率，持续大于零需检查 MinIO 日志与节点健康。'),
       series: [series('minio_5xx_error_rate', '5xx 错误')]
     })
   ],

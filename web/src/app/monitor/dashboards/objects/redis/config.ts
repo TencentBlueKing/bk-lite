@@ -1,4 +1,4 @@
-import { dashboardMetrics, display, formulaMetric, rateMetric, rawMetric } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, higherIsBetter, metricGuide, rateMetric, rawMetric } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 /** Redis 监控高对比鲜活科技色板 */
@@ -14,7 +14,7 @@ export const REDIS_PALETTE = {
   neutralSoft: '#E2E8F0'
 } as const;
 
-const { metrics, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, chart } = dashboardMetrics([
   rawMetric('redis_uptime', '运行时长', display('s', REDIS_PALETTE.indigo, 'Redis 实例持续运行时间，反映服务稳定性。')),
   rawMetric('redis_used_memory', '内存使用量', display('bytes', REDIS_PALETTE.blue, 'Redis 实例当前占用的总内存，包括数据存储和内部数据结构。')),
   rawMetric('redis_maxmemory', '内存上限配置', display('bytes', REDIS_PALETTE.neutral, 'Redis 实例配置的最大可用内存限制。')),
@@ -83,7 +83,7 @@ export const REDIS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       isUptimeCard: true,
       color: REDIS_PALETTE.indigo,
       icon: 'clock',
-      guide: [{ label: '运行时长', detail: 'Redis 实例持续运行时间,反映服务稳定性;期间发生重启会重新计时。' }],
+      guide: metricGuide('运行时长', 'Redis 实例持续运行时间,反映服务稳定性;期间发生重启会重新计时。'),
       footer: [{ label: '启动', metric: 'redis_uptime', formatter: 'startedAt' }]
     },
     card('redis_memory_utilization', {
@@ -91,32 +91,27 @@ export const REDIS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       icon: 'memory',
       compare: true,
       guide: '已用内存占配置上限的比例,接近 100% 时可能触发键驱逐。未配置内存上限时无数据。',
-      footer: [
-        { label: '已用内存', metric: 'redis_used_memory', unit: 'bytes' }
-      ]
+      footer: [field('redis_used_memory', '已用内存')]
     }),
     card('redis_keyspace_hitrate', {
       unit: false,
       icon: 'database',
-      compare: true,
-      compareFavorableDirection: 'up',
+      ...higherIsBetter,
       guide: '键空间命中占总查询的比例,偏低说明热点数据未驻留缓存。',
-      footer: [{ label: '未命中频率', metric: 'redis_keyspace_misses_rate', unit: 'cps' }]
+      footer: [field('redis_keyspace_misses_rate', '未命中频率')]
     }),
     card('redis_evicted_keys_rate', {
       unit: false,
       icon: 'thunder',
       compare: true,
-      guide: [{ label: '键驱逐', detail: '因内存达到上限被主动淘汰的键频率,非零说明内存压力大。' }],
-      footer: [{ label: '键过期频率', metric: 'redis_expired_keys_rate', unit: 'cps' }]
+      guide: metricGuide('键驱逐', '因内存达到上限被主动淘汰的键频率,非零说明内存压力大。'),
+      footer: [field('redis_expired_keys_rate')]
     }),
     card('redis_clients', {
       unit: false,
       icon: 'node',
-      guide: [{ label: '客户端连接', detail: '当前活跃的客户端连接数量。阻塞非零常见于 BLPOP/BRPOP 等待；连接拒绝非零说明触及 maxclients。' }],
-      footer: [
-        { label: '连接拒绝', metric: 'redis_rejected_connections_rate', unit: 'cps' }
-      ]
+      guide: metricGuide('客户端连接', '当前活跃的客户端连接数量。阻塞非零常见于 BLPOP/BRPOP 等待；连接拒绝非零说明触及 maxclients。'),
+      footer: [field('redis_rejected_connections_rate', '连接拒绝')]
     })
   ],
   charts: [

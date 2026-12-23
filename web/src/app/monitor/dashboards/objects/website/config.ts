@@ -1,5 +1,5 @@
 import { probeResultRates } from '../common/probe-metrics';
-import { dashboardMetrics, display, formulaMetric } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, higherIsBetter, metricGuide } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 // http_node_success_rate 不是 telegraf 上报的原始指标,而是 metrics.json 里按表达式实时计算的
@@ -35,7 +35,7 @@ const WEBSITE_PALETTE = {
 
 const resultRate = probeResultRates('http_response_result_code');
 
-const { metrics, series, chart } = dashboardMetrics([
+const { metrics, field, series, chart } = dashboardMetrics([
   formulaMetric('website_success_rate_avg', '探测成功率',
     display('percent', WEBSITE_PALETTE.emerald, '网站探测节点平均成功率（Telegraf result_type=success，不等于 HTTP 2xx）。'),
     SUCCESS_RATE_EXPR
@@ -103,36 +103,30 @@ export const WEBSITE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       metric: 'website_success_rate_avg',
       color: WEBSITE_PALETTE.emerald,
       icon: 'api',
-      compare: true,
-      compareFavorableDirection: 'up',
-      footer: [{ label: '失败占比', metric: 'website_failure_rate_avg', unit: 'percent' }]
+      ...higherIsBetter,
+      footer: [field('website_failure_rate_avg')]
     },
     {
       title: '平均响应时间',
-      guide: [{ label: '平均响应时间', detail: '优先观察平均响应是否持续升高，再对比峰值判断是整体变慢还是尖刺。' }],
+      guide: metricGuide('平均响应时间', '优先观察平均响应是否持续升高，再对比峰值判断是整体变慢还是尖刺。'),
       metric: 'website_response_time_avg',
       color: WEBSITE_PALETTE.blue,
       icon: 'clock',
       compare: true,
-      footer: [{ label: '峰值响应', metric: 'website_response_time_max', unit: 's' }]
+      footer: [field('website_response_time_max', '峰值响应')]
     }
   ],
   charts: [
     chart({
       title: '探测成功率趋势',
       subtitle: '可用性变化',
-      guide: [
-        {
-          label: '成功率趋势',
-          detail: '下跌时先看探测结果分布与响应时间；连接失败/超时/DNS 不会产生 HTTP 状态码。'
-        }
-      ],
+      guide: metricGuide('成功率趋势', '下跌时先看探测结果分布与响应时间；连接失败/超时/DNS 不会产生 HTTP 状态码。'),
       series: [series('website_success_rate_avg')]
     }),
     {
       title: '响应时间趋势',
       subtitle: '平均与峰值',
-      guide: [{ label: '响应时间趋势', detail: '对比平均值与峰值，优先识别整体变慢还是局部尖刺。' }],
+      guide: metricGuide('响应时间趋势', '对比平均值与峰值，优先识别整体变慢还是局部尖刺。'),
       metric: 'website_response_time_avg',
       series: [
         series('website_response_time_avg', '平均响应'),
@@ -144,12 +138,7 @@ export const WEBSITE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     {
       title: '探测结果分布',
       subtitle: '按 result_code 失败归因',
-      guide: [
-        {
-          label: '探测结果分布',
-          detail: 'Telegraf http_response result_code 占比：成功、内容不匹配、读体失败、连接失败、超时、DNS错误、状态码不匹配。'
-        }
-      ],
+      guide: metricGuide('探测结果分布', 'Telegraf http_response result_code 占比：成功、内容不匹配、读体失败、连接失败、超时、DNS错误、状态码不匹配。'),
       centerMetric: 'website_result_success_rate',
       centerCaption: '成功占比',
       centerUnit: 'percent',
@@ -168,12 +157,7 @@ export const WEBSITE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     {
       title: '状态码分布',
       subtitle: '所选时间范围内的探测次数',
-      guide: [
-        {
-          label: '状态码结构',
-          detail: '按所选时间范围统计拿到 HTTP 状态码的探测次数。优先看 4xx 与 5xx；全空表示这段时间没有 HTTP 状态码，失败可能发生在建连、TLS 或超时阶段。'
-        }
-      ],
+      guide: metricGuide('状态码结构', '按所选时间范围统计拿到 HTTP 状态码的探测次数。优先看 4xx 与 5xx；全空表示这段时间没有 HTTP 状态码，失败可能发生在建连、TLS 或超时阶段。'),
       centerMetric: 'website_status_code_2xx_count',
       centerCaption: '2xx 次数',
       centerUnit: 'counts',

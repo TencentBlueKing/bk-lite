@@ -1,7 +1,7 @@
-import { dashboardMetrics, display, formulaMetric, palette, rateMetric, rawMetric } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, lowerIsBetter, metricGuide, palette, rateMetric, rawMetric } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
-const { metrics, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, chart } = dashboardMetrics([
   // ── KPI (phase 1) ──
   rawMetric('zookeeper_version', '版本信息', display('none', palette.violet, 'Zookeeper 版本信息。')),
   rawMetric('zookeeper_num_alive_connections', '存活连接数', display('counts', palette.blue, 'Zookeeper 当前存活连接数量。')),
@@ -42,47 +42,43 @@ export const ZOOKEEPER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   instanceType: 'zookeeper',
   collectionStatusQuery: "count({instance_type='zookeeper', collect_type='middleware', __$labels__}) by (instance_id)",
   metaItems: ['Telegraf', 'middleware'],
-  metaMetrics: [{ label: '版本', metric: 'zookeeper_version', unit: 'none' }],
+  metaMetrics: [field('zookeeper_version', '版本')],
   metrics,
   summaryCards: [
     card('zookeeper_num_alive_connections', {
       unit: false,
       icon: 'node',
-      guide: [{ label: '存活连接', detail: '当前与 Zookeeper 保持连接的客户端数量。' }],
-      footer: [{ label: '未完成请求', metric: 'zookeeper_outstanding_requests', unit: 'counts' }]
+      guide: metricGuide('存活连接', '当前与 Zookeeper 保持连接的客户端数量。'),
+      footer: [field('zookeeper_outstanding_requests')]
     }),
     card('zookeeper_outstanding_requests', {
       unit: false,
       icon: 'api',
-      compare: true,
-      compareFavorableDirection: 'down',
+      ...lowerIsBetter,
       guide: '已接收但未处理完的请求数(计数),常态接近 0;持续抬升说明处理跟不上,排查磁盘 / 选主延迟。',
-      footer: [{ label: '平均延迟', metric: 'zookeeper_avg_latency', unit: 'ms' }]
+      footer: [field('zookeeper_avg_latency')]
     }),
     card('zookeeper_avg_latency', {
       unit: false,
       icon: 'clock',
-      compare: true,
-      compareFavorableDirection: 'down',
+      ...lowerIsBetter,
       guide: '上次重置以来请求处理的平均耗时(毫秒);明显高于历史基线即响应变慢。',
-      footer: [{ label: '最大延迟', metric: 'zookeeper_max_latency', unit: 'ms' }]
+      footer: [field('zookeeper_max_latency')]
     }),
     card('zookeeper_fsync_threshold_exceed_count', {
       title: 'Fsync 风险',
       icon: 'database',
-      compare: true,
-      compareFavorableDirection: 'down',
+      ...lowerIsBetter,
       guide: 'fsync 超过阈值的累计次数，常为 0；非零表示磁盘同步存在延迟问题，需排查磁盘性能。',
-      footer: [{ label: '超阈速率', metric: 'zookeeper_fsync_threshold_exceed_rate', unit: 'cps' }]
+      footer: [field('zookeeper_fsync_threshold_exceed_rate', '超阈速率')]
     }),
     card('zookeeper_fd_used_pct', {
       icon: 'database',
-      compare: true,
-      compareFavorableDirection: 'down',
+      ...lowerIsBetter,
       guide: '已打开文件描述符占系统上限的比例。接近 100% 时进程可能无法建立新连接或写入文件。',
       footer: [
-        { label: '已用 FD', metric: 'zookeeper_open_file_descriptor_count', unit: 'counts' },
-        { label: '最大 FD', metric: 'zookeeper_max_file_descriptor_count', unit: 'counts' }
+        field('zookeeper_open_file_descriptor_count', '已用 FD'),
+        field('zookeeper_max_file_descriptor_count', '最大 FD')
       ]
     })
   ],
@@ -90,7 +86,7 @@ export const ZOOKEEPER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '包收发速率趋势',
       subtitle: '接收、发送包',
-      guide: [{ label: '包速率', detail: '对比 Zookeeper 网络包接收和发送速率，观察交互吞吐。' }],
+      guide: metricGuide('包速率', '对比 Zookeeper 网络包接收和发送速率，观察交互吞吐。'),
       series: [
         series('zookeeper_packets_received_rate', '接收包'),
         series('zookeeper_packets_sent_rate', '发送包')
@@ -100,7 +96,7 @@ export const ZOOKEEPER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       title: '请求延迟趋势',
       subtitle: '最小（参考）、平均、最大',
       metric: 'zookeeper_avg_latency',
-      guide: [{ label: '请求延迟', detail: '对比平均和最大延迟，判断 Zookeeper 响应稳定性。最小延迟为虚线参考基准。' }],
+      guide: metricGuide('请求延迟', '对比平均和最大延迟，判断 Zookeeper 响应稳定性。最小延迟为虚线参考基准。'),
       series: [
         { metric: 'zookeeper_min_latency', label: '最小延迟', color: '#13c2c2', unit: 'ms', style: 'limit' },
         series('zookeeper_avg_latency'),
@@ -126,7 +122,7 @@ export const ZOOKEEPER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '数据对象趋势',
       subtitle: 'Watch、临时节点',
-      guide: [{ label: '数据对象', detail: '对比 watch 和临时节点数量变化，识别客户端注册压力或会话泄露。' }],
+      guide: metricGuide('数据对象', '对比 watch 和临时节点数量变化，识别客户端注册压力或会话泄露。'),
       series: [
         series('zookeeper_watch_count', 'Watch'),
         series('zookeeper_ephemerals_count', '临时节点')
@@ -140,7 +136,7 @@ export const ZOOKEEPER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       centerMetric: 'zookeeper_open_file_descriptor_count',
       centerCaption: '打开 FD',
       centerUnit: 'counts',
-      guide: [{ label: '文件描述符', detail: '按已打开和可用文件描述符拆分当前资源状态。' }],
+      guide: metricGuide('文件描述符', '按已打开和可用文件描述符拆分当前资源状态。'),
       segments: [
         { label: '打开 FD', metric: 'zookeeper_open_file_descriptor_count', color: '#ff8a1f', unit: 'counts' },
         { label: '可用 FD', metric: 'zookeeper_file_descriptor_free', color: '#27c274', unit: 'counts' }
@@ -152,7 +148,7 @@ export const ZOOKEEPER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       title: 'Fsync 超阈快照',
       subtitle: '超阈次数、速率',
       showTrend: true,
-      guide: [{ label: 'Fsync 超阈', detail: 'fsync 超过阈值的累计次数与当前速率。通常为 0；非零时表示磁盘同步存在延迟问题。' }],
+      guide: metricGuide('Fsync 超阈', 'fsync 超过阈值的累计次数与当前速率。通常为 0；非零时表示磁盘同步存在延迟问题。'),
       items: [
         { label: '超阈次数', metric: 'zookeeper_fsync_threshold_exceed_count', color: '#ff4d4f', unit: 'counts' },
         { label: '超阈速率', metric: 'zookeeper_fsync_threshold_exceed_rate', color: '#8a5cff', unit: 'cps' }
@@ -164,8 +160,8 @@ export const ZOOKEEPER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       title: 'Zookeeper 详情',
       subtitle: '数据与容量',
       rows: [
-        { label: '数据大小', metric: 'zookeeper_approximate_data_size', unit: 'bytes' },
-        { label: 'ZNode 数', metric: 'zookeeper_znode_count', unit: 'counts' }
+        field('zookeeper_approximate_data_size'),
+        field('zookeeper_znode_count')
       ]
     }
   ]

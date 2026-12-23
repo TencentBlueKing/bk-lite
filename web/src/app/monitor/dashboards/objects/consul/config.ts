@@ -1,4 +1,14 @@
-import { dashboardMetrics, display, formulaMetric, instanceMax, instanceSum, palette } from '../common/metric-config';
+import {
+  dashboardMetrics,
+  display,
+  formulaMetric,
+  higherIsBetter,
+  instanceMax,
+  instanceSum,
+  lowerIsBetter,
+  metricGuide,
+  palette
+} from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 const CONSUL_STATUS_ENUM = {
@@ -47,32 +57,29 @@ export const CONSUL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       unit: false,
       icon: 'api',
       enumMap: CONSUL_STATUS_ENUM,
-      guide: [{ label: '整体状态', detail: '所有健康检查的最坏状态：通过 / 警告 / 危险。有任一检查进入警告或危险，整体即降级；细节看右侧警告/危险检查数。' }]
+      guide: metricGuide('整体状态', '所有健康检查的最坏状态：通过 / 警告 / 危险。有任一检查进入警告或危险，整体即降级；细节看右侧警告/危险检查数。')
     }),
     card('consul_checks_pass_ratio', {
       icon: 'node',
-      compare: true,
-      compareFavorableDirection: 'up',
+      ...higherIsBetter,
       guide: '通过检查数占检查总数的比例，越接近 100% 越健康；下跌时结合警告/危险检查定位异常服务。'
     }),
     card('consul_checks_warning', {
       icon: 'api',
-      compare: true,
-      compareFavorableDirection: 'down',
+      ...lowerIsBetter,
       guide: '当前处于「警告」状态的健康检查数量，持续抬升预示检查正在劣化。'
     }),
     card('consul_checks_critical', {
       icon: 'api',
-      compare: true,
-      compareFavorableDirection: 'down',
-      guide: [{ label: '危险检查', detail: '处于危险状态的检查数量，非零代表有服务不可用，需立即排查。' }]
+      ...lowerIsBetter,
+      guide: metricGuide('危险检查', '处于危险状态的检查数量，非零代表有服务不可用，需立即排查。')
     })
   ],
   charts: [
     chart({
       title: '健康检查趋势',
       subtitle: '通过 / 警告 / 危险 计数',
-      guide: [{ label: '健康趋势', detail: '通过/警告/危险检查数随时间变化，回答「检查何时开始劣化」。危险或警告曲线抬升即需关注。' }],
+      guide: metricGuide('健康趋势', '通过/警告/危险检查数随时间变化，回答「检查何时开始劣化」。危险或警告曲线抬升即需关注。'),
       series: [
         series('consul_checks_passing', '通过'),
         series('consul_checks_warning', '警告'),
@@ -89,7 +96,7 @@ export const CONSUL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       centerMetric: 'consul_checks_total',
       centerCaption: '检查总数',
       centerUnit: 'counts',
-      guide: [{ label: '状态分布', detail: '按通过/警告/危险拆分全部健康检查，中心为检查总数。绿环占满即全部健康。' }],
+      guide: metricGuide('状态分布', '按通过/警告/危险拆分全部健康检查，中心为检查总数。绿环占满即全部健康。'),
       segments: [
         { label: '通过', metric: 'consul_checks_passing', color: '#27c274', unit: 'counts' },
         { label: '警告', metric: 'consul_checks_warning', color: '#ff8a1f', unit: 'counts' },

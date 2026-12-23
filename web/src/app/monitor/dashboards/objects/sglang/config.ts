@@ -1,4 +1,4 @@
-import { dashboardMetrics, display, formulaMetric, palette } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, higherIsBetter, lowerIsBetter, metricGuide, palette } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 import { percentileMetric } from '../common/percentile-metric';
 
@@ -17,7 +17,7 @@ const endToEnd = percentileMetric({
   unit: 's',
 });
 
-const { metrics, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, chart } = dashboardMetrics([
   formulaMetric('sglang_running_reqs', '运行中请求数',
     display('counts', palette.blue, '当前正在处理的请求数量。'),
     "sum(sglang:num_running_reqs_gauge{__$labels__})"
@@ -74,55 +74,35 @@ export const SGLANG_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   summaryCards: [
     card('sglang_running_reqs', {
       icon: 'api',
-      compare: true,
-      compareFavorableDirection: 'down',
-      guide: [
-        {
-          label: '运行中请求',
-          detail: '正在处理的请求数，与排队同步抬升时需关注服务容量。'
-        }
-      ],
-      footer: [{ label: '排队请求', metric: 'sglang_queue_reqs', unit: 'counts' }]
+      ...lowerIsBetter,
+      guide: metricGuide('运行中请求', '正在处理的请求数，与排队同步抬升时需关注服务容量。'),
+      footer: [field('sglang_queue_reqs', '排队请求')]
     }),
     card('sglang_queue_reqs', {
       icon: 'api',
-      compare: true,
-      compareFavorableDirection: 'down',
-      guide: [
-        {
-          label: '排队请求',
-          detail: '等待队列长度，持续非零说明请求已积压。'
-        }
-      ],
-      footer: [{ label: '运行中', metric: 'sglang_running_reqs', unit: 'counts' }]
+      ...lowerIsBetter,
+      guide: metricGuide('排队请求', '等待队列长度，持续非零说明请求已积压。'),
+      footer: [field('sglang_running_reqs', '运行中')]
     }),
     card('sglang_token_usage', {
       icon: 'node',
-      compare: true,
-      compareFavorableDirection: 'down',
+      ...lowerIsBetter,
       guide: 'KV/token 占用比例，接近满载时更容易排队。',
-      footer: [{ label: '缓存命中率', metric: 'sglang_cache_hit_rate', unit: 'percent' }]
+      footer: [field('sglang_cache_hit_rate')]
     }),
     card('sglang_cache_hit_rate', {
       icon: 'node',
-      compare: true,
-      compareFavorableDirection: 'up',
-      guide: [
-        {
-          label: '缓存命中',
-          detail: 'Prefix cache 命中率越高，prefill 成本通常越低。'
-        }
-      ],
-      footer: [{ label: '生成吞吐', metric: 'sglang_gen_throughput', unit: 'cps' }]
+      ...higherIsBetter,
+      guide: metricGuide('缓存命中', 'Prefix cache 命中率越高，prefill 成本通常越低。'),
+      footer: [field('sglang_gen_throughput')]
     }),
     card('sglang_gen_throughput', {
       icon: 'api',
-      compare: true,
-      compareFavorableDirection: 'up',
+      ...higherIsBetter,
       guide: '当前生成吞吐（token/s），反映即时 decode 能力。',
       footer: [
-        { label: 'TTFT P90', metric: 'sglang_ttft_p90', unit: 's' },
-        { label: 'E2E P90', metric: 'sglang_e2e_p90', unit: 's' }
+        field('sglang_ttft_p90', 'TTFT P90'),
+        field('sglang_e2e_p90', 'E2E P90')
       ]
     })
   ],
@@ -130,12 +110,7 @@ export const SGLANG_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '请求队列趋势',
       subtitle: '运行中 / 排队',
-      guide: [
-        {
-          label: '队列趋势',
-          detail: '运行中与排队请求随时间变化，排队抬升即需扩容或限流。'
-        }
-      ],
+      guide: metricGuide('队列趋势', '运行中与排队请求随时间变化，排队抬升即需扩容或限流。'),
       series: [
         series('sglang_running_reqs', '运行中'),
         series('sglang_queue_reqs', '排队')
@@ -145,12 +120,7 @@ export const SGLANG_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       title: 'Token 吞吐趋势',
       subtitle: 'Prefill / Generation / 即时吞吐',
       metric: 'sglang_generation_tokens_rate',
-      guide: [
-        {
-          label: 'Token 吞吐',
-          detail: 'Prefill、累计生成速率与即时吞吐对比。'
-        }
-      ],
+      guide: metricGuide('Token 吞吐', 'Prefill、累计生成速率与即时吞吐对比。'),
       series: [
         series('sglang_prompt_tokens_rate', 'Prefill'),
         series('sglang_generation_tokens_rate', 'Generation'),
@@ -161,12 +131,7 @@ export const SGLANG_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       title: 'TTFT 多分位',
       subtitle: 'P50 / P90 / P99 / 均值',
       metric: 'sglang_ttft_p99',
-      guide: [
-        {
-          label: 'TTFT',
-          detail: '首 token 时延多分位，对齐官方 Grafana 时延盘。'
-        }
-      ],
+      guide: metricGuide('TTFT', '首 token 时延多分位，对齐官方 Grafana 时延盘。'),
       series: [
         series('sglang_ttft_p50', 'P50'),
         series('sglang_ttft_p90', 'P90'),
@@ -178,12 +143,7 @@ export const SGLANG_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       title: 'E2E 多分位',
       subtitle: 'P50 / P90 / P99 / 均值',
       metric: 'sglang_e2e_p99',
-      guide: [
-        {
-          label: 'E2E',
-          detail: '端到端请求时延多分位，反映完整请求体验。'
-        }
-      ],
+      guide: metricGuide('E2E', '端到端请求时延多分位，反映完整请求体验。'),
       series: [
         series('sglang_e2e_p50', 'P50'),
         series('sglang_e2e_p90', 'P90'),
@@ -203,12 +163,7 @@ export const SGLANG_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       centerUnit: 'counts',
       // 空闲实例 gauge 常为 0；全 0 占比无业务含义，与时延等面板统一为空态。
       emptyWhenAllZero: true,
-      guide: [
-        {
-          label: '队列分布',
-          detail: '运行中与排队请求占比，排队段扩大表示调度压力升高。'
-        }
-      ],
+      guide: metricGuide('队列分布', '运行中与排队请求占比，排队段扩大表示调度压力升高。'),
       segments: [
         {
           label: '运行中',

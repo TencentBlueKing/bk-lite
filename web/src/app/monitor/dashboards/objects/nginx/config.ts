@@ -1,7 +1,7 @@
-import { dashboardMetrics, display, formulaMetric, palette, rateMetric, rawMetric } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, higherIsBetter, metricGuide, palette, rateMetric, rawMetric } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
-const { metrics, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, chart } = dashboardMetrics([
   rawMetric('nginx_active', '活跃连接数', display('counts', palette.blue, '当前活跃的客户端连接数。')),
   rawMetric('nginx_reading', '读取连接数', display('counts', palette.green, '正在读取请求头的连接数。')),
   rawMetric('nginx_writing', '写入连接数', display('counts', palette.orange, '正在写入响应的连接数。')),
@@ -35,35 +35,34 @@ export const NGINX_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     card('nginx_active', {
       unit: false,
       icon: 'node',
-      guide: [{ label: '活跃连接', detail: '当前活跃客户端连接数；持续升高时结合繁忙占比判断是否接近处理上限。' }],
-      footer: [{ label: '等待连接', metric: 'nginx_waiting', unit: 'counts' }]
+      guide: metricGuide('活跃连接', '当前活跃客户端连接数；持续升高时结合繁忙占比判断是否接近处理上限。'),
+      footer: [field('nginx_waiting', '等待连接')]
     }),
     card('nginx_requests_rate', {
       unit: false,
       icon: 'thunder',
       guide: '每秒处理请求数；骤降常伴随上游故障或入口限流，需对照错误日志与上游健康。',
-      footer: [{ label: '处理连接', metric: 'nginx_handled_rate', unit: 'cps' }]
+      footer: [field('nginx_handled_rate', '处理连接')]
     }),
     card('nginx_busy_connection_ratio', {
       unit: false,
       icon: 'api',
-      guide: [{ label: '繁忙连接', detail: '读/写连接占活跃连接比例；持续偏高说明处理能力吃紧，应扩 worker 或限流。' }],
-      footer: [{ label: '等待占比', metric: 'nginx_waiting_connection_ratio', unit: 'percent' }]
+      guide: metricGuide('繁忙连接', '读/写连接占活跃连接比例；持续偏高说明处理能力吃紧，应扩 worker 或限流。'),
+      footer: [field('nginx_waiting_connection_ratio', '等待占比')]
     }),
     card('nginx_handled_accept_ratio', {
       unit: false,
       icon: 'thunder',
-      compare: true,
-      compareFavorableDirection: 'up',
-      guide: [{ label: '处理完成率', detail: '处理速率/接受速率；明显低于 100% 表示连接被丢弃，优先查 worker 饱和与 backlog。' }],
-      footer: [{ label: '接受速率', metric: 'nginx_accepts_rate', unit: 'cps' }]
+      ...higherIsBetter,
+      guide: metricGuide('处理完成率', '处理速率/接受速率；明显低于 100% 表示连接被丢弃，优先查 worker 饱和与 backlog。'),
+      footer: [field('nginx_accepts_rate', '接受速率')]
     }),
   ],
   charts: [
     chart({
       title: '连接状态趋势',
       subtitle: '连接状态变化',
-      guide: [{ label: '连接状态', detail: '活跃/读取/写入/等待连接的时间变化；等待长期高于读写属 keepalive 常态，读写持续抬升才代表处理压力。' }],
+      guide: metricGuide('连接状态', '活跃/读取/写入/等待连接的时间变化；等待长期高于读写属 keepalive 常态，读写持续抬升才代表处理压力。'),
       series: [
         series('nginx_active', '活跃连接'),
         series('nginx_reading', '读取连接'),
@@ -74,7 +73,7 @@ export const NGINX_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '连接接受/处理速率',
       subtitle: '接受 vs 处理（差值即被丢弃的连接）',
-      guide: [{ label: '吞吐速率', detail: '连接接受速率与连接处理速率的对比，两线分叉（处理 < 接受）即有连接被丢弃。请求速率见上方 KPI 卡。' }],
+      guide: metricGuide('吞吐速率', '连接接受速率与连接处理速率的对比，两线分叉（处理 < 接受）即有连接被丢弃。请求速率见上方 KPI 卡。'),
       series: [
         series('nginx_accepts_rate', '接受速率'),
         { metric: 'nginx_handled_rate', label: '处理速率', color: '#8a5cff', unit: 'cps' }
@@ -83,7 +82,7 @@ export const NGINX_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '连接占比趋势',
       subtitle: '繁忙与等待占比',
-      guide: [{ label: '连接占比', detail: '对比繁忙连接与等待连接的占比变化，识别负载结构是否出现偏移。' }],
+      guide: metricGuide('连接占比', '对比繁忙连接与等待连接的占比变化，识别负载结构是否出现偏移。'),
       series: [
         series('nginx_busy_connection_ratio', '繁忙占比'),
         series('nginx_waiting_connection_ratio', '等待占比')
@@ -97,7 +96,7 @@ export const NGINX_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       centerMetric: 'nginx_active',
       centerCaption: '活跃连接',
       centerUnit: 'counts',
-      guide: [{ label: '连接状态', detail: '按读取、写入、等待状态拆分当前连接结构。' }],
+      guide: metricGuide('连接状态', '按读取、写入、等待状态拆分当前连接结构。'),
       segments: [
         { label: '读取连接', metric: 'nginx_reading', color: '#27c274', unit: 'counts' },
         { label: '写入连接', metric: 'nginx_writing', color: '#ff8a1f', unit: 'counts' },

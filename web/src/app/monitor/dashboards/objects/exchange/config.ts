@@ -1,4 +1,4 @@
-import { dashboardMetrics, display, formulaMetric, palette } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, lowerIsBetter, metricGuide, palette } from '../common/metric-config';
 import { HTTP_PROBE_ENUM, windowsCounter } from '../common/windows-counter';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
@@ -6,7 +6,7 @@ const counter = windowsCounter('exchange', (field) =>
   `win_exchange_${field}{instance_type="exchange", __$labels__}`
 );
 
-const { metrics, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, chart } = dashboardMetrics([
   counter('transport_queues_Active_Mailbox_Delivery_Queue_Length', '邮箱投递队列', {
     name: 'exchange_active_mailbox_delivery_queue_length',
     description: '活动邮箱投递队列长度。',
@@ -104,37 +104,34 @@ export const EXCHANGE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   summaryCards: [
     card('exchange_active_mailbox_delivery_queue_length', {
       icon: 'database',
-      compare: true,
-      compareFavorableDirection: 'down',
-      guide: [{ label: '邮件流', detail: 'Hub Transport 活动投递队列；Datadog Exchange 集成中的 Mail Flow 核心 KPI。' }],
-      footer: [{ label: '提交队列', metric: 'exchange_submission_queue_length', unit: 'counts' }]
+      ...lowerIsBetter,
+      guide: metricGuide('邮件流', 'Hub Transport 活动投递队列；Datadog Exchange 集成中的 Mail Flow 核心 KPI。'),
+      footer: [field('exchange_submission_queue_length')]
     }),
     card('exchange_poison_queue_length', {
       icon: 'api',
-      compare: true,
-      compareFavorableDirection: 'down',
-      guide: [{ label: 'Poison', detail: '不可投递异常邮件队列；Grafana Exchange 模板中需置顶的 Critical 信号，非零即告警。' }],
-      footer: [{ label: '不可达', metric: 'exchange_unreachable_queue_length', unit: 'counts' }]
+      ...lowerIsBetter,
+      guide: metricGuide('Poison', '不可投递异常邮件队列；Grafana Exchange 模板中需置顶的 Critical 信号，非零即告警。'),
+      footer: [field('exchange_unreachable_queue_length', '不可达')]
     }),
     card('exchange_owa_current_unique_users', {
       icon: 'node',
       compare: true,
-      guide: [{ label: 'CAS 负载', detail: 'OWA 唯一在线用户，反映 Outlook Web 访问活跃度。' }],
-      footer: [{ label: 'MAPI 用户', metric: 'exchange_mapihttp_active_user_count', unit: 'counts' }]
+      guide: metricGuide('CAS 负载', 'OWA 唯一在线用户，反映 Outlook Web 访问活跃度。'),
+      footer: [field('exchange_mapihttp_active_user_count', 'MAPI 用户')]
     }),
     card('exchange_adaccess_ldap_timeout_errors_persec', {
       icon: 'thunder',
-      compare: true,
-      compareFavorableDirection: 'down',
-      guide: [{ label: 'AD 依赖', detail: 'Exchange 对 Active Directory 的 LDAP 超时错误；升高说明邮件服务受域控影响。' }],
-      footer: [{ label: 'LDAP 读延迟', metric: 'exchange_adaccess_ldap_read_time', unit: 'ms' }]
+      ...lowerIsBetter,
+      guide: metricGuide('AD 依赖', 'Exchange 对 Active Directory 的 LDAP 超时错误；升高说明邮件服务受域控影响。'),
+      footer: [field('exchange_adaccess_ldap_read_time', 'LDAP 读延迟')]
     }),
     card('exchange_owa_probe_result_code', {
       title: 'OWA 探测',
       unit: false,
       icon: 'api',
       enumMap: HTTP_PROBE_ENUM,
-      guide: [{ label: 'Synthetic', detail: '本地 OWA HTTP 合成探测，类似 Datadog Synthetics / Grafana blackbox。' }],
+      guide: metricGuide('Synthetic', '本地 OWA HTTP 合成探测，类似 Datadog Synthetics / Grafana blackbox。'),
       footer: [{ label: 'EWS', metric: 'exchange_ews_probe_result_code', enumMap: HTTP_PROBE_ENUM }]
     }),
   ],
@@ -142,7 +139,7 @@ export const EXCHANGE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '传输队列全景',
       subtitle: '投递 / 重试 / Poison / 不可达 / 提交',
-      guide: [{ label: 'Mail Flow', detail: 'MSExchangeTransport 各队列长度；Poison/不可达非零需优先处理。' }],
+      guide: metricGuide('Mail Flow', 'MSExchangeTransport 各队列长度；Poison/不可达非零需优先处理。'),
       series: [
         series('exchange_active_mailbox_delivery_queue_length', '活动投递'),
         series('exchange_retry_mailbox_delivery_queue_length', '重试投递'),
@@ -154,7 +151,7 @@ export const EXCHANGE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '客户端访问',
       subtitle: 'OWA / MAPI / ActiveSync',
-      guide: [{ label: 'CAS', detail: 'Outlook Web、MAPI HTTP 与 ActiveSync 并发，反映客户端接入压力。' }],
+      guide: metricGuide('CAS', 'Outlook Web、MAPI HTTP 与 ActiveSync 并发，反映客户端接入压力。'),
       series: [
         series('exchange_owa_current_unique_users', 'OWA 用户'),
         series('exchange_mapihttp_active_user_count', 'MAPI 用户'),
@@ -164,7 +161,7 @@ export const EXCHANGE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: 'HttpProxy 性能',
       subtitle: '请求 / 排队 / 认证延迟',
-      guide: [{ label: '反向代理', detail: 'Exchange HttpProxy 层请求速率、排队与认证延迟。' }],
+      guide: metricGuide('反向代理', 'Exchange HttpProxy 层请求速率、排队与认证延迟。'),
       series: [
         series('exchange_http_proxy_requests_persec', '代理请求/s'),
         series('exchange_http_proxy_outstanding_proxy_requests', '排队请求'),
@@ -174,7 +171,7 @@ export const EXCHANGE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '协议与服务发现',
       subtitle: 'OWA / Autodiscover / Availability',
-      guide: [{ label: '协议请求', detail: 'OWA、Autodiscover 与 Availability Service 请求速率。' }],
+      guide: metricGuide('协议请求', 'OWA、Autodiscover 与 Availability Service 请求速率。'),
       series: [
         series('exchange_owa_requests_persec', 'OWA 请求/s'),
         series('exchange_autodiscover_requests_persec', 'Autodiscover/s'),
@@ -184,7 +181,7 @@ export const EXCHANGE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: 'AD 目录依赖',
       subtitle: 'LDAP 超时 / 读延迟',
-      guide: [{ label: 'ADAccess', detail: 'Exchange 访问 AD 的超时错误与读延迟，是跨服务根因分析的关键链路。' }],
+      guide: metricGuide('ADAccess', 'Exchange 访问 AD 的超时错误与读延迟，是跨服务根因分析的关键链路。'),
       series: [
         series('exchange_adaccess_ldap_timeout_errors_persec', 'LDAP 超时/s'),
         series('exchange_adaccess_ldap_read_time', 'LDAP 读延迟'),
@@ -193,7 +190,7 @@ export const EXCHANGE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: 'Workload 任务',
       subtitle: '活跃 / 排队',
-      guide: [{ label: '后台任务', detail: 'Exchange Workload Management 活跃与排队任务数，反映后台处理压力。' }],
+      guide: metricGuide('后台任务', 'Exchange Workload Management 活跃与排队任务数，反映后台处理压力。'),
       series: [
         series('exchange_workload_active_tasks', '活跃任务'),
         { metric: 'exchange_workload_queued_tasks', label: '排队任务', color: '#ff8a1f', unit: 'counts' },
@@ -202,7 +199,7 @@ export const EXCHANGE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: 'Synthetic 端点延迟',
       subtitle: 'OWA / EWS 探测 RTT',
-      guide: [{ label: 'Synthetic', detail: 'OWA 与 EWS HTTP 合成探测往返时延；同卡分序列展示，便于对比各端点 SLO。' }],
+      guide: metricGuide('Synthetic', 'OWA 与 EWS HTTP 合成探测往返时延；同卡分序列展示，便于对比各端点 SLO。'),
       series: [
         series('exchange_owa_probe_response_time', 'OWA RTT'),
         series('exchange_ews_probe_response_time', 'EWS RTT'),
@@ -216,7 +213,7 @@ export const EXCHANGE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       centerMetric: 'exchange_active_mailbox_delivery_queue_length',
       centerCaption: '活动投递',
       centerUnit: 'counts',
-      guide: [{ label: '队列占比', detail: '按当前队列深度拆分邮件传输各环节，快速识别积压点。' }],
+      guide: metricGuide('队列占比', '按当前队列深度拆分邮件传输各环节，快速识别积压点。'),
       segments: [
         { label: '活动投递', metric: 'exchange_active_mailbox_delivery_queue_length', color: '#2f6bff', unit: 'counts' },
         { label: '重试投递', metric: 'exchange_retry_mailbox_delivery_queue_length', color: '#ff8a1f', unit: 'counts' },

@@ -1,4 +1,4 @@
-import { dashboardMetrics, display, instanceCountRate, instanceMax, instanceSum } from '../common/metric-config';
+import { dashboardMetrics, display, instanceCountRate, instanceMax, instanceSum, lowerIsBetter, metricGuide } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 /** InfluxDB 监控高对比鲜活科技色板 */
@@ -12,7 +12,7 @@ const INFLUX_PALETTE = {
   rose: '#EF4444'       // 写入持久化失败、HTTP 5XX
 } as const;
 
-const { metrics, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, chart } = dashboardMetrics([
   instanceSum('influxdb_num_series', 'Series 数',
     display('counts', INFLUX_PALETTE.blue, '所有数据库序列总数，是 InfluxDB 高基数风险的核心指标。'),
     'influxdb_database_numSeries'
@@ -74,40 +74,23 @@ export const INFLUXDB_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   summaryCards: [
     card('influxdb_num_series', {
       icon: 'database',
-      compare: true,
-      compareFavorableDirection: 'down',
-      guide: [
-        {
-          label: 'Series 基数',
-          detail: '所有库序列总数。持续膨胀是 InfluxDB v1 最常见的容量/性能风险，需控制 tag 基数。'
-        }
-      ]
+      ...lowerIsBetter,
+      guide: metricGuide('Series 基数', '所有库序列总数。持续膨胀是 InfluxDB v1 最常见的容量/性能风险，需控制 tag 基数。')
     }),
     card('influxdb_write_req_rate', {
       icon: 'publish',
       compare: true,
-      guide: [
-        {
-          label: '写入负载',
-          detail: 'HTTP 写入请求速率。需与下方「失败/丢弃」成对看，有请求不等于写成功。'
-        }
-      ],
-      footer: [{ label: '查询速率', metric: 'influxdb_query_req_rate', unit: 'cps' }]
+      guide: metricGuide('写入负载', 'HTTP 写入请求速率。需与下方「失败/丢弃」成对看，有请求不等于写成功。'),
+      footer: [field('influxdb_query_req_rate', '查询速率')]
     }),
     card('influxdb_points_fail_rate', {
       title: '持久化失败',
       icon: 'thunder',
-      compare: true,
-      compareFavorableDirection: 'down',
-      guide: [
-        {
-          label: '写入失败',
-          detail: '已接收但持久化失败的点速率，非零即存在数据丢失风险。'
-        }
-      ],
+      ...lowerIsBetter,
+      guide: metricGuide('写入失败', '已接收但持久化失败的点速率，非零即存在数据丢失风险。'),
       footer: [
-        { label: '丢弃', metric: 'influxdb_points_dropped_rate', unit: 'cps' },
-        { label: '堆内存', metric: 'influxdb_heap_alloc', unit: 'bytes' }
+        field('influxdb_points_dropped_rate', '丢弃'),
+        field('influxdb_heap_alloc', '堆内存')
       ]
     })
   ],
@@ -123,12 +106,7 @@ export const INFLUXDB_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '写入完整性',
       subtitle: '持久化失败 vs 丢弃',
-      guide: [
-        {
-          label: '写入路径',
-          detail: '失败=已接收但落盘失败；丢弃=持久化前被丢。两者抬升都意味着 ingest 不完整。'
-        }
-      ],
+      guide: metricGuide('写入路径', '失败=已接收但落盘失败；丢弃=持久化前被丢。两者抬升都意味着 ingest 不完整。'),
       series: [
         series('influxdb_points_fail_rate', '持久化失败'),
         series('influxdb_points_dropped_rate', '丢弃')
@@ -146,7 +124,7 @@ export const INFLUXDB_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '堆内存趋势',
       subtitle: 'HeapAlloc',
-      guide: [{ label: '堆内存', detail: 'Go 运行时堆分配大小随时间变化。' }],
+      guide: metricGuide('堆内存', 'Go 运行时堆分配大小随时间变化。'),
       series: [
         series('influxdb_heap_alloc', 'HeapAlloc')
       ]

@@ -1,4 +1,4 @@
-import { dashboardMetrics, display, formulaMetric, palette } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, lowerIsBetter, palette } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 import {
   buildDeviceResources,
@@ -75,8 +75,7 @@ export const LOADBALANCE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     ...resources.cards,
     card('lb_connections', {
       icon: 'api',
-      compare: true,
-      compareFavorableDirection: 'down',
+      ...lowerIsBetter,
       guide: '当前客户端连接数，快速攀升可能是连接突增或容量逼近上限。'
     }),
     temperature.card,

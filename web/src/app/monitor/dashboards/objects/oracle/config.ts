@@ -4,7 +4,9 @@ import {
   formulaMetric,
   instanceCountRate,
   instanceMax,
-  instanceSum
+  instanceSum,
+  lowerIsBetter,
+  metricGuide
 } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
@@ -24,7 +26,7 @@ const ORACLE_UP_ENUM = {
   0: { label: '异常', color: ORACLE_PALETTE.rose }
 };
 
-const { metrics, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, chart } = dashboardMetrics([
   instanceMax('oracledb_up', '数据库状态',
     display('none', ORACLE_PALETTE.emerald, 'Oracle 实例可达性：1 正常、0 异常。'),
     'oracledb_up_gauge'
@@ -132,18 +134,12 @@ export const ORACLE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       icon: 'node',
       compare: true,
       guide: '当前打开会话总数。持续抬升需对照资源使用率与进程数，排查会话泄漏或连接池过大。',
-      footer: [{ label: '进程数', metric: 'oracledb_processes', unit: 'counts' }]
+      footer: [field('oracledb_processes')]
     }),
     card('oracledb_wait_user_io', {
       icon: 'clock',
-      compare: true,
-      compareFavorableDirection: 'down',
-      guide: [
-        {
-          label: 'User I/O',
-          detail: '用户 I/O 等待时间，是 Oracle 性能诊断的核心 Wait Class 之一；升高常指向慢盘或低效 SQL。'
-        }
-      ]
+      ...lowerIsBetter,
+      guide: metricGuide('User I/O', '用户 I/O 等待时间，是 Oracle 性能诊断的核心 Wait Class 之一；升高常指向慢盘或低效 SQL。')
     })
   ],
   charts: [
@@ -170,12 +166,7 @@ export const ORACLE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: 'Wait Class 概览',
       subtitle: 'User I/O / System I/O / 并发 / 提交',
-      guide: [
-        {
-          label: 'Wait Class',
-          detail: 'Oracle 典型等待类时间。User I/O 与并发等待抬升是常见性能瓶颈信号。'
-        }
-      ],
+      guide: metricGuide('Wait Class', 'Oracle 典型等待类时间。User I/O 与并发等待抬升是常见性能瓶颈信号。'),
       series: [
         series('oracledb_wait_user_io', 'User I/O'),
         series('oracledb_wait_system_io', 'System I/O'),

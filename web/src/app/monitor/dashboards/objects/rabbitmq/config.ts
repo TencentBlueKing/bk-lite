@@ -1,4 +1,4 @@
-import { dashboardMetrics, display, formulaMetric, palette, rateMetric, rawMetric } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, lowerIsBetter, metricGuide, palette, rateMetric, rawMetric } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 function queueMetric(...args: Parameters<typeof rawMetric>) {
@@ -15,7 +15,7 @@ const RABBITMQ_RUNNING_ENUM = {
   1: { label: '运行中', color: '#27c274' }
 };
 
-const { metrics, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, chart } = dashboardMetrics([
   // ── KPI (phase 1) ──
   rawMetric('rabbitmq_node_running', '节点运行状态', display('none', palette.green, 'RabbitMQ 节点是否处于运行中状态。')),
   formulaMetric('rabbitmq_node_mem_used_pct', '内存使用率',
@@ -82,7 +82,7 @@ export const RABBITMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       isUptimeCard: true,
       icon: 'clock',
       color: '#597ef7',
-      guide: [{ label: '运行时长', detail: '实例自上次启动后的持续运行时间;期间发生重启会重新计时。' }],
+      guide: metricGuide('运行时长', '实例自上次启动后的持续运行时间;期间发生重启会重新计时。'),
       footer: [{ label: '启动', metric: 'rabbitmq_node_uptime', formatter: 'startedAt' }]
     },
     card('rabbitmq_node_running', {
@@ -92,40 +92,37 @@ export const RABBITMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       enumMap: RABBITMQ_RUNNING_ENUM,
       guide: 'RabbitMQ 节点是否运行中。先确认节点存活，再看下游容量与积压指标。',
       footer: [
-        { label: '内存使用率', metric: 'rabbitmq_node_mem_used_pct', unit: 'percent' },
-        { label: '磁盘剩余', metric: 'rabbitmq_node_disk_free', unit: 'bytes' }
+        field('rabbitmq_node_mem_used_pct'),
+        field('rabbitmq_node_disk_free', '磁盘剩余')
       ]
     }),
     card('rabbitmq_node_mem_used_pct', {
       icon: 'memory',
-      compare: true,
-      compareFavorableDirection: 'down',
+      ...lowerIsBetter,
       guide: '内存已用占上限比例。逼近 100% 会触发 mem_alarm 并阻塞生产者，应在此前扩容或降载。',
       footer: [
-        { label: '已用', metric: 'rabbitmq_node_mem_used', unit: 'bytes' },
-        { label: '上限', metric: 'rabbitmq_node_mem_limit', unit: 'bytes' }
+        field('rabbitmq_node_mem_used', '已用'),
+        field('rabbitmq_node_mem_limit', '上限')
       ]
     }),
     card('rabbitmq_messages_unacked_pct', {
       icon: 'unacked',
-      compare: true,
-      compareFavorableDirection: 'down',
+      ...lowerIsBetter,
       guide: '未确认消息占总消息比例升高，说明消费者确认变慢或消费能力不足。',
       footer: [
-        { label: '未确认', metric: 'rabbitmq_overview_messages_unacked', unit: 'counts' },
-        { label: '总消息', metric: 'rabbitmq_overview_messages', unit: 'counts' }
+        field('rabbitmq_overview_messages_unacked', '未确认'),
+        field('rabbitmq_overview_messages', '总消息')
       ]
     }),
     card('rabbitmq_overview_messages_ready', {
       title: '消息积压',
       color: '#2f6bff',
       icon: 'backlog',
-      compare: true,
-      compareFavorableDirection: 'down',
+      ...lowerIsBetter,
       guide: '等待消费的 ready 消息。持续上升说明生产快于消费，需扩消费者或排查消费阻塞。',
       footer: [
-        { label: '发布速率', metric: 'rabbitmq_overview_messages_published_rate', unit: 'cps' },
-        { label: '消费者', metric: 'rabbitmq_overview_consumers', unit: 'counts' }
+        field('rabbitmq_overview_messages_published_rate', '发布速率'),
+        field('rabbitmq_overview_consumers', '消费者')
       ]
     })
   ],
@@ -133,7 +130,7 @@ export const RABBITMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '内存压力趋势',
       subtitle: '已用 vs 上限',
-      guide: [{ label: '内存压力', detail: '虚线为内存上限，实线为已用量。两线收敛即内存告警风险。' }],
+      guide: metricGuide('内存压力', '虚线为内存上限，实线为已用量。两线收敛即内存告警风险。'),
       series: [
         series('rabbitmq_node_mem_used', '已用内存'),
         { metric: 'rabbitmq_node_mem_limit', label: '内存上限', color: '#9aa9bf', unit: 'bytes', style: 'limit' }
@@ -142,7 +139,7 @@ export const RABBITMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '消息存量趋势',
       subtitle: '总量、Ready、未确认',
-      guide: [{ label: '消息存量', detail: '对比总消息、ready、未确认，识别积压结构是堆积未消费还是确认滞后。' }],
+      guide: metricGuide('消息存量', '对比总消息、ready、未确认，识别积压结构是堆积未消费还是确认滞后。'),
       series: [
         series('rabbitmq_overview_messages', '总消息'),
         series('rabbitmq_overview_messages_ready', '待消费'),
@@ -162,7 +159,7 @@ export const RABBITMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '句柄资源趋势',
       subtitle: 'FD、Socket、进程',
-      guide: [{ label: '句柄资源', detail: '对比文件描述符、Socket 与 Erlang 进程使用量，识别资源耗尽风险。' }],
+      guide: metricGuide('句柄资源', '对比文件描述符、Socket 与 Erlang 进程使用量，识别资源耗尽风险。'),
       series: [
         series('rabbitmq_node_fd_used', 'FD'),
         series('rabbitmq_node_sockets_used', 'Socket'),
@@ -188,7 +185,7 @@ export const RABBITMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       subtitle: '按队列 / vhost',
       metric: 'rabbitmq_queue_messages',
       keepDimensionSeries: true,
-      guide: [{ label: '队列深度', detail: '开启采集队列后按 queue、vhost 展示。' }],
+      guide: metricGuide('队列深度', '开启采集队列后按 queue、vhost 展示。'),
       series: [
         series('rabbitmq_queue_messages', '深度')
       ]
@@ -198,7 +195,7 @@ export const RABBITMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       subtitle: '按队列 / vhost',
       metric: 'rabbitmq_queue_messages_ready',
       keepDimensionSeries: true,
-      guide: [{ label: '队列就绪', detail: '各队列就绪消息。' }],
+      guide: metricGuide('队列就绪', '各队列就绪消息。'),
       series: [
         series('rabbitmq_queue_messages_ready', '就绪')
       ]
@@ -208,7 +205,7 @@ export const RABBITMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       subtitle: '按队列 / vhost',
       metric: 'rabbitmq_queue_messages_unack',
       keepDimensionSeries: true,
-      guide: [{ label: '队列未确认', detail: '各队列未确认消息。' }],
+      guide: metricGuide('队列未确认', '各队列未确认消息。'),
       series: [
         series('rabbitmq_queue_messages_unack', '未确认')
       ]
@@ -218,7 +215,7 @@ export const RABBITMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       subtitle: '按队列 / vhost',
       metric: 'rabbitmq_queue_consumers',
       keepDimensionSeries: true,
-      guide: [{ label: '队列消费者', detail: '各队列消费者数。' }],
+      guide: metricGuide('队列消费者', '各队列消费者数。'),
       series: [
         series('rabbitmq_queue_consumers', '消费者')
       ]
@@ -231,7 +228,7 @@ export const RABBITMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       centerMetric: 'rabbitmq_node_mem_used_pct',
       centerCaption: '内存使用率',
       centerUnit: 'percent',
-      guide: [{ label: '内存分布', detail: '按已用与剩余拆分节点内存，中心为使用率。' }],
+      guide: metricGuide('内存分布', '按已用与剩余拆分节点内存，中心为使用率。'),
       segments: [
         { label: '已用内存', metric: 'rabbitmq_node_mem_used', color: '#8a5cff', unit: 'bytes' },
         { label: '剩余内存', metric: 'rabbitmq_node_mem_free', color: '#e8f0fe', unit: 'bytes' }
@@ -244,8 +241,8 @@ export const RABBITMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       title: '队列与资源详情',
       subtitle: '队列与连接',
       rows: [
-        { label: '队列数', metric: 'rabbitmq_overview_queues', unit: 'counts' },
-        { label: '连接数', metric: 'rabbitmq_overview_connections', unit: 'counts' }
+        field('rabbitmq_overview_queues'),
+        field('rabbitmq_overview_connections')
       ]
     }
   ]

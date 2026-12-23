@@ -1,5 +1,5 @@
 import { probeResultRates } from '../common/probe-metrics';
-import { dashboardMetrics, display, formulaMetric } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, higherIsBetter, lowerIsBetter, metricGuide } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 /** TCP 拨测监控高对比鲜活色板 */
@@ -16,7 +16,7 @@ const TCP_PALETTE = {
 
 const resultRate = probeResultRates('net_response_result_code');
 
-const { metrics, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, chart } = dashboardMetrics([
   formulaMetric('tcp_response_time_avg', '平均响应时间',
     display('ms', TCP_PALETTE.blue, 'TCP 建连的平均往返耗时（毫秒）。'),
     'avg(net_response_response_time{__$labels__}) * 1000'
@@ -53,21 +53,17 @@ export const TCP_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   summaryCards: [
     card('tcp_success_rate', {
       icon: 'health',
-      compare: true,
-      compareFavorableDirection: 'up',
+      ...higherIsBetter,
       guide: '结果码为 0 的探测占比，反映 TCP 端口整体可达性。失败形态看「结果码分布」。',
-      footer: [
-        { label: '失败占比', metric: 'tcp_failure_rate', unit: 'percent' }
-      ]
+      footer: [field('tcp_failure_rate', '失败占比')]
     }),
     card('tcp_response_time_avg', {
       icon: 'clock',
-      compare: true,
-      compareFavorableDirection: 'down',
+      ...lowerIsBetter,
       guide: 'TCP 建连平均耗时；峰值见副文案与趋势图，不再单独占主卡。',
       footer: [
-        { label: '最大响应时间', metric: 'tcp_response_time_max', unit: 'ms' },
-        { label: '最小响应时间', metric: 'tcp_response_time_min', unit: 'ms' }
+        field('tcp_response_time_max'),
+        field('tcp_response_time_min')
       ]
     })
   ],
@@ -92,12 +88,7 @@ export const TCP_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     {
       title: '结果码分布',
       subtitle: '失败形态归因',
-      guide: [
-        {
-          label: '结果码分布',
-          detail: '按 Telegraf net_response result_code：成功、超时、连接失败、读取失败、返回不匹配。用于定位失败形态。'
-        }
-      ],
+      guide: metricGuide('结果码分布', '按 Telegraf net_response result_code：成功、超时、连接失败、读取失败、返回不匹配。用于定位失败形态。'),
       centerMetric: 'tcp_success_rate',
       centerCaption: '连通成功率',
       centerUnit: 'percent',
