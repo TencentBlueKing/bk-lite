@@ -41,6 +41,8 @@ import { useTranslation } from '@/utils/i18n';
 const DETAIL_SNIPPET_CLASS = '!rounded-lg !px-3.5 !py-2.5 [&_pre]:!leading-5';
 
 interface OpenApiDocsDetailProps {
+  /** 嵌入表单时使用父容器宽度；文档主页面保持侧栏布局。 */
+  embedded?: boolean;
   selectedRow?: OpenAPIDocRow;
   activeTab: string;
   onTabChange: (key: string) => void;
@@ -48,6 +50,7 @@ interface OpenApiDocsDetailProps {
 
 const OpenApiDocsDetail: React.FC<OpenApiDocsDetailProps> = ({
   selectedRow,
+  embedded = false,
   activeTab,
   onTabChange,
 }) => {
@@ -232,7 +235,7 @@ const OpenApiDocsDetail: React.FC<OpenApiDocsDetailProps> = ({
   );
 
   return (
-    <aside className="flex w-[min(32rem,44%)] shrink-0 flex-col overflow-hidden rounded-md border border-[var(--color-border-1)] bg-[var(--color-bg)]">
+    <aside className={`flex ${embedded ? 'w-full min-w-0' : 'w-[min(32rem,44%)] shrink-0'} flex-col overflow-hidden rounded-md border border-[var(--color-border-1)] bg-[var(--color-bg)]`}>
       {!selectedRow ? (
         <div className="flex h-full items-center justify-center p-8">
           <CompactEmptyState description={t('system.settings.openapiDocs.selectRow')} />
@@ -240,42 +243,44 @@ const OpenApiDocsDetail: React.FC<OpenApiDocsDetailProps> = ({
       ) : (
         <div className="flex h-full flex-col overflow-hidden">
           <div className="shrink-0 border-b border-[var(--color-border-1)] bg-[var(--color-fill-1)] px-4 py-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <Tag className="m-0 text-xs">
-                {resolveOpenApiServiceLabel(selectedRow.service, t)}
-              </Tag>
-              <SourceOriginBadge
-                kind={selectedRow.kind === 'internal' ? 'builtin' : 'external'}
-                label={
-                  selectedRow.kind === 'internal'
-                    ? t('system.settings.openapiDocs.internal')
-                    : t('system.settings.openapiDocs.external')
-                }
-              />
-            </div>
-
-            <div className="mt-2">
-              {selectedRow.kind === 'external' ? (
-                <div className="flex items-center gap-2 rounded-md border border-[var(--color-border-1)] bg-[var(--color-bg)] px-3 py-1.5">
-                  <span className="min-w-0 flex-1 break-all font-mono text-xs font-semibold text-[var(--color-primary)]">
-                    {selectedRow.path}
-                  </span>
-                  <Button
-                    type="text"
-                    size="small"
-                    icon={<CopyOutlined />}
-                    aria-label={t('system.settings.openapiDocs.copyPath')}
-                    onClick={() => copy(selectedRow.path)}
-                  />
-                </div>
-              ) : (
-                <HttpEndpointDisplay
-                  method={selectedRow.method}
-                  endpoint={selectedRow.path}
-                  className="border-[var(--color-border-1)] bg-[var(--color-bg)]"
-                  endpointClassName="text-xs"
+            <div className={embedded ? 'flex items-center gap-2' : undefined}>
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <Tag className="m-0 text-xs">
+                  {resolveOpenApiServiceLabel(selectedRow.service, t)}
+                </Tag>
+                <SourceOriginBadge
+                  kind={selectedRow.kind === 'internal' ? 'builtin' : 'external'}
+                  label={
+                    selectedRow.kind === 'internal'
+                      ? t('system.settings.openapiDocs.internal')
+                      : t('system.settings.openapiDocs.external')
+                  }
                 />
-              )}
+              </div>
+
+              <div className={embedded ? 'min-w-0 flex-1' : 'mt-2'}>
+                {selectedRow.kind === 'external' ? (
+                  <div className="flex items-center gap-2 rounded-md border border-[var(--color-border-1)] bg-[var(--color-bg)] px-3 py-1.5">
+                    <span className="min-w-0 flex-1 break-all font-mono text-xs font-semibold text-[var(--color-primary)]">
+                      {selectedRow.path}
+                    </span>
+                    <Button
+                      type="text"
+                      size="small"
+                      icon={<CopyOutlined />}
+                      aria-label={t('system.settings.openapiDocs.copyPath')}
+                      onClick={() => copy(selectedRow.path)}
+                    />
+                  </div>
+                ) : (
+                  <HttpEndpointDisplay
+                    method={selectedRow.method}
+                    endpoint={selectedRow.path}
+                    className="border-[var(--color-border-1)] bg-[var(--color-bg)]"
+                    endpointClassName="text-xs"
+                  />
+                )}
+              </div>
             </div>
 
             {selectedRow.summary ? (

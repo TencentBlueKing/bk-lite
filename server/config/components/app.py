@@ -162,6 +162,7 @@ if os.path.exists(APPS_DIR):
             for name in os.listdir(APPS_DIR)
             if os.path.isdir(os.path.join(APPS_DIR, name))
             and name not in exclude_apps
+            and (name != "itsm" or os.getenv("ITSP_ENABLED", "").strip().lower() == "true")
             and not name.startswith("_")
             and not name.startswith(".")
             and (name != "license_mgmt" or _enterprise_status.should_enable_license_mgmt)

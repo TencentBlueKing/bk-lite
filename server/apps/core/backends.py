@@ -457,7 +457,8 @@ class AuthBackend(ModelBackend):
         if is_superuser:
             return True
         app_name = cls._extract_app_name_from_request(request)
-        if not app_name:
+        # 内置服务台按 itsp 菜单授权。应用管理员不能跳过作业授权或写成平台超管。
+        if not app_name or app_name == "itsm":
             return False
         app_name = cls._APP_NAME_MAP.get(app_name, app_name)
         app_admin = f"{app_name}--admin"

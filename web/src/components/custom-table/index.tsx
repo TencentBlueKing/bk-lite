@@ -19,8 +19,11 @@ import {
 import { getColumnKey, resolveColumnLayout, resolveSelectionColumnWidth } from './columnLayout';
 import { resolveTableScroll } from './tableScroll';
 
+type LockableColumn<T> = NonNullable<TableProps<T>['columns']>[number] & { lockWidth?: boolean };
+
 interface CustomTableProps<T>
-  extends Omit<TableProps<T>, 'bordered' | 'fieldSetting' | 'onSelectFields'> {
+  extends Omit<TableProps<T>, 'columns' | 'bordered' | 'fieldSetting' | 'onSelectFields'> {
+  columns?: LockableColumn<T>[];
   bordered?: boolean;
   size?: 'small' | 'middle' | 'large';
   fieldSetting?: {
@@ -38,6 +41,8 @@ interface CustomTableProps<T>
     fields: string[],
     fixedFields?: string[]
   ) => void | Promise<void>;
+  onSettingClick?: () => void;
+  settingLabel?: string;
   rowDraggable?: boolean;
   autoScrollX?: boolean;
   onRowDragStart?: (index: number) => void;
@@ -70,6 +75,8 @@ const CustomTable = <T extends object>({
   onRowDragEnd,
   rowSelection,
   autoScrollX = true,
+  onSettingClick,
+  settingLabel,
   ...TableProps
 }: CustomTableProps<T>) => {
   const { t } = useTranslation();
@@ -426,6 +433,7 @@ const CustomTable = <T extends object>({
               showSizeChanger={pagination?.showSizeChanger ?? true}
               current={pagination?.current}
               pageSize={pagination?.pageSize}
+              pageSizeOptions={pagination?.pageSizeOptions}
               onChange={handlePageChange}
               showTotal={(total) => (
                 <div className="flex items-center">
@@ -441,14 +449,14 @@ const CustomTable = <T extends object>({
           </ConfigProvider>
         </div>
       )}
-      {fieldSetting.showSetting ? (
+      {fieldSetting.showSetting || onSettingClick ? (
         <Button
           type="text"
-          aria-label={t('cutomTable.fieldSetting')}
-          title={t('cutomTable.fieldSetting')}
+          aria-label={settingLabel || t('cutomTable.fieldSetting')}
+          title={settingLabel || t('cutomTable.fieldSetting')}
           style={{ top: size === 'large' ? 23 : 19 }}
           className={customTableStyle.setting}
-          onClick={showFieldSetting}
+          onClick={onSettingClick ?? showFieldSetting}
           icon={<SettingFilled aria-hidden="true" />}
         />
       ) : null}

@@ -246,7 +246,14 @@ pytest apps/core/openapi/tests apps/<app>/tests/<相关测试文件> --no-cov
 
 ## 10. 面向 ITSM 的额外适配
 
-通用 BK-Lite Schema 能力与 ITSM 表单子集分别看待：
+内置服务台的流程集成节点编辑整个 JSON 对象。通知接口 `system-mgmt/notification-channels/send` 的 `template_params` 按渠道配置传参，参数值须为非空字符串。无变量时可省略或传 `null`。
+
+- 阿里云按参数名传对象，例如 `{"sn":"${ticket.sn}","title":"${form.title}"}`。
+- 腾讯云按登记顺序传数组，例如 `["${form.title}","${ticket.sn}"]`。
+
+工单执行时先解析变量，再由网关按操作者权限调用。渠道核对阿里云变量名或腾讯云变量数量。该通知接口可用于流程集成，不开放给表单字段取数。
+
+旧版独立 ITSM 的动作表单仍使用以下 Schema 子集，不能将上述多态参数视为可自动渲染的单一类型。
 
 - 输入支持 string/integer/number/boolean、固定 properties 对象以及有明确 items 的数组；nullable 由 ITSM 取非 null 类型渲染。
 - 不扩展动态 key 输入，也不接入依赖输入 $ref、allOf/anyOf/oneOf/not/if/then/else 的端点。BK-Lite 原有 Dict/JSON 能力不为此收紧。

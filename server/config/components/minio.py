@@ -29,5 +29,7 @@ MINIO_PRIVATE_BUCKETS = [
     "operation-analysis-private",  # 运营分析 Excel 原文件与物化结果
     "rum-replay",  # RUM 回放对象；Gateway 写入，Django 用平台凭据读取
 ]
+if "apps.itsm" in locals().get("INSTALLED_APPS", ()):
+    MINIO_PRIVATE_BUCKETS.append("itsm-private")
 MINIO_PUBLIC_BUCKETS = ["rewind-public", "munchkin-public"]
 MINIO_POLICY_HOOKS: List[Tuple[str, dict]] = []

@@ -1,0 +1,12 @@
+{
+  "run_id": "CHANGE-ME",
+  "host": "lab-a",
+  "restore_host": "lab-b",
+  "base_url": "https://itsp.lab.invalid",
+  "dir": "/opt/bk-lite/deploy/docker-compose",
+  "wxc": "/opt/itsp-test/bin/wxc",
+  "wxc_sha256": "REPLACE_WITH_APPROVED_LINUX_BINARY_SHA256",
+  "work": "/opt/itsp-test/run",
+  "min_free_gib": 60,
+  "soak_seconds": 1800
+}

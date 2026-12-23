@@ -31,6 +31,8 @@ for app in os.listdir(_apps_dir):
     # In auto-discovery mode, gate license_mgmt on enterprise status as well.
     if app == "license_mgmt" and not _enterprise_status.should_enable_license_mgmt:
         continue
+    if app == "itsm" and "apps.itsm" not in locals().get("INSTALLED_APPS", ()):
+        continue
     if install_apps and app not in install_apps.split(","):
         continue
     if app.endswith(".py") or app.startswith("__"):

@@ -177,22 +177,29 @@ def test_upload_replay_and_download_http_use_owner_scope(transfer_owner, authori
     files = MemoryFiles()
     monkeypatch.setattr("apps.cmdb.views.transfer_task.TransferFiles", lambda: files)
 
-    def upload(key):
-        file = SimpleUploadedFile("host.xlsx", workbook().getvalue())
+    def upload(key, content):
+        file = SimpleUploadedFile("host.xlsx", content)
         request = APIRequestFactory().post("/", {"model_id": "host", "file": file}, format="multipart", HTTP_IDEMPOTENCY_KEY=key)
         request.COOKIES["current_team"] = "1"
         force_authenticate(request, user=SimpleNamespace(username=transfer_owner.username, domain=transfer_owner.domain, is_authenticated=True))
         return TransferTaskViewSet.as_view({"post": "import_file"})(request)
 
-    response = upload("one")
+    # 重放同一份文件。重新生成的 xlsx 含保存时间，可能导致源文件摘要变化。
+    source = workbook().getvalue()
+    response = upload("one", source)
     assert response.status_code == 202
     task_id = json.loads(response.content)["data"]["task_id"]
-    replay = json.loads(upload("one").content)
-    assert replay["data"]["task_id"] == task_id, replay
+    replay = upload("one", source)
+    assert replay.status_code == 202
+    assert json.loads(replay.content)["data"]["task_id"] == task_id
+    changed = workbook(rows=2).getvalue()
+    conflict = upload("one", changed)
+    assert conflict.status_code == 409
+    assert json.loads(conflict.content)["code"] == "idempotency_conflict"
     assert TransferService.list(transfer_owner).count() == 1
     if source_changed:
         task = TransferService.get(transfer_owner, task_id)
-        files.objects[task.source_key] = workbook(rows=2).getvalue()
+        files.objects[task.source_key] = changed
         TransferExecution.run(task_id, files=files)
         assert TransferService.get(transfer_owner, task_id).error_code == "source_changed"
         return

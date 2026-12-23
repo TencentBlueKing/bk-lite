@@ -120,6 +120,16 @@ def test_opspilot_credential_types_are_not_called_without_opspilot(calls):
 
 
 class TestHandleDispatch:
+    @pytest.mark.parametrize("selection", ["", "itsm"])
+    @pytest.mark.parametrize("installed", [False, True])
+    def test_itsm_only_runs_when_django_installed_it(self, calls, monkeypatch, selection, installed):
+        original = bi.django_apps.is_installed
+        monkeypatch.setattr(bi.django_apps, "is_installed", lambda app: installed if app == "apps.itsm" else original(app))
+        cmd = _make_command()
+        cmd.handle(apps=selection, continue_on_error=False)
+        seeds = [name for name, _, _ in calls if name in ("init_itsm", "init_itsm_itil")]
+        assert seeds == (["init_itsm", "init_itsm_itil"] if installed else [])
+
     def test_critical_schema_is_verified_before_preload_and_dispatch(self, monkeypatch):
         events = []
         monkeypatch.setattr(bi.Command, "_verify_critical_schema", lambda self: events.append("schema"))
@@ -354,6 +364,38 @@ class TestHandleDispatch:
 
 
 class TestErrorHandlingPolicy:
+    @pytest.mark.parametrize("failed_command", ["init_itsm", "init_itsm_itil"])
+    def test_itsm_seed_failure_is_safe_and_retryable(self, calls, monkeypatch, caplog, failed_command):
+        import logging
+
+        secret = "seed-secret-must-not-leak"
+        error = RuntimeError(secret)
+        attempted = []
+
+        def invoke(command):
+            attempted.append(command)
+            if command == failed_command and attempted.count(command) == 1:
+                raise error
+
+        monkeypatch.setattr(bi, "call_command", invoke)
+        monkeypatch.setattr(bi.django_apps, "is_installed", lambda app: app == "apps.itsm")
+        caplog.set_level(logging.WARNING, logger="app")
+        cmd = _make_command()
+        cmd.handle(apps="itsm,node_mgmt", continue_on_error=False)
+        assert attempted[-1] == "node_init"
+        assert any(failed_command in line and "RuntimeError" in line for line in cmd.stdout.messages)
+        assert all(secret not in line for line in cmd.stdout.messages)
+        (record,) = [record for record in caplog.records if record.name == "app" and record.exc_info]
+        assert record.msg == "event=itsm_seed_failed failed_stage=%s error_type=%s"
+        assert record.args == (failed_command, "RuntimeError")
+        assert record.getMessage() == f"event=itsm_seed_failed failed_stage={failed_command} error_type=RuntimeError"
+        assert record.exc_info[0] is SafeLogException and record.exc_info[2] is error.__traceback__
+        formatted = logging.Formatter().format(record)
+        assert formatted.count("Traceback (most recent call last)") == 1
+        assert secret not in formatted and secret not in caplog.text
+        cmd.handle(apps="itsm", continue_on_error=False)
+        assert attempted[-2:] == ["init_itsm", "init_itsm_itil"]
+
     def test_notification_tag_init_failure_warns_and_does_not_block_startup(self, monkeypatch, caplog):
         import logging
 

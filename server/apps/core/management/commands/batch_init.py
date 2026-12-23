@@ -49,9 +49,13 @@ class Command(BaseCommand):
                 "mlops",
                 "patch_mgmt",
                 "workflow",
+                "itsm",
             ]
         else:
             apps_list = [app.strip() for app in apps.split(",")]
+
+        if not django_apps.is_installed("apps.itsm"):
+            apps_list = [app for app in apps_list if app != "itsm"]
 
         self.stdout.write(self.style.SUCCESS(f"开始批量初始化，目标模块: {', '.join(apps_list)}"))
 
@@ -86,6 +90,8 @@ class Command(BaseCommand):
                     self._init_patch_mgmt()
                 elif app == "workflow":
                     self._init_workflow()
+                elif app == "itsm":
+                    self._init_itsm()
                 else:
                     self.stdout.write(self.style.WARNING(f"未知模块: {app}"))
             except Exception as e:
@@ -494,6 +500,21 @@ class Command(BaseCommand):
         except Exception as error:  # noqa: BLE001 - 非关键可重建数据不得阻断启动
             logger.warning("内置补丁源初始化失败，可运行 init_patch_sources 重试", exc_info=True)
             self.stdout.write(self.style.WARNING(f"内置补丁源初始化跳过（{type(error).__name__}）: {error}"))
+
+    def _init_itsm(self):
+        self.stdout.write("ITSM 内置数据初始化...")
+        for command in ("init_itsm", "init_itsm_itil"):
+            try:
+                call_command(command)
+            except Exception as error:  # noqa: BLE001 - 内置数据可在运行期补装
+                logger.warning(
+                    "event=itsm_seed_failed failed_stage=%s error_type=%s",
+                    command,
+                    type(error).__name__,
+                    exc_info=safe_exception_info(error),
+                )
+                self.stdout.write(self.style.WARNING(f"{command} 初始化跳过（{type(error).__name__}），可运行 batch_init --apps itsm 重试"))
+                break
 
     def _init_workflow(self):
         """编排中心内置巡检流程（按团队幂等，失败不阻断启动）。"""

@@ -1,0 +1,44 @@
+# 本地验收用。独立数据库由 PostgreSQL 镜像在首次启动时创建。
+services:
+  postgres:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: ${FLOWABLE_DB_USER:-flowable}
+      POSTGRES_PASSWORD: ${FLOWABLE_DB_PASSWORD:?请通过环境变量提供 FLOWABLE_DB_PASSWORD}
+      POSTGRES_DB: flowable
+    volumes:
+      - flowable_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${FLOWABLE_DB_USER:-flowable} -d flowable"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks:
+      - flowable
+
+  flowable:
+    image: flowable/flowable-rest:7.1.0
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/flowable
+      SPRING_DATASOURCE_USERNAME: ${FLOWABLE_DB_USER:-flowable}
+      SPRING_DATASOURCE_PASSWORD: ${FLOWABLE_DB_PASSWORD:?请通过环境变量提供 FLOWABLE_DB_PASSWORD}
+      SPRING_DATASOURCE_DRIVER_CLASS_NAME: org.postgresql.Driver
+      FLOWABLE_REST_APP_ADMIN_USER_ID: ${FLOWABLE_USER:-admin}
+      FLOWABLE_REST_APP_ADMIN_PASSWORD: ${FLOWABLE_PASSWORD:?请通过环境变量提供 FLOWABLE_PASSWORD}
+      FLOWABLE_FORM_ENABLED: "false"
+      FLOWABLE_CONTENT_ENABLED: "false"
+      FLOWABLE_CMMN_ENABLED: "false"
+    ports:
+      - "127.0.0.1:${FLOWABLE_PORT:-8088}:8080"
+    networks:
+      - flowable
+
+networks:
+  flowable:
+    driver: bridge
+
+volumes:
+  flowable_pg:
