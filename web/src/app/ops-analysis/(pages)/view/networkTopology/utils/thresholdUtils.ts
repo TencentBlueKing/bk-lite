@@ -16,47 +16,35 @@ export interface SimpleThreshold {
   color: string;
 }
 
-interface OrderedThreshold extends SimpleThreshold {
-  numericValue: number;
-  originalIndex: number;
+// 有序等级等于命中条数减一。相同阈值取最后一条，低于所有阈值时取最小值的第一条。
+function thresholdAtValue(thresholds: ReadonlyArray<SimpleThreshold>, value: number) {
+  if (!Array.isArray(thresholds)) return null;
+  let lowest = Infinity;
+  let deepest = -Infinity;
+  let count = 0;
+  let selected: SimpleThreshold | undefined;
+  for (const threshold of thresholds) {
+    const limit = Number(threshold?.value);
+    if (!Number.isFinite(limit)) continue;
+    if (limit <= value) {
+      count++;
+      if (limit >= deepest) {
+        deepest = limit;
+        selected = threshold;
+      }
+    } else if (count === 0 && limit < lowest) {
+      lowest = limit;
+      selected = threshold;
+    }
+  }
+  return selected ? { level: Math.max(0, count - 1), color: selected.color } : null;
 }
 
-function getOrderedThresholds(
-  thresholds: ReadonlyArray<SimpleThreshold>,
-): OrderedThreshold[] {
-  if (!Array.isArray(thresholds)) return [];
-  return thresholds
-    .map((threshold, originalIndex) => ({
-      ...threshold,
-      numericValue: Number(threshold?.value),
-      originalIndex,
-    }))
-    .filter((threshold) => Number.isFinite(threshold.numericValue))
-    .sort((a, b) => a.numericValue - b.numericValue || a.originalIndex - b.originalIndex);
-}
-
-/**
- * 在阈值数组中找到按数值排序后最深的、value <= V 的阈值等级。
- * 规则(design.md §7.7):
- * - 阈值数组为空 -> -1(让上层决定是否回退 unknown)
- * - 阈值数组非空:若 value < 最小阈值,返回 0(基线状态命中最小阈值)
- * - 否则返回最深命中的数值等级
- */
 export function pickThresholdLevel(
   thresholds: ReadonlyArray<SimpleThreshold>,
   value: number,
 ): number {
-  const orderedThresholds = getOrderedThresholds(thresholds);
-  if (orderedThresholds.length === 0) return -1;
-  let level = 0;
-  for (let i = 0; i < orderedThresholds.length; i += 1) {
-    if (value >= orderedThresholds[i].numericValue) {
-      level = i;
-    } else {
-      break;
-    }
-  }
-  return level;
+  return thresholdAtValue(thresholds, value)?.level ?? -1;
 }
 
 /** 阈值列表结构校验(用于 Drawer 中提交前过滤)。 */
@@ -79,11 +67,6 @@ export function pickDeepestThresholdHit(
   thresholds: ReadonlyArray<SimpleThreshold>,
   value: number,
 ): { level: number; color: string } | null {
-  const orderedThresholds = getOrderedThresholds(thresholds);
-  if (orderedThresholds.length === 0) return null;
-  const level = pickThresholdLevel(thresholds, value);
-  if (level < 0) return null;
-  const hit = orderedThresholds[level];
-  if (!hit || typeof hit.color !== 'string') return null;
-  return { level, color: hit.color };
+  const hit = thresholdAtValue(thresholds, value);
+  return typeof hit?.color === 'string' ? hit : null;
 }
