@@ -99,3 +99,38 @@ export const renderFormFeedbackFooter = ({
 };
 
 export default renderFormFeedbackFooter;
+
+export function splitFormFeedbackProps<Props extends FormFeedbackFooterProps & { hideFooter?: boolean }>({
+  confirmText,
+  cancelText,
+  onConfirm,
+  onCancel,
+  confirmLoading,
+  confirmDisabled,
+  cancelDisabled,
+  confirmType,
+  confirmDanger,
+  primaryFirst,
+  secondaryActionsPosition,
+  extra,
+  secondaryActions,
+  hideFooter = false,
+  ...containerProps
+}: Props) {
+  const footerProps = hideFooter ? null : {
+    confirmText,
+    cancelText,
+    onConfirm,
+    onCancel,
+    confirmLoading,
+    confirmDisabled,
+    cancelDisabled,
+    confirmType,
+    confirmDanger,
+    primaryFirst,
+    secondaryActionsPosition,
+    extra,
+    secondaryActions,
+  };
+  return { containerProps, footerProps };
+}
