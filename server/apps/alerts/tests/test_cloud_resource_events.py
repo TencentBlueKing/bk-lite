@@ -78,7 +78,7 @@ def instant_strategy(db):
 @pytest.fixture(autouse=True)
 def stub_cmdb(monkeypatch):
     monkeypatch.setattr(
-        "apps.alerts.common.source_adapter.cloud_events.lookup_cloud_instance",
+        "apps.cmdb.services.cloud_instance_lookup.lookup_cloud_instance",
         lambda *_args, **_kwargs: (None, "empty"),
     )
 
@@ -368,7 +368,7 @@ def test_tencent_query_secret_and_non_cvm_skip(levels, tencent_source, team_secr
 def test_cmdb_match_outcomes(levels, aliyun_source, team_secret, monkeypatch):
     uuid = "123e4567-e89b-42d3-a456-426614174000"
     monkeypatch.setattr(
-        "apps.alerts.common.source_adapter.cloud_events.lookup_cloud_instance",
+        "apps.cmdb.services.cloud_instance_lookup.lookup_cloud_instance",
         lambda *_args, **_kwargs: (uuid, "matched"),
     )
     assert _post(ALIYUN, _executing(), team_secret).status_code == 200
@@ -376,7 +376,7 @@ def test_cmdb_match_outcomes(levels, aliyun_source, team_secret, monkeypatch):
 
     Event.objects.all().delete()
     monkeypatch.setattr(
-        "apps.alerts.common.source_adapter.cloud_events.lookup_cloud_instance",
+        "apps.cmdb.services.cloud_instance_lookup.lookup_cloud_instance",
         lambda *_args, **_kwargs: (None, "empty"),
     )
     assert _post(ALIYUN, _executing(event_id="e-empty"), team_secret).status_code == 200
@@ -384,7 +384,7 @@ def test_cmdb_match_outcomes(levels, aliyun_source, team_secret, monkeypatch):
 
     Event.objects.all().delete()
     monkeypatch.setattr(
-        "apps.alerts.common.source_adapter.cloud_events.lookup_cloud_instance",
+        "apps.cmdb.services.cloud_instance_lookup.lookup_cloud_instance",
         lambda *_args, **_kwargs: (None, "ambiguous"),
     )
     assert _post(ALIYUN, _executing(event_id="e-many"), team_secret).status_code == 200
@@ -398,7 +398,7 @@ def test_cmdb_lookup_failure_keeps_event_and_omits_the_error_text(levels, aliyun
     def explode(*_args, **_kwargs):
         raise RuntimeError(SENTINEL)
 
-    monkeypatch.setattr("apps.alerts.common.source_adapter.cloud_events.lookup_cloud_instance", explode)
+    monkeypatch.setattr("apps.cmdb.services.cloud_instance_lookup.lookup_cloud_instance", explode)
     response = _post(ALIYUN, _executing(), team_secret)
 
     assert response.status_code == 200
@@ -420,7 +420,7 @@ def test_disk_event_keeps_disk_id_and_looks_up_parent(levels, aliyun_source, tea
         seen["call"] = (model_id, resource_id, list(organization_ids))
         return "parent-uuid", "matched"
 
-    monkeypatch.setattr("apps.alerts.common.source_adapter.cloud_events.lookup_cloud_instance", capture)
+    monkeypatch.setattr("apps.cmdb.services.cloud_instance_lookup.lookup_cloud_instance", capture)
     body = _aliyun(
         "ecs:CloudMonitor:Disk[ErrorDetected:Executing]",
         "Executing",
@@ -569,45 +569,3 @@ def test_tencent_cloudevent_reads_product_subject_and_name():
     assert event["item"] == "OutOfMemory"
     assert event["external_id"] == "125:cdb-1:OutOfMemory"
     assert event["action"] == "created"
-
-
-def test_lookup_cloud_instance_keeps_a_single_org_match(monkeypatch):
-    from apps.alerts.common.source_adapter.cloud_events import _lookup_cloud_instance_impl
-
-    rows = [
-        {"inst_uuid": "uuid-1", "organization": [1], "resource_id": "i-test-1"},
-        {"inst_uuid": "uuid-2", "organization": [2], "resource_id": "i-test-1"},
-    ]
-
-    class Client:
-        def __init__(self):
-            self.kwargs = {}
-
-        def query_entity(self, label, params, **kwargs):
-            self.kwargs = {"label": label, "params": params, **kwargs}
-            return rows, len(rows)
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            return False
-
-    client = Client()
-    monkeypatch.setattr("apps.cmdb.graph.drivers.graph_client.GraphClient", lambda **_kwargs: client)
-    inst_uuid, outcome = _lookup_cloud_instance_impl("aliyun_ecs", "i-test-1", [1])
-    assert (inst_uuid, outcome) == ("uuid-1", "matched")
-    assert {"field": "resource_id", "type": "str=", "value": "i-test-1"} in client.kwargs["params"]
-    assert 1 in client.kwargs["format_permission_dict"]
-
-    client.query_entity = lambda *_args, **_kwargs: (
-        [
-            {"inst_uuid": "uuid-1", "organization": [1]},
-            {"inst_uuid": "uuid-2", "organization": [1]},
-        ],
-        2,
-    )
-    assert _lookup_cloud_instance_impl("aliyun_ecs", "i-test-1", [1]) == (None, "ambiguous")
-
-    client.query_entity = lambda *_args, **_kwargs: ([], 0)
-    assert _lookup_cloud_instance_impl("aliyun_ecs", "i-test-1", [1]) == (None, "empty")
