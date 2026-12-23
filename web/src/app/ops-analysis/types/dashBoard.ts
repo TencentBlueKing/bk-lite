@@ -123,7 +123,33 @@ export interface TableConfig {
   columns?: TableColumnConfigItem[];
 }
 
-export interface ValueConfig {
+export interface NodeGraphFieldConfig {
+  nodeGraphIdentityMode?: 'ip' | 'service';
+  nodeGraphSourceField?: string;
+  nodeGraphTargetField?: string;
+  nodeGraphValueField?: string;
+  nodeGraphTargetPortField?: string;
+}
+
+export interface NumericUnitFieldConfig {
+  unit?: string;
+  /** 结构化单位 id（bytesIEC/bps/ms/percent/short…）。设置后启用单位库自动量纲；
+   *  未设置时回退到自由文本 unit（向后兼容）。 */
+  unitId?: string;
+  conversionFactor?: number;
+  decimalPlaces?: number;
+}
+
+export interface TopNFieldConfig {
+  topNLabelField?: string;
+  topNValueField?: string;
+  /** 缺省 relative：条宽按当前列表最大值。absolute：按 barMax，没有则用 gaugeMax。 */
+  barMode?: 'relative' | 'absolute';
+  /** absolute 模式下的满分。条宽为 clamp(value, 0, barMax) / barMax。 */
+  barMax?: number;
+}
+
+export interface ValueConfig extends NodeGraphFieldConfig, NumericUnitFieldConfig, TopNFieldConfig {
   chartType?: string;
   /** 折线柱状合成图的两路来源。普通图表没有这个字段。 */
   sources?: unknown[];
@@ -144,14 +170,8 @@ export interface ValueConfig {
   selectedFields?: string[];
   /** 单值可选说明字段；未设置时不渲染说明行 */
   descriptionField?: string;
-  topNLabelField?: string;
-  topNValueField?: string;
   /** 从单个对象的多个数值字段拆成多行，并保持配置顺序。未配置时仍按数组排名。 */
   topNScalarFields?: Array<{ field: string; label?: string }>;
-  /** 缺省 relative：条宽按当前列表最大值。absolute：按 barMax，没有则用 gaugeMax。 */
-  barMode?: 'relative' | 'absolute';
-  /** absolute 模式下的满分。条宽为 clamp(value, 0, barMax) / barMax。 */
-  barMax?: number;
   /** 排行、饼图、柱状图的展示条数。缺省为全部。 */
   displayLimit?: number;
   /** 饼图和柱状图按数值降序。只存 true，缺省为关闭。 */
@@ -188,19 +208,8 @@ export interface ValueConfig {
   pieScalarFields?: Array<{ field: string; label?: string }>;
   multiValueLabelField?: string;
   multiValueValueField?: string;
-  nodeGraphIdentityMode?: 'ip' | 'service';
-  nodeGraphSourceField?: string;
-  nodeGraphTargetField?: string;
-  nodeGraphValueField?: string;
-  nodeGraphTargetPortField?: string;
-  unit?: string;
-  /** 结构化单位 id（bytesIEC/bps/ms/percent/short…）。设置后启用单位库自动量纲；
-   *  未设置时回退到自由文本 unit（向后兼容）。 */
-  unitId?: string;
   /** 值映射规则（值→文本/色），命中时覆盖数值展示与颜色。 */
   valueMappings?: ValueMapping[];
-  conversionFactor?: number;
-  decimalPlaces?: number;
   thresholdColors?: ThresholdColorConfig[];
   /** 未设置时仍读取第一条选定字段。计数不使用 field。最新值使用 timeField。 */
   scalarCalc?: import('@/app/ops-analysis/utils/scalarReduction').ScalarCalcConfig;

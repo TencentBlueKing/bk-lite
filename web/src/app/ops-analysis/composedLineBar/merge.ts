@@ -1,3 +1,4 @@
+import { copyFields } from '@/utils/copyFields';
 import type {
   DashboardLayoutItem,
   DashboardWidgetLayoutItem,
@@ -130,32 +131,17 @@ const groupColumns = (layout: readonly DashboardLayoutItem[], groupId: string | 
   return group ? group.w : DASHBOARD_GRID_COLS;
 };
 
-/** 合并源按白名单拷贝。叠加映射留在原组件上，不进合并草稿。 */
-const MERGE_DRAFT_OMITTED = [
-  'overlayFields',
-  'overlaySeriesField',
-  'overlayRightAxis',
-  'overlayUnit',
-  'overlayUnitId',
-  'overlayConversionFactor',
-  'overlayDecimalPlaces',
+/** 合并和拆分共享来源字段。叠加映射留在原组件上，不进合并草稿。 */
+const SOURCE_FIELDS = [
+  'chartType', 'dataSource', 'dataSourceParams', 'filterBindings',
+  'dimensionField', 'valueField', 'valueFields', 'seriesField',
+  'unit', 'unitId', 'conversionFactor', 'decimalPlaces',
 ] as const;
 
 const sourceDraft = (widget: DashboardWidgetLayoutItem) => {
   const config = widget.valueConfig ?? {};
-  const draft = {
-    chartType: config.chartType,
-    dataSource: config.dataSource,
-    dataSourceParams: config.dataSourceParams,
-    filterBindings: config.filterBindings,
-    dimensionField: config.dimensionField,
-    valueField: config.valueField,
-    valueFields: config.valueFields,
-    seriesField: config.seriesField,
-    unit: config.unit,
-    unitId: config.unitId,
-    conversionFactor: config.conversionFactor,
-    decimalPlaces: config.decimalPlaces,
+  return {
+    ...copyFields(config, SOURCE_FIELDS),
     displayLimit: config.displayLimit,
     sortByValue: config.sortByValue,
     stackBars: config.stackBars,
@@ -170,10 +156,6 @@ const sourceDraft = (widget: DashboardWidgetLayoutItem) => {
     h: widget.h,
     groupId: widget.groupId ?? null,
   };
-  MERGE_DRAFT_OMITTED.forEach((key) => {
-    delete (draft as Record<string, unknown>)[key];
-  });
-  return draft;
 };
 
 const categoriesOf = (widget: DashboardWidgetLayoutItem, rows: unknown) => (
@@ -369,18 +351,7 @@ const restoredConfig = (
   interaction: WidgetInteractionLink | undefined,
 ): ValueConfig => {
   const next: ValueConfig & Record<string, unknown> = {
-    chartType: source.chartType,
-    dataSource: source.dataSource,
-    dataSourceParams: source.dataSourceParams,
-    filterBindings: source.filterBindings,
-    dimensionField: source.dimensionField,
-    valueField: source.valueField,
-    valueFields: source.valueFields,
-    seriesField: source.seriesField,
-    unit: source.unit,
-    unitId: source.unitId,
-    conversionFactor: source.conversionFactor,
-    decimalPlaces: source.decimalPlaces,
+    ...copyFields(source, SOURCE_FIELDS),
     thresholdColors: source.thresholdColors,
     interaction,
   };

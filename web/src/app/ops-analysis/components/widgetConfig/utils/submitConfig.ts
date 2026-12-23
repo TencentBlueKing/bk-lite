@@ -1,3 +1,4 @@
+import { copyFields } from '@/utils/copyFields';
 import type {
   CardListConfig,
   DashboardActionConfig,
@@ -6,6 +7,9 @@ import type {
   TableConfig,
   TableFilterFieldConfig,
   ValueConfig,
+  NodeGraphFieldConfig,
+  NumericUnitFieldConfig,
+  TopNFieldConfig,
   WidgetConfig,
 } from '@/app/ops-analysis/types/dashBoard';
 import type { ParamItem } from '@/app/ops-analysis/types/dataSource';
@@ -52,7 +56,7 @@ import {
   type ScalarCalcMethod,
 } from '@/app/ops-analysis/utils/scalarReduction';
 
-export interface WidgetConfigFormValues {
+export interface WidgetConfigFormValues extends NodeGraphFieldConfig, NumericUnitFieldConfig, TopNFieldConfig {
   name: string;
   description?: string;
   chartType: string;
@@ -73,11 +77,7 @@ export interface WidgetConfigFormValues {
   tableConfig?: TableConfig;
   selectedFields?: string[];
   descriptionField?: string;
-  topNLabelField?: string;
-  topNValueField?: string;
   topNScalarFields?: Array<{ field?: string; label?: string }>;
-  barMode?: 'relative' | 'absolute';
-  barMax?: number;
   dimensionField?: string;
   valueField?: string;
   valueFields?: string[];
@@ -98,16 +98,7 @@ export interface WidgetConfigFormValues {
   referenceLines?: Array<{ name?: string; value?: number | null; color?: string }>;
   multiValueLabelField?: string;
   multiValueValueField?: string;
-  nodeGraphIdentityMode?: 'ip' | 'service';
-  nodeGraphSourceField?: string;
-  nodeGraphTargetField?: string;
-  nodeGraphValueField?: string;
-  nodeGraphTargetPortField?: string;
-  unit?: string;
-  unitId?: string;
   valueMappings?: ValueConfig['valueMappings'];
-  conversionFactor?: number;
-  decimalPlaces?: number;
   gaugeMin?: number;
   gaugeMax?: number;
   gaugeShape?: 'semicircle' | 'circle';
@@ -434,6 +425,17 @@ const trimOptionalField = (value?: string) => {
   return trimmed ? trimmed : undefined;
 };
 
+const TOP_N_FIELDS = ['topNLabelField', 'topNValueField', 'topNScalarFields', 'barMode', 'barMax'] as const;
+const LINE_BAR_FIELDS = ['dimensionField', 'valueField', 'valueFields', 'seriesField'] as const;
+const MULTI_VALUE_FIELDS = ['multiValueLabelField', 'multiValueValueField'] as const;
+const NODE_GRAPH_FIELDS = [
+  'nodeGraphIdentityMode',
+  'nodeGraphSourceField',
+  'nodeGraphTargetField',
+  'nodeGraphValueField',
+  'nodeGraphTargetPortField',
+] as const;
+
 const CARD_LIST_FOREIGN_KEYS = [
   'tableConfig',
   'actions',
@@ -441,22 +443,10 @@ const CARD_LIST_FOREIGN_KEYS = [
   'radar',
   'selectedFields',
   'descriptionField',
-  'topNLabelField',
-  'topNValueField',
-  'topNScalarFields',
-  'barMode',
-  'barMax',
-  'dimensionField',
-  'valueField',
-  'valueFields',
-  'seriesField',
-  'multiValueLabelField',
-  'multiValueValueField',
-  'nodeGraphIdentityMode',
-  'nodeGraphSourceField',
-  'nodeGraphTargetField',
-  'nodeGraphValueField',
-  'nodeGraphTargetPortField',
+  ...TOP_N_FIELDS,
+  ...LINE_BAR_FIELDS,
+  ...MULTI_VALUE_FIELDS,
+  ...NODE_GRAPH_FIELDS,
 ] as const;
 
 const OPTIONAL_NUMERIC_DISPLAY_FIELDS = [
@@ -555,68 +545,28 @@ export const omitForeignChartTypeFields = <T extends object>(
   return stripUnsetOptionalNumericDisplayFields(next);
 };
 
+// 仪表盘用缺省值覆盖已有配置。保留字段顺序和显式 undefined，避免把表单私有字段写入看板。
+const DASHBOARD_PATCH_FIELDS = [
+  'dataSource', 'chartType', 'sceneWidgetType',
+  'networkStatusTopology', 'relatedTopology', 'applicationTopology', 'room3D', 'application3DWall',
+  'dataSourceParams', 'tableConfig', 'filterBindings', 'selectedFields', 'scalarCalc', 'descriptionField',
+  ...TOP_N_FIELDS,
+  ...LINE_BAR_FIELDS,
+  ...LINE_BAR_OVERLAY_KEYS,
+  'pieScalarFields',
+  ...MULTI_VALUE_FIELDS,
+  'eventTimeline', 'radar',
+  ...NODE_GRAPH_FIELDS,
+  'unit', 'unitId', 'valueMappings', 'chartThemeMode', 'appearance',
+  'conversionFactor', 'decimalPlaces', 'thresholdColors',
+  'gaugeMin', 'gaugeMax', 'gaugeShape', 'cardList',
+  'compare', 'compareMode', 'singleStyle', 'interaction', 'actions',
+] as const;
+
 export const dashboardWidgetValueConfigPatch = (
   config: WidgetConfig,
 ): ValueConfig => {
-  const patch: ValueConfig & Record<string, unknown> = {
-    dataSource: config.dataSource,
-    chartType: config.chartType,
-    sceneWidgetType: config.sceneWidgetType,
-    networkStatusTopology: config.networkStatusTopology,
-    relatedTopology: config.relatedTopology,
-    applicationTopology: config.applicationTopology,
-    room3D: config.room3D,
-    application3DWall: config.application3DWall,
-    dataSourceParams: config.dataSourceParams,
-    tableConfig: config.tableConfig,
-    filterBindings: config.filterBindings,
-    selectedFields: config.selectedFields,
-    scalarCalc: config.scalarCalc,
-    descriptionField: config.descriptionField,
-    topNLabelField: config.topNLabelField,
-    topNValueField: config.topNValueField,
-    topNScalarFields: config.topNScalarFields,
-    barMode: config.barMode,
-    barMax: config.barMax,
-    dimensionField: config.dimensionField,
-    valueField: config.valueField,
-    valueFields: config.valueFields,
-    seriesField: config.seriesField,
-    overlayFields: config.overlayFields,
-    overlaySeriesField: config.overlaySeriesField,
-    overlayRightAxis: config.overlayRightAxis,
-    overlayUnit: config.overlayUnit,
-    overlayUnitId: config.overlayUnitId,
-    overlayConversionFactor: config.overlayConversionFactor,
-    overlayDecimalPlaces: config.overlayDecimalPlaces,
-    pieScalarFields: config.pieScalarFields,
-    multiValueLabelField: config.multiValueLabelField,
-    multiValueValueField: config.multiValueValueField,
-    eventTimeline: config.eventTimeline,
-    radar: config.radar,
-    nodeGraphIdentityMode: config.nodeGraphIdentityMode,
-    nodeGraphSourceField: config.nodeGraphSourceField,
-    nodeGraphTargetField: config.nodeGraphTargetField,
-    nodeGraphValueField: config.nodeGraphValueField,
-    nodeGraphTargetPortField: config.nodeGraphTargetPortField,
-    unit: config.unit,
-    unitId: config.unitId,
-    valueMappings: config.valueMappings,
-    chartThemeMode: config.chartThemeMode,
-    appearance: config.appearance,
-    conversionFactor: config.conversionFactor,
-    decimalPlaces: config.decimalPlaces,
-    thresholdColors: config.thresholdColors,
-    gaugeMin: config.gaugeMin,
-    gaugeMax: config.gaugeMax,
-    gaugeShape: config.gaugeShape,
-    cardList: config.cardList,
-    compare: config.compare,
-    compareMode: config.compareMode,
-    singleStyle: config.singleStyle,
-    interaction: config.interaction,
-    actions: config.actions,
-  };
+  const patch = copyFields(config, DASHBOARD_PATCH_FIELDS);
   applyChartDisplay(patch, config);
   return patch;
 };

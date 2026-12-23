@@ -1,6 +1,7 @@
 import type { ParamItem } from '@/app/ops-analysis/types/dataSource';
 import type {
   FilterBindings,
+  NumericUnitFieldConfig,
   WidgetInteractionLink,
 } from '@/app/ops-analysis/types/dashBoard';
 import { applyChartDisplay, readChartDisplay } from '@/app/ops-analysis/utils/chartDisplay';
@@ -23,7 +24,7 @@ export type ComposedGeometry = 'line' | 'bar';
 
 export type ComposedSourceSlot = 0 | 1;
 
-export interface ComposedLineBarSource {
+export interface ComposedLineBarSource extends NumericUnitFieldConfig {
   chartType: ComposedGeometry;
   dataSource?: string | number;
   dataSourceParams?: ParamItem[];
@@ -32,10 +33,6 @@ export interface ComposedLineBarSource {
   valueField?: string;
   valueFields?: string[];
   seriesField?: string;
-  unit?: string;
-  unitId?: string;
-  conversionFactor?: number;
-  decimalPlaces?: number;
   displayLimit?: number;
   sortByValue?: true;
   stackBars?: true;
