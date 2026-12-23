@@ -37,10 +37,3 @@ class ServerBlueException(BlueException):
 
     def __str__(self):
         return self.MESSAGE if getattr(self, "message", None) is None else self.message
-
-
-class SyncResourceDataError(ServerBlueException):
-
-    MESSAGE = "同步云资源数据失败"
-    ERROR_CODE = "50003"
-    STATUS_CODE = 500

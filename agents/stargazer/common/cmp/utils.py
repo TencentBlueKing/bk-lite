@@ -207,22 +207,3 @@ def get_storage_pricemodule(cloud_type, account_config_name, region_id=None, zon
     # except Exception:
     #     logger.exception("get_storage_pricemodule error")
     #     return None, ()
-
-
-def list_dict_duplicate_removal(data, resource_type):
-    """
-    数据根据resource_id去重,磁盘需要根据resource_id和server_id联合去重
-    """
-    pass
-    # distinct_list = []
-    # for ins in data:
-    #     if resource_type == CloudResourceType.DISK.value:
-    #         distinct_result = any(
-    #             distinct["resource_id"] == ins["resource_id"] and distinct["server_id"] == ins["server_id"]
-    #             for distinct in distinct_list
-    #         )
-    #     else:
-    #         distinct_result = any(distinct["resource_id"] == ins["resource_id"] for distinct in distinct_list)
-    #     if not distinct_result:
-    #         distinct_list.append(ins)
-    # return distinct_list

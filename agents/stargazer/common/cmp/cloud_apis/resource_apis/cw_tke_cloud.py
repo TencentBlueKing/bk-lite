@@ -112,24 +112,3 @@ class TKECloud:
             return {"result": "success"}
         else:
             return {"result": "failed"}
-
-
-if __name__ == "__main__":
-    pass
-    # import os
-    #
-    # os.environ.setdefault("DJANGO_SETTINGS_MODULE", "settings")
-    # import django
-    #
-    # django.setup()
-    #
-    # # cw = CwTKECloud()
-    # # node_list = cw.node_list()
-    # # print(node_list)
-    # # cw.node_details('mc-6npmcrfm')
-    # # cw.clusters()
-    #
-    # from common.cmp.cloud_apis.resource_apis.sync_cloud_resource.cloud_resource import SyncTKECloudResource
-    #
-    # sytke = SyncTKECloudResource()
-    # sytke.sync_node_list()
