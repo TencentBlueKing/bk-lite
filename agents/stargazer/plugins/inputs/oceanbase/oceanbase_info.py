@@ -23,6 +23,23 @@ class OceanbaseInfo:
         self.password = kwargs.get("password", "")
         self.tenant = kwargs.get("tenant", "sys")
 
+    async def probe(self):
+        import asyncio
+        import socket
+
+        from core.collection.contracts import AccessProbeResult, AccessProbeStatus
+        from core.collection.minimal_probe import classify_probe_failure
+
+        def _connect():
+            with socket.create_connection((self.host, self.port), timeout=10):
+                return True
+
+        try:
+            await asyncio.to_thread(_connect)
+        except Exception as error:  # noqa: BLE001
+            return classify_probe_failure(error)
+        return AccessProbeResult(status=AccessProbeStatus.NOT_SUPPORTED)
+
     def list_all_resources(self):
         """G5.2 占位实现:OceanBase 镜像 license 不可达 + pyobclient SDK 未装,返回空 list。
 
@@ -33,7 +50,6 @@ class OceanbaseInfo:
         4. 实现租户 / 资源池 / 数据库 列表采集
         """
         logger.warning(
-            "G5.2 oceanbase collector blocked: community image + pyobclient SDK "
-            "need setup on amd64 CI; see phase5-execution-report 2026-07-08"
+            "G5.2 oceanbase collector blocked: community image + pyobclient SDK " "need setup on amd64 CI; see phase5-execution-report 2026-07-08"
         )
         return []

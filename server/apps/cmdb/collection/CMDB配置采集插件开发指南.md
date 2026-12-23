@@ -613,8 +613,10 @@ class CollectBase(metaclass=ABCMeta):
     # 基类提供的通用方法
     def prom_sql(self):
         """生成 PromQL 查询语句"""
-        sql = " or ".join(f"{m}{{instance_id={self._instance_id}}}" for m in self._metrics)
-        return sql
+        names = list(self._metrics)
+        if len(names) == 1:
+            return f"{names[0]}{{instance_id={self._instance_id}}}"
+        return f"{{__name__=~'{'|'.join(names)}',instance_id={self._instance_id}}}"
     
     def query_data(self):
         """查询 VictoriaMetrics"""

@@ -27,7 +27,13 @@ import NodeMgmtSyncDetail from './components/nodeMgmtSyncDetail';
 import CollectionStats from './components/collectionStats';
 import ReconcileDrawer from './components/reconcileDrawer';
 import AccessCheckDrawer, { type AccessCheckPayload } from './components/accessCheckDrawer';
-import { ACCESS_CHECK_MODEL_IDS } from './accessCheckScope';
+import { inAccessCheckScope } from './accessCheckScope';
+import {
+  collectionListHref,
+  collectionRunHref,
+  readCollectionListFilters,
+  writeCollectionListFilters,
+} from './collectionListQuery';
 import { collectionActions } from './immediateCollectionActions';
 import {
   findPluginCategory,
@@ -237,6 +243,12 @@ const ProfessionalCollection: React.FC = () => {
           params.delete('view');
         }
       }
+      writeCollectionListFilters(params, {
+        name: stateRef.current.searchText,
+        execStatus: stateRef.current.currentExecStatus,
+        page: stateRef.current.pagination.current,
+        pageSize: stateRef.current.pagination.pageSize,
+      });
 
       const query = params.toString();
       return query ? `${pathname}?${query}` : pathname;
@@ -412,6 +424,19 @@ const ProfessionalCollection: React.FC = () => {
       categoryListRef.current = nextCategories;
       if (!data.length) return;
 
+      const restored = readCollectionListFilters(searchParams);
+      stateRef.current.searchText = restored.name;
+      stateRef.current.currentExecStatus = restored.execStatus as ExecStatusType | undefined;
+      stateRef.current.pagination.current = restored.page;
+      stateRef.current.pagination.pageSize = restored.pageSize;
+      setSearchTextUI(restored.name);
+      setCurrentExecStatusUI(restored.execStatus as ExecStatusType | undefined);
+      setPaginationUI((prev) => ({
+        ...prev,
+        current: restored.page,
+        pageSize: restored.pageSize,
+      }));
+
       const urlPluginId = searchParams.get('plugin') || '';
       const pluginCategory = findPluginCategory(nextCategories, urlPluginId);
       if (pluginCategory && urlPluginId) {
@@ -486,6 +511,7 @@ const ProfessionalCollection: React.FC = () => {
     stateRef.current.pagination.current = 1;
     setPaginationUI((prev) => ({ ...prev, current: 1 }));
     fetchData();
+    syncUrlState({}, 'replace');
   };
 
   const handleTableChange = (
@@ -516,6 +542,7 @@ const ProfessionalCollection: React.FC = () => {
     }));
 
     fetchData();
+    syncUrlState({}, 'replace');
   };
 
   const resetTaskListQuery = () => {
@@ -831,14 +858,14 @@ const ProfessionalCollection: React.FC = () => {
       try {
         setExecutingTaskIds((prev) => [...prev, record.id]);
         await collectApi.collectNow(record.id.toString());
-        router.push(`/cmdb/assetManage/autoDiscovery/collection/run/${record.id}`);
+        router.push(collectionRunHref(record.id, collectionListHref(new URLSearchParams(searchParams.toString()))));
       } catch (error) {
         console.error('Failed to collect now:', error);
       } finally {
         setExecutingTaskIds((prev) => prev.filter((id) => id !== record.id));
       }
     },
-    [collectApi, executingTaskIds, router]
+    [collectApi, executingTaskIds, router, searchParams]
   );
 
   const handleGoToCollectTool = useCallback(
@@ -1057,7 +1084,7 @@ const ProfessionalCollection: React.FC = () => {
                 )}
             </span>
           </PermissionWrapper>
-          {ACCESS_CHECK_MODEL_IDS.has(record.model_id) && (
+          {inAccessCheckScope(record) && (
             <PermissionWrapper
               requiredPermissions={['Execute']}
               instPermissions={record.permission}
@@ -1148,8 +1175,8 @@ const ProfessionalCollection: React.FC = () => {
 
   const accessCheckRender = useCallback(
     (record: CollectTask) => {
-      if (!ACCESS_CHECK_MODEL_IDS.has(record.model_id)) {
-        return <span>--</span>;
+      if (!inAccessCheckScope(record)) {
+        return <span>—</span>;
       }
       return (
         <PermissionWrapper
@@ -1907,7 +1934,7 @@ const ProfessionalCollection: React.FC = () => {
                 <Button
                   onClick={() => {
                     handleCloseDetailDrawer();
-                    router.push(`/cmdb/assetManage/autoDiscovery/collection/run/${currentTask.id}`);
+                    router.push(collectionRunHref(currentTask.id, collectionListHref(new URLSearchParams(searchParams.toString()))));
                   }}
                 >
                   {t('Collection.immediateRun.open')}

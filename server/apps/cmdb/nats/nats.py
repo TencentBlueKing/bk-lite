@@ -1221,8 +1221,14 @@ def _record_config_file_sync(payload: dict, result: dict) -> None:
     if task is None:
         return
     callback_status = str(payload.get("status") or "error").lower()
+    collect_failed = callback_status != "success"
     written = callback_status == "success" and not str((result or {}).get("error") or "")
-    ImmediateCollectionService.apply_direct_sync(task, written=written)
+    ImmediateCollectionService.apply_direct_sync(
+        task,
+        written=written,
+        collect_failed=collect_failed,
+        instance_uuid=str(payload.get("instance_uuid") or ""),
+    )
 
 
 @nats_client.register

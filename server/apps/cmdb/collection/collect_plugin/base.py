@@ -2,6 +2,7 @@
 # @File: base.py
 # @Time: 2025/3/25 17:15
 # @Author: windyzhao
+import re
 from abc import ABCMeta, abstractmethod
 from datetime import datetime, timezone
 
@@ -13,7 +14,7 @@ from apps.core.logger import cmdb_logger as logger
 def is_failed_vm_metric(row):
     """识别仅用于原始详情展示、不能进入 CMDB 计算的失败指标。"""
     metric = row.get("metric", {}) if isinstance(row, dict) else {}
-    return str(metric.get("collect_status", "")).lower() == "failed" or bool(metric.get("cmdb_collect_error"))
+    return str(metric.get("collect_status", "")).lower() == "failed" or bool(metric.get("cmdb_collect_error")) or bool(metric.get("collect_error"))
 
 
 class CollectBase(metaclass=ABCMeta):
@@ -86,8 +87,13 @@ class CollectBase(metaclass=ABCMeta):
     def prom_sql(self):
         from apps.cmdb.services.pc_discovery import vm_query_metric_name
 
-        sql = " or ".join("{}{{instance_id='{}'}}".format(vm_query_metric_name(m), self._instance_id) for m in self._metrics)
-        return sql
+        names = [vm_query_metric_name(metric) for metric in self._metrics]
+        if len(names) == 1:
+            return "{}{{instance_id='{}'}}".format(names[0], self._instance_id)
+        # 完成轮次查询会带 evaluation time。VictoriaMetrics 对
+        # last_over_time((a or b)[w]) 加 time= 会返回空。
+        name_pattern = "|".join(re.escape(name) for name in names)
+        return "{{__name__=~'{}',instance_id='{}'}}".format(name_pattern, self._instance_id)
 
     def get_collect_inst(self):
         if self._collect_inst is not None:

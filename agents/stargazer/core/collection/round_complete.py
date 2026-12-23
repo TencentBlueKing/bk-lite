@@ -124,14 +124,7 @@ def round_complete_skip_reason(request: CollectionRequest, summary) -> str | Non
         return "not_applicable"
     if _is_topology_role(request.params):
         return _topology_round_complete_skip_reason(summary)
-    if (
-        summary.total <= 0
-        or summary.collection_succeeded != summary.total
-        or summary.collection_failed
-        or summary.unreachable
-        or summary.deferred
-        or summary.skipped
-    ):
+    if summary.total <= 0 or summary.collection_succeeded <= 0 or summary.deferred or summary.skipped:
         return "collection_incomplete"
     if summary.publish_unknown:
         return "delivery_unknown"

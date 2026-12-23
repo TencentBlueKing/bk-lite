@@ -38,7 +38,9 @@ __all__ = [
     "TargetCollectionResult",
     "TargetExecutorSettings",
     "build_collection_result_id",
+    "has_failed_row_metrics",
     "has_publishable_metrics",
+    "should_publish_collection_metrics",
 ]
 
 
@@ -84,6 +86,37 @@ def has_publishable_metrics(value: Any) -> bool:
     if isinstance(value, str):
         return bool(value.strip())
     return bool(value)
+
+
+def _metric_rows(value: Any):
+    data = None
+    if isinstance(value, StructuredMetricsPayload):
+        data = value.data
+    elif isinstance(value, Mapping):
+        nested = value.get("data")
+        data = nested if isinstance(nested, Mapping) else value
+    if not isinstance(data, Mapping):
+        return
+    for rows in data.values():
+        if isinstance(rows, (list, tuple)):
+            yield from rows
+
+
+def has_failed_row_metrics(value: Any) -> bool:
+    """失败目标是否带着可回传的失败行，供同步保留原值并记本轮失败。"""
+
+    for item in _metric_rows(value):
+        if isinstance(item, Mapping) and str(item.get("collect_status") or "").lower() in {"failed", "error"}:
+            return True
+    return False
+
+
+def should_publish_collection_metrics(status: str, value: Any) -> bool:
+    if status == "success":
+        return has_publishable_metrics(value)
+    if status in {"failed", "unreachable"}:
+        return has_failed_row_metrics(value)
+    return False
 
 
 @dataclass(frozen=True)
@@ -166,6 +199,7 @@ class RunSummary:
     round_complete_marker_failed: int = 0
     collection_error_code: str = ""
     collection_error_detail: str = ""
+    failure_samples: str = ""
 
     @property
     def succeeded(self) -> int:

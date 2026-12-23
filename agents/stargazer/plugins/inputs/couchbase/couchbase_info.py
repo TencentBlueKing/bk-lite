@@ -24,6 +24,30 @@ class CouchbaseInfo:
         self.password = kwargs.get("password", "")
         self.bucket = kwargs.get("bucket", "")
 
+    async def probe(self):
+        import asyncio
+
+        from core.collection.contracts import AccessProbeResult, AccessProbeStatus
+        from core.collection.minimal_probe import classify_http_status, classify_probe_failure
+
+        def _read():
+            import requests
+
+            port = self.port or 8091
+            resp = requests.get(
+                f"http://{self.host}:{port}/pools",
+                auth=(self.user, self.password),
+                timeout=10,
+            )
+            return resp.status_code
+
+        try:
+            status = await asyncio.to_thread(_read)
+        except Exception as error:  # noqa: BLE001
+            return classify_probe_failure(error)
+        classified = classify_http_status(status)
+        return classified or AccessProbeResult(status=AccessProbeStatus.READY)
+
     def list_all_resources(self):
         """G5.2 占位实现:couchbase SDK 未装 + Enterprise license 不可达,返回空 list。
 

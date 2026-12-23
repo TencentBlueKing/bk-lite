@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from apps.cmdb.collection.collect_plugin.base import CollectBase
+from apps.cmdb.collection.collect_plugin.base import CollectBase, is_failed_vm_metric
 from apps.cmdb.collection.collect_util import timestamp_gt_one_day_ago
 from apps.cmdb.collection.metrics_cannula import MetricsCannula
 
@@ -528,9 +528,10 @@ def test_collect_base_init_skips_dict_instances_for_ip_tasks(monkeypatch):
 def test_collect_base_prom_sql(monkeypatch):
     r = _dummy(monkeypatch)
     sql = r.prom_sql()
-    assert "host_info_gauge{instance_id='cmdb_42'}" in sql
-    assert "host_proc_info_gauge{instance_id='cmdb_42'}" in sql
-    assert " or " in sql
+    # 完成轮次查询会带 evaluation time。VictoriaMetrics 对
+    # last_over_time((a or b)[w]) 加 time= 会返回空，多指标必须用名称并集。
+    assert sql == "{__name__=~'host_info_gauge|host_proc_info_gauge',instance_id='cmdb_42'}"
+    assert " or " not in sql
 
 
 def test_collect_base_check_metrics(monkeypatch):
@@ -639,6 +640,12 @@ def test_collect_base_keeps_explicit_snapshot_completeness():
 
     assert complete.snapshot_complete is True
     assert partial.snapshot_complete is False
+
+
+def test_collect_error_marks_the_metric_failed_even_if_status_was_overwritten():
+    assert is_failed_vm_metric({"metric": {"collect_status": "success", "collect_error": "tls_handshake_failed"}}) is True
+    assert is_failed_vm_metric({"metric": {"collect_status": "failed"}}) is True
+    assert is_failed_vm_metric({"metric": {"collect_status": "success", "issuer": "CN=Test"}}) is False
 
 
 # --------------------------------------------------------------------------

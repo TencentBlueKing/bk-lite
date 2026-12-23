@@ -236,6 +236,19 @@ class CollectionService:
                 error = ""
                 if not result.get("success", True):
                     error = str(result_data.get("cmdb_collect_error", result.get("error", "Unknown error")))
+                else:
+                    failed_rows = []
+                    for items in processed.values():
+                        if not isinstance(items, list):
+                            continue
+                        failed_rows.extend(
+                            item for item in items if isinstance(item, dict) and str(item.get("collect_status") or "").lower() == "failed"
+                        )
+                    business_rows = [item for items in processed.values() if isinstance(items, list) for item in items if isinstance(item, dict)]
+                    if business_rows and len(failed_rows) == len(business_rows):
+                        first_failed = failed_rows[0]
+                        collect_error = first_failed.get("collect_error") or first_failed.get("cmdb_collect_error")
+                        error = str(collect_error or "collection failed")
                 final_result = StructuredMetricsPayload(
                     data=processed,
                     error=error,
@@ -309,6 +322,21 @@ class CollectionService:
             # 提取错误信息
             result_data = result.get("result", {})
             error_msg = result_data.get("cmdb_collect_error", result.get("error", "Unknown error"))
+            failed_rows = result_data.get(self.model_id) if isinstance(result_data, dict) else None
+            if isinstance(failed_rows, list) and failed_rows and all(isinstance(item, dict) for item in failed_rows):
+                kept = []
+                for item in failed_rows:
+                    row = dict(item)
+                    if self.host:
+                        row["host"] = self.host
+                    row["bk_obj_id"] = self.model_id
+                    row.setdefault("collect_status", "failed")
+                    row.setdefault("collect_error", error_msg)
+                    self._strip_snapshot_transport_fields(row)
+                    self._encode_winsphere_metric_labels(row)
+                    kept.append(row)
+                processed[self.model_id] = kept
+                return processed
 
             # 创建错误记录
             error_record = {
@@ -353,7 +381,7 @@ class CollectionService:
                 # 单个字典的情况
                 if self.host:
                     items["host"] = self.host
-                items["collect_status"] = "success"
+                items.setdefault("collect_status", "success")
                 items["bk_obj_id"] = model_id
                 self._strip_snapshot_transport_fields(items)
                 self._encode_winsphere_metric_labels(items)

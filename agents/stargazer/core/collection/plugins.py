@@ -81,6 +81,8 @@ class ConfigurationCollectionPlugin:
     async def _inject_custom_script(self, request: CollectionRequest) -> None:
         if str(request.params.get("plugin_name") or "") != "custom_script_info":
             return
+        if request.access_check:
+            return
         if request.params.get("script_content"):
             return
         from plugins.inputs.custom_script.collector import ScriptFetchError, fetch_custom_script
@@ -361,10 +363,7 @@ def _probe_service_key(
     )
 
 
-_SCRIPT_NOTE = re.compile(
-    r"^(?:脚本输出不符合解析条件，无法解析(?:。脚本输出：\S.{0,100})?"
-    r"|脚本退出码为 [1-9][0-9]{0,4}(?:。脚本输出：\S.{0,100})?)$"
-)
+_SCRIPT_NOTE = re.compile(r"^(?:脚本输出不符合解析条件，无法解析(?:。脚本输出：\S.{0,100})?" r"|脚本退出码为 [1-9][0-9]{0,4}(?:。脚本输出：\S.{0,100})?)$")
 
 
 def _extract_collection_error(value: Any) -> str:
@@ -394,8 +393,39 @@ def _extract_collection_error(value: Any) -> str:
     return "collection failed"
 
 
+_STABLE_COLLECT_CODES = {
+    "domain_missing": CollectOutcomeStatus.FAILED,
+    "dns_resolution_failed": CollectOutcomeStatus.UNREACHABLE,
+    "tcp_connection_refused": CollectOutcomeStatus.UNREACHABLE,
+    "tcp_connect_timeout": CollectOutcomeStatus.UNREACHABLE,
+    "tcp_connect_failed": CollectOutcomeStatus.UNREACHABLE,
+    "tcp_no_route": CollectOutcomeStatus.UNREACHABLE,
+    "target_unreachable": CollectOutcomeStatus.UNREACHABLE,
+    "tls_handshake_failed": CollectOutcomeStatus.FAILED,
+    "tls_validation_failed": CollectOutcomeStatus.UNREACHABLE,
+    "authentication_failed": CollectOutcomeStatus.AUTH_FAILED,
+    "credential_user": CollectOutcomeStatus.AUTH_FAILED,
+    "credential_password": CollectOutcomeStatus.AUTH_FAILED,
+    "credential_user_or_password": CollectOutcomeStatus.AUTH_FAILED,
+    "credential_database": CollectOutcomeStatus.AUTH_FAILED,
+    "credential_token": CollectOutcomeStatus.AUTH_FAILED,
+    "service_credential_rejected": CollectOutcomeStatus.AUTH_FAILED,
+    "enable_rejected": CollectOutcomeStatus.FAILED,
+    "capability_denied": CollectOutcomeStatus.FAILED,
+    "snmp_no_response": CollectOutcomeStatus.RETRY_CREDENTIAL,
+}
+
+
 def _failure_outcome(error: str, *, value: Any = None) -> CollectOutcome:
-    normalized = str(error or "").lower()
+    token = str(error or "").strip().lower()
+    if token in _STABLE_COLLECT_CODES:
+        return CollectOutcome(
+            status=_STABLE_COLLECT_CODES[token],
+            value=value,
+            error_code=token,
+            detail="",
+        )
+    normalized = token
     if "tls validation failed" in normalized:
         status = CollectOutcomeStatus.UNREACHABLE
         error_code = "tls_validation_failed"

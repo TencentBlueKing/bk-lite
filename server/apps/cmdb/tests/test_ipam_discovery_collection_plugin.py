@@ -14,6 +14,16 @@ def test_ip_discovery_plugin_registered():
     assert tuple(plugin_cls.metric_names) == ("ip_info_gauge", "ip_info", "ip_scan_info_gauge", "ip_scan_info")
 
 
+def test_ip_discovery_plugin_prom_sql_uses_metric_union():
+    from apps.cmdb.collection.plugins.community.ipam.ip import IPAMDiscoveryCollectionPlugin
+
+    task = types.SimpleNamespace(id=38, model_id="ip", instances={"subnet_uuids": ["subnet-1"]}, params={})
+    runner = IPAMDiscoveryCollectionPlugin(inst_name="", inst_id=None, task_id=38, collect_inst=task)
+    sql = runner.prom_sql()
+    assert sql == ("{__name__=~'ip_info_gauge|ip_info|ip_scan_info_gauge|ip_scan_info'," "instance_id='cmdb_38'}")
+    assert " or " not in sql
+
+
 def test_ip_discovery_plugin_applies_vm_rows(monkeypatch):
     from apps.cmdb.collection.plugins.community.ipam.ip import IPAMDiscoveryCollectionPlugin
 

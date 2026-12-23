@@ -17,15 +17,25 @@ from psycopg.rows import dict_row
 from sanic.log import logger
 
 
+def _postgresql_failure_chain(error: BaseException):
+    seen = set()
+    current: BaseException | None = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        yield current
+        current = current.__cause__ or current.__context__
+
+
 def _classify_postgresql_failure(
     error: BaseException,
     *,
     user_present: bool,
     password_present: bool,
 ) -> AccessProbeResult | None:
-    cause = error.__cause__ or error.__context__
-    sqlstate = getattr(error, "sqlstate", None) or getattr(cause, "sqlstate", None)
-    if sqlstate == "28P01":
+    chain = list(_postgresql_failure_chain(error))
+    sqlstate = next((getattr(item, "sqlstate", None) for item in chain if getattr(item, "sqlstate", None)), None)
+    text = " ".join(str(item) for item in chain).lower()
+    if sqlstate == "28P01" or "password authentication failed" in text:
         if not user_present:
             detail = "credential_user"
         elif not password_present:
@@ -36,7 +46,6 @@ def _classify_postgresql_failure(
     if sqlstate == "3D000":
         return AccessProbeResult(status=AccessProbeStatus.AUTH_FAILED, error_code="credential_database")
     if sqlstate in {"08001", "08006"}:
-        text = " ".join(str(part) for part in (error, cause) if part).lower()
         if "timeout" in text or "timed out" in text:
             detail = "tcp_connect_timeout"
         elif "refused" in text:
@@ -187,7 +196,13 @@ class PostgresqlInfo:
                 "list_all_resources",
                 type(err).__name__,
             )
-            inst_data = {"result": {"cmdb_collect_error": str(err)}, "success": False}
+            classified = _classify_postgresql_failure(
+                err,
+                user_present=bool(str(self.user or "").strip()),
+                password_present=bool(self.password),
+            )
+            error_text = classified.error_code if classified is not None else str(err)
+            inst_data = {"result": {"cmdb_collect_error": error_text}, "success": False}
         finally:
             await self.close()
         return inst_data

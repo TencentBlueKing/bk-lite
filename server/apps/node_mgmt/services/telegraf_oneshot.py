@@ -4,6 +4,7 @@ import shlex
 from dataclasses import dataclass
 
 import toml
+import tomllib
 from django.core import signing
 
 from apps.core.logger import node_logger as logger
@@ -32,8 +33,8 @@ class _Runtime:
 
 
 class TelegrafOneShotService:
-    MAX_CONFIGS = 2
-    MAX_CONFIG_BYTES = 64 * 1024
+    MAX_CONFIGS = 64
+    MAX_CONFIG_BYTES = 512 * 1024
     MAX_ENV_VARS = 256
     MAX_ENV_BYTES = 128 * 1024
     MAX_STDOUT_BYTES = 256 * 1024
@@ -45,7 +46,8 @@ class TelegrafOneShotService:
     LOCK_DIR = "/tmp/bklite-cmdb-telegraf-oneshot.lock"
     TEMP_DIR_TEMPLATE = "/tmp/bklite-cmdb-telegraf-oneshot.XXXXXX"
     WATCHDOG_SECONDS = 70
-    _CONFIG_ID_PATTERN = re.compile(r"^cmdb_[1-9][0-9]*(?:_topology)?(?:_test)?$")
+    _CONFIG_ID_PATTERN = re.compile(r"^cmdb_[1-9][0-9]*(?:_[0-9a-f]{32})?(?:_topology)?(?:_test)?$")
+    _TASK_SCOPE_PATTERN = re.compile(r"^(cmdb_[1-9][0-9]*)")
     _INPUT_ERROR_RE = re.compile(r"E! \[inputs\.([a-z0-9_]{1,32})\] Error in plugin: (.{0,400}?)(?= E! |\Z)", re.S)
     _PLUGIN_URL_RE = re.compile(r"\[url=(https?://[A-Za-z0-9._:-]{1,80}(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~:/?#&=%-]{0,120})?)\]")
     _SECRET_RE = re.compile(r"(?:password|token|secret|api[_-]?key)\s*[:=]|authorization\s*:", re.I)
@@ -80,7 +82,7 @@ class TelegrafOneShotService:
         expected_node_id: str,
         organization_ids: list[int],
     ) -> dict:
-        normalized_ids = [str(item) for item in (config_ids or [])][: cls.MAX_CONFIGS]
+        normalized_ids = [str(item) for item in (config_ids or [])]
         try:
             runtime = cls._build_runtime(
                 config_ids=config_ids,
@@ -199,7 +201,12 @@ class TelegrafOneShotService:
             raise TelegrafOneShotError("Telegraf one-shot 配置数量无效")
         if any(not cls._CONFIG_ID_PATTERN.fullmatch(config_id) for config_id in ids):
             raise TelegrafOneShotError("Telegraf one-shot 配置 ID 无效")
-        task_scopes = {config_id.removesuffix("_test").removesuffix("_topology") for config_id in ids}
+        task_scopes = set()
+        for config_id in ids:
+            matched = cls._TASK_SCOPE_PATTERN.match(config_id)
+            if matched is None:
+                raise TelegrafOneShotError("Telegraf one-shot 配置 ID 无效")
+            task_scopes.add(matched.group(1))
         if len(task_scopes) != 1:
             raise TelegrafOneShotError("Telegraf one-shot 子配置不属于同一 CMDB 任务")
 
@@ -309,8 +316,8 @@ class TelegrafOneShotService:
     @classmethod
     def _convert_child_config(cls, config_id: str, content: str, request_id: str = "") -> dict:
         try:
-            parsed = toml.loads(content)
-        except (TypeError, toml.TomlDecodeError):
+            parsed = tomllib.loads(content)
+        except (TypeError, tomllib.TOMLDecodeError):
             raise TelegrafOneShotError("Telegraf one-shot 子配置不是合法 TOML") from None
         if not isinstance(parsed, dict) or set(parsed) != {"inputs"}:
             raise TelegrafOneShotError("Telegraf one-shot 子配置包含未知顶层结构")

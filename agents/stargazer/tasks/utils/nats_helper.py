@@ -745,7 +745,10 @@ def _iter_structured_metrics_to_influx(payload: StructuredMetricsPayload, params
                 if value is not None and value != "" and not isinstance(value, (list, dict)):
                     labels[str(key)] = value
             labels["model_id"] = str(model_id)
+            row_collect_status = labels.get("collect_status")
             labels.update(common_tags)
+            if row_collect_status:
+                labels["collect_status"] = row_collect_status
             if str(model_id) == "host_proc_usage":
                 proc_line = host_proc_line(labels, timestamp_ns)
                 if proc_line:

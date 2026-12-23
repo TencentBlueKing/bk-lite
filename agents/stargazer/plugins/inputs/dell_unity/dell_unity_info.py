@@ -285,6 +285,33 @@ class DellUnityManager:
     async def _optional_login(self):
         await self._get_json("types/loginSessionInfo/instances", params={"compact": "true"})
 
+    async def probe(self):
+        from core.collection.contracts import AccessProbeResult, AccessProbeStatus
+        from core.collection.minimal_probe import classify_http_status, classify_probe_failure
+
+        self._client = httpx.AsyncClient(timeout=self.timeout, verify=self.verify_tls)
+        try:
+            await self._optional_login()
+            url = f"{self.base_url}{self.BASE_PATH}/types/system/instances"
+            resp = await self._client.get(
+                url,
+                headers=self._headers(),
+                params={"fields": "id,name,model,serialNumber", "compact": "true", "per_page": 1},
+                auth=self._auth(),
+            )
+            classified = classify_http_status(resp.status_code)
+            if classified is not None:
+                return classified
+            return AccessProbeResult(status=AccessProbeStatus.READY)
+        except httpx.TimeoutException:
+            return AccessProbeResult(status=AccessProbeStatus.TARGET_UNREACHABLE, error_code="tcp_connect_timeout")
+        except Exception as error:  # noqa: BLE001
+            return classify_probe_failure(error)
+        finally:
+            if self._client is not None:
+                await self._client.aclose()
+                self._client = None
+
     async def list_all_resources(self):
         self._client = httpx.AsyncClient(timeout=self.timeout, verify=self.verify_tls)
         try:

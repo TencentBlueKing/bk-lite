@@ -23,6 +23,10 @@ vi.mock('antd', async () => {
 
 vi.mock('next/navigation', () => ({
   useParams: () => ({ id: 'task-1' }),
+  useSearchParams: () =>
+    new URLSearchParams(
+      `from=${encodeURIComponent('/cmdb/assetManage/autoDiscovery/collection?plugin=mysql&name=prod&exec_status=3&page=2')}`,
+    ),
 }));
 
 const router = vi.hoisted(() => ({ push: vi.fn() }));
@@ -233,6 +237,14 @@ describe('immediate collection refresh', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Collection.immediateRun.openEnvironment' }));
     expect(router.push).toHaveBeenLastCalledWith('/node-manager/cloudregion/environment?cloud_region_id=3');
+  });
+
+  it('returns to the original list filters from the progress page', async () => {
+    await openPage();
+    fireEvent.click(screen.getByRole('button', { name: 'arrow-leftCollection.immediateRun.back' }));
+    expect(router.push).toHaveBeenCalledWith(
+      '/cmdb/assetManage/autoDiscovery/collection?plugin=mysql&name=prod&exec_status=3&page=2',
+    );
   });
 
   it('opens an IP discovery progress page whose instances are a subnet object', async () => {

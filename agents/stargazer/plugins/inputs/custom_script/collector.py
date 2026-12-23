@@ -5,7 +5,6 @@ import json
 import os
 import re
 
-from core.collection.contracts import AccessProbeResult, AccessProbeStatus
 from core.infra.ansible_rpc import ansible_adhoc
 from plugins.script_executor import SSHPlugin
 
@@ -100,7 +99,9 @@ class CustomScriptCollector:
 
     async def probe(self):
         if self.os_type == "windows":
-            return AccessProbeResult(status=AccessProbeStatus.NOT_SUPPORTED)
+            from plugins.winrm_probe import probe_winrm
+
+            return await probe_winrm(self.params)
         plugin = SSHPlugin(self._linux_params("true"))
         return await plugin.probe()
 

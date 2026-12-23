@@ -128,9 +128,7 @@ P99 延迟 ≤25 ms）。`SNMP_ENGINE_MAX_TARGETS` 限制单个 engine 服务过
 发布总超时发生在 NATS transport 触达前时会安全撤销队列项，不会在后台晚发，也不会误记为
 `delivery_unknown`；周期任务的结果幂等 ID 包含本轮 `attempt_id`。
 
-所有注册插件必须暴露异步入口。原生异步实现直接 `await`；同步 SDK 由插件自身在异步入口中
-显式调用 `asyncio.to_thread(self._sync_collect)`，并必须给 SDK 配置真实连接/读取超时。
-运行时没有同步插件 Adapter 和专用线程池。
+`PluginExecutor` 同时接受异步和同步 `list_all_resources`。协程入口直接 `await`；普通函数由执行器放入 `asyncio.to_thread`，避免堵住事件循环。原生异步实现仍应直接 `await`；同步 SDK 可以继续暴露普通函数，也可以由插件自己在异步入口中调用 `asyncio.to_thread(self._sync_collect)`。两种写法都必须给 SDK 配置真实连接/读取超时。
 
 各配置采集插件的真实 I/O 模型、异步依赖与兼容路径见
 [`docs/configuration-plugin-async-matrix.md`](docs/configuration-plugin-async-matrix.md)。

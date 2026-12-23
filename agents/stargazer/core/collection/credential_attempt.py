@@ -6,10 +6,12 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from core.collection.access_check import (
+    SUCCESS_CONCLUSIONS,
     conclusion_for,
     credential_label,
     credential_public_id,
     log_access_conclusion,
+    request_is_no_login,
     skipped_row,
     stops_remaining_credentials,
 )
@@ -216,11 +218,14 @@ class CredentialAttemptRunner:
         no_response_error_code = last_collect_no_response_error_code or last_no_response_error_code
         all_attempts_rotated = attempts > 0 and len(rotated_failures) == attempts
         rotated_stage, rotated_error_code = rotated_failures[-1] if all_attempts_rotated else (FailureStage.CREDENTIAL, "")
+        last_credential_error = credential_failures[-1].error_code if credential_failures else ""
         return TargetCollectionResult(
             target=target,
             status="failed",
             attempts=attempts,
-            error_code=(no_response_error_code if all_attempts_no_response else (rotated_error_code or "credentials_exhausted")),
+            error_code=(
+                no_response_error_code if all_attempts_no_response else (rotated_error_code or last_credential_error or "credentials_exhausted")
+            ),
             detail=timeout_detail,
             credential_failures=tuple(credential_failures),
             failed_stage=(
@@ -264,14 +269,15 @@ class CredentialAttemptRunner:
                     )
                 )
                 continue
-            conclusion, attempted = conclusion_for(access.status)
             detail_code = access.error_code or ""
+            no_login = request_is_no_login(request)
+            conclusion, attempted = conclusion_for(access.status, no_login=no_login, detail_code=detail_code)
             log_access_conclusion(target, credential_id, conclusion, detail_code)
             rows.append(
                 AccessCheckRow(
                     target=target,
-                    credential_id=credential_id,
-                    credential_name=credential_label(credential, index),
+                    credential_id="" if no_login else credential_id,
+                    credential_name="" if no_login else credential_label(credential, index),
                     conclusion=conclusion,
                     detail_code=detail_code,
                     attempted=attempted,
@@ -283,10 +289,10 @@ class CredentialAttemptRunner:
                 break
         return TargetCollectionResult(
             target=target,
-            status="success" if any(row.conclusion == "credential_ok" for row in rows) else "failed",
+            status="success" if any(row.conclusion in SUCCESS_CONCLUSIONS for row in rows) else "failed",
             attempts=len(rows),
             access_rows=tuple(rows),
-            failed_stage=None if any(row.conclusion == "credential_ok" for row in rows) else FailureStage.ACCESS_PROBE,
+            failed_stage=(None if any(row.conclusion in SUCCESS_CONCLUSIONS for row in rows) else FailureStage.ACCESS_PROBE),
         )
 
     async def _apply_access_probe(
@@ -533,6 +539,7 @@ class CredentialAttemptRunner:
                     credential_id=credential_id,
                     error_code=outcome.error_code or "target_unreachable",
                     detail=outcome.detail,
+                    value=outcome.value,
                     failed_stage=FailureStage.COLLECTION,
                 ),
             )
