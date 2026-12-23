@@ -1,4 +1,5 @@
 'use client';
+import { getChartAreaKeys, getDetails } from '@/utils/chartSeries';
 import React, {
   useState,
   useEffect,
@@ -95,24 +96,6 @@ interface LineChartProps {
   onActivateAllSeries?: () => void;
   onDeactivateAllSeries?: () => void;
 }
-
-const getChartAreaKeys = (arr: ChartData[]): string[] => {
-  const keys = new Set<string>();
-  arr.forEach((obj) => {
-    Object.keys(obj).forEach((key) => {
-      if (key.includes('value')) {
-        keys.add(key);
-      }
-    });
-  });
-  return Array.from(keys);
-};
-
-const getDetails = (arr: ChartData[]): Record<string, any> => {
-  return arr.reduce((pre, cur) => {
-    return Object.assign(pre, cur.details);
-  }, {});
-};
 
 interface ResolvedSeriesStyle {
   color: string;

@@ -1,4 +1,5 @@
 'use client';
+import { getChartAreaKeys } from '@/utils/chartSeries';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, memo, useMemo, useRef } from 'react';
 import chartStyle from './index.module.scss';
@@ -21,18 +22,6 @@ interface DimensionTableProps {
   onDeactivateAll?: () => void;
   onSeriesClick?: (key: string) => void;
 }
-
-const getChartAreaKeys = (arr: any[]) => {
-  const keys = new Set();
-  arr.forEach((obj) => {
-    Object.keys(obj).forEach((key) => {
-      if (key.includes('value')) {
-        keys.add(key);
-      }
-    });
-  });
-  return Array.from(keys);
-};
 
 const DimensionTable: React.FC<DimensionTableProps> = memo(
   ({
