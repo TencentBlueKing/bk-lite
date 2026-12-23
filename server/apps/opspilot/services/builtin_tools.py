@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from importlib import import_module
 from typing import NamedTuple
 
 from apps.core.utils.loader import LanguageLoader
@@ -138,70 +139,40 @@ def _runtime_tool(tool_name, prompt=""):
     }
 
 
-def build_builtin_attachment_file_tool(loader: LanguageLoader):
-    from apps.opspilot.metis.llm.tools.attachment import CONSTRUCTOR_PARAMS
-    from apps.opspilot.metis.llm.tools.attachment import __all__ as exports
+class BuiltinTool(NamedTuple):
+    descriptor: Callable[[LanguageLoader], dict]
+    runtime: Callable[[dict], dict]
 
-    return _build_builtin_tool(
-        loader,
-        BUILTIN_ATTACHMENT_FILE_TOOL_ID,
-        BUILTIN_ATTACHMENT_FILE_TOOL_NAME,
-        "Attachment File",
-        exports,
-        CONSTRUCTOR_PARAMS,
-        default_description="Workflow attachment built-in tool",
-    )
+
+BUILTIN_TOOLS: dict[str, BuiltinTool] = {}
+
+
+def _register(
+    tool_id: int,
+    name: str,
+    display: str,
+    *,
+    module: str | None = None,
+    constructor: bool = False,
+    description: str | None = None,
+    runtime: Callable[[dict], dict] | None = None,
+) -> BuiltinTool:
+    def descriptor(loader: LanguageLoader):
+        # 仅在目录需要补入该项时加载连接器，模块名由下方固定注册表指定。
+        tools = import_module(f"apps.opspilot.metis.llm.tools.{module or name}")
+        params = tools.CONSTRUCTOR_PARAMS if constructor else ()
+        return _build_builtin_tool(loader, tool_id, name, display, tools.__all__, params, default_description=description)
+
+    def identity_runtime(tool_kwargs):
+        return _runtime_tool(name)
+
+    entry = BuiltinTool(descriptor, runtime or identity_runtime)
+    BUILTIN_TOOLS[name] = entry
+    return entry
 
 
 def build_builtin_attachment_file_runtime_tool(tool_kwargs):
     return {**_runtime_tool(BUILTIN_ATTACHMENT_FILE_TOOL_NAME), "extra_param_prompt": tool_kwargs or {}}
-
-
-def build_builtin_monitor_tool(loader: LanguageLoader):
-    from apps.opspilot.metis.llm.tools.monitor import __all__ as exports
-
-    return _build_builtin_tool(loader, BUILTIN_MONITOR_TOOL_ID, BUILTIN_MONITOR_TOOL_NAME, "Monitor", exports)
-
-
-def build_builtin_monitor_runtime_tool(tool_kwargs):
-    return _runtime_tool(BUILTIN_MONITOR_TOOL_NAME)
-
-
-def build_builtin_cmdb_tool(loader: LanguageLoader):
-    from apps.opspilot.metis.llm.tools.cmdb import __all__ as exports
-
-    return _build_builtin_tool(loader, BUILTIN_CMDB_TOOL_ID, BUILTIN_CMDB_TOOL_NAME, "CMDB", exports)
-
-
-def build_builtin_cmdb_runtime_tool(tool_kwargs):
-    return _runtime_tool(BUILTIN_CMDB_TOOL_NAME)
-
-
-def build_builtin_alerts_tool(loader: LanguageLoader):
-    from apps.opspilot.metis.llm.tools.alerts import __all__ as exports
-
-    return _build_builtin_tool(loader, BUILTIN_ALERTS_TOOL_ID, BUILTIN_ALERTS_TOOL_NAME, "Alerts", exports)
-
-
-def build_builtin_alerts_runtime_tool(tool_kwargs):
-    return _runtime_tool(BUILTIN_ALERTS_TOOL_NAME)
-
-
-def build_builtin_log_tool(loader: LanguageLoader):
-    from apps.opspilot.metis.llm.tools.log import __all__ as exports
-
-    return _build_builtin_tool(loader, BUILTIN_LOG_TOOL_ID, BUILTIN_LOG_TOOL_NAME, "Log", exports)
-
-
-def build_builtin_log_runtime_tool(tool_kwargs):
-    return _runtime_tool(BUILTIN_LOG_TOOL_NAME)
-
-
-def build_builtin_redis_tool(loader: LanguageLoader):
-    from apps.opspilot.metis.llm.tools.redis import CONSTRUCTOR_PARAMS
-    from apps.opspilot.metis.llm.tools.redis import __all__ as exports
-
-    return _build_builtin_tool(loader, BUILTIN_REDIS_TOOL_ID, BUILTIN_REDIS_TOOL_NAME, "Redis", exports, CONSTRUCTOR_PARAMS)
 
 
 def build_builtin_redis_runtime_tool(tool_kwargs):
@@ -210,24 +181,10 @@ def build_builtin_redis_runtime_tool(tool_kwargs):
     return _runtime_tool(BUILTIN_REDIS_TOOL_NAME, get_redis_instances_prompt(tool_kwargs))
 
 
-def build_builtin_mysql_tool(loader: LanguageLoader):
-    from apps.opspilot.metis.llm.tools.mysql import CONSTRUCTOR_PARAMS
-    from apps.opspilot.metis.llm.tools.mysql import __all__ as exports
-
-    return _build_builtin_tool(loader, BUILTIN_MYSQL_TOOL_ID, BUILTIN_MYSQL_TOOL_NAME, "MySQL", exports, CONSTRUCTOR_PARAMS)
-
-
 def build_builtin_mysql_runtime_tool(tool_kwargs):
     from apps.opspilot.metis.llm.tools.mysql.connection import get_mysql_instances_prompt
 
     return _runtime_tool(BUILTIN_MYSQL_TOOL_NAME, get_mysql_instances_prompt(tool_kwargs))
-
-
-def build_builtin_oracle_tool(loader: LanguageLoader):
-    from apps.opspilot.metis.llm.tools.oracle import CONSTRUCTOR_PARAMS
-    from apps.opspilot.metis.llm.tools.oracle import __all__ as exports
-
-    return _build_builtin_tool(loader, BUILTIN_ORACLE_TOOL_ID, BUILTIN_ORACLE_TOOL_NAME, "Oracle", exports, CONSTRUCTOR_PARAMS)
 
 
 def build_builtin_oracle_runtime_tool(tool_kwargs):
@@ -236,44 +193,16 @@ def build_builtin_oracle_runtime_tool(tool_kwargs):
     return _runtime_tool(BUILTIN_ORACLE_TOOL_NAME, get_oracle_instances_prompt(tool_kwargs))
 
 
-def build_builtin_mssql_tool(loader: LanguageLoader):
-    from apps.opspilot.metis.llm.tools.mssql import CONSTRUCTOR_PARAMS
-    from apps.opspilot.metis.llm.tools.mssql import __all__ as exports
-
-    return _build_builtin_tool(loader, BUILTIN_MSSQL_TOOL_ID, BUILTIN_MSSQL_TOOL_NAME, "MSSQL", exports, CONSTRUCTOR_PARAMS)
-
-
 def build_builtin_mssql_runtime_tool(tool_kwargs):
     from apps.opspilot.metis.llm.tools.mssql.connection import get_mssql_instances_prompt
 
     return _runtime_tool(BUILTIN_MSSQL_TOOL_NAME, get_mssql_instances_prompt(tool_kwargs))
 
 
-def build_builtin_activedirectory_tool(loader: LanguageLoader):
-    from apps.opspilot.metis.llm.tools.activedirectory import CONSTRUCTOR_PARAMS
-    from apps.opspilot.metis.llm.tools.activedirectory import __all__ as exports
-
-    return _build_builtin_tool(
-        loader,
-        BUILTIN_ACTIVEDIRECTORY_TOOL_ID,
-        BUILTIN_ACTIVEDIRECTORY_TOOL_NAME,
-        "Active Directory",
-        exports,
-        CONSTRUCTOR_PARAMS,
-    )
-
-
 def build_builtin_activedirectory_runtime_tool(tool_kwargs):
     from apps.opspilot.metis.llm.tools.activedirectory.connection import get_ad_instances_prompt
 
     return _runtime_tool(BUILTIN_ACTIVEDIRECTORY_TOOL_NAME, get_ad_instances_prompt(tool_kwargs))
-
-
-def build_builtin_mlops_tool(loader: LanguageLoader):
-    from apps.opspilot.metis.llm.tools.mlops import CONSTRUCTOR_PARAMS
-    from apps.opspilot.metis.llm.tools.mlops import __all__ as exports
-
-    return _build_builtin_tool(loader, BUILTIN_MLOPS_TOOL_ID, BUILTIN_MLOPS_TOOL_NAME, "MLOps", exports, CONSTRUCTOR_PARAMS)
 
 
 def build_builtin_mlops_runtime_tool(tool_kwargs):
@@ -283,53 +212,62 @@ def build_builtin_mlops_runtime_tool(tool_kwargs):
     return {**_runtime_tool(BUILTIN_MLOPS_TOOL_NAME), "extra_param_prompt": {"prompts_by_tool": prompts_by_tool(tool_kwargs)}}
 
 
-def build_builtin_job_mgmt_tool(loader: LanguageLoader):
-    from apps.opspilot.metis.llm.tools.job_mgmt import __all__ as exports
-
-    return _build_builtin_tool(loader, BUILTIN_JOB_MGMT_TOOL_ID, BUILTIN_JOB_MGMT_TOOL_NAME, "Job management", exports)
-
-
 def build_builtin_job_mgmt_runtime_tool(tool_kwargs):
     from apps.opspilot.metis.llm.tools.job_mgmt.tools import JOB_MGMT_PROMPT
 
     return _runtime_tool(BUILTIN_JOB_MGMT_TOOL_NAME, JOB_MGMT_PROMPT)
 
 
-def build_builtin_conversation_skill_package_tool(loader: LanguageLoader):
-    return _build_builtin_tool(
-        loader,
-        BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_ID,
-        BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_NAME,
-        "生成技能包",
-        conversation_skill_package_tools.__all__,
-        default_description=(conversation_skill_package_tools.__doc__ or "").strip(),
-    )
-
-
-def build_builtin_conversation_skill_package_runtime_tool(tool_kwargs):
-    return _runtime_tool(BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_NAME)
-
-
-class BuiltinTool(NamedTuple):
-    descriptor: Callable[[LanguageLoader], dict]
-    runtime: Callable[[dict], dict]
-
-
-# 未保存的工具按此顺序补入目录和会话。具体连接器仍在构建时加载。
-BUILTIN_TOOLS = {
-    BUILTIN_ATTACHMENT_FILE_TOOL_NAME: BuiltinTool(build_builtin_attachment_file_tool, build_builtin_attachment_file_runtime_tool),
-    BUILTIN_MONITOR_TOOL_NAME: BuiltinTool(build_builtin_monitor_tool, build_builtin_monitor_runtime_tool),
-    BUILTIN_CMDB_TOOL_NAME: BuiltinTool(build_builtin_cmdb_tool, build_builtin_cmdb_runtime_tool),
-    BUILTIN_ALERTS_TOOL_NAME: BuiltinTool(build_builtin_alerts_tool, build_builtin_alerts_runtime_tool),
-    BUILTIN_LOG_TOOL_NAME: BuiltinTool(build_builtin_log_tool, build_builtin_log_runtime_tool),
-    BUILTIN_REDIS_TOOL_NAME: BuiltinTool(build_builtin_redis_tool, build_builtin_redis_runtime_tool),
-    BUILTIN_MYSQL_TOOL_NAME: BuiltinTool(build_builtin_mysql_tool, build_builtin_mysql_runtime_tool),
-    BUILTIN_ORACLE_TOOL_NAME: BuiltinTool(build_builtin_oracle_tool, build_builtin_oracle_runtime_tool),
-    BUILTIN_MSSQL_TOOL_NAME: BuiltinTool(build_builtin_mssql_tool, build_builtin_mssql_runtime_tool),
-    BUILTIN_ACTIVEDIRECTORY_TOOL_NAME: BuiltinTool(build_builtin_activedirectory_tool, build_builtin_activedirectory_runtime_tool),
-    BUILTIN_MLOPS_TOOL_NAME: BuiltinTool(build_builtin_mlops_tool, build_builtin_mlops_runtime_tool),
-    BUILTIN_JOB_MGMT_TOOL_NAME: BuiltinTool(build_builtin_job_mgmt_tool, build_builtin_job_mgmt_runtime_tool),
-    BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_NAME: BuiltinTool(
-        build_builtin_conversation_skill_package_tool, build_builtin_conversation_skill_package_runtime_tool
-    ),
-}
+# 未保存的工具按注册顺序补入目录和会话。
+build_builtin_attachment_file_tool = _register(
+    BUILTIN_ATTACHMENT_FILE_TOOL_ID,
+    BUILTIN_ATTACHMENT_FILE_TOOL_NAME,
+    "Attachment File",
+    module="attachment",
+    description="Workflow attachment built-in tool",
+    constructor=True,
+    runtime=build_builtin_attachment_file_runtime_tool,
+).descriptor
+build_builtin_monitor_tool, build_builtin_monitor_runtime_tool = _register(
+    BUILTIN_MONITOR_TOOL_ID, BUILTIN_MONITOR_TOOL_NAME, "Monitor"
+)
+build_builtin_cmdb_tool, build_builtin_cmdb_runtime_tool = _register(
+    BUILTIN_CMDB_TOOL_ID, BUILTIN_CMDB_TOOL_NAME, "CMDB"
+)
+build_builtin_alerts_tool, build_builtin_alerts_runtime_tool = _register(
+    BUILTIN_ALERTS_TOOL_ID, BUILTIN_ALERTS_TOOL_NAME, "Alerts"
+)
+build_builtin_log_tool, build_builtin_log_runtime_tool = _register(
+    BUILTIN_LOG_TOOL_ID, BUILTIN_LOG_TOOL_NAME, "Log"
+)
+build_builtin_redis_tool = _register(
+    BUILTIN_REDIS_TOOL_ID, BUILTIN_REDIS_TOOL_NAME, "Redis", constructor=True, runtime=build_builtin_redis_runtime_tool
+).descriptor
+build_builtin_mysql_tool = _register(
+    BUILTIN_MYSQL_TOOL_ID, BUILTIN_MYSQL_TOOL_NAME, "MySQL", constructor=True, runtime=build_builtin_mysql_runtime_tool
+).descriptor
+build_builtin_oracle_tool = _register(
+    BUILTIN_ORACLE_TOOL_ID, BUILTIN_ORACLE_TOOL_NAME, "Oracle", constructor=True, runtime=build_builtin_oracle_runtime_tool
+).descriptor
+build_builtin_mssql_tool = _register(
+    BUILTIN_MSSQL_TOOL_ID, BUILTIN_MSSQL_TOOL_NAME, "MSSQL", constructor=True, runtime=build_builtin_mssql_runtime_tool
+).descriptor
+build_builtin_activedirectory_tool = _register(
+    BUILTIN_ACTIVEDIRECTORY_TOOL_ID,
+    BUILTIN_ACTIVEDIRECTORY_TOOL_NAME,
+    "Active Directory",
+    constructor=True,
+    runtime=build_builtin_activedirectory_runtime_tool,
+).descriptor
+build_builtin_mlops_tool = _register(
+    BUILTIN_MLOPS_TOOL_ID, BUILTIN_MLOPS_TOOL_NAME, "MLOps", constructor=True, runtime=build_builtin_mlops_runtime_tool
+).descriptor
+build_builtin_job_mgmt_tool = _register(
+    BUILTIN_JOB_MGMT_TOOL_ID, BUILTIN_JOB_MGMT_TOOL_NAME, "Job management", runtime=build_builtin_job_mgmt_runtime_tool
+).descriptor
+build_builtin_conversation_skill_package_tool, build_builtin_conversation_skill_package_runtime_tool = _register(
+    BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_ID,
+    BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_NAME,
+    "生成技能包",
+    description=(conversation_skill_package_tools.__doc__ or "").strip(),
+)
