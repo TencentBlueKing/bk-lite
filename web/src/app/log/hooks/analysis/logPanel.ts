@@ -28,3 +28,27 @@ export function logPanel<T extends { chartType: string; valueFormatter?: (value:
     }
   };
 }
+
+interface KpiCard {
+  caption: Caption;
+  color?: string;
+  metricMode?: string;
+  valueFormatter?: (value: number) => string;
+  value: string;
+  dataSourceParams: Query;
+}
+
+export function logKpiRow(chartType: string, width: number, cards: KpiCard[]) {
+  return cards.map(({ caption, value, dataSourceParams, ...options }, index) =>
+    logPanel(
+      { h: 2, w: width, x: index * width, y: 0 },
+      caption,
+      {
+        chartType,
+        ...options,
+        displayMaps: { type: 'single', key: '_time', value }
+      },
+      dataSourceParams
+    )
+  );
+}

@@ -1,5 +1,5 @@
 import { useTranslation } from '@/utils/i18n';
-import { logPanel } from './logPanel';
+import { logPanel, logKpiRow } from './logPanel';
 
 import { WINDOWS_EVENT_BASE_QUERY as WIN_BASE } from './windowsEventLogQueries';
 const WIN_EVENT_ID = 'winlog.event_id';
@@ -57,56 +57,45 @@ export const useWindowsEventDashboard = () => {
     filters: { group: true, instance: true },
     other: {},
     view_sets: [
-      logPanel(
-        { h: 2, w: 3, x: 0, y: 0 },
-        { name: '总事件数', description: '所有通道事件总数' },
+      ...logKpiRow('windowsEventKpiCard', 3, [
         {
-          chartType: 'windowsEventKpiCard',
+          caption: { name: '总事件数', description: '所有通道事件总数' },
           color: 'primary',
-          displayMaps: { type: 'single', key: '_time', value: 'total_count' }
+          value: 'total_count',
+          dataSourceParams: {
+            searchQuery: WIN_BASE,
+            query: `${WIN_BASE} | stats by (_time:${TIME_BUCKET}) count() as total_count`
+          }
         },
-        { searchQuery: WIN_BASE, query: `${WIN_BASE} | stats by (_time:${TIME_BUCKET}) count() as total_count` }
-      ),
-      logPanel(
-        { h: 2, w: 3, x: 3, y: 0 },
-        { name: '关键安全事件数', description: '按固定事件 ID 集合统计的关键安全事件数' },
         {
-          chartType: 'windowsEventKpiCard',
+          caption: { name: '关键安全事件数', description: '按固定事件 ID 集合统计的关键安全事件数' },
           color: 'danger',
-          displayMaps: { type: 'single', key: '_time', value: 'high_risk_count' }
+          value: 'high_risk_count',
+          dataSourceParams: {
+            searchQuery: `${WIN_BASE} (${SECURITY_EVENT_FILTER})`,
+            query: `${WIN_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${SECURITY_EVENT_FILTER}) as high_risk_count`
+          }
         },
         {
-          searchQuery: `${WIN_BASE} (${SECURITY_EVENT_FILTER})`,
-          query: `${WIN_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${SECURITY_EVENT_FILTER}) as high_risk_count`
-        }
-      ),
-      logPanel(
-        { h: 2, w: 3, x: 6, y: 0 },
-        { name: '登录失败数', description: '事件 ID 4625 统计' },
-        {
-          chartType: 'windowsEventKpiCard',
+          caption: { name: '登录失败数', description: '事件 ID 4625 统计' },
           color: 'accent',
-          displayMaps: { type: 'single', key: '_time', value: 'login_fail' }
+          value: 'login_fail',
+          dataSourceParams: {
+            searchQuery: `${WIN_BASE} ${WIN_EVENT_ID}:"4625"`,
+            query: `${WIN_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${WIN_EVENT_ID}:"4625") as login_fail`
+          }
         },
         {
-          searchQuery: `${WIN_BASE} ${WIN_EVENT_ID}:"4625"`,
-          query: `${WIN_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${WIN_EVENT_ID}:"4625") as login_fail`
-        }
-      ),
-      logPanel(
-        { h: 2, w: 3, x: 9, y: 0 },
-        { name: '活跃主机数', description: '产生事件的主机数量' },
-        {
-          chartType: 'windowsEventKpiCard',
+          caption: { name: '活跃主机数', description: '产生事件的主机数量' },
           color: 'info',
           metricMode: 'latest',
-          displayMaps: { type: 'single', key: '_time', value: 'active_host_count' }
-        },
-        {
-          searchQuery: `${WIN_BASE} ${WIN_HOST}:*`,
-          query: `${WIN_BASE} ${WIN_HOST}:* | stats by (_time:${TIME_BUCKET},${WIN_HOST}) count() as host_count | stats by (_time) count() as active_host_count`
+          value: 'active_host_count',
+          dataSourceParams: {
+            searchQuery: `${WIN_BASE} ${WIN_HOST}:*`,
+            query: `${WIN_BASE} ${WIN_HOST}:* | stats by (_time:${TIME_BUCKET},${WIN_HOST}) count() as host_count | stats by (_time) count() as active_host_count`
+          }
         }
-      ),
+      ]),
       logPanel(
         { h: 3, w: 7, x: 0, y: 2 },
         { name: '事件量趋势' },

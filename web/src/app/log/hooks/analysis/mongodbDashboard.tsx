@@ -1,6 +1,6 @@
 import { renderErrorRatio, renderLogLevel } from './logCellRenderers';
 import { useTranslation } from '@/utils/i18n';
-import { logPanel } from './logPanel';
+import { logPanel, logKpiRow } from './logPanel';
 
 const MONGO_BASE =
   'collect_type:"mongodb" service.name:"bk-lite-analysis-sample" event.dataset:"mongodb.log"';
@@ -23,62 +23,48 @@ export const useMongodbDashboard = () => {
     filters: { group: true, instance: true },
     other: {},
     view_sets: [
-      logPanel(
-        { h: 2, w: 3, x: 0, y: 0 },
-        { name: '总日志数', description: '当前时间范围内 MongoDB 日志总数' },
+      ...logKpiRow('mongodbKpiCard', 3, [
         {
-          chartType: 'mongodbKpiCard',
+          caption: { name: '总日志数', description: '当前时间范围内 MongoDB 日志总数' },
           color: 'primary',
-          displayMaps: { type: 'single', key: '_time', value: 'total_count' }
+          value: 'total_count',
+          dataSourceParams: {
+            searchQuery: MONGO_BASE,
+            query: `${MONGO_BASE} | stats by (_time:${TIME_BUCKET}) count() as total_count`
+          }
         },
         {
-          searchQuery: MONGO_BASE,
-          query: `${MONGO_BASE} | stats by (_time:${TIME_BUCKET}) count() as total_count`
-        }
-      ),
-      logPanel(
-        { h: 2, w: 3, x: 3, y: 0 },
-        { name: 'Error / Fatal 日志数', description: '当前时间范围内异常日志总数' },
-        {
-          chartType: 'mongodbKpiCard',
+          caption: { name: 'Error / Fatal 日志数', description: '当前时间范围内异常日志总数' },
           color: 'danger',
-          displayMaps: { type: 'single', key: '_time', value: 'error_count' }
+          value: 'error_count',
+          dataSourceParams: {
+            searchQuery: `${MONGO_BASE} (${MONGO_SEVERITY}:"ERROR" OR ${MONGO_SEVERITY}:"FATAL")`,
+            query:
+              `${MONGO_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${MONGO_SEVERITY}:"ERROR" OR ${MONGO_SEVERITY}:"FATAL") as error_count`
+          }
         },
         {
-          searchQuery: `${MONGO_BASE} (${MONGO_SEVERITY}:"ERROR" OR ${MONGO_SEVERITY}:"FATAL")`,
-          query:
-            `${MONGO_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${MONGO_SEVERITY}:"ERROR" OR ${MONGO_SEVERITY}:"FATAL") as error_count`
-        }
-      ),
-      logPanel(
-        { h: 2, w: 3, x: 6, y: 0 },
-        { name: 'Warning 日志数', description: '当前时间范围内 Warning 日志总数' },
-        {
-          chartType: 'mongodbKpiCard',
+          caption: { name: 'Warning 日志数', description: '当前时间范围内 Warning 日志总数' },
           color: 'accent',
-          displayMaps: { type: 'single', key: '_time', value: 'warning_count' }
+          value: 'warning_count',
+          dataSourceParams: {
+            searchQuery: `${MONGO_BASE} (${MONGO_SEVERITY}:"WARN" OR ${MONGO_SEVERITY}:"WARNING")`,
+            query:
+              `${MONGO_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${MONGO_SEVERITY}:"WARN" OR ${MONGO_SEVERITY}:"WARNING") as warning_count`
+          }
         },
         {
-          searchQuery: `${MONGO_BASE} (${MONGO_SEVERITY}:"WARN" OR ${MONGO_SEVERITY}:"WARNING")`,
-          query:
-            `${MONGO_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${MONGO_SEVERITY}:"WARN" OR ${MONGO_SEVERITY}:"WARNING") as warning_count`
-        }
-      ),
-      logPanel(
-        { h: 2, w: 3, x: 9, y: 0 },
-        { name: '涉及实例数', description: '当前时间范围内出现日志的 MongoDB 实例数' },
-        {
-          chartType: 'mongodbKpiCard',
+          caption: { name: '涉及实例数', description: '当前时间范围内出现日志的 MongoDB 实例数' },
           color: 'info',
           metricMode: 'latest',
-          displayMaps: { type: 'single', key: '_time', value: 'instance_count' }
-        },
-        {
-          searchQuery: `${MONGO_BASE} instance_id:*`,
-          query:
-            `${MONGO_BASE} instance_id:* | stats by (_time:${TIME_BUCKET},instance_id) count() as log_count | stats by (_time) count() as instance_count`
+          value: 'instance_count',
+          dataSourceParams: {
+            searchQuery: `${MONGO_BASE} instance_id:*`,
+            query:
+              `${MONGO_BASE} instance_id:* | stats by (_time:${TIME_BUCKET},instance_id) count() as log_count | stats by (_time) count() as instance_count`
+          }
         }
-      ),
+      ]),
       logPanel(
         { h: 3, w: 7, x: 0, y: 2 },
         { name: '日志量与高危日志趋势' },

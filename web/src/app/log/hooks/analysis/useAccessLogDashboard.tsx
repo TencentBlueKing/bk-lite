@@ -1,5 +1,5 @@
 import { useTranslation } from '@/utils/i18n';
-import { logPanel } from './logPanel';
+import { logPanel, logKpiRow } from './logPanel';
 
 const WEB_LEVEL_META: Record<
   string,
@@ -90,65 +90,51 @@ export function useAccessLogDashboard({ type, label, sourceField, sourceTitle, e
     filters: { group: true, instance: true },
     other: {},
     view_sets: [
-      logPanel(
-        { h: 2, w: 3, x: 0, y: 0 },
-        { name: '总请求数', description: `当前时间范围内 ${label} 请求总数` },
+      ...logKpiRow(`${type}KpiCard`, 3, [
         {
-          chartType: `${type}KpiCard`,
+          caption: { name: '总请求数', description: `当前时间范围内 ${label} 请求总数` },
           color: 'primary',
-          displayMaps: { type: 'single', key: '_time', value: 'total_count' }
+          value: 'total_count',
+          dataSourceParams: {
+            searchQuery: access,
+            query: `${access} | stats by (_time:${timeBucket}) count() as total_count`
+          }
         },
         {
-          searchQuery: access,
-          query: `${access} | stats by (_time:${timeBucket}) count() as total_count`
-        }
-      ),
-      logPanel(
-        { h: 2, w: 3, x: 3, y: 0 },
-        { name: '4xx 请求数', description: '当前时间范围内 4xx 请求总数' },
-        {
-          chartType: `${type}KpiCard`,
+          caption: { name: '4xx 请求数', description: '当前时间范围内 4xx 请求总数' },
           color: 'warning',
-          displayMaps: { type: 'single', key: '_time', value: 'error4xx' }
+          value: 'error4xx',
+          dataSourceParams: {
+            searchQuery: `${access} ${clientError}`,
+            query: `${access} | stats by (_time:${timeBucket}) count() if (${clientError}) as error4xx`
+          }
         },
         {
-          searchQuery: `${access} ${clientError}`,
-          query: `${access} | stats by (_time:${timeBucket}) count() if (${clientError}) as error4xx`
-        }
-      ),
-      logPanel(
-        { h: 2, w: 3, x: 6, y: 0 },
-        { name: '5xx 请求数', description: '当前时间范围内 5xx 请求总数' },
-        {
-          chartType: `${type}KpiCard`,
+          caption: { name: '5xx 请求数', description: '当前时间范围内 5xx 请求总数' },
           color: 'danger',
-          displayMaps: { type: 'single', key: '_time', value: 'error5xx' }
+          value: 'error5xx',
+          dataSourceParams: {
+            searchQuery: `${access} ${serverError}`,
+            query: `${access} | stats by (_time:${timeBucket}) count() if (${serverError}) as error5xx`
+          }
         },
         {
-          searchQuery: `${access} ${serverError}`,
-          query: `${access} | stats by (_time:${timeBucket}) count() if (${serverError}) as error5xx`
-        }
-      ),
-      logPanel(
-        { h: 2, w: 3, x: 9, y: 0 },
-        { name: '响应字节总量', description: '当前时间范围内响应流量总量' },
-        {
-          chartType: `${type}KpiCard`,
+          caption: { name: '响应字节总量', description: '当前时间范围内响应流量总量' },
           color: 'info',
-          displayMaps: { type: 'single', key: '_time', value: 'traffic_bytes' },
           valueFormatter: (value: number) => {
             if (!Number.isFinite(value)) return '--';
             if (value >= 1024 * 1024 * 1024) {
               return `${(value / 1024 / 1024 / 1024).toFixed(2)}GB`;
             }
             return `${(value / 1024 / 1024).toFixed(0)}MB`;
+          },
+          value: 'traffic_bytes',
+          dataSourceParams: {
+            searchQuery: access,
+            query: `${access} | math ${bytes} as response_bytes | stats by (_time:${timeBucket}) sum(response_bytes) as traffic_bytes`
           }
-        },
-        {
-          searchQuery: access,
-          query: `${access} | math ${bytes} as response_bytes | stats by (_time:${timeBucket}) sum(response_bytes) as traffic_bytes`
         }
-      ),
+      ]),
       logPanel(
         { h: 3, w: 7, x: 0, y: 2 },
         { name: '请求量与异常趋势' },

@@ -1,6 +1,6 @@
 import { renderRatioProgress } from './logCellRenderers';
 import { useTranslation } from '@/utils/i18n';
-import { logPanel } from './logPanel';
+import { logPanel, logKpiRow } from './logPanel';
 
 const SYSLOG_BASE = 'collect_type:"syslog"';
 const SYSLOG_HOST = 'hostname';
@@ -56,60 +56,46 @@ export const useSyslogDashboard = () => {
     filters: { group: true, instance: false },
     other: {},
     view_sets: [
-      logPanel(
-        { h: 2, w: 3, x: 0, y: 0 },
-        { name: '总日志数', description: '当前时间范围内 Syslog 日志总数' },
+      ...logKpiRow('syslogKpiCard', 3, [
         {
-          chartType: 'syslogKpiCard',
+          caption: { name: '总日志数', description: '当前时间范围内 Syslog 日志总数' },
           color: 'primary',
-          displayMaps: { type: 'single', key: '_time', value: 'total_count' }
+          value: 'total_count',
+          dataSourceParams: {
+            searchQuery: SYSLOG_BASE,
+            query: `${SYSLOG_BASE} | stats by (_time:${TIME_BUCKET}) count() as total_count`
+          }
         },
         {
-          searchQuery: SYSLOG_BASE,
-          query: `${SYSLOG_BASE} | stats by (_time:${TIME_BUCKET}) count() as total_count`
-        }
-      ),
-      logPanel(
-        { h: 2, w: 3, x: 3, y: 0 },
-        { name: '高危日志数', description: '当前时间范围内高严重级别日志总数' },
-        {
-          chartType: 'syslogKpiCard',
+          caption: { name: '高危日志数', description: '当前时间范围内高严重级别日志总数' },
           color: 'danger',
-          displayMaps: { type: 'single', key: '_time', value: 'high_count' }
+          value: 'high_count',
+          dataSourceParams: {
+            searchQuery: `${SYSLOG_BASE} (${SYSLOG_HIGH_FILTER})`,
+            query: `${SYSLOG_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${SYSLOG_HIGH_FILTER}) as high_count`
+          }
         },
         {
-          searchQuery: `${SYSLOG_BASE} (${SYSLOG_HIGH_FILTER})`,
-          query: `${SYSLOG_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${SYSLOG_HIGH_FILTER}) as high_count`
-        }
-      ),
-      logPanel(
-        { h: 2, w: 3, x: 6, y: 0 },
-        { name: '活跃主机数', description: '在该时间范围内产生日志的主机数量' },
-        {
-          chartType: 'syslogKpiCard',
+          caption: { name: '活跃主机数', description: '在该时间范围内产生日志的主机数量' },
           color: 'accent',
           metricMode: 'latest',
-          displayMaps: { type: 'single', key: '_time', value: 'active_host_count' }
+          value: 'active_host_count',
+          dataSourceParams: {
+            searchQuery: `${SYSLOG_BASE} ${SYSLOG_HOST}:*`,
+            query: `${SYSLOG_BASE} ${SYSLOG_HOST}:* | stats by (_time:${TIME_BUCKET},${SYSLOG_HOST}) count() as host_count | stats by (_time) count() as active_host_count`
+          }
         },
         {
-          searchQuery: `${SYSLOG_BASE} ${SYSLOG_HOST}:*`,
-          query: `${SYSLOG_BASE} ${SYSLOG_HOST}:* | stats by (_time:${TIME_BUCKET},${SYSLOG_HOST}) count() as host_count | stats by (_time) count() as active_host_count`
-        }
-      ),
-      logPanel(
-        { h: 2, w: 3, x: 9, y: 0 },
-        { name: '活跃应用数', description: '在该时间范围内产生日志的应用数量' },
-        {
-          chartType: 'syslogKpiCard',
+          caption: { name: '活跃应用数', description: '在该时间范围内产生日志的应用数量' },
           color: 'info',
           metricMode: 'latest',
-          displayMaps: { type: 'single', key: '_time', value: 'active_app_count' }
-        },
-        {
-          searchQuery: `${SYSLOG_BASE} ${SYSLOG_APP}:*`,
-          query: `${SYSLOG_BASE} ${SYSLOG_APP}:* | stats by (_time:${TIME_BUCKET},${SYSLOG_APP}) count() as app_count | stats by (_time) count() as active_app_count`
+          value: 'active_app_count',
+          dataSourceParams: {
+            searchQuery: `${SYSLOG_BASE} ${SYSLOG_APP}:*`,
+            query: `${SYSLOG_BASE} ${SYSLOG_APP}:* | stats by (_time:${TIME_BUCKET},${SYSLOG_APP}) count() as app_count | stats by (_time) count() as active_app_count`
+          }
         }
-      ),
+      ]),
       logPanel(
         { h: 3, w: 7, x: 0, y: 2 },
         { name: '日志量与高危日志趋势' },

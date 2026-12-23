@@ -1,6 +1,6 @@
 import { renderLogLevel } from './logCellRenderers';
 import { useTranslation } from '@/utils/i18n';
-import { logPanel } from './logPanel';
+import { logPanel, logKpiRow } from './logPanel';
 
 const KAFKA_BASE =
   'collect_type:"kafka" service.name:"bk-lite-analysis-sample" event.dataset:"kafka.log"';
@@ -23,60 +23,46 @@ export const useKafkaDashboard = () => {
     filters: { group: true, instance: true },
     other: {},
     view_sets: [
-      logPanel(
-        { h: 2, w: 3, x: 0, y: 0 },
-        { name: '总日志数', description: '当前时间范围内 Kafka 日志总数' },
+      ...logKpiRow('kafkaKpiCard', 3, [
         {
-          chartType: 'kafkaKpiCard',
+          caption: { name: '总日志数', description: '当前时间范围内 Kafka 日志总数' },
           color: 'primary',
-          displayMaps: { type: 'single', key: '_time', value: 'total_count' }
+          value: 'total_count',
+          dataSourceParams: {
+            searchQuery: KAFKA_BASE,
+            query: `${KAFKA_BASE} | stats by (_time:${TIME_BUCKET}) count() as total_count`
+          }
         },
         {
-          searchQuery: KAFKA_BASE,
-          query: `${KAFKA_BASE} | stats by (_time:${TIME_BUCKET}) count() as total_count`
-        }
-      ),
-      logPanel(
-        { h: 2, w: 3, x: 3, y: 0 },
-        { name: 'Error / Fatal 日志数', description: '当前时间范围内异常日志总数' },
-        {
-          chartType: 'kafkaKpiCard',
+          caption: { name: 'Error / Fatal 日志数', description: '当前时间范围内异常日志总数' },
           color: 'danger',
-          displayMaps: { type: 'single', key: '_time', value: 'error_count' }
+          value: 'error_count',
+          dataSourceParams: {
+            searchQuery: `${KAFKA_BASE} (${KAFKA_LEVEL}:"ERROR" OR ${KAFKA_LEVEL}:"FATAL")`,
+            query:
+              `${KAFKA_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${KAFKA_LEVEL}:"ERROR" OR ${KAFKA_LEVEL}:"FATAL") as error_count`
+          }
         },
         {
-          searchQuery: `${KAFKA_BASE} (${KAFKA_LEVEL}:"ERROR" OR ${KAFKA_LEVEL}:"FATAL")`,
-          query:
-            `${KAFKA_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${KAFKA_LEVEL}:"ERROR" OR ${KAFKA_LEVEL}:"FATAL") as error_count`
-        }
-      ),
-      logPanel(
-        { h: 2, w: 3, x: 6, y: 0 },
-        { name: 'Warning 日志数', description: '当前时间范围内 warning 日志总数' },
-        {
-          chartType: 'kafkaKpiCard',
+          caption: { name: 'Warning 日志数', description: '当前时间范围内 warning 日志总数' },
           color: 'warning',
-          displayMaps: { type: 'single', key: '_time', value: 'warning_count' }
+          value: 'warning_count',
+          dataSourceParams: {
+            searchQuery: `${KAFKA_BASE} (${KAFKA_LEVEL}:"WARN" OR ${KAFKA_LEVEL}:"WARNING")`,
+            query:
+              `${KAFKA_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${KAFKA_LEVEL}:"WARN" OR ${KAFKA_LEVEL}:"WARNING") as warning_count`
+          }
         },
         {
-          searchQuery: `${KAFKA_BASE} (${KAFKA_LEVEL}:"WARN" OR ${KAFKA_LEVEL}:"WARNING")`,
-          query:
-            `${KAFKA_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${KAFKA_LEVEL}:"WARN" OR ${KAFKA_LEVEL}:"WARNING") as warning_count`
-        }
-      ),
-      logPanel(
-        { h: 2, w: 3, x: 9, y: 0 },
-        { name: '异常堆栈日志数', description: '当前时间范围内异常堆栈日志总数' },
-        {
-          chartType: 'kafkaKpiCard',
+          caption: { name: '异常堆栈日志数', description: '当前时间范围内异常堆栈日志总数' },
           color: 'accent',
-          displayMaps: { type: 'single', key: '_time', value: 'stack_count' }
-        },
-        {
-          searchQuery: `${KAFKA_BASE} ${KAFKA_TRACE_CLASS}:*`,
-          query: `${KAFKA_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${KAFKA_TRACE_CLASS}:*) as stack_count`
+          value: 'stack_count',
+          dataSourceParams: {
+            searchQuery: `${KAFKA_BASE} ${KAFKA_TRACE_CLASS}:*`,
+            query: `${KAFKA_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${KAFKA_TRACE_CLASS}:*) as stack_count`
+          }
         }
-      ),
+      ]),
       logPanel(
         { h: 3, w: 7, x: 0, y: 2 },
         { name: '日志量与高危日志趋势' },

@@ -1,5 +1,5 @@
 import { useTranslation } from '@/utils/i18n';
-import { logPanel } from './logPanel';
+import { logPanel, logKpiRow } from './logPanel';
 
 const PG_BASE =
   'collect_type:"postgresql" service.name:"bk-lite-analysis-sample" event.dataset:"postgresql.log"';
@@ -50,56 +50,45 @@ export const usePostgresqlDashboard = () => {
     filters: { group: true, instance: true },
     other: {},
     view_sets: [
-      logPanel(
-        { h: 2, w: 3, x: 0, y: 0 },
-        { name: '总日志数', description: '当前时间范围内 PostgreSQL 日志总数' },
+      ...logKpiRow('postgresqlKpiCard', 3, [
         {
-          chartType: 'postgresqlKpiCard',
+          caption: { name: '总日志数', description: '当前时间范围内 PostgreSQL 日志总数' },
           color: 'primary',
-          displayMaps: { type: 'single', key: '_time', value: 'total_count' }
+          value: 'total_count',
+          dataSourceParams: {
+            searchQuery: PG_BASE,
+            query: `${PG_BASE} | stats by (_time:${TIME_BUCKET}) count() as total_count`
+          }
         },
-        { searchQuery: PG_BASE, query: `${PG_BASE} | stats by (_time:${TIME_BUCKET}) count() as total_count` }
-      ),
-      logPanel(
-        { h: 2, w: 3, x: 3, y: 0 },
-        { name: 'Error / Fatal 日志数', description: '当前时间范围内异常日志总数' },
         {
-          chartType: 'postgresqlKpiCard',
+          caption: { name: 'Error / Fatal 日志数', description: '当前时间范围内异常日志总数' },
           color: 'danger',
-          displayMaps: { type: 'single', key: '_time', value: 'error_count' }
+          value: 'error_count',
+          dataSourceParams: {
+            searchQuery: `${PG_BASE} (${PG_LEVEL}:"ERROR" OR ${PG_LEVEL}:"FATAL")`,
+            query: `${PG_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${PG_LEVEL}:"ERROR" OR ${PG_LEVEL}:"FATAL") as error_count`
+          }
         },
         {
-          searchQuery: `${PG_BASE} (${PG_LEVEL}:"ERROR" OR ${PG_LEVEL}:"FATAL")`,
-          query: `${PG_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${PG_LEVEL}:"ERROR" OR ${PG_LEVEL}:"FATAL") as error_count`
-        }
-      ),
-      logPanel(
-        { h: 2, w: 3, x: 6, y: 0 },
-        { name: '慢 SQL 数', description: '当前时间范围内慢 SQL 总数' },
-        {
-          chartType: 'postgresqlKpiCard',
+          caption: { name: '慢 SQL 数', description: '当前时间范围内慢 SQL 总数' },
           color: 'warning',
-          displayMaps: { type: 'single', key: '_time', value: 'slow_count' }
+          value: 'slow_count',
+          dataSourceParams: {
+            searchQuery: `${PG_BASE} ${PG_DURATION}:*`,
+            query: `${PG_BASE} | math ${PG_DURATION} as duration_value | stats by (_time:${TIME_BUCKET}) count() if (duration_value:>=1) as slow_count`
+          }
         },
         {
-          searchQuery: `${PG_BASE} ${PG_DURATION}:*`,
-          query: `${PG_BASE} | math ${PG_DURATION} as duration_value | stats by (_time:${TIME_BUCKET}) count() if (duration_value:>=1) as slow_count`
-        }
-      ),
-      logPanel(
-        { h: 2, w: 3, x: 9, y: 0 },
-        { name: '客户端活跃数', description: '当前时间范围内涉及客户端地址的日志计数' },
-        {
-          chartType: 'postgresqlKpiCard',
+          caption: { name: '客户端活跃数', description: '当前时间范围内涉及客户端地址的日志计数' },
           color: 'info',
           metricMode: 'latest',
-          displayMaps: { type: 'single', key: '_time', value: 'client_count' }
-        },
-        {
-          searchQuery: `${PG_BASE} postgresql.log.client_addr:*`,
-          query: `${PG_BASE} postgresql.log.client_addr:* | stats by (_time:${TIME_BUCKET},postgresql.log.client_addr) count() as client_logs | stats by (_time) count() as client_count`
+          value: 'client_count',
+          dataSourceParams: {
+            searchQuery: `${PG_BASE} postgresql.log.client_addr:*`,
+            query: `${PG_BASE} postgresql.log.client_addr:* | stats by (_time:${TIME_BUCKET},postgresql.log.client_addr) count() as client_logs | stats by (_time) count() as client_count`
+          }
         }
-      ),
+      ]),
       logPanel(
         { h: 3, w: 7, x: 0, y: 2 },
         { name: '日志量与慢 SQL 趋势' },

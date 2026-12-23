@@ -1,6 +1,6 @@
 import { renderRatioProgress, renderEsLevel } from './logCellRenderers';
 import { useTranslation } from '@/utils/i18n';
-import { logPanel } from './logPanel';
+import { logPanel, logKpiRow } from './logPanel';
 
 const ES_BASE =
   'collect_type:"elasticsearch" service.name:"bk-lite-analysis-sample"';
@@ -27,82 +27,63 @@ export const useElasticsearchDashboard = () => {
     filters: { group: true, instance: true },
     other: {},
     view_sets: [
-      logPanel(
-        { h: 2, w: 2, x: 0, y: 0 },
-        { name: '总日志数', description: '当前时间范围内 Elasticsearch 日志总数' },
+      ...logKpiRow('elasticsearchKpiCard', 2, [
         {
-          chartType: 'elasticsearchKpiCard',
+          caption: { name: '总日志数', description: '当前时间范围内 Elasticsearch 日志总数' },
           color: 'primary',
-          displayMaps: { type: 'single', key: '_time', value: 'total_count' }
+          value: 'total_count',
+          dataSourceParams: {
+            searchQuery: ES_BASE,
+            query: `${ES_BASE} | stats by (_time:${TIME_BUCKET}) count() as total_count`
+          }
         },
-        { searchQuery: ES_BASE, query: `${ES_BASE} | stats by (_time:${TIME_BUCKET}) count() as total_count` }
-      ),
-      logPanel(
-        { h: 2, w: 2, x: 2, y: 0 },
-        { name: 'Error 日志数', description: '当前时间范围内 Error 日志总数' },
         {
-          chartType: 'elasticsearchKpiCard',
+          caption: { name: 'Error 日志数', description: '当前时间范围内 Error 日志总数' },
           color: 'danger',
-          displayMaps: { type: 'single', key: '_time', value: 'error_count' }
+          value: 'error_count',
+          dataSourceParams: {
+            searchQuery: `${ES_SERVER_BASE} ${ES_LEVEL}:"ERROR"`,
+            query: `${ES_SERVER_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${ES_LEVEL}:"ERROR") as error_count`
+          }
         },
         {
-          searchQuery: `${ES_SERVER_BASE} ${ES_LEVEL}:"ERROR"`,
-          query: `${ES_SERVER_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${ES_LEVEL}:"ERROR") as error_count`
-        }
-      ),
-      logPanel(
-        { h: 2, w: 2, x: 4, y: 0 },
-        { name: 'Warn 日志数', description: '当前时间范围内 Warn 日志总数' },
-        {
-          chartType: 'elasticsearchKpiCard',
+          caption: { name: 'Warn 日志数', description: '当前时间范围内 Warn 日志总数' },
           color: 'warning',
-          displayMaps: { type: 'single', key: '_time', value: 'warn_count' }
+          value: 'warn_count',
+          dataSourceParams: {
+            searchQuery: `${ES_SERVER_BASE} ${ES_LEVEL}:"WARN"`,
+            query: `${ES_SERVER_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${ES_LEVEL}:"WARN") as warn_count`
+          }
         },
         {
-          searchQuery: `${ES_SERVER_BASE} ${ES_LEVEL}:"WARN"`,
-          query: `${ES_SERVER_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${ES_LEVEL}:"WARN") as warn_count`
-        }
-      ),
-      logPanel(
-        { h: 2, w: 2, x: 6, y: 0 },
-        { name: '慢查询/慢写入数', description: '当前时间范围内慢查询/慢写入日志总数' },
-        {
-          chartType: 'elasticsearchKpiCard',
+          caption: { name: '慢查询/慢写入数', description: '当前时间范围内慢查询/慢写入日志总数' },
           color: 'accent',
-          displayMaps: { type: 'single', key: '_time', value: 'slow_count' }
+          value: 'slow_count',
+          dataSourceParams: {
+            searchQuery: ES_SLOWLOG_BASE,
+            query: `${ES_SLOWLOG_BASE} | stats by (_time:${TIME_BUCKET}) count() as slow_count`
+          }
         },
         {
-          searchQuery: ES_SLOWLOG_BASE,
-          query: `${ES_SLOWLOG_BASE} | stats by (_time:${TIME_BUCKET}) count() as slow_count`
-        }
-      ),
-      logPanel(
-        { h: 2, w: 2, x: 8, y: 0 },
-        { name: '慢日志数', description: '当前时间范围内慢查询/慢写入日志总数' },
-        {
-          chartType: 'elasticsearchKpiCard',
+          caption: { name: '慢日志数', description: '当前时间范围内慢查询/慢写入日志总数' },
           color: 'info',
-          displayMaps: { type: 'single', key: '_time', value: 'slow_count' }
+          value: 'slow_count',
+          dataSourceParams: {
+            searchQuery: ES_SLOWLOG_BASE,
+            query: `${ES_SLOWLOG_BASE} | stats by (_time:${TIME_BUCKET}) count() as slow_count`
+          }
         },
         {
-          searchQuery: ES_SLOWLOG_BASE,
-          query: `${ES_SLOWLOG_BASE} | stats by (_time:${TIME_BUCKET}) count() as slow_count`
-        }
-      ),
-      logPanel(
-        { h: 2, w: 2, x: 10, y: 0 },
-        { name: '活跃节点数', description: '当前时间范围内产生日志的活跃节点数' },
-        {
-          chartType: 'elasticsearchKpiCard',
+          caption: { name: '活跃节点数', description: '当前时间范围内产生日志的活跃节点数' },
           color: '#2f54eb',
           metricMode: 'latest',
-          displayMaps: { type: 'single', key: '_time', value: 'node_count' }
-        },
-        {
-          searchQuery: `${ES_SERVER_BASE} ${ES_NODE}:*`,
-          query: `${ES_SERVER_BASE} ${ES_NODE}:* | stats by (_time:${TIME_BUCKET},${ES_NODE}) count() as log_count | stats by (_time) count() as node_count`
+          value: 'node_count',
+          dataSourceParams: {
+            searchQuery: `${ES_SERVER_BASE} ${ES_NODE}:*`,
+            query: `${ES_SERVER_BASE} ${ES_NODE}:* | stats by (_time:${TIME_BUCKET},${ES_NODE}) count() as log_count | stats by (_time) count() as node_count`
+          }
         }
-      ),
+      ]),
       logPanel(
         { h: 3, w: 6, x: 0, y: 2 },
         { name: '日志量与高危日志趋势' },

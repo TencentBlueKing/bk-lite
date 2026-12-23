@@ -1,5 +1,5 @@
 import { useTranslation } from '@/utils/i18n';
-import { logPanel } from './logPanel';
+import { logPanel, logKpiRow } from './logPanel';
 
 const REDIS_BASE = 'collect_type:"redis" event.dataset:"redis.log"';
 
@@ -16,57 +16,46 @@ export const useRedisDashboard = () => {
     filters: {},
     other: {},
     view_sets: [
-      logPanel(
-        { h: 2, w: 3, x: 0, y: 0 },
-        { name: t('log.analysis.redis.totalLogCount'), description: t('log.analysis.redis.totalLogCountDesc') },
-        { chartType: 'redisKpiCard', displayMaps: { type: 'single', key: '_time', value: 'total_count' } },
+      ...logKpiRow('redisKpiCard', 3, [
         {
-          searchQuery: `${REDIS_BASE}`,
-          query: `${REDIS_BASE} | stats by (_time:\${_time}) count() as total_count`
-        }
-      ),
-      logPanel(
-        { h: 2, w: 3, x: 3, y: 0 },
-        { name: t('log.analysis.redis.errCount'), description: t('log.analysis.redis.errCountDesc') },
+          caption: { name: t('log.analysis.redis.totalLogCount'), description: t('log.analysis.redis.totalLogCountDesc') },
+          value: 'total_count',
+          dataSourceParams: {
+            searchQuery: `${REDIS_BASE}`,
+            query: `${REDIS_BASE} | stats by (_time:\${_time}) count() as total_count`
+          }
+        },
         {
-          chartType: 'redisKpiCard',
+          caption: { name: t('log.analysis.redis.errCount'), description: t('log.analysis.redis.errCountDesc') },
           color: '#EF4444',
-          displayMaps: { type: 'single', key: '_time', value: 'err_count' }
+          value: 'err_count',
+          dataSourceParams: {
+            searchQuery: `${REDIS_BASE} message:"ERR "`,
+            query: `${REDIS_BASE} | stats by (_time:\${_time}) count() if (message:"ERR ") as err_count`
+          }
         },
         {
-          searchQuery: `${REDIS_BASE} message:"ERR "`,
-          query: `${REDIS_BASE} | stats by (_time:\${_time}) count() if (message:"ERR ") as err_count`
-        }
-      ),
-      logPanel(
-        { h: 2, w: 3, x: 6, y: 0 },
-        {
-          name: t('log.analysis.redis.typeClusterErrors'),
-          description: t('log.analysis.redis.typeClusterErrorsDesc')
-        },
-        {
-          chartType: 'redisKpiCard',
+          caption: {
+            name: t('log.analysis.redis.typeClusterErrors'),
+            description: t('log.analysis.redis.typeClusterErrorsDesc')
+          },
           color: '#F97316',
-          displayMaps: { type: 'single', key: '_time', value: 'type_err_count' }
+          value: 'type_err_count',
+          dataSourceParams: {
+            searchQuery: `${REDIS_BASE} (message:"WRONGTYPE " OR message:"CLUSTERDOWN ")`,
+            query: `${REDIS_BASE} | stats by (_time:\${_time}) count() if (message:"WRONGTYPE " OR message:"CLUSTERDOWN ") as type_err_count`
+          }
         },
         {
-          searchQuery: `${REDIS_BASE} (message:"WRONGTYPE " OR message:"CLUSTERDOWN ")`,
-          query: `${REDIS_BASE} | stats by (_time:\${_time}) count() if (message:"WRONGTYPE " OR message:"CLUSTERDOWN ") as type_err_count`
-        }
-      ),
-      logPanel(
-        { h: 2, w: 3, x: 9, y: 0 },
-        { name: t('log.analysis.redis.authFailures'), description: t('log.analysis.redis.authFailuresDesc') },
-        {
-          chartType: 'redisKpiCard',
+          caption: { name: t('log.analysis.redis.authFailures'), description: t('log.analysis.redis.authFailuresDesc') },
           color: '#8B5CF6',
-          displayMaps: { type: 'single', key: '_time', value: 'auth_err_count' }
-        },
-        {
-          searchQuery: `${REDIS_BASE} (message:"WRONGPASS " OR message:"NOAUTH " OR message:"AUTH failed")`,
-          query: `${REDIS_BASE} | stats by (_time:\${_time}) count() if (message:"WRONGPASS " OR message:"NOAUTH " OR message:"AUTH failed") as auth_err_count`
+          value: 'auth_err_count',
+          dataSourceParams: {
+            searchQuery: `${REDIS_BASE} (message:"WRONGPASS " OR message:"NOAUTH " OR message:"AUTH failed")`,
+            query: `${REDIS_BASE} | stats by (_time:\${_time}) count() if (message:"WRONGPASS " OR message:"NOAUTH " OR message:"AUTH failed") as auth_err_count`
+          }
         }
-      ),
+      ]),
       logPanel(
         { h: 3, w: 8, x: 0, y: 2 },
         { name: t('log.analysis.redis.logTrend'), description: t('log.analysis.redis.logTrendDesc') },

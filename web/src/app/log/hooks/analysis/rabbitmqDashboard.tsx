@@ -1,5 +1,5 @@
 import { useTranslation } from '@/utils/i18n';
-import { logPanel } from './logPanel';
+import { logPanel, logKpiRow } from './logPanel';
 
 const RABBIT_BASE =
   'collect_type:"rabbitmq" service.name:"bk-lite-analysis-sample" event.dataset:"rabbitmq.log"';
@@ -94,58 +94,44 @@ export const useRabbitmqDashboard = () => {
     filters: { group: true, instance: true },
     other: {},
     view_sets: [
-      logPanel(
-        { h: 2, w: 3, x: 0, y: 0 },
-        { name: '总日志数', description: '当前时间范围内 RabbitMQ 日志总数' },
+      ...logKpiRow('rabbitmqKpiCard', 3, [
         {
-          chartType: 'rabbitmqKpiCard',
+          caption: { name: '总日志数', description: '当前时间范围内 RabbitMQ 日志总数' },
           color: 'primary',
-          displayMaps: { type: 'single', key: '_time', value: 'total_count' }
+          value: 'total_count',
+          dataSourceParams: {
+            searchQuery: RABBIT_BASE,
+            query: `${RABBIT_BASE} | stats by (_time:${TIME_BUCKET}) count() as total_count`
+          }
         },
         {
-          searchQuery: RABBIT_BASE,
-          query: `${RABBIT_BASE} | stats by (_time:${TIME_BUCKET}) count() as total_count`
-        }
-      ),
-      logPanel(
-        { h: 2, w: 3, x: 3, y: 0 },
-        { name: 'Error 日志数', description: '当前时间范围内 Error 日志总数' },
-        {
-          chartType: 'rabbitmqKpiCard',
+          caption: { name: 'Error 日志数', description: '当前时间范围内 Error 日志总数' },
           color: 'danger',
-          displayMaps: { type: 'single', key: '_time', value: 'error_count' }
+          value: 'error_count',
+          dataSourceParams: {
+            searchQuery: `${RABBIT_BASE} ${RABBIT_LEVEL}:"error"`,
+            query: `${RABBIT_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${RABBIT_LEVEL}:"error") as error_count`
+          }
         },
         {
-          searchQuery: `${RABBIT_BASE} ${RABBIT_LEVEL}:"error"`,
-          query: `${RABBIT_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${RABBIT_LEVEL}:"error") as error_count`
-        }
-      ),
-      logPanel(
-        { h: 2, w: 3, x: 6, y: 0 },
-        { name: 'Warning 日志数', description: '当前时间范围内 Warning 日志总数' },
-        {
-          chartType: 'rabbitmqKpiCard',
+          caption: { name: 'Warning 日志数', description: '当前时间范围内 Warning 日志总数' },
           color: 'warning',
-          displayMaps: { type: 'single', key: '_time', value: 'warning_count' }
+          value: 'warning_count',
+          dataSourceParams: {
+            searchQuery: `${RABBIT_BASE} ${RABBIT_LEVEL}:"warning"`,
+            query: `${RABBIT_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${RABBIT_LEVEL}:"warning") as warning_count`
+          }
         },
         {
-          searchQuery: `${RABBIT_BASE} ${RABBIT_LEVEL}:"warning"`,
-          query: `${RABBIT_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${RABBIT_LEVEL}:"warning") as warning_count`
-        }
-      ),
-      logPanel(
-        { h: 2, w: 3, x: 9, y: 0 },
-        { name: '关键异常数', description: '按关键词匹配得到的关键异常日志数' },
-        {
-          chartType: 'rabbitmqKpiCard',
+          caption: { name: '关键异常数', description: '按关键词匹配得到的关键异常日志数' },
           color: 'accent',
-          displayMaps: { type: 'single', key: '_time', value: 'event_count' }
-        },
-        {
-          searchQuery: `${RABBIT_BASE} (${keywordQuery})`,
-          query: `${RABBIT_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${keywordQuery}) as event_count`
+          value: 'event_count',
+          dataSourceParams: {
+            searchQuery: `${RABBIT_BASE} (${keywordQuery})`,
+            query: `${RABBIT_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${keywordQuery}) as event_count`
+          }
         }
-      ),
+      ]),
       logPanel(
         { h: 3, w: 8, x: 0, y: 2 },
         { name: '日志量与错误量趋势' },
