@@ -1,5 +1,7 @@
 """MySQL故障诊断工具"""
 
+from contextlib import closing
+
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 from mysql.connector import Error
@@ -11,6 +13,7 @@ from apps.opspilot.metis.llm.tools.mysql.connection import (
 )
 from apps.opspilot.metis.llm.tools.mysql.utils import (
     calculate_percentage,
+    execute_mysql_tool,
     execute_readonly_query,
     format_duration,
     safe_json_dumps,
@@ -44,9 +47,9 @@ def diagnose_slow_queries(instance_name: str = None, instance_id: str = None, li
     normalized = build_mysql_normalized_from_runnable(config, instance_name, instance_id)
 
     def _executor(item):
-        conn = get_mysql_connection_from_item(item)
-        try:
-            query = f"""
+        with closing(get_mysql_connection_from_item(item)) as conn:
+            try:
+                query = f"""
             SELECT SCHEMA_NAME, DIGEST_TEXT, COUNT_STAR,
                    SUM_TIMER_WAIT/1000000000 as total_time_ms,
                    AVG_TIMER_WAIT/1000000000 as avg_time_ms,
@@ -55,18 +58,16 @@ def diagnose_slow_queries(instance_name: str = None, instance_id: str = None, li
             ORDER BY SUM_TIMER_WAIT DESC
             LIMIT {int(limit)}
             """
-            results = execute_readonly_query(conn, query)
-            for row in results:
-                row["total_time_formatted"] = format_duration(row.get("total_time_ms"))
-                row["avg_time_formatted"] = format_duration(row.get("avg_time_ms"))
-            return {"total_slow_queries": len(results), "slow_queries": results}
-        except Error as e:
-            error_msg = str(e)
-            if "performance_schema" in error_msg.lower() or "1046" in error_msg or "1142" in error_msg:
-                return {"error": "performance_schema不可用，请确认已启用performance_schema（在my.cnf中设置performance_schema=ON并重启MySQL）"}
-            return {"error": error_msg}
-        finally:
-            conn.close()
+                results = execute_readonly_query(conn, query)
+                for row in results:
+                    row["total_time_formatted"] = format_duration(row.get("total_time_ms"))
+                    row["avg_time_formatted"] = format_duration(row.get("avg_time_ms"))
+                return {"total_slow_queries": len(results), "slow_queries": results}
+            except Error as e:
+                error_msg = str(e)
+                if "performance_schema" in error_msg.lower() or "1046" in error_msg or "1142" in error_msg:
+                    return {"error": "performance_schema不可用，请确认已启用performance_schema（在my.cnf中设置performance_schema=ON并重启MySQL）"}
+                return {"error": error_msg}
 
     return safe_json_dumps(execute_with_credentials(normalized, _executor))
 
@@ -97,11 +98,9 @@ def diagnose_lock_conflicts(instance_name: str = None, instance_id: str = None, 
     """
     normalized = build_mysql_normalized_from_runnable(config, instance_name, instance_id)
 
-    def _executor(item):
-        conn = get_mysql_connection_from_item(item)
-        try:
-            # MySQL 8.0+ 使用 performance_schema.data_lock_waits
-            query_80 = """
+    def _operation(conn, _item):
+        # MySQL 8.0+ 使用 performance_schema.data_lock_waits
+        query_80 = """
             SELECT
                 dlw.REQUESTING_THREAD_ID as waiting_thread_id,
                 dlw.BLOCKING_THREAD_ID as blocking_thread_id,
@@ -125,14 +124,14 @@ def diagnose_lock_conflicts(instance_name: str = None, instance_id: str = None, 
             LEFT JOIN performance_schema.threads t_blocking
                 ON dlw.BLOCKING_THREAD_ID = t_blocking.THREAD_ID
             """
-            try:
-                results = execute_readonly_query(conn, query_80)
-                return {"total_lock_conflicts": len(results), "lock_conflicts": results, "has_conflicts": len(results) > 0}
-            except Error:
-                pass
+        try:
+            results = execute_readonly_query(conn, query_80)
+            return {"total_lock_conflicts": len(results), "lock_conflicts": results, "has_conflicts": len(results) > 0}
+        except Error:
+            pass
 
-            # Fallback: MySQL < 8.0 使用 information_schema
-            query_legacy = """
+        # Fallback: MySQL < 8.0 使用 information_schema
+        query_legacy = """
             SELECT
                 r.trx_id as waiting_trx_id,
                 r.trx_mysql_thread_id as waiting_thread_id,
@@ -150,14 +149,10 @@ def diagnose_lock_conflicts(instance_name: str = None, instance_id: str = None, 
             JOIN information_schema.INNODB_TRX b ON w.blocking_trx_id = b.trx_id
             JOIN information_schema.INNODB_LOCKS l ON w.requesting_lock_id = l.lock_id
             """
-            results = execute_readonly_query(conn, query_legacy)
-            return {"total_lock_conflicts": len(results), "lock_conflicts": results, "has_conflicts": len(results) > 0}
-        except Error as e:
-            return {"error": str(e)}
-        finally:
-            conn.close()
+        results = execute_readonly_query(conn, query_legacy)
+        return {"total_lock_conflicts": len(results), "lock_conflicts": results, "has_conflicts": len(results) > 0}
 
-    return safe_json_dumps(execute_with_credentials(normalized, _executor))
+    return execute_mysql_tool(normalized, get_mysql_connection_from_item, _operation)
 
 
 @tool()
@@ -186,57 +181,51 @@ def diagnose_connection_issues(instance_name: str = None, instance_id: str = Non
     """
     normalized = build_mysql_normalized_from_runnable(config, instance_name, instance_id)
 
-    def _executor(item):
-        conn = get_mysql_connection_from_item(item)
-        try:
-            # 获取状态变量
-            status_query = """
+    def _operation(conn, _item):
+        # 获取状态变量
+        status_query = """
             SHOW GLOBAL STATUS WHERE Variable_name IN (
                 'Threads_connected', 'Threads_running', 'Aborted_connects',
                 'Aborted_clients', 'Max_used_connections'
             )
             """
-            status_rows = execute_readonly_query(conn, status_query)
-            status = {row["Variable_name"]: int(row["Value"]) for row in status_rows}
+        status_rows = execute_readonly_query(conn, status_query)
+        status = {row["Variable_name"]: int(row["Value"]) for row in status_rows}
 
-            # 获取配置变量
-            var_query = """
+        # 获取配置变量
+        var_query = """
             SHOW GLOBAL VARIABLES WHERE Variable_name IN ('max_connections', 'wait_timeout')
             """
-            var_rows = execute_readonly_query(conn, var_query)
-            variables = {row["Variable_name"]: int(row["Value"]) for row in var_rows}
+        var_rows = execute_readonly_query(conn, var_query)
+        variables = {row["Variable_name"]: int(row["Value"]) for row in var_rows}
 
-            max_connections = variables.get("max_connections", 151)
-            threads_connected = status.get("Threads_connected", 0)
-            usage_percent = calculate_percentage(threads_connected, max_connections)
+        max_connections = variables.get("max_connections", 151)
+        threads_connected = status.get("Threads_connected", 0)
+        usage_percent = calculate_percentage(threads_connected, max_connections)
 
-            warnings = []
-            if usage_percent > 90:
-                warnings.append("连接数使用率超过90%，建议立即扩容或优化连接管理")
-            elif usage_percent > 80:
-                warnings.append("连接数使用率超过80%，建议关注并准备扩容")
+        warnings = []
+        if usage_percent > 90:
+            warnings.append("连接数使用率超过90%，建议立即扩容或优化连接管理")
+        elif usage_percent > 80:
+            warnings.append("连接数使用率超过80%，建议关注并准备扩容")
 
-            if status.get("Aborted_connects", 0) > 100:
-                warnings.append(f"异常断开连接数较多({status['Aborted_connects']})，请检查网络或认证配置")
+        if status.get("Aborted_connects", 0) > 100:
+            warnings.append(f"异常断开连接数较多({status['Aborted_connects']})，请检查网络或认证配置")
 
-            return {
-                "max_connections": max_connections,
-                "threads_connected": threads_connected,
-                "threads_running": status.get("Threads_running", 0),
-                "aborted_connects": status.get("Aborted_connects", 0),
-                "aborted_clients": status.get("Aborted_clients", 0),
-                "max_used_connections": status.get("Max_used_connections", 0),
-                "wait_timeout": variables.get("wait_timeout", 0),
-                "usage_percent": usage_percent,
-                "is_near_limit": usage_percent > 80,
-                "warnings": warnings,
-            }
-        except Error as e:
-            return {"error": str(e)}
-        finally:
-            conn.close()
+        return {
+            "max_connections": max_connections,
+            "threads_connected": threads_connected,
+            "threads_running": status.get("Threads_running", 0),
+            "aborted_connects": status.get("Aborted_connects", 0),
+            "aborted_clients": status.get("Aborted_clients", 0),
+            "max_used_connections": status.get("Max_used_connections", 0),
+            "wait_timeout": variables.get("wait_timeout", 0),
+            "usage_percent": usage_percent,
+            "is_near_limit": usage_percent > 80,
+            "warnings": warnings,
+        }
 
-    return safe_json_dumps(execute_with_credentials(normalized, _executor))
+    return execute_mysql_tool(normalized, get_mysql_connection_from_item, _operation)
 
 
 @tool()
@@ -265,79 +254,73 @@ def check_database_health(instance_name: str = None, instance_id: str = None, co
     """
     normalized = build_mysql_normalized_from_runnable(config, instance_name, instance_id)
 
-    def _executor(item):
-        conn = get_mysql_connection_from_item(item)
-        try:
-            status_query = """
+    def _operation(conn, _item):
+        status_query = """
             SHOW GLOBAL STATUS WHERE Variable_name IN (
                 'Uptime', 'Threads_connected', 'Threads_running', 'Questions',
                 'Innodb_buffer_pool_read_requests', 'Innodb_buffer_pool_reads',
                 'Slow_queries', 'Max_used_connections'
             )
             """
-            status_rows = execute_readonly_query(conn, status_query)
-            status = {row["Variable_name"]: int(row["Value"]) for row in status_rows}
+        status_rows = execute_readonly_query(conn, status_query)
+        status = {row["Variable_name"]: int(row["Value"]) for row in status_rows}
 
-            var_query = "SHOW GLOBAL VARIABLES WHERE Variable_name = 'max_connections'"
-            var_rows = execute_readonly_query(conn, var_query)
-            max_connections = int(var_rows[0]["Value"]) if var_rows else 151
+        var_query = "SHOW GLOBAL VARIABLES WHERE Variable_name = 'max_connections'"
+        var_rows = execute_readonly_query(conn, var_query)
+        max_connections = int(var_rows[0]["Value"]) if var_rows else 151
 
-            uptime = status.get("Uptime", 0)
-            questions = status.get("Questions", 0)
-            qps = round(questions / uptime, 2) if uptime > 0 else 0
+        uptime = status.get("Uptime", 0)
+        questions = status.get("Questions", 0)
+        qps = round(questions / uptime, 2) if uptime > 0 else 0
 
-            bp_read_requests = status.get("Innodb_buffer_pool_read_requests", 0)
-            bp_reads = status.get("Innodb_buffer_pool_reads", 0)
-            bp_hit_ratio = calculate_percentage(bp_read_requests - bp_reads, bp_read_requests) if bp_read_requests > 0 else 100.0
+        bp_read_requests = status.get("Innodb_buffer_pool_read_requests", 0)
+        bp_reads = status.get("Innodb_buffer_pool_reads", 0)
+        bp_hit_ratio = calculate_percentage(bp_read_requests - bp_reads, bp_read_requests) if bp_read_requests > 0 else 100.0
 
-            threads_connected = status.get("Threads_connected", 0)
-            conn_usage = calculate_percentage(threads_connected, max_connections)
+        threads_connected = status.get("Threads_connected", 0)
+        conn_usage = calculate_percentage(threads_connected, max_connections)
 
-            issues = []
-            health_score = 100
+        issues = []
+        health_score = 100
 
-            if conn_usage > 90:
-                issues.append("连接数超过90%")
-                health_score -= 20
-            elif conn_usage > 80:
-                issues.append("连接数超过80%")
-                health_score -= 10
+        if conn_usage > 90:
+            issues.append("连接数超过90%")
+            health_score -= 20
+        elif conn_usage > 80:
+            issues.append("连接数超过80%")
+            health_score -= 10
 
-            if bp_hit_ratio < 95:
-                issues.append(f"InnoDB缓冲池命中率偏低({bp_hit_ratio}%)")
-                health_score -= 15
+        if bp_hit_ratio < 95:
+            issues.append(f"InnoDB缓冲池命中率偏低({bp_hit_ratio}%)")
+            health_score -= 15
 
-            if status.get("Slow_queries", 0) > 100:
-                issues.append(f"慢查询数量较多({status['Slow_queries']})")
-                health_score -= 10
+        if status.get("Slow_queries", 0) > 100:
+            issues.append(f"慢查询数量较多({status['Slow_queries']})")
+            health_score -= 10
 
-            if health_score >= 90:
-                health_status = "healthy"
-            elif health_score >= 70:
-                health_status = "warning"
-            else:
-                health_status = "critical"
+        if health_score >= 90:
+            health_status = "healthy"
+        elif health_score >= 70:
+            health_status = "warning"
+        else:
+            health_status = "critical"
 
-            return {
-                "health_status": health_status,
-                "health_score": health_score,
-                "uptime_seconds": uptime,
-                "uptime_formatted": format_duration(uptime * 1000),
-                "threads_connected": threads_connected,
-                "threads_running": status.get("Threads_running", 0),
-                "qps": qps,
-                "buffer_pool_hit_ratio": bp_hit_ratio,
-                "slow_queries": status.get("Slow_queries", 0),
-                "max_connections": max_connections,
-                "connection_usage_percent": conn_usage,
-                "issues": issues,
-            }
-        except Error as e:
-            return {"error": str(e)}
-        finally:
-            conn.close()
+        return {
+            "health_status": health_status,
+            "health_score": health_score,
+            "uptime_seconds": uptime,
+            "uptime_formatted": format_duration(uptime * 1000),
+            "threads_connected": threads_connected,
+            "threads_running": status.get("Threads_running", 0),
+            "qps": qps,
+            "buffer_pool_hit_ratio": bp_hit_ratio,
+            "slow_queries": status.get("Slow_queries", 0),
+            "max_connections": max_connections,
+            "connection_usage_percent": conn_usage,
+            "issues": issues,
+        }
 
-    return safe_json_dumps(execute_with_credentials(normalized, _executor))
+    return execute_mysql_tool(normalized, get_mysql_connection_from_item, _operation)
 
 
 @tool()
@@ -366,48 +349,42 @@ def check_replication_lag(instance_name: str = None, instance_id: str = None, co
     """
     normalized = build_mysql_normalized_from_runnable(config, instance_name, instance_id)
 
-    def _executor(item):
-        conn = get_mysql_connection_from_item(item)
+    def _operation(conn, _item):
+        # 尝试 MySQL 8.0.22+ 语法
         try:
-            # 尝试 MySQL 8.0.22+ 语法
-            try:
-                cursor = conn.cursor()
-                cursor.execute("SHOW REPLICA STATUS")
-                columns = [col[0] for col in cursor.description] if cursor.description else []
-                rows = cursor.fetchall()
-                cursor.close()
-            except Error:
-                cursor = conn.cursor()
-                cursor.execute("SHOW SLAVE STATUS")
-                columns = [col[0] for col in cursor.description] if cursor.description else []
-                rows = cursor.fetchall()
-                cursor.close()
+            cursor = conn.cursor()
+            cursor.execute("SHOW REPLICA STATUS")
+            columns = [col[0] for col in cursor.description] if cursor.description else []
+            rows = cursor.fetchall()
+            cursor.close()
+        except Error:
+            cursor = conn.cursor()
+            cursor.execute("SHOW SLAVE STATUS")
+            columns = [col[0] for col in cursor.description] if cursor.description else []
+            rows = cursor.fetchall()
+            cursor.close()
 
-            if not rows:
-                return {"has_replication": False, "message": "当前实例未配置复制"}
+        if not rows:
+            return {"has_replication": False, "message": "当前实例未配置复制"}
 
-            row = dict(zip(columns, rows[0]))
+        row = dict(zip(columns, rows[0]))
 
-            # 兼容新旧字段名
-            seconds_behind = row.get("Seconds_Behind_Source", row.get("Seconds_Behind_Master"))
-            io_running = row.get("Replica_IO_Running", row.get("Slave_IO_Running"))
-            sql_running = row.get("Replica_SQL_Running", row.get("Slave_SQL_Running"))
-            last_error = row.get("Last_Error", "")
+        # 兼容新旧字段名
+        seconds_behind = row.get("Seconds_Behind_Source", row.get("Seconds_Behind_Master"))
+        io_running = row.get("Replica_IO_Running", row.get("Slave_IO_Running"))
+        sql_running = row.get("Replica_SQL_Running", row.get("Slave_SQL_Running"))
+        last_error = row.get("Last_Error", "")
 
-            return {
-                "has_replication": True,
-                "seconds_behind": seconds_behind,
-                "io_running": io_running,
-                "sql_running": sql_running,
-                "last_error": last_error if last_error else None,
-                "is_healthy": io_running == "Yes" and sql_running == "Yes" and (seconds_behind is not None and seconds_behind < 60),
-            }
-        except Error as e:
-            return {"error": str(e)}
-        finally:
-            conn.close()
+        return {
+            "has_replication": True,
+            "seconds_behind": seconds_behind,
+            "io_running": io_running,
+            "sql_running": sql_running,
+            "last_error": last_error if last_error else None,
+            "is_healthy": io_running == "Yes" and sql_running == "Yes" and (seconds_behind is not None and seconds_behind < 60),
+        }
 
-    return safe_json_dumps(execute_with_credentials(normalized, _executor))
+    return execute_mysql_tool(normalized, get_mysql_connection_from_item, _operation)
 
 
 @tool()
@@ -435,47 +412,41 @@ def diagnose_deadlocks(instance_name: str = None, instance_id: str = None, confi
     """
     normalized = build_mysql_normalized_from_runnable(config, instance_name, instance_id)
 
-    def _executor(item):
-        conn = get_mysql_connection_from_item(item)
-        try:
-            cursor = conn.cursor()
-            cursor.execute("SHOW ENGINE INNODB STATUS")
-            row = cursor.fetchone()
-            cursor.close()
+    def _operation(conn, _item):
+        cursor = conn.cursor()
+        cursor.execute("SHOW ENGINE INNODB STATUS")
+        row = cursor.fetchone()
+        cursor.close()
 
-            if not row:
-                return {"deadlock_detected": False, "message": "无法获取InnoDB状态信息"}
+        if not row:
+            return {"deadlock_detected": False, "message": "无法获取InnoDB状态信息"}
 
-            innodb_status = row[2] if len(row) > 2 else str(row)
+        innodb_status = row[2] if len(row) > 2 else str(row)
 
-            # 解析 LATEST DETECTED DEADLOCK 段落
-            deadlock_section = ""
-            in_deadlock = False
-            for line in innodb_status.split("\n"):
-                if "LATEST DETECTED DEADLOCK" in line:
-                    in_deadlock = True
-                    deadlock_section = line + "\n"
-                    continue
-                if in_deadlock:
-                    if line.startswith("---") and "---" in line and deadlock_section.count("---") >= 2:
-                        # 遇到下一个段落分隔符，结束
-                        break
-                    deadlock_section += line + "\n"
+        # 解析 LATEST DETECTED DEADLOCK 段落
+        deadlock_section = ""
+        in_deadlock = False
+        for line in innodb_status.split("\n"):
+            if "LATEST DETECTED DEADLOCK" in line:
+                in_deadlock = True
+                deadlock_section = line + "\n"
+                continue
+            if in_deadlock:
+                if line.startswith("---") and "---" in line and deadlock_section.count("---") >= 2:
+                    # 遇到下一个段落分隔符，结束
+                    break
+                deadlock_section += line + "\n"
 
-            if deadlock_section.strip():
-                return {
-                    "deadlock_detected": True,
-                    "deadlock_info": deadlock_section.strip()[:4000],
-                    "recommendations": ["分析死锁图确定冲突的资源", "考虑调整事务隔离级别", "优化访问顺序以避免循环等待"],
-                }
-            else:
-                return {"deadlock_detected": False, "message": "No deadlock detected"}
-        except Error as e:
-            return {"error": str(e)}
-        finally:
-            conn.close()
+        if deadlock_section.strip():
+            return {
+                "deadlock_detected": True,
+                "deadlock_info": deadlock_section.strip()[:4000],
+                "recommendations": ["分析死锁图确定冲突的资源", "考虑调整事务隔离级别", "优化访问顺序以避免循环等待"],
+            }
+        else:
+            return {"deadlock_detected": False, "message": "No deadlock detected"}
 
-    return safe_json_dumps(execute_with_credentials(normalized, _executor))
+    return execute_mysql_tool(normalized, get_mysql_connection_from_item, _operation)
 
 
 @tool()
@@ -504,23 +475,21 @@ def get_failed_queries(instance_name: str = None, instance_id: str = None, confi
     normalized = build_mysql_normalized_from_runnable(config, instance_name, instance_id)
 
     def _executor(item):
-        conn = get_mysql_connection_from_item(item)
-        try:
-            query = """
+        with closing(get_mysql_connection_from_item(item)) as conn:
+            try:
+                query = """
             SELECT SCHEMA_NAME, DIGEST_TEXT, COUNT_STAR, SUM_ERRORS, SUM_WARNINGS
             FROM performance_schema.events_statements_summary_by_digest
             WHERE SUM_ERRORS > 0
             ORDER BY SUM_ERRORS DESC
             LIMIT 20
             """
-            results = execute_readonly_query(conn, query)
-            return {"total_failed_queries": len(results), "failed_queries": results}
-        except Error as e:
-            error_msg = str(e)
-            if "performance_schema" in error_msg.lower() or "1046" in error_msg or "1142" in error_msg:
-                return {"error": "performance_schema不可用，请确认已启用performance_schema（在my.cnf中设置performance_schema=ON并重启MySQL）"}
-            return {"error": error_msg}
-        finally:
-            conn.close()
+                results = execute_readonly_query(conn, query)
+                return {"total_failed_queries": len(results), "failed_queries": results}
+            except Error as e:
+                error_msg = str(e)
+                if "performance_schema" in error_msg.lower() or "1046" in error_msg or "1142" in error_msg:
+                    return {"error": "performance_schema不可用，请确认已启用performance_schema（在my.cnf中设置performance_schema=ON并重启MySQL）"}
+                return {"error": error_msg}
 
     return safe_json_dumps(execute_with_credentials(normalized, _executor))

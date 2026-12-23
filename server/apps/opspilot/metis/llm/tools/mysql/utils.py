@@ -1,17 +1,20 @@
 """MySQL通用工具函数"""
 
 from langchain_core.runnables import RunnableConfig
-from apps.core.logger import opspilot_logger as logger
 from mysql.connector import Error
 
-from apps.opspilot.metis.llm.tools.common.db_output import (
-    calculate_percentage as calculate_percentage,
-    format_duration as format_duration,
-    format_size as format_size,
-    safe_json_dumps as safe_json_dumps,
-)
+from apps.core.logger import opspilot_logger as logger
+from apps.opspilot.metis.llm.tools.common.credentials import execute_with_connection
+from apps.opspilot.metis.llm.tools.common.db_output import calculate_percentage as calculate_percentage
+from apps.opspilot.metis.llm.tools.common.db_output import format_duration as format_duration
+from apps.opspilot.metis.llm.tools.common.db_output import format_size as format_size
+from apps.opspilot.metis.llm.tools.common.db_output import safe_json_dumps as safe_json_dumps
 from apps.opspilot.metis.llm.tools.common.sql_guard import log_db_failure, run_blocking
 from apps.opspilot.metis.llm.tools.common.sql_guard import validate_sql_safety as _shared_validate_sql_safety
+
+
+def execute_mysql_tool(normalized, connect, operation):
+    return safe_json_dumps(execute_with_connection(normalized, connect, operation, Error))
 
 
 def prepare_context(config: RunnableConfig = None) -> dict:
