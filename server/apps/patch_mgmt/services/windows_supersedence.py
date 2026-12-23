@@ -5,7 +5,7 @@ from __future__ import annotations
 from django.core.exceptions import ObjectDoesNotExist
 
 from apps.core.logger import patch_mgmt_logger as logger
-from apps.patch_mgmt.models import ScanSetting, WindowsPatchDetail
+from apps.patch_mgmt.models import Patch, ScanSetting, WindowsPatchDetail
 from apps.patch_mgmt.services.catalog_update_ids import lookup_catalog_update_ids, normalize_update_ids
 from apps.patch_mgmt.services.offline_catalog_index import ensure_catalog_index, superseding_kbs
 
@@ -64,14 +64,24 @@ def ensure_update_ids(detail: WindowsPatchDetail, index: dict, *, allow_lookup: 
 
 
 def _stored_replacement_kbs(requirement) -> tuple[str, ...]:
-    replacement_ids = list(getattr(requirement.patch, "replacement_ids", None) or [])
-    if not replacement_ids:
-        return ()
-    return tuple(
-        str(kb).strip().upper()
-        for kb in WindowsPatchDetail.objects.filter(patch_id__in=replacement_ids).exclude(kb_number="").values_list("kb_number", flat=True)
-        if str(kb).strip()
-    )
+    frontier = list(getattr(requirement.patch, "replacement_ids", None) or [])
+    seen: set[int] = set()
+    found: list[str] = []
+    while frontier:
+        batch = [patch_id for patch_id in frontier if patch_id not in seen]
+        frontier = []
+        if not batch:
+            break
+        seen.update(batch)
+        for patch in Patch.objects.filter(id__in=batch).select_related("windows_detail"):
+            try:
+                kb = str(patch.windows_detail.kb_number or "").strip().upper()
+            except ObjectDoesNotExist:
+                kb = ""
+            if kb:
+                found.append(kb)
+            frontier.extend(patch.replacement_ids or [])
+    return tuple(found)
 
 
 def _windows_detail(requirement):
