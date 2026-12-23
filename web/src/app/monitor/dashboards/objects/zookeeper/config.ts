@@ -1,5 +1,109 @@
-import { rawMetric, rateMetric } from '../common/metric-config';
+import { rawMetric, rateMetric, dashboardMetrics, chart } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
+
+const { metrics, series, card } = dashboardMetrics([
+  // ── KPI (phase 1) ──
+  rawMetric('zookeeper_version', '版本信息', {
+    description: 'Zookeeper 版本信息。',
+    unit: 'none',
+    color: '#8a5cff'
+  }),
+  rawMetric('zookeeper_num_alive_connections', '存活连接数', {
+    description: 'Zookeeper 当前存活连接数量。',
+    unit: 'counts',
+    color: '#2f6bff'
+  }),
+  rawMetric('zookeeper_outstanding_requests', '未完成请求', {
+    description: 'Zookeeper 当前未完成请求数量。',
+    unit: 'counts',
+    color: '#ff8a1f'
+  }),
+  rawMetric('zookeeper_avg_latency', '平均延迟', {
+    description: 'Zookeeper 当前平均请求延迟。',
+    unit: 'ms',
+    color: '#27c274'
+  }),
+  rawMetric('zookeeper_max_latency', '最大延迟', {
+    description: 'Zookeeper 当前最大请求延迟。',
+    unit: 'ms',
+    color: '#ff8a1f'
+  }),
+  rawMetric('zookeeper_znode_count', 'ZNode 数', {
+    description: 'Zookeeper 当前 znode 数量。',
+    unit: 'counts',
+    color: '#2f6bff'
+  }),
+  {
+    name: 'zookeeper_fd_used_pct',
+    display_name: 'FD 使用率',
+    description: '由已打开文件描述符数与最大文件描述符数推导出的使用率（已用 / 上限）。',
+    unit: 'percent',
+    query: 'clamp_max(100 * (zookeeper_open_file_descriptor_count{__$labels__} / clamp_min(zookeeper_max_file_descriptor_count{__$labels__}, 1)), 100)',
+    color: '#8a5cff'
+  },
+  // ── Diagnostics (phase 2) ──
+  rawMetric('zookeeper_min_latency', '最小延迟', {
+    description: 'Zookeeper 当前最小请求延迟。',
+    unit: 'ms',
+    color: '#13c2c2'
+  }),
+  rawMetric('zookeeper_watch_count', 'Watch 数', {
+    description: 'Zookeeper 当前 watch 数量。',
+    unit: 'counts',
+    color: '#8a5cff'
+  }),
+  rawMetric('zookeeper_ephemerals_count', '临时节点数', {
+    description: 'Zookeeper 当前临时节点数量。',
+    unit: 'counts',
+    color: '#13c2c2'
+  }),
+  rawMetric('zookeeper_approximate_data_size', '数据大小', {
+    description: 'Zookeeper 近似数据大小。',
+    unit: 'bytes',
+    color: '#8a5cff'
+  }),
+  rawMetric('zookeeper_open_file_descriptor_count', '打开文件描述符', {
+    description: 'Zookeeper 当前打开文件描述符数量。',
+    unit: 'counts',
+    color: '#ff8a1f'
+  }),
+  rawMetric('zookeeper_max_file_descriptor_count', '最大文件描述符', {
+    description: 'Zookeeper 最大文件描述符数量。',
+    unit: 'counts',
+    color: '#8a5cff'
+  }),
+  {
+    name: 'zookeeper_file_descriptor_free',
+    display_name: '可用文件描述符',
+    description: '由最大文件描述符数和已打开文件描述符数推导出的可用数量。',
+    unit: 'counts',
+    query: 'clamp_min(zookeeper_max_file_descriptor_count{__$labels__} - zookeeper_open_file_descriptor_count{__$labels__}, 0)',
+    color: '#27c274'
+  },
+  rawMetric('zookeeper_fsync_threshold_exceed_count', 'Fsync 超阈次数', {
+    description: 'Zookeeper fsync 超过阈值的累计次数。',
+    unit: 'counts',
+    color: '#ff4d4f'
+  }),
+  rateMetric('zookeeper_packets_received_rate', '包接收速率', {
+    description: 'Zookeeper 网络包接收速率。',
+    unit: 'cps',
+    color: '#2f6bff'
+  }),
+  rateMetric('zookeeper_packets_sent_rate', '包发送速率', {
+    description: 'Zookeeper 网络包发送速率。',
+    unit: 'cps',
+    color: '#27c274'
+  }),
+  {
+    name: 'zookeeper_fsync_threshold_exceed_rate',
+    display_name: 'Fsync 超阈速率',
+    description: 'Zookeeper fsync 超过阈值的速率。',
+    unit: 'cps',
+    query: 'rate(zookeeper_fsync_threshold_exceed_count{__$labels__}[__$window__])',
+    color: '#ff4d4f'
+  }
+]);
 
 export const ZOOKEEPER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   routeKey: 'zookeeper',
@@ -9,175 +113,59 @@ export const ZOOKEEPER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   collectionStatusQuery: "count({instance_type='zookeeper', collect_type='middleware', __$labels__}) by (instance_id)",
   metaItems: ['Telegraf', 'middleware'],
   metaMetrics: [{ label: '版本', metric: 'zookeeper_version', unit: 'none' }],
-  metrics: [
-    // ── KPI (phase 1) ──
-    rawMetric('zookeeper_version', '版本信息', {
-      description: 'Zookeeper 版本信息。',
-      unit: 'none',
-      color: '#8a5cff'
-    }),
-    rawMetric('zookeeper_num_alive_connections', '存活连接数', {
-      description: 'Zookeeper 当前存活连接数量。',
-      unit: 'counts',
-      color: '#2f6bff'
-    }),
-    rawMetric('zookeeper_outstanding_requests', '未完成请求', {
-      description: 'Zookeeper 当前未完成请求数量。',
-      unit: 'counts',
-      color: '#ff8a1f'
-    }),
-    rawMetric('zookeeper_avg_latency', '平均延迟', {
-      description: 'Zookeeper 当前平均请求延迟。',
-      unit: 'ms',
-      color: '#27c274'
-    }),
-    rawMetric('zookeeper_max_latency', '最大延迟', {
-      description: 'Zookeeper 当前最大请求延迟。',
-      unit: 'ms',
-      color: '#ff8a1f'
-    }),
-    rawMetric('zookeeper_znode_count', 'ZNode 数', {
-      description: 'Zookeeper 当前 znode 数量。',
-      unit: 'counts',
-      color: '#2f6bff'
-    }),
-    {
-      name: 'zookeeper_fd_used_pct',
-      display_name: 'FD 使用率',
-      description: '由已打开文件描述符数与最大文件描述符数推导出的使用率（已用 / 上限）。',
-      unit: 'percent',
-      query: 'clamp_max(100 * (zookeeper_open_file_descriptor_count{__$labels__} / clamp_min(zookeeper_max_file_descriptor_count{__$labels__}, 1)), 100)',
-      color: '#8a5cff'
-    },
-    // ── Diagnostics (phase 2) ──
-    rawMetric('zookeeper_min_latency', '最小延迟', {
-      description: 'Zookeeper 当前最小请求延迟。',
-      unit: 'ms',
-      color: '#13c2c2'
-    }),
-    rawMetric('zookeeper_watch_count', 'Watch 数', {
-      description: 'Zookeeper 当前 watch 数量。',
-      unit: 'counts',
-      color: '#8a5cff'
-    }),
-    rawMetric('zookeeper_ephemerals_count', '临时节点数', {
-      description: 'Zookeeper 当前临时节点数量。',
-      unit: 'counts',
-      color: '#13c2c2'
-    }),
-    rawMetric('zookeeper_approximate_data_size', '数据大小', {
-      description: 'Zookeeper 近似数据大小。',
-      unit: 'bytes',
-      color: '#8a5cff'
-    }),
-    rawMetric('zookeeper_open_file_descriptor_count', '打开文件描述符', {
-      description: 'Zookeeper 当前打开文件描述符数量。',
-      unit: 'counts',
-      color: '#ff8a1f'
-    }),
-    rawMetric('zookeeper_max_file_descriptor_count', '最大文件描述符', {
-      description: 'Zookeeper 最大文件描述符数量。',
-      unit: 'counts',
-      color: '#8a5cff'
-    }),
-    {
-      name: 'zookeeper_file_descriptor_free',
-      display_name: '可用文件描述符',
-      description: '由最大文件描述符数和已打开文件描述符数推导出的可用数量。',
-      unit: 'counts',
-      query: 'clamp_min(zookeeper_max_file_descriptor_count{__$labels__} - zookeeper_open_file_descriptor_count{__$labels__}, 0)',
-      color: '#27c274'
-    },
-    rawMetric('zookeeper_fsync_threshold_exceed_count', 'Fsync 超阈次数', {
-      description: 'Zookeeper fsync 超过阈值的累计次数。',
-      unit: 'counts',
-      color: '#ff4d4f'
-    }),
-    rateMetric('zookeeper_packets_received_rate', '包接收速率', {
-      description: 'Zookeeper 网络包接收速率。',
-      unit: 'cps',
-      color: '#2f6bff'
-    }),
-    rateMetric('zookeeper_packets_sent_rate', '包发送速率', {
-      description: 'Zookeeper 网络包发送速率。',
-      unit: 'cps',
-      color: '#27c274'
-    }),
-    {
-      name: 'zookeeper_fsync_threshold_exceed_rate',
-      display_name: 'Fsync 超阈速率',
-      description: 'Zookeeper fsync 超过阈值的速率。',
-      unit: 'cps',
-      query: 'rate(zookeeper_fsync_threshold_exceed_count{__$labels__}[__$window__])',
-      color: '#ff4d4f'
-    }
-  ],
+  metrics,
   summaryCards: [
-    {
-      title: '存活连接数',
-      metric: 'zookeeper_num_alive_connections',
-      color: '#2f6bff',
+    card('zookeeper_num_alive_connections', {
+      unit: false,
       icon: 'node',
       guide: [{ label: '存活连接', detail: '当前与 Zookeeper 保持连接的客户端数量。' }],
       footer: [{ label: '未完成请求', metric: 'zookeeper_outstanding_requests', unit: 'counts' }]
-    },
-    {
-      title: '未完成请求',
-      metric: 'zookeeper_outstanding_requests',
-      color: '#ff8a1f',
+    }),
+    card('zookeeper_outstanding_requests', {
+      unit: false,
       icon: 'api',
       compare: true,
       compareFavorableDirection: 'down',
-      guide: [{ label: '未完成请求', detail: '已接收但未处理完的请求数(计数),常态接近 0;持续抬升说明处理跟不上,排查磁盘 / 选主延迟。' }],
+      guide: '已接收但未处理完的请求数(计数),常态接近 0;持续抬升说明处理跟不上,排查磁盘 / 选主延迟。',
       footer: [{ label: '平均延迟', metric: 'zookeeper_avg_latency', unit: 'ms' }]
-    },
-    {
-      title: '平均延迟',
-      metric: 'zookeeper_avg_latency',
-      color: '#27c274',
+    }),
+    card('zookeeper_avg_latency', {
+      unit: false,
       icon: 'clock',
       compare: true,
       compareFavorableDirection: 'down',
-      guide: [{ label: '平均延迟', detail: '上次重置以来请求处理的平均耗时(毫秒);明显高于历史基线即响应变慢。' }],
+      guide: '上次重置以来请求处理的平均耗时(毫秒);明显高于历史基线即响应变慢。',
       footer: [{ label: '最大延迟', metric: 'zookeeper_max_latency', unit: 'ms' }]
-    },
-    {
+    }),
+    card('zookeeper_fsync_threshold_exceed_count', {
       title: 'Fsync 风险',
-      metric: 'zookeeper_fsync_threshold_exceed_count',
-      unit: 'counts',
-      color: '#ff4d4f',
       icon: 'database',
       compare: true,
       compareFavorableDirection: 'down',
-      guide: [{ label: 'Fsync 风险', detail: 'fsync 超过阈值的累计次数，常为 0；非零表示磁盘同步存在延迟问题，需排查磁盘性能。' }],
+      guide: 'fsync 超过阈值的累计次数，常为 0；非零表示磁盘同步存在延迟问题，需排查磁盘性能。',
       footer: [{ label: '超阈速率', metric: 'zookeeper_fsync_threshold_exceed_rate', unit: 'cps' }]
-    },
-    {
-      title: 'FD 使用率',
-      metric: 'zookeeper_fd_used_pct',
-      unit: 'percent',
-      color: '#8a5cff',
+    }),
+    card('zookeeper_fd_used_pct', {
       icon: 'database',
       compare: true,
       compareFavorableDirection: 'down',
-      guide: [{ label: 'FD 使用率', detail: '已打开文件描述符占系统上限的比例。接近 100% 时进程可能无法建立新连接或写入文件。' }],
+      guide: '已打开文件描述符占系统上限的比例。接近 100% 时进程可能无法建立新连接或写入文件。',
       footer: [
         { label: '已用 FD', metric: 'zookeeper_open_file_descriptor_count', unit: 'counts' },
         { label: '最大 FD', metric: 'zookeeper_max_file_descriptor_count', unit: 'counts' }
       ]
-    }
+    })
   ],
   charts: [
-    {
+    chart({
       title: '包收发速率趋势',
       subtitle: '接收、发送包',
-      metric: 'zookeeper_packets_received_rate',
       guide: [{ label: '包速率', detail: '对比 Zookeeper 网络包接收和发送速率，观察交互吞吐。' }],
       series: [
-        { metric: 'zookeeper_packets_received_rate', label: '接收包', color: '#2f6bff', unit: 'cps' },
-        { metric: 'zookeeper_packets_sent_rate', label: '发送包', color: '#27c274', unit: 'cps' }
+        series('zookeeper_packets_received_rate', '接收包'),
+        series('zookeeper_packets_sent_rate', '发送包')
       ]
-    },
+    }),
     {
       title: '请求延迟趋势',
       subtitle: '最小（参考）、平均、最大',
@@ -185,38 +173,35 @@ export const ZOOKEEPER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       guide: [{ label: '请求延迟', detail: '对比平均和最大延迟，判断 Zookeeper 响应稳定性。最小延迟为虚线参考基准。' }],
       series: [
         { metric: 'zookeeper_min_latency', label: '最小延迟', color: '#13c2c2', unit: 'ms', style: 'limit' },
-        { metric: 'zookeeper_avg_latency', label: '平均延迟', color: '#27c274', unit: 'ms' },
-        { metric: 'zookeeper_max_latency', label: '最大延迟', color: '#ff8a1f', unit: 'ms' }
+        series('zookeeper_avg_latency'),
+        series('zookeeper_max_latency')
       ]
     },
-    {
+    chart({
       title: '连接数趋势',
       subtitle: '存活连接数变化',
-      metric: 'zookeeper_num_alive_connections',
-      guide: [{ label: '连接数趋势', detail: '存活连接数的历史走势，帮助识别连接风暴或客户端断开等事件。' }],
+      guide: '存活连接数的历史走势，帮助识别连接风暴或客户端断开等事件。',
       series: [
-        { metric: 'zookeeper_num_alive_connections', label: '存活连接数', color: '#2f6bff', unit: 'counts' }
+        series('zookeeper_num_alive_connections')
       ]
-    },
-    {
+    }),
+    chart({
       title: '未完成请求趋势',
       subtitle: '未完成请求数变化',
-      metric: 'zookeeper_outstanding_requests',
-      guide: [{ label: '未完成请求趋势', detail: '未完成请求数历史走势，持续升高说明服务端处理能力跟不上请求速率。' }],
+      guide: '未完成请求数历史走势，持续升高说明服务端处理能力跟不上请求速率。',
       series: [
-        { metric: 'zookeeper_outstanding_requests', label: '未完成请求', color: '#ff8a1f', unit: 'counts' }
+        series('zookeeper_outstanding_requests')
       ]
-    },
-    {
+    }),
+    chart({
       title: '数据对象趋势',
       subtitle: 'Watch、临时节点',
-      metric: 'zookeeper_watch_count',
       guide: [{ label: '数据对象', detail: '对比 watch 和临时节点数量变化，识别客户端注册压力或会话泄露。' }],
       series: [
-        { metric: 'zookeeper_watch_count', label: 'Watch', color: '#8a5cff', unit: 'counts' },
-        { metric: 'zookeeper_ephemerals_count', label: '临时节点', color: '#13c2c2', unit: 'counts' }
+        series('zookeeper_watch_count', 'Watch'),
+        series('zookeeper_ephemerals_count', '临时节点')
       ]
-    }
+    })
   ],
   ringPanels: [
     {

@@ -1,3 +1,4 @@
+import { chart } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 // http_node_success_rate 不是 telegraf 上报的原始指标,而是 metrics.json 里按表达式实时计算的
@@ -193,10 +194,9 @@ export const WEBSITE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     }
   ],
   charts: [
-    {
+    chart({
       title: '探测成功率趋势',
       subtitle: '可用性变化',
-      metric: 'website_success_rate_avg',
       guide: [
         {
           label: '成功率趋势',
@@ -204,7 +204,7 @@ export const WEBSITE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       series: [{ metric: 'website_success_rate_avg', label: '探测成功率', color: WEBSITE_PALETTE.emerald, unit: 'percent' }]
-    },
+    }),
     {
       title: '响应时间趋势',
       subtitle: '平均与峰值',

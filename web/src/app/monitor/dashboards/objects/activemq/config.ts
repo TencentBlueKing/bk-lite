@@ -1,5 +1,52 @@
-import { rawMetric } from '../common/metric-config';
+import { rawMetric, dashboardMetrics, chart } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
+
+const { metrics, series, card } = dashboardMetrics([
+  rawMetric('activemq_topics_consumer_count', 'Topic 消费者数', {
+    description: '当前 Topic 消费者连接数量，反映消息消费能力。',
+    unit: 'counts',
+    color: '#2f6bff'
+  }),
+  rawMetric('activemq_topics_dequeue_count', 'Topic 出队总量', {
+    description: 'Topic 累计出队消息数量。',
+    unit: 'counts',
+    color: '#27c274'
+  }),
+  rawMetric('activemq_topics_enqueue_count', 'Topic 入队总量', {
+    description: 'Topic 累计入队消息数量。',
+    unit: 'counts',
+    color: '#2f6bff'
+  }),
+  rawMetric('activemq_topics_size', 'Topic 当前积压', {
+    description: 'Topic 当前存储消息数量，反映积压状态。',
+    unit: 'counts',
+    color: '#ff8a1f'
+  }),
+  {
+    name: 'activemq_topics_dequeue_rate',
+    display_name: 'Topic 出队速率',
+    description: 'Topic 消息出队速率。',
+    unit: 'cps',
+    query: 'rate(activemq_topics_dequeue_count{__$labels__}[__$window__])',
+    color: '#27c274'
+  },
+  {
+    name: 'activemq_topics_enqueue_rate',
+    display_name: 'Topic 入队速率',
+    description: 'Topic 消息入队速率。',
+    unit: 'cps',
+    query: 'rate(activemq_topics_enqueue_count{__$labels__}[__$window__])',
+    color: '#2f6bff'
+  },
+  {
+    name: 'activemq_topics_net_enqueue_rate',
+    display_name: '净流入速率',
+    description: '入队速率 − 出队速率；持续 >0 说明生产快于消费、积压扩大，<0 说明积压在缩小。',
+    unit: 'cps',
+    query: 'rate(activemq_topics_enqueue_count{__$labels__}[__$window__]) - rate(activemq_topics_dequeue_count{__$labels__}[__$window__])',
+    color: '#8a5cff'
+  }
+]);
 
 export const ACTIVEMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   routeKey: 'activemq',
@@ -8,124 +55,66 @@ export const ACTIVEMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   instanceType: 'activemq',
   collectionStatusQuery: "count({instance_type='activemq', collect_type='middleware', __$labels__}) by (instance_id)",
   metaItems: ['Telegraf', 'middleware', 'Topic'],
-  metrics: [
-    rawMetric('activemq_topics_consumer_count', 'Topic 消费者数', {
-      description: '当前 Topic 消费者连接数量，反映消息消费能力。',
-      unit: 'counts',
-      color: '#2f6bff'
-    }),
-    rawMetric('activemq_topics_dequeue_count', 'Topic 出队总量', {
-      description: 'Topic 累计出队消息数量。',
-      unit: 'counts',
-      color: '#27c274'
-    }),
-    rawMetric('activemq_topics_enqueue_count', 'Topic 入队总量', {
-      description: 'Topic 累计入队消息数量。',
-      unit: 'counts',
-      color: '#2f6bff'
-    }),
-    rawMetric('activemq_topics_size', 'Topic 当前积压', {
-      description: 'Topic 当前存储消息数量，反映积压状态。',
-      unit: 'counts',
-      color: '#ff8a1f'
-    }),
-    {
-      name: 'activemq_topics_dequeue_rate',
-      display_name: 'Topic 出队速率',
-      description: 'Topic 消息出队速率。',
-      unit: 'cps',
-      query: 'rate(activemq_topics_dequeue_count{__$labels__}[__$window__])',
-      color: '#27c274'
-    },
-    {
-      name: 'activemq_topics_enqueue_rate',
-      display_name: 'Topic 入队速率',
-      description: 'Topic 消息入队速率。',
-      unit: 'cps',
-      query: 'rate(activemq_topics_enqueue_count{__$labels__}[__$window__])',
-      color: '#2f6bff'
-    },
-    {
-      name: 'activemq_topics_net_enqueue_rate',
-      display_name: '净流入速率',
-      description: '入队速率 − 出队速率；持续 >0 说明生产快于消费、积压扩大，<0 说明积压在缩小。',
-      unit: 'cps',
-      query: 'rate(activemq_topics_enqueue_count{__$labels__}[__$window__]) - rate(activemq_topics_dequeue_count{__$labels__}[__$window__])',
-      color: '#8a5cff'
-    }
-  ],
+  metrics,
   summaryCards: [
-    {
+    card('activemq_topics_size', {
       title: '当前积压',
-      metric: 'activemq_topics_size',
-      color: '#ff8a1f',
+      unit: false,
       icon: 'database',
       compare: true,
       compareFavorableDirection: 'down',
-      guide: [{ label: '当前积压', detail: 'Topic 当前存储消息数量，持续升高时说明消费落后于生产。' }]
-    },
-    {
-      title: '净流入速率',
-      metric: 'activemq_topics_net_enqueue_rate',
-      unit: 'cps',
-      color: '#8a5cff',
+      guide: 'Topic 当前存储消息数量，持续升高时说明消费落后于生产。'
+    }),
+    card('activemq_topics_net_enqueue_rate', {
       icon: 'thunder',
       compare: true,
       compareFavorableDirection: 'down',
-      guide: [{ label: '净流入速率', detail: '入队速率 − 出队速率；持续 >0 积压扩大，<0 积压在缩小。' }]
-    },
-    {
+      guide: '入队速率 − 出队速率；持续 >0 积压扩大，<0 积压在缩小。'
+    }),
+    card('activemq_topics_consumer_count', {
       title: '消费者数',
-      metric: 'activemq_topics_consumer_count',
-      color: '#2f6bff',
+      unit: false,
       icon: 'node',
       guide: [{ label: '消费者', detail: '当前 Topic 消费者数量。消费者 = 0 即积压无人处理，需立即关注。' }]
-    },
-    {
+    }),
+    card('activemq_topics_enqueue_rate', {
       title: '入队速率',
-      metric: 'activemq_topics_enqueue_rate',
-      color: '#2f6bff',
+      unit: false,
       icon: 'thunder',
-      guide: [{ label: '入队速率', detail: 'Topic 每秒入队消息数量，反映生产侧写入压力。' }]
-    },
-    {
+      guide: 'Topic 每秒入队消息数量，反映生产侧写入压力。'
+    }),
+    card('activemq_topics_dequeue_rate', {
       title: '出队速率',
-      metric: 'activemq_topics_dequeue_rate',
-      unit: 'cps',
-      color: '#27c274',
       icon: 'thunder',
-      guide: [{ label: '出队速率', detail: 'Topic 每秒出队消息数量，反映消费侧处理能力。' }]
-    }
+      guide: 'Topic 每秒出队消息数量，反映消费侧处理能力。'
+    })
   ],
   charts: [
-    {
+    chart({
       title: '消息吞吐趋势',
       subtitle: '入队、出队速率对比',
-      metric: 'activemq_topics_enqueue_rate',
       guide: [{ label: '消息吞吐', detail: '对比 Topic 入队和出队速率，判断生产与消费是否平衡。剪刀差持续扩大说明消费滞后。' }],
       series: [
-        { metric: 'activemq_topics_enqueue_rate', label: '入队速率', color: '#2f6bff', unit: 'cps' },
-        { metric: 'activemq_topics_dequeue_rate', label: '出队速率', color: '#27c274', unit: 'cps' }
+        series('activemq_topics_enqueue_rate', '入队速率'),
+        series('activemq_topics_dequeue_rate', '出队速率')
       ]
-    },
-    {
+    }),
+    chart({
       title: '当前积压趋势',
       subtitle: '主题未消费消息数',
-      metric: 'activemq_topics_size',
       guide: [{ label: '当前积压', detail: 'Topic 当前存储消息数量，持续升高说明消费落后于生产。' }],
       series: [
-        { metric: 'activemq_topics_size', label: '当前积压', color: '#ff8a1f', unit: 'counts' }
+        series('activemq_topics_size', '当前积压')
       ]
-    },
-    {
+    }),
+    chart({
       title: '消费者数趋势',
       subtitle: '主题消费者连接数',
-      metric: 'activemq_topics_consumer_count',
       guide: [{ label: '消费者数', detail: '当前 Topic 消费者连接数，降为 0 即积压无人处理。' }],
       series: [
-        { metric: 'activemq_topics_consumer_count', label: '消费者数', color: '#2f6bff', unit: 'counts' }
+        series('activemq_topics_consumer_count', '消费者数')
       ]
-    }
+    })
   ],
   // 入出队总量/积压/消费者均已改为「积压与消费」分区下的独立折线图,不再用 detail 卡片。
   details: [],

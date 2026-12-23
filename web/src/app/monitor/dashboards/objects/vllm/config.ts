@@ -1,4 +1,4 @@
-import { metricChartSeries } from '../common/metric-config';
+import { dashboardMetrics, chart } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 import { telegrafHistogramQuantile as histQuantile } from '../../shared/utils/telegrafHistogram';
 import { percentileMetric } from '../common/percentile-metric';
@@ -25,7 +25,7 @@ const generationTokens = percentileMetric({
   unit: 'counts',
 });
 
-const metrics: SimpleDashboardConfig['metrics'] = [
+const { metrics, series, card } = dashboardMetrics([
   {
     name: 'vllm_requests_running',
     display_name: '运行中请求数',
@@ -154,7 +154,7 @@ const metrics: SimpleDashboardConfig['metrics'] = [
         'sum by (instance_id) (rate(vllm:request_generation_tokens_sum{__$labels__}[5m])) / sum by (instance_id) (rate(vllm:request_generation_tokens_count{__$labels__}[5m]))',
     color: '#389e0d'
   }
-];
+]);
 
 export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   routeKey: 'vllm',
@@ -166,11 +166,7 @@ export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   metaItems: ['Telegraf', 'bkpull', 'Prometheus'],
   metrics,
   summaryCards: [
-    {
-      title: '排队请求数',
-      metric: 'vllm_requests_waiting',
-      unit: 'counts',
-      color: '#faad14',
+    card('vllm_requests_waiting', {
       icon: 'api',
       compare: true,
       compareFavorableDirection: 'down',
@@ -184,12 +180,8 @@ export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         { label: '运行中', metric: 'vllm_requests_running', unit: 'counts' },
         { label: '排队时延 P95', metric: 'vllm_queue_p95', unit: 's' }
       ]
-    },
-    {
-      title: '首 Token 时延 P95',
-      metric: 'vllm_ttft_p95',
-      unit: 's',
-      color: '#597ef7',
+    }),
+    card('vllm_ttft_p95', {
       icon: 'clock',
       compare: true,
       compareFavorableDirection: 'down',
@@ -203,12 +195,8 @@ export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         { label: 'Queue P95', metric: 'vllm_queue_p95', unit: 's' },
         { label: 'Prefill P95', metric: 'vllm_prefill_p95', unit: 's' }
       ]
-    },
-    {
-      title: 'KV 缓存占用',
-      metric: 'vllm_kv_cache_usage',
-      unit: 'percent',
-      color: '#ff8a1f',
+    }),
+    card('vllm_kv_cache_usage', {
       icon: 'memory',
       compare: true,
       compareFavorableDirection: 'down',
@@ -219,51 +207,32 @@ export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       footer: [{ label: '排队请求', metric: 'vllm_requests_waiting', unit: 'counts' }]
-    },
-    {
-      title: 'TPOT P95',
-      metric: 'vllm_tpot_p95',
-      unit: 's',
-      color: '#722ed1',
+    }),
+    card('vllm_tpot_p95', {
       icon: 'thunder',
       compare: true,
       compareFavorableDirection: 'down',
-      guide: [
-        {
-          label: 'TPOT P95',
-          detail: '逐 Token 时延 P95。'
-        }
-      ],
+      guide: '逐 Token 时延 P95。',
       footer: [
         { label: 'E2E P95', metric: 'vllm_e2e_p95', unit: 's' },
         { label: 'Decode P95', metric: 'vllm_decode_p95', unit: 's' }
       ]
-    },
-    {
-      title: 'QPS',
-      metric: 'vllm_qps',
-      unit: 'cps',
-      color: '#27c274',
+    }),
+    card('vllm_qps', {
       icon: 'node',
       compare: true,
       compareFavorableDirection: 'up',
-      guide: [
-        {
-          label: 'QPS',
-          detail: '成功完成请求速率。'
-        }
-      ],
+      guide: '成功完成请求速率。',
       footer: [
         { label: '输入 TPM', metric: 'vllm_input_tpm', unit: 'tpm' },
         { label: '输出 TPM', metric: 'vllm_output_tpm', unit: 'tpm' }
       ]
-    }
+    })
   ],
   charts: [
-    {
+    chart({
       title: '请求队列趋势',
       subtitle: '运行中 / 排队',
-      metric: 'vllm_requests_running',
       guide: [
         {
           label: '队列趋势',
@@ -271,10 +240,10 @@ export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       series: [
-        metricChartSeries(metrics, 'vllm_requests_running', '运行中'),
-        metricChartSeries(metrics, 'vllm_requests_waiting', '排队')
+        series('vllm_requests_running', '运行中'),
+        series('vllm_requests_waiting', '排队')
       ]
-    },
+    }),
     {
       title: '时延拆解',
       subtitle: 'Queue / Prefill / Decode / TTFT P95',
@@ -286,16 +255,15 @@ export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       series: [
-        { metric: 'vllm_queue_p95', label: 'Queue P95', color: '#faad14', unit: 's' },
-        { metric: 'vllm_prefill_p95', label: 'Prefill P95', color: '#13c2c2', unit: 's' },
-        { metric: 'vllm_decode_p95', label: 'Decode P95', color: '#9254de', unit: 's' },
-        { metric: 'vllm_ttft_p95', label: 'TTFT P95', color: '#597ef7', unit: 's' }
+        series('vllm_queue_p95', 'Queue P95'),
+        series('vllm_prefill_p95', 'Prefill P95'),
+        series('vllm_decode_p95', 'Decode P95'),
+        series('vllm_ttft_p95', 'TTFT P95')
       ]
     },
-    {
+    chart({
       title: 'KV 缓存占用',
       subtitle: '最高占用',
-      metric: 'vllm_kv_cache_usage',
       guide: [
         {
           label: 'KV 缓存',
@@ -303,26 +271,20 @@ export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       series: [
-        metricChartSeries(metrics, 'vllm_kv_cache_usage', 'KV max')
+        series('vllm_kv_cache_usage', 'KV max')
       ]
-    },
-    {
+    }),
+    chart({
       title: 'ITL / E2E',
       subtitle: 'TPOT 与端到端 P95 / P99',
-      metric: 'vllm_tpot_p95',
-      guide: [
-        {
-          label: 'ITL / E2E',
-          detail: '逐 Token 与端到端时延。'
-        }
-      ],
+      guide: '逐 Token 与端到端时延。',
       series: [
-        { metric: 'vllm_tpot_p95', label: 'ITL P95', color: '#722ed1', unit: 's' },
-        { metric: 'vllm_itl_p99', label: 'ITL P99', color: '#531dab', unit: 's' },
-        { metric: 'vllm_e2e_p95', label: 'E2E P95', color: '#ff7875', unit: 's' },
-        { metric: 'vllm_e2e_p99', label: 'E2E P99', color: '#ff4d4f', unit: 's' }
+        series('vllm_tpot_p95', 'ITL P95'),
+        series('vllm_itl_p99', 'ITL P99'),
+        series('vllm_e2e_p95', 'E2E P95'),
+        series('vllm_e2e_p99', 'E2E P99')
       ]
-    },
+    }),
     {
       title: '输入 / 输出 TPM',
       subtitle: 'tpm',
@@ -334,8 +296,8 @@ export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       series: [
-        metricChartSeries(metrics, 'vllm_input_tpm', '输入 TPM'),
-        metricChartSeries(metrics, 'vllm_output_tpm', '输出 TPM')
+        series('vllm_input_tpm'),
+        series('vllm_output_tpm')
       ]
     },
     {
@@ -349,10 +311,10 @@ export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       series: [
-        metricChartSeries(metrics, 'vllm_prompt_tokens_p50', 'P50'),
-        metricChartSeries(metrics, 'vllm_prompt_tokens_p90', 'P90'),
-        metricChartSeries(metrics, 'vllm_prompt_tokens_p99', 'P99'),
-        metricChartSeries(metrics, 'vllm_prompt_tokens_avg', '均值')
+        series('vllm_prompt_tokens_p50', 'P50'),
+        series('vllm_prompt_tokens_p90', 'P90'),
+        series('vllm_prompt_tokens_p99', 'P99'),
+        series('vllm_prompt_tokens_avg', '均值')
       ]
     },
     {
@@ -366,10 +328,10 @@ export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       series: [
-        metricChartSeries(metrics, 'vllm_generation_tokens_p50', 'P50'),
-        metricChartSeries(metrics, 'vllm_generation_tokens_p90', 'P90'),
-        metricChartSeries(metrics, 'vllm_generation_tokens_p99', 'P99'),
-        metricChartSeries(metrics, 'vllm_generation_tokens_avg', '均值')
+        series('vllm_generation_tokens_p50', 'P50'),
+        series('vllm_generation_tokens_p90', 'P90'),
+        series('vllm_generation_tokens_p99', 'P99'),
+        series('vllm_generation_tokens_avg', '均值')
       ]
     }
   ],

@@ -1,4 +1,4 @@
-import { metricChartSeries } from '../common/metric-config';
+import { dashboardMetrics, chart } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 import { percentileMetric } from '../common/percentile-metric';
 
@@ -17,7 +17,7 @@ const endToEnd = percentileMetric({
   unit: 's',
 });
 
-const metrics: SimpleDashboardConfig['metrics'] = [
+const { metrics, series, card } = dashboardMetrics([
   {
     name: 'sglang_running_reqs',
     display_name: '运行中请求数',
@@ -98,7 +98,7 @@ const metrics: SimpleDashboardConfig['metrics'] = [
         'sum(rate(sglang:e2e_request_latency_seconds_sum{__$labels__}[5m])) / sum(rate(sglang:e2e_request_latency_seconds_count{__$labels__}[5m]))',
     color: '#ff9c6e'
   }
-];
+]);
 
 export const SGLANG_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   routeKey: 'sglang',
@@ -110,11 +110,7 @@ export const SGLANG_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   metaItems: ['Telegraf', 'bkpull', 'Prometheus'],
   metrics,
   summaryCards: [
-    {
-      title: '运行中请求数',
-      metric: 'sglang_running_reqs',
-      unit: 'counts',
-      color: '#2f6bff',
+    card('sglang_running_reqs', {
       icon: 'api',
       compare: true,
       compareFavorableDirection: 'down',
@@ -125,12 +121,8 @@ export const SGLANG_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       footer: [{ label: '排队请求', metric: 'sglang_queue_reqs', unit: 'counts' }]
-    },
-    {
-      title: '排队请求数',
-      metric: 'sglang_queue_reqs',
-      unit: 'counts',
-      color: '#faad14',
+    }),
+    card('sglang_queue_reqs', {
       icon: 'api',
       compare: true,
       compareFavorableDirection: 'down',
@@ -141,28 +133,15 @@ export const SGLANG_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       footer: [{ label: '运行中', metric: 'sglang_running_reqs', unit: 'counts' }]
-    },
-    {
-      title: 'Token 用量',
-      metric: 'sglang_token_usage',
-      unit: 'percent',
-      color: '#ff8a1f',
+    }),
+    card('sglang_token_usage', {
       icon: 'node',
       compare: true,
       compareFavorableDirection: 'down',
-      guide: [
-        {
-          label: 'Token 用量',
-          detail: 'KV/token 占用比例，接近满载时更容易排队。'
-        }
-      ],
+      guide: 'KV/token 占用比例，接近满载时更容易排队。',
       footer: [{ label: '缓存命中率', metric: 'sglang_cache_hit_rate', unit: 'percent' }]
-    },
-    {
-      title: '缓存命中率',
-      metric: 'sglang_cache_hit_rate',
-      unit: 'percent',
-      color: '#27c274',
+    }),
+    card('sglang_cache_hit_rate', {
       icon: 'node',
       compare: true,
       compareFavorableDirection: 'up',
@@ -173,32 +152,22 @@ export const SGLANG_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       footer: [{ label: '生成吞吐', metric: 'sglang_gen_throughput', unit: 'cps' }]
-    },
-    {
-      title: '生成吞吐',
-      metric: 'sglang_gen_throughput',
-      unit: 'cps',
-      color: '#597ef7',
+    }),
+    card('sglang_gen_throughput', {
       icon: 'api',
       compare: true,
       compareFavorableDirection: 'up',
-      guide: [
-        {
-          label: '生成吞吐',
-          detail: '当前生成吞吐（token/s），反映即时 decode 能力。'
-        }
-      ],
+      guide: '当前生成吞吐（token/s），反映即时 decode 能力。',
       footer: [
         { label: 'TTFT P90', metric: 'sglang_ttft_p90', unit: 's' },
         { label: 'E2E P90', metric: 'sglang_e2e_p90', unit: 's' }
       ]
-    }
+    })
   ],
   charts: [
-    {
+    chart({
       title: '请求队列趋势',
       subtitle: '运行中 / 排队',
-      metric: 'sglang_running_reqs',
       guide: [
         {
           label: '队列趋势',
@@ -206,10 +175,10 @@ export const SGLANG_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       series: [
-        metricChartSeries(metrics, 'sglang_running_reqs', '运行中'),
-        metricChartSeries(metrics, 'sglang_queue_reqs', '排队')
+        series('sglang_running_reqs', '运行中'),
+        series('sglang_queue_reqs', '排队')
       ]
-    },
+    }),
     {
       title: 'Token 吞吐趋势',
       subtitle: 'Prefill / Generation / 即时吞吐',
@@ -221,9 +190,9 @@ export const SGLANG_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       series: [
-        metricChartSeries(metrics, 'sglang_prompt_tokens_rate', 'Prefill'),
-        metricChartSeries(metrics, 'sglang_generation_tokens_rate', 'Generation'),
-        metricChartSeries(metrics, 'sglang_gen_throughput', '即时吞吐')
+        series('sglang_prompt_tokens_rate', 'Prefill'),
+        series('sglang_generation_tokens_rate', 'Generation'),
+        series('sglang_gen_throughput', '即时吞吐')
       ]
     },
     {
@@ -237,10 +206,10 @@ export const SGLANG_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       series: [
-        { metric: 'sglang_ttft_p50', label: 'P50', color: '#91caff', unit: 's' },
-        { metric: 'sglang_ttft_p90', label: 'P90', color: '#4096ff', unit: 's' },
-        { metric: 'sglang_ttft_p99', label: 'P99', color: '#597ef7', unit: 's' },
-        { metric: 'sglang_ttft_avg', label: '均值', color: '#69b1ff', unit: 's' }
+        series('sglang_ttft_p50', 'P50'),
+        series('sglang_ttft_p90', 'P90'),
+        series('sglang_ttft_p99', 'P99'),
+        series('sglang_ttft_avg', '均值')
       ]
     },
     {
@@ -254,10 +223,10 @@ export const SGLANG_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       series: [
-        { metric: 'sglang_e2e_p50', label: 'P50', color: '#ffa39e', unit: 's' },
-        { metric: 'sglang_e2e_p90', label: 'P90', color: '#ff7875', unit: 's' },
-        { metric: 'sglang_e2e_p99', label: 'P99', color: '#ff4d4f', unit: 's' },
-        { metric: 'sglang_e2e_avg', label: '均值', color: '#ff9c6e', unit: 's' }
+        series('sglang_e2e_p50', 'P50'),
+        series('sglang_e2e_p90', 'P90'),
+        series('sglang_e2e_p99', 'P99'),
+        series('sglang_e2e_avg', '均值')
       ]
     }
   ],

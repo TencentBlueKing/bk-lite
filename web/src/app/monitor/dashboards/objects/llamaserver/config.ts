@@ -1,7 +1,7 @@
-import { metricChartSeries } from '../common/metric-config';
+import { dashboardMetrics, chart } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
-const metrics: SimpleDashboardConfig['metrics'] = [
+const { metrics, series, card } = dashboardMetrics([
   {
     name: 'llamacpp_processing',
     display_name: '处理中请求数',
@@ -100,7 +100,7 @@ const metrics: SimpleDashboardConfig['metrics'] = [
     query: "sum(llamacpp:tokens_predicted_total_counter{__$labels__})",
     color: '#006d75'
   }
-];
+]);
 
 export const LLAMASERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   routeKey: 'llamaserver',
@@ -112,11 +112,7 @@ export const LLAMASERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   metaItems: ['Telegraf', 'bkpull', 'Prometheus'],
   metrics,
   summaryCards: [
-    {
-      title: '处理中请求数',
-      metric: 'llamacpp_processing',
-      unit: 'counts',
-      color: '#2f6bff',
+    card('llamacpp_processing', {
       icon: 'api',
       compare: true,
       compareFavorableDirection: 'down',
@@ -127,12 +123,8 @@ export const LLAMASERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       footer: [{ label: '延迟请求', metric: 'llamacpp_deferred', unit: 'counts' }]
-    },
-    {
-      title: '延迟请求数',
-      metric: 'llamacpp_deferred',
-      unit: 'counts',
-      color: '#faad14',
+    }),
+    card('llamacpp_deferred', {
       icon: 'api',
       compare: true,
       compareFavorableDirection: 'down',
@@ -143,12 +135,8 @@ export const LLAMASERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       footer: [{ label: '处理中', metric: 'llamacpp_processing', unit: 'counts' }]
-    },
-    {
-      title: 'KV 缓存占用',
-      metric: 'llamacpp_kv_usage',
-      unit: 'percent',
-      color: '#ff8a1f',
+    }),
+    card('llamacpp_kv_usage', {
       icon: 'node',
       compare: true,
       compareFavorableDirection: 'down',
@@ -159,12 +147,8 @@ export const LLAMASERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       footer: [{ label: '延迟请求', metric: 'llamacpp_deferred', unit: 'counts' }]
-    },
-    {
-      title: '生成平均吞吐',
-      metric: 'llamacpp_predicted_tps',
-      unit: 'cps',
-      color: '#27c274',
+    }),
+    card('llamacpp_predicted_tps', {
       icon: 'node',
       compare: true,
       compareFavorableDirection: 'up',
@@ -175,11 +159,8 @@ export const LLAMASERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       footer: [{ label: 'Prompt 吞吐', metric: 'llamacpp_prompt_tps', unit: 'cps' }]
-    },
-    {
-      title: '生成 Token 速率',
-      metric: 'llamacpp_predicted_tokens_rate',
-      unit: 'cps',
+    }),
+    card('llamacpp_predicted_tokens_rate', {
       color: '#597ef7',
       icon: 'api',
       compare: true,
@@ -194,13 +175,12 @@ export const LLAMASERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         { label: 'Decode 速率', metric: 'llamacpp_decode_rate', unit: 'cps' },
         { label: 'Tokens/Decode', metric: 'llamacpp_tokens_per_decode', unit: 'counts' }
       ]
-    }
+    })
   ],
   charts: [
-    {
+    chart({
       title: '请求队列趋势',
       subtitle: '处理中 / 延迟',
-      metric: 'llamacpp_processing',
       guide: [
         {
           label: '队列趋势',
@@ -208,10 +188,10 @@ export const LLAMASERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       series: [
-        metricChartSeries(metrics, 'llamacpp_processing', '处理中'),
-        metricChartSeries(metrics, 'llamacpp_deferred', '延迟')
+        series('llamacpp_processing', '处理中'),
+        series('llamacpp_deferred', '延迟')
       ]
-    },
+    }),
     {
       title: 'Token 吞吐趋势',
       subtitle: '累计速率 / 平均吞吐',
@@ -223,8 +203,8 @@ export const LLAMASERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       series: [
-        metricChartSeries(metrics, 'llamacpp_prompt_tokens_rate', 'Prompt 速率'),
-        metricChartSeries(metrics, 'llamacpp_predicted_tokens_rate', '生成速率'),
+        series('llamacpp_prompt_tokens_rate', 'Prompt 速率'),
+        series('llamacpp_predicted_tokens_rate', '生成速率'),
         {
           metric: 'llamacpp_predicted_tps',
           label: '生成平均吞吐',
@@ -233,10 +213,9 @@ export const LLAMASERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ]
     },
-    {
+    chart({
       title: '平均吞吐对比',
       subtitle: 'Prompt / Generation',
-      metric: 'llamacpp_prompt_tps',
       guide: [
         {
           label: '平均吞吐',
@@ -250,13 +229,12 @@ export const LLAMASERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
           color: '#13c2c2',
           unit: 'cps'
         },
-        metricChartSeries(metrics, 'llamacpp_predicted_tps', '生成吞吐')
+        series('llamacpp_predicted_tps', '生成吞吐')
       ]
-    },
-    {
+    }),
+    chart({
       title: 'Decode 效率',
       subtitle: '调用速率 / 忙槽位 / Tokens per Decode',
-      metric: 'llamacpp_decode_rate',
       guide: [
         {
           label: 'Decode',
@@ -264,11 +242,11 @@ export const LLAMASERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       series: [
-        metricChartSeries(metrics, 'llamacpp_decode_rate', 'Decode 速率'),
-        metricChartSeries(metrics, 'llamacpp_busy_slots', '忙槽位'),
-        metricChartSeries(metrics, 'llamacpp_tokens_per_decode', 'Tokens/Decode')
+        series('llamacpp_decode_rate', 'Decode 速率'),
+        series('llamacpp_busy_slots', '忙槽位'),
+        series('llamacpp_tokens_per_decode', 'Tokens/Decode')
       ]
-    },
+    }),
     {
       title: '累计 Token',
       subtitle: 'Prompt / Generation 总量',
@@ -280,8 +258,8 @@ export const LLAMASERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       series: [
-        metricChartSeries(metrics, 'llamacpp_prompt_tokens_total', 'Prompt 累计'),
-        metricChartSeries(metrics, 'llamacpp_predicted_tokens_total', '生成累计')
+        series('llamacpp_prompt_tokens_total', 'Prompt 累计'),
+        series('llamacpp_predicted_tokens_total', '生成累计')
       ]
     }
   ],

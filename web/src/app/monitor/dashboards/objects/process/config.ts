@@ -1,3 +1,4 @@
+import { dashboardMetrics, chart } from '../common/metric-config';
 import { procstatReading, type ProcstatMetric } from '../common/procstat';
 import type { SimpleDashboardConfig, SimpleMetricConfig } from '../common/simple-dashboard-core';
 import type { MetricEnumMap } from '../../shared/types';
@@ -46,6 +47,41 @@ function portAvailability() {
   return `((floor(${ratio}) + ceil(${ratio})) / 2)`;
 }
 
+const { metrics, card } = dashboardMetrics([
+  processMetric('process_alive', '进程存活', {
+    description: '是否至少有一个匹配进程正在上报指标。',
+    color: PROCESS_PALETTE.emerald
+  }),
+  {
+    name: 'process_port_alive',
+    display_name: '端口存活',
+    description: '已配置端口的存活状态：1=全部存活，0=全部失活，0.5=部分失活；无系列表示未采集端口。',
+    unit: 'none',
+    query: portAvailability(),
+    color: PROCESS_PALETTE.amber
+  },
+  processMetric('process_cpu_usage', '进程 CPU 使用率', {
+    description: '匹配进程的 CPU 使用率合计（按 process_name 聚合）。',
+    color: PROCESS_PALETTE.blue
+  }),
+  processMetric('process_mem_usage', '应用内存使用率', {
+    description: '匹配进程相对系统内存的使用率合计（按 process_name 聚合）。',
+    color: PROCESS_PALETTE.emerald
+  }),
+  processMetric('process_memory_rss', '内存 RSS', {
+    description: '匹配进程常驻集大小合计（字节）。',
+    color: PROCESS_PALETTE.cyan
+  }),
+  processMetric('process_num_threads', '线程数', {
+    description: '匹配进程的线程数合计。',
+    color: PROCESS_PALETTE.indigo
+  }),
+  processMetric('process_num_fds', '打开文件数', {
+    description: '匹配进程打开的文件描述符数量合计；可能需要提升权限才能采集。',
+    color: PROCESS_PALETTE.orange
+  })
+]);
+
 export const PROCESS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   routeKey: 'process',
   pageTitle: '进程监控仪表盘',
@@ -54,56 +90,14 @@ export const PROCESS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   collectionStatusQuery:
     "count({instance_type='process', collect_type=~'host|http', __$labels__}) by (instance_id, process_name)",
   metaItems: ['OS', 'process'],
-  metrics: [
-    processMetric('process_alive', '进程存活', {
-      description: '是否至少有一个匹配进程正在上报指标。',
-      color: PROCESS_PALETTE.emerald
-    }),
-    {
-      name: 'process_port_alive',
-      display_name: '端口存活',
-      description: '已配置端口的存活状态：1=全部存活，0=全部失活，0.5=部分失活；无系列表示未采集端口。',
-      unit: 'none',
-      query: portAvailability(),
-      color: PROCESS_PALETTE.amber
-    },
-    processMetric('process_cpu_usage', '进程 CPU 使用率', {
-      description: '匹配进程的 CPU 使用率合计（按 process_name 聚合）。',
-      color: PROCESS_PALETTE.blue
-    }),
-    processMetric('process_mem_usage', '应用内存使用率', {
-      description: '匹配进程相对系统内存的使用率合计（按 process_name 聚合）。',
-      color: PROCESS_PALETTE.emerald
-    }),
-    processMetric('process_memory_rss', '内存 RSS', {
-      description: '匹配进程常驻集大小合计（字节）。',
-      color: PROCESS_PALETTE.cyan
-    }),
-    processMetric('process_num_threads', '线程数', {
-      description: '匹配进程的线程数合计。',
-      color: PROCESS_PALETTE.indigo
-    }),
-    processMetric('process_num_fds', '打开文件数', {
-      description: '匹配进程打开的文件描述符数量合计；可能需要提升权限才能采集。',
-      color: PROCESS_PALETTE.orange
-    })
-  ],
+  metrics,
   summaryCards: [
-    {
-      title: '进程存活',
-      metric: 'process_alive',
-      unit: 'none',
-      color: PROCESS_PALETTE.emerald,
+    card('process_alive', {
       icon: 'health',
       enumMap: PROCESS_ALIVE_ENUM,
       hideTrend: true,
-      guide: [
-        {
-          label: '进程存活',
-          detail: '至少有一个匹配进程正在上报 procstat 指标时为存活；无数据表示当前窗口未采到该进程。'
-        }
-      ]
-    },
+      guide: '至少有一个匹配进程正在上报 procstat 指标时为存活；无数据表示当前窗口未采到该进程。'
+    }),
     {
       title: '端口存活',
       metric: 'process_port_alive',
@@ -122,11 +116,8 @@ export const PROCESS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ]
     },
-    {
+    card('process_cpu_usage', {
       title: 'CPU 使用率',
-      metric: 'process_cpu_usage',
-      unit: 'percent',
-      color: PROCESS_PALETTE.blue,
       icon: 'thunder',
       compare: true,
       guide: [
@@ -135,12 +126,8 @@ export const PROCESS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
           detail: '匹配进程 CPU 使用率合计。持续偏高时对照线程数与主机 CPU，区分单进程打满与主机整体争用。'
         }
       ]
-    },
-    {
-      title: '应用内存使用率',
-      metric: 'process_mem_usage',
-      unit: 'percent',
-      color: PROCESS_PALETTE.emerald,
+    }),
+    card('process_mem_usage', {
       icon: 'memory',
       compare: true,
       guide: [
@@ -150,28 +137,18 @@ export const PROCESS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       footer: [{ label: '内存 RSS', metric: 'process_memory_rss', unit: 'bytes' }]
-    },
-    {
-      title: '线程数',
-      metric: 'process_num_threads',
-      unit: 'counts',
-      color: PROCESS_PALETTE.indigo,
+    }),
+    card('process_num_threads', {
       icon: 'node',
       compare: true,
-      guide: [
-        {
-          label: '线程数',
-          detail: '匹配进程线程数合计。异常飙升可能伴随 CPU 争用或线程泄漏。'
-        }
-      ],
+      guide: '匹配进程线程数合计。异常飙升可能伴随 CPU 争用或线程泄漏。',
       footer: [{ label: '打开文件数', metric: 'process_num_fds', unit: 'counts' }]
-    }
+    })
   ],
   charts: [
-    {
+    chart({
       title: '资源使用趋势',
       subtitle: 'CPU 与应用内存',
-      metric: 'process_cpu_usage',
       guide: [
         {
           label: '资源使用',
@@ -182,11 +159,10 @@ export const PROCESS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         { metric: 'process_cpu_usage', label: 'CPU 使用率', color: PROCESS_PALETTE.blue, unit: 'percent' },
         { metric: 'process_mem_usage', label: '应用内存使用率', color: PROCESS_PALETTE.emerald, unit: 'percent' }
       ]
-    },
-    {
+    }),
+    chart({
       title: '内存 RSS 趋势',
       subtitle: '常驻物理内存',
-      metric: 'process_memory_rss',
       guide: [
         {
           label: '内存 RSS',
@@ -196,11 +172,10 @@ export const PROCESS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       series: [
         { metric: 'process_memory_rss', label: '内存 RSS', color: PROCESS_PALETTE.cyan, unit: 'bytes' }
       ]
-    },
-    {
+    }),
+    chart({
       title: '线程数趋势',
       subtitle: '并发线程规模',
-      metric: 'process_num_threads',
       guide: [
         {
           label: '线程数',
@@ -210,11 +185,10 @@ export const PROCESS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       series: [
         { metric: 'process_num_threads', label: '线程数', color: PROCESS_PALETTE.indigo, unit: 'counts' }
       ]
-    },
-    {
+    }),
+    chart({
       title: '打开文件数趋势',
       subtitle: '文件句柄 (FDs)',
-      metric: 'process_num_fds',
       guide: [
         {
           label: '打开文件数',
@@ -224,7 +198,7 @@ export const PROCESS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       series: [
         { metric: 'process_num_fds', label: '打开文件数', color: PROCESS_PALETTE.orange, unit: 'counts' }
       ]
-    }
+    })
   ],
   ringPanels: [],
   barPanels: [],

@@ -1,4 +1,4 @@
-import { rateMetric } from '../common/metric-config';
+import { rateMetric, chart } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 import {
   POSTGRES_FLUSH_LAG_QUERY,
@@ -293,10 +293,9 @@ export const POSTGRESQL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     }
   ],
   charts: [
-    {
+    chart({
       title: '事务提交与回滚',
       subtitle: '提交与回滚速率',
-      metric: 'postgresql_xact_commit_rate',
       guide: [
         { label: '提交', detail: '成功提交的事务速率。' },
         { label: '回滚', detail: '失败或冲突回滚的事务速率。' }
@@ -305,22 +304,20 @@ export const POSTGRESQL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         { metric: 'postgresql_xact_commit_rate', label: '提交速率', color: PG_PALETTE.emerald, unit: 'cps' },
         { metric: 'postgresql_xact_rollback_rate', label: '回滚速率', color: PG_PALETTE.rose, unit: 'cps' }
       ]
-    },
-    {
+    }),
+    chart({
       title: '数据操作速率',
       subtitle: '插入、更新、删除',
-      metric: 'postgresql_tup_inserted_rate',
       guide: [{ label: '数据操作', detail: '行级插入、更新、删除操作速率。' }],
       series: [
         { metric: 'postgresql_tup_inserted_rate', label: '插入', color: PG_PALETTE.blue, unit: 'cps' },
         { metric: 'postgresql_tup_updated_rate', label: '更新', color: PG_PALETTE.orange, unit: 'cps' },
         { metric: 'postgresql_tup_deleted_rate', label: '删除', color: PG_PALETTE.rose, unit: 'cps' }
       ]
-    },
-    {
+    }),
+    chart({
       title: '缓存与磁盘读',
       subtitle: '缓存命中与磁盘读',
-      metric: 'postgresql_blks_hit_rate',
       guide: [
         { label: '缓存命中', detail: '由共享缓冲区满足的块读取速率。' },
         { label: '磁盘读取', detail: '需要从磁盘读取的块速率。' }
@@ -329,22 +326,20 @@ export const POSTGRESQL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         { metric: 'postgresql_blks_hit_rate', label: '缓存命中', color: PG_PALETTE.emerald, unit: 'cps' },
         { metric: 'postgresql_blks_read_rate', label: '磁盘读取', color: PG_PALETTE.orange, unit: 'cps' }
       ]
-    },
-    {
+    }),
+    chart({
       title: '缓冲区写入活动',
       subtitle: '检查点与后端写入',
-      metric: 'postgresql_buffers_checkpoint_rate',
       guide: [{ label: '缓冲区写入', detail: '检查点、后端和后台清理写出缓冲区的速率。' }],
       series: [
         { metric: 'postgresql_buffers_checkpoint_rate', label: '检查点写入', color: PG_PALETTE.blue, unit: 'cps' },
         { metric: 'postgresql_buffers_backend_rate', label: '后端写入', color: PG_PALETTE.orange, unit: 'cps' },
         { metric: 'postgresql_maxwritten_clean_rate', label: '后台清理', color: PG_PALETTE.indigo, unit: 'cps' }
       ]
-    },
-    {
+    }),
+    chart({
       title: '查询行读取趋势',
       subtitle: '返回与提取行数',
-      metric: 'postgresql_tup_returned_rate',
       guide: [
         { label: '返回行', detail: '查询结果集中返回行速率。' },
         { label: '提取行', detail: '查询期间从存储提取行速率。' }
@@ -353,11 +348,10 @@ export const POSTGRESQL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         { metric: 'postgresql_tup_returned_rate', label: '返回行', color: PG_PALETTE.blue, unit: 'cps' },
         { metric: 'postgresql_tup_fetched_rate', label: '提取行', color: PG_PALETTE.cyan, unit: 'cps' }
       ]
-    },
-    {
+    }),
+    chart({
       title: '检查点趋势',
       subtitle: '定时与请求触发',
-      metric: 'postgresql_checkpoints_timed_rate',
       guide: [
         { label: '定时检查点', detail: '系统按计划触发的检查点速率。' },
         { label: '请求检查点', detail: '因 WAL 压力请求触发的检查点速率。' }
@@ -366,7 +360,7 @@ export const POSTGRESQL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         { metric: 'postgresql_checkpoints_timed_rate', label: '定时检查点', color: PG_PALETTE.blue, unit: 'cps' },
         { metric: 'postgresql_checkpoints_req_rate', label: '请求检查点', color: PG_PALETTE.orange, unit: 'cps' }
       ]
-    }
+    })
   ],
   barPanels: [
     {

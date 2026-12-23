@@ -1,3 +1,4 @@
+import { dashboardMetrics, chart } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 import {
   buildDeviceResources,
@@ -41,6 +42,34 @@ const psu = buildHardwareState('device_psu_state', {
   guide: '电源模块状态值随时间变化，1 为正常；折线偏离 1 即电源冗余缺失或硬件故障。虚拟版显示空。'
 });
 
+const { metrics, series, card } = dashboardMetrics([
+  traffic.uptime,
+  ...resources.metrics,
+  {
+    name: 'device_memory_used',
+    display_name: '内存已用',
+    description: '负载均衡设备各内存池当前已使用的字节数之和（F5 走 sysStatMemoryUsed）。物理/虚拟版均有值。',
+    unit: 'bytes',
+    query:
+      'sum(device_memory_used{__$labels__}) by (instance_id) or sum(snmp_device_memory_used{__$labels__}) by (instance_id)',
+    color: '#ff8a1f'
+  },
+  {
+    name: 'lb_connections',
+    display_name: '当前连接',
+    description:
+      '负载均衡当前客户端连接数。品牌自适应回退：当前客户端连接（F5 sysStatClientCurConns）。反映负载与连接表压力。',
+    unit: 'counts',
+    query:
+      'lb_current_connections{__$labels__} or snmp_lb_current_connections{__$labels__}',
+    color: '#13c2c2'
+  },
+  temperature.metric,
+  fan.metric,
+  psu.metric,
+  ...traffic.rates
+]);
+
 // 共享负载均衡仪表盘：覆盖 bk-lite Loadbalance 对象下所有品牌 SNMP 插件（首品牌 F5 BIG-IP）。
 // 品牌间连接/内存指标名可能不同，用 PromQL `or` 回退链做品牌自适应；取不到的实例对应卡片/趋势显示「--」/空，不伪造。
 export const LOADBALANCE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
@@ -51,61 +80,30 @@ export const LOADBALANCE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   collectionStatusQuery:
     "count({instance_type='loadbalance', __$labels__}) by (instance_id)",
   metaItems: ['Telegraf', 'snmp'],
-  metrics: [
-    traffic.uptime,
-    ...resources.metrics,
-    {
-      name: 'device_memory_used',
-      display_name: '内存已用',
-      description: '负载均衡设备各内存池当前已使用的字节数之和（F5 走 sysStatMemoryUsed）。物理/虚拟版均有值。',
-      unit: 'bytes',
-      query:
-        'sum(device_memory_used{__$labels__}) by (instance_id) or sum(snmp_device_memory_used{__$labels__}) by (instance_id)',
-      color: '#ff8a1f'
-    },
-    {
-      name: 'lb_connections',
-      display_name: '当前连接',
-      description:
-        '负载均衡当前客户端连接数。品牌自适应回退：当前客户端连接（F5 sysStatClientCurConns）。反映负载与连接表压力。',
-      unit: 'counts',
-      query:
-        'lb_current_connections{__$labels__} or snmp_lb_current_connections{__$labels__}',
-      color: '#13c2c2'
-    },
-    temperature.metric,
-    fan.metric,
-    psu.metric,
-    ...traffic.rates
-  ],
+  metrics,
   summaryCards: [
     traffic.uptimeCard,
     ...resources.cards,
-    {
-      title: '当前连接',
-      metric: 'lb_connections',
-      unit: 'counts',
-      color: '#13c2c2',
+    card('lb_connections', {
       icon: 'api',
       compare: true,
       compareFavorableDirection: 'down',
-      guide: [{ label: '当前连接', detail: '当前客户端连接数，快速攀升可能是连接突增或容量逼近上限。' }]
-    },
+      guide: '当前客户端连接数，快速攀升可能是连接突增或容量逼近上限。'
+    }),
     temperature.card,
     traffic.incomingCard
   ],
   charts: [
     resources.chart,
     traffic.chart,
-    {
+    chart({
       title: '当前连接趋势',
       subtitle: '客户端连接数',
-      metric: 'lb_connections',
       guide: [{ label: '当前连接', detail: '当前客户端连接数随时间变化，突增提示连接洪泛或异常流量。' }],
       series: [
-        { metric: 'lb_connections', label: '当前连接', color: '#13c2c2', unit: 'counts' }
+        series('lb_connections')
       ]
-    },
+    }),
     temperature.chart,
     fan.chart,
     psu.chart
