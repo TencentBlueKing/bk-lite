@@ -1,5 +1,5 @@
 import { escapeNewlinesInStrings, normalizePythonJson, removeTrailingCommas, splitTopLevelObjects } from '@bk-lite/chat-content/historyJson';
-import { replayChatContent, type ChatContentState } from '@bk-lite/chat-content/core';
+import { applyChatContentEvent, type ChatContentState } from '@bk-lite/chat-content/core';
 /**
  * 历史消息内容处理器
  * 用于将历史会话中的 AG-UI 协议消息解析并渲染为 HTML
@@ -131,11 +131,10 @@ const buildFromEvents = (events: any[], finalize = true) => {
   let lastBlockType: string | null = null;
   const steps: BrowserStepProgressData[] = [];
   const agentSteps: any[] = [];
-  const skillViews: any[] = [];
+  let sharedContent: ChatContentState = {};
   let isRunning = false;
   let lastStep: BrowserStepProgressData | null = null;
   let plannedExecutionState = createPlannedExecutionState();
-  const wikiCitations: WikiCitation[] = [];
 
   const upsertStep = (stepData: BrowserStepProgressData) => {
     const existingIndex = steps.findIndex(s => s.step_number === stepData.step_number);
@@ -290,6 +289,7 @@ const buildFromEvents = (events: any[], finalize = true) => {
         {
           const customValue = unwrapCustomValue(msg.value);
           const customName = msg.name || (isRecord(customValue) ? String(customValue.name || '') : '');
+          sharedContent = applyChatContentEvent(sharedContent, String(customName), customValue, 0);
           const plannedKind = looksLikePlannedExecutionPayload(customValue);
           if (customName === 'stream_keepalive' || customName === 'planned_step_hidden_text') {
             break;
@@ -332,19 +332,6 @@ const buildFromEvents = (events: any[], finalize = true) => {
               agentSteps[existingIdx] = newStep;
             } else {
               agentSteps.push(newStep);
-            }
-          } else if (customName === 'skill_view' && customValue && Array.isArray((customValue as any).items)) {
-            skillViews.splice(0, skillViews.length, ...(customValue as any).items.filter((item: any) => item?.name));
-          } else if (customName === 'wiki_citations' && customValue) {
-            const items = Array.isArray((customValue as { citations?: WikiCitation[] }).citations)
-              ? (customValue as { citations: WikiCitation[] }).citations
-              : Array.isArray(customValue)
-                ? customValue
-                : [];
-            for (const item of items) {
-              if (item && typeof item.n === 'number' && item.id) {
-                wikiCitations.push(item);
-              }
             }
           } else if (customName === 'planned_execution_step' || plannedKind === 'step') {
             const stepValue = customValue as PlannedExecutionStepValue;
@@ -419,23 +406,21 @@ const buildFromEvents = (events: any[], finalize = true) => {
       }))
       : undefined;
 
-  const sharedContent = replayChatContent(events.map(event => {
-    const value = unwrapCustomValue(event.value);
-    const name = event.name || (isRecord(value) ? value.name : undefined);
-    return { ...event, name, value };
-  }));
   const isReceiptTitle = sharedContent.jobOutputs?.some(output => jobOutputTitle(output) === contentText.trim());
   return {
     ...sharedContent,
+    ...(sharedContent.plannedExecutionStatus
+      ? { plannedExecutionStatus: { ...sharedContent.plannedExecutionStatus, phase: 'idle' } }
+      : {}),
     content: isReceiptTitle ? '' : contentText,
     thinking,
     isThinking: finalize ? false : isThinking,
     browserStepProgress: lastStep,
     browserStepsHistory,
     agentStepProgress: agentSteps.length > 0 ? agentSteps : undefined,
-    skillViews: sharedContent.skillViews || (skillViews.length > 0 ? skillViews : undefined),
+    skillViews: sharedContent.skillViews,
     reportFileDownloads: sharedContent.reportFileDownloads || (reportFileDownloads.length > 0 ? reportFileDownloads : undefined),
-    wikiCitations: sharedContent.wikiCitations || (wikiCitations.length > 0 ? wikiCitations : undefined),
+    wikiCitations: sharedContent.wikiCitations,
     wikiMaterialWrites: sharedContent.wikiMaterialWrites,
     plannedExecutionSteps,
     isStreamingTools: finalize ? false : Boolean(plannedExecutionSteps?.some((s) => s.status === 'running')),
