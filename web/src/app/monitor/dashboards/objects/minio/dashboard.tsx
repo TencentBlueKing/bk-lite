@@ -10,7 +10,6 @@ export default function MinioDashboardPage() {
     <CompactDashboard
       config={MINIO_DASHBOARD_CONFIG}
       styles={styles}
-      kpiTitles={['集群状态', '可用空闲容量', '在线驱动器', 'S3 接收流量']}
       kpiCols={5}
       sections={[
         {

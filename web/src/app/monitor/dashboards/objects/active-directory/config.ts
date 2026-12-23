@@ -1,4 +1,4 @@
-import { dashboardMetrics, chart } from '../common/metric-config';
+import { dashboardMetrics } from '../common/metric-config';
 import { windowsCounter } from '../common/windows-counter';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
@@ -14,7 +14,7 @@ const counter = windowsCounter('ad', (field) =>
   `win_ad_${field}{instance_type="active_directory", __$labels__}`
 );
 
-const { metrics, series, card } = dashboardMetrics([
+const { metrics, series, card, chart } = dashboardMetrics([
   counter('LDAP_Successful_Binds_persec', 'LDAP 成功绑定', {
     description: '域控每秒 LDAP 成功绑定次数。',
     unit: 'cps',

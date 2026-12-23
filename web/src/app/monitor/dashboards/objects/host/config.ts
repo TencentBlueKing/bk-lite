@@ -1,4 +1,4 @@
-import { dashboardMetrics, chart } from '../common/metric-config';
+import { dashboardMetrics } from '../common/metric-config';
 import { diskByteRate, diskUsage, gpuSeries, hostGauge, networkRate } from './metric-sources';
 import type { SimpleDashboardConfig, SimpleMetricConfig } from '../common/simple-dashboard-core';
 
@@ -83,7 +83,7 @@ function gaugeMetric(
   return { name, display_name, description, unit, query: hostGauge(name), color, ...visibility };
 }
 
-const { metrics, card } = dashboardMetrics([
+const { metrics, series, card, chart } = dashboardMetrics([
   {
     name: 'cpu_usage_total',
     display_name: 'CPU 使用率',
@@ -410,9 +410,9 @@ export const HOST_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       subtitle: 'CPU、内存、磁盘、I/O Wait',
       guide: [{ label: '资源使用', detail: '对比 CPU、内存、最满分区磁盘使用率与 I/O Wait 变化。' }],
       series: [
-        { metric: 'cpu_usage_total', label: 'CPU 使用率', color: HOST_SERIES_COLOR.cpu, unit: 'percent' },
-        { metric: 'mem_used_percent', label: '内存使用率', color: HOST_SERIES_COLOR.memUsed, unit: 'percent' },
-        { metric: 'disk_used_percent', label: '磁盘使用率', color: HOST_SERIES_COLOR.diskUsed, unit: 'percent' },
+        series('cpu_usage_total'),
+        series('mem_used_percent'),
+        series('disk_used_percent'),
         { metric: 'cpu_usage_iowait_total', label: 'I/O Wait 占比', color: HOST_PALETTE.orange, unit: 'percent', linuxOnly: true }
       ]
     }),
@@ -423,9 +423,9 @@ export const HOST_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       linuxOnly: true,
       guide: [{ label: '系统负载', detail: '1 / 5 / 15 分钟平均负载（运行 + 等待的进程数）。持续偏高时结合 CPU 使用率与 I/O Wait 判断是算力不足还是等待 I/O。' }],
       series: [
-        { metric: 'system_load1', label: '1 分钟', color: HOST_SERIES_COLOR.load1, unit: 'none' },
-        { metric: 'system_load5', label: '5 分钟', color: HOST_SERIES_COLOR.load5, unit: 'none' },
-        { metric: 'system_load15', label: '15 分钟', color: HOST_SERIES_COLOR.load15, unit: 'none' }
+        series('system_load1', '1 分钟'),
+        series('system_load5', '5 分钟'),
+        series('system_load15', '15 分钟')
       ]
     },
     chart({
@@ -436,8 +436,8 @@ export const HOST_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         detail: '主机所有网卡入/出流量合计。速率计算窗口与时间选择器一致（长窗会更平滑）。与右侧错误对照：吞吐正常但错误持续非零，优先查网卡/驱动/对端；两者同时抬升，再看是否流量冲击。'
       }],
       series: [
-        { metric: 'net_bytes_recv_rate', label: '入流量', color: HOST_SERIES_COLOR.netIn, unit: 'byteps' },
-        { metric: 'net_bytes_sent_rate', label: '出流量', color: HOST_SERIES_COLOR.netOut, unit: 'byteps' }
+        series('net_bytes_recv_rate', '入流量'),
+        series('net_bytes_sent_rate', '出流量')
       ]
     }),
     chart({
@@ -445,8 +445,8 @@ export const HOST_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       subtitle: '接收、发送错误合计',
       guide: '主机所有网卡收/发错误包速率合计。健康基线通常接近 0：持续非零先查网卡、驱动与对端连通性；若左侧吞吐同时异常，再区分拥塞与链路故障。计算窗口与时间选择器一致。',
       series: [
-        { metric: 'net_err_in_rate', label: '接收错误', color: HOST_PALETTE.orange, unit: 'cps' },
-        { metric: 'net_err_out_rate', label: '发送错误', color: HOST_PALETTE.rose, unit: 'cps' }
+        series('net_err_in_rate', '接收错误'),
+        series('net_err_out_rate', '发送错误')
       ]
     }),
     chart({
@@ -457,8 +457,8 @@ export const HOST_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         detail: '主机所有磁盘设备读写吞吐合计。可与 I/O Wait、阻塞进程对照判断是否卡在磁盘。速率计算窗口与时间选择器一致。'
       }],
       series: [
-        { metric: 'diskio_read_bytes_rate', label: '读吞吐', color: HOST_SERIES_COLOR.diskRead, unit: 'byteps' },
-        { metric: 'diskio_write_bytes_rate', label: '写吞吐', color: HOST_SERIES_COLOR.diskWrite, unit: 'byteps' }
+        series('diskio_read_bytes_rate', '读吞吐'),
+        series('diskio_write_bytes_rate', '写吞吐')
       ]
     }),
     {
@@ -471,8 +471,8 @@ export const HOST_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         detail: '阻塞进程持续非零多与慢 I/O / 不可中断等待相关；僵尸进程非零查父进程未回收。I/O Wait 见上方 KPI 与资源趋势（Linux）。'
       }],
       series: [
-        { metric: 'processes_blocked', label: '阻塞进程', color: HOST_PALETTE.orange, unit: 'counts' },
-        { metric: 'processes_zombies', label: '僵尸进程', color: HOST_PALETTE.rose, unit: 'counts' }
+        series('processes_blocked', '阻塞进程'),
+        series('processes_zombies', '僵尸进程')
       ]
     }
   ],

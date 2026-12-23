@@ -1,4 +1,4 @@
-import { dashboardMetrics, chart } from '../common/metric-config';
+import { dashboardMetrics } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 import {
   buildDeviceResources,
@@ -47,7 +47,7 @@ const psu = buildHardwareState('device_psu_state', {
   guide: '电源模块状态值随时间变化，1 为正常；折线偏离 1 即电源冗余缺失或硬件故障，可一眼看出异常时刻。'
 });
 
-const { metrics, series } = dashboardMetrics([
+const { metrics, series, chart } = dashboardMetrics([
   traffic.uptime,
   ...resources.metrics,
   {

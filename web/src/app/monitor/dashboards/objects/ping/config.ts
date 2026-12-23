@@ -1,5 +1,5 @@
 import { probeResultRates } from '../common/probe-metrics';
-import { dashboardMetrics, chart } from '../common/metric-config';
+import { dashboardMetrics } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 /** Ping 拨测监控高对比鲜活色板 */
@@ -14,7 +14,7 @@ const PING_PALETTE = {
 
 const resultRate = probeResultRates('ping_result_code');
 
-const { metrics, card } = dashboardMetrics([
+const { metrics, series, card, chart } = dashboardMetrics([
   {
     name: 'ping_latency_avg',
     display_name: '平均延迟',
@@ -105,15 +105,15 @@ export const PING_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       title: '丢包率趋势',
       subtitle: '链路稳定性',
       guide: [{ label: '丢包趋势', detail: '丢包升高时对照延迟与结果码分布；持续高位优先查链路与目标可达性。' }],
-      series: [{ metric: 'ping_packet_loss_avg', label: '平均丢包率', color: PING_PALETTE.rose, unit: 'percent' }]
+      series: [series('ping_packet_loss_avg')]
     }),
     chart({
       title: '延迟趋势',
       subtitle: '平均与最大',
       guide: '对比平均与最大延迟，判断整体变慢还是尖刺抖动。',
       series: [
-        { metric: 'ping_latency_avg', label: '平均延迟', color: PING_PALETTE.blue, unit: 'ms' },
-        { metric: 'ping_latency_max', label: '最大延迟', color: PING_PALETTE.indigo, unit: 'ms' }
+        series('ping_latency_avg'),
+        series('ping_latency_max')
       ]
     })
   ],

@@ -1,7 +1,7 @@
-import { rawMetric, rateMetric, dashboardMetrics, chart } from '../common/metric-config';
+import { rawMetric, rateMetric, dashboardMetrics } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
-const { metrics, series, card } = dashboardMetrics([
+const { metrics, series, card, chart } = dashboardMetrics([
   rawMetric('nginx_active', '活跃连接数', {
     description: '当前活跃的客户端连接数。',
     unit: 'counts',

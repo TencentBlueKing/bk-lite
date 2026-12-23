@@ -1,4 +1,4 @@
-import { dashboardMetrics, chart, instanceSum } from '../common/metric-config';
+import { dashboardMetrics, instanceSum } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 import { telegrafHistogramQuantile as histQuantile } from '../../shared/utils/telegrafHistogram';
 import { percentileMetric } from '../common/percentile-metric';
@@ -25,7 +25,7 @@ const generationTokens = percentileMetric({
   unit: 'counts',
 });
 
-const { metrics, series, card } = dashboardMetrics([
+const { metrics, series, card, chart } = dashboardMetrics([
   instanceSum('vllm_requests_running', '运行中请求数', {
     description: '当前正在模型执行批次中的请求数量。',
     unit: 'counts',

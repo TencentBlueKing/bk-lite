@@ -1,5 +1,5 @@
 import { probeResultRates } from '../common/probe-metrics';
-import { dashboardMetrics, chart } from '../common/metric-config';
+import { dashboardMetrics } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 /** TCP 拨测监控高对比鲜活色板 */
@@ -16,7 +16,7 @@ const TCP_PALETTE = {
 
 const resultRate = probeResultRates('net_response_result_code');
 
-const { metrics, card } = dashboardMetrics([
+const { metrics, series, card, chart } = dashboardMetrics([
   {
     name: 'tcp_response_time_avg',
     display_name: '平均响应时间',
@@ -92,15 +92,15 @@ export const TCP_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       title: '连通成功率趋势',
       subtitle: '端口可达性',
       guide: '下跌时优先查端口监听、防火墙与对端进程；对照结果码分布。',
-      series: [{ metric: 'tcp_success_rate', label: '连通成功率', color: TCP_PALETTE.emerald, unit: 'percent' }]
+      series: [series('tcp_success_rate')]
     }),
     chart({
       title: '响应时间趋势',
       subtitle: '平均与最大',
       guide: '对比平均与最大建连耗时，判断整体变慢还是尖刺。',
       series: [
-        { metric: 'tcp_response_time_avg', label: '平均响应时间', color: TCP_PALETTE.blue, unit: 'ms' },
-        { metric: 'tcp_response_time_max', label: '最大响应时间', color: TCP_PALETTE.indigo, unit: 'ms' }
+        series('tcp_response_time_avg'),
+        series('tcp_response_time_max')
       ]
     })
   ],

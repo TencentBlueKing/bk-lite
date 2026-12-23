@@ -1,4 +1,4 @@
-import { rawMetric, rateMetric, dashboardMetrics, chart } from '../common/metric-config';
+import { rawMetric, rateMetric, dashboardMetrics } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 /** Redis 监控高对比鲜活科技色板 */
@@ -14,7 +14,7 @@ export const REDIS_PALETTE = {
   neutralSoft: '#E2E8F0'
 } as const;
 
-const { metrics, card } = dashboardMetrics([
+const { metrics, series, card, chart } = dashboardMetrics([
   rawMetric('redis_uptime', '运行时长', {
     description: 'Redis 实例持续运行时间，反映服务稳定性。',
     unit: 's',
@@ -236,76 +236,54 @@ export const REDIS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         { label: '内存上限', detail: '配置的内存上限,虚线表示;未配置时无此线。' }
       ],
       series: [
-        { metric: 'redis_used_memory', label: '已用内存', color: REDIS_PALETTE.blue, unit: 'bytes' },
+        series('redis_used_memory', '已用内存'),
         { metric: 'redis_maxmemory', label: '内存上限', color: REDIS_PALETTE.neutral, unit: 'bytes', style: 'limit' }
       ]
     }),
     chart({
       title: '缓存命中趋势',
       subtitle: '键命中与未命中频率',
-      guide: [
-        { label: '键命中', detail: '键空间成功命中频率。' },
-        { label: '键未命中', detail: '键空间未命中频率,持续升高需优化缓存策略。' }
-      ],
-      series: [
-        { metric: 'redis_keyspace_hits_rate', label: '键命中', color: REDIS_PALETTE.emerald, unit: 'cps' },
-        { metric: 'redis_keyspace_misses_rate', label: '键未命中', color: REDIS_PALETTE.rose, unit: 'cps' }
+      lines: [
+        { metric: 'redis_keyspace_hits_rate', label: '键命中', detail: '键空间成功命中频率。' },
+        { metric: 'redis_keyspace_misses_rate', label: '键未命中', detail: '键空间未命中频率,持续升高需优化缓存策略。' }
       ]
     }),
     chart({
       title: '命令吞吐趋势',
       subtitle: '命令处理平均速率',
-      guide: [
-        { label: '命令速率', detail: '所选时间窗口内命令处理平均速率；与其他 rate 指标口径一致。' }
-      ],
-      series: [
-        { metric: 'redis_total_commands_processed_rate', label: '命令速率', color: REDIS_PALETTE.cyan, unit: 'cps' }
+      lines: [
+        { metric: 'redis_total_commands_processed_rate', label: '命令速率', detail: '所选时间窗口内命令处理平均速率；与其他 rate 指标口径一致。' }
       ]
     }),
     chart({
       title: '键生命周期',
       subtitle: '过期与驱逐',
-      guide: [
-        { label: '键过期频率', detail: '键到期被自动清除的速率。' },
-        { label: '键驱逐频率', detail: '内存压力下被驱逐键的速率,非零说明内存吃紧。连接拒绝见连接数 KPI 副文案。' }
-      ],
-      series: [
-        { metric: 'redis_expired_keys_rate', label: '键过期频率', color: REDIS_PALETTE.indigo, unit: 'cps' },
-        { metric: 'redis_evicted_keys_rate', label: '键驱逐频率', color: REDIS_PALETTE.rose, unit: 'cps' }
+      lines: [
+        { metric: 'redis_expired_keys_rate', detail: '键到期被自动清除的速率。' },
+        { metric: 'redis_evicted_keys_rate', detail: '内存压力下被驱逐键的速率,非零说明内存吃紧。连接拒绝见连接数 KPI 副文案。' }
       ]
     }),
     chart({
       title: '网络流量',
       subtitle: '入流量与出流量',
-      guide: [
-        { label: '网络入流量', detail: 'Redis 接收网络数据的速率。' },
-        { label: '网络出流量', detail: 'Redis 发送网络数据的速率。' }
-      ],
-      series: [
-        { metric: 'redis_total_net_input_bytes_rate', label: '网络入流量', color: REDIS_PALETTE.blue, unit: 'byteps' },
-        { metric: 'redis_total_net_output_bytes_rate', label: '网络出流量', color: REDIS_PALETTE.emerald, unit: 'byteps' }
+      lines: [
+        { metric: 'redis_total_net_input_bytes_rate', detail: 'Redis 接收网络数据的速率。' },
+        { metric: 'redis_total_net_output_bytes_rate', detail: 'Redis 发送网络数据的速率。' }
       ]
     }),
     chart({
       title: '内存碎片',
       subtitle: '碎片率',
-      guide: [
-        { label: '内存碎片率', detail: '操作系统分配内存与 Redis 实际使用内存的比值,>1.5 通常表示碎片严重。' }
-      ],
-      series: [
-        { metric: 'redis_mem_fragmentation_ratio', label: '内存碎片率', color: REDIS_PALETTE.amber, unit: 'none' }
+      lines: [
+        { metric: 'redis_mem_fragmentation_ratio', detail: '操作系统分配内存与 Redis 实际使用内存的比值,>1.5 通常表示碎片严重。' }
       ]
     }),
     chart({
       title: '客户端连接趋势',
       subtitle: '活跃与阻塞',
-      guide: [
-        { label: '活跃连接', detail: '当前客户端连接数变化。' },
-        { label: '阻塞客户端', detail: '处于阻塞等待的客户端数；持续非零优先查阻塞命令（如 BLPOP）与慢消费。连接拒绝见连接数 KPI 副文案。' }
-      ],
-      series: [
-        { metric: 'redis_clients', label: '活跃连接', color: REDIS_PALETTE.blue, unit: 'counts' },
-        { metric: 'redis_blocked_clients', label: '阻塞客户端', color: REDIS_PALETTE.orange, unit: 'counts' }
+      lines: [
+        { metric: 'redis_clients', label: '活跃连接', detail: '当前客户端连接数变化。' },
+        { metric: 'redis_blocked_clients', label: '阻塞客户端', detail: '处于阻塞等待的客户端数；持续非零优先查阻塞命令（如 BLPOP）与慢消费。连接拒绝见连接数 KPI 副文案。' }
       ]
     })
   ],

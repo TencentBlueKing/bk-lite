@@ -1,4 +1,4 @@
-import { dashboardMetrics, chart, instanceMax, instanceSum, instanceCountRate } from '../common/metric-config';
+import { dashboardMetrics, instanceMax, instanceSum, instanceCountRate } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 // 实例盘 KPI 主答「本机角色」；集群是否具备主节点只作 footer，避免「选举/已选举」叠词。
@@ -12,7 +12,7 @@ const IS_LEADER_ENUM = {
   0: { label: '从节点', color: '#8c8c8c' }
 };
 
-const { metrics, series, card } = dashboardMetrics([
+const { metrics, series, card, chart } = dashboardMetrics([
   instanceMax('etcd_has_leader', '集群主节点', {
     description: '集群是否具备可用的主节点。',
     unit: 'none',
@@ -209,13 +209,9 @@ export const ETCD_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '切主与心跳',
       subtitle: '主节点切换 / 心跳失败',
-      guide: [
-        { label: '切主', detail: '主节点切换频率，频繁切换说明集群不稳。' },
-        { label: '心跳失败', detail: '心跳发送失败速率。' }
-      ],
-      series: [
-        series('etcd_leader_changes_rate', '切主'),
-        series('etcd_heartbeat_fail_rate', '心跳失败')
+      lines: [
+        { metric: 'etcd_leader_changes_rate', label: '切主', detail: '主节点切换频率，频繁切换说明集群不稳。' },
+        { metric: 'etcd_heartbeat_fail_rate', label: '心跳失败', detail: '心跳发送失败速率。' }
       ]
     }),
     chart({

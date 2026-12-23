@@ -1,7 +1,7 @@
-import { rawMetric, rateMetric, dashboardMetrics, chart } from '../common/metric-config';
+import { rawMetric, rateMetric, dashboardMetrics } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
-const { metrics, series, card } = dashboardMetrics([
+const { metrics, series, card, chart } = dashboardMetrics([
   // ── Raw metrics ──
   rawMetric('tomcat_connector_request_count', '请求处理总量', {
     description: 'Tomcat Connector 累计处理请求数量。',
@@ -216,9 +216,8 @@ export const TOMCAT_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '发送流量趋势',
       subtitle: '发送速率（接收速率为采集缺口，暂不展示）',
-      guide: [{ label: '发送流量', detail: 'Tomcat Connector 数据发送速率变化。注：接收速率当前为采集缺口，若需监控接收侧流量请扩展 Telegraf 采集配置。' }],
-      series: [
-        series('tomcat_connector_bytes_sent_rate', '发送流量')
+      lines: [
+        { metric: 'tomcat_connector_bytes_sent_rate', label: '发送流量', detail: 'Tomcat Connector 数据发送速率变化。注：接收速率当前为采集缺口，若需监控接收侧流量请扩展 Telegraf 采集配置。' }
       ]
     }),
     chart({

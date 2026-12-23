@@ -1,4 +1,4 @@
-import { dashboardMetrics, chart } from '../common/metric-config';
+import { dashboardMetrics } from '../common/metric-config';
 import type { SimpleDashboardConfig, SimpleMetricConfig } from '../common/simple-dashboard-core';
 
 export const HEALTH_ENUM = {
@@ -34,7 +34,7 @@ const redfishMetric = (
   return { name, display_name, description, unit, query, color };
 };
 
-const { metrics, series, card } = dashboardMetrics([
+const { metrics, series, card, chart } = dashboardMetrics([
   redfishMetric('redfish_system_health', '系统健康', 'instance_id', {
     description: '整机健康状态。',
     unit: 'none',

@@ -1,7 +1,7 @@
-import { rawMetric, rateMetric, dashboardMetrics, chart } from '../common/metric-config';
+import { rawMetric, rateMetric, dashboardMetrics } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
-const { metrics, series, card } = dashboardMetrics([
+const { metrics, series, card, chart } = dashboardMetrics([
   // ── KPI (phase 1) ──
   rawMetric('zookeeper_version', '版本信息', {
     description: 'Zookeeper 版本信息。',

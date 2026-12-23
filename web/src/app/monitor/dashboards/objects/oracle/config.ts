@@ -1,4 +1,4 @@
-import { dashboardMetrics, chart, instanceMax, instanceSum, instanceCountRate } from '../common/metric-config';
+import { dashboardMetrics, instanceMax, instanceSum, instanceCountRate } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 /** Oracle 监控高对比鲜活科技色板 */
@@ -17,7 +17,7 @@ const ORACLE_UP_ENUM = {
   0: { label: '异常', color: ORACLE_PALETTE.rose }
 };
 
-const { metrics, card } = dashboardMetrics([
+const { metrics, series, card, chart } = dashboardMetrics([
   instanceMax('oracledb_up', '数据库状态', {
     description: 'Oracle 实例可达性：1 正常、0 异常。',
     unit: 'none',
@@ -168,20 +168,16 @@ export const ORACLE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         { label: '解析速率', detail: 'SQL 解析速率，相对执行偏高时关注硬解析与游标共享。' }
       ],
       series: [
-        { metric: 'oracledb_execute_rate', label: '执行', color: ORACLE_PALETTE.blue, unit: 'cps' },
-        { metric: 'oracledb_parse_rate', label: '解析', color: ORACLE_PALETTE.indigo, unit: 'cps' }
+        series('oracledb_execute_rate', '执行'),
+        series('oracledb_parse_rate', '解析')
       ]
     }),
     chart({
       title: '事务提交与回滚',
       subtitle: '提交 / 回滚速率',
-      guide: [
-        { label: '提交', detail: '用户事务提交速率。' },
-        { label: '回滚', detail: '用户事务回滚速率；相对提交异常升高需排查失败事务。' }
-      ],
-      series: [
-        { metric: 'oracledb_commit_rate', label: '提交', color: ORACLE_PALETTE.emerald, unit: 'cps' },
-        { metric: 'oracledb_rollback_rate', label: '回滚', color: ORACLE_PALETTE.rose, unit: 'cps' }
+      lines: [
+        { metric: 'oracledb_commit_rate', label: '提交', detail: '用户事务提交速率。' },
+        { metric: 'oracledb_rollback_rate', label: '回滚', detail: '用户事务回滚速率；相对提交异常升高需排查失败事务。' }
       ]
     }),
     chart({
@@ -194,10 +190,10 @@ export const ORACLE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       series: [
-        { metric: 'oracledb_wait_user_io', label: 'User I/O', color: ORACLE_PALETTE.orange, unit: 'ms' },
-        { metric: 'oracledb_wait_system_io', label: 'System I/O', color: ORACLE_PALETTE.amber, unit: 'ms' },
-        { metric: 'oracledb_wait_concurrency', label: '并发等待', color: ORACLE_PALETTE.rose, unit: 'ms' },
-        { metric: 'oracledb_wait_commit', label: '提交等待', color: ORACLE_PALETTE.emerald, unit: 'ms' }
+        series('oracledb_wait_user_io', 'User I/O'),
+        series('oracledb_wait_system_io', 'System I/O'),
+        series('oracledb_wait_concurrency'),
+        series('oracledb_wait_commit')
       ]
     }),
     chart({
@@ -208,8 +204,8 @@ export const ORACLE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         { label: 'PGA', detail: '程序全局区内存使用百分比。' }
       ],
       series: [
-        { metric: 'oracledb_sga_used_pct', label: 'SGA 使用率', color: ORACLE_PALETTE.blue, unit: 'percent' },
-        { metric: 'oracledb_pga_used_pct', label: 'PGA 使用率', color: ORACLE_PALETTE.cyan, unit: 'percent' }
+        series('oracledb_sga_used_pct'),
+        series('oracledb_pga_used_pct')
       ]
     })
   ],

@@ -1,4 +1,4 @@
-import { rawMetric, rateMetric, dashboardMetrics, chart } from '../common/metric-config';
+import { rawMetric, rateMetric, dashboardMetrics } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 function queueMetric(...args: Parameters<typeof rawMetric>) {
@@ -15,7 +15,7 @@ const RABBITMQ_RUNNING_ENUM = {
   1: { label: '运行中', color: '#27c274' }
 };
 
-const { metrics, series, card } = dashboardMetrics([
+const { metrics, series, card, chart } = dashboardMetrics([
   // ── KPI (phase 1) ──
   rawMetric('rabbitmq_node_running', '节点运行状态', {
     description: 'RabbitMQ 节点是否处于运行中状态。',
@@ -274,17 +274,15 @@ export const RABBITMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '运行队列趋势',
       subtitle: 'Erlang 调度运行队列',
-      guide: [{ label: '运行队列', detail: '运行队列反映 CPU 排队压力。' }],
-      series: [
-        series('rabbitmq_node_run_queue')
+      lines: [
+        { metric: 'rabbitmq_node_run_queue', detail: '运行队列反映 CPU 排队压力。' }
       ]
     }),
     chart({
       title: 'Mnesia 事务趋势',
       subtitle: '元数据写盘事务速率',
-      guide: [{ label: 'Mnesia 事务', detail: 'Mnesia 事务速率反映元数据写盘压力。' }],
-      series: [
-        series('rabbitmq_node_mnesia_disk_tx_count_rate', 'Mnesia 事务')
+      lines: [
+        { metric: 'rabbitmq_node_mnesia_disk_tx_count_rate', label: 'Mnesia 事务', detail: 'Mnesia 事务速率反映元数据写盘压力。' }
       ]
     }),
     {

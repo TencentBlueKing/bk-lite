@@ -10,7 +10,6 @@ export default function ApacheDashboardPage() {
     <CompactDashboard
       config={APACHE_DASHBOARD_CONFIG}
       styles={styles}
-      kpiTitles={['运行时长', '请求处理速率', '数据传输速率', 'Worker 饱和度', '请求变化速率']}
       kpiCols={6}
       sections={[
         {

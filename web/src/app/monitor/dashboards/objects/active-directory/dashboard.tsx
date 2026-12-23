@@ -10,7 +10,6 @@ export default function ActiveDirectoryDashboardPage() {
     <CompactDashboard
       config={ACTIVE_DIRECTORY_DASHBOARD_CONFIG}
       styles={styles}
-      kpiTitles={['LDAP 成功绑定', 'LDAP 客户端会话', '复制积压', 'ATQ 队列延迟', 'LDAP 探测']}
       kpiCols={6}
       sections={[
         {

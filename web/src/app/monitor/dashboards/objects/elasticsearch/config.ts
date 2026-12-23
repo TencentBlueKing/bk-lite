@@ -1,4 +1,4 @@
-import { rawMetric, rateMetric, dashboardMetrics, chart } from '../common/metric-config';
+import { rawMetric, rateMetric, dashboardMetrics } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 /** Elasticsearch 监控高对比鲜活科技色板 */
@@ -12,7 +12,7 @@ const ES_PALETTE = {
   rose: '#EF4444'       // 未分配分片、Fielddata 熔断、集群健康严重
 } as const;
 
-const { metrics, card } = dashboardMetrics([
+const { metrics, series, card, chart } = dashboardMetrics([
   rawMetric('elasticsearch_cluster_health_status_code', '集群健康状态', {
     description: '集群健康状态编码，1 正常、2 警告、3 严重。',
     unit: 'counts',
@@ -169,8 +169,8 @@ export const ELASTICSEARCH_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         { label: '进程 CPU', detail: 'Elasticsearch 进程 CPU 使用率。' }
       ],
       series: [
-        { metric: 'elasticsearch_jvm_mem_heap_used_percent', label: 'JVM 堆使用率', color: ES_PALETTE.blue, unit: 'percent' },
-        { metric: 'elasticsearch_process_cpu_percent', label: '进程 CPU', color: ES_PALETTE.orange, unit: 'percent' }
+        series('elasticsearch_jvm_mem_heap_used_percent', 'JVM 堆使用率'),
+        series('elasticsearch_process_cpu_percent', '进程 CPU')
       ]
     }),
     chart({
@@ -178,7 +178,7 @@ export const ELASTICSEARCH_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       subtitle: 'Young GC',
       guide: [{ label: 'GC 耗时', detail: '新生代 GC 每秒累计耗时。' }],
       series: [
-        { metric: 'elasticsearch_jvm_gc_collectors_young_collection_time_in_millis_rate', label: 'Young GC 耗时', color: ES_PALETTE.orange, unit: 'ms' }
+        series('elasticsearch_jvm_gc_collectors_young_collection_time_in_millis_rate', 'Young GC 耗时')
       ]
     }),
     chart({
@@ -186,8 +186,8 @@ export const ELASTICSEARCH_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       subtitle: '写入与搜索队列',
       guide: '写入与搜索线程池待处理队列长度。',
       series: [
-        { metric: 'elasticsearch_thread_pool_write_queue', label: '写入队列', color: ES_PALETTE.blue, unit: 'counts' },
-        { metric: 'elasticsearch_thread_pool_search_queue', label: '搜索队列', color: ES_PALETTE.orange, unit: 'counts' }
+        series('elasticsearch_thread_pool_write_queue', '写入队列'),
+        series('elasticsearch_thread_pool_search_queue', '搜索队列')
       ]
     }),
     chart({
@@ -195,7 +195,7 @@ export const ELASTICSEARCH_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       subtitle: '新建连接速率',
       guide: [{ label: '新建连接', detail: 'HTTP 服务新建连接速率。' }],
       series: [
-        { metric: 'elasticsearch_http_total_opened_rate', label: '新建速率', color: ES_PALETTE.emerald, unit: 'cps' }
+        series('elasticsearch_http_total_opened_rate', '新建速率')
       ]
     }),
     chart({
@@ -206,8 +206,8 @@ export const ELASTICSEARCH_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         { label: '请求熔断', detail: '请求级内存保护熔断触发速率。' }
       ],
       series: [
-        { metric: 'elasticsearch_breakers_fielddata_tripped_rate', label: 'Fielddata 熔断', color: ES_PALETTE.rose, unit: 'cps' },
-        { metric: 'elasticsearch_breakers_request_tripped_rate', label: '请求熔断', color: ES_PALETTE.amber, unit: 'cps' }
+        series('elasticsearch_breakers_fielddata_tripped_rate', 'Fielddata 熔断'),
+        series('elasticsearch_breakers_request_tripped_rate', '请求熔断')
       ]
     })
   ],

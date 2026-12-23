@@ -10,7 +10,6 @@ export default function ZookeeperDashboardPage() {
     <CompactDashboard
       config={ZOOKEEPER_DASHBOARD_CONFIG}
       styles={styles}
-      kpiTitles={['存活连接数', '未完成请求', '平均延迟', 'Fsync 风险', 'FD 使用率']}
       kpiCols={6}
       sections={[
         {

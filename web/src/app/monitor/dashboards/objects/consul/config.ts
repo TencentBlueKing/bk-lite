@@ -1,4 +1,4 @@
-import { dashboardMetrics, chart, instanceMax, instanceSum } from '../common/metric-config';
+import { dashboardMetrics, instanceMax, instanceSum } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 const CONSUL_STATUS_ENUM = {
@@ -7,7 +7,7 @@ const CONSUL_STATUS_ENUM = {
   2: { label: '危险', color: '#ff4d4f' }
 };
 
-const { metrics, series, card } = dashboardMetrics([
+const { metrics, series, card, chart } = dashboardMetrics([
   instanceMax('consul_checks_overall', '整体健康状态', {
     description: 'Consul 节点所有健康检查的最坏状态（0 通过 / 1 警告 / 2 危险），由各检查状态取最大值聚合得出。',
     unit: 'none',

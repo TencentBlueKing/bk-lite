@@ -10,7 +10,6 @@ export default function RabbitMQDashboardPage() {
     <CompactDashboard
       config={RABBITMQ_DASHBOARD_CONFIG}
       styles={styles}
-      kpiTitles={['运行时长', '节点健康', '内存使用率', '未确认占比', '消息积压']}
       kpiCols={6}
       sections={[
         {

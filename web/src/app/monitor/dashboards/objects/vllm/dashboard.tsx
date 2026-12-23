@@ -10,7 +10,6 @@ export default function VllmDashboardPage() {
     <CompactDashboard
       config={VLLM_DASHBOARD_CONFIG}
       styles={styles}
-      kpiTitles={['排队请求数', '首 Token 时延 P95', 'KV 缓存占用', 'TPOT P95', 'QPS']}
       kpiCols={6}
       sections={[
         {

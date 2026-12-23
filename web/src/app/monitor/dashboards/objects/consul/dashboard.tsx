@@ -10,7 +10,6 @@ export default function ConsulDashboardPage() {
     <CompactDashboard
       config={CONSUL_DASHBOARD_CONFIG}
       styles={styles}
-      kpiTitles={['整体健康状态', '通过率', '警告检查数', '危险检查数']}
       kpiCols={5}
       sections={[
         {

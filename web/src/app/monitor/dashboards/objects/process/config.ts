@@ -1,4 +1,4 @@
-import { dashboardMetrics, chart } from '../common/metric-config';
+import { dashboardMetrics } from '../common/metric-config';
 import { procstatReading, type ProcstatMetric } from '../common/procstat';
 import type { SimpleDashboardConfig, SimpleMetricConfig } from '../common/simple-dashboard-core';
 import type { MetricEnumMap } from '../../shared/types';
@@ -47,7 +47,7 @@ function portAvailability() {
   return `((floor(${ratio}) + ceil(${ratio})) / 2)`;
 }
 
-const { metrics, card } = dashboardMetrics([
+const { metrics, series, card, chart } = dashboardMetrics([
   processMetric('process_alive', '进程存活', {
     description: '是否至少有一个匹配进程正在上报指标。',
     color: PROCESS_PALETTE.emerald
@@ -156,47 +156,29 @@ export const PROCESS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       series: [
-        { metric: 'process_cpu_usage', label: 'CPU 使用率', color: PROCESS_PALETTE.blue, unit: 'percent' },
-        { metric: 'process_mem_usage', label: '应用内存使用率', color: PROCESS_PALETTE.emerald, unit: 'percent' }
+        series('process_cpu_usage', 'CPU 使用率'),
+        series('process_mem_usage')
       ]
     }),
     chart({
       title: '内存 RSS 趋势',
       subtitle: '常驻物理内存',
-      guide: [
-        {
-          label: '内存 RSS',
-          detail: '进程常驻物理内存合计。持续抬升需关注泄漏或缓存膨胀。'
-        }
-      ],
-      series: [
-        { metric: 'process_memory_rss', label: '内存 RSS', color: PROCESS_PALETTE.cyan, unit: 'bytes' }
+      lines: [
+        { metric: 'process_memory_rss', detail: '进程常驻物理内存合计。持续抬升需关注泄漏或缓存膨胀。' }
       ]
     }),
     chart({
       title: '线程数趋势',
       subtitle: '并发线程规模',
-      guide: [
-        {
-          label: '线程数',
-          detail: '匹配进程线程数合计。异常飙升可能伴随 CPU 争用或线程泄漏。'
-        }
-      ],
-      series: [
-        { metric: 'process_num_threads', label: '线程数', color: PROCESS_PALETTE.indigo, unit: 'counts' }
+      lines: [
+        { metric: 'process_num_threads', detail: '匹配进程线程数合计。异常飙升可能伴随 CPU 争用或线程泄漏。' }
       ]
     }),
     chart({
       title: '打开文件数趋势',
       subtitle: '文件句柄 (FDs)',
-      guide: [
-        {
-          label: '打开文件数',
-          detail: '打开的文件描述符数量合计。持续逼近 ulimit 时优先排查泄漏；无数据时检查采集权限。'
-        }
-      ],
-      series: [
-        { metric: 'process_num_fds', label: '打开文件数', color: PROCESS_PALETTE.orange, unit: 'counts' }
+      lines: [
+        { metric: 'process_num_fds', detail: '打开的文件描述符数量合计。持续逼近 ulimit 时优先排查泄漏；无数据时检查采集权限。' }
       ]
     })
   ],

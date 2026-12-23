@@ -1,4 +1,4 @@
-import { dashboardMetrics, chart, instanceSum, instanceCountRate, instanceMax } from '../common/metric-config';
+import { dashboardMetrics, instanceSum, instanceCountRate, instanceMax } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 /** InfluxDB 监控高对比鲜活科技色板 */
@@ -12,7 +12,7 @@ const INFLUX_PALETTE = {
   rose: '#EF4444'       // 写入持久化失败、HTTP 5XX
 } as const;
 
-const { metrics, card } = dashboardMetrics([
+const { metrics, series, card, chart } = dashboardMetrics([
   instanceSum('influxdb_num_series', 'Series 数', {
     description: '所有数据库序列总数，是 InfluxDB 高基数风险的核心指标。',
     unit: 'counts',
@@ -117,13 +117,9 @@ export const INFLUXDB_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '读写请求',
       subtitle: '写入 vs 查询',
-      guide: [
-        { label: '写入', detail: 'HTTP 写入请求速率。' },
-        { label: '查询', detail: 'HTTP 查询请求速率。' }
-      ],
-      series: [
-        { metric: 'influxdb_write_req_rate', label: '写入', color: INFLUX_PALETTE.emerald, unit: 'cps' },
-        { metric: 'influxdb_query_req_rate', label: '查询', color: INFLUX_PALETTE.cyan, unit: 'cps' }
+      lines: [
+        { metric: 'influxdb_write_req_rate', label: '写入', detail: 'HTTP 写入请求速率。' },
+        { metric: 'influxdb_query_req_rate', label: '查询', detail: 'HTTP 查询请求速率。' }
       ]
     }),
     chart({
@@ -136,22 +132,17 @@ export const INFLUXDB_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       series: [
-        { metric: 'influxdb_points_fail_rate', label: '持久化失败', color: INFLUX_PALETTE.rose, unit: 'cps' },
-        { metric: 'influxdb_points_dropped_rate', label: '丢弃', color: INFLUX_PALETTE.orange, unit: 'cps' }
+        series('influxdb_points_fail_rate', '持久化失败'),
+        series('influxdb_points_dropped_rate', '丢弃')
       ]
     }),
     chart({
       title: 'HTTP 错误',
       subtitle: '5XX / 4XX / 认证失败',
-      guide: [
-        { label: '5XX', detail: '服务端错误。' },
-        { label: '4XX', detail: '客户端/协议错误。' },
-        { label: '认证失败', detail: '鉴权失败，可能是配置错误或扫描噪声。' }
-      ],
-      series: [
-        { metric: 'influxdb_server_error_rate', label: '5XX', color: INFLUX_PALETTE.rose, unit: 'cps' },
-        { metric: 'influxdb_client_error_rate', label: '4XX', color: INFLUX_PALETTE.amber, unit: 'cps' },
-        { metric: 'influxdb_auth_fail_rate', label: '认证失败', color: INFLUX_PALETTE.indigo, unit: 'cps' }
+      lines: [
+        { metric: 'influxdb_server_error_rate', label: '5XX', detail: '服务端错误。' },
+        { metric: 'influxdb_client_error_rate', label: '4XX', detail: '客户端/协议错误。' },
+        { metric: 'influxdb_auth_fail_rate', label: '认证失败', detail: '鉴权失败，可能是配置错误或扫描噪声。' }
       ]
     }),
     chart({
@@ -159,7 +150,7 @@ export const INFLUXDB_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       subtitle: 'HeapAlloc',
       guide: [{ label: '堆内存', detail: 'Go 运行时堆分配大小随时间变化。' }],
       series: [
-        { metric: 'influxdb_heap_alloc', label: 'HeapAlloc', color: INFLUX_PALETTE.indigo, unit: 'bytes' }
+        series('influxdb_heap_alloc', 'HeapAlloc')
       ]
     })
   ],

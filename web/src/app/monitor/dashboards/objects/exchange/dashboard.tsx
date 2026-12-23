@@ -10,7 +10,6 @@ export default function ExchangeDashboardPage() {
     <CompactDashboard
       config={EXCHANGE_DASHBOARD_CONFIG}
       styles={styles}
-      kpiTitles={['邮箱投递队列', 'Poison 队列', 'OWA 在线用户', 'AD LDAP 超时', 'OWA 探测']}
       kpiCols={6}
       sections={[
         {

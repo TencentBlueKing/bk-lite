@@ -10,7 +10,6 @@ export default function PingDashboardPage() {
     <CompactDashboard
       config={PING_DASHBOARD_CONFIG}
       styles={styles}
-      kpiTitles={['平均丢包率', '平均延迟']}
       kpiCols={3}
       sections={[
         {

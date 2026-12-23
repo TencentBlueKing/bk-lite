@@ -1,4 +1,4 @@
-import { dashboardMetrics, chart } from '../common/metric-config';
+import { dashboardMetrics } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 const minioFallback = (aggregation: 'max' | 'min' | 'sum', v3: string, v2: string) =>
@@ -17,7 +17,7 @@ const ERASURE_STATUS_ENUM = {
   0: { label: '降级', color: '#ff4d4f' }
 };
 
-const { metrics, series, card } = dashboardMetrics([
+const { metrics, series, card, chart } = dashboardMetrics([
   {
     name: 'minio_cluster_health',
     display_name: '集群健康状态',

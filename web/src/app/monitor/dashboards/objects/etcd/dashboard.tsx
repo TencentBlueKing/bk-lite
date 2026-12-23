@@ -10,7 +10,6 @@ export default function EtcdDashboardPage() {
     <CompactDashboard
       config={ETCD_DASHBOARD_CONFIG}
       styles={styles}
-      kpiTitles={['本机角色', '后端存储使用率', '提案积压', 'WAL fsync P99']}
       kpiCols={5}
       sections={[
         {

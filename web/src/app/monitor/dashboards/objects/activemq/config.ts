@@ -1,7 +1,7 @@
-import { rawMetric, dashboardMetrics, chart } from '../common/metric-config';
+import { rawMetric, dashboardMetrics } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
-const { metrics, series, card } = dashboardMetrics([
+const { metrics, series, card, chart } = dashboardMetrics([
   rawMetric('activemq_topics_consumer_count', 'Topic 消费者数', {
     description: '当前 Topic 消费者连接数量，反映消息消费能力。',
     unit: 'counts',
@@ -102,17 +102,15 @@ export const ACTIVEMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '当前积压趋势',
       subtitle: '主题未消费消息数',
-      guide: [{ label: '当前积压', detail: 'Topic 当前存储消息数量，持续升高说明消费落后于生产。' }],
-      series: [
-        series('activemq_topics_size', '当前积压')
+      lines: [
+        { metric: 'activemq_topics_size', label: '当前积压', detail: 'Topic 当前存储消息数量，持续升高说明消费落后于生产。' }
       ]
     }),
     chart({
       title: '消费者数趋势',
       subtitle: '主题消费者连接数',
-      guide: [{ label: '消费者数', detail: '当前 Topic 消费者连接数，降为 0 即积压无人处理。' }],
-      series: [
-        series('activemq_topics_consumer_count', '消费者数')
+      lines: [
+        { metric: 'activemq_topics_consumer_count', label: '消费者数', detail: '当前 Topic 消费者连接数，降为 0 即积压无人处理。' }
       ]
     })
   ],

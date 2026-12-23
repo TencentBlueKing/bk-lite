@@ -1,4 +1,4 @@
-import { dashboardMetrics, chart } from '../common/metric-config';
+import { dashboardMetrics } from '../common/metric-config';
 import { HTTP_PROBE_ENUM, windowsCounter } from '../common/windows-counter';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
@@ -6,7 +6,7 @@ const counter = windowsCounter('exchange', (field) =>
   `win_exchange_${field}{instance_type="exchange", __$labels__}`
 );
 
-const { metrics, series, card } = dashboardMetrics([
+const { metrics, series, card, chart } = dashboardMetrics([
   counter('transport_queues_Active_Mailbox_Delivery_Queue_Length', '邮箱投递队列', {
     name: 'exchange_active_mailbox_delivery_queue_length',
     description: '活动邮箱投递队列长度。',

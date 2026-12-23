@@ -1,4 +1,4 @@
-import { dashboardMetrics, chart } from '../common/metric-config';
+import { dashboardMetrics } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 import { percentileMetric } from '../common/percentile-metric';
 
@@ -17,7 +17,7 @@ const endToEnd = percentileMetric({
   unit: 's',
 });
 
-const { metrics, series, card } = dashboardMetrics([
+const { metrics, series, card, chart } = dashboardMetrics([
   {
     name: 'sglang_running_reqs',
     display_name: '运行中请求数',

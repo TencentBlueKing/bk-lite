@@ -1,7 +1,7 @@
-import { rawMetric, rateMetric, dashboardMetrics, chart } from '../common/metric-config';
+import { rawMetric, rateMetric, dashboardMetrics } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
-const { metrics, series, card } = dashboardMetrics([
+const { metrics, series, card, chart } = dashboardMetrics([
   rawMetric('apache_ServerUptimeSeconds', '运行时长', {
     description: 'Apache 实例自上次启动后的持续运行时间(秒)。',
     unit: 's',

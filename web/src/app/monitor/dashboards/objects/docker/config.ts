@@ -1,7 +1,7 @@
-import { rawMetric, dashboardMetrics, chart } from '../common/metric-config';
+import { rawMetric, dashboardMetrics } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
-const { metrics, series, card } = dashboardMetrics([
+const { metrics, series, card, chart } = dashboardMetrics([
   rawMetric('docker_n_containers_running', '运行容器数', {
     description: 'Docker 主机上当前处于运行状态的容器数量。',
     unit: 'counts',

@@ -10,7 +10,6 @@ export default function SglangDashboardPage() {
     <CompactDashboard
       config={SGLANG_DASHBOARD_CONFIG}
       styles={styles}
-      kpiTitles={['运行中请求数', '排队请求数', 'Token 用量', '缓存命中率', '生成吞吐']}
       kpiCols={6}
       sections={[
         {

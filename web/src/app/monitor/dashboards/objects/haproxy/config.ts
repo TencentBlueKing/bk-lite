@@ -1,4 +1,4 @@
-import { dashboardMetrics, chart } from '../common/metric-config';
+import { dashboardMetrics } from '../common/metric-config';
 import type { SimpleDashboardConfig, SimpleMetricConfig } from '../common/simple-dashboard-core';
 
 type ProxyRole = 'FRONTEND' | 'BACKEND';
@@ -18,7 +18,7 @@ const haproxyMetric = (
   return { name, display_name, description, unit, query, color };
 };
 
-const { metrics, series, card } = dashboardMetrics([
+const { metrics, series, card, chart } = dashboardMetrics([
   haproxyMetric('haproxy_fe_sessions', '前端当前会话', 'haproxy_scur', 'FRONTEND', 'sum', {
     description: 'FRONTEND 当前活跃会话数（按前端代理汇总）。',
     unit: 'counts',

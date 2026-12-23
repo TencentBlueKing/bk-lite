@@ -15,7 +15,6 @@ export default function IisDashboardPage() {
       config={IIS_DASHBOARD_CONFIG}
       styles={styles}
       SectionLabel={IisSectionLabel}
-      kpiTitles={['当前连接', '请求速率', '请求队列', '非运行应用池', '站点探测']}
       kpiCols={6}
       sections={[
         {

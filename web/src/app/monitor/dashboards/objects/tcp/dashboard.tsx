@@ -10,7 +10,6 @@ export default function TcpDashboardPage() {
     <CompactDashboard
       config={TCP_DASHBOARD_CONFIG}
       styles={styles}
-      kpiTitles={['连通成功率', '平均响应时间']}
       kpiCols={3}
       sections={[
         {

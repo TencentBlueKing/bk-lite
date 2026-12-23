@@ -1,4 +1,4 @@
-import { dashboardMetrics, chart } from '../common/metric-config';
+import { dashboardMetrics } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 import {
   buildDeviceResources,
@@ -42,7 +42,7 @@ const psu = buildHardwareState('device_psu_state', {
   guide: '电源模块状态值随时间变化，1 为正常；折线偏离 1 即电源冗余缺失或硬件故障。虚拟版显示空。'
 });
 
-const { metrics, series, card } = dashboardMetrics([
+const { metrics, card, chart } = dashboardMetrics([
   traffic.uptime,
   ...resources.metrics,
   {
@@ -99,9 +99,8 @@ export const LOADBALANCE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     chart({
       title: '当前连接趋势',
       subtitle: '客户端连接数',
-      guide: [{ label: '当前连接', detail: '当前客户端连接数随时间变化，突增提示连接洪泛或异常流量。' }],
-      series: [
-        series('lb_connections')
+      lines: [
+        { metric: 'lb_connections', detail: '当前客户端连接数随时间变化，突增提示连接洪泛或异常流量。' }
       ]
     }),
     temperature.chart,

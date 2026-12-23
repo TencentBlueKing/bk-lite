@@ -10,7 +10,6 @@ export default function LlamaServerDashboardPage() {
     <CompactDashboard
       config={LLAMASERVER_DASHBOARD_CONFIG}
       styles={styles}
-      kpiTitles={['处理中请求数', '延迟请求数', 'KV 缓存占用', '生成平均吞吐', '生成 Token 速率']}
       kpiCols={6}
       sections={[
         {

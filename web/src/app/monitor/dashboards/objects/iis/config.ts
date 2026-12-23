@@ -1,4 +1,4 @@
-import { dashboardMetrics, chart } from '../common/metric-config';
+import { dashboardMetrics } from '../common/metric-config';
 import { HTTP_PROBE_ENUM, windowsCounter } from '../common/windows-counter';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
@@ -14,7 +14,7 @@ const maxWorker = (field: string) =>
 const sumQueue = (field: string) =>
   `sum(win_iis_http_queue_${field}{instance_type="iis", instance!="_Total", __$labels__})`;
 
-const { metrics, series, card } = dashboardMetrics([
+const { metrics, series, card, chart } = dashboardMetrics([
   site('Current_Connections', '当前连接', {
     description: '全部站点当前连接数。',
     unit: 'counts',

@@ -10,7 +10,6 @@ export default function InfluxdbDashboardPage() {
     <CompactDashboard
       config={INFLUXDB_DASHBOARD_CONFIG}
       styles={styles}
-      kpiTitles={['Series 数', '写请求速率', '持久化失败']}
       sections={[
         {
           title: '请求与完整性',

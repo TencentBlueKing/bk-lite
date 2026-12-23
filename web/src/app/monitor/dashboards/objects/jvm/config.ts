@@ -1,7 +1,7 @@
-import { dashboardMetrics, chart } from '../common/metric-config';
+import { dashboardMetrics } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
-const { metrics, series, card } = dashboardMetrics([
+const { metrics, series, card, chart } = dashboardMetrics([
   { name: 'heapUsageRatio', display_name: '堆使用率', description: 'JVM 已用堆内存占最大堆内存的比例，不含非堆内存。', unit: 'percent', query: '100 * jvm_memory_usage_used_value{type="Heap",__$labels__} / clamp_min(jvm_memory_usage_max_value{type="Heap",__$labels__}, 1)', color: '#2f6bff' },
   { name: 'heapUsed', display_name: '堆已用内存', description: 'JVM 当前实际使用的堆内存，不含非堆内存。', unit: 'bytes', query: 'jvm_memory_usage_used_value{type="Heap",__$labels__}', color: '#2f6bff' },
   { name: 'heapCommitted', display_name: '堆已提交内存', description: 'JVM 已向操作系统申请的堆内存，不含非堆内存。', unit: 'bytes', query: 'jvm_memory_usage_committed_value{type="Heap",__$labels__}', color: '#13c2c2' },

@@ -1,7 +1,7 @@
-import { dashboardMetrics, chart, instanceMax } from '../common/metric-config';
+import { dashboardMetrics, instanceMax } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
-const { metrics, series, card } = dashboardMetrics([
+const { metrics, series, card, chart } = dashboardMetrics([
   {
     name: 'kafka_up_gauge',
     display_name: '探针状态',
