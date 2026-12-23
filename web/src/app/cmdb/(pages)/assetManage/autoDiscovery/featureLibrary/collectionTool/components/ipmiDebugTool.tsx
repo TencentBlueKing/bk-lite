@@ -1,10 +1,10 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useEffect } from 'react';
-import { Form, Input, InputNumber, Select, Button, Space } from 'antd';
+import { Form, Input, InputNumber, Select, Space } from 'antd';
 import { required } from '@/utils/formRules';
 import { useTranslation } from '@/utils/i18n';
-import PermissionWrapper from '@/components/permission';
 import type {
   IpmiCredential,
   CollectToolPrefillResponse,
@@ -189,25 +189,21 @@ const IpmiTool: React.FC<IpmiToolProps> = ({
 
         <div className="shrink-0 pt-3">
           <Space>
-            <PermissionWrapper requiredPermissions={['Execute']}>
-              <Button
-                type="primary"
-                loading={activeAction === 'test_connection' && isRunning}
-                disabled={isRunning && activeAction !== 'test_connection'}
-                onClick={() => handleAction('test_connection')}
-              >
-                {t('CollectTool.testConnection')}
-              </Button>
-            </PermissionWrapper>
-            <PermissionWrapper requiredPermissions={['Execute']}>
-              <Button
-                loading={activeAction === 'ipmi_collect' && isRunning}
-                disabled={isRunning && activeAction !== 'ipmi_collect'}
-                onClick={() => handleAction('ipmi_collect')}
-              >
-                {t('CollectTool.getRawData')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Execute"
+              type="primary"
+              loading={activeAction === 'test_connection' && isRunning}
+              disabled={isRunning && activeAction !== 'test_connection'}
+              onClick={() => handleAction('test_connection')}
+            >
+              {t('CollectTool.testConnection')}
+            </PermissionButton>
+            <PermissionButton permission="Execute"
+              loading={activeAction === 'ipmi_collect' && isRunning}
+              disabled={isRunning && activeAction !== 'ipmi_collect'}
+              onClick={() => handleAction('ipmi_collect')}
+            >
+              {t('CollectTool.getRawData')}
+            </PermissionButton>
           </Space>
         </div>
       </div>

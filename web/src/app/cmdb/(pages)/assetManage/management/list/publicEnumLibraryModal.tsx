@@ -1,3 +1,4 @@
+import { confirmDelete } from '@/utils/confirmCentered';
 import React, {
   useState,
   useEffect,
@@ -149,13 +150,7 @@ const PublicEnumLibraryModal = forwardRef<PublicEnumLibraryModalRef, PublicEnumL
       e: React.MouseEvent,
     ) => {
       e.stopPropagation();
-      Modal.confirm({
-        title: t('common.delConfirm'),
-        content: t('common.delConfirmCxt'),
-        okText: t('common.confirm'),
-        cancelText: t('common.cancel'),
-        okButtonProps: { danger: true },
-        centered: true,
+      confirmDelete(t, {
         onOk: async () => {
           try {
             await deletePublicEnumLibrary(library.library_id);

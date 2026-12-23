@@ -1,5 +1,6 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useMemo, useCallback } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
@@ -197,11 +198,9 @@ const CustomMenuPage = () => {
           onSearch: handleSearch,
         }}
         actions={(
-          <PermissionWrapper requiredPermissions={['Add']}>
-            <Button type="primary" icon={<PlusOutlined />} onClick={openModal}>
-              {t('common.new')}
-            </Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={openModal}>
+            {t('common.new')}
+          </PermissionButton>
         )}
       />
 

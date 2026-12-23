@@ -1,4 +1,5 @@
 'use client';
+import PermissionButton from '@/components/permission/PermissionButton';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams } from 'next/navigation';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
@@ -102,15 +103,13 @@ const AlgorithmConfigPage = () => {
       align: 'center',
       render: (_: unknown, record: AlgorithmConfigListItem) => (
         <>
-          <PermissionWrapper requiredPermissions={['Edit']}>
-            <Button
-              type="link"
-              className="mr-2"
-              onClick={() => handleEdit(record)}
-            >
-              {t('common.edit')}
-            </Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Edit"
+            type="link"
+            className="mr-2"
+            onClick={() => handleEdit(record)}
+          >
+            {t('common.edit')}
+          </PermissionButton>
           <PermissionWrapper requiredPermissions={['Delete']}>
             <Popconfirm
               title={t('algorithmConfig.deleteConfirm')}
@@ -243,14 +242,10 @@ const AlgorithmConfigPage = () => {
               enterButton
               onSearch={onSearch}
             />
-            <PermissionWrapper requiredPermissions={['View']}>
-              <Button aria-label={t('common.refresh', '刷新')} icon={<ReloadOutlined />} onClick={onRefresh} />
-            </PermissionWrapper>
-            <PermissionWrapper requiredPermissions={['Add']}>
-              <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
-                {t('common.new')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="View" aria-label={t('common.refresh', '刷新')} icon={<ReloadOutlined />} onClick={onRefresh} />
+            <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
+              {t('common.new')}
+            </PermissionButton>
           </>
         )}
       />

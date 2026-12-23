@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmCentered } from '@/utils/confirmCentered';
 import React, {
   useState,
   useEffect,
@@ -9,7 +10,7 @@ import React, {
 } from 'react';
 import TimeSelector from '@/components/time-selector';
 import GridLayout, { WidthProvider } from 'react-grid-layout';
-import { Button, Modal, Spin, Select, message, Segmented } from 'antd';
+import { Button, Spin, Select, message, Segmented } from 'antd';
 import { applyDashboardFilters } from './dashboardQuery';
 import { useTranslation } from '@/utils/i18n';
 import { LayoutItem, DirItem } from '@/app/log/types/analysis';
@@ -441,12 +442,9 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
     };
 
     const handleDelete = (id: string) => {
-      Modal.confirm({
+      confirmCentered(t, {
         title: t('common.delConfirm'),
         content: t('common.delConfirmCxt'),
-        okText: t('common.confirm'),
-        cancelText: t('common.cancel'),
-        centered: true,
         onOk: async () => {
           try {
             removeWidget(id);

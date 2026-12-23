@@ -1,11 +1,11 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Button, Input, message, Spin, Modal, Select, Space } from 'antd';
+import { Input, message, Spin, Modal, Select, Space } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import useApiClient from '@/utils/request';
 import { useTranslation } from '@/utils/i18n';
-import PermissionWrapper from '@/components/permission';
 import ListPageHeader from '@/components/list-page-header';
 import CardGridSkeleton from '@/components/card-grid-skeleton';
 
@@ -266,11 +266,9 @@ const EntityList = <T,>({
   };
 
   const createAction = (
-    <PermissionWrapper requiredPermissions={['Add']}>
-      <Button type="primary" icon={<PlusOutlined />} onClick={openCreateBlank}>
-        {t('common.new')}
-      </Button>
-    </PermissionWrapper>
+    <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={openCreateBlank}>
+      {t('common.new')}
+    </PermissionButton>
   );
 
   return (

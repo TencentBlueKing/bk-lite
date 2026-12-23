@@ -1,6 +1,7 @@
 // Route: /system-manager/channel/im-notification
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
@@ -397,15 +398,13 @@ const ImNotificationPage: React.FC = () => {
       render: (_, record: IMNotificationChannel) => {
         return (
           <Space wrap className="max-w-full">
-            <PermissionWrapper requiredPermissions={['Edit']}>
-              <Button
-                type="link"
-                size="small"
-                onClick={() => openModal(record)}
-              >
-                {t('common.edit')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Edit"
+              type="link"
+              size="small"
+              onClick={() => openModal(record)}
+            >
+              {t('common.edit')}
+            </PermissionButton>
             <PermissionWrapper requiredPermissions={['Delete']}>
               <Popconfirm
                 title={t('system.channel.imNotificationPage.deleteConfirm')}
@@ -454,11 +453,9 @@ const ImNotificationPage: React.FC = () => {
               }}
               actions={(
                 <>
-                  <PermissionWrapper requiredPermissions={['Edit']}>
-                    <Button onClick={handleSendOpen}>
-                      {t('system.channel.imNotificationPage.sendTitle')}
-                    </Button>
-                  </PermissionWrapper>
+                  <PermissionButton permission="Edit" onClick={handleSendOpen}>
+                    {t('system.channel.imNotificationPage.sendTitle')}
+                  </PermissionButton>
                   <Button
                     icon={<ReloadOutlined />}
                     onClick={handleRefresh}
@@ -466,15 +463,13 @@ const ImNotificationPage: React.FC = () => {
                   >
                     {t('common.refresh')}
                   </Button>
-                  <PermissionWrapper requiredPermissions={['Add']}>
-                    <Button
-                      type="primary"
-                      icon={<PlusOutlined />}
-                      onClick={() => openModal(null)}
-                    >
-                      {t('common.new')}
-                    </Button>
-                  </PermissionWrapper>
+                  <PermissionButton permission="Add"
+                    type="primary"
+                    icon={<PlusOutlined />}
+                    onClick={() => openModal(null)}
+                  >
+                    {t('common.new')}
+                  </PermissionButton>
                 </>
               )}
             />

@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmCentered } from '@/utils/confirmCentered';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Empty, Alert, Button, Modal, Spin, Table } from 'antd';
@@ -1144,12 +1145,9 @@ const NetworkStatusTopology: React.FC<NetworkStatusTopologyProps> = ({
 
   const handleResetLayout = useCallback(() => {
     if (!canPersistLayout || !topoConfig) return;
-    Modal.confirm({
+    confirmCentered(t, {
       title: t('dashboard.networkTopoResetLayout'),
       content: t('dashboard.networkTopoResetLayoutConfirm'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
-      centered: true,
       onOk: () => {
         setEphemeralPositions({});
         emitLayoutChange(resetNetworkStatusTopologyLayout(topoConfig, layoutMode));

@@ -1,5 +1,6 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Button, Form, Input, Popconfirm, Select, Space, message } from 'antd';
@@ -154,11 +155,9 @@ const UserFieldsPage: React.FC = () => {
       width: 180,
       render: (_: unknown, record: UserFieldRow) => (
         <Space>
-          <PermissionWrapper requiredPermissions={['Edit']}>
-            <Button type="link" size="small" onClick={() => openEdit(record)}>
-              {t('common.edit')}
-            </Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Edit" type="link" size="small" onClick={() => openEdit(record)}>
+            {t('common.edit')}
+          </PermissionButton>
           {record.is_enabled ? (
             <PermissionWrapper requiredPermissions={['Edit']}>
               <Popconfirm
@@ -210,11 +209,9 @@ const UserFieldsPage: React.FC = () => {
       </div>
       <section className="flex min-h-0 flex-1 flex-col rounded-md bg-(--color-bg) p-4">
         <div className="mb-4 flex shrink-0 justify-end">
-          <PermissionWrapper requiredPermissions={['Add']}>
-            <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-              {t('common.new')}
-            </Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+            {t('common.new')}
+          </PermissionButton>
         </div>
         <SystemManagerFillTable>
           <CustomTable<UserFieldRow>

@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmCentered } from '@/utils/confirmCentered';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Input, Modal, Table, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -138,11 +139,8 @@ export default function MonitorCmdbBindModal(props: Props) {
   }, [source, t]);
 
   const confirmRebind = (id: string) => {
-    Modal.confirm({
-      centered: true,
+    confirmCentered(t, {
       title: t('Model.systemLinkageRebindConfirm'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
       onOk: () => submitBind(id, true),
     });
   };

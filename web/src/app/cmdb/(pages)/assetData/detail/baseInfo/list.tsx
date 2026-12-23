@@ -1,6 +1,7 @@
+import { confirmCentered } from '@/utils/confirmCentered';
 import React, { useState, useEffect } from 'react';
 import informationList from './list.module.scss';
-import { Form, Button, Collapse, Descriptions, message, Modal, Popover, Select } from 'antd';
+import { Form, Button, Collapse, Descriptions, message, Popover, Select } from 'antd';
 import {
   deepClone,
   getFieldItem,
@@ -640,11 +641,8 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
   const showUnbind = canOperateMonitor && isMonitorLinked;
 
   const handleUnbindMonitor = () => {
-    Modal.confirm({
-      centered: true,
+    confirmCentered(t, {
       title: t('Model.systemLinkageUnbindConfirm'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
       onOk: async () => {
         setIsUnbindingMonitor(true);
         try {

@@ -1,5 +1,6 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import { useEffect, useState } from 'react';
 import {
   Alert,
@@ -380,16 +381,14 @@ const EnvironmentPage = () => {
             placeholder={t('node-manager.cloudregion.environment.proxyIpPlaceholder')}
           />
         </Form.Item>
-        <PermissionWrapper requiredPermissions={['Edit']}>
-          <Button
-            type="primary"
-            icon={<RocketOutlined />}
-            loading={generating}
-            onClick={() => void generateScript({ firstDeploy: true })}
-          >
-            {t('node-manager.cloudregion.environment.generateScript')}
-          </Button>
-        </PermissionWrapper>
+        <PermissionButton permission="Edit"
+          type="primary"
+          icon={<RocketOutlined />}
+          loading={generating}
+          onClick={() => void generateScript({ firstDeploy: true })}
+        >
+          {t('node-manager.cloudregion.environment.generateScript')}
+        </PermissionButton>
       </Form>
       {renderScript()}
     </Card>
@@ -405,22 +404,18 @@ const EnvironmentPage = () => {
         extra={
           !pendingAddress && (
             <Space size={8}>
-              <PermissionWrapper requiredPermissions={['Edit']}>
-                <Button
-                  onClick={() => setChangeModalOpen(true)}
-                >
-                  {t('node-manager.cloudregion.environment.changeProxy')}
-                </Button>
-              </PermissionWrapper>
-              <PermissionWrapper requiredPermissions={['Edit']}>
-                <Button
-                  icon={<ToolOutlined />}
-                  loading={generating}
-                  onClick={() => void generateScript()}
-                >
-                  {t('node-manager.cloudregion.environment.redeploy')}
-                </Button>
-              </PermissionWrapper>
+              <PermissionButton permission="Edit"
+                onClick={() => setChangeModalOpen(true)}
+              >
+                {t('node-manager.cloudregion.environment.changeProxy')}
+              </PermissionButton>
+              <PermissionButton permission="Edit"
+                icon={<ToolOutlined />}
+                loading={generating}
+                onClick={() => void generateScript()}
+              >
+                {t('node-manager.cloudregion.environment.redeploy')}
+              </PermissionButton>
             </Space>
           )
         }
@@ -472,11 +467,9 @@ const EnvironmentPage = () => {
             )}
             action={
               <Space wrap size={8}>
-                <PermissionWrapper requiredPermissions={['Edit']}>
-                  <Button loading={generating} onClick={() => void generateScript()}>
-                    {t('node-manager.cloudregion.environment.generatePendingScript')}
-                  </Button>
-                </PermissionWrapper>
+                <PermissionButton permission="Edit" loading={generating} onClick={() => void generateScript()}>
+                  {t('node-manager.cloudregion.environment.generatePendingScript')}
+                </PermissionButton>
                 <PermissionWrapper requiredPermissions={['Edit']}>
                   <Space size={8}>
                     <Button

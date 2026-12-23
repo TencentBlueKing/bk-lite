@@ -1,5 +1,7 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
+import { confirmCentered } from '@/utils/confirmCentered';
 import { triggerBlobDownload } from '@/utils/downloadBlob';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, {
@@ -48,7 +50,6 @@ import ControllerUninstall from './controllerUninstall';
 import CollectorOperation from './collectorOperation';
 import { useSearchParams } from 'next/navigation';
 import { useScreenAwareRouter } from '@/console-layout';
-import PermissionWrapper from '@/components/permission';
 import { cloneDeep } from 'lodash';
 import { ColumnItem } from '@/types';
 import CollectorDetailDrawer from './collectorDetail';
@@ -175,12 +176,9 @@ const Node = () => {
       });
     },
     deleteNode: (row: TableDataItem) => {
-      confirm({
+      confirmCentered(t, {
         title: t('common.prompt'),
         content: t('node-manager.cloudregion.node.deleteNodeTips'),
-        okText: t('common.confirm'),
-        cancelText: t('common.cancel'),
-        centered: true,
         onOk: async () => {
           setLoading(true);
           try {
@@ -903,17 +901,13 @@ const Node = () => {
                         </Space>
                       </Button>
                     </Dropdown>
-                    <PermissionWrapper
-                      requiredPermissions={['InstallController']}
+                    <PermissionButton permission="InstallController"
+                      type="primary"
+                      className="mr-[8px]"
+                      onClick={handleInstallController}
                     >
-                      <Button
-                        type="primary"
-                        className="mr-[8px]"
-                        onClick={handleInstallController}
-                      >
-                        {t('node-manager.cloudregion.node.installController')}
-                      </Button>
-                    </PermissionWrapper>
+                      {t('node-manager.cloudregion.node.installController')}
+                    </PermissionButton>
                     <Dropdown
                       className="mr-[8px]"
                       overlayClassName="customMenu"
@@ -940,23 +934,21 @@ const Node = () => {
                         </Space>
                       </Button>
                     </Dropdown>
-                    <PermissionWrapper requiredPermissions={['Edit']}>
-                      <Button
-                        className="mr-[8px]"
-                        disabled={!selectedRowKeys.length}
-                        onClick={() => {
-                          batchEditOrganizationsRef.current?.showModal({
-                            type: 'batchEditOrganizations',
-                            ids: selectedRowKeys.map(String)
-                          });
-                        }}
-                      >
-                        {t(
-                          'node-manager.cloudregion.node.batchEdit',
-                          '批量编辑'
-                        )}
-                      </Button>
-                    </PermissionWrapper>
+                    <PermissionButton permission="Edit"
+                      className="mr-[8px]"
+                      disabled={!selectedRowKeys.length}
+                      onClick={() => {
+                        batchEditOrganizationsRef.current?.showModal({
+                          type: 'batchEditOrganizations',
+                          ids: selectedRowKeys.map(String)
+                        });
+                      }}
+                    >
+                      {t(
+                        'node-manager.cloudregion.node.batchEdit',
+                        '批量编辑'
+                      )}
+                    </PermissionButton>
                     {selectedRowKeys.length > 0 ? (
                       <span className="mr-[8px] text-[var(--color-text-3)]">
                         {t(

@@ -1,5 +1,6 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import { recordColumn } from '@/components/custom-table/tableColumn';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Drawer, Form, Input, Modal, Select, Tag, TimePicker, Tooltip, message } from 'antd';
@@ -8,7 +9,6 @@ import dayjs from 'dayjs';
 
 import CustomTable from '@/components/custom-table';
 import OperateModal from '@/components/operate-modal';
-import PermissionWrapper from '@/components/permission';
 import SearchActionBar from '@/components/search-action-bar';
 import { useIntegrationCenterApi } from '@/app/system-manager/api/integration-center';
 import SystemManagerEntityGrid from '@/app/system-manager/components/system-manager-entity-grid';
@@ -347,11 +347,9 @@ const AccountAssociationPanel: React.FC<AccountAssociationPanelProps> = ({
             <Button icon={<ReloadOutlined />} onClick={handleRefresh} loading={refreshing}>
               {t('common.refresh')}
             </Button>
-            <PermissionWrapper requiredPermissions={['Add']}>
-              <Button type="primary" icon={<PlusOutlined />} onClick={() => openEditor(null, filterInstanceId || undefined)}>
-                {t('common.new')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={() => openEditor(null, filterInstanceId || undefined)}>
+              {t('common.new')}
+            </PermissionButton>
           </>
         )}
         getItemKey={(item) => item.id}
@@ -412,17 +410,15 @@ const AccountAssociationPanel: React.FC<AccountAssociationPanelProps> = ({
                       <span className="mx-1">·</span>
                       <span className={statusClass(item.status)}>{statusLabel(item.status)}</span>
                     </div>
-                    <PermissionWrapper requiredPermissions={['Edit']}>
-                      <Button
-                        type="primary"
-                        size="small"
-                        loading={updatingId === item.id}
-                        className="shrink-0 font-mini"
-                        onClick={() => updateAssociation(item)}
-                      >
-                        {t('system.user.accountAssociation.update', '更新关联')}
-                      </Button>
-                    </PermissionWrapper>
+                    <PermissionButton permission="Edit"
+                      type="primary"
+                      size="small"
+                      loading={updatingId === item.id}
+                      className="shrink-0 font-mini"
+                      onClick={() => updateAssociation(item)}
+                    >
+                      {t('system.user.accountAssociation.update', '更新关联')}
+                    </PermissionButton>
                   </div>
                 </div>
               )}

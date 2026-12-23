@@ -1,7 +1,8 @@
 'use client';
+import { confirmCentered } from '@/utils/confirmCentered';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
-import { Alert, Button, Dropdown, Form, Input, Modal, Select, message } from 'antd';
+import { Alert, Button, Dropdown, Form, Input, Select, message } from 'antd';
 import { DownOutlined } from '@ant-design/icons';
 import CatalogScopeSegmented from '@/components/catalog-scope-segmented';
 import useApiClient from '@/utils/request';
@@ -294,12 +295,9 @@ const ViewList: React.FC<ViewListProps> = ({
   };
 
   const confirmLeavePolicyGroup = () => {
-    Modal.confirm({
+    confirmCentered(t, {
       title: t('monitor.views.leavePolicyGroup'),
       content: t('monitor.views.leavePolicyGroupHint'),
-      centered: true,
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
       onOk: async () => {
         await leavePolicyGroup(selectedInstanceIds.map(String));
         message.success(t('monitor.views.leavePolicyGroupSuccess'));

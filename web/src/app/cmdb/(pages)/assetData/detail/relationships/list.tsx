@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import { useSearchParams } from 'next/navigation';
 import { getAssetColumns } from '@/app/cmdb/utils/common';
 import { Collapse, Button, Modal, message } from 'antd';
@@ -305,10 +306,7 @@ const AssoList = forwardRef<AssoListRef, AssoListProps>(
           userList: config.userData,
           t,
         }),
-        {
-          title: t('common.actions'),
-          dataIndex: 'action',
-          key: 'action',
+        tableColumn('action', t('common.actions'), {
           fixed: 'right',
           width: 120,
           render: (_: unknown, record: any) => (
@@ -325,7 +323,7 @@ const AssoList = forwardRef<AssoListRef, AssoListProps>(
               </Button>
             </PermissionWrapper>
           ),
-        },
+        }),
       ];
 
       if (columns[0]) {

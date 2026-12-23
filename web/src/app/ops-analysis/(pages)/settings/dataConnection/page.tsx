@@ -1,11 +1,12 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState } from 'react';
 import { useSettingsList } from '../useSettingsList';
 import OperateModal from './operateModal';
 import PermissionWrapper from '@/components/permission';
-import { Button, message, Modal, Switch } from 'antd';
+import { message, Modal, Switch } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import OpsAnalysisSettingsListShell from '@/app/ops-analysis/components/ops-analysis-settings-list-shell';
 import { useTranslation } from '@/utils/i18n';
@@ -153,36 +154,30 @@ const DataConnectionPage: React.FC = () => {
       fixed: 'right' as const,
       render: (_: unknown, row: DataConnectionItem) => (
         <div className="space-x-4">
-          <PermissionWrapper requiredPermissions={['Edit']}>
-            <Button
-              type="link"
-              size="small"
-              loading={testingId === row.id}
-              disabled={testingId !== null && testingId !== row.id}
-              onClick={() => handleTest(row)}
-            >
-              {t('dataSource.testConnection')}
-            </Button>
-          </PermissionWrapper>
-          <PermissionWrapper requiredPermissions={['Edit']}>
-            <Button
-              type="link"
-              size="small"
-              onClick={() => handleEdit('edit', row)}
-            >
-              {t('common.edit')}
-            </Button>
-          </PermissionWrapper>
-          <PermissionWrapper requiredPermissions={['Delete']}>
-            <Button
-              type="link"
-              size="small"
-              danger
-              onClick={() => handleDelete(row)}
-            >
-              {t('common.delete')}
-            </Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Edit"
+            type="link"
+            size="small"
+            loading={testingId === row.id}
+            disabled={testingId !== null && testingId !== row.id}
+            onClick={() => handleTest(row)}
+          >
+            {t('dataSource.testConnection')}
+          </PermissionButton>
+          <PermissionButton permission="Edit"
+            type="link"
+            size="small"
+            onClick={() => handleEdit('edit', row)}
+          >
+            {t('common.edit')}
+          </PermissionButton>
+          <PermissionButton permission="Delete"
+            type="link"
+            size="small"
+            danger
+            onClick={() => handleDelete(row)}
+          >
+            {t('common.delete')}
+          </PermissionButton>
         </div>
       ),
     },
@@ -195,15 +190,13 @@ const DataConnectionPage: React.FC = () => {
       {...listProps}
       searchPlaceholder={t('common.search')}
       actions={(
-        <PermissionWrapper requiredPermissions={['Add']}>
-          <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            onClick={() => handleEdit('add')}
-          >
-            {t('common.new')}
-          </Button>
-        </PermissionWrapper>
+        <PermissionButton permission="Add"
+          type="primary"
+          icon={<PlusOutlined />}
+          onClick={() => handleEdit('add')}
+        >
+          {t('common.new')}
+        </PermissionButton>
       )}
       columns={columns}
       modal={(

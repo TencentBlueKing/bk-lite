@@ -1,5 +1,7 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
+import { confirmCentered } from '@/utils/confirmCentered';
 import React, { useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
 import AlarmAssignModal from './assignModal';
@@ -275,12 +277,9 @@ const AlarmAction: React.FC<AlarmActionProps> = ({
       return;
     }
     const fromLabel = `${from === 'alarm' ? t('alarms.alert') : t('alarms.incident')}`;
-    Modal.confirm({
+    confirmCentered(t, {
       title: `${t(`alarms.${type}`)}${fromLabel}`,
       content: `${t('common.confirm')}${t(`alarms.${type}`)}${fromLabel}？`,
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
-      centered: true,
       onOk: async () => {
         const fallback = `${t(`alarms.${type}`)}${t(`alarms.alert`)}${t('alarmCommon.partialFailure')}`;
         try {
@@ -420,17 +419,15 @@ const AlarmAction: React.FC<AlarmActionProps> = ({
     return {
       key: idx.toString(),
       label: (
-        <PermissionWrapper requiredPermissions={['Edit']}>
-          <Button
-            type="text"
-            size="small"
-            disabled={disabled}
-            onClick={() => handleOperate(type)}
-            className="w-full text-left"
-          >
-            {t(`alarms.${type}`)}
-          </Button>
-        </PermissionWrapper>
+        <PermissionButton permission="Edit"
+          type="text"
+          size="small"
+          disabled={disabled}
+          onClick={() => handleOperate(type)}
+          className="w-full text-left"
+        >
+          {t(`alarms.${type}`)}
+        </PermissionButton>
       ),
     };
   });

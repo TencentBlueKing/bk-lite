@@ -1,5 +1,6 @@
+import { confirmDelete as openDeleteConfirm } from '@/utils/confirmCentered';
 import { useEffect, useState } from 'react';
-import { message, Modal } from 'antd';
+import { message } from 'antd';
 import type { TablePaginationConfig } from 'antd/es/table';
 import { useTranslation } from '@/utils/i18n';
 
@@ -75,13 +76,7 @@ export function useSettingsList<Row extends { id: number }>({
   };
 
   const confirmDelete = (row: Row) => {
-    Modal.confirm({
-      title: t('common.delConfirm'),
-      content: t('common.delConfirmCxt'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
-      okButtonProps: { danger: true },
-      centered: true,
+    openDeleteConfirm(t, {
       onOk: async () => {
         try {
           await remove(row.id);

@@ -1,5 +1,7 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
+import { confirmDelete } from '@/utils/confirmCentered';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Button, Empty, Form, Input, Modal, Select, Table, message } from 'antd';
@@ -343,13 +345,7 @@ const DataVariableModal: React.FC<DataVariableModalProps> = ({
       message.warning(t('dataVariable.deleteBlocked'));
       return;
     }
-    Modal.confirm({
-      title: t('common.delConfirm'),
-      content: t('common.delConfirmCxt'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
-      okButtonProps: { danger: true },
-      centered: true,
+    confirmDelete(t, {
       onOk: () => {
         const next = committedRef.current.filter((item) => item.id !== id);
         replaceCommitted(next);
@@ -709,11 +705,7 @@ const DataVariableModal: React.FC<DataVariableModalProps> = ({
                     loading={previewLoading}
                     rowKey={(_row, index) => String(index)}
                     dataSource={previewLoading ? undefined : previewRows}
-                    columns={previewColumns.length > 0 ? previewColumns : [{
-                      title: '',
-                      dataIndex: '__empty',
-                      key: '__empty',
-                    }]}
+                    columns={previewColumns.length > 0 ? previewColumns : [tableColumn('__empty', '')]}
                     scroll={{ x: true }}
                     locale={previewReason && previewReason !== 'nodata'
                       ? { emptyText: reasonText(previewReason, t) }

@@ -1,5 +1,6 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
@@ -348,15 +349,13 @@ const CredentialListTab: React.FC<CredentialListTabProps> = ({ onGoTypes, active
         <Space>
           {canManageOwner(record.group_id) ? (
             <>
-              <PermissionWrapper requiredPermissions={['Edit']}>
-                <Button
-                  type="link"
-                  size="small"
-                  onClick={() => openRecord(record, 'edit')}
-                >
-                  {t('common.edit')}
-                </Button>
-              </PermissionWrapper>
+              <PermissionButton permission="Edit"
+                type="link"
+                size="small"
+                onClick={() => openRecord(record, 'edit')}
+              >
+                {t('common.edit')}
+              </PermissionButton>
               <PermissionWrapper requiredPermissions={['Delete']}>
                 <Popconfirm title={t('common.delConfirm')} onConfirm={() => confirmDelete(record.credential_id)}>
                   <Button
@@ -478,11 +477,9 @@ const CredentialListTab: React.FC<CredentialListTabProps> = ({ onGoTypes, active
                 </div>
               )}
               actions={(
-                <PermissionWrapper requiredPermissions={['Add']}>
-                  <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-                    {t('common.new')}
-                  </Button>
-                </PermissionWrapper>
+                <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+                  {t('common.new')}
+                </PermissionButton>
               )}
             />
           </div>

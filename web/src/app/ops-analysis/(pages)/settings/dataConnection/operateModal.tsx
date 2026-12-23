@@ -1,9 +1,10 @@
 'use client';
 
+import { confirmCentered } from '@/utils/confirmCentered';
 import React, { useEffect } from 'react';
 import { required } from '@/utils/formRules';
 import GroupTreeSelect from '@/components/group-tree-select';
-import { Drawer, Form, Input, InputNumber, Button, message, Modal, Radio, Switch } from 'antd';
+import { Drawer, Form, Input, InputNumber, Button, message, Radio, Switch } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import { HandledRequestError } from '@/utils/request';
 import useUnsavedConfirm from '@/hooks/useUnsavedConfirm';
@@ -168,16 +169,13 @@ const OperateModal: React.FC<DataConnectionOperateModalProps> = ({
           // keep list count
         }
         setLoading(false);
-        Modal.confirm({
+        confirmCentered(t, {
           title: t('dataConnection.editImpactTitle'),
           content: t(
             'dataConnection.editImpactContent',
             '将影响 {count} 个引用该连接的数据源，修改后后续取数立即使用新配置。',
             { count: refCount },
           ),
-          okText: t('common.confirm'),
-          cancelText: t('common.cancel'),
-          centered: true,
           onOk: async () => {
             setLoading(true);
             try {

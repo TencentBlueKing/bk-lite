@@ -1,5 +1,6 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import TransferDrawer from '@/app/cmdb/components/transfer/TransferDrawer';
 import { useTransferTasks } from '@/app/cmdb/hooks/useTransferTasks';
 import type { TransferTask } from '@/app/cmdb/types/transfer';
@@ -1316,11 +1317,9 @@ const AssetDataContent = () => {
               {t('Model.association')}
             </Button>
           </PermissionWrapper>
-          <PermissionWrapper requiredPermissions={['Add']}>
-            <Button type="link" size="small" disabled={!propertyListGroups.length} onClick={() => showCopyModal(record)}>
-              {t('common.copy')}
-            </Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Add" type="link" size="small" disabled={!propertyListGroups.length} onClick={() => showCopyModal(record)}>
+            {t('common.copy')}
+          </PermissionButton>
           <PermissionWrapper requiredPermissions={['Edit']} instPermissions={record.permission}>
             <Button type="link" size="small" disabled={!propertyListGroups.length} onClick={() => showAttrModal('edit', record)}>
               {t('common.edit')}

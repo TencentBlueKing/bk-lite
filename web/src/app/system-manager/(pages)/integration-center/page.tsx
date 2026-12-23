@@ -1,11 +1,11 @@
 // Route: /system-manager/integration-center
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useEffect, useMemo, useState } from 'react';
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { Button, Modal, message } from 'antd';
 
-import PermissionWrapper from '@/components/permission';
 import { useScreenAwareRouter } from '@/console-layout';
 import { useIntegrationCenterApi } from '@/app/system-manager/api/integration-center';
 import type { IntegrationInstance, ProviderManifest } from '@/app/system-manager/types/integration-center';
@@ -199,11 +199,9 @@ const IntegrationCenterPage: React.FC = () => {
       >
         {t('common.refresh')}
       </Button>
-      <PermissionWrapper requiredPermissions={['Add']}>
-        <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateModalOpen(true)}>
-          {t('common.new')}
-        </Button>
-      </PermissionWrapper>
+      <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={() => setCreateModalOpen(true)}>
+        {t('common.new')}
+      </PermissionButton>
     </>
   );
 

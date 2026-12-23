@@ -1,12 +1,12 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import { recordColumn } from '@/components/custom-table/tableColumn';
 import React from 'react';
-import PermissionWrapper from '@/components/permission';
 import EventLevelTag from '@/app/alarm/components/event-level-tag';
 import LevelIcon from '@/app/alarm/components/levelIcon';
 import { useTranslation } from '@/utils/i18n';
-import { Grid, Typography, Row, Col, Table, Button, Space } from 'antd';
+import { Grid, Typography, Row, Col, Table, Space } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { PlusOutlined } from '@ant-design/icons';
 import { LevelItem, LevelMetaGroup } from '@/app/alarm/types/index';
@@ -76,32 +76,28 @@ export default function LevelManagementPanel({
       width: isCompactLevelView ? 98 : 124,
       render: (_value, record) => (
         <Space size={isCompactLevelView ? 8 : 10}>
-          <PermissionWrapper requiredPermissions={['Edit']}>
-            <Button
-              type="link"
-              size="small"
-              className="px-0 text-[#2F6BFF]"
-              onClick={() =>
-                onOpenLevelModal(
-                  record.level_type as 'event' | 'alert' | 'incident',
-                  record,
-                )
-              }
-            >
-              {t('common.edit')}
-            </Button>
-          </PermissionWrapper>
-          <PermissionWrapper requiredPermissions={['Edit']}>
-            <Button
-              type="link"
-              size="small"
-              danger
-              className="px-0"
-              onClick={() => onDeleteLevel(record)}
-            >
-              {t('common.delete')}
-            </Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Edit"
+            type="link"
+            size="small"
+            className="px-0 text-[#2F6BFF]"
+            onClick={() =>
+              onOpenLevelModal(
+                record.level_type as 'event' | 'alert' | 'incident',
+                record,
+              )
+            }
+          >
+            {t('common.edit')}
+          </PermissionButton>
+          <PermissionButton permission="Edit"
+            type="link"
+            size="small"
+            danger
+            className="px-0"
+            onClick={() => onDeleteLevel(record)}
+          >
+            {t('common.delete')}
+          </PermissionButton>
         </Space>
       ),
     },
@@ -140,19 +136,17 @@ export default function LevelManagementPanel({
                         {levelTypeTitles[levelType]}
                       </span>
                     </div>
-                    <PermissionWrapper requiredPermissions={['Edit']}>
-                      <Button
-                        type="link"
-                        size="small"
-                        className="px-0"
-                        onClick={() => onOpenLevelModal(levelType)}
-                      >
-                        <span className="inline-flex items-center gap-0.5">
-                          <PlusOutlined className="text-[10px]" />
-                          <span>{addLevelButtonText}</span>
-                        </span>
-                      </Button>
-                    </PermissionWrapper>
+                    <PermissionButton permission="Edit"
+                      type="link"
+                      size="small"
+                      className="px-0"
+                      onClick={() => onOpenLevelModal(levelType)}
+                    >
+                      <span className="inline-flex items-center gap-0.5">
+                        <PlusOutlined className="text-[10px]" />
+                        <span>{addLevelButtonText}</span>
+                      </span>
+                    </PermissionButton>
                   </div>
                   <div className="px-2.5 py-1.5 sm:px-3 sm:py-2">
                     <Table

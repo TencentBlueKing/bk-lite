@@ -1,5 +1,7 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
+import { confirmDelete } from '@/utils/confirmCentered';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import OperateOid from './components/operateOid';
@@ -8,7 +10,7 @@ import SearchActionBar from '@/components/search-action-bar';
 import PermissionWrapper from '@/components/permission';
 import { PlusOutlined } from '@ant-design/icons';
 import { getNetworkDeviceOptions } from '@/app/cmdb/constants/professCollection';
-import { Button, Select, Modal, message } from 'antd';
+import { Button, Select, message } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import { useOidApi } from '@/app/cmdb/api';
 import { useSearchParams } from 'next/navigation';
@@ -90,13 +92,7 @@ const OidLibrary: React.FC = () => {
 
   const delMap = useCallback(
     async (row: ListItem) => {
-      Modal.confirm({
-        title: t('common.delConfirm'),
-        content: t('common.delConfirmCxt'),
-        okText: t('common.confirm'),
-        cancelText: t('common.cancel'),
-        okButtonProps: { danger: true },
-        centered: true,
+      confirmDelete(t, {
         onOk: async () => {
           try {
             await deleteOid(row.id);
@@ -333,11 +329,9 @@ const OidLibrary: React.FC = () => {
           onClear: handleFilterClear,
         }}
         actions={(
-          <PermissionWrapper requiredPermissions={['Add']}>
-            <Button type="primary" icon={<PlusOutlined />} onClick={() => operateMap('add')}>
-              {t('common.new')}
-            </Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={() => operateMap('add')}>
+            {t('common.new')}
+          </PermissionButton>
         )}
       />
       <div className="min-h-0 h-full flex-1 overflow-hidden">

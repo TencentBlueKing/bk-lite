@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import { triggerBlobDownload } from '@/utils/downloadBlob';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -512,11 +513,7 @@ const SceneViewPage = () => {
                       attrs.length
                         ? getAssetColumns({ attrList: attrs, userList, t, showFieldHint: false })
                         : [
-                          {
-                            title: t('name'),
-                            dataIndex: 'inst_name',
-                            key: 'inst_name',
-                          },
+                          tableColumn('inst_name', t('name')),
                         ],
                       item.model_id
                     );

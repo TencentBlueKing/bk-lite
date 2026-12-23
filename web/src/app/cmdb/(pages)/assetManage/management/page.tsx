@@ -1,5 +1,7 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
+import { confirmCentered } from '@/utils/confirmCentered';
 import React, { useState, useEffect, useRef } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { useAuth } from '@/context/auth';
@@ -466,12 +468,9 @@ const AssetManage = () => {
 
   const handleCancelLayout = () => {
     if (layoutDirty) {
-      Modal.confirm({
+      confirmCentered(t, {
         title: t('common.prompt') || '提示',
         content: t('Model.discardLayoutConfirm') || '当前改动未保存，确认放弃？',
-        okText: t('common.confirm'),
-        cancelText: t('common.cancel'),
-        centered: true,
         onOk: () => setManageMode(false),
       });
       return;
@@ -622,11 +621,9 @@ const AssetManage = () => {
               onSearch={onSearch}
               onClear={() => setSearchText('')}
             />
-            <PermissionWrapper requiredPermissions={['Add Group']}>
-              <Button onClick={() => showGroupModal('add')}>
-                {t('Model.addGroup')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Add Group" onClick={() => showGroupModal('add')}>
+              {t('Model.addGroup')}
+            </PermissionButton>
             {showConfigButtons ? (
               <Dropdown
                 menu={{
@@ -678,11 +675,9 @@ const AssetManage = () => {
                 onSave={handleSaveLayout}
               />
             )}
-            <PermissionWrapper requiredPermissions={['Add Model']}>
-              <Button type="primary" icon={<PlusOutlined />} onClick={() => showModelModal('add')}>
-                {t('common.new')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Add Model" type="primary" icon={<PlusOutlined />} onClick={() => showModelModal('add')}>
+              {t('common.new')}
+            </PermissionButton>
           </>
         )}
       />

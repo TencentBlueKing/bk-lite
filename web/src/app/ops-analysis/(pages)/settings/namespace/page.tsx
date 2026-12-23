@@ -1,11 +1,11 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState } from 'react';
 import { useSettingsList } from '../useSettingsList';
 import OperateModal from './operateModal';
-import PermissionWrapper from '@/components/permission';
-import { Button, Tag, Space } from 'antd';
+import { Tag, Space } from 'antd';
 import { PlusOutlined, UploadOutlined } from '@ant-design/icons';
 import OpsAnalysisSettingsListShell from '@/app/ops-analysis/components/ops-analysis-settings-list-shell';
 import { useTranslation } from '@/utils/i18n';
@@ -75,30 +75,24 @@ const Namespace: React.FC = () => {
       fixed: 'right' as const,
       render: (_: any, row: NamespaceItem) => (
         <div className="space-x-4">
-          <PermissionWrapper requiredPermissions={['Edit']}>
-            <Button
-              type="link"
-              size="small"
-              onClick={() => handleEdit('edit', row)}
-            >
-              {t('common.edit')}
-            </Button>
-          </PermissionWrapper>
-          <PermissionWrapper requiredPermissions={['View']}>
-            <Button
-              type="link"
-              size="small"
-              loading={exportLoading === row.id}
-              onClick={() => handleExport(row)}
-            >
-              {t('common.export')}
-            </Button>
-          </PermissionWrapper>
-          <PermissionWrapper requiredPermissions={['Delete']}>
-            <Button type="link" size="small" danger onClick={() => handleDelete(row)}>
-              {t('common.delete')}
-            </Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Edit"
+            type="link"
+            size="small"
+            onClick={() => handleEdit('edit', row)}
+          >
+            {t('common.edit')}
+          </PermissionButton>
+          <PermissionButton permission="View"
+            type="link"
+            size="small"
+            loading={exportLoading === row.id}
+            onClick={() => handleExport(row)}
+          >
+            {t('common.export')}
+          </PermissionButton>
+          <PermissionButton permission="Delete" type="link" size="small" danger onClick={() => handleDelete(row)}>
+            {t('common.delete')}
+          </PermissionButton>
         </div>
       ),
     },
@@ -112,23 +106,19 @@ const Namespace: React.FC = () => {
       searchPlaceholder={t('common.search')}
       actions={(
         <Space>
-          <PermissionWrapper requiredPermissions={['Add']}>
-            <Button
-              icon={<UploadOutlined />}
-              onClick={() => setImportModalVisible(true)}
-            >
-              {t('common.import')}
-            </Button>
-          </PermissionWrapper>
-          <PermissionWrapper requiredPermissions={['Add']}>
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              onClick={() => handleEdit('add')}
-            >
-              {t('common.new')}
-            </Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Add"
+            icon={<UploadOutlined />}
+            onClick={() => setImportModalVisible(true)}
+          >
+            {t('common.import')}
+          </PermissionButton>
+          <PermissionButton permission="Add"
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={() => handleEdit('add')}
+          >
+            {t('common.new')}
+          </PermissionButton>
         </Space>
       )}
       columns={columns}

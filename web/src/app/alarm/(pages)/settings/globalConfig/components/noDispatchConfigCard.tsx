@@ -1,7 +1,7 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import React from 'react';
-import PermissionWrapper from '@/components/permission';
 import { useTranslation } from '@/utils/i18n';
 import { Config, NotifyOption } from '@/app/alarm/types/settings';
 import {
@@ -169,16 +169,14 @@ export default function NoDispatchConfigCard({
                     </Button>
                   </>
                 ) : (
-                  <PermissionWrapper requiredPermissions={['Edit']}>
-                    <Button
-                      type="primary"
-                      size="small"
-                      className="px-2"
-                      onClick={onEnterEdit}
-                    >
-                      {t('common.edit')}
-                    </Button>
-                  </PermissionWrapper>
+                  <PermissionButton permission="Edit"
+                    type="primary"
+                    size="small"
+                    className="px-2"
+                    onClick={onEnterEdit}
+                  >
+                    {t('common.edit')}
+                  </PermissionButton>
                 )}
               </Space>
             </Form.Item>

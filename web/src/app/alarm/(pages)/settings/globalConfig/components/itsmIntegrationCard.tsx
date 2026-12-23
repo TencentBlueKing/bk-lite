@@ -1,8 +1,8 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Collapse, Descriptions, Drawer, Form, Input, Select, Skeleton, Switch, Tag } from 'antd';
-import PermissionWrapper from '@/components/permission';
 import useApiClient from '@/utils/request';
 import { useTranslation } from '@/utils/i18n';
 
@@ -112,9 +112,7 @@ export default function ItsmIntegrationCard({ users, channels }: Props) {
       </div>
       <div className="flex gap-2">
         <Button disabled={open} onClick={() => void load()} loading={loading}>{t('common.refresh')}</Button>
-        <PermissionWrapper requiredPermissions={['Edit']}>
-          <Button type="primary" disabled={loading || loadError} onClick={edit}>{t('itsmIntegration.configure')}</Button>
-        </PermissionWrapper>
+        <PermissionButton permission="Edit" type="primary" disabled={loading || loadError} onClick={edit}>{t('itsmIntegration.configure')}</PermissionButton>
       </div>
     </div>
     <p className="mt-2 text-[var(--color-text-3)]">{t('itsmIntegration.description')}</p>

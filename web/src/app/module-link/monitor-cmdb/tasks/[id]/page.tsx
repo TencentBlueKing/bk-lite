@@ -1,7 +1,8 @@
 'use client';
 
+import { confirmCentered } from '@/utils/confirmCentered';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Card, Modal, Space, Table, message } from 'antd';
+import { Button, Card, Space, Table, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useParams } from 'next/navigation';
 import { useTranslation } from '@/utils/i18n';
@@ -68,11 +69,8 @@ const MonitorCmdbTaskPage = () => {
   );
 
   const handleCancel = () => {
-    Modal.confirm({
-      centered: true,
+    confirmCentered(t, {
       title: t('ModuleLink.cancelConfirm'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
       onOk: async () => {
         const data = await cancelMonitorCmdbTask(taskId);
         setTask(data);
@@ -86,11 +84,8 @@ const MonitorCmdbTaskPage = () => {
       message.warning(t('ModuleLink.selectRetryBind'));
       return;
     }
-    Modal.confirm({
-      centered: true,
+    confirmCentered(t, {
       title: t('ModuleLink.retryBindConfirm'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
       onOk: async () => {
         setCreating(true);
         try {
@@ -112,11 +107,8 @@ const MonitorCmdbTaskPage = () => {
       message.warning(t('ModuleLink.selectNotFound'));
       return;
     }
-    Modal.confirm({
-      centered: true,
+    confirmCentered(t, {
       title: t('ModuleLink.createMissingConfirm'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
       onOk: async () => {
         setCreating(true);
         try {

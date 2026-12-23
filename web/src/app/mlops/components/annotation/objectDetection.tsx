@@ -1,4 +1,5 @@
 'use client'
+import PermissionButton from '@/components/permission/PermissionButton';
 import { ReloadOutlined, PlusOutlined, MinusCircleOutlined, SearchOutlined } from '@ant-design/icons';
 import type { AnnotatorRef, ImageSample } from '@labelu/image-annotator-react';
 import {
@@ -20,7 +21,6 @@ import { DatasetType } from '@/app/mlops/types';
 import type { ObjectDetectionMetadata, YOLOAnnotation } from '@/app/mlops/types';
 import { generateUniqueRandomColor } from '@/app/mlops/utils/common';
 import { DEFAULT_LABELS } from '@/app/mlops/constants';
-import PermissionWrapper from '@/components/permission';
 
 interface ObjectDetectionTrainData {
   width: number;
@@ -662,9 +662,7 @@ const ObjectDetection = ({
     return (
       <div className='flex items-center gap-2'>
         <Button type='primary' onClick={() => setLabelModalOpen(true)}>{t(`datasets.labelManagement`)}</Button>
-        <PermissionWrapper requiredPermissions={['Edit']}>
-          <Button type='primary' onClick={saveResult}>{t(`datasets.saveChanges`)}</Button>
-        </PermissionWrapper>
+        <PermissionButton permission="Edit" type='primary' onClick={saveResult}>{t(`datasets.saveChanges`)}</PermissionButton>
         <ReloadOutlined onClick={() => getObjectTrainDataInfo()} />
       </div>
     )

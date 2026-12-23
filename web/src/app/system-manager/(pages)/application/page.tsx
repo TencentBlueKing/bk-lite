@@ -1,10 +1,9 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import React from 'react';
-import { Button } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
-import PermissionWrapper from '@/components/permission';
 import ApplicationFormModal from '@/app/system-manager/components/application/modify-applicaiton';
 import { applicationListSearchText, useApplicationPage, type ApplicationClientData } from '@/app/system-manager/hooks/useApplicationPage';
 import SystemManagerEntityGrid from '@/app/system-manager/components/system-manager-entity-grid';
@@ -29,11 +28,9 @@ const ApplicationPage = () => {
   } = useApplicationPage();
 
   const addButton = (
-    <PermissionWrapper requiredPermissions={['Add']}>
-      <Button type="primary" icon={<PlusOutlined />} onClick={handleAddNew}>
-        {t('common.new')}
-      </Button>
-    </PermissionWrapper>
+    <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={handleAddNew}>
+      {t('common.new')}
+    </PermissionButton>
   );
 
   return (

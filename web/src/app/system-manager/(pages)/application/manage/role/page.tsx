@@ -1,4 +1,5 @@
 "use client";
+import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { Button, Dropdown, Form, Input, Select, Tabs } from 'antd';
 import { DownOutlined } from '@ant-design/icons';
@@ -23,7 +24,6 @@ import {
 } from '@/app/system-manager/utils/roleMenuCheckedKeys';
 import OperateModal from '@/components/operate-modal';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
-import PermissionWrapper from "@/components/permission";
 import PermissionTable from './permissionTable';
 import RoleList from './roleList';
 import UserTab from './UserTab';
@@ -328,15 +328,13 @@ const RoleManagement: React.FC = () => {
           <DownOutlined className="text-[10px]" />
         </Button>
       </Dropdown>
-      <PermissionWrapper requiredPermissions={['Edit Permission']}>
-        <Button
-          type="primary"
-          loading={permissionTab.loading}
-          onClick={permissionTab.handleConfirmPermissions}
-        >
-          {t('common.confirm')}
-        </Button>
-      </PermissionWrapper>
+      <PermissionButton permission="Edit Permission"
+        type="primary"
+        loading={permissionTab.loading}
+        onClick={permissionTab.handleConfirmPermissions}
+      >
+        {t('common.confirm')}
+      </PermissionButton>
     </div>
   );
 

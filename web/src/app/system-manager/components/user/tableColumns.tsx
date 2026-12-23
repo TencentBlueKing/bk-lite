@@ -1,3 +1,4 @@
+import PermissionButton from '@/components/permission/PermissionButton';
 import React, { Fragment } from 'react';
 import { Button, Popconfirm, Popover } from 'antd';
 import { ColumnType } from 'antd/es/table';
@@ -346,16 +347,12 @@ export const createUserTableColumns = ({
         const { status } = record;
         return (
           <div className="flex flex-wrap items-center gap-2">
-            <PermissionWrapper requiredPermissions={['Edit User']}>
-              <Button type="link" className="p-0" onClick={() => onEditUser(key)}>
-                {t('common.edit')}
-              </Button>
-            </PermissionWrapper>
-            <PermissionWrapper requiredPermissions={['Edit User']}>
-              <Button type="link" className="p-0" onClick={() => onOpenPasswordModal(key)}>
-                {t('system.common.password')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Edit User" type="link" className="p-0" onClick={() => onEditUser(key)}>
+              {t('common.edit')}
+            </PermissionButton>
+            <PermissionButton permission="Edit User" type="link" className="p-0" onClick={() => onOpenPasswordModal(key)}>
+              {t('system.common.password')}
+            </PermissionButton>
             {status === 'locked' && (
               <PermissionWrapper requiredPermissions={['Edit User']}>
                 <Popconfirm

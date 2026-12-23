@@ -1,8 +1,9 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import React, {useCallback, useEffect, useState} from 'react';
 import { useScreenAwareRouter } from '@/console-layout';
-import {Button, Form, Input, Menu, message, Modal} from 'antd';
+import {Form, Input, Menu, message, Modal} from 'antd';
 import {PlusOutlined} from '@ant-design/icons';
 import PermissionWrapper from '@/components/permission';
 import OperateModal from '@/components/operate-modal';
@@ -220,11 +221,9 @@ const MemoryPage = () => {
               onChange={(e) => !e.target.value && setSearchTerm('')}
               className="w-60"
             />
-            <PermissionWrapper requiredPermissions={['Add']}>
-              <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
-                {t('common.new')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
+              {t('common.new')}
+            </PermissionButton>
           </>
         }
       />

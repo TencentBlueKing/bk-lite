@@ -1,8 +1,9 @@
 'use client';
 
+import { confirmCentered } from '@/utils/confirmCentered';
 import React, { useEffect, useMemo, useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
-import { Alert, Button, Drawer, Input, Modal, Select, Table, Tag, message } from 'antd';
+import { Alert, Button, Drawer, Input, Select, Table, Tag, message } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import { useCollectApi } from '@/app/cmdb/api';
 
@@ -306,12 +307,9 @@ const ReconcileDrawer: React.FC<{
   };
 
   const removeReconcile = (id: number) => {
-    Modal.confirm({
+    confirmCentered(t, {
       title: t('Collection.reconcileDeleteConfirm'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
       okButtonProps: { danger: true },
-      centered: true,
       onOk: async () => {
         await api.deleteCollectReconcile(id);
         message.success(t('successfullyDeleted'));

@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmCentered } from '@/utils/confirmCentered';
 import { useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { useLocale } from '@/context/locale';
@@ -108,12 +109,9 @@ const ScreenDisplayGrantModal = ({
 
   const confirmRegenerate = () => {
     if (screenId == null) return;
-    Modal.confirm({
+    confirmCentered(t, {
       title: t('opsAnalysis.screen.displayRegenerateConfirmTitle'),
       content: t('opsAnalysis.screen.displayRegenerateConfirm'),
-      centered: true,
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
       onOk: () => run(
         () => api.regenerateGrant(screenId, durationDays),
         t('opsAnalysis.screen.displayRegenerated'),

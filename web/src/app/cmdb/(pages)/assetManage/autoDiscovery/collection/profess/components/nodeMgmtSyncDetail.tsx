@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Alert, Badge, Button, Card, Space, Spin, Switch, Tabs, message } from 'antd';
@@ -311,13 +312,10 @@ const NodeMgmtSyncDetail: React.FC<NodeMgmtSyncDetailProps> = ({ open }) => {
           dataIndex: 'ip_addr',
           render: (_: string, record: NodeMgmtSyncItem) => record.ip_addr || record.ip || '--',
         },
-        {
-          title: t('Collection.nodeMgmtSync.table.reportedAt'),
-          dataIndex: '__time__',
-          key: '__time__',
+        tableColumn('__time__', t('Collection.nodeMgmtSync.table.reportedAt'), {
           width: 188,
           render: (value: string) => (value ? convertToLocalizedTime(value) : '--'),
-        },
+        }),
         {
           title: t('Collection.nodeMgmtSync.table.status'),
           dataIndex: '_status',

@@ -1,3 +1,4 @@
+import PermissionButton from '@/components/permission/PermissionButton';
 import React, {
   useCallback,
   useEffect,
@@ -7,7 +8,7 @@ import React, {
 } from 'react';
 import type { RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { Button, Empty, Spin } from 'antd';
+import { Empty, Spin } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import type {
   GridItemHTMLElement,
@@ -30,7 +31,6 @@ import type {
   UnifiedFilterDefinition,
 } from '@/app/ops-analysis/types/dashBoard';
 import type { DatasourceItem } from '@/app/ops-analysis/types/dataSource';
-import PermissionWrapper from '@/components/permission';
 import MoreActionsDropdown from '@/components/more-actions-dropdown';
 import { resolveDashboardChrome } from '@/app/ops-analysis/utils/homepageDashboardSurface';
 import { DASHBOARD_GRID_COLS } from '@/app/ops-analysis/utils/dashboardGridColumns';
@@ -1161,16 +1161,14 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
           }
         >
           {!playbackMode && (
-            <PermissionWrapper requiredPermissions={['EditChart']}>
-              <Button
-                type="primary"
-                icon={<PlusOutlined aria-hidden="true" />}
-                onClick={() => onOpenAddModal()}
-                disabled={selectedDashboardLocked}
-              >
-                {t('dashboard.addView')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="EditChart"
+              type="primary"
+              icon={<PlusOutlined aria-hidden="true" />}
+              onClick={() => onOpenAddModal()}
+              disabled={selectedDashboardLocked}
+            >
+              {t('dashboard.addView')}
+            </PermissionButton>
           )}
         </Empty>
       </div>

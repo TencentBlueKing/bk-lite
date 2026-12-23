@@ -1,4 +1,5 @@
 "use client";
+import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useState, useEffect } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { Input, message, Button, Popconfirm, Tag, Tooltip } from "antd";
@@ -112,11 +113,9 @@ const ChannelSettingsPage: React.FC = () => {
         }
         return (
           <>
-            <PermissionWrapper requiredPermissions={['Edit']}>
-              <Button type="link" className="mr-[8px]" onClick={() => openChannelModal("edit", key)}>
-                {t("common.edit")}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Edit" type="link" className="mr-[8px]" onClick={() => openChannelModal("edit", key)}>
+              {t("common.edit")}
+            </PermissionButton>
             <PermissionWrapper requiredPermissions={['Delete']}>
               <Popconfirm
                 title={t("common.delConfirm")}
@@ -244,11 +243,9 @@ const ChannelSettingsPage: React.FC = () => {
             placeholder={`${t("common.search")}...`}
             onSearch={handleSearchChange}
           />
-          <PermissionWrapper requiredPermissions={['Add']}>
-            <Button type="primary" className="mr-2" onClick={() => openChannelModal("add")}>
-              + {t("common.add")}
-            </Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Add" type="primary" className="mr-2" onClick={() => openChannelModal("add")}>
+            + {t("common.add")}
+          </PermissionButton>
         </div>
         <ChannelModal
           visible={isModalVisible}

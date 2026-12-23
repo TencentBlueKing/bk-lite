@@ -1,4 +1,5 @@
 'use client';
+import PermissionButton from '@/components/permission/PermissionButton';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import { useState, useRef, useEffect } from "react";
 import { useParams } from 'next/navigation';
@@ -165,25 +166,15 @@ const ServingPage = () => {
         const { state } = record.container_info || {};
         return (
           <>
-            <PermissionWrapper requiredPermissions={['View']}>
-              <Button type="link" className="mr-2" onClick={() => handleOpenGuide(record)}>{t(`serving-guide.usageExample`)}</Button>
-            </PermissionWrapper>
+            <PermissionButton permission="View" type="link" className="mr-2" onClick={() => handleOpenGuide(record)}>{t(`serving-guide.usageExample`)}</PermissionButton>
             {record.is_builtin ? (
-              <PermissionWrapper requiredPermissions={['Edit']}>
-                <Button type="link" className="mr-2" onClick={() => handleEdit(record)}>{t(`model-release.configuration`)}</Button>
-              </PermissionWrapper>
+              <PermissionButton permission="Edit" type="link" className="mr-2" onClick={() => handleEdit(record)}>{t(`model-release.configuration`)}</PermissionButton>
             ) : (
             <>
-            <PermissionWrapper requiredPermissions={['Edit']}>
-              <Button type="link" className="mr-2" onClick={() => handleEdit(record)}>{t(`model-release.configuration`)}</Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Edit" type="link" className="mr-2" onClick={() => handleEdit(record)}>{t(`model-release.configuration`)}</PermissionButton>
             {state !== 'running' && state !== 'unknown' ?
-              <PermissionWrapper requiredPermissions={['Start']}>
-                <Button type="link" className="mr-2" onClick={() => handleStartContainer(record.id)}>{t(`mlops-common.start`)}</Button>
-              </PermissionWrapper> :
-              <PermissionWrapper requiredPermissions={['Stop']}>
-                <Button type="link" className="mr-2" danger onClick={() => handleStopContainer(record.id)}>{t(`mlops-common.stop`)}</Button>
-              </PermissionWrapper>
+              <PermissionButton permission="Start" type="link" className="mr-2" onClick={() => handleStartContainer(record.id)}>{t(`mlops-common.start`)}</PermissionButton> :
+              <PermissionButton permission="Stop" type="link" className="mr-2" danger onClick={() => handleStopContainer(record.id)}>{t(`mlops-common.stop`)}</PermissionButton>
             }
             <PermissionWrapper requiredPermissions={['Delete']}>
               <Popconfirm
@@ -331,9 +322,7 @@ const ServingPage = () => {
             onSearch={onSearch}
             style={{ fontSize: 15 }}
           />
-          <PermissionWrapper requiredPermissions={['Add']}>
-            <Button type="primary" className="mr-2" onClick={() => publish({})}>{t(`model-release.modelRelease`)}</Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Add" type="primary" className="mr-2" onClick={() => publish({})}>{t(`model-release.modelRelease`)}</PermissionButton>
           <PermissionWrapper requiredPermissions={['View']}>
             <ReloadOutlined onClick={onRefresh} />
           </PermissionWrapper>

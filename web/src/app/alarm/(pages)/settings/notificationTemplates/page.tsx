@@ -1,5 +1,6 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Modal, Space, Tag, Tooltip, message } from 'antd';
@@ -119,25 +120,21 @@ export default function NotificationTemplatesPage() {
       width: 240,
       render: (_: unknown, row: NotificationTemplateItem) => (
         <Space>
-          {row.scope !== 'alert_operation' && <PermissionWrapper requiredPermissions={['View']}>
-            <Button
-              type="link"
-              size="small"
-              onClick={() => router.push('/alarm/settings/alertAssign')}
-            >
-              {t('settings.notificationTemplate.goToAssignment')}
-            </Button>
-          </PermissionWrapper>}
-          <PermissionWrapper requiredPermissions={['Edit']}>
-            <Button
-              type="link"
-              size="small"
-              disabled={row.is_global || (row.is_builtin && row.scope !== 'alert_operation')}
-              onClick={() => router.push(`/alarm/settings/notificationTemplates/${row.id}`)}
-            >
-              {t('common.edit')}
-            </Button>
-          </PermissionWrapper>
+          {row.scope !== 'alert_operation' && <PermissionButton permission="View"
+            type="link"
+            size="small"
+            onClick={() => router.push('/alarm/settings/alertAssign')}
+          >
+            {t('settings.notificationTemplate.goToAssignment')}
+          </PermissionButton>}
+          <PermissionButton permission="Edit"
+            type="link"
+            size="small"
+            disabled={row.is_global || (row.is_builtin && row.scope !== 'alert_operation')}
+            onClick={() => router.push(`/alarm/settings/notificationTemplates/${row.id}`)}
+          >
+            {t('common.edit')}
+          </PermissionButton>
           <PermissionWrapper requiredPermissions={['Delete']}>
             <Tooltip title={row.is_builtin
               ? t('settings.notificationTemplate.builtinCannotDelete')
@@ -181,15 +178,13 @@ export default function NotificationTemplatesPage() {
             onSearch: (value) => void load(1, pagination.pageSize, value),
           }}
           actions={(
-            <PermissionWrapper requiredPermissions={['Add']}>
-              <Button
-                type="primary"
-                icon={<PlusOutlined />}
-                onClick={() => router.push('/alarm/settings/notificationTemplates/new')}
-              >
-                {t('common.new')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Add"
+              type="primary"
+              icon={<PlusOutlined />}
+              onClick={() => router.push('/alarm/settings/notificationTemplates/new')}
+            >
+              {t('common.new')}
+            </PermissionButton>
           )}
         />
         <div className="min-h-0 flex-1 overflow-hidden">

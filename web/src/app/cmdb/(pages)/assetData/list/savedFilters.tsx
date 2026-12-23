@@ -1,7 +1,8 @@
 'use client';
 
+import { confirmCentered } from '@/utils/confirmCentered';
 import React, { useState } from 'react';
-import { Button, Dropdown, Modal, Tooltip, message, type MenuProps } from 'antd';
+import { Button, Dropdown, Tooltip, message, type MenuProps } from 'antd';
 import { StarFilled, CloseOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import { useAssetDataStore, type SavedFilter } from '@/app/cmdb/store';
@@ -59,13 +60,10 @@ export function useSavedFilterItems(modelId: string) {
   const handleDeleteSavedFilter = (filter: SavedFilter, event: React.MouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
-    Modal.confirm({
+    confirmCentered(t, {
       title: t('common.confirm'),
       content: t('common.delConfirmCxt'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
       okButtonProps: { danger: true },
-      centered: true,
       onOk: async () => {
         await replace(savedFilters.filter((item) => item.id !== filter.id));
         message.success(t('FilterBar.deleteSuccess'));

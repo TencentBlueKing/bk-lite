@@ -1,5 +1,6 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState } from 'react';
 import { Button, Form, Input, message, Popconfirm, Space, Tag, Tooltip } from 'antd';
@@ -207,11 +208,9 @@ const TypeCatalogTab: React.FC = () => {
             </Button>
           ) : (
             <>
-              <PermissionWrapper requiredPermissions={['Edit']}>
-                <Button type="link" size="small" onClick={() => openDesigner(record, false)}>
-                  {t('common.edit')}
-                </Button>
-              </PermissionWrapper>
+              <PermissionButton permission="Edit" type="link" size="small" onClick={() => openDesigner(record, false)}>
+                {t('common.edit')}
+              </PermissionButton>
               {(record.credential_count || 0) === 0 ? (
                 <PermissionWrapper requiredPermissions={['Delete']}>
                   <Popconfirm title={t('common.delConfirm')} onConfirm={() => void deleteCredentialType(record.key).then(() => load())}>
@@ -239,11 +238,9 @@ const TypeCatalogTab: React.FC = () => {
           },
         }}
         actions={(
-          <PermissionWrapper requiredPermissions={['Add']}>
-            <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-              {t('common.new')}
-            </Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+            {t('common.new')}
+          </PermissionButton>
         )}
       />
       <SystemManagerFillTable>

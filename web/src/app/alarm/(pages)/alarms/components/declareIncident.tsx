@@ -1,10 +1,10 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useState, useEffect } from 'react';
 import { required } from '@/utils/formRules';
 import OperateModal from '@/components/operate-modal';
-import PermissionWrapper from '@/components/permission';
-import { Form, Radio, Input, Select, message, Button } from 'antd';
+import { Form, Radio, Input, Select, message } from 'antd';
 import { useCommon } from '@/app/alarm/context/common';
 import { useIncidentsApi } from '@/app/alarm/api/incidents';
 import { useTranslation } from '@/utils/i18n';
@@ -114,18 +114,16 @@ const DeclareModal: React.FC<DeclareModalProps> = ({
 
   return (
     <>
-      <PermissionWrapper requiredPermissions={['Edit']}>
-        <Button
-          size={buttonSize}
-          color="danger"
-          type="dashed"
-          variant="solid"
-          disabled={rowData.length === 0}
-          onClick={handleDeclare}
-        >
-          {t('alarms.linkIncident')}
-        </Button>
-      </PermissionWrapper>
+      <PermissionButton permission="Edit"
+        size={buttonSize}
+        color="danger"
+        type="dashed"
+        variant="solid"
+        disabled={rowData.length === 0}
+        onClick={handleDeclare}
+      >
+        {t('alarms.linkIncident')}
+      </PermissionButton>
       <OperateModal
         open={visible}
         title={t('alarms.linkIncident')}

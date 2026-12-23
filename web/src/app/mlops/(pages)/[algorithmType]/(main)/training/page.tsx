@@ -1,10 +1,12 @@
 'use client'
+import PermissionButton from '@/components/permission/PermissionButton';
+import { confirmCentered } from '@/utils/confirmCentered';
 import { useState, useEffect, useRef } from 'react';
 import { useParams } from 'next/navigation';
 import { useLocalizedTime } from "@/hooks/useLocalizedTime";
 import useMlopsTaskApi from '@/app/mlops/api/task';
 import useMlopsManageApi from '@/app/mlops/api/manage';
-import { Button, Input, Popconfirm, message, Tag, Modal } from 'antd';
+import { Button, Input, Popconfirm, message, Tag } from 'antd';
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import CustomTable from '@/components/custom-table';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
@@ -172,35 +174,29 @@ const TrainingPage = () => {
                 </Popconfirm>
               </PermissionWrapper>
             )}
-            <PermissionWrapper requiredPermissions={['View']}>
-              <Button
-                type="link"
-                className="mr-2.5"
-                onClick={() => openDrawer(record)}
-              >
-                {t('common.detail')}
-              </Button>
-            </PermissionWrapper>
-            <PermissionWrapper requiredPermissions={['Edit']}>
-              <Button
-                type="link"
-                className="mr-2.5"
-                disabled={record.status === 'running'}
-                onClick={() => handleEdit(record)}
-              >
-                {t('common.edit')}
-              </Button>
-            </PermissionWrapper>
-            <PermissionWrapper requiredPermissions={['Delete']}>
-              <Button 
-                type="link" 
-                danger 
-                disabled={record.status === 'running'}
-                onClick={() => showDeleteConfirm(record)}
-              >
-                {t('common.delete')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="View"
+              type="link"
+              className="mr-2.5"
+              onClick={() => openDrawer(record)}
+            >
+              {t('common.detail')}
+            </PermissionButton>
+            <PermissionButton permission="Edit"
+              type="link"
+              className="mr-2.5"
+              disabled={record.status === 'running'}
+              onClick={() => handleEdit(record)}
+            >
+              {t('common.edit')}
+            </PermissionButton>
+            <PermissionButton permission="Delete"
+              type="link"
+              danger
+              disabled={record.status === 'running'}
+              onClick={() => showDeleteConfirm(record)}
+            >
+              {t('common.delete')}
+            </PermissionButton>
           </>
         )
       },
@@ -355,9 +351,8 @@ const TrainingPage = () => {
   };
 
   const showDeleteConfirm = (record: TrainJob) => {
-    Modal.confirm({
+    confirmCentered(t, {
       title: t('traintask.delTraintask'),
-      centered: true,
       content: (
         <div className="mt-2 text-sm">
           {String(t('traintask.delTraintaskContent')).split('\n').map((line, index) => (
@@ -367,9 +362,7 @@ const TrainingPage = () => {
           ))}
         </div>
       ),
-      okText: t('common.confirm'),
       okButtonProps: { danger: true },
-      cancelText: t('common.cancel'),
       onOk: async () => {
         await onDelete(record);
       },
@@ -395,14 +388,10 @@ const TrainingPage = () => {
               enterButton
               onSearch={onSearch}
             />
-            <PermissionWrapper requiredPermissions={['View']}>
-              <Button aria-label={t('common.refresh', '刷新')} icon={<ReloadOutlined />} onClick={onRefresh} />
-            </PermissionWrapper>
-            <PermissionWrapper requiredPermissions={['Add']}>
-              <Button type="primary" icon={<PlusOutlined />} onClick={() => handleAdd()}>
-                {t('common.new')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="View" aria-label={t('common.refresh', '刷新')} icon={<ReloadOutlined />} onClick={onRefresh} />
+            <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={() => handleAdd()}>
+              {t('common.new')}
+            </PermissionButton>
           </>
         )}
       />

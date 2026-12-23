@@ -1,11 +1,11 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState } from 'react';
 import { useSettingsList } from '../useSettingsList';
 import OperateModal from './operateModal';
-import PermissionWrapper from '@/components/permission';
-import { Button, Select, Space, Tag } from 'antd';
+import { Select, Space, Tag } from 'antd';
 import { PlusOutlined, UploadOutlined } from '@ant-design/icons';
 import OpsAnalysisSettingsListShell from '@/app/ops-analysis/components/ops-analysis-settings-list-shell';
 import { useTranslation } from '@/utils/i18n';
@@ -199,53 +199,43 @@ const Datasource: React.FC = () => {
         <div className="space-x-4">
           {isBuiltinDatasource(row) ? (
             canEditBuiltinDatasourceGroups(isSuperUser, row) ? (
-              <PermissionWrapper requiredPermissions={['Edit']}>
-                <Button
-                  type="link"
-                  size="small"
-                  onClick={() => handleEdit('edit', row)}
-                >
-                  {t('common.edit')}
-                </Button>
-              </PermissionWrapper>
-            ) : (
-              <PermissionWrapper requiredPermissions={['View']}>
-                <Button
-                  type="link"
-                  size="small"
-                  onClick={() => handleEdit('view', row)}
-                >
-                  {t('common.view')}
-                </Button>
-              </PermissionWrapper>
-            )
-          ) : (
-            <PermissionWrapper requiredPermissions={['Edit']}>
-              <Button
+              <PermissionButton permission="Edit"
                 type="link"
                 size="small"
                 onClick={() => handleEdit('edit', row)}
               >
                 {t('common.edit')}
-              </Button>
-            </PermissionWrapper>
-          )}
-          <PermissionWrapper requiredPermissions={['View']}>
-            <Button
+              </PermissionButton>
+            ) : (
+              <PermissionButton permission="View"
+                type="link"
+                size="small"
+                onClick={() => handleEdit('view', row)}
+              >
+                {t('common.view')}
+              </PermissionButton>
+            )
+          ) : (
+            <PermissionButton permission="Edit"
               type="link"
               size="small"
-              loading={exportLoading === row.id}
-              onClick={() => handleExport(row)}
+              onClick={() => handleEdit('edit', row)}
             >
-              {t('common.export')}
-            </Button>
-          </PermissionWrapper>
+              {t('common.edit')}
+            </PermissionButton>
+          )}
+          <PermissionButton permission="View"
+            type="link"
+            size="small"
+            loading={exportLoading === row.id}
+            onClick={() => handleExport(row)}
+          >
+            {t('common.export')}
+          </PermissionButton>
           {!isBuiltinDatasource(row) ? (
-            <PermissionWrapper requiredPermissions={['Delete']}>
-              <Button type="link" size="small" danger onClick={() => handleDelete(row)}>
-                {t('common.delete')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Delete" type="link" size="small" danger onClick={() => handleDelete(row)}>
+              {t('common.delete')}
+            </PermissionButton>
           ) : null}
         </div>
       ),
@@ -270,23 +260,19 @@ const Datasource: React.FC = () => {
       )}
       actions={(
         <Space>
-          <PermissionWrapper requiredPermissions={['Add']}>
-            <Button
-              icon={<UploadOutlined />}
-              onClick={() => setImportModalVisible(true)}
-            >
-              {t('common.import')}
-            </Button>
-          </PermissionWrapper>
-          <PermissionWrapper requiredPermissions={['Add']}>
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              onClick={() => handleEdit('add')}
-            >
-              {t('common.new')}
-            </Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Add"
+            icon={<UploadOutlined />}
+            onClick={() => setImportModalVisible(true)}
+          >
+            {t('common.import')}
+          </PermissionButton>
+          <PermissionButton permission="Add"
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={() => handleEdit('add')}
+          >
+            {t('common.new')}
+          </PermissionButton>
         </Space>
       )}
       columns={columns}

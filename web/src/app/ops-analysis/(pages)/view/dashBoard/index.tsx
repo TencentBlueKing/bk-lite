@@ -1,3 +1,4 @@
+import { confirmCentered } from '@/utils/confirmCentered';
 import {
   useState,
   useEffect,
@@ -1671,12 +1672,9 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
     const confirmGroupRemoval = useCallback((groupId: string, action: 'ungroup' | 'delete') => {
       const { t: translate } = canvasActionStateRef.current;
       const ungroup = action === 'ungroup';
-      Modal.confirm({
+      confirmCentered(translate, {
         title: translate(ungroup ? 'dashboard.unGroup' : 'dashboard.deleteEntireGroup'),
         content: translate(ungroup ? 'dashboard.unGroupConfirm' : 'dashboard.deleteEntireGroupConfirm'),
-        okText: translate('common.confirm'),
-        cancelText: translate('common.cancel'),
-        centered: true,
         onOk: async () => {
           const current = canvasActionStateRef.current;
           if (ungroup) {
@@ -1844,13 +1842,10 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
 
     const handleDelete = useCallback((id: string) => {
       const { t: translate } = canvasActionStateRef.current;
-      Modal.confirm({
+      confirmCentered(translate, {
         title: translate('common.delConfirm'),
         content: translate('common.delConfirmCxt'),
-        okText: translate('common.confirm'),
-        cancelText: translate('common.cancel'),
         okButtonProps: { danger: true },
-        centered: true,
         onOk: async () => {
           try {
             removeLayoutItems(new Set([id]));

@@ -1,5 +1,6 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import { triggerBlobDownload } from '@/utils/downloadBlob';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import { useState, useEffect, useRef } from 'react';
@@ -263,25 +264,21 @@ const DatasetReleaseList: React.FC<DatasetReleaseListProps> = ({ datasetType }) 
       render: (_: any, record: DatasetRelease) => (
         <Space size="small">
           {(record.status === 'archived')
-            ? <PermissionWrapper requiredPermissions={['Edit']}>
-              <Button
-                type='link'
-                size='small'
-                onClick={() => handleUnarchive(record)}
-              >
-                {t(`common.publish`)}
-              </Button>
-            </PermissionWrapper>
-            : <PermissionWrapper requiredPermissions={['View']}>
-              <Button
-                type="link"
-                size="small"
-                disabled={['pending', 'processing', 'failed'].includes(record.status)}
-                onClick={() => downloadReleaseZip(record)}
-              >
-                {t(`common.download`)}
-              </Button>
-            </PermissionWrapper>
+            ? <PermissionButton permission="Edit"
+              type='link'
+              size='small'
+              onClick={() => handleUnarchive(record)}
+            >
+              {t(`common.publish`)}
+            </PermissionButton>
+            : <PermissionButton permission="View"
+              type="link"
+              size="small"
+              disabled={['pending', 'processing', 'failed'].includes(record.status)}
+              onClick={() => downloadReleaseZip(record)}
+            >
+              {t(`common.download`)}
+            </PermissionButton>
           }
           {record.status === 'published' && (
             <PermissionWrapper requiredPermissions={['Edit']}>
@@ -329,16 +326,12 @@ const DatasetReleaseList: React.FC<DatasetReleaseListProps> = ({ datasetType }) 
         title={t(`datasets.datasetsRelease`)}
         footer={
           <div className='flex justify-end'>
-            <PermissionWrapper requiredPermissions={['View']}>
-              <Button type="default" disabled={loading} className='mr-2' onClick={() => fetchReleases()}>
-                {t(`mlops-common.refreshList`)}
-              </Button>
-            </PermissionWrapper>
-            <PermissionWrapper requiredPermissions={['Add']}>
-              <Button type="primary" onClick={handleRelease}>
-                {t(`common.publish`)}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="View" type="default" disabled={loading} className='mr-2' onClick={() => fetchReleases()}>
+              {t(`mlops-common.refreshList`)}
+            </PermissionButton>
+            <PermissionButton permission="Add" type="primary" onClick={handleRelease}>
+              {t(`common.publish`)}
+            </PermissionButton>
           </div>
         }
         placement="right"

@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmDelete } from '@/utils/confirmCentered';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import dayjs from 'dayjs';
@@ -50,7 +51,7 @@ import type { ColumnItem } from '@/app/cmdb/types/assetManage';
 import type { ColumnType } from 'antd/es/table';
 import type { FilterValue } from 'antd/es/table/interface';
 import { ArrowLeftOutlined } from '@ant-design/icons';
-import { Alert, Button, Drawer, Input, Modal, Segmented, Spin, Switch, Tag, Tooltip, message } from 'antd';
+import { Alert, Button, Drawer, Input, Segmented, Spin, Switch, Tag, Tooltip, message } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import { useLocale } from '@/context/locale';
 import {
@@ -594,13 +595,7 @@ const ProfessionalCollection: React.FC = () => {
   };
 
   const handleDelete = (record: CollectTask) => {
-    Modal.confirm({
-      title: t('common.delConfirm'),
-      content: t('common.delConfirmCxt'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
-      okButtonProps: { danger: true },
-      centered: true,
+    confirmDelete(t, {
       onOk: async () => {
         try {
           await collectApi.deleteCollect(record.id.toString());

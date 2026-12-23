@@ -1,7 +1,8 @@
 'use client';
+import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useEffect, useRef, useState } from 'react';
 import useApiClient from '@/utils/request';
-import { Button, message, Tag, Tooltip } from 'antd';
+import { message, Tag, Tooltip } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import cloudRegionStyle from './index.module.scss';
 import { useScreenAwareRouter } from '@/console-layout';
@@ -12,7 +13,6 @@ import GridEntityCard from '@/components/grid-entity-card';
 import CardGridSkeleton from '@/components/card-grid-skeleton';
 import SourceOriginBadge from '@/components/source-origin-badge';
 import Icon from '@/components/icon';
-import PermissionWrapper from '@/components/permission';
 import type {
   CloudRegionItem,
   CloudRegionCardProps,
@@ -169,17 +169,15 @@ const CloudRegion = () => {
           />
         )}
         operateSection={
-          <PermissionWrapper requiredPermissions={['Add']}>
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              onClick={() =>
-                openModal({ title: 'addform', type: 'add', form: {} })
-              }
-            >
-              {t('common.new')}
-            </Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Add"
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={() =>
+              openModal({ title: 'addform', type: 'add', form: {} })
+            }
+          >
+            {t('common.new')}
+          </PermissionButton>
         }
       />
       <CloudRegionModal ref={modalRef} onSuccess={handleSubmit} />

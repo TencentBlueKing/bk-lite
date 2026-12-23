@@ -1,4 +1,5 @@
 "use client";
+import PermissionButton from '@/components/permission/PermissionButton';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Popconfirm } from 'antd';
@@ -101,22 +102,18 @@ const DataManagement: React.FC = () => {
       key: 'actions',
       render: (_: unknown, record: DataItem) => (
         <div className="flex space-x-2">
-          <PermissionWrapper requiredPermissions={['Edit']}>
-            <Button
-              type="link"
-              onClick={() => openEdit(record)}
-            >
-              {t('common.edit')}
-            </Button>
-          </PermissionWrapper>
-          <PermissionWrapper requiredPermissions={['Add']}>
-            <Button
-              type="link"
-              onClick={() => openCopy(record)}
-            >
-              {t('common.copy')}
-            </Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Edit"
+            type="link"
+            onClick={() => openEdit(record)}
+          >
+            {t('common.edit')}
+          </PermissionButton>
+          <PermissionButton permission="Add"
+            type="link"
+            onClick={() => openCopy(record)}
+          >
+            {t('common.copy')}
+          </PermissionButton>
           <PermissionWrapper requiredPermissions={['Delete']}>
             <Popconfirm
               title={t('common.delConfirm')}
@@ -142,15 +139,13 @@ const DataManagement: React.FC = () => {
           onSearch: handleSearch,
         }}
         actions={(
-          <PermissionWrapper requiredPermissions={['Add']}>
-            <Button
-              type="primary"
-              onClick={openCreate}
-              icon={<PlusOutlined />}
-            >
-              {t('common.new')}
-            </Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Add"
+            type="primary"
+            onClick={openCreate}
+            icon={<PlusOutlined />}
+          >
+            {t('common.new')}
+          </PermissionButton>
         )}
       />
       <SystemManagerFillTable>

@@ -1,4 +1,5 @@
 "use client";
+import PermissionButton from '@/components/permission/PermissionButton';
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useTranslation } from '@/utils/i18n';
 import { useRouter, useParams } from 'next/navigation';
@@ -6,7 +7,6 @@ import useMlopsManageApi from '@/app/mlops/api/manage';
 import { PlusOutlined } from '@ant-design/icons';
 import {
   message,
-  Button,
   Modal,
 } from 'antd';
 import DatasetModal from '@/app/mlops/components/DatasetModal';
@@ -14,7 +14,6 @@ import CardGridSkeleton from '@/components/card-grid-skeleton';
 import EntityList from '@/components/entity-list';
 import GridEntityCard from '@/components/grid-entity-card';
 import Icon from '@/components/icon';
-import PermissionWrapper from '@/components/permission';
 import { DatasetType, ModalRef } from '@/app/mlops/types';
 import { DataSet } from '@/app/mlops/types/manage';
 import { useModuleGroupNameDirectory } from '@/hooks/useOperableGroupTree';
@@ -157,15 +156,13 @@ const DatasetsPage = () => {
             />
           )}
           operateSection={(
-            <PermissionWrapper requiredPermissions={['Add']}>
-              <Button
-                type="primary"
-                icon={<PlusOutlined />}
-                onClick={() => handleOpenModal({ type: 'add', title: 'addform', form: {} })}
-              >
-                {t('common.new')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Add"
+              type="primary"
+              icon={<PlusOutlined />}
+              onClick={() => handleOpenModal({ type: 'add', title: 'addform', form: {} })}
+            >
+              {t('common.new')}
+            </PermissionButton>
           )}
         />
       </div>

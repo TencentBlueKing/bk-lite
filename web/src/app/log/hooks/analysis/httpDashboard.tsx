@@ -1,3 +1,4 @@
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import { useTranslation } from '@/utils/i18n';
 import { LayoutItem } from '@/app/log/types/analysis';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
@@ -104,10 +105,7 @@ export const getHttpDashboardSections = (
     width,
     render
   });
-  const urlPathColumn = {
-    title: t('log.analysis.http.urlPath'),
-    dataIndex: 'url.path',
-    key: 'url.path',
+  const urlPathColumn = tableColumn('url.path', t('log.analysis.http.urlPath'), {
     width: 168,
     render: (value: unknown) => {
       const text = toDisplay(value);
@@ -116,7 +114,7 @@ export const getHttpDashboardSections = (
         <EllipsisWithTooltip text={text} className="max-w-[168px] truncate" />
       );
     }
-  };
+  });
 
   return [
     {

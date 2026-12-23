@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmCentered } from '@/utils/confirmCentered';
 import React, {
   forwardRef,
   useCallback,
@@ -615,13 +616,10 @@ const CarouselEditor = forwardRef<CarouselEditorRef, CarouselEditorProps>(({
       setProblemsOnly(false);
       return;
     }
-    Modal.confirm({
+    confirmCentered(t, {
       title: t('opsAnalysisSidebar.unsavedChanges'),
       content: t('opsAnalysisSidebar.unsavedChangesWarning'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
       okButtonProps: { danger: true },
-      centered: true,
       onOk: restoreSaved,
     });
   };

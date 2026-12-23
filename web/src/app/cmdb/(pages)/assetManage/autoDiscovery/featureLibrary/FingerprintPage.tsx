@@ -1,3 +1,4 @@
+import { confirmDelete } from '@/utils/confirmCentered';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Button, Form, Modal, Select, Switch, message } from 'antd';
@@ -118,13 +119,7 @@ export default function FingerprintPage({
   };
 
   const handleDelete = (record: FingerprintItem) => {
-    Modal.confirm({
-      title: t('common.delConfirm'),
-      content: t('common.delConfirmCxt'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
-      okButtonProps: { danger: true },
-      centered: true,
+    confirmDelete(t, {
       onOk: () => applyChange(() => remove(record.id), 'successfullyDeleted'),
     });
   };

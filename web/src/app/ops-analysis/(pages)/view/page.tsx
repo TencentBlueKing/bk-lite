@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmCentered } from '@/utils/confirmCentered';
 import './register-dashboard-pilot';
 import React, { useCallback, useEffect, useState, useRef } from 'react';
 import Sidebar from '../../components/sidebar';
@@ -148,13 +149,10 @@ const ViewPage: React.FC = () => {
       return Promise.resolve(true);
     }
     return new Promise<boolean>((resolve) => {
-      Modal.confirm({
+      confirmCentered(t, {
         title: t('opsAnalysisSidebar.importUpdateUnsaved'),
         content: t('opsAnalysisSidebar.importUpdateUnsavedWarning'),
-        okText: t('common.confirm'),
-        cancelText: t('common.cancel'),
         okButtonProps: { danger: true },
-        centered: true,
         onOk: () => resolve(true),
         onCancel: () => resolve(false),
       });
@@ -253,13 +251,10 @@ const ViewPage: React.FC = () => {
     const token = guardToken.current + 1;
     guardToken.current = token;
     const translate = tRef.current;
-    guardModal.current = Modal.confirm({
+    guardModal.current = confirmCentered(translate, {
       title: translate('opsAnalysisSidebar.unsavedChanges'),
       content: translate('opsAnalysisSidebar.unsavedChangesWarning'),
-      okText: translate('common.confirm'),
-      cancelText: translate('common.cancel'),
       okButtonProps: { danger: true },
-      centered: true,
       onOk: () => {
         if (!carouselGuardIsCurrent(guardToken.current, token)) return;
         guardModal.current = null;
@@ -316,13 +311,10 @@ const ViewPage: React.FC = () => {
         item: isCanvasType(selectedType) ? selectedItem[selectedType] : null,
       };
 
-      Modal.confirm({
+      confirmCentered(t, {
         title: t('opsAnalysisSidebar.unsavedChanges'),
         content: t('opsAnalysisSidebar.unsavedChangesWarning'),
-        okText: t('common.confirm'),
-        cancelText: t('common.cancel'),
         okButtonProps: { danger: true },
-        centered: true,
         onOk: () => {
           performNavigation(type, itemInfo);
         },

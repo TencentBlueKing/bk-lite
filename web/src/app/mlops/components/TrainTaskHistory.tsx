@@ -1,3 +1,4 @@
+import PermissionButton from '@/components/permission/PermissionButton';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import CustomTable from "@/components/custom-table"
 import ExecutionStatusBadge from "@/components/execution-status-badge"
@@ -73,12 +74,8 @@ const TrainTaskHistory = ({
       ...tableColumn('action', t(`common.actions`)),
       render: (_, record) => (
         <>
-          <PermissionWrapper requiredPermissions={['View']}>
-            <Button type="link" onClick={() => openDetail(record)} className="mr-2">{t(`common.detail`)}</Button>
-          </PermissionWrapper>
-          <PermissionWrapper requiredPermissions={['View']}>
-            <Button type="link" disabled={record.status !== 'FINISHED'} onClick={() => downloadModel(record)} className="mr-2">{t(`common.download`)}</Button>
-          </PermissionWrapper>
+          <PermissionButton permission="View" type="link" onClick={() => openDetail(record)} className="mr-2">{t(`common.detail`)}</PermissionButton>
+          <PermissionButton permission="View" type="link" disabled={record.status !== 'FINISHED'} onClick={() => downloadModel(record)} className="mr-2">{t(`common.download`)}</PermissionButton>
           <PermissionWrapper requiredPermissions={['Delete']}>
             <Popconfirm
               title={t('mlops-common.deleteRunConfirm')}

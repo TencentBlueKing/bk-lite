@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmCentered } from '@/utils/confirmCentered';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Card, Checkbox, Modal, Select, Space, Table, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -127,11 +128,8 @@ const CmdbMonitorTaskPage = () => {
   };
 
   const handleCancel = () => {
-    Modal.confirm({
-      centered: true,
+    confirmCentered(t, {
       title: t('ModuleLink.cancelConfirm'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
       onOk: async () => {
         const data = await cancelCmdbMonitorTask(taskId);
         setTask(data);

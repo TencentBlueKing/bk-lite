@@ -1,5 +1,6 @@
+import { confirmDelete } from '@/utils/confirmCentered';
 import { useState, useRef, useCallback, useEffect } from 'react';
-import { message, Modal } from 'antd';
+import { message } from 'antd';
 import { createLatestRequestGuard } from '@/context/latestRequestGuard';
 import { useTranslation } from '@/utils/i18n';
 import {
@@ -85,13 +86,7 @@ export function useSettingsTable<T>({
   }, []);
 
   const handleDelete = useCallback((row: T & { id: number }) => {
-    Modal.confirm({
-      title: t('common.delConfirm'),
-      content: t('common.delConfirmCxt'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
-      okButtonProps: { danger: true },
-      centered: true,
+    confirmDelete(t, {
       onOk: async () => {
         try {
           await deleteItem(row.id);

@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmCentered } from '@/utils/confirmCentered';
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
 import AlarmStatusText from '@/app/alarm/components/alarm-status-text';
@@ -23,7 +24,7 @@ import { useTranslation } from '@/utils/i18n';
 import { useSearchParams } from 'next/navigation';
 import { useIncidentsApi } from '@/app/alarm/api/incidents';
 import { collectSelectedAlertIds } from '@/app/alarm/utils/incidentAlertRelations';
-import { message, Spin, Modal, Timeline, Empty, Skeleton } from 'antd';
+import { message, Spin, Timeline, Empty, Skeleton } from 'antd';
 import ToolbarSplitShell from '@/components/toolbar-split-shell';
 import { IncidentTableDataItem } from '@/app/alarm/types/incidents';
 import { useStateMap } from '@/app/alarm/constants/alarm';
@@ -373,13 +374,10 @@ const IncidentDetail: React.FC = () => {
   }, []);
 
   const handleUnlink = (keys?: React.Key[]) => {
-    Modal.confirm({
+    confirmCentered(t, {
       title: t('alarmCommon.unlinkAlert'),
       content: `${t('common.confirm')}${t('alarmCommon.unlinkAlert')}`,
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
       okButtonProps: { danger: true },
-      centered: true,
       onOk: async () => {
         const isRow = !!keys;
         if (isRow) setRowUnlinkKey(keys![0]);

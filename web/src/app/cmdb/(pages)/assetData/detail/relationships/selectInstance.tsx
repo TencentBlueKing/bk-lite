@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, {
   useState,
   forwardRef,
@@ -89,10 +90,7 @@ const SelectInstance = forwardRef<RelationInstanceRef, SelectInstanceProps>(
             userList,
             t,
           }),
-          {
-            title: t('common.actions'),
-            dataIndex: 'action',
-            key: 'action',
+          tableColumn('action', t('common.actions'), {
             fixed: 'right',
             width: 120,
             render: (_: unknown, record: any) => {
@@ -118,7 +116,7 @@ const SelectInstance = forwardRef<RelationInstanceRef, SelectInstanceProps>(
                 </PermissionWrapper>
               );
             },
-          },
+          }),
         ];
         columns[0].fixed = true;
         setColumns(columns);

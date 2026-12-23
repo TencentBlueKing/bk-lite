@@ -1,5 +1,7 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
+import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useEffect, useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { useSearchParams } from 'next/navigation';
@@ -187,13 +189,10 @@ export default function MemoriesPage() {
                 size="small"
                 className="[&_.ant-table]:bg-transparent [&_.ant-table-thead>tr>th]:bg-(--color-fill-1) [&_.ant-table-thead>tr>th]:text-(--color-text-3) [&_.ant-table-thead>tr>th]:font-semibold [&_.ant-table-thead>tr>th]:text-[12px] [&_.ant-table-thead>tr>th]:border-b [&_.ant-table-thead>tr>th]:border-(--color-border-1) [&_.ant-table-tbody>tr>td]:text-[12px] [&_.ant-table-tbody>tr>td]:text-(--color-text-2) [&_.ant-table-tbody>tr>td]:border-b [&_.ant-table-tbody>tr>td]:border-(--color-border-1) [&_.ant-table-tbody>tr]:hover:bg-(--color-fill-1)"
                 columns={[
-                  {
-                    title: isTeamScope ? t('memory.organization') : t('memory.user'),
-                    dataIndex: 'owner_username',
-                    key: 'owner_username',
+                  tableColumn('owner_username', isTeamScope ? t('memory.organization') : t('memory.user'), {
                     width: 100,
                     ellipsis: true
-                  },
+                  }),
                   {
                     title: t('memory.memoryId'),
                     dataIndex: 'id',
@@ -266,15 +265,13 @@ export default function MemoriesPage() {
         <div className="h-10 border-b border-(--color-border-1) px-4 flex items-center justify-between bg-(--color-fill-1) shrink-0">
           <span className="text-[13px] font-bold text-(--color-text-1)">{t('memory.preview')}</span>
           {detail && !editing && (
-            <PermissionWrapper requiredPermissions={['Edit']}>
-              <Button
-                type="link"
-                onClick={handleEdit}
-                className="text-[var(--color-primary)] text-[12px] h-7 px-2 p-0"
-              >
-                {t('common.edit')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Edit"
+              type="link"
+              onClick={handleEdit}
+              className="text-[var(--color-primary)] text-[12px] h-7 px-2 p-0"
+            >
+              {t('common.edit')}
+            </PermissionButton>
           )}
           {editing && (
             <div className="flex gap-2">

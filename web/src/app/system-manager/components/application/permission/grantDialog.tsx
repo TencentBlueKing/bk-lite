@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState } from 'react';
 import { Button, Checkbox, Input, Modal, Radio, Select, Spin, Tabs } from 'antd';
 import { ExclamationCircleOutlined } from '@ant-design/icons';
@@ -86,13 +87,10 @@ const GrantDialog: React.FC<GrantDialogProps> = ({
 
   const columns = [
     { title: t('common.name'), dataIndex: 'name', key: 'name' },
-    ...(showIp ? [{
-      title: t('system.permission.ip'),
-      dataIndex: 'ip',
-      key: 'ip',
+    ...(showIp ? [tableColumn('ip', t('system.permission.ip'), {
       width: 160,
       render: (ip: string | undefined) => ip || '—',
-    }] : []),
+    })] : []),
     {
       title: t('system.permission.permissionType'),
       key: 'permission',

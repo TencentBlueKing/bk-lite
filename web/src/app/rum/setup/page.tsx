@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import { useCallback, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ApiOutlined, SearchOutlined } from '@ant-design/icons';
@@ -118,13 +119,10 @@ export default function RumSetupIndexPage() {
   }
 
   const columns: TableColumnsType<RumApplicationView> = [
-    {
-      title: t('rum.applications.application', '应用'),
-      dataIndex: 'application',
-      key: 'application',
+    tableColumn('application', t('rum.applications.application', '应用'), {
       width: 220,
       render: (name: string) => <span>{name}</span>,
-    },
+    }),
     {
       title: t('rum.setup.status', '接入状态'),
       key: 'status',

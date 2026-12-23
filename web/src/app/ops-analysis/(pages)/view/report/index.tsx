@@ -1,7 +1,8 @@
 'use client';
 
+import { confirmCentered } from '@/utils/confirmCentered';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Button, Empty, Modal, message } from 'antd';
+import { Button, Empty, message } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import { closestCenter, DndContext, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
@@ -538,13 +539,10 @@ const Report = forwardRef<ReportRef, ReportProps>(({
   };
 
   const deleteComponent = (sectionId: string) => {
-    Modal.confirm({
+    confirmCentered(t, {
       title: t('opsAnalysis.report.deleteComponentTitle'),
       content: t('opsAnalysis.report.deleteComponentContent'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
       okButtonProps: { danger: true },
-      centered: true,
       onOk: () => {
         const next = syncReportFiltersFromSections(
           removeReportSection(draftViewSets, sectionId),

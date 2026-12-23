@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmCentered } from '@/utils/confirmCentered';
 import { recordColumn } from '@/components/custom-table/tableColumn';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Modal, Space, Switch, Tag, Tooltip, Typography, message } from 'antd';
@@ -137,13 +138,10 @@ export default function TaskTable({
   }, [refreshToken]);
 
   const handleDelete = (task: CustomReportingTask) => {
-    Modal.confirm({
+    confirmCentered(t, {
       title: t('deleteTitle'),
       content: t('deleteContent'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
       okButtonProps: { danger: true },
-      centered: true,
       onOk: async () => {
         await deleteTask(task.id);
         message.success(t('successfullyDeleted'));
@@ -177,12 +175,9 @@ export default function TaskTable({
       message.warning(t('CustomReporting.noCredential'));
       return;
     }
-    Modal.confirm({
+    confirmCentered(t, {
       title: t('CustomReporting.rotateCredential'),
       content: t('CustomReporting.rotateConfirm'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
-      centered: true,
       onOk: async () => {
         const data = await rotateCredential(task.id, credentialId);
         if (data?.token) {

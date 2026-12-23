@@ -1,5 +1,7 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
+import { confirmDelete } from '@/utils/confirmCentered';
 import React, {
   useState,
   useMemo,
@@ -11,7 +13,6 @@ import { required } from '@/utils/formRules';
 import Icon from '@/components/icon';
 import GroupTreeSelect from '@/components/group-tree-select';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
-import PermissionWrapper from '@/components/permission';
 import MoreActionsDropdown from '@/components/more-actions-dropdown';
 import type { MoreActionsDropdownItem } from '@/components/more-actions-dropdown';
 import useBtnPermissions from '@/hooks/usePermissions';
@@ -395,13 +396,7 @@ const Sidebar = forwardRef<SidebarRef, SidebarProps>(
     const handleSearch = (value: string) => setSearchTerm(value);
 
     const handleDelete = (item: DirItem) => {
-      Modal.confirm({
-        title: t('common.delConfirm'),
-        content: t('common.delConfirmCxt'),
-        okText: t('common.confirm'),
-        cancelText: t('common.cancel'),
-        okButtonProps: { danger: true },
-        centered: true,
+      confirmDelete(t, {
         onOk: async () => {
           try {
             await deleteItem(item.type, item.data_id);
@@ -979,16 +974,14 @@ const Sidebar = forwardRef<SidebarRef, SidebarProps>(
               />
             ) : null
           ) : (
-            <PermissionWrapper requiredPermissions={['AddCatalogue']}>
-              <Button
-                type="primary"
-                icon={<PlusOutlined />}
-                className="ml-2"
-                onClick={() =>
-                  showModal('addRoot', t('opsAnalysisSidebar.addDir'))
-                }
-              />
-            </PermissionWrapper>
+            <PermissionButton permission="AddCatalogue"
+              type="primary"
+              icon={<PlusOutlined />}
+              className="ml-2"
+              onClick={() =>
+                showModal('addRoot', t('opsAnalysisSidebar.addDir'))
+              }
+            />
           )}
         </div>
 

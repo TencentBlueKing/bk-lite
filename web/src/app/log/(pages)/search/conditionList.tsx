@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, {
   useState,
   forwardRef,
@@ -42,12 +43,9 @@ const ConditionList = forwardRef<ModalRef, ModalConfig>(
     const [searchText, setSearchText] = useState<string>('');
 
     const columns: ColumnItem[] = [
-      {
-        title: t('common.name'),
-        dataIndex: 'name',
-        key: 'name',
+      tableColumn('name', t('common.name'), {
         width: 350,
-      },
+      }),
       {
         title: t('common.action'),
         key: 'action',

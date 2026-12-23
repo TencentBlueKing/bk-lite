@@ -1,10 +1,10 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useState, useEffect } from 'react';
-import { Form, Input, Select, InputNumber, Button, Space } from 'antd';
+import { Form, Input, Select, InputNumber, Space } from 'antd';
 import { required } from '@/utils/formRules';
 import { useTranslation } from '@/utils/i18n';
-import PermissionWrapper from '@/components/permission';
 import type {
   SnmpCredential,
   CollectToolPrefillResponse,
@@ -305,34 +305,28 @@ const SnmpTool: React.FC<SnmpToolProps> = ({
 
         <div className="shrink-0 pt-3">
           <Space>
-            <PermissionWrapper requiredPermissions={['Execute']}>
-              <Button
-                type="primary"
-                loading={activeAction === 'test_connection' && isRunning}
-                disabled={isRunning && activeAction !== 'test_connection'}
-                onClick={() => handleAction('test_connection')}
-              >
-                {t('CollectTool.testConnection')}
-              </Button>
-            </PermissionWrapper>
-            <PermissionWrapper requiredPermissions={['Execute']}>
-              <Button
-                loading={activeAction === 'get_oid' && isRunning}
-                disabled={isRunning && activeAction !== 'get_oid'}
-                onClick={handleOpenOidModal}
-              >
-                {t('CollectTool.getOidData')}
-              </Button>
-            </PermissionWrapper>
-            <PermissionWrapper requiredPermissions={['Execute']}>
-              <Button
-                loading={activeAction === 'raw_collect' && isRunning}
-                disabled={isRunning && activeAction !== 'raw_collect'}
-                onClick={() => handleAction('raw_collect')}
-              >
-                {t('CollectTool.getRawData')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Execute"
+              type="primary"
+              loading={activeAction === 'test_connection' && isRunning}
+              disabled={isRunning && activeAction !== 'test_connection'}
+              onClick={() => handleAction('test_connection')}
+            >
+              {t('CollectTool.testConnection')}
+            </PermissionButton>
+            <PermissionButton permission="Execute"
+              loading={activeAction === 'get_oid' && isRunning}
+              disabled={isRunning && activeAction !== 'get_oid'}
+              onClick={handleOpenOidModal}
+            >
+              {t('CollectTool.getOidData')}
+            </PermissionButton>
+            <PermissionButton permission="Execute"
+              loading={activeAction === 'raw_collect' && isRunning}
+              disabled={isRunning && activeAction !== 'raw_collect'}
+              onClick={() => handleAction('raw_collect')}
+            >
+              {t('CollectTool.getRawData')}
+            </PermissionButton>
           </Space>
         </div>
       </div>

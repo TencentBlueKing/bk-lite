@@ -1,15 +1,15 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import { recordColumn } from '@/components/custom-table/tableColumn';
 import React, { useCallback, useMemo, useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
-import { Alert, Button, Drawer, Modal, Tag, Tooltip, message } from 'antd';
+import { Alert, Drawer, Modal, Tag, Tooltip, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from '@/utils/i18n';
 import { isSilentRequestError } from '@/utils/request';
 import { useGroupApi } from '@/app/system-manager/api/group';
 import { getArchivedActionPresentation } from '@/app/system-manager/utils/archivedGroupActions';
-import PermissionWrapper from '@/components/permission';
 import CustomTable from '@/components/custom-table';
 import styles from './ArchivedGroupDrawer.module.scss';
 import type {
@@ -253,29 +253,25 @@ const ArchivedGroupDrawer: React.FC<ArchivedGroupDrawerProps> = ({
         return (
           <>
             {presentation.can_restore ? (
-              <PermissionWrapper requiredPermissions={['Delete Group']}>
-                <Button
-                  type="link"
-                  className="mr-[8px] p-0"
-                  loading={actionLoadingId === root.id}
-                  onClick={() => handleRestore(root)}
-                >
-                  {t('system.group.restore')}
-                </Button>
-              </PermissionWrapper>
+              <PermissionButton permission="Delete Group"
+                type="link"
+                className="mr-[8px] p-0"
+                loading={actionLoadingId === root.id}
+                onClick={() => handleRestore(root)}
+              >
+                {t('system.group.restore')}
+              </PermissionButton>
             ) : null}
             {presentation.can_permanently_delete ? (
-              <PermissionWrapper requiredPermissions={['Delete Group']}>
-                <Button
-                  type="link"
-                  className="p-0"
-                  danger
-                  loading={actionLoadingId === root.id}
-                  onClick={() => handlePermanentlyDelete(root)}
-                >
-                  {t('system.group.permanentlyDelete')}
-                </Button>
-              </PermissionWrapper>
+              <PermissionButton permission="Delete Group"
+                type="link"
+                className="p-0"
+                danger
+                loading={actionLoadingId === root.id}
+                onClick={() => handlePermanentlyDelete(root)}
+              >
+                {t('system.group.permanentlyDelete')}
+              </PermissionButton>
             ) : null}
           </>
         );

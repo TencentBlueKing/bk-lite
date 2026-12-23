@@ -1,8 +1,9 @@
 'use client';
 
+import { confirmCentered } from '@/utils/confirmCentered';
 import './register-collect-pilot';
 import React, { useEffect, useState } from 'react';
-import { Button, Modal, Spin, message } from 'antd';
+import { Button, Spin, message } from 'antd';
 import { useSearchParams } from 'next/navigation';
 import CodeEditor from '@/components/code-editor';
 import CompactEmptyState from '@/components/compact-empty-state';
@@ -49,12 +50,9 @@ const CollectPage = () => {
   }, [pluginId, templateType]);
 
   const handleSave = () => {
-    Modal.confirm({
+    confirmCentered(t, {
       title: t('monitor.integrations.collectSaveTitle'),
       content: t('monitor.integrations.collectSaveConfirm'),
-      centered: true,
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
       onOk: async () => {
         setSaving(true);
         try {

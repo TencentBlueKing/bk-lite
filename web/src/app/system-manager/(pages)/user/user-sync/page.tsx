@@ -1,5 +1,6 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import {
@@ -11,7 +12,6 @@ import {
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 
 import { useTranslation } from '@/utils/i18n';
-import PermissionWrapper from '@/components/permission';
 import TopSection from '@/components/top-section';
 import SystemManagerWorkbenchShell, {
   SystemManagerWorkbenchPanel,
@@ -509,11 +509,9 @@ const UserSyncPage: React.FC = () => {
       >
         {t('common.refresh')}
       </Button>
-      <PermissionWrapper requiredPermissions={['Add']}>
-        <Button type="primary" icon={<PlusOutlined />} onClick={openAdd}>
-          {t('common.new')}
-        </Button>
-      </PermissionWrapper>
+      <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={openAdd}>
+        {t('common.new')}
+      </PermissionButton>
     </>
   ), [handleRefresh, openAdd, openRecords, refreshing, sources.length, t]);
 

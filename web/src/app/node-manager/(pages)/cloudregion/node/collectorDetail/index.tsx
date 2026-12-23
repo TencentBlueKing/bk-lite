@@ -1,5 +1,6 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, {
   useState,
@@ -50,7 +51,6 @@ import useCloudId from '@/app/node-manager/hooks/useCloudRegionId';
 import CustomTable from '@/components/custom-table';
 import ConfigModal from './configModal';
 import ProbeLogPanel from '@/app/node-manager/components/probe-error-log/ProbeLogPanel';
-import PermissionWrapper from '@/components/permission';
 import { useUserInfoContext } from '@/context/userInfo';
 import { useClientData } from '@/context/client';
 import {
@@ -423,11 +423,9 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
         fixed: 'right' as const,
         render: (_: any, record: any) => (
           <>
-            <PermissionWrapper requiredPermissions={['EditSubConfiguration']}>
-              <Button type="link" onClick={() => handleSubConfigEdit(record)}>
-                {t('common.edit')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="EditSubConfiguration" type="link" onClick={() => handleSubConfigEdit(record)}>
+              {t('common.edit')}
+            </PermissionButton>
             {isAdmin && (
               <Popconfirm
                 title={t(`common.prompt`)}
@@ -732,23 +730,21 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
                         {formatPushState('cmdb')}
                       </span>
                     </Space>
-                    <PermissionWrapper requiredPermissions={['Edit']}>
-                      <Button
-                        type="link"
-                        size="small"
-                        loading={modulePushLoading === 'cmdb'}
-                        disabled={!!modulePushLoading}
-                        onClick={() => void handleModulePush('cmdb')}
-                      >
-                        {hasSuccessfulModuleLink(
-                          form.cmdb_id,
-                          pushStatus,
-                          'cmdb'
-                        )
-                          ? t('node-manager.cloudregion.node.resyncModule')
-                          : t('node-manager.cloudregion.node.pushModule')}
-                      </Button>
-                    </PermissionWrapper>
+                    <PermissionButton permission="Edit"
+                      type="link"
+                      size="small"
+                      loading={modulePushLoading === 'cmdb'}
+                      disabled={!!modulePushLoading}
+                      onClick={() => void handleModulePush('cmdb')}
+                    >
+                      {hasSuccessfulModuleLink(
+                        form.cmdb_id,
+                        pushStatus,
+                        'cmdb'
+                      )
+                        ? t('node-manager.cloudregion.node.resyncModule')
+                        : t('node-manager.cloudregion.node.pushModule')}
+                    </PermissionButton>
                   </div>
                 )}
                 {soldPushTargets.includes('monitor') && (
@@ -763,23 +759,21 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
                         {formatPushState('monitor')}
                       </span>
                     </Space>
-                    <PermissionWrapper requiredPermissions={['Edit']}>
-                      <Button
-                        type="link"
-                        size="small"
-                        loading={modulePushLoading === 'monitor'}
-                        disabled={!!modulePushLoading}
-                        onClick={() => void handleModulePush('monitor')}
-                      >
-                        {hasSuccessfulModuleLink(
-                          form.monitor_id,
-                          pushStatus,
-                          'monitor'
-                        )
-                          ? t('node-manager.cloudregion.node.resyncModule')
-                          : t('node-manager.cloudregion.node.pushModule')}
-                      </Button>
-                    </PermissionWrapper>
+                    <PermissionButton permission="Edit"
+                      type="link"
+                      size="small"
+                      loading={modulePushLoading === 'monitor'}
+                      disabled={!!modulePushLoading}
+                      onClick={() => void handleModulePush('monitor')}
+                    >
+                      {hasSuccessfulModuleLink(
+                        form.monitor_id,
+                        pushStatus,
+                        'monitor'
+                      )
+                        ? t('node-manager.cloudregion.node.resyncModule')
+                        : t('node-manager.cloudregion.node.pushModule')}
+                    </PermissionButton>
                   </div>
                 )}
               </div>
@@ -925,20 +919,16 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
                         'node-manager.cloudregion.Configuration.mainConfiguration'
                       )}
                     </span>
-                    <PermissionWrapper
-                      requiredPermissions={['EditMainConfiguration']}
+                    <PermissionButton permission="EditMainConfiguration"
+                      type="primary"
+                      size="small"
+                      icon={<EditOutlined />}
+                      loading={mainConfigLoading}
+                      disabled={!mainConfig?.key}
+                      onClick={handleMainConfigEdit}
                     >
-                      <Button
-                        type="primary"
-                        size="small"
-                        icon={<EditOutlined />}
-                        loading={mainConfigLoading}
-                        disabled={!mainConfig?.key}
-                        onClick={handleMainConfigEdit}
-                      >
-                        {t('common.edit')}
-                      </Button>
-                    </PermissionWrapper>
+                      {t('common.edit')}
+                    </PermissionButton>
                   </div>
                   <Tabs
                     size="small"

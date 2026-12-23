@@ -1,5 +1,6 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import { recordColumn, tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
@@ -7,7 +8,6 @@ import { Button, Drawer, Modal, Pagination, Space, Tag, Tabs, Tooltip, message }
 import type { TableProps } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
 import CustomTable from '@/components/custom-table';
-import PermissionWrapper from '@/components/permission';
 import SearchCombination from '@/components/search-combination';
 import type { FieldConfig, SearchFilters } from '@/components/search-combination/types';
 import { useTranslation } from '@/utils/i18n';
@@ -786,25 +786,19 @@ const InstallPage = () => {
               {t('node-manager.cloudregion.installPage.detail')}
             </Button>
             {canEdit ? (
-              <PermissionWrapper requiredPermissions={['Edit']}>
-                <Button type="link" onClick={() => copyBatch(row)}>
-                  {t('node-manager.cloudregion.installPage.copy')}
-                </Button>
-              </PermissionWrapper>
+              <PermissionButton permission="Edit" type="link" onClick={() => copyBatch(row)}>
+                {t('node-manager.cloudregion.installPage.copy')}
+              </PermissionButton>
             ) : null}
             {canEdit && ADJUSTABLE_STATUSES.has(row.status) ? (
-              <PermissionWrapper requiredPermissions={['Edit']}>
-                <Button type="link" onClick={() => revokeBatch(row)}>
-                  {t('node-manager.cloudregion.installPage.revoke')}
-                </Button>
-              </PermissionWrapper>
+              <PermissionButton permission="Edit" type="link" onClick={() => revokeBatch(row)}>
+                {t('node-manager.cloudregion.installPage.revoke')}
+              </PermissionButton>
             ) : null}
             {canEdit && ADJUSTABLE_STATUSES.has(row.status) ? (
-              <PermissionWrapper requiredPermissions={['Edit']}>
-                <Button type="link" onClick={() => openAdjust(row)}>
-                  {t('node-manager.cloudregion.installPage.adjust')}
-                </Button>
-              </PermissionWrapper>
+              <PermissionButton permission="Edit" type="link" onClick={() => openAdjust(row)}>
+                {t('node-manager.cloudregion.installPage.adjust')}
+              </PermissionButton>
             ) : null}
           </Space>
       )
@@ -820,28 +814,26 @@ const InstallPage = () => {
     }
     const taskId = detail.id;
     return (
-      <PermissionWrapper requiredPermissions={['Edit']}>
-        <Button
-          type="link"
-          onClick={() =>
-            retryRef.current?.showModal({
-              type: 'retry',
-              task_id: taskId,
-              task_node_id: row.task_node_id,
-              ip: row.ip,
-              node_name: row.node_name,
-              os: row.os,
-              username: row.username,
-              port: row.port,
-              winrm_scheme: row.winrm_scheme,
-              winrm_transport: row.winrm_transport,
-              winrm_cert_validation: row.winrm_cert_validation
-            })
-          }
-        >
-          {t('node-manager.cloudregion.installPage.retry')}
-        </Button>
-      </PermissionWrapper>
+      <PermissionButton permission="Edit"
+        type="link"
+        onClick={() =>
+          retryRef.current?.showModal({
+            type: 'retry',
+            task_id: taskId,
+            task_node_id: row.task_node_id,
+            ip: row.ip,
+            node_name: row.node_name,
+            os: row.os,
+            username: row.username,
+            port: row.port,
+            winrm_scheme: row.winrm_scheme,
+            winrm_transport: row.winrm_transport,
+            winrm_cert_validation: row.winrm_cert_validation
+          })
+        }
+      >
+        {t('node-manager.cloudregion.installPage.retry')}
+      </PermissionButton>
     );
   };
 
@@ -936,11 +928,9 @@ const InstallPage = () => {
           }}
           tabBarExtraContent={
             canInstall ? (
-              <PermissionWrapper requiredPermissions={['InstallController']}>
-                <Button type="primary" onClick={() => setInstalling(true)}>
-                  {t('node-manager.cloudregion.node.installController')}
-                </Button>
-              </PermissionWrapper>
+              <PermissionButton permission="InstallController" type="primary" onClick={() => setInstalling(true)}>
+                {t('node-manager.cloudregion.node.installController')}
+              </PermissionButton>
             ) : null
           }
           items={[

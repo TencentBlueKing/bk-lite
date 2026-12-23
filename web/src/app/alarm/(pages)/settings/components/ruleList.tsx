@@ -1,10 +1,11 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
+import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useMemo } from 'react';
-import { Button, Switch, type TableColumnsType } from 'antd';
+import { Switch, type TableColumnsType } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import CustomTable from '@/components/custom-table';
-import PermissionWrapper from '@/components/permission';
 import TopSection from '@/components/top-section';
 import SearchActionBar from '@/components/search-action-bar';
 import { useTranslation } from '@/utils/i18n';
@@ -47,10 +48,7 @@ export default function RuleList<T extends { id: number }>({
 
   const tableColumns = useMemo<TableColumnsType<T>>(() => [
     ...columns,
-    {
-      title: t('settings.assignStartStop'),
-      dataIndex: 'is_active',
-      key: 'is_active',
+    tableColumn('is_active', t('settings.assignStartStop'), {
       width: 110,
       render: (val: boolean, row: T) => (
         <Switch
@@ -59,32 +57,28 @@ export default function RuleList<T extends { id: number }>({
           onChange={(checked) => handleStatusToggle(row, checked)}
         />
       ),
-    },
+    }),
     {
       title: t('settings.assignActions'),
       key: 'operation',
       width: 130,
       render: (_: unknown, row: T) => (
         <div className="flex gap-4">
-          <PermissionWrapper requiredPermissions={['Edit']}>
-            <Button
-              type="link"
-              size="small"
-              onClick={() => handleEdit('edit', row)}
-            >
-              {t('common.edit')}
-            </Button>
-          </PermissionWrapper>
-          <PermissionWrapper requiredPermissions={['Delete']}>
-            <Button
-              type="link"
-              size="small"
-              danger
-              onClick={() => handleDelete(row)}
-            >
-              {t('common.delete')}
-            </Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Edit"
+            type="link"
+            size="small"
+            onClick={() => handleEdit('edit', row)}
+          >
+            {t('common.edit')}
+          </PermissionButton>
+          <PermissionButton permission="Delete"
+            type="link"
+            size="small"
+            danger
+            onClick={() => handleDelete(row)}
+          >
+            {t('common.delete')}
+          </PermissionButton>
         </div>
       ),
     },
@@ -109,11 +103,9 @@ export default function RuleList<T extends { id: number }>({
             onClear: handleFilterClear,
           }}
           actions={(
-            <PermissionWrapper requiredPermissions={['Add']}>
-              <Button type="primary" icon={<PlusOutlined />} onClick={() => handleEdit('add')}>
-                {t('common.new')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={() => handleEdit('add')}>
+              {t('common.new')}
+            </PermissionButton>
           )}
         />
         <div className="min-h-0 flex-1 overflow-hidden">
