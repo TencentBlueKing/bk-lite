@@ -392,32 +392,43 @@ const buildTableConfig = ({
   };
 };
 
-const applySingleValueConfig = (
+const applyScalarConfig = (
   result: WidgetConfig,
   values: WidgetConfigFormValues,
   selectedFields: string[],
   thresholdColors: ThresholdColorConfig[],
+  chartType: 'single' | 'gauge',
   includeSingleStyle: boolean,
 ) => {
   result.selectedFields = selectedFields;
   result.thresholdColors = thresholdColors;
-  result.compare = !!values.compare;
-  result.compareMode = values.compareMode || 'percent';
-  const descriptionField = values.descriptionField?.trim();
-  if (descriptionField) {
-    result.descriptionField = descriptionField;
+  if (chartType === 'single') {
+    result.compare = !!values.compare;
+    result.compareMode = values.compareMode || 'percent';
+    const descriptionField = values.descriptionField?.trim();
+    if (descriptionField) {
+      result.descriptionField = descriptionField;
+    }
   }
   applyValueFormatFields(result, values);
   result.valueMappings = values.valueMappings || undefined;
+  if (chartType === 'gauge') {
+    if (values.gaugeMin !== undefined) result.gaugeMin = values.gaugeMin;
+    if (values.gaugeMax !== undefined) result.gaugeMax = values.gaugeMax;
+    if (values.gaugeShape !== undefined) result.gaugeShape = values.gaugeShape;
+    result.compare = !!values.compare;
+    result.compareMode = values.compareMode || 'percent';
+  }
   const scalarCalc = scalarCalcFromForm({
     method: values.scalarCalcMethod,
     field: selectedFields[0],
     timeField: values.scalarCalcTimeField,
   });
   if (scalarCalc) result.scalarCalc = scalarCalc;
-  if (!includeSingleStyle) return;
-  // 显式写入，包含 undefined，仪表盘合并时才能清掉已关闭的样式。
-  result.singleStyle = persistSingleValueStyle(values.singleStyle);
+  if (chartType === 'single' && includeSingleStyle) {
+    // 显式写入，包含 undefined，仪表盘合并时才能清掉已关闭的样式。
+    result.singleStyle = persistSingleValueStyle(values.singleStyle);
+  }
 };
 
 const trimOptionalField = (value?: string) => {
@@ -741,29 +752,6 @@ const applyCardListConfig = (
   return undefined;
 };
 
-const applyGaugeConfig = (
-  result: WidgetConfig,
-  values: WidgetConfigFormValues,
-  selectedFields: string[],
-  thresholdColors: ThresholdColorConfig[],
-) => {
-  result.selectedFields = selectedFields;
-  result.thresholdColors = thresholdColors;
-  applyValueFormatFields(result, values);
-  result.valueMappings = values.valueMappings || undefined;
-  if (values.gaugeMin !== undefined) result.gaugeMin = values.gaugeMin;
-  if (values.gaugeMax !== undefined) result.gaugeMax = values.gaugeMax;
-  if (values.gaugeShape !== undefined) result.gaugeShape = values.gaugeShape;
-  result.compare = !!values.compare;
-  result.compareMode = values.compareMode || 'percent';
-  const scalarCalc = scalarCalcFromForm({
-    method: values.scalarCalcMethod,
-    field: selectedFields[0],
-    timeField: values.scalarCalcTimeField,
-  });
-  if (scalarCalc) result.scalarCalc = scalarCalc;
-};
-
 export const buildWidgetSubmitConfig = ({
   values,
   chartType,
@@ -822,18 +810,15 @@ export const buildWidgetSubmitConfig = ({
 
   applyInteractionLink(result, values, chartType);
 
-  if (chartType === 'single') {
-    applySingleValueConfig(
+  if (chartType === 'single' || chartType === 'gauge') {
+    applyScalarConfig(
       result,
       values,
       selectedFields,
       thresholdColors,
+      chartType,
       includeSingleStyle,
     );
-  }
-
-  if (chartType === 'gauge') {
-    applyGaugeConfig(result, values, selectedFields, thresholdColors);
   }
 
   if (VALUE_FORMAT_CHART_TYPES.has(chartType)) {
