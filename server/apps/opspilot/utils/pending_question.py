@@ -358,6 +358,8 @@ def save_pending_question(
     }
     if kind == KIND_USER_CHOICE and payload.get("user_requests"):
         stored["user_requests"] = list(payload["user_requests"])
+    if kind in {KIND_USER_CHOICE, KIND_LIMIT_CONTINUE} and payload.get("planned_completed_steps"):
+        stored["planned_completed_steps"] = list(payload["planned_completed_steps"])
     if kind == KIND_USER_CHOICE and payload.get("job_confirmation"):
         stored["job_confirmation"] = payload["job_confirmation"]
     elif kind == KIND_USER_CHOICE and payload.get("tool_input_call_id"):

@@ -10,10 +10,16 @@ from .errors import CMDBOpenAPIError
 class CMDBOpenAPIContext:
     user: object
     team_id: int
+    org_ids: tuple = ()
+    include_children: bool = False
+
+    def __post_init__(self):
+        if not self.org_ids:
+            object.__setattr__(self, "org_ids", (self.team_id,))
 
     @property
     def user_groups(self):
-        return [{"id": self.team_id}]
+        return [{"id": org_id} for org_id in self.org_ids]
 
     @classmethod
     def from_gateway(cls, *, user_info, team_ids):
@@ -21,18 +27,22 @@ class CMDBOpenAPIContext:
         from apps.core.backends import APISecretAuthBackend
         from apps.system_mgmt.utils.group_utils import GroupUtils
 
-        authorized = set()
+        ordered = []
         for item in team_ids or []:
             try:
-                authorized.add(int(item))
+                value = int(item)
             except (TypeError, ValueError):
                 continue
-        if not authorized:
+            if value not in ordered:
+                ordered.append(value)
+        if not ordered:
             raise CMDBOpenAPIError("cmdb.auth.invalid_team", "用户未关联活动团队", 400)
-        active_ids = set(GroupUtils.active_queryset(id__in=list(authorized)).values_list("id", flat=True))
-        if len(active_ids) != 1:
+        active_ids = set(GroupUtils.active_queryset(id__in=ordered).values_list("id", flat=True))
+        active_ordered = [item for item in ordered if item in active_ids]
+        if not active_ordered:
             raise CMDBOpenAPIError("cmdb.auth.invalid_team", "用户未关联活动团队", 400)
-        team_id = next(iter(active_ids))
+        team_id = active_ordered[0]
+        include_children = bool((user_info or {}).get("include_children"))
 
         username = (user_info or {}).get("user") or ""
         domain = (user_info or {}).get("domain") or ""
@@ -41,13 +51,17 @@ class CMDBOpenAPIContext:
         except User.DoesNotExist as exc:
             raise CMDBOpenAPIError("cmdb.auth.authentication_required", "需要认证", 401) from exc
 
-        # 与 APISecretAuthBackend.authenticate 对齐：令牌路径按绑定组织收窄
-        # 权限快照，供 require_feature / permission_map 复用同一套菜单与规则。
+        # 权限快照仍按 acting 组织计算。数据范围使用网关已经展开的组织列表。
         user._api_secret_team_scope = True
         user._api_secret_team = team_id
         APISecretAuthBackend()._populate_user_permissions(user, team_id)
-        user.group_list = [{"id": team_id}]
-        return cls(user=user, team_id=team_id)
+        user.group_list = [{"id": org_id} for org_id in active_ordered]
+        return cls(
+            user=user,
+            team_id=team_id,
+            org_ids=tuple(active_ordered),
+            include_children=include_children,
+        )
 
     @classmethod
     def from_request(cls, request):
@@ -74,17 +88,17 @@ class CMDBOpenAPIContext:
 
     def permission_map(self, model_id: str, permission_type: str):
         if getattr(self.user, "is_superuser", False):
-            return {self.team_id: {"permission_instances_map": {}, "inst_names": []}}
+            return {org_id: {"permission_instances_map": {}, "inst_names": []} for org_id in self.org_ids}
         key = f"{permission_type}.{model_id}" if model_id else permission_type
         rules = get_permission_rules(
             user=self.user,
             current_team=self.team_id,
             app_name="cmdb",
             permission_key=key,
-            include_children=False,
+            include_children=self.include_children,
         )
         return CmdbRulesFormatUtil.build_permission_rule_map(
-            user_teams=[self.team_id],
+            user_teams=list(self.org_ids),
             permission_rules=rules if isinstance(rules, dict) else {},
             fallback_team_id=self.team_id,
         )

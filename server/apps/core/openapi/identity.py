@@ -51,6 +51,7 @@ class CallerIdentity:
     token_scope: dict = None
     token_id: int = None
     token_name: str = None
+    include_children: bool = False
 
 
 def _audit_identity(
@@ -154,6 +155,30 @@ def _authenticate_jwt(token: str) -> CallerIdentity:
     )
 
 
+def _acting_include_children(request) -> bool:
+    raw = request.META.get("HTTP_X_BKLITE_ACTING_INCLUDE_CHILDREN") or ""
+    return raw.strip() == "1"
+
+
+def _system_team_ids(group_ids, team_id: int, include_children: bool) -> list:
+    if not include_children:
+        return [team_id]
+    from apps.system_mgmt.utils.group_utils import GroupUtils
+
+    expanded = GroupUtils.get_user_authorized_child_groups(list(group_ids), team_id, include_children=True)
+    ordered = []
+    for item in expanded or []:
+        try:
+            value = int(item)
+        except (TypeError, ValueError):
+            continue
+        if value not in ordered:
+            ordered.append(value)
+    if team_id in ordered:
+        ordered.remove(team_id)
+    return [team_id, *ordered]
+
+
 def _parse_acting_headers(request):
     user_header = (request.META.get("HTTP_X_BKLITE_ACTING_USER") or "").strip()
     team_header = (request.META.get("HTTP_X_BKLITE_ACTING_TEAM") or "").strip()
@@ -212,9 +237,12 @@ def _authenticate_system_token(request, token: str) -> CallerIdentity:
     if not live:
         raise AuthenticationFailed("invalid system token", identity=audit)
 
-    if team_id not in _normalize_group_ids(sys_user.group_list):
+    direct_groups = _normalize_group_ids(sys_user.group_list)
+    if team_id not in direct_groups:
         raise AuthenticationFailed("team out of scope", code=ErrorCode.TEAM_OUT_OF_SCOPE, identity=audit)
 
+    include_children = _acting_include_children(request)
+    team_ids = _system_team_ids(direct_groups, team_id, include_children)
     user._api_secret_team_scope = True
     user._api_secret_team = team_id
     APISecretAuthBackend()._populate_user_permissions(user, team_id)
@@ -223,7 +251,7 @@ def _authenticate_system_token(request, token: str) -> CallerIdentity:
         user=user.username,
         domain=user.domain,
         credential_type=CREDENTIAL_SYSTEM_TOKEN,
-        team_ids=[team_id],
+        team_ids=team_ids,
         is_superuser=bool(getattr(user, "is_superuser", False)),
         is_auditor=bool(getattr(user, "is_auditor", False)) and not bool(getattr(user, "is_superuser", False)),
         permission=raw_permission,
@@ -233,4 +261,5 @@ def _authenticate_system_token(request, token: str) -> CallerIdentity:
         token_scope=token_row.scope,
         token_id=token_row.pk,
         token_name=token_row.name or None,
+        include_children=include_children,
     )

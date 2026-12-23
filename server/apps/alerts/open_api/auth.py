@@ -7,6 +7,12 @@ from .errors import AlertsOpenAPIError
 class AlertsOpenAPIContext:
     user: object
     team_id: int
+    org_ids: tuple = ()
+    include_children: bool = False
+
+    def __post_init__(self):
+        if not self.org_ids:
+            object.__setattr__(self, "org_ids", (self.team_id,))
 
     @property
     def username(self) -> str:
@@ -32,18 +38,22 @@ class AlertsOpenAPIContext:
         from apps.core.backends import APISecretAuthBackend
         from apps.system_mgmt.utils.group_utils import GroupUtils
 
-        authorized = set()
+        ordered = []
         for item in team_ids or []:
             try:
-                authorized.add(int(item))
+                value = int(item)
             except (TypeError, ValueError):
                 continue
-        if not authorized:
+            if value not in ordered:
+                ordered.append(value)
+        if not ordered:
             raise AlertsOpenAPIError("alerts.auth.invalid_team", "用户未关联活动团队", 400)
-        active_ids = set(GroupUtils.active_queryset(id__in=list(authorized)).values_list("id", flat=True))
-        if len(active_ids) != 1:
+        active_ids = set(GroupUtils.active_queryset(id__in=ordered).values_list("id", flat=True))
+        active_ordered = [item for item in ordered if item in active_ids]
+        if not active_ordered:
             raise AlertsOpenAPIError("alerts.auth.invalid_team", "用户未关联活动团队", 400)
-        team_id = next(iter(active_ids))
+        team_id = active_ordered[0]
+        include_children = bool((user_info or {}).get("include_children"))
 
         username = (user_info or {}).get("user") or ""
         domain = (user_info or {}).get("domain") or ""
@@ -55,8 +65,13 @@ class AlertsOpenAPIContext:
         user._api_secret_team_scope = True
         user._api_secret_team = team_id
         APISecretAuthBackend()._populate_user_permissions(user, team_id)
-        user.group_list = [{"id": team_id}]
-        return cls(user=user, team_id=team_id)
+        user.group_list = [{"id": org_id} for org_id in active_ordered]
+        return cls(
+            user=user,
+            team_id=team_id,
+            org_ids=tuple(active_ordered),
+            include_children=include_children,
+        )
 
     def require_feature(self, permission: str):
         if getattr(self.user, "is_superuser", False):

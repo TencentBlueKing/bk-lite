@@ -333,6 +333,13 @@ tools:
         description: Query a job by id in the current organization, or the latest job recorded in this conversation when no id is given. Do not submit again.
       job_mgmt_schedule_watch:
         description: After the user agrees, check the same job id on an interval. Do not execute it again.
+  openapi_http:
+    name: OpenAPI
+    description: |
+      Call the platform's internal OpenAPI based on the current user's permissions.
+    tools:
+      openapi_http:
+        description: Call GET system-mgmt/openapi-catalog, then use a returned method and path.
   cmdb:
     name: CMDB
     description: |

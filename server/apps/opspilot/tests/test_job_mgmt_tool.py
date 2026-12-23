@@ -2439,11 +2439,10 @@ def test_opspilot_does_not_import_the_job_app():
 
 def test_list_historical_executions_from_new_session_and_read_selected_output():
     from apps.job_mgmt.models import ScheduledTask
-    from apps.opspilot.metis.llm.tools.tools_loader import ToolsLoader
+    from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_list_executions, job_mgmt_query
     from apps.system_mgmt.models import Group, Menu, Role, User
 
-    tools = {tool.name: tool for tool in ToolsLoader.load_tools("langchain:job_mgmt")}
-    history = tools["job_mgmt_list_executions"]
+    history = job_mgmt_list_executions
     Group.objects.get_or_create(pk=1, defaults={"name": "历史查询组织"})
     menu, _ = Menu.objects.get_or_create(app="job", name="job_record-View")
     role = Role.objects.create(app="job", name="历史查询", menu_list=[menu.pk])
@@ -2493,7 +2492,7 @@ def test_list_historical_executions_from_new_session_and_read_selected_output():
     historical = history.invoke(window, config={"configurable": {"caller_identity": cfg["configurable"]["caller_identity"]}})
     assert [item["task_id"] for item in historical["data"]["items"]] == [old]
     assert history.invoke({}, config={"configurable": {}})["result"] is False
-    detail = json.loads(tools["job_mgmt_query"].invoke({"task_id": latest}, config=cfg))
+    detail = json.loads(job_mgmt_query.invoke({"task_id": latest}, config=cfg))
     assert detail["targets"][0]["stdout"] == "巡检输出"
 
 

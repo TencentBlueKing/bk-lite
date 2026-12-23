@@ -22,6 +22,8 @@ ACTION_EXECUTE = "execute_script"
 ACTION_LIST_EXECUTIONS = "list_executions"
 ACTION_QUERY = "query_execution"
 ACTION_DISTRIBUTE = "distribute_files"
+ACTION_PREVIEW = "preview_request"
+ACTION_REGISTER_FILES = "register_files"
 
 _FILE_KEY_RE = re.compile(r"^job-files/\d{4}/\d{2}/\d{2}/[A-Za-z0-9_-]{21}(?:\.[A-Za-z0-9]{1,16})?$")
 

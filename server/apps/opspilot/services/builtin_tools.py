@@ -40,12 +40,11 @@ BUILTIN_JOB_MGMT_TOOL_NAME = "job_mgmt"
 BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_ID = -13
 BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_NAME = "conversation_skill_package"
 
+BUILTIN_OPENAPI_HTTP_TOOL_ID = -14
+BUILTIN_OPENAPI_HTTP_TOOL_NAME = "openapi_http"
+
 IDENTITY_ONLY_BUILTIN_TOOLS = {
-    BUILTIN_MONITOR_TOOL_ID: BUILTIN_MONITOR_TOOL_NAME,
-    BUILTIN_CMDB_TOOL_ID: BUILTIN_CMDB_TOOL_NAME,
-    BUILTIN_ALERTS_TOOL_ID: BUILTIN_ALERTS_TOOL_NAME,
-    BUILTIN_LOG_TOOL_ID: BUILTIN_LOG_TOOL_NAME,
-    BUILTIN_JOB_MGMT_TOOL_ID: BUILTIN_JOB_MGMT_TOOL_NAME,
+    BUILTIN_OPENAPI_HTTP_TOOL_ID: BUILTIN_OPENAPI_HTTP_TOOL_NAME,
     BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_ID: BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_NAME,
 }
 
@@ -131,6 +130,21 @@ def _build_identity_only_runtime_tool(tool_name):
         "auth_token": "",
         "extra_tools_prompt": "",
     }
+
+
+def build_builtin_openapi_http_tool(loader: LanguageLoader):
+    return _build_identity_only_builtin_tool(
+        loader,
+        BUILTIN_OPENAPI_HTTP_TOOL_ID,
+        BUILTIN_OPENAPI_HTTP_TOOL_NAME,
+        "OpenAPI",
+        "Call the platform's internal OpenAPI based on the current user's permissions.",
+        ["openapi_http"],
+    )
+
+
+def build_builtin_openapi_http_runtime_tool(tool_kwargs):
+    return _build_identity_only_runtime_tool(BUILTIN_OPENAPI_HTTP_TOOL_NAME)
 
 
 def build_builtin_monitor_tool(loader: LanguageLoader):
@@ -440,6 +454,27 @@ def build_builtin_activedirectory_runtime_tool(tool_kwargs):
     }
 
 
+def build_builtin_job_mgmt_tool(loader: LanguageLoader):
+    from apps.opspilot.metis.llm.tools.job_mgmt import __all__ as job_exports
+
+    return _build_identity_only_builtin_tool(
+        loader,
+        BUILTIN_JOB_MGMT_TOOL_ID,
+        BUILTIN_JOB_MGMT_TOOL_NAME,
+        "Job management",
+        "Job management built-in tool",
+        job_exports,
+    )
+
+
+def build_builtin_job_mgmt_runtime_tool(tool_kwargs):
+    from apps.opspilot.metis.llm.tools.job_mgmt.tools import JOB_MGMT_PROMPT
+
+    runtime = _build_identity_only_runtime_tool(BUILTIN_JOB_MGMT_TOOL_NAME)
+    runtime["extra_tools_prompt"] = JOB_MGMT_PROMPT
+    return runtime
+
+
 def build_builtin_mlops_tool(loader: LanguageLoader):
     from apps.opspilot.metis.llm.tools.mlops import CONSTRUCTOR_PARAMS as mlops_constructor_params
     from apps.opspilot.metis.llm.tools.mlops import __all__ as mlops_exports
@@ -464,27 +499,6 @@ def build_builtin_mlops_tool(loader: LanguageLoader):
         "is_build_in": True,
         "tools": _build_sub_tools(BUILTIN_MLOPS_TOOL_NAME, mlops_exports, loader),
     }
-
-
-def build_builtin_job_mgmt_tool(loader: LanguageLoader):
-    from apps.opspilot.metis.llm.tools.job_mgmt import __all__ as job_exports
-
-    return _build_identity_only_builtin_tool(
-        loader,
-        BUILTIN_JOB_MGMT_TOOL_ID,
-        BUILTIN_JOB_MGMT_TOOL_NAME,
-        "Job management",
-        "Job management built-in tool",
-        job_exports,
-    )
-
-
-def build_builtin_job_mgmt_runtime_tool(tool_kwargs):
-    from apps.opspilot.metis.llm.tools.job_mgmt.tools import JOB_MGMT_PROMPT
-
-    runtime = _build_identity_only_runtime_tool(BUILTIN_JOB_MGMT_TOOL_NAME)
-    runtime["extra_tools_prompt"] = JOB_MGMT_PROMPT
-    return runtime
 
 
 def build_builtin_conversation_skill_package_tool(loader: LanguageLoader):

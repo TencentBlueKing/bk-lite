@@ -167,6 +167,26 @@ def test_list_forged_team_is_rejected(tenants):
     assert response.json()["code"] == "SCHEMA_INVALID"
 
 
+def test_list_unknown_status_is_rejected(tenants):
+    _create_alert(tenant=tenants.a, suffix="status-open")
+
+    response = APIClient().get(LIST_URL, {"status": "firing"}, **_auth(tenants.a.token))
+
+    assert response.status_code == 400, response.json()
+    assert response.json()["code"] == "SCHEMA_INVALID"
+
+
+def test_list_known_status_still_returns_matching_alert(tenants):
+    own = _create_alert(tenant=tenants.a, suffix="status-pending", status=AlertStatus.PENDING)
+    _create_alert(tenant=tenants.a, suffix="status-closed", status=AlertStatus.CLOSED)
+
+    response = APIClient().get(LIST_URL, {"status": "pending"}, **_auth(tenants.a.token))
+
+    assert response.status_code == 200, response.json()
+    ids = {item["alert_id"] for item in response.json()["data"]["items"]}
+    assert own.alert_id in ids
+
+
 def test_list_filters_resource_type_and_id(tenants):
     host = _create_alert(tenant=tenants.a, suffix="host", resource_type="host", resource_id="host-9")
     _create_alert(tenant=tenants.a, suffix="pod", resource_type="pod", resource_id="pod-9")

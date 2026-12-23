@@ -10,9 +10,8 @@ from pydantic import Field
 
 from apps.core.logger import opspilot_logger as logger
 from apps.log.constants.victoriametrics import VictoriaLogsConstants
-from apps.opspilot.metis.llm.tools.log.queries import _resolve_log_time_range
-from apps.opspilot.metis.llm.tools.log.utils import call_log_rpc
 from apps.opspilot.metis.llm.tools.mlops.bindings import binding_for, resolve_bound_serving
+from apps.opspilot.metis.llm.tools.mlops.log_source import call_log_rpc, resolve_log_time_range
 from apps.opspilot.metis.llm.tools.monitor.utils import format_monitor_caller_identity_required_error, resolve_monitor_user_info
 from apps.opspilot.metis.llm.tools.user_clock import timezone_name_from_config
 from apps.opspilot.services.python_sandbox.attachments import ATTACHMENT_GRANT_KEY, authorized_upload_texts
@@ -30,10 +29,8 @@ LOG_CLUSTERING_TOOL = "mlops_predict_log_clustering"
 _TOOL_DESCRIPTION = (
     "用已绑定的日志聚类发布记录归纳日志。不要把日志行放进参数，也不要自己阅读整段日志。"
     "本轮有 txt 附件时读取附件全文；没有附件且用户要求使用原文时传 use_user_message=true；"
-    "前两种都没有、且技能已选择日志管理工具时，按 keyword、成对的 start 和 end、log_group_ids 和更小的 limit 查询日志中心。"
-    "用户点名了日志分组时，先调用 log_list_groups 取得分组 id，再传入 log_group_ids。不要把分组名称当作 id。"
-    "有附件或原文时不要再传查询条件。聚类这一轮不要调用 log_search_structured。"
-    "用户要阅读日志原文时，改调用 log_search_structured，那次结果不聚类。"
+    "前两种都没有、且技能已选择日志查询时，按 keyword、成对的 start 和 end、log_group_ids 和更小的 limit 查询日志中心。"
+    "有附件或原文时不要再传查询条件。阅读日志原文时使用 OpenAPI 的 GET log/search，那次结果不聚类。"
     "只绑定一个发布记录时不要传 serving_id。绑定多个时必须从工具说明里选择 serving_id。"
     "用户要求少于 1000 行时可以传更小的 limit。"
 )
@@ -158,7 +155,7 @@ def mlops_predict_log_clustering(
     keyword: Annotated[Optional[str], Field(description="日志中心关键字，必须出现在用户原文中；省略则查询全部")] = None,
     start: Annotated[Optional[str], Field(description="查询开始时间，必须和 end 成对")] = None,
     end: Annotated[Optional[str], Field(description="查询结束时间，必须和 start 成对")] = None,
-    log_group_ids: Annotated[Optional[list], Field(description="日志分组 id。用户点名分组时先调用 log_list_groups 取得 id。省略则使用调用者能看到的全部分组")] = None,
+    log_group_ids: Annotated[Optional[list], Field(description="日志分组 id。用户点名分组时先用 openapi_http 调用 GET log/groups 取得 id。省略则使用调用者能看到的全部分组")] = None,
     limit: Annotated[Optional[int], Field(description="少于 1000 的返回条数；省略时用默认上限")] = None,
     serving_id: Annotated[Optional[int], Field(description="绑定多个发布记录时必填，值来自工具说明中的 id")] = None,
     config: RunnableConfig = None,
@@ -241,7 +238,7 @@ def _log_center_source(
         return LIMIT_MESSAGE
     else:
         legal = min(limit, VictoriaLogsConstants.QUERY_LIMIT_MAX)
-    time_range, error = _resolve_log_time_range(start, end, tz_name)
+    time_range, error = resolve_log_time_range(start, end, tz_name)
     if error:
         return error["error"] if isinstance(error, dict) else str(error)
     groups = []

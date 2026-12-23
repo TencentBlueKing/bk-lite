@@ -415,6 +415,7 @@ def test_api_tenant_can_list_own_scripts(tenant):
     assert ids == [str(own.id)]
     assert "content" not in data["items"][0]
     assert "script_content" not in data["items"][0]
+    assert "params" in data["items"][0]
 
 
 def test_api_tenant_cannot_list_other_org_scripts(tenant):

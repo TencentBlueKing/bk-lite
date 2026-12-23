@@ -34,7 +34,7 @@ async def test_job_result_file_can_be_read_without_python_tool_after_compaction(
     preview = work.offload("job", raw, 750)
     assert "/large_tool_results/job" in preview and "ROOT_CAUSE_AT_END" not in preview
     assert "ROOT_CAUSE_AT_END" in await work.invoke("grep", {"path": "/large_tool_results/job", "pattern": "ROOT_CAUSE_AT_END"})
-    assert Path(workspace.files()[0]).read_text() == raw
+    assert Path(workspace.files()[0]).read_text(encoding="utf-8") == raw
 
 
 @pytest.mark.django_db
@@ -57,7 +57,7 @@ def test_default_offload_boundary(workspace):
     assert work.offload("job", "文" * 4000, 1000) == "文" * 4000
     assert not workspace.files()
     assert "read_file" in work.offload("job", "文" * 4001, 1000)
-    assert Path(workspace.files()[0]).read_text() == "文" * 4001
+    assert Path(workspace.files()[0]).read_text(encoding="utf-8") == "文" * 4001
 
 
 def test_complete_alert_file_is_aggregated_beyond_preview(workspace, mocker):
