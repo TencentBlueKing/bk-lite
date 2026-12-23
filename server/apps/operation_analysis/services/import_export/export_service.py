@@ -24,6 +24,7 @@ from apps.operation_analysis.constants.import_export import (
 )
 from apps.operation_analysis.models.datasource_models import DataSourceAPIModel, NameSpace
 from apps.operation_analysis.schemas.import_export_schema import normalize_date_range_param_values
+from apps.operation_analysis.services.canvas_tree import iter_canvas_dicts
 from apps.operation_analysis.services.import_export.object_models import OBJECT_MODELS
 from apps.operation_analysis.services.import_export.view_sets import (
     data_variable_datasource_ids,
@@ -218,27 +219,14 @@ class ExportService:
 
         normalized = normalize_canvas_view_sets_for_storage(view_sets, object_type) if view_sets else view_sets
 
-        def collect_datasource_ids(value: Any):
-            if isinstance(value, list):
-                for item in value:
-                    collect_datasource_ids(item)
-                return
-
-            if not isinstance(value, dict):
-                return
-
-            value_config = value.get("valueConfig")
-            if isinstance(value_config, dict):
-                ds_id = value_config.get("dataSource")
-                if isinstance(ds_id, int):
-                    datasource_ids.add(ds_id)
-            datasource_ids.update(data_variable_datasource_ids(value.get("dataVariables")))
-
-            for nested in value.values():
-                collect_datasource_ids(nested)
-
         if object_type in CANVAS_TYPES and normalized:
-            collect_datasource_ids(normalized)
+            for node in iter_canvas_dicts(normalized):
+                value_config = node.get("valueConfig")
+                if isinstance(value_config, dict):
+                    ds_id = value_config.get("dataSource")
+                    if isinstance(ds_id, int):
+                        datasource_ids.add(ds_id)
+                datasource_ids.update(data_variable_datasource_ids(node.get("dataVariables")))
             datasource_ids |= overlay_datasource_ids_for_view_sets(normalized)
         if isinstance(normalized, dict):
             datasource_ids |= collect_named_option_datasource_ids_from_filters(normalized.get("filters"))

@@ -4,6 +4,7 @@ from collections import defaultdict
 from typing import Iterable
 
 from apps.operation_analysis.models.datasource_models import DataSourceAPIModel
+from apps.operation_analysis.services.canvas_tree import iter_canvas_dicts
 
 UNIFIED_FILTER_MANIFEST_WIDGET_ID = "__unified_filter__"
 
@@ -124,20 +125,7 @@ def expand_widget_manifest_with_named_option_datasources(
 
 def iter_input_config_carriers(value) -> list[dict]:
     """画出布上带 inputConfig 的参数或筛选项，含组件参数和嵌套布局。"""
-    found: list[dict] = []
-
-    def visit(node):
-        if isinstance(node, dict):
-            if isinstance(node.get("inputConfig"), dict):
-                found.append(node)
-            for child in node.values():
-                visit(child)
-        elif isinstance(node, list):
-            for child in node:
-                visit(child)
-
-    visit(value)
-    return found
+    return [node for node in iter_canvas_dicts(value) if isinstance(node.get("inputConfig"), dict)]
 
 
 def collect_named_option_datasource_ids_from_tree(value) -> set[int]:

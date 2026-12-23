@@ -19,6 +19,7 @@ from apps.operation_analysis.serializers.share_serializers import (
     ShareNetworkTopologyMetricValuesSerializer,
     SharePrepareSerializer,
 )
+from apps.operation_analysis.services.canvas_tree import iter_canvas_dicts
 from apps.operation_analysis.services.named_option_datasources import (
     collect_named_option_datasource_ids,
     collect_named_option_datasource_ids_from_filters,
@@ -69,15 +70,10 @@ def invalid_share_response():
 
 def _walk_data_source_ids(value):
     found = set()
-    if isinstance(value, dict):
-        source_id = value.get("dataSource")
+    for node in iter_canvas_dicts(value):
+        source_id = node.get("dataSource")
         if isinstance(source_id, int) or (isinstance(source_id, str) and source_id.isdigit()):
             found.add(int(source_id))
-        for child in value.values():
-            found.update(_walk_data_source_ids(child))
-    elif isinstance(value, list):
-        for child in value:
-            found.update(_walk_data_source_ids(child))
     return found
 
 
@@ -160,28 +156,18 @@ def _canvas_data_source_ids(resource):
 
 
 def _view_sets_has_scene_widget(value, scene_widget_type: str) -> bool:
-    if isinstance(value, dict):
-        if any(value.get(key) == scene_widget_type for key in ("type", "chartType", "widgetType", "sceneWidgetType")):
-            return True
-        return any(_view_sets_has_scene_widget(child, scene_widget_type) for child in value.values())
-    if isinstance(value, list):
-        return any(_view_sets_has_scene_widget(child, scene_widget_type) for child in value)
-    return False
+    keys = ("type", "chartType", "widgetType", "sceneWidgetType")
+    return any(node.get(key) == scene_widget_type for node in iter_canvas_dicts(value) for key in keys)
 
 
 def _collect_related_topology_inst_uuids(value) -> set[str]:
     found: set[str] = set()
-    if isinstance(value, dict):
-        related = value.get("relatedTopology")
+    for node in iter_canvas_dicts(value):
+        related = node.get("relatedTopology")
         if isinstance(related, dict):
             inst = str(related.get("instUuid") or related.get("inst_uuid") or "").strip()
             if inst:
                 found.add(inst)
-        for child in value.values():
-            found.update(_collect_related_topology_inst_uuids(child))
-    elif isinstance(value, list):
-        for child in value:
-            found.update(_collect_related_topology_inst_uuids(child))
     return found
 
 
