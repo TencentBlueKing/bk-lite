@@ -1,6 +1,6 @@
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import { useTranslation } from '@/utils/i18n';
-import { countMetric, logKpiRow, logPanel, logQuery, logTable } from './logPanel';
+import { countMetric, logKpiRow, logPanel, logQuery, logTable, middlewareDashboard } from './logPanel';
 
 const WEB_LEVEL_META: Record<
   string,
@@ -82,14 +82,8 @@ export function useAccessLogDashboard({ type, label, sourceField, sourceTitle, e
   });
 
   return {
-    name: `${label} 日志分析`,
-    desc: '',
-    id: `mock-${type}`,
-    category: 'middleware',
-    categoryName: t('log.analysis.category.middleware'),
+    ...middlewareDashboard(t, `${label} 日志分析`, type),
     collectTypeName: type,
-    filters: { group: true, instance: true },
-    other: {},
     view_sets: [
       ...logKpiRow(`${type}KpiCard`, 3, [
         {

@@ -1,4 +1,6 @@
+import { trimTrailingZeros } from '@/app/log/utils/chartNumber';
 import { tableColumn } from '@/components/custom-table/tableColumn';
+import { dashboardInfo, logQuery } from './logPanel';
 import { useTranslation } from '@/utils/i18n';
 import { LayoutItem } from '@/app/log/types/analysis';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
@@ -9,9 +11,6 @@ export interface HttpDashboardSection extends LayoutItem {
   compact?: boolean;
   showDescription?: boolean;
 }
-
-const trimTrailingZeros = (value: string) =>
-  value.replace(/\.0+$|(?<=\.\d*[1-9])0+$/g, '');
 
 const formatCompactNumber = (value: number) => {
   if (!Number.isFinite(value)) return '--';
@@ -116,17 +115,43 @@ export const getHttpDashboardSections = (
     metricColumn('avg_duration', t('log.analysis.http.avgResponseTimeMs'), 156),
     metricColumn('p95_duration', t('log.analysis.http.p95ResponseTimeMs'), 148)
   ];
-  const kpiLayout = (x: number) => ({
+  const statusLabels = () => ({
+    status_2xx: t('log.analysis.http.status2xxSuccess'),
+    status_3xx: t('log.analysis.http.status3xxRedirect'),
+    status_4xx: t('log.analysis.http.status4xxClientError'),
+    status_5xx: t('log.analysis.http.status5xxServerError'),
+    status_other: t('log.analysis.http.otherUnknown')
+  });
+  const kpi = (
+    x: number,
+    i: string,
+    caption: Pick<HttpDashboardSection, 'name' | 'description'>,
+    config: NonNullable<HttpDashboardSection['valueConfig']>
+  ): HttpDashboardSection => ({
+    i,
     ...panelLayout('kpi', x, 2),
     compact: false,
-    showDescription: true
+    showDescription: true,
+    ...caption,
+    valueConfig: { chartType: 'httpKpiCard', dataSource: 1, ...config }
   });
-  const kpiConfig = (
-    config: Omit<NonNullable<HttpDashboardSection['valueConfig']>, 'chartType' | 'dataSource'>
-  ) => ({
-    chartType: 'httpKpiCard',
-    dataSource: 1,
-    ...config
+  const timeGroup = 'stats by (_time:${_time})';
+  const requestCount = 'count() as reqcount';
+  const avg = 'avg(event.duration) as avg_duration';
+  const p95 = 'quantile(0.95, event.duration) if (event.duration:*) as p95_duration';
+  const millis = (field: string) => `math ${field} / 1000000 as ${field}`;
+  const requestDurations = `${requestCount}, ${avg}, ${p95} | ${millis('avg_duration')} | ${millis('p95_duration')}`;
+  const statusRate = (color: string, status: string, numeratorField: string) => ({
+    color,
+    calculation: 'ratio',
+    numeratorField,
+    denominatorField: 'total_count',
+    multiplier: 100,
+    valueFormatter: formatPercent,
+    dataSourceParams: logQuery(
+      baseQuery,
+      `${timeGroup} count() as total_count, count() if (status:"${status}") as ${numeratorField}`
+    )
   });
   const urlPathColumn = tableColumn('url.path', t('log.analysis.http.urlPath'), {
     width: 168,
@@ -140,127 +165,65 @@ export const getHttpDashboardSections = (
   });
 
   return [
-    {
-      i: 'http-total-requests',
-      ...kpiLayout(0),
+    kpi(0, 'http-total-requests', {
       name: t('log.analysis.http.totalRequestCount'),
-      description: t('log.analysis.http.totalRequestCountDesc'),
-      valueConfig: kpiConfig({
-        color: 'primary',
-        calculation: 'sum',
-        valueField: 'reqcount',
-        valueFormatter: formatInteger,
-        dataSourceParams: {
-          searchQuery: baseQuery,
-          query: `${baseQuery} | stats by (_time:\${_time}) count() as reqcount`
-        }
-      })
-    },
-    {
-      i: 'http-success-rate',
-      ...kpiLayout(2),
+      description: t('log.analysis.http.totalRequestCountDesc')
+    }, {
+      color: 'primary',
+      calculation: 'sum',
+      valueField: 'reqcount',
+      valueFormatter: formatInteger,
+      dataSourceParams: logQuery(baseQuery, `${timeGroup} ${requestCount}`)
+    }),
+    kpi(2, 'http-success-rate', {
       name: t('log.analysis.http.successRate'),
-      description: t('log.analysis.http.successRateDesc'),
-      valueConfig: kpiConfig({
-        color: 'success',
-        calculation: 'ratio',
-        numeratorField: 'success_count',
-        denominatorField: 'total_count',
-        multiplier: 100,
-        valueFormatter: formatPercent,
-        dataSourceParams: {
-          searchQuery: baseQuery,
-          query:
-            `${baseQuery} | stats by (_time:\${_time}) count() as total_count, ` +
-            `count() if (status:"OK") as success_count`
-        }
-      })
-    },
-    {
-      i: 'http-error-rate',
-      ...kpiLayout(4),
+      description: t('log.analysis.http.successRateDesc')
+    }, statusRate('success', 'OK', 'success_count')),
+    kpi(4, 'http-error-rate', {
       name: t('log.analysis.http.errorRate'),
-      description: t('log.analysis.http.errorRateDesc'),
-      valueConfig: kpiConfig({
-        color: 'danger',
-        calculation: 'ratio',
-        numeratorField: 'error_count',
-        denominatorField: 'total_count',
-        multiplier: 100,
-        valueFormatter: formatPercent,
-        dataSourceParams: {
-          searchQuery: baseQuery,
-          query:
-            `${baseQuery} | stats by (_time:\${_time}) count() as total_count, ` +
-            `count() if (status:"Error") as error_count`
-        }
-      })
-    },
-    {
-      i: 'http-p95-latency',
-      ...kpiLayout(6),
+      description: t('log.analysis.http.errorRateDesc')
+    }, statusRate('danger', 'Error', 'error_count')),
+    kpi(6, 'http-p95-latency', {
       name: t('log.analysis.http.p95ResponseTime'),
-      description: t('log.analysis.http.p95ResponseTimeDesc'),
-      valueConfig: kpiConfig({
-        color: 'accent',
-        calculation: 'weightedAverage',
-        valueField: 'p95_duration',
-        weightField: 'reqcount',
-        valueFormatter: formatMs,
-        dataSourceParams: {
-          searchQuery: durationQuery,
-          queries: [
-            {
-              key: 'count',
-              query: `${durationQuery} | stats by (_time:\${_time}) count() as reqcount`
-            },
-            {
-              key: 'p95',
-              query:
-                `${durationQuery} | stats by (_time:\${_time}) quantile(0.95, event.duration) if (event.duration:*) as p95_duration ` +
-                `| math p95_duration / 1000000 as p95_duration`
-            }
-          ]
-        }
-      })
-    },
-    {
-      i: 'http-total-traffic',
-      ...kpiLayout(8),
+      description: t('log.analysis.http.p95ResponseTimeDesc')
+    }, {
+      color: 'accent',
+      calculation: 'weightedAverage',
+      valueField: 'p95_duration',
+      weightField: 'reqcount',
+      valueFormatter: formatMs,
+      dataSourceParams: {
+        searchQuery: durationQuery,
+        queries: [
+          { key: 'count', query: `${durationQuery} | ${timeGroup} ${requestCount}` },
+          { key: 'p95', query: `${durationQuery} | ${timeGroup} ${p95} | ${millis('p95_duration')}` }
+        ]
+      }
+    }),
+    kpi(8, 'http-total-traffic', {
       name: t('log.analysis.http.totalTraffic'),
-      description: t('log.analysis.http.totalTrafficMbDesc'),
-      valueConfig: kpiConfig({
-        color: 'info',
-        calculation: 'sum',
-        valueField: 'total_traffic_mb',
-        valueFormatter: formatTraffic,
-        dataSourceParams: {
-          searchQuery: baseQuery,
-          query:
-            `${baseQuery} | stats by (_time:\${_time}) sum(network.bytes) as total_traffic_mb ` +
-            `| math total_traffic_mb / 1024 / 1024 as total_traffic_mb`
-        }
-      })
-    },
-    {
-      i: 'http-avg-response-time',
-      ...kpiLayout(10),
+      description: t('log.analysis.http.totalTrafficMbDesc')
+    }, {
+      color: 'info',
+      calculation: 'sum',
+      valueField: 'total_traffic_mb',
+      valueFormatter: formatTraffic,
+      dataSourceParams: logQuery(
+        baseQuery,
+        `${timeGroup} sum(network.bytes) as total_traffic_mb | math total_traffic_mb / 1024 / 1024 as total_traffic_mb`
+      )
+    }),
+    kpi(10, 'http-avg-response-time', {
       name: t('log.analysis.http.avgResponseTime'),
-      description: t('log.analysis.http.avgResponseTimeDesc'),
-      valueConfig: kpiConfig({
-        color: 'warning',
-        calculation: 'weightedAverage',
-        valueField: 'avg_duration',
-        weightField: 'reqcount',
-        valueFormatter: formatMs,
-        dataSourceParams: {
-          searchQuery: durationQuery,
-          query:
-            `${durationQuery} | stats by (_time:\${_time}) count() as reqcount, avg(event.duration) as avg_duration ` +
-            `| math avg_duration / 1000000 as avg_duration`
-        }
-      })
-    },
+      description: t('log.analysis.http.avgResponseTimeDesc')
+    }, {
+      color: 'warning',
+      calculation: 'weightedAverage',
+      valueField: 'avg_duration',
+      weightField: 'reqcount',
+      valueFormatter: formatMs,
+      dataSourceParams: logQuery(durationQuery, `${timeGroup} ${requestCount}, ${avg} | ${millis('avg_duration')}`)
+    }),
     {
       i: 'http-request-trend',
       ...panelLayout('trend', 0, 8),
@@ -276,12 +239,7 @@ export const getHttpDashboardSections = (
           avgLabel: t('log.analysis.http.avgResponseTime'),
           p95Label: t('log.analysis.http.p95ResponseTime')
         },
-        dataSourceParams: {
-          searchQuery: durationQuery,
-          query:
-            `${durationQuery} | stats by (_time:\${_time}) count() as reqcount, avg(event.duration) as avg_duration, quantile(0.95, event.duration) if (event.duration:*) as p95_duration ` +
-            `| math avg_duration / 1000000 as avg_duration | math p95_duration / 1000000 as p95_duration`
-        }
+        dataSourceParams: logQuery(durationQuery, `${timeGroup} ${requestDurations}`)
       }
     },
     {
@@ -291,19 +249,11 @@ export const getHttpDashboardSections = (
       valueConfig: {
         chartType: 'httpStatusCategoryDonut',
         dataSource: 1,
-        displayMaps: {
-          labels: {
-            status_2xx: t('log.analysis.http.status2xxSuccess'),
-            status_3xx: t('log.analysis.http.status3xxRedirect'),
-            status_4xx: t('log.analysis.http.status4xxClientError'),
-            status_5xx: t('log.analysis.http.status5xxServerError'),
-            status_other: t('log.analysis.http.otherUnknown')
-          }
-        },
-        dataSourceParams: {
-          searchQuery: baseQuery,
-          query: `${baseQuery} | stats by (http.response.status_code) count() as reqcount | sort by (reqcount desc)`
-        }
+        displayMaps: { labels: statusLabels() },
+        dataSourceParams: logQuery(
+          baseQuery,
+          `stats by (http.response.status_code) ${requestCount} | sort by (reqcount desc)`
+        )
       }
     },
     {
@@ -325,10 +275,7 @@ export const getHttpDashboardSections = (
           queries: [
             {
               key: 'detail',
-              query:
-                `${urlScopedQuery} | stats by (url.path) count() as reqcount, avg(event.duration) as avg_duration, quantile(0.95, event.duration) if (event.duration:*) as p95_duration ` +
-                `| math avg_duration / 1000000 as avg_duration | math p95_duration / 1000000 as p95_duration ` +
-                `| sort by (reqcount desc) | limit 10`
+              query: `${urlScopedQuery} | stats by (url.path) ${requestDurations} | sort by (reqcount desc) | limit 10`
             },
             {
               key: 'total',
@@ -357,15 +304,14 @@ export const getHttpDashboardSections = (
             {
               key: 'base',
               query:
-                `${urlScopedDurationQuery} | stats by (url.path) count() as reqcount, avg(event.duration) as avg_duration ` +
-                `| math avg_duration / 1000000 as avg_duration ` +
+                `${urlScopedDurationQuery} | stats by (url.path) ${requestCount}, ${avg} | ${millis('avg_duration')} ` +
                 `| sort by (avg_duration desc) | limit 20`
             },
             {
               key: 'p95',
               query:
                 `${urlScopedDurationQuery} | stats by (url.path) quantile(0.95, event.duration) as p95_duration ` +
-                `| math p95_duration / 1000000 as p95_duration ` +
+                `| ${millis('p95_duration')} ` +
                 `| sort by (p95_duration desc) | limit 20`
             }
           ]
@@ -396,7 +342,7 @@ export const getHttpDashboardSections = (
             {
               key: 'errors',
               query:
-                `${urlScopedQuery} | stats by (url.path) count() as reqcount, count() if (status:"Error") as error_count ` +
+                `${urlScopedQuery} | stats by (url.path) ${requestCount}, count() if (status:"Error") as error_count ` +
                 `| filter error_count:>0 | math error_count / reqcount * 100 as error_rate ` +
                 `| sort by (error_rate desc) | limit 10`
             },
@@ -424,10 +370,10 @@ export const getHttpDashboardSections = (
           tooltipField: 'http.request.method',
           emptyLabel: t('log.analysis.http.unknown')
         },
-        dataSourceParams: {
-          searchQuery: baseQuery,
-          query: `${baseQuery} | stats by (http.request.method) count() as reqcount | sort by (reqcount desc)`
-        }
+        dataSourceParams: logQuery(
+          baseQuery,
+          `stats by (http.request.method) ${requestCount} | sort by (reqcount desc)`
+        )
       }
     },
     {
@@ -473,19 +419,11 @@ export const getHttpDashboardSections = (
       valueConfig: {
         chartType: 'httpStatusTrend',
         dataSource: 1,
-        displayMaps: {
-          labels: {
-            status_2xx: t('log.analysis.http.status2xxSuccess'),
-            status_3xx: t('log.analysis.http.status3xxRedirect'),
-            status_4xx: t('log.analysis.http.status4xxClientError'),
-            status_5xx: t('log.analysis.http.status5xxServerError'),
-            status_other: t('log.analysis.http.otherUnknown')
-          }
-        },
-        dataSourceParams: {
-          searchQuery: baseQuery,
-          query: `${baseQuery} | stats by (_time:\${_time},http.response.status_code) count() as reqcount | sort by (_time asc)`
-        }
+        displayMaps: { labels: statusLabels() },
+        dataSourceParams: logQuery(
+          baseQuery,
+          `stats by (_time:\${_time},http.response.status_code) ${requestCount} | sort by (_time asc)`
+        )
       }
     }
   ];
@@ -495,14 +433,9 @@ export const useHttpDashboard = () => {
   const { t } = useTranslation();
 
   return {
-    name: t('log.analysis.http.dashboardName'),
-    desc: '',
-    id: '4',
-    category: 'network',
-    categoryName: t('log.analysis.category.network'),
-    collectTypeName: 'http',
-    filters: {},
-    other: {},
+    ...dashboardInfo(t, t('log.analysis.http.dashboardName'), {
+      id: '4', category: 'network', collectTypeName: 'http'
+    }),
     view_sets: getHttpDashboardSections(t)
   };
 };

@@ -1,6 +1,6 @@
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import { useTranslation } from '@/utils/i18n';
-import { countMetric, logKpiRow, logPanel, logQuery, logTable } from './logPanel';
+import { countMetric, logKpiRow, logPanel, logQuery, logTable, middlewareDashboard } from './logPanel';
 
 import { WINDOWS_EVENT_BASE_QUERY as WIN_BASE } from './windowsEventLogQueries';
 const WIN_EVENT_ID = 'winlog.event_id';
@@ -49,14 +49,7 @@ export const useWindowsEventDashboard = () => {
   const { t } = useTranslation();
 
   return {
-    name: 'Windows 事件日志分析',
-    desc: '',
-    id: 'mock-winlogbeat',
-    category: 'middleware',
-    categoryName: t('log.analysis.category.middleware'),
-    collectTypeName: 'winlogbeat',
-    filters: { group: true, instance: true },
-    other: {},
+    ...middlewareDashboard(t, 'Windows 事件日志分析', 'winlogbeat'),
     view_sets: [
       ...logKpiRow('windowsEventKpiCard', 3, [
         {

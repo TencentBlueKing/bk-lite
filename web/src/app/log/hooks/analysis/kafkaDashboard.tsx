@@ -1,7 +1,7 @@
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import { renderLogLevel } from './logCellRenderers';
 import { useTranslation } from '@/utils/i18n';
-import { countMetric, logKpiRow, logPanel, logQuery, logTable } from './logPanel';
+import { countMetric, logKpiRow, logPanel, logQuery, logTable, middlewareDashboard } from './logPanel';
 
 const KAFKA_BASE =
   'collect_type:"kafka" service.name:"bk-lite-analysis-sample" event.dataset:"kafka.log"';
@@ -15,14 +15,7 @@ export const useKafkaDashboard = () => {
   const { t } = useTranslation();
 
   return {
-    name: 'Kafka 日志分析',
-    desc: '',
-    id: 'mock-kafka',
-    category: 'middleware',
-    categoryName: t('log.analysis.category.middleware'),
-    collectTypeName: 'kafka',
-    filters: { group: true, instance: true },
-    other: {},
+    ...middlewareDashboard(t, 'Kafka 日志分析', 'kafka'),
     view_sets: [
       ...logKpiRow('kafkaKpiCard', 3, [
         {

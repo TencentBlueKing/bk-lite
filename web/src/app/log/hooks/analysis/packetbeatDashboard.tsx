@@ -1,6 +1,6 @@
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import { useTranslation } from '@/utils/i18n';
-import { logMetricCard, logPanel, logTable } from './logPanel';
+import { dashboardInfo, logMetricCard, logPanel, logTable } from './logPanel';
 import { formatNumericValue } from '@/app/log/utils/common';
 
 const FLOW_SEARCH_QUERY = 'collect_type:"flows"';
@@ -10,14 +10,9 @@ export const usePacketbeatDashboard = () => {
   const { t } = useTranslation();
 
   return {
-    name: t('log.analysis.packetbeat.dashboardName'),
-    desc: '',
-    id: '1',
-    category: 'network',
-    categoryName: t('log.analysis.category.network'),
-    collectTypeName: 'flows',
-    filters: {},
-    other: {},
+    ...dashboardInfo(t, t('log.analysis.packetbeat.dashboardName'), {
+      id: '1', category: 'network', collectTypeName: 'flows'
+    }),
     view_sets: [
       logMetricCard('flowKpiCard', 0, {
         name: t('log.analysis.packetbeat.totalTrafficVolume'),

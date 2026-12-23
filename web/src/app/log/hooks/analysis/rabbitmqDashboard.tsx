@@ -1,6 +1,6 @@
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import { useTranslation } from '@/utils/i18n';
-import { countMetric, logKpiRow, logPanel, logQuery, logTable } from './logPanel';
+import { countMetric, logKpiRow, logPanel, logQuery, logTable, middlewareDashboard } from './logPanel';
 
 const RABBIT_BASE =
   'collect_type:"rabbitmq" service.name:"bk-lite-analysis-sample" event.dataset:"rabbitmq.log"';
@@ -86,14 +86,7 @@ export const useRabbitmqDashboard = () => {
   const keywordQuery = RABBIT_KEYWORDS.map(({ query }) => `(${query})`).join(' OR ');
 
   return {
-    name: 'RabbitMQ 日志分析',
-    desc: '',
-    id: 'mock-rabbitmq',
-    category: 'middleware',
-    categoryName: t('log.analysis.category.middleware'),
-    collectTypeName: 'rabbitmq',
-    filters: { group: true, instance: true },
-    other: {},
+    ...middlewareDashboard(t, 'RabbitMQ 日志分析', 'rabbitmq'),
     view_sets: [
       ...logKpiRow('rabbitmqKpiCard', 3, [
         {

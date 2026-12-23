@@ -1,3 +1,4 @@
+import { trimTrailingZeros } from '@/app/log/utils/chartNumber';
 import { toChartNumber } from '../chartData';
 import React, { useMemo } from 'react';
 import ReactEcharts from 'echarts-for-react';
@@ -5,9 +6,6 @@ import { Spin } from 'antd';
 import ChartEmptyState from '@/components/chart-empty-state';
 import useChartColors from '@/hooks/useChartColors';
 import { createVerticalBarGradient } from '../chartStyle';
-
-const trimTrailingZeros = (value: string) =>
-  value.replace(/\.0+$|(?<=\.\d*[1-9])0+$/g, '');
 
 const HttpLatencyBar: React.FC<any> = ({
   rawData,

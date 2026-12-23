@@ -1,6 +1,6 @@
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import { useTranslation } from '@/utils/i18n';
-import { countMetric, logKpiRow, logPanel, logQuery, logTable } from './logPanel';
+import { countMetric, logKpiRow, logPanel, logQuery, logTable, middlewareDashboard } from './logPanel';
 
 const PG_BASE =
   'collect_type:"postgresql" service.name:"bk-lite-analysis-sample" event.dataset:"postgresql.log"';
@@ -42,14 +42,7 @@ export const usePostgresqlDashboard = () => {
   const { t } = useTranslation();
 
   return {
-    name: 'PostgreSQL 日志分析',
-    desc: '',
-    id: 'mock-postgresql',
-    category: 'middleware',
-    categoryName: t('log.analysis.category.middleware'),
-    collectTypeName: 'postgresql',
-    filters: { group: true, instance: true },
-    other: {},
+    ...middlewareDashboard(t, 'PostgreSQL 日志分析', 'postgresql'),
     view_sets: [
       ...logKpiRow('postgresqlKpiCard', 3, [
         {

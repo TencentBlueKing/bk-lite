@@ -87,6 +87,54 @@ describe('内置 KPI 看板契约', () => {
     expect(flow.valueConfig).not.toHaveProperty('icon');
   });
 
+  it('保留内置看板的历史 ID 和实例筛选范围，每次构建返回独立条件', () => {
+    const { result, rerender } = renderHook(() => ({
+      file: useFileIntegrityDashboard(), syslog: useSyslogDashboard(), flow: usePacketbeatDashboard()
+    }));
+    const { file, syslog, flow } = result.current;
+    expect(file).toMatchObject({
+      id: 'mock-file-integrity', collectTypeName: 'file_integrity',
+      filters: { group: true, instance: true }
+    });
+    expect(syslog).toMatchObject({ id: 'mock-syslog', filters: { group: true, instance: false } });
+    expect(flow).toMatchObject({ id: '1', collectTypeName: 'flows', categoryName: 'log.analysis.category.network' });
+    expect(flow.filters).toEqual({});
+    rerender();
+    expect(result.current.file.filters).not.toBe(file.filters);
+    expect(result.current.flow.filters).not.toBe(flow.filters);
+  });
+
+  it('HTTP 成功率和错误率按原始请求总数计算，P95 独立查询请求量和分位数', () => {
+    const sections = getHttpDashboardSections(key => key);
+    const config = (id: string) => sections.find(item => item.i === id)?.valueConfig;
+    const base = 'collect_type:"http"';
+    const byTime = 'stats by (_time:${_time})';
+    for (const [id, status, field] of [
+      ['http-success-rate', 'OK', 'success_count'],
+      ['http-error-rate', 'Error', 'error_count']
+    ]) {
+      expect(config(id)).toMatchObject({
+        calculation: 'ratio', numeratorField: field, denominatorField: 'total_count', multiplier: 100,
+        dataSourceParams: {
+          searchQuery: base,
+          query: `${base} | ${byTime} count() as total_count, count() if (status:"${status}") as ${field}`
+        }
+      });
+    }
+    const searchQuery = `${base} event.duration:>0`;
+    expect(config('http-p95-latency')?.dataSourceParams).toEqual({
+      searchQuery,
+      queries: [
+        { key: 'count', query: `${searchQuery} | ${byTime} count() as reqcount` },
+        {
+          key: 'p95',
+          query: `${searchQuery} | ${byTime} quantile(0.95, event.duration) if (event.duration:*) as p95_duration ` +
+            '| math p95_duration / 1000000 as p95_duration'
+        }
+      ]
+    });
+  });
+
   it('HTTP 四行各占满 12 列，保留固定标识和不同的表格列', () => {
     const sections = getHttpDashboardSections(key => key);
     expect(sections).toHaveLength(14);

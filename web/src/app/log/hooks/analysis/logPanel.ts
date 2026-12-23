@@ -1,6 +1,38 @@
 import { v4 as uuidv4 } from 'uuid';
 import type { LayoutItem } from '@/app/log/types/analysis';
 
+type Translate = (key: string) => string;
+type Category = 'middleware' | 'network' | 'container';
+
+export function dashboardInfo(
+  t: Translate,
+  name: string,
+  { id, category, collectTypeName }: { id: string; category: Category; collectTypeName: string }
+) {
+  return {
+    name,
+    desc: '',
+    id,
+    category: category as string,
+    categoryName: t(`log.analysis.category.${category}`),
+    collectTypeName,
+    filters: {},
+    other: {}
+  };
+}
+
+export function middlewareDashboard(
+  t: Translate,
+  name: string,
+  collectTypeName: string,
+  { id = `mock-${collectTypeName}`, instance = true } = {}
+) {
+  return {
+    ...dashboardInfo(t, name, { id, category: 'middleware', collectTypeName }),
+    filters: { group: true, instance }
+  };
+}
+
 type Grid = Pick<LayoutItem, 'h' | 'w' | 'x' | 'y'>;
 type Caption = Pick<LayoutItem, 'name' | 'description'> & { moved?: boolean; static?: boolean };
 type Query =

@@ -1,7 +1,7 @@
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import { renderRatioProgress, renderEsLevel } from './logCellRenderers';
 import { useTranslation } from '@/utils/i18n';
-import { countMetric, logKpiRow, logPanel, logQuery, logTable } from './logPanel';
+import { countMetric, logKpiRow, logPanel, logQuery, logTable, middlewareDashboard } from './logPanel';
 
 const ES_BASE =
   'collect_type:"elasticsearch" service.name:"bk-lite-analysis-sample"';
@@ -19,14 +19,7 @@ export const useElasticsearchDashboard = () => {
   const { t } = useTranslation();
 
   return {
-    name: 'Elasticsearch 日志分析仪表盘',
-    desc: '',
-    id: 'mock-elasticsearch',
-    category: 'middleware',
-    categoryName: t('log.analysis.category.middleware'),
-    collectTypeName: 'elasticsearch',
-    filters: { group: true, instance: true },
-    other: {},
+    ...middlewareDashboard(t, 'Elasticsearch 日志分析仪表盘', 'elasticsearch'),
     view_sets: [
       ...logKpiRow('elasticsearchKpiCard', 2, [
         {

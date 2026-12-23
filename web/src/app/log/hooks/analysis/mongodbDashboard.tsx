@@ -1,7 +1,7 @@
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import { renderErrorRatio, renderLogLevel } from './logCellRenderers';
 import { useTranslation } from '@/utils/i18n';
-import { countMetric, logKpiRow, logPanel, logQuery, logTable } from './logPanel';
+import { countMetric, logKpiRow, logPanel, logQuery, logTable, middlewareDashboard } from './logPanel';
 
 const MONGO_BASE =
   'collect_type:"mongodb" service.name:"bk-lite-analysis-sample" event.dataset:"mongodb.log"';
@@ -15,14 +15,7 @@ export const useMongodbDashboard = () => {
   const { t } = useTranslation();
 
   return {
-    name: 'MongoDB 日志分析',
-    desc: '',
-    id: 'mock-mongodb',
-    category: 'middleware',
-    categoryName: t('log.analysis.category.middleware'),
-    collectTypeName: 'mongodb',
-    filters: { group: true, instance: true },
-    other: {},
+    ...middlewareDashboard(t, 'MongoDB 日志分析', 'mongodb'),
     view_sets: [
       ...logKpiRow('mongodbKpiCard', 3, [
         {

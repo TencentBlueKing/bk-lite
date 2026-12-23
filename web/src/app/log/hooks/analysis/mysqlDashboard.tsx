@@ -1,5 +1,5 @@
 import { useTranslation } from '@/utils/i18n';
-import { countMetric, logKpiRow, logPanel, logQuery } from './logPanel';
+import { countMetric, dashboardInfo, logKpiRow, logPanel, logQuery } from './logPanel';
 
 const MYSQL_EXTRACT_QUERY_TIME =
   'extract "Query_time: <query_time>  Lock_time:" from message';
@@ -11,14 +11,9 @@ export const useMysqlDashboard = () => {
   const { t } = useTranslation();
 
   return {
-    name: t('log.analysis.mysql.dashboardName'),
-    desc: '',
-    id: '7',
-    category: 'middleware',
-    categoryName: t('log.analysis.category.middleware'),
-    collectTypeName: 'mysql',
-    filters: {},
-    other: {},
+    ...dashboardInfo(t, t('log.analysis.mysql.dashboardName'), {
+      id: '7', category: 'middleware', collectTypeName: 'mysql'
+    }),
     view_sets: [
       ...logKpiRow('mysqlKpiCard', 3, [
         {

@@ -1,12 +1,10 @@
+import { trimTrailingZeros } from '@/app/log/utils/chartNumber';
 import { toChartNumber } from './chartData';
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import ReactEcharts from 'echarts-for-react';
 import ChartEmptyState from '@/components/chart-empty-state';
 import useChartColors, { type ChartColors } from '@/hooks/useChartColors';
 import { useTranslation } from '@/utils/i18n';
-
-const trimTrailingZeros = (value: string) =>
-  value.replace(/\.0+$|(?<=\.\d*[1-9])0+$/g, '');
 
 const formatRawKpiValue = (value: number): string => {
   if (Number.isInteger(value)) return String(value);

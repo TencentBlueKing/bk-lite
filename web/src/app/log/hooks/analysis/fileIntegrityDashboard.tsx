@@ -1,6 +1,6 @@
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import { useTranslation } from '@/utils/i18n';
-import { countMetric, logKpiRow, logPanel, logQuery, logTable } from './logPanel';
+import { countMetric, logKpiRow, logPanel, logQuery, logTable, middlewareDashboard } from './logPanel';
 
 const FIM_BASE =
   'collect_type:"file_integrity" service.name:"bk-lite-analysis-sample" event.dataset:"file_integrity"';
@@ -48,14 +48,7 @@ export const useFileIntegrityDashboard = () => {
   const { t } = useTranslation();
 
   return {
-    name: '文件完整性监控',
-    desc: '',
-    id: 'mock-file-integrity',
-    category: 'middleware',
-    categoryName: t('log.analysis.category.middleware'),
-    collectTypeName: 'file_integrity',
-    filters: { group: true, instance: true },
-    other: {},
+    ...middlewareDashboard(t, '文件完整性监控', 'file_integrity', { id: 'mock-file-integrity' }),
     view_sets: [
       ...logKpiRow('fileIntegrityKpiCard', 3, [
         {

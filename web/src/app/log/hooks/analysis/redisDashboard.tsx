@@ -1,5 +1,5 @@
 import { useTranslation } from '@/utils/i18n';
-import { countMetric, logKpiRow, logPanel, logQuery } from './logPanel';
+import { countMetric, dashboardInfo, logKpiRow, logPanel, logQuery } from './logPanel';
 
 const REDIS_BASE = 'collect_type:"redis" event.dataset:"redis.log"';
 
@@ -7,14 +7,9 @@ export const useRedisDashboard = () => {
   const { t } = useTranslation();
 
   return {
-    name: t('log.analysis.redis.dashboardName'),
-    desc: '',
-    id: '8',
-    category: 'middleware',
-    categoryName: t('log.analysis.category.middleware'),
-    collectTypeName: 'redis',
-    filters: {},
-    other: {},
+    ...dashboardInfo(t, t('log.analysis.redis.dashboardName'), {
+      id: '8', category: 'middleware', collectTypeName: 'redis'
+    }),
     view_sets: [
       ...logKpiRow('redisKpiCard', 3, [
         {

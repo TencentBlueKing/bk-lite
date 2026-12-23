@@ -1,5 +1,5 @@
 import { useTranslation } from '@/utils/i18n';
-import { logMetricCard, logPanel } from './logPanel';
+import { dashboardInfo, logMetricCard, logPanel } from './logPanel';
 import {
   DOCKER_ERROR_LINE_SEARCH_QUERY,
   DOCKER_ERROR_LINE_STATS_QUERY,
@@ -10,14 +10,9 @@ export const useDockerDashboard = () => {
   const { t } = useTranslation();
 
   return {
-    name: t('log.analysis.docker.dashboardName'),
-    desc: '',
-    id: '6',
-    category: 'container',
-    categoryName: t('log.analysis.category.container'),
-    collectTypeName: 'docker',
-    filters: {},
-    other: {},
+    ...dashboardInfo(t, t('log.analysis.docker.dashboardName'), {
+      id: '6', category: 'container', collectTypeName: 'docker'
+    }),
     view_sets: [
       // ── Row 1: KPI ×4 (y=0, h=2) ──────────────────────────────────────
       logMetricCard('dockerKpiCard', 0, {

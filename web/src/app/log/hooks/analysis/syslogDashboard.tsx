@@ -1,7 +1,7 @@
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import { renderRatioProgress } from './logCellRenderers';
 import { useTranslation } from '@/utils/i18n';
-import { countMetric, logKpiRow, logPanel, logQuery, logTable } from './logPanel';
+import { countMetric, logKpiRow, logPanel, logQuery, logTable, middlewareDashboard } from './logPanel';
 
 const SYSLOG_BASE = 'collect_type:"syslog"';
 const SYSLOG_HOST = 'hostname';
@@ -48,14 +48,7 @@ export const useSyslogDashboard = () => {
   const { t } = useTranslation();
 
   return {
-    name: 'Syslog 日志分析仪表盘',
-    desc: '',
-    id: 'mock-syslog',
-    category: 'middleware',
-    categoryName: t('log.analysis.category.middleware'),
-    collectTypeName: 'syslog',
-    filters: { group: true, instance: false },
-    other: {},
+    ...middlewareDashboard(t, 'Syslog 日志分析仪表盘', 'syslog', { instance: false }),
     view_sets: [
       ...logKpiRow('syslogKpiCard', 3, [
         {
