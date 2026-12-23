@@ -2,6 +2,7 @@
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
+from apps.opspilot.metis.llm.tools.common.db_output import json_tool_result
 from apps.opspilot.metis.llm.tools.postgres.utils import execute_readonly_query, format_duration, safe_json_dumps
 
 
@@ -75,6 +76,7 @@ def get_top_queries(order_by: str = "mean_time", limit: int = 20, config: Runnab
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def trace_lock_chain(config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     追踪锁等待链
@@ -146,31 +148,27 @@ def trace_lock_chain(config: RunnableConfig = None, instance_name: str = None, i
     ORDER BY level, blocked_pid;
     """
 
-    try:
-        results = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)
+    results = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)
 
-        if not results:
-            return safe_json_dumps({"has_lock_chain": False, "message": "未检测到锁等待链"})
+    if not results:
+        return {"has_lock_chain": False, "message": "未检测到锁等待链"}
 
-        # 分析锁链深度
-        max_level = max(row["level"] for row in results)
-        root_blockers = [row for row in results if row["level"] == 1]
+    # 分析锁链深度
+    max_level = max(row["level"] for row in results)
+    root_blockers = [row for row in results if row["level"] == 1]
 
-        return safe_json_dumps(
-            {
-                "has_lock_chain": True,
-                "max_chain_depth": max_level,
-                "total_blocked_processes": len({row["blocked_pid"] for row in results}),
-                "root_blocking_processes": len({row["blocking_pid"] for row in root_blockers}),
-                "lock_chain": results,
-                "recommendations": [f"发现{max_level}级锁等待链,建议终止根源阻塞进程", "检查长事务和应用逻辑", "考虑设置lock_timeout参数"],
-            }
-        )
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {
+        "has_lock_chain": True,
+        "max_chain_depth": max_level,
+        "total_blocked_processes": len({row["blocked_pid"] for row in results}),
+        "root_blocking_processes": len({row["blocking_pid"] for row in root_blockers}),
+        "lock_chain": results,
+        "recommendations": [f"发现{max_level}级锁等待链,建议终止根源阻塞进程", "检查长事务和应用逻辑", "考虑设置lock_timeout参数"],
+    }
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def get_active_sessions(min_duration_seconds: int = 0, config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     获取活跃会话信息
@@ -218,32 +216,29 @@ def get_active_sessions(min_duration_seconds: int = 0, config: RunnableConfig = 
     ORDER BY query_start NULLS LAST;
     """
 
-    try:
-        results = execute_readonly_query(query, params=(min_duration_seconds,), config=config, instance_name=instance_name, instance_id=instance_id)
+    results = execute_readonly_query(query, params=(min_duration_seconds,), config=config, instance_name=instance_name, instance_id=instance_id)
 
-        # 格式化时间并分类
-        for row in results:
-            row["backend_start"] = str(row["backend_start"])
-            row["transaction_start"] = str(row["transaction_start"]) if row["transaction_start"] else None
-            row["query_start"] = str(row["query_start"]) if row["query_start"] else None
-            row["state_change"] = str(row["state_change"]) if row["state_change"] else None
+    # 格式化时间并分类
+    for row in results:
+        row["backend_start"] = str(row["backend_start"])
+        row["transaction_start"] = str(row["transaction_start"]) if row["transaction_start"] else None
+        row["query_start"] = str(row["query_start"]) if row["query_start"] else None
+        row["state_change"] = str(row["state_change"]) if row["state_change"] else None
 
-            # 分类会话
-            duration = row["query_duration_seconds"] or 0
-            if duration > 3600:
-                row["duration_category"] = "very_long"
-            elif duration > 300:
-                row["duration_category"] = "long"
-            elif duration > 60:
-                row["duration_category"] = "medium"
-            else:
-                row["duration_category"] = "short"
+        # 分类会话
+        duration = row["query_duration_seconds"] or 0
+        if duration > 3600:
+            row["duration_category"] = "very_long"
+        elif duration > 300:
+            row["duration_category"] = "long"
+        elif duration > 60:
+            row["duration_category"] = "medium"
+        else:
+            row["duration_category"] = "short"
 
-        long_sessions = sum(1 for row in results if row["duration_category"] in ["long", "very_long"])
+    long_sessions = sum(1 for row in results if row["duration_category"] in ["long", "very_long"])
 
-        return safe_json_dumps({"total_active_sessions": len(results), "long_running_sessions": long_sessions, "sessions": results})
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {"total_active_sessions": len(results), "long_running_sessions": long_sessions, "sessions": results}
 
 
 @tool()

@@ -2,10 +2,12 @@
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
+from apps.opspilot.metis.llm.tools.common.db_output import json_tool_result
 from apps.opspilot.metis.llm.tools.postgres.utils import execute_readonly_query, format_size, safe_json_dumps
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def check_unused_indexes(
     schema_name: str = "public", size_threshold_mb: int = 10, config: RunnableConfig = None, instance_name: str = None, instance_id: str = None
 ):
@@ -46,30 +48,26 @@ def check_unused_indexes(
     ORDER BY pg_relation_size(indexrelid) DESC;
     """
 
-    try:
-        size_bytes = size_threshold_mb * 1024 * 1024
-        results = execute_readonly_query(query, params=(schema_name, size_bytes), config=config, instance_name=instance_name, instance_id=instance_id)
+    size_bytes = size_threshold_mb * 1024 * 1024
+    results = execute_readonly_query(query, params=(schema_name, size_bytes), config=config, instance_name=instance_name, instance_id=instance_id)
 
-        total_wasted_bytes = sum(row["index_size_bytes"] for row in results)
+    total_wasted_bytes = sum(row["index_size_bytes"] for row in results)
 
-        return safe_json_dumps(
-            {
-                "schema": schema_name,
-                "unused_index_count": len(results),
-                "total_wasted_space": format_size(total_wasted_bytes),
-                "total_wasted_bytes": total_wasted_bytes,
-                "unused_indexes": results,
-                "recommendations": [
-                    f"考虑删除{len(results)}个未使用的索引,可节省{format_size(total_wasted_bytes)}" if results else "未发现大型未使用索引",
-                    "删除前确认索引不再需要,或先禁用索引观察影响",
-                ],
-            }
-        )
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {
+        "schema": schema_name,
+        "unused_index_count": len(results),
+        "total_wasted_space": format_size(total_wasted_bytes),
+        "total_wasted_bytes": total_wasted_bytes,
+        "unused_indexes": results,
+        "recommendations": [
+            f"考虑删除{len(results)}个未使用的索引,可节省{format_size(total_wasted_bytes)}" if results else "未发现大型未使用索引",
+            "删除前确认索引不再需要,或先禁用索引观察影响",
+        ],
+    }
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def recommend_vacuum_strategy(schema_name: str = "public", config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     推荐VACUUM策略
@@ -108,56 +106,51 @@ def recommend_vacuum_strategy(schema_name: str = "public", config: RunnableConfi
     ORDER BY n_dead_tup DESC;
     """
 
-    try:
-        results = execute_readonly_query(query, params=(schema_name,), config=config, instance_name=instance_name, instance_id=instance_id)
+    results = execute_readonly_query(query, params=(schema_name,), config=config, instance_name=instance_name, instance_id=instance_id)
 
-        recommendations = []
-        for row in results:
-            dead_percent = row["dead_tuple_percent"] or 0
-            dead_tuples = row["dead_tuples"] or 0
+    recommendations = []
+    for row in results:
+        dead_percent = row["dead_tuple_percent"] or 0
+        dead_tuples = row["dead_tuples"] or 0
 
-            # 格式化时间
-            row["last_vacuum"] = str(row["last_vacuum"]) if row["last_vacuum"] else "Never"
-            row["last_autovacuum"] = str(row["last_autovacuum"]) if row["last_autovacuum"] else "Never"
-            row["time_since_vacuum"] = str(row["time_since_vacuum"]) if row["time_since_vacuum"] else "Never"
+        # 格式化时间
+        row["last_vacuum"] = str(row["last_vacuum"]) if row["last_vacuum"] else "Never"
+        row["last_autovacuum"] = str(row["last_autovacuum"]) if row["last_autovacuum"] else "Never"
+        row["time_since_vacuum"] = str(row["time_since_vacuum"]) if row["time_since_vacuum"] else "Never"
 
-            # 确定优先级和建议
-            if dead_percent > 30 or dead_tuples > 1000000:
-                row["priority"] = "critical"
-                row["recommendation"] = "立即执行 VACUUM FULL"
-                recommendations.append(row)
-            elif dead_percent > 20 or dead_tuples > 500000:
-                row["priority"] = "high"
-                row["recommendation"] = "尽快执行 VACUUM"
-                recommendations.append(row)
-            elif dead_percent > 10 or dead_tuples > 100000:
-                row["priority"] = "medium"
-                row["recommendation"] = "计划执行 VACUUM"
-                recommendations.append(row)
-            else:
-                row["priority"] = "low"
-                row["recommendation"] = "正常,autovacuum会处理"
+        # 确定优先级和建议
+        if dead_percent > 30 or dead_tuples > 1000000:
+            row["priority"] = "critical"
+            row["recommendation"] = "立即执行 VACUUM FULL"
+            recommendations.append(row)
+        elif dead_percent > 20 or dead_tuples > 500000:
+            row["priority"] = "high"
+            row["recommendation"] = "尽快执行 VACUUM"
+            recommendations.append(row)
+        elif dead_percent > 10 or dead_tuples > 100000:
+            row["priority"] = "medium"
+            row["recommendation"] = "计划执行 VACUUM"
+            recommendations.append(row)
+        else:
+            row["priority"] = "low"
+            row["recommendation"] = "正常,autovacuum会处理"
 
-        critical_count = sum(1 for r in recommendations if r["priority"] == "critical")
-        high_count = sum(1 for r in recommendations if r["priority"] == "high")
+    critical_count = sum(1 for r in recommendations if r["priority"] == "critical")
+    high_count = sum(1 for r in recommendations if r["priority"] == "high")
 
-        return safe_json_dumps(
-            {
-                "schema": schema_name,
-                "total_tables": len(results),
-                "critical_priority": critical_count,
-                "high_priority": high_count,
-                "recommendations": recommendations[:20],  # 只返回前20个
-                "general_advice": [
-                    f"{critical_count}个表需要立即执行VACUUM FULL" if critical_count > 0 else None,
-                    f"{high_count}个表需要尽快执行VACUUM" if high_count > 0 else None,
-                    "考虑调整autovacuum_vacuum_scale_factor参数",
-                    "在低峰时段执行VACUUM FULL操作",
-                ],
-            }
-        )
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {
+        "schema": schema_name,
+        "total_tables": len(results),
+        "critical_priority": critical_count,
+        "high_priority": high_count,
+        "recommendations": recommendations[:20],  # 只返回前20个
+        "general_advice": [
+            f"{critical_count}个表需要立即执行VACUUM FULL" if critical_count > 0 else None,
+            f"{high_count}个表需要尽快执行VACUUM" if high_count > 0 else None,
+            "考虑调整autovacuum_vacuum_scale_factor参数",
+            "在低峰时段执行VACUUM FULL操作",
+        ],
+    }
 
 
 @tool()
@@ -268,6 +261,7 @@ def recommend_index_optimization(
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def check_configuration_tuning(config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     检查配置参数并提供调优建议
@@ -314,35 +308,35 @@ def check_configuration_tuning(config: RunnableConfig = None, instance_name: str
     ORDER BY name;
     """
 
-    try:
-        results = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)
+    results = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)
 
-        recommendations = []
+    recommendations = []
 
-        # 简单的建议逻辑(实际应根据系统资源动态调整)
-        config_advice = {
-            "shared_buffers": "建议设置为系统内存的25%",
-            "effective_cache_size": "建议设置为系统内存的50-75%",
-            "maintenance_work_mem": "建议设置为256MB-2GB",
-            "work_mem": "建议根据并发查询数调整,通常4-16MB",
-            "max_wal_size": "建议设置为2-4GB以减少检查点频率",
-            "checkpoint_completion_target": "建议设置为0.9",
-            "random_page_cost": "SSD建议设置为1.1,HDD保持4.0",
-            "effective_io_concurrency": "SSD建议设置为200",
-        }
+    # 简单的建议逻辑(实际应根据系统资源动态调整)
+    config_advice = {
+        "shared_buffers": "建议设置为系统内存的25%",
+        "effective_cache_size": "建议设置为系统内存的50-75%",
+        "maintenance_work_mem": "建议设置为256MB-2GB",
+        "work_mem": "建议根据并发查询数调整,通常4-16MB",
+        "max_wal_size": "建议设置为2-4GB以减少检查点频率",
+        "checkpoint_completion_target": "建议设置为0.9",
+        "random_page_cost": "SSD建议设置为1.1,HDD保持4.0",
+        "effective_io_concurrency": "SSD建议设置为200",
+    }
 
-        for row in results:
-            if row["name"] in config_advice:
-                row["advice"] = config_advice[row["name"]]
-                recommendations.append(row)
+    for row in results:
+        if row["name"] in config_advice:
+            row["advice"] = config_advice[row["name"]]
+            recommendations.append(row)
 
-        return safe_json_dumps(
-            {
-                "total_parameters": len(results),
-                "parameters": results,
-                "recommendations": recommendations,
-                "general_advice": ["配置调整后需要重启数据库才能生效(部分参数除外)", "建议在测试环境验证配置变更", "使用pgtune等工具生成推荐配置", "监控配置变更后的性能指标"],
-            }
-        )
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {
+        "total_parameters": len(results),
+        "parameters": results,
+        "recommendations": recommendations,
+        "general_advice": [
+            "配置调整后需要重启数据库才能生效(部分参数除外)",
+            "建议在测试环境验证配置变更",
+            "使用pgtune等工具生成推荐配置",
+            "监控配置变更后的性能指标",
+        ],
+    }

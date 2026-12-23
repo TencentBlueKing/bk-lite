@@ -1,6 +1,25 @@
 """数据库工具的输出格式，保持各驱动可独立加载。"""
 
 import json
+from functools import wraps
+
+
+def json_tool_result(dumps):
+    """工具只构造业务结果，成功和失败都使用对应驱动的 JSON 格式。"""
+    def decorate(func):
+        @wraps(func)
+        def wrapped(*args, **kwargs):
+            try:
+                return dumps(func(*args, **kwargs))
+            except Exception as error:
+                # 参数绑定失败时尚未进入工具，调用方仍应收到原始 TypeError。
+                if isinstance(error, TypeError) and error.__traceback__.tb_next is None:
+                    raise
+                return dumps({"error": str(error)})
+
+        return wrapped
+
+    return decorate
 
 
 def format_size(bytes_value) -> str:

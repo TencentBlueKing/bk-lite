@@ -2,10 +2,12 @@
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
+from apps.opspilot.metis.llm.tools.common.db_output import json_tool_result
 from apps.opspilot.metis.llm.tools.postgres.utils import calculate_percentage, execute_readonly_query, format_size, safe_json_dumps
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def get_database_metrics(config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     获取数据库级别监控指标
@@ -52,21 +54,18 @@ def get_database_metrics(config: RunnableConfig = None, instance_name: str = Non
     ORDER BY numbackends DESC;
     """
 
-    try:
-        results = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)
+    results = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)
 
-        # 格式化和增强数据
-        for row in results:
-            row["temporary_size"] = format_size(row["temporary_bytes"])
-            row["stats_reset"] = str(row["stats_reset"]) if row["stats_reset"] else "Never"
+    # 格式化和增强数据
+    for row in results:
+        row["temporary_size"] = format_size(row["temporary_bytes"])
+        row["stats_reset"] = str(row["stats_reset"]) if row["stats_reset"] else "Never"
 
-            # 计算事务回滚率
-            total_xact = row["transactions_committed"] + row["transactions_rolled_back"]
-            row["rollback_ratio"] = calculate_percentage(row["transactions_rolled_back"], total_xact)
+        # 计算事务回滚率
+        total_xact = row["transactions_committed"] + row["transactions_rolled_back"]
+        row["rollback_ratio"] = calculate_percentage(row["transactions_rolled_back"], total_xact)
 
-        return safe_json_dumps({"total_databases": len(results), "databases": results})
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {"total_databases": len(results), "databases": results}
 
 
 @tool()
@@ -167,6 +166,7 @@ def get_table_metrics(
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def get_replication_metrics(config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     获取复制相关监控指标
@@ -207,30 +207,28 @@ def get_replication_metrics(config: RunnableConfig = None, instance_name: str = 
     FROM pg_stat_replication;
     """
 
-    try:
-        results = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)
+    results = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)
 
-        if not results:
-            return safe_json_dumps({"has_replication": False, "message": "未配置复制或当前为从库"})
+    if not results:
+        return {"has_replication": False, "message": "未配置复制或当前为从库"}
 
-        # 格式化数据
-        for row in results:
-            row["write_lag"] = str(row["write_lag"]) if row["write_lag"] else "0"
-            row["flush_lag"] = str(row["flush_lag"]) if row["flush_lag"] else "0"
-            row["replay_lag"] = str(row["replay_lag"]) if row["replay_lag"] else "0"
-            row["sent_lag_size"] = format_size(row["sent_lag_bytes"]) if row["sent_lag_bytes"] else "0 B"
-            row["write_lag_size"] = format_size(row["write_lag_bytes"]) if row["write_lag_bytes"] else "0 B"
-            row["flush_lag_size"] = format_size(row["flush_lag_bytes"]) if row["flush_lag_bytes"] else "0 B"
-            row["replay_lag_size"] = format_size(row["replay_lag_bytes"]) if row["replay_lag_bytes"] else "0 B"
-            row["backend_start"] = str(row["backend_start"])
-            row["reply_time"] = str(row["reply_time"]) if row["reply_time"] else None
+    # 格式化数据
+    for row in results:
+        row["write_lag"] = str(row["write_lag"]) if row["write_lag"] else "0"
+        row["flush_lag"] = str(row["flush_lag"]) if row["flush_lag"] else "0"
+        row["replay_lag"] = str(row["replay_lag"]) if row["replay_lag"] else "0"
+        row["sent_lag_size"] = format_size(row["sent_lag_bytes"]) if row["sent_lag_bytes"] else "0 B"
+        row["write_lag_size"] = format_size(row["write_lag_bytes"]) if row["write_lag_bytes"] else "0 B"
+        row["flush_lag_size"] = format_size(row["flush_lag_bytes"]) if row["flush_lag_bytes"] else "0 B"
+        row["replay_lag_size"] = format_size(row["replay_lag_bytes"]) if row["replay_lag_bytes"] else "0 B"
+        row["backend_start"] = str(row["backend_start"])
+        row["reply_time"] = str(row["reply_time"]) if row["reply_time"] else None
 
-        return safe_json_dumps({"has_replication": True, "replica_count": len(results), "replicas": results})
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {"has_replication": True, "replica_count": len(results), "replicas": results}
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def get_bgwriter_stats(config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     获取后台写入进程统计
@@ -267,25 +265,23 @@ def get_bgwriter_stats(config: RunnableConfig = None, instance_name: str = None,
     FROM pg_stat_bgwriter;
     """
 
-    try:
-        result = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)[0]
+    result = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)[0]
 
-        # 计算百分比和比率
-        total_checkpoints = result["checkpoints_timed"] + result["checkpoints_req"]
-        result["total_checkpoints"] = total_checkpoints
-        result["timed_checkpoint_ratio"] = calculate_percentage(result["checkpoints_timed"], total_checkpoints)
+    # 计算百分比和比率
+    total_checkpoints = result["checkpoints_timed"] + result["checkpoints_req"]
+    result["total_checkpoints"] = total_checkpoints
+    result["timed_checkpoint_ratio"] = calculate_percentage(result["checkpoints_timed"], total_checkpoints)
 
-        total_buffers = result["buffers_checkpoint"] + result["buffers_clean"] + result["buffers_backend"]
-        result["checkpoint_buffer_ratio"] = calculate_percentage(result["buffers_checkpoint"], total_buffers) if total_buffers > 0 else 0
+    total_buffers = result["buffers_checkpoint"] + result["buffers_clean"] + result["buffers_backend"]
+    result["checkpoint_buffer_ratio"] = calculate_percentage(result["buffers_checkpoint"], total_buffers) if total_buffers > 0 else 0
 
-        result["stats_reset"] = str(result["stats_reset"]) if result["stats_reset"] else "Never"
+    result["stats_reset"] = str(result["stats_reset"]) if result["stats_reset"] else "Never"
 
-        return safe_json_dumps(result)
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return result
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def get_wal_metrics(config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     获取WAL相关监控指标
@@ -331,17 +327,14 @@ def get_wal_metrics(config: RunnableConfig = None, instance_name: str = None, in
     FROM pg_stat_wal;
     """
 
+    wal_info = execute_readonly_query(wal_query, config=config, instance_name=instance_name, instance_id=instance_id)[0]
+
+    # pg_stat_wal在PG14+才有
     try:
-        wal_info = execute_readonly_query(wal_query, config=config, instance_name=instance_name, instance_id=instance_id)[0]
+        wal_stats = execute_readonly_query(stat_query, config=config, instance_name=instance_name, instance_id=instance_id)[0]
+        wal_stats["wal_size"] = format_size(wal_stats["wal_bytes"])
+        wal_stats["stats_reset"] = str(wal_stats["stats_reset"]) if wal_stats["stats_reset"] else "Never"
+    except Exception:
+        wal_stats = {"note": "pg_stat_wal需要PostgreSQL 14+"}
 
-        # pg_stat_wal在PG14+才有
-        try:
-            wal_stats = execute_readonly_query(stat_query, config=config, instance_name=instance_name, instance_id=instance_id)[0]
-            wal_stats["wal_size"] = format_size(wal_stats["wal_bytes"])
-            wal_stats["stats_reset"] = str(wal_stats["stats_reset"]) if wal_stats["stats_reset"] else "Never"
-        except Exception:
-            wal_stats = {"note": "pg_stat_wal需要PostgreSQL 14+"}
-
-        return safe_json_dumps({"wal_info": wal_info, "wal_stats": wal_stats})
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {"wal_info": wal_info, "wal_stats": wal_stats}
