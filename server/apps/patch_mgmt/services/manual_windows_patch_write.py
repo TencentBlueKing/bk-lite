@@ -4,12 +4,11 @@
 存储失败恢复由模块内部统一编排。
 """
 
-from django.core.exceptions import ObjectDoesNotExist
 from rest_framework import serializers
 
 from apps.patch_mgmt.constants import OSType, PackageStatus
 from apps.patch_mgmt.exceptions import PatchBusinessError
-from apps.patch_mgmt.models import Patch
+from apps.patch_mgmt.models import Patch, WindowsPatchDetail
 from apps.patch_mgmt.serializers.patch import PatchListSerializer
 from apps.patch_mgmt.services.windows_package import (
     WindowsPackageError,
@@ -92,9 +91,8 @@ def create_manual_windows_patch(*, metadata, uploaded_file, context) -> Patch:
 
 
 def _record_update_ids(patch: Patch) -> None:
-    try:
-        detail = patch.windows_detail
-    except (AttributeError, ObjectDoesNotExist):
+    detail = WindowsPatchDetail.objects.filter(patch=patch).first()
+    if detail is None:
         return
     ensure_update_ids(detail, catalog_index_for_assessment(), allow_lookup=True)
 
