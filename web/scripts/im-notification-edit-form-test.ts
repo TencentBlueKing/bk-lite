@@ -96,9 +96,16 @@ const imModal = readFileSync(
   new URL('../src/app/system-manager/components/channel/im-notification/IMNotificationConfigModal.tsx', import.meta.url),
   'utf8',
 );
-assert.match(imModal, /dropdownRender/);
-assert.match(imModal, /function AccountAssociationField/);
-assert.doesNotMatch(imModal, /AccountAssociationSelect/);
+const associationField = readFileSync(
+  new URL('../src/components/account-association-field/index.tsx', import.meta.url),
+  'utf8',
+);
+const sharedFieldImport = /import AccountAssociationField, \{ type AccountAssociationOption \} from '@\/components\/account-association-field';/;
+assert.match(imModal, sharedFieldImport);
+assert.match(associationField, /dropdownRender/);
+assert.match(associationField, /value=\{value \?\? undefined\}/);
+assert.match(associationField, /onChange=\{\(next\) => onChange\?\.\(next \?\? null\)\}/);
+assert.match(associationField, /onMouseDown=\{\(event\) => event\.preventDefault\(\)\}/);
 assert.match(imModal, /name="account_association"/);
 assert.match(imModal, /required: true/);
 const instanceAt = imModal.indexOf('name="integration_instance"');
@@ -113,11 +120,13 @@ const skillChannelPage = readFileSync(
   new URL('../src/app/opspilot/(pages)/skill/detail/channel/page.tsx', import.meta.url),
   'utf8',
 );
-assert.match(channelModal, /function AccountAssociationField/);
-assert.match(channelModal, /dropdownRender/);
-assert.doesNotMatch(channelModal, /AccountAssociationSelect/);
-assert.match(skillChannelPage, /function AccountAssociationField/);
-assert.match(skillChannelPage, /dropdownRender/);
+assert.match(channelModal, sharedFieldImport);
+assert.match(skillChannelPage, sharedFieldImport);
+for (const caller of [imModal, channelModal, skillChannelPage]) {
+  assert.match(caller, /<AccountAssociationField/);
+  assert.doesNotMatch(caller, /function AccountAssociationField/);
+  assert.doesNotMatch(caller, /AccountAssociationSelect/);
+}
 assert.doesNotMatch(skillChannelPage, /@\/app\/system-manager\/components/);
 assert.match(imModal, /accountAssociationTooltip/);
 assert.match(imModal, /GroupTreeSelect/);
