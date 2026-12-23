@@ -1,4 +1,4 @@
-import { dashboardMetrics, display, formulaMetric, higherIsBetter, metricGuide, vividPalette, rateMetric } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, higherIsBetter, metricGuide, vividPalette, rateMetric, telegrafDashboard } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 import {
   POSTGRES_FLUSH_LAG_QUERY,
@@ -17,7 +17,7 @@ function databaseRate(...args: Parameters<typeof rateMetric>) {
 
 export const PG_PALETTE = { ...vividPalette } as const;
 
-const { metrics, field, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, chart, chartWithLineGuides } = dashboardMetrics([
   formulaMetric('postgresql_numbackends', '活跃连接数',
     display('counts', PG_PALETTE.blue, '活跃数据库会话数量。'),
     'sum without (db) (postgresql_numbackends{__$labels__})'
@@ -88,12 +88,7 @@ const { metrics, field, series, card, chart } = dashboardMetrics([
 ]);
 
 export const POSTGRESQL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
-  routeKey: 'postgres',
-  pageTitle: 'PostgreSQL 监控仪表盘',
-  objectFallbackName: 'PostgreSQL',
-  instanceType: 'postgres',
-  collectionStatusQuery: "count({instance_type='postgres', collect_type='database', __$labels__}) by (instance_id)",
-  metaItems: ['Telegraf', 'database'],
+  ...telegrafDashboard('postgres', 'PostgreSQL', 'database'),
   metrics,
   summaryCards: [
     card('postgresql_numbackends', {
@@ -149,62 +144,38 @@ export const POSTGRESQL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     })
   ],
   charts: [
-    chart({
-      title: '事务提交与回滚',
-      subtitle: '提交与回滚速率',
-      guide: [
+    chart('事务提交与回滚', '提交与回滚速率',
+      [
         { label: '提交', detail: '成功提交的事务速率。' },
         { label: '回滚', detail: '失败或冲突回滚的事务速率。' }
       ],
-      series: [
-        series('postgresql_xact_commit_rate', '提交速率'),
-        series('postgresql_xact_rollback_rate', '回滚速率')
-      ]
-    }),
-    chart({
-      title: '数据操作速率',
-      subtitle: '插入、更新、删除',
-      guide: metricGuide('数据操作', '行级插入、更新、删除操作速率。'),
-      series: [
-        series('postgresql_tup_inserted_rate', '插入'),
-        series('postgresql_tup_updated_rate', '更新'),
-        series('postgresql_tup_deleted_rate', '删除')
-      ]
-    }),
-    chart({
-      title: '缓存与磁盘读',
-      subtitle: '缓存命中与磁盘读',
-      lines: [
-        { metric: 'postgresql_blks_hit_rate', label: '缓存命中', detail: '由共享缓冲区满足的块读取速率。' },
-        { metric: 'postgresql_blks_read_rate', label: '磁盘读取', detail: '需要从磁盘读取的块速率。' }
-      ]
-    }),
-    chart({
-      title: '缓冲区写入活动',
-      subtitle: '检查点与后端写入',
-      guide: metricGuide('缓冲区写入', '检查点、后端和后台清理写出缓冲区的速率。'),
-      series: [
-        series('postgresql_buffers_checkpoint_rate', '检查点写入'),
-        series('postgresql_buffers_backend_rate', '后端写入'),
-        series('postgresql_maxwritten_clean_rate', '后台清理')
-      ]
-    }),
-    chart({
-      title: '查询行读取趋势',
-      subtitle: '返回与提取行数',
-      lines: [
-        { metric: 'postgresql_tup_returned_rate', label: '返回行', detail: '查询结果集中返回行速率。' },
-        { metric: 'postgresql_tup_fetched_rate', label: '提取行', detail: '查询期间从存储提取行速率。' }
-      ]
-    }),
-    chart({
-      title: '检查点趋势',
-      subtitle: '定时与请求触发',
-      lines: [
-        { metric: 'postgresql_checkpoints_timed_rate', label: '定时检查点', detail: '系统按计划触发的检查点速率。' },
-        { metric: 'postgresql_checkpoints_req_rate', label: '请求检查点', detail: '因 WAL 压力请求触发的检查点速率。' }
-      ]
-    })
+      series('postgresql_xact_commit_rate', '提交速率'),
+      series('postgresql_xact_rollback_rate', '回滚速率')
+    ),
+    chart('数据操作速率', '插入、更新、删除',
+      metricGuide('数据操作', '行级插入、更新、删除操作速率。'),
+      series('postgresql_tup_inserted_rate', '插入'),
+      series('postgresql_tup_updated_rate', '更新'),
+      series('postgresql_tup_deleted_rate', '删除')
+    ),
+    chartWithLineGuides('缓存与磁盘读', '缓存命中与磁盘读',
+      { metric: 'postgresql_blks_hit_rate', label: '缓存命中', detail: '由共享缓冲区满足的块读取速率。' },
+      { metric: 'postgresql_blks_read_rate', label: '磁盘读取', detail: '需要从磁盘读取的块速率。' }
+    ),
+    chart('缓冲区写入活动', '检查点与后端写入',
+      metricGuide('缓冲区写入', '检查点、后端和后台清理写出缓冲区的速率。'),
+      series('postgresql_buffers_checkpoint_rate', '检查点写入'),
+      series('postgresql_buffers_backend_rate', '后端写入'),
+      series('postgresql_maxwritten_clean_rate', '后台清理')
+    ),
+    chartWithLineGuides('查询行读取趋势', '返回与提取行数',
+      { metric: 'postgresql_tup_returned_rate', label: '返回行', detail: '查询结果集中返回行速率。' },
+      { metric: 'postgresql_tup_fetched_rate', label: '提取行', detail: '查询期间从存储提取行速率。' }
+    ),
+    chartWithLineGuides('检查点趋势', '定时与请求触发',
+      { metric: 'postgresql_checkpoints_timed_rate', label: '定时检查点', detail: '系统按计划触发的检查点速率。' },
+      { metric: 'postgresql_checkpoints_req_rate', label: '请求检查点', detail: '因 WAL 压力请求触发的检查点速率。' }
+    )
   ],
   barPanels: [
     {

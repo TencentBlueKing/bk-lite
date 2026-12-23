@@ -14,7 +14,7 @@ export const REDIS_PALETTE = {
   neutralSoft: '#E2E8F0'
 } as const;
 
-const { metrics, field, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, chart, chartWithLineGuides } = dashboardMetrics([
   rawMetric('redis_uptime', '运行时长', display('s', REDIS_PALETTE.indigo, 'Redis 实例持续运行时间，反映服务稳定性。')),
   rawMetric('redis_used_memory', '内存使用量', display('bytes', REDIS_PALETTE.blue, 'Redis 实例当前占用的总内存，包括数据存储和内部数据结构。')),
   rawMetric('redis_maxmemory', '内存上限配置', display('bytes', REDIS_PALETTE.neutral, 'Redis 实例配置的最大可用内存限制。')),
@@ -115,64 +115,36 @@ export const REDIS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     })
   ],
   charts: [
-    chart({
-      title: '内存压力趋势',
-      subtitle: '已用内存与上限',
-      guide: [
+    chart('内存压力趋势', '已用内存与上限',
+      [
         { label: '已用内存', detail: 'Redis 实例当前占用内存。' },
         { label: '内存上限', detail: '配置的内存上限,虚线表示;未配置时无此线。' }
       ],
-      series: [
-        series('redis_used_memory', '已用内存'),
-        { metric: 'redis_maxmemory', label: '内存上限', color: REDIS_PALETTE.neutral, unit: 'bytes', style: 'limit' }
-      ]
-    }),
-    chart({
-      title: '缓存命中趋势',
-      subtitle: '键命中与未命中频率',
-      lines: [
-        { metric: 'redis_keyspace_hits_rate', label: '键命中', detail: '键空间成功命中频率。' },
-        { metric: 'redis_keyspace_misses_rate', label: '键未命中', detail: '键空间未命中频率,持续升高需优化缓存策略。' }
-      ]
-    }),
-    chart({
-      title: '命令吞吐趋势',
-      subtitle: '命令处理平均速率',
-      lines: [
-        { metric: 'redis_total_commands_processed_rate', label: '命令速率', detail: '所选时间窗口内命令处理平均速率；与其他 rate 指标口径一致。' }
-      ]
-    }),
-    chart({
-      title: '键生命周期',
-      subtitle: '过期与驱逐',
-      lines: [
-        { metric: 'redis_expired_keys_rate', detail: '键到期被自动清除的速率。' },
-        { metric: 'redis_evicted_keys_rate', detail: '内存压力下被驱逐键的速率,非零说明内存吃紧。连接拒绝见连接数 KPI 副文案。' }
-      ]
-    }),
-    chart({
-      title: '网络流量',
-      subtitle: '入流量与出流量',
-      lines: [
-        { metric: 'redis_total_net_input_bytes_rate', detail: 'Redis 接收网络数据的速率。' },
-        { metric: 'redis_total_net_output_bytes_rate', detail: 'Redis 发送网络数据的速率。' }
-      ]
-    }),
-    chart({
-      title: '内存碎片',
-      subtitle: '碎片率',
-      lines: [
-        { metric: 'redis_mem_fragmentation_ratio', detail: '操作系统分配内存与 Redis 实际使用内存的比值,>1.5 通常表示碎片严重。' }
-      ]
-    }),
-    chart({
-      title: '客户端连接趋势',
-      subtitle: '活跃与阻塞',
-      lines: [
-        { metric: 'redis_clients', label: '活跃连接', detail: '当前客户端连接数变化。' },
-        { metric: 'redis_blocked_clients', label: '阻塞客户端', detail: '处于阻塞等待的客户端数；持续非零优先查阻塞命令（如 BLPOP）与慢消费。连接拒绝见连接数 KPI 副文案。' }
-      ]
-    })
+      series('redis_used_memory', '已用内存'),
+      { metric: 'redis_maxmemory', label: '内存上限', color: REDIS_PALETTE.neutral, unit: 'bytes', style: 'limit' }
+    ),
+    chartWithLineGuides('缓存命中趋势', '键命中与未命中频率',
+      { metric: 'redis_keyspace_hits_rate', label: '键命中', detail: '键空间成功命中频率。' },
+      { metric: 'redis_keyspace_misses_rate', label: '键未命中', detail: '键空间未命中频率,持续升高需优化缓存策略。' }
+    ),
+    chartWithLineGuides('命令吞吐趋势', '命令处理平均速率',
+      { metric: 'redis_total_commands_processed_rate', label: '命令速率', detail: '所选时间窗口内命令处理平均速率；与其他 rate 指标口径一致。' }
+    ),
+    chartWithLineGuides('键生命周期', '过期与驱逐',
+      { metric: 'redis_expired_keys_rate', detail: '键到期被自动清除的速率。' },
+      { metric: 'redis_evicted_keys_rate', detail: '内存压力下被驱逐键的速率,非零说明内存吃紧。连接拒绝见连接数 KPI 副文案。' }
+    ),
+    chartWithLineGuides('网络流量', '入流量与出流量',
+      { metric: 'redis_total_net_input_bytes_rate', detail: 'Redis 接收网络数据的速率。' },
+      { metric: 'redis_total_net_output_bytes_rate', detail: 'Redis 发送网络数据的速率。' }
+    ),
+    chartWithLineGuides('内存碎片', '碎片率',
+      { metric: 'redis_mem_fragmentation_ratio', detail: '操作系统分配内存与 Redis 实际使用内存的比值,>1.5 通常表示碎片严重。' }
+    ),
+    chartWithLineGuides('客户端连接趋势', '活跃与阻塞',
+      { metric: 'redis_clients', label: '活跃连接', detail: '当前客户端连接数变化。' },
+      { metric: 'redis_blocked_clients', label: '阻塞客户端', detail: '处于阻塞等待的客户端数；持续非零优先查阻塞命令（如 BLPOP）与慢消费。连接拒绝见连接数 KPI 副文案。' }
+    )
   ],
   ringPanels: [],
   barPanels: [],

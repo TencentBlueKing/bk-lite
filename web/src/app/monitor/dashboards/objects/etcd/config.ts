@@ -7,7 +7,8 @@ import {
   instanceSum,
   lowerIsBetter,
   metricGuide,
-  palette
+  palette,
+  telegrafDashboard
 } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
@@ -22,7 +23,7 @@ const IS_LEADER_ENUM = {
   0: { label: '从节点', color: '#8c8c8c' }
 };
 
-const { metrics, field, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, chart, chartWithLineGuides } = dashboardMetrics([
   instanceMax('etcd_has_leader', '集群主节点', display('none', palette.green, '集群是否具备可用的主节点。'), 'etcd_server_has_leader_gauge'),
   instanceMax('etcd_is_leader', '本机角色', display('none', palette.blue, '当前实例是主节点还是从节点。'), 'etcd_server_is_leader_gauge'),
   formulaMetric('etcd_backend_usage_pct', '后端存储使用率',
@@ -103,13 +104,7 @@ const { metrics, field, series, card, chart } = dashboardMetrics([
  * 不是 HTTP 中间件 QPS 模板。
  */
 export const ETCD_DASHBOARD_CONFIG: SimpleDashboardConfig = {
-  routeKey: 'etcd',
-  pageTitle: 'Etcd 监控仪表盘',
-  objectFallbackName: 'Etcd',
-  instanceType: 'etcd',
-  collectionStatusQuery:
-    "count({instance_type='etcd', collect_type='bkpull', __$labels__}) by (instance_id)",
-  metaItems: ['Telegraf', 'bkpull', 'Raft'],
+  ...telegrafDashboard('etcd', 'Etcd', 'bkpull', 'Raft'),
   metrics,
   summaryCards: [
     {
@@ -150,60 +145,40 @@ export const ETCD_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     }),
   ],
   charts: [
-    chart({
-      title: '磁盘时延',
-      subtitle: 'WAL fsync / Backend commit P99',
-      guide: [
+    chart('磁盘时延', 'WAL fsync / Backend commit P99',
+      [
         { label: 'WAL', detail: 'WAL 刷盘 P99。' },
         { label: 'Backend', detail: '后端 commit P99。' }
       ],
-      series: [
-        series('etcd_wal_fsync_p99'),
-        series('etcd_backend_commit_p99')
-      ]
-    }),
-    chart({
-      title: '切主与心跳',
-      subtitle: '主节点切换 / 心跳失败',
-      lines: [
-        { metric: 'etcd_leader_changes_rate', label: '切主', detail: '主节点切换频率，频繁切换说明集群不稳。' },
-        { metric: 'etcd_heartbeat_fail_rate', label: '心跳失败', detail: '心跳发送失败速率。' }
-      ]
-    }),
-    chart({
-      title: 'Apply Lag',
-      subtitle: '已提交未应用的提案数',
-      guide: '已提交但未应用的提案积压，持续抬升需结合磁盘时延排查。',
-      series: [series('etcd_apply_lag', 'Apply Lag')]
-    }),
-    chart({
-      title: '提案吞吐',
-      subtitle: '提交 vs 应用 vs 失败',
-      guide: [
+      series('etcd_wal_fsync_p99'),
+      series('etcd_backend_commit_p99')
+    ),
+    chartWithLineGuides('切主与心跳', '主节点切换 / 心跳失败',
+      { metric: 'etcd_leader_changes_rate', label: '切主', detail: '主节点切换频率，频繁切换说明集群不稳。' },
+      { metric: 'etcd_heartbeat_fail_rate', label: '心跳失败', detail: '心跳发送失败速率。' }
+    ),
+    chart('Apply Lag', '已提交未应用的提案数',
+      '已提交但未应用的提案积压，持续抬升需结合磁盘时延排查。',
+      series('etcd_apply_lag', 'Apply Lag')
+    ),
+    chart('提案吞吐', '提交 vs 应用 vs 失败',
+      [
         { label: '提交/应用', detail: '提案提交与应用速率应大致匹配。' },
         { label: '失败', detail: '提案失败速率，非零需排查。' }
       ],
-      series: [
-        series('etcd_proposals_committed_rate', '提交'),
-        series('etcd_proposals_applied_rate', '应用'),
-        series('etcd_proposals_failed_rate', '失败')
-      ]
-    }),
-    chart({
-      title: '后端碎片率',
-      subtitle: '已分配与实际使用之间的碎片',
-      guide: metricGuide('碎片', '后端碎片率升高时考虑 defrag。'),
-      series: [series('etcd_fragmentation_pct', '碎片率')]
-    }),
-    chart({
-      title: 'Put / Delete',
-      subtitle: '写入与删除频率',
-      guide: metricGuide('写入', 'Put/Delete 操作频率。'),
-      series: [
-        series('etcd_put_rate', 'Put'),
-        series('etcd_delete_rate', 'Delete')
-      ]
-    })
+      series('etcd_proposals_committed_rate', '提交'),
+      series('etcd_proposals_applied_rate', '应用'),
+      series('etcd_proposals_failed_rate', '失败')
+    ),
+    chart('后端碎片率', '已分配与实际使用之间的碎片',
+      metricGuide('碎片', '后端碎片率升高时考虑 defrag。'),
+      series('etcd_fragmentation_pct', '碎片率')
+    ),
+    chart('Put / Delete', '写入与删除频率',
+      metricGuide('写入', 'Put/Delete 操作频率。'),
+      series('etcd_put_rate', 'Put'),
+      series('etcd_delete_rate', 'Delete')
+    )
   ],
   ringPanels: [],
   barPanels: [],

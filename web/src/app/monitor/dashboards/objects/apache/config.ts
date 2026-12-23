@@ -1,4 +1,4 @@
-import { dashboardMetrics, display, formulaMetric, lowerIsBetter, metricGuide, palette, rateMetric, rawMetric } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, lowerIsBetter, metricGuide, palette, rateMetric, rawMetric, telegrafDashboard } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 const { metrics, field, series, card, chart } = dashboardMetrics([
@@ -27,12 +27,7 @@ const { metrics, field, series, card, chart } = dashboardMetrics([
 ]);
 
 export const APACHE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
-  routeKey: 'apache',
-  pageTitle: 'Apache 监控仪表盘',
-  objectFallbackName: 'Apache',
-  instanceType: 'apache',
-  collectionStatusQuery: "count({instance_type='apache', collect_type='middleware', __$labels__}) by (instance_id)",
-  metaItems: ['Telegraf', 'middleware'],
+  ...telegrafDashboard('apache', 'Apache', 'middleware'),
   metrics,
   summaryCards: [
     {
@@ -70,55 +65,35 @@ export const APACHE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     })
   ],
   charts: [
-    chart({
-      title: '请求速率趋势',
-      subtitle: '请求处理速率',
-      guide: metricGuide('请求速率', '请求处理速率（req/s）。'),
-      series: [
-        series('apache_ReqPerSec')
-      ]
-    }),
-    chart({
-      title: '传输速率趋势',
-      subtitle: '数据传输速率',
-      guide: metricGuide('传输速率', '字节传输速率；与请求速率分开展示。流量飙升而请求平稳可能有大文件传输。'),
-      series: [
-        series('apache_BytesPerSec')
-      ]
-    }),
-    chart({
-      title: 'Worker 状态趋势',
-      subtitle: '忙碌、空闲',
-      guide: metricGuide('Worker 状态', '对比忙碌和空闲 Worker 数量，识别处理容量是否紧张。'),
-      series: [
-        series('apache_BusyWorkers'),
-        series('apache_IdleWorkers')
-      ]
-    }),
-    chart({
-      title: 'Scoreboard 状态趋势',
-      subtitle: '连接状态变化',
-      guide: metricGuide('连接槽位', '空闲槽位/等待/读取/发送状态变化；发送与读取持续升高表示处理压力增大。'),
-      series: [
-        { metric: 'apache_scboard_open', label: '空闲槽位', color: '#8a5cff', unit: 'counts' },
-        series('apache_scboard_waiting', '等待连接'),
-        series('apache_scboard_reading', '读取请求'),
-        { metric: 'apache_scboard_sending', label: '发送响应', color: '#ff8a1f', unit: 'counts' }
-      ]
-    }),
-    chart({
-      title: '系统负载趋势',
-      subtitle: '1、5、15 分钟',
-      guide: [
+    chart('请求速率趋势', '请求处理速率',
+      metricGuide('请求速率', '请求处理速率（req/s）。'),
+      series('apache_ReqPerSec')
+    ),
+    chart('传输速率趋势', '数据传输速率',
+      metricGuide('传输速率', '字节传输速率；与请求速率分开展示。流量飙升而请求平稳可能有大文件传输。'),
+      series('apache_BytesPerSec')
+    ),
+    chart('Worker 状态趋势', '忙碌、空闲',
+      metricGuide('Worker 状态', '对比忙碌和空闲 Worker 数量，识别处理容量是否紧张。'),
+      series('apache_BusyWorkers'),
+      series('apache_IdleWorkers')
+    ),
+    chart('Scoreboard 状态趋势', '连接状态变化',
+      metricGuide('连接槽位', '空闲槽位/等待/读取/发送状态变化；发送与读取持续升高表示处理压力增大。'),
+      { metric: 'apache_scboard_open', label: '空闲槽位', color: '#8a5cff', unit: 'counts' },
+      series('apache_scboard_waiting', '等待连接'),
+      series('apache_scboard_reading', '读取请求'),
+      { metric: 'apache_scboard_sending', label: '发送响应', color: '#ff8a1f', unit: 'counts' }
+    ),
+    chart('系统负载趋势', '1、5、15 分钟',
+      [
         { label: '系统负载', detail: '对比 1、5、15 分钟平均负载，判断压力是否持续。' },
         { label: '注意', detail: '系统负载含所有进程（非仅 Apache），不能直接等同于 Apache 的 CPU 压力。' }
       ],
-      series: [
-        series('apache_Load1', '1 分钟'),
-        series('apache_Load5', '5 分钟'),
-        { metric: 'apache_Load15', label: '15 分钟', color: '#8a5cff', unit: 'none' }
-      ]
-    })
+      series('apache_Load1', '1 分钟'),
+      series('apache_Load5', '5 分钟'),
+      { metric: 'apache_Load15', label: '15 分钟', color: '#8a5cff', unit: 'none' }
+    )
   ],
   ringPanels: [
     {

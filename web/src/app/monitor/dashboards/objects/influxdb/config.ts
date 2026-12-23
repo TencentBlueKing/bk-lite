@@ -1,7 +1,7 @@
-import { dashboardMetrics, display, instanceCountRate, instanceMax, instanceSum, lowerIsBetter, metricGuide, vividPalette } from '../common/metric-config';
+import { dashboardMetrics, display, instanceCountRate, instanceMax, instanceSum, lowerIsBetter, metricGuide, vividPalette, telegrafDashboard } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
-const { metrics, field, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, chart, chartWithLineGuides } = dashboardMetrics([
   instanceSum('influxdb_num_series', 'Series 数',
     display('counts', vividPalette.blue, '所有数据库序列总数，是 InfluxDB 高基数风险的核心指标。'),
     'influxdb_database_numSeries'
@@ -52,13 +52,7 @@ const { metrics, field, series, card, chart } = dashboardMetrics([
  * 不是通用 RDBMS 会话/表空间模型。仅 9 个指标，刻意做瘦盘。
  */
 export const INFLUXDB_DASHBOARD_CONFIG: SimpleDashboardConfig = {
-  routeKey: 'influxdb',
-  pageTitle: 'InfluxDB 监控仪表盘',
-  objectFallbackName: 'InfluxDB',
-  instanceType: 'influxdb',
-  collectionStatusQuery:
-    "count({instance_type='influxdb', collect_type='database', __$labels__}) by (instance_id)",
-  metaItems: ['Telegraf', 'database', 'Cardinality'],
+  ...telegrafDashboard('influxdb', 'InfluxDB', 'database', 'Cardinality'),
   metrics,
   summaryCards: [
     card('influxdb_num_series', {
@@ -84,40 +78,24 @@ export const INFLUXDB_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     })
   ],
   charts: [
-    chart({
-      title: '读写请求',
-      subtitle: '写入 vs 查询',
-      lines: [
-        { metric: 'influxdb_write_req_rate', label: '写入', detail: 'HTTP 写入请求速率。' },
-        { metric: 'influxdb_query_req_rate', label: '查询', detail: 'HTTP 查询请求速率。' }
-      ]
-    }),
-    chart({
-      title: '写入完整性',
-      subtitle: '持久化失败 vs 丢弃',
-      guide: metricGuide('写入路径', '失败=已接收但落盘失败；丢弃=持久化前被丢。两者抬升都意味着 ingest 不完整。'),
-      series: [
-        series('influxdb_points_fail_rate', '持久化失败'),
-        series('influxdb_points_dropped_rate', '丢弃')
-      ]
-    }),
-    chart({
-      title: 'HTTP 错误',
-      subtitle: '5XX / 4XX / 认证失败',
-      lines: [
-        { metric: 'influxdb_server_error_rate', label: '5XX', detail: '服务端错误。' },
-        { metric: 'influxdb_client_error_rate', label: '4XX', detail: '客户端/协议错误。' },
-        { metric: 'influxdb_auth_fail_rate', label: '认证失败', detail: '鉴权失败，可能是配置错误或扫描噪声。' }
-      ]
-    }),
-    chart({
-      title: '堆内存趋势',
-      subtitle: 'HeapAlloc',
-      guide: metricGuide('堆内存', 'Go 运行时堆分配大小随时间变化。'),
-      series: [
-        series('influxdb_heap_alloc', 'HeapAlloc')
-      ]
-    })
+    chartWithLineGuides('读写请求', '写入 vs 查询',
+      { metric: 'influxdb_write_req_rate', label: '写入', detail: 'HTTP 写入请求速率。' },
+      { metric: 'influxdb_query_req_rate', label: '查询', detail: 'HTTP 查询请求速率。' }
+    ),
+    chart('写入完整性', '持久化失败 vs 丢弃',
+      metricGuide('写入路径', '失败=已接收但落盘失败；丢弃=持久化前被丢。两者抬升都意味着 ingest 不完整。'),
+      series('influxdb_points_fail_rate', '持久化失败'),
+      series('influxdb_points_dropped_rate', '丢弃')
+    ),
+    chartWithLineGuides('HTTP 错误', '5XX / 4XX / 认证失败',
+      { metric: 'influxdb_server_error_rate', label: '5XX', detail: '服务端错误。' },
+      { metric: 'influxdb_client_error_rate', label: '4XX', detail: '客户端/协议错误。' },
+      { metric: 'influxdb_auth_fail_rate', label: '认证失败', detail: '鉴权失败，可能是配置错误或扫描噪声。' }
+    ),
+    chart('堆内存趋势', 'HeapAlloc',
+      metricGuide('堆内存', 'Go 运行时堆分配大小随时间变化。'),
+      series('influxdb_heap_alloc', 'HeapAlloc')
+    )
   ],
   ringPanels: [],
   barPanels: [],

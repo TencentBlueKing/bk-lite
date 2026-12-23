@@ -104,12 +104,10 @@ export const WEBSITE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     }
   ],
   charts: [
-    chart({
-      title: '探测成功率趋势',
-      subtitle: '可用性变化',
-      guide: metricGuide('成功率趋势', '下跌时先看探测结果分布与响应时间；连接失败/超时/DNS 不会产生 HTTP 状态码。'),
-      series: [series('website_success_rate_avg')]
-    }),
+    chart('探测成功率趋势', '可用性变化',
+      metricGuide('成功率趋势', '下跌时先看探测结果分布与响应时间；连接失败/超时/DNS 不会产生 HTTP 状态码。'),
+      series('website_success_rate_avg')
+    ),
     {
       title: '响应时间趋势',
       subtitle: '平均与峰值',

@@ -96,68 +96,44 @@ export const ACTIVE_DIRECTORY_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     }),
   ],
   charts: [
-    chart({
-      title: 'LDAP 认证与操作',
-      subtitle: '绑定 / 搜索 / 写入 / 新连接 / 绑定耗时',
-      guide: metricGuide('LDAP 操作', '认证绑定与目录读写速率；绑定耗时右轴语义通过独立序列呈现。'),
-      series: [
-        series('ad_ldap_successful_binds_persec', '成功绑定'),
-        series('ad_ldap_searches_persec', '搜索'),
-        series('ad_ldap_writes_persec', '写入'),
-        series('ad_ldap_new_connections_persec', '新连接'),
-        series('ad_ldap_bind_time', '绑定耗时'),
-      ],
-    }),
-    chart({
-      title: 'NTDS 目录服务',
-      subtitle: '读 / 搜 / 写 / 线程 / Notify 队列',
-      guide: metricGuide('NTDS', 'Directory Services 读写吞吐与 notify 队列，反映目录引擎负载。'),
-      series: [
-        series('ad_ds_directory_reads_persec'),
-        series('ad_ds_directory_searches_persec'),
-        series('ad_ds_directory_writes_persec'),
-        series('ad_ds_threads_in_use', '目录线程'),
-        series('ad_ds_notify_queue_size'),
-      ],
-    }),
-    chart({
-      title: '复制健康',
-      subtitle: '积压 / 全量同步剩余',
-      guide: metricGuide('复制', '待复制操作与同步积压；全量同步剩余对象非零表示仍在 catch-up。'),
-      series: [
-        series('ad_dra_pending_replication_operations'),
-        series('ad_dra_pending_replication_synchronizations', '待同步'),
-        series('ad_dra_inbound_full_sync_objects_remaining', '全量同步剩余'),
-      ],
-    }),
-    chart({
-      title: '复制吞吐',
-      subtitle: '入站 / 出站字节速率',
-      guide: metricGuide('复制带宽', '域间复制字节速率，用于观察复制风暴或链路压力。'),
-      series: [
-        series('ad_dra_inbound_bytes_total_persec', '入站'),
-        series('ad_dra_outbound_bytes_total_persec', '出站'),
-      ],
-    }),
-    chart({
-      title: '会话与 ATQ',
-      subtitle: '客户端会话 / 排队 / 延迟',
-      guide: metricGuide('ATQ', '客户端会话与 ATQ 排队延迟，定位域控内部请求排队瓶颈。'),
-      series: [
-        series('ad_ldap_client_sessions', '客户端会话'),
-        series('ad_atq_outstanding_queued_requests', 'ATQ 排队'),
-        series('ad_atq_estimated_queue_delay', 'ATQ 延迟'),
-      ],
-    }),
-    chart({
-      title: 'LDAP 端点延迟',
-      subtitle: 'LDAP / LDAPS 探测 RTT',
-      guide: metricGuide('探测 RTT', '本地 LDAP/LDAPS TCP 探测往返时延，类似 synthetic 监控的 latency SLO。'),
-      series: [
-        series('ad_ldap_probe_response_time', 'LDAP'),
-        series('ad_ldaps_probe_response_time', 'LDAPS'),
-      ],
-    }),
+    chart('LDAP 认证与操作', '绑定 / 搜索 / 写入 / 新连接 / 绑定耗时',
+      metricGuide('LDAP 操作', '认证绑定与目录读写速率；绑定耗时右轴语义通过独立序列呈现。'),
+      series('ad_ldap_successful_binds_persec', '成功绑定'),
+      series('ad_ldap_searches_persec', '搜索'),
+      series('ad_ldap_writes_persec', '写入'),
+      series('ad_ldap_new_connections_persec', '新连接'),
+      series('ad_ldap_bind_time', '绑定耗时')
+    ),
+    chart('NTDS 目录服务', '读 / 搜 / 写 / 线程 / Notify 队列',
+      metricGuide('NTDS', 'Directory Services 读写吞吐与 notify 队列，反映目录引擎负载。'),
+      series('ad_ds_directory_reads_persec'),
+      series('ad_ds_directory_searches_persec'),
+      series('ad_ds_directory_writes_persec'),
+      series('ad_ds_threads_in_use', '目录线程'),
+      series('ad_ds_notify_queue_size')
+    ),
+    chart('复制健康', '积压 / 全量同步剩余',
+      metricGuide('复制', '待复制操作与同步积压；全量同步剩余对象非零表示仍在 catch-up。'),
+      series('ad_dra_pending_replication_operations'),
+      series('ad_dra_pending_replication_synchronizations', '待同步'),
+      series('ad_dra_inbound_full_sync_objects_remaining', '全量同步剩余')
+    ),
+    chart('复制吞吐', '入站 / 出站字节速率',
+      metricGuide('复制带宽', '域间复制字节速率，用于观察复制风暴或链路压力。'),
+      series('ad_dra_inbound_bytes_total_persec', '入站'),
+      series('ad_dra_outbound_bytes_total_persec', '出站')
+    ),
+    chart('会话与 ATQ', '客户端会话 / 排队 / 延迟',
+      metricGuide('ATQ', '客户端会话与 ATQ 排队延迟，定位域控内部请求排队瓶颈。'),
+      series('ad_ldap_client_sessions', '客户端会话'),
+      series('ad_atq_outstanding_queued_requests', 'ATQ 排队'),
+      series('ad_atq_estimated_queue_delay', 'ATQ 延迟')
+    ),
+    chart('LDAP 端点延迟', 'LDAP / LDAPS 探测 RTT',
+      metricGuide('探测 RTT', '本地 LDAP/LDAPS TCP 探测往返时延，类似 synthetic 监控的 latency SLO。'),
+      series('ad_ldap_probe_response_time', 'LDAP'),
+      series('ad_ldaps_probe_response_time', 'LDAPS')
+    ),
   ],
   ringPanels: [
     {

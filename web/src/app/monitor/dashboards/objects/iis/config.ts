@@ -1,4 +1,4 @@
-import { dashboardMetrics, display, formulaMetric, lowerIsBetter, metricGuide, palette } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, lowerIsBetter, metricGuide, palette, telegrafDashboard } from '../common/metric-config';
 import { HTTP_PROBE_ENUM, windowsCounter } from '../common/windows-counter';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
@@ -86,12 +86,7 @@ const { metrics, field, series, card, chart } = dashboardMetrics([
 ]);
 
 export const IIS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
-  routeKey: 'iis',
-  pageTitle: 'IIS 监控仪表盘',
-  objectFallbackName: 'IIS',
-  instanceType: 'iis',
-  collectionStatusQuery: "count({instance_type='iis', collect_type='host', __$labels__}) by (instance_id)",
-  metaItems: ['Telegraf', 'host', 'Web Service', 'APP_POOL_WAS'],
+  ...telegrafDashboard('iis', 'IIS', 'host', 'Web Service', 'APP_POOL_WAS'),
   metrics,
   summaryCards: [
     card('iis_current_connections', {
@@ -127,71 +122,45 @@ export const IIS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     }),
   ],
   charts: [
-    chart({
-      title: '连接与吞吐',
-      subtitle: '连接 / 接收 / 发送',
-      guide: metricGuide('Web Service', '站点连接数与收发吞吐。吞吐下降同时连接升高，通常是响应变慢。'),
-      series: [
-        series('iis_current_connections'),
-        series('iis_bytes_received_persec', '接收'),
-        series('iis_bytes_sent_persec', '发送'),
-      ],
-    }),
-    chart({
-      title: '请求方法',
-      subtitle: '总量 / GET / POST',
-      guide: metricGuide('方法分布', '全部方法、GET 与 POST 的请求速率，用来区分读流量和写流量。'),
-      series: [
-        series('iis_total_method_requests_persec', '全部方法'),
-        series('iis_get_requests_persec', 'GET'),
-        series('iis_post_requests_persec', 'POST'),
-      ],
-    }),
-    chart({
-      title: 'HTTP 错误',
-      subtitle: '404/s / 锁定 / 5xx 占比',
-      guide: metricGuide('错误', '404 与锁定错误是站点计数器速率；500/404 占比取工作进程中的最大值。'),
-      series: [
-        series('iis_not_found_errors_persec', '404/s'),
-        series('iis_locked_errors_persec', '锁定/s'),
-        { metric: 'iis_http_500_percent', label: '500 占比', color: '#722ed1', unit: 'percent' },
-      ],
-    }),
-    chart({
-      title: '应用程序池',
-      subtitle: '进程 / 近期故障 / 回收',
-      guide: metricGuide('APP_POOL_WAS', '工作进程数、快速失败窗口内的故障，以及累计回收次数。'),
-      series: [
-        series('iis_current_worker_processes'),
-        { metric: 'iis_recent_worker_process_failures', label: '近期故障', color: '#ff4d4f', unit: 'counts' },
-        series('iis_app_pool_recycles', '回收'),
-      ],
-    }),
-    chart({
-      title: '工作进程',
-      subtitle: '活动请求 / 活动线程',
-      guide: metricGuide('W3SVC_W3WP', '正在执行的请求和活动线程。请求不降、线程持续升高时，应用可能阻塞。'),
-      series: [
-        series('iis_active_requests'),
-        series('iis_active_threads'),
-      ],
-    }),
-    chart({
-      title: 'HTTP.sys 队列',
-      subtitle: '长度 / 到达 / 拒绝',
-      guide: metricGuide('排队', '请求进入 w3wp 之前的队列。拒绝数上升说明队列已满或应用池不可用。'),
-      series: [
-        series('iis_queue_current_size', '队列长度'),
-        series('iis_queue_arrival_rate', '到达速率'),
-        series('iis_queue_rejected_requests'),
-      ],
-    }),
-    chart({
-      title: '站点探测延迟',
-      subtitle: 'HTTP 往返时间',
-      guide: metricGuide('探测', '本机对站点 URL 的 HTTP 往返时延，用来确认入口是否变慢。'),
-      series: [series('iis_site_probe_response_time', '站点 RTT')],
-    }),
+    chart('连接与吞吐', '连接 / 接收 / 发送',
+      metricGuide('Web Service', '站点连接数与收发吞吐。吞吐下降同时连接升高，通常是响应变慢。'),
+      series('iis_current_connections'),
+      series('iis_bytes_received_persec', '接收'),
+      series('iis_bytes_sent_persec', '发送')
+    ),
+    chart('请求方法', '总量 / GET / POST',
+      metricGuide('方法分布', '全部方法、GET 与 POST 的请求速率，用来区分读流量和写流量。'),
+      series('iis_total_method_requests_persec', '全部方法'),
+      series('iis_get_requests_persec', 'GET'),
+      series('iis_post_requests_persec', 'POST')
+    ),
+    chart('HTTP 错误', '404/s / 锁定 / 5xx 占比',
+      metricGuide('错误', '404 与锁定错误是站点计数器速率；500/404 占比取工作进程中的最大值。'),
+      series('iis_not_found_errors_persec', '404/s'),
+      series('iis_locked_errors_persec', '锁定/s'),
+      { metric: 'iis_http_500_percent', label: '500 占比', color: '#722ed1', unit: 'percent' }
+    ),
+    chart('应用程序池', '进程 / 近期故障 / 回收',
+      metricGuide('APP_POOL_WAS', '工作进程数、快速失败窗口内的故障，以及累计回收次数。'),
+      series('iis_current_worker_processes'),
+      { metric: 'iis_recent_worker_process_failures', label: '近期故障', color: '#ff4d4f', unit: 'counts' },
+      series('iis_app_pool_recycles', '回收')
+    ),
+    chart('工作进程', '活动请求 / 活动线程',
+      metricGuide('W3SVC_W3WP', '正在执行的请求和活动线程。请求不降、线程持续升高时，应用可能阻塞。'),
+      series('iis_active_requests'),
+      series('iis_active_threads')
+    ),
+    chart('HTTP.sys 队列', '长度 / 到达 / 拒绝',
+      metricGuide('排队', '请求进入 w3wp 之前的队列。拒绝数上升说明队列已满或应用池不可用。'),
+      series('iis_queue_current_size', '队列长度'),
+      series('iis_queue_arrival_rate', '到达速率'),
+      series('iis_queue_rejected_requests')
+    ),
+    chart('站点探测延迟', 'HTTP 往返时间',
+      metricGuide('探测', '本机对站点 URL 的 HTTP 往返时延，用来确认入口是否变慢。'),
+      series('iis_site_probe_response_time', '站点 RTT')
+    ),
   ],
   ringPanels: [
     {

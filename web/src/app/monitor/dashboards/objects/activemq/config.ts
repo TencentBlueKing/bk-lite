@@ -1,7 +1,7 @@
-import { dashboardMetrics, display, formulaMetric, lowerIsBetter, metricGuide, palette, rawMetric } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, lowerIsBetter, metricGuide, palette, rawMetric, telegrafDashboard } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
-const { metrics, series, card, chart } = dashboardMetrics([
+const { metrics, series, card, chart, chartWithLineGuides } = dashboardMetrics([
   rawMetric('activemq_topics_consumer_count', 'Topic 消费者数', display('counts', palette.blue, '当前 Topic 消费者连接数量，反映消息消费能力。')),
   rawMetric('activemq_topics_dequeue_count', 'Topic 出队总量', display('counts', palette.green, 'Topic 累计出队消息数量。')),
   rawMetric('activemq_topics_enqueue_count', 'Topic 入队总量', display('counts', palette.blue, 'Topic 累计入队消息数量。')),
@@ -21,12 +21,7 @@ const { metrics, series, card, chart } = dashboardMetrics([
 ]);
 
 export const ACTIVEMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
-  routeKey: 'activemq',
-  pageTitle: 'ActiveMQ 监控仪表盘',
-  objectFallbackName: 'ActiveMQ',
-  instanceType: 'activemq',
-  collectionStatusQuery: "count({instance_type='activemq', collect_type='middleware', __$labels__}) by (instance_id)",
-  metaItems: ['Telegraf', 'middleware', 'Topic'],
+  ...telegrafDashboard('activemq', 'ActiveMQ', 'middleware', 'Topic'),
   metrics,
   summaryCards: [
     card('activemq_topics_size', {
@@ -60,29 +55,17 @@ export const ACTIVEMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     })
   ],
   charts: [
-    chart({
-      title: '消息吞吐趋势',
-      subtitle: '入队、出队速率对比',
-      guide: metricGuide('消息吞吐', '对比 Topic 入队和出队速率，判断生产与消费是否平衡。剪刀差持续扩大说明消费滞后。'),
-      series: [
-        series('activemq_topics_enqueue_rate', '入队速率'),
-        series('activemq_topics_dequeue_rate', '出队速率')
-      ]
-    }),
-    chart({
-      title: '当前积压趋势',
-      subtitle: '主题未消费消息数',
-      lines: [
-        { metric: 'activemq_topics_size', label: '当前积压', detail: 'Topic 当前存储消息数量，持续升高说明消费落后于生产。' }
-      ]
-    }),
-    chart({
-      title: '消费者数趋势',
-      subtitle: '主题消费者连接数',
-      lines: [
-        { metric: 'activemq_topics_consumer_count', label: '消费者数', detail: '当前 Topic 消费者连接数，降为 0 即积压无人处理。' }
-      ]
-    })
+    chart('消息吞吐趋势', '入队、出队速率对比',
+      metricGuide('消息吞吐', '对比 Topic 入队和出队速率，判断生产与消费是否平衡。剪刀差持续扩大说明消费滞后。'),
+      series('activemq_topics_enqueue_rate', '入队速率'),
+      series('activemq_topics_dequeue_rate', '出队速率')
+    ),
+    chartWithLineGuides('当前积压趋势', '主题未消费消息数',
+      { metric: 'activemq_topics_size', label: '当前积压', detail: 'Topic 当前存储消息数量，持续升高说明消费落后于生产。' }
+    ),
+    chartWithLineGuides('消费者数趋势', '主题消费者连接数',
+      { metric: 'activemq_topics_consumer_count', label: '消费者数', detail: '当前 Topic 消费者连接数，降为 0 即积压无人处理。' }
+    )
   ],
   // 入出队总量/积压/消费者均已改为「积压与消费」分区下的独立折线图,不再用 detail 卡片。
   details: [],

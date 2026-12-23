@@ -1,4 +1,4 @@
-import { dashboardMetrics, display, formulaMetric, lowerIsBetter, metricGuide, palette } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, lowerIsBetter, metricGuide, palette, telegrafDashboard } from '../common/metric-config';
 import { HTTP_PROBE_ENUM, windowsCounter } from '../common/windows-counter';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
@@ -94,12 +94,7 @@ const { metrics, field, series, card, chart } = dashboardMetrics([
 ]);
 
 export const EXCHANGE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
-  routeKey: 'exchange',
-  pageTitle: 'Exchange 监控仪表盘',
-  objectFallbackName: 'Exchange',
-  instanceType: 'exchange',
-  collectionStatusQuery: "count({instance_type='exchange', collect_type='host', __$labels__}) by (instance_id)",
-  metaItems: ['Telegraf', 'host', 'Transport', 'CAS'],
+  ...telegrafDashboard('exchange', 'Exchange', 'host', 'Transport', 'CAS'),
   metrics,
   summaryCards: [
     card('exchange_active_mailbox_delivery_queue_length', {
@@ -136,75 +131,47 @@ export const EXCHANGE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     }),
   ],
   charts: [
-    chart({
-      title: '传输队列全景',
-      subtitle: '投递 / 重试 / Poison / 不可达 / 提交',
-      guide: metricGuide('Mail Flow', 'MSExchangeTransport 各队列长度；Poison/不可达非零需优先处理。'),
-      series: [
-        series('exchange_active_mailbox_delivery_queue_length', '活动投递'),
-        series('exchange_retry_mailbox_delivery_queue_length', '重试投递'),
-        series('exchange_poison_queue_length', 'Poison'),
-        series('exchange_unreachable_queue_length', '不可达'),
-        { metric: 'exchange_submission_queue_length', label: '提交队列', color: '#13c2c2', unit: 'counts' },
-      ],
-    }),
-    chart({
-      title: '客户端访问',
-      subtitle: 'OWA / MAPI / ActiveSync',
-      guide: metricGuide('CAS', 'Outlook Web、MAPI HTTP 与 ActiveSync 并发，反映客户端接入压力。'),
-      series: [
-        series('exchange_owa_current_unique_users', 'OWA 用户'),
-        series('exchange_mapihttp_active_user_count', 'MAPI 用户'),
-        series('exchange_activesync_requests_persec', 'ActiveSync/s'),
-      ],
-    }),
-    chart({
-      title: 'HttpProxy 性能',
-      subtitle: '请求 / 排队 / 认证延迟',
-      guide: metricGuide('反向代理', 'Exchange HttpProxy 层请求速率、排队与认证延迟。'),
-      series: [
-        series('exchange_http_proxy_requests_persec', '代理请求/s'),
-        series('exchange_http_proxy_outstanding_proxy_requests', '排队请求'),
-        series('exchange_http_proxy_avg_auth_latency', '认证延迟'),
-      ],
-    }),
-    chart({
-      title: '协议与服务发现',
-      subtitle: 'OWA / Autodiscover / Availability',
-      guide: metricGuide('协议请求', 'OWA、Autodiscover 与 Availability Service 请求速率。'),
-      series: [
-        series('exchange_owa_requests_persec', 'OWA 请求/s'),
-        series('exchange_autodiscover_requests_persec', 'Autodiscover/s'),
-        series('exchange_availability_requests_sec', 'Availability/s'),
-      ],
-    }),
-    chart({
-      title: 'AD 目录依赖',
-      subtitle: 'LDAP 超时 / 读延迟',
-      guide: metricGuide('ADAccess', 'Exchange 访问 AD 的超时错误与读延迟，是跨服务根因分析的关键链路。'),
-      series: [
-        series('exchange_adaccess_ldap_timeout_errors_persec', 'LDAP 超时/s'),
-        series('exchange_adaccess_ldap_read_time', 'LDAP 读延迟'),
-      ],
-    }),
-    chart({
-      title: 'Workload 任务',
-      subtitle: '活跃 / 排队',
-      guide: metricGuide('后台任务', 'Exchange Workload Management 活跃与排队任务数，反映后台处理压力。'),
-      series: [
-        series('exchange_workload_active_tasks', '活跃任务'),
-        { metric: 'exchange_workload_queued_tasks', label: '排队任务', color: '#ff8a1f', unit: 'counts' },
-      ],
-    }),
-    chart({
-      title: 'Synthetic 端点延迟',
-      subtitle: 'OWA / EWS 探测 RTT',
-      guide: metricGuide('Synthetic', 'OWA 与 EWS HTTP 合成探测往返时延；同卡分序列展示，便于对比各端点 SLO。'),
-      series: [
-        series('exchange_owa_probe_response_time', 'OWA RTT'),
-        series('exchange_ews_probe_response_time', 'EWS RTT'),
-      ],
-    }),
+    chart('传输队列全景', '投递 / 重试 / Poison / 不可达 / 提交',
+      metricGuide('Mail Flow', 'MSExchangeTransport 各队列长度；Poison/不可达非零需优先处理。'),
+      series('exchange_active_mailbox_delivery_queue_length', '活动投递'),
+      series('exchange_retry_mailbox_delivery_queue_length', '重试投递'),
+      series('exchange_poison_queue_length', 'Poison'),
+      series('exchange_unreachable_queue_length', '不可达'),
+      { metric: 'exchange_submission_queue_length', label: '提交队列', color: '#13c2c2', unit: 'counts' }
+    ),
+    chart('客户端访问', 'OWA / MAPI / ActiveSync',
+      metricGuide('CAS', 'Outlook Web、MAPI HTTP 与 ActiveSync 并发，反映客户端接入压力。'),
+      series('exchange_owa_current_unique_users', 'OWA 用户'),
+      series('exchange_mapihttp_active_user_count', 'MAPI 用户'),
+      series('exchange_activesync_requests_persec', 'ActiveSync/s')
+    ),
+    chart('HttpProxy 性能', '请求 / 排队 / 认证延迟',
+      metricGuide('反向代理', 'Exchange HttpProxy 层请求速率、排队与认证延迟。'),
+      series('exchange_http_proxy_requests_persec', '代理请求/s'),
+      series('exchange_http_proxy_outstanding_proxy_requests', '排队请求'),
+      series('exchange_http_proxy_avg_auth_latency', '认证延迟')
+    ),
+    chart('协议与服务发现', 'OWA / Autodiscover / Availability',
+      metricGuide('协议请求', 'OWA、Autodiscover 与 Availability Service 请求速率。'),
+      series('exchange_owa_requests_persec', 'OWA 请求/s'),
+      series('exchange_autodiscover_requests_persec', 'Autodiscover/s'),
+      series('exchange_availability_requests_sec', 'Availability/s')
+    ),
+    chart('AD 目录依赖', 'LDAP 超时 / 读延迟',
+      metricGuide('ADAccess', 'Exchange 访问 AD 的超时错误与读延迟，是跨服务根因分析的关键链路。'),
+      series('exchange_adaccess_ldap_timeout_errors_persec', 'LDAP 超时/s'),
+      series('exchange_adaccess_ldap_read_time', 'LDAP 读延迟')
+    ),
+    chart('Workload 任务', '活跃 / 排队',
+      metricGuide('后台任务', 'Exchange Workload Management 活跃与排队任务数，反映后台处理压力。'),
+      series('exchange_workload_active_tasks', '活跃任务'),
+      { metric: 'exchange_workload_queued_tasks', label: '排队任务', color: '#ff8a1f', unit: 'counts' }
+    ),
+    chart('Synthetic 端点延迟', 'OWA / EWS 探测 RTT',
+      metricGuide('Synthetic', 'OWA 与 EWS HTTP 合成探测往返时延；同卡分序列展示，便于对比各端点 SLO。'),
+      series('exchange_owa_probe_response_time', 'OWA RTT'),
+      series('exchange_ews_probe_response_time', 'EWS RTT')
+    ),
   ],
   ringPanels: [
     {

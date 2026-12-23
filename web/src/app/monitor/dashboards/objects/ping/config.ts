@@ -1,5 +1,5 @@
 import { probePalette, probeResultRates } from '../common/probe-metrics';
-import { dashboardMetrics, display, formulaMetric, lowerIsBetter, metricGuide } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, lowerIsBetter, metricGuide, telegrafDashboard } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 const resultRate = probeResultRates('ping_result_code');
@@ -31,12 +31,7 @@ const { metrics, field, series, card, chart } = dashboardMetrics([
 ]);
 
 export const PING_DASHBOARD_CONFIG: SimpleDashboardConfig = {
-  routeKey: 'ping',
-  pageTitle: 'Ping 监控仪表盘',
-  objectFallbackName: 'Ping',
-  instanceType: 'ping',
-  collectionStatusQuery: "count({instance_type='ping', collect_type='ping', __$labels__}) by (instance_id)",
-  metaItems: ['Telegraf', 'ping'],
+  ...telegrafDashboard('ping', 'Ping', 'ping'),
   metrics,
   // Layer0 + A 丢包（原生）+ B 延迟；C 结果码进分布环
   summaryCards: [
@@ -68,21 +63,15 @@ export const PING_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     })
   ],
   charts: [
-    chart({
-      title: '丢包率趋势',
-      subtitle: '链路稳定性',
-      guide: metricGuide('丢包趋势', '丢包升高时对照延迟与结果码分布；持续高位优先查链路与目标可达性。'),
-      series: [series('ping_packet_loss_avg')]
-    }),
-    chart({
-      title: '延迟趋势',
-      subtitle: '平均与最大',
-      guide: '对比平均与最大延迟，判断整体变慢还是尖刺抖动。',
-      series: [
-        series('ping_latency_avg'),
-        series('ping_latency_max')
-      ]
-    })
+    chart('丢包率趋势', '链路稳定性',
+      metricGuide('丢包趋势', '丢包升高时对照延迟与结果码分布；持续高位优先查链路与目标可达性。'),
+      series('ping_packet_loss_avg')
+    ),
+    chart('延迟趋势', '平均与最大',
+      '对比平均与最大延迟，判断整体变慢还是尖刺抖动。',
+      series('ping_latency_avg'),
+      series('ping_latency_max')
+    )
   ],
   ringPanels: [
     {

@@ -1,4 +1,4 @@
-import { dashboardMetrics, display, formulaMetric, higherIsBetter, metricGuide, vividPalette, rateMetric, rawMetric } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, higherIsBetter, metricGuide, vividPalette, rateMetric, rawMetric, telegrafDashboard } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 const { metrics, field, series, card, chart } = dashboardMetrics([
@@ -43,12 +43,7 @@ const { metrics, field, series, card, chart } = dashboardMetrics([
 ]);
 
 export const ELASTICSEARCH_DASHBOARD_CONFIG: SimpleDashboardConfig = {
-  routeKey: 'elasticsearch',
-  pageTitle: 'Elasticsearch 监控仪表盘',
-  objectFallbackName: 'Elasticsearch',
-  instanceType: 'elasticsearch',
-  collectionStatusQuery: "count({instance_type='elasticsearch', collect_type='database', __$labels__}) by (instance_id)",
-  metaItems: ['Telegraf', 'database'],
+  ...telegrafDashboard('elasticsearch', 'Elasticsearch', 'database'),
   metrics,
   summaryCards: [
     {
@@ -109,55 +104,35 @@ export const ELASTICSEARCH_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     })
   ],
   charts: [
-    chart({
-      title: '资源使用率',
-      subtitle: '堆内存与 CPU',
-      guide: [
+    chart('资源使用率', '堆内存与 CPU',
+      [
         { label: 'JVM 堆', detail: 'JVM 堆内存使用百分比。' },
         { label: '进程 CPU', detail: 'Elasticsearch 进程 CPU 使用率。' }
       ],
-      series: [
-        series('elasticsearch_jvm_mem_heap_used_percent', 'JVM 堆使用率'),
-        series('elasticsearch_process_cpu_percent', '进程 CPU')
-      ]
-    }),
-    chart({
-      title: 'GC 耗时速率趋势',
-      subtitle: 'Young GC',
-      guide: metricGuide('GC 耗时', '新生代 GC 每秒累计耗时。'),
-      series: [
-        series('elasticsearch_jvm_gc_collectors_young_collection_time_in_millis_rate', 'Young GC 耗时')
-      ]
-    }),
-    chart({
-      title: '线程池队列',
-      subtitle: '写入与搜索队列',
-      guide: '写入与搜索线程池待处理队列长度。',
-      series: [
-        series('elasticsearch_thread_pool_write_queue', '写入队列'),
-        series('elasticsearch_thread_pool_search_queue', '搜索队列')
-      ]
-    }),
-    chart({
-      title: 'HTTP 新建连接',
-      subtitle: '新建连接速率',
-      guide: metricGuide('新建连接', 'HTTP 服务新建连接速率。'),
-      series: [
-        series('elasticsearch_http_total_opened_rate', '新建速率')
-      ]
-    }),
-    chart({
-      title: '熔断器触发',
-      subtitle: '熔断触发',
-      guide: [
+      series('elasticsearch_jvm_mem_heap_used_percent', 'JVM 堆使用率'),
+      series('elasticsearch_process_cpu_percent', '进程 CPU')
+    ),
+    chart('GC 耗时速率趋势', 'Young GC',
+      metricGuide('GC 耗时', '新生代 GC 每秒累计耗时。'),
+      series('elasticsearch_jvm_gc_collectors_young_collection_time_in_millis_rate', 'Young GC 耗时')
+    ),
+    chart('线程池队列', '写入与搜索队列',
+      '写入与搜索线程池待处理队列长度。',
+      series('elasticsearch_thread_pool_write_queue', '写入队列'),
+      series('elasticsearch_thread_pool_search_queue', '搜索队列')
+    ),
+    chart('HTTP 新建连接', '新建连接速率',
+      metricGuide('新建连接', 'HTTP 服务新建连接速率。'),
+      series('elasticsearch_http_total_opened_rate', '新建速率')
+    ),
+    chart('熔断器触发', '熔断触发',
+      [
         { label: 'Fielddata', detail: 'Fielddata 内存保护熔断触发速率。' },
         { label: '请求熔断', detail: '请求级内存保护熔断触发速率。' }
       ],
-      series: [
-        series('elasticsearch_breakers_fielddata_tripped_rate', 'Fielddata 熔断'),
-        series('elasticsearch_breakers_request_tripped_rate', '请求熔断')
-      ]
-    })
+      series('elasticsearch_breakers_fielddata_tripped_rate', 'Fielddata 熔断'),
+      series('elasticsearch_breakers_request_tripped_rate', '请求熔断')
+    )
   ],
   ringPanels: [],
   barPanels: [],

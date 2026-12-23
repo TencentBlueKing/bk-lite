@@ -29,7 +29,7 @@ const resources = buildDeviceResources({
   guide: '对比 CPU 与内存使用率，两者持续高位说明防火墙负载吃紧。'
 });
 
-const { metrics, card, chart } = dashboardMetrics([
+const { metrics, card, chartWithLineGuides } = dashboardMetrics([
   traffic.uptime,
   ...resources.metrics,
   formulaMetric('firewall_sessions', '活动会话/连接',
@@ -78,27 +78,15 @@ export const FIREWALL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   charts: [
     resources.chart,
     traffic.chart,
-    chart({
-      title: '活动会话/连接趋势',
-      subtitle: '会话/连接数',
-      lines: [
-        { metric: 'firewall_sessions', detail: '活动会话或连接数随时间变化，突增提示连接洪泛或异常流量。' }
-      ]
-    }),
-    chart({
-      title: '会话利用率趋势',
-      subtitle: '会话表利用率',
-      lines: [
-        { metric: 'firewall_session_utilization', detail: '会话表利用率随时间变化（百分比），持续逼近 100% 需扩容或排查异常连接。无会话上限的品牌显示空。' }
-      ]
-    }),
-    chart({
-      title: 'VPN 隧道数趋势',
-      subtitle: 'IPsec 隧道数',
-      lines: [
-        { metric: 'firewall_vpn_tunnels', detail: 'IPsec VPN 隧道数量随时间变化，骤降提示站点到站点 VPN 中断。无 VPN 隧道指标的品牌显示空。' }
-      ]
-    })
+    chartWithLineGuides('活动会话/连接趋势', '会话/连接数',
+      { metric: 'firewall_sessions', detail: '活动会话或连接数随时间变化，突增提示连接洪泛或异常流量。' }
+    ),
+    chartWithLineGuides('会话利用率趋势', '会话表利用率',
+      { metric: 'firewall_session_utilization', detail: '会话表利用率随时间变化（百分比），持续逼近 100% 需扩容或排查异常连接。无会话上限的品牌显示空。' }
+    ),
+    chartWithLineGuides('VPN 隧道数趋势', 'IPsec 隧道数',
+      { metric: 'firewall_vpn_tunnels', detail: 'IPsec VPN 隧道数量随时间变化，骤降提示站点到站点 VPN 中断。无 VPN 隧道指标的品牌显示空。' }
+    )
   ],
   ringPanels: [],
   details: []

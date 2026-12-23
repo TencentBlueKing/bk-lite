@@ -1,7 +1,7 @@
-import { dashboardMetrics, display, formulaMetric, lowerIsBetter, metricGuide, palette, rateMetric, rawMetric } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, lowerIsBetter, metricGuide, palette, rateMetric, rawMetric, telegrafDashboard } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
-const { metrics, field, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, chart, chartWithLineGuides } = dashboardMetrics([
   // ── Raw metrics ──
   rawMetric('tomcat_connector_request_count', '请求处理总量', display('counts', palette.blue, 'Tomcat Connector 累计处理请求数量。')),
   rawMetric('tomcat_connector_error_count', '错误请求总量', display('counts', palette.red, 'Tomcat Connector 累计错误请求数量。')),
@@ -45,12 +45,7 @@ const { metrics, field, series, card, chart } = dashboardMetrics([
 ]);
 
 export const TOMCAT_DASHBOARD_CONFIG: SimpleDashboardConfig = {
-  routeKey: 'tomcat',
-  pageTitle: 'Tomcat 监控仪表盘',
-  objectFallbackName: 'Tomcat',
-  instanceType: 'tomcat',
-  collectionStatusQuery: "count({instance_type='tomcat', collect_type='middleware', __$labels__}) by (instance_id)",
-  metaItems: ['Telegraf', 'middleware'],
+  ...telegrafDashboard('tomcat', 'Tomcat', 'middleware'),
   metrics,
   summaryCards: [
     card('tomcat_connector_current_thread_utilization', {
@@ -89,25 +84,17 @@ export const TOMCAT_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     })
   ],
   charts: [
-    chart({
-      title: '请求错误趋势',
-      subtitle: '请求速率、错误速率',
-      guide: metricGuide('请求错误', '对比请求处理速率与错误请求速率（均为每秒次数），识别可靠性波动。'),
-      series: [
-        series('tomcat_connector_request_count_rate', '请求速率'),
-        series('tomcat_connector_error_count_rate', '错误速率')
-      ]
-    }),
-    chart({
-      title: '线程池趋势',
-      subtitle: '当前、忙碌、最大',
-      guide: metricGuide('线程池', '对比当前线程、忙碌线程和最大线程数，判断线程池容量压力。忙碌线程持续逼近最大线程数说明线程池趋于饱和。'),
-      series: [
-        series('tomcat_connector_current_thread_count', '当前线程'),
-        series('tomcat_connector_current_threads_busy', '忙碌线程'),
-        { metric: 'tomcat_connector_max_threads', label: '最大线程', color: '#8a5cff', unit: 'counts', style: 'limit' }
-      ]
-    }),
+    chart('请求错误趋势', '请求速率、错误速率',
+      metricGuide('请求错误', '对比请求处理速率与错误请求速率（均为每秒次数），识别可靠性波动。'),
+      series('tomcat_connector_request_count_rate', '请求速率'),
+      series('tomcat_connector_error_count_rate', '错误速率')
+    ),
+    chart('线程池趋势', '当前、忙碌、最大',
+      metricGuide('线程池', '对比当前线程、忙碌线程和最大线程数，判断线程池容量压力。忙碌线程持续逼近最大线程数说明线程池趋于饱和。'),
+      series('tomcat_connector_current_thread_count', '当前线程'),
+      series('tomcat_connector_current_threads_busy', '忙碌线程'),
+      { metric: 'tomcat_connector_max_threads', label: '最大线程', color: '#8a5cff', unit: 'counts', style: 'limit' }
+    ),
     {
       title: 'JVM 内存趋势',
       subtitle: '空闲、已分配、最大',
@@ -119,23 +106,15 @@ export const TOMCAT_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         { metric: 'tomcat_jvm_memory_max', label: '最大内存', color: '#9aa9bf', unit: 'bytes', style: 'limit' }
       ]
     },
-    chart({
-      title: '发送流量趋势',
-      subtitle: '发送速率（接收速率为采集缺口，暂不展示）',
-      lines: [
-        { metric: 'tomcat_connector_bytes_sent_rate', label: '发送流量', detail: 'Tomcat Connector 数据发送速率变化。注：接收速率当前为采集缺口，若需监控接收侧流量请扩展 Telegraf 采集配置。' }
-      ]
-    }),
-    chart({
-      title: 'MemoryPool 趋势',
-      subtitle: '已用、提交、最大',
-      guide: metricGuide('MemoryPool', '对比 MemoryPool 已用、已提交和最大内存，识别内存池压力。虚线为内存池上限。'),
-      series: [
-        series('tomcat_jvm_memorypool_used', '已用'),
-        series('tomcat_jvm_memorypool_committed', '已提交'),
-        { metric: 'tomcat_jvm_memorypool_max', label: '最大', color: '#9aa9bf', unit: 'bytes', style: 'limit' }
-      ]
-    })
+    chartWithLineGuides('发送流量趋势', '发送速率（接收速率为采集缺口，暂不展示）',
+      { metric: 'tomcat_connector_bytes_sent_rate', label: '发送流量', detail: 'Tomcat Connector 数据发送速率变化。注：接收速率当前为采集缺口，若需监控接收侧流量请扩展 Telegraf 采集配置。' }
+    ),
+    chart('MemoryPool 趋势', '已用、提交、最大',
+      metricGuide('MemoryPool', '对比 MemoryPool 已用、已提交和最大内存，识别内存池压力。虚线为内存池上限。'),
+      series('tomcat_jvm_memorypool_used', '已用'),
+      series('tomcat_jvm_memorypool_committed', '已提交'),
+      { metric: 'tomcat_jvm_memorypool_max', label: '最大', color: '#9aa9bf', unit: 'bytes', style: 'limit' }
+    )
   ],
   ringPanels: [
     {

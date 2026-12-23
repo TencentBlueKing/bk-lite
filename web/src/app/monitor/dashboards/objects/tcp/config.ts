@@ -1,5 +1,5 @@
 import { probePalette, probeResultRates } from '../common/probe-metrics';
-import { dashboardMetrics, display, formulaMetric, higherIsBetter, lowerIsBetter, metricGuide } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, higherIsBetter, lowerIsBetter, metricGuide, telegrafDashboard } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 const resultRate = probeResultRates('net_response_result_code');
@@ -30,12 +30,7 @@ const { metrics, field, series, card, chart } = dashboardMetrics([
 ]);
 
 export const TCP_DASHBOARD_CONFIG: SimpleDashboardConfig = {
-  routeKey: 'tcp',
-  pageTitle: 'TCP 监控仪表盘',
-  objectFallbackName: 'TCP',
-  instanceType: 'tcp',
-  collectionStatusQuery: "count({instance_type='tcp', collect_type='tcp', __$labels__}) by (instance_id)",
-  metaItems: ['Telegraf', 'tcp'],
+  ...telegrafDashboard('tcp', 'TCP', 'tcp'),
   metrics,
   // Layer0 + A 连通成功率 + B 平均响应；最大响应/结果码进副文案与环图，不另占主卡
   summaryCards: [
@@ -56,21 +51,15 @@ export const TCP_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     })
   ],
   charts: [
-    chart({
-      title: '连通成功率趋势',
-      subtitle: '端口可达性',
-      guide: '下跌时优先查端口监听、防火墙与对端进程；对照结果码分布。',
-      series: [series('tcp_success_rate')]
-    }),
-    chart({
-      title: '响应时间趋势',
-      subtitle: '平均与最大',
-      guide: '对比平均与最大建连耗时，判断整体变慢还是尖刺。',
-      series: [
-        series('tcp_response_time_avg'),
-        series('tcp_response_time_max')
-      ]
-    })
+    chart('连通成功率趋势', '端口可达性',
+      '下跌时优先查端口监听、防火墙与对端进程；对照结果码分布。',
+      series('tcp_success_rate')
+    ),
+    chart('响应时间趋势', '平均与最大',
+      '对比平均与最大建连耗时，判断整体变慢还是尖刺。',
+      series('tcp_response_time_avg'),
+      series('tcp_response_time_max')
+    )
   ],
   ringPanels: [
     {

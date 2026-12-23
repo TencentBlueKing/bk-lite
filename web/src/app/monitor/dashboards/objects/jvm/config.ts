@@ -86,10 +86,26 @@ export const JVM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     card('threads', { unit: false, icon: 'node', ...lowerIsBetter, guide: metricGuide('线程异常', '持续高于历史水平时，结合守护线程和峰值线程判断请求堆积或线程泄漏。'), footer: [field('daemonThreads', '守护线程'), field('peakThreads', '历史峰值')] })
   ],
   charts: [
-    chart({ title: '堆容量趋势', subtitle: '已用、已提交与最大堆内存', guide: metricGuide('堆容量', '已用内存接近已提交或最大堆内存时，GC 压力与 OOM 风险上升；虚线为最大堆上限。'), series: [series('heapUsed', '已用'), series('heapCommitted', '已提交'), { metric: 'heapMax', label: '最大堆', color: '#9aa9bf', unit: 'bytes', style: 'limit' }] }),
-    chart({ title: '线程趋势', subtitle: '当前、守护与历史峰值线程数', guide: '当前线程接近历史峰值或持续抬升时，排查线程池饱和、阻塞调用与线程泄漏。', series: [series('threads', '当前线程'), series('daemonThreads', '守护线程'), { metric: 'peakThreads', label: '历史峰值', color: '#9aa9bf', unit: 'counts', style: 'limit' }] }),
-    chart({ title: 'GC 开销趋势', subtitle: 'GC 时间占比', guide: metricGuide('GC 开销', '这是速率换算后的时间占比，不展示不可直接比较的累计 GC 时长。'), series: [series('gcTimeRatio')] }),
-    chart({ title: 'GC 频率趋势', subtitle: '每秒 GC 次数', guide: metricGuide('GC 频率', '频率与 GC 时间占比分开呈现；两者同时升高时，优先排查堆压力和对象分配。'), series: [series('gcCountRate')] })
+    chart('堆容量趋势', '已用、已提交与最大堆内存',
+      metricGuide('堆容量', '已用内存接近已提交或最大堆内存时，GC 压力与 OOM 风险上升；虚线为最大堆上限。'),
+      series('heapUsed', '已用'),
+      series('heapCommitted', '已提交'),
+      { metric: 'heapMax', label: '最大堆', color: '#9aa9bf', unit: 'bytes', style: 'limit' }
+    ),
+    chart('线程趋势', '当前、守护与历史峰值线程数',
+      '当前线程接近历史峰值或持续抬升时，排查线程池饱和、阻塞调用与线程泄漏。',
+      series('threads', '当前线程'),
+      series('daemonThreads', '守护线程'),
+      { metric: 'peakThreads', label: '历史峰值', color: '#9aa9bf', unit: 'counts', style: 'limit' }
+    ),
+    chart('GC 开销趋势', 'GC 时间占比',
+      metricGuide('GC 开销', '这是速率换算后的时间占比，不展示不可直接比较的累计 GC 时长。'),
+      series('gcTimeRatio')
+    ),
+    chart('GC 频率趋势', '每秒 GC 次数',
+      metricGuide('GC 频率', '频率与 GC 时间占比分开呈现；两者同时升高时，优先排查堆压力和对象分配。'),
+      series('gcCountRate')
+    )
   ],
   details: [
     { title: '内存池与缓冲', subtitle: '汇总观察内存池与 NIO 缓冲的总量压力。', rows: [{ label: '内存池累计已用', metric: 'memoryPoolUsed', unit: 'bytes', tone: 'warning' }, field('memoryPoolCommitted'), { label: 'NIO 缓冲总已用', metric: 'bufferUsed', unit: 'bytes', tone: 'warning' }, field('bufferCapacity')] },

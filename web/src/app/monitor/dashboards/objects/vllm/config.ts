@@ -167,15 +167,11 @@ export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     })
   ],
   charts: [
-    chart({
-      title: '请求队列趋势',
-      subtitle: '运行中 / 排队',
-      guide: metricGuide('队列趋势', '运行中与排队请求趋势。'),
-      series: [
-        series('vllm_requests_running', '运行中'),
-        series('vllm_requests_waiting', '排队')
-      ]
-    }),
+    chart('请求队列趋势', '运行中 / 排队',
+      metricGuide('队列趋势', '运行中与排队请求趋势。'),
+      series('vllm_requests_running', '运行中'),
+      series('vllm_requests_waiting', '排队')
+    ),
     {
       title: '时延拆解',
       subtitle: 'Queue / Prefill / Decode / TTFT P95',
@@ -188,25 +184,17 @@ export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         series('vllm_ttft_p95', 'TTFT P95')
       ]
     },
-    chart({
-      title: 'KV 缓存占用',
-      subtitle: '最高占用',
-      guide: metricGuide('KV 缓存', '按实例取最高 KV 占用。'),
-      series: [
-        series('vllm_kv_cache_usage', 'KV max')
-      ]
-    }),
-    chart({
-      title: 'ITL / E2E',
-      subtitle: 'TPOT 与端到端 P95 / P99',
-      guide: '逐 Token 与端到端时延。',
-      series: [
-        series('vllm_tpot_p95', 'ITL P95'),
-        series('vllm_itl_p99', 'ITL P99'),
-        series('vllm_e2e_p95', 'E2E P95'),
-        series('vllm_e2e_p99', 'E2E P99')
-      ]
-    }),
+    chart('KV 缓存占用', '最高占用',
+      metricGuide('KV 缓存', '按实例取最高 KV 占用。'),
+      series('vllm_kv_cache_usage', 'KV max')
+    ),
+    chart('ITL / E2E', 'TPOT 与端到端 P95 / P99',
+      '逐 Token 与端到端时延。',
+      series('vllm_tpot_p95', 'ITL P95'),
+      series('vllm_itl_p99', 'ITL P99'),
+      series('vllm_e2e_p95', 'E2E P95'),
+      series('vllm_e2e_p99', 'E2E P99')
+    ),
     {
       title: '输入 / 输出 TPM',
       subtitle: 'tpm',

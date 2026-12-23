@@ -16,7 +16,7 @@ const ORACLE_UP_ENUM = {
   0: { label: '异常', color: vividPalette.rose }
 };
 
-const { metrics, field, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, chart, chartWithLineGuides } = dashboardMetrics([
   instanceMax('oracledb_up', '数据库状态',
     display('none', vividPalette.emerald, 'Oracle 实例可达性：1 正常、0 异常。'),
     'oracledb_up_gauge'
@@ -133,49 +133,33 @@ export const ORACLE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     })
   ],
   charts: [
-    chart({
-      title: 'SQL 活性',
-      subtitle: '执行与解析速率',
-      guide: [
+    chart('SQL 活性', '执行与解析速率',
+      [
         { label: '执行速率', detail: 'SQL 执行速率，反映库负载变化。' },
         { label: '解析速率', detail: 'SQL 解析速率，相对执行偏高时关注硬解析与游标共享。' }
       ],
-      series: [
-        series('oracledb_execute_rate', '执行'),
-        series('oracledb_parse_rate', '解析')
-      ]
-    }),
-    chart({
-      title: '事务提交与回滚',
-      subtitle: '提交 / 回滚速率',
-      lines: [
-        { metric: 'oracledb_commit_rate', label: '提交', detail: '用户事务提交速率。' },
-        { metric: 'oracledb_rollback_rate', label: '回滚', detail: '用户事务回滚速率；相对提交异常升高需排查失败事务。' }
-      ]
-    }),
-    chart({
-      title: 'Wait Class 概览',
-      subtitle: 'User I/O / System I/O / 并发 / 提交',
-      guide: metricGuide('Wait Class', 'Oracle 典型等待类时间。User I/O 与并发等待抬升是常见性能瓶颈信号。'),
-      series: [
-        series('oracledb_wait_user_io', 'User I/O'),
-        series('oracledb_wait_system_io', 'System I/O'),
-        series('oracledb_wait_concurrency'),
-        series('oracledb_wait_commit')
-      ]
-    }),
-    chart({
-      title: '内存使用',
-      subtitle: 'SGA 与 PGA 使用率',
-      guide: [
+      series('oracledb_execute_rate', '执行'),
+      series('oracledb_parse_rate', '解析')
+    ),
+    chartWithLineGuides('事务提交与回滚', '提交 / 回滚速率',
+      { metric: 'oracledb_commit_rate', label: '提交', detail: '用户事务提交速率。' },
+      { metric: 'oracledb_rollback_rate', label: '回滚', detail: '用户事务回滚速率；相对提交异常升高需排查失败事务。' }
+    ),
+    chart('Wait Class 概览', 'User I/O / System I/O / 并发 / 提交',
+      metricGuide('Wait Class', 'Oracle 典型等待类时间。User I/O 与并发等待抬升是常见性能瓶颈信号。'),
+      series('oracledb_wait_user_io', 'User I/O'),
+      series('oracledb_wait_system_io', 'System I/O'),
+      series('oracledb_wait_concurrency'),
+      series('oracledb_wait_commit')
+    ),
+    chart('内存使用', 'SGA 与 PGA 使用率',
+      [
         { label: 'SGA', detail: '系统全局区内存使用百分比。' },
         { label: 'PGA', detail: '程序全局区内存使用百分比。' }
       ],
-      series: [
-        series('oracledb_sga_used_pct'),
-        series('oracledb_pga_used_pct')
-      ]
-    })
+      series('oracledb_sga_used_pct'),
+      series('oracledb_pga_used_pct')
+    )
   ],
   ringPanels: [],
   barPanels: [],

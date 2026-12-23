@@ -1,4 +1,4 @@
-import { dashboardMetrics, display, formulaMetric, lowerIsBetter, metricGuide, palette, rawMetric } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, lowerIsBetter, metricGuide, palette, rawMetric, telegrafDashboard } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 const { metrics, field, series, card, chart } = dashboardMetrics([
@@ -56,12 +56,7 @@ const { metrics, field, series, card, chart } = dashboardMetrics([
 ]);
 
 export const DOCKER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
-  routeKey: 'docker',
-  pageTitle: 'Docker 监控仪表盘',
-  objectFallbackName: 'Docker',
-  instanceType: 'docker',
-  collectionStatusQuery: "count({instance_type='docker', collect_type='docker', __$labels__}) by (instance_id)",
-  metaItems: ['Telegraf', 'docker'],
+  ...telegrafDashboard('docker', 'Docker', 'docker'),
   metrics,
   summaryCards: [
     card('docker_n_containers_running', {
@@ -95,45 +90,29 @@ export const DOCKER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     })
   ],
   charts: [
-    chart({
-      title: '容器资源使用趋势',
-      subtitle: 'CPU、内存最大使用率',
-      guide: metricGuide('资源使用', '主机下容器 CPU/内存使用率的最大值趋势，用于识别资源压力峰值。'),
-      series: [
-        series('docker_container_cpu_usage_percent', 'CPU 最大使用率'),
-        series('docker_container_mem_usage_percent', '内存最大使用率')
-      ]
-    }),
-    chart({
-      title: '网络吞吐趋势',
-      subtitle: '接收、发送合计',
-      guide: metricGuide(
+    chart('容器资源使用趋势', 'CPU、内存最大使用率',
+      metricGuide('资源使用', '主机下容器 CPU/内存使用率的最大值趋势，用于识别资源压力峰值。'),
+      series('docker_container_cpu_usage_percent', 'CPU 最大使用率'),
+      series('docker_container_mem_usage_percent', '内存最大使用率')
+    ),
+    chart('网络吞吐趋势', '接收、发送合计',
+      metricGuide(
         '网络吞吐',
         '主机下容器网络收发字节速率合计。速率计算窗口与时间选择器一致（长窗会更平滑）。与右侧错误对照：吞吐正常但错误持续非零，优先查网卡/策略/对端；两者同时抬升，再看是否流量冲击。'
       ),
-      series: [
-        series('docker_container_net_rx_bytes_rate', '接收速率'),
-        series('docker_container_net_tx_bytes_rate', '发送速率')
-      ]
-    }),
-    chart({
-      title: '网络错误速率',
-      subtitle: '接收、发送错误合计',
-      guide: '主机下容器收/发错误速率合计。健康基线通常接近 0：持续非零先查网卡、网络策略与对端连通性；若左侧吞吐同时异常，再区分拥塞与链路故障。计算窗口与时间选择器一致。',
-      series: [
-        { metric: 'docker_container_net_rx_errors_rate', label: '接收错误', color: '#ff8a1f', unit: 'cps' },
-        series('docker_container_net_tx_errors_rate', '发送错误')
-      ]
-    }),
-    chart({
-      title: '块设备吞吐趋势',
-      subtitle: '读取、写入合计',
-      guide: metricGuide('块设备吞吐', '主机下容器块设备读写字节速率合计，用于观察磁盘 IO 压力。计算窗口与时间选择器一致（长窗会更平滑）。'),
-      series: [
-        series('docker_container_blkio_io_service_bytes_recursive_read_rate', '读取速率'),
-        series('docker_container_blkio_io_service_bytes_recursive_write_rate', '写入速率')
-      ]
-    }),
+      series('docker_container_net_rx_bytes_rate', '接收速率'),
+      series('docker_container_net_tx_bytes_rate', '发送速率')
+    ),
+    chart('网络错误速率', '接收、发送错误合计',
+      '主机下容器收/发错误速率合计。健康基线通常接近 0：持续非零先查网卡、网络策略与对端连通性；若左侧吞吐同时异常，再区分拥塞与链路故障。计算窗口与时间选择器一致。',
+      { metric: 'docker_container_net_rx_errors_rate', label: '接收错误', color: '#ff8a1f', unit: 'cps' },
+      series('docker_container_net_tx_errors_rate', '发送错误')
+    ),
+    chart('块设备吞吐趋势', '读取、写入合计',
+      metricGuide('块设备吞吐', '主机下容器块设备读写字节速率合计，用于观察磁盘 IO 压力。计算窗口与时间选择器一致（长窗会更平滑）。'),
+      series('docker_container_blkio_io_service_bytes_recursive_read_rate', '读取速率'),
+      series('docker_container_blkio_io_service_bytes_recursive_write_rate', '写入速率')
+    ),
   ],
   barPanels: [],
   details: []

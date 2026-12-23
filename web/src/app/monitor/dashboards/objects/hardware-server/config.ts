@@ -125,12 +125,10 @@ export const HARDWARE_SERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       guide: metricGuide('温度', '进风口、CPU 等温度传感器，按传感器分线。'),
       series: [series('redfish_temperature_celsius')]
     },
-    chart({
-      title: '整机功耗',
-      subtitle: '系统功耗',
-      guide: '系统当前消耗功率；持续抬升时结合风扇与进风温度排查。',
-      series: [series('redfish_power_consumed_watts', '系统功耗')]
-    }),
+    chart('整机功耗', '系统功耗',
+      '系统当前消耗功率；持续抬升时结合风扇与进风温度排查。',
+      series('redfish_power_consumed_watts', '系统功耗')
+    ),
     {
       title: '风扇转速',
       subtitle: '按风扇 · RPM',

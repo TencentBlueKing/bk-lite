@@ -36,7 +36,7 @@ function portAvailability() {
   return `((floor(${ratio}) + ceil(${ratio})) / 2)`;
 }
 
-const { metrics, field, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, chart, chartWithLineGuides } = dashboardMetrics([
   processMetric('process_alive', '进程存活', {
     description: '是否至少有一个匹配进程正在上报指标。',
     color: vividPalette.emerald
@@ -116,36 +116,20 @@ export const PROCESS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     })
   ],
   charts: [
-    chart({
-      title: '资源使用趋势',
-      subtitle: 'CPU 与应用内存',
-      guide: metricGuide('资源使用', '对比进程 CPU 使用率与应用内存使用率随时间的变化。'),
-      series: [
-        series('process_cpu_usage', 'CPU 使用率'),
-        series('process_mem_usage')
-      ]
-    }),
-    chart({
-      title: '内存 RSS 趋势',
-      subtitle: '常驻物理内存',
-      lines: [
-        { metric: 'process_memory_rss', detail: '进程常驻物理内存合计。持续抬升需关注泄漏或缓存膨胀。' }
-      ]
-    }),
-    chart({
-      title: '线程数趋势',
-      subtitle: '并发线程规模',
-      lines: [
-        { metric: 'process_num_threads', detail: '匹配进程线程数合计。异常飙升可能伴随 CPU 争用或线程泄漏。' }
-      ]
-    }),
-    chart({
-      title: '打开文件数趋势',
-      subtitle: '文件句柄 (FDs)',
-      lines: [
-        { metric: 'process_num_fds', detail: '打开的文件描述符数量合计。持续逼近 ulimit 时优先排查泄漏；无数据时检查采集权限。' }
-      ]
-    })
+    chart('资源使用趋势', 'CPU 与应用内存',
+      metricGuide('资源使用', '对比进程 CPU 使用率与应用内存使用率随时间的变化。'),
+      series('process_cpu_usage', 'CPU 使用率'),
+      series('process_mem_usage')
+    ),
+    chartWithLineGuides('内存 RSS 趋势', '常驻物理内存',
+      { metric: 'process_memory_rss', detail: '进程常驻物理内存合计。持续抬升需关注泄漏或缓存膨胀。' }
+    ),
+    chartWithLineGuides('线程数趋势', '并发线程规模',
+      { metric: 'process_num_threads', detail: '匹配进程线程数合计。异常飙升可能伴随 CPU 争用或线程泄漏。' }
+    ),
+    chartWithLineGuides('打开文件数趋势', '文件句柄 (FDs)',
+      { metric: 'process_num_fds', detail: '打开的文件描述符数量合计。持续逼近 ulimit 时优先排查泄漏；无数据时检查采集权限。' }
+    )
   ],
   ringPanels: [],
   barPanels: [],

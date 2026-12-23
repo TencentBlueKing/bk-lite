@@ -85,18 +85,14 @@ export const KAFKA_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     }),
   ],
   charts: [
-    chart({
-      title: '消费者 Lag 趋势',
-      subtitle: '最大消费者组分区 Lag',
-      guide: metricGuide('Lag 趋势', '折线展示最大 Lag 的时间变化；悬浮任一点可查看精确数值和时间。'),
-      series: [series('kafka_max_consumergroup_lag', '最大 Lag')],
-    }),
-    chart({
-      title: '分区副本健康趋势',
-      subtitle: '不同步副本分区数',
-      guide: metricGuide('副本健康', '折线应稳定在 0；非零点表示需要检查 Broker、网络或磁盘同步。'),
-      series: [series('kafka_under_replicated_partitions', '不同步分区')],
-    }),
+    chart('消费者 Lag 趋势', '最大消费者组分区 Lag',
+      metricGuide('Lag 趋势', '折线展示最大 Lag 的时间变化；悬浮任一点可查看精确数值和时间。'),
+      series('kafka_max_consumergroup_lag', '最大 Lag')
+    ),
+    chart('分区副本健康趋势', '不同步副本分区数',
+      metricGuide('副本健康', '折线应稳定在 0；非零点表示需要检查 Broker、网络或磁盘同步。'),
+      series('kafka_under_replicated_partitions', '不同步分区')
+    ),
   ],
   details: [],
 };

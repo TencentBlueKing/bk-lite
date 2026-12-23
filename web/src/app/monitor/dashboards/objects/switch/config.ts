@@ -118,42 +118,26 @@ export const SWITCH_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     temperature.chart,
     fan.chart,
     psu.chart,
-    chart({
-      title: '风扇转速',
-      subtitle: '最大风扇转速（RPM）',
-      guide: '设备最大风扇转速随时间变化（RPM）。骤降/为 0 表示风扇故障；持续偏高常是为压制高温加速散热。无转速 OID 的品牌显示空。',
-      series: [
-        series('device_fan_speed')
-      ]
-    }),
-    chart({
-      title: '供电电压',
-      subtitle: '电源输入电压（V）',
-      guide: '设备电源输入电压随时间变化（伏特）。偏离额定市电电压即供电异常（跌落/接线/电源故障）。无电压 OID 的品牌显示空。',
-      series: [
-        series('device_voltage_volts')
-      ]
-    }),
-    chart({
-      title: 'SFP 光功率',
-      subtitle: '最弱光口 RX/TX（dBm）',
-      guide: '设备各光口中最弱的接收/发送光功率随时间变化（dBm）。RX 持续下降=光模块/光纤劣化最早信号，TX 异常偏低=激光器即将失效。无 DDM 的品牌显示空。',
-      series: [
-        { metric: 'device_optical_rx_power', label: 'RX 接收光功率', color: '#08979c', unit: 'counts' },
-        { metric: 'device_optical_tx_power', label: 'TX 发送光功率', color: '#13c2c2', unit: 'counts' }
-      ]
-    }),
-    chart({
-      title: '接口错包/丢包速率',
-      subtitle: '错包、丢包',
-      guide: metricGuide('错包/丢包', '设备各接口错误包与丢弃包速率之和随时间变化。错包多指向物理层/线路质量，丢包多指向缓冲不足或拥塞；持续非零需逐口排查。无该计数的实例显示空。'),
-      series: [
-        series('device_total_in_errors', '入向错包'),
-        series('device_total_out_errors', '出向错包'),
-        series('device_total_in_discards', '入向丢包'),
-        series('device_total_out_discards', '出向丢包')
-      ]
-    })
+    chart('风扇转速', '最大风扇转速（RPM）',
+      '设备最大风扇转速随时间变化（RPM）。骤降/为 0 表示风扇故障；持续偏高常是为压制高温加速散热。无转速 OID 的品牌显示空。',
+      series('device_fan_speed')
+    ),
+    chart('供电电压', '电源输入电压（V）',
+      '设备电源输入电压随时间变化（伏特）。偏离额定市电电压即供电异常（跌落/接线/电源故障）。无电压 OID 的品牌显示空。',
+      series('device_voltage_volts')
+    ),
+    chart('SFP 光功率', '最弱光口 RX/TX（dBm）',
+      '设备各光口中最弱的接收/发送光功率随时间变化（dBm）。RX 持续下降=光模块/光纤劣化最早信号，TX 异常偏低=激光器即将失效。无 DDM 的品牌显示空。',
+      { metric: 'device_optical_rx_power', label: 'RX 接收光功率', color: '#08979c', unit: 'counts' },
+      { metric: 'device_optical_tx_power', label: 'TX 发送光功率', color: '#13c2c2', unit: 'counts' }
+    ),
+    chart('接口错包/丢包速率', '错包、丢包',
+      metricGuide('错包/丢包', '设备各接口错误包与丢弃包速率之和随时间变化。错包多指向物理层/线路质量，丢包多指向缓冲不足或拥塞；持续非零需逐口排查。无该计数的实例显示空。'),
+      series('device_total_in_errors', '入向错包'),
+      series('device_total_out_errors', '出向错包'),
+      series('device_total_in_discards', '入向丢包'),
+      series('device_total_out_discards', '出向丢包')
+    )
   ],
   ringPanels: [],
   details: []

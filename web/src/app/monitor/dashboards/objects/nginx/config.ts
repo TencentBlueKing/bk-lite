@@ -1,4 +1,4 @@
-import { dashboardMetrics, display, formulaMetric, higherIsBetter, metricGuide, palette, rateMetric, rawMetric } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, higherIsBetter, metricGuide, palette, rateMetric, rawMetric, telegrafDashboard } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 const { metrics, field, series, card, chart } = dashboardMetrics([
@@ -24,12 +24,7 @@ const { metrics, field, series, card, chart } = dashboardMetrics([
 ]);
 
 export const NGINX_DASHBOARD_CONFIG: SimpleDashboardConfig = {
-  routeKey: 'nginx',
-  pageTitle: 'Nginx 监控仪表盘',
-  objectFallbackName: 'Nginx',
-  instanceType: 'nginx',
-  collectionStatusQuery: "count({instance_type='nginx', collect_type='middleware', __$labels__}) by (instance_id)",
-  metaItems: ['Telegraf', 'middleware'],
+  ...telegrafDashboard('nginx', 'Nginx', 'middleware'),
   metrics,
   summaryCards: [
     card('nginx_active', {
@@ -59,35 +54,23 @@ export const NGINX_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     }),
   ],
   charts: [
-    chart({
-      title: '连接状态趋势',
-      subtitle: '连接状态变化',
-      guide: metricGuide('连接状态', '活跃/读取/写入/等待连接的时间变化；等待长期高于读写属 keepalive 常态，读写持续抬升才代表处理压力。'),
-      series: [
-        series('nginx_active', '活跃连接'),
-        series('nginx_reading', '读取连接'),
-        series('nginx_writing', '写入连接'),
-        series('nginx_waiting', '等待连接')
-      ]
-    }),
-    chart({
-      title: '连接接受/处理速率',
-      subtitle: '接受 vs 处理（差值即被丢弃的连接）',
-      guide: metricGuide('吞吐速率', '连接接受速率与连接处理速率的对比，两线分叉（处理 < 接受）即有连接被丢弃。请求速率见上方 KPI 卡。'),
-      series: [
-        series('nginx_accepts_rate', '接受速率'),
-        { metric: 'nginx_handled_rate', label: '处理速率', color: '#8a5cff', unit: 'cps' }
-      ]
-    }),
-    chart({
-      title: '连接占比趋势',
-      subtitle: '繁忙与等待占比',
-      guide: metricGuide('连接占比', '对比繁忙连接与等待连接的占比变化，识别负载结构是否出现偏移。'),
-      series: [
-        series('nginx_busy_connection_ratio', '繁忙占比'),
-        series('nginx_waiting_connection_ratio', '等待占比')
-      ]
-    })
+    chart('连接状态趋势', '连接状态变化',
+      metricGuide('连接状态', '活跃/读取/写入/等待连接的时间变化；等待长期高于读写属 keepalive 常态，读写持续抬升才代表处理压力。'),
+      series('nginx_active', '活跃连接'),
+      series('nginx_reading', '读取连接'),
+      series('nginx_writing', '写入连接'),
+      series('nginx_waiting', '等待连接')
+    ),
+    chart('连接接受/处理速率', '接受 vs 处理（差值即被丢弃的连接）',
+      metricGuide('吞吐速率', '连接接受速率与连接处理速率的对比，两线分叉（处理 < 接受）即有连接被丢弃。请求速率见上方 KPI 卡。'),
+      series('nginx_accepts_rate', '接受速率'),
+      { metric: 'nginx_handled_rate', label: '处理速率', color: '#8a5cff', unit: 'cps' }
+    ),
+    chart('连接占比趋势', '繁忙与等待占比',
+      metricGuide('连接占比', '对比繁忙连接与等待连接的占比变化，识别负载结构是否出现偏移。'),
+      series('nginx_busy_connection_ratio', '繁忙占比'),
+      series('nginx_waiting_connection_ratio', '等待占比')
+    )
   ],
   ringPanels: [
     {

@@ -125,10 +125,17 @@ interface MetricLine {
   label?: string;
   detail: string;
 }
-type MetricChart = Pick<ChartConfig, 'title' | 'subtitle'> & (
-  | { lines: [MetricLine, ...MetricLine[]] }
-  | { guide: Guide; series: [Series, ...Series[]] }
-);
+// 标准 Telegraf 看板的路由、实例类型和状态查询使用同一个对象标识。
+export function telegrafDashboard(instanceType: string, name: string, collectType: string, ...tags: string[]) {
+  return {
+    routeKey: instanceType,
+    pageTitle: `${name} 监控仪表盘`,
+    objectFallbackName: name,
+    instanceType,
+    collectionStatusQuery: `count({instance_type='${instanceType}', collect_type='${collectType}', __$labels__}) by (instance_id)`,
+    metaItems: ['Telegraf', collectType, ...tags]
+  };
+}
 
 // 每个对象仅引用自己的指标。颜色和单位默认跟随指标，别名和展示差异留在面板定义。
 export function dashboardMetrics(metrics: SimpleMetricConfig[]) {
@@ -163,16 +170,17 @@ export function dashboardMetrics(metrics: SimpleMetricConfig[]) {
     };
   }
 
-  // 常规图以首条序列为主指标。说明逐线对应时只声明一次图例，其余图保留独立说明。
-  function chart(spec: MetricChart): ChartConfig {
-    const { title, subtitle } = spec;
-    if ('lines' in spec) {
-      const entries = spec.lines.map(line => series(line.metric, line.label));
-      const guide = spec.lines.map(({ detail }, i) => ({ label: entries[i].label, detail }));
-      return { title, subtitle, metric: spec.lines[0].metric, guide, series: entries };
-    }
-    return { title, subtitle, metric: spec.series[0].metric, guide: panelGuide(title, spec.guide), series: spec.series };
+  // 常规图以首条序列为主指标，整张图共用一份说明。
+  function chart(title: string, subtitle: string, guide: Guide, ...entries: [Series, ...Series[]]): ChartConfig {
+    return { title, subtitle, metric: entries[0].metric, guide: panelGuide(title, guide), series: entries };
   }
 
-  return { metrics, lookup, field, series, card, chart };
+  // 逐线说明跟随最终图例，避免别名和说明错位。
+  function chartWithLineGuides(title: string, subtitle: string, ...lines: [MetricLine, ...MetricLine[]]): ChartConfig {
+    const entries = lines.map(line => series(line.metric, line.label));
+    const guide = lines.map(({ detail }, i) => ({ label: entries[i].label, detail }));
+    return { title, subtitle, metric: entries[0].metric, guide, series: entries };
+  }
+
+  return { metrics, lookup, field, series, card, chart, chartWithLineGuides };
 }

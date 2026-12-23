@@ -98,15 +98,11 @@ export const LLAMASERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     })
   ],
   charts: [
-    chart({
-      title: '请求队列趋势',
-      subtitle: '处理中 / 延迟',
-      guide: metricGuide('队列趋势', '处理中与 deferred 请求随时间变化，延迟曲线抬升即需关注。'),
-      series: [
-        series('llamacpp_processing', '处理中'),
-        series('llamacpp_deferred', '延迟')
-      ]
-    }),
+    chart('请求队列趋势', '处理中 / 延迟',
+      metricGuide('队列趋势', '处理中与 deferred 请求随时间变化，延迟曲线抬升即需关注。'),
+      series('llamacpp_processing', '处理中'),
+      series('llamacpp_deferred', '延迟')
+    ),
     {
       title: 'Token 吞吐趋势',
       subtitle: '累计速率 / 平均吞吐',
@@ -123,30 +119,22 @@ export const LLAMASERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ]
     },
-    chart({
-      title: '平均吞吐对比',
-      subtitle: 'Prompt / Generation',
-      guide: metricGuide('平均吞吐', 'Prompt 与生成平均吞吐对比，评估两侧能力是否失衡。'),
-      series: [
-        {
-          metric: 'llamacpp_prompt_tps',
-          label: 'Prompt 吞吐',
-          color: '#13c2c2',
-          unit: 'cps'
-        },
-        series('llamacpp_predicted_tps', '生成吞吐')
-      ]
-    }),
-    chart({
-      title: 'Decode 效率',
-      subtitle: '调用速率 / 忙槽位 / Tokens per Decode',
-      guide: metricGuide('Decode', 'decode 调用速率、连续批处理忙槽位与每次 decode 处理的 token 数。'),
-      series: [
-        series('llamacpp_decode_rate', 'Decode 速率'),
-        series('llamacpp_busy_slots', '忙槽位'),
-        series('llamacpp_tokens_per_decode', 'Tokens/Decode')
-      ]
-    }),
+    chart('平均吞吐对比', 'Prompt / Generation',
+      metricGuide('平均吞吐', 'Prompt 与生成平均吞吐对比，评估两侧能力是否失衡。'),
+      {
+        metric: 'llamacpp_prompt_tps',
+        label: 'Prompt 吞吐',
+        color: '#13c2c2',
+        unit: 'cps'
+      },
+      series('llamacpp_predicted_tps', '生成吞吐')
+    ),
+    chart('Decode 效率', '调用速率 / 忙槽位 / Tokens per Decode',
+      metricGuide('Decode', 'decode 调用速率、连续批处理忙槽位与每次 decode 处理的 token 数。'),
+      series('llamacpp_decode_rate', 'Decode 速率'),
+      series('llamacpp_busy_slots', '忙槽位'),
+      series('llamacpp_tokens_per_decode', 'Tokens/Decode')
+    ),
     {
       title: '累计 Token',
       subtitle: 'Prompt / Generation 总量',

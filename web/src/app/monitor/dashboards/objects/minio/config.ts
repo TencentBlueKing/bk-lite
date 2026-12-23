@@ -148,60 +148,38 @@ export const MINIO_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     })
   ],
   charts: [
-    chart({
-      title: '空闲容量',
-      subtitle: '可用逻辑空闲空间',
-      guide: metricGuide('空闲', '纠删编码后的可用逻辑空闲容量。'),
-      series: [series('minio_usable_free', '空闲容量')]
-    }),
-    chart({
-      title: '容量使用率',
-      subtitle: '已用占可用总容量比例',
-      guide: metricGuide('使用率', '已用占可用总容量比例，接近 100% 需扩容。'),
-      series: [series('minio_usable_used_pct', '使用率')]
-    }),
-    chart({
-      title: '冗余与成员',
-      subtitle: '在线盘 / 节点 / 纠删组在线盘',
-      guide: metricGuide('冗余', '用在线盘、节点与纠删组在线盘观察集群冗余和成员健康。'),
-      series: [
-        series('minio_drives_online', '在线驱动器'),
-        series('minio_nodes_online', '在线节点'),
-        series('minio_erasure_drives')
-      ]
-    }),
-    chart({
-      title: 'S3 流量',
-      subtitle: '接收 / 发送',
-      guide: metricGuide('流量', 'S3 收发字节速率。'),
-      series: [
-        series('minio_s3_rx_rate', '接收'),
-        series('minio_s3_tx_rate', '发送')
-      ]
-    }),
-    chart({
-      title: 'S3 请求队列',
-      subtitle: '进行中 / 等待',
-      guide: metricGuide('请求', '进行中与等待中的 S3 请求数。'),
-      series: [
-        series('minio_s3_incoming', '进行中'),
-        series('minio_s3_waiting', '等待')
-      ]
-    }),
-    chart({
-      title: '鉴权拒绝',
-      subtitle: '认证失败拒绝速率',
-      guide: '因认证失败被拒绝的 S3 请求速率。',
-      series: [
-        series('minio_s3_auth_reject_rate', '鉴权拒绝')
-      ]
-    }),
-    chart({
-      title: '服务端错误',
-      subtitle: 'S3/API 5xx 错误速率',
-      guide: metricGuide('5xx 错误', '服务端内部错误速率，持续大于零需检查 MinIO 日志与节点健康。'),
-      series: [series('minio_5xx_error_rate', '5xx 错误')]
-    })
+    chart('空闲容量', '可用逻辑空闲空间',
+      metricGuide('空闲', '纠删编码后的可用逻辑空闲容量。'),
+      series('minio_usable_free', '空闲容量')
+    ),
+    chart('容量使用率', '已用占可用总容量比例',
+      metricGuide('使用率', '已用占可用总容量比例，接近 100% 需扩容。'),
+      series('minio_usable_used_pct', '使用率')
+    ),
+    chart('冗余与成员', '在线盘 / 节点 / 纠删组在线盘',
+      metricGuide('冗余', '用在线盘、节点与纠删组在线盘观察集群冗余和成员健康。'),
+      series('minio_drives_online', '在线驱动器'),
+      series('minio_nodes_online', '在线节点'),
+      series('minio_erasure_drives')
+    ),
+    chart('S3 流量', '接收 / 发送',
+      metricGuide('流量', 'S3 收发字节速率。'),
+      series('minio_s3_rx_rate', '接收'),
+      series('minio_s3_tx_rate', '发送')
+    ),
+    chart('S3 请求队列', '进行中 / 等待',
+      metricGuide('请求', '进行中与等待中的 S3 请求数。'),
+      series('minio_s3_incoming', '进行中'),
+      series('minio_s3_waiting', '等待')
+    ),
+    chart('鉴权拒绝', '认证失败拒绝速率',
+      '因认证失败被拒绝的 S3 请求速率。',
+      series('minio_s3_auth_reject_rate', '鉴权拒绝')
+    ),
+    chart('服务端错误', 'S3/API 5xx 错误速率',
+      metricGuide('5xx 错误', '服务端内部错误速率，持续大于零需检查 MinIO 日志与节点健康。'),
+      series('minio_5xx_error_rate', '5xx 错误')
+    )
   ],
   ringPanels: [],
   barPanels: [],

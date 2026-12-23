@@ -1,4 +1,4 @@
-import { dashboardMetrics, display, formulaMetric, higherIsBetter, lowerIsBetter, metricGuide, palette } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, higherIsBetter, lowerIsBetter, metricGuide, palette, telegrafDashboard } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 import { percentileMetric } from '../common/percentile-metric';
 
@@ -63,13 +63,7 @@ const { metrics, field, series, card, chart } = dashboardMetrics([
 ]);
 
 export const SGLANG_DASHBOARD_CONFIG: SimpleDashboardConfig = {
-  routeKey: 'sglang',
-  pageTitle: 'SGLang 监控仪表盘',
-  objectFallbackName: 'SGLang',
-  instanceType: 'sglang',
-  collectionStatusQuery:
-    "count({instance_type='sglang', collect_type='bkpull', __$labels__}) by (instance_id)",
-  metaItems: ['Telegraf', 'bkpull', 'Prometheus'],
+  ...telegrafDashboard('sglang', 'SGLang', 'bkpull', 'Prometheus'),
   metrics,
   summaryCards: [
     card('sglang_running_reqs', {
@@ -107,15 +101,11 @@ export const SGLANG_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     })
   ],
   charts: [
-    chart({
-      title: '请求队列趋势',
-      subtitle: '运行中 / 排队',
-      guide: metricGuide('队列趋势', '运行中与排队请求随时间变化，排队抬升即需扩容或限流。'),
-      series: [
-        series('sglang_running_reqs', '运行中'),
-        series('sglang_queue_reqs', '排队')
-      ]
-    }),
+    chart('请求队列趋势', '运行中 / 排队',
+      metricGuide('队列趋势', '运行中与排队请求随时间变化，排队抬升即需扩容或限流。'),
+      series('sglang_running_reqs', '运行中'),
+      series('sglang_queue_reqs', '排队')
+    ),
     {
       title: 'Token 吞吐趋势',
       subtitle: 'Prefill / Generation / 即时吞吐',

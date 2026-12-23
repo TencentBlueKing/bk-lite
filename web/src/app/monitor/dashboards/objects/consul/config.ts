@@ -7,7 +7,8 @@ import {
   instanceSum,
   lowerIsBetter,
   metricGuide,
-  palette
+  palette,
+  telegrafDashboard
 } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
@@ -45,12 +46,7 @@ const { metrics, series, card, chart } = dashboardMetrics([
 ]);
 
 export const CONSUL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
-  routeKey: 'consul',
-  pageTitle: 'Consul 监控仪表盘',
-  objectFallbackName: 'Consul',
-  instanceType: 'consul',
-  collectionStatusQuery: "count({instance_type='consul', collect_type='middleware', __$labels__}) by (instance_id)",
-  metaItems: ['Telegraf', 'middleware', 'Health Check'],
+  ...telegrafDashboard('consul', 'Consul', 'middleware', 'Health Check'),
   metrics,
   summaryCards: [
     card('consul_checks_overall', {
@@ -76,16 +72,12 @@ export const CONSUL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     })
   ],
   charts: [
-    chart({
-      title: '健康检查趋势',
-      subtitle: '通过 / 警告 / 危险 计数',
-      guide: metricGuide('健康趋势', '通过/警告/危险检查数随时间变化，回答「检查何时开始劣化」。危险或警告曲线抬升即需关注。'),
-      series: [
-        series('consul_checks_passing', '通过'),
-        series('consul_checks_warning', '警告'),
-        series('consul_checks_critical', '危险')
-      ]
-    })
+    chart('健康检查趋势', '通过 / 警告 / 危险 计数',
+      metricGuide('健康趋势', '通过/警告/危险检查数随时间变化，回答「检查何时开始劣化」。危险或警告曲线抬升即需关注。'),
+      series('consul_checks_passing', '通过'),
+      series('consul_checks_warning', '警告'),
+      series('consul_checks_critical', '危险')
+    )
   ],
   details: [],
   ringPanels: [

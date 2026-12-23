@@ -1,4 +1,4 @@
-import { dashboardMetrics, display, formulaMetric, lowerIsBetter, metricGuide, palette, rateMetric, rawMetric } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, lowerIsBetter, metricGuide, palette, rateMetric, rawMetric, telegrafDashboard } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 const { metrics, field, series, card, chart } = dashboardMetrics([
@@ -36,12 +36,7 @@ const { metrics, field, series, card, chart } = dashboardMetrics([
 ]);
 
 export const ZOOKEEPER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
-  routeKey: 'zookeeper',
-  pageTitle: 'Zookeeper 监控仪表盘',
-  objectFallbackName: 'Zookeeper',
-  instanceType: 'zookeeper',
-  collectionStatusQuery: "count({instance_type='zookeeper', collect_type='middleware', __$labels__}) by (instance_id)",
-  metaItems: ['Telegraf', 'middleware'],
+  ...telegrafDashboard('zookeeper', 'Zookeeper', 'middleware'),
   metaMetrics: [field('zookeeper_version', '版本')],
   metrics,
   summaryCards: [
@@ -83,15 +78,11 @@ export const ZOOKEEPER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     })
   ],
   charts: [
-    chart({
-      title: '包收发速率趋势',
-      subtitle: '接收、发送包',
-      guide: metricGuide('包速率', '对比 Zookeeper 网络包接收和发送速率，观察交互吞吐。'),
-      series: [
-        series('zookeeper_packets_received_rate', '接收包'),
-        series('zookeeper_packets_sent_rate', '发送包')
-      ]
-    }),
+    chart('包收发速率趋势', '接收、发送包',
+      metricGuide('包速率', '对比 Zookeeper 网络包接收和发送速率，观察交互吞吐。'),
+      series('zookeeper_packets_received_rate', '接收包'),
+      series('zookeeper_packets_sent_rate', '发送包')
+    ),
     {
       title: '请求延迟趋势',
       subtitle: '最小（参考）、平均、最大',
@@ -103,31 +94,19 @@ export const ZOOKEEPER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         series('zookeeper_max_latency')
       ]
     },
-    chart({
-      title: '连接数趋势',
-      subtitle: '存活连接数变化',
-      guide: '存活连接数的历史走势，帮助识别连接风暴或客户端断开等事件。',
-      series: [
-        series('zookeeper_num_alive_connections')
-      ]
-    }),
-    chart({
-      title: '未完成请求趋势',
-      subtitle: '未完成请求数变化',
-      guide: '未完成请求数历史走势，持续升高说明服务端处理能力跟不上请求速率。',
-      series: [
-        series('zookeeper_outstanding_requests')
-      ]
-    }),
-    chart({
-      title: '数据对象趋势',
-      subtitle: 'Watch、临时节点',
-      guide: metricGuide('数据对象', '对比 watch 和临时节点数量变化，识别客户端注册压力或会话泄露。'),
-      series: [
-        series('zookeeper_watch_count', 'Watch'),
-        series('zookeeper_ephemerals_count', '临时节点')
-      ]
-    })
+    chart('连接数趋势', '存活连接数变化',
+      '存活连接数的历史走势，帮助识别连接风暴或客户端断开等事件。',
+      series('zookeeper_num_alive_connections')
+    ),
+    chart('未完成请求趋势', '未完成请求数变化',
+      '未完成请求数历史走势，持续升高说明服务端处理能力跟不上请求速率。',
+      series('zookeeper_outstanding_requests')
+    ),
+    chart('数据对象趋势', 'Watch、临时节点',
+      metricGuide('数据对象', '对比 watch 和临时节点数量变化，识别客户端注册压力或会话泄露。'),
+      series('zookeeper_watch_count', 'Watch'),
+      series('zookeeper_ephemerals_count', '临时节点')
+    )
   ],
   ringPanels: [
     {

@@ -120,24 +120,18 @@ export const HAPROXY_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     })
   ],
   charts: [
-    chart({
-      title: '前端会话',
-      subtitle: 'FRONTEND 当前会话数',
-      guide: metricGuide('会话', 'FRONTEND 当前活跃会话数。'),
-      series: [series('haproxy_fe_sessions', '当前会话')]
-    }),
-    chart({
-      title: '前端请求速率',
-      subtitle: 'HTTP 请求 / 会话建立',
-      guide: [
+    chart('前端会话', 'FRONTEND 当前会话数',
+      metricGuide('会话', 'FRONTEND 当前活跃会话数。'),
+      series('haproxy_fe_sessions', '当前会话')
+    ),
+    chart('前端请求速率', 'HTTP 请求 / 会话建立',
+      [
         { label: '请求', detail: 'FRONTEND HTTP 请求速率。' },
         { label: '会话速率', detail: 'FRONTEND 新建会话速率。' }
       ],
-      series: [
-        series('haproxy_fe_req_rate', '请求速率'),
-        series('haproxy_fe_session_rate', '会话速率')
-      ]
-    }),
+      series('haproxy_fe_req_rate', '请求速率'),
+      series('haproxy_fe_session_rate', '会话速率')
+    ),
     {
       title: '后端时延拆分',
       subtitle: '排队 / 建连 / 响应 / 端到端',
@@ -150,36 +144,24 @@ export const HAPROXY_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         series('haproxy_be_ttime', '端到端')
       ]
     },
-    chart({
-      title: 'HTTP 状态速率',
-      subtitle: 'BACKEND 2xx / 4xx / 5xx',
-      guide: metricGuide('状态码', 'BACKEND 响应状态码速率。关注 5xx 抬升。'),
-      series: [
-        series('haproxy_be_2xx_rate', '2xx'),
-        series('haproxy_be_4xx_rate', '4xx'),
-        series('haproxy_be_5xx_rate', '5xx')
-      ]
-    }),
-    chart({
-      title: '后端健康与错误',
-      subtitle: '检查失败 / 宕机 / 连接错误 / 重试',
-      guide: metricGuide('健康与错误', '健康检查失败、宕机切换、连接/响应错误与重试再分发。'),
-      series: [
-        series('haproxy_be_chkfail_rate', '检查失败'),
-        { metric: 'haproxy_be_chkdown_rate', label: '宕机切换', color: '#ff8a1f', unit: 'cps' },
-        { metric: 'haproxy_be_econ_rate', label: '连接错误', color: '#722ed1', unit: 'cps' },
-        series('haproxy_be_wretr_rate', '重试')
-      ]
-    }),
-    chart({
-      title: '前端流量',
-      subtitle: '入向 / 出向字节速率',
-      guide: metricGuide('流量', 'FRONTEND 入向与出向字节速率。'),
-      series: [
-        series('haproxy_fe_bin_rate', '入向'),
-        series('haproxy_fe_bout_rate', '出向')
-      ]
-    })
+    chart('HTTP 状态速率', 'BACKEND 2xx / 4xx / 5xx',
+      metricGuide('状态码', 'BACKEND 响应状态码速率。关注 5xx 抬升。'),
+      series('haproxy_be_2xx_rate', '2xx'),
+      series('haproxy_be_4xx_rate', '4xx'),
+      series('haproxy_be_5xx_rate', '5xx')
+    ),
+    chart('后端健康与错误', '检查失败 / 宕机 / 连接错误 / 重试',
+      metricGuide('健康与错误', '健康检查失败、宕机切换、连接/响应错误与重试再分发。'),
+      series('haproxy_be_chkfail_rate', '检查失败'),
+      { metric: 'haproxy_be_chkdown_rate', label: '宕机切换', color: '#ff8a1f', unit: 'cps' },
+      { metric: 'haproxy_be_econ_rate', label: '连接错误', color: '#722ed1', unit: 'cps' },
+      series('haproxy_be_wretr_rate', '重试')
+    ),
+    chart('前端流量', '入向 / 出向字节速率',
+      metricGuide('流量', 'FRONTEND 入向与出向字节速率。'),
+      series('haproxy_fe_bin_rate', '入向'),
+      series('haproxy_fe_bout_rate', '出向')
+    )
   ],
   ringPanels: [],
   barPanels: [],

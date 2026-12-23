@@ -316,17 +316,13 @@ export const HOST_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     })
   ],
   charts: [
-    chart({
-      title: '资源使用趋势',
-      subtitle: 'CPU、内存、磁盘、I/O Wait',
-      guide: metricGuide('资源使用', '对比 CPU、内存、最满分区磁盘使用率与 I/O Wait 变化。'),
-      series: [
-        series('cpu_usage_total'),
-        series('mem_used_percent'),
-        series('disk_used_percent'),
-        { metric: 'cpu_usage_iowait_total', label: 'I/O Wait 占比', color: HOST_PALETTE.orange, unit: 'percent', linuxOnly: true }
-      ]
-    }),
+    chart('资源使用趋势', 'CPU、内存、磁盘、I/O Wait',
+      metricGuide('资源使用', '对比 CPU、内存、最满分区磁盘使用率与 I/O Wait 变化。'),
+      series('cpu_usage_total'),
+      series('mem_used_percent'),
+      series('disk_used_percent'),
+      { metric: 'cpu_usage_iowait_total', label: 'I/O Wait 占比', color: HOST_PALETTE.orange, unit: 'percent', linuxOnly: true }
+    ),
     {
       title: '系统负载趋势',
       subtitle: '1 / 5 / 15 分钟',
@@ -339,36 +335,24 @@ export const HOST_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         series('system_load15', '15 分钟')
       ]
     },
-    chart({
-      title: '网络吞吐趋势',
-      subtitle: '入流量与出流量合计',
-      guide: metricGuide(
+    chart('网络吞吐趋势', '入流量与出流量合计',
+      metricGuide(
         '网络吞吐',
         '主机所有网卡入/出流量合计。速率计算窗口与时间选择器一致（长窗会更平滑）。与右侧错误对照：吞吐正常但错误持续非零，优先查网卡/驱动/对端；两者同时抬升，再看是否流量冲击。'
       ),
-      series: [
-        series('net_bytes_recv_rate', '入流量'),
-        series('net_bytes_sent_rate', '出流量')
-      ]
-    }),
-    chart({
-      title: '网络错误速率',
-      subtitle: '接收、发送错误合计',
-      guide: '主机所有网卡收/发错误包速率合计。健康基线通常接近 0：持续非零先查网卡、驱动与对端连通性；若左侧吞吐同时异常，再区分拥塞与链路故障。计算窗口与时间选择器一致。',
-      series: [
-        series('net_err_in_rate', '接收错误'),
-        series('net_err_out_rate', '发送错误')
-      ]
-    }),
-    chart({
-      title: '磁盘吞吐趋势',
-      subtitle: '读吞吐与写吞吐合计',
-      guide: metricGuide('磁盘吞吐', '主机所有磁盘设备读写吞吐合计。可与 I/O Wait、阻塞进程对照判断是否卡在磁盘。速率计算窗口与时间选择器一致。'),
-      series: [
-        series('diskio_read_bytes_rate', '读吞吐'),
-        series('diskio_write_bytes_rate', '写吞吐')
-      ]
-    }),
+      series('net_bytes_recv_rate', '入流量'),
+      series('net_bytes_sent_rate', '出流量')
+    ),
+    chart('网络错误速率', '接收、发送错误合计',
+      '主机所有网卡收/发错误包速率合计。健康基线通常接近 0：持续非零先查网卡、驱动与对端连通性；若左侧吞吐同时异常，再区分拥塞与链路故障。计算窗口与时间选择器一致。',
+      series('net_err_in_rate', '接收错误'),
+      series('net_err_out_rate', '发送错误')
+    ),
+    chart('磁盘吞吐趋势', '读吞吐与写吞吐合计',
+      metricGuide('磁盘吞吐', '主机所有磁盘设备读写吞吐合计。可与 I/O Wait、阻塞进程对照判断是否卡在磁盘。速率计算窗口与时间选择器一致。'),
+      series('diskio_read_bytes_rate', '读吞吐'),
+      series('diskio_write_bytes_rate', '写吞吐')
+    ),
     {
       title: '进程异常趋势',
       subtitle: '阻塞与僵尸进程',

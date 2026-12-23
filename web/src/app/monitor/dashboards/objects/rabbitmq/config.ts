@@ -1,4 +1,4 @@
-import { dashboardMetrics, display, formulaMetric, lowerIsBetter, metricGuide, palette, rateMetric, rawMetric } from '../common/metric-config';
+import { dashboardMetrics, display, formulaMetric, lowerIsBetter, metricGuide, palette, rateMetric, rawMetric, telegrafDashboard } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 function queueMetric(...args: Parameters<typeof rawMetric>) {
@@ -15,7 +15,7 @@ const RABBITMQ_RUNNING_ENUM = {
   1: { label: '运行中', color: '#27c274' }
 };
 
-const { metrics, field, series, card, chart } = dashboardMetrics([
+const { metrics, field, series, card, chart, chartWithLineGuides } = dashboardMetrics([
   // ── KPI (phase 1) ──
   rawMetric('rabbitmq_node_running', '节点运行状态', display('none', palette.green, 'RabbitMQ 节点是否处于运行中状态。')),
   formulaMetric('rabbitmq_node_mem_used_pct', '内存使用率',
@@ -66,12 +66,7 @@ const { metrics, field, series, card, chart } = dashboardMetrics([
 ]);
 
 export const RABBITMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
-  routeKey: 'rabbitmq',
-  pageTitle: 'RabbitMQ 监控仪表盘',
-  objectFallbackName: 'RabbitMQ',
-  instanceType: 'rabbitmq',
-  collectionStatusQuery: "count({instance_type='rabbitmq', collect_type='middleware', __$labels__}) by (instance_id)",
-  metaItems: ['Telegraf', 'middleware'],
+  ...telegrafDashboard('rabbitmq', 'RabbitMQ', 'middleware'),
   metrics,
   summaryCards: [
     {
@@ -127,59 +122,35 @@ export const RABBITMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     })
   ],
   charts: [
-    chart({
-      title: '内存压力趋势',
-      subtitle: '已用 vs 上限',
-      guide: metricGuide('内存压力', '虚线为内存上限，实线为已用量。两线收敛即内存告警风险。'),
-      series: [
-        series('rabbitmq_node_mem_used', '已用内存'),
-        { metric: 'rabbitmq_node_mem_limit', label: '内存上限', color: '#9aa9bf', unit: 'bytes', style: 'limit' }
-      ]
-    }),
-    chart({
-      title: '消息存量趋势',
-      subtitle: '总量、Ready、未确认',
-      guide: metricGuide('消息存量', '对比总消息、ready、未确认，识别积压结构是堆积未消费还是确认滞后。'),
-      series: [
-        series('rabbitmq_overview_messages', '总消息'),
-        series('rabbitmq_overview_messages_ready', '待消费'),
-        { metric: 'rabbitmq_overview_messages_unacked', label: '未确认', color: '#8a5cff', unit: 'counts' }
-      ]
-    }),
-    chart({
-      title: '投递速率',
-      subtitle: '发布 / 投递 / 确认',
-      guide: '发布、投递与确认速率。',
-      series: [
-        series('rabbitmq_overview_messages_published_rate', '发布'),
-        series('rabbitmq_overview_messages_delivered_rate', '投递'),
-        series('rabbitmq_overview_messages_acked_rate', '确认')
-      ]
-    }),
-    chart({
-      title: '句柄资源趋势',
-      subtitle: 'FD、Socket、进程',
-      guide: metricGuide('句柄资源', '对比文件描述符、Socket 与 Erlang 进程使用量，识别资源耗尽风险。'),
-      series: [
-        series('rabbitmq_node_fd_used', 'FD'),
-        series('rabbitmq_node_sockets_used', 'Socket'),
-        series('rabbitmq_node_proc_used', '进程')
-      ]
-    }),
-    chart({
-      title: '运行队列趋势',
-      subtitle: 'Erlang 调度运行队列',
-      lines: [
-        { metric: 'rabbitmq_node_run_queue', detail: '运行队列反映 CPU 排队压力。' }
-      ]
-    }),
-    chart({
-      title: 'Mnesia 事务趋势',
-      subtitle: '元数据写盘事务速率',
-      lines: [
-        { metric: 'rabbitmq_node_mnesia_disk_tx_count_rate', label: 'Mnesia 事务', detail: 'Mnesia 事务速率反映元数据写盘压力。' }
-      ]
-    }),
+    chart('内存压力趋势', '已用 vs 上限',
+      metricGuide('内存压力', '虚线为内存上限，实线为已用量。两线收敛即内存告警风险。'),
+      series('rabbitmq_node_mem_used', '已用内存'),
+      { metric: 'rabbitmq_node_mem_limit', label: '内存上限', color: '#9aa9bf', unit: 'bytes', style: 'limit' }
+    ),
+    chart('消息存量趋势', '总量、Ready、未确认',
+      metricGuide('消息存量', '对比总消息、ready、未确认，识别积压结构是堆积未消费还是确认滞后。'),
+      series('rabbitmq_overview_messages', '总消息'),
+      series('rabbitmq_overview_messages_ready', '待消费'),
+      { metric: 'rabbitmq_overview_messages_unacked', label: '未确认', color: '#8a5cff', unit: 'counts' }
+    ),
+    chart('投递速率', '发布 / 投递 / 确认',
+      '发布、投递与确认速率。',
+      series('rabbitmq_overview_messages_published_rate', '发布'),
+      series('rabbitmq_overview_messages_delivered_rate', '投递'),
+      series('rabbitmq_overview_messages_acked_rate', '确认')
+    ),
+    chart('句柄资源趋势', 'FD、Socket、进程',
+      metricGuide('句柄资源', '对比文件描述符、Socket 与 Erlang 进程使用量，识别资源耗尽风险。'),
+      series('rabbitmq_node_fd_used', 'FD'),
+      series('rabbitmq_node_sockets_used', 'Socket'),
+      series('rabbitmq_node_proc_used', '进程')
+    ),
+    chartWithLineGuides('运行队列趋势', 'Erlang 调度运行队列',
+      { metric: 'rabbitmq_node_run_queue', detail: '运行队列反映 CPU 排队压力。' }
+    ),
+    chartWithLineGuides('Mnesia 事务趋势', '元数据写盘事务速率',
+      { metric: 'rabbitmq_node_mnesia_disk_tx_count_rate', label: 'Mnesia 事务', detail: 'Mnesia 事务速率反映元数据写盘压力。' }
+    ),
     {
       title: '队列深度',
       subtitle: '按队列 / vhost',
