@@ -3,7 +3,10 @@
 对照 specs/capabilities/legacy-prd-cmdb-搜索.md：查询参数按类型(str/int/list/id/time/bool)编译为 Cypher 条件片段。
 """
 
+import pytest
+
 from apps.cmdb.graph import format_type as ft
+from apps.core.exceptions.base_app_exception import BaseAppException
 
 # --------------------------------------------------------------------------
 # 直接拼接版本（FORMAT_TYPE）
@@ -212,3 +215,38 @@ def test_attr_values_equal_cloud_int_matches_legacy_string():
     assert ft.attr_values_equal("cloud_id", "8", 8) is True
     assert ft.attr_values_equal("cloud", 1, "2") is False
     assert ft.attr_values_equal("inst_name", "1", 1) is False
+
+
+@pytest.mark.parametrize(
+    ("key", "operator", "prefix"),
+    [
+        ("str=", "=", "str"),
+        ("str<>", "<>", "str"),
+        ("str>", ">", "str_cursor"),
+        ("str[]", "IN", "str_list"),
+        ("user[]", "IN", "user_list"),
+        ("time<", "<", "time"),
+        ("time>", ">", "time"),
+        ("int=", "=", "int"),
+        ("int>", ">", "int"),
+        ("int>=", ">=", "int"),
+        ("int<", "<", "int"),
+        ("int<=", "<=", "int"),
+        ("int<>", "<>", "int"),
+        ("int[]", "IN", "int_list"),
+    ],
+)
+def test_comparison_validates_before_binding_and_keeps_value(key, operator, prefix):
+    collector = ft.ParameterCollector()
+    collector.add_param("previous")
+    formatter = ft.FORMAT_TYPE_PARAMS[key]
+    with pytest.raises(BaseAppException, match="Invalid field name"):
+        formatter({"field": "invalid field"}, collector)
+    with pytest.raises(KeyError, match="value"):
+        formatter({"field": "asset_name"}, collector)
+    assert collector.get_params() == {"p1": "previous"}
+
+    value = ["one", "two"] if key.endswith("[]") else 0 if key.startswith("int") else "alpha"
+    result = formatter({"field": "asset_name", "value": value}, collector)
+    assert result == f"n.asset_name {operator} ${prefix}2"
+    assert collector.get_params()[f"{prefix}2"] is value
