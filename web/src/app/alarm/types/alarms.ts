@@ -415,12 +415,11 @@ export interface EventRawData {
   resource_type: string;
 }
 
-export interface EventItem {
+export interface EventCoreFields {
   id: number;
   start_time: string;
   end_time: string;
   source_name: string;
-  raw_data: EventRawData;
   enrichment?: Record<string, unknown>;
   received_at: string;
   title: string;
@@ -437,10 +436,14 @@ export interface EventItem {
   monitor_id?: string | null;
   cmdb_id?: string | null;
   status: string;
-  assignee: any[];
-  note: string | null;
   value: number;
   source: number;
+}
+
+export interface EventItem extends EventCoreFields {
+  raw_data: EventRawData;
+  assignee: any[];
+  note: string | null;
 }
 
 export interface SearchFilterCondition {

@@ -1,3 +1,5 @@
+import type { EventCoreFields } from './alarms';
+
 interface Config {
   url?: string;
   params?: Record<string, unknown>;
@@ -213,32 +215,10 @@ export interface RawEventData {
     resource_type: string;
 }
 
-export interface EventTableItem {
-    id: number;
-    start_time: string;
-    end_time: string;
-    source_name: string;
+export interface EventTableItem extends EventCoreFields {
     push_source_id?: string;
     raw_data: RawEventData;
-    enrichment?: Record<string, unknown>;
-    received_at: string;
-    title: string;
-    description: string;
-    level: string;
-    action: string;
-    rule_id: number | null;
-    event_id: string;
-    external_id: string;
-    item: string;
-    resource_id: string;
-    resource_type: string;
-    resource_name: string;
-    monitor_id?: string | null;
-    cmdb_id?: string | null;
-    status: string;
     assignee: string[];
-    value: number;
-    source: number;
 }
 
 export interface TeamSecretItem {
