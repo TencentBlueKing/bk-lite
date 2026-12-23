@@ -1,14 +1,11 @@
 """存储快照统一排序、实例关系和字段转换。设备协议只由各自的映射类处理。"""
 from abc import abstractmethod
 
-from apps.cmdb.collection.collect_plugin.base import CollectBase
-from apps.cmdb.collection.collect_util import timestamp_gt_one_day_ago
-from apps.cmdb.collection.plugins import get_collection_plugin
-from apps.cmdb.constants.constants import CollectPluginTypes
+from apps.cmdb.collection.collect_plugin.registered import OrderedCloudCollector
 from apps.core.logger import cmdb_logger as logger
 
 
-class StorageCollectMetrics(CollectBase):
+class StorageCollectMetrics(OrderedCloudCollector):
     vendor: str
     parent_pool_field = "parent_pool"
     _MODEL_ID = "storage"
@@ -20,16 +17,6 @@ class StorageCollectMetrics(CollectBase):
         "storage_eth_port",
         "storage_fc_port",
     )
-
-    @property
-    def _metrics(self):
-        plugin_cls = get_collection_plugin(CollectPluginTypes.CLOUD, self.model_id)
-        return plugin_cls._metrics.fget(self)
-
-    @property
-    def model_field_mapping(self):
-        plugin_cls = get_collection_plugin(CollectPluginTypes.CLOUD, self.model_id)
-        return plugin_cls.model_field_mapping.fget(self)
 
     @staticmethod
     def to_int(value):
@@ -87,33 +74,12 @@ class StorageCollectMetrics(CollectBase):
     def asso_fc_port(self, data, *args, **kwargs):
         return [self._contains_storage("storage_fc_port")]
 
-    def format_data(self, data):
-        for index_data in data["result"]:
-            metric_name = index_data["metric"]["__name__"]
-            sample = index_data["value"]
-            _time, value = sample[0], sample[1]
-            if not self.timestamp_gt:
-                if timestamp_gt_one_day_ago(_time):
-                    break
-                self.timestamp_gt = True
-            if index_data["metric"].get("collect_status", "failed") == "failed":
-                continue
-            index_dict = dict(index_key=metric_name, index_value=value, **index_data["metric"])
-            self.collection_metrics_dict[metric_name].append(index_dict)
-
-    def _order_index(self, metric_key):
-        model_id = metric_key.split("_info_gauge")[0]
-        return self.MODEL_ORDER.index(model_id) if model_id in self.MODEL_ORDER else 99
-
     @abstractmethod
     def _child_has_identity(self, model_id, data):
         raise NotImplementedError
 
     def format_metrics(self):
-        ordered = sorted(self.collection_metrics_dict.items(), key=lambda kv: self._order_index(kv[0]))
-        for metric_key, metrics in ordered:
-            model_id = metric_key.split("_info_gauge")[0]
-            mapping = self.model_field_mapping.get(model_id, {})
+        for model_id, metrics, mapping in self._ordered_models():
             result = []
             for index_data in metrics:
                 if index_data.get("cmdb_collect_error"):

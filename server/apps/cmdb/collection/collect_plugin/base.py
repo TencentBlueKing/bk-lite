@@ -6,6 +6,7 @@ import re
 from abc import ABCMeta, abstractmethod
 from datetime import datetime, timezone
 
+from apps.cmdb.collection.collect_util import timestamp_gt_one_day_ago
 from apps.cmdb.collection.query_vm import Collection
 from apps.cmdb.models import CollectModels
 from apps.core.logger import cmdb_logger as logger
@@ -73,6 +74,32 @@ class CollectBase(metaclass=ABCMeta):
 
     def check_metrics(self):
         return hasattr(self, "_metrics")
+
+    def _accept_sample_time(self, timestamp):
+        """只检查首个候选样本。已有轮次时间边界或已通过检查时，保留后续历史样本。"""
+        if self.timestamp_gt:
+            return True
+        if timestamp_gt_one_day_ago(timestamp):
+            return False
+        self.timestamp_gt = True
+        return True
+
+    def _metric_samples(self, rows, *, require_success):
+        for row in rows:
+            metric = row["metric"]
+            name = metric["__name__"]
+            sample = row["value"]
+            timestamp, value = sample[0], sample[1]
+            if not self._accept_sample_time(timestamp):
+                break
+            if require_success and metric.get("collect_status", "failed") == "failed":
+                continue
+            yield name, value, metric
+
+    def _group_metric_samples(self, rows, *, require_success):
+        for name, value, metric in self._metric_samples(rows, require_success=require_success):
+            sample = dict(index_key=name, index_value=value, **metric)
+            self.collection_metrics_dict[name].append(sample)
 
     @abstractmethod
     def format_data(self, data):

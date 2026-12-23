@@ -161,9 +161,11 @@ def step3_cmdb_consume_generic(
         lambda self, sql, timeout=60: vm_response,
     )
 
-    # 不同 runner 取 plugin 时调的是不同的 plugin_type；统一拦截 get_collection_plugin
-    # 找到 runner 模块里 import 的 get_collection_plugin 函数所在模块
-    runner_module = runner_cls.__module__
+    from apps.cmdb.collection.collect_plugin.registered import RegisteredMetricCollector
+
+    # 部分用例会替换指标属性，按实际查询注册表的类选择 patch 位置。
+    owner = RegisteredMetricCollector if issubclass(runner_cls, RegisteredMetricCollector) else runner_cls
+    runner_module = owner.__module__
     monkeypatch.setattr(
         f"{runner_module}.get_collection_plugin",
         lambda plug_type, mid: plugin_cls,

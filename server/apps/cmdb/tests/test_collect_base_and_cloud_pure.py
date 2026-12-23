@@ -793,3 +793,40 @@ def test_qcloud_cvm_metric_tag_label_becomes_list_and_blank_does_not_clear(monke
     assert "tag" not in Management.coerce_collected_tag(rows["ins-2"])
     for model_id in ("qcloud_cvm", "qcloud_mysql", "qcloud_redis", "qcloud_rocketmq", "qcloud_bucket", "qcloud_domain"):
         assert QCloudCollectionPlugin.field_mappings[model_id]["tag"] == "tag"
+
+
+def test_cloud_checks_time_before_status_and_only_until_first_fresh_sample():
+    from apps.cmdb.collection.collect_plugin.hwcloud import HwCloudCollectMetrics
+
+    collector = HwCloudCollectMetrics.__new__(HwCloudCollectMetrics)
+    collector.timestamp_gt = False
+    collector.collection_metrics_dict = {"host": []}
+
+    def sample(ts, status):
+        return {"metric": {"__name__": "host", "collect_status": status}, "value": [ts, "1"]}
+
+    fresh = time.time()
+    collector.format_data({"result": [sample(1, "failed"), sample(fresh, "success")]})
+    assert not collector.timestamp_gt
+    assert collector.collection_metrics_dict["host"] == []
+
+    collector.format_data({"result": [sample(fresh, "failed"), sample(1, "success")]})
+    assert collector.timestamp_gt
+    assert collector.collection_metrics_dict["host"] == [{"__name__": "host", "collect_status": "success", "index_key": "host", "index_value": "1"}]
+
+
+def test_cloud_task_filter_precedes_sample_unpack_and_time_check():
+    from apps.cmdb.collection.collect_plugin.aliyun import AliyunCollectMetrics
+    from apps.cmdb.collection.collect_plugin.volcengine import VolcengineCollectMetrics
+
+    for cls, missing_id_error in [(AliyunCollectMetrics, KeyError), (VolcengineCollectMetrics, ValueError)]:
+        collector = cls.__new__(cls)
+        collector.task_id = 7
+        collector.timestamp_gt = False
+        collector.collection_metrics_dict = {"host": []}
+        other = {"metric": {"__name__": "host", "instance_id": "cmdb_8"}, "value": []}
+        own = {"metric": {"__name__": "host", "instance_id": "cmdb_7"}, "value": [time.time(), "2"]}
+        collector.format_data({"result": [other, own]})
+        assert [row["index_value"] for row in collector.collection_metrics_dict["host"]] == ["2"]
+        with pytest.raises(missing_id_error):
+            collector.format_data({"result": [{"metric": {"__name__": "host"}, "value": []}]})
