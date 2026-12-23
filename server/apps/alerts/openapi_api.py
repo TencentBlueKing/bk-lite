@@ -1,5 +1,7 @@
 """告警中心统一 OpenAPI 网关端点。"""
 
+from functools import partial
+
 from apps.alerts.open_api.auth import AlertsOpenAPIContext
 from apps.alerts.open_api.errors import AlertsOpenAPIError
 from apps.alerts.open_api.services import GATEWAY_MAX_PAGE_SIZE, AlertsOpenAPIService
@@ -17,6 +19,8 @@ from apps.alerts.openapi_serializers import (
     AlertShieldUpdateRequestSerializer,
 )
 from apps.core.openapi.decorators import openapi_expose
+
+expose_alerts_api = partial(openapi_expose, inject="team_list_with_user", permission_app="alarm")
 
 _ORG_SCOPE = "组织口径：API 令牌绑定组织精确匹配，不级联子组织"
 
@@ -36,13 +40,11 @@ def _omit_blank(params):
     return {key: value for key, value in params.items() if value not in (None, "")}
 
 
-@openapi_expose(
+@expose_alerts_api(
     path="alerts/list",
     method="GET",
     schema=AlertListRequestSerializer,
-    inject="team_list_with_user",
     permission="Alarms-View",
-    permission_app="alarm",
     summary=f"分页查询告警列表，筛选与告警中心页面一致（{_ORG_SCOPE}）",
 )
 def openapi_list_alerts(
@@ -97,26 +99,22 @@ def openapi_list_alerts(
     return _run_alerts_openapi(lambda: _service(team, user_info).list_alerts(query, max_page_size=GATEWAY_MAX_PAGE_SIZE))
 
 
-@openapi_expose(
+@expose_alerts_api(
     path="alerts/detail",
     method="GET",
     schema=AlertIdRequestSerializer,
-    inject="team_list_with_user",
     permission="Alarms-View",
-    permission_app="alarm",
     summary=f"按业务告警 ID 查询告警详情（{_ORG_SCOPE}）",
 )
 def openapi_get_alert(alert_id, *, team=None, user_info=None):
     return _run_alerts_openapi(lambda: _service(team, user_info).get_alert(alert_id))
 
 
-@openapi_expose(
+@expose_alerts_api(
     path="alerts/events",
     method="GET",
     schema=AlertEventsRequestSerializer,
-    inject="team_list_with_user",
     permission="Alarms-View",
-    permission_app="alarm",
     summary=f"按业务告警 ID 分页查询关联事件（{_ORG_SCOPE}）",
 )
 def openapi_list_alert_events(alert_id, page=1, page_size=20, *, team=None, user_info=None):
@@ -128,13 +126,11 @@ def _operate(team, user_info, alert_id, action, data):
     return _run_alerts_openapi(lambda: _service(team, user_info).operate_alert(alert_id, action, data))
 
 
-@openapi_expose(
+@expose_alerts_api(
     path="alerts/assign",
     method="POST",
     schema=AlertAssignRequestSerializer,
-    inject="team_list_with_user",
     permission="Alarms-Edit",
-    permission_app="alarm",
     summary=f"按业务告警 ID 分派告警（{_ORG_SCOPE}）",
 )
 def openapi_assign_alert(alert_id, assignee, assignment_id=None, *, team=None, user_info=None):
@@ -144,26 +140,22 @@ def openapi_assign_alert(alert_id, assignee, assignment_id=None, *, team=None, u
     return _operate(team, user_info, alert_id, "assign", data)
 
 
-@openapi_expose(
+@expose_alerts_api(
     path="alerts/acknowledge",
     method="POST",
     schema=AlertAcknowledgeRequestSerializer,
-    inject="team_list_with_user",
     permission="Alarms-Edit",
-    permission_app="alarm",
     summary=f"按业务告警 ID 认领告警（{_ORG_SCOPE}）",
 )
 def openapi_acknowledge_alert(alert_id, *, team=None, user_info=None):
     return _operate(team, user_info, alert_id, "acknowledge", {})
 
 
-@openapi_expose(
+@expose_alerts_api(
     path="alerts/reassign",
     method="POST",
     schema=AlertAssignRequestSerializer,
-    inject="team_list_with_user",
     permission="Alarms-Edit",
-    permission_app="alarm",
     summary=f"按业务告警 ID 转派告警（{_ORG_SCOPE}）",
 )
 def openapi_reassign_alert(alert_id, assignee, assignment_id=None, *, team=None, user_info=None):
@@ -173,13 +165,11 @@ def openapi_reassign_alert(alert_id, assignee, assignment_id=None, *, team=None,
     return _operate(team, user_info, alert_id, "reassign", data)
 
 
-@openapi_expose(
+@expose_alerts_api(
     path="alerts/close",
     method="POST",
     schema=AlertCloseRequestSerializer,
-    inject="team_list_with_user",
     permission="Alarms-Edit",
-    permission_app="alarm",
     summary=f"按业务告警 ID 关闭告警；待响应/处理中可关，不校验是否处理人（{_ORG_SCOPE}）",
 )
 def openapi_close_alert(alert_id, reason="", *, team=None, user_info=None):
@@ -187,13 +177,11 @@ def openapi_close_alert(alert_id, reason="", *, team=None, user_info=None):
     return _operate(team, user_info, alert_id, "close", data)
 
 
-@openapi_expose(
+@expose_alerts_api(
     path="alerts/batch-action",
     method="POST",
     schema=AlertBatchActionRequestSerializer,
-    inject="team_list_with_user",
     permission="Alarms-Edit",
-    permission_app="alarm",
     summary=f"按业务告警 ID 批量操作告警（{_ORG_SCOPE}）",
 )
 def openapi_batch_alert_action(action, alert_ids, assignee=None, assignment_id=None, reason="", *, team=None, user_info=None):
@@ -207,13 +195,11 @@ def openapi_batch_alert_action(action, alert_ids, assignee=None, assignment_id=N
     return _run_alerts_openapi(lambda: _service(team, user_info).operate_alerts_batch(action, data))
 
 
-@openapi_expose(
+@expose_alerts_api(
     path="alerts/shield-create",
     method="POST",
     schema=AlertShieldCreateRequestSerializer,
-    inject="team_list_with_user",
     permission="shield_strategy-Add",
-    permission_app="alarm",
     summary=f"创建告警屏蔽策略，归属当前认证用户（{_ORG_SCOPE}）",
 )
 def openapi_create_shield(
@@ -236,26 +222,22 @@ def openapi_create_shield(
     return _run_alerts_openapi(lambda: _service(team, user_info).create_shield(data))
 
 
-@openapi_expose(
+@expose_alerts_api(
     path="alerts/shield-operate",
     method="POST",
     schema=AlertShieldOperateRequestSerializer,
-    inject="team_list_with_user",
     permission="shield_strategy-Edit",
-    permission_app="alarm",
     summary=f"启用或停用本人创建的告警屏蔽策略（{_ORG_SCOPE}）",
 )
 def openapi_operate_shield(name, is_active, *, team=None, user_info=None):
     return _run_alerts_openapi(lambda: _service(team, user_info).operate_shield(name, is_active))
 
 
-@openapi_expose(
+@expose_alerts_api(
     path="alerts/shield",
     method="PUT",
     schema=AlertShieldUpdateRequestSerializer,
-    inject="team_list_with_user",
     permission="shield_strategy-Edit",
-    permission_app="alarm",
     summary=f"按名称修改本人创建的告警屏蔽策略（{_ORG_SCOPE}）",
 )
 def openapi_update_shield(name, match_type, match_rules=None, suppression_time=None, *, team=None, user_info=None):
@@ -268,13 +250,11 @@ def openapi_update_shield(name, match_type, match_rules=None, suppression_time=N
     return _run_alerts_openapi(lambda: _service(team, user_info).update_shield(data))
 
 
-@openapi_expose(
+@expose_alerts_api(
     path="alerts/shield",
     method="DELETE",
     schema=AlertShieldDeleteRequestSerializer,
-    inject="team_list_with_user",
     permission="shield_strategy-Delete",
-    permission_app="alarm",
     summary=f"按名称删除本人创建的告警屏蔽策略；跨组织与不可见按不存在处理（{_ORG_SCOPE}）",
 )
 def openapi_delete_shield(name, *, team=None, user_info=None):

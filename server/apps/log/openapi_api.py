@@ -1,5 +1,7 @@
 """日志统一 OpenAPI 网关端点。"""
 
+from functools import partial
+
 from apps.core.openapi.decorators import OperationLogSpec, openapi_expose
 from apps.core.operation_log import OperationAction
 from apps.log.openapi_serializers import (
@@ -35,16 +37,16 @@ from apps.log.operation_log import (
     describe_update_collect_config,
 )
 
+expose_log_api = partial(openapi_expose, inject="team_list_with_user", permission_app="log")
+
 _ORG_SCOPE = "组织口径：API 令牌绑定组织精确匹配，不级联子组织"
 
 
-@openapi_expose(
+@expose_log_api(
     path="log/groups",
     method="GET",
     schema=LogGroupQuerySerializer,
-    inject="team_list_with_user",
     permission="grouping-View",
-    permission_app="log",
     summary=f"分页查询日志分组（{_ORG_SCOPE}）",
 )
 def openapi_list_groups(page=1, page_size=20, keyword="", *, team=None, user_info=None):
@@ -52,13 +54,11 @@ def openapi_list_groups(page=1, page_size=20, keyword="", *, team=None, user_inf
     return list_groups(team=team, page=page, page_size=page_size, keyword=keyword)
 
 
-@openapi_expose(
+@expose_log_api(
     path="log/search",
     method="GET",
     schema=LogSearchQuerySerializer,
-    inject="team_list_with_user",
     permission="search-View",
-    permission_app="log",
     summary=f"检索日志，时间窗最长 1 小时，单次最多 100 条，正文截断（{_ORG_SCOPE}）",
 )
 def openapi_search_logs(log_group_id, start, end, query="*", limit=20, *, team=None, user_info=None):
@@ -73,13 +73,11 @@ def openapi_search_logs(log_group_id, start, end, query="*", limit=20, *, team=N
     )
 
 
-@openapi_expose(
+@expose_log_api(
     path="log/collect-types",
     method="GET",
     schema=LogCollectTypeQuerySerializer,
-    inject="team_list_with_user",
     permission="integration_list-View",
-    permission_app="log",
     summary=f"分页查询日志采集类型及接入要填写的字段（{_ORG_SCOPE}）",
 )
 def openapi_list_collect_types(page=1, page_size=20, keyword="", *, team=None, user_info=None):
@@ -87,13 +85,11 @@ def openapi_list_collect_types(page=1, page_size=20, keyword="", *, team=None, u
     return list_collect_types(team=team, page=page, page_size=page_size, keyword=keyword)
 
 
-@openapi_expose(
+@expose_log_api(
     path="log/collect-instances",
     method="POST",
     schema=LogCollectInstanceCreateSerializer,
-    inject="team_list_with_user",
     permission="integration_configure-Add",
-    permission_app="log",
     summary=f"在本组织节点上创建日志采集实例和配置并下发（{_ORG_SCOPE}）",
     operation_log=OperationLogSpec(OperationAction.CREATE, "新建日志采集实例", describe=describe_create_collect_instances),
 )
@@ -102,13 +98,11 @@ def openapi_create_collect_instances(collect_type_id, instances, configs=None, *
     return create_collect_instances(team=team, collect_type_id=collect_type_id, instances=instances, configs=configs)
 
 
-@openapi_expose(
+@expose_log_api(
     path="log/collect-instances/config",
     method="PUT",
     schema=LogCollectConfigUpdateSerializer,
-    inject="team_list_with_user",
     permission="integration_configure-Add",
-    permission_app="log",
     summary=f"修改本组织日志采集配置并重新下发（{_ORG_SCOPE}）",
     operation_log=OperationLogSpec(OperationAction.UPDATE, "修改日志采集配置", describe=describe_update_collect_config),
 )
@@ -123,13 +117,11 @@ def openapi_update_collect_config(instance_id, collect_type_id, child=None, base
     )
 
 
-@openapi_expose(
+@expose_log_api(
     path="log/collect-instances",
     method="DELETE",
     schema=LogCollectInstanceDeleteSerializer,
-    inject="team_list_with_user",
     permission="integration_configure-Add",
-    permission_app="log",
     summary=f"移除本组织日志采集实例及其配置（{_ORG_SCOPE}）",
     operation_log=OperationLogSpec(OperationAction.DELETE, "移除日志采集实例", describe=describe_delete_collect_instances),
 )
@@ -138,13 +130,11 @@ def openapi_delete_collect_instances(instance_ids, *, team=None, user_info=None)
     return delete_collect_instances(team=team, instance_ids=instance_ids)
 
 
-@openapi_expose(
+@expose_log_api(
     path="log/k8s-collectors",
     method="POST",
     schema=LogK8sCollectorCreateSerializer,
-    inject="team_list_with_user",
     permission="integration_configure-Add",
-    permission_app="log",
     summary=f"在日志 Kubernetes 接入向导中创建采集实例（{_ORG_SCOPE}）",
     operation_log=OperationLogSpec(OperationAction.CREATE, "新建日志 Kubernetes 采集实例", describe=describe_create_k8s_collector),
 )
@@ -153,13 +143,11 @@ def openapi_create_k8s_collector(collect_type_id, name, instance_id=None, *, tea
     return create_k8s_collector(team=team, collect_type_id=collect_type_id, name=name, instance_id=instance_id)
 
 
-@openapi_expose(
+@expose_log_api(
     path="log/k8s-collectors/setting",
     method="PUT",
     schema=LogK8sSettingSerializer,
-    inject="team_list_with_user",
     permission="integration_configure-Add",
-    permission_app="log",
     summary=f"保存日志 Kubernetes 采集范围，例如命名空间和容器日志路径（{_ORG_SCOPE}）",
     operation_log=OperationLogSpec(OperationAction.UPDATE, "保存日志 Kubernetes 采集范围", describe=describe_save_k8s_setting),
 )
@@ -188,13 +176,11 @@ def openapi_save_k8s_setting(
     return save_k8s_setting(team=team, instance_id=instance_id, **setting)
 
 
-@openapi_expose(
+@expose_log_api(
     path="log/k8s-collectors/install-command",
     method="POST",
     schema=LogK8sInstallCommandSerializer,
-    inject="team_list_with_user",
     permission="integration_configure-Add",
-    permission_app="log",
     summary=f"生成复制到集群执行的日志采集安装命令（{_ORG_SCOPE}）",
     operation_log=OperationLogSpec(OperationAction.EXECUTE, "生成日志采集安装命令", describe=describe_k8s_install_command),
 )
@@ -217,13 +203,11 @@ def openapi_k8s_install_command(
     )
 
 
-@openapi_expose(
+@expose_log_api(
     path="log/k8s-collectors/status",
     method="GET",
     schema=LogK8sStatusQuerySerializer,
-    inject="team_list_with_user",
     permission="integration_list-View",
-    permission_app="log",
     summary=f"检查日志 Kubernetes 采集是否已经上报（{_ORG_SCOPE}）",
 )
 def openapi_k8s_status(instance_id, *, team=None, user_info=None):

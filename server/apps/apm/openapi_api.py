@@ -1,5 +1,7 @@
 """APM 统一 OpenAPI 网关端点。"""
 
+from functools import partial
+
 from apps.apm.openapi_serializers import (
     ApmApplicationCreateSerializer,
     ApmApplicationPageResponseSerializer,
@@ -28,17 +30,17 @@ from apps.apm.operation_log import describe_create_application
 from apps.core.openapi.decorators import OperationLogSpec, openapi_expose
 from apps.core.operation_log import OperationAction
 
+expose_apm_api = partial(openapi_expose, inject="team_list_with_user", permission_app="apm")
+
 _ORG_SCOPE = "组织口径：API 令牌绑定组织精确匹配，不级联子组织"
 
 
-@openapi_expose(
+@expose_apm_api(
     path="apm/applications",
     method="GET",
     schema=ApmApplicationQuerySerializer,
     response_schema=ApmApplicationPageResponseSerializer,
-    inject="team_list_with_user",
     permission="applications-View",
-    permission_app="apm",
     summary=f"分页查询 APM 应用，不含内置应用（{_ORG_SCOPE}）",
 )
 def openapi_list_applications(page=1, page_size=20, keyword="", *, team=None, user_info=None):
@@ -46,13 +48,11 @@ def openapi_list_applications(page=1, page_size=20, keyword="", *, team=None, us
     return list_applications(team=team, page=page, page_size=page_size, keyword=keyword)
 
 
-@openapi_expose(
+@expose_apm_api(
     path="apm/services",
     method="GET",
     schema=ApmServiceQuerySerializer,
-    inject="team_list_with_user",
     permission="services-View",
-    permission_app="apm",
     summary=f"分页查询 APM 服务（{_ORG_SCOPE}）",
 )
 def openapi_list_services(
@@ -74,13 +74,11 @@ def openapi_list_services(
     )
 
 
-@openapi_expose(
+@expose_apm_api(
     path="apm/instances",
     method="GET",
     schema=ApmInstanceQuerySerializer,
-    inject="team_list_with_user",
     permission="integration_instances-View",
-    permission_app="apm",
     summary=f"分页查询 APM 服务实例（{_ORG_SCOPE}）",
 )
 def openapi_list_instances(
@@ -102,13 +100,11 @@ def openapi_list_instances(
     )
 
 
-@openapi_expose(
+@expose_apm_api(
     path="apm/services/metrics",
     method="GET",
     schema=ApmServiceMetricQuerySerializer,
-    inject="team_list_with_user",
     permission="services-View",
-    permission_app="apm",
     summary=f"查询服务的请求量、错误率和耗时，时间窗最长 7 天（{_ORG_SCOPE}）",
 )
 def openapi_query_service_metrics(service_id, start, end, environment="", *, team=None, user_info=None):
@@ -122,13 +118,11 @@ def openapi_query_service_metrics(service_id, start, end, environment="", *, tea
     )
 
 
-@openapi_expose(
+@expose_apm_api(
     path="apm/traces",
     method="GET",
     schema=ApmTraceQuerySerializer,
-    inject="team_list_with_user",
     permission="traces-View",
-    permission_app="apm",
     summary=f"查询调用摘要，时间窗最长 1 小时，单次最多 100 条（{_ORG_SCOPE}）",
 )
 def openapi_list_traces(
@@ -154,13 +148,11 @@ def openapi_list_traces(
     )
 
 
-@openapi_expose(
+@expose_apm_api(
     path="apm/traces/detail",
     method="GET",
     schema=ApmTraceDetailQuerySerializer,
-    inject="team_list_with_user",
     permission="traces-View",
-    permission_app="apm",
     summary=f"查询单条调用，跨组织按不存在处理（{_ORG_SCOPE}）",
 )
 def openapi_get_trace(trace_id, *, team=None, user_info=None):
@@ -168,14 +160,12 @@ def openapi_get_trace(trace_id, *, team=None, user_info=None):
     return get_trace(team=team, trace_id=trace_id)
 
 
-@openapi_expose(
+@expose_apm_api(
     path="apm/applications",
     method="POST",
     schema=ApmApplicationCreateSerializer,
     response_schema=ApmApplicationResponseSerializer,
-    inject="team_list_with_user",
     permission="applications-Operate",
-    permission_app="apm",
     summary=f"在接入页创建应用，并绑定令牌所在组织（{_ORG_SCOPE}）",
     operation_log=OperationLogSpec(OperationAction.CREATE, "新增 APM 应用", describe=describe_create_application),
 )
@@ -189,13 +179,11 @@ def openapi_create_application(application_id, name, description="", *, team=Non
     )
 
 
-@openapi_expose(
+@expose_apm_api(
     path="apm/integration-regions",
     method="GET",
     schema=ApmIntegrationRegionQuerySerializer,
-    inject="team_list_with_user",
     permission="integration_add-View",
-    permission_app="apm",
     summary=f"查询接入页可选云区域（{_ORG_SCOPE}）",
 )
 def openapi_list_integration_regions(*, team=None, user_info=None):
@@ -203,13 +191,11 @@ def openapi_list_integration_regions(*, team=None, user_info=None):
     return list_integration_regions(team=team)
 
 
-@openapi_expose(
+@expose_apm_api(
     path="apm/integration-configs",
     method="POST",
     schema=ApmIntegrationConfigSerializer,
-    inject="team_list_with_user",
     permission="integration_add-View",
-    permission_app="apm",
     summary=f"按语言、运行时、服务名和云区域生成接入配置，不保存（{_ORG_SCOPE}）",
 )
 def openapi_create_integration_config(
