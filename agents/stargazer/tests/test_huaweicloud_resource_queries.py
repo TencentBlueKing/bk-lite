@@ -186,3 +186,30 @@ def test_unknown_query_name_does_not_create_a_client():
     driver.get_client = Mock()
     assert driver() == {"result": True, "data": []}
     driver.get_client.assert_not_called()
+
+
+@pytest.mark.parametrize("load", [False, True])
+def test_vm_queries_preserve_period_type_series_and_failure_order(load):
+    from datetime import datetime
+
+    from common.cmp.cloud_apis.resource_apis.cw_huaweicloud import Huaweicloud
+
+    driver = Huaweicloud.__new__(Huaweicloud)
+    query = driver.get_load_monitor_data if load else driver.get_monitor_data
+    start = datetime(2026, 4, 1) if load else "2026-04-01 00:00:00"
+    params = dict(resourceId=["vm", "vm"] if load else "vm,vm", StartTime=start, EndTime=start)
+    points = [[1, "3.25"], [2, 0]]
+    driver.monitor_data = Mock(return_value={"result": True, "data": points})
+    result = query(**params)
+    expected = ["cpu_usage", "mem_usedPercent"]
+    if load:
+        expected.append("load_average5")
+    assert [c.kwargs["MetricName"] for c in driver.monitor_data.call_args_list] == expected
+    assert all(c.kwargs["Period"] == (300 if load else "300") for c in driver.monitor_data.call_args_list)
+    series = result["data"]["vm"]
+    assert series["cpu_data"] == series["memory_data"] == ([3.25, 0.0] if load else points)
+    assert series["load_data" if load else "disk_data"] == ([3.25, 0.0] if load else [])
+
+    driver.monitor_data = Mock(side_effect=[{"result": True, "data": points}, {"result": False}])
+    assert query(**params) == {"result": False, "message": "内存监控信息获取失败"}
+    assert driver.monitor_data.call_count == 2

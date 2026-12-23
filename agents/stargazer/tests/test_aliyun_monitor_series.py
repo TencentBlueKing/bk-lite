@@ -69,3 +69,31 @@ def test_database_metric_groups_and_duplicate_samples(cloud, kind):
     lookup.assert_called_once_with(
         "vm", expected, "2026-01-01 00:59:00", "2026-01-01 01:09:00", "300"
     )
+
+
+@pytest.mark.parametrize(
+    ("method", "client_name", "field"),
+    [("get_mysql_metric_data", "rds_client", "Values"), ("get_mongodb_metric_data", "dds_client", "PerformanceValues")],
+)
+def test_database_metrics_keep_parsed_points_on_invalid_later_value(cloud, monkeypatch, method, client_name, field):
+    from common.cmp.cloud_apis.resource_apis import cw_aliyun
+
+    client = Mock()
+    setattr(cloud, client_name, client)
+    group = {
+        "Key": "io",
+        "ValueFormat": "read&write",
+        field: {
+            "PerformanceValue": [
+                {"Date": "2026-03-04T01:19:10Z", "Value": "1&2"},
+                {"Date": "2026-03-04T01:20:10Z", "Value": "3.1236&invalid"},
+            ]
+        },
+    }
+    monkeypatch.setattr(cw_aliyun.TeaCore, "to_map", lambda body: {"PerformanceKeys": {"PerformanceKey": [group]}})
+    monkeypatch.setattr(cw_aliyun, "logger", Mock())
+    result = getattr(cloud, method)("db", ["io"], "2026-03-04 09:19:10", "2026-03-04 09:21:40", 300)
+    request = client.describe_dbinstance_performance_with_options.call_args.args[0]
+    assert (request.dbinstance_id, request.key) == ("db", "io")
+    assert (request.start_time, request.end_time) == ("2026-03-04T01:19Z", "2026-03-04T01:21Z")
+    assert result == [{"key": "io", "metric": "read", "value": 3.124, "timestamp": 1772587210000}]

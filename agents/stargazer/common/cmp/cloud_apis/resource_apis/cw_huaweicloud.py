@@ -303,6 +303,40 @@ class CwHuaweicloud(object):
         )
 
 
+def _monitor_window(params):
+    def milliseconds(value):
+        return int(time.mktime(time.strptime(value, "%Y-%m-%d %H:%M:%S"))) * 1000
+
+    start = milliseconds(params["StartTime"])
+    end = milliseconds(params["EndTime"])
+    return {"Period": params.get("period", "300"), "StartTime": start, "EndTime": end}
+
+
+_VM_METRICS = (
+    ("cpu_usage", "cpu_data", "cpu监控信息获取失败"),
+    ("mem_usedPercent", "memory_data", "内存监控信息获取失败"),
+)
+_VM_LOAD_METRICS = (*_VM_METRICS, ("load_average5", "load_data", "5分钟负载监控信息获取失败"))
+
+
+def _query_vm_series(driver, vm_ids, params, *, load):
+    result = {}
+    metrics = _VM_LOAD_METRICS if load else _VM_METRICS
+    for vm_id in vm_ids:
+        dimensions = "instance_id,{}".format(vm_id)
+        series = {"cpu_data": [], "memory_data": [], "load_data" if load else "disk_data": []}
+        for metric, field, failure in metrics:
+            response = driver.monitor_data(**params, dimensions=dimensions, MetricName=metric)
+            if not response["result"]:
+                return fail(failure)
+            points = response["data"]
+            if load:
+                points = [float(point[1]) for point in points if point]
+            series[field].extend(points)
+        result[vm_id] = series
+    return success(result)
+
+
 class Huaweicloud(PublicCloudManage):
     """
     华为云接口类。使用华为云开发者工具套件（SDK），并进行封装，访问华为云服务
@@ -2671,81 +2705,16 @@ class Huaweicloud(PublicCloudManage):
         return metric_data
 
     def get_monitor_data(self, **kwargs):
-        """
-        查询CPU、内存、系统盘监控
-        :param kwargs:
-                start_time: 开始时间
-                end_time：结束时间
-                period：获取数据的单位时间间隔
-                resource_id： 虚拟机id
-        :return: monitor_data
-        """
-        monitor_data = {}
-        start_time = time.strptime(kwargs["StartTime"], "%Y-%m-%d %H:%M:%S")
-        start_time = int(time.mktime(start_time)) * 1000
-        end_time = time.strptime(kwargs["EndTime"], "%Y-%m-%d %H:%M:%S")
-        end_time = int(time.mktime(end_time)) * 1000
-        data = {"Period": kwargs.get("period", "300"), "StartTime": start_time, "EndTime": end_time}
-        resource_id = kwargs.get("resourceId", "")
-        vm_list = set(resource_id.split(","))
-        for i in vm_list:
-            data["dimensions"] = f"instance_id,{i}"
-            monitor_data[i] = {"cpu_data": [], "memory_data": [], "disk_data": []}
-            data["MetricName"] = "cpu_usage"
-            # data["MetricName"] = "cpu_util"
-            cpu_monitor_data = self.monitor_data(**data)
-            if not cpu_monitor_data["result"]:
-                return fail("cpu监控信息获取失败")
-            monitor_data[i]["cpu_data"].extend(cpu_monitor_data["data"])
-            data["MetricName"] = "mem_usedPercent"
-            # data["MetricName"] = "mem_util"
-            disk_monitor_data = self.monitor_data(**data)
-            if not disk_monitor_data["result"]:
-                return fail("内存监控信息获取失败")
-            monitor_data[i]["memory_data"].extend(disk_monitor_data["data"])
-        return success(monitor_data)
+        """普通监控保留时序点和空磁盘列表。"""
+        params = _monitor_window(kwargs)
+        return _query_vm_series(self, set(kwargs.get("resourceId", "").split(",")), params, load=False)
 
     def get_load_monitor_data(self, **kwargs):
-        """
-        查询CPU、内存、系统盘监控
-        :param kwargs:
-                start_time: 开始时间
-                end_time：结束时间
-                period：获取数据的单位时间间隔
-                resource_id： 虚拟机id
-        :return: monitor_data
-        """
-        monitor_data = {}
-        # start_time = time.strptime(kwargs['StartTime'], "%Y-%m-%d %H:%M:%S")
-        start_time = int(kwargs["StartTime"].timestamp()) * 1000
-        # end_time = time.strptime(kwargs['EndTime'], "%Y-%m-%d %H:%M:%S")
-        end_time = int(kwargs["EndTime"].timestamp()) * 1000
-        data = {"Period": kwargs.get("period", 300), "StartTime": start_time, "EndTime": end_time}
-        vm_list = list(set(kwargs["resourceId"]))
-        for i in vm_list:
-            #  todo 磁盘相关得有维度d1
-            data["dimensions"] = "instance_id,{}".format(i)
-            monitor_data[i] = {"cpu_data": [], "memory_data": [], "load_data": []}
-
-            data["MetricName"] = "cpu_usage"
-            cpu_monitor_data = self.monitor_data(**data)
-            if not cpu_monitor_data["result"]:
-                return fail("cpu监控信息获取失败")
-            monitor_data[i]["cpu_data"].extend([float(m[1]) for m in cpu_monitor_data["data"] if m])
-
-            data["MetricName"] = "mem_usedPercent"
-            mem_monitor_data = self.monitor_data(**data)
-            if not mem_monitor_data["result"]:
-                return fail("内存监控信息获取失败")
-            monitor_data[i]["memory_data"].extend([float(m[1]) for m in mem_monitor_data["data"] if m])
-
-            data["MetricName"] = "load_average5"
-            load_monitor_data = self.monitor_data(**data)
-            if not load_monitor_data["result"]:
-                return fail("5分钟负载监控信息获取失败")
-            monitor_data[i]["load_data"].extend([float(m[1]) for m in load_monitor_data["data"] if m])
-
-        return success(monitor_data)
+        """负载监控接受 datetime，返回 CPU、内存和五分钟负载的数值序列。"""
+        start = int(kwargs["StartTime"].timestamp()) * 1000
+        end = int(kwargs["EndTime"].timestamp()) * 1000
+        params = {"Period": kwargs.get("period", 300), "StartTime": start, "EndTime": end}
+        return _query_vm_series(self, list(set(kwargs["resourceId"])), params, load=True)
 
     def get_metric_dims(self, instance_id, dim_name):
         request = ListAgentDimensionInfoRequest()
@@ -2773,12 +2742,7 @@ class Huaweicloud(PublicCloudManage):
             resource_id： 虚拟机id
         :return: monitor_data
         """
-        monitor_data = {}
-        start_time = time.strptime(kwargs["StartTime"], "%Y-%m-%d %H:%M:%S")
-        start_time = int(time.mktime(start_time)) * 1000
-        end_time = time.strptime(kwargs["EndTime"], "%Y-%m-%d %H:%M:%S")
-        end_time = int(time.mktime(end_time)) * 1000
-        data = {"Period": kwargs.get("period", "300"), "StartTime": start_time, "EndTime": end_time}
+        data = _monitor_window(kwargs)
         resource_id = kwargs.get("resourceId", "")
         metrics = kwargs.get(
             "Metrics",

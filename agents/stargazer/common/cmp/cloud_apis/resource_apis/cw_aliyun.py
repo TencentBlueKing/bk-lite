@@ -387,6 +387,67 @@ def _submit_listener(cloud, action, kwargs, *, required, fields, failure, check_
         return {"result": False, "message": str(error)}
 
 
+_CDN_METRIC_SDK = (
+    ("BpsDataPerInterval", "DescribeDomainBpsDataRequest", "describe_domain_bps_data_with_options"),
+    ("TrafficDataPerInterval", "DescribeDomainTrafficDataRequest", "describe_domain_traffic_data_with_options"),
+    ("SrcBpsDataPerInterval", "DescribeDomainSrcBpsDataRequest", "describe_domain_src_bps_data_with_options"),
+    (
+        "SrcTrafficDataPerInterval",
+        "DescribeDomainSrcTrafficDataRequest",
+        "describe_domain_src_traffic_data_with_options",
+    ),
+    ("QpsDataInterval", "DescribeDomainQpsDataRequest", "describe_domain_qps_data_with_options"),
+    ("HitRateInterval", "DescribeDomainHitRateDataRequest", "describe_domain_hit_rate_data_with_options"),
+)
+
+_WAF_FLOW_METRICS = (
+    "TotalRequestCount",
+    "InBytes",
+    "OutBytes",
+    "WafReportSum",
+    "BlacklistReportsSum",
+    "AntiscanReportsSum",
+    "CcCustomReportsSum",
+    "RegionBlockReportsSum",
+    "AntibotReportSum",
+    "AntiScanBlockSum",
+    "AntibotBlockSum",
+    "WafBlockSum",
+    "BlacklistBlockSum",
+    "CcCustomBlockSum",
+)
+
+
+def _db_performance_request(request, instance_id, metric_groups, start_time, end_time):
+    request.dbinstance_id = instance_id
+    # 阿里云性能查询只接受分钟精度的 UTC。
+    request.start_time = local_to_utc(start_time, utc_fmt="%Y-%m-%dT%H:%MZ")
+    request.end_time = local_to_utc(end_time, utc_fmt="%Y-%m-%dT%H:%MZ")
+    request.key = ",".join(metric_groups)
+    return request
+
+
+def _db_performance_points(body, values_field):
+    """只读每组最后一次采样。逐点交给调用方，后续字段无效时保留已解析的结果。"""
+    result = TeaCore.to_map(body)
+    for group in result.get("PerformanceKeys", {}).get("PerformanceKey", []):
+        key = group.get("Key")
+        metrics = group.get("ValueFormat").split("&")
+        values = group.get(values_field, {}).get("PerformanceValue", [])
+        sample = (values and values[-1]) or {}
+        raw = sample.get("Value")
+        timestamp = sample.get("Date")
+        if raw is None:
+            continue
+        for index, value in enumerate(raw.split("&")):
+            yield dict(
+                key=key,
+                metric=metrics[index],
+                value=round(float(value), 3),
+                timestamp=utc_to_ts(timestamp, utc_fmt="%Y-%m-%dT%H:%M:%SZ") * 1000,
+            )
+
+
 class Aliyun(object):
     """
     阿里云接口类。使用阿里云开发者工具套件（SDK），并进行封装，访问阿里云服务
@@ -1748,130 +1809,20 @@ serverless"""
         },
         "aliyun_cdn": {
             "namespace": "acs_cdn_dashboard",
-            "metrics": [
-                "BpsDataPerInterval",
-                "TrafficDataPerInterval",
-                "SrcBpsDataPerInterval",
-                "SrcTrafficDataPerInterval",
-                "QpsDataInterval",
-                "HitRateInterval",
-            ],
-            "metric_sdk": {
-                "BpsDataPerInterval": {
-                    "request": "DescribeDomainBpsDataRequest",
-                    "function": "describe_domain_bps_data_with_options",
-                },
-                "TrafficDataPerInterval": {
-                    "request": "DescribeDomainTrafficDataRequest",
-                    "function": "describe_domain_traffic_data_with_options",
-                },
-                "SrcBpsDataPerInterval": {
-                    "request": "DescribeDomainSrcBpsDataRequest",
-                    "function": "describe_domain_src_bps_data_with_options",
-                },
-                "SrcTrafficDataPerInterval": {
-                    "request": "DescribeDomainSrcTrafficDataRequest",
-                    "function": "describe_domain_src_traffic_data_with_options",
-                },
-                "QpsDataInterval": {
-                    "request": "DescribeDomainQpsDataRequest",
-                    "function": "describe_domain_qps_data_with_options",
-                },
-                "HitRateInterval": {
-                    "request": "DescribeDomainHitRateDataRequest",
-                    "function": "describe_domain_hit_rate_data_with_options",
-                },
-            },
+            "metrics": [metric for metric, _, _ in _CDN_METRIC_SDK],
+            "metric_sdk": {name: {"request": request, "function": fn} for name, request, fn in _CDN_METRIC_SDK},
         },
         "aliyun_firewall": {
             "namespace": "acs_waf_dashboard",
-            "metrics": [
-                "TotalRequestCount",
-                "InBytes",
-                "OutBytes",
-                "WafReportSum",
-                "BlacklistReportsSum",
-                "AntiscanReportsSum",
-                "CcCustomReportsSum",
-                "RegionBlockReportsSum",
-                "AntibotReportSum",
-                "AntiScanBlockSum",
-                "AntibotBlockSum",
-                "WafBlockSum",
-                "BlacklistBlockSum",
-                "CcCustomBlockSum",
-                "QPSCount",
-            ],
+            "metrics": [*_WAF_FLOW_METRICS, "QPSCount"],
             "metric_sdk": {
-                "TotalRequestCount": {
-                    "request": "DescribeFlowChartRequest",
-                    "function": "describe_flow_chart_with_options",
-                    "response_key": "Count",
-                },
-                "InBytes": {
-                    "request": "DescribeFlowChartRequest",
-                    "function": "describe_flow_chart_with_options",
-                    "response_key": "InBytes",
-                },
-                "OutBytes": {
-                    "request": "DescribeFlowChartRequest",
-                    "function": "describe_flow_chart_with_options",
-                    "response_key": "OutBytes",
-                },
-                "WafReportSum": {
-                    "request": "DescribeFlowChartRequest",
-                    "function": "describe_flow_chart_with_options",
-                    "response_key": "WafReportSum",
-                },
-                "BlacklistReportsSum": {
-                    "request": "DescribeFlowChartRequest",
-                    "function": "describe_flow_chart_with_options",
-                    "response_key": "BlacklistReportsSum",
-                },
-                "AntiscanReportsSum": {
-                    "request": "DescribeFlowChartRequest",
-                    "function": "describe_flow_chart_with_options",
-                    "response_key": "AntiscanReportsSum",
-                },
-                "CcCustomReportsSum": {
-                    "request": "DescribeFlowChartRequest",
-                    "function": "describe_flow_chart_with_options",
-                    "response_key": "CcCustomReportsSum",
-                },
-                "RegionBlockReportsSum": {
-                    "request": "DescribeFlowChartRequest",
-                    "function": "describe_flow_chart_with_options",
-                    "response_key": "RegionBlockReportsSum",
-                },
-                "AntibotReportSum": {
-                    "request": "DescribeFlowChartRequest",
-                    "function": "describe_flow_chart_with_options",
-                    "response_key": "AntibotReportSum",
-                },
-                "AntiScanBlockSum": {
-                    "request": "DescribeFlowChartRequest",
-                    "function": "describe_flow_chart_with_options",
-                    "response_key": "AntiScanBlockSum",
-                },
-                "AntibotBlockSum": {
-                    "request": "DescribeFlowChartRequest",
-                    "function": "describe_flow_chart_with_options",
-                    "response_key": "AntibotBlockSum",
-                },
-                "WafBlockSum": {
-                    "request": "DescribeFlowChartRequest",
-                    "function": "describe_flow_chart_with_options",
-                    "response_key": "WafBlockSum",
-                },
-                "BlacklistBlockSum": {
-                    "request": "DescribeFlowChartRequest",
-                    "function": "describe_flow_chart_with_options",
-                    "response_key": "BlacklistBlockSum",
-                },
-                "CcCustomBlockSum": {
-                    "request": "DescribeFlowChartRequest",
-                    "function": "describe_flow_chart_with_options",
-                    "response_key": "CcCustomBlockSum",
+                **{
+                    metric: {
+                        "request": "DescribeFlowChartRequest",
+                        "function": "describe_flow_chart_with_options",
+                        "response_key": "Count" if metric == "TotalRequestCount" else metric,
+                    }
+                    for metric in _WAF_FLOW_METRICS
                 },
                 "QPSCount": {
                     "request": "DescribePeakTrendRequest",
@@ -2273,37 +2224,14 @@ serverless"""
         """
         DescribeDBInstancePerformance
         """
-        request = rds_20140815_models.DescribeDBInstancePerformanceRequest()
-        request.dbinstance_id = instance_id
-        # 时间只到分钟级,把秒去掉,还保留UTC
-        request.start_time = local_to_utc(start_time, utc_fmt="%Y-%m-%dT%H:%MZ")
-        request.end_time = local_to_utc(end_time, utc_fmt="%Y-%m-%dT%H:%MZ")
-        request.key = ",".join(metric_groups)
+        request = _db_performance_request(
+            rds_20140815_models.DescribeDBInstancePerformanceRequest(), instance_id, metric_groups, start_time, end_time
+        )
         runtime = util_models.RuntimeOptions()
         metric_data = []
         try:
             resp = self.rds_client.describe_dbinstance_performance_with_options(request, runtime)
-            result = TeaCore.to_map(resp.body)
-            pks = result.get("PerformanceKeys", {}).get("PerformanceKey", [])
-            for pk in pks:
-                key = pk.get("Key")
-                value_format = pk.get("ValueFormat")
-                metric_keys = value_format.split("&")
-                values = pk.get("Values", {}).get("PerformanceValue", [])
-                value = (values and values[-1]) or {}
-                key_value = value.get("Value")
-                timestamp = value.get("Date")
-                if key_value is None:
-                    continue
-                value_list = key_value.split("&")
-                for index, metric_value in enumerate(value_list):
-                    metric_dict = dict(
-                        key=key,
-                        metric=metric_keys[index],
-                        value=round(float(metric_value), 3),
-                        timestamp=utc_to_ts(timestamp, utc_fmt="%Y-%m-%dT%H:%M:%SZ") * 1000,
-                    )
-                    metric_data.append(metric_dict)
+            metric_data.extend(_db_performance_points(resp.body, "Values"))
             return metric_data
         except Exception:
             logger.exception(f"get_mysql_metric_data metric_data:{metric_data}")
@@ -2355,37 +2283,14 @@ serverless"""
         """
         DescribeDBInstancePerformance
         """
-        request = dds_20151201_models.DescribeDBInstancePerformanceRequest()
-        request.dbinstance_id = instance_id
-        # 时间只到分钟级,把秒去掉,还保留UTC
-        request.start_time = local_to_utc(start_time, utc_fmt="%Y-%m-%dT%H:%MZ")
-        request.end_time = local_to_utc(end_time, utc_fmt="%Y-%m-%dT%H:%MZ")
-        request.key = ",".join(metric_groups)
+        request = _db_performance_request(
+            dds_20151201_models.DescribeDBInstancePerformanceRequest(), instance_id, metric_groups, start_time, end_time
+        )
         runtime = util_models.RuntimeOptions()
         metric_data = []
         try:
             resp = self.dds_client.describe_dbinstance_performance_with_options(request, runtime)
-            result = TeaCore.to_map(resp.body)
-            pks = result.get("PerformanceKeys", {}).get("PerformanceKey", [])
-            for pk in pks:
-                key = pk.get("Key")
-                value_format = pk.get("ValueFormat")
-                metric_keys = value_format.split("&")
-                values = pk.get("PerformanceValues", {}).get("PerformanceValue", [])
-                value = (values and values[-1]) or {}
-                key_value = value.get("Value")
-                timestamp = value.get("Date")
-                if key_value is None:
-                    continue
-                value_list = key_value.split("&")
-                for index, metric_value in enumerate(value_list):
-                    metric_dict = dict(
-                        key=key,
-                        metric=metric_keys[index],
-                        value=round(float(metric_value), 3),
-                        timestamp=utc_to_ts(timestamp, utc_fmt="%Y-%m-%dT%H:%M:%SZ") * 1000,
-                    )
-                    metric_data.append(metric_dict)
+            metric_data.extend(_db_performance_points(resp.body, "PerformanceValues"))
             return metric_data
         except Exception:
             logger.exception(f"get_mongodb_metric_data metric_data:{metric_data}")
