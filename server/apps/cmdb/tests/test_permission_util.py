@@ -3,13 +3,8 @@
 对照 specs/capabilities/legacy-prd-cmdb-资产.md：实例/模型按组织与实例级权限规则判定可见/可操作。
 """
 
-from types import SimpleNamespace
-
-import pytest
-
 from apps.cmdb.constants.constants import OPERATE, VIEW
 from apps.cmdb.utils.permission_util import CmdbRulesFormatUtil as U
-
 
 # --------------------------------------------------------------------------
 # normalize helpers
@@ -63,9 +58,7 @@ def test_format_permission_instances_count_list():
 
 def test_build_permission_rule_map_team_full_access():
     # team 在 team 规则中 → 全量访问（空 map）
-    result = U.build_permission_rule_map(
-        user_teams=[1], permission_rules={"team": [{"id": 1}], "instance": []}
-    )
+    result = U.build_permission_rule_map(user_teams=[1], permission_rules={"team": [{"id": 1}], "instance": []})
     assert result[1]["permission_instances_map"] == {}
     assert result[1]["team_permission"] == ["View", "Operate"]
 
@@ -81,9 +74,7 @@ def test_build_permission_rule_map_view_only_team_grant():
 
 
 def test_build_permission_rule_map_instance_scoped():
-    result = U.build_permission_rule_map(
-        user_teams=[2], permission_rules={"team": [], "instance": [{"id": "vc1", "permission": ["View"]}]}
-    )
+    result = U.build_permission_rule_map(user_teams=[2], permission_rules={"team": [], "instance": [{"id": "vc1", "permission": ["View"]}]})
     assert "vc1" in result[2]["permission_instances_map"]
     assert result[2]["inst_names"] == ["vc1"]
 
@@ -99,23 +90,19 @@ def test_team_view_grant_keeps_named_operate_without_narrowing_list():
     assert result[1]["inst_names"] == []
     assert result[1]["team_permission"] == ["View"]
     assert result[1]["permission_instances_map"] == {"host-a": ["View", "Operate"]}
-    assert U.has_object_permission("instances", VIEW, "host", result, {"inst_name": "host-b", "organization": [1]})
-    assert not U.has_object_permission("instances", OPERATE, "host", result, {"inst_name": "host-b", "organization": [1]})
-    assert U.has_object_permission("instances", OPERATE, "host", result, {"inst_name": "host-a", "organization": [1]})
+    assert U.has_object_permission("instances", VIEW, "host", result, {"inst_name": "host-b", "inst_uuid": "uuid-b", "organization": [1]})
+    assert not U.has_object_permission("instances", OPERATE, "host", result, {"inst_name": "host-b", "inst_uuid": "uuid-b", "organization": [1]})
+    assert U.has_object_permission("instances", OPERATE, "host", result, {"inst_name": "host-a", "inst_uuid": "host-a", "organization": [1]})
 
 
 def test_build_permission_rule_map_deny():
     # 无 team 无 instance → deny
-    result = U.build_permission_rule_map(
-        user_teams=[3], permission_rules={"team": [], "instance": []}
-    )
+    result = U.build_permission_rule_map(user_teams=[3], permission_rules={"team": [], "instance": []})
     assert result[3]["inst_names"]  # deny placeholder
 
 
 def test_build_permission_rule_map_fallback():
-    result = U.build_permission_rule_map(
-        user_teams=[], permission_rules={"team": [], "instance": []}, fallback_team_id=9
-    )
+    result = U.build_permission_rule_map(user_teams=[], permission_rules={"team": [], "instance": []}, fallback_team_id=9)
     assert 9 in result
 
 
@@ -183,28 +170,40 @@ def test_has_object_permission_instances_by_org():
 
 def test_has_object_permission_instances_no_access():
     pmap = {6: {"permission_instances_map": {"other": ["View"]}}}
-    instance = {"inst_name": "vc", "organization": [99]}
+    instance = {"inst_name": "vc", "inst_uuid": "uuid-vc", "organization": [99]}
     assert U.has_object_permission("instances", VIEW, "vmware", pmap, instance) is False
 
 
 def test_has_object_permission_instances_same_name_other_org_denied():
-    pmap = {6: {"permission_instances_map": {"prod-vc": ["View"]}}}
-    instance = {"inst_name": "prod-vc", "organization": [9]}
+    pmap = {6: {"permission_instances_map": {"uuid-prod": ["View"]}}}
+    instance = {"inst_name": "prod-vc", "inst_uuid": "uuid-prod", "organization": [9]}
     assert U.has_object_permission("instances", VIEW, "vmware_vc", pmap, instance) is False
 
 
 def test_has_object_permission_instances_same_name_same_org_allowed():
-    pmap = {6: {"permission_instances_map": {"prod-vc": ["View"]}}}
-    instance = {"inst_name": "prod-vc", "organization": [6]}
+    pmap = {6: {"permission_instances_map": {"uuid-prod": ["View"]}}}
+    instance = {"inst_name": "prod-vc", "inst_uuid": "uuid-prod", "organization": [6]}
     assert U.has_object_permission("instances", VIEW, "vmware_vc", pmap, instance) is True
+
+
+def test_has_object_permission_instances_rename_keeps_uuid_grant():
+    pmap = {6: {"permission_instances_map": {"uuid-prod": ["View"]}}}
+    instance = {"inst_name": "renamed-vc", "inst_uuid": "uuid-prod", "organization": [6]}
+    assert U.has_object_permission("instances", VIEW, "vmware_vc", pmap, instance) is True
+
+
+def test_has_object_permission_instances_same_name_new_uuid_denied():
+    pmap = {6: {"permission_instances_map": {"uuid-old": ["View"]}}}
+    instance = {"inst_name": "prod-vc", "inst_uuid": "uuid-new", "organization": [6]}
+    assert U.has_object_permission("instances", VIEW, "vmware_vc", pmap, instance) is False
 
 
 def test_has_object_permission_instances_same_name_ignores_other_org_permissions():
     pmap = {
-        6: {"permission_instances_map": {"prod-vc": ["View"]}},
-        8: {"permission_instances_map": {"prod-vc": ["Operate"]}},
+        6: {"permission_instances_map": {"uuid-prod": ["View"]}},
+        8: {"permission_instances_map": {"uuid-prod": ["Operate"]}},
     }
-    instance = {"inst_name": "prod-vc", "organization": [6]}
+    instance = {"inst_name": "prod-vc", "inst_uuid": "uuid-prod", "organization": [6]}
     assert U.has_object_permission("instances", VIEW, "vmware_vc", pmap, instance) is True
     assert U.has_object_permission("instances", OPERATE, "vmware_vc", pmap, instance) is False
 

@@ -6,6 +6,10 @@ import pytest
 from apps.monitor.services.host_dashboard import (
     EMPTY_HEALTH_SNAPSHOT,
     EMPTY_SNAPSHOT,
+    RANGE_METRIC_FOLD_IDENTITY,
+    RANGE_METRIC_FOLD_SUM,
+    RANGE_METRIC_SPECS,
+    SUPPORTED_RANGE_METRIC_TYPES,
     HostMetricRangeService,
     average_host_series,
     build_host_health_snapshot,
@@ -18,6 +22,7 @@ from apps.monitor.services.host_dashboard import (
     unresolved_monitor_instance_message,
     validate_range_metric_type,
 )
+from apps.monitor.services.host_metric_queries import mem_used_percent_query
 from apps.monitor.services.host_resource_top import HostCandidate
 
 NOW = datetime(2026, 8, 20, 6, 0, tzinfo=timezone.utc)
@@ -34,6 +39,67 @@ def test_range_metric_type_rejects_unknown():
     validate_range_metric_type("iowait")
     with pytest.raises(ValueError):
         validate_range_metric_type("health")
+
+
+def test_added_host_trend_metrics_fold_to_one_line():
+    assert set(RANGE_METRIC_SPECS) == set(SUPPORTED_RANGE_METRIC_TYPES)
+    identity = {
+        "load1",
+        "load15",
+        "cpu_user",
+        "cpu_system",
+        "cpu_irq",
+        "cpu_steal",
+        "mem_total",
+        "mem_available",
+        "mem_buffered",
+        "mem_cached",
+        "mem_shared",
+        "mem_used",
+        "swap_total",
+        "swap_free",
+        "swap_used_percent",
+        "uptime",
+        "processes_total",
+        "processes_running",
+        "processes_sleeping",
+    }
+    summed = {
+        "net_packets_in",
+        "net_packets_out",
+        "net_err_in",
+        "net_err_out",
+        "net_drop_in",
+        "net_drop_out",
+        "disk_read_iops",
+        "disk_write_iops",
+        "disk_used",
+    }
+    for metric_type in identity:
+        assert RANGE_METRIC_SPECS[metric_type]["fold"] == RANGE_METRIC_FOLD_IDENTITY
+        validate_range_metric_type(metric_type)
+    for metric_type in summed:
+        assert RANGE_METRIC_SPECS[metric_type]["fold"] == RANGE_METRIC_FOLD_SUM
+        validate_range_metric_type(metric_type)
+    assert 'cpu="cpu-total"' in RANGE_METRIC_SPECS["cpu_user"]["query"]
+    assert "system_load1{" in RANGE_METRIC_SPECS["load1"]["query"]
+    assert "system_load15{" in RANGE_METRIC_SPECS["load15"]["query"]
+    assert "rate(diskio_reads{" in RANGE_METRIC_SPECS["disk_read_iops"]["query"]
+    assert "rate(net_packets_sent{" in RANGE_METRIC_SPECS["net_packets_out"]["query"]
+    assert "mem_swap_total{" in RANGE_METRIC_SPECS["swap_total"]["query"]
+    assert "host_disk_used_bytes{" in RANGE_METRIC_SPECS["disk_used"]["query"]
+    assert "disk_total{" in RANGE_METRIC_SPECS["disk_used"]["query"]
+    assert "disk_free{" in RANGE_METRIC_SPECS["disk_used"]["query"]
+    assert (
+        '(disk_total_gauge_value{instance_type="os", config_type="windows_wmi"}'
+        ' - disk_free_gauge_value{instance_type="os", config_type="windows_wmi"})'
+    ) in RANGE_METRIC_SPECS["disk_used"]["query"]
+    assert "mem_used{" in RANGE_METRIC_SPECS["mem_used"]["query"]
+    assert "host_mem_used_bytes{" in RANGE_METRIC_SPECS["mem_used"]["query"]
+    assert "host_mem_swap_used_bytes{" in RANGE_METRIC_SPECS["swap_used_percent"]["query"]
+    assert "mem_swap_total{" in RANGE_METRIC_SPECS["swap_used_percent"]["query"]
+    assert "mem_swap_free{" in RANGE_METRIC_SPECS["swap_used_percent"]["query"]
+    assert "processes_total_gauge_value" in RANGE_METRIC_SPECS["processes_total"]["query"]
 
 
 def test_select_instances_by_ids_accepts_tuple_storage_key_and_logical_id():
@@ -180,7 +246,7 @@ def test_range_service_returns_object_keyed_series():
         instances=[SimpleNamespace(id="host-a", name="web-1", ip="10.0.0.1")],
     )
     assert data == {"web-1 (10.0.0.1)": [[TS, 40.0]]}
-    assert vm.args[0] == '{__name__="mem_used_percent"}'
+    assert vm.args[0] == mem_used_percent_query()
 
 
 def test_snapshot_has_no_health_fields_and_computes_avg_max():

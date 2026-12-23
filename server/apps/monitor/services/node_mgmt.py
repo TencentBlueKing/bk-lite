@@ -957,20 +957,24 @@ class InstanceConfigService:
         return InstanceConfigService._logical_id_from_host(matched[0]), True
 
     @staticmethod
-    def _resolve_process_host_logical_id(instance: dict) -> str | None:
+    def _resolve_process_host_logical_id(instance: dict, collect_type: str | None = None) -> str | None:
         """已有且唯一的 Host 时，返回其 logical instance_id，供进程指标标签对齐。
 
-        node_id 命中多条时不再按 IP 猜测。零条才继续用 IP + 云区域，仍须恰好一条。
+        本机进程监控按所选节点查找 Host。远程采集的节点是采集端，不能按 node_id 对齐，
+        只按目标主机 IP + 云区域查找。node_id 命中多条时不再按 IP 猜测。零条才继续用
+        IP + 云区域，仍须恰好一条。
         """
         hosts = MonitorInstance.objects.filter(
             monitor_object__name=InstanceConfigService._HOST_MONITOR_OBJECT_NAME,
             is_deleted=False,
         )
-        node_ids = InstanceConfigService._process_node_ids(instance)
-        if node_ids:
-            logical_id, matched = InstanceConfigService._unique_host_logical_id(hosts.filter(node_id__in=node_ids))
-            if matched:
-                return logical_id
+        remote_collect = str(collect_type or instance.get("collect_type") or "").casefold() == "http"
+        if not remote_collect:
+            node_ids = InstanceConfigService._process_node_ids(instance)
+            if node_ids:
+                logical_id, matched = InstanceConfigService._unique_host_logical_id(hosts.filter(node_id__in=node_ids))
+                if matched:
+                    return logical_id
 
         ip = InstanceConfigService._process_lookup_ip(instance)
         cloud_region_id = InstanceConfigService._process_lookup_cloud_region_id(instance)
@@ -980,15 +984,18 @@ class InstanceConfigService:
         return logical_id
 
     @staticmethod
-    def _prepare_process_identity_instances(instances: list) -> list:
+    def _prepare_process_identity_instances(instances: list, collect_type: str | None = None) -> list:
         """Process 实例：与 Host 共用 logical instance_id，storage 追加 process_name 避免主键冲突。"""
         prepared = []
+        remote_collect = str(collect_type or "").casefold() == "http"
         for instance in instances:
             process_name = str(instance.get("process_name") or "").strip()
             if not process_name:
                 raise ValueError("process instance requires process_name")
+            if remote_collect and instance.get("ip") in (None, "") and instance.get("host") not in (None, ""):
+                instance = {**instance, "ip": instance.get("host")}
             host_identity = normalize_instance_identity(instance.get("instance_id"))
-            resolved_host_id = InstanceConfigService._resolve_process_host_logical_id(instance)
+            resolved_host_id = InstanceConfigService._resolve_process_host_logical_id(instance, collect_type=collect_type)
             host_logical_id = resolved_host_id or host_identity["logical_instance_value"]
             identity = normalize_instance_identity((host_logical_id, process_name))
             storage_key = identity["storage_instance_key"]
@@ -1226,7 +1233,10 @@ class InstanceConfigService:
                 raise BaseAppException(f"实例识别失败：{e}")
         elif not script_attach and InstanceConfigService._should_use_process_identity_adapter(monitor_object_name):
             try:
-                prepared_instances = InstanceConfigService._prepare_process_identity_instances(sanitized_instances)
+                prepared_instances = InstanceConfigService._prepare_process_identity_instances(
+                    sanitized_instances,
+                    collect_type=collect_type,
+                )
             except ValueError as e:
                 logger.error(f"实例识别失败: {e}")
                 raise BaseAppException(f"实例识别失败：{e}")

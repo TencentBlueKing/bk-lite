@@ -382,7 +382,6 @@ def test_get_user_detail_shows_existing_profile_orgs_and_roles():
     assert group["is_virtual"] is False
     assert group["data_rules"] == [
         {"id": rule.id, "name": "主机资源查看范围", "app": "cmdb"},
-        {"id": org_rule.id, "name": "游客数据权限", "app": "cmdb"},
     ]
     assert group["rules"]["cmdb"] == [rule.id]
     matched = next(item for item in payload["effective_roles"] if item["id"] == direct.id)

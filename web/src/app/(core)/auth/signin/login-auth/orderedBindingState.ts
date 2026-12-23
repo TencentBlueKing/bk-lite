@@ -6,7 +6,7 @@ import type {
 } from './types';
 
 const BUILTIN_PROVIDER_KEY = 'bk_lite_builtin';
-const BINDING_PASSWORD_PROVIDER_KEYS = new Set(['ad']);
+const BINDING_PASSWORD_PROVIDER_KEYS = new Set(['ad', 'ldap']);
 
 export function resolveInitialBindingId(
   bindings: LoginAuthBindingItem[],

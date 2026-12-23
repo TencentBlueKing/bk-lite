@@ -18,25 +18,34 @@ from apps.operation_analysis.services.execution_service import (
 )
 from apps.operation_analysis.services.execution_timeout_checker import (
     ExecutionTimeoutChecker,
+    execution_timeout_grace_seconds,
+    execution_timeout_seconds,
 )
 from apps.operation_analysis.services.pdf_artifact_cleanup_service import (
     PdfArtifactCleanupService,
 )
 
 
+RENDER_TIME_LIMIT = execution_timeout_seconds() + execution_timeout_grace_seconds()
+
+
 @shared_task(
     name="operation_analysis.render_dashboard_report",
     queue="dashboard_report_render",
+    time_limit=RENDER_TIME_LIMIT,
     max_retries=0,
 )
 def render_dashboard_report_task(execution_id: int) -> dict:
-    if not DashboardReportExecutionService.claim_execution(execution_id):
+    if not DashboardReportExecutionService.claim_render(execution_id, time_limit=RENDER_TIME_LIMIT):
         return {
             "claimed": False,
             "execution_id": execution_id,
         }
 
-    execution = ExecutionOrchestrator.execute(execution_id)
+    try:
+        execution = ExecutionOrchestrator.execute(execution_id)
+    finally:
+        DashboardReportExecution.objects.filter(pk=execution_id).update(render_slot=None)
     rendered = DashboardReportExecution.objects.filter(
         pk=execution_id,
         pdf_artifact__isnull=False,

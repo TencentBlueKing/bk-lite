@@ -1,3 +1,5 @@
+import shlex
+
 import requests
 
 from apps.core.exceptions.base_app_exception import BaseAppException
@@ -165,8 +167,22 @@ def exec_command_to_remote_stream(
     return result
 
 
+def _ensure_local_directory(instance_id, target_path):
+    path = str(target_path)
+    windows = len(path) > 2 and path[1] == ":"
+    if windows:
+        quoted = path.replace("'", "''")
+        command = f"$ErrorActionPreference='Stop'; [void][IO.Directory]::CreateDirectory('{quoted}')"
+        shell = "powershell"
+    else:
+        command = f"mkdir -p -- {shlex.quote(path)}"
+        shell = "sh"
+    exec_command_to_local(instance_id, command, shell=shell)
+
+
 # 文件下发到本地
 def download_to_local(instance_id, bucket_name, file_key, file_name, target_path):
+    _ensure_local_directory(instance_id, target_path)
     exe_obj = Executor(instance_id)
     result = exe_obj.download_to_local(
         bucket_name,

@@ -6,6 +6,7 @@
 
 import pytest
 from django.contrib.auth.hashers import make_password
+from rest_framework.exceptions import ValidationError
 from rest_framework.test import APIClient
 
 from apps.system_mgmt import nats_api
@@ -235,6 +236,27 @@ def test_save_writes_unopened_types_as_no_instances_and_leaves_other_rows():
     assert _team_permission(old_db, group.id) == ["View", "Operate"]
 
 
+def test_perform_create_refuses_save_when_catalog_fails():
+    view = GroupDataRuleViewSet()
+
+    def boom(app):
+        raise ValidationError("resource catalog is unavailable")
+
+    view._catalog_for = boom
+
+    class DummySerializer:
+        validated_data = {
+            "app": "opspilot",
+            "rules": {"bot": [{"id": "0", "name": "All", "permission": ["View"]}]},
+        }
+
+        def save(self, **kwargs):
+            raise AssertionError("save must not run when catalog loading fails")
+
+    with pytest.raises(ValidationError):
+        view.perform_create(DummySerializer())
+
+
 def test_perform_create_fills_catalog_gaps():
     view = GroupDataRuleViewSet()
     view._catalog_for = lambda app: [{"name": "bot"}, {"name": "skill"}]
@@ -287,10 +309,17 @@ def test_copy_keeps_stored_rules_only_for_the_same_app_and_org():
     assert copy_rule(source, app="opspilot", org_id=other.id, name="cross-org") is None
     assert GroupDataRule.objects.count() == before
 
-    created = copy_rule(source, app="opspilot", org_id=group.id, name="same-scope")
+    created = copy_rule(
+        source,
+        app="opspilot",
+        org_id=group.id,
+        name="same-scope",
+        catalog=[{"name": "bot"}, {"name": "skill"}],
+    )
     assert created is not None
     assert created.id != source.id
-    assert created.rules == source.rules
+    assert created.rules["bot"] == source.rules["bot"]
+    assert created.rules["skill"] == [{"id": "-1", "name": "specific", "permission": []}]
 
     user = _user("grant-copy-user", group.id)
     _bind(user.username, created)
@@ -298,8 +327,8 @@ def test_copy_keeps_stored_rules_only_for_the_same_app_and_org():
     skill = _rules(group, user.username, "opspilot", "skill")
     assert group.id in _team_ids(bot)
     assert _team_permission(bot, group.id) == ["View"]
-    assert group.id in _team_ids(skill)
-    assert _team_permission(skill, group.id) == ["View", "Operate"]
+    assert group.id not in _team_ids(skill)
+    assert skill["instance"] == []
 
 
 def test_copy_endpoint_inserts_nothing_for_a_different_org():
@@ -329,11 +358,65 @@ def test_copy_endpoint_inserts_nothing_for_a_different_org():
     assert denied.json()["data"] is None
     assert GroupDataRule.objects.count() == before
 
-    allowed = client.post(
-        f"/api/v1/system_mgmt/group_data_rule/{source.id}/copy/",
-        {"name": "same-place", "app": "opspilot", "group_id": group.id},
-        format="json",
-    )
+    from unittest.mock import patch
+
+    with patch.object(
+        GroupDataRuleViewSet,
+        "_catalog_for",
+        return_value=[{"name": "bot"}, {"name": "skill"}],
+    ):
+        allowed = client.post(
+            f"/api/v1/system_mgmt/group_data_rule/{source.id}/copy/",
+            {"name": "same-place", "app": "opspilot", "group_id": group.id},
+            format="json",
+        )
     assert allowed.status_code == 200
     assert allowed.json()["data"]["name"] == "same-place"
     assert GroupDataRule.objects.filter(name="same-place", app="opspilot", group_id=group.id).count() == 1
+
+
+def test_flat_rule_keeps_all_and_specific_resources_for_auth():
+    group = Group.objects.create(name="grant-records", parent_id=0)
+    user = _user("grant-records-user", group.id)
+    stored = [
+        {"id": "0", "name": "All", "permission": ["View"]},
+        {"id": "A", "name": "A", "permission": ["View", "Operate"]},
+        {"id": "B", "name": "B", "permission": ["View", "Operate"]},
+        {"id": "C", "name": "C", "permission": ["View", "Operate"]},
+    ]
+    rule = GroupDataRule.objects.create(
+        name="records",
+        app="cmdb",
+        group_id=group.id,
+        group_name=group.name,
+        rules={"instances": {"network": {"host": stored}}},
+    )
+    _bind(user.username, rule)
+
+    payload = _rules(group, user.username, "cmdb", "instances", "host")
+    rule.refresh_from_db()
+
+    assert rule.rules["instances"]["network"]["host"] == stored
+    assert group.id in _team_ids(payload)
+    assert _team_permission(payload, group.id) == ["View"]
+    assert sorted(_ids(payload)) == ["A", "B", "C"]
+    permissions = {item["id"]: item["permission"] for item in payload["instance"]}
+    assert permissions["A"] == ["View", "Operate"]
+    assert permissions["B"] == ["View", "Operate"]
+    assert permissions["C"] == ["View", "Operate"]
+
+
+def test_metadata_update_preserves_missing_catalog_entries_and_instance_ids(monkeypatch):
+    from apps.system_mgmt.serializers import GroupDataRuleSerializer
+
+    original = {"instances": {"network": {"host": [HOST[1]]}}}
+    rule = GroupDataRule.objects.create(name="legacy", app="cmdb", group_id=41, group_name="test", rules=original)
+    view = GroupDataRuleViewSet()
+    monkeypatch.setattr(view, "_catalog_for", lambda app: pytest.fail("metadata update must not rebuild grants"))
+    data = {"name": "renamed", "description": "updated", "app": "cmdb", "group_id": 41, "group_name": "test"}
+    serializer = GroupDataRuleSerializer(rule, data=data)
+    serializer.is_valid(raise_exception=True)
+    view.perform_update(serializer)
+    rule.refresh_from_db()
+    assert (rule.name, rule.description) == ("renamed", "updated")
+    assert rule.rules == original

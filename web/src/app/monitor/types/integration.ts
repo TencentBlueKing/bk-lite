@@ -126,6 +126,7 @@ export interface InstNameConfig {
 
 export interface PluginItem {
   name: string;
+  display_name?: string;
   plugin_id?: number;
   template_id?: string;
   template_type?: string;

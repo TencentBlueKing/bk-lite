@@ -43,6 +43,20 @@ MAX_NETWORK_PORTS = 16
 PSU_DELIVERING_MIN_WATTS = 20.0
 # 部分 BMC（如 H3C HDM）仅提供 TLS_RSA_WITH_AES_256_GCM_SHA384；OpenSSL 3 默认 SECLEVEL 不含该套件。
 _TLS_CIPHERS = ("DEFAULT:@SECLEVEL=0", "DEFAULT:@SECLEVEL=1", "DEFAULT")
+# 对端在复用连接上直接断开、且未返回响应时，httpx 抛出 RemoteProtocolError。
+_PEER_CLOSED_WITHOUT_RESPONSE_MARKERS = (
+    "server disconnected without sending a response",
+    "peer closed connection without sending complete message body",
+)
+
+
+def _peer_closed_without_response(exc: BaseException) -> bool:
+    if not isinstance(exc, httpx.RemoteProtocolError):
+        return False
+    message = str(exc).strip().lower()
+    if not message:
+        return True
+    return any(marker in message for marker in _PEER_CLOSED_WITHOUT_RESPONSE_MARKERS)
 
 
 def now_ms() -> int:
@@ -229,6 +243,10 @@ class RedfishCollector(BaseCollector):
             return self.host
         return f"[{address}]" if address.version == 6 else str(address)
 
+    def _prefer_fresh_connection(self, client: httpx.AsyncClient) -> None:
+        """复用连接被对端关闭后，本轮采集后续请求改用新连接。"""
+        client.headers["Connection"] = "close"
+
     def _client(self) -> httpx.AsyncClient:
         headers = {
             "Accept": "application/json",
@@ -287,6 +305,26 @@ class RedfishCollector(BaseCollector):
         allowed_parts: tuple[str, ...] = (),
     ) -> dict[str, Any] | None:
         url = self._resource_url(resource_link, allowed_parts=allowed_parts)
+        try:
+            return await self._read_streamed_json(client, url, optional=optional)
+        except httpx.RemoteProtocolError as exc:
+            if not _peer_closed_without_response(exc):
+                raise
+            logger.debug(
+                "event=redfish_get_retry_after_disconnect monitor_type=%s host=%s",
+                MONITOR_TYPE,
+                safe_log_value(self.host),
+            )
+            self._prefer_fresh_connection(client)
+            return await self._read_streamed_json(client, url, optional=optional)
+
+    async def _read_streamed_json(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        *,
+        optional: bool = False,
+    ) -> dict[str, Any] | None:
         async with client.stream("GET", url) as response:
             if response.status_code in {401, 403}:
                 raise RedfishMonitorError("Redfish authentication failed")
@@ -339,6 +377,14 @@ class RedfishCollector(BaseCollector):
             return
         try:
             await client.delete(self.session_uri)
+        except httpx.RemoteProtocolError as exc:
+            if not _peer_closed_without_response(exc):
+                return
+            self._prefer_fresh_connection(client)
+            try:
+                await client.delete(self.session_uri)
+            except httpx.HTTPError:
+                return
         except httpx.HTTPError:
             return
 

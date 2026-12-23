@@ -1,0 +1,86 @@
+name: Generic LDAP
+description: Generic LDAP integration for login authentication and user sync.
+
+templates:
+  base_connection:
+    title: Base Connection
+    groups:
+      connection:
+        title: Connection
+        fields:
+          connection_url:
+            label: Server address
+            help_text: Enter the server host or IP. Protocol and default port are filled in automatically based on the connection mode.
+          connection_mode:
+            label: Connection mode
+            options:
+              "none": None
+              ldaps: LDAPS
+              starttls: StartTLS
+          verify_cert:
+            label: Verify certificate
+            help_text: Encrypted connections verify the directory certificate by default.
+          ca_cert:
+            label: Trusted CA certificate
+            help_text: Optional PEM CA certificate used to verify an internal directory certificate.
+          timeout:
+            label: Timeout
+          bind_dn:
+            label: Bind DN
+            help_text: Use a full bind DN that can search the directory.
+          bind_password:
+            label: Bind password
+          base_dn:
+            label: Base DN
+            help_text: Directory base DN. Login search uses this value unless a login search base is set.
+  login_auth_form:
+    title: Login authentication
+    groups:
+      mapping:
+        title: Field mapping
+        fields:
+          display_name:
+            label: Display name
+          icon:
+            label: Icon
+          description:
+            label: Description
+          external_field:
+            label: External field
+          platform_field:
+            label: Platform field
+          unmatched_user_action:
+            label: Unmatched user action
+          default_group_name:
+            label: Default user group name
+  user_sync_form:
+    title: User sync
+    groups:
+      scope:
+        title: Sync scope
+        fields:
+          root_dns:
+            label: Sync pull DNs
+            placeholder: "ou=people,dc=example,dc=com\nou=staff,dc=example,dc=com"
+            help_text: You can enter one or more DNs. For multiple DNs, press Enter to put one complete DN per line; do not use commas or other separators. With one DN, that directory and its child organizations are synced; with multiple DNs, each DN is synced as a separate organization under the local root.
+          user_object_class:
+            label: User object class
+            help_text: Object class for user accounts. The OpenLDAP default is inetOrgPerson.
+          user_filter:
+            label: User object filter
+            help_text: Extra filter on user accounts that decides who is pulled.
+          organization_object_class:
+            label: Organization object class
+            help_text: Object class for organization entries. The default is organizationalUnit.
+
+capabilities:
+  login_auth:
+    fields:
+      login_search_base:
+        label: Login search base
+        help_text: "LDAP search root used during login. Leave empty to use Base DN. This is independent of sync pull DNs (root_dns)."
+      user_object_class:
+        label: User object class
+      login_auth_identity_field:
+        label: Login identity field
+        help_text: Directory attribute used as the login identifier. The OpenLDAP default is uid.

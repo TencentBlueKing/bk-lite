@@ -84,7 +84,71 @@ export const displayFieldKey = (
   return plugin ? `${plugin}${DISPLAY_FIELD_KEY_SEP}${metric}` : (metric ?? '');
 };
 
+const PROCESS_UNION_MAX_METRICS = new Set(['process_alive', 'process_matched_count']);
+
+const readMetricCell = (
+  record: TableDataItem,
+  binding: { plugin?: string; metric?: string; field?: string },
+  col: DisplayCol
+) => {
+  const key = displayFieldKey(
+    binding.plugin,
+    binding.metric,
+    col.type === 'field' ? binding.field : undefined
+  );
+  const cell = record[key] as
+    | { value?: string | number; unit?: string }
+    | string
+    | number
+    | undefined;
+  const metricCell =
+    cell && typeof cell === 'object'
+      ? (cell as { value?: string | number; unit?: string; spark?: unknown })
+      : undefined;
+  return { metricCell, value: metricCell?.value };
+};
+
 export const resolveDisplayCell = (record: TableDataItem, col: DisplayCol) => {
+  const unionMax = (col.metrics || []).some((binding) =>
+    PROCESS_UNION_MAX_METRICS.has(binding.metric || '')
+  );
+  if (unionMax && col.type !== 'field') {
+    let chosen:
+      | {
+          value: string | number;
+          unit?: string;
+          spark?: unknown;
+          metricName?: string;
+          pluginName?: string;
+        }
+      | undefined;
+    for (const binding of col.metrics || []) {
+      const { metricCell, value } = readMetricCell(record, binding, col);
+      if (value == null || value === '') {
+        continue;
+      }
+      const numeric = Number(value);
+      const chosenNumeric = chosen ? Number(chosen.value) : Number.NEGATIVE_INFINITY;
+      if (!chosen || (Number.isFinite(numeric) && numeric > chosenNumeric)) {
+        chosen = {
+          value,
+          unit: metricCell?.unit,
+          spark: metricCell?.spark,
+          metricName: binding.metric,
+          pluginName: binding.plugin
+        };
+      }
+    }
+    if (chosen) {
+      return {
+        value: chosen.value,
+        unit: chosen.unit,
+        spark: readSparkPoints(chosen.spark),
+        metricName: chosen.metricName,
+        pluginName: chosen.pluginName
+      };
+    }
+  }
   for (const binding of col.metrics || []) {
     const key = displayFieldKey(
       binding.plugin,

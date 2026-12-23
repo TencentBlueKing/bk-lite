@@ -24,6 +24,12 @@ export interface ImmediateRun {
   logs: ImmediateRunLog[];
 }
 
+export interface ImmediateIpDiscoveryInstances {
+  subnet_uuids?: unknown;
+  scan_method?: unknown;
+  ports?: unknown;
+}
+
 export interface ImmediateTaskView {
   name?: string;
   model_id?: string;
@@ -31,7 +37,7 @@ export interface ImmediateTaskView {
   driver_type?: string;
   ip_range?: string | null;
   params?: Record<string, unknown> | null;
-  instances?: Array<Record<string, unknown>> | null;
+  instances?: Array<Record<string, unknown>> | ImmediateIpDiscoveryInstances | null;
   credential?: Array<Record<string, unknown>> | Record<string, unknown> | null;
   access_point?: Array<{ id?: string; name?: string }> | null;
 }
@@ -218,7 +224,16 @@ export function collectTargetLabel(task: ImmediateTaskView | null) {
   const params = task?.params || {};
   const range = textValue(task?.ip_range) || textValue(params.ip_range);
   if (range) return range;
-  const instance = (task?.instances || []).find((item) => item && typeof item === 'object') || null;
+  const instances = task?.instances;
+  const instance = Array.isArray(instances)
+    ? instances.find((item) => item && typeof item === 'object') || null
+    : null;
+  if (!Array.isArray(instances) && instances && typeof instances === 'object') {
+    const subnetUuids = instances.subnet_uuids;
+    if (Array.isArray(subnetUuids) && subnetUuids.length > 0) {
+      return `${subnetUuids.length} 个子网`;
+    }
+  }
   const host =
     TARGET_KEYS.map((key) => textValue(params[key])).find(Boolean) ||
     textValue(instance?.ip_addr) ||

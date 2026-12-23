@@ -1,5 +1,6 @@
-import re
+import json
 import os
+import re
 import uuid
 from urllib.parse import urlsplit
 
@@ -9,18 +10,30 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.core.exceptions.base_app_exception import BaseAppException
-from apps.core.logger import node_logger as logger, safe_log_value
+from apps.core.logger import node_logger as logger
+from apps.core.logger import safe_exception_info
 from apps.core.utils.crypto.aes_crypto import AESCryptor
 from apps.core.utils.webhook_tls import get_webhook_tls_verify
-from apps.node_mgmt.models import SidecarEnv
-from apps.node_mgmt.models.cloud_region import CloudRegion, CloudRegionService
 from apps.node_mgmt.constants.cloudregion_service import CloudRegionServiceConstants
+from apps.node_mgmt.constants.controller import ControllerConstants
 from apps.node_mgmt.constants.database import CloudRegionConstants, EnvVariableConstants
 from apps.node_mgmt.constants.node import NodeConstants
-from apps.node_mgmt.constants.controller import ControllerConstants
+from apps.node_mgmt.models import SidecarEnv
+from apps.node_mgmt.models.cloud_region import CloudRegion, CloudRegionService
 from apps.node_mgmt.services.sidecar_cache import build_sidecar_env_cache_key, invalidate_sidecar_env_cache
 from apps.node_mgmt.utils.proxy_address import normalize_proxy_address
 from apps.node_mgmt.utils.token_auth import generate_node_token
+from config.components.nats import NATS_NAMESPACE
+
+PROXY_PACKAGE_VERSION = 2
+PROXY_LEAF_ENV_KEYS = (
+    "PROXY_NATS_LEAF_URL",
+    "PROXY_NATS_LEAF_USERNAME",
+    "PROXY_NATS_LEAF_PASSWORD",
+    "PROXY_NATS_SOURCE_DOMAIN",
+)
+WEBHOOK_ERROR_MESSAGE_RE = re.compile(r"^[A-Za-z0-9_ .:-]{1,120}$")
+INCOMPATIBLE_PROXY_PACKAGE_MESSAGE = "webhookd 出包协议版本不兼容，请核对中心配置与 webhookd 版本"
 
 
 class RegionService:
@@ -120,8 +133,166 @@ class RegionService:
         return {region_id: RegionService._decode_env_rows(env_rows_by_region[region_id]) for region_id in region_ids}
 
     @staticmethod
-    def get_deploy_script(data: dict):
-        """获取云区域代理服务部署脚本，调用 webhookd /infra/proxy 接口"""
+    def _read_proxy_leaf_config():
+        return {key: (os.getenv(key) or "").strip() for key in PROXY_LEAF_ENV_KEYS}
+
+    @staticmethod
+    def _stripped_text(value):
+        return str(value or "").strip()
+
+    @staticmethod
+    def _parse_webhook_json(response):
+        try:
+            return response.json()
+        except (TypeError, ValueError):
+            pass
+
+        text = getattr(response, "text", None)
+        if not isinstance(text, str):
+            return None
+        first_line = next((line.strip() for line in text.splitlines() if line.strip()), "")
+        if not first_line:
+            return None
+        try:
+            parsed = json.loads(first_line)
+        except (TypeError, ValueError):
+            return None
+        # 首行回退只用于识别 webhookd buffered 失败回执，避免整体非法的 200 正文被当成成功。
+        if isinstance(parsed, dict) and parsed.get("status") == "error":
+            return parsed
+        return None
+
+    @staticmethod
+    def _log_deploy_script_failure(cloud_region_id, failed_stage, error_type, extra_template="", extra_args=()):
+        template = "event=proxy_package_failed region=%s failed_stage=%s error_type=%s"
+        args = (cloud_region_id, failed_stage, error_type)
+        if extra_template:
+            template = template + " " + extra_template
+            args = args + extra_args
+        logger.error(template, *args)
+
+    @staticmethod
+    def _collect_proxy_package_missing_fields(
+        *,
+        server_url,
+        use_v2,
+        leaf_config,
+        installer_username,
+        installer_password,
+        nats_url,
+        nats_username,
+        nats_password,
+        nats_monitor_username,
+        nats_monitor_password,
+    ):
+        missing_vars = []
+        if not server_url:
+            missing_vars.append("NODE_SERVER_URL")
+        if use_v2:
+            missing_vars.extend(key for key, value in leaf_config.items() if not value)
+            if not installer_username:
+                missing_vars.append(NodeConstants.NATS_INSTALLER_USERNAME_KEY)
+            if not installer_password:
+                missing_vars.append(NodeConstants.NATS_INSTALLER_PASSWORD_KEY)
+        elif not nats_url:
+            missing_vars.append("NATS_SERVERS")
+        if not nats_username:
+            missing_vars.append("NATS_ADMIN_USERNAME")
+        if not nats_password:
+            missing_vars.append(NodeConstants.NATS_ADMIN_PASSWORD_KEY)
+        if not nats_monitor_username:
+            missing_vars.append("NATS_USERNAME")
+        if not nats_monitor_password:
+            missing_vars.append(NodeConstants.NATS_PASSWORD_KEY)
+        return missing_vars
+
+    @staticmethod
+    def _validate_proxy_package_accounts(
+        cloud_region_id,
+        *,
+        nats_username,
+        nats_monitor_username,
+        use_v2,
+        leaf_config,
+        hub_admin_username,
+        proxy_ip,
+    ):
+        # nats.conf 按用户名渲染独立槽位，重名会让区域 NATS 因 duplicate user 无法启动。
+        if nats_username == nats_monitor_username:
+            RegionService._log_deploy_script_failure(cloud_region_id, "config", "NATSAccountConflict")
+            raise BaseAppException("NATS_ADMIN_USERNAME 与 NATS_USERNAME 不能相同：请为管理员和节点采集配置两个独立的 NATS 账号")
+
+        if use_v2 and leaf_config["PROXY_NATS_LEAF_USERNAME"] == hub_admin_username:
+            RegionService._log_deploy_script_failure(cloud_region_id, "config", "LeafAccountConflict")
+            raise BaseAppException("PROXY_NATS_LEAF_USERNAME must use a dedicated account")
+
+        if not proxy_ip:
+            RegionService._log_deploy_script_failure(cloud_region_id, "config", "MissingProxyAddress")
+            raise BaseAppException("Cloud region proxy_address not configured")
+
+    @staticmethod
+    def _build_proxy_package_payload(
+        *,
+        cloud_region_id,
+        cloud_region_name,
+        server_url,
+        use_v2,
+        leaf_config,
+        installer_username,
+        installer_password,
+        nats_url,
+        nats_username,
+        nats_password,
+        api_token,
+        redis_password,
+        proxy_ip,
+        nats_monitor_username,
+        nats_monitor_password,
+        apm_nats_username,
+        apm_nats_password,
+        traefik_web_port,
+        node_id,
+    ):
+        webhook_params = {
+            "node_id": node_id,
+            "zone_id": str(cloud_region_id),
+            "zone_name": cloud_region_name,
+            "server_url": server_url,
+        }
+        if use_v2:
+            webhook_params.update(
+                {
+                    "proxy_package_version": PROXY_PACKAGE_VERSION,
+                    "nats_leaf_url": leaf_config["PROXY_NATS_LEAF_URL"],
+                    "nats_leaf_username": leaf_config["PROXY_NATS_LEAF_USERNAME"],
+                    "nats_leaf_password": leaf_config["PROXY_NATS_LEAF_PASSWORD"],
+                    "nats_source_domain": leaf_config["PROXY_NATS_SOURCE_DOMAIN"],
+                    "nats_bucket": NATS_NAMESPACE,
+                    "nats_installer_username": installer_username,
+                    "nats_installer_password": installer_password,
+                }
+            )
+        else:
+            webhook_params["nats_url"] = nats_url
+        webhook_params.update(
+            {
+                "nats_username": nats_username,
+                "nats_password": nats_password,
+                "api_token": api_token,
+                "redis_password": redis_password,
+                "proxy_ip": proxy_ip,
+                "nats_monitor_username": nats_monitor_username,
+                "nats_monitor_password": nats_monitor_password,
+                "apm_nats_username": apm_nats_username,
+                "apm_nats_password": apm_nats_password,
+                "traefik_web_port": traefik_web_port,
+            }
+        )
+        return webhook_params
+
+    @staticmethod
+    def _prepare_proxy_package_request(data: dict):
+        """解析并校验出包配置，组装 v1/v2 webhookd 载荷。配置失败时不调用 webhookd。"""
         try:
             cloud_region_id = int(data["cloud_region_id"])
         except (TypeError, ValueError):
@@ -142,32 +313,24 @@ class RegionService:
         # webhookd is a platform-side dependency. Prefer the server runtime
         # address because cloud-region variables may contain a Docker-internal
         # hostname that is only valid for agents in that region.
-        webhook_url = os.getenv("WEBHOOK_SERVER_URL") or env_vars.get(
-            "WEBHOOK_SERVER_URL"
-        )
+        webhook_url = os.getenv("WEBHOOK_SERVER_URL") or env_vars.get("WEBHOOK_SERVER_URL")
         if not webhook_url:
-            logger.error(f"Missing WEBHOOK_SERVER_URL for cloud region {cloud_region_id}")
+            RegionService._log_deploy_script_failure(cloud_region_id, "config", "MissingWebhookURL")
             raise BaseAppException("Webhook configuration missing")
 
         # 自定义区域会把 NODE_SERVER_URL / NATS_SERVERS 改成代理地址，供区域内节点访问。
         # Traefik 与 NATS leaf 的上游必须仍指向平台中心，否则代理会反代/连回自己。
-        hub_env_vars = RegionService._get_env_vars_dict(
-            CloudRegionConstants.DEFAULT_CLOUD_REGION_ID
-        )
-        server_url = hub_env_vars.get("NODE_SERVER_URL") or os.getenv(
-            "DEFAULT_ZONE_VAR_NODE_SERVER_URL"
-        )
-        nats_url = hub_env_vars.get("NATS_SERVERS") or os.getenv(
-            "DEFAULT_ZONE_VAR_NATS_SERVERS"
-        )
+        hub_env_vars = RegionService._get_env_vars_dict(CloudRegionConstants.DEFAULT_CLOUD_REGION_ID)
+        server_url = hub_env_vars.get("NODE_SERVER_URL") or os.getenv("DEFAULT_ZONE_VAR_NODE_SERVER_URL")
+        leaf_config = RegionService._read_proxy_leaf_config()
+        use_v2 = any(leaf_config.values())
+        nats_url = hub_env_vars.get("NATS_SERVERS") or os.getenv("DEFAULT_ZONE_VAR_NATS_SERVERS")
+        installer_username = RegionService._stripped_text(env_vars.get(NodeConstants.NATS_INSTALLER_USERNAME_KEY))
+        installer_password = RegionService._stripped_text(env_vars.get(NodeConstants.NATS_INSTALLER_PASSWORD_KEY))
         # NATS_USERNAME/NATS_PASSWORD 是区域内节点采集上报账号（受限，发 metrics.>/vector），
         # 渲染进区域 NATS 的监控槽位；区域 NATS 的管理员槽位（nats-executor/stargazer/bootstrap
         # 使用）必须取 NATS_ADMIN_USERNAME/NATS_ADMIN_PASSWORD。
-        nats_username = (
-            env_vars.get("NATS_ADMIN_USERNAME")
-            or os.getenv("NATS_ADMIN_USERNAME")
-            or os.getenv("DEFAULT_ZONE_VAR_NATS_ADMIN_USERNAME")
-        )
+        nats_username = env_vars.get("NATS_ADMIN_USERNAME") or os.getenv("NATS_ADMIN_USERNAME") or os.getenv("DEFAULT_ZONE_VAR_NATS_ADMIN_USERNAME")
         nats_password = (
             env_vars.get(NodeConstants.NATS_ADMIN_PASSWORD_KEY)
             or os.getenv(NodeConstants.NATS_ADMIN_PASSWORD_KEY)
@@ -176,41 +339,38 @@ class RegionService:
         nats_monitor_username = env_vars.get("NATS_USERNAME")
         nats_monitor_password = env_vars.get(NodeConstants.NATS_PASSWORD_KEY)
 
-        missing_vars = []
-        if not server_url:
-            missing_vars.append("NODE_SERVER_URL")
-        if not nats_url:
-            missing_vars.append("NATS_SERVERS")
-        if not nats_username:
-            missing_vars.append("NATS_ADMIN_USERNAME")
-        if not nats_password:
-            missing_vars.append(NodeConstants.NATS_ADMIN_PASSWORD_KEY)
-        if not nats_monitor_username:
-            missing_vars.append("NATS_USERNAME")
-        if not nats_monitor_password:
-            missing_vars.append(NodeConstants.NATS_PASSWORD_KEY)
+        missing_vars = RegionService._collect_proxy_package_missing_fields(
+            server_url=server_url,
+            use_v2=use_v2,
+            leaf_config=leaf_config,
+            installer_username=installer_username,
+            installer_password=installer_password,
+            nats_url=nats_url,
+            nats_username=nats_username,
+            nats_password=nats_password,
+            nats_monitor_username=nats_monitor_username,
+            nats_monitor_password=nats_monitor_password,
+        )
         if missing_vars:
-            logger.error(
-                "Missing required environment variables in cloud region %s: %s",
+            RegionService._log_deploy_script_failure(
                 cloud_region_id,
-                ", ".join(missing_vars),
+                "config",
+                "MissingConfiguration",
+                extra_template="fields=%s",
+                extra_args=(", ".join(missing_vars),),
             )
-            raise BaseAppException("Cloud region environment configuration is incomplete")
+            raise BaseAppException("Cloud region environment configuration is incomplete: " + ", ".join(missing_vars))
 
-        # nats.conf 按用户名渲染独立槽位，重名会让区域 NATS 因 duplicate user 无法启动。
-        if nats_username == nats_monitor_username:
-            logger.error(
-                "Cloud region %s NATS accounts conflict: NATS_ADMIN_USERNAME and NATS_USERNAME are both %s",
-                cloud_region_id,
-                nats_username,
-            )
-            raise BaseAppException(
-                "NATS_ADMIN_USERNAME 与 NATS_USERNAME 不能相同：请为管理员和节点采集配置两个独立的 NATS 账号"
-            )
-
-        if not proxy_ip:
-            logger.error(f"Missing proxy_address for cloud region {cloud_region_id}")
-            raise BaseAppException("Cloud region proxy_address not configured")
+        hub_admin_username = hub_env_vars.get("NATS_ADMIN_USERNAME") or os.getenv("DEFAULT_ZONE_VAR_NATS_ADMIN_USERNAME")
+        RegionService._validate_proxy_package_accounts(
+            cloud_region_id,
+            nats_username=nats_username,
+            nats_monitor_username=nats_monitor_username,
+            use_v2=use_v2,
+            leaf_config=leaf_config,
+            hub_admin_username=hub_admin_username,
+            proxy_ip=proxy_ip,
+        )
 
         node_id = uuid.uuid4().hex
         api_token = generate_node_token(node_id, proxy_ip, "system")
@@ -218,34 +378,82 @@ class RegionService:
         apm_nats_username = f"apm_region_{cloud_region_id}"
         apm_nats_password = uuid.uuid4().hex
 
+        if use_v2 and installer_username in {
+            nats_username,
+            nats_monitor_username,
+            apm_nats_username,
+        }:
+            RegionService._log_deploy_script_failure(cloud_region_id, "config", "InstallerAccountConflict")
+            raise BaseAppException("NATS_INSTALLER_USERNAME conflicts with another Proxy NATS account")
+
         region_executor_instance_id = RegionService.get_region_service_instance_id(
             cloud_region.name,
             CloudRegionServiceConstants.NATS_EXECUTOR_SERVICE_NAME,
         )
-
-        webhook_params = {
-            "node_id": node_id,
-            "zone_id": str(cloud_region_id),
-            "zone_name": cloud_region.name,
-            "server_url": server_url,
-            "nats_url": nats_url,
-            "nats_username": nats_username,
-            "nats_password": nats_password,
-            "api_token": api_token,
-            "redis_password": redis_password,
-            "proxy_ip": proxy_ip,
-            "nats_monitor_username": nats_monitor_username,
-            "nats_monitor_password": nats_monitor_password,
-            "apm_nats_username": apm_nats_username,
-            "apm_nats_password": apm_nats_password,
-            "traefik_web_port": env_vars.get("TRAEFIK_WEB_PORT", "443"),
-        }
-
+        webhook_params = RegionService._build_proxy_package_payload(
+            cloud_region_id=cloud_region_id,
+            cloud_region_name=cloud_region.name,
+            server_url=server_url,
+            use_v2=use_v2,
+            leaf_config=leaf_config,
+            installer_username=installer_username,
+            installer_password=installer_password,
+            nats_url=nats_url,
+            nats_username=nats_username,
+            nats_password=nats_password,
+            api_token=api_token,
+            redis_password=redis_password,
+            proxy_ip=proxy_ip,
+            nats_monitor_username=nats_monitor_username,
+            nats_monitor_password=nats_monitor_password,
+            apm_nats_username=apm_nats_username,
+            apm_nats_password=apm_nats_password,
+            traefik_web_port=env_vars.get("TRAEFIK_WEB_PORT", "443"),
+            node_id=node_id,
+        )
         webhook_api_url = f"{webhook_url.rstrip('/')}/infra/proxy"
+        return webhook_api_url, webhook_params, cloud_region_id, region_executor_instance_id, use_v2
 
+    @staticmethod
+    def _validate_proxy_package_receipt(cloud_region_id, response, webhook_response, use_v2):
+        if isinstance(webhook_response, dict) and webhook_response.get("status") == "error":
+            error_msg = webhook_response.get("message")
+            RegionService._log_deploy_script_failure(cloud_region_id, "webhook_response", "WebhookError")
+            if isinstance(error_msg, str) and WEBHOOK_ERROR_MESSAGE_RE.fullmatch(error_msg):
+                raise BaseAppException(f"Webhook error: {error_msg}")
+            raise BaseAppException("Failed to generate deploy script")
+
+        if response.status_code != 200:
+            RegionService._log_deploy_script_failure(
+                cloud_region_id,
+                "webhook_response",
+                "UnexpectedHTTPStatus",
+                extra_template="status=%s body_len=%s",
+                extra_args=(response.status_code, len(response.text or "")),
+            )
+            raise BaseAppException("Failed to generate deploy script")
+
+        if not isinstance(webhook_response, dict):
+            RegionService._log_deploy_script_failure(cloud_region_id, "webhook_response", "InvalidWebhookResponse")
+            raise BaseAppException("Invalid response from webhook API")
+
+        expected_version = PROXY_PACKAGE_VERSION if use_v2 else None
+        if webhook_response.get("proxy_package_version") != expected_version:
+            RegionService._log_deploy_script_failure(cloud_region_id, "webhook_response", "IncompatiblePackageVersion")
+            raise BaseAppException(INCOMPATIBLE_PROXY_PACKAGE_MESSAGE)
+
+        deploy_script = webhook_response.get("install_script")
+        if webhook_response.get("status") != "success" or not isinstance(deploy_script, str) or not deploy_script.strip():
+            RegionService._log_deploy_script_failure(cloud_region_id, "webhook_response", "InvalidWebhookResponse")
+            raise BaseAppException("Invalid response from webhook API")
+        return deploy_script
+
+    @staticmethod
+    def _request_proxy_package(webhook_api_url, webhook_params, cloud_region_id, region_executor_instance_id, use_v2):
+        """请求 webhookd 并按回执顺序校验，返回安装脚本。"""
         try:
             logger.info(
-                "Generating deploy script for cloud region %s with region executor instance_id=%s",
+                "event=proxy_package_started region=%s executor_instance_id=%s",
                 cloud_region_id,
                 region_executor_instance_id,
             )
@@ -256,42 +464,49 @@ class RegionService:
                 timeout=CloudRegionServiceConstants.WEBHOOK_REQUEST_TIMEOUT,
                 verify=get_webhook_tls_verify(),
             )
-
-            if response.status_code != 200:
-                logger.error(
-                    "Webhook API error: status=%s region=%s body_len=%s body=%s",
-                    response.status_code,
-                    cloud_region_id,
-                    len(response.text or ""),
-                    safe_log_value(response.text),
-                )
-                raise BaseAppException("Failed to generate deploy script")
-
-            webhook_response = response.json()
-            if webhook_response.get("status") == "error":
-                error_msg = webhook_response.get("message", "Unknown error")
-                logger.error(f"Webhook returned error for region {cloud_region_id}: {error_msg}")
-                raise BaseAppException(f"Webhook error: {error_msg}")
-
-            deploy_script = webhook_response.get("install_script")
-            if not deploy_script or not deploy_script.strip():
-                logger.error(f"Empty deploy script returned for region {cloud_region_id}")
-                raise BaseAppException("Invalid response from webhook API")
-
-            logger.info(f"Successfully retrieved deploy script for cloud region {cloud_region_id}")
+            webhook_response = RegionService._parse_webhook_json(response)
+            deploy_script = RegionService._validate_proxy_package_receipt(
+                cloud_region_id,
+                response,
+                webhook_response,
+                use_v2,
+            )
+            logger.info("event=proxy_package_generated region=%s", cloud_region_id)
             return deploy_script
-
         except requests.Timeout:
-            logger.error(f"Webhook API timeout for cloud region {cloud_region_id}")
+            RegionService._log_deploy_script_failure(cloud_region_id, "webhook_request", "Timeout")
             raise BaseAppException("Deploy script request timeout")
-        except requests.RequestException as e:
-            logger.error(f"Webhook API request failed for region {cloud_region_id}: {str(e)}")
+        except requests.RequestException as error:
+            RegionService._log_deploy_script_failure(cloud_region_id, "webhook_request", type(error).__name__)
             raise BaseAppException("Failed to connect to webhook service")
         except BaseAppException:
             raise
-        except Exception as e:
-            logger.exception(f"Unexpected error generating deploy script for region {cloud_region_id}")
+        except Exception as error:
+            logger.error(
+                "event=proxy_package_failed region=%s failed_stage=webhook_response error_type=%s",
+                cloud_region_id,
+                type(error).__name__,
+                exc_info=safe_exception_info(error),
+            )
             raise BaseAppException("Failed to generate deploy script")
+
+    @staticmethod
+    def get_deploy_script(data: dict):
+        """获取云区域代理服务部署脚本，调用 webhookd /infra/proxy 接口"""
+        (
+            webhook_api_url,
+            webhook_params,
+            cloud_region_id,
+            region_executor_instance_id,
+            use_v2,
+        ) = RegionService._prepare_proxy_package_request(data)
+        return RegionService._request_proxy_package(
+            webhook_api_url,
+            webhook_params,
+            cloud_region_id,
+            region_executor_instance_id,
+            use_v2,
+        )
 
     @staticmethod
     def _get_env_vars_dict(cloud_region_id: int) -> dict:
@@ -324,9 +539,7 @@ class RegionService:
                     value,
                     resolved_current_address,
                 ):
-                    raise BaseAppException(
-                        f"代理相关环境变量与当前地址不一致: {key}"
-                    )
+                    raise BaseAppException(f"代理相关环境变量与当前地址不一致: {key}")
                 resolved_env_vars[key] = RegionService._replace_address(
                     value,
                     resolved_current_address,
@@ -336,9 +549,7 @@ class RegionService:
                     resolved_env_vars[key],
                     pending_proxy_address,
                 ):
-                    raise BaseAppException(
-                        f"代理相关环境变量无法切换到待生效地址: {key}"
-                    )
+                    raise BaseAppException(f"代理相关环境变量无法切换到待生效地址: {key}")
         resolved_env_vars[EnvVariableConstants.PROXY_ADDRESS_KEY] = pending_proxy_address
         return resolved_env_vars
 
@@ -406,25 +617,17 @@ class RegionService:
 
         services = list(cloud_region.cloudregionservice_set.all())
         expected_services = set(CloudRegionServiceConstants.SERVICES)
-        services_by_name = {
-            service.name: service
-            for service in services
-            if service.name in expected_services
-        }
+        services_by_name = {service.name: service for service in services if service.name in expected_services}
         if not expected_services.issubset(services_by_name):
             raise BaseAppException("新环境尚未通过全部组件健康检查")
 
         # 激活属于高风险切换，不能只信任定时任务留下的历史状态。
-        from apps.node_mgmt.tasks.services.cloud_service_check_health import (
-            SERVICES_FUNC,
-        )
+        from apps.node_mgmt.tasks.services.cloud_service_check_health import SERVICES_FUNC
 
         for service_name in CloudRegionServiceConstants.SERVICES:
             health_check = SERVICES_FUNC.get(service_name)
             if not health_check:
-                raise BaseAppException(
-                    f"缺少 {service_name} 的实时健康检查能力"
-                )
+                raise BaseAppException(f"缺少 {service_name} 的实时健康检查能力")
             live_status, live_message = health_check(cloud_region)
             if live_status != CloudRegionServiceConstants.NORMAL:
                 logger.warning(
@@ -529,9 +732,7 @@ class RegionService:
             endpoint = endpoint.strip()
             if not endpoint:
                 continue
-            parsed = urlsplit(
-                endpoint if "://" in endpoint else f"//{endpoint}"
-            )
+            parsed = urlsplit(endpoint if "://" in endpoint else f"//{endpoint}")
             try:
                 hostname = parsed.hostname
             except ValueError:
@@ -561,10 +762,7 @@ class RegionService:
             )
         ]
         if invalid_keys:
-            raise BaseAppException(
-                "代理相关环境变量与当前地址不一致: "
-                + ", ".join(invalid_keys)
-            )
+            raise BaseAppException("代理相关环境变量与当前地址不一致: " + ", ".join(invalid_keys))
 
     @staticmethod
     def _sync_proxy_address_env_var(cloud_region_id: int, proxy_address: str) -> int:
@@ -683,11 +881,7 @@ class RegionService:
             default_proxy_address=default_proxy_address,
         )
         if updated_count:
-            transaction.on_commit(
-                lambda region_id=cloud_region_id: invalidate_sidecar_env_cache(
-                    [region_id]
-                )
-            )
+            transaction.on_commit(lambda region_id=cloud_region_id: invalidate_sidecar_env_cache([region_id]))
         logger.info(f"Synchronized {updated_count} proxy-related env vars for cloud region {cloud_region_id}")
         return updated_count
 
@@ -722,7 +916,7 @@ class RegionService:
             )
 
             if not default_env_vars.exists():
-                logger.warning(f"No environment variables found in default cloud region")
+                logger.warning("No environment variables found in default cloud region")
                 return RegionService._sync_proxy_address_env_var(cloud_region_id, proxy_address)
 
             # 提取默认云区域的地址（从 NODE_SERVER_URL 中提取）
@@ -736,7 +930,7 @@ class RegionService:
                 if default_address:
                     logger.info(f"Extracted default address: {default_address}, will replace with: {proxy_address}")
                 else:
-                    logger.warning(f"Could not extract default address from NODE_SERVER_URL")
+                    logger.warning("Could not extract default address from NODE_SERVER_URL")
 
             # 批量创建环境变量
             new_env_vars = []
@@ -771,7 +965,7 @@ class RegionService:
             logger.info(f"Initialized {created_count} environment variables for cloud region {cloud_region_id}")
             return created_count
 
-        except Exception as e:
+        except Exception:
             logger.exception(f"Failed to initialize environment variables for cloud region {cloud_region_id}")
             # 不抛出异常，避免影响云区域创建流程
             return 0
@@ -795,7 +989,7 @@ class RegionService:
                 new_proxy_address=new_proxy_address or "",
             )
 
-        except Exception as e:
+        except Exception:
             logger.exception(f"Failed to update environment variables for cloud region {cloud_region_id}")
             # 不抛出异常，避免影响云区域更新流程
             return 0

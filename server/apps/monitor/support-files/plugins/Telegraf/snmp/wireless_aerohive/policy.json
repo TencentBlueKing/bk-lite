@@ -7,7 +7,7 @@
       "alert_name": "无线设备${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 Aerohive / Extreme HiveOS 无线设备的整体 CPU 使用率，当持续高于阈值时触发告警，提示可能存在客户端关联负载过高、控制平面压力或射频管理开销过大，避免影响漫游与管理响应。",
       "metric_name": "device_cpu_usage",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -25,14 +25,18 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "Aerohive无线设备内存使用率过高",
       "alert_name": "无线设备${resource_name} 内存使用率过高，当前 ${value}",
       "description": "监控 Aerohive / Extreme HiveOS 无线设备的整体内存使用率，当超过阈值时触发告警。内存压力过高会导致接入点丢弃客户端关联或重启服务，需及时排查客户端数量或异常负载。",
       "metric_name": "device_memory_usage",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -50,7 +54,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "Aerohive无线设备温度过高",

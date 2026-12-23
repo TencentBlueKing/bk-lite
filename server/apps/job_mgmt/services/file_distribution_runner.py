@@ -12,7 +12,7 @@ from apps.job_mgmt.services.dangerous_checker import DangerousChecker
 from apps.job_mgmt.services.execution_base_service import ExecutionTaskBaseService, call_target_executor
 from apps.job_mgmt.services.execution_timeout_service import ExecutionTimeoutService
 from apps.job_mgmt.services.source_distribution_plan import split_target_files, write_path
-from apps.job_mgmt.services.source_target_file import is_unresolved_source_file, linux_output
+from apps.job_mgmt.services.source_target_file import is_unresolved_source_file
 from apps.job_mgmt.utils.i18n import job_message
 from apps.node_mgmt.models import CloudRegion
 from apps.rpc.ansible import AnsibleExecutor
@@ -26,6 +26,7 @@ ANSIBLE_TASK_POLL_INTERVAL = 1
 class FileDistributionRunner(ExecutionTaskBaseService):
     def __init__(self, execution_id: int):
         super().__init__(execution_id, "distribute_files_task")
+        self._prepared_manual_dirs = set()
 
     def run(self):
         logger.info(f"[{self.task_name}] 开始执行文件分发任务: execution_id={self.execution_id}")
@@ -227,7 +228,9 @@ class FileDistributionRunner(ExecutionTaskBaseService):
                         if file_item.get("source_dir") and directory not in prepared:
                             self.prepare_node_directory(node_id, directory, target_info.get("os"), timeout)
                             prepared.add(directory)
-                        exec_result = self.download_to_local_target(file_key, file_name, directory, timeout, overwrite, node_id)
+                        exec_result = self.download_to_local_target(
+                            file_key, file_name, directory, timeout, overwrite, node_id, target_info.get("os")
+                        )
                     else:
                         target_id = target_info.get("target_id")
                         if not target_id:
@@ -235,10 +238,6 @@ class FileDistributionRunner(ExecutionTaskBaseService):
                         if execution is None:
                             exec_result = self.download_to_manual_target(file_item, target_id, directory, timeout, overwrite)
                         else:
-                            if file_item.get("source_dir") and manual_target.os_type == OSType.LINUX and directory not in prepared:
-                                # SCP 不会创建目的目录；目录不存在时甚至会把文件写成目录名。
-                                linux_output(self, execution, manual_target, f"mkdir -p -- {shlex.quote(directory)}")
-                                prepared.add(directory)
                             exec_result = self.download_to_manual_target(
                                 file_item,
                                 target_id,
@@ -290,6 +289,10 @@ class FileDistributionRunner(ExecutionTaskBaseService):
 
     @staticmethod
     def prepare_node_directory(node_id, path, os_type, timeout):
+        if not os_type and node_id:
+            from apps.node_mgmt.models import Node
+
+            os_type = Node.objects.filter(id=node_id).values_list("operating_system", flat=True).first()
         windows = str(os_type).lower() == OSType.WINDOWS or (len(path) > 2 and path[1] == ":")
         if windows:
             quoted = path.replace("'", "''")
@@ -299,10 +302,13 @@ class FileDistributionRunner(ExecutionTaskBaseService):
         result = Executor(node_id).execute_local(command, timeout=timeout, shell="powershell" if windows else "sh")
         ok, _ = FileDistributionRunner.parse_distribution_exec_result(result)
         if not ok:
-            raise ValueError("无法创建源主机子目录")
+            raise ValueError("无法创建目标目录")
 
     @staticmethod
-    def download_to_local_target(file_key: str, file_name: str, target_path: str, timeout: int, overwrite: bool, node_id: str):
+    def download_to_local_target(
+        file_key: str, file_name: str, target_path: str, timeout: int, overwrite: bool, node_id: str, os_type: str | None = None
+    ):
+        FileDistributionRunner.prepare_node_directory(node_id, target_path, os_type, timeout)
         executor = Executor(node_id)
         return executor.download_to_local(
             bucket_name=NATS_NAMESPACE,
@@ -363,7 +369,35 @@ class FileDistributionRunner(ExecutionTaskBaseService):
         else:
             instance_id = ssh_creds["node_id"]
 
+        prepared_key = (instance_id, normalized_target_path)
+        if prepared_key not in self._prepared_manual_dirs:
+            self.prepare_manual_directory(instance_id, normalized_target_path, target_obj.os_type if target_obj else None, ssh_creds, timeout)
+            self._prepared_manual_dirs.add(prepared_key)
         return self.download_to_remote(instance_id, file_item, normalized_target_path, ssh_creds, timeout, overwrite)
+
+    @staticmethod
+    def prepare_manual_directory(instance_id, path, os_type, ssh_creds, timeout):
+        windows = str(os_type).lower() == OSType.WINDOWS or (len(path) > 2 and path[1] == ":")
+        if windows:
+            quoted = path.replace("'", "''")
+            command = f"powershell.exe -NoProfile -NonInteractive -Command \"[void][IO.Directory]::CreateDirectory('{quoted}')\""
+        else:
+            command = f"mkdir -p -- {shlex.quote(path)}"
+        result = call_target_executor(
+            Executor(instance_id).execute_ssh,
+            command,
+            ssh_creds["host"],
+            ssh_creds["username"],
+            password=ssh_creds.get("password"),
+            private_key=ssh_creds.get("private_key"),
+            passphrase=ssh_creds.get("passphrase"),
+            port=int(ssh_creds.get("port") or 22),
+            timeout=timeout,
+            protect_errors=bool(ssh_creds.get("vault")),
+        )
+        ok, _ = FileDistributionRunner.parse_distribution_exec_result(result)
+        if not ok:
+            raise ValueError("无法创建目标目录")
 
     def _download_to_windows_via_ansible(
         self, target_obj, files: list[dict], target_path: str, timeout: int, overwrite: bool, *, execution=None

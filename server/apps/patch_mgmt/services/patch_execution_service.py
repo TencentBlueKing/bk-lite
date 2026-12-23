@@ -338,6 +338,13 @@ def _stage_windows_file(
         nats_file_key = f"{relay_key_prefix}/{task_id}/{staged_filename}"
         relay_attempted = False
         try:
+            mkdir_result = _execute_command(
+                target,
+                f"New-Item -ItemType Directory -Force -Path '{WINDOWS_PATCH_STAGE_DIR}' | Out-Null",
+                timeout=min(timeout, 60),
+            )
+            if not _is_success(mkdir_result):
+                raise RuntimeError(f"补丁暂存目录创建失败: {_result_reason(mkdir_result)}")
             relay_attempted = True
             try:
                 async_to_sync(upload_file_to_s3)(file_field, nats_file_key)

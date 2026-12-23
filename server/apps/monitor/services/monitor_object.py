@@ -18,7 +18,6 @@ from apps.monitor.models.monitor_object import MonitorInstance, MonitorInstanceO
 from apps.monitor.models.plugin import MonitorPlugin
 from apps.monitor.services.host_container_asset_ip import fill_missing_host_container_asset_ips
 from apps.monitor.services.list_asset_ip import present_list_asset_ips
-from apps.monitor.tasks.grouping_rule import sync_instance_and_group
 from apps.monitor.utils.alert_name_variables import summary_facts_with_model_ip
 from apps.monitor.utils.dimension import parse_instance_id
 from apps.monitor.utils.display_fields_metrics import (
@@ -377,7 +376,7 @@ class MonitorObjectService:
             candidates = [MonitorObjectService._serialize_instance_list_item(obj, instance_map, {}) for obj in all_objs]
             fill_missing_host_container_asset_ips(candidates, monitor_obj.name)
             present_list_asset_ips(candidates, monitor_obj.name)
-            filled_out_key = apply_ordering_to_instances(
+            filled_out_keys = apply_ordering_to_instances(
                 monitor_object_id,
                 obj_metric_map,
                 candidates,
@@ -391,8 +390,8 @@ class MonitorObjectService:
                 start = (page - 1) * page_size
                 end = start + page_size
                 result = candidates[start:end]
-            if filled_out_key:
-                skip_out_keys = {filled_out_key}
+            if filled_out_keys:
+                skip_out_keys = set(filled_out_keys)
             page_ids = [item["instance_id"] for item in result]
             org_objs = MonitorInstanceOrganization.objects.filter(monitor_instance_id__in=page_ids)
             org_objs = MonitorObjectService._filter_visible_organizations(org_objs, visible_organization_ids)
@@ -969,6 +968,8 @@ class MonitorObjectService:
     @staticmethod
     def autodiscover_monitor_instance():
         """同步监控实例数据"""
+        from apps.monitor.tasks.grouping_rule import sync_instance_and_group
+
         sync_instance_and_group.delay()
 
     @staticmethod

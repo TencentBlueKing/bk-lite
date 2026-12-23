@@ -24,6 +24,8 @@ import styles from './layered.module.scss';
 export interface ThinLegend {
   label: string;
   color: string;
+  /** 图例文字用这条线的颜色。不传时保持图例默认字色。 */
+  labelColor?: string;
   /** 悬停与折线 tooltip 用的完整名称。缺省时与 label 相同。 */
   title?: string;
   /** 图例项仍放不下时改用的更短文案。 */
@@ -1211,6 +1213,7 @@ export default function ThinTimeSeries({
                     className={styles.legendItem}
                     title={hover}
                     data-legend-item=""
+                    style={item.labelColor ? { color: item.labelColor } : undefined}
                   >
                     <span
                       className={styles.legendSwatch}

@@ -7,7 +7,7 @@
       "alert_name": "网络服务${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 Endace 网络可视化设备的整机 CPU 使用率（cpuUtil1），当持续高于阈值时触发告警，提示抓包与可视化处理负载过高的风险。",
       "metric_name": "device_cpu_usage",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -25,7 +25,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "Endace网络服务磁盘空闲过低",

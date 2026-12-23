@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from apps.core.exceptions.base_app_exception import BaseAppException
-from apps.monitor.tasks.utils import policy_methods as pm
+from apps.monitor.services import policy_methods as pm
 
 pytestmark = pytest.mark.unit
 

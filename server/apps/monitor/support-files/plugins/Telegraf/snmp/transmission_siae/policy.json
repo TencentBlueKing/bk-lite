@@ -36,7 +36,7 @@
         {
           "level": "critical",
           "value": 2,
-          "method": "=="
+          "method": "="
         }
       ]
     }

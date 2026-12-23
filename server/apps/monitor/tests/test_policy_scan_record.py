@@ -112,7 +112,7 @@ def _run_as_task(policy_id, task_id):
 
 def _mock_scan(mocker):
     return mocker.patch(
-        "apps.monitor.tasks.monitor_policy.MonitorPolicyScan",
+        "apps.monitor.tasks.services.policy_scan.MonitorPolicyScan",
         return_value=SimpleNamespace(run=lambda: {"result": "ok", "covered": 1, "hit": 0, "new_alerts": 0, "stage": "detect"}),
     )
 
@@ -180,7 +180,7 @@ def test_success_writes_result_in_the_same_update_as_the_watermark(mocker):
 
     mocker.patch.object(QuerySet, "update", spy)
     mocker.patch(
-        "apps.monitor.tasks.monitor_policy.MonitorPolicyScan",
+        "apps.monitor.tasks.services.policy_scan.MonitorPolicyScan",
         return_value=SimpleNamespace(
             run=lambda: {
                 "result": "ok",
@@ -220,7 +220,7 @@ def test_backfill_keeps_only_the_last_window(mocker):
         {"result": "ok", "covered": 2, "hit": 3, "new_alerts": 1, "stage": "detect"},
     ]
     mocker.patch(
-        "apps.monitor.tasks.monitor_policy.MonitorPolicyScan",
+        "apps.monitor.tasks.services.policy_scan.MonitorPolicyScan",
         return_value=SimpleNamespace(run=lambda: windows.pop(0)),
     )
 
@@ -321,7 +321,7 @@ def test_locked_rounds_increase_and_clear_after_a_completed_scan(mocker):
     assert policy.last_scan_detail["locked_since"] == first_since
 
     mocker.patch(
-        "apps.monitor.tasks.monitor_policy.MonitorPolicyScan",
+        "apps.monitor.tasks.services.policy_scan.MonitorPolicyScan",
         return_value=SimpleNamespace(run=lambda: {"result": "below_threshold", "covered": 1, "hit": 1, "new_alerts": 0, "stage": "detect"}),
     )
     scan_policy_task(policy.id)

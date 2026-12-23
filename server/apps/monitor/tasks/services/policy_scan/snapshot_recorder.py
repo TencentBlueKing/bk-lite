@@ -7,8 +7,8 @@ from django.db import transaction
 from apps.core.logger import celery_logger as logger
 from apps.monitor.models import MonitorAlertMetricSnapshot, MonitorEventRawData
 from apps.monitor.tasks.utils.policy_calculate import _parse_finite_float
-from apps.monitor.tasks.utils.policy_methods import COMPARE_MODE_ABSOLUTE, period_to_seconds
-from apps.monitor.tasks.utils.policy_multi import first_level_query, is_multi_query
+from apps.monitor.services.policy_methods import COMPARE_MODE_ABSOLUTE, period_to_seconds
+from apps.monitor.services.policy_multi import first_level_query, is_multi_query
 from apps.monitor.utils.dimension import is_metric_instance_fingerprint, metric_instance_storage_key, parse_instance_id
 
 

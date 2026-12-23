@@ -3,9 +3,7 @@ class AlertConstants:
 
     # 补偿机制配置
     MAX_BACKFILL_COUNT = 30  # 累计最多补偿的周期数（落后更多的窗口不再补偿）
-    MAX_BACKFILL_SECONDS = (
-        24 * 3600
-    )  # 最大补偿时间范围（秒），超过此范围的历史数据不再补偿
+    MAX_BACKFILL_SECONDS = 24 * 3600  # 最大补偿时间范围（秒），超过此范围的历史数据不再补偿
     # 单次 scan_policy_task 内最多连续补偿的窗口数；剩余窗口由下一次 Beat 调度继续。
     # 每个窗口都会重建扫描器并拉一轮 VM 数据，prefork worker 的 RSS 不会随窗口释放。
     MAX_BACKFILL_PER_TASK = 3
@@ -25,6 +23,14 @@ class AlertConstants:
         ">=": lambda x, y: x >= y,
         "<=": lambda x, y: x <= y,
     }
+    THRESHOLD_METHOD_ALIASES = {
+        "==": "=",
+    }
+
+    @classmethod
+    def resolve_threshold_method(cls, method_key):
+        canonical = cls.THRESHOLD_METHOD_ALIASES.get(method_key, method_key)
+        return cls.THRESHOLD_METHODS.get(canonical)
 
     # 告警等级权重
     LEVEL_WEIGHT = {

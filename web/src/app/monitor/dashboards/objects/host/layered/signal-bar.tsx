@@ -6,6 +6,7 @@ import { alertKpiHintLines, ProInfoHint } from './alert-event-hint';
 import { CardAlertDot, cardAlertClass, type CardAlertFold } from './card-alert';
 import type { TabAlertLevel } from './tab-level';
 import ProDashLoading from './pro-dash-loading';
+import { proQuietTitleClass } from './focus-card';
 import styles from './layered.module.scss';
 
 export interface KpiCardModel {
@@ -30,13 +31,22 @@ export interface KpiCardModel {
   fold?: CardAlertFold;
   /** 本卡还没有读数，且查询批次未结束。只替换主值，不把整行打回加载。 */
   busy?: boolean;
+  /** quiet：标题与重点关注卡同一套 12px 灰字。 */
+  titleTone?: 'quiet';
+  /** aside：数值和单位在左，detail 在右。 */
+  valueAlign?: 'aside';
 }
 
 const KpiLabel = ({ item }: { item: KpiCardModel }) => {
   const scopeHint = alertKpiHintLines(item.key);
   if (!scopeHint) {
+    const labelClass = item.titleTone === 'quiet'
+      ? proQuietTitleClass
+      : item.info
+        ? `${styles.kpiLabel} inline-flex max-w-full items-center gap-1 !overflow-visible`
+        : styles.kpiLabel;
     return (
-      <div className={item.info ? `${styles.kpiLabel} inline-flex max-w-full items-center gap-1 !overflow-visible` : styles.kpiLabel}>
+      <div className={labelClass}>
         {item.hint ? (
           <Tooltip title={item.hint}>
             <span className="min-w-0 truncate">{item.label}</span>
@@ -54,19 +64,38 @@ const KpiLabel = ({ item }: { item: KpiCardModel }) => {
   );
 };
 
-const ValueCardBody = ({ item }: { item: KpiCardModel }) => (
-  <>
-    <KpiLabel item={item} />
-    <div className={item.subtitle ? styles.kpiValueRow : undefined}>
-      <div className={styles.kpiValue} style={item.busy || !item.tone ? undefined : { color: item.tone }}>
-        {item.busy ? <ProDashLoading size="small" /> : item.value}
-      </div>
-      {item.subtitle ? <div className={styles.kpiAside}>{item.subtitle}</div> : null}
+const ValueCardBody = ({ item }: { item: KpiCardModel }) => {
+  const value = (
+    <div className={`${styles.kpiValue} !mt-0`} style={item.busy || !item.tone ? undefined : { color: item.tone }}>
+      {item.busy ? <ProDashLoading size="small" /> : item.value}
     </div>
-    {item.detail ? <div className={styles.kpiMeta}>{item.detail}</div> : null}
-    {item.extra}
-  </>
-);
+  );
+  return (
+    <>
+      <KpiLabel item={item} />
+      {item.valueAlign === 'aside' ? (
+        <div className="mt-2 flex w-full min-w-0 items-baseline gap-3">
+          <span className="inline-flex shrink-0 items-baseline gap-1">
+            {value}
+            {item.subtitle ? <span className={styles.kpiAside}>{item.subtitle}</span> : null}
+          </span>
+          <span className="min-w-0 truncate text-[13px] font-medium leading-5 text-[var(--color-text-1)]">{item.detail || '—'}</span>
+        </div>
+      ) : (
+        <>
+          <div className={item.subtitle ? styles.kpiValueRow : undefined}>
+            <div className={styles.kpiValue} style={item.busy || !item.tone ? undefined : { color: item.tone }}>
+              {item.busy ? <ProDashLoading size="small" /> : item.value}
+            </div>
+            {item.subtitle ? <div className={styles.kpiAside}>{item.subtitle}</div> : null}
+          </div>
+          {item.detail ? <div className={styles.kpiMeta}>{item.detail}</div> : null}
+        </>
+      )}
+      {item.extra}
+    </>
+  );
+};
 
 /** 概览 KPI：六张数字卡，标题贴顶、主值紧跟。不含环图、饼图或 sparkline。 */
 export function KpiStrip({

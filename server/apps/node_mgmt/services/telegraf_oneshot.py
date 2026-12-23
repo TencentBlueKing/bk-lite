@@ -4,6 +4,7 @@ import shlex
 from dataclasses import dataclass
 
 import toml
+import tomllib
 from django.core import signing
 
 from apps.core.logger import node_logger as logger
@@ -217,7 +218,7 @@ class TelegrafOneShotService:
             raise TelegrafOneShotError("Telegraf one-shot 子配置不属于同一父配置")
         parent = children[0].collector_config
         collector = parent.collector
-        if collector.name != "Telegraf":
+        if collector is None or collector.name != "Telegraf":
             raise TelegrafOneShotError("Telegraf one-shot 仅支持 Telegraf 配置")
 
         nodes = list(parent.nodes.order_by("id"))
@@ -309,8 +310,8 @@ class TelegrafOneShotService:
     @classmethod
     def _convert_child_config(cls, config_id: str, content: str, request_id: str = "") -> dict:
         try:
-            parsed = toml.loads(content)
-        except (TypeError, toml.TomlDecodeError):
+            parsed = tomllib.loads(content)
+        except (TypeError, tomllib.TOMLDecodeError):
             raise TelegrafOneShotError("Telegraf one-shot 子配置不是合法 TOML") from None
         if not isinstance(parsed, dict) or set(parsed) != {"inputs"}:
             raise TelegrafOneShotError("Telegraf one-shot 子配置包含未知顶层结构")

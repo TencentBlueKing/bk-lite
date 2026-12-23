@@ -7,7 +7,7 @@
       "alert_name": "路由器${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 Ericsson IPOS 路由器 5 分钟平均 CPU 使用率，当持续高于阈值时触发告警，提示可能存在控制平面过载、路由计算频繁或异常流量。",
       "metric_name": "device_cpu_usage",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -25,14 +25,18 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "Ericsson路由器内存使用率过高",
       "alert_name": "路由器${resource_name} 内存使用率过高，当前 ${value}",
       "description": "监控 Ericsson IPOS 路由器各内存模块使用率（已用/(已用+空闲)），当超过阈值时触发告警，便于及时发现内存压力。",
       "metric_name": "device_memory_usage",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -50,7 +54,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "Ericsson路由器温度过高",

@@ -36,12 +36,12 @@
         {
           "level": "critical",
           "value": 2,
-          "method": "=="
+          "method": "="
         },
         {
           "level": "warning",
           "value": 1,
-          "method": "=="
+          "method": "="
         }
       ]
     },
@@ -55,12 +55,12 @@
         {
           "level": "critical",
           "value": 2,
-          "method": "=="
+          "method": "="
         },
         {
           "level": "warning",
           "value": 1,
-          "method": "=="
+          "method": "="
         }
       ]
     }
