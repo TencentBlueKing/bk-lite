@@ -70,6 +70,23 @@ describe('permission catalog', () => {
     ]);
   });
 
+  it.each([
+    ['instance', '采集实例', 'file', '文件采集'],
+    ['policy', '日志策略', 'file', '文件采集'],
+    ['instance', '节点', '7', '云区域'],
+  ])('keeps %s / %s selectable with empty children', (module, title, id, name) => {
+    const tree = {
+      [module]: {
+        name: module,
+        display_name: title,
+        children: [{ name: id, display_name: name, children: [] }],
+      },
+    };
+    const expected = [{ module, subModule: id, label: `${title} / ${name}` }];
+    expect(listPermissionLeaves([module], tree)).toEqual(expected);
+    expect(listCatalogLeaves(buildPermissionCatalog([module], tree))).toEqual(expected);
+  });
+
   it('does not treat an empty instance classification as a selectable leaf', () => {
     const catalog = buildPermissionCatalog(['instances'], {
       instances: {
