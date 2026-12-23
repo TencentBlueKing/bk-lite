@@ -2,6 +2,39 @@
 
 
 class GraphTopologyMixin:
+    def _configured_topology_match(self, model_id, edge_type, params_str, default_match, *, validator):
+        topo_path = self.get_topo_config().get(model_id)
+        edge_list = topo_path and topo_path.get(edge_type)
+        if not edge_list:
+            return default_match
+
+        cypher_parts = []
+        node_aliases = {}
+        rep_alias = ""
+        for i, relation in enumerate(edge_list):
+            self_obj = relation["self_obj"]
+            target_obj = relation["target_obj"]
+            assoc = relation["assoc"]
+            if validator is not None:
+                self_obj = validator.validate_field(self_obj)
+                target_obj = validator.validate_field(target_obj)
+                assoc = validator.validate_relation(assoc)
+
+            self_alias = node_aliases.setdefault(self_obj, f"v{i}")
+            if i == 0:
+                if edge_type == "src":
+                    rep_alias = self_alias
+                cypher_parts.append(f"({self_alias}:instance {{model_id: '{self_obj}'}})")
+
+            target_alias = node_aliases.setdefault(target_obj, f"v{i + 1}")
+            if edge_type == "dst":
+                rep_alias = target_alias
+            cypher_parts.append(f"-[:{assoc}]->({target_alias}:instance {{model_id: '{target_obj}'}})")
+
+        match_path = "".join(cypher_parts)
+        where_clause = f"WHERE 1=1 {params_str.replace('n', rep_alias)}"
+        return f"MATCH p={match_path}\n{where_clause}\nRETURN p"
+
     @staticmethod
     def _excluded_topology_ids(start_id, exclude_ids):
         excluded = set()

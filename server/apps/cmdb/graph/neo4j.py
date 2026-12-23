@@ -708,52 +708,7 @@ class Neo4jClient(GraphWriteMixin, GraphTopologyMixin):
             f"MATCH p={f'(m{label_str}) - [*]->(n{label_str})' if dst else f'(n{label_str}) - [*]->(m{label_str})'}"
             f"WHERE NOT (m){'<--()' if dst else '-->()'} {params_str} RETURN p"
         )
-        # 获取拓扑配置
-        topo_path = self.get_topo_config().get(model_id)
-
-        # 没有配置
-        if not topo_path:
-            return default_match
-
-        edge_list = topo_path.get(edge_type)
-        if not edge_list:
-            return default_match
-
-        cypher_parts = []
-        node_aliases = {}
-        rep_alias = ""
-
-        # 为每一个关系生成相应的MATCH部分
-        for i, relation in enumerate(edge_list):
-            self_obj = relation["self_obj"]
-            target_obj = relation["target_obj"]
-            assoc = relation["assoc"]
-
-            # 处理self_obj
-            if self_obj not in node_aliases:
-                node_aliases[self_obj] = f"v{i}"
-            self_alias = node_aliases[self_obj]
-
-            # 添加self_obj节点
-            if i == 0:
-                if edge_type == "src":
-                    rep_alias = self_alias
-                cypher_parts.append(f"({self_alias}:instance {{model_id: '{self_obj}'}})")
-
-            # 处理target_obj
-            if target_obj not in node_aliases:
-                node_aliases[target_obj] = f"v{i + 1}"
-            target_alias = node_aliases[target_obj]
-            if edge_type == "dst":
-                rep_alias = target_alias
-            # 添加关系和target_obj节点
-            cypher_parts.append(f"-[:{assoc}]->({target_alias}:instance {{model_id: '{target_obj}'}})")
-
-        # 拼接最终 MATCH
-        match_path = "".join(cypher_parts)
-        where_clause = f"WHERE 1=1 {params_str.replace('n', rep_alias)}"
-
-        return f"MATCH p={match_path}\n{where_clause}\nRETURN p"
+        return self._configured_topology_match(model_id, edge_type, params_str, default_match, validator=None)
 
     def query_topo_test_config(self, label: str, inst_id: int, model_id: str):
         """查询实例拓扑"""

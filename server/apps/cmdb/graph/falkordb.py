@@ -1452,49 +1452,7 @@ class FalkorDBClient(GraphWriteMixin, GraphTopologyMixin):
             f"MATCH p={f'(m{label_str})-[*]->(n{label_str})' if dst else f'(n{label_str})-[*]->(m{label_str})'} WHERE 1=1 {params_str} RETURN p"
         )
 
-        topo_path = self.get_topo_config().get(model_id)
-
-        if not topo_path:
-            return default_match
-
-        edge_list = topo_path.get(edge_type)
-        if not edge_list:
-            return default_match
-
-        cypher_parts = []
-        node_aliases = {}
-        rep_alias = ""
-
-        for i, relation in enumerate(edge_list):
-            self_obj = relation["self_obj"]
-            target_obj = relation["target_obj"]
-            assoc = relation["assoc"]
-
-            # 验证配置文件中的值，防止配置被篡改导致注入
-            validated_self_obj = CQLValidator.validate_field(self_obj)
-            validated_target_obj = CQLValidator.validate_field(target_obj)
-            validated_assoc = CQLValidator.validate_relation(assoc)
-
-            if self_obj not in node_aliases:
-                node_aliases[self_obj] = f"v{i}"
-            self_alias = node_aliases[self_obj]
-
-            if i == 0:
-                if edge_type == "src":
-                    rep_alias = self_alias
-                cypher_parts.append(f"({self_alias}:instance {{model_id: '{validated_self_obj}'}})")
-
-            if target_obj not in node_aliases:
-                node_aliases[target_obj] = f"v{i + 1}"
-            target_alias = node_aliases[target_obj]
-            if edge_type == "dst":
-                rep_alias = target_alias
-            cypher_parts.append(f"-[:{validated_assoc}]->({target_alias}:instance {{model_id: '{validated_target_obj}'}})")
-
-        match_path = "".join(cypher_parts)
-        where_clause = f"WHERE 1=1 {params_str.replace('n', rep_alias)}"
-
-        return f"MATCH p={match_path}\n{where_clause}\nRETURN p"
+        return self._configured_topology_match(model_id, edge_type, params_str, default_match, validator=CQLValidator)
 
     def query_topo_test_config(self, label: str, inst_id: int, model_id: str):
         """查询实例拓扑（参数化版本）"""
