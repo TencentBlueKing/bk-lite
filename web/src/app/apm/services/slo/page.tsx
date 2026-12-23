@@ -20,6 +20,7 @@ import {
   type TableColumnsType,
 } from 'antd';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import useApmApi from '@/app/apm/api';
 import ApmDataTable, { APM_TABLE_COLUMN_WIDTHS } from '@/app/apm/components/apm-data-table';
 import ApmRouteShell, { ApmSurface } from '@/app/apm/components/apm-route-shell';
@@ -130,20 +131,16 @@ export default function ApmSloPage() {
     void load();
   }, [load]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     setEndpointNames([]);
     if (!drawerOpen || !formServiceId || !formEnvironment) return;
-    let cancelled = false;
     const endedAt = new Date();
     const startedAt = new Date(endedAt.getTime() - ENDPOINT_SUGGESTION_LOOKBACK_MS);
     getServiceRed(formServiceId, formEnvironment, startedAt.toISOString(), endedAt.toISOString())
-      .then((red) => {
-        if (!cancelled) setEndpointNames((red.top_endpoints ?? []).map((item) => item.endpoint).filter(Boolean));
-      })
+      .then(guard((red) => {
+        setEndpointNames((red.top_endpoints ?? []).map((item) => item.endpoint).filter(Boolean));
+      }))
       .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
   }, [drawerOpen, formEnvironment, formServiceId, getServiceRed]);
 
   const editingRow = useMemo(

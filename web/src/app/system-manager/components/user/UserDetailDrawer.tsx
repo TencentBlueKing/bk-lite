@@ -1,6 +1,7 @@
 'use client';
 
 import React, { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Button, Drawer, Empty, Tooltip, message } from 'antd';
 import {
   ApartmentOutlined,
@@ -223,9 +224,8 @@ const UserDetailDrawer: React.FC<UserDetailDrawerProps> = ({ open, userId, onClo
     }
   }, [open, userId]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard, isCurrent }) => {
     if (!open || !currentUserId) return;
-    let cancelled = false;
     setLoading(true);
     setDetail(null);
     setShowEmail(false);
@@ -233,7 +233,7 @@ const UserDetailDrawer: React.FC<UserDetailDrawerProps> = ({ open, userId, onClo
 
     getUserDetailRef.current({ user_id: currentUserId })
       .then((data: UserDetailPayload) => {
-        if (!cancelled) {
+        if (isCurrent()) {
           setDetail(data || null);
           // 默认只展开第一个配置了数据权限规则的组织；无规则（默认全权限）的组织保持收起
           const firstGroupWithRules = (data?.groups || []).find(
@@ -242,18 +242,11 @@ const UserDetailDrawer: React.FC<UserDetailDrawerProps> = ({ open, userId, onClo
           setExpandedGroupIds(firstGroupWithRules ? [firstGroupWithRules.id] : []);
         }
       })
-      .catch(() => {
-        if (!cancelled) {
-          setDetail(null);
-          message.error(tRef.current('common.fetchFailed'));
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+      .catch(guard(() => {
+        setDetail(null);
+        message.error(tRef.current('common.fetchFailed'));
+      }))
+      .finally(guard(() => { setLoading(false); }));
   }, [open, currentUserId]);
 
   const appLabel = (app: string) => {

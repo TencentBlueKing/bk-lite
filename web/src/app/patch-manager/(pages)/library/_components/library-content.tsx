@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useMemo, useRef } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Tag, Button, Input, Select, Space, Modal, Form, message, Tooltip, Upload, Dropdown } from 'antd';
 import PermissionWrapper from '@/components/permission';
 import type { ColumnsType } from 'antd/es/table';
@@ -224,17 +225,13 @@ export default function LibraryContent({ activeTab }: { activeTab: LibraryTabKey
 
   const apiRef = useRef(api);
   apiRef.current = api;
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (isLoading) return undefined;
-    let cancelled = false;
     apiRef.current.getWindowsServerVersions()
-      .then((items) => {
-        if (!cancelled) setWindowsVersions(Array.isArray(items) ? items : []);
-      })
+      .then(guard((items) => {
+        setWindowsVersions(Array.isArray(items) ? items : []);
+      }))
       .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
   }, [isLoading]);
 
   useEffect(() => () => {

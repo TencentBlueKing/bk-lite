@@ -1,7 +1,8 @@
 'use client';
 
 import { recordColumn } from '@/components/custom-table/tableColumn';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Button, Select, Spin, Table, Tag } from 'antd';
 import { ExportOutlined } from '@ant-design/icons';
 import CompactEmptyState from '@/components/compact-empty-state';
@@ -58,8 +59,7 @@ const ServiceOverviewWidget = ({
   const queryWindowRef = useRef(queryWindow);
   queryWindowRef.current = queryWindow;
 
-  useEffect(() => {
-    let cancelled = false;
+  useCurrentEffect(({ guard, isCurrent }) => {
     const id = String(serviceId || '').trim();
     if (!id) {
       setLoading(false);
@@ -74,7 +74,7 @@ const ServiceOverviewWidget = ({
     apisRef.current
       .getService(id)
       .then(async (next) => {
-        if (cancelled) return;
+        if (!isCurrent()) return;
         setService(next);
 
         const defaultEnv = next.environment_views?.[0]?.environment || '';
@@ -94,26 +94,19 @@ const ServiceOverviewWidget = ({
             windowSnapshot.endedAt,
           )
           : null;
-        if (cancelled) return;
+        if (!isCurrent()) return;
         setRed(metrics);
       })
-      .catch((requestError) => {
-        if (!cancelled) {
-          setError(
-            publicWidgetErrorMessage(
-              requestError,
-              tRef.current,
-              'apm.common.publicWidgetNotFound',
-            ),
-          );
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+      .catch(guard((requestError) => {
+        setError(
+          publicWidgetErrorMessage(
+            requestError,
+            tRef.current,
+            'apm.common.publicWidgetNotFound',
+          ),
+        );
+      }))
+      .finally(guard(() => { setLoading(false); }));
   }, [queryWindow.endedAt, queryWindow.startedAt, reloadKey, serviceId]);
 
   const handleEnvironmentChange = (val: string) => {

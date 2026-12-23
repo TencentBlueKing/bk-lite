@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { useParams, useRouter } from 'next/navigation';
 import {
   BarChartOutlined,
@@ -147,10 +148,9 @@ export default function ApplicationSetupPage() {
     [getMeta],
   );
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     const key = app?.browserKeys?.[0];
     if (!key || !collectUrl || !replayUrl) return;
-    let cancelled = false;
     void buildSnippets({
       application: app.application,
       environment,
@@ -167,21 +167,14 @@ export default function ApplicationSetupPage() {
         propagateTraceHeaderCorsUrls: traceOrigins.map((origin) => origin.trim()).filter(Boolean),
       },
     })
-      .then((set) => {
-        if (!cancelled) {
-          setSnippets(set);
-          setSnippetError('');
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setSnippets(null);
-          setSnippetError(rumErrorMessage(err, t));
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+      .then(guard((set) => {
+        setSnippets(set);
+        setSnippetError('');
+      }))
+      .catch(guard((err) => {
+        setSnippets(null);
+        setSnippetError(rumErrorMessage(err, t));
+      }));
   }, [app, environment, release, sessionSamplingRate, replayEnabled, tracingEnabled, traceOrigins, collectUrl, replayUrl, sdkCdnUrl, sdkPackageUrl, buildSnippets, t]);
 
   const saveOrigins = useCallback(async () => {

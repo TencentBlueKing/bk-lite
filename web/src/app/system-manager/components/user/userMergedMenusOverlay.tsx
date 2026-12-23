@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { createPortal } from 'react-dom';
 import { Empty, Spin } from 'antd';
 import { CaretRightOutlined, CloseOutlined } from '@ant-design/icons';
@@ -337,7 +338,7 @@ const UserMergedMenusOverlay: React.FC<UserMergedMenusOverlayProps> = ({
     }
   }, [open]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard, isCurrent }) => {
     if (!open) {
       return;
     }
@@ -347,7 +348,6 @@ const UserMergedMenusOverlay: React.FC<UserMergedMenusOverlayProps> = ({
       const hit = (app.children || []).some((role) => selected.has(String(role.key)));
       return hit ? [String(app.key)] : [];
     });
-    let cancelled = false;
     setLoading(true);
     Promise.all([
       Promise.all(
@@ -372,20 +372,13 @@ const UserMergedMenusOverlay: React.FC<UserMergedMenusOverlayProps> = ({
       ),
     ])
       .then(([rows, menuPairs]) => {
-        if (cancelled) {
+        if (!isCurrent()) {
           return;
         }
         setGrouped(groupStoredRoleMenus(rows, roleTreeData as Parameters<typeof groupStoredRoleMenus>[1]));
         setMenusByApp(Object.fromEntries(menuPairs));
       })
-      .finally(() => {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+      .finally(guard(() => { setLoading(false); }));
   }, [open, roleIdsKey, roleTreeData]);
 
   const localizedMenusByApp = useMemo(

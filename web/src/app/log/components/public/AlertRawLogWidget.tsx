@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Button, Descriptions, message as antdMessage, Segmented, Select, Spin, Table, Tag } from 'antd';
 import { CopyOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
@@ -246,8 +247,7 @@ const AlertRawLogWidget = ({ logAlertId }: AlertRawLogWidgetProps) => {
   const [selectedSnapshotIndex, setSelectedSnapshotIndex] = useState<number>(0);
   const [viewMode, setViewMode] = useState<'table' | 'json'>('table');
 
-  useEffect(() => {
-    let cancelled = false;
+  useCurrentEffect(({ guard, isCurrent }) => {
     const alertId = String(logAlertId || '').trim();
     if (!alertId) {
       setLoading(false);
@@ -261,7 +261,7 @@ const AlertRawLogWidget = ({ logAlertId }: AlertRawLogWidgetProps) => {
     getAlertSnapshotsRef
       .current(alertId)
       .then((data: AlertSnapshotsPayload) => {
-        if (!cancelled) {
+        if (isCurrent()) {
           const loadedSnapshots = data?.snapshots || [];
           setPayload(data || { snapshots: [] });
           // Default to latest snapshot (the last element)
@@ -270,23 +270,16 @@ const AlertRawLogWidget = ({ logAlertId }: AlertRawLogWidgetProps) => {
           );
         }
       })
-      .catch((requestError) => {
-        if (!cancelled) {
-          setError(
-            publicWidgetErrorMessage(
-              requestError,
-              tRef.current,
-              'log.event.publicWidgetNotFound',
-            ),
-          );
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+      .catch(guard((requestError) => {
+        setError(
+          publicWidgetErrorMessage(
+            requestError,
+            tRef.current,
+            'log.event.publicWidgetNotFound',
+          ),
+        );
+      }))
+      .finally(guard(() => { setLoading(false); }));
   }, [logAlertId, reloadKey]);
 
   const snapshots = payload?.snapshots || [];

@@ -1,7 +1,8 @@
 'use client';
 
 import { tableColumn } from '@/components/custom-table/tableColumn';
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Tag } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
@@ -38,9 +39,8 @@ const SourceDevice = () => {
     pageSize: 20
   });
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (isLoading) return;
-    let cancelled = false;
     const load = async () => {
       setTableLoading(true);
       try {
@@ -50,17 +50,14 @@ const SourceDevice = () => {
           ...(applied.keyword ? { keyword: applied.keyword } : {}),
           ...(applied.status ? { status: applied.status } : {})
         });
-        if (cancelled) return;
+        if (!isCurrent()) return;
         setTableData(data?.items || []);
         setPagination((prev) => ({ ...prev, total: data?.count || 0 }));
       } finally {
-        if (!cancelled) setTableLoading(false);
+        if (isCurrent()) setTableLoading(false);
       }
     };
     void load();
-    return () => {
-      cancelled = true;
-    };
   }, [applied, isLoading, pagination.current, pagination.pageSize]);
 
   const resetPage = () => {

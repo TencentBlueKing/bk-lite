@@ -1,7 +1,8 @@
 'use client';
 
 import { recordColumn } from '@/components/custom-table/tableColumn';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Alert, Button, Drawer, Modal, Tag, Tooltip, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from '@/utils/i18n';
@@ -96,33 +97,29 @@ const ArchivedGroupDrawer: React.FC<ArchivedGroupDrawerProps> = ({
     setPageSize(listed.page_size);
   }, []);
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!open) {
       return;
     }
-    let cancelled = false;
     const load = async () => {
       setLoading(true);
       try {
         const listed = await listArchivedGroups({ page: 1, pageSize });
-        if (!cancelled) {
+        if (isCurrent()) {
           applyPage(listed);
         }
       } catch {
-        if (!cancelled) {
+        if (isCurrent()) {
           message.error(t('common.fetchFailed'));
           applyPage({ items: [], count: 0, page: 1, page_size: pageSize });
         }
       } finally {
-        if (!cancelled) {
+        if (isCurrent()) {
           setLoading(false);
         }
       }
     };
     load();
-    return () => {
-      cancelled = true;
-    };
     // listArchivedGroups 每次 render 新引用，仅随 open 触发加载
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, t]);

@@ -3,6 +3,7 @@
 import { ClearOutlined, CloseOutlined, CopyOutlined, LinkOutlined, PlusOutlined } from '@ant-design/icons';
 import { Alert, App, Button, Form, Input, InputNumber, Radio, Select, Tooltip } from 'antd';
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 
 import useApiClient from '@/utils/request';
 import { getJobTemplate, listJobTemplates } from '@/app/module-link/jobTemplates';
@@ -362,28 +363,21 @@ export function JobExecuteForm({
     onChange({ ...value, script_type: lang, script_content: templates[lang] });
   }, [contentMode, lang, onChange, readOnly, templates, value]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (contentMode === 'temporary') return undefined;
-    let cancelled = false;
     listJobTemplates(getRef.current, contentMode, { page: 1, page_size: 100 })
-      .then((response) => {
-        if (cancelled) return;
+      .then(guard((response) => {
         const next = (response.items || []).map((item) => ({ id: item.id, name: item.name }));
         setTemplateOptions((current) => (
           current.length === next.length && current.every((item, index) => item.id === next[index]?.id && item.name === next[index]?.name)
             ? current
             : next
         ));
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setTemplateOptions([]);
-          messageRef.current.error(tRef.current('workflowOrchestration.editor.templateLoadFailed', '作业模板加载失败'));
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+      }))
+      .catch(guard(() => {
+        setTemplateOptions([]);
+        messageRef.current.error(tRef.current('workflowOrchestration.editor.templateLoadFailed', '作业模板加载失败'));
+      }));
   }, [contentMode]);
 
   const selectedTemplateId = contentMode === 'script'
@@ -392,15 +386,13 @@ export function JobExecuteForm({
       ? value.playbook_id
       : undefined;
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!selectedTemplateId || contentMode === 'temporary') {
       setTemplateParams([]);
       return undefined;
     }
-    let cancelled = false;
     getJobTemplate(getRef.current, contentMode, selectedTemplateId)
-      .then((detail) => {
-        if (cancelled) return;
+      .then(guard((detail) => {
         setTemplateOptions((current) => current.some((item) => item.id === detail.id) ? current : [{ id: detail.id, name: detail.name }, ...current]);
         setTemplateParams((detail.params || []).flatMap((item) => {
           if (!item?.name) return [];
@@ -414,16 +406,11 @@ export function JobExecuteForm({
             is_required: required,
           }];
         }));
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setTemplateParams([]);
-          messageRef.current.error(tRef.current('workflowOrchestration.editor.templateLoadFailed', '作业模板加载失败'));
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+      }))
+      .catch(guard(() => {
+        setTemplateParams([]);
+        messageRef.current.error(tRef.current('workflowOrchestration.editor.templateLoadFailed', '作业模板加载失败'));
+      }));
   }, [contentMode, selectedTemplateId]);
 
   useEffect(() => {

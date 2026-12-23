@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import AlarmStatusText from '@/app/alarm/components/alarm-status-text';
 import EventLevelTag from '@/app/alarm/components/event-level-tag';
 import Icon from '@/components/icon';
@@ -207,22 +208,19 @@ const IncidentDetail: React.FC = () => {
   const impactRequestKey = `${rowDetailId}|${tableData.length}|${impactSeedKey}|${topologyRefresh}`;
   const impactReady = viewType === 'topology' && impactResultKey === impactRequestKey;
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (viewType !== 'topology' || !rowDetailId || tableData.length === 0) {
       setImpactLoading(false);
       return undefined;
     }
-    let cancelled = false;
     const requestKey = impactRequestKey;
     setImpactLoading(true);
     getImpactTopology(rowDetailId, impactSeedKey ? impactSeedKey.split('\n') : [])
-      .then((data: ImpactTopologyPayload) => {
-        if (cancelled) return;
+      .then(guard((data: ImpactTopologyPayload) => {
         setImpactPayload(data);
         setImpactResultKey(requestKey);
-      })
-      .catch(() => {
-        if (cancelled) return;
+      }))
+      .catch(guard(() => {
         setImpactPayload({
           relation_status: 'unavailable',
           message: t('incidents.impactUnavailable', '配置关系暂时查不到'),
@@ -231,13 +229,8 @@ const IncidentDetail: React.FC = () => {
           links: [],
         });
         setImpactResultKey(requestKey);
-      })
-      .finally(() => {
-        if (!cancelled) setImpactLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+      }))
+      .finally(guard(() => { setImpactLoading(false); }));
   }, [viewType, impactRequestKey]);
 
   const userOptions = useMemo(() => userList.map((u: UserItem) => ({

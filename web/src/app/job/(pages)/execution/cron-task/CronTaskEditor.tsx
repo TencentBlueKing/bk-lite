@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState, useCallback, useRef } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import {
   Button,
   Form,
@@ -186,20 +187,19 @@ export default function CronTaskEditor(props: EditorProps) {
     form.setFieldValue('team', nextTeam);
   }, [form, selectedGroup]);
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     const templateId = templateType === 'script' ? selectedScriptId : selectedPlaybookId;
     if (jobType !== 'script' || !templateId) {
       setTemplateParams([]);
       setEditedTemplateParams({});
       return;
     }
-    let cancelled = false;
     const loadDetail = templateType === 'script'
       ? getScriptDetailRef.current(templateId)
       : getPlaybookDetailRef.current(templateId);
     loadDetail
       .then((detail) => {
-        if (cancelled) return;
+        if (!isCurrent()) return;
         const nextParams = (detail?.params || []) as ScriptParam[];
         setTemplateParams(nextParams);
         setEditedTemplateParams({});
@@ -212,11 +212,8 @@ export default function CronTaskEditor(props: EditorProps) {
         form.setFieldsValue({ ...defaults, ...savedValues });
       })
       .catch(() => {
-        if (!cancelled) setTemplateParams([]);
+        if (isCurrent()) setTemplateParams([]);
       });
-    return () => {
-      cancelled = true;
-    };
   }, [form, jobType, selectedPlaybookId, selectedScriptId, templateType]);
 
   const handleSubmit = async (enableAfterSave: boolean = false) => {

@@ -2,7 +2,8 @@
 
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import { RefreshAction } from '@/components/refresh-icon-button';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Badge, Button, Spin, Table, Tag, Tooltip } from 'antd';
 import { DesktopOutlined } from '@ant-design/icons';
 import CompactEmptyState from '@/components/compact-empty-state';
@@ -79,8 +80,7 @@ const NodeStatusWidget = ({ nodeId }: NodeStatusWidgetProps) => {
   const [loading, setLoading] = useState(true);
   const [reloadKey, setReloadKey] = useState(0);
 
-  useEffect(() => {
-    let cancelled = false;
+  useCurrentEffect(({ guard }) => {
     const id = String(nodeId || '').trim();
     if (!id) {
       setLoading(false);
@@ -98,8 +98,7 @@ const NodeStatusWidget = ({ nodeId }: NodeStatusWidgetProps) => {
           id: [{ lookup_expr: 'exact', value: id }],
         },
       })
-      .then((data: { items?: NodeStatusPayload[] }) => {
-        if (cancelled) return;
+      .then(guard((data: { items?: NodeStatusPayload[] }) => {
         const item = data?.items?.[0] || null;
         if (!item) {
           setError(tRef.current('node-manager.cloudregion.node.publicWidgetNotFound'));
@@ -107,24 +106,17 @@ const NodeStatusWidget = ({ nodeId }: NodeStatusWidgetProps) => {
           return;
         }
         setNode(item);
-      })
-      .catch((requestError) => {
-        if (!cancelled) {
-          setError(
-            publicWidgetErrorMessage(
-              requestError,
-              tRef.current,
-              'node-manager.cloudregion.node.publicWidgetNotFound',
-            ),
-          );
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+      }))
+      .catch(guard((requestError) => {
+        setError(
+          publicWidgetErrorMessage(
+            requestError,
+            tRef.current,
+            'node-manager.cloudregion.node.publicWidgetNotFound',
+          ),
+        );
+      }))
+      .finally(guard(() => { setLoading(false); }));
   }, [nodeId, reloadKey]);
 
   const { controller: controllerInfo, collectors: collectorVersions } = useMemo(

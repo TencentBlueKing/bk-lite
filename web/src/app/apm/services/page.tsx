@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useMemo, useState, type Key } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
   AppstoreOutlined,
@@ -179,9 +180,8 @@ export default function ApmServicesPage() {
     timeWindow,
   ]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard, isCurrent }) => {
     if (authLoading) return;
-    let active = true;
     setState('loading');
     Promise.all([
       getApplications(unassignedOnly ? { params: { unassigned: true } } : {}),
@@ -194,7 +194,7 @@ export default function ApmServicesPage() {
       getEvents({ limit: 100 }).catch(() => [] as ApmEvent[]),
     ])
       .then(([applicationItems, items, health, sloItems, events]) => {
-        if (!active) return;
+        if (!isCurrent()) return;
         const visibleApplications = applicationItems.filter((application) => !application.is_builtin);
         const activeServices = items.filter((service) => !service.archived_at);
         setApplications(visibleApplications);
@@ -205,12 +205,7 @@ export default function ApmServicesPage() {
         setCatalogDegraded(health.catalog_reconcile.status === 'degraded');
         setState(visibleApplications.length || activeServices.length ? 'ready' : 'empty');
       })
-      .catch((error) => {
-        if (active) setState(catalogErrorKind(error));
-      });
-    return () => {
-      active = false;
-    };
+      .catch(guard((error) => { setState(catalogErrorKind(error)); }));
   }, [authLoading, getApplications, getEvents, getHealth, getServices, getSlos, refreshKey, unassignedOnly]);
 
   const submitOrganizations = async (organizationIds: number[]) => {
@@ -283,7 +278,7 @@ export default function ApmServicesPage() {
 
   const rows = useMemo(() => expandServiceRows(services), [services]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (state !== 'ready') {
       setRedMetrics({});
       setMetricFailureKeys([]);
@@ -295,7 +290,6 @@ export default function ApmServicesPage() {
       setMetricFailureKeys([]);
       return;
     }
-    let active = true;
     const [amount, unit] = timeWindowUnits[timeWindow];
     const endedAt = dayjs();
     const startedAt = endedAt.subtract(amount, unit);
@@ -313,8 +307,7 @@ export default function ApmServicesPage() {
       include_breakdown: false,
       targets: chunk.map((row) => ({ service_id: row.serviceId, environment: row.environment })),
     })))
-      .then((results) => {
-        if (!active) return;
+      .then(guard((results) => {
         const metrics: Record<string, ApmServiceRedBatchItem> = {};
         const failureKeys: string[] = [];
         results.forEach((result, index) => {
@@ -330,13 +323,8 @@ export default function ApmServicesPage() {
         });
         setRedMetrics(metrics);
         setMetricFailureKeys(failureKeys);
-      })
-      .finally(() => {
-        if (active) setMetricsLoading(false);
-      });
-    return () => {
-      active = false;
-    };
+      }))
+      .finally(guard(() => { setMetricsLoading(false); }));
   }, [getServiceRedBatch, metricRefreshKey, rows, state, timeWindow]);
 
   const alertCounts = useMemo(() => countActiveAlerts(firingEvents), [firingEvents]);

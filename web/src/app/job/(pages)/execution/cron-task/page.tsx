@@ -2,6 +2,7 @@
 
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import {
   Button,
   Drawer,
@@ -100,26 +101,14 @@ const CronTaskPage = () => {
     }
   }, [pagination.current, pagination.pageSize]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     const recordsId = searchParams.get('records');
     if (isApiReady || !recordsId || !/^\d+$/.test(recordsId)) {
       return;
     }
-    let cancelled = false;
     void getScheduledTaskDetail(Number(recordsId))
-      .then((task) => {
-        if (!cancelled) {
-          void loadRecords(task, 1);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setRecordsFailed(true);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+      .then(guard((task) => { void loadRecords(task, 1); }))
+      .catch(guard(() => { setRecordsFailed(true); }));
   }, [isApiReady, searchParams]);
 
   const handleSearch = useCallback((value: string) => {

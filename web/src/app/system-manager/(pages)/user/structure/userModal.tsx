@@ -1,6 +1,7 @@
 'use client';
 
 import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Input, Button, Form, Spin, Select, Space, DatePicker, Drawer, Tabs } from 'antd';
 import { CheckOutlined, CloseOutlined, EditOutlined, ExclamationCircleOutlined } from '@ant-design/icons';
 import type { DataNode as TreeDataNode } from 'antd/lib/tree';
@@ -117,32 +118,22 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
     setFocusOrgId(undefined);
   }, [visible]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!visible) {
       return;
     }
-    let cancelled = false;
     get('/system_mgmt/user_field/search/')
-      .then((rows: CustomFieldDefinition[]) => {
-        if (!cancelled) setCustomFields(Array.isArray(rows) ? rows : []);
-      })
-      .catch(() => {
-        if (!cancelled) setCustomFields([]);
-      });
+      .then(guard((rows: CustomFieldDefinition[]) => {
+        setCustomFields(Array.isArray(rows) ? rows : []);
+      }))
+      .catch(guard(() => { setCustomFields([]); }));
     setManagerLoading(true);
     get('/system_mgmt/user/user_id_all/')
-      .then((rows: Array<{ id: string | number; username: string; display_name?: string }>) => {
-        if (!cancelled) setManagerUsers(Array.isArray(rows) ? rows : []);
-      })
-      .catch(() => {
-        if (!cancelled) setManagerUsers([]);
-      })
-      .finally(() => {
-        if (!cancelled) setManagerLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+      .then(guard((rows: Array<{ id: string | number; username: string; display_name?: string }>) => {
+        setManagerUsers(Array.isArray(rows) ? rows : []);
+      }))
+      .catch(guard(() => { setManagerUsers([]); }))
+      .finally(guard(() => { setManagerLoading(false); }));
   }, [get, visible]);
 
   useEffect(() => {

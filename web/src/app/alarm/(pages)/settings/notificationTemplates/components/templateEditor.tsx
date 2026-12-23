@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import axios from 'axios';
 import dynamic from 'next/dynamic';
 import { useScreenAwareRouter } from '@/console-layout';
@@ -131,14 +132,13 @@ export default function TemplateEditor({ templateId }: TemplateEditorProps) {
   const [alertDetailHint, setAlertDetailHint] = useState('');
   const previewSequence = useRef(0);
 
-  useEffect(() => {
-    let active = true;
+  useCurrentEffect(({ isCurrent }) => {
     const loadSupportingData = async () => {
       const [catalogResult, channelsResult] = await Promise.allSettled([
         api.getNotificationTemplateCatalog(),
         api.getChannelList({}),
       ]);
-      if (!active) return;
+      if (!isCurrent()) return;
       if (catalogResult.status === 'fulfilled') {
         setVariables(catalogResult.value.variables || []);
         setEventBlock(catalogResult.value.event_block || null);
@@ -154,7 +154,7 @@ export default function TemplateEditor({ templateId }: TemplateEditorProps) {
       setDetailLoadFailed(false);
       try {
         const item: NotificationTemplateItem = await api.getNotificationTemplate(templateId);
-        if (!active) return;
+        if (!isCurrent()) return;
         form.setFieldsValue({ name: item.name, description: item.description });
         setRevision(item.revision);
         setTeam(item.team);
@@ -173,19 +173,16 @@ export default function TemplateEditor({ templateId }: TemplateEditorProps) {
         setActiveChannel(loadedContents[0]?.channel_type || 'email');
         setDetailReady(true);
       } catch {
-        if (!active) return;
+        if (!isCurrent()) return;
         setDetailLoadFailed(true);
         messageApi.error(t('common.loadFailed'));
       } finally {
-        if (active) setLoading(false);
+        if (isCurrent()) setLoading(false);
       }
     };
     setAlertDetailHint(buildAlarmDetailTemplateHint(window.location.origin));
     void loadSupportingData();
     void loadDetail();
-    return () => {
-      active = false;
-    };
   }, [templateId, reloadToken]);
 
   const activeContent = useMemo(

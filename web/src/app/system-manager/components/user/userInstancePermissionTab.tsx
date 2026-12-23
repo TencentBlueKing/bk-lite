@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Button, Modal, message } from 'antd';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import type { DataNode as TreeDataNode } from 'antd/lib/tree';
@@ -152,13 +153,12 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
 
   const orgIdsKey = orgs.map((org) => org.id).join('\0');
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!orgIdsKey || !canViewRules) {
       setRulesByOrg({});
       setRulesLoading(false);
       return;
     }
-    let cancelled = false;
     setRulesLoading(true);
     const ids = orgIdsKey.split('\0');
     Promise.all(ids.map(async (orgId) => {
@@ -170,18 +170,9 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
       } catch {
         return [orgId, [] as OrgDataRule[]] as const;
       }
-    })).then((entries) => {
-      if (!cancelled) {
-        setRulesByOrg(Object.fromEntries(entries));
-      }
-    }).finally(() => {
-      if (!cancelled) {
-        setRulesLoading(false);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
+    })).then(guard((entries) => {
+      setRulesByOrg(Object.fromEntries(entries));
+    })).finally(guard(() => { setRulesLoading(false); }));
   }, [orgIdsKey, canViewRules]);
 
   useEffect(() => {
@@ -197,11 +188,10 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
     .sort()
     .join('\0');
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!listedAppsKey) {
       return;
     }
-    let cancelled = false;
     const apps = listedAppsKey.split('\0');
     Promise.all(apps.map(async (app) => {
       try {
@@ -210,14 +200,9 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
       } catch {
         return [app, {}] as const;
       }
-    })).then((entries) => {
-      if (!cancelled) {
-        setModuleLabelsByApp((prev) => ({ ...prev, ...Object.fromEntries(entries) }));
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
+    })).then(guard((entries) => {
+      setModuleLabelsByApp((prev) => ({ ...prev, ...Object.fromEntries(entries) }));
+    }));
   }, [listedAppsKey]);
   const activeOrgName = orgs.find((org) => org.id === activeOrgId)?.name || activeOrgId;
 

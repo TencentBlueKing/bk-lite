@@ -1,6 +1,7 @@
 'use client';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import {
   Button,
   Input,
@@ -391,7 +392,7 @@ const Asset = () => {
     unassignedOnly
   ]);
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     const extractorId = searchParams.get('extractor');
     if (!extractorId || isLoading) return;
     const matched = tableData.find((row) => String(row.id) === extractorId);
@@ -407,11 +408,10 @@ const Asset = () => {
       return;
     }
     extractorQueryHandled.current = extractorId;
-    let cancelled = false;
     (async () => {
       try {
         const list = await getLogExtractors({ collect_instance: extractorId });
-        if (cancelled) return;
+        if (!isCurrent()) return;
         const canOperate = list.can_operate === true;
         const shouldCreate = searchParams.get('create') === '1';
         if (shouldCreate && !canOperate) {
@@ -440,14 +440,11 @@ const Asset = () => {
             (shouldCreate ? searchParams.get('source_field') : null)
         );
       } catch {
-        if (!cancelled) {
+        if (isCurrent()) {
           message.error(t('log.extractor.instanceUnavailable'));
         }
       }
     })();
-    return () => {
-      cancelled = true;
-    };
   }, [isLoading, searchParams, tableData]);
 
   const viewLog = (row: TableDataItem) => {

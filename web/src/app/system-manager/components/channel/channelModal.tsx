@@ -1,5 +1,6 @@
 'use client';
 import React, { useState, useEffect, useRef } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { useSearchParams } from 'next/navigation';
 import { Button, Divider, Form, message, Select, Spin } from 'antd';
 import { ExportOutlined, ReloadOutlined } from '@ant-design/icons';
@@ -327,26 +328,16 @@ const ChannelModal: React.FC<ChannelModalProps> = ({
     }
   }, [type, channelId, visible]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!visible || !isPackChannel) {
       setPackManifest(null);
       return;
     }
-    let cancelled = false;
     getNotificationChannelPacks()
-      .then((packs) => {
-        if (!cancelled) {
-          setPackManifest(packs.find((pack) => pack.key === channelType) || null);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setPackManifest(null);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+      .then(guard((packs) => {
+        setPackManifest(packs.find((pack) => pack.key === channelType) || null);
+      }))
+      .catch(guard(() => { setPackManifest(null); }));
   }, [visible, isPackChannel, channelType]);
 
   const savedCloudParameters = Array.isArray(channelData.config?.parameters) ? channelData.config.parameters : [];
@@ -372,26 +363,16 @@ const ChannelModal: React.FC<ChannelModalProps> = ({
     });
   }, [visible, isPackChannel, packManifest, type, channelType]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!visible || !isWebhookChannel || !GROUP_BOT_PROVIDER[subType]) {
       setAssociationOptions([]);
       return;
     }
-    let cancelled = false;
     getGroupAccountAssociationOptions(subType)
-      .then((rows) => {
-        if (!cancelled) {
-          setAssociationOptions(Array.isArray(rows) ? rows : []);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setAssociationOptions([]);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+      .then(guard((rows) => {
+        setAssociationOptions(Array.isArray(rows) ? rows : []);
+      }))
+      .catch(guard(() => { setAssociationOptions([]); }));
   }, [visible, isWebhookChannel, subType]);
 
   const refreshAssociationOptions = async () => {

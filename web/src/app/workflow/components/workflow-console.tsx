@@ -6,6 +6,7 @@ import '@xyflow/react/dist/style.css';
 import { Alert, App, Button, Descriptions, Drawer, Empty, Form, Input, Popconfirm, Select, Space, Spin, Tag, Timeline, Typography, Upload } from 'antd';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import OperateModal from '@/components/operate-modal';
@@ -1363,15 +1364,14 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
   }, [debugExecution, refreshDebugCanvas]);
 
   // 调试附着且打开原子配置时，静默拉取节点输出写入 node_test_data（与单步测试同路径）；不改左侧输入，不加 loading。
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     const reference = selectedId;
     const executionId = debugExecution?.id;
     const isTaskNode = Boolean(reference && definition && flattenTasks(definition.tasks || []).some((task) => task.taskReferenceName === reference));
     if (!inspectorOpen || !executionId || !reference || !isTaskNode) return;
-    let cancelled = false;
     void get<ExecutionNodeDetail>(`${API}/executions/${executionId}/nodes/${encodeURIComponent(reference)}/`)
       .then((detail) => {
-        if (cancelled) return;
+        if (!isCurrent()) return;
         const output = detail.outputs || {};
         const state = debugNodeStates[reference];
         const finished = state === 'success' || state === 'failed';
@@ -1384,9 +1384,6 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
         }));
       })
       .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
     // debugNodeStates：画布轮询到节点完成后刷新右侧输出
   }, [debugExecution?.id, debugNodeStates, definition, get, inspectorOpen, selectedId]);
 

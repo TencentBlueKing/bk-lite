@@ -1,7 +1,8 @@
 'use client';
 
 import { recordColumn } from '@/components/custom-table/tableColumn';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Alert, Button, Card, Select, Space, Spin, Table, Tag, Tooltip, message } from 'antd';
 import CompactEmptyState from '@/components/compact-empty-state';
 import type { ColumnsType } from 'antd/es/table';
@@ -52,8 +53,7 @@ const RelatedAlertsPanel = ({ alert, onRefresh }: Props) => {
   const [selectedCurrentIncidentId, setSelectedCurrentIncidentId] = useState<number | null>(null);
   const [showCurrentIncidentSelector, setShowCurrentIncidentSelector] = useState(false);
 
-  useEffect(() => {
-    let disposed = false;
+  useCurrentEffect(({ isCurrent }) => {
     const run = async () => {
       if (!alert?.id) {
         setData(null);
@@ -66,23 +66,20 @@ const RelatedAlertsPanel = ({ alert, onRefresh }: Props) => {
           time_window: 60,
           limit: 20,
         });
-        if (disposed) {
+        if (!isCurrent()) {
           return;
         }
         setData(response);
         setSelectedIds(getDefaultSelectedRelatedAlertIds(response.items || []));
         setSelectedCurrentIncidentId(response.current_incidents?.[0]?.id || null);
       } finally {
-        if (!disposed) {
+        if (isCurrent()) {
           setLoading(false);
         }
       }
     };
 
     run();
-    return () => {
-      disposed = true;
-    };
   }, [alert?.id]);
 
   const selectedRows = useMemo(() => {

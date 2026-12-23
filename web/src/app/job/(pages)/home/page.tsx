@@ -2,6 +2,7 @@
 
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { DatePicker, Segmented, Skeleton, Tag } from 'antd';
 import CompactEmptyState from '@/components/compact-empty-state';
 import dayjs, { Dayjs } from 'dayjs';
@@ -618,10 +619,9 @@ const JobHomePage = () => {
   }, [isLoading, fetchOverviewData, fetchRecentJobs]);
 
   // 选定完整的自定义区间后按需拉取（7/30 仍走预取，切换即时生效）
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!customRange || !customRange[0] || !customRange[1]) return;
 
-    let cancelled = false;
     const startDate = customRange[0].format('YYYY-MM-DD');
     const endDate = customRange[1].format('YYYY-MM-DD');
 
@@ -633,22 +633,19 @@ const JobHomePage = () => {
           getDashboardSuccessRateCompare({ startDate, endDate }),
           getDashboardExecutionStatusDistribution({ startDate, endDate }),
         ]);
-        if (!cancelled) {
+        if (isCurrent()) {
           setCustomData({ trend: trend || [], successRateCompare: compare || null, statusDist: statusRes || [] });
         }
       } catch {
-        if (!cancelled) {
+        if (isCurrent()) {
           setCustomData({ trend: [], successRateCompare: null, statusDist: [] });
         }
       } finally {
-        if (!cancelled) setCustomLoading(false);
+        if (isCurrent()) setCustomLoading(false);
       }
     };
 
     fetchCustomData();
-    return () => {
-      cancelled = true;
-    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [customRange]);
 

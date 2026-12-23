@@ -1,7 +1,8 @@
 'use client';
 
 import { tableColumn } from '@/components/custom-table/tableColumn';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import Link from 'next/link';
 import { Button, Select, Segmented, Spin, Table, Tag } from 'antd';
 import { ExportOutlined } from '@ant-design/icons';
@@ -58,8 +59,7 @@ const CallChainWidget = ({
   const queryWindowRef = useRef(queryWindow);
   queryWindowRef.current = queryWindow;
 
-  useEffect(() => {
-    let cancelled = false;
+  useCurrentEffect(({ guard, isCurrent }) => {
     const id = String(serviceId || '').trim();
     if (!id) {
       setLoading(false);
@@ -74,7 +74,7 @@ const CallChainWidget = ({
     apisRef.current
       .getService(id)
       .then(async (nextService) => {
-        if (cancelled) return;
+        if (!isCurrent()) return;
         setService(nextService);
 
         const defaultEnv = nextService.environment_views?.[0]?.environment || '';
@@ -95,26 +95,19 @@ const CallChainWidget = ({
           limit: 20,
           ...(statusFilterRef.current === 'error' ? { status: 'error' } : {}),
         });
-        if (cancelled) return;
+        if (!isCurrent()) return;
         setItems(traces?.items || []);
       })
-      .catch((requestError) => {
-        if (!cancelled) {
-          setError(
-            publicWidgetErrorMessage(
-              requestError,
-              tRef.current,
-              'apm.common.publicWidgetNotFound',
-            ),
-          );
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+      .catch(guard((requestError) => {
+        setError(
+          publicWidgetErrorMessage(
+            requestError,
+            tRef.current,
+            'apm.common.publicWidgetNotFound',
+          ),
+        );
+      }))
+      .finally(guard(() => { setLoading(false); }));
   }, [queryWindow.endedAt, queryWindow.startedAt, reloadKey, serviceId]);
 
   const fetchTraces = (targetEnv: string, targetStatus: TraceStatusFilter) => {

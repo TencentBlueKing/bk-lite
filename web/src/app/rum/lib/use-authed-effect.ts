@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 
 /**
  * Run a RUM list/detail fetch only after the shared API client has a token.
@@ -11,12 +11,8 @@ export function useRumAuthedEffect(
   effect: (isCancelled: () => boolean) => void,
   deps: readonly unknown[],
 ): void {
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!authReady) return undefined;
-    let cancelled = false;
-    effect(() => cancelled);
-    return () => {
-      cancelled = true;
-    };
+    effect(() => !isCurrent());
   }, [authReady, ...deps]);
 }

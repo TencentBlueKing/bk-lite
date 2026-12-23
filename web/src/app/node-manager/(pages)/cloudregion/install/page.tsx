@@ -1,7 +1,8 @@
 'use client';
 
 import { recordColumn, tableColumn } from '@/components/custom-table/tableColumn';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Button, Drawer, Modal, Pagination, Space, Tag, Tabs, Tooltip, message } from 'antd';
 import type { TableProps } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
@@ -396,25 +397,18 @@ const InstallPage = () => {
     });
   }, [tab]);
 
-  useEffect(() => {
-    let cancelled = false;
+  useCurrentEffect(({ guard }) => {
     Promise.resolve(packageLoader.current({ type: 'controller', object: 'Controller' }))
-      .then((data) => {
-        if (!cancelled) {
-          setVersionPackages(Array.isArray(data) ? data : []);
-        }
-      })
+      .then(guard((data) => {
+        setVersionPackages(Array.isArray(data) ? data : []);
+      }))
       .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
   }, []);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard, isCurrent }) => {
     if (installing) {
       return undefined;
     }
-    let cancelled = false;
     const params = {
       cloud_region_id: cloudId,
       page,
@@ -458,7 +452,7 @@ const InstallPage = () => {
           });
     request
       .then((data) => {
-        if (cancelled) {
+        if (!isCurrent()) {
           return;
         }
         setTotal(data?.count || 0);
@@ -473,21 +467,13 @@ const InstallPage = () => {
         setBulkRows((data?.items || []) as InstallPageBulkBatch[]);
       })
       .catch(() => undefined)
-      .finally(() => {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+      .finally(guard(() => { setLoading(false); }));
   }, [bulkFilter, cloudId, installing, manualFilter, page, pageSize, reloadKey, remoteFilter, tab]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard, isCurrent }) => {
     if (!detail) {
       return undefined;
     }
-    let cancelled = false;
     const params = {
       cloud_region_id: cloudId,
       page: detailPage,
@@ -502,7 +488,7 @@ const InstallPage = () => {
           : apiRef.current.listInstallPageBulkAttempts(detail.id, params);
     request
       .then((data) => {
-        if (cancelled) {
+        if (!isCurrent()) {
           return;
         }
         const total = data?.count || 0;
@@ -528,14 +514,7 @@ const InstallPage = () => {
         setBulkAttempts((data?.items || []) as InstallPageBulkAttempt[]);
       })
       .catch(() => undefined)
-      .finally(() => {
-        if (!cancelled) {
-          setDetailLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+      .finally(guard(() => { setDetailLoading(false); }));
   }, [cloudId, detail, detailPage, detailPageSize, reloadKey]);
 
   const openDetail = (next: { kind: InstallTab; id: number; taskType?: string }) => {

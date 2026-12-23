@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
@@ -221,10 +222,9 @@ export default function ApplicationObservability({
       .catch((error) => setState(catalogErrorKind(error)));
   }, [applicationId, getApplication, getEvents, getServices, getSlos, isLoading]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!application) return;
     setTopologyState((current) => (current === 'ready' ? current : 'loading'));
-    let active = true;
     getTopology({
       started_at: startedAt.toISOString(),
       ended_at: endedAt.toISOString(),
@@ -232,22 +232,17 @@ export default function ApplicationObservability({
       include_user_request: true,
       application_id: application.application_id,
     })
-      .then((topology) => {
-        if (!active) return;
+      .then(guard((topology) => {
         const focused = focusApplicationTopology(topology, application.application_id).graph;
         setGraph(focused);
         setTopologyError(undefined);
         setTopologyState(focused.nodes.length ? 'ready' : 'empty');
-      })
-      .catch((error) => {
-        if (!active) return;
+      }))
+      .catch(guard((error) => {
         setGraph({ nodes: [], edges: [], sampled_traces: 0, truncated: false, data_state: 'no_data' });
         setTopologyError(error);
         setTopologyState(catalogErrorKind(error));
-      });
-    return () => {
-      active = false;
-    };
+      }));
   }, [application, endedAt, getTopology, startedAt, topologyRefreshKey]);
 
   const visibleGraph = useMemo(() => {
@@ -271,7 +266,7 @@ export default function ApplicationObservability({
     return undefined;
   }, [selection, visibleGraph.nodes]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!sampleNode || selectedSamples.length) {
       setTraces([]);
       setTracesLoading(false);
@@ -282,7 +277,6 @@ export default function ApplicationObservability({
       setTracesLoading(false);
       return;
     }
-    let active = true;
     setTracesLoading(true);
     getTraces({
       service_namespace: sampleNode.service_namespace,
@@ -292,30 +286,20 @@ export default function ApplicationObservability({
       ended_at: endedAt.toISOString(),
       limit: 5,
     })
-      .then((page) => {
-        if (active) setTraces(page.items);
-      })
-      .catch(() => {
-        if (active) setTraces([]);
-      })
-      .finally(() => {
-        if (active) setTracesLoading(false);
-      });
-    return () => {
-      active = false;
-    };
+      .then(guard((page) => { setTraces(page.items); }))
+      .catch(guard(() => { setTraces([]); }))
+      .finally(guard(() => { setTracesLoading(false); }));
   }, [endedAt, getTraces, sampleNode, selectedSamples.length, startedAt]);
 
   const rows = useMemo(() => expandServiceRows(services), [services]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     const targets = rows.filter((row) => row.environment && !row.serviceArchivedAt);
     if (!targets.length) {
       setRedMetrics({});
       setMetricFailureKeys([]);
       return;
     }
-    let active = true;
     const { startedAt, endedAt } = timeWindowRange(timeWindow);
     const chunkSize = 40;
     const chunks: typeof targets[] = [];
@@ -329,8 +313,7 @@ export default function ApplicationObservability({
       include_breakdown: true,
       targets: chunk.map((row) => ({ service_id: row.serviceId, environment: row.environment })),
     })))
-      .then((results) => {
-        if (!active) return;
+      .then(guard((results) => {
         const metrics: Record<string, ApmServiceRed> = {};
         const failureKeys: string[] = [];
         results.forEach((result, index) => {
@@ -346,10 +329,7 @@ export default function ApplicationObservability({
         });
         setRedMetrics(metrics);
         setMetricFailureKeys(failureKeys);
-      });
-    return () => {
-      active = false;
-    };
+      }));
   }, [getServiceRedBatch, metricRefreshKey, rows, timeWindow]);
 
   const alertCounts = useMemo(() => countActiveAlerts(events), [events]);

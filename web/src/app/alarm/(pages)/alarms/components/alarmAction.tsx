@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import AlarmAssignModal from './assignModal';
 import PermissionWrapper from '@/components/permission';
 import OperateModal from '@/components/operate-modal';
@@ -143,7 +144,7 @@ const AlarmAction: React.FC<AlarmActionProps> = ({
   const logInvolved = Boolean(sourcePreview?.log_involved) || logFromRows;
   const sourceInvolved = monitorInvolved || logInvolved;
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!closeVisible || from !== 'alarm' || !idList.length) {
       return;
     }
@@ -153,28 +154,12 @@ const AlarmAction: React.FC<AlarmActionProps> = ({
       setPreviewLoading(false);
       return;
     }
-    let cancelled = false;
     setSourcePreview(null);
     setPreviewLoading(true);
     previewSourceClose(idList.map(String))
-      .then((data) => {
-        if (!cancelled) {
-          setSourcePreview(data || {});
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setSourcePreview({});
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setPreviewLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+      .then(guard((data) => { setSourcePreview(data || {}); }))
+      .catch(guard(() => { setSourcePreview({}); }))
+      .finally(guard(() => { setPreviewLoading(false); }));
   }, [closeVisible, from, idList.join(','), monitorFromRows, logFromRows]);
 
   const resetCloseModal = () => {

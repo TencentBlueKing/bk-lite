@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { createPortal } from 'react-dom';
 import { Empty, Spin, Tooltip } from 'antd';
 import { CloseOutlined, ExclamationCircleOutlined } from '@ant-design/icons';
@@ -49,7 +50,7 @@ const EffectiveGrantPreview: React.FC<EffectiveGrantPreviewProps> = ({
   const hasAll = grants.some((grant) => grant.scope === 'all');
   const grantKey = grants.map((grant) => `${grant.key}:${grant.scope}:${grant.permission}:${grant.instances.map((row) => row.id).join(',')}`).join('|');
 
-  useEffect(() => {
+  useCurrentEffect(({ guard, isCurrent }) => {
     const moduleName = leaf?.module || '';
     const subModule = leaf?.subModule || '';
     if (!open) {
@@ -61,7 +62,6 @@ const EffectiveGrantPreview: React.FC<EffectiveGrantPreviewProps> = ({
       setLoading(false);
       return undefined;
     }
-    let cancelled = false;
     setLoading(true);
     getAppDataRef.current({
       params: {
@@ -73,7 +73,7 @@ const EffectiveGrantPreview: React.FC<EffectiveGrantPreviewProps> = ({
         group_id: formGroupId,
       },
     }).then((data: { items?: PickerRow[]; count?: number }) => {
-      if (cancelled) {
+      if (!isCurrent()) {
         return;
       }
       const items = Array.isArray(data?.items) ? data.items : [];
@@ -84,19 +84,10 @@ const EffectiveGrantPreview: React.FC<EffectiveGrantPreviewProps> = ({
         ip: item.ip,
       })));
       setTruncated(count > items.length);
-    }).catch(() => {
-      if (!cancelled) {
-        setPopulation([]);
-        setTruncated(false);
-      }
-    }).finally(() => {
-      if (!cancelled) {
-        setLoading(false);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
+    }).catch(guard(() => {
+      setPopulation([]);
+      setTruncated(false);
+    })).finally(guard(() => { setLoading(false); }));
   }, [clientId, formGroupId, grantKey, hasAll, leaf?.module, leaf?.subModule, open]);
 
   const merged = useMemo(() => mergeEffectiveGrants(grants, hasAll ? population : [], {

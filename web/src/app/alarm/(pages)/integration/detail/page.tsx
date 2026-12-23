@@ -2,6 +2,7 @@
 // NOCA:AI-Secret-Leak-Checker(工具误报:接入详情复制用户已揭示的示例不是硬编码密钥)
 
 import React, { useState, useEffect, useRef, FC } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import dayjs from 'dayjs';
 import SearchFilter from '@/app/alarm/components/searchFilter';
 import EventTable from '@/app/alarm/components/eventTable';
@@ -224,26 +225,22 @@ const IntegrationDetail: FC = () => {
     }
   }, [source?.id, guideHasTeamSecretSupport]);
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!source?.id || !selectedGuideTeamId) {
       setSelectedGuideSecret(undefined);
       return;
     }
     setSelectedGuideSecret(undefined);
-    let cancelled = false;
     const revealSelectedSecret = async () => {
       try {
         const result = await revealTeamSecret(source.id, selectedGuideTeamId);
-        if (!cancelled) setSelectedGuideSecret(result.secret);
+        if (isCurrent()) setSelectedGuideSecret(result.secret);
       } catch (error) {
         console.error('Failed to reveal selected team secret:', error);
-        if (!cancelled) setSelectedGuideSecret(undefined);
+        if (isCurrent()) setSelectedGuideSecret(undefined);
       }
     };
     revealSelectedSecret();
-    return () => {
-      cancelled = true;
-    };
   }, [source?.id, selectedGuideTeamId]);
 
   const renderExampleWithSelectedSecret = (raw?: string) => {
@@ -381,28 +378,21 @@ const IntegrationDetail: FC = () => {
     onFilterSearch(buildMonitorSourceFilter(id));
   };
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!source?.id) {
       setPushSourceStats([]);
       return;
     }
-    let cancelled = false;
     getPushSourceStats(source.id)
-      .then((rows) => {
-        if (cancelled) return;
+      .then(guard((rows) => {
         setPushSourceStats(
           Array.isArray(rows)
             ? rows.filter((item): item is { id: string; count: number } =>
               Boolean(item && typeof item.id === 'string' && typeof item.count === 'number'))
             : [],
         );
-      })
-      .catch(() => {
-        if (!cancelled) setPushSourceStats([]);
-      });
-    return () => {
-      cancelled = true;
-    };
+      }))
+      .catch(guard(() => { setPushSourceStats([]); }));
   }, [source?.id]);
 
   const eventStatusOptions = [

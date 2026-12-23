@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { createPortal } from 'react-dom';
 import { Button, Checkbox, Tooltip } from 'antd';
 import { CloseOutlined } from '@ant-design/icons';
@@ -79,8 +80,7 @@ const UserRoleDetailPanel: React.FC<UserRoleDetailPanelProps> = ({
   const canEdit = canEditSharedRoleMenus(role.roleKey, role.inherited);
   const implicitAll = roleHasImplicitAllMenus(role.roleKey);
 
-  useEffect(() => {
-    let cancelled = false;
+  useCurrentEffect(({ guard, isCurrent }) => {
     setOnlyGranted(true);
     setLoading(true);
     Promise.all([
@@ -90,7 +90,7 @@ const UserRoleDetailPanel: React.FC<UserRoleDetailPanelProps> = ({
         : getRoleMenusRef.current({ params: { role_id: role.id } }),
     ])
       .then(([menus, stored]) => {
-        if (cancelled) {
+        if (!isCurrent()) {
           return;
         }
         const list = Array.isArray(menus) ? menus : [];
@@ -103,20 +103,11 @@ const UserRoleDetailPanel: React.FC<UserRoleDetailPanelProps> = ({
           setCheckedKeys(storedMenusToCheckedKeys(Array.isArray(stored) ? stored.map(String) : []));
         }
       })
-      .catch(() => {
-        if (!cancelled) {
-          setMenuData([]);
-          setCheckedKeys({});
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+      .catch(guard(() => {
+        setMenuData([]);
+        setCheckedKeys({});
+      }))
+      .finally(guard(() => { setLoading(false); }));
   }, [implicitAll, reloadToken, role.appKey, role.id, role.roleKey]);
 
   const localizedMenus = useMemo(
