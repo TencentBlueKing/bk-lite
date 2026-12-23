@@ -1,6 +1,7 @@
 "use client";
 import { forwardRef, useImperativeHandle, useRef, useState } from 'react';
 import { Form, FormInstance, Button, Input, message, Select } from 'antd';
+import { required } from '@/utils/formRules';
 import { useTranslation } from '@/utils/i18n';
 import OperateModal from '@/components/operate-modal';
 import useMlopsManageApi from '@/app/mlops/api/manage';
@@ -124,9 +125,7 @@ const DatasetReleaseModal = forwardRef<ModalRef, DatasetReleaseModalProps>(
           <Form.Item
             name="train_file_id"
             label={t(`mlops-common.trainfile`)}
-            rules={[
-              { required: true, message: t(`mlops-common.selectTrainfile`) }
-            ]}
+            rules={required(t(`mlops-common.selectTrainfile`))}
           >
             <Select
               placeholder={t(`mlops-common.selectTrainfile`)}
@@ -135,13 +134,7 @@ const DatasetReleaseModal = forwardRef<ModalRef, DatasetReleaseModalProps>(
             />
           </Form.Item>
 
-          <Form.Item
-            name="val_file_id"
-            label={t(`mlops-common.valfile`)}
-            rules={[
-              { required: true, message: t(`mlops-common.selectValfile`) }
-            ]}
-          >
+          <Form.Item name="val_file_id" label={t(`mlops-common.valfile`)} rules={required(t(`mlops-common.selectValfile`))}>
             <Select
               placeholder={t(`mlops-common.selectValfile`)}
               style={{ width: '100%' }}
@@ -152,9 +145,7 @@ const DatasetReleaseModal = forwardRef<ModalRef, DatasetReleaseModalProps>(
           <Form.Item
             name="test_file_id"
             label={t(`mlops-common.testfile`)}
-            rules={[
-              { required: true, message: t(`mlops-common.selectTestfile`) }
-            ]}
+            rules={required(t(`mlops-common.selectTestfile`))}
           >
             <Select
               placeholder={t(`mlops-common.selectTestfile`)}

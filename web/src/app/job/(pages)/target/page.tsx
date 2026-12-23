@@ -1,5 +1,6 @@
 'use client';
 
+import { required } from '@/utils/formRules';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import {
@@ -725,30 +726,18 @@ const TargetWorkspace = () => {
             </span>
           </div>
 
-          <Form.Item
-            name="name"
-            label={t('job.targetName')}
-            rules={[{ required: true, message: t('job.targetNamePlaceholder') }]}
-          >
+          <Form.Item name="name" label={t('job.targetName')} rules={required(t('job.targetNamePlaceholder'))}>
             <Input placeholder={t('job.targetNamePlaceholder')} />
           </Form.Item>
 
-          <Form.Item
-            name="os_type"
-            label={t('job.operatingSystem')}
-            rules={[{ required: true }]}
-          >
+          <Form.Item name="os_type" label={t('job.operatingSystem')} rules={required()}>
             <Radio.Group onChange={() => form.setFieldValue('credentialChoice', MANUAL)}>
               <Radio value="linux">{t('job.linux')}</Radio>
               <Radio value="windows">{t('job.windows')}</Radio>
             </Radio.Group>
           </Form.Item>
 
-          <Form.Item
-            name="cloud_region_id"
-            label={t('job.cloudRegion')}
-            rules={[{ required: true, message: t('job.selectCloudRegion') }]}
-          >
+          <Form.Item name="cloud_region_id" label={t('job.cloudRegion')} rules={required(t('job.selectCloudRegion'))}>
             <Select
               placeholder={t('job.selectCloudRegion')}
               options={cloudRegions.map((r) => ({
@@ -758,19 +747,11 @@ const TargetWorkspace = () => {
             />
           </Form.Item>
 
-          <Form.Item
-            name="ip"
-            label={t('job.ipAddress')}
-            rules={[{ required: true, message: t('job.ipPlaceholder') }]}
-          >
+          <Form.Item name="ip" label={t('job.ipAddress')} rules={required(t('job.ipPlaceholder'))}>
             <Input placeholder={t('job.ipPlaceholder')} />
           </Form.Item>
 
-          <Form.Item
-            name="team"
-            label={t('job.organization')}
-            rules={[{ required: true, message: t('job.organizationPlaceholder') }]}
-          >
+          <Form.Item name="team" label={t('job.organization')} rules={required(t('job.organizationPlaceholder'))}>
             <GroupTreeSelect multiple placeholder={t('job.organizationPlaceholder')} />
           </Form.Item>
 
@@ -782,11 +763,7 @@ const TargetWorkspace = () => {
             </span>
           </div>
 
-          <Form.Item
-            name="driver"
-            label={t('job.executionDriver')}
-            rules={[{ required: true }]}
-          >
+          <Form.Item name="driver" label={t('job.executionDriver')} rules={required()}>
             <Select
               placeholder={t('job.selectDriver')}
               options={getDriverSelectOptions()}
@@ -832,37 +809,21 @@ const TargetWorkspace = () => {
 
           {osType === 'windows' ? (
             <>
-              <Form.Item
-                name="winrm_scheme"
-                label={t('job.protocol')}
-                rules={[{ required: true }]}
-              >
+              <Form.Item name="winrm_scheme" label={t('job.protocol')} rules={required()}>
                 <Select options={winrmSchemeOptions} onChange={handleWinrmSchemeChange} />
               </Form.Item>
 
-              <Form.Item
-                name="winrm_port"
-                label={t('job.port')}
-                rules={[{ required: true }]}
-              >
+              <Form.Item name="winrm_port" label={t('job.port')} rules={required()}>
                 <InputNumber min={1} max={65535} className="w-full" />
               </Form.Item>
 
               {manual && (
                 <>
-                  <Form.Item
-                    name="winrm_user"
-                    label={t('job.username')}
-                    rules={[{ required: true }]}
-                  >
+                  <Form.Item name="winrm_user" label={t('job.username')} rules={required()}>
                     <Input />
                   </Form.Item>
 
-                  <Form.Item
-                    name="winrm_password"
-                    label={t('job.password')}
-                    rules={[{ required: true, message: t('job.passwordPlaceholder') }]}
-                  >
+                  <Form.Item name="winrm_password" label={t('job.password')} rules={required(t('job.passwordPlaceholder'))}>
                     <Password
                       key={`winrm-password-${winrmPasswordVersion}`}
                       placeholder={t('job.passwordPlaceholder')}
@@ -899,11 +860,7 @@ const TargetWorkspace = () => {
 
               {manual && (
                 <>
-                  <Form.Item
-                    name="ssh_user"
-                    label={t('job.sshUser')}
-                    rules={[{ required: true }]}
-                  >
+                  <Form.Item name="ssh_user" label={t('job.sshUser')} rules={required()}>
                     <Input placeholder="root" />
                   </Form.Item>
 
@@ -925,10 +882,7 @@ const TargetWorkspace = () => {
                   </Form.Item>
 
                   {sshCredentialType === 'password' ? (
-                    <Form.Item
-                      name="ssh_password"
-                      rules={[{ required: true, message: t('job.sshPasswordPlaceholder') }]}
-                    >
+                    <Form.Item name="ssh_password" rules={required(t('job.sshPasswordPlaceholder'))}>
                       <Password
                         key={`ssh-password-${sshPasswordVersion}`}
                         placeholder={t('job.sshPasswordPlaceholder')}
@@ -960,7 +914,7 @@ const TargetWorkspace = () => {
                         valuePropName="fileList"
                         getValueFromEvent={(event) => event.fileList}
                         label={t('job.privateKeyFile')}
-                        rules={[{ required: true, message: t('job.selectKeyFile') }]}
+                        rules={required(t('job.selectKeyFile'))}
                       >
                         <Dragger
                           maxCount={1}

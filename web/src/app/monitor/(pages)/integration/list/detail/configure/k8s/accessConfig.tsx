@@ -1,5 +1,6 @@
 'use client';
 import React, { useState, useEffect } from 'react';
+import { required } from '@/utils/formRules';
 import useApiClient from '@/utils/request';
 import { Form, Input, Select, InputNumber, Button, Radio, message } from 'antd';
 import { useTranslation } from '@/utils/i18n';
@@ -183,16 +184,7 @@ const AccessConfig: React.FC<AccessConfigProps> = ({ onNext, commandData }) => {
         {/* 接入资产选择 */}
         <Form.Item label={t('monitor.integrations.k8s.accessAsset')} required>
           <div className="flex items-start gap-4">
-            <Form.Item
-              name="accessType"
-              noStyle
-              rules={[
-                {
-                  required: true,
-                  message: t('common.required'),
-                },
-              ]}
-            >
+            <Form.Item name="accessType" noStyle rules={required(t('common.required'))}>
               <Radio.Group style={{ width: FORM_CONTROL_WIDTH }}>
                 <Radio value="new">
                   {t('monitor.integrations.k8s.newAsset')}
@@ -224,16 +216,7 @@ const AccessConfig: React.FC<AccessConfigProps> = ({ onNext, commandData }) => {
                   required
                 >
                   <div className="flex items-start gap-4">
-                    <Form.Item
-                      name="name"
-                      noStyle
-                      rules={[
-                        {
-                          required: true,
-                          message: t('common.required'),
-                        },
-                      ]}
-                    >
+                    <Form.Item name="name" noStyle rules={required(t('common.required'))}>
                       <Input
                         placeholder={t('common.inputTip')}
                         style={{ width: FORM_CONTROL_WIDTH }}
@@ -250,16 +233,7 @@ const AccessConfig: React.FC<AccessConfigProps> = ({ onNext, commandData }) => {
                   required
                 >
                   <div className="flex items-start gap-4">
-                    <Form.Item
-                      name="organizations"
-                      noStyle
-                      rules={[
-                        {
-                          required: true,
-                          message: t('common.required'),
-                        },
-                      ]}
-                    >
+                    <Form.Item name="organizations" noStyle rules={required(t('common.required'))}>
                       <GroupTreeSelector
                         style={{ width: FORM_CONTROL_WIDTH }}
                         placeholder={t('common.selectTip')}
@@ -279,16 +253,7 @@ const AccessConfig: React.FC<AccessConfigProps> = ({ onNext, commandData }) => {
                   required
                 >
                   <div className="flex items-start gap-4">
-                    <Form.Item
-                      name="k8sCluster"
-                      noStyle
-                      rules={[
-                        {
-                          required: true,
-                          message: t('common.required'),
-                        },
-                      ]}
-                    >
+                    <Form.Item name="k8sCluster" noStyle rules={required(t('common.required'))}>
                       <Select
                         placeholder={t('common.selectTip')}
                         style={{ width: FORM_CONTROL_WIDTH }}
@@ -311,16 +276,7 @@ const AccessConfig: React.FC<AccessConfigProps> = ({ onNext, commandData }) => {
         {/* 新建资产 - 云区域 */}
         <Form.Item label={t('monitor.integrations.k8s.cloudRegion')} required>
           <div className="flex items-start gap-4">
-            <Form.Item
-              name="cloud_region_id"
-              noStyle
-              rules={[
-                {
-                  required: true,
-                  message: t('common.required'),
-                },
-              ]}
-            >
+            <Form.Item name="cloud_region_id" noStyle rules={required(t('common.required'))}>
               <Select
                 placeholder={t('common.selectTip')}
                 style={{ width: FORM_CONTROL_WIDTH }}
@@ -382,16 +338,7 @@ const AccessConfig: React.FC<AccessConfigProps> = ({ onNext, commandData }) => {
           className="mb-8"
         >
           <div className="flex items-start gap-4">
-            <Form.Item
-              name="interval"
-              noStyle
-              rules={[
-                {
-                  required: true,
-                  message: t('common.required'),
-                },
-              ]}
-            >
+            <Form.Item name="interval" noStyle rules={required(t('common.required'))}>
               <InputNumber
                 style={{ width: FORM_CONTROL_WIDTH }}
                 min={1}

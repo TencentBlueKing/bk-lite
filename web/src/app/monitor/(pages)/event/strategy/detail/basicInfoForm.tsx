@@ -1,6 +1,7 @@
 import React, { useImperativeHandle, forwardRef, useRef } from 'react';
 import { Form, Input, Button, Select, InputNumber, InputRef } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
+import { required } from '@/utils/formRules';
 import { useTranslation } from '@/utils/i18n';
 import GroupTreeSelector from '@/components/group-tree-select';
 import { StrategyFields, SourceFeild } from '@/app/monitor/types/event';
@@ -106,7 +107,7 @@ const BasicInfoForm = forwardRef<BasicInfoFormRef, BasicInfoFormProps>(
             </span>
           }
           name="name"
-          rules={[{ required: true, message: t('common.required') }]}
+          rules={required(t('common.required'))}
         >
           <Input
             placeholder={t('monitor.events.strategyName')}
@@ -119,16 +120,7 @@ const BasicInfoForm = forwardRef<BasicInfoFormRef, BasicInfoFormProps>(
             <span className="w-[100px]">{t('monitor.events.alertName')}</span>
           }
         >
-          <Form.Item
-            name="alert_name"
-            noStyle
-            rules={[
-              {
-                required: true,
-                message: t('common.required')
-              }
-            ]}
-          >
+          <Form.Item name="alert_name" noStyle rules={required(t('common.required'))}>
             <Input
               ref={alertNameInputRef}
               placeholder={t('monitor.events.alertName')}
@@ -146,16 +138,7 @@ const BasicInfoForm = forwardRef<BasicInfoFormRef, BasicInfoFormProps>(
           required
           label={<span className="w-[100px]">{t('monitor.group')}</span>}
         >
-          <Form.Item<StrategyFields>
-            name="organizations"
-            noStyle
-            rules={[
-              {
-                required: true,
-                message: t('common.required')
-              }
-            ]}
-          >
+          <Form.Item<StrategyFields> name="organizations" noStyle rules={required(t('common.required'))}>
             <GroupTreeSelector
               disabled={groupLocked}
               style={{
@@ -228,7 +211,7 @@ const BasicInfoForm = forwardRef<BasicInfoFormRef, BasicInfoFormProps>(
             </span>
           }
           name="schedule"
-          rules={[{ required: true, message: t('common.required') }]}
+          rules={required(t('common.required'))}
           extra={
             <div className={STRATEGY_HINT_TEXT_CLASS}>
               <span>

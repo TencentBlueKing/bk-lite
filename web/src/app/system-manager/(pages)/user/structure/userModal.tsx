@@ -4,6 +4,7 @@ import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, use
 import { Input, Button, Form, Spin, Select, Space, DatePicker, Drawer, Tabs } from 'antd';
 import { CheckOutlined, CloseOutlined, EditOutlined, ExclamationCircleOutlined } from '@ant-design/icons';
 import type { DataNode as TreeDataNode } from 'antd/lib/tree';
+import { required } from '@/utils/formRules';
 import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
 import usePermissions from '@/hooks/usePermissions';
@@ -288,38 +289,22 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
       )}
       <div className={USER_SECTION_TITLE}>{t('system.user.detail.basic')}</div>
       <div className={fieldGridClass}>
-        <Form.Item
-          name="username"
-          label={t('system.user.form.username')}
-          rules={[{ required: true, message: t('common.inputRequired') }]}
-        >
+        <Form.Item name="username" label={t('system.user.form.username')} rules={required(t('common.inputRequired'))}>
           <Input
             placeholder={`${t('common.inputMsg')}${t('system.user.form.username')}`}
             disabled={type === 'edit'}
           />
         </Form.Item>
-        <Form.Item
-          name="lastName"
-          label={t('system.user.form.lastName')}
-          rules={[{ required: true, message: t('common.inputRequired') }]}
-        >
+        <Form.Item name="lastName" label={t('system.user.form.lastName')} rules={required(t('common.inputRequired'))}>
           <Input placeholder={`${t('common.inputMsg')}${t('system.user.form.lastName')}`} disabled={type === 'edit' && isSyncedUser} />
         </Form.Item>
-        <Form.Item
-          name="email"
-          label={t('system.user.form.email')}
-          rules={[{ required: true, message: t('common.inputRequired') }]}
-        >
+        <Form.Item name="email" label={t('system.user.form.email')} rules={required(t('common.inputRequired'))}>
           {renderSensitiveInput('email', `${t('common.inputMsg')}${t('system.user.form.email')}`)}
         </Form.Item>
         <Form.Item name="phone" label={t('system.user.form.phone')}>
           {renderSensitiveInput('phone', `${t('common.inputMsg')}${t('system.user.form.phone')}`)}
         </Form.Item>
-        <Form.Item
-          name="zoneinfo"
-          label={t('system.user.form.zoneinfo')}
-          rules={[{ required: true, message: t('common.inputRequired') }]}
-        >
+        <Form.Item name="zoneinfo" label={t('system.user.form.zoneinfo')} rules={required(t('common.inputRequired'))}>
           <Select
             showSearch
             placeholder={`${t('common.selectMsg')}${t('system.user.form.zoneinfo')}`}
@@ -331,11 +316,7 @@ const UserModal = forwardRef<ModalRef, ModalProps>(({ onSuccess, treeData }, ref
             ))}
           </Select>
         </Form.Item>
-        <Form.Item
-          name="locale"
-          label={t('system.user.form.locale')}
-          rules={[{ required: true, message: t('common.inputRequired') }]}
-        >
+        <Form.Item name="locale" label={t('system.user.form.locale')} rules={required(t('common.inputRequired'))}>
           <Select placeholder={`${t('common.selectMsg')}${t('system.user.form.locale')}`}>
             {LOCALE_OPTIONS.map((option) => (
               <Select.Option key={option.value} value={option.value}>

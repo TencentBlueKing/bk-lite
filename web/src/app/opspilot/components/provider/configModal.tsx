@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Form, Input as AntdInput, Switch, message, Select, Skeleton } from 'antd';
+import { required } from '@/utils/formRules';
 import { useTranslation } from '@/utils/i18n';
 import { useUserInfoContext } from '@/context/userInfo';
 import { Model, ModelConfig, ModelGroup, ProviderResourceType } from '@/app/opspilot/types/provider';
@@ -149,18 +150,14 @@ const ProviderModal: React.FC<ProviderModalProps> = ({
         <FormSkeleton />
       ) : (
         <Form form={form} layout="vertical">
-          <Form.Item
-            name="name"
-            label={t('common.name')}
-            rules={[{ required: true, message: `${t('common.input')}${t('common.name')}` }]}
-          >
+          <Form.Item name="name" label={t('common.name')} rules={required(`${t('common.input')}${t('common.name')}`)}>
             <AntdInput placeholder={`${t('common.input')}${t('common.name')}`} />
           </Form.Item>
 
           <Form.Item
             name="modelName"
             label={t('provider.form.modelName')}
-            rules={[{ required: true, message: `${t('common.input')}${t('provider.form.modelName')}` }]}
+            rules={required(`${t('common.input')}${t('provider.form.modelName')}`)}
           >
             <AntdInput placeholder={`${t('common.input')}${t('provider.form.modelName')}`} />
           </Form.Item>
@@ -168,7 +165,7 @@ const ProviderModal: React.FC<ProviderModalProps> = ({
           <Form.Item
             name="model_type"
             label={t('provider.form.type')}
-            rules={[{ required: true, message: `${t('common.selectMsg')}${t('provider.form.type')}` }]}
+            rules={required(`${t('common.selectMsg')}${t('provider.form.type')}`)}
           >
             <Select
               placeholder={`${t('common.selectMsg')}${t('provider.form.type')}`}
@@ -190,7 +187,7 @@ const ProviderModal: React.FC<ProviderModalProps> = ({
             <Form.Item
               name="label"
               label={t('provider.form.label')}
-              rules={[{ required: true, message: `${t('common.selectMsg')}${t('provider.form.label')}` }]}
+              rules={required(`${t('common.selectMsg')}${t('provider.form.label')}`)}
             >
               <Select
                 placeholder={`${t('common.selectMsg')}${t('provider.form.label')}`}
@@ -211,14 +208,14 @@ const ProviderModal: React.FC<ProviderModalProps> = ({
           <Form.Item
             name="url"
             label={t('provider.form.url')}
-            rules={[{ required: true, message: `${t('common.inputMsg')}${t('provider.form.url')}` }]}
+            rules={required(`${t('common.inputMsg')}${t('provider.form.url')}`)}
           >
             <AntdInput placeholder={`${t('common.inputMsg')} ${t('provider.form.url')}`} />
           </Form.Item>
           <Form.Item
             name="apiKey"
             label={t('provider.form.key')}
-            rules={[{ required: true, message: `${t('common.inputMsg')}${t('provider.form.key')}` }]}
+            rules={required(`${t('common.inputMsg')}${t('provider.form.key')}`)}
           >
             <EditablePasswordField
               value={form.getFieldValue('apiKey')}
@@ -235,7 +232,7 @@ const ProviderModal: React.FC<ProviderModalProps> = ({
           <Form.Item
             name="team"
             label={t('provider.form.group')}
-            rules={[{ required: true, message: `${t('common.selectMsg')}${t('provider.form.group')}` }]}
+            rules={required(`${t('common.selectMsg')}${t('provider.form.group')}`)}
             initialValue={selectedGroup ? [selectedGroup?.id] : []}
           >
             <GroupTreeSelect

@@ -12,6 +12,7 @@ import { Form, Input, Select, message } from 'antd';
 import { CloudUploadOutlined } from '@ant-design/icons';
 import type { UploadProps } from 'antd';
 import { FormInstance } from 'antd/lib';
+import { required } from '@/utils/formRules';
 import { useTranslation } from '@/utils/i18n';
 import OperateFormModal from '@/components/operate-form-modal';
 import SingleFileUploadPanel from '@/components/single-file-upload-panel';
@@ -267,11 +268,7 @@ const NodeManagerCollectorPackageModal = forwardRef<
           <Form ref={formRef} form={form} initialValues={formData} layout="vertical">
             {['edit', 'add'].includes(type) && (
               <>
-                <Form.Item
-                  label={t('common.name')}
-                  name="name"
-                  rules={[{ required: true, message: t('common.inputRequired') }]}
-                >
+                <Form.Item label={t('common.name')} name="name" rules={required(t('common.inputRequired'))}>
                   <Input
                     placeholder={t('common.inputMsg')}
                     disabled={type === 'edit' && formData.is_pre}
@@ -280,7 +277,7 @@ const NodeManagerCollectorPackageModal = forwardRef<
                 <Form.Item
                   label={t('node-manager.cloudregion.Configuration.system')}
                   name="system"
-                  rules={[{ required: true, message: t('common.inputRequired') }]}
+                  rules={required(t('common.inputRequired'))}
                 >
                   <Select
                     disabled={type !== 'add'}
@@ -294,7 +291,7 @@ const NodeManagerCollectorPackageModal = forwardRef<
                 <Form.Item
                   label={t('node-manager.cloudregion.node.cpuArchitecture')}
                   name="cpu_architecture"
-                  rules={[{ required: true, message: t('common.selectMsg') }]}
+                  rules={required(t('common.selectMsg'))}
                 >
                   <Select
                     disabled={type !== 'add'}

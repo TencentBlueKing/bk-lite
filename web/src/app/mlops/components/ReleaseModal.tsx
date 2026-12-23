@@ -1,4 +1,5 @@
 'use client';
+import { required } from "@/utils/formRules";
 import { ModalRef, Option, DatasetType } from "@/app/mlops/types";
 import { forwardRef, useImperativeHandle, useState, useRef, useEffect } from "react";
 import OperateModal from '@/components/operate-modal';
@@ -198,35 +199,19 @@ const ReleaseModal = forwardRef<ModalRef, ReleaseModalProps>(({ trainjobs, activ
       >
         <Form ref={formRef} layout="vertical">
           {/* 公共字段 */}
-          <Form.Item
-            name='name'
-            label={t(`model-release.modelName`)}
-            rules={[{ required: true, message: t(`common.inputMsg`) }]}
-          >
+          <Form.Item name='name' label={t(`model-release.modelName`)} rules={required(t(`common.inputMsg`))}>
             <Input placeholder={t(`common.inputMsg`)} disabled={organizationOnly} />
           </Form.Item>
 
-          <Form.Item
-            name='train_job'
-            label={t(`traintask.traintask`)}
-            rules={[{ required: true, message: t(`common.inputMsg`) }]}
-          >
+          <Form.Item name='train_job' label={t(`traintask.traintask`)} rules={required(t(`common.inputMsg`))}>
             <Select options={trainjobs} placeholder={t(`model-release.selectTraintask`)} disabled={organizationOnly} onChange={(value) => onTrainJobChange(value, tagName)} />
           </Form.Item>
 
-          <Form.Item
-            name='team'
-            label={t('mlops-common.organizations')}
-            rules={[{ required: true, message: t('common.selectMsg') }]}
-          >
+          <Form.Item name='team' label={t('mlops-common.organizations')} rules={required(t('common.selectMsg'))}>
             <GroupTreeSelect multiple={true} mode='ownership' placeholder={t('common.selectMsg')} />
           </Form.Item>
 
-          <Form.Item
-            name='model_version'
-            label={t(`model-release.modelVersion`)}
-            rules={[{ required: true, message: t(`common.inputMsg`) }]}
-          >
+          <Form.Item name='model_version' label={t(`model-release.modelVersion`)} rules={required(t(`common.inputMsg`))}>
             <Select placeholder={t(`mlops-common.inputVersionMsg`)} loading={versionLoading} options={versionOptions} disabled={organizationOnly} />
           </Form.Item>
 

@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { Tag, Button, Popover, Tooltip, Form, Input, InputNumber, Select, DatePicker, Checkbox, Space, Modal, message } from 'antd';
 import { CloseCircleOutlined, CloseOutlined, StarOutlined, BellOutlined } from '@ant-design/icons';
+import { required } from '@/utils/formRules';
 import type { AttrFieldType } from '@/app/cmdb/types/assetManage';
 import { displayMappedValue, labelsForField, type FilterGroupNode } from './advancedFilter';
 import dayjs from 'dayjs';
@@ -339,7 +340,7 @@ const FilterBar: React.FC<FilterBarProps> = ({
     // 特殊处理-云区域
     if (isCloudRegionAttr(fieldInfo?.attr_id) && proxyOptions.length) {
       return (
-        <Form.Item name="value" rules={[{ required: true, message: t('FilterBar.pleaseSelectValue') }]}>
+        <Form.Item name="value" rules={required(t('FilterBar.pleaseSelectValue'))}>
           <Select placeholder={t('FilterBar.pleaseSelect')} allowClear showSearch className="w-full">
             {proxyOptions.map((opt) => (
               <Select.Option key={String(opt.proxy_id)} value={Number(opt.proxy_id)}>
@@ -356,7 +357,7 @@ const FilterBar: React.FC<FilterBarProps> = ({
       case 'user[]':
       case 'user':
         return (
-          <Form.Item name="value" rules={[{ required: true, message: t('FilterBar.pleaseSelectUser') }]}>
+          <Form.Item name="value" rules={required(t('FilterBar.pleaseSelectUser'))}>
             <Select
               mode="multiple"
               placeholder={t('FilterBar.pleaseSelectUser')}
@@ -377,7 +378,7 @@ const FilterBar: React.FC<FilterBarProps> = ({
       case 'enum':
         const enumOpts = Array.isArray(fieldInfo?.option) ? fieldInfo.option : [];
         return (
-          <Form.Item name="value" rules={[{ required: true, message: t('FilterBar.pleaseSelectValue') }]}>
+          <Form.Item name="value" rules={required(t('FilterBar.pleaseSelectValue'))}>
             <Select placeholder={t('FilterBar.pleaseSelect')} allowClear showSearch className="w-full">
               {enumOpts.map((opt) => (
                 <Select.Option key={opt.id} value={opt.id}>
@@ -389,7 +390,7 @@ const FilterBar: React.FC<FilterBarProps> = ({
         );
       case 'bool':
         return (
-          <Form.Item name="value" rules={[{ required: true, message: t('FilterBar.pleaseSelectValue') }]}>
+          <Form.Item name="value" rules={required(t('FilterBar.pleaseSelectValue'))}>
             <Select placeholder={t('FilterBar.pleaseSelect')} allowClear className="w-full">
               <Select.Option value={true}>{t('yes')}</Select.Option>
               <Select.Option value={false}>{t('no')}</Select.Option>
@@ -398,7 +399,7 @@ const FilterBar: React.FC<FilterBarProps> = ({
         );
       case 'time':
         return (
-          <Form.Item name="value" rules={[{ required: true, message: t('FilterBar.pleaseSelectTimeRange') }]}>
+          <Form.Item name="value" rules={required(t('FilterBar.pleaseSelectTimeRange'))}>
             <RangePicker
               showTime={{ format: 'HH:mm' }}
               format="YYYY-MM-DD HH:mm"
@@ -408,7 +409,7 @@ const FilterBar: React.FC<FilterBarProps> = ({
         );
       case 'int':
         return (
-          <Form.Item name="value" rules={[{ required: true, message: t('FilterBar.pleaseEnterNumber') }]}>
+          <Form.Item name="value" rules={required(t('FilterBar.pleaseEnterNumber'))}>
             <InputNumber className="w-full" placeholder={t('FilterBar.pleaseEnterNumber')} />
           </Form.Item>
         );
@@ -418,7 +419,7 @@ const FilterBar: React.FC<FilterBarProps> = ({
           const fieldInfo = getFieldInfo(editingFilter.field);
 
           return (
-            <Form.Item name="value" rules={[{ required: true, message: t('FilterBar.pleaseSelectValue') }]}> 
+            <Form.Item name="value" rules={required(t('FilterBar.pleaseSelectValue'))}>
               <Select
                 mode="multiple"
                 placeholder={t('FilterBar.pleaseSelect')}
@@ -432,11 +433,7 @@ const FilterBar: React.FC<FilterBarProps> = ({
         }
         return (
           <div className="flex w-full items-center gap-2">
-            <Form.Item
-              name="value"
-              rules={[{ required: true, message: t('FilterBar.pleaseEnterValue') }]}
-              className="mb-0! flex-1"
-            >
+            <Form.Item name="value" rules={required(t('FilterBar.pleaseEnterValue'))} className="mb-0! flex-1">
               <Input
                 placeholder={
                   isMultiIpSearchAttr(editingFilter.field)

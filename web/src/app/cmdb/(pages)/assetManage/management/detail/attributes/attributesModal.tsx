@@ -1,5 +1,6 @@
 'use client';
 
+import { required } from '@/utils/formRules';
 import { recordColumn } from '@/components/custom-table/tableColumn';
 import React, {
   useState,
@@ -573,11 +574,7 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
               }
             }}
           >
-            <Form.Item<AttrFieldType>
-              label={t('name')}
-              name="attr_name"
-              rules={[{ required: true, message: t('required') }]}
-            >
+            <Form.Item<AttrFieldType> label={t('name')} name="attr_name" rules={required(t('required'))}>
               <Input />
             </Form.Item>
             <Form.Item
@@ -606,11 +603,7 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
                 </Form.Item>
               )}
             </Form.Item>
-            <Form.Item<AttrFieldType>
-              label={t('Model.attrGroup')}
-              name="group_id"
-              rules={[{ required: true, message: t('required') }]}
-            >
+            <Form.Item<AttrFieldType> label={t('Model.attrGroup')} name="group_id" rules={required(t('required'))}>
               <Select placeholder={t('common.selectMsg')}>
                 {props.groups.map((group) => (
                   <Option value={group.id} key={group.id}>
@@ -620,11 +613,7 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
               </Select>
             </Form.Item>
             <div className="border-t border-[var(--color-border-1)] my-4" />
-            <Form.Item<AttrFieldType>
-              label={t('type')}
-              name="attr_type"
-              rules={[{ required: true, message: t('required') }]}
-            >
+            <Form.Item<AttrFieldType> label={t('type')} name="attr_type" rules={required(t('required'))}>
               <Select disabled={type === 'edit'}>
                 {attrTypeList.map((item) => {
                   return (
@@ -1032,12 +1021,7 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
                             <Form.Item<AttrFieldType>
                               name="custom_regex"
                               className="mb-3"
-                              rules={[
-                                {
-                                  required: true,
-                                  message: t('Model.customRegexRequired'),
-                                },
-                              ]}
+                              rules={required(t('Model.customRegexRequired'))}
                             >
                               <Input
                                 placeholder={t('Model.customRegexRequired')}

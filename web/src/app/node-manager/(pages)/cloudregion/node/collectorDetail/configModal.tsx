@@ -1,6 +1,7 @@
 'use client';
 import React, { useState, useRef, forwardRef, useImperativeHandle } from 'react';
 import { Input, Form, Select, Button, message } from 'antd';
+import { required } from '@/utils/formRules';
 import CustomTable from '@/components/custom-table';
 import OperateModal from '@/components/operate-modal';
 import type { FormInstance } from 'antd';
@@ -200,12 +201,7 @@ const ConfigModal = forwardRef<ModalRef, ModalSuccess>(
                 label={t(
                   'node-manager.cloudregion.Configuration.collectionType'
                 )}
-                rules={[
-                  {
-                    required: true,
-                    message: t('common.inputMsg')
-                  }
-                ]}
+                rules={required(t('common.inputMsg'))}
               >
                 <Input disabled placeholder={t('common.inputMsg')} />
               </Form.Item>
@@ -214,39 +210,20 @@ const ConfigModal = forwardRef<ModalRef, ModalSuccess>(
                 label={t(
                   'node-manager.cloudregion.Configuration.configurationType'
                 )}
-                rules={[
-                  {
-                    required: true,
-                    message: t('common.inputMsg')
-                  }
-                ]}
+                rules={required(t('common.inputMsg'))}
               >
                 <Input disabled placeholder={t('common.inputMsg')} />
               </Form.Item>
             </>
           ) : (
             <>
-              <Form.Item
-                name="name"
-                label={t('common.name')}
-                rules={[
-                  {
-                    required: true,
-                    message: t('common.inputMsg')
-                  }
-                ]}
-              >
+              <Form.Item name="name" label={t('common.name')} rules={required(t('common.inputMsg'))}>
                 <Input placeholder={t('common.inputMsg')} />
               </Form.Item>
               <Form.Item
                 name="operating_system"
                 label={t('node-manager.cloudregion.node.system')}
-                rules={[
-                  {
-                    required: true,
-                    message: t('common.selectMsg')
-                  }
-                ]}
+                rules={required(t('common.selectMsg'))}
               >
                 <Select
                   disabled={type !== 'add'}
@@ -277,12 +254,7 @@ const ConfigModal = forwardRef<ModalRef, ModalSuccess>(
                       label={t(
                         'node-manager.cloudregion.Configuration.sidecar'
                       )}
-                      rules={[
-                        {
-                          required: true,
-                          message: t('common.selectMsg')
-                        }
-                      ]}
+                      rules={required(t('common.selectMsg'))}
                     >
                       <Select
                         disabled={type !== 'add'}
@@ -304,12 +276,7 @@ const ConfigModal = forwardRef<ModalRef, ModalSuccess>(
           <Form.Item
             name="configInfo"
             label={t('node-manager.cloudregion.Configuration.template')}
-            rules={[
-              {
-                required: true,
-                message: t('common.inputMsg')
-              }
-            ]}
+            rules={required(t('common.inputMsg'))}
           >
             <ConfigEditorWithParams
               varDataSource={varDataSource}

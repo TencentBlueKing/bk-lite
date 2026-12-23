@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef } from 'react';
 import { Button, Drawer, Form, Input, Select, Spin } from 'antd';
+import { required } from '@/utils/formRules';
 import { useTranslation } from '@/utils/i18n';
 import GroupTreeSelect from '@/components/group-tree-select';
 import { USER_RULE_FORM_DRAWER_WIDTH } from './userDrawerVisual';
@@ -233,7 +234,7 @@ const UserRuleFormModal: React.FC<UserRuleFormModalProps> = ({
         <Form.Item
           name="groupId"
           label={t('system.data.group')}
-          rules={[{ required: true, message: `${t('common.inputMsg')}${t('system.data.group')}` }]}
+          rules={required(`${t('common.inputMsg')}${t('system.data.group')}`)}
         >
           <GroupTreeSelect
             multiple={false}
@@ -250,7 +251,7 @@ const UserRuleFormModal: React.FC<UserRuleFormModalProps> = ({
           <Form.Item
             name="app"
             label={t('system.permission.app')}
-            rules={[{ required: true, message: t('system.user.form.selectAppRequired') }]}
+            rules={required(t('system.user.form.selectAppRequired'))}
           >
             <Select
               className="w-full"
@@ -259,11 +260,7 @@ const UserRuleFormModal: React.FC<UserRuleFormModalProps> = ({
             />
           </Form.Item>
         ) : null}
-        <Form.Item
-          name="name"
-          label={t('common.name')}
-          rules={[{ required: true, message: `${t('common.inputMsg')}${t('common.name')}` }]}
-        >
+        <Form.Item name="name" label={t('common.name')} rules={required(`${t('common.inputMsg')}${t('common.name')}`)}>
           <Input />
         </Form.Item>
         <Form.Item name="description" label={t('system.data.description')}>

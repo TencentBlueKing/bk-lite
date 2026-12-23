@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { Form, Input, Select, Button, Radio } from 'antd';
 import { useSearchParams } from 'next/navigation';
+import { required } from '@/utils/formRules';
 import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
 import useIntegrationApi from '@/app/log/api/integration';
@@ -244,11 +245,7 @@ const AccessConfig: React.FC<AccessConfigProps> = ({ onNext, commandData }) => {
         >
           <FormSettingRow
             control={
-              <Form.Item
-                name="accessType"
-                noStyle
-                rules={[{ required: true, message: t('common.required') }]}
-              >
+              <Form.Item name="accessType" noStyle rules={required(t('common.required'))}>
                 <Radio.Group
                   className="w-[300px]"
                   onChange={(event) => {
@@ -290,13 +287,7 @@ const AccessConfig: React.FC<AccessConfigProps> = ({ onNext, commandData }) => {
                 >
                   <FormSettingRow
                     control={
-                      <Form.Item
-                        name="name"
-                        noStyle
-                        rules={[
-                          { required: true, message: t('common.required') }
-                        ]}
-                      >
+                      <Form.Item name="name" noStyle rules={required(t('common.required'))}>
                         <Input
                           placeholder={t(
                             'log.integration.k8s.clusterNamePlaceholder'
@@ -320,13 +311,7 @@ const AccessConfig: React.FC<AccessConfigProps> = ({ onNext, commandData }) => {
                 >
                   <FormSettingRow
                     control={
-                      <Form.Item
-                        name="organizations"
-                        noStyle
-                        rules={[
-                          { required: true, message: t('common.required') }
-                        ]}
-                      >
+                      <Form.Item name="organizations" noStyle rules={required(t('common.required'))}>
                         <GroupTreeSelector
                           style={{ width: K8S_SETTING_FORM_WIDTH }}
                           placeholder={t('common.selectTip')}
@@ -349,11 +334,7 @@ const AccessConfig: React.FC<AccessConfigProps> = ({ onNext, commandData }) => {
               >
                 <FormSettingRow
                   control={
-                    <Form.Item
-                      name="k8sCluster"
-                      noStyle
-                      rules={[{ required: true, message: t('common.required') }]}
-                    >
+                    <Form.Item name="k8sCluster" noStyle rules={required(t('common.required'))}>
                       <Select
                         showSearch
                         loading={k8sClusterLoading}
@@ -390,11 +371,7 @@ const AccessConfig: React.FC<AccessConfigProps> = ({ onNext, commandData }) => {
         >
           <FormSettingRow
             control={
-              <Form.Item
-                name="cloud_region_id"
-                noStyle
-                rules={[{ required: true, message: t('common.required') }]}
-              >
+              <Form.Item name="cloud_region_id" noStyle rules={required(t('common.required'))}>
                 <Select
                   loading={cloudRegionLoading}
                   placeholder={t('log.integration.k8s.selectCloudRegion')}

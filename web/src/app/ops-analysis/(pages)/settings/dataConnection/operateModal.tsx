@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect } from 'react';
+import { required } from '@/utils/formRules';
 import GroupTreeSelect from '@/components/group-tree-select';
 import { Drawer, Form, Input, InputNumber, Button, message, Modal, Radio, Switch } from 'antd';
 import { useTranslation } from '@/utils/i18n';
@@ -239,18 +240,10 @@ const OperateModal: React.FC<DataConnectionOperateModalProps> = ({
       }
     >
       <Form form={form} layout="vertical" onFinish={onFinish}>
-        <Form.Item
-          name="name"
-          label={t('dataConnection.name')}
-          rules={[{ required: true, message: t('common.inputMsg') }]}
-        >
+        <Form.Item name="name" label={t('dataConnection.name')} rules={required(t('common.inputMsg'))}>
           <Input placeholder={t('common.inputMsg')} />
         </Form.Item>
-        <Form.Item
-          name="connection_type"
-          label={t('dataConnection.type')}
-          rules={[{ required: true, message: t('common.selectMsg') }]}
-        >
+        <Form.Item name="connection_type" label={t('dataConnection.type')} rules={required(t('common.selectMsg'))}>
           <Radio.Group disabled={!!currentRow}>
             <Radio.Button value="mysql">MySQL</Radio.Button>
             <Radio.Button value="postgresql">PostgreSQL</Radio.Button>
@@ -258,11 +251,7 @@ const OperateModal: React.FC<DataConnectionOperateModalProps> = ({
             <Radio.Button value="elasticsearch">Elasticsearch</Radio.Button>
           </Radio.Group>
         </Form.Item>
-        <Form.Item
-          name="groups"
-          label={t('common.group')}
-          rules={[{ required: true, message: t('common.selectMsg') }]}
-        >
+        <Form.Item name="groups" label={t('common.group')} rules={required(t('common.selectMsg'))}>
           <GroupTreeSelect
             placeholder={`${t('common.selectMsg')}${t('common.group')}`}
             multiple={true}
@@ -286,18 +275,10 @@ const OperateModal: React.FC<DataConnectionOperateModalProps> = ({
 
         {connectionType === 'elasticsearch' ? (
           <>
-            <Form.Item
-              name="url"
-              label={t('dataSource.url')}
-              rules={[{ required: true, message: t('common.inputMsg') }]}
-            >
+            <Form.Item name="url" label={t('dataSource.url')} rules={required(t('common.inputMsg'))}>
               <Input placeholder="https://es.example.com:9200" />
             </Form.Item>
-            <Form.Item
-              name="index"
-              label={t('dataSource.index')}
-              rules={[{ required: true, message: t('common.inputMsg') }]}
-            >
+            <Form.Item name="index" label={t('dataSource.index')} rules={required(t('common.inputMsg'))}>
               <Input placeholder="logs-*" />
             </Form.Item>
             <Form.Item name="auth_type" label={t('dataSource.authType')} initialValue="none">
@@ -309,18 +290,10 @@ const OperateModal: React.FC<DataConnectionOperateModalProps> = ({
             </Form.Item>
             {authType === 'basic' ? (
               <>
-                <Form.Item
-                  name="username"
-                  label={t('dataSource.username')}
-                  rules={[{ required: true, message: t('common.inputMsg') }]}
-                >
+                <Form.Item name="username" label={t('dataSource.username')} rules={required(t('common.inputMsg'))}>
                   <Input />
                 </Form.Item>
-                <Form.Item
-                  name="password"
-                  label={t('dataSource.password')}
-                  rules={[{ required: true, message: t('common.inputMsg') }]}
-                >
+                <Form.Item name="password" label={t('dataSource.password')} rules={required(t('common.inputMsg'))}>
                   <Input.Password
                     autoComplete="new-password"
                     {...secretEvents('password')}
@@ -329,11 +302,7 @@ const OperateModal: React.FC<DataConnectionOperateModalProps> = ({
               </>
             ) : null}
             {authType === 'api_key' ? (
-              <Form.Item
-                name="api_key"
-                label={t('dataSource.apiKey')}
-                rules={[{ required: true, message: t('common.inputMsg') }]}
-              >
+              <Form.Item name="api_key" label={t('dataSource.apiKey')} rules={required(t('common.inputMsg'))}>
                 <Input.Password
                   autoComplete="new-password"
                   {...secretEvents('api_key')}
@@ -352,11 +321,7 @@ const OperateModal: React.FC<DataConnectionOperateModalProps> = ({
           </>
         ) : connectionType === 'rest_api' ? (
           <>
-            <Form.Item
-              name="base_url"
-              label={t('dataConnection.baseUrl')}
-              rules={[{ required: true, message: t('common.inputMsg') }]}
-            >
+            <Form.Item name="base_url" label={t('dataConnection.baseUrl')} rules={required(t('common.inputMsg'))}>
               <Input placeholder="https://api.example.com" />
             </Form.Item>
             <Form.Item name="headersText" label={t('dataSource.headers')}>
@@ -368,18 +333,10 @@ const OperateModal: React.FC<DataConnectionOperateModalProps> = ({
           </>
         ) : (
           <>
-            <Form.Item
-              name="host"
-              label={t('dataSource.host')}
-              rules={[{ required: true, message: t('common.inputMsg') }]}
-            >
+            <Form.Item name="host" label={t('dataSource.host')} rules={required(t('common.inputMsg'))}>
               <Input placeholder={t('common.inputMsg')} />
             </Form.Item>
-            <Form.Item
-              name="port"
-              label={t('dataSource.port')}
-              rules={[{ required: true, message: t('common.inputMsg') }]}
-            >
+            <Form.Item name="port" label={t('dataSource.port')} rules={required(t('common.inputMsg'))}>
               <InputNumber
                 className="w-full"
                 min={1}
@@ -387,18 +344,10 @@ const OperateModal: React.FC<DataConnectionOperateModalProps> = ({
                 style={{ width: '100%' }}
               />
             </Form.Item>
-            <Form.Item
-              name="database"
-              label={t('dataSource.database')}
-              rules={[{ required: true, message: t('common.inputMsg') }]}
-            >
+            <Form.Item name="database" label={t('dataSource.database')} rules={required(t('common.inputMsg'))}>
               <Input placeholder={t('common.inputMsg')} />
             </Form.Item>
-            <Form.Item
-              name="username"
-              label={t('dataSource.username')}
-              rules={[{ required: true, message: t('common.inputMsg') }]}
-            >
+            <Form.Item name="username" label={t('dataSource.username')} rules={required(t('common.inputMsg'))}>
               <Input placeholder={t('common.inputMsg')} autoComplete="off" />
             </Form.Item>
             <Form.Item

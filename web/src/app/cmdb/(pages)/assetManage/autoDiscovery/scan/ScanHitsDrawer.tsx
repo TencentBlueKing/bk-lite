@@ -19,6 +19,7 @@ import {
   message,
 } from 'antd';
 import { BranchesOutlined, DatabaseOutlined, ExportOutlined, PlusOutlined } from '@ant-design/icons';
+import { required } from '@/utils/formRules';
 import CustomTable from '@/components/custom-table';
 import ExecutionStatusBadge from '@/components/execution-status-badge';
 import CompactEmptyState from '@/components/compact-empty-state';
@@ -1100,22 +1101,14 @@ const ScanHitsDrawer: React.FC<ScanHitsDrawerProps> = ({ open, execution, onClos
               {t('Scan.fingerprintEmptyTip')}
             </p>
           ) : null}
-          <Form.Item
-            label="sysObjectID"
-            name="oid"
-            rules={[{ required: true, message: t('required') }]}
-          >
+          <Form.Item label="sysObjectID" name="oid" rules={required(t('required'))}>
             <Input
               disabled={fingerprintOidLocked}
               className="font-mono"
               placeholder={t('Scan.fingerprintOidPlaceholder')}
             />
           </Form.Item>
-          <Form.Item
-            label={t('OidLibrary.deviceType')}
-            name="device_type"
-            rules={[{ required: true, message: t('required') }]}
-          >
+          <Form.Item label={t('OidLibrary.deviceType')} name="device_type" rules={required(t('required'))}>
             <ScanDeviceTypePicker
               compact
               options={deviceTypeList}
@@ -1123,18 +1116,10 @@ const ScanHitsDrawer: React.FC<ScanHitsDrawerProps> = ({ open, execution, onClos
               onChange={(key) => fingerprintForm.setFieldsValue({ device_type: key })}
             />
           </Form.Item>
-          <Form.Item
-            label={t('OidLibrary.brand')}
-            name="brand"
-            rules={[{ required: true, message: t('required') }]}
-          >
+          <Form.Item label={t('OidLibrary.brand')} name="brand" rules={required(t('required'))}>
             <Input placeholder={t('common.inputMsg')} />
           </Form.Item>
-          <Form.Item
-            label={t('OidLibrary.model')}
-            name="model"
-            rules={[{ required: true, message: t('required') }]}
-          >
+          <Form.Item label={t('OidLibrary.model')} name="model" rules={required(t('required'))}>
             <Input placeholder={t('common.inputMsg')} />
           </Form.Item>
         </Form>
@@ -1207,11 +1192,7 @@ const ScanHitsDrawer: React.FC<ScanHitsDrawerProps> = ({ open, execution, onClos
           {t('Scan.classifyTypeTip')}
         </p>
         <Form form={classifyForm} layout="vertical">
-          <Form.Item
-            name="cmdb_model_id"
-            rules={[{ required: true, message: t('required') }]}
-            className="!mb-2"
-          >
+          <Form.Item name="cmdb_model_id" rules={required(t('required'))} className="!mb-2">
             <ScanDeviceTypePicker
               options={deviceTypeList}
               value={selectedModelId}

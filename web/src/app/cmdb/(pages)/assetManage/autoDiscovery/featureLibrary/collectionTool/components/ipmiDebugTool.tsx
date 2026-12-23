@@ -2,6 +2,7 @@
 
 import React, { useEffect } from 'react';
 import { Form, Input, InputNumber, Select, Button, Space } from 'antd';
+import { required } from '@/utils/formRules';
 import { useTranslation } from '@/utils/i18n';
 import PermissionWrapper from '@/components/permission';
 import type {
@@ -141,18 +142,14 @@ const IpmiTool: React.FC<IpmiToolProps> = ({
               <Input placeholder="10.0.0.1" autoComplete="off-target" />
             </Form.Item>
 
-            <Form.Item
-              label={t('CollectTool.port')}
-              name="port"
-              rules={[{ required: true, message: t('CollectTool.required') }]}
-            >
+            <Form.Item label={t('CollectTool.port')} name="port" rules={required(t('CollectTool.required'))}>
               <InputNumber min={1} max={65535} className="w-full" />
             </Form.Item>
 
             <Form.Item
               label={t('CollectTool.accessPoint')}
               name="access_point_id"
-              rules={[{ required: true, message: t('CollectTool.required') }]}
+              rules={required(t('CollectTool.required'))}
             >
               <Select
                 placeholder={t('CollectTool.selectAccessPoint')}
@@ -160,19 +157,11 @@ const IpmiTool: React.FC<IpmiToolProps> = ({
               />
             </Form.Item>
 
-            <Form.Item
-              label={t('CollectTool.username')}
-              name="username"
-              rules={[{ required: true, message: t('CollectTool.required') }]}
-            >
+            <Form.Item label={t('CollectTool.username')} name="username" rules={required(t('CollectTool.required'))}>
               <Input autoComplete="off-username" />
             </Form.Item>
 
-            <Form.Item
-              label={t('CollectTool.password')}
-              name="password"
-              rules={[{ required: true, message: t('CollectTool.required') }]}
-            >
+            <Form.Item label={t('CollectTool.password')} name="password" rules={required(t('CollectTool.required'))}>
               <Input.Password
                 visibilityToggle
                 autoComplete="off-password"
@@ -184,7 +173,7 @@ const IpmiTool: React.FC<IpmiToolProps> = ({
             <Form.Item
               label={t('Collection.IPMITask.privilege')}
               name="privilege"
-              rules={[{ required: true, message: t('CollectTool.required') }]}
+              rules={required(t('CollectTool.required'))}
             >
               <Select options={PRIVILEGE_OPTIONS} />
             </Form.Item>

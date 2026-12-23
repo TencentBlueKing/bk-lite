@@ -1,5 +1,6 @@
 import React from 'react';
 import { Form, Input, Radio, Select } from 'antd';
+import { required } from '@/utils/formRules';
 import GroupTreeSelector from '@/components/group-tree-select';
 import FormSettingRow from '@/components/form-setting-row';
 
@@ -52,11 +53,7 @@ const K8sAccessAssetFields: React.FC<K8sAccessAssetFieldsProps> = ({
       <Form.Item label={copy.accessAsset} required>
         <FormSettingRow
           control={
-            <Form.Item
-              name="accessType"
-              noStyle
-              rules={[{ required: true, message: copy.requiredMessage }]}
-            >
+            <Form.Item name="accessType" noStyle rules={required(copy.requiredMessage)}>
               <Radio.Group style={{ width: controlWidth }}>
                 <Radio value="new">{copy.newAsset}</Radio>
                 <Radio value="existing">{copy.existingAsset}</Radio>
@@ -79,11 +76,7 @@ const K8sAccessAssetFields: React.FC<K8sAccessAssetFieldsProps> = ({
               <Form.Item label={copy.clusterName} required>
                 <FormSettingRow
                   control={
-                    <Form.Item
-                      name="name"
-                      noStyle
-                      rules={[{ required: true, message: copy.requiredMessage }]}
-                    >
+                    <Form.Item name="name" noStyle rules={required(copy.requiredMessage)}>
                       <Input
                         placeholder={copy.clusterNamePlaceholder}
                         style={{ width: controlWidth }}
@@ -97,11 +90,7 @@ const K8sAccessAssetFields: React.FC<K8sAccessAssetFieldsProps> = ({
               <Form.Item label={copy.organization} required>
                 <FormSettingRow
                   control={
-                    <Form.Item
-                      name="organizations"
-                      noStyle
-                      rules={[{ required: true, message: copy.requiredMessage }]}
-                    >
+                    <Form.Item name="organizations" noStyle rules={required(copy.requiredMessage)}>
                       <GroupTreeSelector
                         style={{ width: controlWidth }}
                         placeholder={copy.selectTip}
@@ -116,11 +105,7 @@ const K8sAccessAssetFields: React.FC<K8sAccessAssetFieldsProps> = ({
             <Form.Item label={copy.k8sCluster} required>
               <FormSettingRow
                 control={
-                  <Form.Item
-                    name="k8sCluster"
-                    noStyle
-                    rules={[{ required: true, message: copy.requiredMessage }]}
-                  >
+                  <Form.Item name="k8sCluster" noStyle rules={required(copy.requiredMessage)}>
                     <Select
                       showSearch={existingClusterShowSearch}
                       loading={existingClusterLoading}
@@ -140,11 +125,7 @@ const K8sAccessAssetFields: React.FC<K8sAccessAssetFieldsProps> = ({
       <Form.Item label={copy.cloudRegion} required>
         <FormSettingRow
           control={
-            <Form.Item
-              name="cloud_region_id"
-              noStyle
-              rules={[{ required: true, message: copy.requiredMessage }]}
-            >
+            <Form.Item name="cloud_region_id" noStyle rules={required(copy.requiredMessage)}>
               <Select
                 loading={cloudRegionLoading}
                 placeholder={copy.selectCloudRegionPlaceholder}

@@ -1,5 +1,6 @@
 'use client';
 
+import { required } from '@/utils/formRules';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { Button, Input, Select, Switch, Popconfirm, message, Form, Radio, Tag } from 'antd';
@@ -433,11 +434,7 @@ const JobDangerousRulePage: React.FC<JobDangerousRulePageProps> = ({
         width={680}
       >
         <Form form={form} layout="vertical" colon={false}>
-          <Form.Item
-            name="name"
-            label={t('job.ruleName')}
-            rules={[{ required: true, message: ruleNamePlaceholder }]}
-          >
+          <Form.Item name="name" label={t('job.ruleName')} rules={required(ruleNamePlaceholder)}>
             <Input placeholder={ruleNamePlaceholder} />
           </Form.Item>
 
@@ -445,9 +442,7 @@ const JobDangerousRulePage: React.FC<JobDangerousRulePageProps> = ({
             <Form.Item
               name="match_type"
               label={matchTypeLabel || t('job.matchType')}
-              rules={[
-                { required: true, message: t('job.matchTypePlaceholder') },
-              ]}
+              rules={required(t('job.matchTypePlaceholder'))}
             >
               <Radio.Group>
                 {matchTypeOptions.map((option) => (
@@ -459,16 +454,7 @@ const JobDangerousRulePage: React.FC<JobDangerousRulePageProps> = ({
             </Form.Item>
           ) : null}
 
-          <Form.Item
-            name="pattern"
-            label={patternLabel}
-            rules={[
-              {
-                required: true,
-                message: resolvedPatternPlaceholder,
-              },
-            ]}
-          >
+          <Form.Item name="pattern" label={patternLabel} rules={required(resolvedPatternPlaceholder)}>
             <Input placeholder={resolvedPatternPlaceholder} />
           </Form.Item>
           <div
@@ -491,11 +477,7 @@ const JobDangerousRulePage: React.FC<JobDangerousRulePageProps> = ({
             </ul>
           </div>
 
-          <Form.Item
-            name="level"
-            label={t('job.handleStrategy')}
-            rules={[{ required: true }]}
-          >
+          <Form.Item name="level" label={t('job.handleStrategy')} rules={required()}>
             <Select
               options={[
                 { label: forbiddenLabel, value: 'forbidden' },
@@ -510,13 +492,7 @@ const JobDangerousRulePage: React.FC<JobDangerousRulePageProps> = ({
             {strategyHelp}
           </div>
 
-          <Form.Item
-            name="team"
-            label={t('job.organization')}
-            rules={[
-              { required: true, message: t('job.organizationPlaceholder') },
-            ]}
-          >
+          <Form.Item name="team" label={t('job.organization')} rules={required(t('job.organizationPlaceholder'))}>
             <GroupTreeSelect
               multiple
               placeholder={t('job.organizationPlaceholder')}

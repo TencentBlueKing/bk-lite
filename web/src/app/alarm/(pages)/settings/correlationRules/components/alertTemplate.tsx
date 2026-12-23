@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { Form, Input, Select } from 'antd';
+import { required } from '@/utils/formRules';
 import { useTranslation } from '@/utils/i18n';
 import { useCommon } from '@/app/alarm/context/common';
 
@@ -13,19 +14,11 @@ const AlertTemplate: React.FC = () => {
 
   return (
     <>
-      <Form.Item
-        name="md_alert_title"
-        label={t('settings.correlation.alertTitle')}
-        rules={[{ required: true, message: t('common.inputTip') }]}
-      >
+      <Form.Item name="md_alert_title" label={t('settings.correlation.alertTitle')} rules={required(t('common.inputTip'))}>
         <Input placeholder={t('settings.correlation.alertTitle')} />
       </Form.Item>
 
-      <Form.Item
-        name="md_alert_level"
-        label={t('settings.correlation.alertLevel')}
-        rules={[{ required: true, message: t('common.selectTip') }]}
-      >
+      <Form.Item name="md_alert_level" label={t('settings.correlation.alertLevel')} rules={required(t('common.selectTip'))}>
         <Select
           placeholder={t('common.selectTip')}
           options={levelList.map((item) => ({ value: String(item.level_id), label: item.level_display_name }))}
@@ -35,7 +28,7 @@ const AlertTemplate: React.FC = () => {
       <Form.Item
         name="md_alert_description"
         label={t('settings.correlation.alertDescription')}
-        rules={[{ required: true, message: t('common.inputTip') }]}
+        rules={required(t('common.inputTip'))}
       >
         <TextArea rows={4} placeholder={t('settings.correlation.alertDescription')} />
       </Form.Item>

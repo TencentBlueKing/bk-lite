@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { ColorField, PixelField } from './topologyStyleFields';
+import { required } from '@/utils/formRules';
 import { useTranslation } from '@/utils/i18n';
 import { COLORS } from '../constants/nodeDefaults';
 import type {
@@ -157,11 +158,7 @@ const EdgeConfigPanel: React.FC<EdgeConfigPanelProps> = ({
               {({ getFieldValue }) => {
                 const interfaceType = getFieldValue(interfaceTypeField);
                 return interfaceType === 'existing' ? (
-                  <Form.Item
-                    name={interfaceValueField}
-                    rules={[{ required: true, message: t('common.selectTip') }]}
-                    className="mb-2.5!"
-                  >
+                  <Form.Item name={interfaceValueField} rules={required(t('common.selectTip'))} className="mb-2.5!">
                     <Select
                       placeholder={t('common.selectTip')}
                       options={interfacesList}
@@ -169,11 +166,7 @@ const EdgeConfigPanel: React.FC<EdgeConfigPanelProps> = ({
                     />
                   </Form.Item>
                 ) : (
-                  <Form.Item
-                    name={interfaceValueField}
-                    rules={[{ required: true, message: t('common.inputMsg') }]}
-                    className="mb-2.5!"
-                  >
+                  <Form.Item name={interfaceValueField} rules={required(t('common.inputMsg'))} className="mb-2.5!">
                     <Input
                       placeholder={t('common.inputMsg')}
                       disabled={readonly}
@@ -267,11 +260,7 @@ const EdgeConfigPanel: React.FC<EdgeConfigPanelProps> = ({
             {t('topology.nodeConfig.basicSettings')}
           </div>
           {/* 线条类型选择 */}
-          <Form.Item
-            label={t('topology.lineType')}
-            name="lineType"
-            rules={[{ required: true, message: t('common.selectTip') }]}
-          >
+          <Form.Item label={t('topology.lineType')} name="lineType" rules={required(t('common.selectTip'))}>
             <Select
               placeholder={t('common.selectTip')}
               onChange={handleLineTypeChange}

@@ -2,6 +2,7 @@
 
 import React, { useEffect } from 'react';
 import { Drawer, Form, Input, Button, message, Switch } from 'antd';
+import { required } from '@/utils/formRules';
 import { useTranslation } from '@/utils/i18n';
 import useUnsavedConfirm from '@/hooks/useUnsavedConfirm';
 import { NamespaceOperateModalProps } from '@/app/ops-analysis/types/namespace';
@@ -127,27 +128,15 @@ const OperateModal: React.FC<NamespaceOperateModalProps> = ({
         layout="vertical"
         onFinish={onFinish}
       >
-        <Form.Item
-          name="name"
-          label={t('namespace.name')}
-          rules={[{ required: true, message: t('common.inputMsg') }]}
-        >
+        <Form.Item name="name" label={t('namespace.name')} rules={required(t('common.inputMsg'))}>
           <Input placeholder={t('common.inputMsg')} />
         </Form.Item>
 
-        <Form.Item
-          name="account"
-          label={t('namespace.account')}
-          rules={[{ required: true, message: t('common.inputMsg') }]}
-        >
+        <Form.Item name="account" label={t('namespace.account')} rules={required(t('common.inputMsg'))}>
           <Input placeholder={t('common.inputMsg')} autoComplete="off" />
         </Form.Item>
 
-        <Form.Item
-          name="password"
-          label={t('namespace.password')}
-          rules={[{ required: true, message: t('common.inputMsg') }]}
-        >
+        <Form.Item name="password" label={t('namespace.password')} rules={required(t('common.inputMsg'))}>
           <Input.Password
             placeholder={t('common.inputMsg')}
             autoComplete="new-password"
@@ -156,19 +145,11 @@ const OperateModal: React.FC<NamespaceOperateModalProps> = ({
           />
         </Form.Item>
 
-        <Form.Item
-          name="domain"
-          label={t('namespace.domain')}
-          rules={[{ required: true, message: t('common.inputMsg') }]}
-        >
+        <Form.Item name="domain" label={t('namespace.domain')} rules={required(t('common.inputMsg'))}>
           <Input placeholder={t('common.inputMsg')} />
         </Form.Item>
 
-        <Form.Item
-          name="namespace"
-          label={t('namespace.title')}
-          rules={[{ required: true, message: t('common.inputMsg') }]}
-        >
+        <Form.Item name="namespace" label={t('namespace.title')} rules={required(t('common.inputMsg'))}>
           <Input placeholder={t('common.inputMsg')} />
         </Form.Item>
 

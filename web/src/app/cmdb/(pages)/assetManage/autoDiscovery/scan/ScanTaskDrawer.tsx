@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { Alert, Button, Checkbox, Drawer, Form, Input, InputNumber, Select, Spin, message } from 'antd';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
+import { required } from '@/utils/formRules';
 import GroupTreeSelector from '@/components/group-tree-select';
 import IpRangeInput from '@/app/cmdb/components/ipInput';
 import { isIpRangeOrderValid, isIpRangeWithinLimit } from '@/app/cmdb/components/ipInput/ipRangeLimits';
@@ -302,23 +303,15 @@ const ScanTaskDrawer: React.FC<ScanTaskDrawerProps> = ({
               <Form.Item
                 label={t('Scan.taskName')}
                 name="name"
-                rules={[{ required: true, message: t('common.inputMsg') }]}
+                rules={required(t('common.inputMsg'))}
                 className="md:col-span-2"
               >
                 <Input placeholder={t('common.inputMsg')} />
               </Form.Item>
-              <Form.Item
-                label={t('organization')}
-                name="team"
-                rules={[{ required: true, message: t('common.selectTip') }]}
-              >
+              <Form.Item label={t('organization')} name="team" rules={required(t('common.selectTip'))}>
                 <GroupTreeSelector multiple placeholder={t('common.selectTip')} />
               </Form.Item>
-              <Form.Item
-                label={t('Collection.accessPoint')}
-                name="accessPointId"
-                rules={[{ required: true, message: t('common.selectTip') }]}
-              >
+              <Form.Item label={t('Collection.accessPoint')} name="accessPointId" rules={required(t('common.selectTip'))}>
                 <Select options={accessPoints} placeholder={t('common.selectTip')} />
               </Form.Item>
               <Form.Item label={t('Collection.timeout')}>
@@ -373,7 +366,7 @@ const ScanTaskDrawer: React.FC<ScanTaskDrawerProps> = ({
               label={t('Scan.families')}
               name="families"
               extra={t('Scan.familyCredentialHint')}
-              rules={[{ required: true, message: t('common.selectTip') }]}
+              rules={required(t('common.selectTip'))}
             >
               <Checkbox.Group className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 {SCAN_FAMILIES.map((family) => (

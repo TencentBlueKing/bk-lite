@@ -20,6 +20,7 @@ import {
 import type { TableColumnsType } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 
+import { required } from '@/utils/formRules';
 import { useDashboardSubscriptionApi } from '@/app/ops-analysis/api/dashboardSubscription';
 import type {
   DashboardExecutionStatus,
@@ -667,12 +668,7 @@ const DashboardSubscriptionModal = ({
           <Form.Item
             label={t('dashboard.subscriptionName')}
             name="name"
-            rules={[
-              {
-                required: true,
-                message: t('dashboard.subscriptionNameRequired'),
-              },
-            ]}
+            rules={required(t('dashboard.subscriptionNameRequired'))}
           >
             <Input maxLength={128} />
           </Form.Item>
@@ -695,12 +691,7 @@ const DashboardSubscriptionModal = ({
           <Form.Item
             label={t('dashboard.subscriptionChannel')}
             name="email_channel"
-            rules={[
-              {
-                required: true,
-                message: t('dashboard.subscriptionChannelRequired'),
-              },
-            ]}
+            rules={required(t('dashboard.subscriptionChannelRequired'))}
           >
             <Select
               showSearch
@@ -751,12 +742,7 @@ const DashboardSubscriptionModal = ({
                   <Form.Item
                     label={t('dashboard.subscriptionTimezone')}
                     name="timezone"
-                    rules={[
-                      {
-                        required: true,
-                        message: t('dashboard.subscriptionTimezoneRequired'),
-                      },
-                    ]}
+                    rules={required(t('dashboard.subscriptionTimezoneRequired'))}
                   >
                     <Select
                       showSearch
@@ -774,7 +760,7 @@ const DashboardSubscriptionModal = ({
                     <Form.Item
                       label={t('dashboard.subscriptionScheduleHour')}
                       name="schedule_hour"
-                      rules={[{ required: true }]}
+                      rules={required()}
                       className="flex-1"
                     >
                       <Select
@@ -787,7 +773,7 @@ const DashboardSubscriptionModal = ({
                     <Form.Item
                       label={t('dashboard.subscriptionScheduleMinute')}
                       name="schedule_minute"
-                      rules={[{ required: true }]}
+                      rules={required()}
                       className="flex-1"
                     >
                       <Select
@@ -802,7 +788,7 @@ const DashboardSubscriptionModal = ({
                     <Form.Item
                       label={t('dashboard.subscriptionScheduleWeekday')}
                       name="schedule_weekday"
-                      rules={[{ required: true }]}
+                      rules={required()}
                     >
                       <Select
                         options={[
@@ -842,7 +828,7 @@ const DashboardSubscriptionModal = ({
                     <Form.Item
                       label={t('dashboard.subscriptionScheduleDayOfMonth')}
                       name="schedule_day_of_month"
-                      rules={[{ required: true }]}
+                      rules={required()}
                     >
                       <Select
                         options={Array.from({ length: 31 }, (_, index) => ({

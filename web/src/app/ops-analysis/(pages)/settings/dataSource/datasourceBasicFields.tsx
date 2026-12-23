@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { required } from "@/utils/formRules";
 import GroupTreeSelect from "@/components/group-tree-select";
 import { Form, Input, Select, Checkbox, Spin } from "antd";
 import {
@@ -139,11 +140,7 @@ export const DatasourceBasicFields: React.FC<DatasourceBasicFieldsProps> = ({
 
   return (
     <>
-      <Form.Item
-        name="source_type"
-        label={t("dataSource.sourceType")}
-        rules={[{ required: true, message: t("common.selectMsg") }]}
-      >
+      <Form.Item name="source_type" label={t("dataSource.sourceType")} rules={required(t("common.selectMsg"))}>
         <SourceTypeCardPicker
           options={sourceTypeOptions}
           disabled={sourceTypeLocked}
@@ -153,20 +150,12 @@ export const DatasourceBasicFields: React.FC<DatasourceBasicFieldsProps> = ({
 
       {showDetailFields ? (
         <>
-          <Form.Item
-            name="name"
-            label={t("dataSource.name")}
-            rules={[{ required: true, message: t("common.inputMsg") }]}
-          >
+          <Form.Item name="name" label={t("dataSource.name")} rules={required(t("common.inputMsg"))}>
             <Input placeholder={t("common.inputMsg")} disabled={definitionReadOnly} />
           </Form.Item>
           {isNatsSource && (
             <>
-              <Form.Item
-                name="rest_api"
-                label={t("dataSource.sourceObject")}
-                rules={[{ required: true, message: t("common.inputMsg") }]}
-              >
+              <Form.Item name="rest_api" label={t("dataSource.sourceObject")} rules={required(t("common.inputMsg"))}>
                 <Input
                   placeholder="alert/query_alert_center_distribution"
                   disabled={definitionReadOnly}

@@ -1,5 +1,6 @@
 'use client';
 
+import { required } from '@/utils/formRules';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState, useRef } from 'react';
 import {
@@ -679,11 +680,7 @@ const ScriptLibrary = () => {
         width={scriptVariablePanelExpanded ? 1080 : 720}
       >
         <Form form={form} layout="vertical" colon={false} disabled={isViewMode}>
-          <Form.Item
-            name="name"
-            label={t('job.scriptName')}
-            rules={[{ required: true, message: t('job.scriptNamePlaceholder') }]}
-          >
+          <Form.Item name="name" label={t('job.scriptName')} rules={required(t('job.scriptNamePlaceholder'))}>
             <Input placeholder={t('job.scriptNamePlaceholder')} />
           </Form.Item>
 
@@ -704,11 +701,7 @@ const ScriptLibrary = () => {
             />
           </Form.Item>
 
-          <Form.Item
-            name="team"
-            label={t('job.organization')}
-            rules={[{ required: true, message: t('job.organizationRequired') }]}
-          >
+          <Form.Item name="team" label={t('job.organization')} rules={required(t('job.organizationRequired'))}>
             <GroupTreeSelect multiple placeholder={t('job.organizationPlaceholder')} />
           </Form.Item>
 
@@ -776,11 +769,7 @@ const ScriptLibrary = () => {
               }
             }}
           >
-            <Form.Item
-              name="name"
-              label={t('job.paramName')}
-              rules={[{ required: true, message: t('job.paramNamePlaceholder') }]}
-            >
+            <Form.Item name="name" label={t('job.paramName')} rules={required(t('job.paramNamePlaceholder'))}>
               <Input placeholder={t('job.paramNamePlaceholder')} />
             </Form.Item>
 
@@ -788,7 +777,7 @@ const ScriptLibrary = () => {
               name="type"
               label={t('job.paramType')}
               initialValue="text"
-              rules={[{ required: true, message: t('job.paramTypePlaceholder') }]}
+              rules={required(t('job.paramTypePlaceholder'))}
             >
               <Radio.Group
                 options={[
@@ -910,11 +899,7 @@ const ScriptLibrary = () => {
         }}
         afterUploadPanel={
           <Form form={importForm} layout="vertical" colon={false} className="mt-4">
-            <Form.Item
-              name="team"
-              label={t('job.organization')}
-              rules={[{ required: true, message: t('job.organizationRequired') }]}
-            >
+            <Form.Item name="team" label={t('job.organization')} rules={required(t('job.organizationRequired'))}>
               <GroupTreeSelect multiple placeholder={t('job.organizationPlaceholder')} />
             </Form.Item>
           </Form>

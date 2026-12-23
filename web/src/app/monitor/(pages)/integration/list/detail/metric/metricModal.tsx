@@ -26,6 +26,7 @@ import {
 } from 'antd';
 import { AggregationColor } from 'antd/es/color-picker/color';
 import { PlusOutlined, MinusOutlined, CloseOutlined } from '@ant-design/icons';
+import { required } from '@/utils/formRules';
 import { useCommon } from '@/app/monitor/context/common';
 import OperateModal from '@/components/operate-modal';
 import type { FormInstance } from 'antd';
@@ -1052,7 +1053,7 @@ const MetricModal = forwardRef<ModalRef, ModalProps>(
               <Form.Item<MetricInfo>
                 label={t('monitor.integrations.metricGroup')}
                 name="metric_group"
-                rules={[{ required: true, message: t('common.required') }]}
+                rules={required(t('common.required'))}
               >
                 <ScriptMetricGroupSelect
                   allowClear={false}
@@ -1074,7 +1075,7 @@ const MetricModal = forwardRef<ModalRef, ModalProps>(
               <Form.Item<MetricInfo>
                 label={t('monitor.integrations.formula')}
                 name="query"
-                rules={[{ required: true, message: t('common.required') }]}
+                rules={required(t('common.required'))}
                 extra={
                   <div className="mt-1 flex gap-4">
                     <Popover
@@ -1143,7 +1144,7 @@ const MetricModal = forwardRef<ModalRef, ModalProps>(
               <Form.Item<MetricInfo>
                 label={t('monitor.integrations.dataType')}
                 name="data_type"
-                rules={[{ required: true, message: t('common.required') }]}
+                rules={required(t('common.required'))}
               >
                 <Select>
                   <Option value="Number">
@@ -1164,13 +1165,7 @@ const MetricModal = forwardRef<ModalRef, ModalProps>(
                   const dataType = getFieldValue('data_type');
                   if (!dataType) return null;
                   return dataType === 'Number' ? (
-                    <Form.Item<MetricInfo>
-                      label={t('common.unit')}
-                      name="unit"
-                      rules={[
-                        { required: true, message: t('common.required') }
-                      ]}
-                    >
+                    <Form.Item<MetricInfo> label={t('common.unit')} name="unit" rules={required(t('common.required'))}>
                       <Cascader showSearch options={unitList} />
                     </Form.Item>
                   ) : (

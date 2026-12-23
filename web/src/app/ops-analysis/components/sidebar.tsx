@@ -7,6 +7,7 @@ import React, {
   forwardRef,
   useImperativeHandle,
 } from 'react';
+import { required } from '@/utils/formRules';
 import Icon from '@/components/icon';
 import GroupTreeSelect from '@/components/group-tree-select';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
@@ -1102,11 +1103,7 @@ const Sidebar = forwardRef<SidebarRef, SidebarProps>(
                 label={t('opsAnalysisSidebar.canvasType')}
                 required
               >
-                <Form.Item
-                  name="canvasType"
-                  noStyle
-                  rules={[{ required: true, message: t('common.selectMsg') }]}
-                >
+                <Form.Item name="canvasType" noStyle rules={required(t('common.selectMsg'))}>
                   <Input type="hidden" />
                 </Form.Item>
                 <div
@@ -1178,11 +1175,7 @@ const Sidebar = forwardRef<SidebarRef, SidebarProps>(
                 </div>
               </Form.Item>
             )}
-            <Form.Item
-              name="name"
-              label={t('opsAnalysisSidebar.nameLabel')}
-              rules={[{ required: true, message: t('common.inputMsg') }]}
-            >
+            <Form.Item name="name" label={t('opsAnalysisSidebar.nameLabel')} rules={required(t('common.inputMsg'))}>
               <Input
                 placeholder={t('opsAnalysisSidebar.inputPlaceholder')}
                 disabled={builtinIdentityLocked}
@@ -1239,12 +1232,7 @@ const Sidebar = forwardRef<SidebarRef, SidebarProps>(
             <Form.Item
               name="groups"
               label={t('common.group')}
-              rules={[
-                {
-                  required: true,
-                  message: `${t('common.selectMsg')}${t('common.group')}`,
-                },
-              ]}
+              rules={required(`${t('common.selectMsg')}${t('common.group')}`)}
             >
               <GroupTreeSelect
                 treeData={builtinCanvasGroupTree}

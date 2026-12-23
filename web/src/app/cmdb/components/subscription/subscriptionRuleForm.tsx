@@ -1,5 +1,6 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Form, Input, Radio, Select } from 'antd';
+import { required } from '@/utils/formRules';
 import { useTranslation } from '@/utils/i18n';
 import { useUserInfoContext } from '@/context/userInfo';
 import { useCommon } from '@/app/cmdb/context/common';
@@ -331,30 +332,18 @@ const SubscriptionRuleForm = forwardRef<SubscriptionRuleFormRef, SubscriptionRul
 
   return (
     <Form form={form} layout="vertical">
-      <Form.Item
-        label={t('subscription.ruleName')}
-        name="name"
-        rules={[{ required: true, message: t('subscription.ruleName') }]}
-      >
+      <Form.Item label={t('subscription.ruleName')} name="name" rules={required(t('subscription.ruleName'))}>
         <Input maxLength={128} />
       </Form.Item>
 
-      <Form.Item 
-        label={t('subscription.organization')} 
-        name="organization" 
-        rules={[{ required: true }]}
-      > 
+      <Form.Item label={t('subscription.organization')} name="organization" rules={required()}>
         <Select
           disabled
           options={selectedGroup ? [{ label: selectedGroup.name, value: Number(selectedGroup.id) }] : []}
         />
       </Form.Item>
 
-      <Form.Item 
-        label={t('subscription.targetModel')} 
-        name="model_id" 
-        rules={[{ required: true }]}
-      > 
+      <Form.Item label={t('subscription.targetModel')} name="model_id" rules={required()}>
         <Select disabled options={[{ label: modelName, value: modelId }]} />
       </Form.Item>
 
@@ -364,7 +353,7 @@ const SubscriptionRuleForm = forwardRef<SubscriptionRuleFormRef, SubscriptionRul
         style={{ marginBottom: 24 }}
       >
         <div style={{ width: '100%', minWidth: 0 }}>
-          <Form.Item name="filter_type" rules={[{ required: true }]} style={{ marginBottom: 8 }}> 
+          <Form.Item name="filter_type" rules={required()} style={{ marginBottom: 8 }}>
             <Radio.Group
               options={[
                 { label: t('subscription.filterTypeInstances'), value: 'instances' },
@@ -433,11 +422,7 @@ const SubscriptionRuleForm = forwardRef<SubscriptionRuleFormRef, SubscriptionRul
         </div>
       </Form.Item>
 
-      <Form.Item
-        label={t('subscription.recipients')}
-        name="recipients"
-        rules={[{ required: true }]}
-      >
+      <Form.Item label={t('subscription.recipients')} name="recipients" rules={required()}>
         <RecipientSelector
           value={form.getFieldValue('recipients') || { users: [] }}
           onChange={handleRecipientsChange}
@@ -447,7 +432,7 @@ const SubscriptionRuleForm = forwardRef<SubscriptionRuleFormRef, SubscriptionRul
       <Form.Item
         label={t('subscription.notificationChannel')}
         name="channel_ids"
-        rules={[{ required: true, message: t('subscription.notificationChannel') }]}
+        rules={required(t('subscription.notificationChannel'))}
       >
         <Select mode="multiple" options={channelOptions} maxTagCount="responsive" maxTagTextLength={12} />
       </Form.Item>

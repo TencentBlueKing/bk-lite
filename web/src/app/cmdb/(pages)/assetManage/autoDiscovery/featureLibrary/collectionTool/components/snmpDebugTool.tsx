@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { Form, Input, Select, InputNumber, Button, Space } from 'antd';
+import { required } from '@/utils/formRules';
 import { useTranslation } from '@/utils/i18n';
 import PermissionWrapper from '@/components/permission';
 import type {
@@ -176,18 +177,14 @@ const SnmpTool: React.FC<SnmpToolProps> = ({
               <Input placeholder="10.0.0.1" autoComplete="off-target" />
             </Form.Item>
 
-            <Form.Item
-              label={t('CollectTool.snmpPort')}
-              name="snmp_port"
-              rules={[{ required: true, message: t('CollectTool.required') }]}
-            >
+            <Form.Item label={t('CollectTool.snmpPort')} name="snmp_port" rules={required(t('CollectTool.required'))}>
               <InputNumber min={1} max={65535} className="w-full" />
             </Form.Item>
 
             <Form.Item
               label={t('CollectTool.accessPoint')}
               name="access_point_id"
-              rules={[{ required: true, message: t('CollectTool.required') }]}
+              rules={required(t('CollectTool.required'))}
             >
               <Select
                 placeholder={t('CollectTool.selectAccessPoint')}
@@ -195,11 +192,7 @@ const SnmpTool: React.FC<SnmpToolProps> = ({
               />
             </Form.Item>
 
-            <Form.Item
-              label={t('Collection.SNMPTask.version')}
-              name="version"
-              rules={[{ required: true, message: t('CollectTool.required') }]}
-            >
+            <Form.Item label={t('Collection.SNMPTask.version')} name="version" rules={required(t('CollectTool.required'))}>
               <Select
                 options={[
                   { value: 'v2', label: 'V2' },
@@ -225,7 +218,7 @@ const SnmpTool: React.FC<SnmpToolProps> = ({
               <Form.Item
                 label={t('Collection.SNMPTask.communityString')}
                 name="community"
-                rules={[{ required: true, message: t('CollectTool.required') }]}
+                rules={required(t('CollectTool.required'))}
               >
                 <Input.Password
                   visibilityToggle
@@ -241,9 +234,7 @@ const SnmpTool: React.FC<SnmpToolProps> = ({
                 <Form.Item
                   label={t('Collection.SNMPTask.userName')}
                   name="username"
-                  rules={[
-                    { required: true, message: t('CollectTool.required') },
-                  ]}
+                  rules={required(t('CollectTool.required'))}
                 >
                   <Input autoComplete="off-username" />
                 </Form.Item>
@@ -251,9 +242,7 @@ const SnmpTool: React.FC<SnmpToolProps> = ({
                 <Form.Item
                   label={t('Collection.SNMPTask.securityLevel')}
                   name="level"
-                  rules={[
-                    { required: true, message: t('CollectTool.required') },
-                  ]}
+                  rules={required(t('CollectTool.required'))}
                 >
                   <Select
                     options={[
@@ -267,9 +256,7 @@ const SnmpTool: React.FC<SnmpToolProps> = ({
                 <Form.Item
                   label={t('Collection.SNMPTask.hashAlgorithm')}
                   name="integrity"
-                  rules={[
-                    { required: true, message: t('CollectTool.required') },
-                  ]}
+                  rules={required(t('CollectTool.required'))}
                 >
                   <Select options={[...SNMP_INTEGRITY_OPTIONS]} />
                 </Form.Item>
@@ -277,9 +264,7 @@ const SnmpTool: React.FC<SnmpToolProps> = ({
                 <Form.Item
                   label={t('Collection.SNMPTask.authPassword')}
                   name="authkey"
-                  rules={[
-                    { required: true, message: t('CollectTool.required') },
-                  ]}
+                  rules={required(t('CollectTool.required'))}
                 >
                   <Input.Password
                     visibilityToggle
@@ -294,9 +279,7 @@ const SnmpTool: React.FC<SnmpToolProps> = ({
                     <Form.Item
                       label={t('Collection.SNMPTask.encryptAlgorithm')}
                       name="privacy"
-                      rules={[
-                        { required: true, message: t('CollectTool.required') },
-                      ]}
+                      rules={required(t('CollectTool.required'))}
                     >
                       <Select options={[...SNMP_PRIVACY_OPTIONS]} />
                     </Form.Item>
@@ -304,9 +287,7 @@ const SnmpTool: React.FC<SnmpToolProps> = ({
                     <Form.Item
                       label={t('Collection.SNMPTask.encryptKey')}
                       name="privkey"
-                      rules={[
-                        { required: true, message: t('CollectTool.required') },
-                      ]}
+                      rules={required(t('CollectTool.required'))}
                     >
                       <Input.Password
                         visibilityToggle
