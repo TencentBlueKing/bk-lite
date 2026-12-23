@@ -1842,9 +1842,12 @@ def _attach_active_alert_metric_names(items):
         item["metric_name"] = resolve_alert_metric_name(policies.get(policy_id) or {}, metrics_by_id)
 
 
-def _build_latest_active_alert_items(queryset, authorized_instances, limit):
+def _build_active_alert_items(queryset, authorized_instances, limit, order):
+    severity_order = order == "severity"
+    reference_now = timezone.now() if severity_order else None
+    alerts = order_severity_queryset(queryset) if severity_order else queryset.order_by("-start_event_time", "-created_at")
     items = []
-    for alert in queryset.order_by("-start_event_time", "-created_at")[:limit]:
+    for alert in alerts[:limit]:
         item = _build_monitor_alert_segment(alert)
         instance = authorized_instances.get(str(alert.monitor_instance_id))
         item["monitor_obj_id"] = str(instance.monitor_object_id) if instance else None
@@ -1852,6 +1855,8 @@ def _build_latest_active_alert_items(queryset, authorized_instances, limit):
             (instance.monitor_object.display_name or instance.monitor_object.name) if instance and instance.monitor_object else None
         )
         item["end_event_time"] = None
+        if severity_order:
+            item["duration_text"] = format_active_alert_duration(_parse_alert_instant(item.get("start_event_time")), reference_now)
         items.append(item)
     _attach_active_alert_metric_names(items)
     format_active_alert_item_times(items)
@@ -1930,10 +1935,7 @@ def query_latest_active_alerts(query_data: Optional[dict] = None, *args, **kwarg
         queryset = queryset.filter(alert_type__in=alert_type_values)
 
     total_count = queryset.count()
-    if order == "severity":
-        items = _build_severity_active_alert_items(queryset, authorized_instances, limit)
-    else:
-        items = _build_latest_active_alert_items(queryset, authorized_instances, limit)
+    items = _build_active_alert_items(queryset, authorized_instances, limit, order)
     return {
         "result": True,
         "data": {
@@ -1944,25 +1946,6 @@ def query_latest_active_alerts(query_data: Optional[dict] = None, *args, **kwarg
         },
         "message": "",
     }
-
-
-def _build_severity_active_alert_items(queryset, authorized_instances, limit, now=None):
-    """授权范围内全部 status=new 告警先按严重度排序，再取前 limit 条。"""
-    reference_now = now or timezone.now()
-    items = []
-    for alert in order_severity_queryset(queryset)[:limit]:
-        item = _build_monitor_alert_segment(alert)
-        instance = authorized_instances.get(str(alert.monitor_instance_id))
-        item["monitor_obj_id"] = str(instance.monitor_object_id) if instance else None
-        item["monitor_object_name"] = (
-            (instance.monitor_object.display_name or instance.monitor_object.name) if instance and instance.monitor_object else None
-        )
-        item["end_event_time"] = None
-        item["duration_text"] = format_active_alert_duration(_parse_alert_instant(item.get("start_event_time")), reference_now)
-        items.append(item)
-    _attach_active_alert_metric_names(items)
-    format_active_alert_item_times(items)
-    return items
 
 
 @nats_client.register
