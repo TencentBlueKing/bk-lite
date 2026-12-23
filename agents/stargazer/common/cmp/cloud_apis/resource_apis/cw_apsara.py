@@ -13,6 +13,72 @@ from core.logger import logger
 
 
 
+_APSARA_HEALTH_FIELDS = (
+    "HealthCheckDomain",
+    "HealthCheckURI",
+    "HealthCheckConnectPort",
+    "HealthyThreshold",
+    "UnhealthyThreshold",
+    "HealthCheckTimeout",
+    "HealthCheckInterval",
+    "HealthCheckHttpCode",
+)
+
+_APSARA_WEB_HEAD = (
+    "XForwardedFor_SLBIP",
+    "XForwardedFor_SLBID",
+    "XForwardedFor_proto",
+    "Scheduler",
+    "StickySession",
+    "StickySessionType",
+    "CookieTimeout",
+    "Cookie",
+    "HealthCheck",
+)
+
+_APSARA_TCP_LISTENER_PARAMS = (
+    "LoadBalancerId",
+    "ListenerPort",
+    "BackendServerPort",
+    "VServerGroupId",
+    "MasterSlaveServerGroupId",
+    "Bandwidth",
+    "Scheduler",
+    "PersistenceTimeout",
+    "EstablishedTimeout",
+    "HealthCheckType",
+) + _APSARA_HEALTH_FIELDS
+
+_APSARA_UDP_LISTENER_PARAMS = (
+    "LoadBalancerId",
+    "ListenerPort",
+    "BackendServerPort",
+    "VServerGroupId",
+    "MasterSlaveServerGroupId",
+    "Bandwidth",
+    "Scheduler",
+    "HealthCheckConnectPort",
+    "HealthyThreshold",
+    "UnhealthyThreshold",
+    "HealthCheckTimeout",
+    "HealthCheckInterval",
+    "HealthCheckHttpCode",
+    "HealthCheckReq",
+    "HealthCheckExp",
+)
+
+
+def _submit_listener(cloud, action, kwargs, *, required, fields, failure):
+    try:
+        checkout_required_parameters(required, kwargs)
+        request = set_request_params(cloud._get_slb_request(action), list(fields), kwargs)
+        result = cloud._get_result(request, True)
+        return {"result": True, "data": result["RequestId"]}
+    except Exception as error:
+        logger.exception(failure)
+        return {"result": False, "message": str(error)}
+
+
 class CwApsara:
     """
     阿里云组件类,通过该类创建阿里云的Client实例，调用阿里云api接口
@@ -1044,37 +1110,12 @@ class Apsara(Aliyun):
         """
         创建负载均衡TCP监听
         """
-        try:
-            required_list = ["LoadBalancerId", "ListenerPort", "Bandwidth"]
-            checkout_required_parameters(required_list, kwargs)
-            list_optional_params = [
-                "LoadBalancerId",
-                "ListenerPort",
-                "BackendServerPort",
-                "VServerGroupId",
-                "MasterSlaveServerGroupId",
-                "Bandwidth",
-                "Scheduler",
-                "PersistenceTimeout",
-                "EstablishedTimeout",
-                "HealthCheckType",
-                "HealthCheckDomain",
-                "HealthCheckURI",
-                "HealthCheckConnectPort",
-                "HealthyThreshold",
-                "UnhealthyThreshold",
-                "HealthCheckTimeout",
-                "HealthCheckInterval",
-                "HealthCheckHttpCode",
-            ]
-            request = self._get_slb_request("CreateLoadBalancerTCPListener")
-            request = set_request_params(request, list_optional_params, kwargs)
-            ali_result = self._get_result(request, True)
-
-            return {"result": True, "data": ali_result["RequestId"]}
-        except Exception as e:
-            logger.exception("create load balancer tcp listen failed")
-            return {"result": False, "message": str(e)}
+        return _submit_listener(
+            self, "CreateLoadBalancerTCPListener", kwargs,
+            required=("LoadBalancerId", "ListenerPort", "Bandwidth"),
+            fields=_APSARA_TCP_LISTENER_PARAMS,
+            failure="create load balancer tcp listen failed",
+        )
 
     def create_load_balancer_udp_listen(self, **kwargs):
         """
@@ -1097,33 +1138,12 @@ class Apsara(Aliyun):
             HealthCheckExp	String	否	UDP监听健康检查的响应串，只允许包含字母、数字字符，最大长度限制为500字符。
         :return:
         """
-        try:
-            required_list = ["LoadBalancerId", "ListenerPort", "Bandwidth"]
-            checkout_required_parameters(required_list, kwargs)
-            list_optional_params = [
-                "LoadBalancerId",
-                "ListenerPort",
-                "BackendServerPort",
-                "VServerGroupId",
-                "MasterSlaveServerGroupId",
-                "Bandwidth",
-                "Scheduler",
-                "HealthCheckConnectPort",
-                "HealthyThreshold",
-                "UnhealthyThreshold",
-                "HealthCheckTimeout",
-                "HealthCheckInterval",
-                "HealthCheckHttpCode",
-                "HealthCheckReq",
-                "HealthCheckExp",
-            ]
-            request = self._get_slb_request("CreateLoadBalancerUDPListener")
-            request = set_request_params(request, list_optional_params, kwargs)
-            ali_result = self._get_result(request, True)
-            return {"result": True, "data": ali_result["RequestId"]}
-        except Exception as e:
-            logger.exception("create load balancer udp listen failed")
-            return {"result": False, "message": str(e)}
+        return _submit_listener(
+            self, "CreateLoadBalancerUDPListener", kwargs,
+            required=("LoadBalancerId", "ListenerPort", "Bandwidth"),
+            fields=_APSARA_UDP_LISTENER_PARAMS,
+            failure="create load balancer udp listen failed",
+        )
 
     def create_load_balancer_http_listen(self, **kwargs):
         """
@@ -1156,43 +1176,19 @@ class Apsara(Aliyun):
             Gzip  String	否	是否开启Gzip压缩，对特定文件类型进行压缩。
         :return:
         """
-        try:
-            required_list = ["LoadBalancerId", "ListenerPort", "Bandwidth", "StickySession", "HealthCheck"]
-            checkout_required_parameters(required_list, kwargs)
-            list_optional_params = [
+        return _submit_listener(
+            self, "CreateLoadBalancerHTTPListener", kwargs,
+            required=("LoadBalancerId", "ListenerPort", "Bandwidth", "StickySession", "HealthCheck"),
+            fields=(
                 "LoadBalancerId",
                 "Bandwidth",
                 "ListenerPort",
                 "BackendServerPort",
                 "XForwardedFor",
                 "VServerGroupId",
-                "XForwardedFor_SLBIP",
-                "XForwardedFor_SLBID",
-                "XForwardedFor_proto",
-                "Scheduler",
-                "StickySession",
-                "StickySessionType",
-                "CookieTimeout",
-                "Cookie",
-                "HealthCheck",
-                "HealthCheckMethod",
-                "HealthCheckDomain",
-                "HealthCheckURI",
-                "HealthCheckConnectPort",
-                "HealthyThreshold",
-                "UnhealthyThreshold",
-                "HealthCheckTimeout",
-                "HealthCheckInterval",
-                "HealthCheckHttpCode",
-                "Gzip",
-            ]
-            request = self._get_slb_request("CreateLoadBalancerHTTPListener")
-            request = set_request_params(request, list_optional_params, kwargs)
-            ali_result = self._get_result(request, True)
-            return {"result": True, "data": ali_result["RequestId"]}
-        except Exception as e:
-            logger.exception("create load balancer udp listen failed")
-            return {"result": False, "message": str(e)}
+            ) + _APSARA_WEB_HEAD + ("HealthCheckMethod",) + _APSARA_HEALTH_FIELDS + ("Gzip",),
+            failure="create load balancer udp listen failed",
+        )
 
     def create_load_balancer_https_listen(self, **kwargs):
         """
@@ -1227,17 +1223,10 @@ class Apsara(Aliyun):
             Gzip  String	否	是否开启Gzip压缩，对特定文件类型进行压缩。
         :return:
         """
-        try:
-            required_list = [
-                "LoadBalancerId",
-                "ListenerPort",
-                "ServerCertificateId",
-                "StickySession",
-                "HealthCheck",
-                "Bandwidth",
-            ]
-            checkout_required_parameters(required_list, kwargs)
-            list_optional_params = [
+        return _submit_listener(
+            self, "CreateLoadBalancerHTTPSListener", kwargs,
+            required=("LoadBalancerId", "ListenerPort", "ServerCertificateId", "StickySession", "HealthCheck", "Bandwidth"),
+            fields=(
                 "LoadBalancerId",
                 "Bandwidth",
                 "ListenerPort",
@@ -1246,159 +1235,61 @@ class Apsara(Aliyun):
                 "ServerCertificateId",
                 "CACertificateId",
                 "XForwardedFor",
-                "XForwardedFor_SLBIP",
-                "XForwardedFor_SLBID",
-                "XForwardedFor_proto",
-                "Scheduler",
-                "StickySession",
-                "StickySessionType",
-                "CookieTimeout",
-                "Cookie",
-                "HealthCheck",
-                "HealthCheckDomain",
-                "HealthCheckURI",
-                "HealthCheckConnectPort",
-                "HealthyThreshold",
-                "UnhealthyThreshold",
-                "HealthCheckTimeout",
-                "HealthCheckInterval",
-                "HealthCheckHttpCode",
-                "Gzip",
-            ]
-            request = self._get_slb_request("CreateLoadBalancerHTTPSListener")
-            request = set_request_params(request, list_optional_params, kwargs)
-            ali_result = self._get_result(request, True)
-            return {"result": True, "data": ali_result["RequestId"]}
-        except Exception as e:
-            logger.exception("create load balancer https listen failed")
-            return {"result": False, "message": str(e)}
+            ) + _APSARA_WEB_HEAD + _APSARA_HEALTH_FIELDS + ("Gzip",),
+            failure="create load balancer https listen failed",
+        )
 
     def set_load_balancer_tcp_listener_attribute(self, **kwargs):
         """
         修改TCP监听的配置
         """
-        try:
-            required_list = ["LoadBalancerId", "ListenerPort", "Bandwidth"]
-            checkout_required_parameters(required_list, kwargs)
-            list_optional_params = [
-                "LoadBalancerId",
-                "ListenerPort",
-                "BackendServerPort",
-                "VServerGroupId",
-                "MasterSlaveServerGroupId",
-                "Bandwidth",
-                "Scheduler",
-                "PersistenceTimeout",
-                "EstablishedTimeout",
-                "HealthCheckType",
-                "HealthCheckDomain",
-                "HealthCheckURI",
-                "HealthCheckConnectPort",
-                "HealthyThreshold",
-                "UnhealthyThreshold",
-                "HealthCheckTimeout",
-                "HealthCheckInterval",
-                "HealthCheckHttpCode",
-            ]
-            request = self._get_slb_request("SetLoadBalancerTCPListenerAttribute")
-            request = set_request_params(request, list_optional_params, kwargs)
-            ali_result = self._get_result(request, True)
-            return {"result": True, "data": ali_result["RequestId"]}
-        except Exception as e:
-            logger.exception("set load balancer tcp listener attribute failed")
-            return {"result": False, "message": str(e)}
+        return _submit_listener(
+            self, "SetLoadBalancerTCPListenerAttribute", kwargs,
+            required=("LoadBalancerId", "ListenerPort", "Bandwidth"),
+            fields=_APSARA_TCP_LISTENER_PARAMS,
+            failure="set load balancer tcp listener attribute failed",
+        )
 
     def set_load_balancer_udp_listener_attribute(self, **kwargs):
         """
         修改UDP监听的配置
         :param kwargs: aliyun DescribeMetricListRequest api param, see https://help.aliyun.com/
         """
-        try:
-            required_list = ["LoadBalancerId", "ListenerPort", "Bandwidth"]
-            checkout_required_parameters(required_list, kwargs)
-            list_optional_params = [
-                "LoadBalancerId",
-                "ListenerPort",
-                "BackendServerPort",
-                "VServerGroupId",
-                "MasterSlaveServerGroupId",
-                "Bandwidth",
-                "Scheduler",
-                "HealthCheckConnectPort",
-                "HealthyThreshold",
-                "UnhealthyThreshold",
-                "HealthCheckTimeout",
-                "HealthCheckInterval",
-                "HealthCheckHttpCode",
-                "HealthCheckReq",
-                "HealthCheckExp",
-            ]
-            request = self._get_slb_request("SetLoadBalancerUDPListenerAttribute")
-            request = set_request_params(request, list_optional_params, kwargs)
-            ali_result = self._get_result(request, True)
-            return {"result": True, "data": ali_result["RequestId"]}
-        except Exception as e:
-            logger.exception("set load balancer udp listener attribute failed")
-            return {"result": False, "message": str(e)}
+        return _submit_listener(
+            self, "SetLoadBalancerUDPListenerAttribute", kwargs,
+            required=("LoadBalancerId", "ListenerPort", "Bandwidth"),
+            fields=_APSARA_UDP_LISTENER_PARAMS,
+            failure="set load balancer udp listener attribute failed",
+        )
 
     def set_load_balancer_http_listener_attribute(self, **kwargs):
         """
         修改HTTP监听的配置
         :param kwargs: aliyun DescribeMetricListRequest api param, see https://help.aliyun.com/
         """
-        try:
-            required_list = ["LoadBalancerId", "ListenerPort", "Bandwidth", "StickySession", "HealthCheck"]
-            checkout_required_parameters(required_list, kwargs)
-            list_optional_params = [
+        return _submit_listener(
+            self, "SetLoadBalancerHTTPListenerAttribute", kwargs,
+            required=("LoadBalancerId", "ListenerPort", "Bandwidth", "StickySession", "HealthCheck"),
+            fields=(
                 "LoadBalancerId",
                 "ListenerPort",
                 "BackendServerPort",
                 "VServerGroupId",
                 "Bandwidth",
                 "XForwardedFor",
-                "XForwardedFor_SLBIP",
-                "XForwardedFor_SLBID",
-                "XForwardedFor_proto",
-                "Scheduler",
-                "StickySession",
-                "StickySessionType",
-                "CookieTimeout",
-                "Cookie",
-                "HealthCheck",
-                "HealthCheckDomain",
-                "HealthCheckURI",
-                "HealthCheckConnectPort",
-                "HealthyThreshold",
-                "UnhealthyThreshold",
-                "HealthCheckTimeout",
-                "HealthCheckInterval",
-                "HealthCheckHttpCode",
-                "Gzip",
-            ]
-            request = self._get_slb_request("SetLoadBalancerHTTPListenerAttribute")
-            request = set_request_params(request, list_optional_params, kwargs)
-            ali_result = self._get_result(request, True)
-            return {"result": True, "data": ali_result["RequestId"]}
-        except Exception as e:
-            logger.exception("set load balancer http listener attribute failed")
-            return {"result": False, "message": str(e)}
+            ) + _APSARA_WEB_HEAD + _APSARA_HEALTH_FIELDS + ("Gzip",),
+            failure="set load balancer http listener attribute failed",
+        )
 
     def set_load_balancer_https_listener_attribute(self, **kwargs):
         """
         修改HTTPS监听的配置
         :param kwargs: aliyun DescribeMetricListRequest api param, see https://help.aliyun.com/
         """
-        try:
-            required_list = [
-                "LoadBalancerId",
-                "ListenerPort",
-                "ServerCertificateId",
-                "Bandwidth",
-                "StickySession",
-                "HealthCheck",
-            ]
-            checkout_required_parameters(required_list, kwargs)
-            list_optional_params = [
+        return _submit_listener(
+            self, "SetLoadBalancerHTTPSListenerAttribute", kwargs,
+            required=("LoadBalancerId", "ListenerPort", "ServerCertificateId", "Bandwidth", "StickySession", "HealthCheck"),
+            fields=(
                 "LoadBalancerId",
                 "ListenerPort",
                 "BackendServerPort",
@@ -1407,32 +1298,9 @@ class Apsara(Aliyun):
                 "CACertificateId",
                 "Bandwidth",
                 "XForwardedFor",
-                "XForwardedFor_SLBIP",
-                "XForwardedFor_SLBID",
-                "XForwardedFor_proto",
-                "Scheduler",
-                "StickySession",
-                "StickySessionType",
-                "CookieTimeout",
-                "Cookie",
-                "HealthCheck",
-                "HealthCheckDomain",
-                "HealthCheckURI",
-                "HealthCheckConnectPort",
-                "HealthyThreshold",
-                "UnhealthyThreshold",
-                "HealthCheckTimeout",
-                "HealthCheckInterval",
-                "HealthCheckHttpCode",
-                "Gzip",
-            ]
-            request = self._get_slb_request("SetLoadBalancerHTTPSListenerAttribute")
-            request = set_request_params(request, list_optional_params, kwargs)
-            ali_result = self._get_result(request, True)
-            return {"result": True, "data": ali_result["RequestId"]}
-        except Exception as e:
-            logger.exception("set load balancer https listener attribute failed")
-            return {"result": False, "message": str(e)}
+            ) + _APSARA_WEB_HEAD + _APSARA_HEALTH_FIELDS + ("Gzip",),
+            failure="set load balancer https listener attribute failed",
+        )
 
     def create_rules(self, **kwargs):
         """

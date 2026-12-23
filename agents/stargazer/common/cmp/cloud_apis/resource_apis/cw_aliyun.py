@@ -334,6 +334,59 @@ class CwAliyun(object):
         )
 
 
+_ALIYUN_WEB_CREATE_CORE = (
+    "LoadBalancerId",
+    "Bandwidth",
+    "ListenerPort",
+    "BackendServerPort",
+    "XForwardedFor",
+    "Scheduler",
+    "StickySession",
+    "StickySessionType",
+    "CookieTimeout",
+    "Cookie",
+    "HealthCheck",
+    "HealthCheckMethod",
+    "HealthCheckDomain",
+    "HealthCheckURI",
+    "HealthyThreshold",
+    "UnhealthyThreshold",
+    "HealthCheckTimeout",
+    "HealthCheckConnectPort",
+    "HealthCheckInterval",
+    "HealthCheckHttpCode",
+)
+
+_ALIYUN_WEB_SET_CORE = (
+    "XForwardedFor",
+    "Scheduler",
+    "StickySession",
+    "StickySessionType",
+    "CookieTimeout",
+    "Cookie",
+    "HealthCheck",
+    "HealthCheckMethod",
+    "HealthCheckDomain",
+    "HealthCheckURI",
+    "HealthyThreshold",
+    "UnhealthyThreshold",
+    "HealthCheckTimeout",
+)
+
+
+def _submit_listener(cloud, action, kwargs, *, required, fields, failure, check_message=False):
+    try:
+        checkout_required_parameters(required, kwargs)
+        request = cloud._set_common_request_params(action, list(fields), **kwargs)
+        result = json.loads(cloud.client.do_action(request))
+        if check_message and result.get("Message"):
+            raise Exception(result["Message"])
+        return {"result": True, "data": result["RequestId"]}
+    except Exception as error:
+        logger.exception(failure)
+        return {"result": False, "message": str(error)}
+
+
 class Aliyun(object):
     """
     阿里云接口类。使用阿里云开发者工具套件（SDK），并进行封装，访问阿里云服务
@@ -3121,30 +3174,10 @@ serverless"""
             TLSCipherPolicy  String	否	安全策略包含HTTPS可选的TLS协议版本和配套的加密算法套件
         :return:
         """
-        try:
-            required_list = ["LoadBalancerId", "ListenerPort", "Bandwidth"]
-            checkout_required_parameters(required_list, kwargs)
-            list_optional_params = [
-                "LoadBalancerId",
-                "Bandwidth",
-                "ListenerPort",
-                "BackendServerPort",
-                "XForwardedFor",
-                "Scheduler",
-                "StickySession",
-                "StickySessionType",
-                "CookieTimeout",
-                "Cookie",
-                "HealthCheck",
-                "HealthCheckMethod",
-                "HealthCheckDomain",
-                "HealthCheckURI",
-                "HealthyThreshold",
-                "UnhealthyThreshold",
-                "HealthCheckTimeout",
-                "HealthCheckConnectPort",
-                "HealthCheckInterval",
-                "HealthCheckHttpCode",
+        return _submit_listener(
+            self, "CreateLoadBalancerTCPListener", kwargs,
+            required=("LoadBalancerId", "ListenerPort", "Bandwidth"),
+            fields=_ALIYUN_WEB_CREATE_CORE + (
                 "ServerCertificateId",
                 "VServerGroupId",
                 "CACertificateId",
@@ -3159,17 +3192,10 @@ serverless"""
                 "RequestTimeout",
                 "EnableHttp2",
                 "TLSCipherPolicy",
-            ]
-            action_name = "CreateLoadBalancerTCPListener"
-            request = self._set_common_request_params(action_name, list_optional_params, **kwargs)
-            response = self.client.do_action(request)
-            ali_result = json.loads(response)
-            if ali_result.get("Message"):
-                raise Exception(ali_result["Message"])
-            return {"result": True, "data": ali_result["RequestId"]}
-        except Exception as e:
-            logger.exception("create load balancer tcp listen failed")
-            return {"result": False, "message": str(e)}
+            ),
+            failure="create load balancer tcp listen failed",
+            check_message=True,
+        )
 
     def create_load_balancer_udp_listen(self, **kwargs):
         """
@@ -3195,10 +3221,10 @@ serverless"""
             Description  String	否	设置监听的描述信息。
         :return:
         """
-        try:
-            required_list = ["LoadBalancerId", "ListenerPort", "Bandwidth"]
-            checkout_required_parameters(required_list, kwargs)
-            list_optional_params = [
+        return _submit_listener(
+            self, "CreateLoadBalancerUDPListener", kwargs,
+            required=("LoadBalancerId", "ListenerPort", "Bandwidth"),
+            fields=(
                 "LoadBalancerId",
                 "ListenerPort",
                 "BackendServerPort",
@@ -3217,17 +3243,10 @@ serverless"""
                 "AclType",
                 "AclStatus",
                 "Description",
-            ]
-            action_name = "CreateLoadBalancerUDPListener"
-            request = self._set_common_request_params(action_name, list_optional_params, **kwargs)
-            response = self.client.do_action(request)
-            ali_result = json.loads(response)
-            if ali_result.get("Message"):
-                raise Exception(ali_result["Message"])
-            return {"result": True, "data": ali_result["RequestId"]}
-        except Exception as e:
-            logger.exception("create load balancer udp listen failed")
-            return {"result": False, "message": str(e)}
+            ),
+            failure="create load balancer udp listen failed",
+            check_message=True,
+        )
 
     def create_load_balancer_http_listen(self, **kwargs):
         """
@@ -3268,30 +3287,10 @@ serverless"""
             RequestTimeout  Integer	否	指定请求超时时间
         :return:
         """
-        try:
-            required_list = ["LoadBalancerId", "ListenerPort", "StickySession", "HealthCheck"]
-            checkout_required_parameters(required_list, kwargs)
-            list_optional_params = [
-                "LoadBalancerId",
-                "Bandwidth",
-                "ListenerPort",
-                "BackendServerPort",
-                "XForwardedFor",
-                "Scheduler",
-                "StickySession",
-                "StickySessionType",
-                "CookieTimeout",
-                "Cookie",
-                "HealthCheck",
-                "HealthCheckMethod",
-                "HealthCheckDomain",
-                "HealthCheckURI",
-                "HealthyThreshold",
-                "UnhealthyThreshold",
-                "HealthCheckTimeout",
-                "HealthCheckConnectPort",
-                "HealthCheckInterval",
-                "HealthCheckHttpCode",
+        return _submit_listener(
+            self, "CreateLoadBalancerHTTPListener", kwargs,
+            required=("LoadBalancerId", "ListenerPort", "StickySession", "HealthCheck"),
+            fields=_ALIYUN_WEB_CREATE_CORE + (
                 "VServerGroupId",
                 "XForwardedFor_SLBIP",
                 "XForwardedFor_SLBID",
@@ -3305,17 +3304,10 @@ serverless"""
                 "ForwardPort",
                 "IdleTimeout",
                 "RequestTimeout",
-            ]
-            action_name = "CreateLoadBalancerHTTPListener"
-            request = self._set_common_request_params(action_name, list_optional_params, **kwargs)
-            response = self.client.do_action(request)
-            ali_result = json.loads(response)
-            if ali_result.get("Message"):
-                raise Exception(ali_result["Message"])
-            return {"result": True, "data": ali_result["RequestId"]}
-        except Exception as e:
-            logger.exception("create load balancer http listen failed")
-            return {"result": False, "message": str(e)}
+            ),
+            failure="create load balancer http listen failed",
+            check_message=True,
+        )
 
     def create_load_balancer_https_listen(self, **kwargs):
         """
@@ -3359,30 +3351,10 @@ serverless"""
                     TLSCipherPolicy  String	否	安全策略包含HTTPS可选的TLS协议版本和配套的加密算法套件。
                 :return:
         """
-        try:
-            required_list = ["LoadBalancerId", "ListenerPort", "StickySession", "HealthCheck", "Bandwidth"]
-            checkout_required_parameters(required_list, kwargs)
-            list_optional_params = [
-                "LoadBalancerId",
-                "Bandwidth",
-                "ListenerPort",
-                "BackendServerPort",
-                "XForwardedFor",
-                "Scheduler",
-                "StickySession",
-                "StickySessionType",
-                "CookieTimeout",
-                "Cookie",
-                "HealthCheck",
-                "HealthCheckMethod",
-                "HealthCheckDomain",
-                "HealthCheckURI",
-                "HealthyThreshold",
-                "UnhealthyThreshold",
-                "HealthCheckTimeout",
-                "HealthCheckConnectPort",
-                "HealthCheckInterval",
-                "HealthCheckHttpCode",
+        return _submit_listener(
+            self, "CreateLoadBalancerHTTPSListener", kwargs,
+            required=("LoadBalancerId", "ListenerPort", "StickySession", "HealthCheck", "Bandwidth"),
+            fields=_ALIYUN_WEB_CREATE_CORE + (
                 "ServerCertificateId",
                 "VServerGroupId",
                 "CACertificateId",
@@ -3398,17 +3370,10 @@ serverless"""
                 "RequestTimeout",
                 "EnableHttp2",
                 "TLSCipherPolicy",
-            ]
-            action_name = "CreateLoadBalancerHTTPSListener"
-            request = self._set_common_request_params(action_name, list_optional_params, **kwargs)
-            response = self.client.do_action(request)
-            ali_result = json.loads(response)
-            if ali_result.get("Message"):
-                raise Exception(ali_result["Message"])
-            return {"result": True, "data": ali_result["RequestId"]}
-        except Exception as e:
-            logger.exception("create load balancer https listen failed")
-            return {"result": False, "message": str(e)}
+            ),
+            failure="create load balancer https listen failed",
+            check_message=True,
+        )
 
     def set_load_balancer_tcp_listener_attribute(self, **kwargs):
         """
@@ -3441,10 +3406,10 @@ serverless"""
             ConnectionDrain  String	否	是否开启连接优雅中断
             ConnectionDrainTimeout  Integer	否	设置连接优雅中断超时时间。
         """
-        try:
-            required_list = ["LoadBalancerId", "ListenerPort"]
-            checkout_required_parameters(required_list, kwargs)
-            list_optional_params = [
+        return _submit_listener(
+            self, "SetLoadBalancerTCPListenerAttribute", kwargs,
+            required=("LoadBalancerId", "ListenerPort"),
+            fields=(
                 "LoadBalancerId",
                 "Bandwidth",
                 "ListenerPort",
@@ -3472,25 +3437,19 @@ serverless"""
                 "Description",
                 "ConnectionDrain",
                 "ConnectionDrainTimeout",
-            ]
-            action_name = "SetLoadBalancerTCPListenerAttribute"
-            request = self._set_common_request_params(action_name, list_optional_params, **kwargs)
-            response = self.client.do_action(request)
-            ali_result = json.loads(response)
-            return {"result": True, "data": ali_result["RequestId"]}
-        except Exception as e:
-            logger.exception("set load balancer tcp listener attribute failed")
-            return {"result": False, "message": str(e)}
+            ),
+            failure="set load balancer tcp listener attribute failed",
+        )
 
     def set_load_balancer_udp_listener_attribute(self, **kwargs):
         """
         修改UDP监听的配置
         :param kwargs: aliyun DescribeMetricListRequest api param, see https://help.aliyun.com/
         """
-        try:
-            required_list = ["LoadBalancerId", "ListenerPort"]
-            checkout_required_parameters(required_list, kwargs)
-            list_optional_params = [
+        return _submit_listener(
+            self, "SetLoadBalancerUDPListenerAttribute", kwargs,
+            required=("LoadBalancerId", "ListenerPort"),
+            fields=(
                 "LoadBalancerId",
                 "ListenerPort",
                 "Bandwidth",
@@ -3510,41 +3469,19 @@ serverless"""
                 "AclType",
                 "AclStatus",
                 "Description",
-            ]
-            action_name = "SetLoadBalancerUDPListenerAttribute"
-            request = self._set_common_request_params(action_name, list_optional_params, **kwargs)
-            response = self.client.do_action(request)
-            ali_result = json.loads(response)
-            return {"result": True, "data": ali_result["RequestId"]}
-        except Exception as e:
-            logger.exception("set load balancer udp listener attribute failed")
-            return {"result": False, "message": str(e)}
+            ),
+            failure="set load balancer udp listener attribute failed",
+        )
 
     def set_load_balancer_http_listener_attribute(self, **kwargs):
         """
         修改HTTP监听的配置
         :param kwargs: aliyun DescribeMetricListRequest api param, see https://help.aliyun.com/
         """
-        try:
-            required_list = ["LoadBalancerId", "ListenerPort"]
-            checkout_required_parameters(required_list, kwargs)
-            list_optional_params = [
-                "LoadBalancerId",
-                "ListenerPort",
-                "Bandwidth",
-                "XForwardedFor",
-                "Scheduler",
-                "StickySession",
-                "StickySessionType",
-                "CookieTimeout",
-                "Cookie",
-                "HealthCheck",
-                "HealthCheckMethod",
-                "HealthCheckDomain",
-                "HealthCheckURI",
-                "HealthyThreshold",
-                "UnhealthyThreshold",
-                "HealthCheckTimeout",
+        return _submit_listener(
+            self, "SetLoadBalancerHTTPListenerAttribute", kwargs,
+            required=("LoadBalancerId", "ListenerPort"),
+            fields=("LoadBalancerId", "ListenerPort", "Bandwidth") + _ALIYUN_WEB_SET_CORE + (
                 "HealthCheckInterval",
                 "HealthCheckConnectPort",
                 "HealthCheckHttpCode",
@@ -3560,43 +3497,25 @@ serverless"""
                 "Description",
                 "IdleTimeout",
                 "RequestTimeout",
-            ]
-            action_name = "SetLoadBalancerHTTPListenerAttribute"
-            request = self._set_common_request_params(action_name, list_optional_params, **kwargs)
-            response = self.client.do_action(request)
-            ali_result = json.loads(response)
-            return {"result": True, "data": ali_result["RequestId"]}
-        except Exception as e:
-            logger.exception("set load balancer http listener attribute failed")
-            return {"result": False, "message": str(e)}
+            ),
+            failure="set load balancer http listener attribute failed",
+        )
 
     def set_load_balancer_https_listener_attribute(self, **kwargs):
         """
         修改HTTPS监听的配置
         :param kwargs: aliyun DescribeMetricListRequest api param, see https://help.aliyun.com/
         """
-        try:
-            required_list = ["LoadBalancerId", "ListenerPort"]
-            checkout_required_parameters(required_list, kwargs)
-            list_optional_params = [
+        return _submit_listener(
+            self, "SetLoadBalancerHTTPSListenerAttribute", kwargs,
+            required=("LoadBalancerId", "ListenerPort"),
+            fields=(
                 "LoadBalancerId",
                 "Bandwidth",
                 "ListenerPort",
                 "EnableHttp2",
                 "TLSCipherPolicy",
-                "XForwardedFor",
-                "Scheduler",
-                "StickySession",
-                "StickySessionType",
-                "CookieTimeout",
-                "Cookie",
-                "HealthCheck",
-                "HealthCheckMethod",
-                "HealthCheckDomain",
-                "HealthCheckURI",
-                "HealthyThreshold",
-                "UnhealthyThreshold",
-                "HealthCheckTimeout",
+            ) + _ALIYUN_WEB_SET_CORE + (
                 "VServerGroup",
                 "HealthCheckConnectPort",
                 "HealthCheckInterval",
@@ -3614,15 +3533,9 @@ serverless"""
                 "Description",
                 "IdleTimeout",
                 "RequestTimeout",
-            ]
-            action_name = "SetLoadBalancerHTTPSListenerAttribute"
-            request = self._set_common_request_params(action_name, list_optional_params, **kwargs)
-            response = self.client.do_action(request)
-            ali_result = json.loads(response)
-            return {"result": True, "data": ali_result["RequestId"]}
-        except Exception as e:
-            logger.exception("set load balancer https listener attribute failed")
-            return {"result": False, "message": str(e)}
+            ),
+            failure="set load balancer https listener attribute failed",
+        )
 
     def create_rules(self, **kwargs):
         """
