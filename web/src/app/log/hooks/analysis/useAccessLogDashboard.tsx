@@ -1,5 +1,6 @@
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import { useTranslation } from '@/utils/i18n';
-import { logPanel, logKpiRow } from './logPanel';
+import { countMetric, logKpiRow, logPanel, logQuery, logTable } from './logPanel';
 
 const WEB_LEVEL_META: Record<
   string,
@@ -94,29 +95,17 @@ export function useAccessLogDashboard({ type, label, sourceField, sourceTitle, e
         {
           caption: { name: '总请求数', description: `当前时间范围内 ${label} 请求总数` },
           color: 'primary',
-          value: 'total_count',
-          dataSourceParams: {
-            searchQuery: access,
-            query: `${access} | stats by (_time:${timeBucket}) count() as total_count`
-          }
+          ...countMetric(access, 'total_count')
         },
         {
           caption: { name: '4xx 请求数', description: '当前时间范围内 4xx 请求总数' },
           color: 'warning',
-          value: 'error4xx',
-          dataSourceParams: {
-            searchQuery: `${access} ${clientError}`,
-            query: `${access} | stats by (_time:${timeBucket}) count() if (${clientError}) as error4xx`
-          }
+          ...countMetric(access, 'error4xx', clientError)
         },
         {
           caption: { name: '5xx 请求数', description: '当前时间范围内 5xx 请求总数' },
           color: 'danger',
-          value: 'error5xx',
-          dataSourceParams: {
-            searchQuery: `${access} ${serverError}`,
-            query: `${access} | stats by (_time:${timeBucket}) count() if (${serverError}) as error5xx`
-          }
+          ...countMetric(access, 'error5xx', serverError)
         },
         {
           caption: { name: '响应字节总量', description: '当前时间范围内响应流量总量' },
@@ -139,11 +128,10 @@ export function useAccessLogDashboard({ type, label, sourceField, sourceTitle, e
         { h: 3, w: 7, x: 0, y: 2 },
         { name: '请求量与异常趋势' },
         { chartType: `${type}Trend` },
-        {
-          searchQuery: access,
-          query:
-            `${access} | stats by (_time:${timeBucket}) count() as total_count, count() if (${clientError}) as error4xx, count() if (${serverError}) as error5xx`
-        }
+        logQuery(
+          access,
+          `stats by (_time:${timeBucket}) count() as total_count, count() if (${clientError}) as error4xx, count() if (${serverError}) as error5xx`
+        )
       ),
       logPanel(
         { h: 3, w: 5, x: 7, y: 2 },
@@ -159,11 +147,10 @@ export function useAccessLogDashboard({ type, label, sourceField, sourceTitle, e
           barColor: '#1677ff',
           displayMaps: { key: url, value: 'count' }
         },
-        {
-          searchQuery: `${access} ${errorStatus} ${url}:*`,
-          query:
-            `${access} ${errorStatus} ${url}:* | stats by (${url}) count() as count | sort by (count desc) | limit 10`
-        }
+        logQuery(
+          `${access} ${errorStatus} ${url}:*`,
+          `stats by (${url}) count() as count | sort by (count desc) | limit 10`
+        )
       ),
       logPanel(
         { h: 3, w: 4, x: 4, y: 5 },
@@ -173,11 +160,10 @@ export function useAccessLogDashboard({ type, label, sourceField, sourceTitle, e
           barColor: '#13c2c2',
           displayMaps: { key: sourceField, value: 'count' }
         },
-        {
-          searchQuery: `${access} ${errorStatus} ${sourceField}:*`,
-          query:
-            `${access} ${errorStatus} ${sourceField}:* | stats by (${sourceField}) count() as count | sort by (count desc) | limit 10`
-        }
+        logQuery(
+          `${access} ${errorStatus} ${sourceField}:*`,
+          `stats by (${sourceField}) count() as count | sort by (count desc) | limit 10`
+        )
       ),
       logPanel(
         { h: 3, w: 4, x: 8, y: 5 },
@@ -188,39 +174,25 @@ export function useAccessLogDashboard({ type, label, sourceField, sourceTitle, e
       logPanel(
         { h: 4, w: 6, x: 0, y: 8 },
         { name: '最近 5xx 请求' },
-        {
-          chartType: `${type}Table`,
-          showIndex: false,
-          columns: [
-            { title: '时间', dataIndex: '_time', key: '_time', width: 160 },
-            { title: '状态码', dataIndex: status, key: status, width: 90, render: renderStatusTag },
-            { title: '方法', dataIndex: `${type}.access.method`, key: `${type}.access.method`, width: 86 },
-            { title: 'URL', dataIndex: url, key: url, width: 220 },
-            { title: '客户端 IP', dataIndex: `${type}.access.remote_ip`, key: `${type}.access.remote_ip`, width: 128 }
-          ]
-        },
-        {
-          searchQuery: `${access} ${serverError}`,
-          query: `${access} ${serverError} | sort by (_time desc) | limit 20`
-        }
+        logTable(`${type}Table`, [
+          tableColumn('_time', '时间', { width: 160 }),
+          tableColumn(status, '状态码', { width: 90, render: renderStatusTag }),
+          tableColumn(`${type}.access.method`, '方法', { width: 86 }),
+          tableColumn(url, 'URL', { width: 220 }),
+          tableColumn(`${type}.access.remote_ip`, '客户端 IP', { width: 128 })
+        ]),
+        logQuery(`${access} ${serverError}`, 'sort by (_time desc) | limit 20')
       ),
       logPanel(
         { h: 4, w: 6, x: 6, y: 8 },
         { name: '最近错误日志' },
-        {
-          chartType: `${type}Table`,
-          showIndex: false,
-          columns: [
-            { title: '时间', dataIndex: '_time', key: '_time', width: 160 },
-            { title: '级别', dataIndex: level, key: level, width: 90, render: renderWebLevel },
-            { title: errorColumn.title, dataIndex: errorColumn.dataIndex, key: errorColumn.dataIndex, width: errorColumn.width },
-            { title: '消息摘要', dataIndex: `${type}.error.message`, key: `${type}.error.message`, width: 360 }
-          ]
-        },
-        {
-          searchQuery: `${errors} ${level}:*`,
-          query: `${errors} ${level}:* | sort by (_time desc) | limit 20`
-        }
+        logTable(`${type}Table`, [
+          tableColumn('_time', '时间', { width: 160 }),
+          tableColumn(level, '级别', { width: 90, render: renderWebLevel }),
+          tableColumn(errorColumn.dataIndex, errorColumn.title, { width: errorColumn.width }),
+          tableColumn(`${type}.error.message`, '消息摘要', { width: 360 })
+        ]),
+        logQuery(`${errors} ${level}:*`, 'sort by (_time desc) | limit 20')
       )
     ]
   };

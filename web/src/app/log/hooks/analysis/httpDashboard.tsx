@@ -38,9 +38,6 @@ const formatInteger = (value: number) => formatCompactNumber(Math.round(value));
 const formatCount = (value: number) =>
   Number.isFinite(value) ? Math.round(value).toLocaleString() : '--';
 
-const formatRatioValue = (value: number) =>
-  Number.isFinite(value) ? `${trimTrailingZeros(value.toFixed(1))}%` : '--';
-
 const formatPercent = (value: number) =>
   Number.isFinite(value) ? `${trimTrailingZeros(value.toFixed(1))}%` : '--';
 
@@ -52,12 +49,6 @@ const formatMs = (value: number) => {
   }
 
   return `${trimTrailingZeros(value.toFixed(value >= 100 ? 0 : 1))}ms`;
-};
-
-const formatMsValue = (value: number) => {
-  if (!Number.isFinite(value)) return '--';
-
-  return Math.round(value).toLocaleString();
 };
 
 const formatTraffic = (value: number) => {
@@ -84,6 +75,26 @@ const toDisplay = (value: unknown, fallback = '--') => {
   return text || fallback;
 };
 
+const rows = {
+  kpi: { y: 0, h: 2, minHeight: 176 },
+  trend: { y: 2, h: 3, minHeight: 300 },
+  urlTable: { y: 6, h: 3, minHeight: 296 },
+  breakdown: { y: 10, h: 3, minHeight: 288 }
+} as const;
+
+const panelLayout = (
+  row: keyof typeof rows,
+  x: number,
+  width: number
+) => ({
+  x,
+  y: rows[row].y,
+  w: width,
+  h: rows[row].h,
+  colSpan: width,
+  minHeight: rows[row].minHeight
+});
+
 export const getHttpDashboardSections = (
   t: (key: string) => string
 ): HttpDashboardSection[] => {
@@ -92,18 +103,30 @@ export const getHttpDashboardSections = (
   const durationQuery = 'collect_type:"http" event.duration:>0';
   const urlScopedDurationQuery =
     'collect_type:"http" url.path:* event.duration:>0';
-  const createMetricColumn = (
+  const metricColumn = (
+    field: string,
     title: string,
-    dataIndex: string,
-    key: string,
     width: number,
-    render: (value: unknown) => React.ReactNode
-  ) => ({
-    title,
-    dataIndex,
-    key,
+    format = formatCount
+  ) => tableColumn(field, title, {
     width,
-    render
+    render: (value: unknown) => format(Number(value || 0))
+  });
+  const durationColumns = () => [
+    metricColumn('avg_duration', t('log.analysis.http.avgResponseTimeMs'), 156),
+    metricColumn('p95_duration', t('log.analysis.http.p95ResponseTimeMs'), 148)
+  ];
+  const kpiLayout = (x: number) => ({
+    ...panelLayout('kpi', x, 2),
+    compact: false,
+    showDescription: true
+  });
+  const kpiConfig = (
+    config: Omit<NonNullable<HttpDashboardSection['valueConfig']>, 'chartType' | 'dataSource'>
+  ) => ({
+    chartType: 'httpKpiCard',
+    dataSource: 1,
+    ...config
   });
   const urlPathColumn = tableColumn('url.path', t('log.analysis.http.urlPath'), {
     width: 168,
@@ -119,19 +142,10 @@ export const getHttpDashboardSections = (
   return [
     {
       i: 'http-total-requests',
-      x: 0,
-      y: 0,
-      w: 2,
-      h: 2,
-      colSpan: 2,
-      minHeight: 176,
-      compact: false,
-      showDescription: true,
+      ...kpiLayout(0),
       name: t('log.analysis.http.totalRequestCount'),
       description: t('log.analysis.http.totalRequestCountDesc'),
-      valueConfig: {
-        chartType: 'httpKpiCard',
-        dataSource: 1,
+      valueConfig: kpiConfig({
         color: 'primary',
         calculation: 'sum',
         valueField: 'reqcount',
@@ -140,23 +154,14 @@ export const getHttpDashboardSections = (
           searchQuery: baseQuery,
           query: `${baseQuery} | stats by (_time:\${_time}) count() as reqcount`
         }
-      }
+      })
     },
     {
       i: 'http-success-rate',
-      x: 2,
-      y: 0,
-      w: 2,
-      h: 2,
-      colSpan: 2,
-      minHeight: 176,
-      compact: false,
-      showDescription: true,
+      ...kpiLayout(2),
       name: t('log.analysis.http.successRate'),
       description: t('log.analysis.http.successRateDesc'),
-      valueConfig: {
-        chartType: 'httpKpiCard',
-        dataSource: 1,
+      valueConfig: kpiConfig({
         color: 'success',
         calculation: 'ratio',
         numeratorField: 'success_count',
@@ -169,23 +174,14 @@ export const getHttpDashboardSections = (
             `${baseQuery} | stats by (_time:\${_time}) count() as total_count, ` +
             `count() if (status:"OK") as success_count`
         }
-      }
+      })
     },
     {
       i: 'http-error-rate',
-      x: 4,
-      y: 0,
-      w: 2,
-      h: 2,
-      colSpan: 2,
-      minHeight: 176,
-      compact: false,
-      showDescription: true,
+      ...kpiLayout(4),
       name: t('log.analysis.http.errorRate'),
       description: t('log.analysis.http.errorRateDesc'),
-      valueConfig: {
-        chartType: 'httpKpiCard',
-        dataSource: 1,
+      valueConfig: kpiConfig({
         color: 'danger',
         calculation: 'ratio',
         numeratorField: 'error_count',
@@ -198,23 +194,14 @@ export const getHttpDashboardSections = (
             `${baseQuery} | stats by (_time:\${_time}) count() as total_count, ` +
             `count() if (status:"Error") as error_count`
         }
-      }
+      })
     },
     {
       i: 'http-p95-latency',
-      x: 6,
-      y: 0,
-      w: 2,
-      h: 2,
-      colSpan: 2,
-      minHeight: 176,
-      compact: false,
-      showDescription: true,
+      ...kpiLayout(6),
       name: t('log.analysis.http.p95ResponseTime'),
       description: t('log.analysis.http.p95ResponseTimeDesc'),
-      valueConfig: {
-        chartType: 'httpKpiCard',
-        dataSource: 1,
+      valueConfig: kpiConfig({
         color: 'accent',
         calculation: 'weightedAverage',
         valueField: 'p95_duration',
@@ -235,23 +222,14 @@ export const getHttpDashboardSections = (
             }
           ]
         }
-      }
+      })
     },
     {
       i: 'http-total-traffic',
-      x: 8,
-      y: 0,
-      w: 2,
-      h: 2,
-      colSpan: 2,
-      minHeight: 176,
-      compact: false,
-      showDescription: true,
+      ...kpiLayout(8),
       name: t('log.analysis.http.totalTraffic'),
       description: t('log.analysis.http.totalTrafficMbDesc'),
-      valueConfig: {
-        chartType: 'httpKpiCard',
-        dataSource: 1,
+      valueConfig: kpiConfig({
         color: 'info',
         calculation: 'sum',
         valueField: 'total_traffic_mb',
@@ -262,23 +240,14 @@ export const getHttpDashboardSections = (
             `${baseQuery} | stats by (_time:\${_time}) sum(network.bytes) as total_traffic_mb ` +
             `| math total_traffic_mb / 1024 / 1024 as total_traffic_mb`
         }
-      }
+      })
     },
     {
       i: 'http-avg-response-time',
-      x: 10,
-      y: 0,
-      w: 2,
-      h: 2,
-      colSpan: 2,
-      minHeight: 176,
-      compact: false,
-      showDescription: true,
+      ...kpiLayout(10),
       name: t('log.analysis.http.avgResponseTime'),
       description: t('log.analysis.http.avgResponseTimeDesc'),
-      valueConfig: {
-        chartType: 'httpKpiCard',
-        dataSource: 1,
+      valueConfig: kpiConfig({
         color: 'warning',
         calculation: 'weightedAverage',
         valueField: 'avg_duration',
@@ -290,16 +259,11 @@ export const getHttpDashboardSections = (
             `${durationQuery} | stats by (_time:\${_time}) count() as reqcount, avg(event.duration) as avg_duration ` +
             `| math avg_duration / 1000000 as avg_duration`
         }
-      }
+      })
     },
     {
       i: 'http-request-trend',
-      x: 0,
-      y: 2,
-      w: 8,
-      h: 3,
-      colSpan: 8,
-      minHeight: 300,
+      ...panelLayout('trend', 0, 8),
       name: t('log.analysis.http.requestTrendTitle'),
       valueConfig: {
         chartType: 'httpRequestTrend',
@@ -322,12 +286,7 @@ export const getHttpDashboardSections = (
     },
     {
       i: 'http-status-distribution',
-      x: 8,
-      y: 2,
-      w: 4,
-      h: 3,
-      colSpan: 4,
-      minHeight: 300,
+      ...panelLayout('trend', 8, 4),
       name: t('log.analysis.http.statusCodeCategoryDistribution'),
       valueConfig: {
         chartType: 'httpStatusCategoryDonut',
@@ -349,12 +308,7 @@ export const getHttpDashboardSections = (
     },
     {
       i: 'http-top-urls',
-      x: 0,
-      y: 6,
-      w: 4,
-      h: 3,
-      colSpan: 4,
-      minHeight: 296,
+      ...panelLayout('urlTable', 0, 4),
       name: t('log.analysis.http.topFrequentUrls'),
       valueConfig: {
         chartType: 'httpRequestTable',
@@ -362,34 +316,9 @@ export const getHttpDashboardSections = (
         showIndex: true,
         columns: [
           urlPathColumn,
-          createMetricColumn(
-            t('log.analysis.http.requestCountTimes'),
-            'reqcount',
-            'reqcount',
-            108,
-            (value: unknown) => formatCount(Number(value || 0))
-          ),
-          createMetricColumn(
-            t('log.analysis.http.share'),
-            'req_ratio',
-            'req_ratio',
-            72,
-            (value: unknown) => formatRatioValue(Number(value || 0))
-          ),
-          createMetricColumn(
-            t('log.analysis.http.avgResponseTimeMs'),
-            'avg_duration',
-            'avg_duration',
-            156,
-            (value: unknown) => formatMsValue(Number(value || 0))
-          ),
-          createMetricColumn(
-            t('log.analysis.http.p95ResponseTimeMs'),
-            'p95_duration',
-            'p95_duration',
-            148,
-            (value: unknown) => formatMsValue(Number(value || 0))
-          )
+          metricColumn('reqcount', t('log.analysis.http.requestCountTimes'), 108),
+          metricColumn('req_ratio', t('log.analysis.http.share'), 72, formatPercent),
+          ...durationColumns()
         ],
         dataSourceParams: {
           searchQuery: urlScopedQuery,
@@ -411,12 +340,7 @@ export const getHttpDashboardSections = (
     },
     {
       i: 'http-slow-urls',
-      x: 4,
-      y: 6,
-      w: 4,
-      h: 3,
-      colSpan: 4,
-      minHeight: 296,
+      ...panelLayout('urlTable', 4, 4),
       name: t('log.analysis.http.topSlowUrls'),
       valueConfig: {
         chartType: 'httpRequestTable',
@@ -424,27 +348,8 @@ export const getHttpDashboardSections = (
         showIndex: true,
         columns: [
           urlPathColumn,
-          createMetricColumn(
-            t('log.analysis.http.requestCountTimes'),
-            'reqcount',
-            'reqcount',
-            108,
-            (value: unknown) => formatCount(Number(value || 0))
-          ),
-          createMetricColumn(
-            t('log.analysis.http.avgResponseTimeMs'),
-            'avg_duration',
-            'avg_duration',
-            156,
-            (value: unknown) => formatMsValue(Number(value || 0))
-          ),
-          createMetricColumn(
-            t('log.analysis.http.p95ResponseTimeMs'),
-            'p95_duration',
-            'p95_duration',
-            148,
-            (value: unknown) => formatMsValue(Number(value || 0))
-          )
+          metricColumn('reqcount', t('log.analysis.http.requestCountTimes'), 108),
+          ...durationColumns()
         ],
         dataSourceParams: {
           searchQuery: urlScopedDurationQuery,
@@ -469,12 +374,7 @@ export const getHttpDashboardSections = (
     },
     {
       i: 'http-error-urls',
-      x: 8,
-      y: 6,
-      w: 4,
-      h: 3,
-      colSpan: 4,
-      minHeight: 296,
+      ...panelLayout('urlTable', 8, 4),
       name: t('log.analysis.http.topErrorUrls'),
       valueConfig: {
         chartType: 'httpRequestTable',
@@ -482,34 +382,13 @@ export const getHttpDashboardSections = (
         showIndex: true,
         columns: [
           urlPathColumn,
-          createMetricColumn(
-            t('log.analysis.http.requestCountTimes'),
-            'reqcount',
-            'reqcount',
-            108,
-            (value: unknown) => formatCount(Number(value || 0))
-          ),
-          createMetricColumn(
-            t('log.analysis.http.errorCountTimes'),
-            'error_count',
-            'error_count',
-            104,
-            (value: unknown) => formatCount(Number(value || 0))
-          ),
-          createMetricColumn(
-            t('log.analysis.http.errorRateSimple'),
-            'error_rate',
-            'error_rate',
-            92,
-            (value: unknown) => formatRatioValue(Number(value || 0))
-          ),
-          createMetricColumn(
-            t('log.analysis.http.primaryStatusCode'),
-            'primary_status_code',
-            'primary_status_code',
-            168,
-            (value: unknown) => toDisplay(value)
-          )
+          metricColumn('reqcount', t('log.analysis.http.requestCountTimes'), 108),
+          metricColumn('error_count', t('log.analysis.http.errorCountTimes'), 104),
+          metricColumn('error_rate', t('log.analysis.http.errorRateSimple'), 92, formatPercent),
+          tableColumn('primary_status_code', t('log.analysis.http.primaryStatusCode'), {
+            width: 168,
+            render: (value: unknown) => toDisplay(value)
+          })
         ],
         dataSourceParams: {
           searchQuery: `${urlScopedQuery} status:"Error"`,
@@ -534,12 +413,7 @@ export const getHttpDashboardSections = (
     },
     {
       i: 'http-method-distribution',
-      x: 0,
-      y: 10,
-      w: 4,
-      h: 3,
-      colSpan: 4,
-      minHeight: 288,
+      ...panelLayout('breakdown', 0, 4),
       name: t('log.analysis.http.methodDistribution'),
       valueConfig: {
         chartType: 'httpDonut',
@@ -558,12 +432,7 @@ export const getHttpDashboardSections = (
     },
     {
       i: 'http-latency-distribution',
-      x: 4,
-      y: 10,
-      w: 3,
-      h: 3,
-      colSpan: 3,
-      minHeight: 288,
+      ...panelLayout('breakdown', 4, 3),
       name: t('log.analysis.http.responseTimeDistribution'),
       valueConfig: {
         chartType: 'httpLatencyBar',
@@ -599,12 +468,7 @@ export const getHttpDashboardSections = (
     },
     {
       i: 'http-status-trend',
-      x: 7,
-      y: 10,
-      w: 5,
-      h: 3,
-      colSpan: 5,
-      minHeight: 288,
+      ...panelLayout('breakdown', 7, 5),
       name: t('log.analysis.http.statusCodeTrend'),
       valueConfig: {
         chartType: 'httpStatusTrend',

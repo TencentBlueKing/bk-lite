@@ -52,3 +52,54 @@ export function logKpiRow(chartType: string, width: number, cards: KpiCard[]) {
     )
   );
 }
+
+// 卡片聚合与点击下钻共用一份条件。多个备选条件在搜索时必须整体加括号。
+export function countMetric(base: string, value: string, condition?: string | { group: string }) {
+  const filter = typeof condition === 'object' ? condition.group : condition;
+  const search = typeof condition === 'object' ? `(${filter})` : filter;
+  const count = filter ? `count() if (${filter})` : 'count()';
+  return {
+    value,
+    dataSourceParams: {
+      searchQuery: search ? `${base} ${search}` : base,
+      query: `${base} | stats by (_time:\${_time}) ${count} as ${value}`
+    }
+  };
+}
+
+interface MetricCard {
+  name: string;
+  description: string;
+  metricLabel: string;
+  field: string;
+  icon?: string;
+  color?: string;
+  searchQuery: string;
+  query: string;
+}
+
+export function logMetricCard(chartType: string, x: number, card: MetricCard) {
+  const { name, description, field, searchQuery, query, ...options } = card;
+  return logPanel(
+    { h: 2, w: 3, x, y: 0 },
+    { name, moved: false, static: false, description },
+    {
+      chartType,
+      ...options,
+      displayMaps: { type: 'single', key: field, value: field, tooltipField: field }
+    },
+    { searchQuery, query }
+  );
+}
+
+export function logTable<Column>(
+  chartType: string,
+  columns: Column[],
+  { showIndex = false } = {}
+) {
+  return { chartType, showIndex, columns };
+}
+
+export function logQuery(searchQuery: string, pipeline: string) {
+  return { searchQuery, query: `${searchQuery} | ${pipeline}` };
+}

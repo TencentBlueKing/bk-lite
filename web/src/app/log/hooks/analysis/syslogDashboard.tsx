@@ -1,6 +1,7 @@
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import { renderRatioProgress } from './logCellRenderers';
 import { useTranslation } from '@/utils/i18n';
-import { logPanel, logKpiRow } from './logPanel';
+import { countMetric, logKpiRow, logPanel, logQuery, logTable } from './logPanel';
 
 const SYSLOG_BASE = 'collect_type:"syslog"';
 const SYSLOG_HOST = 'hostname';
@@ -60,20 +61,12 @@ export const useSyslogDashboard = () => {
         {
           caption: { name: '总日志数', description: '当前时间范围内 Syslog 日志总数' },
           color: 'primary',
-          value: 'total_count',
-          dataSourceParams: {
-            searchQuery: SYSLOG_BASE,
-            query: `${SYSLOG_BASE} | stats by (_time:${TIME_BUCKET}) count() as total_count`
-          }
+          ...countMetric(SYSLOG_BASE, 'total_count')
         },
         {
           caption: { name: '高危日志数', description: '当前时间范围内高严重级别日志总数' },
           color: 'danger',
-          value: 'high_count',
-          dataSourceParams: {
-            searchQuery: `${SYSLOG_BASE} (${SYSLOG_HIGH_FILTER})`,
-            query: `${SYSLOG_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${SYSLOG_HIGH_FILTER}) as high_count`
-          }
+          ...countMetric(SYSLOG_BASE, 'high_count', { group: SYSLOG_HIGH_FILTER })
         },
         {
           caption: { name: '活跃主机数', description: '在该时间范围内产生日志的主机数量' },
@@ -100,34 +93,29 @@ export const useSyslogDashboard = () => {
         { h: 3, w: 7, x: 0, y: 2 },
         { name: '日志量与高危日志趋势' },
         { chartType: 'syslogTrend' },
-        {
-          searchQuery: SYSLOG_BASE,
-          query:
-            `${SYSLOG_BASE} | stats by (_time:${TIME_BUCKET}) count() as total_count, count() if (${SYSLOG_HIGH_FILTER}) as high_count`
-        }
+        logQuery(
+          SYSLOG_BASE,
+          `stats by (_time:${TIME_BUCKET}) count() as total_count, count() if (${SYSLOG_HIGH_FILTER}) as high_count`
+        )
       ),
       logPanel(
         { h: 3, w: 5, x: 7, y: 2 },
         { name: '严重级别分布' },
         { chartType: 'syslogPie', displayMaps: { key: 'severity', value: 'count' } },
-        {
-          searchQuery: `${SYSLOG_BASE} ${SYSLOG_SEVERITY}:*`,
-          query: `${SYSLOG_BASE} ${SYSLOG_SEVERITY}:* | stats by (${SYSLOG_SEVERITY}) count() as count | sort by (count desc)`
-        }
+        logQuery(
+          `${SYSLOG_BASE} ${SYSLOG_SEVERITY}:*`,
+          `stats by (${SYSLOG_SEVERITY}) count() as count | sort by (count desc)`
+        )
       ),
       logPanel(
         { h: 3, w: 4, x: 0, y: 5 },
         { name: 'Top 高危主机' },
-        {
-          chartType: 'syslogTable',
-          showIndex: true,
-          columns: [
-            { title: '主机', dataIndex: 'hostname', key: 'hostname', width: 150 },
-            { title: '总日志数 (条)', dataIndex: 'total_count', key: 'total_count', width: 110 },
-            { title: '高危日志数 (条)', dataIndex: 'high_count', key: 'high_count', width: 120 },
-            { title: '高危占比', dataIndex: 'ratio', key: 'ratio', width: 140, render: renderRatioProgress }
-          ]
-        },
+        logTable('syslogTable', [
+          tableColumn('hostname', '主机', { width: 150 }),
+          tableColumn('total_count', '总日志数 (条)', { width: 110 }),
+          tableColumn('high_count', '高危日志数 (条)', { width: 120 }),
+          tableColumn('ratio', '高危占比', { width: 140, render: renderRatioProgress })
+        ], { showIndex: true }),
         {
           searchQuery: `${SYSLOG_BASE} ${SYSLOG_HOST}:*`,
           query: `${SYSLOG_BASE} ${SYSLOG_HOST}:* | stats by (${SYSLOG_HOST}) count() as total_count, count() if (${SYSLOG_HIGH_FILTER}) as high_count | sort by (high_count desc, total_count desc) | limit 10`,
@@ -137,16 +125,12 @@ export const useSyslogDashboard = () => {
       logPanel(
         { h: 3, w: 4, x: 4, y: 5 },
         { name: 'Top 高危应用' },
-        {
-          chartType: 'syslogTable',
-          showIndex: true,
-          columns: [
-            { title: '应用', dataIndex: 'appname', key: 'appname', width: 150 },
-            { title: '总日志数 (条)', dataIndex: 'total_count', key: 'total_count', width: 110 },
-            { title: '高危日志数 (条)', dataIndex: 'high_count', key: 'high_count', width: 120 },
-            { title: '高危占比', dataIndex: 'ratio', key: 'ratio', width: 140, render: renderRatioProgress }
-          ]
-        },
+        logTable('syslogTable', [
+          tableColumn('appname', '应用', { width: 150 }),
+          tableColumn('total_count', '总日志数 (条)', { width: 110 }),
+          tableColumn('high_count', '高危日志数 (条)', { width: 120 }),
+          tableColumn('ratio', '高危占比', { width: 140, render: renderRatioProgress })
+        ], { showIndex: true }),
         {
           searchQuery: `${SYSLOG_BASE} ${SYSLOG_APP}:*`,
           query: `${SYSLOG_BASE} ${SYSLOG_APP}:* | stats by (${SYSLOG_APP}) count() as total_count, count() if (${SYSLOG_HIGH_FILTER}) as high_count | sort by (high_count desc, total_count desc) | limit 10`,
@@ -157,50 +141,39 @@ export const useSyslogDashboard = () => {
         { h: 3, w: 4, x: 8, y: 5 },
         { name: 'Facility 分布' },
         { chartType: 'dockerBar', barColor: '#1677ff', displayMaps: { key: 'facility', value: 'count' } },
-        {
-          searchQuery: `${SYSLOG_BASE} ${SYSLOG_FACILITY}:*`,
-          query: `${SYSLOG_BASE} ${SYSLOG_FACILITY}:* | stats by (${SYSLOG_FACILITY}) count() as count | sort by (count desc) | limit 10`
-        }
+        logQuery(
+          `${SYSLOG_BASE} ${SYSLOG_FACILITY}:*`,
+          `stats by (${SYSLOG_FACILITY}) count() as count | sort by (count desc) | limit 10`
+        )
       ),
       logPanel(
         { h: 4, w: 6, x: 0, y: 8 },
         { name: '最近高危日志' },
-        {
-          chartType: 'syslogTable',
-          showIndex: false,
-          columns: [
-            { title: '时间', dataIndex: '_time', key: '_time', width: 160 },
-            { title: '主机', dataIndex: 'hostname', key: 'hostname', width: 140 },
-            { title: '应用', dataIndex: 'appname', key: 'appname', width: 120 },
-            { title: 'Facility', dataIndex: 'facility', key: 'facility', width: 90 },
-            { title: 'Severity', dataIndex: 'severity', key: 'severity', width: 96, render: renderSyslogSeverity },
-            { title: '进程ID', dataIndex: 'procid', key: 'procid', width: 90 },
-            { title: '来源IP', dataIndex: 'source_ip', key: 'source_ip', width: 110 },
-            { title: '消息摘要', dataIndex: 'message', key: 'message', width: 320 }
-          ]
-        },
-        {
-          searchQuery: `${SYSLOG_BASE} (${SYSLOG_HIGH_FILTER})`,
-          query: `${SYSLOG_BASE} (${SYSLOG_HIGH_FILTER}) | sort by (_time desc) | limit 20`
-        }
+        logTable('syslogTable', [
+          tableColumn('_time', '时间', { width: 160 }),
+          tableColumn('hostname', '主机', { width: 140 }),
+          tableColumn('appname', '应用', { width: 120 }),
+          tableColumn('facility', 'Facility', { width: 90 }),
+          tableColumn('severity', 'Severity', { width: 96, render: renderSyslogSeverity }),
+          tableColumn('procid', '进程ID', { width: 90 }),
+          tableColumn('source_ip', '来源IP', { width: 110 }),
+          tableColumn('message', '消息摘要', { width: 320 })
+        ]),
+        logQuery(`${SYSLOG_BASE} (${SYSLOG_HIGH_FILTER})`, 'sort by (_time desc) | limit 20')
       ),
       logPanel(
         { h: 4, w: 6, x: 6, y: 8 },
         { name: '最近 Syslog 明细' },
-        {
-          chartType: 'syslogTable',
-          showIndex: false,
-          columns: [
-            { title: '时间', dataIndex: '_time', key: '_time', width: 160 },
-            { title: '主机', dataIndex: 'hostname', key: 'hostname', width: 140 },
-            { title: '应用', dataIndex: 'appname', key: 'appname', width: 120 },
-            { title: 'Facility', dataIndex: 'facility', key: 'facility', width: 90 },
-            { title: 'Severity', dataIndex: 'severity', key: 'severity', width: 96, render: renderSyslogSeverity },
-            { title: '进程ID', dataIndex: 'procid', key: 'procid', width: 90 },
-            { title: '来源IP', dataIndex: 'source_ip', key: 'source_ip', width: 110 },
-            { title: '消息摘要', dataIndex: 'message', key: 'message', width: 320 }
-          ]
-        },
+        logTable('syslogTable', [
+          tableColumn('_time', '时间', { width: 160 }),
+          tableColumn('hostname', '主机', { width: 140 }),
+          tableColumn('appname', '应用', { width: 120 }),
+          tableColumn('facility', 'Facility', { width: 90 }),
+          tableColumn('severity', 'Severity', { width: 96, render: renderSyslogSeverity }),
+          tableColumn('procid', '进程ID', { width: 90 }),
+          tableColumn('source_ip', '来源IP', { width: 110 }),
+          tableColumn('message', '消息摘要', { width: 320 })
+        ]),
         { searchQuery: SYSLOG_BASE, query: `${SYSLOG_BASE} | sort by (_time desc) | limit 20` }
       )
     ]

@@ -1,5 +1,6 @@
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import { useTranslation } from '@/utils/i18n';
-import { logPanel, logKpiRow } from './logPanel';
+import { countMetric, logKpiRow, logPanel, logQuery, logTable } from './logPanel';
 
 const FIM_BASE =
   'collect_type:"file_integrity" service.name:"bk-lite-analysis-sample" event.dataset:"file_integrity"';
@@ -60,71 +61,50 @@ export const useFileIntegrityDashboard = () => {
         {
           caption: { name: '总变更数', description: '总变更次数（次）' },
           color: 'primary',
-          value: 'total_count',
-          dataSourceParams: {
-            searchQuery: FIM_BASE,
-            query: `${FIM_BASE} | stats by (_time:${TIME_BUCKET}) count() as total_count`
-          }
+          ...countMetric(FIM_BASE, 'total_count')
         },
         {
           caption: { name: '新增文件数', description: '新增文件数量（次）' },
           color: 'success',
-          value: 'created_count',
-          dataSourceParams: {
-            searchQuery: `${FIM_BASE} ${FIM_ACTION}:"created"`,
-            query: `${FIM_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${FIM_ACTION}:"created") as created_count`
-          }
+          ...countMetric(FIM_BASE, 'created_count', `${FIM_ACTION}:"created"`)
         },
         {
           caption: { name: '修改文件数', description: '修改文件数量（次）' },
           color: 'accent',
-          value: 'updated_count',
-          dataSourceParams: {
-            searchQuery: `${FIM_BASE} ${FIM_ACTION}:"updated"`,
-            query: `${FIM_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${FIM_ACTION}:"updated") as updated_count`
-          }
+          ...countMetric(FIM_BASE, 'updated_count', `${FIM_ACTION}:"updated"`)
         },
         {
           caption: { name: '删除文件数', description: '删除文件数量（次）' },
           color: 'danger',
-          value: 'deleted_count',
-          dataSourceParams: {
-            searchQuery: `${FIM_BASE} ${FIM_ACTION}:"deleted"`,
-            query: `${FIM_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${FIM_ACTION}:"deleted") as deleted_count`
-          }
+          ...countMetric(FIM_BASE, 'deleted_count', `${FIM_ACTION}:"deleted"`)
         }
       ]),
       logPanel(
         { h: 3, w: 8, x: 0, y: 2 },
         { name: '文件变更趋势' },
         { chartType: 'fileIntegrityTrend' },
-        {
-          searchQuery: FIM_BASE,
-          query:
-            `${FIM_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${FIM_ACTION}:"created") as created_count, count() if (${FIM_ACTION}:"updated") as updated_count, count() if (${FIM_ACTION}:"deleted") as deleted_count, count() if (${FIM_ACTION}:"permission_changed") as permission_count`
-        }
+        logQuery(
+          FIM_BASE,
+          `stats by (_time:${TIME_BUCKET}) count() if (${FIM_ACTION}:"created") as created_count, count() if (${FIM_ACTION}:"updated") as updated_count, count() if (${FIM_ACTION}:"deleted") as deleted_count, count() if (${FIM_ACTION}:"permission_changed") as permission_count`
+        )
       ),
       logPanel(
         { h: 3, w: 4, x: 8, y: 2 },
         { name: '变更类型分布' },
         { chartType: 'fileIntegrityPie', displayMaps: { key: 'file_action', value: 'count' } },
-        {
-          searchQuery: `${FIM_BASE} ${FIM_ACTION}:*`,
-          query: `${FIM_BASE} ${FIM_ACTION}:* | stats by (${FIM_ACTION}) count() as count | sort by (count desc)`
-        }
+        logQuery(
+          `${FIM_BASE} ${FIM_ACTION}:*`,
+          `stats by (${FIM_ACTION}) count() as count | sort by (count desc)`
+        )
       ),
       logPanel(
         { h: 3, w: 4, x: 0, y: 5 },
         { name: 'Top 高频变更路径' },
-        {
-          chartType: 'fileIntegrityTable',
-          showIndex: true,
-          columns: [
-            { title: '路径', dataIndex: 'file_path', key: 'file_path', width: 210 },
-            { title: '变更次数（次）', dataIndex: 'change_count', key: 'change_count', width: 110 },
-            { title: '占比', dataIndex: 'ratio', key: 'ratio', width: 86 }
-          ]
-        },
+        logTable('fileIntegrityTable', [
+          tableColumn('file_path', '路径', { width: 210 }),
+          tableColumn('change_count', '变更次数（次）', { width: 110 }),
+          tableColumn('ratio', '占比', { width: 86 })
+        ], { showIndex: true }),
         {
           searchQuery: `${FIM_BASE} ${FIM_PATH}:*`,
           query: `${FIM_BASE} ${FIM_PATH}:* | stats by (${FIM_PATH}) count() as change_count | sort by (change_count desc) | limit 10`,
@@ -135,15 +115,11 @@ export const useFileIntegrityDashboard = () => {
       logPanel(
         { h: 3, w: 4, x: 4, y: 5 },
         { name: 'Top 变更主机' },
-        {
-          chartType: 'fileIntegrityTable',
-          showIndex: true,
-          columns: [
-            { title: '主机', dataIndex: 'host.name', key: 'host.name', width: 140 },
-            { title: '变更次数（次）', dataIndex: 'change_count', key: 'change_count', width: 110 },
-            { title: '占比', dataIndex: 'ratio', key: 'ratio', width: 86 }
-          ]
-        },
+        logTable('fileIntegrityTable', [
+          tableColumn('host.name', '主机', { width: 140 }),
+          tableColumn('change_count', '变更次数（次）', { width: 110 }),
+          tableColumn('ratio', '占比', { width: 86 })
+        ], { showIndex: true }),
         {
           searchQuery: `${FIM_BASE} ${FIM_HOST}:*`,
           query: `${FIM_BASE} ${FIM_HOST}:* | stats by (${FIM_HOST}) count() as change_count | sort by (change_count desc) | limit 10`,
@@ -154,62 +130,49 @@ export const useFileIntegrityDashboard = () => {
       logPanel(
         { h: 3, w: 4, x: 8, y: 5 },
         { name: 'Top 删除文件路径' },
-        {
-          chartType: 'fileIntegrityTable',
-          showIndex: true,
-          columns: [
-            { title: '路径', dataIndex: 'file_path', key: 'file_path', width: 210 },
-            { title: '删除次数（次）', dataIndex: 'deleted_count', key: 'deleted_count', width: 120 },
-            { title: '最近删除时间', dataIndex: 'last_change_time', key: 'last_change_time', width: 166 }
-          ]
-        },
-        {
-          searchQuery: `${FIM_BASE} ${FIM_ACTION}:"deleted" ${FIM_PATH}:*`,
-          query:
-            `${FIM_BASE} ${FIM_ACTION}:"deleted" ${FIM_PATH}:* | stats by (${FIM_PATH}) count() as deleted_count, max(_time) as last_change_time | sort by (deleted_count desc) | limit 10`
-        }
+        logTable('fileIntegrityTable', [
+          tableColumn('file_path', '路径', { width: 210 }),
+          tableColumn('deleted_count', '删除次数（次）', { width: 120 }),
+          tableColumn('last_change_time', '最近删除时间', { width: 166 })
+        ], { showIndex: true }),
+        logQuery(
+          `${FIM_BASE} ${FIM_ACTION}:"deleted" ${FIM_PATH}:*`,
+          `stats by (${FIM_PATH}) count() as deleted_count, max(_time) as last_change_time | sort by (deleted_count desc) | limit 10`
+        )
       ),
       logPanel(
         { h: 4, w: 6, x: 0, y: 8 },
         { name: '最近文件变更明细' },
-        {
-          chartType: 'fileIntegrityTable',
-          showIndex: false,
-          columns: [
-            { title: '时间', dataIndex: '_time', key: '_time', width: 166 },
-            { title: '主机', dataIndex: 'host.name', key: 'host.name', width: 82 },
-            { title: '动作', dataIndex: 'file_action', key: 'file_action', width: 88, render: renderActionTag },
-            { title: '路径', dataIndex: 'file_path', key: 'file_path', width: 210 },
-            { title: 'owner', dataIndex: 'user.name', key: 'user.name', width: 88 },
-            { title: 'group', dataIndex: 'group.name', key: 'group.name', width: 88 },
-            { title: 'mode', dataIndex: 'file.mode', key: 'file.mode', width: 96 },
-            { title: 'mtime', dataIndex: 'mtime', key: 'mtime', width: 166 },
-            { title: 'hash', dataIndex: 'hash.sha256', key: 'hash.sha256', width: 150 }
-          ]
-        },
+        logTable('fileIntegrityTable', [
+          tableColumn('_time', '时间', { width: 166 }),
+          tableColumn('host.name', '主机', { width: 82 }),
+          tableColumn('file_action', '动作', { width: 88, render: renderActionTag }),
+          tableColumn('file_path', '路径', { width: 210 }),
+          tableColumn('user.name', 'owner', { width: 88 }),
+          tableColumn('group.name', 'group', { width: 88 }),
+          tableColumn('file.mode', 'mode', { width: 96 }),
+          tableColumn('mtime', 'mtime', { width: 166 }),
+          tableColumn('hash.sha256', 'hash', { width: 150 })
+        ]),
         { searchQuery: FIM_BASE, query: `${FIM_BASE} | sort by (_time desc) | limit 20` }
       ),
       logPanel(
         { h: 4, w: 6, x: 6, y: 8 },
         { name: '最近删除/修改明细' },
-        {
-          chartType: 'fileIntegrityTable',
-          showIndex: false,
-          columns: [
-            { title: '时间', dataIndex: '_time', key: '_time', width: 166 },
-            { title: '主机', dataIndex: 'host.name', key: 'host.name', width: 82 },
-            { title: '动作', dataIndex: 'file_action', key: 'file_action', width: 88, render: renderActionTag },
-            { title: '路径', dataIndex: 'file_path', key: 'file_path', width: 180 },
-            { title: 'owner', dataIndex: 'user.name', key: 'user.name', width: 88 },
-            { title: 'group', dataIndex: 'group.name', key: 'group.name', width: 88 },
-            { title: 'mode', dataIndex: 'file.mode', key: 'file.mode', width: 96 },
-            { title: 'hash', dataIndex: 'hash.sha256', key: 'hash.sha256', width: 140 }
-          ]
-        },
-        {
-          searchQuery: `${FIM_BASE} (${FIM_ACTION}:"deleted" OR ${FIM_ACTION}:"updated")`,
-          query: `${FIM_BASE} (${FIM_ACTION}:"deleted" OR ${FIM_ACTION}:"updated") | sort by (_time desc) | limit 20`
-        }
+        logTable('fileIntegrityTable', [
+          tableColumn('_time', '时间', { width: 166 }),
+          tableColumn('host.name', '主机', { width: 82 }),
+          tableColumn('file_action', '动作', { width: 88, render: renderActionTag }),
+          tableColumn('file_path', '路径', { width: 180 }),
+          tableColumn('user.name', 'owner', { width: 88 }),
+          tableColumn('group.name', 'group', { width: 88 }),
+          tableColumn('file.mode', 'mode', { width: 96 }),
+          tableColumn('hash.sha256', 'hash', { width: 140 })
+        ]),
+        logQuery(
+          `${FIM_BASE} (${FIM_ACTION}:"deleted" OR ${FIM_ACTION}:"updated")`,
+          'sort by (_time desc) | limit 20'
+        )
       )
     ]
   };

@@ -1,5 +1,6 @@
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import { useTranslation } from '@/utils/i18n';
-import { logPanel, logKpiRow } from './logPanel';
+import { countMetric, logKpiRow, logPanel, logQuery, logTable } from './logPanel';
 
 const RABBIT_BASE =
   'collect_type:"rabbitmq" service.name:"bk-lite-analysis-sample" event.dataset:"rabbitmq.log"';
@@ -98,75 +99,53 @@ export const useRabbitmqDashboard = () => {
         {
           caption: { name: '总日志数', description: '当前时间范围内 RabbitMQ 日志总数' },
           color: 'primary',
-          value: 'total_count',
-          dataSourceParams: {
-            searchQuery: RABBIT_BASE,
-            query: `${RABBIT_BASE} | stats by (_time:${TIME_BUCKET}) count() as total_count`
-          }
+          ...countMetric(RABBIT_BASE, 'total_count')
         },
         {
           caption: { name: 'Error 日志数', description: '当前时间范围内 Error 日志总数' },
           color: 'danger',
-          value: 'error_count',
-          dataSourceParams: {
-            searchQuery: `${RABBIT_BASE} ${RABBIT_LEVEL}:"error"`,
-            query: `${RABBIT_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${RABBIT_LEVEL}:"error") as error_count`
-          }
+          ...countMetric(RABBIT_BASE, 'error_count', `${RABBIT_LEVEL}:"error"`)
         },
         {
           caption: { name: 'Warning 日志数', description: '当前时间范围内 Warning 日志总数' },
           color: 'warning',
-          value: 'warning_count',
-          dataSourceParams: {
-            searchQuery: `${RABBIT_BASE} ${RABBIT_LEVEL}:"warning"`,
-            query: `${RABBIT_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${RABBIT_LEVEL}:"warning") as warning_count`
-          }
+          ...countMetric(RABBIT_BASE, 'warning_count', `${RABBIT_LEVEL}:"warning"`)
         },
         {
           caption: { name: '关键异常数', description: '按关键词匹配得到的关键异常日志数' },
           color: 'accent',
-          value: 'event_count',
-          dataSourceParams: {
-            searchQuery: `${RABBIT_BASE} (${keywordQuery})`,
-            query: `${RABBIT_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${keywordQuery}) as event_count`
-          }
+          ...countMetric(RABBIT_BASE, 'event_count', { group: keywordQuery })
         }
       ]),
       logPanel(
         { h: 3, w: 8, x: 0, y: 2 },
         { name: '日志量与错误量趋势' },
         { chartType: 'rabbitmqTrend' },
-        {
-          searchQuery: RABBIT_BASE,
-          query:
-            `${RABBIT_BASE} | stats by (_time:${TIME_BUCKET}) count() as total_count, count() if (${RABBIT_LEVEL}:"error") as error_count, count() if (${RABBIT_LEVEL}:"warning") as warning_count, count() if (${keywordQuery}) as event_count`
-        }
+        logQuery(
+          RABBIT_BASE,
+          `stats by (_time:${TIME_BUCKET}) count() as total_count, count() if (${RABBIT_LEVEL}:"error") as error_count, count() if (${RABBIT_LEVEL}:"warning") as warning_count, count() if (${keywordQuery}) as event_count`
+        )
       ),
       logPanel(
         { h: 3, w: 4, x: 8, y: 2 },
         { name: '日志级别分布' },
         { chartType: 'rabbitmqPie', displayMaps: { key: 'rabbitmq.log.level', value: 'count' } },
-        {
-          searchQuery: `${RABBIT_BASE} ${RABBIT_LEVEL}:*`,
-          query: `${RABBIT_BASE} ${RABBIT_LEVEL}:* | stats by (${RABBIT_LEVEL}) count() as count | sort by (count desc)`
-        }
+        logQuery(
+          `${RABBIT_BASE} ${RABBIT_LEVEL}:*`,
+          `stats by (${RABBIT_LEVEL}) count() as count | sort by (count desc)`
+        )
       ),
       logPanel(
         { h: 3, w: 4, x: 0, y: 5 },
         { name: 'Top 错误消息摘要' },
-        {
-          chartType: 'rabbitmqTable',
-          showIndex: true,
-          columns: [
-            { title: '错误消息', dataIndex: 'rabbitmq.log.message', key: 'rabbitmq.log.message', width: 320 },
-            { title: '出现次数', dataIndex: 'count', key: 'count', width: 110 }
-          ]
-        },
-        {
-          searchQuery: `${RABBIT_BASE} (${RABBIT_LEVEL}:"error" OR ${RABBIT_LEVEL}:"warning") ${RABBIT_MESSAGE}:*`,
-          query:
-            `${RABBIT_BASE} (${RABBIT_LEVEL}:"error" OR ${RABBIT_LEVEL}:"warning") ${RABBIT_MESSAGE}:* | stats by (${RABBIT_MESSAGE}) count() as count | sort by (count desc) | limit 10`
-        }
+        logTable('rabbitmqTable', [
+          tableColumn('rabbitmq.log.message', '错误消息', { width: 320 }),
+          tableColumn('count', '出现次数', { width: 110 })
+        ], { showIndex: true }),
+        logQuery(
+          `${RABBIT_BASE} (${RABBIT_LEVEL}:"error" OR ${RABBIT_LEVEL}:"warning") ${RABBIT_MESSAGE}:*`,
+          `stats by (${RABBIT_MESSAGE}) count() as count | sort by (count desc) | limit 10`
+        )
       ),
       logPanel(
         { h: 3, w: 4, x: 4, y: 5 },
@@ -188,36 +167,27 @@ export const useRabbitmqDashboard = () => {
       logPanel(
         { h: 3, w: 4, x: 8, y: 5 },
         { name: 'Top 异常进程 PID' },
-        {
-          chartType: 'rabbitmqTable',
-          showIndex: true,
-          columns: [
-            { title: 'PID', dataIndex: 'rabbitmq.log.pid', key: 'rabbitmq.log.pid', width: 90 },
-            { title: 'Error', dataIndex: 'error_count', key: 'error_count', width: 96 },
-            { title: 'Warning', dataIndex: 'warning_count', key: 'warning_count', width: 104 },
-            { title: '总异常数', dataIndex: 'total_count', key: 'total_count', width: 110 }
-          ]
-        },
-        {
-          searchQuery: `${RABBIT_BASE} ${RABBIT_PID}:*`,
-          query:
-            `${RABBIT_BASE} ${RABBIT_PID}:* | stats by (${RABBIT_PID}) count() if (${RABBIT_LEVEL}:"error") as error_count, count() if (${RABBIT_LEVEL}:"warning") as warning_count, count() if (${RABBIT_LEVEL}:"error" OR ${RABBIT_LEVEL}:"warning") as total_count | sort by (total_count desc, error_count desc) | limit 10`
-        }
+        logTable('rabbitmqTable', [
+          tableColumn('rabbitmq.log.pid', 'PID', { width: 90 }),
+          tableColumn('error_count', 'Error', { width: 96 }),
+          tableColumn('warning_count', 'Warning', { width: 104 }),
+          tableColumn('total_count', '总异常数', { width: 110 })
+        ], { showIndex: true }),
+        logQuery(
+          `${RABBIT_BASE} ${RABBIT_PID}:*`,
+          `stats by (${RABBIT_PID}) count() if (${RABBIT_LEVEL}:"error") as error_count, count() if (${RABBIT_LEVEL}:"warning") as warning_count, count() if (${RABBIT_LEVEL}:"error" OR ${RABBIT_LEVEL}:"warning") as total_count | sort by (total_count desc, error_count desc) | limit 10`
+        )
       ),
       logPanel(
         { h: 4, w: 6, x: 0, y: 8 },
         { name: '最近错误日志' },
-        {
-          chartType: 'rabbitmqTable',
-          showIndex: false,
-          columns: [
-            { title: '时间', dataIndex: '_time', key: '_time', width: 176 },
-            { title: '级别', dataIndex: 'rabbitmq.log.level', key: 'rabbitmq.log.level', width: 84, render: renderRabbitLevel },
-            { title: 'PID', dataIndex: 'rabbitmq.log.pid', key: 'rabbitmq.log.pid', width: 86 },
-            { title: '关键词分类', dataIndex: 'keyword_type', key: 'keyword_type', width: 108, render: renderRabbitKeyword },
-            { title: '消息摘要', dataIndex: 'rabbitmq.log.message', key: 'rabbitmq.log.message', width: 340 }
-          ]
-        },
+        logTable('rabbitmqTable', [
+          tableColumn('_time', '时间', { width: 176 }),
+          tableColumn('rabbitmq.log.level', '级别', { width: 84, render: renderRabbitLevel }),
+          tableColumn('rabbitmq.log.pid', 'PID', { width: 86 }),
+          tableColumn('keyword_type', '关键词分类', { width: 108, render: renderRabbitKeyword }),
+          tableColumn('rabbitmq.log.message', '消息摘要', { width: 340 })
+        ]),
         {
           searchQuery: `${RABBIT_BASE} ${RABBIT_LEVEL}:"error"`,
           query: `${RABBIT_BASE} ${RABBIT_LEVEL}:"error" | sort by (_time desc) | limit 20`,
@@ -227,17 +197,13 @@ export const useRabbitmqDashboard = () => {
       logPanel(
         { h: 4, w: 6, x: 6, y: 8 },
         { name: '最近关键日志' },
-        {
-          chartType: 'rabbitmqTable',
-          showIndex: false,
-          columns: [
-            { title: '时间', dataIndex: '_time', key: '_time', width: 176 },
-            { title: '级别', dataIndex: 'rabbitmq.log.level', key: 'rabbitmq.log.level', width: 84, render: renderRabbitLevel },
-            { title: 'PID', dataIndex: 'rabbitmq.log.pid', key: 'rabbitmq.log.pid', width: 86 },
-            { title: '关键词分类', dataIndex: 'keyword_type', key: 'keyword_type', width: 108, render: renderRabbitKeyword },
-            { title: '消息摘要', dataIndex: 'rabbitmq.log.message', key: 'rabbitmq.log.message', width: 340 }
-          ]
-        },
+        logTable('rabbitmqTable', [
+          tableColumn('_time', '时间', { width: 176 }),
+          tableColumn('rabbitmq.log.level', '级别', { width: 84, render: renderRabbitLevel }),
+          tableColumn('rabbitmq.log.pid', 'PID', { width: 86 }),
+          tableColumn('keyword_type', '关键词分类', { width: 108, render: renderRabbitKeyword }),
+          tableColumn('rabbitmq.log.message', '消息摘要', { width: 340 })
+        ]),
         {
           searchQuery: `${RABBIT_BASE} (${keywordQuery})`,
           query: `${RABBIT_BASE} (${keywordQuery}) | sort by (_time desc) | limit 20`,

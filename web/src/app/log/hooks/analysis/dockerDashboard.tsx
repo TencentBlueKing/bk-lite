@@ -1,5 +1,5 @@
 import { useTranslation } from '@/utils/i18n';
-import { logPanel } from './logPanel';
+import { logMetricCard, logPanel } from './logPanel';
 import {
   DOCKER_ERROR_LINE_SEARCH_QUERY,
   DOCKER_ERROR_LINE_STATS_QUERY,
@@ -20,90 +20,45 @@ export const useDockerDashboard = () => {
     other: {},
     view_sets: [
       // ── Row 1: KPI ×4 (y=0, h=2) ──────────────────────────────────────
-      logPanel(
-        { h: 2, w: 3, x: 0, y: 0 },
-        {
-          name: t('log.analysis.docker.totalLogCount'),
-          moved: false,
-          static: false,
-          description: t('log.analysis.docker.totalLogCountDesc')
-        },
-        {
-          chartType: 'dockerKpiCard',
-          icon: 'log',
-          metricLabel: t('log.analysis.docker.totalLogCount'),
-          displayMaps: { type: 'single', key: 'logcount', value: 'logcount', tooltipField: 'logcount' }
-        },
-        {
-          searchQuery: 'collect_type:"docker"',
-          query:
-            'collect_type:"docker" | stats by (_time:${_time}) count() as logcount'
-        }
-      ),
-      logPanel(
-        { h: 2, w: 3, x: 3, y: 0 },
-        {
-          name: t('log.analysis.docker.errorFatalLines'),
-          moved: false,
-          static: false,
-          description: t('log.analysis.docker.errorFatalLinesDesc')
-        },
-        {
-          chartType: 'dockerKpiCard',
-          icon: 'error',
-          color: '#f5222d',
-          metricLabel: t('log.analysis.docker.errorFatalLines'),
-          displayMaps: { type: 'single', key: 'errcount', value: 'errcount', tooltipField: 'errcount' }
-        },
-        { searchQuery: DOCKER_ERROR_LINE_SEARCH_QUERY, query: DOCKER_ERROR_LINE_STATS_QUERY }
-      ),
-      logPanel(
-        { h: 2, w: 3, x: 6, y: 0 },
-        {
-          name: t('log.analysis.docker.containerCount'),
-          moved: false,
-          static: false,
-          description: t('log.analysis.docker.containerCountDesc')
-        },
-        {
-          chartType: 'dockerKpiCard',
-          icon: 'docker',
-          color: '#155AEF',
-          metricLabel: t('log.analysis.docker.containerCount'),
-          displayMaps: {
-            type: 'single',
-            key: 'container_count',
-            value: 'container_count',
-            tooltipField: 'container_count'
-          }
-        },
-        {
-          searchQuery: 'collect_type:"docker"',
-          query:
-            'collect_type:"docker" | stats by (_time:${_time},container_name) count() as cnt | stats by (_time) count() as container_count'
-        }
-      ),
-      logPanel(
-        { h: 2, w: 3, x: 9, y: 0 },
-        {
-          name: t('log.analysis.docker.stderrRatio'),
-          moved: false,
-          static: false,
-          description: t('log.analysis.docker.stderrRatioDesc')
-        },
-        {
-          chartType: 'dockerKpiCard',
-          icon: 'percent',
-          color: '#faad14',
-          metricLabel: t('log.analysis.docker.stderrRatio'),
-          displayMaps: { type: 'single', key: 'error_rate', value: 'error_rate', tooltipField: 'error_rate' }
-        },
-        {
-          searchQuery: 'collect_type:"docker" stream:"stderr"',
-          query:
-            'collect_type:"docker" | stats by (_time:${_time}) count() as total, count() if (stream:="stderr") as errors | math errors / total * 100 as error_rate'
-        }
-      ),
+      logMetricCard('dockerKpiCard', 0, {
+        name: t('log.analysis.docker.totalLogCount'),
+        description: t('log.analysis.docker.totalLogCountDesc'),
+        icon: 'log',
+        metricLabel: t('log.analysis.docker.totalLogCount'),
+        field: 'logcount',
+        searchQuery: 'collect_type:"docker"',
+        query: 'collect_type:"docker" | stats by (_time:${_time}) count() as logcount'
+      }),
+      logMetricCard('dockerKpiCard', 3, {
+        name: t('log.analysis.docker.errorFatalLines'),
+        description: t('log.analysis.docker.errorFatalLinesDesc'),
+        icon: 'error',
+        color: '#f5222d',
+        metricLabel: t('log.analysis.docker.errorFatalLines'),
+        field: 'errcount',
+        searchQuery: DOCKER_ERROR_LINE_SEARCH_QUERY,
+        query: DOCKER_ERROR_LINE_STATS_QUERY
+      }),
+      logMetricCard('dockerKpiCard', 6, {
+        name: t('log.analysis.docker.containerCount'),
+        description: t('log.analysis.docker.containerCountDesc'),
+        icon: 'docker',
+        color: '#155AEF',
+        metricLabel: t('log.analysis.docker.containerCount'),
+        field: 'container_count',
+        searchQuery: 'collect_type:"docker"',
+        query: 'collect_type:"docker" | stats by (_time:${_time},container_name) count() as cnt | stats by (_time) count() as container_count'
+      }),
+      logMetricCard('dockerKpiCard', 9, {
+        name: t('log.analysis.docker.stderrRatio'),
+        description: t('log.analysis.docker.stderrRatioDesc'),
+        icon: 'percent',
+        color: '#faad14',
+        metricLabel: t('log.analysis.docker.stderrRatio'),
+        field: 'error_rate',
+        searchQuery: 'collect_type:"docker" stream:"stderr"',
+        query: 'collect_type:"docker" | stats by (_time:${_time}) count() as total, count() if (stream:="stderr") as errors | math errors / total * 100 as error_rate'
+      }),
 
       // ── Row 2: 趋势图 ×2 (y=2, h=3) ───────────────────────────────────
       logPanel(

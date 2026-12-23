@@ -1,6 +1,7 @@
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import { renderRatioProgress, renderEsLevel } from './logCellRenderers';
 import { useTranslation } from '@/utils/i18n';
-import { logPanel, logKpiRow } from './logPanel';
+import { countMetric, logKpiRow, logPanel, logQuery, logTable } from './logPanel';
 
 const ES_BASE =
   'collect_type:"elasticsearch" service.name:"bk-lite-analysis-sample"';
@@ -31,47 +32,27 @@ export const useElasticsearchDashboard = () => {
         {
           caption: { name: '总日志数', description: '当前时间范围内 Elasticsearch 日志总数' },
           color: 'primary',
-          value: 'total_count',
-          dataSourceParams: {
-            searchQuery: ES_BASE,
-            query: `${ES_BASE} | stats by (_time:${TIME_BUCKET}) count() as total_count`
-          }
+          ...countMetric(ES_BASE, 'total_count')
         },
         {
           caption: { name: 'Error 日志数', description: '当前时间范围内 Error 日志总数' },
           color: 'danger',
-          value: 'error_count',
-          dataSourceParams: {
-            searchQuery: `${ES_SERVER_BASE} ${ES_LEVEL}:"ERROR"`,
-            query: `${ES_SERVER_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${ES_LEVEL}:"ERROR") as error_count`
-          }
+          ...countMetric(ES_SERVER_BASE, 'error_count', `${ES_LEVEL}:"ERROR"`)
         },
         {
           caption: { name: 'Warn 日志数', description: '当前时间范围内 Warn 日志总数' },
           color: 'warning',
-          value: 'warn_count',
-          dataSourceParams: {
-            searchQuery: `${ES_SERVER_BASE} ${ES_LEVEL}:"WARN"`,
-            query: `${ES_SERVER_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${ES_LEVEL}:"WARN") as warn_count`
-          }
+          ...countMetric(ES_SERVER_BASE, 'warn_count', `${ES_LEVEL}:"WARN"`)
         },
         {
           caption: { name: '慢查询/慢写入数', description: '当前时间范围内慢查询/慢写入日志总数' },
           color: 'accent',
-          value: 'slow_count',
-          dataSourceParams: {
-            searchQuery: ES_SLOWLOG_BASE,
-            query: `${ES_SLOWLOG_BASE} | stats by (_time:${TIME_BUCKET}) count() as slow_count`
-          }
+          ...countMetric(ES_SLOWLOG_BASE, 'slow_count')
         },
         {
           caption: { name: '慢日志数', description: '当前时间范围内慢查询/慢写入日志总数' },
           color: 'info',
-          value: 'slow_count',
-          dataSourceParams: {
-            searchQuery: ES_SLOWLOG_BASE,
-            query: `${ES_SLOWLOG_BASE} | stats by (_time:${TIME_BUCKET}) count() as slow_count`
-          }
+          ...countMetric(ES_SLOWLOG_BASE, 'slow_count')
         },
         {
           caption: { name: '活跃节点数', description: '当前时间范围内产生日志的活跃节点数' },
@@ -88,34 +69,30 @@ export const useElasticsearchDashboard = () => {
         { h: 3, w: 6, x: 0, y: 2 },
         { name: '日志量与高危日志趋势' },
         { chartType: 'elasticsearchTrend' },
-        {
-          searchQuery: ES_BASE,
-          query: `${ES_BASE} | stats by (_time:${TIME_BUCKET}) count() as total_count, count() if (${ES_LEVEL}:"ERROR") as error_count, count() if (${ES_LEVEL}:"WARN") as warn_count, count() if (event.dataset:"elasticsearch.slowlog") as slow_count`
-        }
+        logQuery(
+          ES_BASE,
+          `stats by (_time:${TIME_BUCKET}) count() as total_count, count() if (${ES_LEVEL}:"ERROR") as error_count, count() if (${ES_LEVEL}:"WARN") as warn_count, count() if (event.dataset:"elasticsearch.slowlog") as slow_count`
+        )
       ),
       logPanel(
         { h: 3, w: 6, x: 6, y: 2 },
         { name: '日志级别分布' },
         { chartType: 'elasticsearchPie', displayMaps: { key: 'elasticsearch.server.level', value: 'count' } },
-        {
-          searchQuery: `${ES_SERVER_BASE} ${ES_LEVEL}:*`,
-          query: `${ES_SERVER_BASE} ${ES_LEVEL}:* | stats by (${ES_LEVEL}) count() as count | sort by (count desc)`
-        }
+        logQuery(
+          `${ES_SERVER_BASE} ${ES_LEVEL}:*`,
+          `stats by (${ES_LEVEL}) count() as count | sort by (count desc)`
+        )
       ),
       logPanel(
         { h: 3, w: 4, x: 0, y: 5 },
         { name: 'Top 异常节点' },
-        {
-          chartType: 'elasticsearchTable',
-          showIndex: true,
-          columns: [
-            { title: '节点名称', dataIndex: 'elasticsearch.server.node.name', key: 'elasticsearch.server.node.name', width: 160 },
-            { title: 'Error (条)', dataIndex: 'error_count', key: 'error_count', width: 110 },
-            { title: 'Warn (条)', dataIndex: 'warn_count', key: 'warn_count', width: 110 },
-            { title: '慢日志 (条)', dataIndex: 'slow_count', key: 'slow_count', width: 110 },
-            { title: '长 GC (次)', dataIndex: 'gc_count', key: 'gc_count', width: 96 }
-          ]
-        },
+        logTable('elasticsearchTable', [
+          tableColumn('elasticsearch.server.node.name', '节点名称', { width: 160 }),
+          tableColumn('error_count', 'Error (条)', { width: 110 }),
+          tableColumn('warn_count', 'Warn (条)', { width: 110 }),
+          tableColumn('slow_count', '慢日志 (条)', { width: 110 }),
+          tableColumn('gc_count', '长 GC (次)', { width: 96 })
+        ], { showIndex: true }),
         {
           queries: [
             {
@@ -133,34 +110,26 @@ export const useElasticsearchDashboard = () => {
       logPanel(
         { h: 3, w: 4, x: 4, y: 5 },
         { name: 'Top 慢日志索引' },
-        {
-          chartType: 'elasticsearchTable',
-          showIndex: true,
-          columns: [
-            { title: '索引名称', dataIndex: 'elasticsearch.slowlog.index', key: 'elasticsearch.slowlog.index', width: 180 },
-            { title: '类型', dataIndex: 'elasticsearch.slowlog.type', key: 'elasticsearch.slowlog.type', width: 90 },
-            { title: '慢日志数 (条)', dataIndex: 'slow_count', key: 'slow_count', width: 110 },
-            { title: 'P95 耗时 (ms)', dataIndex: 'p95_duration', key: 'p95_duration', width: 120 }
-          ]
-        },
-        {
-          searchQuery: `${ES_SLOWLOG_BASE} ${ES_SLOW_INDEX}:*`,
-          query: `${ES_SLOWLOG_BASE} ${ES_SLOW_INDEX}:* | extract "<p95_duration>ms" from ${ES_SLOW_TOOK} | stats by (${ES_SLOW_INDEX},${ES_SLOW_TYPE}) count() as slow_count, max(p95_duration) as p95_duration | sort by (slow_count desc) | limit 10`
-        }
+        logTable('elasticsearchTable', [
+          tableColumn('elasticsearch.slowlog.index', '索引名称', { width: 180 }),
+          tableColumn('elasticsearch.slowlog.type', '类型', { width: 90 }),
+          tableColumn('slow_count', '慢日志数 (条)', { width: 110 }),
+          tableColumn('p95_duration', 'P95 耗时 (ms)', { width: 120 })
+        ], { showIndex: true }),
+        logQuery(
+          `${ES_SLOWLOG_BASE} ${ES_SLOW_INDEX}:*`,
+          `extract "<p95_duration>ms" from ${ES_SLOW_TOOK} | stats by (${ES_SLOW_INDEX},${ES_SLOW_TYPE}) count() as slow_count, max(p95_duration) as p95_duration | sort by (slow_count desc) | limit 10`
+        )
       ),
       logPanel(
         { h: 3, w: 4, x: 8, y: 5 },
         { name: 'Top 异常组件' },
-        {
-          chartType: 'elasticsearchTable',
-          showIndex: true,
-          columns: [
-            { title: '组件', dataIndex: 'elasticsearch.server.component', key: 'elasticsearch.server.component', width: 180 },
-            { title: 'Error (条)', dataIndex: 'error_count', key: 'error_count', width: 120 },
-            { title: 'Warn (条)', dataIndex: 'warn_count', key: 'warn_count', width: 120 },
-            { title: '占比', dataIndex: 'ratio', key: 'ratio', width: 140, render: renderRatioProgress }
-          ]
-        },
+        logTable('elasticsearchTable', [
+          tableColumn('elasticsearch.server.component', '组件', { width: 180 }),
+          tableColumn('error_count', 'Error (条)', { width: 120 }),
+          tableColumn('warn_count', 'Warn (条)', { width: 120 }),
+          tableColumn('ratio', '占比', { width: 140, render: renderRatioProgress })
+        ], { showIndex: true }),
         {
           searchQuery: `${ES_SERVER_BASE} ${ES_COMPONENT}:*`,
           query: `${ES_SERVER_BASE} ${ES_COMPONENT}:* | stats by (${ES_COMPONENT}) count() if (${ES_LEVEL}:"ERROR") as error_count, count() if (${ES_LEVEL}:"WARN") as warn_count | sort by (error_count desc, warn_count desc) | limit 10`,
@@ -170,38 +139,30 @@ export const useElasticsearchDashboard = () => {
       logPanel(
         { h: 4, w: 6, x: 0, y: 8 },
         { name: '最近慢查询/慢写入明细' },
-        {
-          chartType: 'elasticsearchTable',
-          showIndex: false,
-          columns: [
-            { title: '时间', dataIndex: '_time', key: '_time', width: 160 },
-            { title: '节点', dataIndex: 'instance_id', key: 'instance_id', width: 140 },
-            { title: '索引', dataIndex: 'elasticsearch.slowlog.index', key: 'elasticsearch.slowlog.index', width: 160 },
-            { title: '类型', dataIndex: 'elasticsearch.slowlog.type', key: 'elasticsearch.slowlog.type', width: 90 },
-            { title: '耗时', dataIndex: 'elasticsearch.slowlog.took', key: 'elasticsearch.slowlog.took', width: 96 },
-            { title: 'source 摘要', dataIndex: 'elasticsearch.slowlog.source', key: 'elasticsearch.slowlog.source', width: 360 }
-          ]
-        },
+        logTable('elasticsearchTable', [
+          tableColumn('_time', '时间', { width: 160 }),
+          tableColumn('instance_id', '节点', { width: 140 }),
+          tableColumn('elasticsearch.slowlog.index', '索引', { width: 160 }),
+          tableColumn('elasticsearch.slowlog.type', '类型', { width: 90 }),
+          tableColumn('elasticsearch.slowlog.took', '耗时', { width: 96 }),
+          tableColumn('elasticsearch.slowlog.source', 'source 摘要', { width: 360 })
+        ]),
         { searchQuery: ES_SLOWLOG_BASE, query: `${ES_SLOWLOG_BASE} | sort by (_time desc) | limit 20` }
       ),
       logPanel(
         { h: 4, w: 6, x: 6, y: 8 },
         { name: '最近服务异常日志' },
-        {
-          chartType: 'elasticsearchTable',
-          showIndex: false,
-          columns: [
-            { title: '时间', dataIndex: '_time', key: '_time', width: 160 },
-            { title: '节点', dataIndex: 'elasticsearch.server.node.name', key: 'elasticsearch.server.node.name', width: 140 },
-            { title: '级别', dataIndex: 'elasticsearch.server.level', key: 'elasticsearch.server.level', width: 90, render: renderEsLevel },
-            { title: '组件', dataIndex: 'elasticsearch.server.component', key: 'elasticsearch.server.component', width: 120 },
-            { title: '消息摘要', dataIndex: 'elasticsearch.server.message', key: 'elasticsearch.server.message', width: 320 }
-          ]
-        },
-        {
-          searchQuery: `${ES_SERVER_BASE} (${ES_LEVEL}:"ERROR" OR ${ES_LEVEL}:"WARN")`,
-          query: `${ES_SERVER_BASE} (${ES_LEVEL}:"ERROR" OR ${ES_LEVEL}:"WARN") | sort by (_time desc) | limit 20`
-        }
+        logTable('elasticsearchTable', [
+          tableColumn('_time', '时间', { width: 160 }),
+          tableColumn('elasticsearch.server.node.name', '节点', { width: 140 }),
+          tableColumn('elasticsearch.server.level', '级别', { width: 90, render: renderEsLevel }),
+          tableColumn('elasticsearch.server.component', '组件', { width: 120 }),
+          tableColumn('elasticsearch.server.message', '消息摘要', { width: 320 })
+        ]),
+        logQuery(
+          `${ES_SERVER_BASE} (${ES_LEVEL}:"ERROR" OR ${ES_LEVEL}:"WARN")`,
+          'sort by (_time desc) | limit 20'
+        )
       )
     ]
   };
