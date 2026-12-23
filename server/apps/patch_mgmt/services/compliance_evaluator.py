@@ -422,13 +422,18 @@ def _normalize_kbs(values: Iterable[str]) -> frozenset[str]:
     return frozenset(str(value).strip().upper() for value in values if str(value).strip())
 
 
+def _kb_sort_key(kb: str) -> tuple[int, str]:
+    digits = kb[2:] if kb.startswith("KB") else kb
+    return (int(digits) if digits.isdigit() else -1, kb)
+
+
 def _evaluate_windows(
     requirement: RequirementSpec,
     facts: HostAssessmentFacts,
 ) -> RequirementAssessment:
     windows = facts.windows
     required_kb = requirement.identifier.strip().upper()
-    replacements = _normalize_kbs(requirement.replacement_identifiers)
+    replacements = _normalize_kbs(requirement.replacement_identifiers) - {required_kb}
     installed = _normalize_kbs(windows.installed_kbs)
     missing = _normalize_kbs(windows.applicable_missing_kbs)
     not_applicable = _normalize_kbs(windows.not_applicable_kbs)
@@ -471,9 +476,9 @@ def _evaluate_windows(
             _pm("assessment.kb_applicable_not_installed", "{kb} is applicable but not installed", kb=required_kb),
             **evidence,
         )
-    installed_matches = sorted(candidates & installed)
+    installed_matches = sorted(candidates & installed, key=_kb_sort_key)
     if installed_matches:
-        satisfied_by = required_kb if required_kb in installed_matches else installed_matches[0]
+        satisfied_by = required_kb if required_kb in installed_matches else installed_matches[-1]
         reason = (
             _pm("assessment.kb_installed", "{kb} is installed", kb=satisfied_by)
             if satisfied_by == required_kb
@@ -511,7 +516,7 @@ def _evaluate_windows(
             **evidence,
         )
     if replacements:
-        preferred = sorted(replacements & missing) or sorted(replacements)
+        preferred = sorted(replacements & missing, key=_kb_sort_key) or sorted(replacements, key=_kb_sort_key)
         replacement = preferred[-1]
         return _result(
             requirement.requirement_id,

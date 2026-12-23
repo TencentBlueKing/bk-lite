@@ -454,7 +454,7 @@ def assess_windows_requirements(stdout: str, requirements: Iterable) -> dict[int
     判断逻辑：
     - KB 在已安装列表 -> 满足
     - KB 在未安装列表 -> 未满足（缺失，可安装）
-    - KB 两个列表都没有 -> 未知（不能据此证明不适用或已被替代）
+    - KB 两个列表都没有 -> 未知；只有目录确认替代关系后，才改为满足或缺失
     """
     # 分段解析。Defender 安全情报等 WUA 更新不会出现在
     # Get-HotFix 中，必须使用 IsInstalled=1 才能证明其当前安装状态。

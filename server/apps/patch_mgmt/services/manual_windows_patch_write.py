@@ -4,6 +4,7 @@
 存储失败恢复由模块内部统一编排。
 """
 
+from django.core.exceptions import ObjectDoesNotExist
 from rest_framework import serializers
 
 from apps.patch_mgmt.constants import OSType, PackageStatus
@@ -93,9 +94,9 @@ def create_manual_windows_patch(*, metadata, uploaded_file, context) -> Patch:
 def _record_update_ids(patch: Patch) -> None:
     try:
         detail = patch.windows_detail
-    except Exception:  # noqa: BLE001
+    except (AttributeError, ObjectDoesNotExist):
         return
-    ensure_update_ids(detail, catalog_index_for_assessment())
+    ensure_update_ids(detail, catalog_index_for_assessment(), allow_lookup=True)
 
 
 def update_manual_windows_patch(
@@ -131,6 +132,7 @@ def update_manual_windows_patch(
 
     patch = serializer.save()
     if uploaded_file is None:
+        _record_update_ids(patch)
         return patch
 
     try:

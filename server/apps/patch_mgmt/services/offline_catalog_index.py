@@ -7,6 +7,8 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 from django.core.files.base import ContentFile
@@ -19,10 +21,24 @@ _UPDATE_ID_RE = re.compile(r'UpdateID="([0-9a-fA-F-]{36})"')
 _SUPERSEDED_RE = re.compile(r"<SupersededUpdates>(.*?)</SupersededUpdates>", re.DOTALL)
 _KB_RE = re.compile(r"<KBArticleID>(\d+)</KBArticleID>")
 _MAX_INDEX_BYTES = 64 * 1024 * 1024
+_EXTRACT_TIMEOUT_SECONDS = 180
+_BUILD_LOCK = threading.Lock()
+_FAILED_INDEX_TTL_SECONDS = 900
+_FAILED_INDEX_SHA256: dict[str, float] = {}
 
 
 def catalog_index_object_name(sha256: str) -> str:
     return f"offline-catalog/index-{sha256.lower()}.json"
+
+
+def _index_build_recently_failed(digest: str) -> bool:
+    failed_at = _FAILED_INDEX_SHA256.get(digest)
+    return bool(digest and failed_at and time.monotonic() - failed_at < _FAILED_INDEX_TTL_SECONDS)
+
+
+def _remember_index_failure(digest: str) -> None:
+    if digest:
+        _FAILED_INDEX_SHA256[digest] = time.monotonic()
 
 
 def build_catalog_index(cab_path: str | Path) -> dict:
@@ -74,17 +90,34 @@ def ensure_catalog_index(setting: ScanSetting) -> dict:
         return index
     if not setting.offline_catalog_file:
         return {}
-    try:
-        with tempfile.NamedTemporaryFile(suffix=".cab") as handle:
-            with setting.offline_catalog_file.open("rb") as source:
-                shutil.copyfileobj(source, handle)
-            handle.flush()
-            return save_catalog_index(setting, handle.name)
-    except OfflineCatalogError:
-        raise
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("offline catalog index rebuild failed error_type=%s", type(exc).__name__)
-        raise OfflineCatalogError("离线目录索引生成失败") from exc
+    digest = str(setting.offline_catalog_sha256 or "").lower()
+    if _index_build_recently_failed(digest):
+        return {}
+    with _BUILD_LOCK:
+        index = load_catalog_index(setting)
+        if index.get("updates"):
+            return index
+        if _index_build_recently_failed(digest):
+            return {}
+        try:
+            with tempfile.NamedTemporaryFile(suffix=".cab") as handle:
+                with setting.offline_catalog_file.open("rb") as source:
+                    shutil.copyfileobj(source, handle)
+                handle.flush()
+                built = save_catalog_index(setting, handle.name)
+            if digest:
+                _FAILED_INDEX_SHA256.pop(digest, None)
+            return built
+        except OfflineCatalogError:
+            _remember_index_failure(digest)
+            raise
+        except Exception as exc:  # noqa: BLE001
+            _remember_index_failure(digest)
+            logger.warning(
+                "event=offline_catalog_index_rebuild_failed failed_stage=rebuild error_type=%s",
+                type(exc).__name__,
+            )
+            raise OfflineCatalogError("离线目录索引生成失败") from exc
 
 
 def load_catalog_index(setting: ScanSetting) -> dict:
@@ -98,28 +131,49 @@ def load_catalog_index(setting: ScanSetting) -> dict:
         with storage.open(name, "rb") as handle:
             payload = handle.read(_MAX_INDEX_BYTES + 1)
     except Exception as exc:  # noqa: BLE001
-        logger.warning("offline catalog index read failed error_type=%s", type(exc).__name__)
+        logger.warning(
+            "event=offline_catalog_index_read_failed failed_stage=read error_type=%s",
+            type(exc).__name__,
+        )
         return {}
     if len(payload) > _MAX_INDEX_BYTES:
         raise OfflineCatalogError("离线目录索引超过大小上限")
-    data = json.loads(payload.decode())
+    try:
+        data = json.loads(payload.decode())
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        logger.warning("event=offline_catalog_index_corrupt failed_stage=decode error_type=invalid_json")
+        return {}
     if not isinstance(data, dict):
         return {}
     return data
 
 
-def superseding_kbs(index: dict, update_ids: list[str]) -> tuple[str, ...]:
+def superseding_kbs(index: dict, update_ids: list[str], required_kb: str = "") -> tuple[str, ...]:
     wanted = {str(item).strip().lower() for item in update_ids if str(item).strip()}
     if not wanted:
         return ()
-    found: set[str] = set()
+    reverse = _superseded_by(index)
     updates = index.get("updates") or {}
-    for item in updates.values():
-        kb = str(item.get("kb") or "").strip().upper()
-        superseded = {str(value).strip().lower() for value in item.get("superseded") or []}
-        if kb and wanted & superseded:
-            found.add(kb if kb.startswith("KB") else f"KB{kb}")
-    return tuple(sorted(found))
+    required = str(required_kb or "").strip().upper()
+    found: set[str] = set()
+    seen = set(wanted)
+    frontier = set(wanted)
+    while frontier:
+        nxt: set[str] = set()
+        for update_id in frontier:
+            for later_id in reverse.get(update_id, ()):
+                if later_id in seen:
+                    continue
+                seen.add(later_id)
+                nxt.add(later_id)
+                kb = str((updates.get(later_id) or {}).get("kb") or "").strip().upper()
+                if not kb:
+                    continue
+                normalized = kb if kb.startswith("KB") else f"KB{kb}"
+                if normalized != required:
+                    found.add(normalized)
+        frontier = nxt
+    return tuple(sorted(found, key=_kb_sort_key))
 
 
 def choose_superseding_kb(candidates: tuple[str, ...], missing: set[str], index: dict) -> str:
@@ -140,7 +194,29 @@ def choose_superseding_kb(candidates: tuple[str, ...], missing: set[str], index:
             continue
         newest.append(kb)
     chosen = newest or pool
-    return sorted(chosen)[-1]
+    return sorted(chosen, key=_kb_sort_key)[-1]
+
+
+def _kb_sort_key(kb: str) -> tuple[int, str]:
+    digits = kb[2:] if kb.startswith("KB") else kb
+    return (int(digits) if digits.isdigit() else -1, kb)
+
+
+def _superseded_by(index: dict) -> dict[str, set[str]]:
+    cached = index.get("_superseded_by")
+    if isinstance(cached, dict):
+        return cached
+    reverse: dict[str, set[str]] = {}
+    for update_id, item in (index.get("updates") or {}).items():
+        later_id = str(update_id).strip().lower()
+        if not later_id:
+            continue
+        for superseded_id in item.get("superseded") or []:
+            key = str(superseded_id).strip().lower()
+            if key:
+                reverse.setdefault(key, set()).add(later_id)
+    index["_superseded_by"] = reverse
+    return reverse
 
 
 def _extract(cab_path: str | Path, dest: Path, pattern: str | None) -> None:
@@ -149,9 +225,13 @@ def _extract(cab_path: str | Path, dest: Path, pattern: str | None) -> None:
         command.extend(["-F", pattern])
     command.append(str(cab_path))
     try:
-        subprocess.run(command, check=True, capture_output=True, text=True)
-    except (OSError, subprocess.CalledProcessError) as exc:
-        logger.warning("offline catalog extract failed pattern=%s error_type=%s", pattern or "", type(exc).__name__)
+        subprocess.run(command, check=True, capture_output=True, text=True, timeout=_EXTRACT_TIMEOUT_SECONDS)
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        logger.warning(
+            "event=offline_catalog_extract_failed failed_stage=extract pattern=%s error_type=%s",
+            pattern or "",
+            type(exc).__name__,
+        )
         raise OfflineCatalogError("离线目录解开失败") from exc
 
 
