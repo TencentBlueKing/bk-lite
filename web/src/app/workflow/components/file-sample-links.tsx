@@ -1,5 +1,7 @@
 'use client';
 
+import { triggerBlobDownload } from '@/utils/downloadBlob';
+
 import { Button } from 'antd';
 import { useState } from 'react';
 
@@ -41,12 +43,7 @@ export function FileSampleLinks({ schema }: { schema: JsonSchema }) {
         setDownloading(sample.url);
         try {
           const blob = await get<Blob>(sample.url, { responseType: 'blob' });
-          const objectUrl = URL.createObjectURL(blob);
-          const link = document.createElement('a');
-          link.href = objectUrl;
-          link.download = sampleTemplateFilename(sample.url);
-          link.click();
-          URL.revokeObjectURL(objectUrl);
+          triggerBlobDownload(blob, () => sampleTemplateFilename(sample.url), 'detached');
         } finally {
           setDownloading(undefined);
         }

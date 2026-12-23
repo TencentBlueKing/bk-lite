@@ -1,4 +1,6 @@
 'use client';
+
+import { triggerBlobDownload } from '@/utils/downloadBlob';
 // NOCA:AI-Secret-Leak-Checker(工具误报:接入详情复制用户已揭示的示例不是硬编码密钥)
 
 import React, { useState, useEffect, useRef, FC } from 'react';
@@ -412,14 +414,7 @@ const IntegrationDetail: FC = () => {
 
   const handleK8sDownload = async (fileKey: string, fileName: string, params: any) => {
     const blob = await downloadK8sFile(fileKey, params);
-    const url = window.URL.createObjectURL(blob as Blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = fileName;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    window.URL.revokeObjectURL(url);
+    triggerBlobDownload(blob as Blob, fileName, 'removeChild');
     message.success(t('common.successfullyExported'));
   };
 

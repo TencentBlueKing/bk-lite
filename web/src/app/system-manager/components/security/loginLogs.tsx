@@ -1,5 +1,7 @@
 'use client';
 
+import { triggerBlobDownload } from '@/utils/downloadBlob';
+
 import { recordColumn } from '@/components/custom-table/tableColumn';
 import React, { useState, useEffect, useRef } from 'react';
 import { message, Select, Button, Tag, Input, Drawer, Descriptions } from 'antd';
@@ -160,12 +162,7 @@ const UserLoginLogs: React.FC = () => {
           ? { selected_ids: selectedRowKeys }
           : buildLoginFilters();
       const blob = await exportUserLoginLogs(payload);
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `login_logs_${dayjs().format('YYYYMMDD_HHmmss')}.xlsx`;
-      link.click();
-      window.URL.revokeObjectURL(url);
+      triggerBlobDownload(blob, () => `login_logs_${dayjs().format('YYYYMMDD_HHmmss')}.xlsx`, 'detached');
       message.success(t('common.exportSuccess'));
     } catch (error) {
       console.error('Export failed:', error);

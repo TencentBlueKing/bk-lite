@@ -1,4 +1,6 @@
 'use client';
+
+import { triggerBlobDownload } from '@/utils/downloadBlob';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, {
   useEffect,
@@ -442,12 +444,7 @@ const Node = () => {
         message.error(payload.message || t('common.exportFailed'));
         return;
       }
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = filename || 'nodes.xlsx';
-      link.click();
-      window.URL.revokeObjectURL(url);
+      triggerBlobDownload(blob, () => filename || 'nodes.xlsx', 'detached');
     } catch (error: any) {
       const data = error?.payload || error?.response?.data;
       if (data instanceof Blob) {

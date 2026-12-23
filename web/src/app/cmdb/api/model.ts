@@ -1,3 +1,4 @@
+import { triggerBlobDownload } from '@/utils/downloadBlob';
 import { useCallback } from 'react';
 import { useCmdbModelQueries } from '@/app/module-link/cmdbQueries';
 import useApiClient from '@/utils/request';
@@ -204,14 +205,7 @@ export const useModelApi = () => {
         throw new Error(errorData.message || 'Export failed');
       }
       const blob = await response.blob();
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = 'model_config.xlsx';
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      window.URL.revokeObjectURL(url);
+      triggerBlobDownload(blob, 'model_config.xlsx', 'removeChild');
     },
 
     // 导入模型配置

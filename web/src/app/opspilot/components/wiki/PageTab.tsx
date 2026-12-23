@@ -1,5 +1,7 @@
 "use client";
 
+import { triggerBlobDownload } from '@/utils/downloadBlob';
+
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useCurrentEffect from "@/hooks/useCurrentEffect";
 import { Alert, Button, Space, Spin, message } from "antd";
@@ -340,14 +342,7 @@ const PageTab: React.FC<PageTabProps> = ({ kbId, directoryQuery }) => {
   };
 
   const downloadExportBlob = (blob: Blob, filename: string) => {
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(blob, filename, 'remove');
   };
 
   const handleExportOkf = async () => {

@@ -1,5 +1,7 @@
 "use client";
 
+import { triggerBlobDownload } from '@/utils/downloadBlob';
+
 import React, { useCallback, useState } from "react";
 import { Button, Descriptions, List, Tag, message } from "antd";
 import { ArrowLeftOutlined, DownloadOutlined } from "@ant-design/icons";
@@ -67,14 +69,7 @@ const MaterialDetailPanel: React.FC<MaterialDetailPanelProps> = ({
         message.error(jsonError.message);
         return;
       }
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = detail.material.name || "download";
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(url);
+      triggerBlobDownload(blob, () => detail.material.name || "download", 'remove');
     } catch (error) {
       const parsed = await parseExportBlobError(error);
       message.error(parsed?.message || t("wiki.downloadFileFailed"));

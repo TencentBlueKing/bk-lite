@@ -1,3 +1,4 @@
+import { triggerBlobDownload } from '@/utils/downloadBlob';
 import { Drawer, message, Button } from "antd";
 import { useTranslation } from "@/utils/i18n";
 import { useAuth } from "@/context/auth";
@@ -135,14 +136,7 @@ const TrainTaskDrawer = ({ open, onCancel, selectId, activeTag }:
       }
 
       // 创建下载链接
-      const fileUrl = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = fileUrl;
-      link.download = fileName;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      window.URL.revokeObjectURL(fileUrl);
+      triggerBlobDownload(blob, fileName, 'removeChild');
     } catch (error: any) {
       console.error(t(`traintask.downloadFailed`), error);
       message.error(error.message || t('common.errorFetch'));

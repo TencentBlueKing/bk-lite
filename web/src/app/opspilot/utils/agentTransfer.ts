@@ -1,3 +1,4 @@
+import { triggerBlobDownload } from '@/utils/downloadBlob';
 export const AGENT_IMPORT_NOTES_KEY = 'opspilot-agent-import-notes';
 
 export function rememberAgentImportNotes(notes: string[]) {
@@ -29,14 +30,7 @@ export function takeAgentImportNotes(): string[] {
 }
 
 export function downloadBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
+  triggerBlobDownload(blob, filename, 'remove');
 }
 
 export async function readBlobError(error: unknown, fallback: string): Promise<string> {

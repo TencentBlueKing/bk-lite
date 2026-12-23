@@ -1,5 +1,7 @@
 'use client';
 
+import { triggerBlobDownload } from '@/utils/downloadBlob';
+
 import { recordColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useRef, useState } from 'react';
 import { Button, Descriptions, Drawer, Input, Select, Tag, Typography, message } from 'antd';
@@ -179,12 +181,7 @@ const OpenApiCallLogs: React.FC = () => {
           ? { selected_ids: selectedRowKeys }
           : buildParams();
       const blob = await exportOpenApiCallLogs(payload);
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `openapi_call_logs_${dayjs().format('YYYYMMDD_HHmmss')}.xlsx`;
-      link.click();
-      window.URL.revokeObjectURL(url);
+      triggerBlobDownload(blob, () => `openapi_call_logs_${dayjs().format('YYYYMMDD_HHmmss')}.xlsx`, 'detached');
       message.success(t('common.exportSuccess'));
     } catch (error) {
       console.error('Export failed:', error);

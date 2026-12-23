@@ -1,5 +1,7 @@
 'use client';
 
+import { triggerBlobDownload } from '@/utils/downloadBlob';
+
 import { recordColumn, tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState, useMemo } from 'react';
 import {
@@ -199,14 +201,7 @@ const PlaybookLibrary = () => {
   const handleDownload = async (record: Playbook) => {
     try {
       const blob = await downloadPlaybook(record.id);
-      const url = window.URL.createObjectURL(new Blob([blob]));
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', record.file_name || `${record.name}.zip`);
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
+      triggerBlobDownload(new Blob([blob]), () => record.file_name || `${record.name}.zip`, 'setAttribute');
     } catch {
       message.error(t('job.downloadFailed'));
     }
@@ -215,14 +210,7 @@ const PlaybookLibrary = () => {
   const handleDownloadTemplate = async () => {
     try {
       const blob = await downloadPlaybookTemplate();
-      const url = window.URL.createObjectURL(new Blob([blob]));
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', 'playbook-template.zip');
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
+      triggerBlobDownload(new Blob([blob]), 'playbook-template.zip', 'setAttribute');
     } catch {
       message.error(t('job.downloadFailed'));
     }

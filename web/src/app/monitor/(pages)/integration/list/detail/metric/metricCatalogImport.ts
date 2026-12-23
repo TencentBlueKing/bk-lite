@@ -1,3 +1,4 @@
+import { triggerBlobDownload } from '@/utils/downloadBlob';
 export const METRIC_CATALOG_IMPORT_MAX_SIZE = 200;
 
 export const SAMPLE_METRIC_CATALOG = {
@@ -80,14 +81,7 @@ export const downloadJsonFile = (filename: string, payload: unknown) => {
   const blob = new Blob([`${JSON.stringify(payload, null, 2)}\n`], {
     type: 'application/json;charset=utf-8'
   });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
+  triggerBlobDownload(blob, filename, 'remove');
 };
 
 export const downloadSampleMetricCatalog = () => {

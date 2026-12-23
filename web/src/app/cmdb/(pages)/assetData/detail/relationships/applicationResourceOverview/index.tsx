@@ -1,5 +1,7 @@
 'use client';
 
+import { triggerBlobDownload } from '@/utils/downloadBlob';
+
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
 import {
@@ -1544,12 +1546,7 @@ export default function ApplicationResourceOverview({
                     selectedTarget.id,
                     topology.nodes.map((node) => node.id)
                   );
-                  const url = window.URL.createObjectURL(new Blob([blob]));
-                  const link = document.createElement('a');
-                  link.href = url;
-                  link.download = 'application_topology_instances.xlsx';
-                  link.click();
-                  window.URL.revokeObjectURL(url);
+                  triggerBlobDownload(new Blob([blob]), 'application_topology_instances.xlsx', 'detached');
                 }}
                 disabled={!topology?.nodes?.length}
               >

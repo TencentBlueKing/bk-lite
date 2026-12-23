@@ -69,7 +69,7 @@ import {
   resolvePluginSourceBadge,
   type CustomPluginTemplateType
 } from '@/app/monitor/utils/pluginSourceBadge';
-import { downloadPluginConfig } from './exportDownload';
+import { downloadBlobFile } from '@/utils/downloadBlob';
 
 const CUSTOM_TEMPLATE_TYPE_LABEL: Record<
   Exclude<CustomPluginTemplateType, 'script'>,
@@ -356,7 +356,7 @@ const Integration = () => {
       const blob = new Blob([JSON.stringify(json.data, null, 2)], {
         type: 'application/json'
       });
-      downloadPluginConfig(blob, `${selectedApp.display_name}.json`);
+      downloadBlobFile(blob, `${selectedApp.display_name}.json`);
       message.success(t('common.successfullyExported'));
     } catch (error) {
       message.error(error as string);

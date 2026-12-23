@@ -1,5 +1,7 @@
 'use client';
 
+import { triggerBlobDownload } from '@/utils/downloadBlob';
+
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { DatePicker, Input, Select, Button, message } from 'antd';
@@ -202,16 +204,9 @@ const ChangeRecords: React.FC = () => {
       if (operatorFilter) params.operator = operatorFilter;
       if (searchText) params.message = searchText;
       const blob = await changeRecordApi.exportChangeRecords(params);
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `change_record_${instUuid}_${dayjs().format(
+      triggerBlobDownload(blob, () => `change_record_${instUuid}_${dayjs().format(
         'YYYYMMDD_HHmmss',
-      )}.xlsx`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      window.URL.revokeObjectURL(url);
+      )}.xlsx`, 'removeChild');
       message.success(t('OperationLog.exportSuccess'));
     } catch {
       message.error(t('OperationLog.exportFailed'));

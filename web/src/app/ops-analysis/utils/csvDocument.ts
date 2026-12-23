@@ -1,3 +1,4 @@
+import { triggerBlobDownload } from '@/utils/downloadBlob';
 import { formatOpsDisplayTime } from '@/app/ops-analysis/utils/dateTime';
 
 const FORMULA_LEAD = /^[\t\r\n ]*[=+\-@]/;
@@ -33,12 +34,5 @@ export const buildCsvFilename = (title: string, now: Date = new Date()): string 
 export const downloadCsvFile = (filename: string, csv: string): void => {
   if (typeof document === 'undefined') return;
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(url);
+  triggerBlobDownload(blob, filename, 'remove');
 };

@@ -1,5 +1,7 @@
 'use client';
 
+import { triggerBlobDownload } from '@/utils/downloadBlob';
+
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
 import {
@@ -269,14 +271,7 @@ const SceneViewPage = () => {
         message.error(payload.message || t('SceneView.noMatches'));
         return;
       }
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `${selected.name}.xlsx`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
+      triggerBlobDownload(blob, () => `${selected.name}.xlsx`, 'removeChild');
       message.success(t('SceneView.exported'));
     } finally {
       setExporting(false);

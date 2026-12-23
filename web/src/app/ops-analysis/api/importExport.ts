@@ -1,3 +1,4 @@
+import { triggerBlobDownload } from '@/utils/downloadBlob';
 import useApiClient from '@/utils/request';
 import type { CanvasType } from '@/app/ops-analysis/constants/canvasTypes';
 import { canvasImportUpdatePath } from '@/app/ops-analysis/utils/canvasImportUpdate';
@@ -140,14 +141,7 @@ export const useImportExportApi = () => {
 
     downloadYaml: (content: string, filename: string) => {
       const blob = new Blob([content], { type: 'application/x-yaml;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `${filename}.yaml`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
+      triggerBlobDownload(blob, () => `${filename}.yaml`, 'removeChild');
     },
   };
 };

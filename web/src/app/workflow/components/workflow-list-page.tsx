@@ -1,5 +1,7 @@
 'use client';
 
+import { triggerBlobDownload } from '@/utils/downloadBlob';
+
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import { DownloadOutlined, MoreOutlined, PlusOutlined, ReloadOutlined, UploadOutlined } from '@ant-design/icons';
 import { App, Button, Dropdown, Empty, Input, Popconfirm, Switch, Tag, Tooltip } from 'antd';
@@ -157,14 +159,7 @@ export function WorkflowListPage({ catalog = 'custom' }: { catalog?: WorkflowCat
   };
 
   const downloadPack = (payload: Blob) => {
-    const url = window.URL.createObjectURL(payload);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'workflow-pack.zip';
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.URL.revokeObjectURL(url);
+    triggerBlobDownload(payload, 'workflow-pack.zip', 'remove');
   };
 
   const showExportResult = (exported: number, failed: { name: string; reason: string }[]) => {

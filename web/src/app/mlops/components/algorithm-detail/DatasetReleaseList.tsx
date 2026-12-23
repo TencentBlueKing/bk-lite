@@ -1,4 +1,6 @@
 'use client';
+
+import { triggerBlobDownload } from '@/utils/downloadBlob';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import { useState, useEffect, useRef } from 'react';
 import { Button, Tag, message, Popconfirm, Space, Drawer } from 'antd';
@@ -197,14 +199,7 @@ const DatasetReleaseList: React.FC<DatasetReleaseListProps> = ({ datasetType }) 
       }
 
       // 创建下载链接
-      const fileUrl = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = fileUrl;
-      link.download = fileName;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      window.URL.revokeObjectURL(fileUrl);
+      triggerBlobDownload(blob, fileName, 'removeChild');
     } catch (error: any) {
       console.error(t(`mlops-common.downloadFailed`), error);
       message.error(error.message || t('common.errorFetch'));

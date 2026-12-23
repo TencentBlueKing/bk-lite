@@ -1,5 +1,7 @@
 'use client';
 
+import { triggerBlobDownload } from '@/utils/downloadBlob';
+
 import React, {
   useState,
   forwardRef,
@@ -505,14 +507,7 @@ const IntegrationExcelImportModal = forwardRef<
     const blob = new Blob([buffer], {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${pluginName || 'integration'}-template.xlsx`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(blob, () => `${pluginName || 'integration'}-template.xlsx`, 'removeChild');
   };
 
   const handleCancel = () => {

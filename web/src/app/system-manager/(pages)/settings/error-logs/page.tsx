@@ -1,5 +1,7 @@
 'use client';
 
+import { triggerBlobDownload } from '@/utils/downloadBlob';
+
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState } from 'react';
 import dayjs from 'dayjs';
@@ -167,12 +169,7 @@ const ErrorLogsPage: React.FC = () => {
           ? { selected_ids: selectedRowKeys }
           : buildExportFilters();
       const blob = await exportErrorLogs(payload);
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `error_logs_${dayjs().format('YYYYMMDD_HHmmss')}.xlsx`;
-      link.click();
-      window.URL.revokeObjectURL(url);
+      triggerBlobDownload(blob, () => `error_logs_${dayjs().format('YYYYMMDD_HHmmss')}.xlsx`, 'detached');
       message.success(t('common.exportSuccess'));
     } catch (error) {
       console.error('Export failed:', error);

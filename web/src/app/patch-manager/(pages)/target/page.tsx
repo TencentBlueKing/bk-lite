@@ -1,5 +1,7 @@
 'use client';
 
+import { triggerBlobDownload } from '@/utils/downloadBlob';
+
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Tag, Button, Input, InputNumber, Select, Space, Modal, Form, Radio, Upload, Alert, message, Tooltip, Typography } from 'antd';
 import { PlusOutlined, LinkOutlined, EditOutlined, InboxOutlined, CloseOutlined, CloudUploadOutlined, DownloadOutlined } from '@ant-design/icons';
@@ -694,14 +696,7 @@ export default function TargetPage() {
   };
 
   const saveBlob = (blob: Blob, filename: string) => {
-    const url = window.URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.URL.revokeObjectURL(url);
+    triggerBlobDownload(blob, filename, 'remove');
   };
 
   const handleDownloadTemplate = async () => {

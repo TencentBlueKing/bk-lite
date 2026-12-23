@@ -1,5 +1,7 @@
 'use client';
 
+import { triggerBlobDownload } from '@/utils/downloadBlob';
+
 import { useState, forwardRef, useImperativeHandle } from 'react';
 import { Alert, message } from 'antd';
 import OperateDrawer from '@/components/operate-drawer';
@@ -153,14 +155,7 @@ const OperationGuidance = forwardRef<ModalRef>(({}, ref) => {
         }
       }
       // 创建下载链接
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
+      triggerBlobDownload(blob, filename, 'removeChild');
       //   message.success(t('node-manager.cloudregion.node.downloadSuccess'));
     } catch {
       message.error(t('node-manager.cloudregion.node.downloadFailed'));

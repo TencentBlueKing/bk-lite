@@ -1,4 +1,6 @@
 'use client';
+
+import { triggerBlobDownload } from '@/utils/downloadBlob';
 import React, {
   useState,
   forwardRef,
@@ -574,14 +576,9 @@ const ExcelImportModal = forwardRef<ExcelImportModalRef, ExcelImportModalProps>(
       const blob = new Blob([buffer], {
         type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       });
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `${t(
+      triggerBlobDownload(blob, () => `${t(
         'node-manager.cloudregion.node.installController'
-      )}_${t('node-manager.cloudregion.integrations.template')}.xlsx`;
-      link.click();
-      window.URL.revokeObjectURL(url);
+      )}_${t('node-manager.cloudregion.integrations.template')}.xlsx`, 'detached');
     };
 
     const handleCancel = () => {

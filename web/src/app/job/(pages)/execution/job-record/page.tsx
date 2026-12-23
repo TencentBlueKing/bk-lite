@@ -1,5 +1,7 @@
 'use client';
 
+import { triggerBlobDownload } from '@/utils/downloadBlob';
+
 import { recordColumn, tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import {
@@ -769,14 +771,7 @@ const JobRecordPage = () => {
     const content = selectedTarget?.stdout || selectedTarget?.stderr || '';
     if (!content) return;
     const blob = new Blob([content], { type: 'text/plain' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${detail?.name || 'job'}_${selectedTarget?.target_name || 'target'}_log.txt`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(blob, () => `${detail?.name || 'job'}_${selectedTarget?.target_name || 'target'}_log.txt`, 'removeChild');
   };
 
   // Highlight log keywords

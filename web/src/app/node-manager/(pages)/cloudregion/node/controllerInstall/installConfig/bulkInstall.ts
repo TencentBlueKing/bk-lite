@@ -1,3 +1,4 @@
+import { triggerBlobDownload } from '@/utils/downloadBlob';
 export const BULK_INSTALL_METHOD = 'bulkInstall';
 export const BULK_SUCCESS_COUNT_OPTIONS = [10, 50, 100, 500, 1000] as const;
 export const BULK_DEFAULT_SUCCESS_COUNT = 100;
@@ -90,14 +91,7 @@ export function installWaysForOs<T extends { value: string }>(
 }
 
 export function saveBlobAsFile(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
+  triggerBlobDownload(blob, filename, 'remove');
 }
 
 export async function copyBulkCommand(options: {

@@ -1,5 +1,7 @@
 'use client';
 
+import { triggerBlobDownload } from '@/utils/downloadBlob';
+
 import { required } from '@/utils/formRules';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState, useRef } from 'react';
@@ -305,14 +307,7 @@ const ScriptLibrary = () => {
   const handleExportScripts = async (ids: number[]) => {
     try {
       const blob = await exportScripts(ids);
-      const url = window.URL.createObjectURL(new Blob([blob]));
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', 'script-pack.zip');
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
+      triggerBlobDownload(new Blob([blob]), 'script-pack.zip', 'setAttribute');
       message.success(t('job.exportScriptsSuccess'));
     } catch {
       message.error(t('job.exportScriptsFailed'));

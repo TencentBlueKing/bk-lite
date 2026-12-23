@@ -1,5 +1,7 @@
 'use client';
 
+import { triggerBlobDownload } from '@/utils/downloadBlob';
+
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState, useEffect } from 'react';
 import styles from './index.module.scss';
@@ -202,14 +204,7 @@ const OperationLog: React.FC = () => {
       delete (params as any).page;
       delete (params as any).page_size;
       const blob = await exportChangeRecords(params);
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `change_record_${dayjs().format('YYYYMMDD_HHmmss')}.xlsx`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      window.URL.revokeObjectURL(url);
+      triggerBlobDownload(blob, () => `change_record_${dayjs().format('YYYYMMDD_HHmmss')}.xlsx`, 'removeChild');
       message.success(t('OperationLog.exportSuccess'));
     } catch {
       message.error(t('OperationLog.exportFailed'));
