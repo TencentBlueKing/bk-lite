@@ -69,21 +69,21 @@
       "threshold": [
         {
           "level": "critical",
-          "value": 90,
+          "value": 95,
           "method": ">"
         },
         {
           "level": "error",
-          "value": 80,
+          "value": 90,
           "method": ">"
         },
         {
           "level": "warning",
-          "value": 70,
+          "value": 80,
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "max"
     },
     {
       "name": "Sangfor防火墙NAT TCP源端口使用率过高",

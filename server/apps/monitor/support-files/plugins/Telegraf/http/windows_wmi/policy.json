@@ -93,31 +93,6 @@
       "trigger_count": 1
     },
     {
-      "name": "进程数过高",
-      "alert_name": "Windows主机${instance_id} 进程数过高，当前 ${value}",
-      "description": "监控 Windows 主机进程表总数量（非运行队列），当超出设定阈值时触发告警。",
-      "metric_name": "processes_total",
-      "algorithm": "max_over_time",
-      "threshold": [
-        {
-          "level": "critical",
-          "value": 1000,
-          "method": ">"
-        },
-        {
-          "level": "error",
-          "value": 800,
-          "method": ">"
-        },
-        {
-          "level": "warning",
-          "value": 600,
-          "method": ">"
-        }
-      ],
-      "group_algorithm": "max"
-    },
-    {
       "name": "系统重启",
       "alert_name": "Windows主机${instance_id} 系统运行时间过短，当前 ${value}",
       "description": "监控主机系统运行时间，当运行时间小于 600 秒时发出警告，用于识别重启。",

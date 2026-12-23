@@ -36,25 +36,29 @@
       "alert_name": "CERN White Rabbit交换机${resource_name} 传感器 ${metric__sensor_name} 温度过高，当前 ${value}",
       "description": "监控 CERN White Rabbit 交换机 FPGA / PLL / 电源传感器温度，当持续高于阈值时触发告警。",
       "metric_name": "device_temperature_celsius",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
-          "value": 90,
+          "value": 85,
           "method": ">"
         },
         {
           "level": "error",
-          "value": 80,
+          "value": 75,
           "method": ">"
         },
         {
           "level": "warning",
-          "value": 70,
+          "value": 65,
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "CERN White Rabbit交换机系统状态异常",

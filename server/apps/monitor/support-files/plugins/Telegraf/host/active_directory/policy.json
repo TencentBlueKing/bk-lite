@@ -7,7 +7,7 @@
       "alert_name": "Active Directory ${resource_name} LDAP 端口不可达",
       "description": "域控制器本机 LDAP TCP 探测失败，服务可能未监听或 telegraf_windows 未装在 DC 上。",
       "metric_name": "ad_ldap_probe_result_code",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -15,14 +15,22 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 5
+      },
+      "schedule": {
+        "type": "min",
+        "value": 1
+      }
     },
     {
       "name": "LDAP 绑定时间过高",
       "alert_name": "Active Directory ${resource_name} LDAP 绑定时间过高，当前 ${value}",
       "description": "NTDS LDAP Bind Time 持续偏高，可能表示域控制器认证压力过大。",
       "metric_name": "ad_ldap_bind_time",
-      "algorithm": "max_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -40,14 +48,18 @@
           "method": ">="
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "复制积压过高",
       "alert_name": "Active Directory ${resource_name} 待处理复制操作过多，当前 ${value}",
       "description": "DRA Pending Replication Operations 过高，域控制器复制可能滞后。",
       "metric_name": "ad_dra_pending_replication_operations",
-      "algorithm": "max_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -65,7 +77,11 @@
           "method": ">="
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 15
+      }
     },
     {
       "name": "架构不匹配导致复制失败",
@@ -87,7 +103,7 @@
       "alert_name": "Active Directory ${resource_name} DNS 递归查询失败，当前 ${value}",
       "description": "域控 DNS 每秒失败的递归查询持续偏高。",
       "metric_name": "ad_dns_recursive_query_failure_persec",
-      "algorithm": "max_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "error",
@@ -100,7 +116,11 @@
           "method": ">="
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     }
   ]
 }

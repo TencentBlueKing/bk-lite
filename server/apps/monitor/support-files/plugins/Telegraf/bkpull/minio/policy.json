@@ -8,7 +8,13 @@
       "description": "Metrics v2 集群健康状态非 1，请检查节点、磁盘和网络。",
       "metric_name": "minio_cluster_health_status_gauge",
       "algorithm": "last_over_time",
-      "threshold": [{"level": "critical", "value": 1, "method": "!="}],
+      "threshold": [
+        {
+          "level": "critical",
+          "value": 1,
+          "method": "!="
+        }
+      ],
       "group_algorithm": "min"
     },
     {
@@ -17,7 +23,13 @@
       "description": "Metrics v3 纠删集整体健康状态非 1，集群冗余或可写能力可能受损。",
       "metric_name": "minio_cluster_erasure_set_overall_health_gauge",
       "algorithm": "last_over_time",
-      "threshold": [{"level": "critical", "value": 1, "method": "!="}],
+      "threshold": [
+        {
+          "level": "critical",
+          "value": 1,
+          "method": "!="
+        }
+      ],
       "group_algorithm": "min"
     },
     {
@@ -26,7 +38,13 @@
       "description": "Metrics v2 报告至少一个 MinIO 节点离线。",
       "metric_name": "minio_cluster_nodes_offline_total_gauge",
       "algorithm": "last_over_time",
-      "threshold": [{"level": "critical", "value": 1, "method": ">="}],
+      "threshold": [
+        {
+          "level": "critical",
+          "value": 1,
+          "method": ">="
+        }
+      ],
       "group_algorithm": "max"
     },
     {
@@ -35,7 +53,13 @@
       "description": "Metrics v3 报告至少一个 MinIO 节点离线。",
       "metric_name": "minio_cluster_health_nodes_offline_count_gauge",
       "algorithm": "last_over_time",
-      "threshold": [{"level": "critical", "value": 1, "method": ">="}],
+      "threshold": [
+        {
+          "level": "critical",
+          "value": 1,
+          "method": ">="
+        }
+      ],
       "group_algorithm": "max"
     },
     {
@@ -44,7 +68,13 @@
       "description": "Metrics v2 报告至少一个集群磁盘离线。",
       "metric_name": "minio_cluster_drive_offline_total_gauge",
       "algorithm": "last_over_time",
-      "threshold": [{"level": "critical", "value": 1, "method": ">="}],
+      "threshold": [
+        {
+          "level": "critical",
+          "value": 1,
+          "method": ">="
+        }
+      ],
       "group_algorithm": "max"
     },
     {
@@ -53,26 +83,14 @@
       "description": "Metrics v3 报告至少一个集群磁盘离线。",
       "metric_name": "minio_cluster_health_drives_offline_count_gauge",
       "algorithm": "last_over_time",
-      "threshold": [{"level": "critical", "value": 1, "method": ">="}],
+      "threshold": [
+        {
+          "level": "critical",
+          "value": 1,
+          "method": ">="
+        }
+      ],
       "group_algorithm": "max"
-    },
-    {
-      "name": "MinIO v2 可用容量不足",
-      "alert_name": "MinIO ${resource_name} 可用容量不足，当前 ${value}",
-      "description": "Metrics v2 集群可用空闲容量低于 10 GiB，请及时扩容或清理。",
-      "metric_name": "minio_cluster_capacity_usable_free_bytes_gauge",
-      "algorithm": "last_over_time",
-      "threshold": [{"level": "critical", "value": 10737418240, "method": "<="}],
-      "group_algorithm": "min"
-    },
-    {
-      "name": "MinIO v3 可用容量不足",
-      "alert_name": "MinIO ${resource_name} 可用容量不足，当前 ${value}",
-      "description": "Metrics v3 集群可用空闲容量低于 10 GiB，请及时扩容或清理。",
-      "metric_name": "minio_cluster_health_capacity_usable_free_bytes_gauge",
-      "algorithm": "last_over_time",
-      "threshold": [{"level": "critical", "value": 10737418240, "method": "<="}],
-      "group_algorithm": "min"
     },
     {
       "name": "MinIO v2 请求积压",
@@ -80,7 +98,18 @@
       "description": "Metrics v2 等待处理的 S3 请求持续增加，服务可能过载。",
       "metric_name": "minio_s3_requests_waiting_total_gauge",
       "algorithm": "last_over_time",
-      "threshold": [{"level": "critical", "value": 100, "method": ">="}, {"level": "warning", "value": 20, "method": ">="}],
+      "threshold": [
+        {
+          "level": "critical",
+          "value": 100,
+          "method": ">="
+        },
+        {
+          "level": "warning",
+          "value": 20,
+          "method": ">="
+        }
+      ],
       "group_algorithm": "sum"
     },
     {
@@ -89,7 +118,18 @@
       "description": "Metrics v3 等待处理的 API 请求持续增加，服务可能过载。",
       "metric_name": "minio_api_requests_waiting_total_gauge",
       "algorithm": "last_over_time",
-      "threshold": [{"level": "critical", "value": 100, "method": ">="}, {"level": "warning", "value": 20, "method": ">="}],
+      "threshold": [
+        {
+          "level": "critical",
+          "value": 100,
+          "method": ">="
+        },
+        {
+          "level": "warning",
+          "value": 20,
+          "method": ">="
+        }
+      ],
       "group_algorithm": "sum"
     },
     {
@@ -98,7 +138,18 @@
       "description": "Metrics v2 S3 5xx 错误速率大于零。",
       "metric_name": "minio_s3_requests_5xx_errors_total_counter_rate",
       "algorithm": "avg_over_time",
-      "threshold": [{"level": "critical", "value": 1, "method": ">="}, {"level": "warning", "value": 0, "method": ">"}],
+      "threshold": [
+        {
+          "level": "critical",
+          "value": 1,
+          "method": ">="
+        },
+        {
+          "level": "warning",
+          "value": 0,
+          "method": ">"
+        }
+      ],
       "group_algorithm": "sum"
     },
     {
@@ -107,8 +158,135 @@
       "description": "Metrics v3 API 5xx 错误速率大于零。",
       "metric_name": "minio_api_requests_5xx_errors_total_counter_rate",
       "algorithm": "avg_over_time",
-      "threshold": [{"level": "critical", "value": 1, "method": ">="}, {"level": "warning", "value": 0, "method": ">"}],
+      "threshold": [
+        {
+          "level": "critical",
+          "value": 1,
+          "method": ">="
+        },
+        {
+          "level": "warning",
+          "value": 0,
+          "method": ">"
+        }
+      ],
       "group_algorithm": "sum"
+    },
+    {
+      "name": "MinIO v2 可用容量比例过低",
+      "alert_name": "MinIO ${resource_name} 可用容量不足，当前 ${value}",
+      "description": "剩余可用容量占总可用容量的比例，写满后无法上传对象。",
+      "query_condition": {
+        "type": "formula",
+        "result_name": "可用容量比例",
+        "expression": "A / B * 100",
+        "queries": [
+          {
+            "ref": "A",
+            "metric_name": "minio_cluster_capacity_usable_free_bytes_gauge",
+            "filter": [],
+            "group_algorithm": "max",
+            "group_by": [
+              "instance_id"
+            ]
+          },
+          {
+            "ref": "B",
+            "metric_name": "minio_cluster_capacity_usable_total_bytes_gauge",
+            "filter": [],
+            "group_algorithm": "max",
+            "group_by": [
+              "instance_id"
+            ]
+          }
+        ]
+      },
+      "algorithm": "last_over_time",
+      "threshold": [
+        {
+          "level": "critical",
+          "value": 5,
+          "method": "<="
+        },
+        {
+          "level": "error",
+          "value": 10,
+          "method": "<="
+        },
+        {
+          "level": "warning",
+          "value": 20,
+          "method": "<="
+        }
+      ],
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id"
+      ],
+      "metric_unit": "percent",
+      "calculation_unit": "percent",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
+    },
+    {
+      "name": "MinIO v3 可用容量比例过低",
+      "alert_name": "MinIO ${resource_name} 可用容量不足，当前 ${value}",
+      "description": "剩余可用容量占总可用容量的比例，写满后无法上传对象。",
+      "query_condition": {
+        "type": "formula",
+        "result_name": "可用容量比例",
+        "expression": "A / B * 100",
+        "queries": [
+          {
+            "ref": "A",
+            "metric_name": "minio_cluster_health_capacity_usable_free_bytes_gauge",
+            "filter": [],
+            "group_algorithm": "max",
+            "group_by": [
+              "instance_id"
+            ]
+          },
+          {
+            "ref": "B",
+            "metric_name": "minio_cluster_health_capacity_usable_total_bytes_gauge",
+            "filter": [],
+            "group_algorithm": "max",
+            "group_by": [
+              "instance_id"
+            ]
+          }
+        ]
+      },
+      "algorithm": "last_over_time",
+      "threshold": [
+        {
+          "level": "critical",
+          "value": 5,
+          "method": "<="
+        },
+        {
+          "level": "error",
+          "value": 10,
+          "method": "<="
+        },
+        {
+          "level": "warning",
+          "value": 20,
+          "method": "<="
+        }
+      ],
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id"
+      ],
+      "metric_unit": "percent",
+      "calculation_unit": "percent",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     }
   ]
 }

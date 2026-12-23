@@ -36,7 +36,7 @@
       "alert_name": "WAN优化${resource_name} 温度过高，当前 ${value}",
       "description": "监控 Riverbed SteelHead 系统温度（systemTemperature），当持续高于阈值时触发告警，提示可能存在散热不良或环境温度过高。",
       "metric_name": "device_temperature_celsius",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -50,11 +50,15 @@
         },
         {
           "level": "warning",
-          "value": 55,
+          "value": 50,
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "Riverbed SteelHead系统健康异常",
@@ -91,7 +95,7 @@
       "alert_name": "WAN优化${resource_name} 优化连接为 0，当前 ${value}",
       "description": "监控 Riverbed SteelHead 当前优化连接数。在业务应在加速时值为 0，表示优化已停止或连接全部变为 passthrough。",
       "metric_name": "optimized_connections",
-      "algorithm": "last_over_time",
+      "algorithm": "max_over_time",
       "threshold": [
         {
           "level": "warning",
@@ -99,7 +103,11 @@
           "method": "="
         }
       ],
-      "group_algorithm": "min"
+      "group_algorithm": "min",
+      "period": {
+        "type": "min",
+        "value": 30
+      }
     },
     {
       "name": "Riverbed SteelHead对端消失",
@@ -112,21 +120,6 @@
           "level": "critical",
           "value": 0,
           "method": "="
-        }
-      ],
-      "group_algorithm": "min"
-    },
-    {
-      "name": "Riverbed SteelHead半开连接持续升高",
-      "alert_name": "WAN优化${resource_name} 半开连接持续升高，当前 ${value}",
-      "description": "监控 Riverbed SteelHead 半开优化连接数（halfOpenedConnections）。窗口内最小值仍大于 0，说明半开连接没有回落，会话建立卡住。",
-      "metric_name": "half_opened_connections",
-      "algorithm": "min_over_time",
-      "threshold": [
-        {
-          "level": "warning",
-          "value": 0,
-          "method": ">"
         }
       ],
       "group_algorithm": "min"

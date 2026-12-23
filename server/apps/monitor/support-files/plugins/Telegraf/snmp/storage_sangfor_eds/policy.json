@@ -10,17 +10,7 @@
       "algorithm": "last_over_time",
       "threshold": [
         {
-          "level": "critical",
-          "value": 1,
-          "method": ">="
-        },
-        {
           "level": "error",
-          "value": 1,
-          "method": ">="
-        },
-        {
-          "level": "warning",
           "value": 1,
           "method": ">="
         }
@@ -35,17 +25,7 @@
       "algorithm": "last_over_time",
       "threshold": [
         {
-          "level": "critical",
-          "value": 1,
-          "method": ">="
-        },
-        {
           "level": "error",
-          "value": 1,
-          "method": ">="
-        },
-        {
-          "level": "warning",
           "value": 1,
           "method": ">="
         }
@@ -60,17 +40,7 @@
       "algorithm": "last_over_time",
       "threshold": [
         {
-          "level": "critical",
-          "value": 1,
-          "method": ">="
-        },
-        {
           "level": "error",
-          "value": 1,
-          "method": ">="
-        },
-        {
-          "level": "warning",
           "value": 1,
           "method": ">="
         }
@@ -290,16 +260,6 @@
       "algorithm": "last_over_time",
       "threshold": [
         {
-          "level": "critical",
-          "value": 1,
-          "method": ">="
-        },
-        {
-          "level": "error",
-          "value": 1,
-          "method": ">="
-        },
-        {
           "level": "warning",
           "value": 1,
           "method": ">="
@@ -314,16 +274,6 @@
       "metric_name": "sangfor_eds_capacity_pool_subhealth_task_num",
       "algorithm": "last_over_time",
       "threshold": [
-        {
-          "level": "critical",
-          "value": 1,
-          "method": ">="
-        },
-        {
-          "level": "error",
-          "value": 1,
-          "method": ">="
-        },
         {
           "level": "warning",
           "value": 1,
