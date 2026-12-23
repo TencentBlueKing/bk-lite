@@ -31,7 +31,13 @@ from apps.mlops.serializers.object_detection import (
     ObjectDetectionTrainJobSerializer,
 )
 from apps.mlops.utils.i18n import mlops_message
-from apps.mlops.views.actions import algorithm_config_actions, standard_serving_actions, standard_train_job_actions
+from apps.mlops.views.actions import (
+    algorithm_config_actions,
+    dataset_release_actions,
+    image_train_data_actions,
+    standard_serving_actions,
+    standard_train_job_actions,
+)
 from apps.mlops.views.algorithm_config import BaseAlgorithmConfigViewSet
 from apps.mlops.views.base import TeamModelViewSet, algorithm_crud_permissions
 from apps.mlops.views.dataset import BaseDatasetReleaseViewSet, BaseImageTrainDataViewSet
@@ -41,6 +47,8 @@ from apps.mlops.views.training import BaseImageTrainJobViewSet
 from config.drf.pagination import CustomPageNumberPagination
 
 _CrudPermissions = algorithm_crud_permissions("object_detection")
+_ImageTrainDataActions = image_train_data_actions("object_detection")
+_DatasetReleaseActions = dataset_release_actions("object_detection")
 _AlgorithmConfigActions = algorithm_config_actions("object_detection")
 _StandardTrainJobActions = standard_train_job_actions("object_detection")
 _StandardServingActions = standard_serving_actions("object_detection")
@@ -57,7 +65,7 @@ class ObjectDetectionDatasetViewSet(_CrudPermissions, TeamModelViewSet):
     permission_key = "dataset.object_detection_dataset"
 
 
-class ObjectDetectionTrainDataViewSet(BaseImageTrainDataViewSet):
+class ObjectDetectionTrainDataViewSet(_ImageTrainDataActions, BaseImageTrainDataViewSet):
     """目标检测训练数据视图集（重构：支持ZIP文件上传）"""
 
     queryset = ObjectDetectionTrainData.objects.select_related("dataset").all()
@@ -67,43 +75,8 @@ class ObjectDetectionTrainDataViewSet(BaseImageTrainDataViewSet):
     ordering = ("-id",)
     permission_key = "dataset.object_detection_train_data"
 
-    @HasPermission("object_detection-View")
-    def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
 
-    @HasPermission("object_detection-View")
-    def retrieve(self, request, *args, **kwargs):
-        return super().retrieve(request, *args, **kwargs)
-
-    @HasPermission("object_detection-Delete")
-    def destroy(self, request, *args, **kwargs):
-        """
-        删除训练数据实例，自动删除关联的 MinIO ZIP 文件
-        """
-        return super().destroy(request, *args, **kwargs)
-
-    @HasPermission("object_detection-Add")
-    def create(self, request, *args, **kwargs):
-        """
-        创建训练数据：上传 ZIP 压缩包 + metadata
-        """
-        return super().create(request, *args, **kwargs)
-
-    @HasPermission("object_detection-Edit")
-    def update(self, request, *args, **kwargs):
-        """
-        更新训练数据：可替换 ZIP 文件或更新 metadata
-        """
-        return super().update(request, *args, **kwargs)
-
-    @action(detail=True, methods=["get"], url_path="download")
-    @HasPermission("object_detection-View")
-    def download(self, request, pk=None):
-        """下载训练数据 ZIP 文件"""
-        return super().download(request, pk=pk)
-
-
-class ObjectDetectionDatasetReleaseViewSet(_CrudPermissions, BaseDatasetReleaseViewSet):
+class ObjectDetectionDatasetReleaseViewSet(_DatasetReleaseActions, _CrudPermissions, BaseDatasetReleaseViewSet):
     """目标检测数据集发布版本视图集"""
 
     queryset = ObjectDetectionDatasetRelease.objects.select_related("dataset").all()
@@ -113,24 +86,6 @@ class ObjectDetectionDatasetReleaseViewSet(_CrudPermissions, BaseDatasetReleaseV
     ordering = ("-created_at",)
     permission_key = "dataset.object_detection_dataset_release"
     require_file_name = False
-
-    @action(detail=True, methods=["get"], url_path="download")
-    @HasPermission("object_detection-View")
-    def download(self, request, *args, **kwargs):
-        """下载数据集发布版本的压缩包"""
-        return super().download(request, *args, **kwargs)
-
-    @action(detail=True, methods=["post"], url_path="archive")
-    @HasPermission("object_detection-Edit")
-    def archive(self, request, pk=None):
-        """归档数据集版本"""
-        return super().archive(request, pk=pk)
-
-    @action(detail=True, methods=["post"], url_path="unarchive")
-    @HasPermission("object_detection-Edit")
-    def unarchive(self, request, pk=None):
-        """恢复归档的数据集版本"""
-        return super().unarchive(request, pk=pk)
 
 
 class ObjectDetectionTrainJobViewSet(_StandardTrainJobActions, _CrudPermissions, BaseImageTrainJobViewSet):

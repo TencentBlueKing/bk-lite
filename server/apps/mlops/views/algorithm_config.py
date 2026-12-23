@@ -17,6 +17,7 @@ from apps.mlops.serializers.algorithm_config import (
     AlgorithmConfigSerializer,
 )
 from apps.mlops.utils.i18n import mlops_message
+from apps.mlops.views.base import algorithm_crud_permissions
 from config.drf.pagination import CustomPageNumberPagination
 from config.drf.viewsets import ModelViewSet
 
@@ -103,36 +104,16 @@ class BaseAlgorithmConfigViewSet(ModelViewSet):
             )
 
 
-class AlgorithmConfigViewSet(BaseAlgorithmConfigViewSet):
+class AlgorithmConfigViewSet(algorithm_crud_permissions("algorithm_config"), BaseAlgorithmConfigViewSet):
     """统一算法配置入口。"""
 
     queryset = AlgorithmConfig.objects.all()
     ordering = ("algorithm_type", "id")
     permission_key = "algorithm.algorithm_config"
 
-    @HasPermission("algorithm_config-View")
-    def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
-
-    @HasPermission("algorithm_config-View")
-    def retrieve(self, request, *args, **kwargs):
-        return super().retrieve(request, *args, **kwargs)
-
-    @HasPermission("algorithm_config-Add")
-    def create(self, request, *args, **kwargs):
-        return super().create(request, *args, **kwargs)
-
-    @HasPermission("algorithm_config-Edit")
-    def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
-
     @HasPermission("algorithm_config-Edit")
     def partial_update(self, request, *args, **kwargs):
         return super().partial_update(request, *args, **kwargs)
-
-    @HasPermission("algorithm_config-Delete")
-    def destroy(self, request, *args, **kwargs):
-        return super().destroy(request, *args, **kwargs)
 
     @action(detail=False, methods=["get"], url_path="by_type/(?P<algorithm_type>[^/.]+)")
     @HasPermission("algorithm_config-View")
