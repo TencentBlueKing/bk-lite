@@ -1,7 +1,7 @@
 import { buildChartPalette } from '@/utils/chartPalette';
 import dayjs from 'dayjs';
 import { getAppliedThemeMode } from '@/theme';
-import { formatOpsDisplayTime } from '@/app/ops-analysis/components/ops-analysis-widgets/date-time';
+import { formatOpsDisplayTime } from '@/app/ops-analysis/utils/dateTime';
 import { coerceTopNNumericValue } from '@/app/ops-analysis/utils/topNData';
 import {
   ChartDataTransformer as SharedChartDataTransformer,
