@@ -1,15 +1,5 @@
-import { clusterDisplay } from '../../kubernetesDisplay';
+import { clusterTiles } from '../../kubernetesDisplay';
+import { groupByFields, metricObject } from '../../metricDisplay';
 
-export const useClusterConfig = () => {
-  return {
-    instance_type: 'k3s',
-    dashboardDisplay: clusterDisplay('k3s_cluster'),
-    groupIds: {
-      list: ['instance_id'],
-      default: ['instance_id']
-    },
-    collectTypes: {
-      K3S: 'k3s'
-    }
-  };
-};
+export const useClusterConfig = () =>
+  metricObject('k3s', groupByFields('instance_id'), clusterTiles('k3s_cluster'), { K3S: 'k3s' });

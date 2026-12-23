@@ -1,15 +1,7 @@
-import { metricDisplay } from '../../metricDisplay';
+import { metricObject, metricTiles } from '../../metricDisplay';
 
-export const usePingConfig = () => {
-  return {
-    instance_type: 'ping',
-    dashboardDisplay: metricDisplay([
-      { indexId: 'ping_average_response_ms', displayType: 'single', width: '15%' },
-      { indexId: 'ping_result_code', displayType: 'single', width: '15%' }
-    ]),
-    groupIds: {},
-    collectTypes: {
-      Ping: 'ping',
-    },
-  };
-};
+export const usePingConfig = () => metricObject('ping', {}, metricTiles(
+  { displayType: 'single', width: '15%' },
+  'ping_average_response_ms',
+  'ping_result_code'
+), { Ping: 'ping' });

@@ -1,15 +1,5 @@
-import { nodeDisplay } from '../../kubernetesDisplay';
+import { nodeTiles } from '../../kubernetesDisplay';
+import { groupByFields, metricObject } from '../../metricDisplay';
 
-export const useNodeConfig = () => {
-  return {
-    instance_type: 'k3s',
-    dashboardDisplay: nodeDisplay(),
-    groupIds: {
-      list: ['node'],
-      default: ['node']
-    },
-    collectTypes: {
-      K3S: 'k3s'
-    }
-  };
-};
+export const useNodeConfig = () =>
+  metricObject('k3s', groupByFields('node'), nodeTiles(), { K3S: 'k3s' });

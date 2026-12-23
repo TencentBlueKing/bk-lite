@@ -1,14 +1,3 @@
-import { metricDisplay } from '../../metricDisplay';
+import { merakiObject } from './merakiDisplay';
 
-export const useMerakiNetworkConfig = () => {
-  return {
-    instance_type: 'cisco_meraki',
-    dashboardDisplay: metricDisplay([
-      { indexId: 'meraki_network_present', displayType: 'single', width: '24%' }
-    ]),
-    groupIds: {},
-    collectTypes: {
-      'Cisco Meraki': 'http'
-    }
-  };
-};
+export const useMerakiNetworkConfig = () => merakiObject('meraki_network_present');

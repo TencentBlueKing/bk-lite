@@ -1,15 +1,5 @@
-import { podDisplay } from '../../kubernetesDisplay';
+import { podTiles } from '../../kubernetesDisplay';
+import { groupByFields, metricObject } from '../../metricDisplay';
 
-export const usePodConfig = () => {
-  return {
-    instance_type: 'k8s',
-    dashboardDisplay: podDisplay(),
-    groupIds: {
-      list: ['uid'],
-      default: ['uid']
-    },
-    collectTypes: {
-      K8S: 'k8s'
-    }
-  };
-};
+export const usePodConfig = () =>
+  metricObject('k8s', groupByFields('uid'), podTiles(), { K8S: 'k8s' });

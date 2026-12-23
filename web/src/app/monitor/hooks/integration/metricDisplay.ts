@@ -1,6 +1,6 @@
 import type { DashboardDisplayItem } from './configContracts';
 
-interface MetricTile {
+export interface MetricTile {
   indexId: string;
   displayType: 'single' | 'lineChart' | 'dashboard' | 'table' | 'multipleIndexsTable';
   width: `${number}%`;
@@ -51,4 +51,28 @@ export function loadGauge(indexId: string, period: '1m' | '5m'): MetricTile {
     ],
     width: '15%'
   };
+}
+
+export function metricObject<T extends Record<string, string>, G extends { list?: string[]; default?: string[] }>(
+  instance_type: string,
+  groupIds: G,
+  tiles: MetricTile[],
+  collectTypes: T
+) {
+  return { instance_type, dashboardDisplay: metricDisplay(tiles), groupIds, collectTypes };
+}
+
+export function groupByFields(...list: string[]) {
+  return { list, default: [...list] };
+}
+
+export function metricTiles(
+  style: Pick<MetricTile, 'displayType' | 'width' | 'height' | 'displayDimension'>,
+  ...ids: string[]
+): MetricTile[] {
+  return ids.map(indexId => ({
+    indexId,
+    ...style,
+    displayDimension: style.displayDimension?.slice()
+  }));
 }

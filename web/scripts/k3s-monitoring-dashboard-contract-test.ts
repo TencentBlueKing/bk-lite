@@ -29,8 +29,11 @@ const dashboardFiles = [
 ].filter((file) => /\.(ts|tsx)$/.test(file));
 const dashboardSource = dashboardFiles.map(read).join('\n');
 
-assert.match(objectSource, /instance_type:\s*'k3s'/);
-assert.match(objectSource, /collectTypes:\s*\{\s*K3S:\s*'k3s'/);
+for (const file of objectFiles) {
+  const source = read(file);
+  assert.match(source, /metricObject\(\s*'k3s'/);
+  assert.match(source, /\{\s*K3S:\s*'k3s'\s*\}/);
+}
 
 for (const [routeKey, objectName] of [
   ['k3s-cluster', 'K3SCluster'],
@@ -57,4 +60,4 @@ for (const [routeKey, objectName] of [
 assert.doesNotMatch(dashboardSource, /from ['"][^'"]*k8s-/);
 assert.doesNotMatch(dashboardSource, /instance_type=['"]k8s['"]/);
 assert.match(dashboardSource, /instance_type=['"]k3s['"]/);
-assert.doesNotMatch(objectSource, /instance_type:\s*'k8s'/);
+assert.doesNotMatch(objectSource, /(?:instance_type:|metricObject\()\s*'k8s'/);

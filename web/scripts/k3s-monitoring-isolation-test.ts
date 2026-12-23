@@ -37,8 +37,8 @@ const frontend = [
 assert.doesNotMatch(backend, /\b(?:InfraService|ManualCollectService)\b/);
 assert.doesNotMatch(renderer, /kubernetes\.sh|bk-lite-k8s/);
 assert.doesNotMatch(frontend, /configure\/k8s|dashboards\/objects\/k8s-/);
-assert.doesNotMatch(frontend, /instance_type:\s*['"]k8s['"]/);
-assert.match(frontend, /instance_type:\s*['"]k3s['"]/);
+assert.doesNotMatch(frontend, /(?:instance_type:|metricObject\()\s*['"]k8s['"]/);
+assert.match(frontend, /metricObject\(\s*['"]k3s['"]/);
 assert.doesNotMatch(manifest, /\bbk-lite-collector\b|bk-lite-k8s/);
 assert.match(manifest, /\bbk-lite-k3s-collector\b/);
 
