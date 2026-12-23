@@ -1390,7 +1390,7 @@ def test_model_count_permission_failure_is_not_reported_as_zero(monkeypatch):
     monkeypatch.setattr("apps.cmdb.nats.generic_query._resolve_nats_cmdb_language", lambda user_info: "zh-Hans")
     monkeypatch.setattr("apps.cmdb.nats.generic_query._build_nats_model_permission_map", lambda user_info: None)
     monkeypatch.setattr(
-        "apps.cmdb.nats.generic_query._build_nats_permission_map",
+        "apps.cmdb.nats.generic_query.build_permission_map",
         lambda user_info: {"7": {"inst_names": ["visible-host"]}},
     )
     monkeypatch.setattr(
@@ -1410,7 +1410,7 @@ def test_model_count_permission_failure_is_not_reported_as_zero(monkeypatch):
         "apps.cmdb.nats.generic_query._build_nats_model_permission_map",
         lambda user_info: {"7": {}},
     )
-    monkeypatch.setattr("apps.cmdb.nats.generic_query._build_nats_permission_map", lambda user_info: None)
+    monkeypatch.setattr("apps.cmdb.nats.generic_query.build_permission_map", lambda user_info: None)
     denied_instances = query_cmdb_models(
         model_id="host",
         user_info={"user": "demo", "team": 7},

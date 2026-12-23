@@ -54,10 +54,10 @@ def _topology_permission_code(request, inst_uuid: str, *, require_application_sy
         return "visible"
 
     try:
-        from apps.cmdb.nats.nats import _build_nats_permission_map, _normalize_permission_user
+        from apps.cmdb.services.context_permission import build_permission_map, normalize_permission_user
 
-        permission_map = _build_nats_permission_map(user_info, model_id=model_id)
-        user = _normalize_permission_user((user_info or {}).get("user"), domain=(user_info or {}).get("domain"))
+        permission_map = build_permission_map(user_info, model_id=model_id)
+        user = normalize_permission_user((user_info or {}).get("user"), domain=(user_info or {}).get("domain"))
         if permission_map is None or not InstanceManage._has_topology_view_permission(
             instance,
             permission_map,

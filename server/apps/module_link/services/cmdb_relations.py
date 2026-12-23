@@ -2,10 +2,10 @@
 
 from typing import Any
 
-from apps.cmdb.nats.nats import _build_nats_permission_map as permissions  # noqa: F401
 from apps.cmdb.nats.nats import _resolve_nats_cmdb_language as language  # noqa: F401
 from apps.cmdb.services.application_system import query_association_edges
 from apps.cmdb.services.asset_overview_query import list_model_association_options
+from apps.cmdb.services.context_permission import build_permission_map as permissions  # noqa: F401
 from apps.cmdb.services.instance import InstanceManage
 
 _RELATION_ALERT_PAGE_SIZE = 5000

@@ -1,9 +1,10 @@
 """CMDB 通用查询 NATS handler。过滤、统计、排序和分页在 CMDB 内完成。"""
 
 import nats_client
-from apps.cmdb.nats.nats import _build_nats_model_permission_map, _build_nats_permission_map, _resolve_nats_cmdb_language
+from apps.cmdb.nats.nats import _build_nats_model_permission_map, _resolve_nats_cmdb_language
 from apps.cmdb.services.asset_overview_query import list_model_association_options
 from apps.cmdb.services.classification import ClassificationManage
+from apps.cmdb.services.context_permission import build_permission_map
 from apps.cmdb.services.generic_query import (
     GenericQueryError,
     ensure_payload_limit,
@@ -128,7 +129,7 @@ def _text_list(value) -> list[str]:
 def _visible_models(user_info):
     language = _resolve_nats_cmdb_language(user_info)
     model_permissions = _build_nats_model_permission_map(user_info)
-    instance_permissions = _build_nats_permission_map(user_info)
+    instance_permissions = build_permission_map(user_info)
     if model_permissions is None or instance_permissions is None:
         raise GenericQueryError("无权限", status="forbidden")
     models = ModelManage.search_model(language=language, permissions_map=model_permissions) or []

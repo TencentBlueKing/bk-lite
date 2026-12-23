@@ -43,7 +43,7 @@ def normalize_cmdb_uuids(uuids) -> list[str]:
 
 def fetch_cmdb_monitor_mappings(uuids: list[str], user_info) -> list[dict]:
     """复用现有 CMDB 身份映射，按 uuid 返回有权看到的模型与监控实例标识。"""
-    from apps.cmdb.nats import nats as cmdb_nats
+    from apps.cmdb.services.context_permission import build_permission_map, normalize_permission_user
     from apps.cmdb.services.instance import InstanceManage
 
     unique: list[str] = []
@@ -57,10 +57,10 @@ def fetch_cmdb_monitor_mappings(uuids: list[str], user_info) -> list[dict]:
     if not unique:
         return []
 
-    permission_map = cmdb_nats._build_nats_permission_map(user_info)
+    permission_map = build_permission_map(user_info)
     if permission_map is None:
         return []
-    user = cmdb_nats._normalize_permission_user(
+    user = normalize_permission_user(
         (user_info or {}).get("user"),
         domain=(user_info or {}).get("domain"),
     )

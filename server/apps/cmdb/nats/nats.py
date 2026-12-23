@@ -6,7 +6,6 @@ from datetime import datetime as _datetime
 from datetime import timezone as _timezone
 from functools import reduce, wraps
 from operator import or_
-from types import SimpleNamespace
 from typing import Optional
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -17,7 +16,6 @@ from django.utils import timezone
 
 import nats_client
 from apps.cmdb.constants.constants import (
-    APP_NAME,
     ENUM_SELECT_MODE_MULTIPLE,
     INSTANCE,
     OPERATE,
@@ -56,6 +54,9 @@ from apps.cmdb.services.asset_overview_query import (
 )
 from apps.cmdb.services.classification import ClassificationManage
 from apps.cmdb.services.config_file_service import ConfigFileService
+from apps.cmdb.services.context_permission import authorized_teams_for_identity
+from apps.cmdb.services.context_permission import build_permission_map as _build_nats_permission_map
+from apps.cmdb.services.context_permission import normalize_permission_user as _normalize_permission_user
 from apps.cmdb.services.host_zombie_whitelist import ensure_host_zombie_whitelist_attr
 from apps.cmdb.services.instance import InstanceManage
 from apps.cmdb.services.model import ModelManage
@@ -70,13 +71,11 @@ from apps.cmdb.utils.permission_util import CmdbRulesFormatUtil
 from apps.core.logger import cmdb_logger as logger
 from apps.core.module_push_contract import EVENT_LIFECYCLE
 from apps.core.openapi.decorators import openapi_expose
-from apps.core.utils.permission_utils import get_permission_rules
 from apps.core.utils.time_util import parse_rfc3339_utc
 from apps.core.utils.trend_granularity import resolve_trend_group_by_from_range
 from apps.module_link.monitored_host import build_monitored_host_row
 from apps.rpc.topology_limits import NETWORK_STATUS_TOPOLOGY_DEFAULT_NODES, NETWORK_STATUS_TOPOLOGY_MAX_NODES
 from apps.system_mgmt.models import Group, User
-from apps.system_mgmt.models.role import Role
 from apps.system_mgmt.utils.group_utils import GroupUtils
 
 _MANUAL_CONFIG_FILE_MODELS = frozenset({"host", "switch", "router", "firewall", "loadbalance"})
@@ -177,79 +176,6 @@ def _reject_legacy_numeric_locators(params, *keys):
     present = [key for key in keys if params.get(key) not in (None, "", [])]
     if present:
         raise ValueError(f"legacy numeric locators {present} are no longer supported; use UUID params")
-
-
-def _normalize_permission_user(user, domain=None):
-    if hasattr(user, "username") and hasattr(user, "domain"):
-        return user
-    if isinstance(user, str) and user:
-        return SimpleNamespace(username=user, domain=domain)
-    return user
-
-
-def _get_authorized_team_ids(user_obj, current_team, include_children=False):
-    user_group_ids = [group["id"] if isinstance(group, dict) else group for group in (user_obj.group_list or [])]
-
-    role_ids = set(getattr(user_obj, "role_list", []) or [])
-    if role_ids:
-        role_names = {f"{role.app}--{role.name}" if role.app else role.name for role in Role.objects.filter(id__in=role_ids).only("name", "app")}
-    else:
-        role_names = set()
-
-    if {"admin", "system-manager--admin"}.intersection(role_names):
-        return GroupUtils.get_group_with_descendants(current_team) if include_children else [current_team]
-
-    return GroupUtils.get_user_authorized_child_groups(
-        user_group_list=user_group_ids,
-        target_group_id=current_team,
-        include_children=include_children,
-    )
-
-
-def _build_nats_permission_map(user_info, model_id="", permission_type=PERMISSION_INSTANCES):
-    user_info = user_info or {}
-    team = user_info.get("team")
-    user = user_info.get("user")
-    domain = user_info.get("domain")
-    include_children = user_info.get("include_children", False)
-
-    if not user or team is None:
-        return None
-
-    user_obj = _normalize_permission_user(user, domain=domain)
-    current_team = int(team)
-    user_filters = {"username": user_obj.username}
-    if getattr(user_obj, "domain", None):
-        user_filters["domain"] = user_obj.domain
-    real_user = User.objects.filter(**user_filters).first()
-    if not real_user:
-        return None
-
-    authorized_team_ids = _get_authorized_team_ids(real_user, current_team, include_children=include_children)
-    if not authorized_team_ids:
-        return None
-
-    permission_key = f"{permission_type}.{model_id}" if model_id else permission_type
-    permission_rules = get_permission_rules(
-        user=user_obj,
-        current_team=current_team,
-        app_name=APP_NAME,
-        permission_key=permission_key,
-        include_children=include_children,
-    )
-    if not isinstance(permission_rules, dict):
-        permission_rules = {}
-
-    permission_map = CmdbRulesFormatUtil.build_permission_rule_map(
-        user_teams=authorized_team_ids,
-        permission_rules=permission_rules,
-        fallback_team_id=current_team,
-    )
-
-    if not permission_map:
-        return None
-
-    return permission_map
 
 
 def _build_nats_model_permission_map(user_info):
@@ -792,14 +718,7 @@ def _resolve_user_info_allowed_org_ids(user_info):
         return None
 
     user_obj = _normalize_permission_user(user, domain=domain)
-    user_filters = {"username": user_obj.username}
-    if getattr(user_obj, "domain", None):
-        user_filters["domain"] = user_obj.domain
-    real_user = User.objects.filter(**user_filters).first()
-    if not real_user:
-        return None
-
-    return _get_authorized_team_ids(real_user, int(team), include_children=include_children)
+    return authorized_teams_for_identity(user_obj, team, include_children)
 
 
 def _resolve_allowed_org_ids(params):
