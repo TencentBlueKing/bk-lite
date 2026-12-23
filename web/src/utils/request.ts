@@ -122,6 +122,19 @@ const handleResponse = (response: AxiosResponse) => {
   return data;
 };
 
+const resolveResponse = <T>(
+  response: AxiosResponse<T>,
+  config?: RequestConfig,
+  postBlobMeta = false,
+): T => {
+  if (config?.responseType === "blob") {
+    return postBlobMeta && config.blobMeta
+      ? { data: response.data, headers: response.headers } as T
+      : response.data;
+  }
+  return handleResponse(response);
+};
+
 /**
  * Next.js redirects `/foo/` → `/foo` with 308 before the BFF route runs.
  * `api/proxy/[...path]` adds Django's trailing slash when it forwards.
@@ -341,9 +354,7 @@ const useApiClient = () => {
   const get = useCallback(
     async <T = any>(url: string, config?: RequestConfig): Promise<T> => {
       const response = await apiClient.get<T>(url, config);
-      return config?.responseType === "blob"
-        ? response.data
-        : handleResponse(response);
+      return resolveResponse(response, config);
     },
     [],
   );
@@ -354,18 +365,8 @@ const useApiClient = () => {
       data?: unknown,
       config?: RequestConfig,
     ): Promise<T> => {
-      try {
-        const response = await apiClient.post<T>(url, data, config);
-        if (config?.responseType === "blob") {
-          if (config.blobMeta) {
-            return { data: response.data, headers: response.headers } as T;
-          }
-          return response.data;
-        }
-        return handleResponse(response);
-      } catch (error) {
-        throw error;
-      }
+      const response = await apiClient.post<T>(url, data, config);
+      return resolveResponse(response, config, true);
     },
     [],
   );
@@ -376,30 +377,16 @@ const useApiClient = () => {
       data?: unknown,
       config?: RequestConfig,
     ): Promise<T> => {
-      try {
-        const response = await apiClient.put<T>(url, data, config);
-        if (config?.responseType === "blob") {
-          return response.data;
-        }
-        return handleResponse(response);
-      } catch (error) {
-        throw error;
-      }
+      const response = await apiClient.put<T>(url, data, config);
+      return resolveResponse(response, config);
     },
     [],
   );
 
   const del = useCallback(
     async <T = any>(url: string, config?: RequestConfig): Promise<T> => {
-      try {
-        const response = await apiClient.delete<T>(url, config);
-        if (config?.responseType === "blob") {
-          return response.data;
-        }
-        return handleResponse(response);
-      } catch (error) {
-        throw error;
-      }
+      const response = await apiClient.delete<T>(url, config);
+      return resolveResponse(response, config);
     },
     [],
   );
@@ -410,15 +397,8 @@ const useApiClient = () => {
       data?: unknown,
       config?: RequestConfig,
     ): Promise<T> => {
-      try {
-        const response = await apiClient.patch<T>(url, data, config);
-        if (config?.responseType === "blob") {
-          return response.data;
-        }
-        return handleResponse(response);
-      } catch (error) {
-        throw error;
-      }
+      const response = await apiClient.patch<T>(url, data, config);
+      return resolveResponse(response, config);
     },
     [],
   );
