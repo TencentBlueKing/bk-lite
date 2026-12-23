@@ -26,6 +26,30 @@ export function rateMetric<Unit extends MetricUnit>(
   return { name, display_name, description, unit, query, color };
 }
 
+function byInstance(aggregation: 'max' | 'sum') {
+  return function <Unit extends MetricUnit>(
+    name: string,
+    display_name: string,
+    { description, unit, color }: MetricDisplay<Unit>,
+    source = name
+  ) {
+    const query = `${aggregation} by (instance_id) (${source}{__$labels__})`;
+    return { name, display_name, description, unit, query, color };
+  };
+}
+
+export const instanceMax = byInstance('max');
+export const instanceSum = byInstance('sum');
+
+export function instanceCountRate(
+  name: string,
+  display_name: string,
+  { source, description, color }: Pick<BaseMetricConfig, 'description' | 'color'> & { source: string }
+) {
+  const query = `sum by (instance_id) (rate(${source}{__$labels__}[__$window__]))`;
+  return { name, display_name, description, unit: 'cps' as const, query, color };
+}
+
 type Guide = ChartConfig['guide'] | string;
 type Series = ChartConfig['series'][number];
 type MetricCard = Omit<SummaryCardConfig, 'metric' | 'title' | 'unit' | 'color' | 'guide'> & {

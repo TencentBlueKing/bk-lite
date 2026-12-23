@@ -1,4 +1,4 @@
-import { dashboardMetrics, chart } from '../common/metric-config';
+import { dashboardMetrics, chart, instanceMax, instanceSum, instanceCountRate } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 /** Oracle 监控高对比鲜活科技色板 */
@@ -18,38 +18,26 @@ const ORACLE_UP_ENUM = {
 };
 
 const { metrics, card } = dashboardMetrics([
-  {
-    name: 'oracledb_up',
-    display_name: '数据库状态',
+  instanceMax('oracledb_up', '数据库状态', {
     description: 'Oracle 实例可达性：1 正常、0 异常。',
     unit: 'none',
-    query: 'max by (instance_id) (oracledb_up_gauge{__$labels__})',
     color: ORACLE_PALETTE.emerald
-  },
-  {
-    name: 'oracledb_uptime',
-    display_name: '实例运行时长',
+  }, 'oracledb_up_gauge'),
+  instanceMax('oracledb_uptime', '实例运行时长', {
     description: 'Oracle 实例已运行时长。',
     unit: 's',
-    query: 'max by (instance_id) (oracledb_uptime_seconds_gauge{__$labels__})',
     color: ORACLE_PALETTE.blue
-  },
-  {
-    name: 'oracledb_sessions',
-    display_name: '会话数',
+  }, 'oracledb_uptime_seconds_gauge'),
+  instanceSum('oracledb_sessions', '会话数', {
     description: '当前打开会话总数（按 status/type 汇总）。',
     unit: 'counts',
-    query: 'sum by (instance_id) (oracledb_sessions_value_gauge{__$labels__})',
     color: ORACLE_PALETTE.blue
-  },
-  {
-    name: 'oracledb_processes',
-    display_name: '进程数',
+  }, 'oracledb_sessions_value_gauge'),
+  instanceMax('oracledb_processes', '进程数', {
     description: '当前活跃数据库进程数。',
     unit: 'counts',
-    query: 'max by (instance_id) (oracledb_process_count_gauge{__$labels__})',
     color: ORACLE_PALETTE.indigo
-  },
+  }, 'oracledb_process_count_gauge'),
   {
     name: 'oracledb_resource_util_max',
     display_name: '资源使用率峰值',
@@ -59,126 +47,81 @@ const { metrics, card } = dashboardMetrics([
       'max by (instance_id) (clamp_min(oracledb_resource_current_utilization_gauge{__$labels__} / clamp_min(oracledb_resource_limit_value_gauge{__$labels__}, 1) * 100, 0))',
     color: ORACLE_PALETTE.amber
   },
-  {
-    name: 'oracledb_tablespace_used_max',
-    display_name: '最忙表空间使用率',
+  instanceMax('oracledb_tablespace_used_max', '最忙表空间使用率', {
     description: '所有表空间中使用率最高的值。',
     unit: 'percent',
-    query: 'max by (instance_id) (oracledb_tablespace_used_percent_gauge{__$labels__})',
     color: ORACLE_PALETTE.rose
-  },
-  {
-    name: 'oracledb_execute_rate',
-    display_name: 'SQL 执行速率',
+  }, 'oracledb_tablespace_used_percent_gauge'),
+  instanceCountRate('oracledb_execute_rate', 'SQL 执行速率', {
+    source: 'oracledb_activity_execute_count_gauge',
     description: 'SQL 执行速率，反映库负载。',
-    unit: 'cps',
-    query: 'sum by (instance_id) (rate(oracledb_activity_execute_count_gauge{__$labels__}[__$window__]))',
     color: ORACLE_PALETTE.blue
-  },
-  {
-    name: 'oracledb_parse_rate',
-    display_name: 'SQL 解析速率',
+  }),
+  instanceCountRate('oracledb_parse_rate', 'SQL 解析速率', {
+    source: 'oracledb_activity_parse_count_total_gauge',
     description: 'SQL 解析速率，升高可能意味着硬解析偏多。',
-    unit: 'cps',
-    query: 'sum by (instance_id) (rate(oracledb_activity_parse_count_total_gauge{__$labels__}[__$window__]))',
     color: ORACLE_PALETTE.indigo
-  },
-  {
-    name: 'oracledb_commit_rate',
-    display_name: '提交速率',
+  }),
+  instanceCountRate('oracledb_commit_rate', '提交速率', {
+    source: 'oracledb_activity_user_commits_gauge',
     description: '用户事务提交速率。',
-    unit: 'cps',
-    query: 'sum by (instance_id) (rate(oracledb_activity_user_commits_gauge{__$labels__}[__$window__]))',
     color: ORACLE_PALETTE.emerald
-  },
-  {
-    name: 'oracledb_rollback_rate',
-    display_name: '回滚速率',
+  }),
+  instanceCountRate('oracledb_rollback_rate', '回滚速率', {
+    source: 'oracledb_activity_user_rollbacks_gauge',
     description: '用户事务回滚速率。',
-    unit: 'cps',
-    query: 'sum by (instance_id) (rate(oracledb_activity_user_rollbacks_gauge{__$labels__}[__$window__]))',
     color: ORACLE_PALETTE.rose
-  },
-  {
-    name: 'oracledb_wait_user_io',
-    display_name: 'User I/O 等待',
+  }),
+  instanceMax('oracledb_wait_user_io', 'User I/O 等待', {
     description: '用户 I/O 等待时间。',
     unit: 'ms',
-    query: 'max by (instance_id) (oracledb_wait_time_user_io_gauge{__$labels__})',
     color: ORACLE_PALETTE.orange
-  },
-  {
-    name: 'oracledb_wait_system_io',
-    display_name: 'System I/O 等待',
+  }, 'oracledb_wait_time_user_io_gauge'),
+  instanceMax('oracledb_wait_system_io', 'System I/O 等待', {
     description: '系统 I/O 等待时间。',
     unit: 'ms',
-    query: 'max by (instance_id) (oracledb_wait_time_system_io_gauge{__$labels__})',
     color: ORACLE_PALETTE.amber
-  },
-  {
-    name: 'oracledb_wait_concurrency',
-    display_name: '并发等待',
+  }, 'oracledb_wait_time_system_io_gauge'),
+  instanceMax('oracledb_wait_concurrency', '并发等待', {
     description: '锁/资源争用等待时间。',
     unit: 'ms',
-    query: 'max by (instance_id) (oracledb_wait_time_concurrency_gauge{__$labels__})',
     color: ORACLE_PALETTE.rose
-  },
-  {
-    name: 'oracledb_wait_commit',
-    display_name: '提交等待',
+  }, 'oracledb_wait_time_concurrency_gauge'),
+  instanceMax('oracledb_wait_commit', '提交等待', {
     description: '事务提交等待时间。',
     unit: 'ms',
-    query: 'max by (instance_id) (oracledb_wait_time_commit_gauge{__$labels__})',
     color: ORACLE_PALETTE.emerald
-  },
-  {
-    name: 'oracledb_wait_application',
-    display_name: '应用等待',
+  }, 'oracledb_wait_time_commit_gauge'),
+  instanceMax('oracledb_wait_application', '应用等待', {
     description: '应用/客户端侧等待时间。',
     unit: 'ms',
-    query: 'max by (instance_id) (oracledb_wait_time_application_gauge{__$labels__})',
     color: ORACLE_PALETTE.indigo
-  },
-  {
-    name: 'oracledb_wait_network',
-    display_name: '网络等待',
+  }, 'oracledb_wait_time_application_gauge'),
+  instanceMax('oracledb_wait_network', '网络等待', {
     description: '网络传输等待时间。',
     unit: 'ms',
-    query: 'max by (instance_id) (oracledb_wait_time_network_gauge{__$labels__})',
     color: ORACLE_PALETTE.cyan
-  },
-  {
-    name: 'oracledb_sga_used_pct',
-    display_name: 'SGA 使用率',
+  }, 'oracledb_wait_time_network_gauge'),
+  instanceMax('oracledb_sga_used_pct', 'SGA 使用率', {
     description: 'SGA 内存使用百分比。',
     unit: 'percent',
-    query: 'max by (instance_id) (oracledb_sga_used_percent_gauge{__$labels__})',
     color: ORACLE_PALETTE.blue
-  },
-  {
-    name: 'oracledb_pga_used_pct',
-    display_name: 'PGA 使用率',
+  }, 'oracledb_sga_used_percent_gauge'),
+  instanceMax('oracledb_pga_used_pct', 'PGA 使用率', {
     description: 'PGA 内存使用百分比。',
     unit: 'percent',
-    query: 'max by (instance_id) (oracledb_pga_used_percent_gauge{__$labels__})',
     color: ORACLE_PALETTE.cyan
-  },
-  {
-    name: 'oracledb_sga_total',
-    display_name: 'SGA 总量',
+  }, 'oracledb_pga_used_percent_gauge'),
+  instanceMax('oracledb_sga_total', 'SGA 总量', {
     description: 'SGA 总大小。',
     unit: 'bytes',
-    query: 'max by (instance_id) (oracledb_sga_total_gauge{__$labels__})',
     color: ORACLE_PALETTE.blue
-  },
-  {
-    name: 'oracledb_pga_total',
-    display_name: 'PGA 总量',
+  }, 'oracledb_sga_total_gauge'),
+  instanceMax('oracledb_pga_total', 'PGA 总量', {
     description: 'PGA 总大小。',
     unit: 'bytes',
-    query: 'max by (instance_id) (oracledb_pga_total_gauge{__$labels__})',
     color: ORACLE_PALETTE.cyan
-  }
+  }, 'oracledb_pga_total_gauge')
 ]);
 
 export const ORACLE_DASHBOARD_CONFIG: SimpleDashboardConfig = {

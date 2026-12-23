@@ -1,4 +1,4 @@
-import { dashboardMetrics, chart } from '../common/metric-config';
+import { dashboardMetrics, chart, instanceMax, instanceSum, instanceCountRate } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 // 实例盘 KPI 主答「本机角色」；集群是否具备主节点只作 footer，避免「选举/已选举」叠词。
@@ -13,22 +13,16 @@ const IS_LEADER_ENUM = {
 };
 
 const { metrics, series, card } = dashboardMetrics([
-  {
-    name: 'etcd_has_leader',
-    display_name: '集群主节点',
+  instanceMax('etcd_has_leader', '集群主节点', {
     description: '集群是否具备可用的主节点。',
     unit: 'none',
-    query: 'max by (instance_id) (etcd_server_has_leader_gauge{__$labels__})',
     color: '#27c274'
-  },
-  {
-    name: 'etcd_is_leader',
-    display_name: '本机角色',
+  }, 'etcd_server_has_leader_gauge'),
+  instanceMax('etcd_is_leader', '本机角色', {
     description: '当前实例是主节点还是从节点。',
     unit: 'none',
-    query: 'max by (instance_id) (etcd_server_is_leader_gauge{__$labels__})',
     color: '#2f6bff'
-  },
+  }, 'etcd_server_is_leader_gauge'),
   {
     name: 'etcd_backend_usage_pct',
     display_name: '后端存储使用率',
@@ -38,14 +32,11 @@ const { metrics, series, card } = dashboardMetrics([
       'clamp_min(etcd_mvcc_db_total_size_in_bytes_gauge{__$labels__} / clamp_min(etcd_server_quota_backend_bytes_gauge{__$labels__}, 1) * 100, 0)',
     color: '#ff8a1f'
   },
-  {
-    name: 'etcd_proposals_pending',
-    display_name: '提案积压',
+  instanceMax('etcd_proposals_pending', '提案积压', {
     description: '待处理提案数。',
     unit: 'counts',
-    query: 'max by (instance_id) (etcd_server_proposals_pending_gauge{__$labels__})',
     color: '#ff4d4f'
-  },
+  }, 'etcd_server_proposals_pending_gauge'),
   {
     name: 'etcd_wal_fsync_p99',
     display_name: 'WAL fsync P99',
@@ -64,30 +55,21 @@ const { metrics, series, card } = dashboardMetrics([
       '1000 * histogram_quantile(0.99, sum(rate((label_replace({__name__=~"etcd_disk_backend_commit_duration_seconds_[0-9.]+", __$labels__}, "le", "$1", "__name__", "etcd_disk_backend_commit_duration_seconds_(.+)"))[5m:]) or label_replace(rate(etcd_disk_backend_commit_duration_seconds_count{__$labels__}[5m]), "le", "+Inf", "__name__", ".*")) by (instance_id, le))',
     color: '#8a5cff'
   },
-  {
-    name: 'etcd_active_peers',
-    display_name: '活跃节点连接',
+  instanceSum('etcd_active_peers', '活跃节点连接', {
     description: '可用的节点间连接数。',
     unit: 'counts',
-    query: 'sum by (instance_id) (etcd_network_active_peers_gauge{__$labels__})',
     color: '#13c2c2'
-  },
-  {
-    name: 'etcd_leader_changes_rate',
-    display_name: '主节点切换频率',
+  }, 'etcd_network_active_peers_gauge'),
+  instanceCountRate('etcd_leader_changes_rate', '主节点切换频率', {
+    source: 'etcd_server_leader_changes_seen_total_counter',
     description: '主节点切换速率。',
-    unit: 'cps',
-    query: 'sum by (instance_id) (rate(etcd_server_leader_changes_seen_total_counter{__$labels__}[__$window__]))',
     color: '#ff8a1f'
-  },
-  {
-    name: 'etcd_heartbeat_fail_rate',
-    display_name: '心跳失败频率',
+  }),
+  instanceCountRate('etcd_heartbeat_fail_rate', '心跳失败频率', {
+    source: 'etcd_server_heartbeat_send_failures_total_counter',
     description: '心跳发送失败速率。',
-    unit: 'cps',
-    query: 'sum by (instance_id) (rate(etcd_server_heartbeat_send_failures_total_counter{__$labels__}[__$window__]))',
     color: '#ff4d4f'
-  },
+  }),
   {
     name: 'etcd_apply_lag',
     display_name: '提案应用滞后',
@@ -97,30 +79,21 @@ const { metrics, series, card } = dashboardMetrics([
       'clamp_min(etcd_server_proposals_committed_total_gauge{__$labels__} - etcd_server_proposals_applied_total_gauge{__$labels__}, 0)',
     color: '#faad14'
   },
-  {
-    name: 'etcd_proposals_failed_rate',
-    display_name: '提案失败速率',
+  instanceCountRate('etcd_proposals_failed_rate', '提案失败速率', {
+    source: 'etcd_server_proposals_failed_total_counter',
     description: '提案失败速率。',
-    unit: 'cps',
-    query: 'sum by (instance_id) (rate(etcd_server_proposals_failed_total_counter{__$labels__}[__$window__]))',
     color: '#ff4d4f'
-  },
-  {
-    name: 'etcd_proposals_committed_rate',
-    display_name: '提案提交速率',
+  }),
+  instanceCountRate('etcd_proposals_committed_rate', '提案提交速率', {
+    source: 'etcd_server_proposals_committed_total_gauge',
     description: '提案提交速率。',
-    unit: 'cps',
-    query: 'sum by (instance_id) (rate(etcd_server_proposals_committed_total_gauge{__$labels__}[__$window__]))',
     color: '#27c274'
-  },
-  {
-    name: 'etcd_proposals_applied_rate',
-    display_name: '提案应用速率',
+  }),
+  instanceCountRate('etcd_proposals_applied_rate', '提案应用速率', {
+    source: 'etcd_server_proposals_applied_total_gauge',
     description: '提案应用速率。',
-    unit: 'cps',
-    query: 'sum by (instance_id) (rate(etcd_server_proposals_applied_total_gauge{__$labels__}[__$window__]))',
     color: '#2f6bff'
-  },
+  }),
   {
     name: 'etcd_backend_remaining',
     display_name: '后端剩余容量',
@@ -139,30 +112,21 @@ const { metrics, series, card } = dashboardMetrics([
       'clamp_min((etcd_mvcc_db_total_size_in_bytes_gauge{__$labels__} - etcd_mvcc_db_total_size_in_use_in_bytes_gauge{__$labels__}) / clamp_min(etcd_mvcc_db_total_size_in_bytes_gauge{__$labels__}, 1) * 100, 0)',
     color: '#ff8a1f'
   },
-  {
-    name: 'etcd_keys_total',
-    display_name: '键数量',
+  instanceMax('etcd_keys_total', '键数量', {
     description: '存储中的键总数。',
     unit: 'counts',
-    query: 'max by (instance_id) (etcd_debugging_mvcc_keys_total_gauge{__$labels__})',
     color: '#597ef7'
-  },
-  {
-    name: 'etcd_put_rate',
-    display_name: '写入频率',
+  }, 'etcd_debugging_mvcc_keys_total_gauge'),
+  instanceCountRate('etcd_put_rate', '写入频率', {
+    source: 'etcd_mvcc_put_total_counter',
     description: 'Put 操作频率。',
-    unit: 'cps',
-    query: 'sum by (instance_id) (rate(etcd_mvcc_put_total_counter{__$labels__}[__$window__]))',
     color: '#27c274'
-  },
-  {
-    name: 'etcd_delete_rate',
-    display_name: '删除频率',
+  }),
+  instanceCountRate('etcd_delete_rate', '删除频率', {
+    source: 'etcd_mvcc_delete_total_counter',
     description: 'Delete 操作频率。',
-    unit: 'cps',
-    query: 'sum by (instance_id) (rate(etcd_mvcc_delete_total_counter{__$labels__}[__$window__]))',
     color: '#ff4d4f'
-  }
+  })
 ]);
 
 /**

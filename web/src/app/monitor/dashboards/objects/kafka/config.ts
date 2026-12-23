@@ -1,4 +1,4 @@
-import { dashboardMetrics, chart } from '../common/metric-config';
+import { dashboardMetrics, chart, instanceMax } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 const { metrics, series, card } = dashboardMetrics([
@@ -10,14 +10,11 @@ const { metrics, series, card } = dashboardMetrics([
     query: 'min(kafka_up_gauge{__$labels__})',
     color: '#52c41a',
   },
-  {
-    name: 'kafka_brokers_gauge',
-    display_name: 'Broker 数',
+  instanceMax('kafka_brokers_gauge', 'Broker 数', {
     description: 'Kafka 集群当前可发现的 Broker 数量。',
     unit: 'counts',
-    query: 'max by (instance_id) (kafka_brokers_gauge{__$labels__})',
     color: '#2f6bff',
-  },
+  }),
   {
     name: 'kafka_under_replicated_partitions',
     display_name: '不同步分区数',

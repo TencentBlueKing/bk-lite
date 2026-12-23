@@ -1,4 +1,4 @@
-import { rawMetric, rateMetric } from '../common/metric-config';
+import { rawMetric, rateMetric, instanceMax } from '../common/metric-config';
 import { MysqlMetricConfig, TrendLegendItem } from './types';
 
 export const MYSQL_COLLECTION_STATUS_QUERY = "count({instance_type='mysql', collect_type='database', __$labels__}) by (instance_id)";
@@ -48,38 +48,26 @@ export const DASHBOARD_METRICS: MysqlMetricConfig[] = [
     unit: 'counts',
     color: '#4d9fff'
   }),
-  {
-    name: 'mysql_process_list_threads_idle',
-    display_name: '空闲线程数',
+  instanceMax('mysql_process_list_threads_idle', '空闲线程数', {
     description: '来自 process list 的 idle 线程数量。',
     unit: 'counts',
-    query: 'max by (instance_id) (mysql_process_list_threads_idle{__$labels__})',
     color: '#2f6bff'
-  },
-  {
-    name: 'mysql_process_list_threads_executing',
-    display_name: '执行线程数',
+  }),
+  instanceMax('mysql_process_list_threads_executing', '执行线程数', {
     description: '来自 process list 的 executing 线程数量。',
     unit: 'counts',
-    query: 'max by (instance_id) (mysql_process_list_threads_executing{__$labels__})',
     color: '#ff4d4f'
-  },
-  {
-    name: 'mysql_process_list_threads_sending_data',
-    display_name: '发送数据线程数',
+  }),
+  instanceMax('mysql_process_list_threads_sending_data', '发送数据线程数', {
     description: '来自 process list 的 sending data 线程数量。',
     unit: 'counts',
-    query: 'max by (instance_id) (mysql_process_list_threads_sending_data{__$labels__})',
     color: '#faad14'
-  },
-  {
-    name: 'mysql_process_list_threads_waiting_for_lock',
-    display_name: '锁等待线程数',
+  }),
+  instanceMax('mysql_process_list_threads_waiting_for_lock', '锁等待线程数', {
     description: '来自 process list 的 waiting for lock 线程数量。',
     unit: 'counts',
-    query: 'max by (instance_id) (mysql_process_list_threads_waiting_for_lock{__$labels__})',
     color: '#5b8ff9'
-  },
+  }),
   rateMetric('mysql_queries_rate', '查询吞吐速率', {
     description: '整体查询吞吐量，用于评估总访问压力。',
     unit: 'cps',
@@ -342,38 +330,26 @@ export const DASHBOARD_METRICS: MysqlMetricConfig[] = [
     unit: 'bytes',
     color: '#9aa9bf'
   }),
-  {
-    name: 'mysql_variables_read_only',
-    display_name: '只读状态',
+  instanceMax('mysql_variables_read_only', '只读状态', {
     description: '实例 read_only 配置值，通常 1 表示只读。',
     unit: 'counts',
-    query: 'max by (instance_id) (mysql_variables_read_only{__$labels__})',
     color: '#9aa9bf'
-  },
-  {
-    name: 'mysql_variables_super_read_only',
-    display_name: '超级只读状态',
+  }),
+  instanceMax('mysql_variables_super_read_only', '超级只读状态', {
     description: '实例 super_read_only 配置值，通常 1 表示超级只读。',
     unit: 'counts',
-    query: 'max by (instance_id) (mysql_variables_super_read_only{__$labels__})',
     color: '#9aa9bf'
-  },
-  {
-    name: 'mysql_variables_log_bin',
-    display_name: '二进制日志状态',
+  }),
+  instanceMax('mysql_variables_log_bin', '二进制日志状态', {
     description: '实例 log_bin 配置值，通常 1 表示开启 binlog。',
     unit: 'counts',
-    query: 'max by (instance_id) (mysql_variables_log_bin{__$labels__})',
     color: '#9aa9bf'
-  },
-  {
-    name: 'mysql_variables_log_slave_updates',
-    display_name: '复制回放写入日志状态',
+  }),
+  instanceMax('mysql_variables_log_slave_updates', '复制回放写入日志状态', {
     description: '实例 log_slave_updates 配置值，通常 1 表示记录复制回放写入。',
     unit: 'counts',
-    query: 'max by (instance_id) (mysql_variables_log_slave_updates{__$labels__})',
     color: '#9aa9bf'
-  },
+  }),
   {
     name: 'mysql_tmp_disk_table_ratio',
     display_name: '磁盘临时表占比',
@@ -490,22 +466,16 @@ export const DASHBOARD_METRICS: MysqlMetricConfig[] = [
     unit: 'cps',
     color: '#ff8a1f'
   }),
-  {
-    name: 'mysql_slave_relay_log_pos',
-    display_name: 'Relay 日志位置',
+  instanceMax('mysql_slave_relay_log_pos', 'Relay 日志位置', {
     description: '从库中继日志当前位置。',
     unit: 'counts',
-    query: 'max by (instance_id) (mysql_slave_relay_log_pos{__$labels__})',
     color: '#597ef7'
-  },
-  {
-    name: 'mysql_slave_relay_log_space',
-    display_name: 'Relay 日志空间',
+  }),
+  instanceMax('mysql_slave_relay_log_space', 'Relay 日志空间', {
     description: '从库中继日志占用空间。',
     unit: 'bytes',
-    query: 'max by (instance_id) (mysql_slave_relay_log_space{__$labels__})',
     color: '#597ef7'
-  },
+  }),
   {
     name: 'mysql_replication_source_log_pos',
     display_name: 'Binlog 位点',
@@ -514,70 +484,46 @@ export const DASHBOARD_METRICS: MysqlMetricConfig[] = [
     query: 'max by (instance_id) (mysql_slave_exec_master_log_pos{__$labels__} or mysql_slave_exec_source_log_pos{__$labels__} or mysql_slave_read_master_log_pos{__$labels__} or mysql_slave_read_source_log_pos{__$labels__})',
     color: '#2f6bff'
   },
-  {
-    name: 'mysql_binary_files_count',
-    display_name: '二进制日志文件数',
+  instanceMax('mysql_binary_files_count', '二进制日志文件数', {
     description: '二进制日志文件数量。',
     unit: 'counts',
-    query: 'max by (instance_id) (mysql_binary_files_count{__$labels__})',
     color: '#597ef7'
-  },
-  {
-    name: 'mysql_binary_size_bytes',
-    display_name: '二进制日志总大小',
+  }),
+  instanceMax('mysql_binary_size_bytes', '二进制日志总大小', {
     description: '全部二进制日志文件大小之和。',
     unit: 'bytes',
-    query: 'max by (instance_id) (mysql_binary_size_bytes{__$labels__})',
     color: '#2f6bff'
-  },
-  {
-    name: 'mysql_slave_last_errno',
-    display_name: '复制错误号',
+  }),
+  instanceMax('mysql_slave_last_errno', '复制错误号', {
     description: '复制状态行上的错误号。0 表示当前没有复制错误。',
     unit: 'counts',
-    query: 'max by (instance_id) (mysql_slave_last_errno{__$labels__})',
     color: '#ff4d4f'
-  },
-  {
-    name: 'mysql_slave_last_io_errno',
-    display_name: '复制 IO 错误号',
+  }),
+  instanceMax('mysql_slave_last_io_errno', '复制 IO 错误号', {
     description: '复制 IO 线程错误号。0 表示当前没有 IO 错误。',
     unit: 'counts',
-    query: 'max by (instance_id) (mysql_slave_last_io_errno{__$labels__})',
     color: '#ff4d4f'
-  },
-  {
-    name: 'mysql_slave_last_sql_errno',
-    display_name: '复制 SQL 错误号',
+  }),
+  instanceMax('mysql_slave_last_sql_errno', '复制 SQL 错误号', {
     description: '复制 SQL 线程错误号。0 表示当前没有 SQL 错误。',
     unit: 'counts',
-    query: 'max by (instance_id) (mysql_slave_last_sql_errno{__$labels__})',
     color: '#ff4d4f'
-  },
-  {
-    name: 'mysql_slaves_connected',
-    display_name: '已连从库数',
+  }),
+  instanceMax('mysql_slaves_connected', '已连从库数', {
     description: '当前连到这台主库的从库数量。',
     unit: 'counts',
-    query: 'max by (instance_id) (mysql_slaves_connected{__$labels__})',
     color: '#27c274'
-  },
-  {
-    name: 'mysql_rpl_semi_sync_master_clients',
-    display_name: '半同步从库数',
+  }),
+  instanceMax('mysql_rpl_semi_sync_master_clients', '半同步从库数', {
     description: '半同步下连着的从库数量。',
     unit: 'counts',
-    query: 'max by (instance_id) (mysql_rpl_semi_sync_master_clients{__$labels__})',
     color: '#27c274'
-  },
-  {
-    name: 'mysql_rpl_semi_sync_master_status',
-    display_name: '半同步状态',
+  }),
+  instanceMax('mysql_rpl_semi_sync_master_status', '半同步状态', {
     description: '主库半同步是否开启。',
     unit: 'counts',
-    query: 'max by (instance_id) (mysql_rpl_semi_sync_master_status{__$labels__})',
     color: '#27c274'
-  }
+  })
 ];
 
 export const DEFAULT_METRIC_COLORS = ['#2f6bff', '#27c274', '#ff8a1f', '#ff4d4f', '#8a5cff', '#13c2c2', '#faad14', '#597ef7'];

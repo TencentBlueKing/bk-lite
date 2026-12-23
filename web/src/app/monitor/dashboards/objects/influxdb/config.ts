@@ -1,4 +1,4 @@
-import { dashboardMetrics, chart } from '../common/metric-config';
+import { dashboardMetrics, chart, instanceSum, instanceCountRate, instanceMax } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 /** InfluxDB 监控高对比鲜活科技色板 */
@@ -13,78 +13,51 @@ const INFLUX_PALETTE = {
 } as const;
 
 const { metrics, card } = dashboardMetrics([
-  {
-    name: 'influxdb_num_series',
-    display_name: 'Series 数',
+  instanceSum('influxdb_num_series', 'Series 数', {
     description: '所有数据库序列总数，是 InfluxDB 高基数风险的核心指标。',
     unit: 'counts',
-    query: 'sum by (instance_id) (influxdb_database_numSeries{__$labels__})',
     color: INFLUX_PALETTE.blue
-  },
-  {
-    name: 'influxdb_write_req_rate',
-    display_name: '写请求速率',
+  }, 'influxdb_database_numSeries'),
+  instanceCountRate('influxdb_write_req_rate', '写请求速率', {
+    source: 'influxdb_httpd_writeReq',
     description: 'HTTP 写入请求速率。',
-    unit: 'cps',
-    query: 'sum by (instance_id) (rate(influxdb_httpd_writeReq{__$labels__}[__$window__]))',
     color: INFLUX_PALETTE.emerald
-  },
-  {
-    name: 'influxdb_query_req_rate',
-    display_name: '查询请求速率',
+  }),
+  instanceCountRate('influxdb_query_req_rate', '查询请求速率', {
+    source: 'influxdb_httpd_queryReq',
     description: 'HTTP 查询请求速率。',
-    unit: 'cps',
-    query: 'sum by (instance_id) (rate(influxdb_httpd_queryReq{__$labels__}[__$window__]))',
     color: INFLUX_PALETTE.cyan
-  },
-  {
-    name: 'influxdb_points_fail_rate',
-    display_name: '写入持久化失败速率',
+  }),
+  instanceCountRate('influxdb_points_fail_rate', '写入持久化失败速率', {
+    source: 'influxdb_httpd_pointsWrittenFail',
     description: '已接收但持久化失败的数据点速率，直接关联数据丢失风险。',
-    unit: 'cps',
-    query: 'sum by (instance_id) (rate(influxdb_httpd_pointsWrittenFail{__$labels__}[__$window__]))',
     color: INFLUX_PALETTE.rose
-  },
-  {
-    name: 'influxdb_points_dropped_rate',
-    display_name: '写点丢弃速率',
+  }),
+  instanceCountRate('influxdb_points_dropped_rate', '写点丢弃速率', {
+    source: 'influxdb_httpd_pointsWrittenDropped',
     description: '已接收但在持久化前被丢弃的数据点速率。',
-    unit: 'cps',
-    query: 'sum by (instance_id) (rate(influxdb_httpd_pointsWrittenDropped{__$labels__}[__$window__]))',
     color: INFLUX_PALETTE.orange
-  },
-  {
-    name: 'influxdb_server_error_rate',
-    display_name: 'HTTP 5XX 速率',
+  }),
+  instanceCountRate('influxdb_server_error_rate', 'HTTP 5XX 速率', {
+    source: 'influxdb_httpd_serverError',
     description: 'HTTP 5XX 错误速率。',
-    unit: 'cps',
-    query: 'sum by (instance_id) (rate(influxdb_httpd_serverError{__$labels__}[__$window__]))',
     color: INFLUX_PALETTE.rose
-  },
-  {
-    name: 'influxdb_client_error_rate',
-    display_name: 'HTTP 4XX 速率',
+  }),
+  instanceCountRate('influxdb_client_error_rate', 'HTTP 4XX 速率', {
+    source: 'influxdb_httpd_clientError',
     description: 'HTTP 4XX 错误速率。',
-    unit: 'cps',
-    query: 'sum by (instance_id) (rate(influxdb_httpd_clientError{__$labels__}[__$window__]))',
     color: INFLUX_PALETTE.amber
-  },
-  {
-    name: 'influxdb_auth_fail_rate',
-    display_name: '认证失败速率',
+  }),
+  instanceCountRate('influxdb_auth_fail_rate', '认证失败速率', {
+    source: 'influxdb_httpd_authFail',
     description: 'HTTP 认证失败速率。',
-    unit: 'cps',
-    query: 'sum by (instance_id) (rate(influxdb_httpd_authFail{__$labels__}[__$window__]))',
     color: INFLUX_PALETTE.indigo
-  },
-  {
-    name: 'influxdb_heap_alloc',
-    display_name: '运行时堆内存',
+  }),
+  instanceMax('influxdb_heap_alloc', '运行时堆内存', {
     description: 'Go 运行时堆上已分配且正在使用的内存。',
     unit: 'bytes',
-    query: 'max by (instance_id) (influxdb_runtime_HeapAlloc{__$labels__})',
     color: INFLUX_PALETTE.indigo
-  }
+  }, 'influxdb_runtime_HeapAlloc')
 ]);
 
 /**

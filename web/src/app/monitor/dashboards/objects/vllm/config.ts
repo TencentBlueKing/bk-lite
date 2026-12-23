@@ -1,4 +1,4 @@
-import { dashboardMetrics, chart } from '../common/metric-config';
+import { dashboardMetrics, chart, instanceSum } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 import { telegrafHistogramQuantile as histQuantile } from '../../shared/utils/telegrafHistogram';
 import { percentileMetric } from '../common/percentile-metric';
@@ -26,22 +26,16 @@ const generationTokens = percentileMetric({
 });
 
 const { metrics, series, card } = dashboardMetrics([
-  {
-    name: 'vllm_requests_running',
-    display_name: '运行中请求数',
+  instanceSum('vllm_requests_running', '运行中请求数', {
     description: '当前正在模型执行批次中的请求数量。',
     unit: 'counts',
-    query: 'sum by (instance_id) (vllm:num_requests_running_gauge{__$labels__})',
     color: '#2f6bff'
-  },
-  {
-    name: 'vllm_requests_waiting',
-    display_name: '排队请求数',
+  }, 'vllm:num_requests_running_gauge'),
+  instanceSum('vllm_requests_waiting', '排队请求数', {
     description: '当前等待调度容量的请求数量。',
     unit: 'counts',
-    query: 'sum by (instance_id) (vllm:num_requests_waiting_gauge{__$labels__})',
     color: '#faad14'
-  },
+  }, 'vllm:num_requests_waiting_gauge'),
   {
     name: 'vllm_kv_cache_usage',
     display_name: 'KV 缓存占用',
