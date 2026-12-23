@@ -924,7 +924,7 @@ def test_build_scoped_permission_rejects_noncanonical_current_team(
 
     monkeypatch.setattr("apps.node_mgmt.services.node.SystemMgmt", _EchoSystemMgmt)
     monkeypatch.setattr(
-        "apps.node_mgmt.services.node.get_permission_rules",
+        "apps.node_mgmt.services.node.get_node_data_permission",
         lambda *args, **kwargs: {"team": [1], "instance": []},
     )
 
@@ -954,7 +954,7 @@ def test_build_scoped_permission_rejects_noncanonical_authorized_groups(
 
     monkeypatch.setattr("apps.node_mgmt.services.node.SystemMgmt", _ScopedSystemMgmt)
     monkeypatch.setattr(
-        "apps.node_mgmt.services.node.get_permission_rules",
+        "apps.node_mgmt.services.node.get_node_data_permission",
         lambda *args, **kwargs: {"team": [1], "instance": []},
     )
 
@@ -982,7 +982,7 @@ def test_build_scoped_permission_does_not_enable_children_for_pseudo_true_values
 
     monkeypatch.setattr("apps.node_mgmt.services.node.SystemMgmt", _ScopedSystemMgmt)
     monkeypatch.setattr(
-        "apps.node_mgmt.services.node.get_permission_rules",
+        "apps.node_mgmt.services.node.get_node_data_permission",
         get_permission_rules,
     )
 
@@ -1016,7 +1016,7 @@ def test_build_scoped_permission_enables_children_only_for_explicit_values(
 
     monkeypatch.setattr("apps.node_mgmt.services.node.SystemMgmt", _ScopedSystemMgmt)
     monkeypatch.setattr(
-        "apps.node_mgmt.services.node.get_permission_rules",
+        "apps.node_mgmt.services.node.get_node_data_permission",
         lambda *args, **kwargs: {"team": [1], "instance": []},
     )
 

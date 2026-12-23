@@ -311,10 +311,10 @@ def test_get_node_permission_rejects_forged_current_team(monkeypatch):
             return {"result": True, "data": []}
 
     def _unexpected_permission(*args, **kwargs):
-        raise AssertionError("get_permission_rules should not be called for forged current_team")
+        raise AssertionError("get_node_data_permission should not be called for forged current_team")
 
     monkeypatch.setattr(node_permission, "SystemMgmt", _ScopedSystemMgmt)
-    monkeypatch.setattr(node_permission, "get_permission_rules", _unexpected_permission)
+    monkeypatch.setattr(node_permission, "get_node_data_permission", _unexpected_permission)
 
     request = _make_permission_request()
     request.COOKIES["current_team"] = "2"
@@ -347,19 +347,18 @@ def test_get_node_permission_uses_scoped_current_team(monkeypatch):
             captured["include_children"] = include_children
             return {"result": True, "data": [1, 11]}
 
-    def _fake_permission(user, current_team, app_name, permission_key, include_children=False):
+    def _fake_permission(user, current_team, include_children=False, organization_ids=None):
         captured["permission_args"] = {
             "username": user.username,
             "domain": user.domain,
             "current_team": current_team,
-            "app_name": app_name,
-            "permission_key": permission_key,
             "include_children": include_children,
+            "organization_ids": list(organization_ids or []),
         }
         return {"instance": [], "team": [1, 11]}
 
     monkeypatch.setattr(node_permission, "SystemMgmt", _ScopedSystemMgmt)
-    monkeypatch.setattr(node_permission, "get_permission_rules", _fake_permission)
+    monkeypatch.setattr(node_permission, "get_node_data_permission", _fake_permission)
 
     request = _make_permission_request()
     request.COOKIES["include_children"] = "1"
@@ -381,9 +380,8 @@ def test_get_node_permission_uses_scoped_current_team(monkeypatch):
             "username": "permission-test-user",
             "domain": "domain.com",
             "current_team": 1,
-            "app_name": "node_mgmt",
-            "permission_key": NodeConstants.MODULE,
             "include_children": True,
+            "organization_ids": [1, 11],
         },
     }
 
@@ -913,10 +911,10 @@ def test_get_node_list_rejects_forged_current_team(monkeypatch):
             return {"result": True, "data": []}
 
     def _unexpected_permission(*args, **kwargs):
-        raise AssertionError("get_permission_rules should not be called for forged current_team")
+        raise AssertionError("get_node_data_permission should not be called for forged current_team")
 
     monkeypatch.setattr(node_service, "SystemMgmt", _ScopedSystemMgmt)
-    monkeypatch.setattr(node_service, "get_permission_rules", _unexpected_permission)
+    monkeypatch.setattr(node_service, "get_node_data_permission", _unexpected_permission)
 
     result = node_service.NodeService.get_node_list(
         organization_ids=[],
@@ -966,14 +964,13 @@ def test_get_authorized_nodes_by_ids_uses_scoped_current_team(monkeypatch):
             captured["include_children"] = include_children
             return {"result": True, "data": [1]}
 
-    def _fake_permission(user, current_team, app_name, permission_key, include_children=False):
+    def _fake_permission(user, current_team, include_children=False, organization_ids=None):
         captured["permission_args"] = {
             "username": user.username,
             "domain": user.domain,
             "current_team": current_team,
-            "app_name": app_name,
-            "permission_key": permission_key,
             "include_children": include_children,
+            "organization_ids": list(organization_ids or []),
         }
         return {"instance": [], "team": [1]}
 
@@ -983,7 +980,7 @@ def test_get_authorized_nodes_by_ids_uses_scoped_current_team(monkeypatch):
             return _FakeNodeQuerySet([allowed_node])
 
     monkeypatch.setattr(node_service, "SystemMgmt", _ScopedSystemMgmt)
-    monkeypatch.setattr(node_service, "get_permission_rules", _fake_permission)
+    monkeypatch.setattr(node_service, "get_node_data_permission", _fake_permission)
     monkeypatch.setattr(node_service.Node, "objects", _NodeManager())
 
     result = node_service.NodeService.get_authorized_nodes_by_ids(
@@ -1020,9 +1017,8 @@ def test_get_authorized_nodes_by_ids_uses_scoped_current_team(monkeypatch):
             "username": "permission-test-user",
             "domain": "domain.com",
             "current_team": 1,
-            "app_name": "node_mgmt",
-            "permission_key": NodeConstants.MODULE,
             "include_children": True,
+            "organization_ids": [1],
         },
     }
 
@@ -6502,15 +6498,9 @@ _REBIND_FAILED_TEMPLATE = (
     "node_cpu_architecture=%s parent_collector_cpu_architecture=%s "
     "failed_stage=rebind_default_parent error_type=missing_target_collector"
 )
-_REBOUND_TEMPLATE = (
-    "event=default_parent_rebound node_id=%s config_id=%s collector_name=%s previous_collector_id=%s collector_id=%s"
-)
-_REBOUND_SUMMARY_TEMPLATE = (
-    "event=default_parent_configs_rebound node_id=%s cpu_architecture=%s rebound_count=%s failed_count=%s"
-)
-_REPAIR_FINISHED_TEMPLATE = (
-    "event=repair_node_architecture_bindings_finished rebound_count=%s failed_count=%s mismatch_count=%s"
-)
+_REBOUND_TEMPLATE = "event=default_parent_rebound node_id=%s config_id=%s collector_name=%s previous_collector_id=%s collector_id=%s"
+_REBOUND_SUMMARY_TEMPLATE = "event=default_parent_configs_rebound node_id=%s cpu_architecture=%s rebound_count=%s failed_count=%s"
+_REPAIR_FINISHED_TEMPLATE = "event=repair_node_architecture_bindings_finished rebound_count=%s failed_count=%s mismatch_count=%s"
 _REPAIR_ROLLED_BACK_TEMPLATE = "event=repair_node_architecture_bindings_rolled_back node_count=%s config_count=%s"
 
 
@@ -6611,8 +6601,7 @@ def test_rebind_missing_target_collector_logs_warning_and_unbinds_parent(monkeyp
         level=logging.INFO,
         args=(node.id, NodeConstants.ARM64_ARCH, 0, 1),
         message=(
-            "event=default_parent_configs_rebound node_id=node-rebind-missing-arch-log "
-            "cpu_architecture=arm64 rebound_count=0 failed_count=1"
+            "event=default_parent_configs_rebound node_id=node-rebind-missing-arch-log " "cpu_architecture=arm64 rebound_count=0 failed_count=1"
         ),
         forbidden=_SECRET_SENTINEL,
     )
@@ -6711,10 +6700,7 @@ def test_rebind_success_logs_debug_item_and_info_summary(caplog):
         template=_REBOUND_SUMMARY_TEMPLATE,
         level=logging.INFO,
         args=(node.id, NodeConstants.ARM64_ARCH, 1, 0),
-        message=(
-            "event=default_parent_configs_rebound node_id=node-rebind-success-log "
-            "cpu_architecture=arm64 rebound_count=1 failed_count=0"
-        ),
+        message=("event=default_parent_configs_rebound node_id=node-rebind-success-log " "cpu_architecture=arm64 rebound_count=1 failed_count=0"),
         forbidden=_SECRET_SENTINEL,
     )
 
