@@ -1,8 +1,9 @@
 'use client';
 
 import PermissionButton from '@/components/permission/PermissionButton';
+import { TargetFields, maskedFieldHandlers } from './debugToolCommon';
 import React, { useState, useEffect } from 'react';
-import { Form, Input, Select, InputNumber, Space } from 'antd';
+import { Form, Input, Select, Space } from 'antd';
 import { required } from '@/utils/formRules';
 import { useTranslation } from '@/utils/i18n';
 import type {
@@ -13,10 +14,6 @@ import { SNMP_INTEGRITY_OPTIONS, SNMP_PRIVACY_OPTIONS } from '@/app/cmdb/constan
 import { useCollectTool } from '../hooks/useCollectTool';
 import ResultPanel from './resultPanel';
 import OidModal from './oidModal';
-
-const MASKED = '••••••';
-const IPV4_REG =
-  /^((2[0-4]\d|25[0-5]|[01]?\d\d?)\.){3}(2[0-4]\d|25[0-5]|[01]?\d\d?)$/;
 
 interface SnmpToolProps {
   accessPointOptions: Array<{ value: string; label: string }>;
@@ -123,20 +120,7 @@ const SnmpTool: React.FC<SnmpToolProps> = ({
 
   const isRunning = execStatus === 'running' || execStatus === 'submitting';
 
-  const clearMaskedFieldOnFocus =
-    (fieldName: string) => (e: React.FocusEvent<HTMLInputElement>) => {
-      if (e.target.value === MASKED) {
-        form.setFieldValue(fieldName, '');
-      }
-    };
-
-  const restoreMaskedFieldOnBlur =
-    (fieldName: string) => (e: React.FocusEvent<HTMLInputElement>) => {
-      const value = e.target.value;
-      if (prefill && (!value || value.trim() === '')) {
-        form.setFieldValue(fieldName, MASKED);
-      }
-    };
+  const maskedField = maskedFieldHandlers(form, Boolean(prefill));
 
   return (
     <div className="flex h-full min-h-0 gap-4">
@@ -155,42 +139,11 @@ const SnmpTool: React.FC<SnmpToolProps> = ({
               privacy: 'aes',
             }}
           >
-            <Form.Item
-              label={t('CollectTool.targetIp')}
-              name="target"
-              rules={[
-                { required: true, message: t('CollectTool.required') },
-                {
-                  validator: (_, value: string) => {
-                    if (!value || IPV4_REG.test(value.trim())) {
-                      return Promise.resolve();
-                    }
-                    return Promise.reject(
-                      new Error(
-                        t('common.inputMsg') + t('CollectTool.targetIp'),
-                      ),
-                    );
-                  },
-                },
-              ]}
-            >
-              <Input placeholder="10.0.0.1" autoComplete="off-target" />
-            </Form.Item>
-
-            <Form.Item label={t('CollectTool.snmpPort')} name="snmp_port" rules={required(t('CollectTool.required'))}>
-              <InputNumber min={1} max={65535} className="w-full" />
-            </Form.Item>
-
-            <Form.Item
-              label={t('CollectTool.accessPoint')}
-              name="access_point_id"
-              rules={required(t('CollectTool.required'))}
-            >
-              <Select
-                placeholder={t('CollectTool.selectAccessPoint')}
-                options={accessPointOptions}
-              />
-            </Form.Item>
+            <TargetFields
+              accessPointOptions={accessPointOptions}
+              portName="snmp_port"
+              portLabel="CollectTool.snmpPort"
+            />
 
             <Form.Item label={t('Collection.SNMPTask.version')} name="version" rules={required(t('CollectTool.required'))}>
               <Select
@@ -223,8 +176,7 @@ const SnmpTool: React.FC<SnmpToolProps> = ({
                 <Input.Password
                   visibilityToggle
                   autoComplete="off-community"
-                  onFocus={clearMaskedFieldOnFocus('community')}
-                  onBlur={restoreMaskedFieldOnBlur('community')}
+                  {...maskedField('community')}
                 />
               </Form.Item>
             )}
@@ -269,8 +221,7 @@ const SnmpTool: React.FC<SnmpToolProps> = ({
                   <Input.Password
                     visibilityToggle
                     autoComplete="off-authkey"
-                    onFocus={clearMaskedFieldOnFocus('authkey')}
-                    onBlur={restoreMaskedFieldOnBlur('authkey')}
+                    {...maskedField('authkey')}
                   />
                 </Form.Item>
 
@@ -292,8 +243,7 @@ const SnmpTool: React.FC<SnmpToolProps> = ({
                       <Input.Password
                         visibilityToggle
                         autoComplete="off-privkey"
-                        onFocus={clearMaskedFieldOnFocus('privkey')}
-                        onBlur={restoreMaskedFieldOnBlur('privkey')}
+                        {...maskedField('privkey')}
                       />
                     </Form.Item>
                   </>
