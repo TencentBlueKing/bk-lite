@@ -1,4 +1,5 @@
 'use client';
+import { runWithLoading } from '@/utils/runWithLoading';
 import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useState, useEffect, useMemo } from 'react';
 import { Form, message, Button, Menu, Modal, Drawer, Switch, Tooltip, Segmented, Upload, Input, Tag, Select } from 'antd';
@@ -293,44 +294,40 @@ const ToolListPage: React.FC = () => {
     fetchSkillPackageData();
   }, []);
 
-  const fetchSkillPackageData = async () => {
-    setSkillAssetsLoading(true);
-    try {
-      const data = await fetchSkillPackages({ is_enabled: 1 });
-      setSkillAssets(data.items || []);
-    } catch (error) {
-      console.error(t('common.fetchFailed'), error);
-      message.error(t('tool.loadFailed'));
-    } finally {
-      setSkillAssetsLoading(false);
-    }
-  };
+  const fetchSkillPackageData = () =>
+    runWithLoading(
+      setSkillAssetsLoading,
+      () => fetchSkillPackages({ is_enabled: 1 }),
+      (data) => setSkillAssets(data.items || []),
+      (error) => {
+        console.error(t('common.fetchFailed'), error);
+        message.error(t('tool.loadFailed'));
+      },
+    );
 
-  const fetchData = async () => {
-    setLoading(true);
-    try {
-      const data = await fetchTools();
-      const tools = data.map((tool: any) => ({
-        ...tool,
-        display_name: tool.display_name || tool.name,
-        description: tool.description_tr,
-        icon: tool.icon || 'gongjuji',
-        system_tags: tool.system_tags || [],
-        user_tags: tool.user_tags || [],
-        tags: [...(tool.system_tags || []), ...(tool.user_tags || [])],
-        tagList: [
-          ...(tool.system_tags || []).map((key: string) => labelForTag(key, 'system')),
-          ...(tool.user_tags || []).map((key: string) => labelForTag(key, 'user')),
-        ],
-      }));
+  const fetchData = () =>
+    runWithLoading(
+      setLoading,
+      () => fetchTools(),
+      (data) => {
+        const tools = data.map((tool: any) => ({
+          ...tool,
+          display_name: tool.display_name || tool.name,
+          description: tool.description_tr,
+          icon: tool.icon || 'gongjuji',
+          system_tags: tool.system_tags || [],
+          user_tags: tool.user_tags || [],
+          tags: [...(tool.system_tags || []), ...(tool.user_tags || [])],
+          tagList: [
+            ...(tool.system_tags || []).map((key: string) => labelForTag(key, 'system')),
+            ...(tool.user_tags || []).map((key: string) => labelForTag(key, 'user')),
+          ],
+        }));
 
-      setToolData(tools);
-    } catch (error) {
-      console.error(t('common.fetchFailed'), error);
-    } finally {
-      setLoading(false);
-    }
-  };
+        setToolData(tools);
+      },
+      (error) => console.error(t('common.fetchFailed'), error),
+    );
 
   const handleOk = () => {
     form

@@ -1,5 +1,6 @@
 'use client';
 
+import { runWithLoading } from '@/utils/runWithLoading';
 import { confirmDelete } from '@/utils/confirmCentered';
 import React, { useState, useEffect } from 'react';
 import { useSettingApi } from '@/app/alarm/api/settings';
@@ -156,17 +157,13 @@ export default function UnallocatedNotificationConfig() {
     }
   };
 
-  const handleToggleActivation = async (checked: boolean) => {
-    setActivationLoading(true);
-    try {
-      await toggleGlobalConfig(globalConfigId, { is_activate: checked });
-      setExpanded(checked);
-    } catch (error) {
-      console.error('切换激活状态失败', error);
-    } finally {
-      setActivationLoading(false);
-    }
-  };
+  const handleToggleActivation = (checked: boolean) =>
+    runWithLoading(
+      setActivationLoading,
+      () => toggleGlobalConfig(globalConfigId, { is_activate: checked }),
+      () => setExpanded(checked),
+      (error) => console.error('切换激活状态失败', error),
+    );
 
   const openLevelModal = (
     levelType: 'event' | 'alert' | 'incident',

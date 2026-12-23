@@ -1,5 +1,6 @@
 'use client';
 
+import { runWithLoading } from '@/utils/runWithLoading';
 import { createContext, useContext, useEffect, useState } from 'react';
 import useApiClient from '@/utils/request';
 import { UserItem, Organization } from '@/app/log/types';
@@ -28,16 +29,11 @@ const CommonContextProvider = ({ children }: { children: React.ReactNode }) => {
     getPermissionGroups();
   }, [isLoading]);
 
-  const getPermissionGroups = async () => {
-    setCommonLoading(true);
-    try {
-      const responseData = await getAllUsers();
+  const getPermissionGroups = () =>
+    runWithLoading(setCommonLoading, () => getAllUsers(), (responseData) => {
       const userData: UserItem[] = responseData || [];
       setUserList(userData);
-    } finally {
-      setCommonLoading(false);
-    }
-  };
+    });
 
   // 不再用全屏 Spin 挡住子路由：页面可先渲染，公共用户列表后台补齐
   return (

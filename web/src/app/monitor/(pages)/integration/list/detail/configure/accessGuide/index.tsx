@@ -1,5 +1,6 @@
 'use client';
 
+import { runWithLoading } from '@/utils/runWithLoading';
 import { recordColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
@@ -183,19 +184,14 @@ const TemplateAccessGuide: React.FC = () => {
   }, [userInfo?.selectedGroup?.id]);
 
   useEffect(() => {
-    const fetchCloudRegions = async () => {
-      setCloudRegionLoading(true);
-      try {
-        const data = await getCloudRegionList({ page_size: -1 });
+    const fetchCloudRegions = () =>
+      runWithLoading(setCloudRegionLoading, () => getCloudRegionList({ page_size: -1 }), (data) => {
         const nextList = data || [];
         setCloudRegionList(nextList);
         if (!selectedCloudRegion && nextList.length) {
           setSelectedCloudRegion(Number(nextList[0].id));
         }
-      } finally {
-        setCloudRegionLoading(false);
-      }
-    };
+      });
 
     fetchCloudRegions();
   }, []);

@@ -1,4 +1,5 @@
 'use client';
+import { runWithLoading } from '@/utils/runWithLoading';
 import React, {
   useState,
   useRef,
@@ -321,15 +322,12 @@ const CollectorModal = forwardRef<ModalRef, ModalSuccess>(
       }
     };
 
-    const getConfigData = async () => {
-      setConfigListLoading(true);
-      try {
-        const data = await getConfiglist({ cloud_region_id: cloudId });
-        setConfigList(data);
-      } finally {
-        setConfigListLoading(false);
-      }
-    };
+    const getConfigData = () =>
+      runWithLoading(
+        setConfigListLoading,
+        () => getConfiglist({ cloud_region_id: cloudId }),
+        (data) => setConfigList(data),
+      );
 
     //关闭用户的弹窗(取消和确定事件)
     const handleCancel = () => {

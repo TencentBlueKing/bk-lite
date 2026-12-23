@@ -1,3 +1,4 @@
+import { runWithLoading } from '@/utils/runWithLoading';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { message } from 'antd';
 import type { FormInstance } from 'antd';
@@ -194,17 +195,13 @@ export function useUserTab({ selectedRole, t }: UseUserTabParams) {
     }
   }, [getUsersByRole]);
 
-  const fetchAllUsers = useCallback(async () => {
-    setAllUserLoading(true);
-    try {
-      const users = await getAllUser();
-      setAllUserList(users);
-    } catch (error) {
-      console.error(`${t('common.fetchFailed')}:`, error);
-    } finally {
-      setAllUserLoading(false);
-    }
-  }, [getAllUser, t]);
+  const fetchAllUsers = useCallback(() =>
+    runWithLoading(
+      setAllUserLoading,
+      () => getAllUser(),
+      (users) => setAllUserList(users),
+      (error) => console.error(`${t('common.fetchFailed')}:`, error),
+    ), [getAllUser, t]);
 
   const handleTableChange = useCallback((page: number, size?: number) => {
     if (!selectedRole) return;

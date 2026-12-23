@@ -1,6 +1,7 @@
 // Route: /system-manager/integration-center
 'use client';
 
+import { runWithLoading } from '@/utils/runWithLoading';
 import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useEffect, useMemo, useState } from 'react';
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
@@ -68,14 +69,8 @@ const IntegrationCenterPage: React.FC = () => {
     fetchInstances();
   }, []);
 
-  const handleRefresh = async () => {
-    setRefreshing(true);
-    try {
-      await fetchInstances();
-    } finally {
-      setRefreshing(false);
-    }
-  };
+  const handleRefresh = () =>
+    runWithLoading(setRefreshing, () => fetchInstances());
 
   const handleInstanceClick = (item: IntegrationInstance) => {
     router.push(`/system-manager/integration-center/detail?id=${item.id}`);

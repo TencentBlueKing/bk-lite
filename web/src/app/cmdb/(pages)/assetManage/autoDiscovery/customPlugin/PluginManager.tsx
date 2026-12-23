@@ -1,5 +1,6 @@
 'use client';
 
+import { runWithLoading } from '@/utils/runWithLoading';
 import React, { useEffect, useState } from 'react';
 import { Button, Form, Input, Modal, Select, Space, Tooltip, Upload, message } from 'antd';
 import { QuestionCircleOutlined } from '@ant-design/icons';
@@ -132,19 +133,17 @@ export default function PluginManager({ lockedModelId = '' }: { lockedModelId?: 
     }
   };
 
-  const load = async () => {
-    setLoading(true);
-    try {
-      const response = await api.listPlugins({ page_size: 200 });
-      const data = response?.items || response?.results || [];
-      const list = Array.isArray(data) ? data : [];
-      setRows(lockedModelId ? list.filter((item) => item.model_id === lockedModelId) : list);
-    } catch {
-      message.error(t('Collection.customPlugin.loadFailed'));
-    } finally {
-      setLoading(false);
-    }
-  };
+  const load = () =>
+    runWithLoading(
+      setLoading,
+      () => api.listPlugins({ page_size: 200 }),
+      (response) => {
+        const data = response?.items || response?.results || [];
+        const list = Array.isArray(data) ? data : [];
+        setRows(lockedModelId ? list.filter((item) => item.model_id === lockedModelId) : list);
+      },
+      () => message.error(t('Collection.customPlugin.loadFailed')),
+    );
 
   useEffect(() => {
     load();

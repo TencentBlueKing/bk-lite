@@ -1,5 +1,6 @@
 'use client';
 
+import { runWithLoading } from '@/utils/runWithLoading';
 import PermissionButton from '@/components/permission/PermissionButton';
 import { recordColumn } from '@/components/custom-table/tableColumn';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -324,14 +325,8 @@ const AccountAssociationPanel: React.FC<AccountAssociationPanelProps> = ({
     value ? convertToLocalizedTime(value, 'YYYY-MM-DD HH:mm') : '--'
   );
 
-  const handleRefresh = async () => {
-    setRefreshing(true);
-    try {
-      await load();
-    } finally {
-      setRefreshing(false);
-    }
-  };
+  const handleRefresh = () =>
+    runWithLoading(setRefreshing, () => load());
 
   return (
     <>

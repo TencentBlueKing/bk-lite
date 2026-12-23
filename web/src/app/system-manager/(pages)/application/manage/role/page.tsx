@@ -1,4 +1,5 @@
 "use client";
+import { runWithLoading } from '@/utils/runWithLoading';
 import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { Button, Dropdown, Form, Input, Select, Tabs } from 'antd';
@@ -269,23 +270,11 @@ const RoleManagement: React.FC = () => {
     };
   }, [guardUnsaved, permissionTab.permissionsDirty, router]);
 
-  const handleAddUserWrapper = useCallback(async (userIds: number[]) => {
-    setUserModalLoading(true);
-    try {
-      await userTab.handleAddUser(userIds);
-    } finally {
-      setUserModalLoading(false);
-    }
-  }, [userTab]);
+  const handleAddUserWrapper = useCallback((userIds: number[]) =>
+    runWithLoading(setUserModalLoading, () => userTab.handleAddUser(userIds)), [userTab]);
 
-  const handleAddGroupsWrapper = useCallback(async (groupIds: number[]) => {
-    setGroupModalLoading(true);
-    try {
-      await organizationTab.handleAddGroups(groupIds);
-    } finally {
-      setGroupModalLoading(false);
-    }
-  }, [organizationTab]);
+  const handleAddGroupsWrapper = useCallback((groupIds: number[]) =>
+    runWithLoading(setGroupModalLoading, () => organizationTab.handleAddGroups(groupIds)), [organizationTab]);
 
   const permissionActions = roleHasImplicitAllMenus(selectedRole?.name) ? null : (
     <div className="flex shrink-0 items-center gap-4">

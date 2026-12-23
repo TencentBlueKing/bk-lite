@@ -1,5 +1,6 @@
 'use client';
 
+import { runWithLoading } from '@/utils/runWithLoading';
 import { createContext, useContext, useEffect, useState } from 'react';
 import useApiClient from '@/utils/request';
 import useNodeApi from '@/app/node-manager/api/useNodeApi';
@@ -27,15 +28,12 @@ const CommonContextProvider = ({ children }: { children: React.ReactNode }) => {
     fetchNodeStateEnum();
   }, [isLoading]);
 
-  const fetchNodeStateEnum = async () => {
-    setCommonLoading(true);
-    try {
-      const responseData = await getNodeStateEnum();
-      setNodeStateEnum(responseData || {});
-    } finally {
-      setCommonLoading(false);
-    }
-  };
+  const fetchNodeStateEnum = () =>
+    runWithLoading(
+      setCommonLoading,
+      () => getNodeStateEnum(),
+      (responseData) => setNodeStateEnum(responseData || {}),
+    );
 
   // 不再用全屏 Spin 挡住子路由：布局挂载时也不再整页 LOADING
   return (

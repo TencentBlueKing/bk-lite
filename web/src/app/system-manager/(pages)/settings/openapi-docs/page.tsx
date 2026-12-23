@@ -1,5 +1,6 @@
 'use client';
 
+import { runWithLoading } from '@/utils/runWithLoading';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Spin, Tag, message } from 'antd';
@@ -60,18 +61,16 @@ const OpenApiDocsPage: React.FC = () => {
   const [activeDetailTab, setActiveDetailTab] = useState<string>('params');
   const [exporting, setExporting] = useState(false);
 
-  const loadData = async () => {
-    setLoading(true);
-    try {
-      const catalog = await fetchOpenApiDocs();
-      setRows(flattenOpenApiCatalog(catalog));
-    } catch {
-      message.error(t('common.fetchFailed'));
-      setRows([]);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const loadData = () =>
+    runWithLoading(
+      setLoading,
+      () => fetchOpenApiDocs(),
+      (catalog) => setRows(flattenOpenApiCatalog(catalog)),
+      () => {
+        message.error(t('common.fetchFailed'));
+        setRows([]);
+      },
+    );
 
   useEffect(() => {
     void loadData();

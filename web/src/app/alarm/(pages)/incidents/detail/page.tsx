@@ -1,5 +1,6 @@
 'use client';
 
+import { runWithLoading } from '@/utils/runWithLoading';
 import { confirmCentered } from '@/utils/confirmCentered';
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
@@ -171,15 +172,8 @@ const IncidentDetail: React.FC = () => {
     };
   }, [rowDetailId]);
 
-  const fetchIncidentDetail = async () => {
-    setLoadingDetail(true);
-    try {
-      const res = await getIncidentDetail(rowDetailId);
-      setIncidentDetail(res);
-    } finally {
-      setLoadingDetail(false);
-    }
-  };
+  const fetchIncidentDetail = () =>
+    runWithLoading(setLoadingDetail, () => getIncidentDetail(rowDetailId), (res) => setIncidentDetail(res));
 
   const fetchAlarmList = async (
     titleSearch?: string,
@@ -285,39 +279,35 @@ const IncidentDetail: React.FC = () => {
     setEditingAssignee(false);
   }, [preAssignees]);
 
-  const confirmNote = async () => {
-    setNoteLoading(true);
-    try {
-      await modifyIncidentDetail(rowDetailId, { note: noteValue });
-      message.success(t('common.saveSuccess'));
-      setPreNote(noteValue);
-      setEditingNote(false);
-      fetchTimeline();
-    } catch {
-      message.error(t('common.saveFailed'));
-    } finally {
-      setNoteLoading(false);
-    }
-  };
+  const confirmNote = () =>
+    runWithLoading(
+      setNoteLoading,
+      () => modifyIncidentDetail(rowDetailId, { note: noteValue }),
+      () => {
+        message.success(t('common.saveSuccess'));
+        setPreNote(noteValue);
+        setEditingNote(false);
+        fetchTimeline();
+      },
+      () => message.error(t('common.saveFailed')),
+    );
   const cancelNote = useCallback(() => {
     setNoteValue(preNote);
     setEditingNote(false);
   }, [preNote]);
 
-  const confirmTeam = async () => {
-    setTeamLoading(true);
-    try {
-      await modifyIncidentDetail(rowDetailId, { team: selectedTeams.map(String) });
-      message.success(t('common.saveSuccess'));
-      setPreTeams(selectedTeams);
-      setEditingTeam(false);
-      fetchTimeline();
-    } catch {
-      message.error(t('common.saveFailed'));
-    } finally {
-      setTeamLoading(false);
-    }
-  };
+  const confirmTeam = () =>
+    runWithLoading(
+      setTeamLoading,
+      () => modifyIncidentDetail(rowDetailId, { team: selectedTeams.map(String) }),
+      () => {
+        message.success(t('common.saveSuccess'));
+        setPreTeams(selectedTeams);
+        setEditingTeam(false);
+        fetchTimeline();
+      },
+      () => message.error(t('common.saveFailed')),
+    );
 
   const cancelTeam = useCallback(() => {
     setSelectedTeams(preTeams);

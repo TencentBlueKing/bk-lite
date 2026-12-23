@@ -1,6 +1,7 @@
 // Route: /system-manager/channel/im-notification
 'use client';
 
+import { runWithLoading } from '@/utils/runWithLoading';
 import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -117,14 +118,8 @@ const ImNotificationPage: React.FC = () => {
     }
   };
 
-  const handleRefresh = async () => {
-    setRefreshing(true);
-    try {
-      await fetchChannels(pagination.current, pagination.pageSize);
-    } finally {
-      setRefreshing(false);
-    }
-  };
+  const handleRefresh = () =>
+    runWithLoading(setRefreshing, () => fetchChannels(pagination.current, pagination.pageSize));
 
   const fetchMeta = async () => {
     try {

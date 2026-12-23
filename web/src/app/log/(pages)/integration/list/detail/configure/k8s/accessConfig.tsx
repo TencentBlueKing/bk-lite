@@ -1,5 +1,6 @@
 'use client';
 
+import { runWithLoading } from '@/utils/runWithLoading';
 import React, { useEffect, useState } from 'react';
 import { Form, Input, Select, Button, Radio } from 'antd';
 import { useSearchParams } from 'next/navigation';
@@ -103,15 +104,8 @@ const AccessConfig: React.FC<AccessConfigProps> = ({ onNext, commandData }) => {
     }
   }, [commandData, form]);
 
-  const getCloudRegions = async () => {
-    setCloudRegionLoading(true);
-    try {
-      const data = await getCloudRegionList();
-      setCloudRegionList(data || []);
-    } finally {
-      setCloudRegionLoading(false);
-    }
-  };
+  const getCloudRegions = () =>
+    runWithLoading(setCloudRegionLoading, () => getCloudRegionList(), (data) => setCloudRegionList(data || []));
 
   const getK8sClusters = async () => {
     if (!collectTypeId) {

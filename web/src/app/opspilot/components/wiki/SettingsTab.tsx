@@ -1,5 +1,6 @@
 "use client";
 
+import { runWithLoading } from '@/utils/runWithLoading';
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Button,
@@ -241,16 +242,11 @@ const SettingsTab: React.FC<{ kbId: number }> = ({ kbId }) => {
     }
   };
 
-  const runDanger = async (fn: () => Promise<unknown>, after?: () => void) => {
-    setBusy(true);
-    try {
-      await fn();
+  const runDanger = (fn: () => Promise<unknown>, after?: () => void) =>
+    runWithLoading(setBusy, () => fn(), () => {
       message.success(t("wiki.saveSuccess"));
       after?.();
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
   const handleRebuildConfirm = () => {
     setRebuildConfirmOpen(false);

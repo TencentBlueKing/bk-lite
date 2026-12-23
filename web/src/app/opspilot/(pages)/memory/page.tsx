@@ -1,5 +1,6 @@
 'use client';
 
+import { runWithLoading } from '@/utils/runWithLoading';
 import PermissionButton from '@/components/permission/PermissionButton';
 import React, {useCallback, useEffect, useState} from 'react';
 import { useScreenAwareRouter } from '@/console-layout';
@@ -90,19 +91,17 @@ const MemoryPage = () => {
   const [confirmLoading, setConfirmLoading] = useState(false);
   const [form] = Form.useForm();
 
-  const loadSpaces = useCallback(async () => {
-    setLoading(true);
-    try {
-      const data = await fetchMemorySpaces();
-      const items = Array.isArray(data) ? data : ((data as any).items || []);
-      setSpaces(items);
-      setFilteredSpaces(items);
-    } catch {
-      message.error(t('common.fetchFailed'));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const loadSpaces = useCallback(() =>
+    runWithLoading(
+      setLoading,
+      () => fetchMemorySpaces(),
+      (data) => {
+        const items = Array.isArray(data) ? data : ((data as any).items || []);
+        setSpaces(items);
+        setFilteredSpaces(items);
+      },
+      () => message.error(t('common.fetchFailed')),
+    ), []);
 
   useEffect(() => {
     loadSpaces();

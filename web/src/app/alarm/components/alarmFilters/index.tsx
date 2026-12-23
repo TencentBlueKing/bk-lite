@@ -1,3 +1,4 @@
+import { runWithLoading } from '@/utils/runWithLoading';
 import React, { useEffect, useState } from 'react';
 import Collapse from '@/components/collapse';
 import alertStyle from './index.module.scss';
@@ -33,17 +34,15 @@ const AlarmFilters: React.FC<Props> = ({
 
   useEffect(() => {
     if (!filterSource) return;
-    const fetchSources = async () => {
-      setLoadingSources(true);
-      try {
-        const res = await getAlertSourceOptions();
-        if (res) setSourceOptions(res);
-      } catch {
-        setSourceOptions([]);
-      } finally {
-        setLoadingSources(false);
-      }
-    };
+    const fetchSources = () =>
+      runWithLoading(
+        setLoadingSources,
+        () => getAlertSourceOptions(),
+        (res) => {
+          if (res) setSourceOptions(res);
+        },
+        () => setSourceOptions([]),
+      );
     void fetchSources();
   }, [filterSource]);
 

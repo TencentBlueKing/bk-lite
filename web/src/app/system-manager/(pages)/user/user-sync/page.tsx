@@ -1,5 +1,6 @@
 'use client';
 
+import { runWithLoading } from '@/utils/runWithLoading';
 import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
@@ -126,15 +127,8 @@ const UserSyncPage: React.FC = () => {
   const [progressRun, setProgressRun] = useState<UserSyncRun | null>(null);
   const [progressLoading, setProgressLoading] = useState(false);
 
-  const fetchSources = async () => {
-    setLoading(true);
-    try {
-      const data = await getSyncSources();
-      setSources(data);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const fetchSources = () =>
+    runWithLoading(setLoading, () => getSyncSources(), (data) => setSources(data));
 
   const fetchAvailableInstances = async () => {
     setProvidersLoading(true);
@@ -212,14 +206,8 @@ const UserSyncPage: React.FC = () => {
     setCreateOpen(true);
   };
 
-  const handleRefresh = async () => {
-    setRefreshing(true);
-    try {
-      await Promise.all([fetchSources(), fetchAvailableInstances()]);
-    } finally {
-      setRefreshing(false);
-    }
-  };
+  const handleRefresh = () =>
+    runWithLoading(setRefreshing, () => Promise.all([fetchSources(), fetchAvailableInstances()]));
 
   const closeCreate = () => {
     if (!createLoading && !createPreviewLoading) {

@@ -1,5 +1,6 @@
 'use client';
 
+import { runWithLoading } from '@/utils/runWithLoading';
 import { DownloadOutlined, ReloadOutlined, RightOutlined } from '@ant-design/icons';
 import { Alert, App, Button, Descriptions, Empty, Input, Popconfirm, Skeleton, Tag } from 'antd';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
@@ -107,14 +108,8 @@ function ArtifactDownloadButton({ artifact, showFilename = false }: { artifact: 
   const { t } = useTranslation();
   const { get } = useApiClient();
   const [busy, setBusy] = useState(false);
-  const download = async () => {
-    setBusy(true);
-    try {
-      await downloadExecutionArtifact(get, artifact);
-    } finally {
-      setBusy(false);
-    }
-  };
+  const download = () =>
+    runWithLoading(setBusy, () => downloadExecutionArtifact(get, artifact));
   return <Button
     type={showFilename ? 'link' : 'default'}
     size={showFilename ? 'small' : 'middle'}

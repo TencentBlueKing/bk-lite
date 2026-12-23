@@ -1,3 +1,4 @@
+import { runWithLoading } from '@/utils/runWithLoading';
 import React, { useEffect, useState, useCallback } from 'react';
 import { Form, Input, Select, Button, InputNumber, Radio, Tooltip } from 'antd';
 import { InfoCircleOutlined } from '@ant-design/icons';
@@ -20,15 +21,10 @@ const QuotaModal: React.FC<QuotaModalProps> = ({ visible, onConfirm, onCancel, m
   const [targetLoading, setTargetLoading] = useState<boolean>(false);
   const { fetchGroupUsers } = useQuotaApi();
 
-  const fetchData = useCallback(async () => {
-    setTargetLoading(true);
-    try {
-      const userData = await fetchGroupUsers();
+  const fetchData = useCallback(() =>
+    runWithLoading(setTargetLoading, () => fetchGroupUsers(), (userData) => {
       setUserList(userData.map((user: any) => ({ id: user.username, name: user.username })));
-    } finally {
-      setTargetLoading(false);
-    }
-  }, [form]);
+    }), [form]);
 
   useEffect(() => {
     if (visible && targetType === 'user' && userList.length === 0) {

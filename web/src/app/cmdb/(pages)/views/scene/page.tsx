@@ -1,5 +1,6 @@
 'use client';
 
+import { runWithLoading } from '@/utils/runWithLoading';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import { triggerBlobDownload } from '@/utils/downloadBlob';
 
@@ -116,19 +117,14 @@ const SceneViewPage = () => {
     return map;
   }, [modelList]);
 
-  const refreshList = useCallback(async () => {
-    setListLoading(true);
-    try {
-      const data = await listSceneViews();
+  const refreshList = useCallback(() =>
+    runWithLoading(setListLoading, () => listSceneViews(), (data) => {
       setScenes(data?.results || []);
       setCapabilities({
         can_org_share: Boolean(data?.capabilities?.can_org_share),
         can_global: Boolean(data?.capabilities?.can_global),
       });
-    } finally {
-      setListLoading(false);
-    }
-  }, [listSceneViews]);
+    }), [listSceneViews]);
 
   const runExecute = useCallback(
     async (

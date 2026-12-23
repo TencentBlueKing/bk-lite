@@ -1,5 +1,6 @@
 'use client';
 
+import { runWithLoading } from '@/utils/runWithLoading';
 import { copyFields } from '@/utils/copyFields';
 import PermissionButton from '@/components/permission/PermissionButton';
 import { tableColumn } from '@/components/custom-table/tableColumn';
@@ -41,17 +42,13 @@ const UserFieldsPage: React.FC = () => {
     { value: 'date', label: t('system.user.fields.typeDate') },
   ];
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const data = await get<UserFieldRow[]>('/system_mgmt/user_field/search/');
-      setRows(Array.isArray(data) ? data : []);
-    } catch {
-      setRows([]);
-    } finally {
-      setLoading(false);
-    }
-  }, [get]);
+  const load = useCallback(() =>
+    runWithLoading(
+      setLoading,
+      () => get<UserFieldRow[]>('/system_mgmt/user_field/search/'),
+      (data) => setRows(Array.isArray(data) ? data : []),
+      () => setRows([]),
+    ), [get]);
 
   useEffect(() => {
     void load();

@@ -1,4 +1,5 @@
 'use client';
+import { runWithLoading } from '@/utils/runWithLoading';
 import { useEffect, useState, useRef } from 'react';
 import List from './list';
 import { useModelApi, useInstanceApi, useCollectApi } from '@/app/cmdb/api';
@@ -96,15 +97,8 @@ const BaseInfo = () => {
     }
   };
 
-  const onsuccessEdit = async () => {
-    setPageLoading(true);
-    try {
-      const data = await getInstanceDetail(instUuid);
-      setInstDetail(data);
-    } finally {
-      setPageLoading(false);
-    }
-  };
+  const onsuccessEdit = () =>
+    runWithLoading(setPageLoading, () => getInstanceDetail(instUuid), (data) => setInstDetail(data));
 
   const handleQuickSubscribeSubmit = async (payload: any, enabled: boolean) => {
     await quickSubscribeCreateRule({ ...payload, is_enabled: enabled });

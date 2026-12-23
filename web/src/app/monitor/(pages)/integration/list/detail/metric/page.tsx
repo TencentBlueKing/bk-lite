@@ -1,4 +1,5 @@
 'use client';
+import { runWithLoading } from '@/utils/runWithLoading';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import './register-metric-pilot';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
@@ -329,27 +330,17 @@ const Configure = () => {
     }
   };
 
-  const handleDeleteConfirm = async (row: MetricItem) => {
-    setConfirmLoading(true);
-    try {
-      await deleteMonitorMetrics(row.id);
+  const handleDeleteConfirm = (row: MetricItem) =>
+    runWithLoading(setConfirmLoading, () => deleteMonitorMetrics(row.id), () => {
       message.success(t('common.successfullyDeleted'));
       getInitData(activeTab, true);
-    } finally {
-      setConfirmLoading(false);
-    }
-  };
+    });
 
-  const handleGroupDeleteConfirm = async (row: MetricListItem) => {
-    setGroupConfirmLoading(true);
-    try {
-      await deleteMetricsGroup(row.id);
+  const handleGroupDeleteConfirm = (row: MetricListItem) =>
+    runWithLoading(setGroupConfirmLoading, () => deleteMetricsGroup(row.id), () => {
       message.success(t('common.successfullyDeleted'));
       getInitData(activeTab, true);
-    } finally {
-      setGroupConfirmLoading(false);
-    }
-  };
+    });
 
   const getInitData = async (
     objId = activeTab,

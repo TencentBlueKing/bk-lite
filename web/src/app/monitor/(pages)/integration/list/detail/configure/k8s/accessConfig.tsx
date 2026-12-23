@@ -1,4 +1,5 @@
 'use client';
+import { runWithLoading } from '@/utils/runWithLoading';
 import React, { useState, useEffect } from 'react';
 import { required } from '@/utils/formRules';
 import useApiClient from '@/utils/request';
@@ -67,35 +68,25 @@ const AccessConfig: React.FC<AccessConfigProps> = ({ onNext, commandData }) => {
     }
   }, [commandData, form]);
 
-  const getCloudRegions = async () => {
-    setCloudRegionLoading(true);
-    try {
-      const data = await getCloudRegionList({ page_size: -1 });
+  const getCloudRegions = () =>
+    runWithLoading(setCloudRegionLoading, () => getCloudRegionList({ page_size: -1 }), (data) => {
       setCloudRegionList(data || []);
       if (commandData?.cloud_region_id) {
         form.setFieldsValue({
           cloud_region_id: commandData.cloud_region_id,
         });
       }
-    } finally {
-      setCloudRegionLoading(false);
-    }
-  };
+    });
 
-  const getK8sClusters = async () => {
-    setK8sClusterLoading(true);
-    try {
-      const data = await getInstanceList(objectId, { page_size: -1 });
+  const getK8sClusters = () =>
+    runWithLoading(setK8sClusterLoading, () => getInstanceList(objectId, { page_size: -1 }), (data) => {
       setK8sClusterList(data?.results || []);
       if (commandData?.instance_id) {
         form.setFieldsValue({
           k8sCluster: commandData.instance_id,
         });
       }
-    } finally {
-      setK8sClusterLoading(false);
-    }
-  };
+    });
 
   const handleSubmit = async () => {
     if (!objectId) {

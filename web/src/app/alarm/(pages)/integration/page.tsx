@@ -1,5 +1,6 @@
 'use client';
 
+import { runWithLoading } from '@/utils/runWithLoading';
 import React, { useState, useEffect } from 'react';
 import { Skeleton } from 'antd';
 import CompactEmptyState from '@/components/compact-empty-state';
@@ -29,19 +30,17 @@ const IntegrationPage: React.FC = () => {
     fetchDailyStats();
   }, []);
 
-  const getSourcesList = async () => {
-    setLoading(true);
-    try {
-      const res = await getAlertSources();
-      if (res) {
-        setSources(res);
-      }
-    } catch (error) {
-      console.error(error);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const getSourcesList = () =>
+    runWithLoading(
+      setLoading,
+      () => getAlertSources(),
+      (res) => {
+        if (res) {
+          setSources(res);
+        }
+      },
+      (error) => console.error(error),
+    );
 
   const fetchDailyStats = async () => {
     try {
