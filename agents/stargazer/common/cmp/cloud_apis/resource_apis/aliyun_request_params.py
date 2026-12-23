@@ -12,6 +12,19 @@ from aliyunsdkvpc.request.v20160428 import (
 )
 
 
+# 两个驱动共用字段名，但必填校验、SDK 写入顺序和出方向的所有者字段不同。
+RULE_KEY = ("IpProtocol", "SecurityGroupId", "PortRange")
+_SOURCE = ("SourceGroupId", "SourceGroupOwnerId", "SourceGroupOwnerAccount", "SourceCidrIp", "Ipv6SourceCidrIp", "SourcePortRange")
+_DESTINATION = ("DestCidrIp", "Ipv6DestCidrIp")
+_OPTIONS = ("Policy", "Priority", "NicType", "ClientToken", "Description")
+_EGRESS_FIELDS = _DESTINATION + ("SourceCidrIp", "Ipv6SourceCidrIp", "SourcePortRange") + _OPTIONS
+
+INGRESS_SOURCE_FIRST = _SOURCE + _DESTINATION + _OPTIONS
+INGRESS_DESTINATION_FIRST = _DESTINATION + _SOURCE + _OPTIONS
+ALIYUN_EGRESS = ("DestGroupId", "DestGroupOwnerId", "DestGroupOwnerAccount") + _EGRESS_FIELDS
+APSARA_EGRESS = ("DestGroupId", "SourceGroupOwnerId", "SourceGroupOwnerAccount") + _EGRESS_FIELDS
+
+
 def set_optional_params(request, list_param, kwargs):
     """
     设置request的非必选请求参数

@@ -419,6 +419,15 @@ _WAF_FLOW_METRICS = (
 )
 
 
+def _database_metrics(namespace, groups):
+    """仅用于展示顺序与采集映射一一对应的数据库。PostgreSQL 有多组同名映射，单独维护顺序。"""
+    return {
+        "namespace": namespace,
+        "metrics": [name for group in groups.values() for name in group.values()],
+        "metric_groups": groups,
+    }
+
+
 def _db_performance_request(request, instance_id, metric_groups, start_time, end_time):
     request.dbinstance_id = instance_id
     # 阿里云性能查询只接受分钟精度的 UTC。
@@ -1843,64 +1852,9 @@ serverless"""
                 "ObjectCount": "object_count",
             },
         },
-        "aliyun_mysql": {
-            "namespace": "acs_rds_dashboard",
-            "metrics": [
-                "mysql.mem_usage",
-                "mysql.cpu_usage",
-                "ins_size",
-                "mysql.disk_usage",
-                "mysql.iops_usage",
-                "mysql.iops",
-                "mysql.bytes_sent",
-                "mysql.bytes_received",
-                "qps",
-                "tps",
-                "mysql.total_session",
-                "mysql.active_session",
-                "mysql.insert_select",
-                "mysql.insert_ps",
-                "mysql.select_ps",
-                "mysql.replace_select",
-                "mysql.update_ps",
-                "mysql.delete_ps",
-                "mysql.replace_ps",
-                "Created_tmp_disk_tables_ps",
-                "mysql.threads_connected",
-                "mysql.threads_running",
-                "mysql.select_scan",
-                "mysql.innodb_data_fsyncs",
-                "mysql.innodb_data_read",
-                "mysql.innodb_data_written",
-                "mysql.innodb_buffer_pool_reads_requests",
-                "mysql.innodb_buffer_pool_write_requests",
-                "mysql.innodb_bp_usage_pct",
-                "mysql.innodb_bp_hit",
-                "mysql.innodb_bp_dirty_pct",
-                "mysql.innodb_log_writes",
-                "mysql.innodb_log_writes_request",
-                "mysql.innodb_os_log_fsyncs",
-                "mysql.inno_rows_deleted",
-                "mysql.inno_rows_read",
-                "mysql.inno_rows_inserted",
-                "mysql.inno_log_writes",
-                "mysql.inno_rows_updated",
-                "mysql.innodb_buffer_pool_pages_flushed",
-                "innodb_row_lock_waits",
-                "Innodb_row_lock_time",
-                "innodb_row_lock_time_avg",
-                "mysql.MyISAM_key_reads",
-                "mysql.MyISAM_key_read_requests",
-                "mysql.MyISAM_key_writes",
-                "mysql.MyISAM_key_write_requests",
-                "mysql.MyISAM_key_usage_ratio",
-                "mysql.MyISAM_key_write_hit_ratio",
-                "mysql.MyISAM_key_read_hit_ratio",
-                "mysql.slave_sql_running",
-                "mysql.slave_io_running",
-                "mysql.slave_lag",
-            ],
-            "metric_groups": {
+        "aliyun_mysql": _database_metrics(
+            "acs_rds_dashboard",
+            {
                 "MySQL_MemCpuUsage": {"memusage": "mysql.mem_usage", "cpuusage": "mysql.cpu_usage"},
                 "MySQL_DetailedSpaceUsage": {"ins_size": "ins_size"},
                 "DiskUsage": {"disk_usage": "mysql.disk_usage"},
@@ -1973,7 +1927,7 @@ serverless"""
                 },
                 "MySQL_ReplicationDelay": {"replication-lag": "mysql.slave_lag"},
             },
-        },
+        ),
         "aliyun_pgsql": {
             "namespace": "acs_rds_dashboard",
             "metrics": [
@@ -2044,28 +1998,9 @@ serverless"""
                 },
             },
         },
-        "aliyun_redis": {
-            "namespace": "acs_kvstore_dashboard",
-            "metrics": [
-                "CpuUsage",
-                "MemoryUsage",
-                "UsedMemory",
-                "TotalQps",
-                "GetQps",
-                "PutQps",
-                "ConnectionUsage",
-                "UsedConnection",
-                "OutFlow",
-                "IntranetOutRatio",
-                "InFlow",
-                "IntranetInRatio",
-                "Redis_Avg_Rt_Monitor_AvgRt",
-                "Redis_Basic_Monitor_Keys",
-                "Hit_rate",
-                "Hit_hit",
-                "Hit_miss",
-            ],
-            "metric_groups": {
+        "aliyun_redis": _database_metrics(
+            "acs_kvstore_dashboard",
+            {
                 "CpuUsage": {"CpuUsage": "CpuUsage"},
                 "MemoryUsage": {"memoryUsage": "MemoryUsage"},
                 "UsedMemory": {"UsedMemory": "UsedMemory"},
@@ -2079,25 +2014,10 @@ serverless"""
                 "Redis_Basic_Monitor": {"Keys": "Redis_Basic_Monitor_Keys"},
                 "Hit_Rate_Monitor": {"hit_rate": "Hit_rate", "hit": "Hit_hit", "miss": "Hit_miss"},
             },
-        },
-        "aliyun_mongodb": {
-            "namespace": "acs_kvstore_dashboard",
-            "metrics": [
-                "cpu_usage",
-                "mem_usage",
-                "data_iops",
-                "iops_usage",
-                "ins_size",
-                "disk_usage",
-                "insert_qps",
-                "network_in",
-                "network_out",
-                "repl_lag",
-                "avg_rt",
-                "conn_usage",
-                "current_conn",
-            ],
-            "metric_groups": {
+        ),
+        "aliyun_mongodb": _database_metrics(
+            "acs_kvstore_dashboard",
+            {
                 "CpuUsage": {"cpu_usage": "cpu_usage"},
                 "MemoryUsage": {"mem_usage": "mem_usage"},
                 "MongoDB_IOPS": {"data_iops": "data_iops"},
@@ -2111,7 +2031,7 @@ serverless"""
                 "ConnectionUsage": {"conn_usage": "conn_usage"},
                 "MongoDB_TotalConns": {"current_conn": "current_conn"},
             },
-        },
+        ),
         "aliyun_kafka_inst": {
             "namespace": "acs_kafka",
             "metrics": [
@@ -4735,24 +4655,8 @@ serverless"""
         :return:
         """
         request = AuthorizeSecurityGroupRequest.AuthorizeSecurityGroupRequest()
-        list_required_params = ["IpProtocol", "SecurityGroupId", "PortRange", "SourceCidrIp", "Policy"]
-        request = set_required_params(request, list_required_params, kwargs)
-        list_optional_params = [
-            "SourceGroupId",
-            "SourceGroupOwnerId",
-            "SourceGroupOwnerAccount",
-            "SourceCidrIp",
-            "Ipv6SourceCidrIp",
-            "SourcePortRange",
-            "DestCidrIp",
-            "Ipv6DestCidrIp",
-            "Policy",
-            "Priority",
-            "NicType",
-            "ClientToken",
-            "Description",
-        ]
-        request = set_optional_params(request, list_optional_params, kwargs)
+        request = set_required_params(request, aliyun_request_params.RULE_KEY + ("SourceCidrIp", "Policy"), kwargs)
+        request = set_optional_params(request, aliyun_request_params.INGRESS_SOURCE_FIRST, kwargs)
         self._get_result(request)
         return {"result": True}
 
@@ -4794,24 +4698,8 @@ serverless"""
         :return:
         """
         request = AuthorizeSecurityGroupEgressRequest.AuthorizeSecurityGroupEgressRequest()
-        list_required_params = ["IpProtocol", "SecurityGroupId", "PortRange", "DestCidrIp", "Policy"]
-        request = set_required_params(request, list_required_params, kwargs)
-        list_optional_params = [
-            "DestGroupId",
-            "DestGroupOwnerId",
-            "DestGroupOwnerAccount",
-            "DestCidrIp",
-            "Ipv6DestCidrIp",
-            "SourceCidrIp",
-            "Ipv6SourceCidrIp",
-            "SourcePortRange",
-            "Policy",
-            "Priority",
-            "NicType",
-            "ClientToken",
-            "Description",
-        ]
-        request = set_optional_params(request, list_optional_params, kwargs)
+        request = set_required_params(request, aliyun_request_params.RULE_KEY + ("DestCidrIp", "Policy"), kwargs)
+        request = set_optional_params(request, aliyun_request_params.ALIYUN_EGRESS, kwargs)
         self._get_result(request)
         return {"result": True}
 
@@ -4857,24 +4745,8 @@ serverless"""
         :return:
         """
         request = RevokeSecurityGroupRequest.RevokeSecurityGroupRequest()
-        list_required_params = ["IpProtocol", "SecurityGroupId", "PortRange"]
-        request = set_required_params(request, list_required_params, kwargs)
-        list_optional_params = [
-            "DestCidrIp",
-            "Ipv6DestCidrIp",
-            "SourceGroupId",
-            "SourceGroupOwnerId",
-            "SourceGroupOwnerAccount",
-            "SourceCidrIp",
-            "Ipv6SourceCidrIp",
-            "SourcePortRange",
-            "Policy",
-            "Priority",
-            "NicType",
-            "ClientToken",
-            "Description",
-        ]
-        request = set_optional_params(request, list_optional_params, kwargs)
+        request = set_required_params(request, aliyun_request_params.RULE_KEY, kwargs)
+        request = set_optional_params(request, aliyun_request_params.INGRESS_DESTINATION_FIRST, kwargs)
         self._get_result(request)
         return {"result": True}
 
@@ -4916,24 +4788,8 @@ serverless"""
         :return:
         """
         request = RevokeSecurityGroupEgressRequest.RevokeSecurityGroupEgressRequest()
-        list_required_params = ["IpProtocol", "SecurityGroupId", "PortRange"]
-        request = set_required_params(request, list_required_params, kwargs)
-        list_optional_params = [
-            "DestGroupId",
-            "DestGroupOwnerId",
-            "DestGroupOwnerAccount",
-            "DestCidrIp",
-            "Ipv6DestCidrIp",
-            "SourceCidrIp",
-            "Ipv6SourceCidrIp",
-            "SourcePortRange",
-            "Policy",
-            "Priority",
-            "NicType",
-            "ClientToken",
-            "Description",
-        ]
-        request = set_optional_params(request, list_optional_params, kwargs)
+        request = set_required_params(request, aliyun_request_params.RULE_KEY, kwargs)
+        request = set_optional_params(request, aliyun_request_params.ALIYUN_EGRESS, kwargs)
         self._get_result(request)
         return {"result": True}
 
@@ -5031,24 +4887,8 @@ serverless"""
         :return:
         """
         request = ModifySecurityGroupRuleRequest.ModifySecurityGroupRuleRequest()
-        list_required_params = ["IpProtocol", "SecurityGroupId", "PortRange"]
-        request = set_required_params(request, list_required_params, kwargs)
-        list_optional_params = [
-            "DestCidrIp",
-            "Ipv6DestCidrIp",
-            "SourceGroupId",
-            "SourceGroupOwnerId",
-            "SourceGroupOwnerAccount",
-            "SourceCidrIp",
-            "Ipv6SourceCidrIp",
-            "SourcePortRange",
-            "Policy",
-            "Priority",
-            "NicType",
-            "ClientToken",
-            "Description",
-        ]
-        request = set_optional_params(request, list_optional_params, kwargs)
+        request = set_required_params(request, aliyun_request_params.RULE_KEY, kwargs)
+        request = set_optional_params(request, aliyun_request_params.INGRESS_DESTINATION_FIRST, kwargs)
         self._get_result(request)
         return {"result": True}
 
@@ -5091,24 +4931,8 @@ serverless"""
         :return:
         """
         request = ModifySecurityGroupEgressRuleRequest.ModifySecurityGroupEgressRuleRequest()
-        list_required_params = ["IpProtocol", "SecurityGroupId", "PortRange"]
-        request = set_required_params(request, list_required_params, kwargs)
-        list_optional_params = [
-            "DestGroupId",
-            "DestGroupOwnerId",
-            "DestGroupOwnerAccount",
-            "DestCidrIp",
-            "Ipv6DestCidrIp",
-            "SourceCidrIp",
-            "Ipv6SourceCidrIp",
-            "SourcePortRange",
-            "Policy",
-            "Priority",
-            "NicType",
-            "ClientToken",
-            "Description",
-        ]
-        request = set_optional_params(request, list_optional_params, kwargs)
+        request = set_required_params(request, aliyun_request_params.RULE_KEY, kwargs)
+        request = set_optional_params(request, aliyun_request_params.ALIYUN_EGRESS, kwargs)
         self._get_result(request)
         return {"result": True}
 

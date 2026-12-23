@@ -3,6 +3,7 @@ import json
 import oss2
 
 from common.cmp.cloud_apis.constant import CloudType
+from common.cmp.cloud_apis.resource_apis import aliyun_request_params
 from common.cmp.cloud_apis.resource_apis.aliyun_dict import disk_category_dict
 from common.cmp.cloud_apis.resource_apis.aliyunsdkasapi.AsapiRequest import AsapiRequest
 from common.cmp.cloud_apis.resource_apis.aliyunsdkasapi.ASClient import ASClient
@@ -2013,27 +2014,8 @@ class Apsara(Aliyun):
         增加一条入方向安全组规则。指定安全组入方向的访问权限，允许或者拒绝其他设备发送入方向流量到安全组里的实例。
         """
         request = self._get_ecs_request("AuthorizeSecurityGroup")
-        required_list = ["IpProtocol", "SecurityGroupId", "PortRange"]
-        checkout_required_parameters(required_list, kwargs)
-        list_request_params = [
-            "IpProtocol",
-            "SecurityGroupId",
-            "PortRange",
-            "SourceGroupId",
-            "SourceGroupOwnerId",
-            "SourceGroupOwnerAccount",
-            "SourceCidrIp",
-            "Ipv6SourceCidrIp",
-            "SourcePortRange",
-            "DestCidrIp",
-            "Ipv6DestCidrIp",
-            "Policy",
-            "Priority",
-            "NicType",
-            "ClientToken",
-            "Description",
-        ]
-        request = set_request_params(request, list_request_params, kwargs)
+        checkout_required_parameters(aliyun_request_params.RULE_KEY, kwargs)
+        request = set_request_params(request, aliyun_request_params.RULE_KEY + aliyun_request_params.INGRESS_SOURCE_FIRST, kwargs)
         self._get_result(request)
         return {"result": True}
 
@@ -2043,27 +2025,8 @@ class Apsara(Aliyun):
         增加一条安全组出方向规则。指定安全组出方向的访问权限，允许或者拒绝安全组里的实例发送出方向流量到其他设备。
         """
         request = self._get_ecs_request("AuthorizeSecurityGroupEgress")
-        required_list = ["IpProtocol", "SecurityGroupId", "PortRange"]
-        checkout_required_parameters(required_list, kwargs)
-        list_request_params = [
-            "IpProtocol",
-            "SecurityGroupId",
-            "PortRange",
-            "DestGroupId",
-            "SourceGroupOwnerId",
-            "SourceGroupOwnerAccount",
-            "DestCidrIp",
-            "Ipv6DestCidrIp",
-            "SourceCidrIp",
-            "Ipv6SourceCidrIp",
-            "SourcePortRange",
-            "Policy",
-            "Priority",
-            "NicType",
-            "ClientToken",
-            "Description",
-        ]
-        request = set_request_params(request, list_request_params, kwargs)
+        checkout_required_parameters(aliyun_request_params.RULE_KEY, kwargs)
+        request = set_request_params(request, aliyun_request_params.RULE_KEY + aliyun_request_params.APSARA_EGRESS, kwargs)
         self._get_result(request)
         return {"result": True}
 
@@ -2073,27 +2036,8 @@ class Apsara(Aliyun):
         删除一条安全组入方向规则，撤销安全组入方向的权限设置。
         """
         request = self._get_ecs_request("RevokeSecurityGroup")
-        required_list = ["IpProtocol", "PortRange", "SecurityGroupId"]
-        checkout_required_parameters(required_list, kwargs)
-        list_request_params = [
-            "IpProtocol",
-            "SecurityGroupId",
-            "PortRange",
-            "DestCidrIp",
-            "Ipv6DestCidrIp",
-            "SourceGroupId",
-            "SourceGroupOwnerId",
-            "SourceGroupOwnerAccount",
-            "SourceCidrIp",
-            "Ipv6SourceCidrIp",
-            "SourcePortRange",
-            "Policy",
-            "Priority",
-            "NicType",
-            "ClientToken",
-            "Description",
-        ]
-        request = set_request_params(request, list_request_params, kwargs)
+        checkout_required_parameters(("IpProtocol", "PortRange", "SecurityGroupId"), kwargs)
+        request = set_request_params(request, aliyun_request_params.RULE_KEY + aliyun_request_params.INGRESS_DESTINATION_FIRST, kwargs)
         self._get_result(request)
         return {"result": True}
 
@@ -2146,27 +2090,8 @@ class Apsara(Aliyun):
         修改安全组入方向规则的描述信息。该接口只能修改描述信息，如果您需要修改安全组规则的策略、端口范围、授权对象等信息，请在ECS管理控制台修改。
         """
         request = self._get_ecs_request("ModifySecurityGroupRule")
-        required_list = ["IpProtocol", "PortRange", "SecurityGroupId"]
-        checkout_required_parameters(required_list, kwargs)
-        list_request_params = [
-            "IpProtocol",
-            "SecurityGroupId",
-            "PortRange",
-            "SourceGroupId",
-            "SourceGroupOwnerId",
-            "SourceGroupOwnerAccount",
-            "SourceCidrIp",
-            "Ipv6SourceCidrIp",
-            "SourcePortRange",
-            "DestCidrIp",
-            "Ipv6DestCidrIp",
-            "Policy",
-            "Priority",
-            "NicType",
-            "ClientToken",
-            "Description",
-        ]
-        request = set_request_params(request, list_request_params, kwargs)
+        checkout_required_parameters(("IpProtocol", "PortRange", "SecurityGroupId"), kwargs)
+        request = set_request_params(request, aliyun_request_params.RULE_KEY + aliyun_request_params.INGRESS_SOURCE_FIRST, kwargs)
         self._get_result(request)
         return {"result": True}
 
@@ -2176,27 +2101,8 @@ class Apsara(Aliyun):
         修改安全组出方向规则的描述信息。该接口只能修改描述信息，如果您需要修改安全组规则的策略、端口范围、授权对象等信息，请在ECS管理控制台修改。
         """
         request = self._get_ecs_request("ModifySecurityGroupEgressRule")
-        required_list = ["IpProtocol", "PortRange", "SecurityGroupId"]
-        checkout_required_parameters(required_list, kwargs)
-        list_request_params = [
-            "IpProtocol",
-            "SecurityGroupId",
-            "PortRange",
-            "DestGroupId",
-            "SourceGroupOwnerId",
-            "SourceGroupOwnerAccount",
-            "DestCidrIp",
-            "Ipv6DestCidrIp",
-            "SourceCidrIp",
-            "Ipv6SourceCidrIp",
-            "SourcePortRange",
-            "Policy",
-            "Priority",
-            "NicType",
-            "ClientToken",
-            "Description",
-        ]
-        request = set_request_params(request, list_request_params, kwargs)
+        checkout_required_parameters(("IpProtocol", "PortRange", "SecurityGroupId"), kwargs)
+        request = set_request_params(request, aliyun_request_params.RULE_KEY + aliyun_request_params.APSARA_EGRESS, kwargs)
         self._get_result(request)
         return {"result": True}
 

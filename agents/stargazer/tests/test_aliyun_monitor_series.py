@@ -97,3 +97,20 @@ def test_database_metrics_keep_parsed_points_on_invalid_later_value(cloud, monke
     assert (request.dbinstance_id, request.key) == ("db", "io")
     assert (request.start_time, request.end_time) == ("2026-03-04T01:19Z", "2026-03-04T01:21Z")
     assert result == [{"key": "io", "metric": "read", "value": 3.124, "timestamp": 1772587210000}]
+
+
+@pytest.mark.parametrize(
+    "kind,count,first,last",
+    [
+        ("mysql", 53, "mysql.mem_usage", "mysql.slave_lag"),
+        ("pgsql", 18, "cpu_usage", "xact_commit"),
+        ("redis", 17, "CpuUsage", "Hit_miss"),
+        ("mongodb", 13, "cpu_usage", "current_conn"),
+    ],
+)
+def test_database_metric_selection_is_ordered_and_unique(kind, count, first, last):
+    metrics = Aliyun.obj_map[f"aliyun_{kind}"]["metrics"]
+    assert len(metrics) == len(set(metrics)) == count
+    assert (metrics[0], metrics[-1]) == (first, last)
+    if kind == "pgsql":
+        assert metrics[4:7] == ["iops", "r_s", "w_s"]

@@ -128,3 +128,29 @@ def test_listener_helpers_do_not_expand_dynamic_dispatch(monkeypatch, driver):
         instance.name = name
         assert instance() == {"result": True, "data": []}
     assert instance.client.requests == []
+
+
+@pytest.mark.parametrize("driver", ["aliyun", "apsara"])
+def test_egress_rule_uses_provider_owner_fields_and_ignores_unknown_keys(monkeypatch, driver):
+    instance = cloud(monkeypatch, driver, {"RequestId": "r"})
+    if driver == "aliyun":
+        monkeypatch.setattr(cw_aliyun.AuthorizeSecurityGroupEgressRequest, "AuthorizeSecurityGroupEgressRequest", FakeRequest)
+
+    result = instance.authorize_security_group_egress(
+        IpProtocol="tcp", SecurityGroupId="group", PortRange="1/1", DestCidrIp="192.0.2.1/32",
+        Policy="drop", SourceGroupOwnerId="source", DestGroupOwnerId="dest", IgnoredField="unused",
+    )
+    assert result == {"result": True}
+    request, = instance.client.requests
+    if driver == "aliyun":
+        assert request.setup == [
+            ("set_IpProtocol", "tcp"), ("set_SecurityGroupId", "group"), ("set_PortRange", "1/1"),
+            ("set_DestCidrIp", "192.0.2.1/32"), ("set_Policy", "drop"), ("set_DestGroupOwnerId", "dest"),
+            ("set_DestCidrIp", "192.0.2.1/32"), ("set_Policy", "drop"),
+            ("set_accept_format", "json"),
+        ]
+    else:
+        assert request.params == [
+            ("IpProtocol", "tcp"), ("SecurityGroupId", "group"), ("PortRange", "1/1"),
+            ("SourceGroupOwnerId", "source"), ("DestCidrIp", "192.0.2.1/32"), ("Policy", "drop"),
+        ]
