@@ -819,3 +819,57 @@ async def test_pi_step_receipt_never_guesses_missing_turn():
     steps = [frame.value for frame in frames if getattr(frame, "name", "") == "planned_execution_step"]
     assert len(steps) == 2
     assert all(s["operation"] == "tool" and "model_call_index" not in s for s in steps)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool", [True, False])
+async def test_steer_is_acknowledged_only_if_next_model_call_reads_it(endpoint, tool):
+    from apps.opspilot.harness.steering import SteeringInbox, active_inbox
+
+    url, calls, replies = endpoint
+    pending = [{"id": "first", "message": "只看严重告警"}]
+    receipts = []
+
+    def acknowledge(execution_id, instruction_id):
+        receipts.append((execution_id, instruction_id, len(calls)))
+        return True
+
+    replies.extend([openai(None, "search_tools", query="lookup") if tool else openai("已查告警"), openai("已经筛选")])
+    token = active_inbox.set(SteeringInbox("execution", lambda _: pending, acknowledge))
+    try:
+        answer, events = await drive(RunRequest(openai_api_base=url, openai_api_key="test", user_message="查告警", model="test"), Session())
+    finally:
+        active_inbox.reset(token)
+    markers = [e for e in events if e.type == "custom" and e.data["name"] == "conversation_steer"]
+    if not tool:
+        assert not markers
+        assert answer == "已查告警"
+        assert len(calls) == 1 and not receipts
+        return
+    assert [e.data.get("read_only") for e in events if e.type == "tool_start"] == [True]
+    assert [e.data["value"] for e in markers] == pending
+    kinds = [e.type for e in events]
+    assert kinds.index("tool_end") < events.index(markers[0]) < kinds.index("text")
+    assert answer == "已经筛选"
+    assert "只看严重告警" not in str(calls[0][2]["messages"])
+    assert str(calls[1][2]["messages"]).count("只看严重告警") == 1
+    assert receipts == [("execution", "first", 2)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("inline", [True, False])
+async def test_progress_contract_only_applies_to_interactive_windows(endpoint, inline):
+    from apps.opspilot.harness.steering import SteeringInbox, active_inbox
+
+    url, calls, replies = endpoint
+    replies.append(openai("完成"))
+    token = active_inbox.set(SteeringInbox("test", lambda _: [], lambda *_: True) if inline else None)
+    try:
+        answer, _ = await drive(RunRequest(openai_api_base=url, user_message="你好"), Session())
+    finally:
+        active_inbox.reset(token)
+    assert answer == "完成" and len(calls) == 1
+    system = str([item["content"] for item in calls[0][2]["messages"] if item["role"] == "system"])
+    assert ("阶段进展" in system) == inline
+    assert ("本轮真实回执" in system) == inline
+    assert ("统一答复" in system) == inline

@@ -11,7 +11,8 @@ from . import pi_process
 from .context import Context
 from .events import Events
 from .model import stream_model
-from .tools import ToolRegistry
+from .steering import active_inbox
+from .tools import LOAD, SEARCH, ToolRegistry
 from .types import RunContext, RunError, RunEvent, RunRequest, State
 
 
@@ -34,6 +35,48 @@ def _delivery_feedback(ctx, events, session, limit):
     return getattr(session, "delivery_feedback", None)
 
 
+async def _model_turn(ctx, inputs, payload, events, limit, request, inbox):
+    ctx.calls += 1
+    if limit and 0 < request.soft_budget_ratio < 1 and ctx.used >= limit * request.soft_budget_ratio:
+        payload["messages"].append({"role": "user", "content": "累计用量已接近上限，请根据现有证据收尾。"})
+    snapshot = await asyncio.to_thread(inputs.prepare, payload)
+    ctx.packet_tokens = snapshot["packet_tokens"]
+    await events.custom("llm_context_usage", snapshot)
+    async with aclosing(stream_model(inputs, payload)) as stream:
+        confirm = inbox and inbox.sent
+        async for part in stream:
+            if confirm:
+                confirm = False
+                for instruction in await inbox.confirm(payload["messages"]):
+                    await events.custom("conversation_steer", instruction)
+            yield part
+
+
+def _pi_config(session, request, tools, inputs):
+    prompt = session.system_prompt or "你是运维助手，请使用用户的语言回答。"
+    prompt = TemplateLoader.render_template("prompts/graph/base_node_system_message", {"user_system_message": prompt})
+    if request.enable_suggest:
+        prompt += "\n" + TemplateLoader.render_template("prompts/graph/suggest_question_prompt", {})
+    if tools.catalog:
+        prompt += "\n需要业务工具时，先用 search_tools 搜索已授权工具，再用 load_tools 按名称启用需要的工具。"
+    if active_inbox.get() is not None:
+        prompt += (
+            "\n当前为交互式对话。简单问题直接回答。需要执行多步任务时，在首次调用工具前用一句话说明要做什么。"
+            "后续仅在取得阶段进展或需调整方向时，简述已核实的发现和下一步。同一批操作合并说明，不输出内部推理。"
+            "收到用户追加要求时，按最新范围继续执行。最终答复应反映修订，明确还有哪些部分未核实，避免重复已被取代的结论。"
+            "用户要求实际查询时必须使用可用工具。只能依据本轮真实回执说明执行结果，不得将历史对话、模拟输出或计划当作执行证据。"
+            "无法执行时直接说明限制。工具结束后的最后一条消息将单独展示，请给出一份可独立阅读的统一答复，"
+            "直接回答用户问题，保留必要证据、未完成事项和交付物，不重复过程旁白、调用清单或多份总结。遵守用户指定的输出格式。"
+        )
+    return {
+        "protocol": request.protocol_type,
+        "prompt": prompt,
+        "tools": tools.specs,
+        "contextWindow": inputs.budget.window_tokens,
+        "maxTokens": inputs.budget.output_reserve_tokens,
+    }
+
+
 async def _drive(ctx, events, session):
     request = ctx.request
     if (model_input := getattr(session, "model_input", None)) and model_input != request.user_message:
@@ -42,6 +85,7 @@ async def _drive(ctx, events, session):
     tools = ToolRegistry(session)
     limit = _budget(request)
     ready = asyncio.Event()
+    inbox = active_inbox.get()
     pending = {}
     stop = None
 
@@ -52,15 +96,11 @@ async def _drive(ctx, events, session):
         if kind == "model":
             await ready.wait()
             ready.clear()
-            ctx.calls += 1
-            if limit and 0 < request.soft_budget_ratio < 1 and ctx.used >= limit * request.soft_budget_ratio:
-                payload["messages"].append({"role": "user", "content": "累计用量已接近上限，请根据现有证据收尾。"})
-            snapshot = await asyncio.to_thread(inputs.prepare, payload)
-            ctx.packet_tokens = snapshot["packet_tokens"]
-            await events.custom("llm_context_usage", snapshot)
-            async with aclosing(stream_model(inputs, payload)) as stream:
+            async with aclosing(_model_turn(ctx, inputs, payload, events, limit, request, inbox)) as stream:
                 async for part in stream:
                     yield part
+            if inbox:
+                await inbox.deliver(proc.stdin)
         elif kind == "tool":
             key = payload["id"]
             await pending.setdefault(key, asyncio.Event()).wait()
@@ -71,24 +111,14 @@ async def _drive(ctx, events, session):
             if result.get("stop") or session.terminal is not None:
                 stop = session.terminal or result["content"]
                 result["stop"] = True
+            elif inbox and not events.waiting:
+                await inbox.deliver(proc.stdin)
             yield result
         else:
             raise RunError("未知的 Pi 扩展请求")
 
     async with pi_process.launch() as (proc, reader, writer, first):
-        prompt = session.system_prompt or "你是运维助手，请使用用户的语言回答。"
-        prompt = TemplateLoader.render_template("prompts/graph/base_node_system_message", {"user_system_message": prompt})
-        if request.enable_suggest:
-            prompt += "\n" + TemplateLoader.render_template("prompts/graph/suggest_question_prompt", {})
-        if tools.catalog:
-            prompt += "\n需要业务工具时，先用 search_tools 搜索已授权工具，再用 load_tools 按名称启用需要的工具。"
-        config = {
-            "protocol": request.protocol_type,
-            "prompt": prompt,
-            "tools": tools.specs,
-            "contextWindow": inputs.budget.window_tokens,
-            "maxTokens": inputs.budget.output_reserve_tokens,
-        }
+        config = _pi_config(session, request, tools, inputs)
         await pi_process.send(writer, {"id": first["id"], "data": config})
         await pi_process.send(writer, {"id": first["id"], "done": True})
         async with asyncio.timeout(30):
@@ -99,7 +129,14 @@ async def _drive(ctx, events, session):
         async def consume():
             while True:
                 frame = await pi_process.read_frame(proc.stdout)
-                await events.accept(frame, tools.active)
+                if inbox and inbox.receive(frame):
+                    continue
+                read_only = False
+                if inbox and frame["type"] == "tool_execution_start":
+                    name = frame["toolName"]
+                    check = getattr(session, "is_read_only_tool", None)
+                    read_only = name in tools.active and (name in (SEARCH, LOAD) or (check is not None and check(name)))
+                await events.accept(frame, tools.active, read_only=read_only)
                 if frame["type"] == "turn_start":
                     if limit and ctx.used >= limit:
                         session.terminal = await session.pause_budget()

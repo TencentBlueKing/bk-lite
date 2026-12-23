@@ -2,6 +2,7 @@ import json
 
 from apps.opspilot.metis.llm.chain.token_utils import get_encoding
 
+from .steering import active_inbox
 from .types import RunError, RunEvent, State
 
 
@@ -27,11 +28,15 @@ class Events:
             self.context.state = State.APPROVAL
         await self.queue.put(RunEvent("custom", {"name": name, "value": value}))
 
-    async def accept(self, frame, active):
+    async def accept(self, frame, active, *, read_only=False):
         kind = frame["type"]
         if kind == "response" and (not frame.get("success") or (frame.get("data") or {}).get("disposition") == "handled"):
             raise RunError("Pi 拒绝了本轮请求")
-        if kind == "message_update":
+        if kind == "turn_start" and self.streaming and active_inbox.get() is not None:
+            # Steering can start a second model reply without an intervening tool.
+            await self.queue.put(RunEvent("text_end"))
+            self.streaming = False
+        elif kind == "message_update":
             event = frame["assistantMessageEvent"]
             if event["type"] == "text_delta" and not self.defer_text:
                 self.streaming = True
@@ -59,7 +64,8 @@ class Events:
             )
         elif kind == "tool_execution_start":
             if self.streaming:
-                await self.custom("assistant_text_retract", {})
+                if active_inbox.get() is None:
+                    await self.custom("assistant_text_retract", {})
                 self.streaming = False
             self.context.state = State.TOOL
             self.context.steps += 1
@@ -69,6 +75,8 @@ class Events:
                 "args": frame["args"],
                 "model_call_index": getattr(self.context, "calls", None),
             }
+            if read_only:
+                data["read_only"] = True
             await self.queue.put(RunEvent("tool_start", data))
         elif kind in {"tool_execution_update", "tool_execution_end"}:
             data = {"id": frame["toolCallId"], "name": frame["toolName"]}

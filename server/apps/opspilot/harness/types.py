@@ -40,7 +40,7 @@ class RunContext:
 
 @dataclass(frozen=True, slots=True)
 class RunEvent:
-    type: Literal["start", "text", "thinking", "tool_start", "tool_update", "tool_end", "custom", "usage", "done", "error", "cancelled"]
+    type: Literal["start", "text", "text_end", "thinking", "tool_start", "tool_update", "tool_end", "custom", "usage", "done", "error", "cancelled"]
     data: dict = field(default_factory=dict)
 
 

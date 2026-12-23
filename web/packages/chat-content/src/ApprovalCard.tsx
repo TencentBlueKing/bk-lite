@@ -55,7 +55,7 @@ const ApprovalCard: React.FC<ApprovalCardProps> = ({ request, onDecision, readOn
     }
   }, [submitApproval, request, reason, onDecision, t, readOnly, submitting, remainingSeconds]);
 
-  const isTimedOut = request.timeout_seconds > 0 && remainingSeconds <= 0 && request.status === 'pending';
+  const isTimedOut = request.status === 'timeout' || (request.timeout_seconds > 0 && remainingSeconds <= 0 && request.status === 'pending');
   const isPending = request.status === 'pending' && !isTimedOut;
 
   const formatArgs = (args: Record<string, unknown>) => {

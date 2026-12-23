@@ -1670,6 +1670,7 @@
     },
     "sessionFiles": "本会话文件",
     "downloadFile": "下载",
+    "historySessions": "历史会话",
     "clearChat": "清空对话",
     "stopGenerating": "停止生成",
     "sendMessage": "发送消息",

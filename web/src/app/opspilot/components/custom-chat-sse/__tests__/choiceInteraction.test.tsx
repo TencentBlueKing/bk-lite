@@ -98,7 +98,7 @@ it.each([
   expect(view.getByRole('button', { name: '节点 A', pressed: true })).toBeTruthy();
   expect(view.getByRole('button', { name: '节点 B', pressed: true })).toBeTruthy();
   expect(post).not.toHaveBeenCalled();
-  fireEvent.click(view.getByRole('button', { name: action, exact: true }));
+  fireEvent.click(view.getByRole('button', { name: action }));
   await waitFor(() => expect(post).toHaveBeenCalledOnce());
   expect(JSON.parse(post.mock.calls[0][1].body)).toEqual({ choice_id: 'targets', ...expected });
   if (action === '确认选择') {

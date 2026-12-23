@@ -696,6 +696,19 @@ class ToolSession:
         self.evidence = []
         self.runtime = SimpleNamespace(config=self.config)
 
+    def is_read_only_tool(self, name: str) -> bool:
+        """A remote tool can advertise the same name and hints as a builtin."""
+        tool = self._handlers.get(name)
+        func = getattr(tool, "func", None)
+        if not func or getattr(tool, "coroutine", None) is not None:
+            return False
+        if name in self.retainable_tools:
+            return True
+        return (
+            getattr(func, "__module__", "").startswith("apps.opspilot.metis.llm.tools.")
+            and (getattr(tool, "metadata", None) or {}).get("readOnlyHint") is True
+        )
+
     @property
     def retainable_tools(self) -> set[str]:
         """Only vetted, argument-free builtins, never a remote tool with matching metadata."""
@@ -1003,7 +1016,14 @@ class ToolSession:
         if not identity["execution_id"]:
             return False
         await self.emit("approval_request", {**identity, "tool_name": call["name"], "tool_args": call["args"]})
-        decision = await wait_for_approval(**identity, poll_interval=approval.poll_interval_seconds, timeout_fallback=approval.timeout_fallback)
+        from apps.opspilot.harness.steering import active_inbox
+
+        background = active_inbox.get() is not None
+        decision = await wait_for_approval(
+            **identity, poll_interval=approval.poll_interval_seconds, timeout_fallback="deny" if background else approval.timeout_fallback
+        )
+        if background:
+            await self.emit("approval_result", {"tool_call_id": call["id"], "decision": decision["decision"], "source": decision["source"]})
         return decision.get("decision") == "approve"
 
     async def _invoke(self, current):

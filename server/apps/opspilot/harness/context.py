@@ -109,7 +109,12 @@ class Context:
                 break
             while end < len(messages) and messages[end]["role"] in {"tool", "user"}:
                 end += 1
-            if end >= len(messages):
+            # Real user instructions must survive compaction. Anthropic encodes tool results as user blocks.
+            if end >= len(messages) or any(
+                msg["role"] == "user"
+                and (isinstance(msg.get("content"), str) or any(part.get("type") == "text" for part in msg.get("content") or []))
+                for msg in messages[current + 2 : end]
+            ):
                 break
             total -= sum(estimate(msg) for msg in messages[current + 1 : end])
             del messages[current + 1 : end]

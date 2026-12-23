@@ -307,6 +307,18 @@ class LLMViewSet(PinMixin, AuthViewSet):
             log_operation(request, "update", "opspilot", f"编辑智能体技能包参数: {instance.name} 变量: {','.join(param_names)}")
         return None
 
+    @staticmethod
+    def _normalize_memory_settings(params, user):
+        if "memory_space" in params or "memory_space_id" in params:
+            raw_space = params.pop("memory_space", None)
+            if "memory_space_id" in params:
+                raw_space = params.pop("memory_space_id")
+            space_id = normalize_memory_space_id(raw_space)
+            validate_skill_memory_binding(space_id, user)
+            params["memory_space_id"] = space_id
+        if "memory_write_rounds" in params:
+            params["memory_write_rounds"] = normalize_write_rounds(params.get("memory_write_rounds"))
+
     def _normalize_run_model_call_limit(self, params):
         """校验每步调用次数；失败返回 JsonResponse，成功返回 None。"""
         if "run_model_call_limit" not in params:
@@ -363,21 +375,10 @@ class LLMViewSet(PinMixin, AuthViewSet):
             self._validate_org_field_permission(request, extra_orgs)
         if "llm_model" in params:
             params["llm_model_id"] = params.pop("llm_model")
-        if "memory_space" in params or "memory_space_id" in params:
-            raw_space = params.pop("memory_space", None)
-            if "memory_space_id" in params:
-                raw_space = params.pop("memory_space_id")
-            try:
-                space_id = normalize_memory_space_id(raw_space)
-                validate_skill_memory_binding(space_id, request.user)
-            except SkillMemoryConfigError as exc:
-                return JsonResponse({"result": False, "message": str(exc)})
-            params["memory_space_id"] = space_id
-        if "memory_write_rounds" in params:
-            try:
-                params["memory_write_rounds"] = normalize_write_rounds(params.get("memory_write_rounds"))
-            except SkillMemoryConfigError as exc:
-                return JsonResponse({"result": False, "message": str(exc)})
+        try:
+            self._normalize_memory_settings(params, request.user)
+        except SkillMemoryConfigError as exc:
+            return JsonResponse({"result": False, "message": str(exc)})
         limit_error = self._normalize_run_model_call_limit(params)
         if limit_error is not None:
             return limit_error
@@ -638,6 +639,9 @@ class LLMViewSet(PinMixin, AuthViewSet):
 
         返回AGUI协议格式的流式响应
         """
+        return self._execute_agui(request)
+
+    def _execute_agui(self, request, frozen_skill=None):
         params = request.data
         try:
             read_chat_choice_options(params)
@@ -652,7 +656,7 @@ class LLMViewSet(PinMixin, AuthViewSet):
         except CallerIdentityError as e:
             return self.create_error_stream_response(str(e))
         try:
-            skill_obj = LLMSkill.objects.get(id=int(params["skill_id"]))
+            skill_obj = frozen_skill or LLMSkill.objects.get(id=int(params["skill_id"]))
             if not request.user.is_superuser:
                 current_team = request.COOKIES.get("current_team", "0")
                 include_children = request.COOKIES.get("include_children", "0") == "1"

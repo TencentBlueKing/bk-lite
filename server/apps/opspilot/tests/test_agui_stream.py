@@ -327,3 +327,92 @@ async def test_http_disconnect_cancels_active_turn(monkeypatch, channel):
         disconnect.set()
         await consumer
     assert closed.is_set()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("background", [True, False])
+async def test_inline_activity_keeps_tool_introductions_out_of_model_history(monkeypatch, background):
+    from apps.opspilot.harness.events import Events
+    from apps.opspilot.harness.steering import SteeringInbox, active_inbox
+    from apps.opspilot.harness.types import RunContext
+    from apps.opspilot.services.skill_channel_chat_service import assemble_assistant_persist_content, visible_assistant_text
+
+    async def run(request):
+        queue = asyncio.Queue()
+        recorder = Events(RunContext(request), queue)
+        yield RunEvent("start", {"id": "run-42"})
+        for idx, deltas in enumerate((["我会先查询。"], ["范围已确认，", "接下来会生成报告。", "<tool_call>phantom</tool_call>"])):
+            await recorder.accept({"type": "message_update", "assistantMessageEvent": {"type": "thinking_delta", "delta": "hidden"}}, set())
+            for delta in deltas:
+                await recorder.accept({"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "delta": delta}}, set())
+            tool = {"toolCallId": str(idx), "toolName": "generate_attachment_file" if idx else "search_tools"}
+            await recorder.accept({"type": "tool_execution_start", **tool, "args": {"api_key": "sensitive"}}, set())
+            content = '{"filename":"summary.pdf","file_url":"/files/123"}' if idx else "success"
+            result = {"content": [{"type": "text", "text": content}]}
+            await recorder.accept({"type": "tool_execution_end", **tool, "result": result}, set())
+            while not queue.empty():
+                yield queue.get_nowait()
+        yield RunEvent("text", {"delta": "撤回" * 60})
+        yield RunEvent("custom", {"name": "assistant_text_retract", "value": {}})
+        yield RunEvent("done", {"text": "已完成"})
+
+    monkeypatch.setattr(delivery, "run", run)
+    token = active_inbox.set(SteeringInbox("test", lambda _: [], lambda *_: True) if background else None)
+    try:
+        events = await _collect()
+    finally:
+        active_inbox.reset(token)
+    stored = assemble_assistant_persist_content([{"type": "CUSTOM", "name": "user_message_saved"}, *events])
+    assert all(item not in stored for item in ("phantom", "hidden", "sensitive"))
+    retracts = [event["value"]["message_id"] for event in events if event.get("name") == "assistant_text_retract"]
+    if not background:
+        assert len(retracts) == 2 and "我会先查询。" not in stored
+        assert "timestamp" not in events[0]
+        return
+    assert 1_000_000_000_000 < events[0]["timestamp"] <= events[-1]["timestamp"]
+    assert len(retracts) == 1
+    visible = [
+        event.get("delta") or event.get("toolCallName")
+        for event in events
+        if event["type"] in ("TEXT_MESSAGE_CONTENT", "TOOL_CALL_START") and event.get("messageId") not in retracts
+    ]
+    assert visible == ["我会先查询。", "search_tools", "范围已确认，", "接下来会生成报告。", "generate_attachment_file", "已完成"]
+    assert visible_assistant_text(stored) == "已完成\n已生成文件：summary.pdf"
+
+
+@pytest.mark.asyncio
+async def test_inline_activity_separates_an_intermediate_answer_when_steered(monkeypatch):
+    from apps.opspilot.harness.events import Events
+    from apps.opspilot.harness.steering import SteeringInbox, active_inbox
+    from apps.opspilot.harness.types import RunContext
+    from apps.opspilot.services.skill_channel_chat_service import assemble_assistant_persist_content, visible_assistant_text
+
+    async def run(request):
+        queue = asyncio.Queue()
+        recorder = Events(RunContext(request), queue)
+        yield RunEvent("start", {"id": "progress"})
+        for text in ("已核对两项。", "两项均可用。"):
+            await recorder.accept({"type": "turn_start"}, set())
+            await recorder.accept({"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "delta": text}}, set())
+            while not queue.empty():
+                yield queue.get_nowait()
+        yield RunEvent("done", {"text": "两项均可用。"})
+
+    monkeypatch.setattr(delivery, "run", run)
+    token = active_inbox.set(SteeringInbox("test", lambda _: [], lambda *_: True))
+    try:
+        events = await _collect()
+    finally:
+        active_inbox.reset(token)
+    messages = [e for e in events if e["type"] == "TEXT_MESSAGE_CONTENT"]
+    assert [e["delta"] for e in messages] == ["已核对两项。", "两项均可用。"]
+    assert messages[0]["messageId"] != messages[1]["messageId"]
+    assert all(e.get("name") != "assistant_text_retract" for e in events)
+    assert visible_assistant_text(assemble_assistant_persist_content(events)) == "两项均可用。"
+
+
+def test_inline_first_short_update_is_delivered_without_waiting_for_a_tool():
+    presentation = delivery._Presentation(BasicLLMRequest(), TokenUsageAccumulator(), "thread", "run", inline_activity=True)
+    events = list(presentation.present(RunEvent("text", {"delta": "先查磁盘。<tool_"})))
+    assert [e.delta for e in events if e.type == "TEXT_MESSAGE_CONTENT"] == ["先查磁盘。"]
+    assert not list(presentation.present(RunEvent("text", {"delta": "call>hidden</tool_call>"})))

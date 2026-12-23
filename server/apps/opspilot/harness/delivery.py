@@ -37,6 +37,7 @@ from apps.opspilot.services.skill_channel_tool_organization import OrganizationC
 from apps.opspilot.utils.execution_interrupt import InterruptWatch
 
 from .runner import run
+from .steering import active_inbox
 from .tools import LOAD, SEARCH
 from .types import RunEvent, RunRequest, RunResult, State
 
@@ -213,6 +214,7 @@ class _Presentation:
     thinking: bool = False
     step: int = 0
     waiting: bool = False
+    inline_activity: bool = False
 
     def _end_text(self, retract=False):
         if self.message_id:
@@ -235,7 +237,7 @@ class _Presentation:
         # A single short sentence often introduces a tool. Hold it until the next chunk.
         first = not self.pending and not self.message_id
         self.pending += delta
-        if first and len(self.pending) < 96:
+        if first and not self.inline_activity and len(self.pending) < 96:
             return
         opening = find_unclosed_phantom_tool_call_start(self.pending)
         split = len(self.pending) if opening is None else opening
@@ -254,6 +256,8 @@ class _Presentation:
             yield ThinkingTextMessageEndEvent(type=EventType.THINKING_TEXT_MESSAGE_END)
         if event.type == "text":
             yield from self._delta(data["delta"])
+        elif event.type == "text_end":
+            yield from self._end_text()
         elif event.type == "thinking" and (self.request.extra_config or {}).get("show_think"):
             if not self.thinking:
                 yield ThinkingTextMessageStartEvent(type=EventType.THINKING_TEXT_MESSAGE_START)
@@ -278,7 +282,7 @@ class _Presentation:
                 value = {**value, "step_index": self.step}
             yield CustomEvent(type=EventType.CUSTOM, name=name, value=value)
         elif event.type == "tool_start":
-            yield from self._end_text(retract=True)
+            yield from self._end_text(retract=not self.inline_activity)
             self.step += 1
             self.waiting = False
             name = data["name"]
@@ -287,9 +291,10 @@ class _Presentation:
                 name="planned_execution_step",
                 value={"phase": "start", **_step_receipt(data, self.step), "tools": [name]},
             )
-            yield ToolCallStartEvent(
-                type=EventType.TOOL_CALL_START, tool_call_id=data["id"], tool_call_name=name, raw_event={"step_index": self.step}
-            )
+            raw = {"step_index": self.step}
+            if self.inline_activity and data.get("read_only") and not data.get("host_replay"):
+                raw["read_only"] = True
+            yield ToolCallStartEvent(type=EventType.TOOL_CALL_START, tool_call_id=data["id"], tool_call_name=name, raw_event=raw)
             yield ToolCallArgsEvent(
                 type=EventType.TOOL_CALL_ARGS, tool_call_id=data["id"], delta=json.dumps(_mask_sensitive_data(data["args"]), ensure_ascii=False)
             )
@@ -334,9 +339,17 @@ async def agui_stream(request: RunRequest, token_usage_accumulator=None, *, fina
     try:
         first = await anext(events)
         presentation = _Presentation(
-            request, token_usage_accumulator or TokenUsageAccumulator(), request.thread_id or uuid.uuid4().hex, first.data["id"]
+            request,
+            token_usage_accumulator or TokenUsageAccumulator(),
+            request.thread_id or uuid.uuid4().hex,
+            first.data["id"],
+            inline_activity=active_inbox.get() is not None,
         )
-        yield encoder.encode(RunStartedEvent(type=EventType.RUN_STARTED, thread_id=presentation.thread_id, run_id=presentation.run_id))
+        start = RunStartedEvent(type=EventType.RUN_STARTED, thread_id=presentation.thread_id, run_id=presentation.run_id)
+        if presentation.inline_activity:
+            start.timestamp = int(time.time() * 1000)
+            start.raw_event = {"inline_activity": True}
+        yield encoder.encode(start)
         for frame in iter_stream_keepalive_frames(encoder, "started"):
             yield frame
         await watch.start()

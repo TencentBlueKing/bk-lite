@@ -168,6 +168,7 @@ describe('GlobalWebChat', () => {
         manageAgentsUrl: '/opspilot/studio',
         platform: expect.objectContaining({
           applicationsUrl: '/api/proxy/opspilot/skill_channel/platform/',
+          conversationRunsUrl: '/api/proxy/opspilot/conversation_runs',
           deleteSessionUrl: '/api/proxy/opspilot/skill_channel/conversations/delete/',
           storageKey: 'webchat:platform:alice:7',
         }),
@@ -193,7 +194,7 @@ describe('GlobalWebChat', () => {
       clientData: [{ name: 'opspilot' }],
       loading: false,
     };
-    const initialize = vi.fn(() => {
+    const initialize = vi.fn<(config: { locale?: string }) => void>(() => {
       const root = document.createElement('div');
       root.id = 'webchat-root';
       document.body.appendChild(root);
@@ -249,12 +250,13 @@ describe('GlobalWebChat', () => {
       document.body.appendChild(root);
     });
     const destroy = vi.fn(() => document.getElementById('webchat-root')?.remove());
+    const { rerender } = render(<GlobalWebChat />);
     window.WebChat = {
       destroy,
       default: initialize,
     };
-
-    const { rerender } = render(<GlobalWebChat />);
+    document.querySelector<HTMLScriptElement>('script[data-bk-global-webchat]')
+      ?.dispatchEvent(new Event('load'));
     document.querySelector<HTMLLinkElement>('link[data-bk-global-webchat]')
       ?.dispatchEvent(new Event('load'));
     expect(document.getElementById('webchat-root')).not.toBeNull();

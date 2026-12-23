@@ -1673,6 +1673,7 @@
     },
     "sessionFiles": "Files in this chat",
     "downloadFile": "Download",
+    "historySessions": "Conversation history",
     "clearChat": "Clear chat",
     "stopGenerating": "Stop generating",
     "sendMessage": "Send message",

@@ -204,7 +204,12 @@ export interface RepairCommands extends RepairCommandsValue {
 }
 
 export interface CustomChatSSEProps {
-  handleSendMessage?: (message: string, currentMessages?: any[]) => Promise<{
+  testConversation?: {
+    skillId: number;
+    sessionId: string;
+    onSession: (sessionId: string) => void;
+  };
+  handleSendMessage?: (message: string, currentMessages?: any[], userMessage?: CustomChatMessage) => Promise<{
     url: string;
     payload: any;
     interruptRequest?: {
@@ -270,10 +275,4 @@ export interface AGUIMessage {
   code?: string;
   name?: string;
   value?: BrowserStepProgressValue | BrowserTaskReceivedValue | ApprovalRequestValue | UserChoiceRequestValue | AgentStepProgressValue | SubAgentProgressValue | SkillViewValue | ConfigAnalysisReportValue | PlannedExecutionStepValue | Record<string, unknown>;
-}
-
-export interface GuideParseResult {
-  text: string;
-  items: string[];
-  renderedHtml: string;
 }
