@@ -44,3 +44,9 @@ export interface MetricSeriesBase extends BaseMetricConfig {
   viewData: ChartData[];
   loadState: 'success' | 'error';
 }
+
+export interface GroupedMetricConfig extends BaseMetricConfig {
+  groupId?: number | string;
+}
+
+export type GroupedMetricSeries = MetricSeriesBase & GroupedMetricConfig;

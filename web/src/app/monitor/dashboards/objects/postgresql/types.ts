@@ -1,13 +1,7 @@
-import { ChartData } from '@/app/monitor/types';
-import { BaseMetricConfig } from '../../shared/types';
+import type { GroupedMetricConfig, GroupedMetricSeries } from '../../shared/types';
 
 export type { MetricUnit, TrendLegendItem } from '../../shared/types';
 
-export interface PostgresqlMetricConfig extends BaseMetricConfig {
-  groupId?: number | string;
-}
+export type PostgresqlMetricConfig = GroupedMetricConfig;
 
-export interface MetricSeries extends PostgresqlMetricConfig {
-  viewData: ChartData[];
-  loadState: 'success' | 'error';
-}
+export type MetricSeries = GroupedMetricSeries;
