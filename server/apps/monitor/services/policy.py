@@ -19,7 +19,12 @@ from apps.monitor.models import MonitorAlert, MonitorEvent, MonitorObject, Monit
 from apps.monitor.models.monitor_metrics import Metric
 from apps.monitor.services.alert_lifecycle_events import record_lifecycle_events
 from apps.monitor.services.alert_lifecycle_notify import NOTIFY_SCOPE_ALERT_CENTER_ONLY, AlertLifecycleNotifier
-from apps.monitor.services.policy_bulk import normalize_default_calculation_unit, normalize_stored_metric_unit, normalize_template_algorithms
+from apps.monitor.services.policy_bulk import (
+    dimension_names,
+    normalize_default_calculation_unit,
+    normalize_stored_metric_unit,
+    normalize_template_algorithms,
+)
 from apps.monitor.services.policy_multi import query_metric_items
 
 _runtime_metric_cache = contextvars.ContextVar("monitor_runtime_metric_cache", default=None)
@@ -630,22 +635,6 @@ class PolicyService:
         return {"type": "min", "value": 5}
 
     @staticmethod
-    def _dimension_names(dimensions):
-        names = []
-        if not isinstance(dimensions, list):
-            return names
-        for item in dimensions:
-            if isinstance(item, str):
-                name = item.strip()
-            elif isinstance(item, dict):
-                name = str(item.get("name") or "").strip()
-            else:
-                name = ""
-            if name and name not in names:
-                names.append(name)
-        return names
-
-    @staticmethod
     def _metric_dimension_names(portable, monitor_object=None, plugin=None):
         if monitor_object is None:
             return []
@@ -676,7 +665,7 @@ class PolicyService:
             )
         except BaseAppException:
             return []
-        return PolicyService._dimension_names(metric.dimensions)
+        return dimension_names(metric.dimensions)
 
     @staticmethod
     def _ensure_group_by(portable, monitor_object=None, plugin=None):

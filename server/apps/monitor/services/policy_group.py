@@ -303,16 +303,11 @@ def _is_multi_policy(policy):
     return query.get("type") == "multi"
 
 
-def _mirror_multi_anchor(policy, query, update_fields):
-    """多条件保存时，策略行跟随第一条条件，与单策略保存一致。
-
-    返回这些字段相对当前策略行是否有变化。调用方据此结束尚未恢复的告警。
-    """
+def _validate_multi_query(query):
     from apps.monitor.expression.errors import FormulaError
     from apps.monitor.expression.validators import validate_multi_condition
     from apps.monitor.serializers.monitor_policy import MonitorPolicySerializer
 
-    query = copy.deepcopy(query)
     try:
         validate_multi_condition(query)
     except FormulaError as exc:
@@ -321,6 +316,17 @@ def _mirror_multi_anchor(policy, query, update_fields):
     MonitorPolicySerializer()._validate_multi_condition_metrics(query, errors)
     if errors:
         raise ValidationAppException(str(errors.get("query_condition") or "多指标条件不合法"))
+
+
+def _mirror_multi_anchor(policy, query, update_fields):
+    """多条件保存时，策略行跟随第一条条件，与单策略保存一致。
+
+    返回这些字段相对当前策略行是否有变化。调用方据此结束尚未恢复的告警。
+    """
+    from apps.monitor.serializers.monitor_policy import MonitorPolicySerializer
+
+    query = copy.deepcopy(query)
+    _validate_multi_query(query)
     attrs = {}
     MonitorPolicySerializer(instance=policy)._mirror_multi_anchor_fields(attrs, query)
     changed = False
@@ -1363,10 +1369,6 @@ class PolicyGroupService:
 
     @staticmethod
     def _replace_condition_thresholds(policy, condition_thresholds):
-        from apps.monitor.expression.errors import FormulaError
-        from apps.monitor.expression.validators import validate_multi_condition
-        from apps.monitor.serializers.monitor_policy import MonitorPolicySerializer
-
         query = policy.query_condition if isinstance(policy.query_condition, dict) else {}
         if query.get("type") != "multi":
             raise ValidationAppException("只有多指标条件可以按条件改阈值")
@@ -1379,14 +1381,7 @@ class PolicyGroupService:
         replaced = copy.deepcopy(query)
         for item in replaced.get("queries") or []:
             item["threshold"] = condition_thresholds[item.get("ref")]
-        try:
-            validate_multi_condition(replaced)
-        except FormulaError as exc:
-            raise ValidationAppException(str(exc)) from exc
-        errors = {}
-        MonitorPolicySerializer()._validate_multi_condition_metrics(replaced, errors)
-        if errors:
-            raise ValidationAppException(str(errors.get("query_condition") or "多指标条件不合法"))
+        _validate_multi_query(replaced)
         policy.query_condition = replaced
 
     @staticmethod
