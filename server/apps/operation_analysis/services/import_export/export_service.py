@@ -23,8 +23,8 @@ from apps.operation_analysis.constants.import_export import (
     is_sensitive_field_name,
 )
 from apps.operation_analysis.models.datasource_models import DataSourceAPIModel, NameSpace
-from apps.operation_analysis.models.models import Architecture, Dashboard, NetworkTopology, Report, Screen, Topology
 from apps.operation_analysis.schemas.import_export_schema import normalize_date_range_param_values
+from apps.operation_analysis.services.import_export.object_models import OBJECT_MODELS
 from apps.operation_analysis.services.import_export.view_sets import (
     data_variable_datasource_ids,
     normalize_canvas_view_sets_for_storage,
@@ -56,16 +56,7 @@ class ExportService:
     8. 返回summary
     """
 
-    MODEL_MAP = {
-        ObjectType.DASHBOARD: Dashboard,
-        ObjectType.TOPOLOGY: Topology,
-        ObjectType.ARCHITECTURE: Architecture,
-        ObjectType.SCREEN: Screen,
-        ObjectType.REPORT: Report,
-        ObjectType.NETWORK_TOPOLOGY: NetworkTopology,
-        ObjectType.DATASOURCE: DataSourceAPIModel,
-        ObjectType.NAMESPACE: NameSpace,
-    }
+    MODEL_MAP = OBJECT_MODELS.copy()
 
     @staticmethod
     def generate_business_key(obj: Any, object_type: ObjectType) -> str:

@@ -32,7 +32,7 @@ from apps.operation_analysis.constants.import_export import (
     is_sensitive_field_name,
 )
 from apps.operation_analysis.models.datasource_models import DataSourceAPIModel, DataSourceTag, NameSpace
-from apps.operation_analysis.models.models import Architecture, Dashboard, Directory, NetworkTopology, Report, Screen, Topology
+from apps.operation_analysis.models.models import Directory
 from apps.operation_analysis.schemas.import_export_schema import (
     ArchitectureItem,
     DashboardItem,
@@ -43,7 +43,9 @@ from apps.operation_analysis.schemas.import_export_schema import (
     ScreenItem,
     TopologyItem,
     YAMLDocument,
+    iter_canvas_sections,
 )
+from apps.operation_analysis.services.import_export.object_models import OBJECT_MODELS
 from apps.operation_analysis.services.import_export.datasource_package_identity import (
     HandleIndex,
     business_config_equal,
@@ -81,16 +83,7 @@ class ImportService:
     4. 原子事务：全成功或全回滚
     """
 
-    MODEL_MAP = {
-        ObjectType.DASHBOARD: Dashboard,
-        ObjectType.TOPOLOGY: Topology,
-        ObjectType.ARCHITECTURE: Architecture,
-        ObjectType.SCREEN: Screen,
-        ObjectType.REPORT: Report,
-        ObjectType.NETWORK_TOPOLOGY: NetworkTopology,
-        ObjectType.DATASOURCE: DataSourceAPIModel,
-        ObjectType.NAMESPACE: NameSpace,
-    }
+    MODEL_MAP = OBJECT_MODELS.copy()
 
     def __init__(
         self,
@@ -981,23 +974,9 @@ class ImportService:
                 return rollback_result
 
             # Step 3: 导入画布对象
-            for dashboard in self.doc.dashboards:
-                self._import_canvas(dashboard, ObjectType.DASHBOARD, Dashboard)
-
-            for topology in self.doc.topologies:
-                self._import_canvas(topology, ObjectType.TOPOLOGY, Topology)
-
-            for architecture in self.doc.architectures:
-                self._import_canvas(architecture, ObjectType.ARCHITECTURE, Architecture)
-
-            for screen in self.doc.screens:
-                self._import_canvas(screen, ObjectType.SCREEN, Screen)
-
-            for report in self.doc.reports:
-                self._import_canvas(report, ObjectType.REPORT, Report)
-
-            for network_topology in self.doc.network_topologies:
-                self._import_canvas(network_topology, ObjectType.NETWORK_TOPOLOGY, NetworkTopology)
+            for object_type, canvases in iter_canvas_sections(self.doc):
+                for canvas in canvases:
+                    self._import_canvas(canvas, object_type, OBJECT_MODELS[object_type])
 
             rollback_result = self._rollback_on_failure()
             if rollback_result:
