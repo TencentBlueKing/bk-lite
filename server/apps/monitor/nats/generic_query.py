@@ -217,23 +217,11 @@ def query_monitor_instance_counts(
     user_info=None,
     **kwargs,
 ):
-    if kwargs.get("page") not in (None, "") or kwargs.get("page_size") not in (None, ""):
-        raise GenericQueryError("计数不支持分页")
-    if kwargs.get("order_by") not in (None, "") or kwargs.get("order_dir") not in (None, ""):
-        raise GenericQueryError("计数不支持排序")
+    _reject_aggregate_controls(kwargs, "计数")
     if kwargs.get("instance_ids") not in (None, "", []):
         raise GenericQueryError("计数不支持实例范围")
     del kwargs
-    type_ids = _distribution_type_ids(monitor_object_type_ids)
-    object_ids = _selected_monitor_object_ids(monitor_object_id)
-    if object_ids and type_ids:
-        mismatched = MonitorObject.objects.filter(id__in=object_ids).exclude(type_id__in=type_ids).exists()
-        if mismatched:
-            raise GenericQueryError("对象不属于所选分类")
-    if object_ids:
-        queryset = _authorized_instances(user_info, object_ids)
-    else:
-        queryset, _is_superuser, _scope_ids = _open_distribution_instances(user_info, type_ids)
+    queryset = _scoped_monitor_instances(user_info, monitor_object_id, monitor_object_type_ids)
     return _ok(query_instance_counts(queryset, status=status))
 
 
@@ -263,11 +251,11 @@ def _named_instances(queryset, instance_ids):
     return queryset.filter(id__in=requested)
 
 
-def _reject_count_controls(kwargs):
+def _reject_aggregate_controls(kwargs, operation):
     if kwargs.get("page") not in (None, "") or kwargs.get("page_size") not in (None, ""):
-        raise GenericQueryError("计数不支持分页")
+        raise GenericQueryError(f"{operation}不支持分页")
     if kwargs.get("order_by") not in (None, "") or kwargs.get("order_dir") not in (None, ""):
-        raise GenericQueryError("计数不支持排序")
+        raise GenericQueryError(f"{operation}不支持排序")
 
 
 @nats_client.register
@@ -323,7 +311,7 @@ def query_monitor_collection_counts(
     user_info=None,
     **kwargs,
 ):
-    _reject_count_controls(kwargs)
+    _reject_aggregate_controls(kwargs, "计数")
     del kwargs
     queryset = _apply_instance_status(
         _scoped_monitor_instances(user_info, monitor_object_id, monitor_object_type_ids),
@@ -393,7 +381,7 @@ def query_interface_current_counts(
     user_info=None,
     **kwargs,
 ):
-    _reject_count_controls(kwargs)
+    _reject_aggregate_controls(kwargs, "计数")
     del kwargs
     queryset = _named_instances(
         _scoped_monitor_instances(user_info, monitor_object_id, monitor_object_type_ids),
@@ -790,10 +778,7 @@ def query_monitor_alert_counts(
     **kwargs,
 ):
     _reject_retired_alert_args(kwargs)
-    if kwargs.get("page") not in (None, "") or kwargs.get("page_size") not in (None, ""):
-        raise GenericQueryError("计数不支持分页")
-    if kwargs.get("order_by") not in (None, "") or kwargs.get("order_dir") not in (None, ""):
-        raise GenericQueryError("计数不支持排序")
+    _reject_aggregate_controls(kwargs, "计数")
     del kwargs
     alerts, selected_ids = _scoped_monitor_alerts(
         user_info,
@@ -829,10 +814,7 @@ def query_monitor_alert_distribution(
     **kwargs,
 ):
     _reject_retired_alert_args(kwargs)
-    if kwargs.get("page") not in (None, "") or kwargs.get("page_size") not in (None, ""):
-        raise GenericQueryError("分布不支持分页")
-    if kwargs.get("order_by") not in (None, "") or kwargs.get("order_dir") not in (None, ""):
-        raise GenericQueryError("分布不支持排序")
+    _reject_aggregate_controls(kwargs, "分布")
     del kwargs
     selected_types = _distribution_type_ids(monitor_object_type_ids)
     selected_objects = _selected_monitor_object_ids(monitor_object_id)
@@ -875,10 +857,7 @@ def query_cmdb_alert_distribution(
     from apps.monitor.services.cmdb_alert_distribution import fetch_cmdb_monitor_mappings, normalize_cmdb_uuids, select_mapped_monitor_ids
 
     _reject_retired_alert_args(kwargs)
-    if kwargs.get("page") not in (None, "") or kwargs.get("page_size") not in (None, ""):
-        raise GenericQueryError("分布不支持分页")
-    if kwargs.get("order_by") not in (None, "") or kwargs.get("order_dir") not in (None, ""):
-        raise GenericQueryError("分布不支持排序")
+    _reject_aggregate_controls(kwargs, "分布")
     if kwargs.get("monitor_object_id") not in (None, "", []):
         raise GenericQueryError("当前查询不接收监控对象，请只传实例标识")
     if kwargs.get("instance_ids") not in (None, "", []):

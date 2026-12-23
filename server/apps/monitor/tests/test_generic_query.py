@@ -210,6 +210,26 @@ def test_instance_counts_is_one_row_and_ignores_the_list_cap(monkeypatch):
         query_instance_counts(base, status="paused")
 
 
+@pytest.mark.parametrize(
+    ("endpoint", "operation"),
+    [
+        ("query_monitor_instance_counts", "计数"),
+        ("query_monitor_collection_counts", "计数"),
+        ("query_interface_current_counts", "计数"),
+        ("query_monitor_alert_counts", "计数"),
+        ("query_monitor_alert_distribution", "分布"),
+        ("query_cmdb_alert_distribution", "分布"),
+    ],
+)
+def test_aggregate_handlers_reject_pagination_before_sorting(endpoint, operation):
+    from apps.monitor.nats import generic_query
+
+    query = getattr(generic_query, endpoint)
+    assert query(page=0, order_by="time")["message"] == f"{operation}不支持分页"
+    assert query(page="", page_size=10)["message"] == f"{operation}不支持分页"
+    assert query(page="", order_dir="asc")["message"] == f"{operation}不支持排序"
+
+
 def test_instance_count_handler_counts_one_object_inside_the_org(monkeypatch):
     from apps.monitor.models.monitor_object import MonitorInstanceOrganization
     from apps.monitor.nats.generic_query import query_monitor_instance_counts
