@@ -9,11 +9,11 @@ import pytest
 from mysql.connector import Error
 
 from apps.opspilot.metis.llm.chain.entity import BasicLLMRequest
-from apps.opspilot.metis.llm.chain.node import ToolsNodes
-from apps.opspilot.metis.llm.common.tool_failure import classify_tool_failure_kind, planned_step_abort
+from apps.opspilot.metis.llm.common.tool_failure import chat_vault_stop_in, classify_tool_failure_kind, is_terminal_tool_failure
 from apps.opspilot.models import LLMSkill, SkillTools
 from apps.opspilot.services.caller_identity import CALLER_IDENTITY_CONFIG_KEY
 from apps.opspilot.services.chat_service import ChatService
+from apps.opspilot.services.pi_tools import BusinessTools
 from apps.system_mgmt.models import Group
 from apps.system_mgmt.models.user import User as DirectoryUser
 from apps.system_mgmt.services.credential_service import create_credential, seed_builtin_types
@@ -166,9 +166,9 @@ def _chat(mocker, skill, tool_id, submitted_vault, submitted_manual, elsewhere):
 def _invoke(chat_kwargs):
     servers = [{**item, "name": item.get("name") or item["url"]} for item in chat_kwargs["tools_servers"]]
     request = BasicLLMRequest.model_validate({**chat_kwargs, "tools_servers": servers})
-    node = ToolsNodes()
+    node = BusinessTools()
     asyncio.run(node.setup(request))
-    pool = node.all_tools or node.tools
+    pool = node.tools
     tool = next(item for item in pool if item.name == "get_current_database_info")
     config = {
         "configurable": {
@@ -260,9 +260,8 @@ def test_chat_mysql_tool_stops_when_the_configurer_lost_access(mocker):
     failure = f"工具 get_current_database_info 执行失败: {result}"
     assert classify_tool_failure_kind(result) == "config"
     assert classify_tool_failure_kind(failure) == "config"
-    status, error = planned_step_abort(failure)
-    assert status == "failed_config"
-    assert error == SENTENCE
+    assert is_terminal_tool_failure(failure)
+    assert chat_vault_stop_in(failure) == SENTENCE
     skill.refresh_from_db()
     assert skill.tools == original
     assert skill.skill_prompt == "保持不变"

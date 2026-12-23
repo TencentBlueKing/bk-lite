@@ -39,6 +39,7 @@ def test_trigger_scheduler_once_runs_all_runtime_reconciliation_steps(mocker):
 
 
 def test_artifact_cleanup_scheduler_once_honors_batch_size_and_reports_result(mocker):
+    mocker.patch("apps.workflow.management.commands.run_workflow_artifact_cleanup_scheduler.close_old_connections")
     cleanup = mocker.patch(
         "apps.workflow.management.commands.run_workflow_artifact_cleanup_scheduler.cleanup_expired_artifacts",
         return_value={"selected": 2, "deleted": 1, "failed": 1},

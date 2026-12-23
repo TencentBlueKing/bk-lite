@@ -2,8 +2,8 @@
 
 import { pendingUserChoice } from '@bk-lite/chat-content/userChoiceOptions';
 
-import { ChatContentProvider, ChatTurnStatus } from '@bk-lite/chat-content/ui';
-import { applyChatContentEvent, deriveChatTurnStatus, isChatContentEvent, type ChatContentState } from '@bk-lite/chat-content/core';
+import { ChatContentProvider, ChatTurnStatus, ConversationComposer, ConversationReceipt, ConversationFollow, ConversationEmpty, useConversationRun } from '@bk-lite/chat-content/ui';
+import { applyChatContentEvent, deriveChatTurnStatus, isInlineTurnStatus, isChatContentEvent, type ChatContentState } from '@bk-lite/chat-content/core';
 import { setContentLocale } from '@bk-lite/chat-content/translation';
 import { loadWikiCitation } from '@bk-lite/chat-content/wikiCitation';
 import React, {
@@ -31,8 +31,9 @@ import {
 import { AGUIHandler, AGUIEvent, type CustomProtocolEvent } from './agui';
 import type { ChatProps } from './chatProps';
 import { createAGUIEventHandler, shouldShowAnalyzingIndicator } from './aguiEventHandler';
-import { getContentChunks } from './contentChunks';
+import { getContentChunks, splitMessageContent } from './contentChunks';
 import { parseLegacyMessage } from './legacyMessage';
+import { getMessageCopyText } from './messageContentActions';
 import { useMessageHandlers } from './hooks/useMessageHandlers';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { DistributeAskDialog } from './components/DistributeAskDialog';
@@ -65,6 +66,8 @@ import { WC } from './chrome';
 import { useTranslator, WebChatLocaleProvider } from './useTranslator';
 
 export type { ChatProps };
+
+const PLATFORM_MESSAGE_LIMIT = 4000;
 
 const MessageBubble = React.lazy(async () => {
   const mod = await import('./components/MessageBubble');
@@ -125,6 +128,7 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
     showFullscreenButton = true,
     showClearButton = false,
     conversationHistoryEnabled = true,
+    guide,
     jobMgmtEnabled = false,
     initialContextUsage = null,
     showHeader = true,
@@ -137,6 +141,9 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
     fullscreen,
     onFullscreenChange,
     onStreamingStop,
+    runChannelId,
+    initialDraft,
+    onForkSession,
     onCustomEvent,
     onToolResult,
     onSessionFilesChange,
@@ -180,7 +187,8 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
     setMessages(prev => prev.map(msg => msg.persistedMessageId === messageId
       ? { ...msg, feedback, feedbackDetail: detail ?? (msg.feedback === feedback ? msg.feedbackDetail : undefined) } : msg));
   }, [onAnswerFeedback]);
-  const [inputValue, setInputValue] = useState('');
+  const [editingId, setEditingId] = useState<string>();
+  const [inputValue, setInputValue] = useState(initialDraft?.text ?? '');
   const [isLoading, setIsLoading] = useState(false);
   const [turn, setTurn] = useState<{ startedAt: number; previousMessageId?: string; submittedConfirmation: boolean }>();
   const [revealedPlan, setRevealedPlan] = useState<{ messageId: string; request: number }>();
@@ -195,7 +203,9 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
   const distributeSessionId = typeof customData?.session_id === 'string' ? customData.session_id.trim() : '';
   const [imageSelectionError, setImageSelectionError] = useState<string | null>(null);
   const [uploadedImages, setUploadedImages] = useState<PendingImage[]>([]);
-  const [documentChips, setDocumentChips] = useState<Array<StoredChatAttachment & { localKey: string }>>([]);
+  const [documentChips, setDocumentChips] = useState<Array<StoredChatAttachment & { localKey: string }>>(
+    () => initialDraft?.attachments?.map(item => ({ ...item, localKey: generateId() })) ?? [],
+  );
   const pendingAttachmentIdsRef = useRef<Set<number>>(new Set());
   const attachmentPollMetaRef = useRef<Map<number, { failures: number }>>(new Map());
   const selectedFilesRef = useRef<File[]>([]);
@@ -208,6 +218,7 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
   const aguiHandlerRef = useRef<AGUIHandler | null>(null);
   const messagesScrollerRef = useRef<HTMLDivElement>(null);
   const streamingContentRef = useRef<string>('');
+  const currentRunRef = useRef<string>();
   const currentMessageIdRef = useRef<string | null>(null);
   const plannedStateRef = useRef(createPlannedExecutionState());
   const streamingTextBatchingRef = useRef(streamingTextBatching);
@@ -318,6 +329,7 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
 
   // Add message to state and session
   const addMessage = useCallback((message: Message) => {
+    if (currentRunRef.current && message.sender === 'bot') currentMessageIdRef.current = message.id;
     setMessages((prev) => {
       if (prev.some((msg) => msg.id === message.id)) {
         console.warn('Duplicate message detected, skipping:', message.id);
@@ -337,8 +349,11 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
     }
   }, [messages]);
 
+  const restoring = useRef(false);
   const onToolResultRef = useRef(onToolResult);
-  onToolResultRef.current = onToolResult;
+  onToolResultRef.current = result => {
+    if (!restoring.current) onToolResult?.(result);
+  };
   const handleAGUIEvent = useMemo(
     () =>
       createAGUIEventHandler({
@@ -441,7 +456,8 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
   };
 
   const applyCustomEvent = (event: CustomProtocolEvent) => {
-    onCustomEvent?.(event);
+    if (!restoring.current) onCustomEvent?.(event);
+    if (event.name === 'user_message_saved') return;
     if (event.name === 'assistant_message_saved') {
       const value = event.value;
       const id = value && typeof value === 'object' && 'message_id' in value ? value.message_id : null;
@@ -473,6 +489,10 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
       )));
       return;
     }
+    if (event.name === 'conversation_steer') {
+      handleAGUIEvent.appendSteer(event.value);
+      return;
+    }
     if (event.name === 'assistant_text_retract') {
       handleAGUIEvent.retractLiveText();
       return;
@@ -486,6 +506,7 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
     }
     if (isChatContentEvent(event.name)) {
       if (isBlockingHitlEvent(event)) setHitlEvent(event);
+      if (event.name === 'approval_result') setHitlEvent(null);
       let messageId = currentMessageIdRef.current;
       if (!messageId) {
         messageId = generateId();
@@ -775,8 +796,70 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
     }
   }, [queueImageFiles, reportImageError, t]);
 
+  const endpoint = platform?.conversationRunsUrl && runChannelId && sessionId ? {
+    entry: 'platform' as const,
+    url: platform.conversationRunsUrl,
+    targetId: Number(runChannelId),
+    sessionId,
+    headers: chatAuthHeaders(requestHeaders, apiKey),
+    credentials,
+  } : undefined;
+  const runEnabled = Boolean(endpoint);
+  const run = useConversationRun({
+    endpoint,
+    unavailable: t('chat.connectionError', '连接中断，正在重新连接'),
+    hasAnswer: item => Boolean(item.assistant_message_id && initialMessages?.some(message =>
+      message.sender === 'bot' && message.id === String(item.assistant_message_id))),
+    onStart(item) {
+      handleAGUIEvent.flushPendingText();
+      currentRunRef.current = item.id;
+      streamingContentRef.current = '';
+      currentMessageIdRef.current = null;
+      plannedStateRef.current = createPlannedExecutionState();
+      setLiveActivity(undefined);
+      setHitlEvent(null);
+      setTurn({ startedAt: item.created_at, submittedConfirmation: false });
+      setIsLoading(true);
+      if (!item.user_message_id || !initialMessages?.some(message => message.id === String(item.user_message_id))) {
+        addMessage({
+          id: item.client_id, type: 'text', sender: 'user', timestamp: item.created_at, content: item.message,
+          metadata: { attachments: item.attachments },
+        });
+      }
+    },
+    onEvent(data, isReplay) {
+      restoring.current = isReplay;
+      try {
+        const result = aguiHandlerRef.current?.processSSEData(data);
+        if (result?.type === 'legacy-message') handleLegacyMessage(result.message);
+        if (result?.type === 'custom-event') applyCustomEvent(result.event);
+      } finally {
+        restoring.current = false;
+      }
+    },
+    onEnd(item) {
+      handleAGUIEvent.flushPendingText();
+      currentRunRef.current = undefined;
+      const id = currentMessageIdRef.current;
+      if (id) {
+        setMessages(current => current.map(message => message.id === id ? {
+          ...message,
+          persistedMessageId: item.assistant_message_id ?? message.persistedMessageId,
+          metadata: { ...message.metadata, runId: item.id },
+        } : message));
+      }
+      setIsLoading(false);
+      setIsThinking(false);
+      if (item.status !== 'waiting') setHitlEvent(null);
+      if (stateMachineRef.current?.isState('chatting')) stateMachineRef.current.transition('connected');
+    },
+  });
+  const { submit: submitRun, ready: runReady, fork } = run;
+  const sending = useRef(false);
+  const [preparing, setPreparing] = useState(false);
+
   const lastMessage = messages[messages.length - 1];
-  const pendingChoice = lastMessage?.sender === 'bot'
+  const pendingChoice = lastMessage?.sender === 'bot' && (!runEnabled || run.waiting)
     ? pendingUserChoice((lastMessage.metadata as ChatContentState | undefined)?.userChoiceRequests)
     : undefined;
   const canAnswerChoice = Boolean(sseUrl && !historyLoading && !isLoading &&
@@ -797,6 +880,8 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
   const awaitingChoice = statusMessage ? pendingChoice : undefined;
   const awaitingApproval = hitlEvent?.name === 'approval_request'
     && statusContent?.approvalRequests?.some(request => request.status === 'pending');
+  const awaitingToolResponse = runEnabled && statusMessage && statusTools.length > 0 &&
+    !runningTool && !splitMessageContent(statusMessage, true).answerChunks.length;
   const turnStatus = historyLoading ? null : deriveChatTurnStatus({
     active: isLoading,
     waitingForTarget: awaitingChoice?.purpose === 'job_target',
@@ -807,11 +892,13 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
     plannedExecutionActivity: visibleActivity,
     currentTool: runningTool?.name,
     isThinking,
-    isAnalyzingResult: Boolean(statusMessage && isAnalyzingToolResult),
+    isAnalyzingResult: Boolean(awaitingToolResponse || (statusMessage && isAnalyzingToolResult)),
     jobSubmitted: turnContent?.jobSubmitted,
     jobOutputs: turnContent?.jobOutputs,
     jobOutcome: turnContent?.jobTaskOutcome,
   });
+  const showInlineStatus = runEnabled && isInlineTurnStatus(turnStatus);
+  const footerStatus = showInlineStatus ? null : turnStatus;
   const hasProcess = statusMessage && Boolean(
     statusTools.some(tool => tool.name !== 'generate_attachment_file') || (Array.isArray(plannedSteps) && plannedSteps.length)
     || statusMessage.metadata?.thinking || statusContent?.agentStepProgress?.length || statusContent?.browserStepsHistory
@@ -836,21 +923,27 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
   // Send message. 第二个参数要么是待分发文件 id，要么是选择卡点击。
   const handleSendMessage = useCallback(async (
     value: string,
-    extra?: number[] | { choiceId?: string; optionKey?: string; selectedKeys?: string[]; replayMessage?: Message },
+    extra?: number[] | { choiceId?: string; optionKey?: string; selectedKeys?: string[]; replayMessage?: Message; editMessageId?: string },
+    instructionId?: string,
   ) => {
     const distributeFileIds = Array.isArray(extra) ? extra : [];
     const choice = !extra || Array.isArray(extra) ? undefined : extra;
     const replay = choice?.replayMessage;
+    const editMessageId = choice?.editMessageId;
+    if (editMessageId && (!runEnabled || !onForkSession)) return false;
     const replayAttachments = (replay?.metadata?.attachments || []) as StoredChatAttachment[];
     const replayImages = replay && Array.isArray(replay.content) ? replay.content.filter(part => part.type === 'image_url').map(part => part.image_url).filter((url): url is string => typeof url === 'string' && url.startsWith('data:image/')) : [];
-    const activeDocuments = replay ? replayAttachments : documentChips;
-    const activeImages = replay ? [] : uploadedImages;
+    const preserveDraft = Boolean(editMessageId || replay || instructionId || (runEnabled && (choice?.choiceId || distributeFileIds.length)));
+    const activeDocuments = preserveDraft ? replayAttachments : documentChips;
+    const activeImages = preserveDraft ? [] : uploadedImages;
     const hasDraft = Boolean(replayImages.length || value.trim() || activeImages.length || activeDocuments.length || distributeFileIds.length);
-    if (!hasDraft || isLoading || historyLoading) return false;
+    if (!hasDraft || historyLoading || (runEnabled ? !runReady || sending.current : isLoading)) return false;
     if (choice?.choiceId && choice.choiceId !== pendingChoice?.choice_id) return false;
     if (!distributeFileIds.length && activeDocuments.some((item) => item.status && item.status !== 'ready')) return false;
-    plannedStateRef.current = createPlannedExecutionState();
-    setLiveActivity(undefined);
+    if (!runEnabled) {
+      plannedStateRef.current = createPlannedExecutionState();
+      setLiveActivity(undefined);
+    }
 
     // Build message content
     let messageContent: string | MessageContent[];
@@ -886,36 +979,34 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
         : {}),
     };
 
-    const answeringChoice = sseUrl && !replay ? pendingChoice : undefined;
-    setTurn({
-      startedAt: userMsg.timestamp,
-      previousMessageId: lastMessage?.id,
-      submittedConfirmation: answeringChoice?.purpose === 'job_confirmation' && answeringChoice.options.some(option => (
-        !option.disabled && option.label.startsWith('确认')
-        && (choice?.optionKey ? option.key === choice.optionKey : option.label === value.trim())
-      )),
-    });
-    if (!answeringChoice) addMessage(userMsg);
-    if (!replay) setInputValue('');
-    setHitlEvent(null);
-    if (!replay) cancelPendingImageBatches();
-    const draftFiles = replay ? [] : selectedFilesRef.current.slice();
-    if (!replay) selectedFilesRef.current = [];
-    setImageSelectionError(null);
-    if (!replay) updateUploadedImages({ type: 'clear' });
-    setIsLoading(true);
+    const answeringChoice = sseUrl && !editMessageId && !replay && !instructionId ? pendingChoice : undefined;
+    const draftFiles = preserveDraft ? [] : selectedFilesRef.current.slice();
+    if (runEnabled) {
+      sending.current = true;
+      setPreparing(true);
+    } else {
+      setTurn({
+        startedAt: userMsg.timestamp,
+        previousMessageId: lastMessage?.id,
+        submittedConfirmation: answeringChoice?.purpose === 'job_confirmation' && answeringChoice.options.some(option => (
+          !option.disabled && option.label.startsWith('确认')
+          && (choice?.optionKey ? option.key === choice.optionKey : option.label === value.trim())
+        )),
+      });
+      if (!answeringChoice) addMessage(userMsg);
+      if (!replay) setInputValue('');
+      setHitlEvent(null);
+      if (!replay) cancelPendingImageBatches();
+      if (!replay) selectedFilesRef.current = [];
+      setImageSelectionError(null);
+      if (!replay) updateUploadedImages({ type: 'clear' });
+      setIsLoading(true);
+    }
 
     try {
-      stateMachineRef.current?.transitionToChatting();
+      if (!runEnabled) stateMachineRef.current?.transitionToChatting();
 
       if (sseUrl) {
-        const streamLifecycle = streamLifecycleRef.current;
-        const stream = streamLifecycle?.begin();
-        if (!streamLifecycle || !stream) {
-          setIsLoading(false);
-          return false;
-        }
-
         // Get current session data
         const currentSession = sessionManagerRef.current?.getSession();
         let pageContext: unknown = null;
@@ -923,6 +1014,7 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
           try {
             pageContext = await collectContext({ message: value.trim() });
           } catch (error) {
+            if (runEnabled) throw new Error(t('chat.pageContextFailed', '未能获取页面信息，请重新发送'));
             console.warn('page context collect failed', error);
           }
         }
@@ -938,7 +1030,7 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
         }
         if (uploadedAttachments.some((item) => item.status !== 'ready') || activeDocuments.some((item) => item.status && item.status !== 'ready')) {
           reportImageError(new Error(t('file.notReady', '文件解析中，请稍后再发送')));
-          setIsLoading(false);
+          if (!runEnabled) setIsLoading(false);
           return false;
         }
         const readyAttachments = [...activeDocuments, ...uploadedAttachments].filter((item) => !item.status || item.status === 'ready');
@@ -961,6 +1053,48 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
           delete requestBody.choice_option;
           requestBody.reply_to_choice_id = answeringChoice?.choice_id || '';
         }
+        if (runEnabled) {
+          if (editMessageId && onForkSession) {
+            // The server carries over the source attachments into the new session.
+            delete requestBody.attachment_ids;
+            delete requestBody.session_id;
+            delete requestBody.sessionId;
+            delete requestBody.reply_to_choice_id;
+            const branch = await fork(editMessageId, 'user', requestBody);
+            if (!branch) return false;
+            setEditingId(undefined);
+            onForkSession(branch.session_id);
+            return true;
+          }
+          const accepted = await submitRun(requestBody, instructionId);
+          if (!accepted) return false;
+          if (!preserveDraft) {
+            setInputValue(current => current.trim() === value.trim() ? '' : current);
+            setDocumentChips(current => current.filter(item => !activeDocuments.includes(item)));
+            for (let index = selectedFilesRef.current.length - 1; index >= 0; index--) {
+              if (draftFiles.includes(selectedFilesRef.current[index])) handleRemoveImage(index);
+            }
+          }
+          if (answeringChoice) {
+            const selected = choice?.selectedKeys || (choice?.optionKey ? [choice.optionKey] : []);
+            setMessages(prev => prev.map(item => {
+              if (item.id !== lastMessage.id) return item;
+              const cards = (item.metadata as ChatContentState | undefined)?.userChoiceRequests;
+              const updated = cards?.map(card => card.choice_id === answeringChoice.choice_id
+                ? { ...card, status: 'submitted', selected } : card);
+              return { ...item, metadata: { ...item.metadata, userChoiceRequests: updated } };
+            }));
+            setHitlEvent(null);
+          }
+          return true;
+        }
+        const streamLifecycle = streamLifecycleRef.current;
+        const stream = streamLifecycle?.begin();
+        if (!streamLifecycle || !stream) {
+          setIsLoading(false);
+          return false;
+        }
+
         if (!replay) setDocumentChips([]);
         setMessages(prev => prev.map(item => item.id === userMsg.id ? { ...item, content: value.trim(), metadata: { ...item.metadata, attachments: attachmentMetadata(readyAttachments) } } : item));
         const stored = sessionManagerRef.current?.getSession()?.messages.find((item) => item.id === userMsg.id);
@@ -1072,12 +1206,27 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
       if (isAbortError(error)) {
         return false;
       }
+      if (runEnabled) {
+        reportImageError(toError(error));
+        return false;
+      }
       console.error('Error sending message:', error);
       onError?.(toError(error));
       setIsLoading(false);
       return false;
+    } finally {
+      if (runEnabled) {
+        sending.current = false;
+        setPreparing(false);
+      }
     }
   }, [
+    runEnabled,
+    runReady,
+    submitRun,
+    fork,
+    onForkSession,
+    handleRemoveImage,
     isLoading,
     sseUrl,
     customData,
@@ -1099,6 +1248,16 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
     historyLoading,
     t,
   ]);
+
+  const forkMessage = async (id: string, message: Message) => {
+    if (!onForkSession || sending.current) return;
+    const user = message.sender === 'user';
+    const branch = await fork(id, user ? 'user' : 'assistant');
+    if (branch) onForkSession(branch.session_id, user ? {
+      text: getMessageCopyText(message.content),
+      attachments: branch.fork_attachments,
+    } : undefined);
+  };
 
   const stageDistributeFile = useCallback(async (file: File, distributeNow: boolean) => {
     if (!sseUrl) {
@@ -1173,13 +1332,13 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
 
   const consumedKickoffRef = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (!kickoffMessage?.trim() || consumedKickoffRef.current === kickoffMessage) {
+    if ((runEnabled && !runReady) || !kickoffMessage?.trim() || consumedKickoffRef.current === kickoffMessage) {
       return;
     }
     consumedKickoffRef.current = kickoffMessage;
     void handleSendMessage(kickoffMessage);
     onKickoffConsumed?.();
-  }, [handleSendMessage, kickoffMessage, onKickoffConsumed]);
+  }, [handleSendMessage, kickoffMessage, onKickoffConsumed, runEnabled, runReady]);
 
   // Toggle fullscreen
   const panelFullscreen = fullscreen ?? isFullscreen;
@@ -1214,6 +1373,95 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
     if (!response.ok || result.result === false) throw new Error(result.message || `HTTP ${response.status}`);
     return (result.data ?? result) as T;
   }, [sseUrl, credentials, requestHeaders, apiKey, t]);
+  const composerActions = (
+    jobMgmtEnabled || showClearButton ? (
+      <>
+        {jobMgmtEnabled ? (
+          <>
+            <button
+              type="button"
+              aria-label={t('file.distribute', '分发文件')}
+              title={t('file.distribute', '分发文件')}
+              disabled={runEnabled ? preparing || run.busy || !run.ready : isLoading}
+              onClick={() => distributeInputRef.current?.click()}
+              className="flex h-7 w-7 items-center justify-center rounded disabled:opacity-40"
+              style={{ color: WC.muted }}
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M22 2L11 13" />
+                <path d="M22 2L15 22l-4-9-9-4 20-7z" />
+              </svg>
+            </button>
+            <input
+              ref={distributeInputRef}
+              type="file"
+              style={{ display: 'none' }}
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = '';
+                if (file) {
+                  setPendingDistributeFile(file);
+                }
+              }}
+            />
+          </>
+        ) : null}
+        {showClearButton ? (
+          <button
+            type="button"
+            onClick={() => setShowClearConfirm(true)}
+            className="flex h-7 w-7 items-center justify-center rounded"
+            style={{ color: WC.muted }}
+            title={t('chat.clearConversation', '清除对话')}
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2M10 11v6M14 11v6"/>
+            </svg>
+          </button>
+        ) : null}
+      </>
+    ) : undefined
+  );
+  const uploadAction = (
+    <label
+      title={t('file.upload', '上传文件')}
+      aria-label={t('file.upload', '上传文件')}
+      style={{
+        display: 'flex',
+        width: 28,
+        height: 28,
+        alignItems: 'center',
+        justifyContent: 'center',
+        margin: 0,
+        cursor: 'pointer',
+        color: WC.muted,
+        lineHeight: 0,
+      }}
+    >
+      <input
+        type="file"
+        accept=".pdf,.docx,.pptx,.xlsx,.csv,.txt,.md,.jpg,.jpeg,.png,.gif,.webp"
+        multiple
+        onChange={handleImageUpload}
+        style={{ display: 'none' }}
+      />
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        width="16"
+        height="16"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        style={{ display: 'block' }}
+        aria-hidden="true"
+      >
+        <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+      </svg>
+    </label>
+  );
   return (
     <ChatContentProvider value={{ locale, post: contentRequest,
       submitApproval: async body => {
@@ -1227,14 +1475,14 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
       loadCitation: citation => loadWikiCitation(citation, contentRequest),
     }}>
     <div 
-      className={`flex min-h-0 flex-1 flex-col overflow-hidden ${
+      className={`${runEnabled ? 'bk-conversation' : ''} flex min-h-0 flex-1 flex-col overflow-hidden ${
         showHeader ? 'rounded-lg' : ''
       } ${
         panelFullscreen && !onFullscreenChange
           ? 'fixed inset-0 z-50 h-full'
           : 'h-full'
       }`}
-      style={{ background: WC.stage }}
+      style={runEnabled ? undefined : { background: WC.stage }}
       ref={ref}
     >
       {showHeader && (
@@ -1289,11 +1537,13 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
       <div
         ref={messagesScrollerRef}
         className={`flex min-h-0 flex-1 basis-0 flex-col overflow-y-auto ${wideLayout || panelFullscreen ? 'px-6 pb-2 pt-5' : 'px-4 pb-1.5 pt-4'}`}
-        style={{ background: WC.stage }}
+        style={runEnabled ? undefined : { background: WC.stage }}
       >
-        <div className="flex min-h-0 w-full flex-1 flex-col gap-3">
-        {historyLoading ? (
+        <div className={runEnabled ? 'bk-conversation-thread flex flex-1 flex-col' : 'flex min-h-0 w-full flex-1 flex-col gap-3'}>
+        {historyLoading || (runEnabled && !run.ready && !run.error) ? (
           <ConversationSkeleton />
+        ) : runEnabled && !messages.length ? (
+          <ConversationEmpty guide={guide} onSelect={text => void handleSendMessage(text)} />
         ) : messages.length === 0 ? (
           <div className="flex h-full items-center justify-center">
             <p className="text-sm" style={{ color: WC.muted }}>
@@ -1301,63 +1551,88 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
             </p>
           </div>
         ) : (() => {
+          const canEdit = !isLoading && !run.active && !run.waiting && !run.queue.pending.some(item => item.state === 'queued');
+          const actionsBusy = preparing || run.busy || !run.ready || !!editingId || documentChips.some(item => item.status === 'pending');
           let lastBotMessageIndex = -1;
-          for (let index = messages.length - 1; index >= 0; index -= 1) {
-            if (messages[index].sender === 'bot') {
-              lastBotMessageIndex = index;
-              break;
-            }
-          }
+          let lastUserMessageIndex = -1;
+          messages.forEach((message, index) => {
+            if (message.sender === 'bot') lastBotMessageIndex = index;
+            else lastUserMessageIndex = index;
+          });
           return (
             <React.Suspense fallback={null}>
               {messages.map((msg, index) => {
-            // Check if this message is part of the last Q&A pair
-            // A message is part of last Q&A if:
-            // - It's the last bot message, OR
-            // - It's a user message that comes right before the last bot message
-            const isLastBotMessage = msg.sender === 'bot' && index === lastBotMessageIndex;
-            const isLastUserMessage = msg.sender === 'user' && 
-              lastBotMessageIndex !== -1 && 
-              index === lastBotMessageIndex - 1;
-            const isPartOfLastQA = isLastBotMessage || isLastUserMessage;
-            
-            return (
-              <MessageBubble
-                key={msg.id}
-                message={msg}
-                isStreaming={isLoading && !historyLoading && !hitlEvent && msg.id === currentMessageIdRef.current}
-                isAnalyzingToolResult={isAnalyzingToolResult && msg.id === currentMessageIdRef.current}
-                executionActivity={msg.id === currentMessageIdRef.current ? visibleActivity : undefined}
-                planRevealRequest={revealedPlan?.messageId === msg.id ? revealedPlan.request : undefined}
-                onFeedback={onAnswerFeedback && handleAnswerFeedback}
-                isLastBotMessage={isPartOfLastQA}
-                fillWidth={wideLayout || panelFullscreen}
-                contentReadOnly={!hitlEvent || msg.id !== currentMessageIdRef.current}
-                onApproval={handleApprovalDecision}
-                awaitingChoice={msg === lastMessage && Boolean(pendingChoice)}
-                activeChoiceId={msg === lastMessage ? activeChoiceId : null}
-                onSendMessage={handleSendMessage}
-                onRegenerate={handleRegenerate}
-                onCopy={handleCopy}
-                onDelete={handleDelete}
-                showWikiMaterialWrites={Boolean(platform)}
-                loadAttachment={sseUrl ? async (id) => {
-                  const endpoints = chatAttachmentEndpoints(sseUrl);
-                  if (!endpoints) throw new Error('缺少附件下载地址');
-                  const headers = chatAuthHeaders(requestHeaders, apiKey);
-                  const response = await fetch(endpoints.download(id), { headers, credentials: 'include' });
-                  if (!response.ok) throw new Error('下载失败');
-                  return response.blob();
-                } : undefined}
-              />
-            );
+                const isBot = msg.sender === 'bot';
+                const isLastBotMessage = isBot && index === lastBotMessageIndex;
+                const isPartOfLastQA = isLastBotMessage || (!isBot && index === lastBotMessageIndex - 1);
+                const actionId = typeof msg.metadata?.runId === 'string' ? msg.metadata.runId
+                  : msg.persistedMessageId ? String(msg.persistedMessageId) : msg.id;
+                const source = runEnabled ? run.turnFor(actionId) : undefined;
+                const current = msg.id === currentMessageIdRef.current && currentRunRef.current;
+                const complete = !source || source.status === 'completed';
+                const pending = current || (source && ['queued', 'running', 'stopping', 'waiting'].includes(source.status));
+                const canFork = onForkSession && (source || /^\d+$/.test(actionId)) && !pending;
+                const lastQuestion = messages[lastUserMessageIndex];
+                const canReplay = canFork && !isBot && source?.can_replay !== false && msg.metadata?.canReplay !== false;
+                const canRetry = canFork && canEdit && isLastBotMessage && source?.status === 'failed' && source.can_replay
+                  && lastQuestion && lastQuestion.metadata?.canReplay !== false && run.turnFor(lastQuestion.id)?.id === source.id;
+                const inlineActions = runEnabled && !(isBot && pending) ? {
+                  latest: msg === lastMessage,
+                  disabled: actionsBusy,
+                  onEdit: canReplay && canEdit && index === lastUserMessageIndex ? () => setEditingId(msg.id) : undefined,
+                  editor: editingId === msg.id ? {
+                    text: getMessageCopyText(msg.content),
+                    userTextLimit: PLATFORM_MESSAGE_LIMIT,
+                    onSubmit: (text: string) => handleSendMessage(text, { editMessageId: actionId }),
+                    onCancel: () => setEditingId(undefined),
+                  } : undefined,
+                  onFork: (isBot ? canFork && complete : canReplay && index !== lastUserMessageIndex)
+                    ? () => void forkMessage(actionId, msg) : undefined,
+                  onRetry: canRetry ? () => void handleSendMessage(getMessageCopyText(lastQuestion.content), {
+                    editMessageId: lastQuestion.id,
+                  }) : undefined,
+                } : undefined;
+                return (
+                  <MessageBubble
+                    inline={runEnabled}
+                    inlineActions={inlineActions}
+                    receipt={runEnabled && msg.sender === 'user' ? <ConversationReceipt receipt={run.receipts.get(msg.id)} /> : null}
+                    key={msg.id}
+                    message={msg}
+                    isStreaming={isLoading && !historyLoading && !hitlEvent && msg.id === currentMessageIdRef.current}
+                    isAnalyzingToolResult={!runEnabled && isAnalyzingToolResult && msg.id === currentMessageIdRef.current}
+                    executionActivity={msg.id === currentMessageIdRef.current ? visibleActivity : undefined}
+                    planRevealRequest={revealedPlan?.messageId === msg.id ? revealedPlan.request : undefined}
+                    onFeedback={onAnswerFeedback && complete ? handleAnswerFeedback : undefined}
+                    isLastBotMessage={isPartOfLastQA}
+                    fillWidth={wideLayout || panelFullscreen}
+                    contentReadOnly={!hitlEvent || msg.id !== currentMessageIdRef.current || (runEnabled && !run.active && !run.waiting)}
+                    onApproval={handleApprovalDecision}
+                    awaitingChoice={msg === lastMessage && Boolean(pendingChoice)}
+                    activeChoiceId={msg === lastMessage ? activeChoiceId : null}
+                    onSendMessage={handleSendMessage}
+                    {...(!runEnabled && { onRegenerate: handleRegenerate, onCopy: handleCopy, onDelete: handleDelete })}
+                    showWikiMaterialWrites={Boolean(platform)}
+                    loadAttachment={sseUrl ? async (id) => {
+                      const endpoints = chatAttachmentEndpoints(sseUrl);
+                      if (!endpoints) throw new Error('缺少附件下载地址');
+                      const headers = chatAuthHeaders(requestHeaders, apiKey);
+                      const response = await fetch(endpoints.download(id), { headers, credentials: 'include' });
+                      if (!response.ok) throw new Error('下载失败');
+                      return response.blob();
+                    } : undefined}
+                  />
+                );
               })}
-              <ScrollToLatestMessage
+              {showInlineStatus && !runningTool && (!statusMessage?.content || awaitingToolResponse || isAnalyzingToolResult) && (
+                <ChatTurnStatus state={turnStatus} inline />
+              )}
+              {!runEnabled && <ScrollToLatestMessage
                 messagesScrollerRef={messagesScrollerRef}
                 messages={messages}
                 activeChoiceId={activeChoiceId}
                 activity={visibleActivity}
-              />
+              />}
             </React.Suspense>
           );
         })()}
@@ -1367,8 +1642,8 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
 
       {/* Input Area */}
       <div
-        className={`relative flex-shrink-0 ${wideLayout || panelFullscreen ? 'px-5 pb-3.5 pt-1.5' : 'px-3 pb-3 pt-1'}`}
-        style={{ background: WC.composerWash }}
+        className={`relative flex-shrink-0 ${runEnabled ? 'bk-conversation-footer' : ''} ${wideLayout || panelFullscreen ? 'px-5 pb-3.5 pt-1.5' : 'px-3 pb-3 pt-1'}`}
+        style={runEnabled ? undefined : { background: WC.composerWash }}
       >
         {/* Image preview area */}
         {jobMgmtEnabled && stagedDistributeFiles.length > 0 ? (
@@ -1440,119 +1715,62 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
           </div>
         )}
         
-              {turnStatus || conversationHistoryEnabled ? (
+              {footerStatus || conversationHistoryEnabled ? (
                 <div className="mb-1 flex min-h-8 items-center justify-end gap-1" data-chat-composer-status>
                   <ChatTurnStatus
                     className="flex-1"
-                    state={turnStatus}
+                    state={footerStatus}
                     onViewProcess={hasProcess ? () => viewMessageDetail(statusMessage.id, 'plan') : undefined}
                     onViewConfirmation={statusMessage && (awaitingChoice || awaitingApproval)
                       ? () => viewMessageDetail(statusMessage.id, 'confirmation') : undefined}
                   />
-                  {conversationHistoryEnabled ? <ContextUsageRing usage={contextUsage} compact={Boolean(turnStatus)} /> : null}
+                  {conversationHistoryEnabled ? <ContextUsageRing usage={contextUsage} compact={Boolean(footerStatus)} /> : null}
                 </div>
               ) : null}
-              <PillComposer
-                value={inputValue}
-                onChange={setInputValue}
-                userTextLimit={4000}
-                onSubmit={(text) => {
-                  void handleSendMessage(text);
-                }}
-                onCancel={handleStopStreaming}
-                placeholder={placeholder}
-                loading={isLoading}
-                onPaste={handlePaste}
-                leftExtra={
-                  jobMgmtEnabled || showClearButton ? (
-                    <>
-                      {jobMgmtEnabled ? (
-                        <>
-                          <button
-                            type="button"
-                            aria-label={t('file.distribute', '分发文件')}
-                            title={t('file.distribute', '分发文件')}
-                            disabled={isLoading}
-                            onClick={() => distributeInputRef.current?.click()}
-                            className="flex h-7 w-7 items-center justify-center rounded disabled:opacity-40"
-                            style={{ color: WC.muted }}
-                          >
-                            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                              <path d="M22 2L11 13" />
-                              <path d="M22 2L15 22l-4-9-9-4 20-7z" />
-                            </svg>
-                          </button>
-                          <input
-                            ref={distributeInputRef}
-                            type="file"
-                            style={{ display: 'none' }}
-                            onChange={(event) => {
-                              const file = event.target.files?.[0];
-                              event.target.value = '';
-                              if (file) {
-                                setPendingDistributeFile(file);
-                              }
-                            }}
-                          />
-                        </>
-                      ) : null}
-                      {showClearButton ? (
-                        <button
-                          type="button"
-                          onClick={() => setShowClearConfirm(true)}
-                          className="flex h-7 w-7 items-center justify-center rounded"
-                          style={{ color: WC.muted }}
-                          title={t('chat.clearConversation', '清除对话')}
-                        >
-                          <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                            <path d="M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2M10 11v6M14 11v6"/>
-                          </svg>
-                        </button>
-                      ) : null}
-                    </>
-                  ) : undefined
-                }
-                imageSlot={
-                  <label
-                    title={t('file.upload', '上传文件')}
-                    aria-label={t('file.upload', '上传文件')}
-                    style={{
-                      display: 'flex',
-                      width: 28,
-                      height: 28,
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      margin: 0,
-                      cursor: 'pointer',
-                      color: WC.muted,
-                      lineHeight: 0,
-                    }}
-                  >
-                    <input
-                      type="file"
-                      accept=".pdf,.docx,.pptx,.xlsx,.csv,.txt,.md,.jpg,.jpeg,.png,.gif,.webp"
-                      multiple
-                      onChange={handleImageUpload}
-                      style={{ display: 'none' }}
-                    />
-                    <svg
-                      xmlns="http://www.w3.org/2000/svg"
-                      width="16"
-                      height="16"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      style={{ display: 'block' }}
-                      aria-hidden="true"
-                    >
-                      <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
-                    </svg>
-                  </label>
-                }
-              />
+              {runEnabled ? (
+                <>
+                  <ConversationFollow scroller={messagesScrollerRef} revision={messages} />
+                  {run.error && <div role="alert" className="pb-2 text-xs text-[var(--color-fail)]">{run.error}</div>}
+                  <ConversationComposer
+                    {...run.queue}
+                    history={[
+                      ...(initialMessages ?? []).flatMap(message =>
+                        message.sender === 'user' && !run.turnFor(message.id) && message.metadata?.canReplay !== false
+                          && typeof message.content === 'string' && message.content.trim() ? [message.content] : []),
+                      ...run.queue.history,
+                    ]}
+                    value={inputValue}
+                    onChange={setInputValue}
+                    userTextLimit={PLATFORM_MESSAGE_LIMIT}
+                    onSubmit={text => void handleSendMessage(text)}
+                    onSteer={run.active && run.active.status !== 'stopping' ? async text => {
+                      if (await run.steer(text)) setInputValue(current => current === inputValue ? '' : current);
+                    } : undefined}
+                    onResend={(id, text) => handleSendMessage(text, undefined, id)}
+                    onStop={run.stop}
+                    loading={Boolean(run.active)}
+                    waiting={Boolean(run.waiting)}
+                    disabled={!run.ready || run.busy || preparing || !!editingId || documentChips.some(item => item.status && item.status !== 'ready')}
+                    placeholder={pendingChoice ? t('chat.replyToPendingChoice', '回复上面的问题...') : placeholder}
+                    onPaste={handlePaste}
+                    hasAttachments={Boolean(uploadedImages.length || documentChips.length)}
+                    actions={<>{composerActions}{uploadAction}</>}
+                  />
+                </>
+              ) : (
+                <PillComposer
+                  value={inputValue}
+                  onChange={setInputValue}
+                  userTextLimit={4000}
+                  onSubmit={text => void handleSendMessage(text)}
+                  onCancel={handleStopStreaming}
+                  placeholder={placeholder}
+                  loading={isLoading}
+                  onPaste={handlePaste}
+                  leftExtra={composerActions}
+                  imageSlot={uploadAction}
+                />
+              )}
       </div>
         </div>
       </div>

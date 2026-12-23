@@ -223,8 +223,8 @@ export const seriesMarkerColor = (
   fallback: unknown
 ) => {
   if (seriesName) {
-    const match = legends.find((item) => item.label === seriesName || item.title === seriesName);
-    if (match?.color) return match.color;
+    const matches = legends.filter((item) => item.label === seriesName || item.title === seriesName);
+    if (matches.length === 1 && matches[0]?.color) return matches[0].color;
   }
   if (typeof seriesIndex === 'number' && legends[seriesIndex]?.color) {
     return legends[seriesIndex].color;

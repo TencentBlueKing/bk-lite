@@ -71,9 +71,9 @@ def get_job_mgmt_module_list():
 
 
 @nats_client.register
-def get_job_mgmt_module_data(module, child_module, page, page_size, group_id, *, team=None):
+def get_job_mgmt_module_data(module, child_module, page, page_size, group_id, *, team=None, query="", ids=""):
     """获取作业管理模块数据"""
-    return get_module_data(module, child_module, page, page_size, group_id, team=team)
+    return get_module_data(module, child_module, page, page_size, group_id, team=team, query=query, ids=ids)
 
 
 @nats_client.register

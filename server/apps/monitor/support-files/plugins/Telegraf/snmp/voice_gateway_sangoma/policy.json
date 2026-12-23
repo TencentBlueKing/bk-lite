@@ -7,13 +7,29 @@
       "alert_name": "语音网关${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 Sangoma Dialogic IMG 2020 语音网关 CPU 忙时百分比（按 cpuInfoIndex 表取最高核），当持续高于阈值时触发告警，提示呼叫处理过载风险。",
       "metric_name": "device_cpu_usage",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
-        { "level": "critical", "value": 90, "method": ">" },
-        { "level": "error", "value": 80, "method": ">" },
-        { "level": "warning", "value": 70, "method": ">" }
+        {
+          "level": "critical",
+          "value": 90,
+          "method": ">"
+        },
+        {
+          "level": "error",
+          "value": 80,
+          "method": ">"
+        },
+        {
+          "level": "warning",
+          "value": 70,
+          "method": ">"
+        }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "Sangoma语音网关温度过高",
@@ -22,9 +38,21 @@
       "metric_name": "device_temperature_celsius",
       "algorithm": "last_over_time",
       "threshold": [
-        { "level": "critical", "value": 70, "method": ">" },
-        { "level": "error", "value": 60, "method": ">" },
-        { "level": "warning", "value": 50, "method": ">" }
+        {
+          "level": "critical",
+          "value": 70,
+          "method": ">"
+        },
+        {
+          "level": "error",
+          "value": 60,
+          "method": ">"
+        },
+        {
+          "level": "warning",
+          "value": 50,
+          "method": ">"
+        }
       ]
     }
   ]

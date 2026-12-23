@@ -5,6 +5,8 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
+from django.core.cache import cache
+from django.test import override_settings
 from rest_framework.test import APIClient
 
 from apps.base.models import User, UserAPISecret
@@ -32,12 +34,30 @@ from apps.system_mgmt.models.operation_log import OperationLog
 
 pytestmark = [pytest.mark.integration, pytest.mark.django_db]
 
+_LOCMEM = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        "LOCATION": "monitor-openapi-policy-confirm",
+    }
+}
+
+
+@pytest.fixture(autouse=True)
+def policy_confirm_cache():
+    with override_settings(CACHES=_LOCMEM):
+        cache.clear()
+        yield
+        cache.clear()
+
+
 OBJECTS_URL = "/openapi/v1/monitor/objects"
 INSTANCES_URL = "/openapi/v1/monitor/instances"
 POLICIES_URL = "/openapi/v1/monitor/policies"
 METRICS_URL = "/openapi/v1/monitor/metrics"
 INSTANT_URL = "/openapi/v1/monitor/metrics/instant"
 RANGE_URL = "/openapi/v1/monitor/metrics/range"
+INSTANT_BY_NAME_URL = "/openapi/v1/monitor/metrics/instant-by-name"
+RANGE_BY_NAME_URL = "/openapi/v1/monitor/metrics/range-by-name"
 PLUGINS_URL = "/openapi/v1/monitor/plugins"
 PLUGIN_FORM_URL = "/openapi/v1/monitor/plugins/form"
 POLICY_GROUPS_URL = "/openapi/v1/monitor/policy-groups"
@@ -45,6 +65,17 @@ INTEGRATIONS_URL = "/openapi/v1/monitor/integrations"
 CLUSTER_URL = "/openapi/v1/monitor/cluster-collectors"
 CLUSTER_COMMAND_URL = "/openapi/v1/monitor/cluster-collectors/install-command"
 CLUSTER_STATUS_URL = "/openapi/v1/monitor/cluster-collectors/status"
+STANDALONE_LIST_URL = "/openapi/v1/monitor/standalone-policies"
+STANDALONE_DETAIL_URL = "/openapi/v1/monitor/standalone-policies/detail"
+POLICY_SEARCH_URL = "/openapi/v1/monitor/policies/search"
+CONDITION_METRICS_URL = "/openapi/v1/monitor/condition-metrics"
+PREVIEW_CREATE_URL = "/openapi/v1/monitor/standalone-policies/preview-create"
+APPLY_CREATE_URL = "/openapi/v1/monitor/standalone-policies/apply-create"
+PREVIEW_UPDATE_URL = "/openapi/v1/monitor/standalone-policies/preview-update"
+APPLY_UPDATE_URL = "/openapi/v1/monitor/standalone-policies/apply-update"
+PREVIEW_DELETE_URL = "/openapi/v1/monitor/standalone-policies/preview-delete"
+APPLY_DELETE_URL = "/openapi/v1/monitor/standalone-policies/apply-delete"
+QUERY_SENTINEL = "SENTINEL_PROMQL_SHOULD_NOT_LEAK"
 
 
 def _auth(token):
@@ -97,6 +128,9 @@ def _make_tenant(*, team_name, username, domain, grant=True):
                 "object-View",
                 "asset-View",
                 "strategy_list-View",
+                "strategy_list-Add",
+                "strategy_list-Edit",
+                "strategy_list-Delete",
                 "view_list-View",
                 "integration_list-View",
                 "integration_configure-View",
@@ -357,6 +391,105 @@ def test_api_tenant_cannot_query_other_org_metric_range(tenants, monkeypatch):
 
     assert response.status_code == 400
     assert response.json()["message"] == "监控实例不存在"
+
+
+def test_api_tenant_can_query_own_metric_instant_by_name(tenants, monkeypatch):
+    obj = _object(f"obj-{uuid.uuid4().hex[:6]}")
+    _metric(obj)
+    instance = MonitorInstance.objects.create(id=f"inst-{uuid.uuid4().hex[:6]}", name="own-host", monitor_object=obj)
+    MonitorInstanceOrganization.objects.create(monitor_instance=instance, organization=tenants.a.team.id)
+    monkeypatch.setattr(
+        Metrics,
+        "get_metrics",
+        lambda query, time=None: {
+            "status": "success",
+            "data": {"result": [{"metric": {"instance_id": "own-host", "__name__": "cpu_usage"}, "value": [1, "12"]}]},
+        },
+    )
+
+    response = APIClient().get(
+        INSTANT_BY_NAME_URL,
+        {"instance_name": "own-host", "metric_name": "cpu_usage"},
+        **_auth(tenants.a.token),
+    )
+
+    assert response.status_code == 200, response.json()
+    data = response.json()["data"]
+    assert data["series"] == [{"labels": {"instance_id": "own-host"}, "point": {"timestamp": 1, "value": "12"}}]
+    assert data["instance_name"] == "own-host"
+    assert data["metric_name"] == "cpu_usage"
+    assert data["object_name"] == obj.name
+    assert "query" not in data
+
+
+def test_api_tenant_cannot_query_other_org_metric_by_name(tenants, monkeypatch):
+    obj = _object(f"obj-{uuid.uuid4().hex[:6]}")
+    _metric(obj)
+    instance = MonitorInstance.objects.create(id=f"inst-{uuid.uuid4().hex[:6]}", name="other-host", monitor_object=obj)
+    MonitorInstanceOrganization.objects.create(monitor_instance=instance, organization=tenants.a.team.id)
+    monkeypatch.setattr(Metrics, "get_metrics", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("queried")))
+
+    response = APIClient().get(
+        INSTANT_BY_NAME_URL,
+        {"instance_name": "other-host", "metric_name": "cpu_usage"},
+        **_auth(tenants.b.token),
+    )
+
+    assert response.status_code == 400
+    assert response.json()["message"] == "监控实例不存在"
+
+
+def test_metric_by_name_rejects_raw_query(tenants):
+    response = APIClient().get(
+        INSTANT_BY_NAME_URL,
+        {"instance_name": "x", "metric_name": "cpu_usage", "query": "up"},
+        **_auth(tenants.a.token),
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "SCHEMA_INVALID"
+
+
+def test_api_tenant_cannot_query_other_org_metric_range_by_name(tenants, monkeypatch):
+    obj = _object(f"obj-{uuid.uuid4().hex[:6]}")
+    _metric(obj)
+    instance = MonitorInstance.objects.create(id=f"inst-{uuid.uuid4().hex[:6]}", name="other-host", monitor_object=obj)
+    MonitorInstanceOrganization.objects.create(monitor_instance=instance, organization=tenants.a.team.id)
+    monkeypatch.setattr(
+        Metrics,
+        "get_metrics_range",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("queried")),
+    )
+
+    response = APIClient().get(
+        RANGE_BY_NAME_URL,
+        {
+            "instance_name": "other-host",
+            "metric_name": "cpu_usage",
+            "start": "2026-01-01T00:00:00Z",
+            "end": "2026-01-01T01:00:00Z",
+        },
+        **_auth(tenants.b.token),
+    )
+
+    assert response.status_code == 400
+    assert response.json()["message"] == "监控实例不存在"
+
+
+def test_metric_range_by_name_rejects_window_over_six_hours(tenants):
+    response = APIClient().get(
+        RANGE_BY_NAME_URL,
+        {
+            "instance_name": "x",
+            "metric_name": "cpu_usage",
+            "start": "2026-01-01T00:00:00Z",
+            "end": "2026-01-01T07:00:00Z",
+        },
+        **_auth(tenants.a.token),
+    )
+
+    assert response.status_code == 400
+    assert response.json()["message"] == "查询时间范围不能超过 6 小时"
 
 
 def test_metric_range_rejects_window_over_six_hours(tenants):
@@ -779,3 +912,357 @@ def test_cluster_install_command_logs_action_without_command_body(tenants, monke
     assert COMMAND_SENTINEL not in rendered
     assert "install_command" not in row.detail
     assert row.detail["tolerations_updated"] is False
+
+
+def _policy_world(tenant, name="cpu-high"):
+    obj = _object(f"obj-{uuid.uuid4().hex[:6]}")
+    plugin = _plugin(obj)
+    group = MetricGroup.objects.create(monitor_object=obj, monitor_plugin=plugin, name="os")
+    metric = Metric.objects.create(
+        monitor_object=obj,
+        monitor_plugin=plugin,
+        metric_group=group,
+        name="cpu_usage_total",
+        display_name="CPU使用率",
+        query=QUERY_SENTINEL,
+        unit="percent",
+    )
+    instance = MonitorInstance.objects.create(id=f"inst-{uuid.uuid4().hex[:8]}", name="own-host", monitor_object=obj)
+    MonitorInstanceOrganization.objects.create(monitor_instance=instance, organization=tenant.team.id)
+    policy = MonitorPolicy.objects.create(
+        name=name,
+        monitor_object=obj,
+        algorithm="avg_over_time",
+        query_condition={"type": "metric", "metric_id": metric.id, "filter": []},
+        threshold=[{"level": "critical", "method": ">", "value": 80}],
+        source={"type": "instance", "values": [instance.id]},
+        schedule={"type": "min", "value": 5},
+        period={"type": "min", "value": 5},
+    )
+    PolicyOrganization.objects.create(policy=policy, organization=tenant.team.id)
+    return SimpleNamespace(obj=obj, metric=metric, instance=instance, policy=policy)
+
+
+def _create_payload(world, name="手写CPU"):
+    return {
+        "name": name,
+        "monitor_object_id": world.obj.id,
+        "query_condition": {"type": "metric", "metric_id": world.metric.id, "filter": []},
+        "threshold": [{"level": "critical", "method": ">", "value": 80}],
+        "algorithm": "avg_over_time",
+        "schedule": {"type": "min", "value": 5},
+        "period": {"type": "min", "value": 5},
+        "source": {"type": "instance", "values": [world.instance.id]},
+        "metric_unit": "percent",
+        "calculation_unit": "percent",
+        "threshold_unit": "percent",
+    }
+
+
+def test_api_tenant_can_list_own_standalone_policies(tenants):
+    own = _policy_world(tenants.a, "own-standalone")
+    other = _policy_world(tenants.b, "other-standalone")
+
+    response = APIClient().get(STANDALONE_LIST_URL, **_auth(tenants.a.token))
+
+    assert response.status_code == 200, response.json()
+    ids = {item["id"] for item in response.json()["data"]["items"]}
+    assert own.policy.id in ids
+    assert other.policy.id not in ids
+
+
+def test_api_tenant_cannot_list_other_org_standalone_policies(tenants):
+    own = _policy_world(tenants.a, "hidden-standalone")
+
+    response = APIClient().get(STANDALONE_LIST_URL, **_auth(tenants.b.token))
+
+    assert response.status_code == 200, response.json()
+    ids = {item["id"] for item in response.json()["data"]["items"]}
+    assert own.policy.id not in ids
+
+
+def test_standalone_policies_forged_team_is_rejected(tenants):
+    response = APIClient().get(STANDALONE_LIST_URL, {"team": str(tenants.b.team.id)}, **_auth(tenants.a.token))
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "SCHEMA_INVALID"
+
+
+def test_api_tenant_can_get_own_standalone_policy(tenants):
+    own = _policy_world(tenants.a, "detail-own")
+
+    response = APIClient().get(STANDALONE_DETAIL_URL, {"policy_id": own.policy.id}, **_auth(tenants.a.token))
+
+    assert response.status_code == 200, response.json()
+    data = response.json()["data"]
+    assert data["id"] == own.policy.id
+    assert data["query_condition"]["metric_id"] == own.metric.id
+    assert QUERY_SENTINEL not in json.dumps(data)
+
+
+def test_api_tenant_cannot_get_other_org_standalone_policy(tenants):
+    own = _policy_world(tenants.a, "detail-hidden")
+
+    response = APIClient().get(STANDALONE_DETAIL_URL, {"policy_id": own.policy.id}, **_auth(tenants.b.token))
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "BUSINESS_REJECTED"
+
+
+def test_standalone_detail_forged_team_is_rejected(tenants):
+    own = _policy_world(tenants.a, "detail-forge")
+
+    response = APIClient().get(
+        STANDALONE_DETAIL_URL,
+        {"policy_id": own.policy.id, "team": str(tenants.b.team.id)},
+        **_auth(tenants.a.token),
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "SCHEMA_INVALID"
+
+
+def test_api_tenant_can_search_own_policy_by_exact_name(tenants):
+    own = _policy_world(tenants.a, "exact-policy-name")
+    _policy_world(tenants.b, "exact-policy-name")
+
+    response = APIClient().get(POLICY_SEARCH_URL, {"name": "exact-policy-name"}, **_auth(tenants.a.token))
+
+    assert response.status_code == 200, response.json()
+    ids = {item["id"] for item in response.json()["data"]["items"]}
+    assert ids == {own.policy.id}
+
+
+def test_api_tenant_cannot_search_other_org_policy(tenants):
+    _policy_world(tenants.a, "search-hidden")
+
+    response = APIClient().get(POLICY_SEARCH_URL, {"name": "search-hidden"}, **_auth(tenants.b.token))
+
+    assert response.status_code == 200, response.json()
+    assert response.json()["data"]["items"] == []
+
+
+def test_policy_search_forged_team_is_rejected(tenants):
+    response = APIClient().get(
+        POLICY_SEARCH_URL,
+        {"name": "x", "team": str(tenants.b.team.id)},
+        **_auth(tenants.a.token),
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "SCHEMA_INVALID"
+
+
+def test_api_tenant_can_list_condition_metrics_without_query(tenants):
+    own = _policy_world(tenants.a, "metric-own")
+
+    response = APIClient().get(CONDITION_METRICS_URL, {"monitor_object_id": own.obj.id}, **_auth(tenants.a.token))
+
+    assert response.status_code == 200, response.json()
+    rendered = json.dumps(response.json())
+    assert QUERY_SENTINEL not in rendered
+    names = {item["name"] for item in response.json()["data"]["items"]}
+    assert "cpu_usage_total" in names
+
+
+def test_condition_metrics_forged_team_is_rejected(tenants):
+    own = _policy_world(tenants.a, "metric-forge")
+
+    response = APIClient().get(
+        CONDITION_METRICS_URL,
+        {"monitor_object_id": own.obj.id, "team": str(tenants.b.team.id)},
+        **_auth(tenants.a.token),
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "SCHEMA_INVALID"
+
+
+def test_api_tenant_can_create_own_standalone_policy(tenants):
+    world = _policy_world(tenants.a, "seed-policy")
+    payload = _create_payload(world, "created-by-openapi")
+
+    preview = APIClient().post(PREVIEW_CREATE_URL, {"payload": payload}, format="json", **_auth(tenants.a.token))
+    assert preview.status_code == 200, preview.json()
+    token = preview.json()["data"]["confirm_token"]
+    assert MonitorPolicy.objects.filter(name="created-by-openapi").count() == 0
+
+    applied = APIClient().post(
+        APPLY_CREATE_URL,
+        {"payload": payload, "confirm_token": token},
+        format="json",
+        **_auth(tenants.a.token),
+    )
+    assert applied.status_code == 200, applied.json()
+    policy_id = applied.json()["data"]["id"]
+    assert PolicyOrganization.objects.filter(policy_id=policy_id, organization=tenants.a.team.id).exists()
+    assert not PolicyOrganization.objects.filter(policy_id=policy_id, organization=tenants.b.team.id).exists()
+
+
+def test_api_tenant_cannot_create_standalone_policy_on_other_org_instance(tenants):
+    world = _policy_world(tenants.a, "seed-other")
+    payload = _create_payload(world, "stolen-policy")
+
+    preview = APIClient().post(PREVIEW_CREATE_URL, {"payload": payload}, format="json", **_auth(tenants.b.token))
+
+    assert preview.status_code == 400
+    assert preview.json()["code"] == "BUSINESS_REJECTED"
+    assert not MonitorPolicy.objects.filter(name="stolen-policy").exists()
+
+
+def test_preview_create_forged_team_is_rejected(tenants):
+    world = _policy_world(tenants.a, "seed-forge")
+
+    response = APIClient().post(
+        PREVIEW_CREATE_URL,
+        {"payload": _create_payload(world), "team": tenants.b.team.id},
+        format="json",
+        **_auth(tenants.a.token),
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "SCHEMA_INVALID"
+
+
+def test_apply_create_forged_team_is_rejected(tenants):
+    world = _policy_world(tenants.a, "seed-apply-forge")
+
+    response = APIClient().post(
+        APPLY_CREATE_URL,
+        {"payload": _create_payload(world), "confirm_token": "x", "team": tenants.b.team.id},
+        format="json",
+        **_auth(tenants.a.token),
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "SCHEMA_INVALID"
+
+
+def test_api_tenant_can_update_own_standalone_policy(tenants):
+    world = _policy_world(tenants.a, "to-update")
+    payload = {"policy_id": world.policy.id, "enable": False}
+
+    preview = APIClient().post(PREVIEW_UPDATE_URL, {"payload": payload}, format="json", **_auth(tenants.a.token))
+    assert preview.status_code == 200, preview.json()
+    applied = APIClient().post(
+        APPLY_UPDATE_URL,
+        {"payload": payload, "confirm_token": preview.json()["data"]["confirm_token"]},
+        format="json",
+        **_auth(tenants.a.token),
+    )
+    assert applied.status_code == 200, applied.json()
+    world.policy.refresh_from_db()
+    assert world.policy.enable is False
+
+
+def test_api_tenant_cannot_update_other_org_standalone_policy(tenants):
+    world = _policy_world(tenants.a, "update-hidden")
+
+    preview = APIClient().post(
+        PREVIEW_UPDATE_URL,
+        {"payload": {"policy_id": world.policy.id, "enable": False}},
+        format="json",
+        **_auth(tenants.b.token),
+    )
+
+    assert preview.status_code == 400
+    world.policy.refresh_from_db()
+    assert world.policy.enable is True
+
+
+def test_preview_update_forged_team_is_rejected(tenants):
+    world = _policy_world(tenants.a, "update-forge")
+
+    response = APIClient().post(
+        PREVIEW_UPDATE_URL,
+        {"payload": {"policy_id": world.policy.id, "enable": False}, "team": tenants.b.team.id},
+        format="json",
+        **_auth(tenants.a.token),
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "SCHEMA_INVALID"
+
+
+def test_apply_update_forged_team_is_rejected(tenants):
+    world = _policy_world(tenants.a, "apply-update-forge")
+
+    response = APIClient().post(
+        APPLY_UPDATE_URL,
+        {"payload": {"policy_id": world.policy.id, "enable": False}, "confirm_token": "x", "team": tenants.b.team.id},
+        format="json",
+        **_auth(tenants.a.token),
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "SCHEMA_INVALID"
+
+
+def test_api_tenant_can_delete_own_standalone_policy(tenants):
+    world = _policy_world(tenants.a, "to-delete")
+    payload = {"policy_id": world.policy.id}
+
+    preview = APIClient().post(PREVIEW_DELETE_URL, {"payload": payload}, format="json", **_auth(tenants.a.token))
+    assert preview.status_code == 200, preview.json()
+    applied = APIClient().post(
+        APPLY_DELETE_URL,
+        {"payload": payload, "confirm_token": preview.json()["data"]["confirm_token"]},
+        format="json",
+        **_auth(tenants.a.token),
+    )
+    assert applied.status_code == 200, applied.json()
+    assert not MonitorPolicy.objects.filter(id=world.policy.id).exists()
+
+
+def test_api_tenant_cannot_delete_other_org_standalone_policy(tenants):
+    world = _policy_world(tenants.a, "delete-hidden")
+
+    preview = APIClient().post(
+        PREVIEW_DELETE_URL,
+        {"payload": {"policy_id": world.policy.id}},
+        format="json",
+        **_auth(tenants.b.token),
+    )
+
+    assert preview.status_code == 400
+    assert MonitorPolicy.objects.filter(id=world.policy.id).exists()
+
+
+def test_preview_delete_forged_team_is_rejected(tenants):
+    world = _policy_world(tenants.a, "delete-forge")
+
+    response = APIClient().post(
+        PREVIEW_DELETE_URL,
+        {"payload": {"policy_id": world.policy.id}, "team": tenants.b.team.id},
+        format="json",
+        **_auth(tenants.a.token),
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "SCHEMA_INVALID"
+
+
+def test_apply_delete_forged_team_is_rejected(tenants):
+    world = _policy_world(tenants.a, "apply-delete-forge")
+
+    response = APIClient().post(
+        APPLY_DELETE_URL,
+        {"payload": {"policy_id": world.policy.id}, "confirm_token": "x", "team": tenants.b.team.id},
+        format="json",
+        **_auth(tenants.a.token),
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "SCHEMA_INVALID"
+
+
+def test_preview_create_rejects_raw_query(tenants):
+    world = _policy_world(tenants.a, "raw-query")
+    payload = _create_payload(world, "raw-policy")
+    payload["query_condition"] = {"type": "pmq", "query": QUERY_SENTINEL}
+
+    preview = APIClient().post(PREVIEW_CREATE_URL, {"payload": payload}, format="json", **_auth(tenants.a.token))
+
+    assert preview.status_code == 400
+    assert QUERY_SENTINEL not in json.dumps(preview.json())
+    assert not MonitorPolicy.objects.filter(name="raw-policy").exists()

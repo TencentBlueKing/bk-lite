@@ -573,7 +573,7 @@ def test_get_metrics_range_limits_gap_detection_when_query_would_be_too_large(mo
     }
 
 
-def test_get_metrics_range_detects_one_minute_gaps_for_thirty_day_window(monkeypatch):
+def test_get_metrics_range_skips_one_minute_gap_query_for_thirty_day_window(monkeypatch):
     calls = []
     thirty_days_ms = 30 * 24 * 60 * 60 * 1000
 
@@ -581,17 +581,7 @@ def test_get_metrics_range_detects_one_minute_gaps_for_thirty_day_window(monkeyp
         def query_range(self, query, start, end, step):
             calls.append((query, start, end, step))
             if step == "60s":
-                return {
-                    "status": "success",
-                    "data": {
-                        "result": [
-                            {
-                                "metric": {"instance_id": "host-1"},
-                                "values": [[0, "1"], [60, "1"], [120, "1"], [480, "1"]],
-                            }
-                        ]
-                    },
-                }
+                raise AssertionError("30 天 60 秒断点查询会超过 VictoriaMetrics 默认 30000 点上限")
             return {
                 "status": "success",
                 "data": {
@@ -610,40 +600,59 @@ def test_get_metrics_range_detects_one_minute_gaps_for_thirty_day_window(monkeyp
         "cpu_usage",
         0,
         thirty_days_ms,
+        "25920s",
+        detect_gaps=True,
+        collection_interval_seconds=60,
+        card_budget=True,
+    )
+
+    assert calls == [("limitk(201, cpu_usage)", 0.0, 2592000.0, "25920s")]
+    assert response["data"]["result"][0]["values"]
+    assert response["data"]["gaps"] == []
+    assert response["data"]["gap_detection"] == {
+        "status": "limited",
+        "limited": True,
+        "reason": "max_points_exceeded",
+    }
+
+
+def test_get_metrics_range_still_detects_gaps_within_vm_point_limit(monkeypatch):
+    calls = []
+    twenty_days_ms = 20 * 24 * 60 * 60 * 1000
+
+    class StubVictoriaMetricsAPI:
+        def query_range(self, query, start, end, step):
+            calls.append((query, start, end, step))
+            return {
+                "status": "success",
+                "data": {
+                    "result": [
+                        {
+                            "metric": {"instance_id": "host-1"},
+                            "values": [[0, "1"], [60, "1"], [180, "1"]],
+                        }
+                    ]
+                },
+            }
+
+    monkeypatch.setattr("apps.monitor.services.metrics.VictoriaMetricsAPI", StubVictoriaMetricsAPI)
+
+    response = Metrics.get_metrics_range(
+        "mem_total",
+        0,
+        twenty_days_ms,
         "1h",
         detect_gaps=True,
         collection_interval_seconds=60,
+        card_budget=True,
     )
 
     assert calls == [
-        ("limitk(2001, cpu_usage)", 0.0, 2592000.0, "1h"),
-        ("limitk(2001, cpu_usage)", 0.0, 2592000.0, "60s"),
+        ("limitk(201, mem_total)", 0.0, 1728000.0, "1h"),
+        ("limitk(201, mem_total)", 0.0, 1728000.0, "60s"),
     ]
     assert response["data"]["gap_detection"] == {"status": "ok", "limited": False}
-    assert response["data"]["gaps"] == [
-        {
-            "start": 180.0,
-            "end": 420.0,
-            "duration": 300.0,
-            "series": [
-                {
-                    "metric": {"instance_id": "host-1"},
-                    "missing_points": 5,
-                }
-            ],
-        },
-        {
-            "start": 540.0,
-            "end": 2592000.0,
-            "duration": 2591520.0,
-            "series": [
-                {
-                    "metric": {"instance_id": "host-1"},
-                    "missing_points": 43192,
-                }
-            ],
-        },
-    ]
+    assert response["data"]["gaps"]
 
 
 def test_fill_missing_points_keeps_slot_nulls_when_step_matches_collection_interval():

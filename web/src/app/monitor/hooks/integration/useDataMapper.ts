@@ -89,6 +89,13 @@ export class DataMapper {
             processedValue = [];
           }
         }
+        // 非空端口回显为进程统计+端口探活，空端口只回显进程统计
+        if (to_form.nonempty_values) {
+          const text = processedValue == null ? '' : String(processedValue).trim();
+          processedValue = text
+            ? to_form.nonempty_values
+            : (to_form.empty_values || []);
+        }
         // 数组用分隔符拼成字符串（SNMP ifDescr 黑白名单回显）
         if (to_form.array_join) {
           const sep = typeof to_form.array_join === 'string' ? to_form.array_join : ',';
@@ -288,18 +295,25 @@ export class DataMapper {
   }
 
   /**
-   * encrypted 字段默认仍 URL 编码：host 族 `credential_encoding=url` 与
-   * postgres/mongodb DSN 会把口令嵌进 URL，Stargazer/Telegraf 依赖编码值。
-   * SNMPv3 与 HTTP 头/专用 password 字段是明文消费者（Sidecar 只 AES 解密），
-   * 编码后 Telegraf 会拿到 `%40` 而非 `@`。
-   * 自定义 PULL（UI collect_type=bkpull, config_type=custom_pull）的 ENV_PASSWORD
-   * 写入 Telegraf prometheus `password`，同样是明文消费者。
+   * 只在密码会拼进 URL/DSN/连接串，或采集端按 credential_encoding=url 解码时编码。
+   * HTTP 头、Basic、SDK、专用 password 字段使用凭据原值。
+   * 服务端会在 UI 模板字段上标注 url_encode_secret，前后端共用这一结果。
    */
   static shouldUrlEncodeEncryptedSecret(
     fieldName: string,
-    context: { collect_type?: string; config_type?: string | string[] }
+    context: {
+      collect_type?: string;
+      config_type?: string | string[];
+      formFields?: Array<{ name?: string; url_encode_secret?: boolean }>;
+      tableColumns?: Array<{ name?: string; url_encode_secret?: boolean }>;
+    }
   ): boolean {
     const name = String(fieldName || '');
+    const fields = [...(context.formFields || []), ...(context.tableColumns || [])];
+    const field = fields.find((item) => String(item?.name || '') === name);
+    if (field && typeof field.url_encode_secret === 'boolean') {
+      return field.url_encode_secret;
+    }
     if (name === 'ENV_AUTH_PASSWORD' || name === 'ENV_PRIV_PASSWORD') {
       return false;
     }

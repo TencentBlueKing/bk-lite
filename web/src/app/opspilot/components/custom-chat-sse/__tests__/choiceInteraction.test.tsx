@@ -37,7 +37,7 @@ it('技能对话只续接最后一张真实卡，发送失败后允许再次点�
   }));
   const view = render(<CustomChatSSE {...props} handleSendMessage={send} />);
   const confirm = () => view.getByRole('button', { name: '确认执行' });
-  const plan = view.getByRole('button', { name: /^执行计划.*待确认/ });
+  const plan = view.getByRole('button', { name: /^执行过程.*待确认/ });
   expect(plan.getAttribute('aria-expanded')).toBe('true');
   fireEvent.click(plan);
   expect(plan.getAttribute('aria-expanded')).toBe('false');
@@ -98,7 +98,7 @@ it.each([
   expect(view.getByRole('button', { name: '节点 A', pressed: true })).toBeTruthy();
   expect(view.getByRole('button', { name: '节点 B', pressed: true })).toBeTruthy();
   expect(post).not.toHaveBeenCalled();
-  fireEvent.click(view.getByRole('button', { name: action, exact: true }));
+  fireEvent.click(view.getByRole('button', { name: action }));
   await waitFor(() => expect(post).toHaveBeenCalledOnce());
   expect(JSON.parse(post.mock.calls[0][1].body)).toEqual({ choice_id: 'targets', ...expected });
   if (action === '确认选择') {
@@ -253,7 +253,7 @@ it('在确认后等待真实作业号，收到回执并结束后收拢而且可�
   expect(view.getByRole('button', { name: '步骤 1 核验测试结果' })).toBeTruthy();
 });
 
-it('历史回复的分析、步骤、回执和修订原因可在执行计划中回溯', () => {
+it('历史回复的分析、步骤、回执和修订原因可在执行过程中回溯', () => {
   const summary = '已重启服务并核验状态。';
   const processed = processHistoryMessageWithExtras([
     { type: 'THINKING_TEXT_MESSAGE_CONTENT', delta: '先查找运行状态' },
@@ -268,7 +268,7 @@ it('历史回复的分析、步骤、回执和修订原因可在执行计划中�
   const view = render(<CustomChatSSE {...props} initialMessages={[{ ...processed, id: 'result', role: 'bot' }]} mode="display" />);
 
   const answer = view.getByText(summary);
-  const plan = view.getByRole('button', { name: /^执行计划.*2 个作业/ });
+  const plan = view.getByRole('button', { name: /^执行过程.*2 个作业/ });
   expect(plan.getAttribute('aria-expanded')).toBe('false');
   expect(plan.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   fireEvent.click(plan);

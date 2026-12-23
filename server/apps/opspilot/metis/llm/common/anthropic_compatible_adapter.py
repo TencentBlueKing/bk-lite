@@ -13,49 +13,11 @@ from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 
 from apps.core.utils.safe_requests import SafeRequestsError, safe_post_llm_endpoint
+from apps.opspilot.metis.llm.common import provider_options
+from apps.opspilot.metis.llm.common.provider_options import build_anthropic_headers, normalize_messages_url
 
-_ANTHROPIC_DEFAULT_BASE = "https://api.anthropic.com"
-_ANTHROPIC_VERSION = "2023-06-01"
+normalize_anthropic_compatible_api_base = provider_options.normalize_anthropic_compatible_api_base
 ANTHROPIC_INVALID_API_KEY_ERROR = "API Key 无效"
-
-
-def normalize_anthropic_compatible_api_base(api_base: str, vendor_type: str = "") -> str:
-    """Normalize vendor Anthropic-compatible base URLs.
-
-    DeepSeek 官方 Anthropic 兼容入口为 ``https://api.deepseek.com/anthropic``。
-    若配置成 OpenAI 根地址（``https://api.deepseek.com`` / ``.../v1``），
-    再拼 ``/v1/messages`` 会打到错误路径，表现为模型“收到空消息”。
-    """
-    base = (api_base or "").strip().rstrip("/")
-    if not base or base == "https://api.openai.com":
-        return "https://api.anthropic.com"
-    vendor = (vendor_type or "").strip().casefold()
-    if vendor == "deepseek":
-        if base.endswith("/anthropic"):
-            return base
-        if base.endswith("/v1"):
-            base = base[: -len("/v1")]
-        if base.rstrip("/") == "https://api.deepseek.com":
-            return "https://api.deepseek.com/anthropic"
-    return base
-
-
-def normalize_messages_url(api_base: str) -> str:
-    """Return the /v1/messages URL for the given api_base.
-
-    Defaults to the official Anthropic base when api_base is empty.
-    """
-    base = (api_base or _ANTHROPIC_DEFAULT_BASE).rstrip("/")
-    return f"{base}/v1/messages"
-
-
-def build_anthropic_headers(api_key: str) -> dict:
-    """Build the HTTP headers required by the Anthropic messages API."""
-    return {
-        "x-api-key": api_key,
-        "anthropic-version": _ANTHROPIC_VERSION,
-        "content-type": "application/json",
-    }
 
 
 def _message_role(message) -> str:

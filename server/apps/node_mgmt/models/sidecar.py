@@ -140,7 +140,7 @@ class CollectorConfiguration(TimeInfo, MaintainerInfo):
     id = models.CharField(primary_key=True, max_length=100, verbose_name="配置ID")
     name = models.CharField(unique=True, max_length=100, verbose_name="配置名称")
     config_template = models.TextField(blank=True, verbose_name="配置模板")
-    collector = models.ForeignKey(Collector, on_delete=models.CASCADE, verbose_name="采集器")
+    collector = models.ForeignKey(Collector, on_delete=models.CASCADE, null=True, blank=True, verbose_name="采集器")
     nodes = models.ManyToManyField(Node, through="NodeCollectorConfiguration", blank=True, verbose_name="节点")
     cloud_region = models.ForeignKey(CloudRegion, default=1, on_delete=models.CASCADE, verbose_name="云区域")
     is_pre = models.BooleanField(default=False, verbose_name="是否预定义")

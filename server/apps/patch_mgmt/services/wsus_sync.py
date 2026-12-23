@@ -21,6 +21,7 @@ from urllib.parse import urlparse
 import winrm
 from apps.core.logger import patch_mgmt_logger as logger
 from apps.patch_mgmt.models import PatchSource
+from apps.patch_mgmt.services.catalog_update_ids import normalize_update_ids
 from apps.patch_mgmt.utils.architecture import X86_64
 from django.utils import timezone
 
@@ -308,7 +309,7 @@ def sync_wsus(source: PatchSource) -> dict:
             "applicable_rules", "updated_at",
         ])
 
-        WindowsPatchDetail.objects.update_or_create(
+        detail, _created_detail = WindowsPatchDetail.objects.update_or_create(
             patch=patch,
             defaults={
                 "kb_number": normalized_kb,
@@ -317,6 +318,10 @@ def sync_wsus(source: PatchSource) -> dict:
                 "ms_bulletin": (upd.security_bulletins[0] if upd.security_bulletins else ""),
             },
         )
+        update_ids = normalize_update_ids([*(detail.update_ids or []), upd.update_id])
+        if update_ids and detail.update_ids != update_ids:
+            detail.update_ids = update_ids
+            detail.save(update_fields=["update_ids"])
 
         if is_new:
             created += 1

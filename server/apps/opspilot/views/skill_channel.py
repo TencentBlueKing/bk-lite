@@ -65,7 +65,7 @@ def _shown(request, text):
     return localize_returned_text(text, getattr(request, "opspilot_language_loader", None))
 
 
-def _serialize_saas_skill_channels(qs):
+def _serialize_saas_skill_channels(qs, *, include_guide=False):
     return [
         {
             "id": ch.id,
@@ -74,6 +74,7 @@ def _serialize_saas_skill_channels(qs):
             "name": ch.name or (ch.skill.name if ch.skill_id else ""),
             "channel_type": ch.channel_type,
             "introduction": getattr(ch.skill, "introduction", "") or "",
+            **({"guide": ch.skill.guide or ""} if include_guide else {}),
             "app_name": ch.name or (ch.skill.name if ch.skill_id else ""),
             "app_description": getattr(ch.skill, "introduction", "") or "",
             "enable_conversation_history": bool(getattr(ch.skill, "enable_conversation_history", False)),
@@ -98,7 +99,7 @@ def list_platform_skill_channels(request):
     return JsonResponse(
         {
             "result": True,
-            "data": _serialize_saas_skill_channels(qs),
+            "data": _serialize_saas_skill_channels(qs, include_guide=True),
             "webchat_width": UserWebchatPreference.width_for_user_id(user_id),
         }
     )
@@ -327,11 +328,22 @@ def delete_skill_channel_session(request):
     if not session_id:
         return JsonResponse({"result": False, "message": "session_id 必填"}, status=400)
     try:
-        delete_skill_session(
-            session_id=session_id,
-            external_user_id=saas_external_user_id(request.user),
-            keep_memory=keep_memory,
-        )
+        from apps.opspilot.models.conversation_run import ConversationQueue
+        from apps.opspilot.services.conversation_runs import RunConflict, clear_queue
+
+        with transaction.atomic():
+            queues = ConversationQueue.objects.select_for_update().filter(entry="platform", session_id=session_id)
+            for queue in queues:
+                if queue.owner_id != request.user.pk or str(queue.team_id) != str(get_current_team(request)):
+                    raise SkillChannelChatError("无权删除该会话", status=403)
+                clear_queue(queue.owner_id, queue.team_id, "platform", queue.target_id, session_id)
+            delete_skill_session(
+                session_id=session_id,
+                external_user_id=saas_external_user_id(request.user),
+                keep_memory=keep_memory,
+            )
+    except RunConflict as exc:
+        return JsonResponse({"result": False, "message": str(exc)}, status=409)
     except SkillChannelChatError as e:
         return JsonResponse({"result": False, "message": e.message}, status=e.status)
     return JsonResponse({"result": True})

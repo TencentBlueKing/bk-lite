@@ -7,7 +7,7 @@ _MAX_MODULE_DATA_PAGE_SIZE = 100
 
 
 @nats_client.register
-def get_monitor_module_data(module, child_module, page, page_size, group_id):
+def get_monitor_module_data(module, child_module, page, page_size, group_id, query="", ids=""):
     """
     获取监控模块数据
     """
@@ -30,6 +30,12 @@ def get_monitor_module_data(module, child_module, page, page_size, group_id):
         queryset = MonitorCondition.objects.filter(organizations__organization=group_id).distinct()
     else:
         raise ValueError("Invalid module type")
+    needle = str(query or "").strip()
+    if needle:
+        queryset = queryset.filter(name__icontains=needle)
+    selected = [item.strip() for item in str(ids or "").split(",") if item.strip()]
+    if selected:
+        queryset = queryset.filter(id__in=selected)
     # 计算总数
     total_count = queryset.count()
     # 计算分页

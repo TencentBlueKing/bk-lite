@@ -28,7 +28,6 @@ from django.utils import timezone
 
 from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.metis.llm.chain.entity import JOB_SUBMITTED_EVENT
-from apps.opspilot.metis.llm.chain.nested_stream import publish_owned_custom_event_from_worker
 from apps.opspilot.metis.llm.common.job_target_choice import (
     OTHER_JOB_TARGET,
     selected_job_target_args,
@@ -45,6 +44,7 @@ from apps.opspilot.services.job_probe_redirection import probe_file_redirect_iss
 from apps.opspilot.services.job_read_only_validation import validate_read_only_probe
 from apps.opspilot.services.job_service_lifecycle import requested_service_restart
 from apps.opspilot.services.job_task_title import resolve_job_title
+from apps.opspilot.services.tool_events import emit_from_tool
 from apps.opspilot.utils.pending_question import deserialize_evidence
 from apps.rpc.job_mgmt import JobMgmt
 from apps.rpc.job_opspilot import (
@@ -759,7 +759,7 @@ def _submit_script(user_info, session_key, body, user_text, confirmed_rerun, *, 
 
 def _publish_job_submitted(task_id):
     if type(task_id) is int and 0 < task_id < 2**53:
-        publish_owned_custom_event_from_worker(JOB_SUBMITTED_EVENT, {"task_id": task_id})
+        emit_from_tool(JOB_SUBMITTED_EVENT, {"task_id": task_id})
 
 
 def _finish_submitted_script(user_info, session_key, data, fingerprint, *, timeout, job_name="", submitted=False):
@@ -2153,7 +2153,7 @@ def distribute_staged_files(
     data = result["data"]
     output = _file_tool_result(anchor, data, elapsed)
     if data.get("status") in TERMINAL_STATUSES:
-        publish_owned_custom_event_from_worker(
+        emit_from_tool(
             JOB_OUTPUT_NAME,
             {"task_id": anchor.task_id, "status": output, "kind": KIND_FILE, "result_url": _job_result_url(anchor.task_id)},
         )
@@ -2237,7 +2237,7 @@ def schedule_job_watch(config, task_id=None, interval_minutes=DEFAULT_WATCH_MINU
     return {"task_id": anchor.task_id, "status": "已安排定时检查", "interval_minutes": interval}
 
 
-def latest_display_payload(task_id):
+def latest_display_payload(task_id, *, memory_only=False):
     """界面回写展示块。刚提交的结果先走内存，没有时再查会话。AGUI 流在异步线程里，同步查库要换到独立线程。"""
 
     try:
@@ -2245,7 +2245,7 @@ def latest_display_payload(task_id):
     except (TypeError, ValueError):
         return None
     pending = _PENDING_DISPLAYS.pop(key, None)
-    if pending is not None:
+    if pending is not None or memory_only:
         return pending
     try:
         asyncio.get_running_loop()

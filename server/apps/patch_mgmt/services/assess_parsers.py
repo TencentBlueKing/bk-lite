@@ -437,13 +437,10 @@ def assess_linux_requirements(stdout: str, requirements: Iterable) -> dict[int, 
     return result
 
 
-def _replacement_kbs(requirement) -> tuple[str, ...]:
-    replacement_ids = list(getattr(requirement.patch, "replacement_ids", None) or [])
-    if not replacement_ids:
-        return ()
-    from apps.patch_mgmt.models import WindowsPatchDetail
+def _replacement_kbs(requirement, index: dict | None = None) -> tuple[str, ...]:
+    from apps.patch_mgmt.services.windows_supersedence import replacement_kbs_for_requirement
 
-    return tuple(WindowsPatchDetail.objects.filter(patch_id__in=replacement_ids).exclude(kb_number="").values_list("kb_number", flat=True))
+    return replacement_kbs_for_requirement(requirement, index or {})
 
 
 def assess_windows_requirements(stdout: str, requirements: Iterable) -> dict[int, RequirementAssessment]:
@@ -457,7 +454,7 @@ def assess_windows_requirements(stdout: str, requirements: Iterable) -> dict[int
     判断逻辑：
     - KB 在已安装列表 -> 满足
     - KB 在未安装列表 -> 未满足（缺失，可安装）
-    - KB 两个列表都没有 -> 未知（不能据此证明不适用或已被替代）
+    - KB 两个列表都没有 -> 未知；只有目录确认替代关系后，才改为满足或缺失
     """
     # 分段解析。Defender 安全情报等 WUA 更新不会出现在
     # Get-HotFix 中，必须使用 IsInstalled=1 才能证明其当前安装状态。
@@ -499,6 +496,9 @@ def assess_windows_requirements(stdout: str, requirements: Iterable) -> dict[int
             )
         break
     requirements = list(requirements)
+    from apps.patch_mgmt.services.windows_supersedence import catalog_index_for_assessment
+
+    catalog_index = catalog_index_for_assessment()
     specs = []
     for req in requirements:
         try:
@@ -520,7 +520,7 @@ def assess_windows_requirements(stdout: str, requirements: Iterable) -> dict[int
                 req.id,
                 OSType.WINDOWS,
                 kb_number,
-                replacement_identifiers=_replacement_kbs(req),
+                replacement_identifiers=_replacement_kbs(req, catalog_index),
                 products=products,
                 architectures=architectures,
                 configuration_error=configuration_error,

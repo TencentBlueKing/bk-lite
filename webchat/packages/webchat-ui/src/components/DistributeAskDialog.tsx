@@ -31,12 +31,13 @@ export const DistributeAskDialog: React.FC<DistributeAskDialogProps> = ({
       return;
     }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented) {
+        event.preventDefault();
         onCancel();
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [isOpen, onCancel]);
 
   if (!isOpen) {

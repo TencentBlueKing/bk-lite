@@ -102,3 +102,40 @@ fusion-collector 镜像或 GUI 安装器校验通过而省略。它的构建、�
 2. 清理本次失败生成的不完整临时包目录，不复用其中任何文件。
 3. 使用恢复后的镜像重新导出全部包并执行完整校验。
 4. 重新初始化对象存储后再恢复后续部署步骤，保留故障镜像摘要和流水线日志用于追踪。
+
+## 7. 清理旧版本
+
+`controller_package_init` 与 `collector_package_init` 每次发布都会新增一行
+`PackageVersion` 和一个对象存储对象。需要收敛历史版本时，只在部署准备期由人或发布
+流水线显式传入：
+
+- `--keep-versions N`：`N` 为正整数。本次命令所在组上传结束后，只保留最近 `N` 个
+  系统版本，其余删除数据库行和对象。
+- `--dry-run`：只打印清理计划，不删除。必须与 `--keep-versions` 同时使用。
+
+不传 `--keep-versions` 时，命令行为与原来一致。这两个参数不进入 `batch_init`、
+`startup.sh`，也不设默认值。`installer_init`、`apm_probe_init` 没有多版本，不加这两个参数。
+
+建议先预演再真删：
+
+```bash
+python manage.py collector_package_init \
+  --os linux --cpu_architecture x86_64 \
+  --object '<采集器名>' --pk_version '<版本>' --file_path '<文件>' \
+  --keep-versions 2 --dry-run
+
+python manage.py collector_package_init \
+  --os linux --cpu_architecture x86_64 \
+  --object '<采集器名>' --pk_version '<版本>' --file_path '<文件>' \
+  --keep-versions 2
+```
+
+清理范围是本次命令的 `(type, os, cpu_architecture, object)`。只处理
+`created_by` 为 `system` 或空字符串、且版本号可解析为纯数字点分版本的行。
+`latest`、不可解析版本、页面上传行不占名额，也不会被删。版本已存在而跳过上传时，
+只要传了 `--keep-versions` 仍会执行清理。
+
+以下引用中的版本不会删除：本次命令对应的版本行；未结束的控制器/采集器任务及其节点
+解析版本；`status=active` 的批量安装批次；安装令牌仍可能有效的手动安装记录；采集器
+当前导入版本。节点上正在运行的版本不在保护范围内。单行删除失败会停在 `deleting`，
+命令退出码不变，下次带同样参数重跑会重试。

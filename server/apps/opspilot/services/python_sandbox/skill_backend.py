@@ -1,63 +1,29 @@
-"""DeepAgents filesystem and shell backend backed by the local task workspace."""
+"""Run skill scripts with per-package dependencies and credentials."""
+
 from __future__ import annotations
 
-import asyncio
-import contextvars
 import importlib.util
 import re
 import shlex
-import uuid
 from pathlib import Path
 
-from deepagents.backends.protocol import (
-    EditResult,
-    ExecuteResponse,
-    FileDownloadResponse,
-    FileUploadResponse,
-    GlobResult,
-    GrepResult,
-    LsResult,
-    ReadResult,
-    WriteResult,
-)
-from deepagents.backends.sandbox import BaseSandbox
-
 from apps.opspilot.services.ppt_master_runtime import is_ppt_master_package, ppt_pages_missing_reason, ppt_probe_reason, workspace_has_svg_pages
-from apps.opspilot.services.python_sandbox.runtime import SandboxUnavailable
-from apps.opspilot.services.python_sandbox.virtual_paths import to_virtual_path, virtualize_text
-from apps.opspilot.services.skill_executor.path_rewriting_backend import extract_skill_names_from_text
+from apps.opspilot.services.python_sandbox.runtime import ExecuteResponse, SandboxUnavailable
+from apps.opspilot.services.python_sandbox.virtual_paths import virtualize_text
+from apps.opspilot.services.skill_executor.shell_guard import extract_skill_names_from_text
 from apps.opspilot.services.skill_package.skill_deps import SkillDependencyRejected, requirement_specs, script_dependencies, server_root
 
-# write/read/edit 的实现会再调用 execute("python3 -c ...")。那是文件协议，不是模型在探测。
-_FILE_PROTOCOL = contextvars.ContextVar("opspilot_skill_file_protocol", default=False)
 
-
-def _file_protocol(method):
-    def wrapped(self, *args, **kwargs):
-        token = _FILE_PROTOCOL.set(True)
-        try:
-            return method(self, *args, **kwargs)
-        finally:
-            _FILE_PROTOCOL.reset(token)
-
-    return wrapped
-
-
-class LocalSkillBackend(BaseSandbox):
+class LocalSkillBackend:
     """Skill commands and file operations use the same sandbox as Python."""
 
     def __init__(self, sandbox, *, params_by_package=None, secret_values=None, ppt_workspace=None):
         self.sandbox = sandbox
-        self._id = uuid.uuid4().hex
         self._params_by_package = params_by_package or {}
         self._ppt_workspace = str(ppt_workspace) if ppt_workspace else ""
         self._packages = {}
         self._installed = set()
         self._secrets = [value for value in (secret_values or []) if value]
-
-    @property
-    def id(self) -> str:
-        return self._id
 
     def execute(self, command: str, *, timeout: int | None = None):
         # Skill manifests conventionally refer to /skills; both aliases point
@@ -66,7 +32,7 @@ class LocalSkillBackend(BaseSandbox):
         #    "bad escape \U". Use a callable repl.
         # 2) sh -c also eats backslashes in unquoted paths. Prefer forward
         #    slashes so Git Bash on Windows keeps C:/Users/... intact.
-        if self._ppt_workspace and not _FILE_PROTOCOL.get():
+        if self._ppt_workspace:
             reason = ppt_probe_reason(command) or ppt_pages_missing_reason(
                 command,
                 has_pages=workspace_has_svg_pages(Path(self.sandbox.workspace) / "ppt-workspace"),
@@ -95,11 +61,13 @@ class LocalSkillBackend(BaseSandbox):
             # Relative project paths in the skill scripts resolve from the shell cwd, which is the sandbox root.
             command = "cd " + shlex.quote(ppt_root) + " && " + command
         result = self.sandbox.execute_command(command, timeout=timeout if timeout is not None else 120, env=env)
-        for secret in sorted(self._secrets, key=len, reverse=True):
-            result.output = result.output.replace(secret, "***")
-        if not _FILE_PROTOCOL.get():
-            result.output = virtualize_text(result.output, self.sandbox.workspace)
+        result.output = self.redact(virtualize_text(result.output, self.sandbox.workspace))
         return result
+
+    def redact(self, text: str) -> str:
+        for secret in sorted(self._secrets, key=len, reverse=True):
+            text = text.replace(secret, "***")
+        return text
 
     def set_packages(self, packages):
         from apps.opspilot.services.skill_package.materializer import sanitize_skill_name
@@ -186,121 +154,3 @@ class LocalSkillBackend(BaseSandbox):
                 if token:
                     declared.add(token)
         return [package_name for package_name in known if package_name.lower().replace("_", "-") not in declared]
-
-    def _file_path(self, path):
-        if not path or path in ("/", "."):
-            return self.sandbox.workspace
-        text = str(path).replace("\\", "/")
-        ppt = self._ppt_workspace.replace("\\", "/") if self._ppt_workspace else ""
-        if ppt and (text == ppt or text.startswith(ppt + "/")):
-            text = "/ppt-workspace" + text[len(ppt) :]
-        try:
-            return str(self.sandbox._file_path(text))
-        except ValueError:
-            raise ValueError("只能访问本轮任务目录") from None
-
-    def _virtualize(self, result):
-        workspace = self.sandbox.workspace
-        for field in ("entries", "matches"):
-            entries = getattr(result, field, None)
-            if not entries:
-                continue
-            rewritten = []
-            for item in entries:
-                if isinstance(item, dict) and item.get("path"):
-                    item = {**item, "path": to_virtual_path(str(item["path"]), workspace).replace("\\", "/")}
-                rewritten.append(item)
-            setattr(result, field, rewritten)
-        if getattr(result, "path", None):
-            result.path = to_virtual_path(str(result.path), workspace).replace("\\", "/")
-        if getattr(result, "error", None):
-            result.error = virtualize_text(result.error, workspace)
-        return result
-
-    def _contained(self, path, result_type):
-        try:
-            return self._file_path(path), None
-        except ValueError:
-            return None, result_type(error="只能访问本轮任务目录")
-
-    # Resolve aliases before BaseSandbox encodes paths into its commands. Keep
-    # its bounded/paginated file protocol and execution-output secret redaction.
-    @_file_protocol
-    def ls(self, path):
-        contained, denied = self._contained(path, LsResult)
-        if denied is not None:
-            return denied
-        return self._virtualize(super().ls(contained))
-
-    async def als(self, path):
-        return await asyncio.to_thread(self.ls, path)
-
-    @_file_protocol
-    def read(self, file_path, offset=0, limit=2000):
-        contained, denied = self._contained(file_path, ReadResult)
-        if denied is not None:
-            return denied
-        return self._virtualize(super().read(contained, offset, limit))
-
-    async def aread(self, file_path, offset=0, limit=2000):
-        return await asyncio.to_thread(self.read, file_path, offset, limit)
-
-    @_file_protocol
-    def write(self, file_path, content):
-        contained, denied = self._contained(file_path, WriteResult)
-        if denied is not None:
-            return denied
-        return self._virtualize(super().write(contained, content))
-
-    async def awrite(self, file_path, content):
-        return await asyncio.to_thread(self.write, file_path, content)
-
-    @_file_protocol
-    def edit(self, file_path, old_string, new_string, replace_all=False):
-        contained, denied = self._contained(file_path, EditResult)
-        if denied is not None:
-            return denied
-        return self._virtualize(super().edit(contained, old_string, new_string, replace_all))
-
-    async def aedit(self, file_path, old_string, new_string, replace_all=False):
-        return await asyncio.to_thread(self.edit, file_path, old_string, new_string, replace_all)
-
-    @_file_protocol
-    def grep(self, pattern, path=None, glob=None):
-        contained, denied = self._contained(path, GrepResult)
-        if denied is not None:
-            return denied
-        return self._virtualize(super().grep(pattern, contained, glob))
-
-    async def agrep(self, pattern, path=None, glob=None):
-        return await asyncio.to_thread(self.grep, pattern, path, glob)
-
-    @_file_protocol
-    def glob(self, pattern, path=None):
-        contained, denied = self._contained(path, GlobResult)
-        if denied is not None:
-            return denied
-        return self._virtualize(super().glob(pattern, contained))
-
-    async def aglob(self, pattern, path=None):
-        return await asyncio.to_thread(self.glob, pattern, path)
-
-    def upload_files(self, files: list[tuple[str, bytes]]) -> list[FileUploadResponse]:
-        responses = []
-        for path, data in files:
-            try:
-                self.sandbox.write_workspace_file(self._file_path(path), data)
-                responses.append(FileUploadResponse(path=path))
-            except (ValueError, SandboxUnavailable):
-                responses.append(FileUploadResponse(path=path, error="permission_denied"))
-        return responses
-
-    def download_files(self, paths: list[str]) -> list[FileDownloadResponse]:
-        responses = []
-        for path in paths:
-            try:
-                content = self.sandbox.read_workspace_file(self._file_path(path))
-                responses.append(FileDownloadResponse(path=path, content=content))
-            except (ValueError, SandboxUnavailable):
-                responses.append(FileDownloadResponse(path=path, error="file_not_found"))
-        return responses

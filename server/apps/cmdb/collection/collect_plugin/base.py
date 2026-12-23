@@ -88,12 +88,13 @@ class CollectBase(metaclass=ABCMeta):
         from apps.cmdb.services.pc_discovery import vm_query_metric_name
 
         names = [vm_query_metric_name(metric) for metric in self._metrics]
+        if not names:
+            return ""
         if len(names) == 1:
             return "{}{{instance_id='{}'}}".format(names[0], self._instance_id)
-        # 完成轮次查询会带 evaluation time。VictoriaMetrics 对
-        # last_over_time((a or b)[w]) 加 time= 会返回空。
-        name_pattern = "|".join(re.escape(name) for name in names)
-        return "{{__name__=~'{}',instance_id='{}'}}".format(name_pattern, self._instance_id)
+        # VictoriaMetrics 把 (A or B)[短窗口] 当成隐式子查询，完成轮次窗口会得到空结果。
+        pattern = "|".join(re.escape(name) for name in names)
+        return f"{{__name__=~\"^({pattern})$\",instance_id='{self._instance_id}'}}"
 
     def get_collect_inst(self):
         if self._collect_inst is not None:

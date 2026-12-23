@@ -528,10 +528,19 @@ def test_collect_base_init_skips_dict_instances_for_ip_tasks(monkeypatch):
 def test_collect_base_prom_sql(monkeypatch):
     r = _dummy(monkeypatch)
     sql = r.prom_sql()
-    # 完成轮次查询会带 evaluation time。VictoriaMetrics 对
-    # last_over_time((a or b)[w]) 加 time= 会返回空，多指标必须用名称并集。
-    assert sql == "{__name__=~'host_info_gauge|host_proc_info_gauge',instance_id='cmdb_42'}"
+    assert sql == "{__name__=~\"^(host_info_gauge|host_proc_info_gauge)$\",instance_id='cmdb_42'}"
     assert " or " not in sql
+
+
+def test_collect_base_prom_sql_keeps_single_metric_selector(monkeypatch):
+    class _SingleMetricCollect(_DummyCollect):
+        @property
+        def _metrics(self):
+            return ["host_info_gauge"]
+
+    runner = _SingleMetricCollect(inst_name="h1", inst_id=1, task_id=42)
+    monkeypatch.setattr(type(runner), "model_id", property(lambda self: "host"))
+    assert runner.prom_sql() == "host_info_gauge{instance_id='cmdb_42'}"
 
 
 def test_collect_base_check_metrics(monkeypatch):

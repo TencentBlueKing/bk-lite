@@ -8,7 +8,7 @@ _PAGE_SIZE_MAX = int(os.getenv("LOG_MODULE_DATA_PAGE_SIZE_MAX", "500"))
 
 
 @nats_client.register
-def get_log_module_data(module, child_module, page, page_size, group_id):
+def get_log_module_data(module, child_module, page, page_size, group_id, query="", ids=""):
     """
     获取log模块数据
     """
@@ -27,6 +27,12 @@ def get_log_module_data(module, child_module, page, page_size, group_id):
         queryset = CollectInstance.objects.filter(collect_type_id=child_module, collectinstanceorganization__organization=group_id).distinct()
     else:
         raise ValueError("Invalid module type")
+    needle = str(query or "").strip()
+    if needle:
+        queryset = queryset.filter(name__icontains=needle)
+    selected = [item.strip() for item in str(ids or "").split(",") if item.strip()]
+    if selected:
+        queryset = queryset.filter(id__in=selected)
     # 计算总数
     total_count = queryset.count()
     # 计算分页

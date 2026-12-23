@@ -183,6 +183,7 @@ def test_anthropic_connection_validation_posts_minimal_request(monkeypatch):
             "messages": [{"role": "user", "content": "hi"}],
         },
         "timeout": 15,
+        "verify": True,
     }
     post.undo()
 

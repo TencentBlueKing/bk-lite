@@ -1,6 +1,6 @@
 # 区域 Proxy Leafnode 专用认证与出包契约（9393）
 
-状态：PR A 已合入，待隔离环境端到端验收；PR B 已本机验收，提交评审
+状态：PR A、PR B 已合入；PR C 已本机真实 Docker 验收，提交评审；待隔离环境端到端验收
 来源：工单 9393；废弃 PR [#7125](https://github.com/TencentBlueKing/bk-lite/pull/7125)；已合入部署侧 [bklite-website#174](https://github.com/WeOps-Lab/bklite-website/pull/174)。
 
 ## 背景
@@ -16,8 +16,8 @@ BK-Lite 出包仍连客户端口、不带 Leafnode 凭据、不渲染安装账�
 | PR | 范围 | 状态 |
 |---|---|---|
 | A | Server 出包契约、webhookd `proxy.sh` 渲染、`bootstrap.sh` 最小修复 | 已合入 [#7554](https://github.com/TencentBlueKing/bk-lite/pull/7554)，关联 [#7553](https://github.com/TencentBlueKing/bk-lite/issues/7553) |
-| B | `backfill_proxy_installer` 管理命令（CLI 与运维手册一致） | 已本机验收，提交评审，关联 [#7553](https://github.com/TencentBlueKing/bk-lite/issues/7553) |
-| C | 安装器暂存/预检/原子切换/回滚 | 待做，依赖 A |
+| B | `backfill_proxy_installer` 管理命令（CLI 与运维手册一致） | 已合入 [#7556](https://github.com/TencentBlueKing/bk-lite/pull/7556) |
+| C | 安装器暂存/预检/原子切换/回滚 | 已本机真实 Docker 验收，提交评审 |
 
 不做：`BaseAppException` / `AppExceptionMiddleware` 全局日志改动（与 9393 无关，另行评估）；
 `nats/node.py` 与 `cloudregion.py` 中 `get_deploy_script` 以外的日志改动。
@@ -68,6 +68,119 @@ python manage.py backfill_proxy_installer --region-id <id> --restore --rollback-
 - 只用 `self.stdout` / `CommandError`（管理命令属面向人的 CLI），不输出任何用户名、密码、
   密文或指纹；不新增 logger 调用。
 - 所有失败走 `CommandError`，退出码非 0。
+
+## PR C：Proxy 安装器事务化
+
+目标机行为已写入 bklite-website 运维手册「Proxy 升级和验收」，本节逐条兑现，不扩展：
+需要 Docker Compose v2、jq、flock；临时 NATS 预检源域与 TLS 并比对运行中的 mirror；
+保留 override 与 `.env` 站点变量（包内同名变量以新包为准）；保留旧模板 `4223` 端口；
+两次空间检查；轮换一份上一版本目录；关键服务就绪且 HTTPS 连续可用；失败恢复原目录并重建旧服务。
+
+### 结构
+
+- `agents/webhookd/infra/install-proxy-payload.tpl`（新增）：宿主机事务。`proxy.sh` 生成的
+  安装脚本 = 头部（`INSTALL_PATH`、`ARCHIVE` 两个变量）+ 本文件内容。不用 `.sh` 后缀：
+  webhookd 镜像把脚本目录下的 `*.sh` 设为可执行并暴露为接口，该片段不得可被单独调用。
+- `agents/webhookd/infra/proxy/bootstrap.sh`：两个入口。`bootstrap.sh preflight <live>`
+  在暂存目录执行，只读检查，不启动也不修改运行中的服务；`bootstrap.sh` 无参数时在正式目录
+  执行启动与就绪验收。
+- 本节取代 PR A「不新增目标机依赖、保留 docker-compose v1」一条：读取配置与服务状态依赖
+  `docker compose config/ps --format json`，缺 Compose v2、jq、flock 时在动任何文件前失败。
+
+### 目录与状态
+
+`live=$INSTALL_PATH`，`parent`、`name` 为其父目录与目录名，均在同一文件系统：
+
+| 路径 | 用途 |
+|---|---|
+| `$parent/.$name.install.lock` | `flock -n`，并发安装直接失败 |
+| `$parent/.$name.installing/` | 本次事务：`stage/`（候选）、`previous/`（切换时移入的旧目录）、标记文件 |
+| `$parent/.$name.rollback/` | 上一版本：`previous/` + 标记文件；仅在成功后整体替换 |
+
+阶段：`init`（创建事务目录）→ `stage`（复制旧目录、解包、合并 `.env`、收敛权限）→
+`preflight` → `switch`（`mv live previous`；`mv stage live`）→ `apply`（`bootstrap.sh`）→
+`commit`（轮换 `.rollback`、删除事务目录）。
+
+回滚判定以文件系统事实为准，不依赖阶段变量（`mv` 完成与信号到达之间存在竞态）：
+
+| 失败或中断时 | 结果 |
+|---|---|
+| 事务目录已存在（上次中断或回滚失败的残留） | 拒绝安装，提示人工核查该目录，不做任何修改 |
+| `init`、`stage`、`preflight` | 删除事务目录；`live`、`.rollback` 与运行中服务不受影响；同一安装包可直接重试 |
+| `switch` 之后（升级） | 候选目录移回 `stage`，`previous` 移回 `live`；若 `apply` 已开始，在 `live` 先 `docker compose down --remove-orphans`（被中断的 recreate 会留下改名的临时容器，直接 `up` 会因重名失败，实测），再 `up -d --force-recreate` 重建旧服务 |
+| `switch` 之后（全新安装） | 若 `apply` 已开始先 `docker compose down`（不加 `-v`），再移走候选目录；不残留半装服务 |
+| 回滚自身失败 | 保留事务目录，输出其路径，以原退出码退出 |
+
+退出码：`SIGINT` 130，`SIGTERM` 143，其他失败保持原码。任何路径都不删除 Docker 数据卷。
+bash 在前台子进程结束后才执行信号处理：信号发给整个进程组（Ctrl-C、systemd）时立即回滚；
+只发给安装器进程时，等当前步骤结束后回滚（实测 `apply` 中约 54s），结果相同。
+
+PR A 的 `umask 077` 使包内文件为 600、目录为 700，而 master 现有安装脚本只 chmod 三个文件，
+非 root 运行的 `apm-regional-collector` 读不到 `regional.yaml` 而反复重启，新装 Proxy 失败（实测）。
+本节的权限收敛修复该回归。
+
+### 暂存与合并
+
+- 拒绝：`live` 存在但不是普通目录或为符号链接；`live` 内含符号链接；`.rollback` 存在但为
+  符号链接或缺少 `previous/`、标记文件。
+- 空间：`parent` 可用空间 ≥ `live` 占用 + 解压后包大小 + 64 MiB，否则失败。
+- `stage` = `cp -a live/.` 后解包覆盖。override、`bin/` 等站点文件随之保留；`docker-compose.yaml`
+  以包内版本为准，原文件随 `previous/` 保留。不比对旧 compose 与包内模板：
+  安装器无法区分老版本模板与本地改动，比对会拦截所有正常的老版本 Proxy（#7125 的缺陷）。
+- `4223`：旧 `docker-compose.yaml` 的 nats 端口为 `"4223:4222"` 时，候选文件同步改为
+  `"4223:4222"`，其余端口不动。
+- `.env` 合并：包内 `.env` 在前；旧 `.env` 中 key 不在包内的行追加在后。只接受空行、`#` 注释、
+  单行 `[export ]KEY=value`（KEY 为 `[A-Za-z_][A-Za-z0-9_]*`，引号须在同一行闭合）。
+  出现其他行时 `preflight` 前失败，只报行号，不输出内容，提示迁入 override 后重试。
+- 权限：`stage` 700；`.env`、`conf/nats/nats.conf`、两个 `proxy.key` 600；`conf/certs` 711；
+  `conf/certs/ca.crt`、`conf/apm/regional.yaml` 644。
+
+### 预检（`bootstrap.sh preflight <live>`）
+
+1. `docker compose config` 校验候选目录。
+2. 用包内 NATS 镜像对候选 `nats.conf` 执行 `nats-server -t`。
+3. 用候选配置（替换为唯一的 JetStream domain）起临时 NATS 容器（不发布宿主机端口，结束即删），
+   请求 `$JS.<source_domain>.API.STREAM.INFO.<stream>`：可达（存在或 `err_code 10059` 不存在）即通过；
+   有限次重试后仍不可达则失败，提示核对 Leafnode 地址、TLS、凭据与源域。
+4. 升级时：源 stream 不存在则失败（先恢复源流）；运行中 Proxy 已有本地 mirror 且
+   `mirror.name` 或 `mirror.external.api` 与候选不同则失败，提示安排迁移。
+   全新安装允许源 stream 不存在（空仓库先部署）。
+
+### 启动与验收（`bootstrap.sh`）
+
+1. 复制采集器二进制前，按待复制大小 + 64 MiB 再次检查 `bin/` 所在文件系统空间。
+2. `docker compose up -d --force-recreate`。
+3. 源 stream 不存在：提示上传首包后重跑安装，正常结束。存在：本地 mirror 不存在则用
+   `conf/nats/jetstream.json` 创建，存在则复核来源；等待 `mirror.lag == 0` 且无错误。
+4. 就绪：除 `apm-regional-queue-init` 外的服务均 `running`（redis 为 `healthy`），
+   `apm-regional-queue-init` 以 0 退出；在 `bklite-proxy` 网络内用包内 CA 访问
+   `https://traefik:<TRAEFIK_WEB_PORT>/`，连续两次返回 2xx/3xx。超时失败。
+
+### 安全
+
+- 读取配置只用 `docker compose config --format json`，不 `source .env`。
+- NATS 账号密码以 `-e NATS_USER -e NATS_PASSWORD` 传给容器，不出现在任何命令行参数中。
+- 脚本输出不含 `.env` 内容、密码、私钥。
+
+### 验收
+
+自动化（`agents/webhookd/infra/tests/test_proxy_upgrade.py`）：用 PATH 中的假 `docker` /
+`flock` / `mv` 记录调用与注入故障，生产脚本不得包含任何测试开关。
+
+- 全新安装成功；升级成功：override 与站点变量保留、包内变量更新、`4223` 保留、权限正确、
+  `.rollback/previous` 为升级前目录且第二次升级时被替换。
+- 在 `init`、`stage`、`preflight`、`mv live previous` 之后、`mv stage live` 之后、`apply` 中
+  分别注入失败与 `SIGTERM`：`live` 与升级前逐字节一致；`apply` 已开始时在 `live` 调用了
+  `up -d --force-recreate`；全新安装失败不留目录与服务；退出码符合约定；
+  `init`、`stage`、`preflight` 中断后同一安装包重跑成功。
+- 拒绝且不修改任何文件：并发锁、事务目录残留、符号链接、`.rollback` 不合法、空间不足、
+  `.env` 含多行值（输出不含该值）、缺 Compose v2 / jq / flock。
+- 预检：源域不可达、存量 mirror 来源不同、升级时源 stream 缺失均失败且不切换。
+- 假 `docker` 记录的全部参数中不出现哨兵密码。
+- 现有 `test_proxy_package_contract.py`、`test_proxy_certificate_san.py` 保持通过。
+
+本机（验收人执行）：在 Linux 容器内挂载宿主 Docker，用真实镜像依次完成全新安装、升级、
+`apply` 中 `SIGTERM` 自动恢复。
 
 ## 契约选择（Server，`RegionService.get_deploy_script`）
 

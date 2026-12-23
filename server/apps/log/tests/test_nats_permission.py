@@ -64,6 +64,14 @@ class TestGetLogModuleData:
         with pytest.raises(ValueError, match="Invalid module type"):
             get_log_module_data("unknown", None, 1, 10, 1)
 
+    def test_query_filters_before_pagination(self):
+        for i, name in enumerate(["alpha", "beta", "alphabet"]):
+            group = LogGroup.objects.create(id=f"lg-q-{i}", name=name, rule={})
+            LogGroupOrganization.objects.create(log_group=group, organization=4)
+        result = get_log_module_data("log_group", None, 1, 10, 4, query="alp")
+        assert result["count"] == 2
+        assert sorted(item["name"] for item in result["items"]) == ["alpha", "alphabet"]
+
 
 class TestGetLogModuleList:
     def test_structure_includes_collect_types_as_children(self, collect_type):

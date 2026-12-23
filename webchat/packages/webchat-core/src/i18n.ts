@@ -34,6 +34,7 @@ const interpolate = (template: string, values?: TranslateValues): string => {
 const zh: Record<string, string> = {
   // ── 会话 ────────────────────────────────────────────────────────────────
   'session.new': '新会话',
+  'session.retryLoad': '会话加载失败，点击重试',
   'session.channelFallback': '渠道 {id}',
   'session.justNow': '刚刚',
   'session.minutesAgo': '{count} 分钟前',
@@ -110,6 +111,7 @@ const zh: Record<string, string> = {
 
   // ── 消息操作 ────────────────────────────────────────────────────────────
   'message.copy': '复制',
+  'message.copyFailed': '无法复制消息',
   'message.like': '点赞',
   'message.undoFeedback': '撤回评价',
   'feedback.rate': '评价回复',
@@ -202,6 +204,7 @@ const zh: Record<string, string> = {
 const en: Record<string, string> = {
   // ── Sessions ────────────────────────────────────────────────────────────
   'session.new': 'New conversation',
+  'session.retryLoad': 'Failed to load conversation. Try again',
   'session.channelFallback': 'Channel {id}',
   'session.justNow': 'just now',
   'session.minutesAgo': '{count} min ago',
@@ -278,6 +281,7 @@ const en: Record<string, string> = {
 
   // ── Message actions ─────────────────────────────────────────────────────
   'message.copy': 'Copy',
+  'message.copyFailed': 'Could not copy message',
   'message.like': 'Like',
   'message.undoFeedback': 'Remove rating',
   'feedback.rate': 'Rate response',

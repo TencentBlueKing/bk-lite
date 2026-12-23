@@ -255,7 +255,8 @@ docker compose ps server
 ### 9.2 重新执行包初始化
 
 使用部署脚本中原有的版本号和文件路径重新执行失败命令。不要凭空修改版本号，
-也不要默认添加 `--force-upload`。
+也不要默认添加 `--force-upload`。清理旧版本与超时排查无关，排障时不要带
+`--keep-versions`。
 
 示例：
 

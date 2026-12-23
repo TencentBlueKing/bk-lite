@@ -3,19 +3,20 @@
   "plugin": "RabbitMQ",
   "templates": [
     {
-      "name": "节点存活状态",
-      "alert_name": "RabbitMQ节点 ${resource_name} 服务中断，当前 ${value}",
-      "description": "监测节点持续运行时间（秒）。Management API 的 uptime 为毫秒，策略已换算为秒；异常重启会导致连接中断。",
+      "name": "RabbitMQ 节点重启",
+      "alert_name": "RabbitMQ节点 ${resource_name} 运行时间过短，当前 ${value}",
+      "description": "监测节点持续运行时间（秒）。Management API 的 uptime 为毫秒，策略已换算为秒。运行时间小于 600 秒时告警，用于识别节点重启，与节点宕机分开。",
       "metric_name": "rabbitmq_node_uptime",
       "algorithm": "last_over_time",
       "threshold": [
         {
-          "level": "critical",
-          "value": 60,
-          "method": "<="
+          "level": "warning",
+          "value": 600,
+          "method": "<"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "key": "节点存活状态"
     },
     {
       "name": "磁盘告警",

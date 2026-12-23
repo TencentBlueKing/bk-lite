@@ -50,16 +50,18 @@ def test_plan_parameterizes_filters_and_both_permission_scopes():
     assert "log.billing_date >=" in compiled.statement
 
 
-def test_plan_applies_instance_name_permission_inside_each_org_scope():
-    scoped = {1: {"inst_names": ["allowed-bill"]}}
+def test_plan_applies_instance_uuid_permission_inside_each_org_scope():
+    scoped = {1: {"inst_names": ["bill-uuid"]}}
     compiled = compile_cloud_cost_query(
-        _plan(bill_permission_map=scoped, log_permission_map={2: {"inst_names": ["allowed-log"]}}),
+        _plan(bill_permission_map=scoped, log_permission_map={2: {"inst_names": ["log-uuid"]}}),
     )
 
-    assert "bill.inst_name IN" in compiled.statement
-    assert "log.inst_name IN" in compiled.statement
-    assert ["allowed-bill"] in compiled.params.values()
-    assert ["allowed-log"] in compiled.params.values()
+    assert "bill.inst_uuid IN" in compiled.statement
+    assert "log.inst_uuid IN" in compiled.statement
+    assert "bill.inst_name IN" not in compiled.statement
+    assert "log.inst_name IN" not in compiled.statement
+    assert ["bill-uuid"] in compiled.params.values()
+    assert ["log-uuid"] in compiled.params.values()
 
 
 def test_distribution_rejects_unregistered_group_field():

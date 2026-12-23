@@ -88,13 +88,8 @@ def test_create_isolated_clients_and_invoke(monkeypatch):
     monkeypatch.setattr("apps.opspilot.metis.llm.common.llm_client_factory.OpenAI", openai_cls)
     monkeypatch.setattr("apps.opspilot.metis.llm.common.llm_client_factory.anthropic.Anthropic", anthro_cls)
 
-    openai_client = LLMClientFactory.create_isolated_client(_request())
-    assert openai_client is openai_cls.return_value
-    openai_cls.assert_called_once()
-    assert openai_cls.call_args.kwargs["base_url"] == "http://llm.local"
-
-    anthro_client = LLMClientFactory.create_isolated_client(_request(protocol_type="anthropic", openai_api_base=""))
-    assert anthro_client is anthro_cls.return_value
+    anthro_cls.return_value.messages.create.return_value = SimpleNamespace(content="done")
+    assert LLMClientFactory.invoke_isolated(_request(protocol_type="anthropic", openai_api_base=""), [HumanMessage(content="hi")]) == "done"
     assert anthro_cls.call_args.kwargs["base_url"] == "https://api.anthropic.com"
 
     openai_cls.return_value.chat.completions.create.return_value = SimpleNamespace(
@@ -102,6 +97,8 @@ def test_create_isolated_clients_and_invoke(monkeypatch):
     )
     text = LLMClientFactory.invoke_isolated(_request(), [HumanMessage(content="hi")])
     assert text == "rewritten"
+    openai_cls.assert_called_once()
+    assert openai_cls.call_args.kwargs["base_url"] == "http://llm.local"
     payload = openai_cls.return_value.chat.completions.create.call_args.kwargs
     assert payload["messages"][0] == {"role": "user", "content": "hi"}
     assert payload["temperature"] == 0.2
@@ -204,7 +201,7 @@ def test_invoke_isolated_openai_roles_and_model_extras(monkeypatch):
 
     other = SimpleNamespace(type="assistant", content="prev")
     text = LLMClientFactory.invoke_isolated(
-        _request(model="Qwen2.5"),
+        _request(model="Qwen2.5", extra_config={"show_think": False}),
         [HumanMessage(content="q"), {"role": "user", "content": "dict"}, other],
     )
     assert text == "ok"
@@ -219,12 +216,12 @@ def test_invoke_isolated_openai_roles_and_model_extras(monkeypatch):
         "chat_template_kwargs": {"enable_thinking": False},
     }
 
-    LLMClientFactory.invoke_isolated(_request(model="deepseek-v3"), [HumanMessage(content="x")])
+    LLMClientFactory.invoke_isolated(_request(model="deepseek-v3", extra_config={"show_think": False}), [HumanMessage(content="x")])
     assert openai_cls.return_value.chat.completions.create.call_args.kwargs["extra_body"] == {
         "enable_thinking": False,
         "thinking": {"type": "disabled"},
     }
-    LLMClientFactory.invoke_isolated(_request(model="gemma-3"), [HumanMessage(content="x")])
+    LLMClientFactory.invoke_isolated(_request(model="gemma-3", extra_config={"show_think": False}), [HumanMessage(content="x")])
     assert openai_cls.return_value.chat.completions.create.call_args.kwargs["extra_body"]["chat_template_kwargs"] == {"enable_thinking": False}
 
 
@@ -289,3 +286,40 @@ def test_openai_client_reconnects_after_the_event_loop_closes():
         assert asyncio.run(fetch(second.root_async_client._client)) == 200
     finally:
         server.shutdown()
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_isolated_openai_retries_without_unsupported_response_format(monkeypatch, stream):
+    client = MagicMock()
+    monkeypatch.setattr(LLMClientFactory, "_create_isolated_openai_client", lambda request: client)
+    create = client.chat.completions.create
+    choice = SimpleNamespace(message=SimpleNamespace(content="ok"), delta=SimpleNamespace(content="ok"), finish_reason="stop")
+    reply = SimpleNamespace(choices=[choice])
+    create.side_effect = [ValueError("unsupported response_format"), [reply] if stream else reply]
+    request = _request(model="qwen3", max_output_tokens=128, extra_config={"response_format": {"type": "json_object"}})
+    messages = [HumanMessage(content="hello")]
+    result = "".join(LLMClientFactory.stream_isolated(request, messages)) if stream else LLMClientFactory.invoke_isolated(request, messages)
+    assert result == "ok"
+    first, retry = create.call_args_list
+    assert first.kwargs == {**retry.kwargs, "response_format": {"type": "json_object"}}
+    assert "response_format" not in retry.kwargs
+    assert retry.kwargs["messages"] == [{"role": "user", "content": "hello"}]
+    assert retry.kwargs["max_tokens"] == 128
+    assert retry.kwargs["extra_body"]["enable_thinking"] is False
+    assert retry.kwargs.get("stream", False) is stream
+
+
+def test_isolated_anthropic_stream_preserves_request_and_usage(monkeypatch):
+    client = MagicMock()
+    monkeypatch.setattr(LLMClientFactory, "_create_isolated_anthropic_client", lambda request: client)
+    stream = client.messages.stream.return_value.__enter__.return_value
+    stream.text_stream = ["a", "b"]
+    stream.get_final_message.return_value = SimpleNamespace(stop_reason="max_tokens", usage=SimpleNamespace(input_tokens=8, output_tokens=2))
+    messages = [{"role": "system", "content": "rules"}, HumanMessage(content="hello")]
+    request = _request(protocol_type="anthropic", model="claude", max_output_tokens=2)
+    assert list(LLMClientFactory.stream_isolated(request, messages)) == ["a", "b"]
+    client.messages.stream.assert_called_once_with(
+        model="claude", system="rules", messages=[{"role": "user", "content": "hello"}], max_tokens=2, temperature=0.2
+    )
+    assert request.extra_config["_isolated_output_truncated"] is True
+    assert request.extra_config["_isolated_usage"] == {"input_tokens": 8, "output_tokens": 2}

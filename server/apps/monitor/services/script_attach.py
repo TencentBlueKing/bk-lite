@@ -192,7 +192,7 @@ def script_collect_scope_plugin_ids(policy):
     None：不是脚本策略，扫描范围保持策略来源。
     空集合：标明是脚本策略，但无法确定插件，不把整个对象拿去扫无数据。
     """
-    from apps.monitor.tasks.utils.policy_multi import query_metric_items
+    from apps.monitor.services.policy_multi import query_metric_items
 
     items = query_metric_items(getattr(policy, "query_condition", None) or {})
     # 只认数字主键。其它形态的 metric_id 不可能是脚本指标，交给原有扫描流程处理。

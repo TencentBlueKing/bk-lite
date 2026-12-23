@@ -351,3 +351,35 @@ test('batched and immediate modes produce the same final message and session', (
 
   assert.deepEqual(replay(true), replay(false));
 });
+
+test('replayed frames use the server duration and never carry it across runs', () => {
+  const harness = createHarness();
+  for (const runId of ['first', 'legacy']) {
+    harness.dispatch({ type: 'RUN_STARTED', runId, timestamp: runId === 'first' ? 1000 : undefined });
+    harness.dispatch({ type: 'TEXT_MESSAGE_START', role: 'assistant' });
+    harness.dispatch({ type: 'TEXT_MESSAGE_CONTENT', delta: 'answer' });
+    harness.dispatch({ type: 'RUN_FINISHED', runId, timestamp: 19250 });
+  }
+  assert.equal(harness.messages[0].metadata.elapsedMs, 18250);
+  assert.equal(harness.messages[1].metadata.elapsedMs, undefined);
+});
+
+test('live steering closes pending text before starting the revised answer', () => {
+  const harness = createHarness();
+  harness.dispatch({ type: 'RUN_STARTED', rawEvent: { inline_activity: true } });
+  harness.dispatch({ type: 'TEXT_MESSAGE_START', messageId: 'one' });
+  harness.dispatch({ type: 'TEXT_MESSAGE_CONTENT', delta: 'draft' });
+  harness.dispatch.appendSteer({ id: 'a', message: 'only active' });
+  harness.dispatch({ type: 'TEXT_MESSAGE_START', messageId: 'two' });
+  harness.dispatch({ type: 'TEXT_MESSAGE_CONTENT', delta: 'final' });
+  harness.dispatch({ type: 'RUN_FINISHED' });
+  harness.runFrame();
+  for (const row of [harness.messages.at(-1), harness.session.messages.at(-1)]) {
+    assert.equal(row.content, 'final');
+    assert.deepEqual(row.metadata.contentChunks, [
+      { type: 'text', content: 'draft', activity: true },
+      { type: 'steer', id: 'a', content: 'only active' },
+      { type: 'text', content: 'final' },
+    ]);
+  }
+});

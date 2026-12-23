@@ -354,11 +354,10 @@ def test_macos_vm_query_writes_pc_software_and_install_on(load_fixture, graph, m
     assert requests[0]["url"].endswith("/prometheus/api/v1/query")
     assert requests[0]["timeout"] == 60
     query = requests[0]["data"]["query"]
-    assert query.startswith("last_over_time((")
-    assert "__name__=~" in query
+    assert query.startswith("last_over_time(({__name__=~")
+    assert f"instance_id='cmdb_{task.id}'" in query
     assert "pc_info_gauge" in query
     assert "pc_software_info_gauge" in query
-    assert f"instance_id='cmdb_{task.id}'" in query
     assert " or " not in query
     assert query.endswith(")[1h])")
     assert requests[0]["data"]["latency_offset"] == "1ms"

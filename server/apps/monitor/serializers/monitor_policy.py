@@ -7,7 +7,7 @@ from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import monitor_logger as logger
 from apps.monitor.constants.alert_policy import AlertConstants
 from apps.monitor.models.monitor_policy import MonitorPolicy
-from apps.monitor.tasks.utils.policy_methods import (
+from apps.monitor.services.policy_methods import (
     ALLOWED_FORECAST_LOOKBACK,
     COMPARE_MODE_BASELINE_DAYS,
     COMPARE_MODE_BASELINE_WEEKS,
@@ -652,7 +652,7 @@ class MonitorPolicySerializer(serializers.ModelSerializer):
     def _validate_multi_condition_metrics(self, query_condition, errors):
         from apps.monitor.expression.conditions import compile_filter_to_query
         from apps.monitor.models.monitor_metrics import Metric
-        from apps.monitor.tasks.utils.policy_multi import condition_metric_items, is_formula_condition
+        from apps.monitor.services.policy_multi import condition_metric_items, is_formula_condition
 
         queries = [item for item in query_condition.get("queries") or [] if isinstance(item, dict)]
         metric_ids = []

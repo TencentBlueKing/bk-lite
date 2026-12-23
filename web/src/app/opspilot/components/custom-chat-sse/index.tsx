@@ -1,9 +1,9 @@
 import { findRegenerationMessage } from '@bk-lite/chat-content/regeneration';
-import { deriveChatTurnStatus } from '@bk-lite/chat-content/core';
+import { deriveChatTurnStatus, isInlineTurnStatus } from '@bk-lite/chat-content/core';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {Image, Input, message as antMessage, Modal, Popconfirm, Tooltip, Upload} from 'antd';
-import {DeleteOutlined, DownloadOutlined, FullscreenExitOutlined, FullscreenOutlined, LoadingOutlined, PaperClipOutlined, SendOutlined} from '@ant-design/icons';
-import { ChatContentProvider, ChatTurnStatus, ExecutionPlanPanel, normalizeThinkingText, renderChatMarkdown, sanitizeChatHtml as sanitizeHtml } from '@bk-lite/chat-content/ui';
+import {Dropdown, Image, Input, message as antMessage, Modal, Popconfirm, Tooltip, Upload} from 'antd';
+import {HistoryOutlined, DeleteOutlined, DownloadOutlined, FullscreenExitOutlined, FullscreenOutlined, LoadingOutlined, PaperClipOutlined, SendOutlined} from '@ant-design/icons';
+import { ChatMarkdownBody, ConversationActions, ConversationEdit, ConversationComposer, ConversationReceipt, ConversationFollow, ConversationEmpty, timelineAnswer, ChatContentProvider, ChatTurnStatus, ExecutionPlanPanel, normalizeThinkingText, renderChatMarkdown, sanitizeChatHtml as sanitizeHtml } from '@bk-lite/chat-content/ui';
 import '@bk-lite/chat-content/style.css';
 import useApiClient from '@/utils/request';
 import { useWikiApi } from '@/app/opspilot/api/wiki';
@@ -29,7 +29,8 @@ import { hydrateGeneratedFileLinks, isRenderableReportDownload, rewriteAttachmen
 import {CustomChatMessage, type UserChoiceRequest} from '@/app/opspilot/types/global';
 import {useSession} from 'next-auth/react';
 import {useAuth} from '@/context/auth';
-import {CustomChatSSEProps, GuideParseResult} from '@/app/opspilot/types/chat';
+import {CustomChatSSEProps} from '@/app/opspilot/types/chat';
+import { useTestConversation } from './hooks/useTestConversation';
 import {useSSEStream} from './hooks/useSSEStream';
 import {useSendMessage} from './hooks/useSendMessage';
 import {initToolCallTooltips, setToolCallRendererLocale} from './toolCallRenderer';
@@ -62,13 +63,13 @@ import {
 import DistributeFileButton from './DistributeFileButton';
 import StagedDistributeFiles from './StagedDistributeFiles';
 
-const messageActionsClass = `max-h-0 overflow-hidden pointer-events-none opacity-0 transition-opacity motion-reduce:transition-none
-  group-hover:mt-1 group-hover:max-h-none group-hover:overflow-visible group-hover:pointer-events-auto group-hover:opacity-100
-  group-focus-within:mt-1 group-focus-within:max-h-none group-focus-within:overflow-visible group-focus-within:pointer-events-auto group-focus-within:opacity-100
-  [@media(hover:none)]:mt-1 [@media(hover:none)]:max-h-none [@media(hover:none)]:overflow-visible [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100`;
+const messageActionsClass = `mt-1 flex h-7 items-center pointer-events-none opacity-0 transition-opacity motion-reduce:transition-none
+  group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100
+  [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100`;
 
 const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
   handleSendMessage,
+  testConversation,
   initialMessages = [],
   startAtTop = false,
   mode = 'chat',
@@ -86,6 +87,7 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
   userTextLimit,
 }) => {
   const { t, locale } = useTranslation();
+  const runEnabled = Boolean(testConversation);
   const { post } = useApiClient();
   const { fetchPage, fetchMaterialInfo } = useWikiApi();
   const imeEnterGuard = useImeEnterGuard();
@@ -105,6 +107,8 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
   const [value, setValue] = useState('');
   const [loading, setLoading] = useState(false);
   const [drafts, setDrafts] = useState<Array<ChatAttachmentMeta & { localId: string; file?: File }>>([]);
+  const [editingId, setEditingId] = useState<string>();
+  const sessionDrafts = useRef(new Map<string, { text: string; files: typeof drafts }>());
   const [stagedDistributeFiles, setStagedDistributeFiles] = useState<Array<{ id: number; name: string; size: number }>>([]);
   const [stagedListVersion, setStagedListVersion] = useState(0);
   const draftPreviewUrls = useRef(new Set<string>());
@@ -170,6 +174,7 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
   }, []);
 
   const scheduleScrollToBottom = useCallback(() => {
+    if (runEnabled) return;
     if (scrollAnimationFrameRef.current !== null) {
       cancelAnimationFrame(scrollAnimationFrameRef.current);
     }
@@ -178,7 +183,7 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
       scrollAnimationFrameRef.current = null;
       scrollToBottom();
     });
-  }, [scrollToBottom]);
+  }, [runEnabled, scrollToBottom]);
 
   useEffect(() => {
     if (messages.length > 0 && !startAtTop) {
@@ -256,7 +261,18 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
     onContextUsage: setContextUsage,
   });
 
+  const run = useTestConversation({
+    conversation: testConversation,
+    token,
+    unavailable: t('chat.connectionError'),
+    currentBot: currentBotMessageRef,
+    updateMessages,
+    setContextUsage,
+    setLoading,
+  });
+
   const { sendMessage } = useSendMessage({
+    submitRun: runEnabled ? run.submit : undefined,
     loading,
     token,
     messages,
@@ -269,12 +285,14 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
   });
 
   const lastMessage = messages[messages.length - 1];
-  const pendingChoice = lastMessage?.role === 'bot' ? pendingUserChoice(lastMessage.userChoiceRequests) : undefined;
+  const pendingChoice = lastMessage?.role === 'bot' && (!runEnabled || run.waiting?.id === lastMessage.id) ? pendingUserChoice(lastMessage.userChoiceRequests) : undefined;
   const statusMessage = lastMessage?.role === 'bot' && (!loading || lastMessage.id === currentBotMessageRef.current?.id) ? lastMessage : undefined;
   const activeChoice = statusMessage ? pendingChoice : undefined;
-  const activeApproval = statusMessage?.approvalRequests?.find(request => request.status === 'pending');
+  const activeApproval = !runEnabled || run.active?.id === statusMessage?.id
+    ? statusMessage?.approvalRequests?.find(request => request.status === 'pending') : undefined;
   const statusTools = statusMessage?.toolCalls || [];
   const currentTool = [...statusTools].reverse().find(tool => tool.status === 'calling')?.name;
+  const hasAnswer = Boolean(timelineAnswer(statusMessage?.content || '', statusMessage?.timeline).trim());
   const turnStatus = deriveChatTurnStatus({
     active: loading,
     waitingForConfirmation: Boolean(activeChoice || activeApproval),
@@ -285,12 +303,13 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
     plannedExecutionActivity: statusMessage?.plannedExecutionActivity,
     currentTool,
     isThinking: statusMessage?.isThinking,
-    isAnalyzingResult: Boolean(statusTools.length && !currentTool && !statusMessage?.content?.trim()),
+    isAnalyzingResult: Boolean(statusTools.length && !currentTool && !hasAnswer),
     jobSubmitted: statusMessage?.jobSubmitted,
     jobOutputs: statusMessage?.jobOutputs,
     jobOutcome: statusMessage?.jobTaskOutcome,
     hasUnconfirmedOutcome: statusMessage?.plannedExecutionSteps?.some(step => step.status === 'unconfirmed'),
   });
+  const showInlineStatus = runEnabled && isInlineTurnStatus(turnStatus);
   const hasTurnProcess = Boolean(statusMessage && (
     statusTools.length || statusMessage.plannedExecutionSteps?.length || statusMessage.plannedExecutionActivity ||
     statusMessage.plannedExecutionStatus || statusMessage.jobOutputs?.length || statusMessage.jobSubmitted ||
@@ -319,34 +338,6 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
   };
 
   const displayMessages = useMemo(() => applyAnsweredUserChoices(messages), [messages]);
-
-  // Parse guide with proper HTML escaping
-  const parseGuideItems = useCallback((guideText: string): GuideParseResult => {
-    if (!guideText) return { text: '', items: [], renderedHtml: '' };
-
-    const regex = /\[([^\]]+)\]/g;
-    const items: string[] = [];
-    let match;
-
-    while ((match = regex.exec(guideText)) !== null) {
-      items.push(match[1]);
-    }
-
-    // Escape HTML entities to prevent XSS
-    const escapeHtml = (text: string) => {
-      return text
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-    };
-
-    // 纯文本引导语（去掉 [问题] 标签）
-    const pureIntro = escapeHtml(guideText.replace(/\[([^\]]+)\]/g, '').trim()).replace(/\n/g, '<br>');
-
-    return { text: guideText, items, renderedHtml: pureIntro };
-  }, []);
 
   // Parse links with proper HTML escaping
   const parseReferenceLinks = useCallback((content: string) => {
@@ -405,19 +396,6 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
       return `<button class="suggestion-button inline-block text-[var(--color-text-1)] text-left border border-[var(--color-border-1)] rounded-full px-3 py-1.5 mx-1 my-1 cursor-pointer text-xs transition-all duration-200 ease-in-out hover:shadow-md hover:-translate-y-0.5 hover:border-blue-400 active:scale-95" data-suggestion="${trimmedText}">${trimmedText}</button>`;
     });
   }, []);
-
-  // Handle clicks
-  const handleGuideClick = useCallback(
-    (event: React.MouseEvent<HTMLDivElement>) => {
-      if (mode !== 'chat') return;
-      const target = event.target as HTMLElement;
-      if (target.classList.contains('guide-clickable-item')) {
-        const content = target.getAttribute('data-content');
-        if (content) sendMessage(content);
-      }
-    },
-    [mode, sendMessage]
-  );
 
   const handleSuggestionClick = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
@@ -506,7 +484,10 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
 
   const handleFullscreenToggle = () => setIsFullscreen(!isFullscreen);
 
-  const handleClearMessages = () => {
+  const handleClearMessages = async () => {
+    if (runEnabled && !await run.clear()) return;
+    setEditingId(undefined);
+    sessionDrafts.current.delete(run.sessionId);
     stopSSEConnection();
     updateMessages([]);
     currentBotMessageRef.current = null;
@@ -579,6 +560,44 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
   }, [conversationHistoryEnabled, initialContextUsage]);
 
   const hasPendingDraft = drafts.some((item) => item.status === 'pending');
+  const lastQuestion = displayMessages.findLast(item => item.role === 'user');
+  const actionsBusy = !run.ready || run.busy || hasPendingDraft || !!editingId;
+  const canEdit = !loading && !run.active && !run.waiting && !run.queue.pending.some(item => item.state === 'queued');
+  const openTestSession = (id: string, initial?: { text: string; files: typeof drafts }) => {
+    if (!testConversation || id === testConversation.sessionId) return;
+    const saved = initial || sessionDrafts.current.get(id);
+    sessionDrafts.current.set(testConversation.sessionId, { text: value, files: drafts });
+    sessionDrafts.current.delete(id);
+    setValue(saved?.text || '');
+    setDrafts(saved?.files || []);
+    setEditingId(undefined);
+    setMessages([]);
+    currentBotMessageRef.current = null;
+    setLoading(false);
+    setContextUsage(null);
+    setPlanReveal(undefined);
+    submittingJobRef.current = false;
+    followOutputRef.current = true;
+    run.openSession(id);
+  };
+  const branchFrom = async (message: CustomChatMessage) => {
+    const question = message.role === 'user';
+    const next = await run.fork(message.id, question ? 'user' : 'assistant');
+    if (next) openTestSession(next.session_id, question ? {
+      text: message.content,
+      files: (next.fork_attachments || []).map(file => ({ ...file, localId: crypto.randomUUID() })),
+    } : undefined);
+  };
+  const sendEdited = async (id: string, text: string) => {
+    if (!canEdit || hasPendingDraft || id !== lastQuestion?.id) return false;
+    const submission = await handleSendMessage?.(text, messages);
+    if (!submission) return false;
+    const next = await run.fork(id, 'user', submission.payload);
+    if (!next) return false;
+    openTestSession(next.session_id);
+    return true;
+  };
+
   const readyDrafts = drafts.filter((item) => item.status === 'ready' && item.id);
   const overUserTextLimit = userTextLimit != null && Array.from(value).length > userTextLimit;
 
@@ -587,9 +606,9 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
       if (mode === 'display' || (choice?.choiceId && choice.choiceId !== pendingChoice?.choice_id)) return false;
       if (userTextLimit != null && Array.from(msg).length > userTextLimit) return false;
       const ready = (attachments || []).filter((item) => item.status === 'ready' && item.id);
-      if ((msg.trim() || ready.length > 0) && !loading && token && !hasPendingDraft) {
+      if ((msg.trim() || ready.length > 0) && (!loading || runEnabled) && token && !hasPendingDraft) {
         followOutputRef.current = true;
-        currentBotMessageRef.current = null;
+        if (!runEnabled) currentBotMessageRef.current = null;
         submittingJobRef.current = Boolean(
           pendingChoice?.purpose === 'job_confirmation' && choice?.optionKey &&
           choice.optionKey === pendingChoice.options[0]?.key
@@ -611,7 +630,7 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
       }
       return false;
     },
-    [hasPendingDraft, loading, token, sendMessage, messages, mode, pendingChoice, userTextLimit]
+    [hasPendingDraft, loading, runEnabled, token, sendMessage, messages, mode, pendingChoice, userTextLimit]
   );
 
   useEffect(() => {
@@ -729,33 +748,26 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
     });
   }, [stageDistributeFile, t]);
 
-  const handleCopyMessage = (content: string) => {
-    // 移除 HTML 标签，保留纯文本
-    const tempDiv = document.createElement('div');
-    tempDiv.innerHTML = content;
-    const plainText = tempDiv.textContent || tempDiv.innerText || content;
+  const handleCopyMessage = async (content: string) => {
+    let plainText = content;
+    if (!runEnabled) {
+      const tempDiv = document.createElement('div');
+      tempDiv.innerHTML = sanitizeHtml(content);
+      plainText = tempDiv.textContent || tempDiv.innerText || content;
+    }
+    if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(plainText);
 
-    // 使用现代 API 或降级方案
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(plainText).catch(
-        err => console.error(`${t('chat.copyFailed')}:`, err)
-      );
-    } else {
-      // 降级方案：使用 execCommand
-      const textArea = document.createElement('textarea');
-      textArea.value = plainText;
-      textArea.style.position = 'fixed';
-      textArea.style.left = '-999999px';
-      textArea.style.top = '-999999px';
-      document.body.appendChild(textArea);
-      textArea.focus();
+    const textArea = document.createElement('textarea');
+    textArea.value = plainText;
+    textArea.className = 'fixed -left-full top-0 opacity-0';
+    const active = document.activeElement;
+    document.body.appendChild(textArea);
+    try {
       textArea.select();
-      try {
-        document.execCommand('copy');
-      } catch (err) {
-        console.error(`${t('chat.copyFailed')}:`, err);
-      }
-      document.body.removeChild(textArea);
+      if (!document.execCommand('copy')) throw new Error('copy');
+    } finally {
+      textArea.remove();
+      if (active instanceof HTMLElement) active.focus({ preventScroll: true });
     }
   };
 
@@ -786,8 +798,41 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
     }));
   }, [updateMessages]);
 
+  const renderAttachments = (msg: CustomChatMessage) => msg.attachments?.length ? (
+    <div className="mb-2 flex flex-wrap gap-2">
+      {msg.attachments.map((item) => (
+        isImageMime(item.mime) && item.previewUrl ? (
+          <img key={item.id} src={item.previewUrl} alt={item.name} className="h-[120px] w-[120px] rounded object-cover" />
+        ) : (
+          <button
+            key={item.id}
+            type="button"
+            title={t('chat.downloadFile', '点击下载')}
+            className="group inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg)] px-3 py-1.5 text-xs text-[var(--color-text-1)] shadow-xs transition-all hover:border-[var(--color-primary)] hover:bg-[var(--color-primary-bg)] hover:text-[var(--color-primary)]"
+            onClick={() => {
+              downloadChatAttachmentBlob(item.id, token)
+                .then((blob) => {
+                  const url = URL.createObjectURL(blob);
+                  const link = document.createElement('a');
+                  link.href = url;
+                  link.download = item.name;
+                  link.click();
+                  URL.revokeObjectURL(url);
+                })
+                .catch(() => antMessage.error(t('chat.downloadFailed', '下载失败')));
+            }}
+          >
+            <span>{item.name}</span>
+            <DownloadOutlined className="text-[11px] opacity-0 transition-opacity group-hover:opacity-100" />
+          </button>
+        )
+      ))}
+    </div>
+  ) : null;
+
   const renderContent = (msg: CustomChatMessage) => {
-    const { content, browserStepsHistory, thinking, isThinking, approvalRequests, userChoiceRequests, configDiffReports, configAnalysisReports, reportFileDownloads, repairCommands, agentStepProgress, skillViews, plannedExecutionSteps, plannedExecutionStatus, toolCalls, isStreamingTools, wikiMaterialWrites } = msg;
+    const { content: rawContent, browserStepsHistory, thinking, isThinking, approvalRequests, userChoiceRequests, configDiffReports, configAnalysisReports, reportFileDownloads, repairCommands, agentStepProgress, skillViews, plannedExecutionSteps, plannedExecutionStatus, toolCalls, isStreamingTools, wikiMaterialWrites } = msg;
+    const content = runEnabled ? timelineAnswer(rawContent, msg.timeline) : rawContent;
     const renderChoice = (request: UserChoiceRequest) => {
       const inactive = mode === 'display' || !token || hasPendingDraft
         || msg.id !== lastMessage?.id || request.choice_id !== pendingChoice?.choice_id;
@@ -809,7 +854,7 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
           request={request}
           token={token || ''}
           onDecision={handleApprovalDecision}
-          readOnly={mode === 'display'}
+          readOnly={mode === 'display' || (runEnabled && run.active?.id !== msg.id)}
         />
       </div>
     );
@@ -820,7 +865,7 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
     const isCurrentTurn = msg.id === currentBotMessageRef.current?.id;
     const isStreaming = Boolean(isStreamingTools || (loading && isCurrentTurn));
     const waitingForConfirmation = mode !== 'display' && msg.id === lastMessage?.id &&
-      Boolean(pendingChoice || approvalRequests?.some(request => request.status === 'pending'));
+      Boolean(pendingChoice || activeApproval);
     const phase = plannedExecutionStatus?.phase;
     const planning = isStreaming && (phase === 'planning' || phase === 'replanning') ? phase : undefined;
     const browserProgress = browserStepsHistory?.steps.length ? browserStepsHistory : undefined;
@@ -846,11 +891,7 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
         return (
           <>
             {html ? (
-              <div
-                dangerouslySetInnerHTML={{ __html: html }}
-                className="chat-markdown"
-                onClick={handleMarkdownBodyClick}
-              />
+              <ChatMarkdownBody sanitizedHtml={html} onClick={handleMarkdownBodyClick} />
             ) : null}
             {Array.isArray(configDiffReports) && configDiffReports.length > 0 && (
               <div className="mt-2">
@@ -927,12 +968,7 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
         if (segment) {
           const segHtml = sanitizeHtml(hydrateGeneratedFileLinks(sanitizeHtml(renderChatMarkdown(segment, true)), reportFileDownloads));
           elements.push(
-            <div
-              key={`seg-${i}`}
-              dangerouslySetInnerHTML={{ __html: segHtml }}
-              className="chat-markdown"
-              onClick={handleMarkdownBodyClick}
-            />
+            <ChatMarkdownBody key={`seg-${i}`} sanitizedHtml={segHtml} onClick={handleMarkdownBodyClick} />
           );
         }
         // Render the marker component after this segment
@@ -1038,38 +1074,11 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
 
     return (
       <>
-        {Array.isArray(msg.attachments) && msg.attachments.length > 0 && (
-          <div className="mb-2 flex flex-wrap gap-2">
-            {msg.attachments.map((item) => (
-              isImageMime(item.mime) && item.previewUrl ? (
-                <img key={item.id} src={item.previewUrl} alt={item.name} className="h-[120px] w-[120px] rounded object-cover" />
-              ) : (
-                <button
-                  key={item.id}
-                  type="button"
-                  title={t('chat.downloadFile', '点击下载')}
-                  className="group inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg)] px-3 py-1.5 text-xs text-[var(--color-text-1)] shadow-xs transition-all hover:border-[var(--color-primary)] hover:bg-[var(--color-primary-bg)] hover:text-[var(--color-primary)]"
-                  onClick={() => {
-                    downloadChatAttachmentBlob(item.id, token)
-                      .then((blob) => {
-                        const url = URL.createObjectURL(blob);
-                        const link = document.createElement('a');
-                        link.href = url;
-                        link.download = item.name;
-                        link.click();
-                        URL.revokeObjectURL(url);
-                      })
-                      .catch(() => antMessage.error(t('chat.downloadFailed', '下载失败')));
-                  }}
-                >
-                  <span>{item.name}</span>
-                  <DownloadOutlined className="text-[11px] opacity-0 transition-opacity group-hover:opacity-100" />
-                </button>
-              )
-            ))}
-          </div>
-        )}
+        {renderAttachments(msg)}
         <ExecutionPlanPanel
+          inline={runEnabled}
+          elapsedMs={msg.elapsedMs}
+          chunks={msg.timeline}
           steps={plannedExecutionSteps}
           tools={toolCalls}
           renderTools={(calls, streaming) => <ToolCallGroup toolCalls={calls} isStreaming={streaming} />}
@@ -1102,8 +1111,92 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
   const renderSend = (props: { ignoreLoading?: boolean; placeholder?: string } = {}) => {
     const { ignoreLoading, placeholder } = props;
 
+    const onPaste = (event: React.ClipboardEvent) => {
+      for (const item of Array.from(event.clipboardData?.items || [])) {
+        const file = item.getAsFile();
+        if (!file) continue;
+        event.preventDefault();
+        void enqueueFile(file);
+      }
+    };
+    const actions = (
+      <div className="flex items-center gap-1.5">
+        <Upload
+          accept={CHAT_ATTACHMENT_ACCEPT}
+          fileList={[]}
+          beforeUpload={(file) => {
+            void enqueueFile(file);
+            return Upload.LIST_IGNORE;
+          }}
+          showUploadList={false}
+        >
+          <Tooltip title={t('chat.uploadFile', '上传文件')}>
+            <button
+              type="button"
+              disabled={runEnabled ? !run.ready || run.busy || !!editingId : loading}
+              className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--color-text-3)] hover:bg-[var(--color-fill-2)] hover:text-[var(--color-text-1)] transition-colors disabled:opacity-40"
+              aria-label={t('chat.uploadFile', '上传文件')}
+            >
+              <PaperClipOutlined className="text-sm" />
+            </button>
+          </Tooltip>
+        </Upload>
+
+        {runEnabled && run.sessions.some(session => session.session_id !== testConversation?.sessionId) && (
+          <Dropdown trigger={['click']} disabled={actionsBusy}
+            getPopupContainer={trigger => trigger.parentElement || document.body}
+            menu={{
+              selectable: true, selectedKeys: [run.sessionId],
+              className: 'max-h-64 overflow-y-auto',
+              items: run.sessions.map(session => ({
+                key: session.session_id,
+                label: <div className="max-w-52 truncate" title={session.title}>{session.title}</div>,
+              })),
+              onClick: ({ key }) => openTestSession(key),
+            }}>
+            <button type="button" disabled={actionsBusy} aria-label={t('chat.historySessions', '历史会话')}
+              title={t('chat.historySessions', '历史会话')}
+              className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--color-text-3)] hover:bg-[var(--color-fill-2)] hover:text-[var(--color-text-1)] disabled:opacity-40">
+              <HistoryOutlined />
+            </button>
+          </Dropdown>
+        )}
+        <DistributeFileButton
+          enabled={distributeFilesEnabled}
+          disabled={loading}
+          label={t('chat.distributeFile', '分发文件')}
+          onFile={askDistributeFile}
+        />
+
+        <Popconfirm
+          title={t('chat.clearConfirm')}
+          okButtonProps={{ danger: true }}
+          onConfirm={handleClearMessages}
+          okText={t('chat.clear')}
+          cancelText={t('common.cancel')}
+          getPopupContainer={(trigger) => trigger.parentElement || document.body}
+        >
+          <Tooltip title={t('chat.clear', '清除对话')}>
+            <button
+              type="button"
+              className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--color-text-3)] hover:bg-[var(--color-fail)]/10 hover:text-[var(--color-fail)] transition-colors"
+              disabled={runEnabled && actionsBusy}
+              aria-label={t('chat.clearChat', '清空对话')}
+            >
+              <DeleteOutlined className="text-sm" />
+            </button>
+          </Tooltip>
+        </Popconfirm>
+
+        {conversationHistoryEnabled ? (
+          <div className="ml-1 flex items-center">
+            <ContextUsageRing usage={contextUsage} />
+          </div>
+        ) : null}
+      </div>
+    );
     const composerComponent = (
-      <div className="relative rounded-xl border border-[var(--color-border-1)] bg-[var(--color-bg)] transition-all focus-within:border-[var(--color-primary)] focus-within:ring-2 focus-within:ring-[var(--color-primary-bg-active)]">
+      <div className={runEnabled ? 'min-w-0' : 'relative rounded-xl border border-[var(--color-border-1)] bg-[var(--color-bg)] transition-all focus-within:border-[var(--color-primary)] focus-within:ring-2 focus-within:ring-[var(--color-primary-bg-active)]'}>
         {distributeFilesEnabled ? (
           <StagedDistributeFiles
             files={stagedDistributeFiles}
@@ -1136,6 +1229,36 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
           </div>
         )}
 
+        {runEnabled ? (
+          <>
+            {run.error && <div role="alert" className="pb-2 text-xs text-[var(--color-fail)]">{run.error}</div>}
+            <ConversationComposer
+              {...run.queue}
+              value={value}
+              onChange={setValue}
+              onSubmit={async text => {
+                if (!await handleSend(text, readyDrafts)) return;
+                setValue(current => current === value ? '' : current);
+                readyDrafts.forEach(draft => releaseDraftPreview(draft.previewUrl));
+                setDrafts(current => current.filter(item => !readyDrafts.some(draft => item.localId === draft.localId)));
+              }}
+              onSteer={run.active && run.active.status !== 'stopping' ? async text => {
+                if (await run.steer(text)) setValue(current => current === value ? '' : current);
+              } : undefined}
+              onResend={(id, text) => sendMessage(text, messages, [], undefined, id)}
+              onStop={run.stop}
+              waiting={Boolean(run.waiting)}
+              loading={loading}
+              disabled={actionsBusy}
+              hasAttachments={readyDrafts.length > 0}
+              actions={actions}
+              userTextLimit={userTextLimit}
+              onPaste={onPaste}
+              placeholder={pendingChoice ? t('chat.replyToPendingChoice', '回复上面的问题...') : placeholder}
+            />
+          </>
+        ) : (
+          <>
         <div className="px-3 pt-2.5">
           <Input.TextArea
             value={value}
@@ -1160,75 +1283,12 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
                 handleSend(value, currentDrafts);
               }
             }}
-            onPaste={(event: React.ClipboardEvent) => {
-              const items = event.clipboardData?.items;
-              if (!items) return;
-              for (let i = 0; i < items.length; i++) {
-                const file = items[i].getAsFile();
-                if (!file) continue;
-                event.preventDefault();
-                void enqueueFile(file);
-              }
-            }}
+            onPaste={onPaste}
           />
         </div>
 
         <div className="flex items-center justify-between px-3 pb-2 pt-1 border-t border-[var(--color-fill-2)]/60 mt-1">
-          <div className="flex items-center gap-1.5">
-            <Upload
-              accept={CHAT_ATTACHMENT_ACCEPT}
-              fileList={[]}
-              beforeUpload={(file) => {
-                void enqueueFile(file);
-                return Upload.LIST_IGNORE;
-              }}
-              showUploadList={false}
-            >
-              <Tooltip title={t('chat.uploadFile', '上传文件')}>
-                <button
-                  type="button"
-                  disabled={loading}
-                  className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--color-text-3)] hover:bg-[var(--color-fill-2)] hover:text-[var(--color-text-1)] transition-colors disabled:opacity-40"
-                  aria-label={t('chat.uploadFile', '上传文件')}
-                >
-                  <PaperClipOutlined className="text-sm" />
-                </button>
-              </Tooltip>
-            </Upload>
-
-            <DistributeFileButton
-              enabled={distributeFilesEnabled}
-              disabled={loading}
-              label={t('chat.distributeFile', '分发文件')}
-              onFile={askDistributeFile}
-            />
-
-            <Popconfirm
-              title={t('chat.clearConfirm')}
-              okButtonProps={{ danger: true }}
-              onConfirm={handleClearMessages}
-              okText={t('chat.clear')}
-              cancelText={t('common.cancel')}
-              getPopupContainer={(trigger) => trigger.parentElement || document.body}
-            >
-              <Tooltip title={t('chat.clear', '清除对话')}>
-                <button
-                  type="button"
-                  className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--color-text-3)] hover:bg-[var(--color-fail)]/10 hover:text-[var(--color-fail)] transition-colors"
-                  aria-label={t('chat.clearChat', '清空对话')}
-                >
-                  <DeleteOutlined className="text-sm" />
-                </button>
-              </Tooltip>
-            </Popconfirm>
-
-            {conversationHistoryEnabled ? (
-              <div className="ml-1 flex items-center">
-                <ContextUsageRing usage={contextUsage} />
-              </div>
-            ) : null}
-          </div>
-
+          {actions}
           <div className="flex items-center gap-2.5">
             <span className="hidden select-none text-[11px] text-[var(--color-text-4)] sm:inline">
               {t('chat.enterHint', 'Enter 发送 · Shift+Enter 换行')}
@@ -1275,6 +1335,8 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
             )}
           </div>
         </div>
+          </>
+        )}
       </div>
     );
 
@@ -1295,14 +1357,13 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
     };
   }, []);
 
-  const guideData = parseGuideItems(guide || '');
 
   return (
     <ChatContentProvider value={{ locale, translate: t, post, submitApproval: async body => { await post('/opspilot/bot_mgmt/submit_approval/', body); }, loadCitation: async citation => {
       if (citation.kind.includes('material')) { const info = await fetchMaterialInfo(citation.id); return info.parsed_markdown || info.original || info.ai_summary || ''; }
       return (await fetchPage(citation.id)).body || '';
     } }}>
-    <div className={`rounded-lg h-full ${isFullscreen ? styles.fullscreen : ''}`}>
+    <div className={`rounded-lg h-full ${runEnabled ? 'bk-conversation' : ''} ${isFullscreen ? styles.fullscreen : ''}`}>
       {markdownPreview ? <span data-testid="markdown-preview-open" hidden>{markdownPreview.src}</span> : null}
       <Image
         alt={markdownPreview?.alt || ''}
@@ -1339,39 +1400,10 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
           onScroll={handleChatScroll}
           className={`flex-1 chat-content-wrapper overflow-y-auto overflow-x-hidden pb-4 ${mode === 'display' ? 'px-6' : ''}`}
         >
-          {guide && (guideData.renderedHtml || guideData.items.length > 0) && (
-            <div className="mb-4 space-y-2.5" onClick={handleGuideClick}>
-              {guideData.renderedHtml && (
-                <div
-                  dangerouslySetInnerHTML={{ __html: sanitizeHtml(guideData.renderedHtml) }}
-                  className="text-[13px] leading-relaxed text-[var(--color-text-1)]"
-                />
-              )}
-              {guideData.items.length > 0 && (
-                <div className="flex flex-wrap gap-2 pt-1">
-                  {guideData.items.map((item, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => handleSend(item, [])}
-                      className="inline-flex items-center gap-1.5 rounded-md bg-[var(--color-fill-1)]/70 hover:bg-[var(--color-fill-2)] hover:text-[var(--color-primary)] px-3 py-1.5 text-xs text-[var(--color-text-2)] font-normal transition-all cursor-pointer group active:scale-95"
-                    >
-                      <svg
-                        className="w-3.5 h-3.5 text-[var(--color-text-3)] group-hover:text-[var(--color-primary)] transition-colors"
-                        fill="none"
-                        viewBox="0 0 24 24"
-                        stroke="currentColor"
-                      >
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
-                      </svg>
-                      <span>{item}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+          {(runEnabled ? run.ready && !displayMessages.length : !!guide) && (
+            <ConversationEmpty guide={guide} compact={!runEnabled} onSelect={item => handleSend(item, [])} />
           )}
-          <div className="flex flex-col gap-3">
+          <div className={`flex flex-col gap-3 ${runEnabled ? 'bk-conversation-thread' : ''}`}>
             {displayMessages.map(msg => {
               const isUser = msg.role === 'user';
               const hasBrowserSteps = msg.browserStepsHistory && msg.browserStepsHistory.steps.length > 0;
@@ -1379,18 +1411,36 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
               const hasPlanStatus = isActivePlannedExecutionStatus(msg.plannedExecutionStatus?.phase);
               const hasPlanSteps = Array.isArray(msg.plannedExecutionSteps) && msg.plannedExecutionSteps.length > 0;
               const hasJobDetails = Boolean(msg.jobOutputs?.length || msg.jobFollowupFailures?.length || msg.jobTaskOutcome || msg.jobSubmitted);
-              const isEmptyMessage = !msg.content && !hasBrowserSteps && !hasThinking && !hasPlanStatus && !hasPlanSteps &&
+              const isEmptyMessage = !msg.content && !msg.timeline?.length && !hasBrowserSteps && !hasThinking && !hasPlanStatus && !hasPlanSteps &&
                 !hasJobDetails && !msg.toolCalls?.length && !msg.agentStepProgress?.length &&
                 !msg.approvalRequests?.length && !msg.userChoiceRequests?.length;
               const isCurrentBotLoading = loading && currentBotMessageRef.current?.id === msg.id;
 
+              const turn = runEnabled ? run.turnFor(msg.id) : undefined;
+              const completed = turn?.status === 'completed';
               if (isUser) {
+                const last = lastQuestion?.id === msg.id;
+                if (runEnabled && editingId === msg.id) {
+                  return (
+                    <div key={msg.id} data-conversation-message className="w-full">
+                      {renderAttachments(msg)}
+                      <ConversationEdit text={msg.content} userTextLimit={userTextLimit}
+                        onSubmit={text => sendEdited(msg.id, text)} onCancel={() => setEditingId(undefined)} />
+                    </div>
+                  );
+                }
                 return (
-                  <div key={msg.id} className="group flex flex-col items-end w-full">
-                    <div className={`${styles.userMessageBubble}`}>
+                  <div key={msg.id} data-conversation-message={runEnabled || undefined} className="group flex flex-col items-end w-full">
+                    <div className={`${styles.userMessageBubble} ${runEnabled ? 'bk-conversation-user' : ''}`}>
                       {renderContent(msg)}
                     </div>
-                    {mode === 'chat' && (
+                    {runEnabled && <ConversationReceipt receipt={run.receipts.get(msg.id)} />}
+                    {runEnabled && mode === 'chat' && (
+                      <ConversationActions role="user" text={msg.content} disabled={actionsBusy}
+                        onEdit={last && canEdit && turn?.can_replay ? () => setEditingId(msg.id) : undefined}
+                        onFork={!last && turn?.can_replay ? () => void branchFrom(msg) : undefined} />
+                    )}
+                    {!runEnabled && mode === 'chat' && (
                       <div className={messageActionsClass}>
                         <MessageActions
                           message={msg}
@@ -1405,11 +1455,19 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
               }
 
               return (
-                <div key={msg.id} data-chat-turn-message={msg.id} className="group flex flex-col items-start w-full text-[13px] leading-relaxed text-[var(--color-text-1)]">
+                <div key={msg.id} data-conversation-message={runEnabled || undefined} data-chat-turn-message={msg.id} className="group flex flex-col items-start w-full text-[13px] leading-relaxed text-[var(--color-text-1)]">
                   <div className="w-full">
                     {(!isEmptyMessage || !isCurrentBotLoading) && renderContent(msg)}
                   </div>
-                  {!isCurrentBotLoading && mode === 'chat' && (
+                  {runEnabled && mode === 'chat' && (completed || turn?.status === 'stopped' || turn?.status === 'failed') && (
+                    <ConversationActions role="assistant" disabled={actionsBusy} latest={lastMessage?.id === msg.id}
+                      text={timelineAnswer(msg.content, msg.timeline).replace(/<!--(CONFIG_DIFF|CONFIG_ANALYSIS|USER_CHOICE):[^>]+-->/g, '').trim()}
+                      feedback={turn?.feedback} onFeedback={completed ? value => run.feedback(msg.id, value) : undefined}
+                      onFork={completed ? () => void branchFrom(msg) : undefined}
+                      onRetry={turn?.status === 'failed' && canEdit && turn.can_replay && lastQuestion?.id === turn.client_id
+                        ? () => void sendEdited(turn.client_id, turn.message) : undefined} />
+                  )}
+                  {!runEnabled && !isCurrentBotLoading && mode === 'chat' && (
                     <div className={messageActionsClass}>
                       <MessageActions
                         message={msg}
@@ -1422,14 +1480,18 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
                 </div>
               );
             })}
+            {showInlineStatus && !currentTool && !hasAnswer && (
+              <ChatTurnStatus state={turnStatus} inline />
+            )}
           </div>
         </div>
 
         {mode === 'chat' && (
-          <div className="flex-shrink-0 pt-2">
+          <div className={`flex-shrink-0 pt-2 ${runEnabled ? 'relative bk-conversation-footer' : ''}`}>
+            {runEnabled && <ConversationFollow key={run.sessionId} scroller={chatContentRef} revision={messages} />}
             <SessionFileBar files={collectSessionFiles(messages)} />
             <ChatTurnStatus
-              state={turnStatus}
+              state={showInlineStatus ? null : turnStatus}
               onViewProcess={hasTurnProcess ? viewTurnProcess : undefined}
               onViewConfirmation={activeChoice || activeApproval ? viewTurnConfirmation : undefined}
             />

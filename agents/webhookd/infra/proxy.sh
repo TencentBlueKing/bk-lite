@@ -190,20 +190,10 @@ rm -f "$WORK/proxy.cnf" "$WORK/proxy.csr" "$WORK/ca.srl"
 
 ARCHIVE=$(tar -czf - -C "$WORK" . | base64 | tr -d '\n')
 
-INSTALL_SCRIPT=$(cat << 'SCRIPT'
-#!/bin/bash
-set -euo pipefail
-INSTALL_PATH="__INSTALL_PATH__"
-ARCHIVE="__ARCHIVE__"
-mkdir -p "$INSTALL_PATH"
-echo "$ARCHIVE" | base64 -d | tar -xzf - -C "$INSTALL_PATH"
-chmod 600 "$INSTALL_PATH/.env" "$INSTALL_PATH/conf/certs/proxy.key" "$INSTALL_PATH/conf/traefik/certs/proxy.key"
-cd "$INSTALL_PATH" && ./bootstrap.sh
-SCRIPT
+INSTALL_SCRIPT=$(
+    printf '#!/bin/bash\nset -euo pipefail\nINSTALL_PATH="%s"\nARCHIVE="%s"\n' "$INSTALL_PATH" "$ARCHIVE"
+    cat "$SCRIPT_DIR/install-proxy-payload.tpl"
 )
-
-INSTALL_SCRIPT="${INSTALL_SCRIPT/__INSTALL_PATH__/$INSTALL_PATH}"
-INSTALL_SCRIPT="${INSTALL_SCRIPT/__ARCHIVE__/$ARCHIVE}"
 
 printf '%s' "$INSTALL_SCRIPT" | jq -Rs --arg id "$NODE_ID" --argjson version "$PACKAGE_VERSION" \
     '{status:"success",id:$id,message:"ok",install_script:.} | if $version == 2 then .proxy_package_version = $version else . end'

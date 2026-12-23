@@ -20,15 +20,6 @@ from apps.cmdb.tests.e2e import pipeline
 NETWORK_SYSTEM_METRIC = "network_system_info_gauge"
 NETWORK_INTERFACE_METRIC = "network_interfaces_info_gauge"
 NETWORK_TOPOLOGY_METRIC = "network_topo_info_gauge"
-
-
-def _requested_metric_names(sql):
-    matched = re.search(r"__name__=~'([^']+)'", sql)
-    if matched:
-        return {name for name in matched.group(1).split("|") if name}
-    return {part.split("{")[0].strip() for part in sql.split(" or ")}
-
-
 NETWORK_TOPOLOGY_FACTS_METRIC = "network_topology_facts_info_gauge"
 
 DEV1 = "snmp-task-01-10.0.0.1"
@@ -127,6 +118,15 @@ def _arp_pair_rows():
         _topo_row(DEV1, "ARP-PhysAddress", "10.0.0.2", "0x00aabbccdd02", "arp"),
         *_interfaces_rows(DEV2, "202", "GigabitEthernet1/0/24", "dist-downlink", "0x00aabbccdd02"),
     ]
+
+
+def _requested_metric_names(sql):
+    """从 CollectBase 查询语句取出本次请求的指标名。"""
+    match = re.search(r'__name__=~"\^\((.+)\)\$"', sql)
+    if match:
+        return set(match.group(1).split("|"))
+    name = sql.split("{", 1)[0].strip()
+    return {name} if name else set()
 
 
 def _run_network_pipeline(monkeypatch, vm_resp, *, topo_enabled, sql_calls=None, min_confidence=0.0):
@@ -401,7 +401,8 @@ def test_network_topology_disabled_keeps_existing_inventory_behavior(monkeypatch
     assert interface["name"] == "GigabitEthernet1/0/1"
     assert interface["description"] == "edge-uplink"
     assert sql_calls == [
-        "{__name__=~'network_system_info_gauge|network_interfaces_info_gauge|" "network_info_gauge|network_sn_info_gauge',instance_id='cmdb_7001'}"
+        '{__name__=~"^(network_system_info_gauge|network_interfaces_info_gauge|'
+        "network_info_gauge|network_sn_info_gauge)$\",instance_id='cmdb_7001'}"
     ]
     assert runner.is_topo is False
     assert NETWORK_TOPOLOGY_METRIC not in "".join(sql_calls)

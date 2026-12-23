@@ -6,7 +6,6 @@ from django.utils import timezone
 
 from apps.core.logger import monitor_logger as logger, safe_exception_info
 from apps.monitor.models import MonitorInstance, MonitorInstanceOrganization, MonitorObject
-from apps.monitor.tasks.utils.metric_query import _LABEL_NAME_RE, _escape_label_value
 from apps.monitor.utils.dimension import build_dimensions, parse_instance_id
 
 CHILD_DISCOVERY_WARMUP_SECONDS = 600
@@ -84,6 +83,9 @@ def inject_promql_label_matchers(query, labels):
     """把父实例标签注入 default_metric 的第一组 selector，收窄 VM 查询。"""
     if not query or not labels:
         return query
+    # 任务注册会反向导入本模块，等实际构造查询时再加载。
+    from apps.monitor.tasks.utils.metric_query import _LABEL_NAME_RE, _escape_label_value
+
     matchers = []
     for name, value in labels.items():
         if value in (None, "") or not _LABEL_NAME_RE.match(str(name)):

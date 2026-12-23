@@ -4,7 +4,7 @@
 ``AguiStreamState`` 状态机——即 SSE 后处理层（think 事件路由、工具结果后的
 桥接型前言 preamble 剥离、pending 缓冲的 flush 顺序）。
 
-与同目录的 ``test_agui_stream.py`` 互补：那里测 ``graph.agui_stream`` 产出的
+与同目录的 ``test_agui_stream.py`` 互补：那里测 ``delivery.agui_stream`` 产出的
 **原始 AGUI 事件**；这里测 agui_chat 把这些事件转成**最终 SSE 行**的状态机分支。
 该状态机是 complexity review 标记的高风险重构点（pending_phase /
 buffer_pre_tool_content / emit_pending_as_thinking 多标志交织），拆分前先用本文件

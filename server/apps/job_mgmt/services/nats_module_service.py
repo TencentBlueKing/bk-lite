@@ -32,7 +32,7 @@ def _filter_by_team(queryset, group_id):
     return queryset.filter(id__in=matched_ids)
 
 
-def get_module_data(module, child_module, page, page_size, group_id, *, team=None):
+def get_module_data(module, child_module, page, page_size, group_id, *, team=None, query="", ids=""):
     model_map = {
         "script": Script,
         "playbook": Playbook,
@@ -68,5 +68,11 @@ def get_module_data(module, child_module, page, page_size, group_id, *, team=Non
     except (TypeError, ValueError):
         return {"result": False, "message": job_message(None, "error.page_params_invalid", "Invalid page/page_size")}
     queryset = _filter_by_team(model.objects.all(), group_id)
+    needle = str(query or "").strip()
+    if needle:
+        queryset = queryset.filter(name__icontains=needle)
+    selected = [item.strip() for item in str(ids or "").split(",") if item.strip()]
+    if selected:
+        queryset = queryset.filter(id__in=selected)
     start = (page - 1) * page_size
     return {"count": queryset.count(), "items": list(queryset.values("id", "name")[start : start + page_size])}

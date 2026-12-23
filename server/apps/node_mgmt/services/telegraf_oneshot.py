@@ -224,7 +224,7 @@ class TelegrafOneShotService:
             raise TelegrafOneShotError("Telegraf one-shot 子配置不属于同一父配置")
         parent = children[0].collector_config
         collector = parent.collector
-        if collector.name != "Telegraf":
+        if collector is None or collector.name != "Telegraf":
             raise TelegrafOneShotError("Telegraf one-shot 仅支持 Telegraf 配置")
 
         nodes = list(parent.nodes.order_by("id"))

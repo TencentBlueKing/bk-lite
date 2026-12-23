@@ -37,6 +37,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.opspilot.tasks.cleanup_chat_attachments_task",
         "schedule": crontab(minute=0),
     },
+    "recover-opspilot-conversation-runs": {
+        "task": "apps.opspilot.tasks.recover_conversation_runs",
+        "schedule": beat_crontab(minute="*"),
+    },
     "scan-opspilot-job-watches": {
         "task": "apps.opspilot.tasks.scan_opspilot_job_watches",
         "schedule": beat_crontab(minute="*"),

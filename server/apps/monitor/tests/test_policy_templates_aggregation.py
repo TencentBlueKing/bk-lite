@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 
 from apps.monitor.services.policy_bulk import build_bulk_policy_payloads, normalize_template_algorithms
-from apps.monitor.tasks.utils.policy_methods import GROUP_AGGREGATION_ALGORITHMS, WINDOW_AGGREGATION_ALGORITHMS
+from apps.monitor.services.policy_methods import GROUP_AGGREGATION_ALGORITHMS, WINDOW_AGGREGATION_ALGORITHMS
 
 VALID_GROUP_ALGORITHMS = GROUP_AGGREGATION_ALGORITHMS
 VALID_WINDOW_ALGORITHMS = WINDOW_AGGREGATION_ALGORITHMS
@@ -17,6 +17,16 @@ def _iter_policy_items(value, path):
     elif isinstance(value, list):
         for index, item in enumerate(value):
             yield from _iter_policy_items(item, f"{path}[{index}]")
+
+
+def test_policy_templates_use_canonical_equal_method():
+    root = Path(__file__).resolve().parents[1] / "support-files" / "plugins"
+    leftovers = []
+    for policy_path in root.rglob("policy.json"):
+        text = policy_path.read_text()
+        if '"method": "=="' in text:
+            leftovers.append(str(policy_path.relative_to(root)))
+    assert leftovers == []
 
 
 def test_policy_templates_normalize_to_two_stage_aggregation_methods():

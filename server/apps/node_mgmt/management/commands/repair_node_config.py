@@ -25,6 +25,8 @@ class Command(BaseCommand):
         default_configs = node.collectorconfiguration_set.filter(is_pre=True, name__in=expected_names).select_related("collector")
 
         for config in default_configs:
+            if not config.collector_id:
+                continue
             desired_collector = selected_collectors.get(config.collector.name)
             if not desired_collector or config.collector_id == desired_collector.id:
                 continue

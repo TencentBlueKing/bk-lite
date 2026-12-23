@@ -305,3 +305,33 @@ def format_llm_empty_response_log(
         f"model={ep.get('model') or '-'} api_base={ep.get('api_base') or '-'} "
         f"protocol={ep.get('protocol_type') or '-'} vendor={ep.get('vendor_type') or '-'}{suffix}"
     )
+
+
+def normalize_llm_error_message(error_msg: str) -> str:
+    """标准化 LLM 错误信息，并附上不含堆栈的异常正文。"""
+    raw = error_msg or ""
+    content = exception_content(raw)
+    lowered = raw.lower()
+    if "Error code: 502" in raw:
+        lead = "LLM服务暂时不可用(502)，请检查模型配置或稍后重试"
+    elif "Error code: 503" in raw:
+        lead = "LLM服务过载(503)，请稍后重试"
+    elif "Error code: 504" in raw:
+        lead = "LLM服务响应超时(504)，请稍后重试"
+    elif "Error code: 401" in raw:
+        lead = "LLM API密钥无效(401)，请检查模型配置"
+    elif "Error code: 429" in raw:
+        lead = "LLM请求频率超限(429)，请稍后重试"
+    elif "authentication_error" in lowered or "invalid x-api-key" in lowered:
+        lead = "Anthropic API密钥无效，请检查模型配置"
+    elif "rate_limit_error" in lowered:
+        lead = "Anthropic请求频率超限，请稍后重试"
+    elif "overloaded_error" in lowered:
+        lead = "Anthropic服务过载，请稍后重试"
+    elif "invalid_request_error" in lowered:
+        lead = f"Anthropic请求参数错误: {content}"
+    elif "Connection" in raw or "timeout" in lowered:
+        lead = f"LLM服务连接失败: {content}"
+    else:
+        lead = f"流式处理错误: {content}"
+    return append_exception_content(lead, content)

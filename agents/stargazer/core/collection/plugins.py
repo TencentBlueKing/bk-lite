@@ -499,6 +499,14 @@ def _load_monitor_collector(monitor_type: str):
         from tasks.collectors.host_wmi_collector import WindowsWmiCollector
 
         return WindowsWmiCollector
+    if monitor_type == "process":
+        from tasks.collectors.process_remote_collector import ProcessRemoteCollector
+
+        return ProcessRemoteCollector
+    if monitor_type == "process_wmi":
+        from tasks.collectors.process_wmi_collector import ProcessWmiCollector
+
+        return ProcessWmiCollector
     if monitor_type == "host":
         from tasks.collectors.host_collector import HostCollector
 

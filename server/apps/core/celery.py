@@ -11,6 +11,7 @@ from celery.schedules import crontab
 from django.db import transaction
 
 from apps.core.celery_runtime import skip_periodic_sync
+from apps.core.celery_runtime.kombu_publish import install_kombu_publish_fix
 from apps.core.celery_runtime.observation import install_observer
 from apps.core.logger import celery_logger as logger
 
@@ -19,6 +20,7 @@ os.environ.setdefault("DJANGO_SETTINGS_MODULE", "settings")
 app = Celery("bklite")
 app.config_from_object("django.conf:settings", namespace="CELERY")
 app.autodiscover_tasks()
+install_kombu_publish_fix()
 runtime_observer = install_observer()
 
 MANAGED_TASK_DESCRIPTION_PREFIX = "[bklite:celery-beat-config:v1:"

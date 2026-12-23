@@ -8,6 +8,8 @@ import pytest
 from django.apps import apps
 from django.utils import timezone
 
+from apps.mlops.utils import mlflow_service
+
 pytestmark = [pytest.mark.django_db, pytest.mark.integration]
 
 
@@ -67,7 +69,7 @@ def test_process_cleanup_failure_records_backoff_and_releases_claim(monkeypatch)
     claim = cleanup_service.claim_cleanup_intent(intent.pk)
     assert claim is not None
     monkeypatch.setattr(
-        cleanup_service.mlflow_service,
+        mlflow_service,
         "delete_experiment_and_model",
         Mock(side_effect=RuntimeError("temporary outage")),
     )
@@ -91,7 +93,7 @@ def test_tenth_cleanup_failure_stays_durable_and_stops_automatic_retries(monkeyp
     intent_model.objects.filter(pk=intent.pk).update(attempts=9)
     claim = cleanup_service.claim_cleanup_intent(intent.pk)
     monkeypatch.setattr(
-        cleanup_service.mlflow_service,
+        mlflow_service,
         "delete_experiment_and_model",
         Mock(side_effect=RuntimeError("persistent outage")),
     )
@@ -112,7 +114,7 @@ def test_process_cleanup_is_fenced_and_idempotent(monkeypatch):
     intent = cleanup_service.create_mlflow_cleanup_intent("exp", "model")
     claim = cleanup_service.claim_cleanup_intent(intent.pk)
     delete = Mock()
-    monkeypatch.setattr(cleanup_service.mlflow_service, "delete_experiment_and_model", delete)
+    monkeypatch.setattr(mlflow_service, "delete_experiment_and_model", delete)
 
     result = cleanup_service.process_cleanup_intent(intent.pk, claim)
     stale_result = cleanup_service.process_cleanup_intent(intent.pk, claim)
@@ -151,7 +153,7 @@ def test_expired_claim_cannot_execute_before_reclaim(monkeypatch):
         claim_expires_at=timezone.now() - timedelta(seconds=1),
     )
     delete = Mock()
-    monkeypatch.setattr(cleanup_service.mlflow_service, "delete_experiment_and_model", delete)
+    monkeypatch.setattr(mlflow_service, "delete_experiment_and_model", delete)
 
     result = cleanup_service.process_cleanup_intent(intent.pk, claim)
 
@@ -190,7 +192,7 @@ def test_celery_disabled_processes_cleanup_synchronously(settings, monkeypatch):
     settings.IS_USE_CELERY = False
     delete = Mock()
     apply_async = Mock()
-    monkeypatch.setattr(cleanup_service.mlflow_service, "delete_experiment_and_model", delete)
+    monkeypatch.setattr(mlflow_service, "delete_experiment_and_model", delete)
     monkeypatch.setattr(cleanup_tasks.cleanup_external_resource, "apply_async", apply_async)
 
     scheduled = cleanup_tasks.enqueue_external_resource_cleanup_intent(intent.pk)
@@ -209,7 +211,7 @@ def test_celery_disabled_failure_is_swallowed_with_pending_intent(settings, monk
     intent = cleanup_service.create_mlflow_cleanup_intent("exp", "model")
     settings.IS_USE_CELERY = False
     monkeypatch.setattr(
-        cleanup_service.mlflow_service,
+        mlflow_service,
         "delete_experiment_and_model",
         Mock(side_effect=RuntimeError("mlflow down")),
     )

@@ -15,19 +15,47 @@ from typing import Any, Callable, Iterable
 
 from apps.core.utils.time_util import parse_rfc3339_range_utc, rfc3339_to_timestamp
 from apps.monitor.services.host_metric_queries import (
+    cpu_irq_query,
+    cpu_steal_query,
+    cpu_system_query,
     cpu_usage_query,
+    cpu_user_query,
     disk_read_latency_query,
+    disk_used_bytes_query,
     disk_used_percent_query,
     disk_write_latency_query,
     diskio_io_util_query,
     diskio_read_bytes_query,
+    diskio_reads_query,
     diskio_write_bytes_query,
+    diskio_writes_query,
+    load1_query,
     load5_query,
+    load15_query,
+    mem_available_query,
+    mem_buffered_query,
+    mem_cached_query,
+    mem_shared_query,
+    mem_total_query,
     mem_used_percent_query,
+    mem_used_query,
     net_bytes_recv_query,
     net_bytes_sent_query,
+    net_drop_in_query,
+    net_drop_out_query,
+    net_err_in_query,
+    net_err_out_query,
+    net_packets_recv_query,
+    net_packets_sent_query,
     processes_blocked_query,
+    processes_running_query,
+    processes_sleeping_query,
+    processes_total_query,
     processes_zombies_query,
+    swap_free_query,
+    swap_total_query,
+    swap_used_percent_query,
+    uptime_query,
 )
 from apps.monitor.services.host_resource_top import (
     DEFAULT_INTERVAL_SECONDS,
@@ -64,6 +92,7 @@ SUPPORTED_RANGE_METRIC_TYPES = (
     "cpu",
     "memory",
     "disk",
+    "disk_used",
     "load5",
     "net_in",
     "net_out",
@@ -75,6 +104,33 @@ SUPPORTED_RANGE_METRIC_TYPES = (
     "processes_blocked",
     "processes_zombies",
     "iowait",
+    "load1",
+    "load15",
+    "cpu_user",
+    "cpu_system",
+    "cpu_irq",
+    "cpu_steal",
+    "mem_total",
+    "mem_available",
+    "mem_buffered",
+    "mem_cached",
+    "mem_shared",
+    "mem_used",
+    "swap_total",
+    "swap_free",
+    "swap_used_percent",
+    "uptime",
+    "processes_total",
+    "processes_running",
+    "processes_sleeping",
+    "net_packets_in",
+    "net_packets_out",
+    "net_err_in",
+    "net_err_out",
+    "net_drop_in",
+    "net_drop_out",
+    "disk_read_iops",
+    "disk_write_iops",
 )
 
 
@@ -90,6 +146,10 @@ RANGE_METRIC_SPECS: dict[str, dict[str, Any]] = {
     "disk": {
         "query": disk_used_percent_query(),
         "fold": RANGE_METRIC_FOLD_MAX,
+    },
+    "disk_used": {
+        "query": disk_used_bytes_query(),
+        "fold": RANGE_METRIC_FOLD_SUM,
     },
     "load5": {
         "query": load5_query(),
@@ -134,6 +194,114 @@ RANGE_METRIC_SPECS: dict[str, dict[str, Any]] = {
     "processes_zombies": {
         "query": processes_zombies_query(),
         "fold": RANGE_METRIC_FOLD_IDENTITY,
+    },
+    "load1": {
+        "query": load1_query(),
+        "fold": RANGE_METRIC_FOLD_IDENTITY,
+    },
+    "load15": {
+        "query": load15_query(),
+        "fold": RANGE_METRIC_FOLD_IDENTITY,
+    },
+    "cpu_user": {
+        "query": cpu_user_query(),
+        "fold": RANGE_METRIC_FOLD_IDENTITY,
+    },
+    "cpu_system": {
+        "query": cpu_system_query(),
+        "fold": RANGE_METRIC_FOLD_IDENTITY,
+    },
+    "cpu_irq": {
+        "query": cpu_irq_query(),
+        "fold": RANGE_METRIC_FOLD_IDENTITY,
+    },
+    "cpu_steal": {
+        "query": cpu_steal_query(),
+        "fold": RANGE_METRIC_FOLD_IDENTITY,
+    },
+    "mem_total": {
+        "query": mem_total_query(),
+        "fold": RANGE_METRIC_FOLD_IDENTITY,
+    },
+    "mem_available": {
+        "query": mem_available_query(),
+        "fold": RANGE_METRIC_FOLD_IDENTITY,
+    },
+    "mem_buffered": {
+        "query": mem_buffered_query(),
+        "fold": RANGE_METRIC_FOLD_IDENTITY,
+    },
+    "mem_cached": {
+        "query": mem_cached_query(),
+        "fold": RANGE_METRIC_FOLD_IDENTITY,
+    },
+    "mem_shared": {
+        "query": mem_shared_query(),
+        "fold": RANGE_METRIC_FOLD_IDENTITY,
+    },
+    "mem_used": {
+        "query": mem_used_query(),
+        "fold": RANGE_METRIC_FOLD_IDENTITY,
+    },
+    "swap_total": {
+        "query": swap_total_query(),
+        "fold": RANGE_METRIC_FOLD_IDENTITY,
+    },
+    "swap_free": {
+        "query": swap_free_query(),
+        "fold": RANGE_METRIC_FOLD_IDENTITY,
+    },
+    "swap_used_percent": {
+        "query": swap_used_percent_query(),
+        "fold": RANGE_METRIC_FOLD_IDENTITY,
+    },
+    "uptime": {
+        "query": uptime_query(),
+        "fold": RANGE_METRIC_FOLD_IDENTITY,
+    },
+    "processes_total": {
+        "query": processes_total_query(),
+        "fold": RANGE_METRIC_FOLD_IDENTITY,
+    },
+    "processes_running": {
+        "query": processes_running_query(),
+        "fold": RANGE_METRIC_FOLD_IDENTITY,
+    },
+    "processes_sleeping": {
+        "query": processes_sleeping_query(),
+        "fold": RANGE_METRIC_FOLD_IDENTITY,
+    },
+    "net_packets_in": {
+        "query": net_packets_recv_query(),
+        "fold": RANGE_METRIC_FOLD_SUM,
+    },
+    "net_packets_out": {
+        "query": net_packets_sent_query(),
+        "fold": RANGE_METRIC_FOLD_SUM,
+    },
+    "net_err_in": {
+        "query": net_err_in_query(),
+        "fold": RANGE_METRIC_FOLD_SUM,
+    },
+    "net_err_out": {
+        "query": net_err_out_query(),
+        "fold": RANGE_METRIC_FOLD_SUM,
+    },
+    "net_drop_in": {
+        "query": net_drop_in_query(),
+        "fold": RANGE_METRIC_FOLD_SUM,
+    },
+    "net_drop_out": {
+        "query": net_drop_out_query(),
+        "fold": RANGE_METRIC_FOLD_SUM,
+    },
+    "disk_read_iops": {
+        "query": diskio_reads_query(),
+        "fold": RANGE_METRIC_FOLD_SUM,
+    },
+    "disk_write_iops": {
+        "query": diskio_writes_query(),
+        "fold": RANGE_METRIC_FOLD_SUM,
     },
 }
 

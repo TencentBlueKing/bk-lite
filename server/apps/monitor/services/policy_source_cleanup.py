@@ -77,6 +77,10 @@ class PolicySourceCleanupService:
                 for policy_id in policy_ids[start : start + BATCH_SIZE]
             ]
             PeriodicTask.objects.filter(name__in=names).update(enabled=False)
+        if policy_ids:
+            from django_celery_beat.models import PeriodicTasks
+
+            PeriodicTasks.update_changed()
 
     @staticmethod
     def _apply_locked_updates(policy_ids: list, deleted_set: set, result: dict):
