@@ -1,9 +1,9 @@
 'use client';
 
-import { useEffect, useState, type Key } from 'react';
+import { useEffect, type Key } from 'react';
 import { Tabs } from 'antd';
-import { useRouter, useSearchParams } from 'next/navigation';
 import { useDatabaseAlerts } from '../../common/use-database-alerts';
+import { useUrlTabFocus } from '../../common/use-url-tab-focus';
 import type { TimeValuesProps } from '@/app/monitor/types';
 import { ProTimeWindowProvider } from '../../host/layered/pro-time-window';
 import HostAlertDrawer from '../../host/layered/host-alert-drawer';
@@ -13,7 +13,7 @@ import OverviewPane from './overview-pane';
 import BufferPane from './buffer-pane';
 import IoPane from './io-pane';
 import WaitsPane from './waits-pane';
-import { isMssqlTab, MSSQL_TABS, mssqlFocusJump, mssqlKpiJump, resolveMssqlTab, type MssqlTab } from './ia';
+import { isMssqlTab, MSSQL_TABS, mssqlFocusJump, mssqlKpiJump, resolveMssqlTab } from './ia';
 import type { MssqlMetricMap } from './series';
 
 interface MssqlCategoryLayoutProps {
@@ -43,24 +43,7 @@ export default function MssqlCategoryLayout({
   reloadKey = 0,
   minStepSeconds
 }: MssqlCategoryLayoutProps) {
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const requested = searchParams.get('mssqlTab');
-  const tabFromUrl = resolveMssqlTab(requested);
-  const [tab, setTab] = useState<MssqlTab>(tabFromUrl);
-
-  useEffect(() => {
-    setTab(tabFromUrl);
-  }, [tabFromUrl]);
-
-  const selectTab = (next: MssqlTab, anchor?: string) => {
-    setTab(next);
-    const params = new URLSearchParams(searchParams.toString());
-    params.set('mssqlTab', next);
-    if (anchor) params.set('focus', anchor);
-    else params.delete('focus');
-    router.replace(`?${params.toString()}`, { scroll: false });
-  };
+  const { tab, selectTab, searchParams } = useUrlTabFocus('mssqlTab', resolveMssqlTab);
 
   const openTarget = (anchor: string) => {
     const target = mssqlKpiJump(anchor) || mssqlFocusJump(anchor) || (

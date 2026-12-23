@@ -1,9 +1,9 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { Tabs } from 'antd';
-import { useRouter, useSearchParams } from 'next/navigation';
 import { useDatabaseAlerts } from '../../common/use-database-alerts';
+import { useUrlTabFocus } from '../../common/use-url-tab-focus';
 import type { TimeValuesProps } from '@/app/monitor/types';
 import { ProTimeWindowProvider } from '../../host/layered/pro-time-window';
 import HostAlertDrawer from '../../host/layered/host-alert-drawer';
@@ -45,25 +45,11 @@ export default function MongoCategoryLayout({
   pendingMetricNames,
   metricMap
 }: MongoCategoryLayoutProps) {
-  const router = useRouter();
-  const searchParams = useSearchParams();
+  const { tab, selectTab: selectUrlTab, searchParams, router } = useUrlTabFocus('mongodbTab', resolveMongoTab);
   const requested = searchParams.get('mongodbTab');
   const focusFromUrl = searchParams.get('focus');
-  const tabFromUrl = resolveMongoTab(requested, focusFromUrl);
-  const [tab, setTab] = useState<MongoTab>(tabFromUrl);
-
-  useEffect(() => {
-    setTab(tabFromUrl);
-  }, [tabFromUrl]);
-
   const selectTab = (next: MongoTab, anchor?: string) => {
-    const resolved = resolveMongoTab(next, anchor ?? null);
-    setTab(resolved);
-    const params = new URLSearchParams(searchParams.toString());
-    params.set('mongodbTab', resolved);
-    if (anchor) params.set('focus', anchor);
-    else params.delete('focus');
-    router.replace(`?${params.toString()}`, { scroll: false });
+    selectUrlTab(resolveMongoTab(next, anchor ?? null), anchor);
   };
 
   const query = searchParams.toString();

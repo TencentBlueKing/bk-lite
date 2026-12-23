@@ -1,3 +1,4 @@
+import { firstValueNumber, finiteValue, windowCount } from '../../common/layered-series';
 import type { ChartData } from '@/app/monitor/types';
 import { formatMetricValue } from '../../../shared/utils/format';
 import { mergeChartSeries } from '../../../shared/utils/chart-data';
@@ -14,40 +15,12 @@ const PLACEHOLDERS = new Set(['', '--', '-']);
 
 const timeSeconds = (time: number) => (time > 1e11 ? time / 1000 : time);
 
-/** 0 也是读数。字符串数字同样留下，避免把 "0" 当成没有点。 */
-const asFinite = (raw: unknown): number | null => {
-  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
-  if (typeof raw === 'string' && raw.trim() !== '') {
-    const parsed = Number(raw);
-    if (Number.isFinite(parsed)) return parsed;
-  }
-  return null;
-};
-
-const pointNumber = (point: ChartData | undefined): number | null => {
-  if (!point) return null;
-  let bestKey = '';
-  let best: number | null = null;
-  Object.entries(point).forEach(([key, value]) => {
-    if (!/^value\d+$/.test(key)) return;
-    const numeric = asFinite(value);
-    if (numeric == null) return;
-    const index = Number(key.slice(5));
-    const bestIndex = bestKey ? Number(bestKey.slice(5)) : Number.POSITIVE_INFINITY;
-    if (best == null || index < bestIndex) {
-      bestKey = key;
-      best = numeric;
-    }
-  });
-  return best;
-};
-
 const chartPoints = (points: ChartData[] | undefined): ChartData[] => {
   if (!points?.length) return [];
   const result: ChartData[] = [];
   points.forEach((point) => {
     const time = timeSeconds(Number(point.time));
-    const value = pointNumber(point);
+    const value = firstValueNumber(point);
     if (!Number.isFinite(time) || value == null) return;
     result.push({ time, value1: value });
   });
@@ -94,7 +67,7 @@ export const mssqlLatest = (metricMap: MssqlMetricMap, name: string): number | n
   const series = metricMap[name];
   if (!series || series.loadState !== 'success' || !series.viewData?.length) return null;
   for (let index = series.viewData.length - 1; index >= 0; index -= 1) {
-    const value = pointNumber(series.viewData[index]);
+    const value = firstValueNumber(series.viewData[index]);
     if (value != null) return value;
   }
   return null;
@@ -106,14 +79,8 @@ export const mssqlSamplesAreFlatZero = (samples: readonly number[]) => (
 );
 
 /** 各时间桶次数相加，得到当前窗口内的次数。没有点返回 null，不造 0。 */
-export const mssqlWindowCount = (metricMap: MssqlMetricMap, name: string): number | null => {
-  const points = mssqlPoints(metricMap, name);
-  if (!points.length) return null;
-  return points.reduce((sum, point) => {
-    const value = point.value1;
-    return typeof value === 'number' && Number.isFinite(value) ? sum + Math.max(0, value) : sum;
-  }, 0);
-};
+export const mssqlWindowCount = (metricMap: MssqlMetricMap, name: string): number | null =>
+ windowCount(mssqlPoints(metricMap, name));
 
 export const mssqlMerged = (
   metricMap: MssqlMetricMap,
@@ -249,7 +216,7 @@ export const splitByDimension = (points: ChartData[], dimension: string) => {
     const metrics = point.seriesMetrics as Record<string, Record<string, string>> | undefined;
     Object.entries(point).forEach(([valueKey, raw]) => {
       if (!/^value\d+$/.test(valueKey)) return;
-      const value = asFinite(raw);
+      const value = finiteValue(raw);
       if (value == null) return;
       const label = dimensionLabel(metrics?.[valueKey], dimension);
       if (!label) return;
@@ -269,7 +236,7 @@ const splitUnlabeled = (points: ChartData[]) => {
   points.forEach((point) => {
     Object.entries(point).forEach(([valueKey, raw]) => {
       if (!/^value\d+$/.test(valueKey)) return;
-      const value = asFinite(raw);
+      const value = finiteValue(raw);
       if (value == null) return;
       const time = timeSeconds(Number(point.time));
       if (!Number.isFinite(time)) return;
@@ -336,7 +303,7 @@ export const waitCategoryChart = (raw: unknown) => {
     .map((item) => {
       const source = String(item.metric?.wait_category || '').trim();
       const data = (item.values || []).flatMap(([time, value]) => {
-        const numeric = asFinite(value);
+        const numeric = finiteValue(value);
         const stamp = timeSeconds(Number(time));
         if (numeric == null || !Number.isFinite(stamp)) return [];
         return [{ time: stamp, value1: numeric }];

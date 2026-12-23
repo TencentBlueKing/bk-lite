@@ -1,22 +1,20 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Tabs } from 'antd';
-import { useRouter, useSearchParams } from 'next/navigation';
 import { useDatabaseAlerts } from '../../common/use-database-alerts';
+import { useUrlTabFocus } from '../../common/use-url-tab-focus';
 import type { TimeValuesProps } from '@/app/monitor/types';
 import { ProTimeWindowProvider } from '../../host/layered/pro-time-window';
 import HostAlertDrawer from '../../host/layered/host-alert-drawer';
-import useViewApi from '@/app/monitor/api/view';
-import { asRangeQueryResult, buildSearchParams, toMetricSeries } from '../../../shared/utils';
+import { useDatabaseDigest } from '../../common/use-database-digest';
 import host from '../../host/layered/layered.module.scss';
 import pageStyles from '../index.module.scss';
 import { POSTGRES_DIGEST_METRICS } from '../queries';
 import type { PostgresMetricMap } from './series';
 import OverviewPane from './overview-pane';
 import { CacheTxnPane, CheckpointAnomalyPane } from './performance-pane';
-import { isPostgresTab, POSTGRES_TABS, postgresOpenTarget, resolvePostgresTab, type PostgresTab } from './ia';
+import { isPostgresTab, POSTGRES_TABS, postgresOpenTarget, resolvePostgresTab } from './ia';
 import { StatementPane, WaitPane } from './digest-pane';
 import ReplicationPane from './replication-pane';
 import {
@@ -28,10 +26,7 @@ import {
   postgresCollectionConfigPath,
   readPostgresDigestLoad,
   readPostgresStatementRows,
-  readPostgresWaitRows,
-  type PostgresDigestLoad,
-  type PostgresStatementRow,
-  type PostgresWaitRow
+  readPostgresWaitRows
 } from './digest';
 
 interface PostgresCategoryLayoutProps {
@@ -67,32 +62,29 @@ export default function PostgresCategoryLayout({
   reloadKey = 0,
   minStepSeconds
 }: PostgresCategoryLayoutProps) {
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const { getInstanceQuery, getInstanceInstantQuery } = useViewApi();
-  const [statements, setStatements] = useState<PostgresStatementRow[]>([]);
-  const [waits, setWaits] = useState<PostgresWaitRow[]>([]);
-  const [digestStatus, setDigestStatus] = useState<'loading' | 'ready'>('loading');
-  const [statementsLoad, setStatementsLoad] = useState<PostgresDigestLoad>('not_collected');
-  const [waitsLoad, setWaitsLoad] = useState<PostgresDigestLoad>('not_collected');
+  const digest = useDatabaseDigest(POSTGRES_DIGEST_METRICS, {
+    monitorObjectId, instanceId, instanceName, idValues, instanceIdKeys, timeValues, reloadKey, minStepSeconds
+  });
+  const { statements, waits, statementsLoad, waitsLoad } = useMemo(() => {
+    const byName = digest ?? {};
+    const statements = readPostgresStatementRows(
+      byName.postgresql_statement_time,
+      byName.postgresql_statement_calls,
+      byName.postgresql_statement_rows,
+      byName.postgresql_statement_time_rate
+    );
+    const waits = readPostgresWaitRows(byName.postgresql_wait_sessions);
+    const statementsLoad = readPostgresDigestLoad(statements.length, [
+      byName.postgresql_statement_time,
+      byName.postgresql_statement_calls,
+      byName.postgresql_statement_rows
+    ]);
+    const waitsLoad = readPostgresDigestLoad(waits.length, [byName.postgresql_wait_sessions]);
+    return { statements, waits, statementsLoad, waitsLoad };
+  }, [digest]);
   const [statementId, setStatementId] = useState('');
   const [waitId, setWaitId] = useState('');
-  const requested = searchParams.get('postgresTab');
-  const tabFromUrl = resolvePostgresTab(requested, searchParams.get('focus'));
-  const [tab, setTab] = useState<PostgresTab>(tabFromUrl);
-
-  useEffect(() => {
-    setTab(tabFromUrl);
-  }, [tabFromUrl]);
-
-  const selectTab = (next: PostgresTab, anchor?: string) => {
-    setTab(next);
-    const params = new URLSearchParams(searchParams.toString());
-    params.set('postgresTab', next);
-    if (anchor) params.set('focus', anchor);
-    else params.delete('focus');
-    router.replace(`?${params.toString()}`, { scroll: false });
-  };
+  const { tab, selectTab, searchParams, router } = useUrlTabFocus('postgresTab', resolvePostgresTab);
 
   useEffect(() => {
     if (tab !== 'cache-txn' && tab !== 'checkpoint-anomaly') return;
@@ -105,79 +97,6 @@ export default function PostgresCategoryLayout({
 
   const alerts = useDatabaseAlerts({ instanceId, tab, timeValues, queryTimeRange });
 
-  const digestIdentity = `${idValues.join('\u0001')}::${instanceIdKeys.join('\u0001')}`;
-  useCurrentEffect(({ guard }) => {
-    const [valueKey, keyKey = ''] = digestIdentity.split('::');
-    const values = valueKey ? valueKey.split('\u0001') : [];
-    const keys = keyKey ? keyKey.split('\u0001') : [];
-    if (!monitorObjectId || !instanceId || !values.length) {
-      setStatements([]);
-      setWaits([]);
-      setStatementsLoad('not_collected');
-      setWaitsLoad('not_collected');
-      setDigestStatus('ready');
-      return undefined;
-    }
-    setStatements([]);
-    setWaits([]);
-    setStatementsLoad('not_collected');
-    setWaitsLoad('not_collected');
-    setDigestStatus('loading');
-    const context = { monitorObjectId: String(monitorObjectId), instanceId: String(instanceId) };
-    const loadOne = (metric: (typeof POSTGRES_DIGEST_METRICS)[number]) => {
-      const params = buildSearchParams(
-        metric.query,
-        metric.unit,
-        values,
-        keys,
-        timeValues,
-        undefined,
-        false,
-        minStepSeconds,
-        context
-      );
-      const rangeQuery = Boolean(metric.range) || metric.query.includes('__$window__');
-      const run = rangeQuery ? getInstanceQuery(params) : getInstanceInstantQuery(params);
-      return run.then((result) => toMetricSeries(
-        metric,
-        rangeQuery ? result : asRangeQueryResult(result),
-        instanceId,
-        instanceName,
-        values,
-        keys
-      )).catch(() => ({ ...metric, viewData: [], loadState: 'error' as const }));
-    };
-    Promise.all(POSTGRES_DIGEST_METRICS.map((metric) => loadOne(metric))).then(guard((series) => {
-      const byName = Object.fromEntries(series.map((item) => [item.name, item]));
-      const statementRows = readPostgresStatementRows(
-        byName.postgresql_statement_time,
-        byName.postgresql_statement_calls,
-        byName.postgresql_statement_rows,
-        byName.postgresql_statement_time_rate
-      );
-      const waitRows = readPostgresWaitRows(byName.postgresql_wait_sessions);
-      setStatements(statementRows);
-      setWaits(waitRows);
-      setStatementsLoad(readPostgresDigestLoad(statementRows.length, [
-        byName.postgresql_statement_time,
-        byName.postgresql_statement_calls,
-        byName.postgresql_statement_rows
-      ]));
-      setWaitsLoad(readPostgresDigestLoad(waitRows.length, [byName.postgresql_wait_sessions]));
-      setDigestStatus('ready');
-    }));
-  }, [
-    digestIdentity,
-    getInstanceInstantQuery,
-    getInstanceQuery,
-    instanceId,
-    instanceName,
-    minStepSeconds,
-    monitorObjectId,
-    reloadKey,
-    timeValues
-  ]);
-
   const openCollectionConfig = () => {
     const objectId = typeof monitorObjectId === 'string' || typeof monitorObjectId === 'number'
       ? monitorObjectId
@@ -189,8 +108,8 @@ export default function PostgresCategoryLayout({
     }));
   };
 
-  const statementsDimmed = digestStatus === 'ready' && statementsLoad === 'not_collected';
-  const waitsDimmed = digestStatus === 'ready' && waitsLoad === 'not_collected';
+  const statementsDimmed = digest !== null && statementsLoad === 'not_collected';
+  const waitsDimmed = digest !== null && waitsLoad === 'not_collected';
   const replicationBooting = loading && pendingMetricNames.size === 0;
   const replication = useMemo(
     () => readPostgresReplication(metricMap, pendingMetricNames, replicationBooting),
@@ -269,7 +188,7 @@ export default function PostgresCategoryLayout({
                 rows={statements}
                 selectedId={statementId}
                 onSelect={setStatementId}
-                loading={digestStatus === 'loading'}
+                loading={digest === null}
                 queryFailed={statementsLoad === 'query_failed'}
                 instanceName={instanceName}
                 onOpenCollection={openCollectionConfig}
@@ -282,7 +201,7 @@ export default function PostgresCategoryLayout({
                 rows={waits}
                 selectedId={waitId}
                 onSelect={setWaitId}
-                loading={digestStatus === 'loading'}
+                loading={digest === null}
                 queryFailed={waitsLoad === 'query_failed'}
                 instanceName={instanceName}
                 onOpenCollection={openCollectionConfig}
