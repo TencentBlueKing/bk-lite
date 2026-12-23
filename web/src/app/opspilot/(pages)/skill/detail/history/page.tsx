@@ -13,7 +13,7 @@ import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import ToolbarSplitShell from '@/components/toolbar-split-shell';
 import CompactEmptyState from '@/components/compact-empty-state';
 import CustomChatSSE from '@/app/opspilot/components/custom-chat-sse';
-import { processHistoryMessageWithExtras } from '@/app/opspilot/components/custom-chat-sse/historyMessageProcessor';
+import { toSessionMessages } from '@/app/opspilot/utils/sessionMessages';
 import type { CustomChatMessage } from '@/app/opspilot/types/global';
 
 import AnalysisDrawer from './AnalysisDrawer';
@@ -35,35 +35,6 @@ interface AdminConversationRow {
   created_at?: string | null;
   updated_at?: string | null;
 }
-
-const toChatMessages = (rows: any[]): CustomChatMessage[] =>
-  (rows || []).map((row: any) => {
-    const role = row.conversation_role === 'user' ? 'user' : 'bot';
-    const processed = processHistoryMessageWithExtras(row.conversation_content, role);
-    return {
-      id: String(row.id),
-      role,
-      content: processed.content,
-      createAt: row.conversation_time,
-      thinking: processed.thinking,
-      isThinking: false,
-      browserStepsHistory: processed.browserStepsHistory ?? null,
-      agentStepProgress: processed.agentStepProgress,
-      plannedExecutionSteps: processed.plannedExecutionSteps,
-      jobOutputs: processed.jobOutputs,
-      jobFollowupFailures: processed.jobFollowupFailures,
-      jobTaskOutcome: processed.jobTaskOutcome,
-      wikiCitations: processed.wikiCitations,
-      toolCalls: processed.toolCalls,
-      isStreamingTools: false,
-      configDiffReports: processed.configDiffReports,
-      configAnalysisReports: processed.configAnalysisReports,
-      userChoiceRequests: processed.userChoiceRequests,
-      approvalRequests: processed.approvalRequests,
-      repairCommands: processed.repairCommands,
-      reportFileDownloads: processed.reportFileDownloads,
-    };
-  });
 
 const SkillHistoryPage: React.FC = () => {
   const { t } = useTranslation();
@@ -170,7 +141,7 @@ const SkillHistoryPage: React.FC = () => {
       const messages = messageId
         ? await apiRef.current.fetchAdminSkillSessionMessages(record.session_id, messageId)
         : await apiRef.current.fetchAdminSkillSessionMessages(record.session_id);
-      if (request === sourceRequest.current) setDrawerMessages(toChatMessages(messages));
+      if (request === sourceRequest.current) setDrawerMessages(toSessionMessages(messages, 'skill-history'));
     } catch {
       if (request === sourceRequest.current) setSourceError(true);
     } finally {

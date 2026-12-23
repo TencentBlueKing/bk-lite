@@ -6,7 +6,7 @@ import { Button, Dropdown, List, Popconfirm, Skeleton, Tag } from 'antd';
 import type { MenuProps } from 'antd';
 import CustomChatSSE from '@/app/opspilot/components/custom-chat-sse';
 import { buildChoiceReplyPayload } from '@/app/opspilot/components/custom-chat-sse/userChoiceOptions';
-import { processHistoryMessageWithExtras } from '@/app/opspilot/components/custom-chat-sse/historyMessageProcessor';
+import { toSessionMessages } from '@/app/opspilot/utils/sessionMessages';
 import { parseLlmContextUsage, type LlmContextUsage } from '@/app/opspilot/components/custom-chat-sse/llmContextUsage';
 import Icon from '@/components/icon';
 import { useSkillApi } from '@/app/opspilot/api/skill';
@@ -216,34 +216,7 @@ const SkillWebChatPage: React.FC = () => {
     setOpeningSessionId(id);
     try {
       const payload = await fetchSkillSessionMessages(id);
-      const messages = (payload.messages || []).map((row: any) => {
-        const role = row.conversation_role === 'user' ? 'user' : 'bot';
-        const processed = processHistoryMessageWithExtras(row.conversation_content, role);
-        return {
-          id: String(row.id),
-          role,
-          content: processed.content,
-          createAt: row.conversation_time,
-          thinking: processed.thinking,
-          isThinking: false,
-          browserStepsHistory: processed.browserStepsHistory ?? null,
-          agentStepProgress: processed.agentStepProgress,
-          plannedExecutionSteps: processed.plannedExecutionSteps,
-          jobOutputs: processed.jobOutputs,
-          jobFollowupFailures: processed.jobFollowupFailures,
-          jobTaskOutcome: processed.jobTaskOutcome,
-          wikiCitations: processed.wikiCitations,
-          toolCalls: processed.toolCalls,
-          isStreamingTools: false,
-          configDiffReports: processed.configDiffReports,
-          configAnalysisReports: processed.configAnalysisReports,
-          userChoiceRequests: processed.userChoiceRequests,
-          approvalRequests: processed.approvalRequests,
-          repairCommands: processed.repairCommands,
-          reportFileDownloads: processed.reportFileDownloads,
-          attachments: Array.isArray(row.attachments) ? row.attachments : [],
-        };
-      });
+      const messages = toSessionMessages(payload.messages, 'skill-chat');
       mountChat({
         id,
         initialMessages: messages,
