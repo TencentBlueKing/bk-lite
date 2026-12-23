@@ -612,10 +612,7 @@ def get_cmdb_module_data(module, child_module, page, page_size, group_id, user_i
         needle = str(query or "").strip().lower()
         if needle:
             rows = [
-                row
-                for row in rows
-                if needle in str(row.get("name") or "").lower()
-                or needle in f"{row.get('model_id')}_{row.get('name')}".lower()
+                row for row in rows if needle in str(row.get("name") or "").lower() or needle in f"{row.get('model_id')}_{row.get('name')}".lower()
             ]
         if selected_ids:
             rows = [row for row in rows if str(row.get("id")) in selected_ids]
@@ -629,9 +626,7 @@ def get_cmdb_module_data(module, child_module, page, page_size, group_id, user_i
         permission_map = _build_nats_permission_map(user_info, model_id=child_module)
         if permission_map is None:
             return {"count": 0, "items": []}
-        instances, count = _search_instances(
-            child_module, group_id, page, page_size, permission_map, query, ids=ids
-        )
+        instances, count = _search_instances(child_module, group_id, page, page_size, permission_map, query, ids=ids)
         queryset = [item for item in (_picker_item(instance) for instance in instances) if item]
     elif module == PERMISSION_MODEL:
         # 模型按分类和模型归属组织过滤，不套用实例的 organization 字段。
@@ -646,8 +641,7 @@ def get_cmdb_module_data(module, child_module, page, page_size, group_id, user_i
                 permissions_map=permission_map,
                 classification_ids=[str(child_module)],
             )
-            if str(model.get("classification_id") or "") == str(child_module)
-            and _listed_in_org(model.get("group"), group_id)
+            if str(model.get("classification_id") or "") == str(child_module) and _listed_in_org(model.get("group"), group_id)
         ]
         needle = str(query or "").strip().lower()
         if needle:
@@ -1271,8 +1265,14 @@ def _record_config_file_sync(payload: dict, result: dict) -> None:
     if task is None:
         return
     callback_status = str(payload.get("status") or "error").lower()
+    collect_failed = callback_status != "success"
     written = callback_status == "success" and not str((result or {}).get("error") or "")
-    ImmediateCollectionService.apply_direct_sync(task, written=written)
+    ImmediateCollectionService.apply_direct_sync(
+        task,
+        written=written,
+        collect_failed=collect_failed,
+        instance_uuid=str(payload.get("instance_uuid") or ""),
+    )
 
 
 @nats_client.register

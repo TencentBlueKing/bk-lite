@@ -102,6 +102,27 @@ def _rows(payload):
 
 
 @pytest.mark.django_db
+def test_k8s_collect_now_is_rejected(superuser, monkeypatch, mocker):
+    _bypass_permission(monkeypatch)
+    task = CollectModels.objects.create(
+        name="k8s-now",
+        task_type="k8s",
+        driver_type="k8s",
+        model_id="k8s_cluster",
+        team=[1],
+        timeout=60,
+        cycle_value_type="cycle",
+        enabled=True,
+    )
+    node = mocker.patch("apps.cmdb.services.immediate_collection.NodeMgmt")
+
+    response = CollectModelViewSet.as_view({"post": "collect_now"})(_request("post", superuser), pk=task.id)
+
+    assert response.status_code == 400
+    node.return_value.run_telegraf_child_configs_once.assert_not_called()
+
+
+@pytest.mark.django_db
 def test_collect_now_dispatches_formal_config_then_enters_collection(superuser, monkeypatch, mocker):
     _bypass_permission(monkeypatch)
     task = _mysql()
@@ -397,6 +418,31 @@ def test_collect_failure_records_the_reason_not_an_exception_name(superuser, mon
 
 
 @pytest.mark.django_db
+def test_collect_failure_uses_the_same_credential_sentence_as_the_test_drawer(superuser, monkeypatch, mocker):
+    _bypass_permission(monkeypatch)
+    task = _mysql(name="collect-credential-sentence")
+    node_result = {"channels": {f"cmdb_{task.id}": {"status": "accepted", "round_key": "round-18", "task_id": "req-18"}}}
+    mocker.patch("apps.cmdb.services.immediate_collection.NodeMgmt").return_value.run_telegraf_child_configs_once.return_value = node_result
+    CollectModelViewSet.as_view({"post": "collect_now"})(_request("post", superuser), pk=task.id)
+    from apps.cmdb.nats.nats import receive_collection_progress
+
+    receive_collection_progress(
+        {
+            "collect_task_id": task.id,
+            "round_key": "round-18",
+            "stage": "collect",
+            "result": "failed",
+            "error_code": "credential_user_or_password",
+            "channel": "device",
+        }
+    )
+    progress = _body(CollectModelViewSet.as_view({"get": "collect_run"})(_request("get", superuser), pk=task.id))
+
+    assert progress["data"]["error_code"] == "credential_user_or_password"
+    assert progress["data"]["logs"][-1]["result"] == "用户名或密码不正确"
+
+
+@pytest.mark.django_db
 def test_snmp_no_response_is_recorded_on_the_collect_stage(superuser, monkeypatch, mocker):
     _bypass_permission(monkeypatch)
     task = _mysql(name="collect-snmp")
@@ -674,6 +720,26 @@ def test_config_file_write_failure_is_past_upload_and_sync_failed(superuser, mon
 
 
 @pytest.mark.django_db
+def test_config_file_collect_failure_stops_at_collect(superuser, monkeypatch, mocker):
+    _bypass_permission(monkeypatch)
+    task = _mysql(name="config-file-collect-fail", model_id="config_file", task_type="config_file")
+    _accepted_node(mocker, task)
+    CollectModelViewSet.as_view({"post": "collect_now"})(_request("post", superuser), pk=task.id)
+    mocker.patch(
+        "apps.cmdb.nats.nats.ConfigFileService.process_collect_result",
+        return_value={"version_obj": None, "changed": False},
+    )
+    from apps.cmdb.nats.nats import receive_config_file_result
+
+    receive_config_file_result({"collect_task_id": task.id, "status": "error"})
+    progress = _body(CollectModelViewSet.as_view({"get": "collect_run"})(_request("get", superuser), pk=task.id))
+
+    assert progress["data"]["error_stage"] == "collect"
+    assert progress["data"]["error_code"] == "collect_failed"
+    assert not any(item["stage"] == "upload" for item in progress["data"]["logs"])
+
+
+@pytest.mark.django_db
 def test_failed_topology_channel_does_not_write_or_delete(superuser, monkeypatch, mocker):
     _bypass_permission(monkeypatch)
     task = _mysql(
@@ -776,7 +842,41 @@ def test_partial_collect_keeps_the_count_and_still_uploads(superuser, monkeypatc
 
     assert progress["data"]["stage"] == "upload"
     assert progress["data"]["finished_at"] == ""
-    assert progress["data"]["logs"][-1]["result"] == "目标采集结束，成功 2，未完成 1。设备没有 SNMP 响应"
+    assert progress["data"]["logs"][-1]["result"] == "目标采集结束，成功 2，失败 1。设备没有 SNMP 响应"
+
+
+@pytest.mark.django_db
+def test_partial_collect_keeps_per_target_reason_after_sync_settle(superuser, monkeypatch, mocker):
+    _bypass_permission(monkeypatch)
+    task = _mysql(name="partial-collect-settle")
+    _accepted_node(mocker, task)
+    CollectModelViewSet.as_view({"post": "collect_now"})(_request("post", superuser), pk=task.id)
+    mocker.patch("apps.cmdb.services.immediate_collection.sync_collect_task.apply_async")
+    from apps.cmdb.constants.constants import CollectRunStatusType
+    from apps.cmdb.nats.nats import receive_collection_progress
+    from apps.cmdb.services.immediate_collection import ImmediateCollectionService, settle_synced_run
+
+    receive_collection_progress(
+        {
+            "collect_task_id": task.id,
+            "round_key": "round-15",
+            "stage": "collect",
+            "result": "succeeded",
+            "error_code": "dns_resolution_failed",
+            "channel": "device",
+            "done": 2,
+            "failed": 1,
+            "total": 3,
+            "failures": "bad.example|collect|dns_resolution_failed",
+        }
+    )
+    ImmediateCollectionService.apply_marker(task, {"round_key": "round-15"})
+    settle_synced_run(task.id, CollectRunStatusType.PARTIAL_SUCCESS, {"collect_success": 2, "collect_failed": 1})
+    progress = _body(CollectModelViewSet.as_view({"get": "collect_run"})(_request("get", superuser), pk=task.id))
+    collect_logs = [item["result"] for item in progress["data"]["logs"] if item.get("stage") == "collect"]
+
+    assert progress["data"]["stage"] == "failed"
+    assert any("成功 2，失败 1" in text and "bad.example 解析失败" in text for text in collect_logs)
 
 
 @pytest.mark.django_db
@@ -847,3 +947,166 @@ def test_cidr_counts_toward_the_collection_budget(superuser, monkeypatch, mocker
     _age_open_run(task, 361)
 
     assert expire_stale_open_runs() == 1
+
+
+@pytest.mark.django_db
+def test_all_unreachable_stops_at_collect_with_stable_reason(superuser, monkeypatch, mocker):
+    _bypass_permission(monkeypatch)
+    task = _mysql(name="all-unreachable")
+    _accepted_node(mocker, task)
+    CollectModelViewSet.as_view({"post": "collect_now"})(_request("post", superuser), pk=task.id)
+    from apps.cmdb.nats.nats import receive_collection_progress
+
+    receive_collection_progress(
+        {
+            "collect_task_id": task.id,
+            "round_key": "round-15",
+            "stage": "collect",
+            "result": "failed",
+            "error_code": "dns_resolution_failed",
+            "channel": "device",
+            "done": 0,
+            "failed": 2,
+            "total": 2,
+            "failures": "bad.example|collect|dns_resolution_failed,other.example|collect|dns_resolution_failed",
+        }
+    )
+    progress = _body(CollectModelViewSet.as_view({"get": "collect_run"})(_request("get", superuser), pk=task.id))
+
+    assert progress["data"]["stage"] == "failed"
+    assert progress["data"]["error_stage"] == "collect"
+    assert progress["data"]["error_code"] == "dns_resolution_failed"
+    assert "完成标记没有写入" not in json.dumps(progress["data"], ensure_ascii=False)
+    assert "解析失败" in progress["data"]["logs"][-1]["result"]
+    assert "bad.example 解析失败" in progress["data"]["logs"][-1]["result"]
+
+
+@pytest.mark.django_db
+def test_failure_sample_overflow_keeps_remainder_count(superuser, monkeypatch, mocker):
+    _bypass_permission(monkeypatch)
+    task = _mysql(name="failure-sample-overflow")
+    _accepted_node(mocker, task)
+    CollectModelViewSet.as_view({"post": "collect_now"})(_request("post", superuser), pk=task.id)
+    from apps.cmdb.nats.nats import receive_collection_progress
+
+    receive_collection_progress(
+        {
+            "collect_task_id": task.id,
+            "round_key": "round-15",
+            "stage": "collect",
+            "result": "failed",
+            "error_code": "dns_resolution_failed",
+            "channel": "device",
+            "done": 0,
+            "failed": 4,
+            "total": 4,
+            "failures": (
+                "a.example|collect|dns_resolution_failed,"
+                "b.example|collect|dns_resolution_failed,"
+                "c.example|collect|dns_resolution_failed,"
+                "d.example|collect|dns_resolution_failed"
+            ),
+        }
+    )
+    progress = _body(CollectModelViewSet.as_view({"get": "collect_run"})(_request("get", superuser), pk=task.id))
+    text = progress["data"]["logs"][-1]["result"]
+
+    assert "a.example 解析失败" in text
+    assert "c.example 解析失败" in text
+    assert "d.example 解析失败" not in text
+    assert "另有 1 个失败目标" in text
+
+
+@pytest.mark.django_db
+def test_config_file_collect_now_dispatches_child_configs(superuser, monkeypatch, mocker):
+    _bypass_permission(monkeypatch)
+    uuid_a = "123e4567-e89b-42d3-a456-426614174000"
+    uuid_b = "223e4567-e89b-42d3-a456-426614174000"
+    task = _mysql(
+        name="config-file-children",
+        model_id="config_file",
+        task_type="config_file",
+        driver_type="job",
+        instances=[
+            {"inst_uuid": uuid_a, "ip_addr": "10.0.0.8", "model_id": "host"},
+            {"inst_uuid": uuid_b, "ip_addr": "10.0.0.9", "model_id": "host"},
+        ],
+    )
+    seen = {}
+
+    def run_once(**kwargs):
+        seen["config_ids"] = kwargs["config_ids"]
+        return {"channels": {config_id: {"status": "accepted", "round_key": "round-15", "task_id": "req-15"} for config_id in kwargs["config_ids"]}}
+
+    mocker.patch("apps.cmdb.services.immediate_collection.NodeMgmt").return_value.run_telegraf_child_configs_once.side_effect = run_once
+    CollectModelViewSet.as_view({"post": "collect_now"})(_request("post", superuser), pk=task.id)
+
+    assert seen["config_ids"] == [
+        f"cmdb_{task.id}_{uuid_a.replace('-', '')}",
+        f"cmdb_{task.id}_{uuid_b.replace('-', '')}",
+    ]
+
+
+@pytest.mark.django_db
+def test_config_file_waits_for_every_callback_before_finishing(superuser, monkeypatch, mocker):
+    _bypass_permission(monkeypatch)
+    uuid_a = "123e4567-e89b-42d3-a456-426614174000"
+    uuid_b = "223e4567-e89b-42d3-a456-426614174000"
+    task = _mysql(
+        name="config-file-wait",
+        model_id="config_file",
+        task_type="config_file",
+        driver_type="job",
+        instances=[
+            {"inst_uuid": uuid_a, "ip_addr": "10.0.0.8", "model_id": "host"},
+            {"inst_uuid": uuid_b, "ip_addr": "10.0.0.9", "model_id": "host"},
+        ],
+    )
+    mocker.patch("apps.cmdb.services.immediate_collection.NodeMgmt").return_value.run_telegraf_child_configs_once.side_effect = lambda **kwargs: {
+        "channels": {config_id: {"status": "accepted", "round_key": "round-15", "task_id": "req-15"} for config_id in kwargs["config_ids"]}
+    }
+    CollectModelViewSet.as_view({"post": "collect_now"})(_request("post", superuser), pk=task.id)
+    mocker.patch("apps.cmdb.nats.nats.ConfigFileService.process_collect_result", return_value={"changed": True})
+    from apps.cmdb.nats.nats import receive_config_file_result
+
+    receive_config_file_result({"collect_task_id": task.id, "status": "success", "instance_uuid": uuid_a})
+    first = _body(CollectModelViewSet.as_view({"get": "collect_run"})(_request("get", superuser), pk=task.id))
+    receive_config_file_result({"collect_task_id": task.id, "status": "error", "instance_uuid": uuid_b})
+    second = _body(CollectModelViewSet.as_view({"get": "collect_run"})(_request("get", superuser), pk=task.id))
+
+    assert first["data"]["stage"] != "finished"
+    assert first["data"]["finished_at"] == ""
+    assert second["data"]["stage"] == "failed"
+    assert second["data"]["error_stage"] == "collect"
+    assert any(item["stage"] == "upload" for item in second["data"]["logs"])
+
+
+@pytest.mark.django_db
+def test_config_file_foreign_callback_does_not_finish_the_run(superuser, monkeypatch, mocker):
+    _bypass_permission(monkeypatch)
+    uuid_a = "123e4567-e89b-42d3-a456-426614174000"
+    uuid_b = "223e4567-e89b-42d3-a456-426614174000"
+    foreign = "323e4567-e89b-42d3-a456-426614174000"
+    task = _mysql(
+        name="config-file-foreign",
+        model_id="config_file",
+        task_type="config_file",
+        driver_type="job",
+        instances=[
+            {"inst_uuid": uuid_a, "ip_addr": "10.0.0.8", "model_id": "host"},
+            {"inst_uuid": uuid_b, "ip_addr": "10.0.0.9", "model_id": "host"},
+        ],
+    )
+    mocker.patch("apps.cmdb.services.immediate_collection.NodeMgmt").return_value.run_telegraf_child_configs_once.side_effect = lambda **kwargs: {
+        "channels": {config_id: {"status": "accepted", "round_key": "round-15", "task_id": "req-15"} for config_id in kwargs["config_ids"]}
+    }
+    CollectModelViewSet.as_view({"post": "collect_now"})(_request("post", superuser), pk=task.id)
+    mocker.patch("apps.cmdb.nats.nats.ConfigFileService.process_collect_result", return_value={"changed": True})
+    from apps.cmdb.nats.nats import receive_config_file_result
+
+    receive_config_file_result({"collect_task_id": task.id, "status": "success", "instance_uuid": uuid_a})
+    receive_config_file_result({"collect_task_id": task.id, "status": "success", "instance_uuid": foreign})
+    progress = _body(CollectModelViewSet.as_view({"get": "collect_run"})(_request("get", superuser), pk=task.id))
+
+    assert progress["data"]["stage"] != "finished"
+    assert progress["data"]["finished_at"] == ""

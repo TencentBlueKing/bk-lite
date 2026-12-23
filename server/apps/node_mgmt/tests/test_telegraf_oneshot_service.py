@@ -195,6 +195,33 @@ def test_access_check_once_renders_a_temporary_probe_config_without_a_new_child(
     assert probe["headers"]["cmdbcheck_id"] == "15"
 
 
+def test_one_shot_accepts_config_file_child_id(mocker):
+    from apps.node_mgmt.services.telegraf_oneshot import TelegrafOneShotService
+
+    child_id = "cmdb_7_123e4567e89b42d3a456426614174000"
+    node, child = create_cmdb_child_config(child_id)
+    executor = mocker.patch("apps.node_mgmt.services.telegraf_oneshot.Executor")
+    executor.return_value.execute_local.return_value = {
+        "success": True,
+        "exit_code": 0,
+        "stdout": (
+            f"prometheus,oneshot_channel_id={child_id}_test,status=accepted,task_id=req-test,round_key=round-test "
+            "collection_request_accepted=1 1770000000000000000\n"
+        ),
+        "stderr": "",
+    }
+
+    result = TelegrafOneShotService.run_telegraf_child_configs_once(
+        request_id="access-check-15",
+        config_ids=[f"{child_id}_test"],
+        expected_node_id=node.id,
+        organization_ids=[1],
+    )
+
+    assert result["channels"][f"{child_id}_test"]["status"] == "accepted"
+    assert ChildConfig.objects.filter(id=f"{child_id}_test").count() == 0
+
+
 def test_network_one_shot_reports_partial_channel_acceptance(mocker):
     from apps.node_mgmt.services.telegraf_oneshot import TelegrafOneShotService
 

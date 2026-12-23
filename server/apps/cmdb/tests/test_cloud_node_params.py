@@ -156,3 +156,19 @@ def test_host_prefers_task_params_host():
     inst.params = {"host": "https://from-params.example.com"}
     node = NodeParamsFactory.get_node_params(inst)
     assert node.custom_headers()["cmdbhost"] == "https://from-params.example.com"
+
+
+@pytest.mark.parametrize("model_id", ["aliyun", "qcloud", "hwcloud", "vmware_vc"])
+def test_cloud_headers_keep_credential_id(model_id):
+    inst = _fake_instance(model_id)
+    inst.decrypt_credentials = {
+        **inst.decrypt_credentials,
+        "credential_id": "cred_cloud_1",
+        "username": "vc-user",
+        "password": "vc-pass",
+        "regions": {"resource_id": "cn-guangzhou", "resource_name": "广州"},
+    }
+    if model_id == "vmware_vc":
+        inst.instances = [{"ip_addr": "10.0.0.8"}]
+    node = NodeParamsFactory.get_node_params(inst)
+    assert node.custom_headers()["cmdbcredential_id"] == "cred_cloud_1"

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 
+import psycopg
 import pytest
 from core.collection.contracts import AccessProbeStatus
 from plugins.inputs.mssql.mssql_info import MSSQLInfo
@@ -103,6 +104,23 @@ async def test_mysql_probe_auth_failure(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_mysql_collect_wrong_password_uses_the_probe_reason(monkeypatch):
+    from pymysql.err import OperationalError
+
+    secret = "secret-do-not-return"
+
+    async def rejected(**_kwargs):
+        raise OperationalError(1045, f"Access denied for password {secret}")
+
+    monkeypatch.setattr("plugins.inputs.mysql.mysql_info.aiomysql.connect", rejected)
+    collected = await MysqlInfo({"host": "10.0.0.8", "user": "collector", "password": secret}).list_all_resources()
+    error = str((collected.get("result") or {}).get("cmdb_collect_error") or "")
+    assert collected.get("success") is False
+    assert error == "credential_user_or_password"
+    assert secret not in error
+
+
+@pytest.mark.asyncio
 async def test_mysql_list_all_resources_native_async(monkeypatch):
     rows = {
         'SELECT table_schema AS "name", '
@@ -172,6 +190,24 @@ class _PgConn:
 
     async def close(self):
         return None
+
+
+@pytest.mark.asyncio
+async def test_postgresql_probe_wrong_password_without_sqlstate(monkeypatch):
+    secret = "secret-do-not-return"
+
+    async def rejected(**_kwargs):
+        raise psycopg.OperationalError(f'connection failed: FATAL:  password authentication failed for user "postgres" {secret}')
+
+    monkeypatch.setattr(
+        "plugins.inputs.postgresql.postgresql_info.psycopg.AsyncConnection.connect",
+        rejected,
+    )
+    result = await PostgresqlInfo({"host": "10.0.0.9", "user": "postgres", "password": secret}).probe()
+    assert result.status == AccessProbeStatus.AUTH_FAILED
+    assert result.error_code == "credential_user_or_password"
+    assert secret not in result.detail
+    assert secret not in result.error_code
 
 
 @pytest.mark.asyncio

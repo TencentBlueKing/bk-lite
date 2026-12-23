@@ -1225,6 +1225,101 @@ def test_scan_failures_require_delivery_collect_failures_do_not():
     assert _requires_delivery(collect_request, failed) is False
 
 
+def test_collect_failure_with_failed_rows_requires_delivery():
+    collect_request = CollectionRequest(
+        task_id="collect-task-ssl-partial",
+        plugin_ref="ssl_cer.config",
+        targets=("no-such.invalid",),
+        params={"model_id": "ssl_cer"},
+    )
+    failed = TargetCollectionResult(
+        target="no-such.invalid",
+        status="unreachable",
+        attempts=1,
+        error_code="dns_resolution_failed",
+        value=StructuredMetricsPayload(
+            data={
+                "ssl_cer": [
+                    {
+                        "inst_name": "bad-cert",
+                        "domain": "no-such.invalid",
+                        "collect_status": "failed",
+                        "collect_error": "dns_resolution_failed",
+                    }
+                ]
+            },
+            error="dns_resolution_failed",
+        ),
+    )
+    assert _requires_delivery(collect_request, failed) is True
+
+
+@pytest.mark.asyncio
+async def test_unreachable_failed_rows_are_published_as_metrics():
+    batches = []
+
+    async def publish_metrics_batch(entries):
+        batches.append(entries)
+        return {entry[2]["collection_result_id"]: None for entry in entries}
+
+    publisher = NatsResultPublisher(metrics_publish_batch=publish_metrics_batch)
+    request = CollectionRequest(
+        task_id="ssl-partial-publish",
+        plugin_ref="ssl_cer.config",
+        targets=("bklite.canway.net", "no-such.invalid"),
+        params={"plugin_family": "configuration", "model_id": "ssl_cer"},
+    )
+    lease = RunLease(request.task_id, request.digest, "pod-a", 1, 999999, attempt_id="attempt-a")
+    failed_payload = StructuredMetricsPayload(
+        data={
+            "ssl_cer": [
+                {
+                    "inst_name": "bad-cert",
+                    "domain": "no-such.invalid",
+                    "collect_status": "failed",
+                    "collect_error": "dns_resolution_failed",
+                }
+            ]
+        },
+        error="dns_resolution_failed",
+    )
+
+    await publisher.publish_batch(
+        (
+            (
+                request,
+                TargetCollectionResult(
+                    target="bklite.canway.net",
+                    status="success",
+                    attempts=1,
+                    value=StructuredMetricsPayload(
+                        data={"ssl_cer": [{"inst_name": "good-cert", "domain": "bklite.canway.net", "collect_status": "success"}]}
+                    ),
+                ),
+                lease,
+            ),
+            (
+                request,
+                TargetCollectionResult(
+                    target="no-such.invalid",
+                    status="unreachable",
+                    attempts=1,
+                    error_code="dns_resolution_failed",
+                    value=failed_payload,
+                ),
+                lease,
+            ),
+        )
+    )
+
+    assert len(batches) == 1
+    published_targets = [entry[2]["collection_target"] for entry in batches[0]]
+    assert published_targets == ["bklite.canway.net", "no-such.invalid"]
+    failed_entry = batches[0][1]
+    assert failed_entry[1] is failed_payload
+    assert failed_entry[2]["collect_status"] == "unreachable"
+
+
 @pytest.mark.asyncio
 async def test_scan_credential_result_publishes_success_and_failure():
     published = []

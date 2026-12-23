@@ -23,6 +23,24 @@ class TongrdsInfo:
         self.user = kwargs.get("user", "")
         self.password = kwargs.get("password", "")
 
+    async def probe(self):
+        import asyncio
+        import socket
+
+        from core.collection.contracts import AccessProbeResult, AccessProbeStatus
+        from core.collection.minimal_probe import classify_probe_failure
+
+        def _connect():
+            port = self.port or 3306
+            with socket.create_connection((self.host, port), timeout=10):
+                return True
+
+        try:
+            await asyncio.to_thread(_connect)
+        except Exception as error:  # noqa: BLE001
+            return classify_probe_failure(error)
+        return AccessProbeResult(status=AccessProbeStatus.NOT_SUPPORTED)
+
     def list_all_resources(self):
         """G5.2 占位实现:东方通 RDS 私有协议,公开 SDK 不可达,返回空 list。
 
@@ -31,8 +49,5 @@ class TongrdsInfo:
         2. 用 jpype1 桥接 JDBC → Python 调用
         3. 采集数据库 / 表空间 / 用户列表
         """
-        logger.warning(
-            "G5.2 tongrds collector blocked: 东方通 RDS 私有协议,公开 SDK 不可达; "
-            "see phase5-execution-report 2026-07-08"
-        )
+        logger.warning("G5.2 tongrds collector blocked: 东方通 RDS 私有协议,公开 SDK 不可达; " "see phase5-execution-report 2026-07-08")
         return []

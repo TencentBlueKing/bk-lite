@@ -146,6 +146,40 @@ class NetworkConfigFileInfo:
             "content_base64": encoded,
         }
 
+    async def probe(self):
+        from core.collection.contracts import AccessProbeResult, AccessProbeStatus
+        from core.collection.minimal_probe import classify_probe_failure
+
+        connection = None
+        try:
+            connect_params = self._connect_params()
+            connection = self._create_connection(connect_params)
+            await connection.open()
+            if self.params.get("enable_password"):
+                try:
+                    await connection.acquire_priv("privilege_exec")
+                except Exception:
+                    return AccessProbeResult(status=AccessProbeStatus.CAPABILITY_DENIED, error_code="enable_rejected")
+            return AccessProbeResult(status=AccessProbeStatus.READY)
+        except Exception as error:  # noqa: BLE001
+            classified = classify_probe_failure(error)
+            text = str(error).lower()
+            if "auth" in text or "password" in text or "login" in text:
+                return AccessProbeResult(status=AccessProbeStatus.AUTH_FAILED, error_code="authentication_failed")
+            if any(token in text for token in ("pattern", "prompt", "could not match", "unknown host")):
+                return AccessProbeResult(status=AccessProbeStatus.PROTOCOL_MISMATCH, error_code="protocol_mismatch")
+            return classified
+        finally:
+            if connection is not None:
+                try:
+                    await connection.close()
+                except Exception as close_error:  # noqa: BLE001
+                    logger.debug(
+                        "event=network_config_probe_close_failed task_id=%s failed_stage=probe_close error_type=%s",
+                        str(self.params.get("collect_task_id") or self.params.get("collection_task_id") or "-"),
+                        type(close_error).__name__,
+                    )
+
     async def list_all_resources(self, need_raw=False):
         del need_raw
         command_results = []

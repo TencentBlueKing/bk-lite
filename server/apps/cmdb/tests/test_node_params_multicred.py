@@ -38,12 +38,13 @@ def test_vmware_vault_uses_task_connection_settings_not_legacy_vault_fields(monk
         ip_range="",
     )
     node = VmwareNodeParams(instance)
-    assert node.set_credential() == {
-        "username": "vc-user",
-        "password": "${PASSWORD_password_cmdb_110}",
-        "port": 8443,
-        "ssl": str(ssl).lower(),
-    }
+    credential = node.set_credential()
+    assert credential["username"] == "vc-user"
+    assert credential["password"] == "${PASSWORD_password_cmdb_110}"
+    assert credential["port"] == 8443
+    assert credential["ssl"] == str(ssl).lower()
+    assert credential.get("credential_id")
+    assert "verify_tls" not in credential
     assert node.env_config() == {"PASSWORD_password_cmdb_110": "vault-secret"}
     assert "verify_tls" not in node.credential
     assert "vault-secret" not in str(node.custom_headers())
@@ -585,6 +586,7 @@ def test_config_file_node_params_builds_one_telegraf_config_per_host():
         "cmdb_96_123e4567e89b42d3a456426614174000",
         "cmdb_96_223e4567e89b42d3a456426614174000",
     ]
+    assert node.get_hosts() == ("hosts", "10.0.0.10,10.0.0.11[cloud-a]")
     assert '"cmdbhosts" = "10.0.0.10"' in configs[0]["content"]
     assert '"cmdbtarget_instance_uuid" = "123e4567-e89b-42d3-a456-426614174000"' in configs[0]["content"]
     assert '"cmdbhosts" = "10.0.0.11[cloud-a]"' in configs[1]["content"]

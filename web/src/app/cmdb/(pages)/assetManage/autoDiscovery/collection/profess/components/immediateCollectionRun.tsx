@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeftOutlined, CheckCircleFilled, CloseCircleFilled, LoadingOutlined, ReloadOutlined } from '@ant-design/icons';
 import { Button, Spin, Steps, message } from 'antd';
 import dayjs from 'dayjs';
-import { useParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
 import { useCollectApi } from '@/app/cmdb/api';
 import type { TreeNode } from '@/app/cmdb/types/autoDiscovery';
 import { useScreenAwareRouter } from '@/console-layout';
@@ -26,8 +26,7 @@ import {
   type ImmediateStepVisual,
   type ImmediateTaskView,
 } from '../immediateCollectionProgress';
-
-const LIST_PATH = '/cmdb/assetManage/autoDiscovery/collection';
+import { collectionListReturnPath } from '../collectionListQuery';
 
 function withPluginTabs(nodes: TreeNode[]): TreeNode[] {
   return nodes.map((node) => {
@@ -117,7 +116,9 @@ function RecordMark({ visual }: { visual: ImmediateStepVisual }) {
 
 const ImmediateCollectionRunPage: React.FC = () => {
   const params = useParams<{ id: string }>();
+  const searchParams = useSearchParams();
   const taskId = String(params?.id || '');
+  const listPath = collectionListReturnPath(searchParams.get('from'));
   const { t } = useTranslation();
   const router = useScreenAwareRouter();
   const collectApi = useCollectApi();
@@ -256,7 +257,7 @@ const ImmediateCollectionRunPage: React.FC = () => {
         <Button
           type="text"
           icon={<ArrowLeftOutlined />}
-          onClick={() => router.push(LIST_PATH)}
+          onClick={() => router.push(listPath)}
         >
           {t('Collection.immediateRun.back')}
         </Button>

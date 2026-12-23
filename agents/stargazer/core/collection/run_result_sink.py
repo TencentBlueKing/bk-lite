@@ -15,10 +15,7 @@ from core.logger import safe_log_value
 _FAILURE_SAMPLE_LIMIT = 3
 _FAILURE_CODE_LIMIT = 8
 _TIMEOUT_NOTE = re.compile(r"^(?:远程脚本|采集调用)在[1-9][0-9]{0,4}秒内没有返回$")
-_SCRIPT_NOTE = re.compile(
-    r"^(?:脚本输出不符合解析条件，无法解析(?:。脚本输出：\S.{0,100})?"
-    r"|脚本退出码为 [1-9][0-9]{0,4}(?:。脚本输出：\S.{0,100})?)$"
-)
+_SCRIPT_NOTE = re.compile(r"^(?:脚本输出不符合解析条件，无法解析(?:。脚本输出：\S.{0,100})?" r"|脚本退出码为 [1-9][0-9]{0,4}(?:。脚本输出：\S.{0,100})?)$")
 
 
 @dataclass(frozen=True)
@@ -131,6 +128,7 @@ class RunResultSink:
             publish_permanent_failed=self._publish_counts["permanent_failed"],
             collection_error_code=_single_failure_code(self._failure_counts),
             collection_error_detail=_timeout_sentence(self._timeout_notes),
+            failure_samples=",".join(self._failure_samples),
         )
         ordered_publish_samples = sorted(self._publish_failure_samples)
         return RunResultReport(

@@ -31,6 +31,8 @@ class VmwareNodeParams(BaseNodeParams):
             "port": self.credential.get("port", 443),
             "ssl": str(self.credential.get("ssl", False)).lower(),
         }
+        if self.credential.get("credential_id"):
+            credential_data["credential_id"] = self.credential.get("credential_id")
         return credential_data
 
     def env_config(self, *args, **kwargs):

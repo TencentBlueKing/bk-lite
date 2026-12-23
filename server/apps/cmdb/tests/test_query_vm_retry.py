@@ -51,6 +51,15 @@ def test_query_applies_time_range_to_entire_union_expression():
     assert post.call_args.kwargs["data"]["query"] == ("last_over_time((metric_a or metric_b)[1h])")
 
 
+def test_query_reads_samples_inside_default_search_latency_offset():
+    with mock.patch(f"{MODULE}.requests.post", return_value=_ok_response()) as post:
+        Collection().query("ip_info_gauge", retries=1)
+
+    # VictoriaMetrics 默认 search.latencyOffset=30s。立即采集 10s 后同步时，
+    # 不覆盖这个偏移会把刚写入的样本当成不存在。0s 会被 VM 拒绝。
+    assert post.call_args.kwargs["data"]["latency_offset"] == "1ms"
+
+
 def test_query_retries_on_5xx_then_succeeds():
     with mock.patch(
         f"{MODULE}.requests.post",

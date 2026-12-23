@@ -360,6 +360,7 @@ def test_macos_vm_query_writes_pc_software_and_install_on(load_fixture, graph, m
     assert "pc_software_info_gauge" in query
     assert " or " not in query
     assert query.endswith(")[1h])")
+    assert requests[0]["data"]["latency_offset"] == "1ms"
 
     assert expected["pc_inst_name"] in graph.store
     assert expected["software_inst_name"] in graph.store

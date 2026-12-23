@@ -41,21 +41,16 @@ class _Hosts:
 @pytest.mark.parametrize(
     "model_id",
     [
-        "host",
-        "network",
         "k8s",
         "k8s_cluster",
         "ip",
         "ip_discovery",
-        "network_config_file",
-        "redis",
-        "physcial_server_ipmi",
-        "dell_unity",
     ],
 )
 def test_out_of_scope_task_is_rejected_without_calling_stargazer(model_id, mocker):
     client = mocker.patch("apps.cmdb.services.stargazer_collect_trigger.StargazerCollectTriggerClient.admit_access_check")
-    task = _task(name=f"out-{model_id}", model_id=model_id, task_type="protocol", driver_type="protocol")
+    task_type = "ip" if model_id in {"ip", "ip_discovery"} else "k8s" if model_id in {"k8s", "k8s_cluster"} else "protocol"
+    task = _task(name=f"out-{model_id}", model_id=model_id, task_type=task_type, driver_type="protocol")
 
     response = CollectAccessCheckService.start(task, "admin")
 
@@ -63,6 +58,17 @@ def test_out_of_scope_task_is_rejected_without_calling_stargazer(model_id, mocke
     assert json.loads(response.content)["data"]["error_code"] == "out_of_scope"
     client.assert_not_called()
     assert CollectAccessCheck.objects.filter(task=task).count() == 0
+
+
+def test_ip_task_type_is_rejected_even_when_model_id_is_in_scope(mocker):
+    client = mocker.patch("apps.cmdb.services.stargazer_collect_trigger.StargazerCollectTriggerClient.admit_access_check")
+    task = _task(name="out-ip-type", model_id="mysql", task_type="ip", driver_type="protocol")
+
+    response = CollectAccessCheckService.start(task, "admin")
+
+    assert response.status_code == 400
+    assert json.loads(response.content)["data"]["error_code"] == "out_of_scope"
+    client.assert_not_called()
 
 
 def test_ip_range_is_one_row_per_address(mocker):
@@ -193,6 +199,91 @@ def test_in_scope_start_keeps_task_status_and_hides_secrets(mocker):
     assert "other-secret" not in response.content.decode()
     assert [row["conclusion"] for row in body["data"]["rows"]] == ["pending", "pending", "pending"]
     node.return_value.run_telegraf_child_configs_once.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "model_id",
+    ["host", "redis", "network_config_file", "dell_unity", "ssl_cer", "physcial_server", "highgo", "kingbase", "ibm_storwize", "macrosan", "aix"],
+)
+def test_expanded_scope_tasks_can_start_access_check(model_id, mocker):
+    mocker.patch(
+        "apps.cmdb.services.collect_access_check_service.NodeParamsFactory.get_node_params",
+        return_value=_Hosts(),
+    )
+    node = mocker.patch("apps.cmdb.services.collect_access_check_service.NodeMgmt")
+    node.return_value.run_telegraf_child_configs_once.side_effect = lambda **kwargs: {
+        "channels": {kwargs["config_ids"][0]: {"status": "accepted", "task_id": "req-test", "round_key": "round-test"}}
+    }
+    overrides = {"name": f"in-{model_id}", "model_id": model_id}
+    if model_id == "ssl_cer":
+        overrides["credential"] = []
+        overrides["ip_range"] = "www.example.com"
+    task = _task(**overrides)
+
+    response = CollectAccessCheckService.start(task, "admin")
+
+    assert response.status_code == 202
+    node.return_value.run_telegraf_child_configs_once.assert_called_once()
+
+
+def test_ssl_without_login_writes_pending_rows_not_no_credential(mocker):
+    mocker.patch(
+        "apps.cmdb.services.collect_access_check_service.NodeParamsFactory.get_node_params",
+        return_value=_Hosts(),
+    )
+    node = mocker.patch("apps.cmdb.services.collect_access_check_service.NodeMgmt")
+    node.return_value.run_telegraf_child_configs_once.side_effect = lambda **kwargs: {
+        "channels": {kwargs["config_ids"][0]: {"status": "accepted", "task_id": "req-test", "round_key": "round-test"}}
+    }
+    task = _task(name="ssl-no-login", model_id="ssl_cer", credential=[], ip_range="www.example.com,bad.example")
+
+    response = CollectAccessCheckService.start(task, "admin")
+    rows = json.loads(response.content)["data"]["rows"]
+
+    assert response.status_code == 202
+    assert [row["conclusion"] for row in rows] == ["pending", "pending"]
+    assert all(row["credential_id"] == "" for row in rows)
+
+
+def test_custom_plugin_mysql_target_stays_in_scope(mocker):
+    mocker.patch(
+        "apps.cmdb.services.collect_access_check_service.NodeParamsFactory.get_node_params",
+        return_value=_Hosts(),
+    )
+    node = mocker.patch("apps.cmdb.services.collect_access_check_service.NodeMgmt")
+    node.return_value.run_telegraf_child_configs_once.side_effect = lambda **kwargs: {
+        "channels": {kwargs["config_ids"][0]: {"status": "accepted", "task_id": "req-test", "round_key": "round-test"}}
+    }
+    task = _task(
+        name="custom-mysql",
+        model_id="mysql",
+        task_type="custom_script",
+        driver_type="job",
+        params={"custom_plugin_pk": 17},
+    )
+
+    response = CollectAccessCheckService.start(task, "admin")
+
+    assert CollectAccessCheckService.in_scope(task) is True
+    assert response.status_code == 202
+
+
+def test_custom_plugin_mysql_target_uses_custom_script_node_params():
+    from apps.cmdb.node_configs.config_factory import NodeParamsFactory
+
+    task = _task(
+        name="custom-mysql-route",
+        model_id="mysql",
+        task_type="custom_script",
+        driver_type="job",
+        params={"custom_plugin_pk": 17},
+        access_point=[{"id": "node-1", "ip": "192.0.2.10"}],
+    )
+
+    node = NodeParamsFactory.get_node_params(task, resolve_credentials=False)
+
+    assert node.plugin_name == "custom_script_info"
+    assert node.supported_model_id == "custom_script"
 
 
 def test_running_access_check_blocks_execute():
@@ -647,8 +738,9 @@ def _open_access_check(superuser, monkeypatch, mocker, task):
     node = mocker.patch("apps.cmdb.services.collect_access_check_service.NodeMgmt")
 
     def run_once(**kwargs):
-        config_id = kwargs["config_ids"][0]
-        return {"channels": {config_id: {"status": "accepted", "task_id": "req-test", "round_key": "round-test"}}}
+        return {
+            "channels": {config_id: {"status": "accepted", "task_id": "req-test", "round_key": "round-test"} for config_id in kwargs["config_ids"]}
+        }
 
     node.return_value.run_telegraf_child_configs_once.side_effect = run_once
     return node, CollectModelViewSet
@@ -793,3 +885,37 @@ def test_immediate_collect_and_access_check_block_each_other_but_lookup_stays_op
     assert blocked.status_code == 409
     assert _json(still)["data"]["status"] == "finished"
     assert node.return_value.run_telegraf_child_configs_once.call_count == 1
+
+
+def test_config_file_access_check_lists_every_target_and_dispatches_child_ids(mocker):
+    import apps.cmdb.node_configs  # noqa: F401
+
+    uuid_a = "123e4567-e89b-42d3-a456-426614174000"
+    uuid_b = "223e4567-e89b-42d3-a456-426614174000"
+    task = _task(
+        name="config-file-check",
+        model_id="config_file",
+        task_type="config_file",
+        driver_type="job",
+        ip_range="",
+        access_point=[{"id": "node-1"}],
+        instances=[
+            {"inst_uuid": uuid_a, "ip_addr": "10.0.0.8", "model_id": "host"},
+            {"inst_uuid": uuid_b, "ip_addr": "10.0.0.9", "model_id": "host"},
+        ],
+        credential=[{"credential_id": "credential-1", "name": "凭据 1", "username": "admin", "password": "secret-value"}],
+    )
+    node = mocker.patch("apps.cmdb.services.collect_access_check_service.NodeMgmt")
+    node.return_value.run_telegraf_child_configs_once.side_effect = lambda **kwargs: {
+        "channels": {config_id: {"status": "accepted", "task_id": "req-test", "round_key": "round-test"} for config_id in kwargs["config_ids"]}
+    }
+
+    response = CollectAccessCheckService.start(task, "admin")
+    body = json.loads(response.content)
+
+    assert response.status_code == 202
+    assert [row["target"] for row in body["data"]["rows"]] == ["10.0.0.8", "10.0.0.9"]
+    assert node.return_value.run_telegraf_child_configs_once.call_args.kwargs["config_ids"] == [
+        f"cmdb_{task.id}_{uuid_a.replace('-', '')}_test",
+        f"cmdb_{task.id}_{uuid_b.replace('-', '')}_test",
+    ]
