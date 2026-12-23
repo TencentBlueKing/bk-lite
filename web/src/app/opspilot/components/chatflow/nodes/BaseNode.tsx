@@ -6,7 +6,7 @@ import { PlayCircleOutlined, DisconnectOutlined, CloseOutlined, LoadingOutlined,
 import { useTranslation } from '@/utils/i18n';
 import Icon from '@/components/icon';
 import type { ChatflowNodeData } from '../types';
-import { handleColorClasses, TRIGGER_NODE_TYPES } from '@/app/opspilot/constants/chatflow';
+import { handleColorClasses, isTriggerNodeType } from '@/app/opspilot/constants/chatflow';
 import { formatConfigInfo } from '../utils/formatConfigInfo';
 import styles from '../ChatflowEditor.module.scss';
 
@@ -88,7 +88,7 @@ export const BaseNode = ({
     onConfig(id);
   };
 
-  const isTriggerNode = TRIGGER_NODE_TYPES.includes(data.type as any);
+  const isTriggerNode = isTriggerNodeType(data.type);
 
   const handleExecuteClick = (e: React.MouseEvent) => {
     e.stopPropagation();

@@ -1,84 +1,63 @@
-export const nodeConfig = {
-  celery: { icon: 'a-icon-dingshichufa1x', color: 'green' as const },
-  nats: { icon: 'WebSphereMQ', color: 'cyan' as const },
-  restful: { icon: 'RESTfulAPI', color: 'purple' as const },
-  openai: { icon: 'icon-test2', color: 'blue' as const },
-  agents: { icon: 'zhinengti', color: 'orange' as const },
-  agui: { icon: 'zhinengti', color: 'teal' as const },
-  embedded_chat: { icon: 'wendaduihua', color: 'purple' as const },
-  web_chat: { icon: 'WebSphereMQ', color: 'cyan' as const },
-  mobile: { icon: 'zhuji', color: 'indigo' as const },
-  condition: { icon: 'tiaojianfenzhi', color: 'yellow' as const },
-  intent_classification: { icon: 'question-circle-fill', color: 'purple' as const },
-  http: { icon: 'HTTP', color: 'cyan' as const },
-  notification: { icon: 'alarm', color: 'pink' as const },
-  enterprise_wechat: { icon: 'qiwei2', color: 'green' as const },
-  enterprise_wechat_aibot: { icon: 'qiwei2', color: 'green' as const },
-  dingtalk: { icon: 'dingding', color: 'blue' as const },
-  wechat_official: { icon: 'weixingongzhonghao', color: 'green' as const },
-  memory_read: { icon: 'zhishiku2', color: 'teal' as const },
-  memory_write: { icon: 'zhishiku', color: 'indigo' as const },
+export const nodeMetadata = {
+  celery: { icon: 'a-icon-dingshichufa1x', color: 'green', category: 'triggers', labelKey: 'chatflow.celery' },
+  nats: { icon: 'WebSphereMQ', color: 'cyan', category: 'triggers', labelKey: 'chatflow.nats' },
+  restful: { icon: 'RESTfulAPI', color: 'purple', category: 'triggers', labelKey: 'chatflow.restful' },
+  openai: { icon: 'icon-test2', color: 'blue', category: 'triggers', labelKey: 'chatflow.openai' },
+  agents: { icon: 'zhinengti', color: 'orange', category: 'agents', labelKey: 'chatflow.agents' },
+  agui: { icon: 'zhinengti', color: 'teal', category: 'triggers', labelKey: 'chatflow.agui', panelIcon: 'huifu-copy' },
+  embedded_chat: { icon: 'wendaduihua', color: 'purple', category: 'applications', labelKey: 'chatflow.embeddedChat' },
+  web_chat: { icon: 'WebSphereMQ', color: 'cyan', category: 'applications', labelKey: 'chatflow.webChat' },
+  mobile: { icon: 'zhuji', color: 'indigo', category: 'applications', labelKey: 'chatflow.mobile' },
+  condition: { icon: 'tiaojianfenzhi', color: 'yellow', category: 'logic', labelKey: 'chatflow.condition' },
+  intent_classification: { icon: 'question-circle-fill', color: 'purple', category: 'logic', labelKey: 'chatflow.intentClassification' },
+  http: { icon: 'HTTP', color: 'cyan', category: 'actions', labelKey: 'chatflow.http' },
+  notification: { icon: 'alarm', color: 'pink', category: 'actions', labelKey: 'chatflow.notification' },
+  enterprise_wechat: { icon: 'qiwei2', color: 'green', category: 'applications', labelKey: 'chatflow.enterpriseWechat' },
+  enterprise_wechat_aibot: { icon: 'qiwei2', color: 'green', category: 'applications', labelKey: 'chatflow.enterpriseWechatAibot' },
+  dingtalk: { icon: 'dingding', color: 'blue', category: 'applications', labelKey: 'chatflow.dingtalk' },
+  wechat_official: { icon: 'weixingongzhonghao', color: 'green', category: 'applications', labelKey: 'chatflow.wechatOfficial' },
+  memory_read: { icon: 'zhishiku2', color: 'teal', category: 'memory', labelKey: 'chatflow.memoryRead' },
+  memory_write: { icon: 'zhishiku', color: 'indigo', category: 'memory', labelKey: 'chatflow.memoryWrite' },
 } as const;
 
-export const TRIGGER_NODE_TYPES = ['celery', 'nats', 'restful', 'openai', 'agui', 'embedded_chat', 'web_chat', 'mobile', 'enterprise_wechat', 'enterprise_wechat_aibot', 'dingtalk', 'wechat_official'] as const;
+export type NodeType = keyof typeof nodeMetadata;
 
-export const nodeCategories = [
-  {
-    key: 'triggers',
-    labelKey: 'chatflow.triggers',
-    items: [
-      { type: 'celery', icon: 'a-icon-dingshichufa1x', labelKey: 'chatflow.celery' },
-      { type: 'nats', icon: 'WebSphereMQ', labelKey: 'chatflow.nats' },
-      { type: 'restful', icon: 'RESTfulAPI', labelKey: 'chatflow.restful' },
-      { type: 'openai', icon: 'icon-test2', labelKey: 'chatflow.openai' },
-      { type: 'agui', icon: 'huifu-copy', labelKey: 'chatflow.agui' },
-    ],
-  },
-  {
-    key: 'applications',
-    labelKey: 'chatflow.applications',
-    items: [
-      { type: 'embedded_chat', icon: 'wendaduihua', labelKey: 'chatflow.embeddedChat' },
-      { type: 'web_chat', icon: 'WebSphereMQ', labelKey: 'chatflow.webChat' },
-      { type: 'mobile', icon: 'zhuji', labelKey: 'chatflow.mobile' },
-      { type: 'enterprise_wechat', icon: 'qiwei2', labelKey: 'chatflow.enterpriseWechat' },
-      { type: 'enterprise_wechat_aibot', icon: 'qiwei2', labelKey: 'chatflow.enterpriseWechatAibot' },
-      { type: 'dingtalk', icon: 'dingding', labelKey: 'chatflow.dingtalk' },
-      { type: 'wechat_official', icon: 'weixingongzhonghao', labelKey: 'chatflow.wechatOfficial' },
-    ],
-  },
-  {
-    key: 'agents',
-    labelKey: 'chatflow.agents',
-    items: [
-      { type: 'agents', icon: 'zhinengti', labelKey: 'chatflow.agents' },
-    ],
-  },
-  {
-    key: 'logic',
-    labelKey: 'chatflow.logicNodes',
-    items: [
-      { type: 'condition', icon: 'tiaojianfenzhi', labelKey: 'chatflow.condition' },
-      { type: 'intent_classification', icon: 'question-circle-fill', labelKey: 'chatflow.intentClassification' },
-    ],
-  },
-  {
-    key: 'memory',
-    labelKey: 'chatflow.memoryNodes',
-    items: [
-      { type: 'memory_read', icon: 'zhishiku2', labelKey: 'chatflow.memoryRead' },
-      { type: 'memory_write', icon: 'zhishiku', labelKey: 'chatflow.memoryWrite' },
-    ],
-  },
-  {
-    key: 'actions',
-    labelKey: 'chatflow.actionNodes',
-    items: [
-      { type: 'http', icon: 'HTTP', labelKey: 'chatflow.http' },
-      { type: 'notification', icon: 'alarm', labelKey: 'chatflow.notification' },
-    ],
-  },
-] as const;
+export const nodeConfig = Object.fromEntries(
+  Object.entries(nodeMetadata).map(([type, { icon, color }]) => [type, { icon, color }]),
+) as { [K in NodeType]: Pick<(typeof nodeMetadata)[K], 'icon' | 'color'> };
+
+const triggerCategories = ['triggers', 'applications'] as const;
+type TriggerNodeType = {
+  [K in NodeType]: (typeof nodeMetadata)[K]['category'] extends (typeof triggerCategories)[number] ? K : never
+}[NodeType];
+
+export const TRIGGER_NODE_TYPES = Object.keys(nodeMetadata).filter(
+  (type) => triggerCategories.some(category => category === nodeMetadata[type as NodeType].category),
+) as readonly TriggerNodeType[];
+
+export const isTriggerNodeType = (type: string): type is TriggerNodeType =>
+  TRIGGER_NODE_TYPES.some(trigger => trigger === type);
+
+const categoryLabels = {
+  triggers: 'chatflow.triggers',
+  applications: 'chatflow.applications',
+  agents: 'chatflow.agents',
+  logic: 'chatflow.logicNodes',
+  memory: 'chatflow.memoryNodes',
+  actions: 'chatflow.actionNodes',
+} as const;
+
+export const nodeCategories = Object.entries(categoryLabels).map(([key, labelKey]) => ({
+  key,
+  labelKey,
+  items: Object.entries(nodeMetadata)
+    .filter(([, node]) => node.category === key)
+    .map(([type, node]) => ({
+      type,
+      icon: 'panelIcon' in node ? node.panelIcon : node.icon,
+      labelKey: node.labelKey,
+    })),
+}));
 
 export const normalizeEnterpriseWechatAibotConfig = (config: any) => ({
   ...config,
