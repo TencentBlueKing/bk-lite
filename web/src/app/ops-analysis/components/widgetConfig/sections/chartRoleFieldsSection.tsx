@@ -7,8 +7,7 @@ import {
   trimLineBarField,
 } from '@/app/ops-analysis/utils/lineBarFieldMapping';
 import { FieldControl } from '@/app/ops-analysis/components/ops-analysis-config-sections/optional-config-group';
-import { ConfigSectionTitle } from '../configTitles';
-import { ChartRoleLabel, RefreshFieldsButton } from './chartRoleLabel';
+import { ChartRoleLabel, DataFieldsTitle } from './chartRoleLabel';
 
 export interface ChartRoleField {
   name: NamePath;
@@ -307,18 +306,12 @@ export const ChartRoleFieldsSection: React.FC<ChartRoleFieldsSectionProps> = ({
   }
   return (
     <div className="mb-4">
-      <ConfigSectionTitle
-        actions={(
-          <RefreshFieldsButton
-            label={t('dashboard.refreshFields')}
-            loading={loadingFields}
-            disabled={!selectedDataSource}
-            onClick={onRefreshFields}
-          />
-        )}
-      >
-        {t('dashboard.dataFields')}
-      </ConfigSectionTitle>
+      <DataFieldsTitle
+        t={t}
+        loading={loadingFields}
+        disabled={!selectedDataSource}
+        onRefresh={onRefreshFields}
+      />
       {fields}
     </div>
   );

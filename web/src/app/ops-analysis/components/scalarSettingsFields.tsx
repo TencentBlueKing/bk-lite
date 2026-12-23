@@ -3,7 +3,7 @@ import { QuestionCircleOutlined } from '@ant-design/icons';
 import { Form, Input, InputNumber, Select, Tooltip, TreeSelect, type TreeSelectProps } from 'antd';
 import type { TreeNode } from '@/app/ops-analysis/types/topology';
 import { ConfigSectionTitle } from '@/app/ops-analysis/components/widgetConfig/configTitles';
-import { RefreshFieldsButton } from '@/app/ops-analysis/components/widgetConfig/sections/chartRoleLabel';
+import { DataFieldsTitle } from '@/app/ops-analysis/components/widgetConfig/sections/chartRoleLabel';
 import { getUnitCategories } from '@/app/ops-analysis/utils/unitFormat';
 import { ThresholdColorConfigSection } from '@/app/ops-analysis/components/thresholdColorConfigSection';
 import { ValueMappingsConfigSection } from '@/app/ops-analysis/components/valueMappingsConfigSection';
@@ -123,18 +123,12 @@ export function ScalarDataFields({
         </div>
       ) : null}
 
-      <ConfigSectionTitle
-        actions={(
-          <RefreshFieldsButton
-            label={t('dashboard.refreshFields')}
-            loading={loadingSingleValueData}
-            disabled={!selectedDataSource || readonly}
-            onClick={onFetchSingleValueDataFields}
-          />
-        )}
-      >
-        {t('dashboard.dataFields')}
-      </ConfigSectionTitle>
+      <DataFieldsTitle
+        t={t}
+        loading={loadingSingleValueData}
+        disabled={!selectedDataSource || readonly}
+        onRefresh={onFetchSingleValueDataFields}
+      />
 
       <ScalarCalcMethodItem t={t} disabled={readonly} />
 

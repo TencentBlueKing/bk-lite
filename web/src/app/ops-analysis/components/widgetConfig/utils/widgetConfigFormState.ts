@@ -412,6 +412,19 @@ export function buildOpenedWidgetFormValues(
   };
 }
 
+// 缺失字段保留表单原值，显式的 0、空字符串等仍须回填。
+function restoreDefinedFields<K extends keyof WidgetConfigFormValues>(
+  form: WidgetConfigFormValues,
+  config: Pick<WidgetConfigFormValues, K> | undefined,
+  fields: K[],
+) {
+  if (!config) return;
+  for (const key of fields) {
+    const value = config[key];
+    if (value !== undefined) form[key] = value;
+  }
+}
+
 export function applyOpenedValueConfigToFormValues(
   formValues: WidgetConfigFormValues,
   valueConfig: ValueConfig | undefined,
@@ -427,32 +440,17 @@ export function applyOpenedValueConfigToFormValues(
       return { ...source, params };
     });
   }
-  if (valueConfig?.selectedFields) {
-    formValues.selectedFields = valueConfig.selectedFields;
-  } else {
-    formValues.selectedFields = [];
-  }
-
-  if (valueConfig?.descriptionField !== undefined) {
-    formValues.descriptionField = valueConfig.descriptionField;
-  } else {
-    formValues.descriptionField = undefined;
-  }
+  formValues.selectedFields = valueConfig?.selectedFields || [];
+  formValues.descriptionField = valueConfig?.descriptionField;
   formValues.scalarCalcMethod = valueConfig?.scalarCalc?.method;
   formValues.scalarCalcTimeField = valueConfig?.scalarCalc?.timeField;
 
-  if (valueConfig?.topNLabelField !== undefined) {
-    formValues.topNLabelField = valueConfig.topNLabelField;
-  }
-  if (valueConfig?.topNValueField !== undefined) {
-    formValues.topNValueField = valueConfig.topNValueField;
-  }
-  if (valueConfig?.dimensionField !== undefined) {
-    formValues.dimensionField = valueConfig.dimensionField;
-  }
-  if (valueConfig?.valueField !== undefined) {
-    formValues.valueField = valueConfig.valueField;
-  }
+  restoreDefinedFields(formValues, valueConfig, [
+    'topNLabelField',
+    'topNValueField',
+    'dimensionField',
+    'valueField',
+  ]);
   const openedValueFields = normalizeLineBarFieldList(valueConfig?.valueFields);
   // 旧配置只有 valueField。不要补成 valueFields，否则再保存会从宽松校验变成严格校验。
   if (openedValueFields.length > 0) {
@@ -485,59 +483,31 @@ export function applyOpenedValueConfigToFormValues(
   formValues.pieScalarFields = valueConfig?.pieScalarFields?.length
     ? valueConfig.pieScalarFields
     : [];
-  if (valueConfig?.multiValueLabelField !== undefined) {
-    formValues.multiValueLabelField = valueConfig.multiValueLabelField;
-  }
-  if (valueConfig?.multiValueValueField !== undefined) {
-    formValues.multiValueValueField = valueConfig.multiValueValueField;
-  }
+  restoreDefinedFields(formValues, valueConfig, [
+    'multiValueLabelField',
+    'multiValueValueField',
+  ]);
   if (valueConfig?.nodeGraphIdentityMode !== undefined) {
     formValues.nodeGraphIdentityMode = valueConfig.nodeGraphIdentityMode;
   } else if (valueConfig?.chartType === 'nodeGraph') {
     formValues.nodeGraphIdentityMode = 'ip';
   }
-  if (valueConfig?.nodeGraphSourceField !== undefined) {
-    formValues.nodeGraphSourceField = valueConfig.nodeGraphSourceField;
-  }
-  if (valueConfig?.nodeGraphTargetField !== undefined) {
-    formValues.nodeGraphTargetField = valueConfig.nodeGraphTargetField;
-  }
-  if (valueConfig?.nodeGraphValueField !== undefined) {
-    formValues.nodeGraphValueField = valueConfig.nodeGraphValueField;
-  }
-  if (valueConfig?.nodeGraphTargetPortField !== undefined) {
-    formValues.nodeGraphTargetPortField = valueConfig.nodeGraphTargetPortField;
-  }
-  if (valueConfig?.unit !== undefined) {
-    formValues.unit = valueConfig.unit;
-  }
-  if (valueConfig?.unitId !== undefined) {
-    formValues.unitId = valueConfig.unitId;
-  }
-  if (valueConfig?.valueMappings !== undefined) {
-    formValues.valueMappings = valueConfig.valueMappings;
-  }
-  if (valueConfig?.conversionFactor !== undefined) {
-    formValues.conversionFactor = valueConfig.conversionFactor;
-  }
-  if (valueConfig?.decimalPlaces !== undefined) {
-    formValues.decimalPlaces = valueConfig.decimalPlaces;
-  }
-  if (valueConfig?.gaugeMin !== undefined) {
-    formValues.gaugeMin = valueConfig.gaugeMin;
-  }
-  if (valueConfig?.gaugeMax !== undefined) {
-    formValues.gaugeMax = valueConfig.gaugeMax;
-  }
-  if (valueConfig?.gaugeShape !== undefined) {
-    formValues.gaugeShape = valueConfig.gaugeShape;
-  }
-  if (valueConfig?.eventTimeline !== undefined) {
-    formValues.eventTimeline = valueConfig.eventTimeline;
-  }
-  if (valueConfig?.radar !== undefined) {
-    formValues.radar = valueConfig.radar;
-  }
+  restoreDefinedFields(formValues, valueConfig, [
+    'nodeGraphSourceField',
+    'nodeGraphTargetField',
+    'nodeGraphValueField',
+    'nodeGraphTargetPortField',
+    'unit',
+    'unitId',
+    'valueMappings',
+    'conversionFactor',
+    'decimalPlaces',
+    'gaugeMin',
+    'gaugeMax',
+    'gaugeShape',
+    'eventTimeline',
+    'radar',
+  ]);
   if (valueConfig?.cardList !== undefined) {
     formValues.cardList = {
       ...valueConfig.cardList,
