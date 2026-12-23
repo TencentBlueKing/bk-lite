@@ -13,8 +13,9 @@ import {
   DASHBOARD_METRICS,
   MYSQL_COLLECTION_STATUS_QUERY
 } from './config';
-import { MetricSeries, MetricUnit, MysqlMetricConfig } from './types';
+import { MetricSeries, MysqlMetricConfig } from './types';
 import styles from './index.module.scss';
+import { collectionStatusConfig, createDashboardQueries, METRIC_QUERY_CONCURRENCY } from '../../shared/utils/dashboard-queries';
 import hostChrome from '../host/index.module.scss';
 import useMonitorApi from '@/app/monitor/api';
 import {
@@ -24,7 +25,6 @@ import {
 } from '../common/use-dashboard-instances';
 import {
   DEFAULT_REFRESH_FREQUENCY_LIST,
-  buildSearchParams,
   buildPreviousPeriodTimeValues,
   runWithConcurrency,
   normalizeDisplayText,
@@ -33,7 +33,6 @@ import {
   isInstanceOptionForIdentity,
   resolveCollectionStatusRange,
   freezeTimeValues,
-  toMetricSeries,
   useLoadSequence,
   INSTANCE_INTERVAL_WAIT_MS,
   shouldWaitForInstanceInterval,
@@ -71,7 +70,11 @@ const readInstanceFacts = (item: DashboardInstanceRow) => ({
 type MysqlDisplayMode = 'dashboard' | 'metrics' | 'category';
 
 const MYSQL_REFRESH_FREQUENCY_LIST = DEFAULT_REFRESH_FREQUENCY_LIST;
-const METRIC_QUERY_CONCURRENCY = 4;
+const MYSQL_COLLECTION_STATUS = {
+  name: 'mysql_collection_status',
+  description: 'MySQL 监控探针采集状态，用于判断当前实例是否存在有效采集数据。',
+  query: MYSQL_COLLECTION_STATUS_QUERY
+};
 const MYSQL_METRIC_GROUPS = [
   {
     key: 'summary',
@@ -180,7 +183,6 @@ export default function MysqlDashboardPage() {
   const { t } = useTranslation();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
   const loadAbortRef = useRef<AbortController | null>(null);
   const loadSequence = useLoadSequence();
   const modeQuery = searchParams.toString();
@@ -197,8 +199,8 @@ export default function MysqlDashboardPage() {
     rangePickerVaule: null
   });
   const [frequence, setFrequence] = useState<number>(0);
-  const [series, setSeries] = useState<Record<string, MetricSeries>>({});
-  const [previousSeries, setPreviousSeries] = useState<Record<string, MetricSeries>>({});
+  const [metricMap, setSeries] = useState<Record<string, MetricSeries>>({});
+  const [previousMetricMap, setPreviousSeries] = useState<Record<string, MetricSeries>>({});
   const [collectionStatusMetric, setCollectionStatusMetric] = useState<MetricSeries | null>(null);
   const [queryTimeRange, setQueryTimeRange] = useState<{ startMs: number; endMs: number } | null>(null);
   const [proReloadKey, setProReloadKey] = useState(0);
@@ -249,20 +251,22 @@ export default function MysqlDashboardPage() {
   const currentInstanceInterval = currentInstanceOption?.interval;
   const primaryInstanceText = resolvedInstanceName;
 
+  const queries = createDashboardQueries({
+    getInstanceQuery, idValues, instanceIdKeys, currentInstanceInterval,
+    monitorObjectId, instanceId, resolvedInstanceName
+  });
+
   const queryRangeSeries = async (
     metric: MysqlMetricConfig,
     targetTimeValues: TimeValuesProps,
     signal?: AbortSignal
   ): Promise<MetricSeries> => {
-    const params = buildSearchParams(metric.query, metric.unit, idValues, instanceIdKeys, targetTimeValues, undefined, false, currentInstanceInterval, {
-      monitorObjectId,
-      instanceId,
-    });
+    const params = queries.params(metric, targetTimeValues);
     try {
       const result = signal
         ? await getInstanceQuery(params, { signal })
         : await getInstanceQuery(params);
-      return toMetricSeries(metric, result, instanceId, resolvedInstanceName, idValues, instanceIdKeys);
+      return queries.toSeries(metric, result);
     } catch {
       return { ...metric, viewData: [], loadState: 'error' };
     }
@@ -270,9 +274,7 @@ export default function MysqlDashboardPage() {
 
   const loadMetricGroup = async (
     metricNames: readonly string[],
-    targetTimeValues: TimeValuesProps,
-    onMetric?: (name: string, series: MetricSeries) => void,
-    signal?: AbortSignal
+    targetTimeValues: TimeValuesProps
   ) => {
     const metrics = metricNames
       .map((name) => MYSQL_METRIC_CONFIG_BY_NAME.get(name))
@@ -282,11 +284,9 @@ export default function MysqlDashboardPage() {
       metrics,
       METRIC_QUERY_CONCURRENCY,
       async (metric) => {
-        const series = await queryRangeSeries(metric, targetTimeValues, signal);
-        if (!isMetricQueryAborted(signal)) onMetric?.(metric.name, series);
+        const series = await queryRangeSeries(metric, targetTimeValues);
         return [metric.name, series] as [string, MetricSeries];
-      },
-      signal
+      }
     );
   };
 
@@ -344,14 +344,7 @@ export default function MysqlDashboardPage() {
       });
     };
 
-    const collectionMetric: MysqlMetricConfig = {
-      name: 'mysql_collection_status',
-      display_name: '采集状态',
-      description: 'MySQL 监控探针采集状态，用于判断当前实例是否存在有效采集数据。',
-      unit: 'counts',
-      query: MYSQL_COLLECTION_STATUS_QUERY,
-      color: '#27c274'
-    };
+    const collectionMetric = collectionStatusConfig(MYSQL_COLLECTION_STATUS);
 
     type CategoryJob =
       | { kind: 'current'; metric: MysqlMetricConfig }
@@ -368,14 +361,11 @@ export default function MysqlDashboardPage() {
     await runWithConcurrency(jobs, METRIC_QUERY_CONCURRENCY, async (job) => {
       if (isMetricQueryAborted(signal) || !loadSequence.isCurrent(loadSeq)) return;
       if (job.kind === 'collection') {
-        const params = buildSearchParams(MYSQL_COLLECTION_STATUS_QUERY, 'counts', idValues, instanceIdKeys, frozenTimeValues, undefined, false, currentInstanceInterval, {
-          monitorObjectId,
-          instanceId,
-        });
+        const params = queries.params(collectionMetric, frozenTimeValues);
         let collectionStatus: MetricSeries;
         try {
           const result = await getInstanceQuery(params, { signal });
-          collectionStatus = toMetricSeries(collectionMetric, result, instanceId, resolvedInstanceName, idValues, instanceIdKeys);
+          collectionStatus = queries.toSeries(collectionMetric, result);
         } catch {
           collectionStatus = { ...collectionMetric, viewData: [], loadState: 'error' };
         }
@@ -425,52 +415,13 @@ export default function MysqlDashboardPage() {
         );
         const summaryResultsPromise = loadMetricGroup(MYSQL_METRIC_GROUPS[0].names, frozenTimeValues);
 
-        const collectionStatusPromise: Promise<MetricSeries> = getInstanceQuery(buildSearchParams(MYSQL_COLLECTION_STATUS_QUERY, 'counts', idValues, instanceIdKeys, frozenTimeValues, undefined, false, currentInstanceInterval, {
-          monitorObjectId,
-          instanceId,
-        }))
-          .then((result) =>
-            toMetricSeries(
-              {
-                name: 'mysql_collection_status',
-                display_name: '采集状态',
-                description: 'MySQL 监控探针采集状态，用于判断当前实例是否存在有效采集数据。',
-                unit: 'counts',
-                query: MYSQL_COLLECTION_STATUS_QUERY,
-                color: '#27c274'
-              },
-              result,
-              instanceId,
-              resolvedInstanceName,
-              idValues,
-              instanceIdKeys
-            )
-          )
-          .catch(
-            () =>
-              ({
-                name: 'mysql_collection_status',
-                display_name: '采集状态',
-                description: 'MySQL 监控探针采集状态，用于判断当前实例是否存在有效采集数据。',
-                unit: 'counts' as MetricUnit,
-                query: MYSQL_COLLECTION_STATUS_QUERY,
-                color: '#27c274',
-                viewData: [],
-                loadState: 'error' as const
-              } satisfies MetricSeries)
-          );
+        const collectionStatusPromise: Promise<MetricSeries> = queries.loadStatus(MYSQL_COLLECTION_STATUS, frozenTimeValues);
 
         const previousMetricResultsPromise = previousTimeValues
           ? runWithConcurrency(
             compareMetrics,
             METRIC_QUERY_CONCURRENCY,
-            async (metric) =>
-              getInstanceQuery(buildSearchParams(metric.query, metric.unit, idValues, instanceIdKeys, previousTimeValues, undefined, false, currentInstanceInterval, {
-                monitorObjectId,
-                instanceId,
-              }))
-                .then((result) => [metric.name, toMetricSeries(metric, result, instanceId, resolvedInstanceName, idValues, instanceIdKeys)] as const)
-                .catch(() => [metric.name, { ...metric, viewData: [], loadState: 'error' as const }] as const)
+            async (metric) => queries.loadMetric(metric, previousTimeValues)
           )
           : Promise.resolve([] as Array<readonly [string, MetricSeries]>);
 
@@ -545,32 +496,16 @@ export default function MysqlDashboardPage() {
   }, [currentInstanceInterval, instanceId, idValuesKey, timeValues, displayMode, instanceListSettled]);
 
   useEffect(() => {
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-
-    if (isDashboardMode && frequence > 0) {
-      timerRef.current = setInterval(() => {
-        loadMetrics(true);
-      }, frequence);
-    }
-
-    return () => {
-      if (timerRef.current) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
-    };
+    if (!(isDashboardMode && frequence > 0)) return;
+    const timer = setInterval(() => loadMetrics(true), frequence);
+    return () => clearInterval(timer);
   }, [currentInstanceInterval, frequence, timeValues, instanceId, idValuesKey, isDashboardMode, displayMode]);
 
-  const metricMap = useMemo(() => series, [series]);
   const dashboardMetrics = useMemo(
     () => DASHBOARD_METRICS.map((metric) => metricMap[metric.name] || { ...metric, viewData: [], loadState: 'success' as const }),
     [metricMap]
   );
 
-  const previousMetricMap = useMemo(() => previousSeries, [previousSeries]);
 
   // 专业态与传统态共用同一页标题，对齐主机「主机监控仪表盘」。
   const pageTitle = displayMode === 'metrics'

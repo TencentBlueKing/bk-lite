@@ -19,7 +19,6 @@ import {
   formatEnumValue,
   formatMetricValue,
   formatSamplingRate,
-  buildSearchParams,
   getLatestChartValue,
   mergeChartSeries,
   resolveUnavailableSentinelLabel,
@@ -28,7 +27,6 @@ import {
   freezeTimeValues,
   getPeriodCompare,
   runWithConcurrency,
-  toMetricSeries,
   buildMetricItem,
   getCollectionStatus,
   buildCollectionStatusTimeline,
@@ -52,6 +50,7 @@ import {
   getDashboardDisplayModeFromParams,
   setDashboardDisplayModeInParams
 } from '../../shared/utils/display-mode-route';
+import { createDashboardQueries, METRIC_QUERY_CONCURRENCY } from '../../shared/utils/dashboard-queries';
 import { CHART_COLORS } from '@/app/monitor/constants';
 import { resolveCapability, type ObjectType } from '../../shared/capability-matrix';
 import {
@@ -340,8 +339,6 @@ export interface PreparedDetailPanel {
   hasData: boolean;
 }
 
-const METRIC_QUERY_CONCURRENCY = 4;
-
 export const countRestartsInRange = (data: ChartData[] = []): number => {
   const points = data
     .map((point) => ({ time: Number(point.time), value: Number(point.value1 ?? 0) }))
@@ -433,7 +430,6 @@ export function useSimpleDashboardData(
     []
   );
   const searchParams = useSearchParams();
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [pendingMetricNames, setPendingMetricNames] = useState<ReadonlySet<string>>(() => new Set());
@@ -458,8 +454,8 @@ export function useSimpleDashboardData(
   const [timeValues, setTimeValues] = useState<TimeValuesProps>({ timeRange: [], originValue: 15 });
   const [timeDefaultValue, setTimeDefaultValue] = useState<TimeSelectorDefaultValue>({ selectValue: 15, rangePickerVaule: null });
   const [frequence, setFrequence] = useState<number>(0);
-  const [series, setSeries] = useState<Record<string, MetricSeries>>({});
-  const [previousSeries, setPreviousSeries] = useState<Record<string, MetricSeries>>({});
+  const [metricMap, setSeries] = useState<Record<string, MetricSeries>>({});
+  const [previousMetricMap, setPreviousSeries] = useState<Record<string, MetricSeries>>({});
   const [collectionStatusMetric, setCollectionStatusMetric] = useState<MetricSeries | null>(null);
   const [queryTimeRange, setQueryTimeRange] = useState<{ startMs: number; endMs: number } | null>(null);
   const [clusterNameById, setClusterNameById] = useState<Record<string, string>>({});
@@ -644,21 +640,11 @@ export function useSimpleDashboardData(
     [visibleSummaryCards]
   );
 
-  const loadSingleMetric = useCallback(
-    (metric: SimpleMetricConfig, tv: TimeValuesProps) =>
-      getInstanceQuery(buildSearchParams(
-        metric.query,
-        metric.unit,
-        idValues,
-        instanceIdKeys,
-        tv,
-        undefined,
-        false,
-        currentInstanceInterval,
-        { monitorObjectId, instanceId },
-      ))
-        .then((result) => [metric.name, toMetricSeries(metric, result, instanceId, resolvedInstanceName, idValues, instanceIdKeys)] as const)
-        .catch(() => [metric.name, { ...metric, viewData: [], loadState: 'error' as const }] as const),
+  const queries = useMemo(
+    () => createDashboardQueries({
+      getInstanceQuery, idValues, instanceIdKeys, currentInstanceInterval,
+      monitorObjectId, instanceId, resolvedInstanceName
+    }),
     [currentInstanceInterval, getInstanceQuery, idValues, instanceId, instanceIdKeys, monitorObjectId, resolvedInstanceName]
   );
 
@@ -785,21 +771,11 @@ export function useSimpleDashboardData(
             let series: MetricSeries | undefined;
             try {
               const result = await getInstanceQuery(
-                buildSearchParams(
-                  metric.query,
-                  metric.unit,
-                  idValues,
-                  instanceIdKeys,
-                  frozenTimeValues,
-                  undefined,
-                  false,
-                  currentInstanceInterval,
-                  { monitorObjectId, instanceId }
-                ),
+                queries.params(metric, frozenTimeValues),
                 { signal }
               );
               if (signal.aborted || nameEpochRef.current.get(metric.name) !== epoch || !loadSequence.isCurrent(loadSeq)) return;
-              series = toMetricSeries(metric, result, instanceId, resolvedInstanceName, idValues, instanceIdKeys);
+              series = queries.toSeries(metric, result);
             } catch {
               if (signal.aborted || nameEpochRef.current.get(metric.name) !== epoch || !loadSequence.isCurrent(loadSeq)) return;
               series = { ...metric, viewData: [], loadState: 'error' };
@@ -837,56 +813,18 @@ export function useSimpleDashboardData(
         const summaryResultsPromise = runWithConcurrency(
           summaryMetrics,
           METRIC_QUERY_CONCURRENCY,
-          (metric) => loadSingleMetric(metric, frozenTimeValues)
+          (metric) => queries.loadMetric(metric, frozenTimeValues)
         );
-        const collectionStatusPromise: Promise<MetricSeries> = getInstanceQuery(
-          buildSearchParams(
-            config.collectionStatusQuery,
-            'counts',
-            idValues,
-            instanceIdKeys,
-            frozenTimeValues,
-            undefined,
-            false,
-            currentInstanceInterval,
-            { monitorObjectId, instanceId },
-          )
-        )
-          .then((result) =>
-            toMetricSeries(
-              {
-                name: `${config.routeKey}_collection_status`,
-                display_name: '采集状态',
-                description: `${config.objectFallbackName} 监控探针采集状态。`,
-                unit: 'counts',
-                query: config.collectionStatusQuery,
-                color: '#27c274'
-              },
-              result,
-              instanceId,
-              resolvedInstanceName,
-              idValues,
-              instanceIdKeys
-            )
-          )
-          .catch(
-            () =>
-              ({
-                name: `${config.routeKey}_collection_status`,
-                display_name: '采集状态',
-                description: `${config.objectFallbackName} 监控探针采集状态。`,
-                unit: 'counts',
-                query: config.collectionStatusQuery,
-                color: '#27c274',
-                viewData: [],
-                loadState: 'error' as const
-              }) satisfies MetricSeries
-          );
+        const collectionStatusPromise: Promise<MetricSeries> = queries.loadStatus({
+          name: `${config.routeKey}_collection_status`,
+          description: `${config.objectFallbackName} 监控探针采集状态。`,
+          query: config.collectionStatusQuery
+        }, frozenTimeValues);
         const previousMetricResultsPromise = previousTimeValues
           ? runWithConcurrency(
             compareMetrics,
             METRIC_QUERY_CONCURRENCY,
-            (metric) => loadSingleMetric(metric, previousTimeValues)
+            (metric) => queries.loadMetric(metric, previousTimeValues)
           )
           : Promise.resolve([] as Array<readonly [string, MetricSeries]>);
 
@@ -914,7 +852,7 @@ export function useSimpleDashboardData(
         // ── Group 2: trend/chart metrics — loaded async in background ──
         // 同一实例刷新先留着旧曲线，全部返回后再换成这一轮的结果，避免中途被清空。
         if (trendMetrics.length > 0) {
-          runWithConcurrency(trendMetrics, METRIC_QUERY_CONCURRENCY, (metric) => loadSingleMetric(metric, frozenTimeValues))
+          runWithConcurrency(trendMetrics, METRIC_QUERY_CONCURRENCY, (metric) => queries.loadMetric(metric, frozenTimeValues))
             .then((trendResults) => {
               if (!loadSequence.isCurrent(loadSeq)) return;
               const summaryMap = Object.fromEntries(summaryResults);
@@ -937,7 +875,7 @@ export function useSimpleDashboardData(
     } catch {
       if (loadSequence.isCurrent(loadSeq) && !silent) setLoading(false);
     }
-  }, [activeMetrics, config, currentInstanceInterval, displayMode, getInstanceQuery, idValues, idValuesKey, instanceId, instanceIdKeys, loadSequence, loadSingleMetric, metricNamesProvided, metricScopeKey, resolvedInstanceName, reuseLoadedSeries, summaryMetricNames, timeValues, visibleSummaryCards]);
+  }, [activeMetrics, config, currentInstanceInterval, displayMode, getInstanceQuery, idValues, idValuesKey, instanceId, instanceIdKeys, loadSequence, queries, metricNamesProvided, metricScopeKey, resolvedInstanceName, reuseLoadedSeries, summaryMetricNames, timeValues, visibleSummaryCards]);
 
   const refetchMetricNames = useCallback((names: string[]) => {
     const wanted = names
@@ -971,21 +909,11 @@ export function useSimpleDashboardData(
       let series: MetricSeries;
       try {
         const result = await getInstanceQuery(
-          buildSearchParams(
-            metric.query,
-            metric.unit,
-            idValues,
-            instanceIdKeys,
-            frozenTimeValues,
-            undefined,
-            false,
-            currentInstanceInterval,
-            { monitorObjectId, instanceId }
-          ),
+          queries.params(metric, frozenTimeValues),
           signal ? { signal } : undefined
         );
         if (signal?.aborted || nameEpochRef.current.get(metric.name) !== epoch) return;
-        series = toMetricSeries(metric, result, instanceId, resolvedInstanceName, idValues, instanceIdKeys);
+        series = queries.toSeries(metric, result);
       } catch {
         if (signal?.aborted || nameEpochRef.current.get(metric.name) !== epoch) return;
         series = { ...metric, viewData: [], loadState: 'error' };
@@ -999,7 +927,7 @@ export function useSimpleDashboardData(
         return next;
       });
     });
-  }, [activeMetricByName, currentInstanceInterval, getInstanceQuery, idValues, instanceId, instanceIdKeys, monitorObjectId, resolvedInstanceName, timeValues]);
+  }, [activeMetricByName, getInstanceQuery, queries, timeValues]);
 
   useEffect(() => {
     if (displayMode === 'dashboard') {
@@ -1015,23 +943,11 @@ export function useSimpleDashboardData(
   }, [loadMetrics]);
 
   useEffect(() => {
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-    if (frequence > 0 && displayMode === 'dashboard') {
-      timerRef.current = setInterval(() => loadMetrics(true), frequence);
-    }
-    return () => {
-      if (timerRef.current) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
-    };
+    if (!(displayMode === 'dashboard' && frequence > 0)) return;
+    const timer = setInterval(() => loadMetrics(true), frequence);
+    return () => clearInterval(timer);
   }, [displayMode, frequence, loadMetrics]);
 
-  const metricMap = useMemo(() => series, [series]);
-  const previousMetricMap = useMemo(() => previousSeries, [previousSeries]);
 
   const getLatest = useCallback((name: string) => getLatestChartValue(metricMap[name]?.viewData || []), [metricMap]);
   const hasMetricData = useCallback((name: string) => {

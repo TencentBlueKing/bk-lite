@@ -24,7 +24,6 @@ import { formatDuration, countRestartsInRange } from '../common/simple-dashboard
 import { DashboardSectionLabel } from '../common/dashboard-components';
 import { ClassicTrendPanel, ClassicMetricCard, hasSeries } from '../common/database-classic-panels';
 import {
-  buildSearchParams,
   getLatestChartValue,
   buildPreviousPeriodTimeValues,
   getPeriodCompare,
@@ -36,13 +35,13 @@ import {
   formatCollectionStatusTimelineHint,
   resolveCollectionStatusRange,
   freezeTimeValues,
-  toMetricSeries,
   getCollectionStatus,
   runWithConcurrency,
   formatMetricValue,
   useLoadSequence
 } from '../../shared/utils';
 import useViewApi from '@/app/monitor/api/view';
+import { createDashboardQueries, METRIC_QUERY_CONCURRENCY } from '../../shared/utils/dashboard-queries';
 import MetricViews from '@/app/monitor/components/metric-views';
 import useMonitorApi from '@/app/monitor/api';
 import {
@@ -65,7 +64,7 @@ import {
   MONGODB_COLLECTION_STATUS_QUERY,
   TREND_LEGENDS
 } from './config';
-import { MetricSeries, MetricUnit, MongoMetricConfig } from './types';
+import { MetricSeries, MongoMetricConfig } from './types';
 import { readMongoInstanceFacts } from './layered/architecture';
 import MongoCategoryLayout from './layered/category-layout';
 import { MongoIdentityLine } from './layered/identity';
@@ -100,8 +99,6 @@ const SERIES = {
     { name: 'mongodb_vsize_megabytes', factor: MEBIBYTE }
   ]
 } as const;
-
-const METRIC_QUERY_CONCURRENCY = 4;
 
 const MONGODB_METRIC_GROUPS = [
   {
@@ -145,7 +142,6 @@ export default function MongoDashboardPage() {
   useTranslation();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
   const requestedInstanceKeyRef = useRef('');
   const modeQuery = searchParams.toString();
   const [, setLoading] = useState(true);
@@ -159,8 +155,8 @@ export default function MongoDashboardPage() {
     rangePickerVaule: null
   });
   const [frequence, setFrequence] = useState<number>(0);
-  const [series, setSeries] = useState<Record<string, MetricSeries>>({});
-  const [previousSeries, setPreviousSeries] = useState<Record<string, MetricSeries>>({});
+  const [metricMap, setSeries] = useState<Record<string, MetricSeries>>({});
+  const [previousMetricMap, setPreviousSeries] = useState<Record<string, MetricSeries>>({});
   const [collectionStatusMetric, setCollectionStatusMetric] = useState<MetricSeries | null>(null);
   const [queryTimeRange, setQueryTimeRange] = useState<{ startMs: number; endMs: number } | null>(null);
   const [metricsRefreshSignal, setMetricsRefreshSignal] = useState(0);
@@ -216,6 +212,10 @@ export default function MongoDashboardPage() {
   }, [hasReadableInstanceName, idValuesKey, instanceId, instanceOptions, normalizedInstanceName]);
   const instanceSelectValue =
     currentInstanceOption?.value || (hasReadableInstanceName && instanceId ? String(instanceId) : undefined);
+  const queries = createDashboardQueries({
+    getInstanceQuery, idValues, instanceIdKeys, currentInstanceInterval,
+    monitorObjectId, instanceId, resolvedInstanceName
+  });
 
   const loadMetricGroup = async (metricNames: readonly string[], targetTimeValues: TimeValuesProps = timeValues) => {
     const metrics = metricNames
@@ -224,13 +224,7 @@ export default function MongoDashboardPage() {
     return runWithConcurrency(
       metrics,
       METRIC_QUERY_CONCURRENCY,
-      async (metric) =>
-        getInstanceQuery(buildSearchParams(metric.query, metric.unit, idValues, instanceIdKeys, targetTimeValues, undefined, false, currentInstanceInterval, {
-          monitorObjectId,
-          instanceId,
-        }))
-          .then((result) => [metric.name, toMetricSeries(metric, result, instanceId, resolvedInstanceName, idValues, instanceIdKeys)] as const)
-          .catch(() => [metric.name, { ...metric, viewData: [], loadState: 'error' as const }] as const)
+      async (metric) => queries.loadMetric(metric, targetTimeValues)
     );
   };
 
@@ -261,18 +255,8 @@ export default function MongoDashboardPage() {
       if (!loadSequence.isCurrent(loadSeq)) return;
       let next: MetricSeries;
       try {
-        const result = await getInstanceQuery(buildSearchParams(
-          metric.query,
-          metric.unit,
-          idValues,
-          instanceIdKeys,
-          frozenTimeValues,
-          undefined,
-          false,
-          currentInstanceInterval,
-          { monitorObjectId, instanceId }
-        ));
-        next = toMetricSeries(metric, result, instanceId, resolvedInstanceName, idValues, instanceIdKeys);
+        const result = await getInstanceQuery(queries.params(metric, frozenTimeValues));
+        next = queries.toSeries(metric, result);
       } catch {
         next = { ...metric, viewData: [], loadState: 'error' };
       }
@@ -315,54 +299,17 @@ export default function MongoDashboardPage() {
 
         const summaryResultsPromise = loadMetricGroup(MONGODB_METRIC_GROUPS[0].names, frozenTimeValues);
 
-        const collectionStatusPromise: Promise<MetricSeries> = getInstanceQuery(
-          buildSearchParams(MONGODB_COLLECTION_STATUS_QUERY, 'counts', idValues, instanceIdKeys, frozenTimeValues, undefined, false, currentInstanceInterval, {
-            monitorObjectId,
-            instanceId,
-          })
-        )
-          .then((result) =>
-            toMetricSeries<MongoMetricConfig>(
-              {
-                name: 'mongodb_collection_status',
-                display_name: '采集状态',
-                description: 'MongoDB 监控探针采集状态，用于判断当前实例是否存在有效采集数据。',
-                unit: 'counts' as MetricUnit,
-                query: MONGODB_COLLECTION_STATUS_QUERY,
-                color: '#27c274'
-              },
-              result,
-              instanceId,
-              resolvedInstanceName,
-              idValues,
-              instanceIdKeys
-            )
-          )
-          .catch(
-            () =>
-              ({
-                name: 'mongodb_collection_status',
-                display_name: '采集状态',
-                description: 'MongoDB 监控探针采集状态，用于判断当前实例是否存在有效采集数据。',
-                unit: 'counts' as MetricUnit,
-                query: MONGODB_COLLECTION_STATUS_QUERY,
-                color: '#27c274',
-                viewData: [],
-                loadState: 'error' as const
-              }) satisfies MetricSeries
-          );
+        const collectionStatusPromise: Promise<MetricSeries> = queries.loadStatus({
+          name: 'mongodb_collection_status',
+          description: 'MongoDB 监控探针采集状态，用于判断当前实例是否存在有效采集数据。',
+          query: MONGODB_COLLECTION_STATUS_QUERY
+        }, frozenTimeValues);
 
         const previousMetricResultsPromise = previousTimeValues
           ? runWithConcurrency(
             compareMetrics,
             METRIC_QUERY_CONCURRENCY,
-            async (metric) =>
-              getInstanceQuery(buildSearchParams(metric.query, metric.unit, idValues, instanceIdKeys, previousTimeValues, undefined, false, currentInstanceInterval, {
-                monitorObjectId,
-                instanceId,
-              }))
-                .then((result) => [metric.name, toMetricSeries(metric, result, instanceId, resolvedInstanceName, idValues, instanceIdKeys)] as const)
-                .catch(() => [metric.name, { ...metric, viewData: [], loadState: 'error' as const }] as const)
+            async (metric) => queries.loadMetric(metric, previousTimeValues)
           )
           : Promise.resolve([] as Array<readonly [string, MetricSeries]>);
 
@@ -413,25 +360,11 @@ export default function MongoDashboardPage() {
   }, [currentInstanceInterval, instanceId, idValuesKey, timeValues, displayMode, showsSeries]);
 
   useEffect(() => {
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-    if (frequence > 0 && showsSeries) {
-      timerRef.current = setInterval(() => {
-        loadMetrics(true);
-      }, frequence);
-    }
-    return () => {
-      if (timerRef.current) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
-    };
+    if (!(showsSeries && frequence > 0)) return;
+    const timer = setInterval(() => loadMetrics(true), frequence);
+    return () => clearInterval(timer);
   }, [currentInstanceInterval, frequence, timeValues, instanceId, idValuesKey, displayMode, showsSeries]);
 
-  const metricMap = useMemo(() => series, [series]);
-  const previousMetricMap = useMemo(() => previousSeries, [previousSeries]);
   const getLatest = (name: string) => getLatestChartValue(metricMap[name]?.viewData || []);
   const hasMetricData = (name: string) => hasSeries(metricMap, name);
   const renderMetricValue = (name: string, value: string) => (hasMetricData(name) ? value : '--');
@@ -1099,7 +1032,7 @@ export default function MongoDashboardPage() {
                 monitorObjectId={monitorObjectId}
                 timeValues={timeValues}
                 queryTimeRange={queryTimeRange}
-                loading={pendingMetricNames.size > 0 && Object.keys(series).length === 0}
+                loading={pendingMetricNames.size > 0 && Object.keys(metricMap).length === 0}
                 pendingMetricNames={pendingMetricNames}
                 metricMap={metricMap}
               />
