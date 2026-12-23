@@ -7,6 +7,7 @@ from common.cmp.cloud_apis.resource_apis.aliyun_dict import disk_category_dict
 from common.cmp.cloud_apis.resource_apis.aliyunsdkasapi.AsapiRequest import AsapiRequest
 from common.cmp.cloud_apis.resource_apis.aliyunsdkasapi.ASClient import ASClient
 from common.cmp.cloud_apis.resource_apis.cw_aliyun import Aliyun, checkout_required_parameters
+from common.cmp.cloud_apis.resource_apis.request_errors import aliyun_http_request, cloud_request
 from common.cmp.cloud_apis.resource_apis.resource_format.common.base_format import get_format_method
 from common.cmp.utils import convert_param_to_list
 from core.logger import logger
@@ -373,18 +374,15 @@ class Apsara(Aliyun):
         request = set_request_params(request, list_optional_params, kwargs)
         return request
 
+    @cloud_request
     def create_vm(self, **kwargs):
 
-        try:
-            required_list = ["ImageId", "InstanceType", "SecurityGroupId", "SecurityGroupId"]
-            checkout_required_parameters(required_list, kwargs)
-            request = self._set_create_vm_params(**kwargs)
-            ali_response = self.client.do_action_with_exception(request)
-            ali_result = json.loads(ali_response)
-            return {"result": True, "data": ali_result["InstanceIdSets"]["InstanceIdSet"]}
-        except Exception as e:
-            logger.exception("create_vm")
-            return {"result": False, "message": str(e)}
+        required_list = ["ImageId", "InstanceType", "SecurityGroupId", "SecurityGroupId"]
+        checkout_required_parameters(required_list, kwargs)
+        request = self._set_create_vm_params(**kwargs)
+        ali_response = self.client.do_action_with_exception(request)
+        ali_result = json.loads(ali_response)
+        return {"result": True, "data": ali_result["InstanceIdSets"]["InstanceIdSet"]}
 
     def reset_instances_password(self, **kwargs):
         try:
@@ -568,37 +566,34 @@ class Apsara(Aliyun):
         request = set_request_params(request, list_optional_params, kwargs)
         return request
 
+    @cloud_request
     def get_available_flavor(self, **kwargs):
         """
         查询升级和降配实例规格时，某一可用区的可用实例规格信息
         :param kwargs: aliyun DescribeResourcesModificationRequest api param, see https://help.aliyun.com/
         :return: 实例规格id
         """
-        try:
-            kwargs["Cores"] = int(kwargs["config"][0])
-            kwargs["Memory"] = float(kwargs["config"][1])
-            request = self._set_available_vm_params(**kwargs)
-            ali_result = self._get_result(request, True)
-            data = ""
-            if "Code" not in ali_result:
-                available_resource = ali_result["AvailableZones"]["AvailableZone"][0]["AvailableResources"][
-                    "AvailableResource"
-                ]
-                if available_resource:
-                    supported_resource = available_resource[0]["SupportedResources"]["SupportedResource"]
-                    t5_vm = ""
-                    for i in supported_resource:
-                        if "t5" not in i["Value"]:
-                            data = i["Value"]
-                            break
-                        else:
-                            t5_vm = i["Value"]
-                    if t5_vm and not data:
-                        data = t5_vm
-                return {"result": True, "data": data}
-        except Exception as e:
-            logger.exception("get_available_flavor")
-            return {"result": False, "message": str(e)}
+        kwargs["Cores"] = int(kwargs["config"][0])
+        kwargs["Memory"] = float(kwargs["config"][1])
+        request = self._set_available_vm_params(**kwargs)
+        ali_result = self._get_result(request, True)
+        data = ""
+        if "Code" not in ali_result:
+            available_resource = ali_result["AvailableZones"]["AvailableZone"][0]["AvailableResources"][
+                "AvailableResource"
+            ]
+            if available_resource:
+                supported_resource = available_resource[0]["SupportedResources"]["SupportedResource"]
+                t5_vm = ""
+                for i in supported_resource:
+                    if "t5" not in i["Value"]:
+                        data = i["Value"]
+                        break
+                    else:
+                        t5_vm = i["Value"]
+                if t5_vm and not data:
+                    data = t5_vm
+            return {"result": True, "data": data}
 
     def get_available_specifications(self, **kwargs):
         """
@@ -617,6 +612,7 @@ class Apsara(Aliyun):
         except Exception as e:
             return {"result": False, "message": str(e)}
 
+    @aliyun_http_request
     def instance_security_group_action(self, **kwargs):
         """
         给实例绑定/解绑安全组
@@ -627,19 +623,12 @@ class Apsara(Aliyun):
         :return:
         :rtype:
         """
-        try:
-            request = self._get_ecs_request("ModifyInstanceAttribute")
-            request.add_body_params("InstanceId", kwargs["InstanceId"])
-            list_optional_params = ["SecurityGroupIds"]
-            request = set_request_params(request, list_optional_params, kwargs)
-            self._get_result(request, True)
-            return {"result": True}
-        except Exception as e:
-            logger.exception("vm_add_security_group")
-            message = str(e)
-            if str(e).startswith("SDK.HttpError"):
-                message = "连接云服务器失败，请稍后再试！"
-            return {"result": False, "message": message}
+        request = self._get_ecs_request("ModifyInstanceAttribute")
+        request.add_body_params("InstanceId", kwargs["InstanceId"])
+        list_optional_params = ["SecurityGroupIds"]
+        request = set_request_params(request, list_optional_params, kwargs)
+        self._get_result(request, True)
+        return {"result": True}
 
     #  -------------------标签--------------------------
 
@@ -703,19 +692,16 @@ class Apsara(Aliyun):
 
     #  -----------------快照---------------------------------
 
+    @cloud_request
     def create_snapshot(self, **kwargs):
         """创建快照"""
-        try:
-            request = self._get_ecs_request("CreateSnapshot")
-            request.add_body_params("DiskId", kwargs["DiskId"])
-            request = set_kv_params(request, "Tag", kwargs)
-            list_optional_params = ["SnapshotName", "Description", "RetentionDays", "Category", "ClientToken"]
-            request = set_request_params(request, list_optional_params, kwargs)
-            ali_result = self._get_result(request, True)
-            return {"result": True, "data": ali_result["SnapshotId"]}
-        except Exception as e:
-            logger.exception("create_snapshot")
-            return {"result": False, "message": str(e)}
+        request = self._get_ecs_request("CreateSnapshot")
+        request.add_body_params("DiskId", kwargs["DiskId"])
+        request = set_kv_params(request, "Tag", kwargs)
+        list_optional_params = ["SnapshotName", "Description", "RetentionDays", "Category", "ClientToken"]
+        request = set_request_params(request, list_optional_params, kwargs)
+        ali_result = self._get_result(request, True)
+        return {"result": True, "data": ali_result["SnapshotId"]}
 
     def create_snapshot_group(self, **kwargs):
         """
@@ -791,19 +777,16 @@ class Apsara(Aliyun):
                 message = "请先停止实例"
             return {"result": False, "message": message}
 
+    @cloud_request
     def apply_auto_snapshot_policy(self, **kwargs):
         """为一块或者多块云盘应用自动快照策略。"""
-        try:
-            required_list = ["autoSnapshotPolicyId", "diskIds"]
-            checkout_required_parameters(required_list, kwargs)
-            request = self._get_ecs_request("ApplyAutoSnapshotPolicy")
-            request.add_body_params("autoSnapshotPolicyId", kwargs.get("autoSnapshotPolicyId"))
-            request.add_body_params("diskIds", kwargs.get("diskIds"))
-            ali_result = self._get_result(request, True)
-            return {"result": True, "data": ali_result["RequestId"]}
-        except Exception as e:
-            logger.exception("apply auto snapshot policy failed")
-            return {"result": False, "message": str(e)}
+        required_list = ["autoSnapshotPolicyId", "diskIds"]
+        checkout_required_parameters(required_list, kwargs)
+        request = self._get_ecs_request("ApplyAutoSnapshotPolicy")
+        request.add_body_params("autoSnapshotPolicyId", kwargs.get("autoSnapshotPolicyId"))
+        request.add_body_params("diskIds", kwargs.get("diskIds"))
+        ali_result = self._get_result(request, True)
+        return {"result": True, "data": ali_result["RequestId"]}
 
     def cancel_auto_snapshot_policy(self, **kwargs):
         """
@@ -833,47 +816,38 @@ class Apsara(Aliyun):
         request = set_request_params(request, list_optional_params, kwargs)
         return self._handle_list_request_with_page("auto_snapshot_policy", request)
 
+    @cloud_request
     def copy_snapshots(self, **kwargs):
         """将一份普通快照从一个地域复制到另一个地域"""
-        try:
-            request = self._get_ecs_request("CopySnapshot")
-            required_list = [
-                "SnapshotId",
-                "DestinationRegionId",
-                "DestinationSnapshotName",
-                "DestinationSnapshotDescription",
-            ]
-            checkout_required_parameters(required_list, kwargs)
-            request = set_kv_params(request, "Tag", kwargs)
-            list_request_params = [
-                "SnapshotId",
-                "DestinationRegionId",
-                "DestinationSnapshotName",
-                "DestinationSnapshotDescription",
-                "RetentionDays",
-            ]  # 可选参数列表
-            request = set_request_params(request, list_request_params, kwargs)
-            ali_result = self._get_result(request, True)
-            return {"result": True, "data": ali_result["SnapshotId"]}
-        except Exception as e:
-            logger.exception("copy snapshot error")
-            return {"result": False, "message": str(e)}
+        request = self._get_ecs_request("CopySnapshot")
+        required_list = [
+            "SnapshotId",
+            "DestinationRegionId",
+            "DestinationSnapshotName",
+            "DestinationSnapshotDescription",
+        ]
+        checkout_required_parameters(required_list, kwargs)
+        request = set_kv_params(request, "Tag", kwargs)
+        list_request_params = [
+            "SnapshotId",
+            "DestinationRegionId",
+            "DestinationSnapshotName",
+            "DestinationSnapshotDescription",
+            "RetentionDays",
+        ]  # 可选参数列表
+        request = set_request_params(request, list_request_params, kwargs)
+        ali_result = self._get_result(request, True)
+        return {"result": True, "data": ali_result["SnapshotId"]}
 
     # ------------------负载均衡------------------------------
+    @aliyun_http_request
     def create_load_balancer(self, **kwargs):
         """创建负载均衡实例"""
-        try:
-            request = self._get_slb_request("CreateLoadBalancer")
-            list_optional_params = ["LoadBalancerName", "AddressType", "VSwitchId", "ClientToken"]
-            request = set_request_params(request, list_optional_params, kwargs)
-            ali_result = self._get_result(request, True)
-            return {"result": True, "data": ali_result["LoadBalancerId"]}
-        except Exception as e:
-            logger.exception("create load balancer failed")
-            message = str(e)
-            if str(e).startswith("SDK.HttpError"):
-                message = "连接云服务器失败，请稍后再试！"
-            return {"result": False, "message": message}
+        request = self._get_slb_request("CreateLoadBalancer")
+        list_optional_params = ["LoadBalancerName", "AddressType", "VSwitchId", "ClientToken"]
+        request = set_request_params(request, list_optional_params, kwargs)
+        ali_result = self._get_result(request, True)
+        return {"result": True, "data": ali_result["LoadBalancerId"]}
 
     def delete_load_balancer(self, ins_id):
         """
@@ -934,22 +908,19 @@ class Apsara(Aliyun):
             logger.exception("list_load_balancer failed")
             return {"result": False, "message": str(e)}
 
+    @cloud_request
     def get_load_balancer_detail(self, **kwargs):
         """
         查询指定负载均衡实例的详细信息
         :param kwargs:
         :return:
         """
-        try:
-            if "LoadBalancerId" not in kwargs:
-                return {"result": False, "message": "need param LoadBalancerId"}
-            request = self._get_slb_request("DescribeLoadBalancerAttribute")
-            request.add_body_params("LoadBalancerId", kwargs["LoadBalancerId"])
-            ali_result = self._get_result(request, True)
-            return {"result": True, "data": ali_result}
-        except Exception as e:
-            logger.exception("list_load_balancer failed")
-            return {"result": False, "message": str(e)}
+        if "LoadBalancerId" not in kwargs:
+            return {"result": False, "message": "need param LoadBalancerId"}
+        request = self._get_slb_request("DescribeLoadBalancerAttribute")
+        request.add_body_params("LoadBalancerId", kwargs["LoadBalancerId"])
+        ali_result = self._get_result(request, True)
+        return {"result": True, "data": ali_result}
 
     def list_server_certificates(self, ids=None, **kwargs):
         """
@@ -969,58 +940,49 @@ class Apsara(Aliyun):
             logger.exception("list_server_certificates failed")
             return {"result": False, "message": str(e)}
 
+    @cloud_request
     def create_vserver_group(self, **kwargs):
         """
         添加后端服务器组并向指定的后端服务器组中添加后端服务器 / 虚拟服务器组新增
         :param kwargs:
         :return:
         """
-        try:
-            if "LoadBalancerId" not in kwargs:
-                return {"result": False, "message": "need param LoadBalancerId"}
-            request = self._get_slb_request("CreateVServerGroup")
-            list_optional_params = ["LoadBalancerId", "VServerGroupName", "BackendServers"]
-            request = set_request_params(request, list_optional_params, kwargs)
-            ali_result = self._get_result(request, True)
-            return {"result": True, "data": ali_result}
-        except Exception as e:
-            logger.exception("create vserver group failed")
-            return {"result": False, "message": str(e)}
+        if "LoadBalancerId" not in kwargs:
+            return {"result": False, "message": "need param LoadBalancerId"}
+        request = self._get_slb_request("CreateVServerGroup")
+        list_optional_params = ["LoadBalancerId", "VServerGroupName", "BackendServers"]
+        request = set_request_params(request, list_optional_params, kwargs)
+        ali_result = self._get_result(request, True)
+        return {"result": True, "data": ali_result}
 
+    @cloud_request
     def delete_vserver_group(self, **kwargs):
         """
         删除服务器组
         :param kwargs:
         :return:
         """
-        try:
-            if "VServerGroupId" not in kwargs:
-                return {"result": False, "message": "need param VServerGroupId"}
-            request = self._get_slb_request("DeleteVServerGroup")
-            request.add_body_params("VServerGroupId", kwargs["VServerGroupId"])
-            ali_result = self._get_result(request, True)
-            return {"result": True, "data": ali_result}
-        except Exception as e:
-            logger.exception("delete vserver group failed")
-            return {"result": False, "message": str(e)}
+        if "VServerGroupId" not in kwargs:
+            return {"result": False, "message": "need param VServerGroupId"}
+        request = self._get_slb_request("DeleteVServerGroup")
+        request.add_body_params("VServerGroupId", kwargs["VServerGroupId"])
+        ali_result = self._get_result(request, True)
+        return {"result": True, "data": ali_result}
 
+    @cloud_request
     def set_vserver_group(self, **kwargs):
         """
         修改虚拟服务器组的配置
         :param kwargs:
         :return:
         """
-        try:
-            if "LoadBalancerId" not in kwargs:
-                return {"result": False, "message": "need param VServerGroupId"}
-            list_optional_params = ["LoadBalancerId", "VServerGroupName", "BackendServers"]
-            request = self._get_slb_request("SetVServerGroupAttribute")
-            request = set_request_params(request, list_optional_params, kwargs)
-            ali_result = self._get_result(request)
-            return {"result": True, "data": ali_result}
-        except Exception as e:
-            logger.exception("set vserver group failed")
-            return {"result": False, "message": str(e)}
+        if "LoadBalancerId" not in kwargs:
+            return {"result": False, "message": "need param VServerGroupId"}
+        list_optional_params = ["LoadBalancerId", "VServerGroupName", "BackendServers"]
+        request = self._get_slb_request("SetVServerGroupAttribute")
+        request = set_request_params(request, list_optional_params, kwargs)
+        ali_result = self._get_result(request)
+        return {"result": True, "data": ali_result}
 
     # todo 接口跟公有云接口差异比较大,待确认
     def list_vserver_groups(self, load_balancer_id, **kwargs):
@@ -1055,56 +1017,47 @@ class Apsara(Aliyun):
         ali_result = self._get_result(request, True)
         return {"result": True, "data": ali_result}
 
+    @cloud_request
     def add_vserver_group_backend_servers(self, **kwargs):
         """
         向指定的后端服务器组中添加后端服务器
         :param kwargs:
         :return:
         """
-        try:
-            required_list = ["VServerGroupId", "BackendServers"]
-            checkout_required_parameters(required_list, kwargs)
-            request = self._get_slb_request("AddVServerGroupBackendServers")
-            request = set_request_params(request, required_list, kwargs)
-            ali_result = self._get_result(request, True)
-            return {"result": True, "data": ali_result}
-        except Exception as e:
-            logger.exception("add_vserver_group_backend_servers failed")
-            return {"result": False, "message": str(e)}
+        required_list = ["VServerGroupId", "BackendServers"]
+        checkout_required_parameters(required_list, kwargs)
+        request = self._get_slb_request("AddVServerGroupBackendServers")
+        request = set_request_params(request, required_list, kwargs)
+        ali_result = self._get_result(request, True)
+        return {"result": True, "data": ali_result}
 
+    @cloud_request
     def delete_vserver_group_backend_servers(self, **kwargs):
         """
         删除指定的后端服务器组中的后端服务器
         :param kwargs:
         :return:
         """
-        try:
-            required_list = ["VServerGroupId", "BackendServers"]
-            checkout_required_parameters(required_list, kwargs)
-            request = self._get_slb_request("RemoveVServerGroupBackendServers")
-            request = set_request_params(request, required_list, kwargs)
-            ali_result = self._get_result(request, True)
-            return {"result": True, "data": ali_result}
-        except Exception as e:
-            logger.exception("delete vserver group backend servers failed")
-            return {"result": False, "message": str(e)}
+        required_list = ["VServerGroupId", "BackendServers"]
+        checkout_required_parameters(required_list, kwargs)
+        request = self._get_slb_request("RemoveVServerGroupBackendServers")
+        request = set_request_params(request, required_list, kwargs)
+        ali_result = self._get_result(request, True)
+        return {"result": True, "data": ali_result}
 
+    @cloud_request
     def modify_vserver_group_backend_servers(self, **kwargs):
         """
         替换服务器组中的后端服务器
         :param kwargs:
         :return:
         """
-        try:
-            required_list = ["VServerGroupId", "OldBackendServers", "NewBackendServers"]
-            checkout_required_parameters(required_list, kwargs)
-            request = self._get_slb_request("ModifyVServerGroupBackendServers")
-            request = set_request_params(request, required_list, kwargs)
-            ali_result = self._get_result(request, True)
-            return {"result": True, "data": ali_result}
-        except Exception as e:
-            logger.exception("modify_vserver_group_backend_servers failed")
-            return {"result": False, "message": str(e)}
+        required_list = ["VServerGroupId", "OldBackendServers", "NewBackendServers"]
+        checkout_required_parameters(required_list, kwargs)
+        request = self._get_slb_request("ModifyVServerGroupBackendServers")
+        request = set_request_params(request, required_list, kwargs)
+        ali_result = self._get_result(request, True)
+        return {"result": True, "data": ali_result}
 
     def create_load_balancer_tcp_listen(self, **kwargs):
         """
@@ -1302,6 +1255,7 @@ class Apsara(Aliyun):
             failure="set load balancer https listener attribute failed",
         )
 
+    @cloud_request
     def create_rules(self, **kwargs):
         """
         为指定的HTTP或HTTPS监听添加转发规则
@@ -1311,18 +1265,14 @@ class Apsara(Aliyun):
             Rules String	是	要添加的转发规则,公有云参数名为为RuleList
         :return:
         """
-        try:
-            required_list = ["LoadBalancerId", "ListenerPort", "RuleList"]
-            checkout_required_parameters(required_list, kwargs)
-            kwargs["Rules"] = kwargs.pop("RuleList")  # 操作类传过来的是RuleList,接口接受的是Rules
-            request = self._set_common_request_params("CreateRules", required_list, **kwargs)
-            ali_result = self._get_result(request, True)
-            if ali_result.get("Rules"):
-                return {"result": True, "data": ali_result["Rules"]}
-            return {"result": False, "message": ali_result["Message"]}
-        except Exception as e:
-            logger.exception("create rules failed")
-            return {"result": False, "message": str(e)}
+        required_list = ["LoadBalancerId", "ListenerPort", "RuleList"]
+        checkout_required_parameters(required_list, kwargs)
+        kwargs["Rules"] = kwargs.pop("RuleList")  # 操作类传过来的是RuleList,接口接受的是Rules
+        request = self._set_common_request_params("CreateRules", required_list, **kwargs)
+        ali_result = self._get_result(request, True)
+        if ali_result.get("Rules"):
+            return {"result": True, "data": ali_result["Rules"]}
+        return {"result": False, "message": ali_result["Message"]}
 
     def list_listeners(self, **kwargs):
         """查询负载均衡监听列表详情"""
@@ -1360,6 +1310,7 @@ class Apsara(Aliyun):
         request = set_kv_params(request, "Filter", kwargs)
         return request
 
+    @cloud_request
     def create_image(self, **kwargs):
         """
         创建自定义镜像
@@ -1373,26 +1324,22 @@ class Apsara(Aliyun):
         DiskDeviceMapping list []	否
         Tag list 否
         """
-        try:
-            request = self._get_ecs_request("CreateImage")
-            list_optional_params = [
-                "SnapshotId",
-                "InstanceId",
-                "ImageName",
-                "Description",
-                "Platform",
-                "Architecture",
-                "ClientToken",
-                "ResourceGroupId",
-            ]
-            request = set_request_params(request, list_optional_params, kwargs)
-            request = set_kv_params(request, "Tag", kwargs)
-            request = set_request_disk_device_mappings(request, kwargs)
-            ali_result = self._get_result(request, True)
-            return {"result": True, "data": ali_result["ImageId"]}
-        except Exception as e:
-            logger.exception("create_images")
-            return {"result": False, "message": str(e)}
+        request = self._get_ecs_request("CreateImage")
+        list_optional_params = [
+            "SnapshotId",
+            "InstanceId",
+            "ImageName",
+            "Description",
+            "Platform",
+            "Architecture",
+            "ClientToken",
+            "ResourceGroupId",
+        ]
+        request = set_request_params(request, list_optional_params, kwargs)
+        request = set_kv_params(request, "Tag", kwargs)
+        request = set_request_disk_device_mappings(request, kwargs)
+        ali_result = self._get_result(request, True)
+        return {"result": True, "data": ali_result["ImageId"]}
 
     def list_images(self, ids=None, **kwargs):
         """
@@ -1488,19 +1435,16 @@ class Apsara(Aliyun):
         request = set_request_params(request, list_optional_params, kwargs)
         return request
 
+    @cloud_request
     def create_disk(self, **kwargs):
         """
         创建磁盘
         :param kwargs:aliyun CreateDiskRequest api param, see https://help.aliyun.com/
         :return:云盘id
         """
-        try:
-            request = self._set_create_disk_params(**kwargs)
-            ali_result = self._get_result(request, True)
-            return {"result": True, "data": ali_result["DiskId"]}
-        except Exception as e:
-            logger.exception("create_disk")
-            return {"result": False, "message": str(e)}
+        request = self._set_create_disk_params(**kwargs)
+        ali_result = self._get_result(request, True)
+        return {"result": True, "data": ali_result["DiskId"]}
 
     def attach_disk(self, **kwargs):
         """
@@ -1552,21 +1496,18 @@ class Apsara(Aliyun):
             logger.exception("delete disk failed(DiskIds):" + ",".join(disk_id))
             return {"result": False, "message": str(e)}
 
+    @cloud_request
     def resize_disk(self, **kwargs):
         """
         扩容一块云盘，支持扩容系统盘和数据盘。
         """
-        try:
-            request = self._get_ecs_request("ResizeDisk")
-            request.add_body_params("DiskId", kwargs["DiskId"])
-            request.add_body_params("NewSize", int(kwargs["NewSize"]))
-            list_optional_params = ["Type", "ClientToken"]
-            request = set_request_params(request, list_optional_params, kwargs)
-            self._get_result(request)
-            return {"result": True}
-        except Exception as e:
-            logger.exception("resize_disk")
-            return {"result": False, "message": str(e)}
+        request = self._get_ecs_request("ResizeDisk")
+        request.add_body_params("DiskId", kwargs["DiskId"])
+        request.add_body_params("NewSize", int(kwargs["NewSize"]))
+        list_optional_params = ["Type", "ClientToken"]
+        request = set_request_params(request, list_optional_params, kwargs)
+        self._get_result(request)
+        return {"result": True}
 
     # ---------------对象存储-----------------------
     def list_buckets(self, **kwargs):
@@ -1604,6 +1545,7 @@ class Apsara(Aliyun):
             ali_result.append(format_func(i, bucket_type=bucket_type, size=size))
         return {"result": True, "data": ali_result}
 
+    @cloud_request
     def create_bucket(self, **kwargs):
         """
         用于创建存储空间（Bucket）。
@@ -1616,16 +1558,12 @@ class Apsara(Aliyun):
                 oss2.BUCKET_ACL_PUBLIC_READ_WRITE。
         :return:
         """
-        try:
-            bucket = oss2.Bucket(self.auth, self.endpoint, kwargs["BucketName"])
-            permission = oss2.BUCKET_ACL_PRIVATE
-            if "Permission" in kwargs:
-                permission = kwargs["Permission"]
-            bucket.create_bucket(permission)
-            return {"result": True}
-        except Exception as e:
-            logger.exception("put_bucket")
-            return {"result": False, "message": str(e)}
+        bucket = oss2.Bucket(self.auth, self.endpoint, kwargs["BucketName"])
+        permission = oss2.BUCKET_ACL_PRIVATE
+        if "Permission" in kwargs:
+            permission = kwargs["Permission"]
+        bucket.create_bucket(permission)
+        return {"result": True}
 
     def delete_bucket(self, name, location):
         """
@@ -1694,19 +1632,16 @@ class Apsara(Aliyun):
 
     #  ---------------------VPC（专有网络）---------------------------
 
+    @cloud_request
     def create_vpc(self, **kwargs):
         """
         创建一个专有网络（VPC）。
         """
-        try:
-            request = self._get_vpc_request("CreateVpc")
-            list_optional_params = ["CidrBlock", "VpcName", "Description", "ResourceGroupId", "UserCidr", "ClientToken"]
-            request = set_request_params(request, list_optional_params, kwargs)
-            ali_result = self._get_result(request, True)
-            return {"result": True, "data": ali_result["VpcId"]}
-        except Exception as e:
-            logger.exception("create_vpc")
-            return {"result": False, "message": str(e)}
+        request = self._get_vpc_request("CreateVpc")
+        list_optional_params = ["CidrBlock", "VpcName", "Description", "ResourceGroupId", "UserCidr", "ClientToken"]
+        request = set_request_params(request, list_optional_params, kwargs)
+        ali_result = self._get_result(request, True)
+        return {"result": True, "data": ali_result["VpcId"]}
 
     def delete_vpc(self, vpc_id):
         """
@@ -1742,21 +1677,18 @@ class Apsara(Aliyun):
 
     #  -------------------VSwitch（交换机）------------------------------
 
+    @cloud_request
     def create_subnet(self, **kwargs):
         """
         创建交换机。
         """
-        try:
-            request = self._get_vpc_request("CreateVSwitch")
-            list_required_params = ["ZoneId", "CidrBlock", "VpcId"]
-            checkout_required_parameters(list_required_params, kwargs)
-            list_request_params = list_required_params.extend(["VSwitchName", "Description", "ClientToken"])
-            request = set_request_params(request, list_request_params, kwargs)
-            ali_result = self._get_result(request, True)
-            return {"result": True, "data": ali_result["VSwitchId"]}
-        except Exception as e:
-            logger.exception("create_subnet")
-            return {"result": False, "message": str(e)}
+        request = self._get_vpc_request("CreateVSwitch")
+        list_required_params = ["ZoneId", "CidrBlock", "VpcId"]
+        checkout_required_parameters(list_required_params, kwargs)
+        list_request_params = list_required_params.extend(["VSwitchName", "Description", "ClientToken"])
+        request = set_request_params(request, list_request_params, kwargs)
+        ali_result = self._get_result(request, True)
+        return {"result": True, "data": ali_result["VSwitchId"]}
 
     def delete_subnet(self, subnet_id):
         """
@@ -1835,6 +1767,7 @@ class Apsara(Aliyun):
         """
         # todo 没有接口vpc DeleteRouteTable
 
+    @aliyun_http_request
     def create_route_entry(self, **kwargs):
         """
         新建路由策略
@@ -1847,21 +1780,15 @@ class Apsara(Aliyun):
             NextHopList  list []	否
         :return:
         """
-        try:
-            required_list = ["RouteTableId", "DestinationCidrBlock"]
-            checkout_required_parameters(required_list, kwargs)
-            request = self._get_vpc_request("CreateRouteEntry")
-            list_request_params = required_list.extend(["NextHopType", "NextHopId", "ClientToken", "NextHopList"])
-            request = set_request_params(request, list_request_params, kwargs)
-            ali_result = self._get_result(request, True)
-            return {"result": True, "data": ali_result["RouteEntryId"]}
-        except Exception as e:
-            logger.exception("create route entry failed")
-            message = str(e)
-            if str(e).startswith("SDK.HttpError"):
-                message = "连接云服务器失败，请稍后再试！"
-            return {"result": False, "message": message}
+        required_list = ["RouteTableId", "DestinationCidrBlock"]
+        checkout_required_parameters(required_list, kwargs)
+        request = self._get_vpc_request("CreateRouteEntry")
+        list_request_params = required_list.extend(["NextHopType", "NextHopId", "ClientToken", "NextHopList"])
+        request = set_request_params(request, list_request_params, kwargs)
+        ali_result = self._get_result(request, True)
+        return {"result": True, "data": ali_result["RouteEntryId"]}
 
+    @aliyun_http_request
     def delete_route_entry(self, **kwargs):
         """
         删除路由策略
@@ -1872,20 +1799,13 @@ class Apsara(Aliyun):
             NextHopId  String	是	下一跳实例的ID
         :return:
         """
-        try:
-            request = self._get_vpc_request("DeleteRouteEntry")
-            required_list = ["RouteTableId", "DestinationCidrBlock"]
-            checkout_required_parameters(required_list, kwargs)
-            list_request_params = ["RouteTableId", "DestinationCidrBlock", "NextHopId", "NextHopList"]
-            request = set_request_params(request, list_request_params, kwargs)
-            ali_result = self._get_result(request, True)
-            return {"result": True, "data": ali_result["RequestId"]}
-        except Exception as e:
-            logger.exception("delete route entry failed")
-            message = str(e)
-            if str(e).startswith("SDK.HttpError"):
-                message = "连接云服务器失败，请稍后再试！"
-            return {"result": False, "message": message}
+        request = self._get_vpc_request("DeleteRouteEntry")
+        required_list = ["RouteTableId", "DestinationCidrBlock"]
+        checkout_required_parameters(required_list, kwargs)
+        list_request_params = ["RouteTableId", "DestinationCidrBlock", "NextHopId", "NextHopList"]
+        request = set_request_params(request, list_request_params, kwargs)
+        ali_result = self._get_result(request, True)
+        return {"result": True, "data": ali_result["RequestId"]}
 
     def associate_route_table(self, **kwargs):
         """
@@ -1901,20 +1821,18 @@ class Apsara(Aliyun):
 
     #  ------------------弹性公网ip--------------------------------
 
+    @cloud_request
     def create_eip(self, **kwargs):
         """
         申请弹性公网IP（EIP）。
         """
-        try:
-            request = self._get_vpc_request("AllocateEipAddress")
-            list_optional_params = ["Bandwidth", "ClientToken"]
-            request = set_request_params(request, list_optional_params, kwargs)
-            ali_result = self._get_result(request, True)
-            return {"result": True, "data": ali_result["AllocationId"]}
-        except Exception as e:
-            logger.exception("create_eip")
-            return {"result": False, "message": str(e)}
+        request = self._get_vpc_request("AllocateEipAddress")
+        list_optional_params = ["Bandwidth", "ClientToken"]
+        request = set_request_params(request, list_optional_params, kwargs)
+        ali_result = self._get_result(request, True)
+        return {"result": True, "data": ali_result["AllocationId"]}
 
+    @cloud_request
     def associate_address(self, **kwargs):
         """
         将弹性公网IP（EIP）绑定到同地域的云产品实例上。
@@ -1926,18 +1844,15 @@ class Apsara(Aliyun):
             InstanceType：类型：String，描述：要绑定EIP的实例的类型，取值：Nat：NAT网关。SlbInstance：负载均衡SLB。
         :return:
         """
-        try:
-            request = self._get_vpc_request("AssociateEipAddress")
-            request.add_body_params("AllocationId", kwargs["eip_id"])
-            request.add_body_params("InstanceId", kwargs["instance_id"])
-            if "InstanceType" in kwargs:
-                request.add_query_param("InstanceType", kwargs["InstanceType"])
-            self._get_result(request)
-            return {"result": True}
-        except Exception as e:
-            logger.exception("associate_address")
-            return {"result": False, "message": str(e)}
+        request = self._get_vpc_request("AssociateEipAddress")
+        request.add_body_params("AllocationId", kwargs["eip_id"])
+        request.add_body_params("InstanceId", kwargs["instance_id"])
+        if "InstanceType" in kwargs:
+            request.add_query_param("InstanceType", kwargs["InstanceType"])
+        self._get_result(request)
+        return {"result": True}
 
+    @cloud_request
     def disassociate_address(self, **kwargs):
         """
         将弹性公网IP（EIP）从绑定的云产品上解绑。
@@ -1947,18 +1862,15 @@ class Apsara(Aliyun):
             InstanceType：类型：String，描述：要解绑EIP的云产品类型，取值：EcsInstance（默认值）：专有网络类型的ECS实例。
         :return:
         """
-        try:
-            request = self._get_vpc_request("UnassociateEipAddress")
-            request.add_body_params("AllocationId", kwargs["eip_id"])
-            request.add_body_params("InstanceId", kwargs["instance_id"])
-            list_optional_params = ["InstanceType"]
-            request = set_request_params(request, list_optional_params, kwargs)
-            self._get_result(request)
-            return {"result": True}
-        except Exception as e:
-            logger.exception("disassociate_address")
-            return {"result": False, "message": str(e)}
+        request = self._get_vpc_request("UnassociateEipAddress")
+        request.add_body_params("AllocationId", kwargs["eip_id"])
+        request.add_body_params("InstanceId", kwargs["instance_id"])
+        list_optional_params = ["InstanceType"]
+        request = set_request_params(request, list_optional_params, kwargs)
+        self._get_result(request)
+        return {"result": True}
 
+    @cloud_request
     def modify_eip_band_width(self, **kwargs):
         """
         修改指定EIP的名称、描述信息和带宽峰值。
@@ -1971,18 +1883,14 @@ class Apsara(Aliyun):
         点号（.）、下划线（_）和短横线（-）。但不能以http://或https://开头。
         :return:
         """
-        try:
-            request = self._get_vpc_request("ModifyEipAddressAttribute")
-            request.add_body_params("AllocationId", kwargs["eip_id"])
-            if "bandwidth" in kwargs:
-                request.add_body_params("Bandwidth", kwargs["bandwidth"])
-            list_optional_params = ["Bandwidth", "Description", "Name"]
-            request = set_request_params(request, list_optional_params, kwargs)
-            self._get_result(request)
-            return {"result": True}
-        except Exception as e:
-            logger.exception("modify_eip_band_width")
-            return {"result": False, "message": str(e)}
+        request = self._get_vpc_request("ModifyEipAddressAttribute")
+        request.add_body_params("AllocationId", kwargs["eip_id"])
+        if "bandwidth" in kwargs:
+            request.add_body_params("Bandwidth", kwargs["bandwidth"])
+        list_optional_params = ["Bandwidth", "Description", "Name"]
+        request = set_request_params(request, list_optional_params, kwargs)
+        self._get_result(request)
+        return {"result": True}
 
     def release_eip(self, eip_id):
         """
@@ -2044,6 +1952,7 @@ class Apsara(Aliyun):
         request = set_request_params(request, list_optional_params, kwargs)
         return self._handle_list_request_with_page("security_group", request)
 
+    @aliyun_http_request
     def create_security_group(self, **kwargs):
         """
             新建一个安全组。新建的安全组，默认只允许安全组内的实例互相访问，安全组外的一切通信请求会被拒绝。若您想允许其他
@@ -2068,26 +1977,19 @@ class Apsara(Aliyun):
                         ResourceGroupId：类型：String，描述：安全组所在的企业资源组ID。
             :return:data: ali_result["SecurityGroupId"]:安全组ID。
         """
-        try:
-            request = self._get_ecs_request("CreateSecurityGroup")
-            request = set_kv_params(request, "Tag", kwargs)
-            list_optional_params = [
-                "VpcId",
-                "Description",
-                "ClientToken",
-                "SecurityGroupName",
-                "SecurityGroupType",
-                "ResourceGroupId",
-            ]
-            request = set_request_params(request, list_optional_params, kwargs)
-            ali_result = self._get_result(request, True)
-            return {"result": True, "data": ali_result["SecurityGroupId"]}
-        except Exception as e:
-            logger.exception("create_security_group")
-            message = str(e)
-            if str(e).startswith("SDK.HttpError"):
-                message = "连接云服务器失败，请稍后再试！"
-            return {"result": False, "message": message}
+        request = self._get_ecs_request("CreateSecurityGroup")
+        request = set_kv_params(request, "Tag", kwargs)
+        list_optional_params = [
+            "VpcId",
+            "Description",
+            "ClientToken",
+            "SecurityGroupName",
+            "SecurityGroupType",
+            "ResourceGroupId",
+        ]
+        request = set_request_params(request, list_optional_params, kwargs)
+        ali_result = self._get_result(request, True)
+        return {"result": True, "data": ali_result["SecurityGroupId"]}
 
     def delete_security_group(self, security_group_id):
         """
@@ -2105,115 +2007,95 @@ class Apsara(Aliyun):
                 message = "连接云服务器失败，请稍后再试！"
             return {"result": False, "message": message}
 
+    @aliyun_http_request
     def authorize_security_group(self, **kwargs):
         """
         增加一条入方向安全组规则。指定安全组入方向的访问权限，允许或者拒绝其他设备发送入方向流量到安全组里的实例。
         """
-        try:
-            request = self._get_ecs_request("AuthorizeSecurityGroup")
-            required_list = ["IpProtocol", "SecurityGroupId", "PortRange"]
-            checkout_required_parameters(required_list, kwargs)
-            list_request_params = [
-                "IpProtocol",
-                "SecurityGroupId",
-                "PortRange",
-                "SourceGroupId",
-                "SourceGroupOwnerId",
-                "SourceGroupOwnerAccount",
-                "SourceCidrIp",
-                "Ipv6SourceCidrIp",
-                "SourcePortRange",
-                "DestCidrIp",
-                "Ipv6DestCidrIp",
-                "Policy",
-                "Priority",
-                "NicType",
-                "ClientToken",
-                "Description",
-            ]
-            request = set_request_params(request, list_request_params, kwargs)
-            self._get_result(request)
-            return {"result": True}
-        except Exception as e:
-            logger.exception("authorize_security_group")
-            logger.exception(kwargs)
-            message = str(e)
-            if str(e).startswith("SDK.HttpError"):
-                message = "连接云服务器失败，请稍后再试！"
-            return {"result": False, "message": message}
+        request = self._get_ecs_request("AuthorizeSecurityGroup")
+        required_list = ["IpProtocol", "SecurityGroupId", "PortRange"]
+        checkout_required_parameters(required_list, kwargs)
+        list_request_params = [
+            "IpProtocol",
+            "SecurityGroupId",
+            "PortRange",
+            "SourceGroupId",
+            "SourceGroupOwnerId",
+            "SourceGroupOwnerAccount",
+            "SourceCidrIp",
+            "Ipv6SourceCidrIp",
+            "SourcePortRange",
+            "DestCidrIp",
+            "Ipv6DestCidrIp",
+            "Policy",
+            "Priority",
+            "NicType",
+            "ClientToken",
+            "Description",
+        ]
+        request = set_request_params(request, list_request_params, kwargs)
+        self._get_result(request)
+        return {"result": True}
 
+    @aliyun_http_request
     def authorize_security_group_egress(self, **kwargs):
         """
         增加一条安全组出方向规则。指定安全组出方向的访问权限，允许或者拒绝安全组里的实例发送出方向流量到其他设备。
         """
-        try:
-            request = self._get_ecs_request("AuthorizeSecurityGroupEgress")
-            required_list = ["IpProtocol", "SecurityGroupId", "PortRange"]
-            checkout_required_parameters(required_list, kwargs)
-            list_request_params = [
-                "IpProtocol",
-                "SecurityGroupId",
-                "PortRange",
-                "DestGroupId",
-                "SourceGroupOwnerId",
-                "SourceGroupOwnerAccount",
-                "DestCidrIp",
-                "Ipv6DestCidrIp",
-                "SourceCidrIp",
-                "Ipv6SourceCidrIp",
-                "SourcePortRange",
-                "Policy",
-                "Priority",
-                "NicType",
-                "ClientToken",
-                "Description",
-            ]
-            request = set_request_params(request, list_request_params, kwargs)
-            self._get_result(request)
-            return {"result": True}
-        except Exception as e:
-            logger.exception("authorize_security_group")
-            logger.exception(kwargs)
-            message = str(e)
-            if str(e).startswith("SDK.HttpError"):
-                message = "连接云服务器失败，请稍后再试！"
-            return {"result": False, "message": message}
+        request = self._get_ecs_request("AuthorizeSecurityGroupEgress")
+        required_list = ["IpProtocol", "SecurityGroupId", "PortRange"]
+        checkout_required_parameters(required_list, kwargs)
+        list_request_params = [
+            "IpProtocol",
+            "SecurityGroupId",
+            "PortRange",
+            "DestGroupId",
+            "SourceGroupOwnerId",
+            "SourceGroupOwnerAccount",
+            "DestCidrIp",
+            "Ipv6DestCidrIp",
+            "SourceCidrIp",
+            "Ipv6SourceCidrIp",
+            "SourcePortRange",
+            "Policy",
+            "Priority",
+            "NicType",
+            "ClientToken",
+            "Description",
+        ]
+        request = set_request_params(request, list_request_params, kwargs)
+        self._get_result(request)
+        return {"result": True}
 
+    @aliyun_http_request
     def revoke_security_group(self, **kwargs):
         """
         删除一条安全组入方向规则，撤销安全组入方向的权限设置。
         """
-        try:
-            request = self._get_ecs_request("RevokeSecurityGroup")
-            required_list = ["IpProtocol", "PortRange", "SecurityGroupId"]
-            checkout_required_parameters(required_list, kwargs)
-            list_request_params = [
-                "IpProtocol",
-                "SecurityGroupId",
-                "PortRange",
-                "DestCidrIp",
-                "Ipv6DestCidrIp",
-                "SourceGroupId",
-                "SourceGroupOwnerId",
-                "SourceGroupOwnerAccount",
-                "SourceCidrIp",
-                "Ipv6SourceCidrIp",
-                "SourcePortRange",
-                "Policy",
-                "Priority",
-                "NicType",
-                "ClientToken",
-                "Description",
-            ]
-            request = set_request_params(request, list_request_params, kwargs)
-            self._get_result(request)
-            return {"result": True}
-        except Exception as e:
-            logger.exception("revoke_security_group")
-            message = str(e)
-            if str(e).startswith("SDK.HttpError"):
-                message = "连接云服务器失败，请稍后再试！"
-            return {"result": False, "message": message}
+        request = self._get_ecs_request("RevokeSecurityGroup")
+        required_list = ["IpProtocol", "PortRange", "SecurityGroupId"]
+        checkout_required_parameters(required_list, kwargs)
+        list_request_params = [
+            "IpProtocol",
+            "SecurityGroupId",
+            "PortRange",
+            "DestCidrIp",
+            "Ipv6DestCidrIp",
+            "SourceGroupId",
+            "SourceGroupOwnerId",
+            "SourceGroupOwnerAccount",
+            "SourceCidrIp",
+            "Ipv6SourceCidrIp",
+            "SourcePortRange",
+            "Policy",
+            "Priority",
+            "NicType",
+            "ClientToken",
+            "Description",
+        ]
+        request = set_request_params(request, list_request_params, kwargs)
+        self._get_result(request)
+        return {"result": True}
 
     def revoke_security_groupEgress(self, **kwargs):
         """
@@ -2239,6 +2121,7 @@ class Apsara(Aliyun):
         data = self._format_resource_result("security_group_rule", ali_result, **ali_result)
         return {"result": True, "data": data}
 
+    @cloud_request
     def modify_security_group_attribute(self, **kwargs):
         """
         修改一个安全组的名称或者描述。
@@ -2250,89 +2133,74 @@ class Apsara(Aliyun):
                 https://开头。默认值：空。
         :return:
         """
-        try:
-            request = self._get_ecs_request("ModifySecurityGroupAttribute")
-            request.add_body_params("SecurityGroupId", kwargs["SecurityGroupId"])
-            list_optional_params = ["SecurityGroupName", "Description"]
-            request = set_request_params(request, list_optional_params, kwargs)
-            self._get_result(request)
-            return {"result": True}
-        except Exception as e:
-            logger.exception("modify_security_group_attribute")
-            return {"result": False, "message": str(e)}
+        request = self._get_ecs_request("ModifySecurityGroupAttribute")
+        request.add_body_params("SecurityGroupId", kwargs["SecurityGroupId"])
+        list_optional_params = ["SecurityGroupName", "Description"]
+        request = set_request_params(request, list_optional_params, kwargs)
+        self._get_result(request)
+        return {"result": True}
 
+    @aliyun_http_request
     def modify_security_group_rule(self, **kwargs):
         """
         修改安全组入方向规则的描述信息。该接口只能修改描述信息，如果您需要修改安全组规则的策略、端口范围、授权对象等信息，请在ECS管理控制台修改。
         """
-        try:
-            request = self._get_ecs_request("ModifySecurityGroupRule")
-            required_list = ["IpProtocol", "PortRange", "SecurityGroupId"]
-            checkout_required_parameters(required_list, kwargs)
-            list_request_params = [
-                "IpProtocol",
-                "SecurityGroupId",
-                "PortRange",
-                "SourceGroupId",
-                "SourceGroupOwnerId",
-                "SourceGroupOwnerAccount",
-                "SourceCidrIp",
-                "Ipv6SourceCidrIp",
-                "SourcePortRange",
-                "DestCidrIp",
-                "Ipv6DestCidrIp",
-                "Policy",
-                "Priority",
-                "NicType",
-                "ClientToken",
-                "Description",
-            ]
-            request = set_request_params(request, list_request_params, kwargs)
-            self._get_result(request)
-            return {"result": True}
-        except Exception as e:
-            logger.exception("modify_security_group_rule")
-            message = str(e)
-            if str(e).startswith("SDK.HttpError"):
-                message = "连接云服务器失败，请稍后再试！"
-            return {"result": False, "message": message}
+        request = self._get_ecs_request("ModifySecurityGroupRule")
+        required_list = ["IpProtocol", "PortRange", "SecurityGroupId"]
+        checkout_required_parameters(required_list, kwargs)
+        list_request_params = [
+            "IpProtocol",
+            "SecurityGroupId",
+            "PortRange",
+            "SourceGroupId",
+            "SourceGroupOwnerId",
+            "SourceGroupOwnerAccount",
+            "SourceCidrIp",
+            "Ipv6SourceCidrIp",
+            "SourcePortRange",
+            "DestCidrIp",
+            "Ipv6DestCidrIp",
+            "Policy",
+            "Priority",
+            "NicType",
+            "ClientToken",
+            "Description",
+        ]
+        request = set_request_params(request, list_request_params, kwargs)
+        self._get_result(request)
+        return {"result": True}
 
+    @aliyun_http_request
     def modify_security_group_egress_rule(self, **kwargs):
         """
         修改安全组出方向规则的描述信息。该接口只能修改描述信息，如果您需要修改安全组规则的策略、端口范围、授权对象等信息，请在ECS管理控制台修改。
         """
-        try:
-            request = self._get_ecs_request("ModifySecurityGroupEgressRule")
-            required_list = ["IpProtocol", "PortRange", "SecurityGroupId"]
-            checkout_required_parameters(required_list, kwargs)
-            list_request_params = [
-                "IpProtocol",
-                "SecurityGroupId",
-                "PortRange",
-                "DestGroupId",
-                "SourceGroupOwnerId",
-                "SourceGroupOwnerAccount",
-                "DestCidrIp",
-                "Ipv6DestCidrIp",
-                "SourceCidrIp",
-                "Ipv6SourceCidrIp",
-                "SourcePortRange",
-                "Policy",
-                "Priority",
-                "NicType",
-                "ClientToken",
-                "Description",
-            ]
-            request = set_request_params(request, list_request_params, kwargs)
-            self._get_result(request)
-            return {"result": True}
-        except Exception as e:
-            logger.exception("modify_security_group_egress_rule")
-            message = str(e)
-            if str(e).startswith("SDK.HttpError"):
-                message = "连接云服务器失败，请稍后再试！"
-            return {"result": False, "message": message}
+        request = self._get_ecs_request("ModifySecurityGroupEgressRule")
+        required_list = ["IpProtocol", "PortRange", "SecurityGroupId"]
+        checkout_required_parameters(required_list, kwargs)
+        list_request_params = [
+            "IpProtocol",
+            "SecurityGroupId",
+            "PortRange",
+            "DestGroupId",
+            "SourceGroupOwnerId",
+            "SourceGroupOwnerAccount",
+            "DestCidrIp",
+            "Ipv6DestCidrIp",
+            "SourceCidrIp",
+            "Ipv6SourceCidrIp",
+            "SourcePortRange",
+            "Policy",
+            "Priority",
+            "NicType",
+            "ClientToken",
+            "Description",
+        ]
+        request = set_request_params(request, list_request_params, kwargs)
+        self._get_result(request)
+        return {"result": True}
 
+    @aliyun_http_request
     def associate_security_groups(self, **kwargs):
         """
         将一台ECS实例加入到指定的安全组。
@@ -2343,20 +2211,14 @@ class Apsara(Aliyun):
         :return:
         :rtype:
         """
-        try:
-            request = self._get_ecs_request("JoinSecurityGroup")
-            required_list = ["InstanceId", "SecurityGroupId"]
-            checkout_required_parameters(required_list, kwargs)
-            request = set_request_params(request, required_list, kwargs)
-            self._get_result(request)
-            return {"result": True}
-        except Exception as e:
-            logger.exception("associate_security_groups")
-            message = str(e)
-            if str(e).startswith("SDK.HttpError"):
-                message = "连接云服务器失败，请稍后再试！"
-            return {"result": False, "message": message}
+        request = self._get_ecs_request("JoinSecurityGroup")
+        required_list = ["InstanceId", "SecurityGroupId"]
+        checkout_required_parameters(required_list, kwargs)
+        request = set_request_params(request, required_list, kwargs)
+        self._get_result(request)
+        return {"result": True}
 
+    @aliyun_http_request
     def disassociate_security_groups(self, **kwargs):
         """
         将一台ECS实例移出指定的安全组
@@ -2367,19 +2229,12 @@ class Apsara(Aliyun):
         :return:
         :rtype:
         """
-        try:
-            request = self._get_ecs_request("LeaveSecurityGroup")
-            required_list = ["InstanceId", "SecurityGroupId"]
-            checkout_required_parameters(required_list, kwargs)
-            request = set_request_params(request, required_list, kwargs)
-            self._get_result(request)
-            return {"result": True}
-        except Exception as e:
-            logger.exception("disassociate_security_groups")
-            message = str(e)
-            if str(e).startswith("SDK.HttpError"):
-                message = "连接云服务器失败，请稍后再试！"
-            return {"result": False, "message": message}
+        request = self._get_ecs_request("LeaveSecurityGroup")
+        required_list = ["InstanceId", "SecurityGroupId"]
+        checkout_required_parameters(required_list, kwargs)
+        request = set_request_params(request, required_list, kwargs)
+        self._get_result(request)
+        return {"result": True}
 
     # ********************************费用***********************************
     # todo 没有计费相关接口
