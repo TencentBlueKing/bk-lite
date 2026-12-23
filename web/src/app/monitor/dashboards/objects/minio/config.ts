@@ -203,7 +203,6 @@ export const MINIO_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       series: [series('minio_5xx_error_rate', '5xx 错误')]
     })
   ],
-  statusPanels: [],
   ringPanels: [],
   barPanels: [],
   details: []

@@ -228,24 +228,6 @@ export interface BarPanelConfig {
   emptyDescription?: string;
 }
 
-/** A binary/flag signal shown as a status row (dot + state badge) rather than a value bar.
- *  By default any non-zero value is treated as "firing" (alarm tone); an enumMap supplies
- *  state labels. Set `invertTone` for "1 = healthy" flags (e.g. Consul passing), where a
- *  positive value is the OK state and zero is the alarm state. */
-export interface StatusItemConfig {
-  label: string;
-  metric: string;
-  enumMap?: MetricEnumMap;
-  invertTone?: boolean;
-}
-
-export interface StatusPanelConfig {
-  title: string;
-  subtitle: string;
-  guide: GuideItem[];
-  items: StatusItemConfig[];
-}
-
 export interface SimpleDashboardConfig {
   routeKey: string;
   pageTitle: string;
@@ -263,7 +245,6 @@ export interface SimpleDashboardConfig {
   charts: ChartConfig[];
   ringPanels?: RingPanelConfig[];
   barPanels?: BarPanelConfig[];
-  statusPanels?: StatusPanelConfig[];
   details: DetailPanelConfig[];
   clusterFilter?: boolean;
 }
@@ -309,11 +290,6 @@ export interface PreparedBarPanel {
   items: Array<{ label: string; value: number; display: string; color: string; max: number; trend?: ChartData[] }>;
   isEmpty: boolean;
   emptyDescription?: string;
-}
-
-export interface PreparedStatusPanel {
-  panel: StatusPanelConfig;
-  items: Array<{ label: string; state: string; tone: 'ok' | 'alarm' | 'unknown' }>;
 }
 
 export type DetailRowViz = 'bar' | 'spark' | 'none';
@@ -1212,25 +1188,6 @@ export function useSimpleDashboardData(
     })
   ), [config.barPanels, getLatest, hasMetricData, metricMap]);
 
-  const statusPanels = useMemo<PreparedStatusPanel[]>(() => (
-    (config.statusPanels || []).map((panel) => ({
-      panel,
-      items: panel.items.map((item) => {
-        if (!hasMetricData(item.metric)) {
-          return { label: item.label, state: '--', tone: 'unknown' as const };
-        }
-        const value = Math.round(getLatest(item.metric));
-        const isOk = item.invertTone ? value > 0 : value <= 0;
-        const tone = isOk ? ('ok' as const) : ('alarm' as const);
-        const mapped = item.enumMap?.[value];
-        // Map known enum states directly; otherwise fall back to tone-based wording so
-        // a non-boolean reading (e.g. 835) still reads as "告警" rather than a raw number.
-        const state = mapped ? mapped.label : tone === 'ok' ? '正常' : '告警';
-        return { label: item.label, state, tone };
-      })
-    }))
-  ), [config.statusPanels, getLatest, hasMetricData]);
-
   const detailPanels = useMemo<PreparedDetailPanel[]>(() => (
     config.details.map((panel) => {
       const rows: PreparedDetailRow[] = panel.rows
@@ -1379,7 +1336,6 @@ export function useSimpleDashboardData(
     chartPanels,
     ringPanels,
     barPanels,
-    statusPanels,
     detailPanels,
     onTimeChange,
     onRefresh,

@@ -130,7 +130,6 @@ export const INFLUXDB_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       ]
     })
   ],
-  statusPanels: [],
   ringPanels: [],
   barPanels: [],
   details: []

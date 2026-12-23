@@ -75,6 +75,5 @@ export const ROUTER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     psu.chart
   ],
   ringPanels: [],
-  statusPanels: [],
   details: []
 };

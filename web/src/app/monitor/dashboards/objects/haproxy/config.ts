@@ -181,7 +181,6 @@ export const HAPROXY_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       ]
     })
   ],
-  statusPanels: [],
   ringPanels: [],
   barPanels: [],
   details: []

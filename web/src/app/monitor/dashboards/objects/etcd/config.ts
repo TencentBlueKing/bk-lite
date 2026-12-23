@@ -205,7 +205,6 @@ export const ETCD_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       ]
     })
   ],
-  statusPanels: [],
   ringPanels: [],
   barPanels: [],
   details: []

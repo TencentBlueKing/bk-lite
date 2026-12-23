@@ -101,6 +101,5 @@ export const FIREWALL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     })
   ],
   ringPanels: [],
-  statusPanels: [],
   details: []
 };

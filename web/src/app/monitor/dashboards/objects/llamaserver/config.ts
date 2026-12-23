@@ -158,7 +158,6 @@ export const LLAMASERVER_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       ]
     }
   ],
-  statusPanels: [],
   details: [],
   ringPanels: [
     {

@@ -175,6 +175,5 @@ export const ACTIVE_DIRECTORY_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     },
   ],
   barPanels: [],
-  statusPanels: [],
   details: [],
 };

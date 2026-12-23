@@ -222,6 +222,5 @@ export const EXCHANGE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     },
   ],
   barPanels: [],
-  statusPanels: [],
   details: [],
 };

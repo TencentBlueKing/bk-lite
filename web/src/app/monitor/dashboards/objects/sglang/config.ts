@@ -152,7 +152,6 @@ export const SGLANG_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       ]
     }
   ],
-  statusPanels: [],
   details: [],
   ringPanels: [
     {

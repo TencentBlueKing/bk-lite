@@ -235,7 +235,6 @@ export const RABBITMQ_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       ]
     }
   ],
-  statusPanels: [],
   details: [
     {
       title: '队列与资源详情',

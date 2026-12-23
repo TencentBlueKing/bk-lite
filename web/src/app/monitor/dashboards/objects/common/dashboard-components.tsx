@@ -49,7 +49,6 @@ import {
   PreparedChartPanel,
   PreparedRingPanel,
   PreparedBarPanel,
-  PreparedStatusPanel,
   PreparedDetailPanel,
   DetailRowViz,
   SummaryCardConfig,
@@ -95,34 +94,6 @@ export const DashboardSectionLabel = ({
   return <div className={styles.sectionLabel}>{dt(children)}</div>;
 };
 
-/**
- * Filters prepared panels by an ordered list of titles, preserving order.
- * Panels not found in the list are omitted; extra entries in the list are
- * silently skipped rather than throwing.
- */
-export function useFilteredPanels<T extends { title: string }>(
-  allPanels: Array<{ title: T } | { card: T } | { chart: T } | { panel: T }>,
-  titles: string[]
-): typeof allPanels {
-  return useMemo(
-    () =>
-      pickDefined(
-        titles.map((title) =>
-          (allPanels as Array<Record<string, unknown>>).find(
-            (item) =>
-              (item.card as T)?.title === title ||
-              (item.chart as T)?.title === title ||
-              (item.panel as T)?.title === title
-          )
-        )
-      ) as typeof allPanels,
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [allPanels, titles.join(',')]
-  );
-}
-
-// Typed convenience overloads ---
-
 export function useFilteredSummaryCards(
   all: PreparedSummaryCard[],
   titles: string[]
@@ -160,17 +131,6 @@ export function useFilteredBarPanels(
   all: PreparedBarPanel[],
   titles: string[]
 ): PreparedBarPanel[] {
-  return useMemo(
-    () => pickDefined(titles.map((t) => all.find((p) => p.panel.title === t))),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [all, titles.join(',')]
-  );
-}
-
-export function useFilteredStatusPanels(
-  all: PreparedStatusPanel[],
-  titles: string[]
-): PreparedStatusPanel[] {
   return useMemo(
     () => pickDefined(titles.map((t) => all.find((p) => p.panel.title === t))),
     // eslint-disable-next-line react-hooks/exhaustive-deps

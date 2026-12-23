@@ -156,6 +156,5 @@ export const SWITCH_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     })
   ],
   ringPanels: [],
-  statusPanels: [],
   details: []
 };

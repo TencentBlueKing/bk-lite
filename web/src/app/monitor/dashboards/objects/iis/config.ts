@@ -208,6 +208,5 @@ export const IIS_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     },
   ],
   barPanels: [],
-  statusPanels: [],
   details: [],
 };

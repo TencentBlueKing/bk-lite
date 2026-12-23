@@ -91,7 +91,7 @@ export function buildDeviceTraffic(
 
 export function buildTrafficPanels(descriptions: TrafficDescriptions = {}): Pick<
   SimpleDashboardConfig,
-  'metaItems' | 'metrics' | 'summaryCards' | 'charts' | 'ringPanels' | 'statusPanels' | 'details'
+  'metaItems' | 'metrics' | 'summaryCards' | 'charts' | 'ringPanels' | 'details'
 > {
   const traffic = buildDeviceTraffic({
     uptime: descriptions.uptime,
@@ -104,7 +104,6 @@ export function buildTrafficPanels(descriptions: TrafficDescriptions = {}): Pick
     summaryCards: [traffic.uptimeCard, traffic.incomingCard, traffic.outgoingCard],
     charts: [traffic.chart],
     ringPanels: [],
-    statusPanels: [],
     details: []
   };
 }

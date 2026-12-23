@@ -242,7 +242,6 @@ export const VLLM_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       ]
     }
   ],
-  statusPanels: [],
   details: [],
   ringPanels: [
     {

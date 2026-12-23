@@ -61,6 +61,5 @@ export const WANOPT_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     temperature.chart
   ],
   ringPanels: [],
-  statusPanels: [],
   details: []
 };
