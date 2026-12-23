@@ -48,7 +48,8 @@ def _publish_on_current_channel(
         if getattr(channel, "connection", None) is None:
             connection = self.connection
             if connection is None:
-                connection = getattr(getattr(declare[0], "channel", None), "connection", None)
+                transport = getattr(getattr(declare[0], "channel", None), "connection", None)
+                connection = getattr(transport, "client", None)
             if connection is not None:
                 self.revive(connection)
                 channel = self.channel
