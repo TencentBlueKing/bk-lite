@@ -2898,7 +2898,7 @@ class CmdbPermissionScopeRegressionTests(SimpleTestCase):
 
         self.assertIn("n.organization", permission_params)
         self.assertIn(" AND ", permission_params)
-        self.assertIn("n.inst_name", permission_params)
+        self.assertIn("n.inst_uuid", permission_params)
         self.assertIn("n._creator", permission_params)
         self.assertGreaterEqual(len(permission_params_dict), 3)
 
@@ -2958,10 +2958,12 @@ class CmdbPermissionScopeRegressionTests(SimpleTestCase):
             InstanceManage.fulltext_search_stats(search="host-a", permission_map=permission_map, creator="alice")
 
         kwargs = full_text_stats_mock.call_args.kwargs
-        self.assertIn("placeholder", kwargs["permission_params"])
+        self.assertIn("n.organization", kwargs["permission_params"])
+        self.assertIn("n.inst_uuid", kwargs["permission_params"])
         self.assertIn(" AND ", kwargs["permission_params"])
         self.assertIn(" OR ", kwargs["permission_params"])
         self.assertIsInstance(kwargs["permission_params_dict"], dict)
+        self.assertTrue(any(deny_inst_name in (value if isinstance(value, list) else [value]) for value in kwargs["permission_params_dict"].values()))
 
     def test_fulltext_search_by_model_uses_same_branch_scoped_permission_params(self):
         permission_map = {2: {"permission_instances_map": {"host-a": [VIEW]}, "inst_names": ["host-a"]}}
@@ -2986,6 +2988,21 @@ class CmdbPermissionScopeRegressionTests(SimpleTestCase):
         self.assertIn("n.organization", kwargs["permission_params"])
         self.assertIn(" AND ", kwargs["permission_params"])
         self.assertEqual(kwargs["created"], "")
+
+    def test_build_permission_map_reuses_safe_permission_rule_builder(self):
+        from apps.cmdb.utils.permission_util import CmdbRulesFormatUtil
+
+        permission_rules = {"team": [1], "instance": []}
+        result = CmdbRulesFormatUtil.build_permission_rule_map(
+            user_teams=[1, 2],
+            permission_rules=permission_rules,
+            fallback_team_id=1,
+        )
+
+        self.assertEqual(result[1]["inst_names"], [])
+        self.assertEqual(len(result[2]["inst_names"]), 1)
+        self.assertTrue(str(result[2]["inst_names"][0]).startswith(f"{DENY_PERMISSION_PLACEHOLDER}:"))
+        self.assertEqual(result[2]["permission_instances_map"][result[2]["inst_names"][0]], [])
 
     def test_nats_permission_map_uses_safe_permission_rule_builder(self):
         from apps.cmdb.nats.nats import _build_nats_permission_map

@@ -1,4 +1,4 @@
-"""工具与技能脚本失败分型。无 langchain 依赖，技能执行器与规划器共用。"""
+"""工具与技能脚本失败分型。无 langchain 依赖，供宿主判断是否需要停止调用。"""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ _SKILL_CONTROL_RESULT_HINTS = (
 
 
 def is_policy_guidance(content: Any) -> bool:
-    """可见性拦截 / 停手提示：不是工具硬失败，不应触发外层重规划。"""
+    """可见性拦截 / 停手提示：不是工具硬失败，不应触发错误处理。"""
     text = str(content or "")
     if not text:
         return False
@@ -181,11 +181,11 @@ def _tool_failure_text(content: Any) -> str:
     return str(content)
 
 
-def classify_tool_failure_kind(content: Any, status: str = "") -> str:
-    """把工具/技能脚本失败分成凭据/权限/配置/其它，供外层决定是否重规划。"""
-    if is_control_guidance(content):
+def classify_tool_failure_kind(content: Any, status: str = "", *, child_process: bool = False) -> str:
+    """把工具/技能脚本失败分成凭据/权限/配置/其它，供外层决定是否停止调用。"""
+    if not child_process and is_control_guidance(content):
         return TOOL_FAILURE_OTHER
-    # 这句现有中止文案不匹配配置正则。先认它，避免落成其它类型后继续重规划。
+    # 这句现有中止文案不匹配配置正则。先认它，避免落成其它类型后继续执行。
     if chat_vault_stop_in(_tool_failure_text(content)):
         return TOOL_FAILURE_CONFIG
     payload = content
@@ -215,37 +215,21 @@ def classify_tool_failure_kind(content: Any, status: str = "") -> str:
     if _AUTHZ_FAILURE_RE.search(text):
         return TOOL_FAILURE_AUTHZ
     # 应用 previous 日志常带 Traceback；只有工具硬失败才算实现异常。
-    if _INTERNAL_FAILURE_RE.search(text) and is_tool_result_failure(content, status):
+    if not child_process and _INTERNAL_FAILURE_RE.search(text) and is_tool_result_failure(content, status):
         return TOOL_FAILURE_INTERNAL
     if _CONFIG_FAILURE_RE.search(text):
         return TOOL_FAILURE_CONFIG
     return TOOL_FAILURE_OTHER
 
 
-def planned_step_abort(failure_text: str) -> tuple[str, str]:
-    """规划步收口时的状态和给用户看的错误。仓库解析失败只留现有那一句。"""
-    kind = classify_tool_failure_kind(failure_text)
-    if kind == TOOL_FAILURE_AUTHZ:
-        status = "failed_permission"
-    elif kind == TOOL_FAILURE_CONFIG:
-        status = "failed_config"
-    elif kind == TOOL_FAILURE_INTERNAL:
-        status = "failed_internal"
-    else:
-        status = "failed_auth"
-    sentence = chat_vault_stop_in(failure_text)
-    error = sentence if sentence else str(failure_text or "")[:800]
-    return status, error
-
-
-def is_non_replanable_tool_failure(content: Any, status: str = "") -> bool:
-    """凭据、权限、连接配置或实现异常再规划也不会变，应直接收口告诉用户。
+def is_terminal_tool_failure(content: Any, status: str = "", *, child_process: bool = False) -> bool:
+    """凭据、权限、连接配置或实现异常无法通过重复调用修正，应直接收口告诉用户。
 
     技能脚本失败常带 [OPSPILOT_SKILL_RESULT]，仍按同一套分型；扫包/成功/改命令提示除外。
     """
-    if is_control_guidance(content):
+    if not child_process and is_control_guidance(content):
         return False
-    return classify_tool_failure_kind(content, status) in {
+    return classify_tool_failure_kind(content, status, child_process=child_process) in {
         TOOL_FAILURE_AUTHN,
         TOOL_FAILURE_AUTHZ,
         TOOL_FAILURE_CONFIG,
@@ -259,7 +243,7 @@ MISSING_PARAMS_CHOICE_HINT = (
     "工具因缺少必要参数失败，这不是系统故障。" "必须立即调用 request_user_choice，用选项让用户补全缺失信息" "（查询对象、时间范围、看 CPU/内存/磁盘还是告警等）。" "禁止编造 uvx、python -m、白名单命令或其他替代排查方案，禁止换其他工具盲猜。"
 )
 
-# 查询缺参：走选择器。namespace 仍留给 K8s 反查重规划；host/url 走配置失败。
+# 查询缺参：走选择器。namespace 仍留给 K8s 反查；host/url 走配置失败。
 # 覆盖服务端中文缺参文案（如 monitor 的「instance_ids 不能为空」「必须是列表」），
 # 否则这类错误落进「失败但不缺参」灰区，既不追问也不换参，只会反复空参重试。
 _MISSING_PARAMS_RE = re.compile(
@@ -276,12 +260,10 @@ _MISSING_PARAMS_RE = re.compile(
     re.I,
 )
 
-_SUBSTITUTE_PLAN_MARKERS = ("uvx", "白名单内的命令", "替代执行方案", "python -m")
-
 
 def is_missing_tool_params_failure(content: Any, status: str = "") -> bool:
     """工具/校验因查询必填参数缺失失败，应问用户而不是换工具或编 CLI。"""
-    if is_non_replanable_tool_failure(content, status):
+    if is_terminal_tool_failure(content, status):
         return False
     text = _tool_failure_text(content)
     if not text:
@@ -499,7 +481,7 @@ def attach_coverage(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def is_undelivered_slice(content: Any) -> bool:
-    """这一片没有送达。模型可以缩小后再调同一个工具，外层不把它当成要重规划的失败。"""
+    """这一片没有送达。模型可以缩小后再调同一个工具，允许继续执行。"""
     payload = content if isinstance(content, dict) else None
     if payload is None and isinstance(content, str):
         text = content.strip()
@@ -643,34 +625,8 @@ def step_has_unasked_missing_params(messages: list[Any] | tuple[Any, ...] | None
     return False
 
 
-def is_substitute_plan_message(message: Any) -> bool:
-    """模型在缺参后编造的 uvx/白名单替代方案，不应展示给用户。"""
-    msg_type = str(getattr(message, "type", "") or "")
-    cls_name = type(message).__name__
-    if msg_type not in {"ai", "AIMessage"} and cls_name not in {"AIMessage", "AIMessageChunk"}:
-        return False
-    text = str(getattr(message, "content", "") or "").casefold()
-    if not text:
-        return False
-    return any(marker.casefold() in text for marker in _SUBSTITUTE_PLAN_MARKERS)
-
-
-def tool_graph_failure_user_prompt(exc: BaseException) -> str:
-    detail = f"{type(exc).__name__}: {str(exc)[:800]}"
-    if is_missing_tool_params_failure(str(exc)):
-        return f"上一轮工具调用因缺少必要参数失败({detail})。{MISSING_PARAMS_CHOICE_HINT}"
-    return f"上一轮工具执行失败(异常 {detail}),请用中文告诉用户失败原因," "并给出可执行的替代方案(例如改用白名单内的命令 uvx / python -m," "或换其他可用工具)。不要再尝试调同样的命令。"
-
-
-def tool_graph_failure_plain_text(exc: BaseException) -> str:
-    detail = f"{type(exc).__name__}: {str(exc)[:400]}"
-    if is_missing_tool_params_failure(str(exc)):
-        return "查询缺少必要参数。请补充查询对象、时间范围或要查看的指标后重试。"
-    return f"工具执行失败:{detail}\n请尝试改用白名单内的等效命令(uvx / python -m 等)或换其他工具。"
-
-
 def unrecoverable_skill_result_hint(text: str) -> str | None:
     """技能脚本 stdout 若是凭据/配置/实现异常，返回禁止重试提示。"""
-    if is_non_replanable_tool_failure(text or ""):
+    if is_terminal_tool_failure(text or ""):
         return UNRECOVERABLE_SKILL_RESULT_HINT
     return None

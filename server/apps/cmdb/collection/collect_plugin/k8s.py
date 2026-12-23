@@ -200,7 +200,7 @@ class CollectK8sMetrics:
     def search_replicas(self):
         """查询副本数量"""
         replicas_metrics = []
-        sql = " or ".join('{}{{instance_id="{}"}}'.format(m, self.collector_cluster_id) for m in REPLICAS_METRICS)
+        sql = _k8s_series_selector(REPLICAS_METRICS, json.dumps(self.collector_cluster_id))
         snapshot_rows = getattr(self, "_snapshot_rows", None)
         if snapshot_rows is not None:
             replicas_data = {"result": [row for row in snapshot_rows if row["metric"]["__name__"] in REPLICAS_METRICS]}
@@ -293,8 +293,13 @@ class CollectK8sMetrics:
                 replicaset_metrics.append(index_data)
             elif index_data["index_key"] == K8S_WORKLOAD_REPLICASET_OWNER:
                 # 使用(namespace, replicaset)作为键存储所有者信息
-                key = (index_data["namespace"], index_data["replicaset"])
-                replicaset_owner_dict[key] = {"owner_kind": index_data["owner_kind"].lower(), "owner_name": index_data["owner_name"]}
+                namespace = index_data.get("namespace")
+                replicaset = index_data.get("replicaset")
+                owner_kind = index_data.get("owner_kind")
+                if not namespace or not replicaset or not owner_kind:
+                    continue
+                key = (namespace, replicaset)
+                replicaset_owner_dict[key] = {"owner_kind": owner_kind.lower(), "owner_name": index_data.get("owner_name") or ""}
             elif index_data["index_key"] in LABEL_OBJECT_KEY:
                 label_rows.append(index_data)
             elif index_data["index_key"] in ANNOTATIONS_METRICS:
@@ -395,8 +400,8 @@ class CollectK8sMetrics:
             if owner and owner["owner_kind"] in WORKLOAD_TYPE_DICT.values():
                 # 有有效所有者的ReplicaSet
                 inst_name = f"{rs_info[inst_name_key]}({self.cluster_name}/{owner['owner_name']})"
-                workload_type = owner["owner_kind"]
-                name = owner["owner_name"]
+                workload_type = WORKLOAD_TYPE_DICT[rs_info["index_key"]]
+                name = rs_info[inst_name_key]
 
                 result.append(
                     attach_tag(
@@ -492,11 +497,16 @@ class CollectK8sMetrics:
                 if namespace:
                     resource_requests[(namespace, index_data["pod"], index_data["resource"])] = index_data["index_value"]
 
-        # 2. 构建workload查找索引（通过workload结果中的replicaset_name）
+        # 2. 只用 ReplicaSet owner 指标建索引，按命名空间区分同名 ReplicaSet
         workload_index = {}
         for workload in self.collection_metrics_dict["workload"]:
-            if "replicaset" in workload:
-                workload_index[workload["replicaset"]] = workload
+            if workload.get("index_key") != K8S_WORKLOAD_REPLICASET_OWNER:
+                continue
+            namespace = workload.get("namespace")
+            replicaset = workload.get("replicaset")
+            owner_name = workload.get("owner_name")
+            if namespace and replicaset and owner_name:
+                workload_index[(namespace, replicaset)] = owner_name
 
         result = []
         for pod in pod_info:
@@ -555,14 +565,14 @@ class CollectK8sMetrics:
 
             # 处理工作负载关联
             if pod_data["created_by_kind"] == "replicaset":
-                # 通过ReplicaSet找到对应的Deployment
-                workload = workload_index.get(pod_data["created_by_name"])
-                if workload:
-                    pod_data["k8s_workload"] = workload["owner_name"]
+                # 通过本命名空间的 ReplicaSet owner 找到对应的 Deployment
+                owner_name = workload_index.get((pod["namespace"], pod_data["created_by_name"]))
+                if owner_name:
+                    pod_data["k8s_workload"] = owner_name
                     associations.append(
                         {
                             "model_id": "k8s_workload",
-                            "inst_name": f"{workload['owner_name']}({self.cluster_name}/{pod_data['namespace']})",
+                            "inst_name": f"{owner_name}({self.cluster_name}/{pod_data['namespace']})",
                             "asst_id": "group",
                             "model_asst_id": POD_WORKLOAD_RELATION,
                         }

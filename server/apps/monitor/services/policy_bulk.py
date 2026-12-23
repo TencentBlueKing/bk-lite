@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
-from apps.monitor.tasks.utils.policy_methods import LEGACY_ALGORITHM_MAPPING, POLICY_ALGORITHMS
+from apps.monitor.services.policy_methods import LEGACY_ALGORITHM_MAPPING, POLICY_ALGORITHMS
 from apps.monitor.utils.unit_converter import UnitConverter
 
 LEGACY_METRIC_UNIT_MAPPING = {

@@ -7,26 +7,58 @@
       "alert_name": "路由器${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控华为 ATN 汇聚路由器控制平面 CPU 使用率，当持续高于阈值时触发告警，提示可能存在控制平面过载、路由震荡或异常流量，避免管理响应变慢或转发受影响。",
       "metric_name": "device_cpu_usage",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
-        {"level": "critical", "value": 90, "method": ">"},
-        {"level": "error", "value": 80, "method": ">"},
-        {"level": "warning", "value": 70, "method": ">"}
+        {
+          "level": "critical",
+          "value": 90,
+          "method": ">"
+        },
+        {
+          "level": "error",
+          "value": 80,
+          "method": ">"
+        },
+        {
+          "level": "warning",
+          "value": 70,
+          "method": ">"
+        }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "Huawei ATN路由器内存使用率过高",
       "alert_name": "路由器${resource_name} 内存使用率过高，当前 ${value}",
       "description": "监控华为 ATN 汇聚路由器内存使用率，当超过阈值时触发告警，便于及时发现内存泄漏、路由表过大或容量不足等问题，防止设备不稳定或分配失败。",
       "metric_name": "device_memory_usage",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
-        {"level": "critical", "value": 90, "method": ">"},
-        {"level": "error", "value": 80, "method": ">"},
-        {"level": "warning", "value": 70, "method": ">"}
+        {
+          "level": "critical",
+          "value": 90,
+          "method": ">"
+        },
+        {
+          "level": "error",
+          "value": 80,
+          "method": ">"
+        },
+        {
+          "level": "warning",
+          "value": 70,
+          "method": ">"
+        }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "Huawei ATN路由器温度过高",
@@ -35,9 +67,21 @@
       "metric_name": "device_temperature_celsius",
       "algorithm": "last_over_time",
       "threshold": [
-        {"level": "critical", "value": 70, "method": ">"},
-        {"level": "error", "value": 60, "method": ">"},
-        {"level": "warning", "value": 50, "method": ">"}
+        {
+          "level": "critical",
+          "value": 70,
+          "method": ">"
+        },
+        {
+          "level": "error",
+          "value": 60,
+          "method": ">"
+        },
+        {
+          "level": "warning",
+          "value": 50,
+          "method": ">"
+        }
       ],
       "group_algorithm": "avg"
     },
@@ -48,7 +92,11 @@
       "metric_name": "device_fan_state",
       "algorithm": "last_over_time",
       "threshold": [
-        {"level": "critical", "value": 1, "method": ">"}
+        {
+          "level": "critical",
+          "value": 1,
+          "method": ">"
+        }
       ],
       "group_algorithm": "avg"
     },
@@ -59,7 +107,11 @@
       "metric_name": "device_psu_state",
       "algorithm": "last_over_time",
       "threshold": [
-        {"level": "critical", "value": 2, "method": "=="}
+        {
+          "level": "critical",
+          "value": 2,
+          "method": "="
+        }
       ],
       "group_algorithm": "avg"
     }

@@ -1,3 +1,4 @@
+from django.core.exceptions import PermissionDenied
 from django.http import JsonResponse
 
 from apps.core.logger import opspilot_logger as logger
@@ -44,6 +45,14 @@ def submit_approval(request):  # pragma: no cover
     node_id = validated["node_id"]
     tool_call_id = validated["tool_call_id"]
     decision = validated["decision"]
+
+    from apps.opspilot.services.conversation_execution import submit_run_approval
+
+    try:
+        if submit_run_approval(user, validated):
+            return JsonResponse({"result": True, "data": {"execution_id": execution_id, "node_id": node_id, "decision": decision}})
+    except PermissionDenied:
+        return JsonResponse({"result": False, "message": loader.get("error.execution_not_found", "Execution not found")}, status=404)
 
     # 归属校验：execution_id 必须属于调用者所在团队的 Bot
     task_result = (

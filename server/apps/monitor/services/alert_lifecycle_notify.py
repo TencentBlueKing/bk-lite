@@ -967,12 +967,12 @@ class AlertLifecycleNotifier:
         return mapping
 
     def _notice_value_units(self, policy, primary):
-        from apps.monitor.tasks.utils.policy_methods import resolve_result_unit
+        from apps.monitor.services.policy_methods import resolve_result_unit
         from apps.monitor.utils.unit_converter import UnitConverter
 
         subject = policy
         if primary is not None:
-            from apps.monitor.tasks.utils.policy_multi import condition_policy_like
+            from apps.monitor.services.policy_multi import condition_policy_like
 
             subject = condition_policy_like(policy, primary)
         result = resolve_result_unit(subject)
@@ -989,7 +989,7 @@ class AlertLifecycleNotifier:
     @staticmethod
     def _notice_level_threshold(policy, level, source_unit):
         """单指标告警名称里 ${value} 和该级别阈值一起选单位档，通知也带上同一个阈值。"""
-        from apps.monitor.tasks.utils.policy_methods import resolve_result_unit
+        from apps.monitor.services.policy_methods import resolve_result_unit
         from apps.monitor.utils.unit_converter import UnitConverter
 
         item = next(

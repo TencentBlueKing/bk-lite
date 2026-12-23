@@ -19,6 +19,7 @@ export interface PlatformApplication {
   skillId?: string;
   /** 所属智能体名称，用于跨智能体同名渠道消歧 */
   skillName?: string;
+  guide?: string;
   enableConversationHistory?: boolean;
   /** 当前智能体启用了作业管理，对话里才出现分发文件入口。 */
   jobMgmtEnabled?: boolean;
@@ -118,6 +119,7 @@ export function mapPlatformApplications(
         channelId,
         skillId,
         skillName,
+        guide: typeof item.guide === 'string' ? item.guide.trim() : '',
         enableConversationHistory: item.enable_conversation_history !== false,
         ...(jobMgmtEnabled ? { jobMgmtEnabled: true } : {}),
       };
@@ -142,6 +144,7 @@ export function mapPlatformApplications(
       channelId: item.channelId,
       skillId: item.skillId,
       skillName: item.skillName,
+      ...(item.guide ? { guide: item.guide } : {}),
       enableConversationHistory: item.enableConversationHistory,
       ...(item.jobMgmtEnabled ? { jobMgmtEnabled: true } : {}),
     };
@@ -266,12 +269,13 @@ export function mapPlatformMessages(rows: Record<string, unknown>[]): Message[] 
       const parts = assembleAguiHistoryParts(rawContent);
       const text = parts ? parts.text : extractMessageText(rawContent);
       const thinking = parts?.thinking?.trim() || '';
-      const contentChunks = hasToolCallChunks(parts?.contentChunks)
+      const contentChunks = parts?.contentChunks.some(chunk => chunk.type !== 'text' || chunk.activity)
         ? parts?.contentChunks
         : undefined;
       const attachments = historyAttachments(item.attachments);
       const metadata = {
         ...(parts?.structured || {}),
+        ...(role === 'user' && item.can_replay === false ? { canReplay: false } : {}),
         ...(parts?.plannedSteps.length ? { plannedSteps: parts.plannedSteps } : {}),
         ...(thinking ? { thinking, isThinking: false } : {}),
         ...(contentChunks ? { contentChunks } : {}),

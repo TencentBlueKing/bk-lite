@@ -1,7 +1,7 @@
 """SkillPackage → SKILL.md 物化器。
 
-将数据库中的 SkillPackage（或等价的 dict）渲染成符合 deepagents Agent Skills
-规范的 SKILL.md 文件，并写入任意 deepagents BackendProtocol 后端，目录布局：
+将数据库中的 SkillPackage（或等价的 dict）渲染成符合 Agent Skills
+规范的 SKILL.md 文件，并写入本轮工作区，目录布局：
 
     /skills/<name>/SKILL.md
     /skills/<name>/scripts/...
@@ -18,9 +18,8 @@ SKILL.md 由 YAML frontmatter（name + description）加 markdown 正文组成�
 不在 snapshot 里复制文件内容，避免 mb 级包占用内存。
 
 设计上保持后端无关：文本走 ``backend.write``，二进制走 ``backend.upload_files``。
-backend 是 deepagents BackendProtocol 抽象（Phase 1 将 LocalShellBackend
-替换为 NATS worker / 容器沙箱），调用方不变。
 """
+
 from __future__ import annotations
 
 import re
@@ -31,7 +30,6 @@ from typing import Any
 
 import yaml
 
-from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.services.ppt_master_runtime import is_ppt_master_package
 
 # Agent Skills 规范约束
@@ -127,42 +125,17 @@ def _is_executable(path: Path) -> bool:
         return False
 
 
-def _chmod_executable(backend: Any, target: str) -> None:
-    chmod = getattr(backend, "chmod", None)
-    if callable(chmod):
-        try:
-            chmod(target, 0o755)
-            return
-        except Exception as exc:
-            logger.warning("技能资源 chmod 失败(%s): %r", target, exc)
-            return
-    execute = getattr(backend, "execute", None)
-    if callable(execute):
-        try:
-            execute(f"chmod 755 {target}")
-        except Exception as exc:
-            logger.warning("技能资源 chmod 失败(%s): %r", target, exc)
-
-
-def _write_extracted_file(backend: Any, target: str, file: Path, name: str, rel: str) -> bool:
-    """文本走 write，二进制回退 upload_files；源文件带执行位则补 chmod。"""
+def _write_extracted_file(backend: Any, target: str, file: Path) -> None:
+    """文件内容按原始字节传输，写入失败时中止本轮物化。"""
+    raw = file.read_bytes()
     try:
-        try:
-            content = file.read_text(encoding="utf-8")
-            backend.write(target, content)
-        except Exception:
-            raw = file.read_bytes()
-            upload = getattr(backend, "upload_files", None)
-            if not callable(upload):
-                logger.warning("技能资源跳过二进制(%s/%s): 后端无 upload_files", name, rel)
-                return False
-            upload([(target, raw)])
-        if _is_executable(file):
-            _chmod_executable(backend, target)
-        return True
-    except Exception as exc:
-        logger.warning("技能资源写入失败(%s/%s): %r", name, rel, exc)
-        return False
+        content = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        backend.upload_files([(target, raw)])
+    else:
+        backend.write(target, content)
+    if _is_executable(file):
+        backend.chmod(target, 0o755)
 
 
 def _skill_markdown_text(package: Any) -> str:
@@ -171,7 +144,7 @@ def _skill_markdown_text(package: Any) -> str:
         extracted_root = _get(package, "extracted_root", None)
         if isinstance(extracted_root, Path):
             skill_md = extracted_root / "SKILL.md"
-            if skill_md.is_file():
+            if skill_md.is_file() and not skill_md.is_symlink():
                 return skill_md.read_text(encoding="utf-8")
     return render_skill_md(package)
 
@@ -181,10 +154,8 @@ def materialize_skill_package(package: Any, backend: Any, skills_root: str = SKI
 
     Args:
         package: SkillPackage（或等价 dict）。
-        backend: 任意 deepagents BackendProtocol 后端（``write`` / ``upload_files``）。
-        skills_root: 技能目录父路径。默认 ``/skills``；当后端使用真实主机路径
-            （如 ``LocalShellBackend(virtual_mode=False)``）时，传入工作目录下的
-            绝对路径（如 ``{root_dir}/skills``）以避免写到主机根目录。
+        backend: 本轮工作区（``write`` / ``upload_files``）。
+        skills_root: 技能目录父路径。默认 ``/skills``。本地写入时传入工作目录下的绝对路径。
 
     资源路径分支：
         - **流式路径（新）**：package 含 ``extracted_root: Path``，扫描整个
@@ -206,7 +177,7 @@ def materialize_skill_package(package: Any, backend: Any, skills_root: str = SKI
     extracted_root = _get(package, "extracted_root", None)
     if isinstance(extracted_root, Path) and extracted_root.is_dir():
         for file in sorted(extracted_root.rglob("*")):
-            if not file.is_file():
+            if file.is_symlink() or not file.is_file():
                 continue
             try:
                 rel = file.relative_to(extracted_root).as_posix()
@@ -217,8 +188,8 @@ def materialize_skill_package(package: Any, backend: Any, skills_root: str = SKI
             target = _safe_join(skill_dir, rel)
             if target is None:
                 continue
-            if _write_extracted_file(backend, target, file, name, rel):
-                written.append(target)
+            _write_extracted_file(backend, target, file)
+            written.append(target)
         return written
 
     # 分支 2：dict 路径（后向兼容）

@@ -9,6 +9,7 @@ import { CustomChatMessage } from '@/app/opspilot/types/global';
 
 interface UseSendMessageProps {
   loading: boolean;
+  submitRun?: (payload: Record<string, unknown>, instructionId?: string) => Promise<boolean>;
   token: string | null;
   messages: CustomChatMessage[];
   updateMessages: (updater: CustomChatMessage[] | ((prev: CustomChatMessage[]) => CustomChatMessage[])) => void;
@@ -33,6 +34,7 @@ interface UseSendMessageProps {
 
 export const useSendMessage = ({
   loading,
+  submitRun,
   token,
   messages,
   updateMessages,
@@ -49,12 +51,13 @@ export const useSendMessage = ({
       currentMessages?: CustomChatMessage[],
       attachments?: any[],
       choice?: { choiceId?: string; optionKey?: string; selectedKeys?: string[]; replyToChoiceId?: string },
+      instructionId?: string,
     ) => {
-      if ((!content && !attachments?.length) || loading || !token) {
+      if ((!content && !attachments?.length) || (loading && !submitRun) || !token) {
         return false;
       }
 
-      setLoading(true);
+      if (!submitRun) setLoading(true);
 
       const newUserMessage: CustomChatMessage = {
         id: uuidv4(),
@@ -71,6 +74,12 @@ export const useSendMessage = ({
         ...(choice?.replyToChoiceId ? { replyToChoiceId: choice.replyToChoiceId } : {}),
       };
 
+      const messagesToUse = currentMessages || messages;
+      if (submitRun) {
+        const result = await handleSendMessage?.(content, messagesToUse, newUserMessage);
+        return result ? submitRun(result.payload, instructionId) : false;
+      }
+
       const botLoadingMessage: CustomChatMessage = {
         id: uuidv4(),
         content: '',
@@ -82,7 +91,6 @@ export const useSendMessage = ({
       // 设置当前 bot 消息引用，用于显示 loading 动画
       currentBotMessageRef.current = botLoadingMessage;
 
-      const messagesToUse = currentMessages || messages;
       // 用函数式更新追加，避免绝对数组覆盖正在流式写入的正文
       const appendTurn = () => updateMessages(prev => {
         const last = prev[prev.length - 1];
@@ -137,7 +145,7 @@ export const useSendMessage = ({
       }
       return false;
     },
-    [loading, token, messages, handleSendMessage, handleSSEStream, updateMessages, setLoading, currentBotMessageRef, t]
+    [loading, submitRun, token, messages, handleSendMessage, handleSSEStream, updateMessages, setLoading, currentBotMessageRef, t]
   );
 
   return { sendMessage };

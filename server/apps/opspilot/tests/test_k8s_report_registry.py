@@ -8,18 +8,13 @@
 """
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any
 from unittest.mock import patch
 
 import pytest
 
-from apps.opspilot.metis.llm.chain.k8s_report_tools import (
-    RENDERER_REGISTRY,
-    render_config_analysis_report,
-    render_repair_diff_report,
-)
+from apps.opspilot.metis.llm.chain.k8s_report_tools import RENDERER_REGISTRY, render_config_analysis_report, render_repair_diff_report
 from apps.opspilot.metis.llm.chain.report_renderers import dispatch_tool_result_report
-
 
 pytestmark = pytest.mark.unit
 
@@ -41,9 +36,7 @@ def test_dispatch_tool_result_report_emits_immediately_for_enabled_capability():
         "cluster_name": "Kubernetes - 1",
         "total": 60,
         "problematic": 60,
-        "issues_detail": [
-            {"severity": "high", "issue": "未配置存活探针", "count": 59, "workloads": ["api (prod)"]}
-        ],
+        "issues_detail": [{"severity": "high", "issue": "未配置存活探针", "count": 59, "workloads": ["api (prod)"]}],
     }
     config = {
         "configurable": {
@@ -53,7 +46,7 @@ def test_dispatch_tool_result_report_emits_immediately_for_enabled_capability():
         }
     }
 
-    with patch("langchain_core.callbacks.dispatch_custom_event") as dispatch:
+    with patch("apps.opspilot.services.tool_events.emit_from_tool") as dispatch:
         capability = dispatch_tool_result_report(
             "analyze_deployment_configurations",
             parsed,
@@ -73,9 +66,7 @@ def test_dispatch_tool_result_report_skips_identical_resume_event():
         "cluster_name": "Kubernetes - 2",
         "total": 60,
         "problematic": 60,
-        "issues_detail": [
-            {"severity": "high", "issue": "未配置存活探针", "count": 59, "workloads": ["api (prod)"]}
-        ],
+        "issues_detail": [{"severity": "high", "issue": "未配置存活探针", "count": 59, "workloads": ["api (prod)"]}],
     }
     config = {
         "configurable": {
@@ -85,7 +76,7 @@ def test_dispatch_tool_result_report_skips_identical_resume_event():
         }
     }
 
-    with patch("langchain_core.callbacks.dispatch_custom_event") as dispatch:
+    with patch("apps.opspilot.services.tool_events.emit_from_tool") as dispatch:
         first = dispatch_tool_result_report("analyze_deployment_configurations", parsed, config)
         duplicate = dispatch_tool_result_report("analyze_deployment_configurations", parsed, config)
 
@@ -109,7 +100,7 @@ def test_dispatch_tool_result_report_allows_changed_payload_in_same_execution():
     }
     updated = {**first, "total": 3, "problematic": 2}
 
-    with patch("langchain_core.callbacks.dispatch_custom_event") as dispatch:
+    with patch("apps.opspilot.services.tool_events.emit_from_tool") as dispatch:
         dispatch_tool_result_report("analyze_deployment_configurations", first, config)
         dispatch_tool_result_report("analyze_deployment_configurations", updated, config)
 
@@ -118,7 +109,7 @@ def test_dispatch_tool_result_report_allows_changed_payload_in_same_execution():
 
 def test_render_config_analysis_report_returns_payload_for_valid_parsed():
     """analyze_deployment_configurations 返回的典型 issues_detail JSON 应产出非空 payload。"""
-    parsed: Dict[str, Any] = {
+    parsed: dict[str, Any] = {
         "cluster_name": "Kubernetes - 1",
         "total": 9,
         "problematic": 9,
@@ -250,22 +241,24 @@ def test_merge_analysis_results_dedup_same_issue_across_calls():
     r1 = {
         "cluster_name": "Kubernetes - 1",
         "issues_detail": [
-            {"severity": "high", "issue": "未配置存活探针", "count": 7,
-             "workloads": ["admin-panel (production)", "api-gateway (production)", "frontend (production)"]},
+            {
+                "severity": "high",
+                "issue": "未配置存活探针",
+                "count": 7,
+                "workloads": ["admin-panel (production)", "api-gateway (production)", "frontend (production)"],
+            },
         ],
     }
     r2 = {
         "cluster_name": "Kubernetes - 1",
         "issues_detail": [
-            {"severity": "high", "issue": "未配置存活探针", "count": 9,
-             "workloads": ["cronjob-worker (staging)", "debug-tool (staging)"]},
+            {"severity": "high", "issue": "未配置存活探针", "count": 9, "workloads": ["cronjob-worker (staging)", "debug-tool (staging)"]},
         ],
     }
     r3 = {
         "cluster_name": "Kubernetes - 1",
         "issues_detail": [
-            {"severity": "high", "issue": "未配置存活探针", "count": 1,
-             "workloads": ["frontend (production)"]},  # 重复,应去重
+            {"severity": "high", "issue": "未配置存活探针", "count": 1, "workloads": ["frontend (production)"]},  # 重复,应去重
             {"severity": "medium", "issue": "latest 标签", "count": 4, "workloads": ["a"]},
         ],
     }
@@ -277,8 +270,11 @@ def test_merge_analysis_results_dedup_same_issue_across_calls():
     # workloads 去重(frontend 出现 2 次,只留 1 个)
     assert probe["workloads"].count("frontend (production)") == 1
     assert set(probe["workloads"]) == {
-        "admin-panel (production)", "api-gateway (production)", "frontend (production)",
-        "cronjob-worker (staging)", "debug-tool (staging)",
+        "admin-panel (production)",
+        "api-gateway (production)",
+        "frontend (production)",
+        "cronjob-worker (staging)",
+        "debug-tool (staging)",
     }
     # 不同 issue 仍然独立列出
     assert sum(1 for i in merged["issues_detail"] if i["issue"] == "未配置存活探针") == 1
@@ -315,10 +311,7 @@ def test_merge_analysis_results_handles_different_clusters():
 
 def test_merge_analysis_results_does_not_claim_last_namespace_for_multi_namespace_scan():
     """分 namespace 聚合后不能把整份报告错误标成最后一个 namespace。"""
-    from apps.opspilot.metis.llm.chain.k8s_report_tools import (
-        build_config_analysis_report_payload,
-        merge_analysis_results,
-    )
+    from apps.opspilot.metis.llm.chain.k8s_report_tools import build_config_analysis_report_payload, merge_analysis_results
 
     production = {
         "cluster_name": "Kubernetes - 2",

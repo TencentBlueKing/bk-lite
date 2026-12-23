@@ -333,6 +333,7 @@ def cleanup_chat_attachments(*, now=None) -> dict[str, int]:
     orphans = ChatAttachment.objects.filter(message__isnull=True, created_at__lt=current - ORPHAN_AGE).exclude(
         failure_reason__startswith=DISTRIBUTE_STAGE_REASON_PREFIX
     )
+    orphans = orphans.exclude(conversation_runs__status__in=("queued", "running", "stopping", "waiting"))
     for attachment in orphans.iterator():
         attachment.delete()
         deleted_count += 1

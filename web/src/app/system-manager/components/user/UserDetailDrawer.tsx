@@ -18,7 +18,12 @@ import { useClientData } from '@/context/client';
 import { moduleRoleLabel } from '@/app/system-manager/utils/moduleRoles';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import { useUserApi } from '@/app/system-manager/api/user';
+import { useRoleApi } from '@/app/system-manager/api/application';
 import type { UserStatus } from '@/app/system-manager/types/user';
+import type { GroupDataRuleOption } from '@/app/system-manager/types/permission';
+import type { ModuleItem } from '@/app/system-manager/constants/application';
+import { describeRuleRangeEntries, moduleDisplayParts, type CatalogNameParts, type RuleRangeEntry } from '@/app/system-manager/utils/ruleRange';
+import RuleRangeSummary from '@/app/system-manager/components/application/ruleRangeSummary';
 import { USER_INHERIT_CHIP, USER_NEUTRAL_CHIP, USER_PRIMARY_CHIP, orgKindChipClass, orgKindOf } from '@/app/system-manager/components/user/userDrawerVisual';
 
 interface DetailCustomField {
@@ -198,7 +203,7 @@ const CardSection: React.FC<{
 );
 
 const UserDetailDrawer: React.FC<UserDetailDrawerProps> = ({ open, userId, onClose }) => {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const tRef = useRef(t);
   tRef.current = t;
   const { clientData } = useClientData();
@@ -206,6 +211,11 @@ const UserDetailDrawer: React.FC<UserDetailDrawerProps> = ({ open, userId, onClo
   const { getUserDetail } = useUserApi();
   const getUserDetailRef = useRef(getUserDetail);
   getUserDetailRef.current = getUserDetail;
+  const { getGroupDataRule, getAppModules } = useRoleApi();
+  const getGroupDataRuleRef = useRef(getGroupDataRule);
+  getGroupDataRuleRef.current = getGroupDataRule;
+  const getAppModulesRef = useRef(getAppModules);
+  getAppModulesRef.current = getAppModules;
 
   const [currentUserId, setCurrentUserId] = useState<string | undefined>(userId);
   const [userHistory, setUserHistory] = useState<string[]>([]);
@@ -215,6 +225,9 @@ const UserDetailDrawer: React.FC<UserDetailDrawerProps> = ({ open, userId, onClo
   const [showEmail, setShowEmail] = useState(false);
   const [showPhone, setShowPhone] = useState(false);
   const [expandedGroupIds, setExpandedGroupIds] = useState<number[]>([]);
+  const [ruleRangeParts, setRuleRangeParts] = useState<Record<number, RuleRangeEntry[]>>({});
+  const [ruleRangeRules, setRuleRangeRules] = useState<Record<number, GroupDataRuleOption['rules']>>({});
+  const [ruleRangeFailedIds, setRuleRangeFailedIds] = useState<number[]>([]);
 
   useEffect(() => {
     if (open) {
@@ -230,16 +243,102 @@ const UserDetailDrawer: React.FC<UserDetailDrawerProps> = ({ open, userId, onClo
     setDetail(null);
     setShowEmail(false);
     setShowPhone(false);
+    setRuleRangeParts({});
+    setRuleRangeRules({});
+    setRuleRangeFailedIds([]);
 
     getUserDetailRef.current({ user_id: currentUserId })
-      .then((data: UserDetailPayload) => {
-        if (!cancelled) {
-          setDetail(data || null);
-          // 默认只展开第一个配置了数据权限规则的组织；无规则（默认全权限）的组织保持收起
-          const firstGroupWithRules = (data?.groups || []).find(
-            (group) => (group.data_rules || []).length > 0
-          );
-          setExpandedGroupIds(firstGroupWithRules ? [firstGroupWithRules.id] : []);
+      .then(async (data: UserDetailPayload) => {
+        if (cancelled) {
+          return;
+        }
+        setDetail(data || null);
+        // 默认只展开第一个配置了数据权限规则的组织；无规则（默认全权限）的组织保持收起
+        const groups = data?.groups || [];
+        const firstGroupWithRules = groups.find(
+          (group) => (group.data_rules || []).length > 0
+        );
+        setExpandedGroupIds(firstGroupWithRules ? [firstGroupWithRules.id] : []);
+        const groupsWithRules = groups.filter((group) => (group.data_rules || []).length > 0);
+        if (groupsWithRules.length === 0) {
+          return;
+        }
+        try {
+          const apps = [...new Set(groupsWithRules.flatMap((group) => (group.data_rules || []).map((rule) => rule.app).filter(Boolean)))];
+          const runLimited = async <T,>(items: T[], worker: (item: T) => Promise<void>, limit = 3) => {
+            let index = 0;
+            const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+              while (index < items.length) {
+                const current = items[index];
+                index += 1;
+                await worker(current);
+              }
+            });
+            await Promise.all(runners);
+          };
+          const ruleLists: GroupDataRuleOption[] = [];
+          const failedIds: number[] = [];
+          await runLimited(groupsWithRules, async (group) => {
+            const ids = (group.data_rules || []).map((rule) => rule.id).filter(Boolean);
+            if (ids.length === 0) {
+              return;
+            }
+            try {
+              const rows: GroupDataRuleOption[] = [];
+              for (let index = 0; index < ids.length; index += 50) {
+                const batch = ids.slice(index, index + 50);
+                const list = await getGroupDataRuleRef.current({
+                  params: { group_id: String(group.id), ids: batch.join(',') },
+                });
+                rows.push(...(Array.isArray(list)
+                  ? list
+                  : (list && typeof list === 'object' && Array.isArray((list as { items?: unknown }).items)
+                    ? (list as { items: GroupDataRuleOption[] }).items
+                    : [])));
+              }
+              ruleLists.push(...rows);
+              const found = new Set(rows.map((rule) => Number(rule.id)));
+              ids.forEach((id) => {
+                if (!found.has(Number(id))) {
+                  failedIds.push(Number(id));
+                }
+              });
+            } catch {
+              failedIds.push(...ids.map((id) => Number(id)));
+            }
+          });
+          const labelsByApp: Record<string, Record<string, CatalogNameParts>> = {};
+          await runLimited(apps, async (app) => {
+            try {
+              const modules = await getAppModulesRef.current({
+                params: { app },
+                suppressErrorNotification: true,
+              }) as ModuleItem[];
+              labelsByApp[app] = moduleDisplayParts(modules, { app, t: tRef.current });
+            } catch {
+              labelsByApp[app] = {};
+            }
+          });
+          if (cancelled) {
+            return;
+          }
+          const nextParts: Record<number, RuleRangeEntry[]> = {};
+          const nextRules: Record<number, GroupDataRuleOption['rules']> = {};
+          ruleLists.forEach((rule) => {
+            nextParts[Number(rule.id)] = describeRuleRangeEntries(rule.rules, tRef.current, labelsByApp[rule.app]);
+            nextRules[Number(rule.id)] = rule.rules;
+          });
+          setRuleRangeParts(nextParts);
+          setRuleRangeRules(nextRules);
+          setRuleRangeFailedIds(failedIds);
+        } catch {
+          if (!cancelled) {
+            setRuleRangeParts({});
+            setRuleRangeRules({});
+            setRuleRangeFailedIds(
+              groupsWithRules.flatMap((group) => (group.data_rules || []).map((rule) => Number(rule.id))),
+            );
+          }
         }
       })
       .catch(() => {
@@ -254,7 +353,7 @@ const UserDetailDrawer: React.FC<UserDetailDrawerProps> = ({ open, userId, onClo
     return () => {
       cancelled = true;
     };
-  }, [open, currentUserId]);
+  }, [open, currentUserId, locale]);
 
   const appLabel = (app: string) => {
     if (!app) return t('system.user.detail.platform');
@@ -599,7 +698,7 @@ const UserDetailDrawer: React.FC<UserDetailDrawerProps> = ({ open, userId, onClo
                           <div className="border-t border-[var(--color-border-2)] bg-[var(--color-bg)] px-2.5 pb-2.5 pt-2">
                             {rules.length === 0 ? (
                               <div className="px-1 py-0.5 text-[13px] text-[var(--color-text-3)]">
-                                {t('system.user.detail.noDataRules')}
+                                {t('system.user.form.unspecifiedRuleDefaultAll', '未指定规则，默认全部数据')}
                               </div>
                             ) : (
                               <div className="overflow-hidden rounded border border-[var(--color-border-2)]">
@@ -625,11 +724,24 @@ const UserDetailDrawer: React.FC<UserDetailDrawerProps> = ({ open, userId, onClo
                                           return (
                                             <div
                                               key={rule.id}
-                                              className={`flex min-w-0 items-center py-1.5 ${
+                                              className={`flex min-w-0 flex-col justify-center gap-0.5 py-1.5 ${
                                                 isLastRow ? '' : 'border-b border-[var(--color-border-2)]'
                                               }`}
                                             >
                                               <span className="truncate">{rule.name}</span>
+                                              {ruleRangeParts[rule.id] ? (
+                                                <div className="text-xs text-[var(--color-text-3)]">
+                                                  <RuleRangeSummary
+                                                    parts={ruleRangeParts[rule.id]}
+                                                    rules={ruleRangeRules[rule.id]}
+                                                    emptyText={t('system.permission.noGrantScope', '未配置授权范围')}
+                                                  />
+                                                </div>
+                                              ) : ruleRangeFailedIds.includes(Number(rule.id)) ? (
+                                                <div className="text-xs text-[var(--color-danger)]">
+                                                  {t('system.permission.ruleDetailLoadFailed', '规则详情加载失败')}
+                                                </div>
+                                              ) : null}
                                             </div>
                                           );
                                         })}
@@ -689,7 +801,7 @@ const UserDetailDrawer: React.FC<UserDetailDrawerProps> = ({ open, userId, onClo
                               <Fragment key={role.id}>
                                 <div className={`flex min-w-0 items-center border-r border-[var(--color-border-2)] px-2.5 py-1.5 ${isLastRow ? '' : 'border-b'}`}>
                                   <span className={`${USER_PRIMARY_CHIP} inline-block max-w-full truncate`}>
-                                    {moduleRoleLabel(role.name, t)}
+                                    {moduleRoleLabel(role.name, t, appLabel(appGroup.app))}
                                   </span>
                                 </div>
                                 <div className={`flex min-w-0 flex-wrap items-center gap-1 px-2.5 py-1.5 ${isLastRow ? '' : 'border-b border-[var(--color-border-2)]'}`}>

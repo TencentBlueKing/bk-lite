@@ -62,6 +62,40 @@ def test_background_sync_discovers_pending_approval_without_opening_execution_de
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("unattached", [False, True])
+def test_late_sync_response_cannot_overwrite_completed_execution(mocker, unattached):
+    execution = WorkflowExecution.objects.create(
+        workflow=Workflow.objects.create(name="状态对账", team=[7], definition={}),
+        workflow_version=1,
+        conductor_workflow_id="" if unattached else "engine-1",
+        status=WorkflowExecution.Status.UNKNOWN if unattached else WorkflowExecution.Status.RUNNING,
+        team=[7],
+    )
+    conductor = mocker.Mock()
+
+    def complete_before_reply(_):
+        current = WorkflowExecution.objects.get(pk=execution.pk)
+        current.conductor_workflow_id = "engine-1"
+        current.status = WorkflowExecution.Status.SUCCEEDED
+        current.output = {"completed": True}
+        current.save()
+        return ["engine-1"] if unattached else {"status": "RUNNING", "output": {}}
+
+    if unattached:
+        conductor.find_workflow_ids_by_correlation_id.side_effect = complete_before_reply
+        conductor.get_execution.return_value = {"status": "RUNNING", "output": {}}
+    else:
+        conductor.get_execution.side_effect = complete_before_reply
+
+    summary = sync_active_executions(client=conductor)
+
+    execution.refresh_from_db()
+    assert execution.status == WorkflowExecution.Status.SUCCEEDED
+    assert execution.output == {"completed": True}
+    assert summary == {"synchronized": 0, "failed": 0, "reconciled": 0}
+
+
+@pytest.mark.django_db
 def test_completed_with_warnings_is_success_with_warning_metadata():
     workflow = Workflow.objects.create(name="健康巡检", team=[7], definition={})
     execution = WorkflowExecution.objects.create(
@@ -215,6 +249,33 @@ def test_remote_terminal_can_finalize_terminating_execution():
     assert execution.status == WorkflowExecution.Status.TERMINATED
     assert execution.finished_at is not None
     assert execution.output.get("termination_job_cancels") == [{"task_id": 101, "ok": False, "error_type": "JobPlatformError"}]
+
+
+@pytest.mark.django_db
+def test_late_cancel_result_preserves_newer_terminal_output(mocker):
+    execution = WorkflowExecution.objects.create(
+        workflow=Workflow.objects.create(name="取消回写保护", team=[7], definition={}),
+        workflow_version=1,
+        conductor_workflow_id="conductor-late-cancel",
+        status=WorkflowExecution.Status.TERMINATING,
+        team=[7],
+    )
+    conductor = mocker.Mock()
+    conductor.get_execution.return_value = {"status": "RUNNING", "output": {"partial": True}}
+
+    def finish_before_cancel_returns(current):
+        WorkflowExecution.objects.filter(pk=current.pk).update(
+            status=WorkflowExecution.Status.TERMINATED,
+            output={"final": True, "termination_job_cancels": [{"task_id": 101, "ok": True}]},
+            updated_at=timezone.now(),
+        )
+        return [{"task_id": 101, "ok": False}, {"task_id": 102, "ok": True}]
+
+    mocker.patch("apps.workflow.services.execution_job_cancellation.refresh_termination_job_cancels", side_effect=finish_before_cancel_returns)
+    assert sync_active_executions(client=conductor) == {"synchronized": 1, "failed": 0, "reconciled": 0}
+    execution.refresh_from_db()
+    assert execution.status == WorkflowExecution.Status.TERMINATED
+    assert execution.output == {"final": True, "termination_job_cancels": [{"task_id": 101, "ok": True}, {"task_id": 102, "ok": True}]}
 
 
 @pytest.mark.django_db

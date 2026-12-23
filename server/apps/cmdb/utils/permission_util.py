@@ -129,13 +129,15 @@ class CmdbRulesFormatUtil:
             return False
 
         elif obj_type == "instances":
-            inst_name = instance.get("inst_name")
             organizations = instance.get("organization", [])
             for organization in organizations:
                 if organization in organizations_instances_map and operator in organizations_instances_map[organization]["permission"]:
                     return True
 
-            permission_data = organizations_instances_map.get(inst_name)
+            inst_uuid = instance.get("inst_uuid")
+            if inst_uuid in (None, ""):
+                return False
+            permission_data = organizations_instances_map.get(str(inst_uuid))
             if not permission_data:
                 return False
 

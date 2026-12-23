@@ -45,7 +45,7 @@ from apps.monitor.nats.policy_admin import (
 )
 from apps.monitor.serializers.monitor_policy import MonitorPolicySerializer
 from apps.monitor.services.policy_group import PolicyGroupService
-from apps.monitor.tasks.utils.policy_multi import query_metric_items
+from apps.monitor.services.policy_multi import query_metric_items
 from apps.system_mgmt.models import Menu, Role
 from apps.system_mgmt.models import User as SystemUser
 from apps.system_mgmt.services.platform_roles import is_platform_admin, is_platform_auditor

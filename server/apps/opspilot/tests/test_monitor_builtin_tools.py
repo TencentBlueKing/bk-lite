@@ -776,13 +776,13 @@ def test_chat_service_passes_attachment_id_to_extra_config(mocker):
     chat_kwargs, _, _ = ChatService.format_chat_server_kwargs(kwargs, llm_model)
 
     assert chat_kwargs["extra_config"]["attachment_id"] == "daily_report"
-    assert chat_kwargs["tools_servers"] == [
-        {
-            "name": "attachment_file",
-            "url": "langchain:attachment_file",
-            "enable_auth": False,
-            "auth_token": "",
-            "extra_tools_prompt": "",
-            "extra_param_prompt": {},
-        }
-    ]
+    servers = {item["name"]: item for item in chat_kwargs["tools_servers"]}
+    assert servers["attachment_file"] == {
+        "name": "attachment_file",
+        "url": "langchain:attachment_file",
+        "enable_auth": False,
+        "auth_token": "",
+        "extra_tools_prompt": "",
+        "extra_param_prompt": {},
+    }
+    assert "current_time" in servers

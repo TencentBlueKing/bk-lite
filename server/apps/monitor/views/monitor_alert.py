@@ -41,7 +41,7 @@ from apps.monitor.services.alert_lifecycle_events import record_lifecycle_events
 from apps.monitor.services.alert_lifecycle_notify import AlertLifecycleNotifier
 from apps.monitor.services.chart_unit import convert_snapshots_copy, resolve_chart_unit
 from apps.monitor.services.policy_baseline import PolicyBaselineService
-from apps.monitor.tasks.utils.policy_methods import resolve_result_unit
+from apps.monitor.services.policy_methods import resolve_result_unit
 from apps.monitor.utils.dimension import parse_instance_id
 from apps.monitor.utils.pagination import parse_page_params
 from apps.monitor.utils.user_display import enrich_alerts_handlers_display, enrich_alerts_notice_users_display

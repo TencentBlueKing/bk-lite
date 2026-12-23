@@ -90,7 +90,7 @@ def _permission_clause(
         inst_names = list((permission_data or {}).get("inst_names") or [])
         if inst_names:
             inst_names_param = params.add(f"{prefix}_names", inst_names)
-            parts.append(f"{alias}.inst_name IN {inst_names_param}")
+            parts.append(f"{alias}.inst_uuid IN {inst_names_param}")
         scopes.append(f"({' AND '.join(parts)})")
     return f"({' OR '.join(scopes)})" if scopes else "false"
 

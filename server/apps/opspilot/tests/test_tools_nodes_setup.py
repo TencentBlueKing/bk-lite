@@ -1,10 +1,10 @@
-"""ToolsNodes.setup：stdio MCP、远程鉴权头、加载失败不中断。"""
+"""BusinessTools.setup：stdio MCP、远程鉴权头、加载失败不中断。"""
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
-from apps.opspilot.metis.llm.chain.node import ToolsNodes
+from apps.opspilot.services.pi_tools import BusinessTools
 from apps.opspilot.services.tool_connection_vault import ChatVaultFailure, chat_vault_stop_sentence
 
 pytestmark = pytest.mark.unit
@@ -12,7 +12,7 @@ pytestmark = pytest.mark.unit
 
 @pytest.mark.asyncio
 async def test_setup_records_stdio_and_remote_and_continues_on_load_errors():
-    node = ToolsNodes()
+    node = BusinessTools()
     stdio = SimpleNamespace(
         name="local",
         url="stdio-mcp:local",
@@ -47,17 +47,15 @@ async def test_setup_records_stdio_and_remote_and_continues_on_load_errors():
             raise RuntimeError("mcp down")
 
     with (
-        patch.object(ToolsNodes, "get_llm_client", return_value="llm"),
-        patch("apps.opspilot.metis.llm.chain.node.StructuredOutputParser", return_value="parser"),
-        patch("apps.opspilot.metis.llm.chain.node.MultiServerMCPClient", FakeMCP),
+        patch.object(BusinessTools, "get_llm_client", return_value="llm"),
+        patch("apps.opspilot.services.pi_tools.MultiServerMCPClient", FakeMCP),
         patch(
-            "apps.opspilot.metis.llm.chain.node.ToolsLoader.load_tools",
+            "apps.opspilot.services.pi_tools.ToolsLoader.load_tools",
             side_effect=RuntimeError("langchain down"),
         ),
     ):
         await node.setup(SimpleNamespace(tools_servers=[stdio, remote, langchain]))
 
-    assert node.llm == "llm"
     assert node.mcp_config["local"] == {"command": "python", "args": ["-m", "demo"], "transport": "stdio"}
     assert node.mcp_config["remote"]["url"] == "https://mcp.example/sse"
     assert node.mcp_config["remote"]["headers"] == {"Authorization": "secret-token"}
@@ -67,7 +65,7 @@ async def test_setup_records_stdio_and_remote_and_continues_on_load_errors():
 
 @pytest.mark.asyncio
 async def test_setup_stdio_uses_the_resolved_vault_token_and_stops_without_it():
-    node = ToolsNodes()
+    node = BusinessTools()
     stdio = SimpleNamespace(
         name="local",
         url="stdio-mcp:local",
@@ -87,11 +85,10 @@ async def test_setup_stdio_uses_the_resolved_vault_token_and_stops_without_it():
             return []
 
     with (
-        patch.object(ToolsNodes, "get_llm_client", return_value="llm"),
-        patch("apps.opspilot.metis.llm.chain.node.StructuredOutputParser", return_value="parser"),
-        patch("apps.opspilot.metis.llm.chain.node.MultiServerMCPClient", FakeMCP),
-        patch("apps.opspilot.metis.llm.chain.node.mcp_authorization", return_value=("VAULT-TOKEN-9f3a", True)),
-        patch("apps.opspilot.metis.llm.chain.node.ToolsLoader.load_tools", return_value=[]),
+        patch.object(BusinessTools, "get_llm_client", return_value="llm"),
+        patch("apps.opspilot.services.pi_tools.MultiServerMCPClient", FakeMCP),
+        patch("apps.opspilot.services.pi_tools.mcp_authorization", return_value=("VAULT-TOKEN-9f3a", True)),
+        patch("apps.opspilot.services.pi_tools.ToolsLoader.load_tools", return_value=[]),
     ):
         await node.setup(SimpleNamespace(tools_servers=[stdio], locale="zh-Hans"))
 
@@ -99,13 +96,12 @@ async def test_setup_stdio_uses_the_resolved_vault_token_and_stops_without_it():
     assert captured[0]["local"]["headers"] == {"Authorization": "VAULT-TOKEN-9f3a"}
     assert "DECOY-TOKEN-9f3a" not in str(captured)
 
-    stopped = ToolsNodes()
+    stopped = BusinessTools()
     with (
-        patch.object(ToolsNodes, "get_llm_client", return_value="llm"),
-        patch("apps.opspilot.metis.llm.chain.node.StructuredOutputParser", return_value="parser"),
-        patch("apps.opspilot.metis.llm.chain.node.MultiServerMCPClient", FakeMCP),
-        patch("apps.opspilot.metis.llm.chain.node.mcp_authorization", side_effect=ChatVaultFailure("zh-Hans")),
-        patch("apps.opspilot.metis.llm.chain.node.ToolsLoader.load_tools", return_value=[]),
+        patch.object(BusinessTools, "get_llm_client", return_value="llm"),
+        patch("apps.opspilot.services.pi_tools.MultiServerMCPClient", FakeMCP),
+        patch("apps.opspilot.services.pi_tools.mcp_authorization", side_effect=ChatVaultFailure("zh-Hans")),
+        patch("apps.opspilot.services.pi_tools.ToolsLoader.load_tools", return_value=[]),
     ):
         await stopped.setup(SimpleNamespace(tools_servers=[stdio], locale="zh-Hans"))
 

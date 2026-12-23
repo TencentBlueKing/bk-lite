@@ -8,10 +8,12 @@ copy-paste 的 encoding_for_model / cl100k_base 回退代码。
 from __future__ import annotations
 
 import json
-from typing import Any, Iterable
+from typing import TYPE_CHECKING, Any, Iterable
 
 import tiktoken
-from langchain_core.messages import BaseMessage
+
+if TYPE_CHECKING:
+    from langchain_core.messages import BaseMessage
 
 
 def get_encoding(model: str = "gpt-4o"):
@@ -105,3 +107,33 @@ def count_llm_request_tokens(
 ) -> int:
     """Count the next model request: messages plus visible tool schemas."""
     return count_message_tokens(messages, model) + count_tool_schema_tokens(tools, model)
+
+
+_WIKI_MARKER = "【相关知识库信息】"
+_SKILL_MARKER = "【技能包执行】"
+_SPLIT_MARKERS: tuple[tuple[str, str], ...] = (
+    ("wiki", _WIKI_MARKER),
+    ("skills", _SKILL_MARKER),
+)
+
+
+def split_system_text(text: str, model_name: str) -> dict[str, int]:
+    hits: list[tuple[int, str]] = []
+    for segment_id, marker in _SPLIT_MARKERS:
+        index = text.find(marker)
+        if index >= 0:
+            hits.append((index, segment_id))
+    hits.sort()
+    parts: dict[str, int] = {"system": 0, "wiki": 0, "skills": 0}
+    if not hits:
+        parts["system"] = count_text_tokens(text, model_name) if text else 0
+        return parts
+
+    first_start = hits[0][0]
+    parts["system"] = count_text_tokens(text[:first_start], model_name) if first_start > 0 else 0
+    for offset, (start, segment_id) in enumerate(hits):
+        end = hits[offset + 1][0] if offset + 1 < len(hits) else len(text)
+        slice_text = text[start:end]
+        if slice_text:
+            parts[segment_id] = parts.get(segment_id, 0) + count_text_tokens(slice_text, model_name)
+    return parts

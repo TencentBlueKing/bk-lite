@@ -8,20 +8,37 @@ export interface ToolCall {
   status: 'running' | 'completed';
 }
 
-export type TextChunk = { type: 'text'; content: string };
+export type TextChunk = { type: 'text'; content: string; activity?: true };
 export type ToolCallsChunk = { type: 'toolCalls'; toolCalls: ToolCall[] };
-export type ContentChunk = TextChunk | ToolCallsChunk;
+export type ContentChunk = TextChunk | ToolCallsChunk | { type: 'steer'; id: string; content: string };
 
 export function getContentChunks(message: Message): ContentChunk[] {
   return (message.metadata?.contentChunks as ContentChunk[]) || [];
 }
 
-export function dropTrailingTextChunks(chunks: ContentChunk[]): ContentChunk[] {
-  const next = [...chunks];
-  while (next.length > 0 && next[next.length - 1].type === 'text') {
-    next.pop();
+export function splitMessageContent(message: Message, inline = false) {
+  const chunks = getContentChunks(message);
+  const split = inline ? chunks.reduce((last, chunk, i) => chunk.type !== 'text' || chunk.activity ? i + 1 : last, 0) : 0;
+  const timeline = inline ? chunks.slice(0, split) : undefined;
+  const answerChunks = chunks.slice(split).flatMap(chunk =>
+    chunk.type === 'text' && chunk.content.trim() ? [chunk.content] : []);
+  // During a tool call message.content can still hold the last streamed note.
+  // Only histories without ordered text need the standalone content fallback.
+  if (!answerChunks.length && !timeline?.some(chunk => chunk.type === 'text') &&
+      typeof message.content === 'string' && message.content.trim()) {
+    answerChunks.push(message.content);
   }
-  return next;
+  return { timeline, answerChunks };
+}
+
+export function dropTrailingTextChunks(chunks: ContentChunk[]): ContentChunk[] {
+  const last = chunks[chunks.length - 1];
+  return last?.type === 'text' && !last.activity ? chunks.slice(0, -1) : chunks;
+}
+
+export function closeActivityText(chunks: ContentChunk[]): ContentChunk[] {
+  const last = chunks[chunks.length - 1];
+  return last?.type === 'text' ? [...chunks.slice(0, -1), { ...last, activity: true }] : chunks;
 }
 
 export function textFromChunks(chunks: ContentChunk[]): string {
@@ -34,7 +51,7 @@ export function textFromChunks(chunks: ContentChunk[]): string {
 /** Update or append the trailing text chunk. */
 export function upsertTextChunk(chunks: ContentChunk[], text: string): ContentChunk[] {
   const lastChunk = chunks[chunks.length - 1];
-  if (lastChunk && lastChunk.type === 'text') {
+  if (lastChunk?.type === 'text' && !lastChunk.activity) {
     return [...chunks.slice(0, -1), { type: 'text', content: text }];
   }
   return [...chunks, { type: 'text', content: text }];

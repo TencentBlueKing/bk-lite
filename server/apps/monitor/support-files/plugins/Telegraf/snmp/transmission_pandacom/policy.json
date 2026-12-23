@@ -37,7 +37,7 @@
         {
           "level": "critical",
           "value": 1,
-          "method": "=="
+          "method": "="
         }
       ],
       "group_algorithm": "avg"
@@ -52,7 +52,7 @@
         {
           "level": "critical",
           "value": 1,
-          "method": "=="
+          "method": "="
         }
       ],
       "group_algorithm": "avg"
@@ -67,7 +67,7 @@
         {
           "level": "critical",
           "value": 4,
-          "method": "=="
+          "method": "="
         }
       ],
       "group_algorithm": "avg"

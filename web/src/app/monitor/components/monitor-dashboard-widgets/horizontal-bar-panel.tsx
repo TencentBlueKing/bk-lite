@@ -42,6 +42,8 @@ export interface BarItem {
   value: number;
   display: string;
   color: string;
+  /** 维度名用折线同色。不传时保持正文色。 */
+  labelColor?: string;
   max: number;
   trend?: ChartData[];
   rank?: number;
@@ -107,7 +109,13 @@ export const BarList = ({ items, emphasizeTop = 0, tiered = false, styles }: Bar
           >
             <div
               className={styles.barLabel}
-              style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                minWidth: 0,
+                ...(item.labelColor ? { color: item.labelColor } : {})
+              }}
             >
               {isRanked ? (
                 <span

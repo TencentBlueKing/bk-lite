@@ -1,10 +1,10 @@
-"""常驻内置工具。聊天、规划器和工具目录都只读 `_SPECS`。"""
+"""常驻内置工具。聊天和工具目录都只读 `_SPECS`。"""
 
 from __future__ import annotations
 
 import enum
 import re
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from typing import AbstractSet, Any, NewType
 
@@ -15,17 +15,6 @@ from apps.opspilot.services.workflow_attachment_service import ATTACHMENT_FILE_T
 
 CatalogName = NewType("CatalogName", str)
 InvokeName = NewType("InvokeName", str)
-
-__all__ = (
-    "ForcedStep",
-    "install_resident_tools",
-    "forced_resident_steps",
-    "resident_catalog_hints",
-    "resident_planner_rules",
-    "picker_hidden_catalog_names",
-    "lightweight_invoke_names",
-    "looks_like_attachment_file_task",
-)
 
 
 class _ChatToolScope(enum.Enum):
@@ -44,30 +33,12 @@ class _PickerListing(enum.Enum):
 
 
 @dataclass(frozen=True)
-class ForcedStep:
-    """规划器必须补上的一步。`forced_resident_steps` 返回之后，调用方直接插入。"""
-
-    invoke_name: InvokeName
-    objective: str
-    goal_if_empty: str = ""
-
-
-_ForceFn = Callable[[str, Sequence[Any] | None], ForcedStep | None]
-
-
-@dataclass(frozen=True)
 class _ResidentSpec:
     catalog_name: CatalogName
-    invoke_name: InvokeName
     scope_policy: _ScopePolicy
     picker: _PickerListing
-    lightweight: bool
-    yields_to_ppt_master: bool
     guidance_marker: str
     guidance: str
-    catalog_hint: str
-    planner_rule: str
-    force: _ForceFn
 
 
 _CLOCK_INVOKE = InvokeName("get_current_time")
@@ -85,9 +56,6 @@ _CLOCK_EN_RE = re.compile(
 )
 
 _CLOCK_GUIDANCE = f"\n\n【当前时间】{CURRENT_TIME_USAGE_PROMPT}问候和闲聊不要调用。不要凭记忆编造当前时间。"
-_CLOCK_CATALOG_HINT = f"能力导读：目录含 get_current_time。{CURRENT_TIME_USAGE_PROMPT}问候和闲聊不要为了报时规划该工具。没有调用该工具时，禁止编造当前时间。"
-_CLOCK_PLANNER_RULE = f"若目录含 get_current_time，{CURRENT_TIME_USAGE_PROMPT}问候和闲聊不要规划该工具。没有调用该工具时，禁止编造当前时间。"
-
 _ATTACHMENT_GUIDANCE = (
     "\n\n【附件生成】仅当用户本轮明确要求生成、导出、保存或写入一份新的文件、报告或附件时，"
     "才调用 generate_attachment_file。本会话已经生成过文件时，用户再要求修改内容、字体或排版，"
@@ -107,21 +75,6 @@ _ATTACHMENT_GUIDANCE = (
     "xlsx 和 csv 的 content 必须是带表头的逗号分隔数据，不要用 Markdown 表格。"
     "调用成功后只给简短摘要，不要在回复或正文里粘贴下载 URL、file://、/api/proxy 或加密 token。"
 )
-_ATTACHMENT_CATALOG_HINT = (
-    "能力导读：目录含 generate_attachment_file。仅当用户本轮明确要求生成、导出、保存或写入"
-    "一份新的报告、文档或可下载附件时，才规划 generate_attachment_file。"
-    "若本会话已经生成过文件，用户要求修改、补充或调整该报告/文件的内容时，也要再规划该工具并写出完整新文件。"
-    "只是提到文件，或询问已有、已上传文件的内容时，不要规划该工具。寒暄问候返回空 steps。"
-)
-_ATTACHMENT_PLANNER_RULE = (
-    "若目录含 generate_attachment_file，仅当用户本轮明确要求生成、导出、保存或写入新文件时才规划该步骤；"
-    "本会话已经生成过文件、用户要求修改内容、字体或排版时，也要规划该步骤并写出完整新文件。"
-    "上一轮已经生成过，不能当作本轮禁止再生成；用户新的修改要求必须重新规划该工具。"
-    "修改已有文件时保持原格式，上一份是 pptx 就继续规划 pptx。"
-    "询问已有或上传文件的内容时不要规划 generate_attachment_file。"
-    "没有调用 generate_attachment_file 成功时，禁止回复已经改好文件。"
-)
-
 _ATTACHMENT_FORMAT_ALIASES = {"markdown": "md", "excel": "xlsx"}
 _ATTACHMENT_FORMATS = {
     name: config["extension"] for name, config in ATTACHMENT_FILE_TYPE_CONFIG.items() if name != "text"
@@ -307,57 +260,20 @@ def looks_like_attachment_file_task(
     return bool(_ATTACHMENT_REVISION_RE.search(text) or _ATTACHMENT_FOLLOWUP_EDIT_RE.search(text))
 
 
-def _clock_force(user_message: str, conversation_messages: Sequence[Any] | None) -> ForcedStep | None:
-    del conversation_messages
-    if not _asks_current_clock(user_message):
-        return None
-    return ForcedStep(
-        invoke_name=_CLOCK_INVOKE,
-        objective="回答用户时区下的当前时间",
-        goal_if_empty="回答用户时区下的当前时间",
-    )
-
-
-def _attachment_force(user_message: str, conversation_messages: Sequence[Any] | None) -> ForcedStep | None:
-    if not looks_like_attachment_file_task(user_message, conversation_messages=conversation_messages):
-        return None
-    priors = collect_generated_attachment_filenames(conversation_messages)
-    prior_ext = priors[-1].rsplit(".", 1)[-1].lower() if priors and "." in priors[-1] else ""
-    objective = "生成可下载的报告/文档附件"
-    requested_type = requested_attachment_file_type(user_message)
-    if prior_ext:
-        objective = f"按上一份 .{prior_ext} 生成修改后的新版本，禁止改成其他格式"
-    elif requested_type:
-        objective = f"生成可下载的 .{requested_type} 文件"
-    return ForcedStep(invoke_name=_ATTACHMENT_INVOKE, objective=objective, goal_if_empty="生成报告附件")
-
-
 _SPECS: tuple[_ResidentSpec, ...] = (
     _ResidentSpec(
         catalog_name=CatalogName("current_time"),
-        invoke_name=_CLOCK_INVOKE,
         scope_policy=_ScopePolicy.ALL_CHATS,
         picker=_PickerListing.HIDDEN,
-        lightweight=True,
-        yields_to_ppt_master=False,
         guidance_marker="【当前时间】",
         guidance=_CLOCK_GUIDANCE,
-        catalog_hint=_CLOCK_CATALOG_HINT,
-        planner_rule=_CLOCK_PLANNER_RULE,
-        force=_clock_force,
     ),
     _ResidentSpec(
         catalog_name=CatalogName("attachment_file"),
-        invoke_name=_ATTACHMENT_INVOKE,
         scope_policy=_ScopePolicy.OPERATIONAL_ONLY,
         picker=_PickerListing.LISTED,
-        lightweight=True,
-        yields_to_ppt_master=True,
         guidance_marker="【附件生成】",
         guidance=_ATTACHMENT_GUIDANCE,
-        catalog_hint=_ATTACHMENT_CATALOG_HINT,
-        planner_rule=_ATTACHMENT_PLANNER_RULE,
-        force=_attachment_force,
     ),
 )
 
@@ -413,43 +329,26 @@ def install_resident_tools(chat_kwargs: dict, skill_type: int) -> None:
     chat_kwargs["system_message_prompt"] = prompt
 
 
-def forced_resident_steps(
+def initial_resident_tools(
     user_message: str,
     available_invoke_names: AbstractSet[str],
     *,
     conversation_messages: Sequence[Any] | None = None,
     ppt_master: bool = False,
-) -> tuple[ForcedStep, ...]:
-    """本轮必须包含的步骤。只包含已经加载、且没有让给 ppt-master 的常驻工具。"""
-    loaded = {str(name) for name in available_invoke_names}
-    steps: list[ForcedStep] = []
-    for spec in _SPECS:
-        if spec.invoke_name not in loaded:
-            continue
-        if ppt_master and spec.yields_to_ppt_master:
-            continue
-        step = spec.force(user_message, conversation_messages)
-        if step is not None:
-            steps.append(step)
-    return tuple(steps)
-
-
-def resident_catalog_hints(available_invoke_names: AbstractSet[str]) -> tuple[str, ...]:
-    """已加载常驻工具的能力导读，顺序与常驻表一致。"""
-    loaded = {str(name) for name in available_invoke_names}
-    return tuple(spec.catalog_hint for spec in _SPECS if spec.invoke_name in loaded and spec.catalog_hint)
-
-
-def resident_planner_rules() -> str:
-    """规划器系统提示里的常驻规则，顺序与常驻表一致。"""
-    return "".join(spec.planner_rule for spec in _SPECS)
+) -> set[str]:
+    """首轮可直接选择的基础工具，是否调用由 Pi 决定。"""
+    active = set()
+    if _CLOCK_INVOKE in available_invoke_names and _asks_current_clock(user_message):
+        active.add(_CLOCK_INVOKE)
+    if (
+        not ppt_master
+        and _ATTACHMENT_INVOKE in available_invoke_names
+        and looks_like_attachment_file_task(user_message, conversation_messages=conversation_messages)
+    ):
+        active.add(_ATTACHMENT_INVOKE)
+    return active
 
 
 def picker_hidden_catalog_names() -> frozenset[CatalogName]:
     """工具列表要藏起来、但保留 SkillTools 行和已保存技能 JSON 的目录名。"""
     return frozenset(spec.catalog_name for spec in _SPECS if spec.picker is _PickerListing.HIDDEN)
-
-
-def lightweight_invoke_names() -> frozenset[InvokeName]:
-    """单独出现时不算业务工具的调用名。"""
-    return frozenset(spec.invoke_name for spec in _SPECS if spec.lightweight)

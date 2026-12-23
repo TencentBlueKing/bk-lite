@@ -6,6 +6,7 @@ import { ChartData } from '@/app/monitor/types';
 import { CompareFavorableDirection, PeriodCompare } from '../types';
 import { getCompareTone } from '../utils/format';
 import { MiniTrendChart, MiniTrendChartStyles } from './mini-trend-chart';
+import { useTranslation } from '@/utils/i18n';
 
 export interface StatCardStyles extends MiniTrendChartStyles {
   statCard?: string;
@@ -63,6 +64,7 @@ export const StatCard = ({
   extra,
   styles
 }: StatCardProps) => {
+  const { t } = useTranslation();
   const compareTone = compare ? getCompareTone(compare.direction, compareFavorableDirection) : 'flat';
 
   return (
@@ -80,7 +82,7 @@ export const StatCard = ({
         </div>
         {compare ? (
           <div className={`${styles.statCompare} ${styles[`statCompare${compareTone === 'flat' ? 'Flat' : compareTone === 'positive' ? 'Positive' : 'Negative'}`]}`}>
-            <span className={styles.statCompareLabel}>较上一周期</span>
+            <span className={styles.statCompareLabel}>{t('monitor.dashboards.common.comparedWithPrevious', '较上一周期')}</span>
             <span className={styles.statCompareValue}>
               {compare.direction === 'up' ? <RiseOutlined /> : compare.direction === 'down' ? <FallOutlined /> : null}
               {compare.value}

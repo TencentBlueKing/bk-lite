@@ -59,8 +59,6 @@ from apps.cmdb.utils.change_record import (
     create_change_record_by_asso,
     format_instance_audit_message,
 )
-from apps.cmdb.utils.export import Export
-from apps.cmdb.utils.Import import Import
 from apps.cmdb.utils.permission_util import CmdbRulesFormatUtil
 from apps.cmdb.validators.field_validator import (
     TagFieldConfig,
@@ -740,7 +738,7 @@ class InstanceManage(object):
             _query_list = []
             inst_names = organization_permission_data["inst_names"]
             if inst_names:
-                _query_list.append({"field": "inst_name", "type": "str[]", "value": inst_names})
+                _query_list.append({"field": "inst_uuid", "type": "str[]", "value": inst_names})
                 if creator:
                     _query_list.append({"field": "_creator", "type": "str=", "value": creator})
             format_permission_dict[organization_id] = _query_list
@@ -2635,6 +2633,8 @@ class InstanceManage(object):
     @staticmethod
     def download_import_template(model_id: str):
         """下载导入模板"""
+        from apps.cmdb.utils.export import Export
+
         attrs = ModelManage.search_model_attr_v2(model_id)
         association = ModelManage.model_association_search(
             model_id,
@@ -2645,6 +2645,8 @@ class InstanceManage(object):
     @staticmethod
     def inst_import(model_id: str, file_stream: bytes, operator: str):
         """实例导入"""
+        from apps.cmdb.utils.Import import Import
+
         attrs = ModelManage.search_model_attr_v2(model_id)
         model_info = ModelManage.search_model_info(model_id)
 
@@ -2682,6 +2684,8 @@ class InstanceManage(object):
         matched_instance_permission_check=None,
     ):
         """实例导入-支持编辑"""
+        from apps.cmdb.utils.Import import Import
+
         attrs = ModelManage.search_model_attr_v2(model_id)
         model_info = ModelManage.search_model_info(model_id)
 
@@ -2858,6 +2862,8 @@ class InstanceManage(object):
         byte_limit=None,
     ):
         """实例导出"""
+        from apps.cmdb.utils.export import Export
+
         started = perf_counter()
         attrs = ModelManage.search_model_attr_v2(model_id, attr_ids=attr_list or None)
         association = ModelManage.model_association_search(model_id, business_only=True) if association_list else []
@@ -3305,7 +3311,6 @@ class InstanceManage(object):
                     # id为'0'或'-1'表示全选，不需要过滤
                     if perm.get("id") not in ["0", "-1"]:
                         has_specific_instances = True
-                        # 这里的id实际上是inst_name
                         specific_instance_names.append(perm.get("id"))
 
                 # 如果有具体的实例权限限制，添加到过滤参数中
@@ -3317,7 +3322,7 @@ class InstanceManage(object):
     def add_inst_name_permission(inst_names):
         if not inst_names:
             return ""
-        return f"n.inst_name IN {inst_names}"
+        return f"n.inst_uuid IN {inst_names}"
 
     @classmethod
     def group_inst_count(
@@ -3465,7 +3470,7 @@ class InstanceManage(object):
                 branch_conditions = []
                 inst_names = organization_permission_data.get("inst_names", [])
                 if inst_names:
-                    branch_conditions.append({"field": "inst_name", "type": "str[]", "value": inst_names})
+                    branch_conditions.append({"field": "inst_uuid", "type": "str[]", "value": inst_names})
                     if creator:
                         branch_conditions.append({"field": "_creator", "type": "str=", "value": creator})
 

@@ -138,6 +138,7 @@ class SkillConversationMessage(models.Model):
         related_name="messages",
         verbose_name="会话",
     )
+    can_replay = models.BooleanField(default=True)
     feedback = models.CharField(max_length=7, choices=Feedback.choices, null=True, blank=True, verbose_name="回答评价")
     role = models.CharField(max_length=32, choices=ROLE_CHOICES, verbose_name="角色")
     content = models.TextField(verbose_name="内容")

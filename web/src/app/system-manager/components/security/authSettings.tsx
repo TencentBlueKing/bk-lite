@@ -1,9 +1,62 @@
 'use client';
 
 import React from 'react';
-import { Alert, Switch, Input, InputNumber, Button, Select, Checkbox, Radio } from 'antd';
+import { QuestionCircleOutlined } from '@ant-design/icons';
+import { Alert, Switch, Input, InputNumber, Button, Select, Checkbox, Radio, Tooltip } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import PermissionWrapper from '@/components/permission';
+
+const LABEL_CLASS = 'mr-4 flex w-40 shrink-0 items-center gap-1 text-xs leading-5';
+
+function FieldLabel({
+  htmlFor,
+  hint,
+  children,
+  className = '',
+}: {
+  htmlFor?: string;
+  hint?: string;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  const label = htmlFor ? <label htmlFor={htmlFor}>{children}</label> : <span>{children}</span>;
+  return (
+    <div className={`${LABEL_CLASS} ${className}`}>
+      {label}
+      {hint ? (
+        <Tooltip title={hint}>
+          <span className="inline-flex cursor-help text-[var(--color-text-3)]" aria-label={hint}>
+            <QuestionCircleOutlined />
+          </span>
+        </Tooltip>
+      ) : null}
+    </div>
+  );
+}
+
+function SectionHeading({
+  id,
+  hint,
+  children,
+}: {
+  id?: string;
+  hint?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex items-center gap-2">
+      <span className="h-3.5 w-1 shrink-0 rounded-full bg-[var(--color-primary)]" aria-hidden />
+      <h3 id={id} className="text-[13px] font-semibold text-[var(--color-text-1)]">{children}</h3>
+      {hint ? (
+        <Tooltip title={hint}>
+          <span className="inline-flex cursor-help text-[var(--color-text-3)]" aria-label={hint}>
+            <QuestionCircleOutlined />
+          </span>
+        </Tooltip>
+      ) : null}
+    </div>
+  );
+}
 
 type InitialPasswordMode = 'fixed' | 'random' | 'none';
 
@@ -110,7 +163,9 @@ const LoginSettings: React.FC<LoginSettingsProps> = ({
   const initialPasswordEmailChannelSelector = (
     <>
       <div className="flex items-center">
-        <span className="text-xs mr-4 w-40 shrink-0">{t('system.security.initialPasswordEmailChannel')}</span>
+        <FieldLabel hint={t('system.security.initialPasswordEmailChannelNotice')}>
+          {t('system.security.initialPasswordEmailChannel')}
+        </FieldLabel>
         <Select
           className="w-72"
           value={initialPasswordEmailChannelId || undefined}
@@ -130,27 +185,18 @@ const LoginSettings: React.FC<LoginSettingsProps> = ({
           />
         </div>
       )}
-      <div className="flex">
-        <span className="text-xs mr-4 w-40 shrink-0" />
-        <p className="text-xs text-[var(--color-text-2)] leading-5">
-          {t('system.security.initialPasswordEmailChannelNotice')}
-        </p>
-      </div>
     </>
   );
 
   return (
     <div className="mb-4 rounded-lg bg-[var(--color-bg)] p-4">
-      <h3 className="text-base font-semibold mb-4">{t('system.security.loginSettings')}</h3>
-      <section className="mb-6 space-y-4" aria-labelledby="otp-settings-heading">
-        <h4 id="otp-settings-heading" className="text-sm font-semibold text-[var(--color-text-1)]">
-          {t('system.security.otpSectionTitle')}
-        </h4>
+      <section className="mb-6 space-y-4" aria-labelledby="login-settings-heading">
+        <SectionHeading id="login-settings-heading">{t('system.security.loginSettings')}</SectionHeading>
         <div className="flex items-start">
-          <label htmlFor="otp-enabled" className="text-xs mr-4 w-40 shrink-0 pt-0.5 leading-5">
+          <FieldLabel htmlFor="otp-enabled" hint={t('system.security.otpEnableHint')} className="pt-0.5">
             {t('system.security.otpSetting')}
-          </label>
-          <div className="min-w-0 max-w-xl flex-1 space-y-2">
+          </FieldLabel>
+          <div className="min-w-0 max-w-xl flex-1">
             <Switch
               id="otp-enabled"
               size="small"
@@ -159,17 +205,14 @@ const LoginSettings: React.FC<LoginSettingsProps> = ({
               loading={loading}
               disabled={disabled}
             />
-            <p className="text-xs leading-5 text-[var(--color-text-2)]">
-              {t('system.security.otpEnableHint')}
-            </p>
           </div>
         </div>
         {otpEnabled && (
-          <div className="space-y-4 border-t border-[var(--color-border-1)] pt-4">
+          <>
             <div className="flex items-start">
-              <label htmlFor="otp-whitelist" className="text-xs mr-4 w-40 shrink-0 pt-1 leading-5">
+              <FieldLabel htmlFor="otp-whitelist" hint={t('system.security.otpWhitelistHint')} className="pt-1">
                 {t('system.security.otpWhitelist')}
-              </label>
+              </FieldLabel>
               <div className="min-w-0 max-w-xl flex-1 space-y-2">
                 <Select
                   id="otp-whitelist"
@@ -189,15 +232,13 @@ const LoginSettings: React.FC<LoginSettingsProps> = ({
                   {otpWhitelist.length
                     ? t('system.security.otpWhitelistCount', undefined, { count: otpWhitelist.length })
                     : t('system.security.otpWhitelistCountZero')}
-                  {' '}
-                  {t('system.security.otpWhitelistHint')}
                 </p>
               </div>
             </div>
             <div className="flex items-start">
-              <label htmlFor="otp-recommended-apps" className="text-xs mr-4 w-40 shrink-0 pt-1 leading-5">
+              <FieldLabel htmlFor="otp-recommended-apps" hint={t('system.security.otpRecommendedAppsHint')} className="pt-1">
                 {t('system.security.otpRecommendedApps')}
-              </label>
+              </FieldLabel>
               <div className="min-w-0 max-w-xl flex-1 space-y-2">
                 <Select
                   id="otp-recommended-apps"
@@ -211,13 +252,10 @@ const LoginSettings: React.FC<LoginSettingsProps> = ({
                   aria-invalid={!otpRecommendedApps.length}
                   placeholder={t('system.security.otpRecommendedAppsPlaceholder')}
                   options={otpRecommendedAppOptions}
-                  aria-describedby="otp-recommended-apps-help"
+                  aria-describedby={otpRecommendedApps.length ? undefined : 'otp-recommended-apps-error'}
                 />
-                <p id="otp-recommended-apps-help" className="text-xs leading-5 text-[var(--color-text-2)]">
-                  {t('system.security.otpRecommendedAppsHint')}
-                </p>
                 {!otpRecommendedApps.length && (
-                  <p className="text-xs leading-5 text-[var(--color-fail)]" role="alert">
+                  <p id="otp-recommended-apps-error" className="text-xs leading-5 text-[var(--color-fail)]" role="alert">
                     {t('system.security.otpRecommendedAppsRequired')}
                   </p>
                 )}
@@ -239,30 +277,28 @@ const LoginSettings: React.FC<LoginSettingsProps> = ({
                 </div>
               </div>
             </div>
-          </div>
+          </>
         )}
+        {gmTransportSlot}
+        <div className="flex items-center">
+          <FieldLabel>{t('system.security.loginExpiredTime')}</FieldLabel>
+          <InputNumber
+            stringMode
+            min="0.1"
+            step="0.1"
+            value={loginExpiredTime}
+            onChange={(value) => onLoginExpiredTimeChange(value || '24')}
+            disabled={disabled || loading}
+            addonAfter={t('system.security.hours')}
+            className="w-[180px]"
+          />
+        </div>
       </section>
-      {gmTransportSlot}
-      <div className="flex items-center mb-4">
-        <span className="text-xs mr-4">{t('system.security.loginExpiredTime')}</span>
-        <InputNumber
-          stringMode
-          min="0.1"
-          step="0.1"
-          value={loginExpiredTime}
-          onChange={(value) => onLoginExpiredTimeChange(value || '24')}
-          disabled={disabled || loading}
-          addonAfter={t('system.security.hours')}
-          className="w-[180px]"
-        />
-      </div>
 
-      <h3 className="text-base font-semibold mb-4 mt-6">{t('system.security.passwordSettings')}</h3>
-      <div className="flex gap-8">
-        {/* 左列 */}
-        <div className="flex-1">
-          <div className="flex items-center mb-4">
-            <span className="text-xs mr-4 w-32">{t('system.security.passwordLengthRange')}</span>
+      <section className="mb-6 space-y-4 border-t border-[var(--color-border-1)] pt-5" aria-labelledby="password-settings-heading">
+        <SectionHeading id="password-settings-heading">{t('system.security.passwordSettings')}</SectionHeading>
+          <div className="flex items-center">
+            <FieldLabel>{t('system.security.passwordLengthRange')}</FieldLabel>
             <div className="flex items-center gap-2">
               <Select
                 value={minimumLength}
@@ -291,8 +327,8 @@ const LoginSettings: React.FC<LoginSettingsProps> = ({
               />
             </div>
           </div>
-          <div className="flex items-start mb-4">
-            <span className="text-xs mr-4 w-32 mt-1">{t('system.security.passwordComplexity')}</span>
+          <div className="flex items-start">
+            <FieldLabel className="mt-1">{t('system.security.passwordComplexity')}</FieldLabel>
             <Checkbox.Group
               value={passwordComplexity}
               onChange={onPasswordComplexityChange}
@@ -306,8 +342,8 @@ const LoginSettings: React.FC<LoginSettingsProps> = ({
               </div>
             </Checkbox.Group>
           </div>
-          <div className="flex items-center mb-4">
-            <span className="text-xs mr-4 w-32">{t('system.security.passwordExpiration')}</span>
+          <div className="flex items-center">
+            <FieldLabel>{t('system.security.passwordExpiration')}</FieldLabel>
             <Select
               value={passwordExpiration}
               onChange={onPasswordExpirationChange}
@@ -322,8 +358,8 @@ const LoginSettings: React.FC<LoginSettingsProps> = ({
               ]}
             />
           </div>
-          <div className="flex items-center mb-4">
-            <span className="text-xs mr-4 w-32">{t('system.security.loginAttempts')}</span>
+          <div className="flex items-center">
+            <FieldLabel>{t('system.security.loginAttempts')}</FieldLabel>
             <Select
               value={loginAttempts}
               onChange={onLoginAttemptsChange}
@@ -335,12 +371,8 @@ const LoginSettings: React.FC<LoginSettingsProps> = ({
               ]}
             />
           </div>
-        </div>
-
-        {/* 右列 */}
-        <div className="flex-1">
-          <div className="flex items-center mb-4">
-            <span className="text-xs mr-4 w-40">{t('system.security.lockDuration')}</span>
+          <div className="flex items-center">
+            <FieldLabel>{t('system.security.lockDuration')}</FieldLabel>
             <InputNumber
               min="60"
               value={lockDuration}
@@ -350,8 +382,8 @@ const LoginSettings: React.FC<LoginSettingsProps> = ({
               className="w-[180px]"
             />
           </div>
-          <div className="flex items-center mb-4">
-            <span className="text-xs mr-4 w-40">{t('system.security.reminderDays')}</span>
+          <div className="flex items-center">
+            <FieldLabel>{t('system.security.reminderDays')}</FieldLabel>
             <InputNumber
               min="1"
               max="30"
@@ -362,21 +394,21 @@ const LoginSettings: React.FC<LoginSettingsProps> = ({
               className="w-[180px]"
             />
           </div>
-        </div>
-      </div>
 
-      <section className="mt-6 border-t border-[var(--color-border-1)] pt-4 space-y-4" aria-labelledby="initial-password-heading">
-        <div>
-          <h4 id="initial-password-heading" className="text-sm font-semibold text-[var(--color-text-1)]">
-            {t('system.security.newUserInitialPassword')}
-          </h4>
-          <p className="mt-1 text-xs text-[var(--color-text-2)]">
-            {t('system.security.newUserInitialPasswordDescription')}
-          </p>
-        </div>
+      </section>
+
+      <section className="space-y-4 border-t border-[var(--color-border-1)] pt-5" aria-labelledby="initial-password-heading">
+        <SectionHeading
+          id="initial-password-heading"
+          hint={t('system.security.newUserInitialPasswordDescription')}
+        >
+          {t('system.security.newUserInitialPassword')}
+        </SectionHeading>
 
         <div className="flex items-center">
-          <span className="text-xs mr-4 w-40 shrink-0">{t('system.security.initialPasswordModeLabel')}</span>
+          <FieldLabel hint={initialPasswordMode === 'none' ? t('system.security.initialPasswordNoneNotice') : undefined}>
+            {t('system.security.initialPasswordModeLabel')}
+          </FieldLabel>
           <Radio.Group
             value={initialPasswordMode}
             onChange={(event) => onInitialPasswordModeChange(event.target.value as InitialPasswordMode)}
@@ -396,7 +428,7 @@ const LoginSettings: React.FC<LoginSettingsProps> = ({
           <>
             {initialPasswordConfigured && !initialPasswordRequired && !initialPasswordEditing && (
               <div className="flex items-center">
-                <span className="text-xs mr-4 w-40 shrink-0">{t('system.security.initialPassword')}</span>
+                <FieldLabel>{t('system.security.initialPassword')}</FieldLabel>
                 <span className="inline-flex items-center gap-2 text-xs text-[var(--color-text-2)]">
                   <span>{t('system.security.initialPasswordConfigured')}</span>
                   <Button type="link" size="small" className="p-0" onClick={onStartInitialPasswordChange}>
@@ -415,7 +447,9 @@ const LoginSettings: React.FC<LoginSettingsProps> = ({
                   </div>
                 )}
                 <div className="flex items-center">
-                  <span className="text-xs mr-4 w-40 shrink-0">{t('system.security.initialPassword')}</span>
+                  <FieldLabel hint={t('system.security.initialPasswordDeliveryNotice')}>
+                    {t('system.security.initialPassword')}
+                  </FieldLabel>
                   <Input.Password
                     className="w-72"
                     value={initialPassword}
@@ -426,7 +460,7 @@ const LoginSettings: React.FC<LoginSettingsProps> = ({
                   />
                 </div>
                 <div className="flex items-center">
-                  <span className="text-xs mr-4 w-40 shrink-0">{t('system.security.confirmInitialPassword')}</span>
+                  <FieldLabel>{t('system.security.confirmInitialPassword')}</FieldLabel>
                   <Input.Password
                     className="w-72"
                     value={confirmInitialPassword}
@@ -436,28 +470,13 @@ const LoginSettings: React.FC<LoginSettingsProps> = ({
                     placeholder={t('system.security.confirmInitialPasswordPlaceholder')}
                   />
                 </div>
-                <div className="flex">
-                  <span className="text-xs mr-4 w-40 shrink-0" />
-                  <p className="text-xs text-[var(--color-text-2)] leading-5">
-                    {t('system.security.initialPasswordDeliveryNotice')}
-                  </p>
-                </div>
               </>
             )}
           </>
         )}
-
-        {initialPasswordMode === 'none' && (
-          <div className="flex">
-            <span className="text-xs mr-4 w-40 shrink-0" />
-            <p className="text-xs text-[var(--color-text-2)] leading-5">
-              {t('system.security.initialPasswordNoneNotice')}
-            </p>
-          </div>
-        )}
       </section>
 
-      <div className="mt-6">
+      <div className="mt-6 flex justify-end border-t border-[var(--color-border-1)] pt-4">
         <PermissionWrapper requiredPermissions={['Edit']}>
           <Button
             type="primary"

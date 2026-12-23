@@ -20,7 +20,7 @@ from apps.monitor.models.monitor_metrics import Metric
 from apps.monitor.services.alert_lifecycle_events import record_lifecycle_events
 from apps.monitor.services.alert_lifecycle_notify import NOTIFY_SCOPE_ALERT_CENTER_ONLY, AlertLifecycleNotifier
 from apps.monitor.services.policy_bulk import normalize_default_calculation_unit, normalize_stored_metric_unit, normalize_template_algorithms
-from apps.monitor.tasks.utils.policy_multi import query_metric_items
+from apps.monitor.services.policy_multi import query_metric_items
 
 _runtime_metric_cache = contextvars.ContextVar("monitor_runtime_metric_cache", default=None)
 

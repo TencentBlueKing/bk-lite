@@ -755,13 +755,26 @@ export const usePluginFromJson = () => {
                 return;
               }
               if (transform_on_edit) {
-                const transformedValue = DataMapper.transformValue(
+                let transformedValue = DataMapper.transformValue(
                   formValue,
                   transform_on_edit,
                   'toApi',
                   undefined,
                   filledFormData
                 );
+                if (
+                  field.encrypted &&
+                  transformedValue &&
+                  extra.form?.isFieldTouched?.(name) &&
+                  DataMapper.shouldUrlEncodeEncryptedSecret(name, {
+                    collect_type: config.collect_type,
+                    config_type: config.config_type,
+                    formFields,
+                    tableColumns: config.table_columns
+                  })
+                ) {
+                  transformedValue = encodeURIComponent(String(transformedValue));
+                }
                 // 如果转换后的值是 undefined，跳过（表示该字段不需要写入）
                 if (transformedValue === undefined) {
                   return;

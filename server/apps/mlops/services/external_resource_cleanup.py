@@ -8,7 +8,6 @@ from django.utils import timezone
 from django_minio_backend import MinioBackend
 
 from apps.mlops.models.external_resource_cleanup import ExternalResourceCleanupIntent
-from apps.mlops.utils import mlflow_service
 from apps.mlops.utils.webhook_client import WebhookClient
 
 CLAIM_LEASE = timedelta(minutes=5)
@@ -184,6 +183,8 @@ def _execute_cleanup(intent: ExternalResourceCleanupIntent) -> None:
     resource_type = intent.resource_type
     if resource_type == ExternalResourceCleanupIntent.ResourceType.MLFLOW_EXPERIMENT_MODEL:
         experiment_name, model_name = _mlflow_target(intent)
+        from apps.mlops.utils import mlflow_service
+
         mlflow_service.delete_experiment_and_model(
             experiment_name=experiment_name,
             model_name=model_name,

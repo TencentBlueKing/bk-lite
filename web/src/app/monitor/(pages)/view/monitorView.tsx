@@ -62,6 +62,7 @@ import {
 } from '@/app/monitor/components/metricSelectOptions';
 import { buildSearchTimeQueryParams } from '@/app/monitor/utils/searchTimeQuery';
 import {
+  HOST_PROCESS_FILTER_MAX,
   HOST_PROCESS_METRICS_TAB,
   isHostMonitorObject,
   isHostProcessMetricsTab,
@@ -510,7 +511,7 @@ const MonitorView: React.FC<ViewModalProps> = ({
           type: 'host_process',
           host_monitor_object_id: monitorObject,
           host_instance_id: form.instance_id,
-          process_names: processFilterNames,
+          process_names: processFilterNames.slice(0, HOST_PROCESS_FILTER_MAX),
         }
         : undefined,
       source_unit: item.unit || '',
@@ -890,7 +891,7 @@ const MonitorView: React.FC<ViewModalProps> = ({
   };
 
   const handleProcessFilterChange = (names: string[]) => {
-    setProcessFilterNames(names);
+    setProcessFilterNames(names.slice(0, HOST_PROCESS_FILTER_MAX));
     cancelAllRequests();
     invalidateFilteredRef.current();
     setLoadedMetricIds(new Set());
@@ -1211,6 +1212,7 @@ const MonitorView: React.FC<ViewModalProps> = ({
               showSearch
               optionFilterProp="label"
               maxTagCount="responsive"
+              maxCount={HOST_PROCESS_FILTER_MAX}
               loading={processFilterLoading}
               placeholder={t('monitor.views.filterProcessPlaceholder')}
               value={processFilterNames}

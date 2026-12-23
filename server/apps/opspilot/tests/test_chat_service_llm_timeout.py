@@ -122,8 +122,8 @@ class TestChatServiceFutureTimeout:
             return_value=({}, {}, {}),
         )
         mocker.patch(
-            "apps.opspilot.services.chat_service.create_agent_instance",
-            return_value=(BlockingGraph(), MagicMock()),
+            "apps.opspilot.services.chat_service.execute",
+            new=BlockingGraph().execute,
         )
         mocker.patch(
             "apps.opspilot.services.chat_service._is_eventlet_environment",
@@ -139,7 +139,7 @@ class TestChatServiceFutureTimeout:
         assert result["error_type"] == "TimeoutError"
         assert elapsed < 1.5, f"超时返回仍等待了后台线程: {elapsed:.3f}s"
 
-    def test_workflow_deadline_cancels_pending_graph_step(self, mocker, monkeypatch):
+    def test_workflow_deadline_cancels_pending_run(self, mocker, monkeypatch):
         from apps.opspilot.services.chat_service import ChatService
 
         cancelled = threading.Event()
@@ -153,7 +153,7 @@ class TestChatServiceFutureTimeout:
 
         mocker.patch.object(ChatService, "format_chat_server_kwargs", return_value=({}, {}, {}))
         mocker.patch("apps.opspilot.services.chat_service.LLMModel.objects.get", return_value=MagicMock(id=1))
-        mocker.patch("apps.opspilot.services.chat_service.create_agent_instance", return_value=(WaitingGraph(), MagicMock()))
+        mocker.patch("apps.opspilot.services.chat_service.execute", new=WaitingGraph().execute)
         mocker.patch("apps.opspilot.services.chat_service._is_eventlet_environment", return_value=False)
         monkeypatch.setenv("LLM_INVOKE_TIMEOUT", "30")
 
@@ -191,22 +191,16 @@ class TestLLMClientFactoryTimeout:
         count = factory_src.count("timeout=3000")
         assert count == 0, f"llm_client_factory.py 中仍存在 {count} 处 timeout=3000（50分钟无效超时）。" "应改为使用 LLM_INVOKE_TIMEOUT 环境变量。"
 
-    def test_llm_invoke_timeout_env_var_in_factory(self, factory_src):
-        """
-        llm_client_factory.py 也应通过 LLM_INVOKE_TIMEOUT 统一控制客户端超时。
-        """
-        assert "LLM_INVOKE_TIMEOUT" in factory_src, (
-            "llm_client_factory.py 未使用 LLM_INVOKE_TIMEOUT 环境变量。" "client-level timeout 应与 future.result() 超时保持一致。"
-        )
+    @pytest.mark.parametrize("value,expected", [(None, 300), ("61", 61), ("invalid", 300)])
+    def test_common_model_request_timeout(self, value, expected, monkeypatch):
+        from apps.opspilot.harness.model import resolve_model_timeout
 
-    def test_llm_client_factory_default_timeout_is_300_seconds(self, factory_src):
-        """未显式传入 timeout 时，LLM client 底座默认超时应为 300 秒。"""
-        assert 'os.getenv("LLM_INVOKE_TIMEOUT", "300")' in factory_src
-        assert "timeout=15" not in factory_src
-
-    def test_os_is_imported_in_factory(self, factory_src):
-        """os 模块必须被 import，用于 os.getenv()"""
-        assert "import os" in factory_src, "llm_client_factory.py 缺少 import os，无法调用 os.getenv()"
+        if value is None:
+            monkeypatch.delenv("LLM_INVOKE_TIMEOUT", raising=False)
+        else:
+            monkeypatch.setenv("LLM_INVOKE_TIMEOUT", value)
+        request = BasicLLMRequest()
+        assert LLMClientFactory._resolve_timeout(request) == resolve_model_timeout(request) == expected
 
     @patch("apps.opspilot.metis.llm.common.llm_client_factory.OpenAI")
     def test_isolated_openai_uses_request_timeout(self, mock_openai, monkeypatch):
@@ -215,7 +209,9 @@ class TestLLMClientFactoryTimeout:
 
         revert 后（仍固定 timeout=60.0）此测试失败。
         """
-        mock_openai.return_value = MagicMock()
+        mock_openai.return_value.chat.completions.create.return_value = SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content="done"))]
+        )
         monkeypatch.setenv("LLM_INVOKE_TIMEOUT", "61")
         request = BasicLLMRequest(
             protocol_type="openai",
@@ -224,7 +220,7 @@ class TestLLMClientFactoryTimeout:
             extra_config={"timeout": 240},
         )
 
-        LLMClientFactory.create_isolated_client(request)
+        LLMClientFactory.invoke_isolated(request, [{"role": "user", "content": "hello"}])
 
         assert mock_openai.call_args[1]["timeout"] == 240.0
 
@@ -235,7 +231,7 @@ class TestLLMClientFactoryTimeout:
 
         revert 后（仍固定 timeout=60.0）此测试失败。
         """
-        mock_anthropic.return_value = MagicMock()
+        mock_anthropic.return_value.messages.create.return_value = SimpleNamespace(content="done")
         monkeypatch.setenv("LLM_INVOKE_TIMEOUT", "180")
         request = BasicLLMRequest(
             protocol_type="anthropic",
@@ -243,6 +239,6 @@ class TestLLMClientFactoryTimeout:
             openai_api_base="https://api.anthropic.com",
         )
 
-        LLMClientFactory.create_isolated_client(request)
+        LLMClientFactory.invoke_isolated(request, [{"role": "user", "content": "hello"}])
 
         assert mock_anthropic.call_args[1]["timeout"] == 180.0

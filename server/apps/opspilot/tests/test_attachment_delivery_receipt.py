@@ -3,14 +3,8 @@ import json
 import pytest
 from langchain_core.messages import AIMessage, ToolMessage
 
-from apps.opspilot.metis.llm.agent.tool_execution_planner import (
-    GENERATE_ATTACHMENT_FILE_TOOL_NAME,
-    ToolExecutionPlan,
-    _ensure_forced_steps,
-    attachment_delivery_receipt,
-    requested_attachment_file_type,
-)
-from apps.opspilot.metis.llm.tools.resident_builtins import forced_resident_steps, looks_like_attachment_file_task
+from apps.opspilot.metis.llm.common.tool_receipts import GENERATE_ATTACHMENT_FILE_TOOL_NAME, attachment_delivery_receipt
+from apps.opspilot.metis.llm.tools.resident_builtins import initial_resident_tools, looks_like_attachment_file_task, requested_attachment_file_type
 
 pytestmark = pytest.mark.unit
 
@@ -40,15 +34,9 @@ def test_explicit_attachment_format(question, file_type):
         ("汇总本次执行结果后制作 PDF 报告", "pdf"),
     ],
 )
-def test_production_phrasing_adds_attachment_step(question, file_type):
-    plan = _ensure_forced_steps(
-        ToolExecutionPlan(goal="整理结果", steps=[]),
-        forced_resident_steps(question, {GENERATE_ATTACHMENT_FILE_TOOL_NAME}),
-        max_steps=4,
-    )
-
+def test_production_phrasing_exposes_attachment_tool(question, file_type):
     assert requested_attachment_file_type(question) == file_type
-    assert [step.tools for step in plan.steps] == [[GENERATE_ATTACHMENT_FILE_TOOL_NAME]]
+    assert initial_resident_tools(question, {GENERATE_ATTACHMENT_FILE_TOOL_NAME}) == {GENERATE_ATTACHMENT_FILE_TOOL_NAME}
 
 
 @pytest.mark.parametrize(

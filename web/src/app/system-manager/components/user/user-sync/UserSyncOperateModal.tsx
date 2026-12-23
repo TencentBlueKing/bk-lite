@@ -112,7 +112,17 @@ const UserSyncOperateModal: React.FC<UserSyncOperateModalProps> = ({
     }
 
     form.setFieldValue('business_config', nextBusinessConfig);
-  }, [form, open, resolvedTemplate, selectedInstanceId]);
+    const selectedInstance = availableInstances.find((item) => item.id === selectedInstanceId);
+    if (selectedInstance?.provider_key === 'ldap') {
+      setMappingRows(
+        toMappingRows({
+          username: 'uid',
+          display_name: 'cn',
+          email: 'mail',
+        }),
+      );
+    }
+  }, [availableInstances, form, open, resolvedTemplate, selectedInstanceId]);
 
   useEffect(() => {
     if (open || selectedInstanceId) return;

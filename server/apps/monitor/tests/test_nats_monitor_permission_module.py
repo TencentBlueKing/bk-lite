@@ -19,6 +19,8 @@ def test_get_monitor_module_data_filters_by_org_and_rejects_unknown():
     out = nats_perm.get_monitor_module_data("instance", obj.id, 1, 10, 7)
     assert out["count"] == 1
     assert out["items"] == [{"id": "nats-inst-1", "name": "i1"}]
+    searched = nats_perm.get_monitor_module_data("instance", obj.id, 1, 10, 7, query="missing")
+    assert searched == {"count": 0, "items": []}
 
     policy = MonitorPolicy.objects.create(monitor_object=obj, name="p-nats", algorithm="avg")
     PolicyOrganization.objects.create(policy=policy, organization=7)

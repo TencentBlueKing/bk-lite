@@ -5,11 +5,7 @@ from typing import Any, Callable
 
 from core.collection.application import get_collection_application
 from core.collection.enums import WorkloadClass
-from core.collection.monitor_detect import (
-    header_requests_collect_detect,
-    resolve_collect_detect_timeout,
-    run_inprocess_monitor_collect,
-)
+from core.collection.monitor_detect import header_requests_collect_detect, resolve_collect_detect_timeout, run_inprocess_monitor_collect
 from core.collection.request_builder import build_collection_request
 from core.collection.request_identity import build_request_task_id_from_request
 from core.logger import logger
@@ -604,6 +600,113 @@ async def host_metrics(request):
         accept_labels=lambda params: {"host": params.get("host")},
         error_labels=lambda: {"host": host},
         log_name="Host",
+    )
+
+
+def _process_collect_headers(request, *, require_ansible_node: bool) -> dict:
+    host = request.headers.get("host")
+    username = request.headers.get("username")
+    password = request.headers.get("password")
+    process_name = request.headers.get("process_name")
+    pattern = request.headers.get("pattern")
+    if not host or not username:
+        raise ValueError("missing required headers: host, username")
+    if not process_name or not pattern:
+        raise ValueError("missing required headers: process_name, pattern")
+    ansible_node_id = request.headers.get("ansible_node_id", "")
+    if require_ansible_node and not ansible_node_id:
+        raise ValueError("missing ansible_node_id header")
+    os_type = request.headers.get("os_type", "linux")
+    auth_type = request.headers.get("auth_type", "password")
+    private_key_content = request.headers.get("private_key_content", "")
+    # 与 /host/metrics 一致：SSH 密钥认证不强制 password，密码认证仍要求 password。
+    if require_ansible_node and auth_type == "private_key":
+        if not private_key_content:
+            raise ValueError("missing required headers: private_key_content")
+    elif not password:
+        raise ValueError("missing required headers: host, username, password")
+    return {
+        "host": host,
+        "os_type": os_type,
+        "username": username,
+        "password": password,
+        "process_name": process_name,
+        "pattern": pattern,
+        "ports": request.headers.get("ports", ""),
+        "probe_address": request.headers.get("probe_address", "127.0.0.1"),
+        "auth_type": auth_type,
+        "private_key_content": private_key_content,
+        "private_key_passphrase": request.headers.get("private_key_passphrase", ""),
+        "credential_encoding": request.headers.get("credential_encoding", "url"),
+        "port": request.headers.get("port", "5986" if str(os_type or "").strip().lower() == "windows" else "22"),
+        "ansible_node_id": ansible_node_id,
+        "winrm_scheme": request.headers.get("winrm_scheme", "https"),
+        "winrm_transport": request.headers.get("winrm_transport", "ntlm"),
+        "winrm_cert_validation": request.headers.get("winrm_cert_validation", "false"),
+        "namespace": request.headers.get("namespace", "root\\cimv2"),
+        "timeout": _header_timeout(request, 60),
+    }
+
+
+@monitor_router.get("/process/metrics")
+async def process_metrics(request):
+    try:
+        headers = _process_collect_headers(request, require_ansible_node=True)
+    except ValueError as error:
+        return _monitor_error_response("process", str(error), status=400, host=request.headers.get("host"))
+
+    def build_params(req):
+        return {
+            "monitor_type": "process",
+            **headers,
+            "tags": _standard_tags(
+                req,
+                defaults={
+                    "instance_type": "process",
+                    "collect_type": "http",
+                    "config_type": "process",
+                },
+            ),
+        }
+
+    return await _run_monitor_handler(
+        request,
+        monitor_type="process",
+        build_params=build_params,
+        accept_labels=lambda params: {"host": params.get("host")},
+        error_labels=lambda: {"host": request.headers.get("host")},
+        log_name="Process",
+    )
+
+
+@monitor_router.get("/windows/wmi/process/metrics")
+async def process_wmi_metrics(request):
+    try:
+        headers = _process_collect_headers(request, require_ansible_node=False)
+    except ValueError as error:
+        return _monitor_error_response("process_wmi", str(error), status=400, host=request.headers.get("host"))
+
+    def build_params(req):
+        return {
+            "monitor_type": "process_wmi",
+            **headers,
+            "tags": _standard_tags(
+                req,
+                defaults={
+                    "instance_type": "process",
+                    "collect_type": "http",
+                    "config_type": "windows_wmi",
+                },
+            ),
+        }
+
+    return await _run_monitor_handler(
+        request,
+        monitor_type="process_wmi",
+        build_params=build_params,
+        accept_labels=lambda params: {"host": params.get("host")},
+        error_labels=lambda: {"host": request.headers.get("host")},
+        log_name="Process WMI",
     )
 
 

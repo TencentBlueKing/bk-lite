@@ -3,7 +3,7 @@ import contextlib
 from io import StringIO
 
 from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import tool
+from langchain_core.tools import ToolException, tool
 
 # BL-NEW-001：扩充危险内建黑名单。仅靠 SAFE_BUILTINS 白名单 + 屏蔽 import 不足以
 # 防住沙箱逃逸——这些内建函数可用于反射取属性、读全局命名空间、动态编译/执行或读写
@@ -157,13 +157,19 @@ def python_execute_direct(code: str, config: RunnableConfig) -> str:
     Returns:
         执行结果
     """
-    from apps.opspilot.services.python_sandbox.runtime import SandboxUnavailable
+    from apps.opspilot.services.python_sandbox.runtime import PythonFailure, SandboxUnavailable
 
     configurable = (config or {}).get("configurable", {})
     sandbox = configurable.get("python_sandbox")
     if sandbox is None:
-        return "Python 执行环境不可用：当前任务没有配置工作区"
+        raise ToolException("Python 执行环境不可用：当前任务没有配置工作区")
     try:
-        return sandbox.execute(code)
+        value = sandbox.execute(code)
     except SandboxUnavailable:
-        return "Python 执行环境不可用，请检查 Server 的 Python 和任务工作目录"
+        raise ToolException("Python 执行环境不可用，请检查 Server 的 Python 和任务工作目录") from None
+    if isinstance(value, PythonFailure):
+        raise ToolException(str(value))
+    return value
+
+
+python_execute_direct.handle_tool_error = True

@@ -1,4 +1,5 @@
-import { applyChatContentEvent, JOB_FOLLOWUP_CHECK_FAILED_EVENT, JOB_SUBMITTED_EVENT, JOB_TASK_OUTCOME_EVENT } from '@bk-lite/chat-content/core';
+import { appendTimelineText, appendTimelineTool, isInlineActivity, parseSteer, textMessageId, type TimelineChunk } from '@bk-lite/chat-content/timeline';
+import { applyChatContentEvent, runElapsedMs, JOB_FOLLOWUP_CHECK_FAILED_EVENT, JOB_SUBMITTED_EVENT, JOB_TASK_OUTCOME_EVENT } from '@bk-lite/chat-content/core';
 /**
  * AG-UI 协议消息处理器
  * 负责处理不同类型的 AG-UI 消息
@@ -114,8 +115,14 @@ export const finalizePendingToolCalls = (
 };
 
 export class AGUIMessageHandler {
+  private runStart?: AGUIMessage;
+  private elapsedMs?: number;
   private contentBlocks: ContentBlock[] = [];
+  private timeline: TimelineChunk[] = [];
   private currentTextBlock: string = '';
+  private retractBoundary = 0;
+  private inlineActivity = false;
+  private currentMessageId?: string;
   private thinkingContent: string = '';
   private isThinking: boolean = false;
   private isStreaming: boolean = true;  // 流式回复状态，默认为 true
@@ -142,7 +149,8 @@ export class AGUIMessageHandler {
     botMessage: CustomChatMessage,
     updateMessages: MessageUpdateFn,
     toolCallsRef: Map<string, ToolCallInfo>,
-    onContextUsage?: (usage: LlmContextUsage) => void
+    onContextUsage?: (usage: LlmContextUsage) => void,
+    private readonly inline = false,
   ) {
     this.botMessage = botMessage;
     this.updateMessages = updateMessages;
@@ -199,7 +207,7 @@ export class AGUIMessageHandler {
           ? {
             ...msgItem,
             // 流式过程中禁止用空串覆盖已有正文，避免中途「回答变空」
-            content: content || msgItem.content || '',
+            content: this.inline ? content : content || msgItem.content || '',
             thinking: thinking !== undefined ? thinking : msgItem.thinking,
             isThinking: isThinking !== undefined ? isThinking : msgItem.isThinking,
             browserStepProgress: browserStepProgress !== undefined ? browserStepProgress : msgItem.browserStepProgress,
@@ -234,10 +242,12 @@ export class AGUIMessageHandler {
             skillViews: this.skillViews.length > 0 ? this.skillViews : msgItem.skillViews,
             wikiCitations: this.wikiCitations.length > 0 ? this.wikiCitations : msgItem.wikiCitations,
             wikiMaterialWrites: this.wikiMaterialWrites.length > 0 ? this.wikiMaterialWrites : msgItem.wikiMaterialWrites,
+            elapsedMs: this.elapsedMs,
             plannedExecutionSteps: this.snapshotPlannedSteps() ?? msgItem.plannedExecutionSteps,
             plannedExecutionActivity: this.isStreaming && this.plannedExecutionActivity?.stepIndex === this.plannedExecutionState.currentStepIndex
               ? this.plannedExecutionActivity : undefined,
             plannedExecutionStatus: this.plannedExecutionStatus,
+            timeline: this.timeline.length ? this.timeline.slice() : undefined,
             toolCalls: this.snapshotToolCalls() ?? msgItem.toolCalls,
             isStreamingTools: this.isStreaming,
             updateAt: new Date().toISOString()
@@ -363,7 +373,7 @@ export class AGUIMessageHandler {
   handleAssistantTextRetract() {
     this.stopThinking();
     this.currentTextBlock = '';
-    while (this.contentBlocks.length > 0) {
+    while (this.contentBlocks.length > this.retractBoundary) {
       const last = this.contentBlocks[this.contentBlocks.length - 1];
       if (last.type !== 'text') {
         break;
@@ -410,10 +420,15 @@ export class AGUIMessageHandler {
    */
   handleToolCallStart(toolCallId: string, toolCallName: string, stepIndex?: number | null) {
     this.stopThinking();
-    // 工具轮次前的流式正文视为旁白：丢弃而非落盘，避免「先分析再调工具」泄漏到对话。
-    this.currentTextBlock = '';
-
-
+    if (this.inline) {
+      // Some streams begin a tool directly without a preceding TEXT_MESSAGE_END.
+      this.flushCurrentTextBlock();
+      if (!this.toolCallsRef.has(toolCallId)) appendTimelineTool(this.timeline, toolCallId, this.getFullContent());
+      this.currentMessageId = undefined;
+      this.retractBoundary = this.contentBlocks.length;
+    } else {
+      this.currentTextBlock = '';
+    }
     this.toolCallsRef.set(toolCallId, {
       name: toolCallName,
       args: '',
@@ -928,6 +943,9 @@ export class AGUIMessageHandler {
   handle(aguiData: AGUIMessage): boolean {
     switch (aguiData.type) {
       case 'RUN_STARTED':
+        this.runStart = aguiData;
+        this.inlineActivity = this.inline && isInlineActivity(aguiData);
+        this.currentMessageId = undefined;
         this.handleRunStarted();
         return false;
 
@@ -949,10 +967,21 @@ export class AGUIMessageHandler {
         }
         return false;
 
-      case 'TEXT_MESSAGE_START':
-        // 新文本消息开始前先落盘上一段，避免后续工具/自定义事件打空 currentTextBlock 时丢字
-        this.flushCurrentTextBlock();
+      case 'TEXT_MESSAGE_START': {
+        if (!this.inlineActivity) {
+          this.flushCurrentTextBlock();
+          return false;
+        }
+        const id = textMessageId(aguiData);
+        if (!id || id === this.currentMessageId) return false;
+        if (this.currentMessageId) {
+          this.flushCurrentTextBlock();
+          appendTimelineText(this.timeline, this.getFullContent());
+          this.retractBoundary = this.contentBlocks.length;
+        }
+        this.currentMessageId = id;
         return false;
+      }
 
       case 'TEXT_MESSAGE_CHUNK':
       case 'TEXT_MESSAGE_CONTENT':
@@ -962,7 +991,8 @@ export class AGUIMessageHandler {
         return false;
 
       case 'TEXT_MESSAGE_END':
-        this.flushCurrentTextBlock();
+        // Another frame with the same id may continue the same Markdown paragraph.
+        if (!this.inlineActivity) this.flushCurrentTextBlock();
         this.updateMessageContent(this.getFullContent(), undefined, undefined, this.thinkingContent, this.isThinking);
         return false;
 
@@ -1018,6 +1048,7 @@ export class AGUIMessageHandler {
         return true;
 
       case 'RUN_FINISHED':
+        this.elapsedMs = runElapsedMs(this.runStart, aguiData);
         this.completeStream();
         return true;
 
@@ -1026,6 +1057,17 @@ export class AGUIMessageHandler {
         const customName = aguiData.name || (typeof customValue === 'object' && customValue && 'name' in customValue
           ? String((customValue as { name?: string }).name || '')
           : '');
+        if (customName === 'conversation_steer' && this.inlineActivity) {
+          const steer = parseSteer(customValue);
+          if (!steer) return false;
+          this.flushCurrentTextBlock();
+          appendTimelineText(this.timeline, this.getFullContent());
+          this.timeline.push(steer);
+          this.retractBoundary = this.contentBlocks.length;
+          this.currentMessageId = undefined;
+          this.updateMessageContent(this.getFullContent(), undefined, undefined, this.thinkingContent, false);
+          return false;
+        }
         const plannedKind = looksLikePlannedExecutionPayload(customValue);
         if (customName === 'stream_keepalive' || customName === 'planned_step_hidden_text') {
           return false;
@@ -1057,6 +1099,9 @@ export class AGUIMessageHandler {
           this.handleBrowserTaskReceived(customValue as BrowserTaskReceivedValue);
         } else if (customName === 'approval_request' && customValue) {
           this.handleApprovalRequest(customValue as ApprovalRequestValue);
+        } else if (customName === 'approval_result' && customValue) {
+          this.approvalRequests = applyChatContentEvent({ approvalRequests: this.approvalRequests }, customName, customValue, Date.now()).approvalRequests || [];
+          this.updateMessageContent(this.getFullContent(), undefined, undefined, this.thinkingContent, this.isThinking);
         } else if (customName === 'user_choice_request' && customValue) {
           this.handleUserChoiceRequest(customValue as UserChoiceRequestValue);
         } else if (customName === 'skill_package_catalog_changed' && customValue && typeof window !== 'undefined') {

@@ -46,6 +46,8 @@
     仍在权限位层直通，测不出填错；钥匙名单外即使超管也 403。声明 permission 后**必须用非超管
     实测一次**，并用名单外端点确认 Scope。
 - ✅ **`team_free` 仅限无组织维度的公共元信息接口**，须附「响应不含组织字段」断言测试并经安全评审。
+- ✅ 监控按名称查询走新路径 `monitor/metrics/instant-by-name`、`monitor/metrics/range-by-name`（`instance_name` + `metric_name`，可选 `object_name`）。原 `instant` / `range` 仍只收主键，不得改入参。名称必须精确匹配，禁止 `icontains`。
+- ✅ 监控单策略配置走 NATS 同口径 OpenAPI：`GET monitor/standalone-policies`、`GET monitor/standalone-policies/detail`、`GET monitor/policies/search`、`GET monitor/condition-metrics`；写操作先 `POST .../preview-create|update|delete` 再 `POST .../apply-create|update|delete`。不开放策略组写接口，不接受原始查询语句。原 `GET monitor/policies` 与 `POST monitor/standalone-policies`（主机快捷创建）保持不变。
 
 ### 启动期 fail-closed（契约错误阻断启动，属预期行为）
 

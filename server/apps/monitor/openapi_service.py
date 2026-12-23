@@ -137,6 +137,34 @@ def list_metrics(*, team, page, page_size, keyword, monitor_object_id):
     return page_result(queryset, page, page_size, _metric_item)
 
 
+def query_metric_instant_by_name(*, team, instance_name, metric_name, object_name=""):
+    prepared = _prepare_metric_query_by_name(team, instance_name=instance_name, metric_name=metric_name, object_name=object_name)
+    if prepared.get("result") is False:
+        return prepared
+    result = query_metric_instant(team=team, instance_id=prepared["instance"].id, metric_id=prepared["metric"].id)
+    return _attach_name_fields(result, prepared)
+
+
+def query_metric_range_by_name(*, team, instance_name, metric_name, start, end, step="5m", object_name=""):
+    start_at, end_at = _aware(start), _aware(end)
+    if end_at <= start_at:
+        return {"result": False, "message": "开始时间必须早于结束时间"}
+    if end_at - start_at > METRIC_RANGE_WINDOW:
+        return {"result": False, "message": "查询时间范围不能超过 6 小时"}
+    prepared = _prepare_metric_query_by_name(team, instance_name=instance_name, metric_name=metric_name, object_name=object_name)
+    if prepared.get("result") is False:
+        return prepared
+    result = query_metric_range(
+        team=team,
+        instance_id=prepared["instance"].id,
+        metric_id=prepared["metric"].id,
+        start=start,
+        end=end,
+        step=step,
+    )
+    return _attach_name_fields(result, prepared)
+
+
 def query_metric_instant(*, team, instance_id, metric_id):
     prepared = _prepare_metric_query(team, instance_id, metric_id)
     if prepared.get("result") is False:
@@ -215,6 +243,54 @@ def query_metric_range(*, team, metric_id, start, end, instance_id=None, step="5
         "end": end.isoformat(),
         **projected,
     }
+
+
+def _attach_name_fields(result, prepared):
+    if not isinstance(result, dict) or result.get("result") is False:
+        return result
+    result["object_name"] = prepared["instance"].monitor_object.name
+    result["metric_name"] = prepared["metric"].name
+    result["instance_name"] = prepared["instance"].name
+    return result
+
+
+def _prepare_metric_query_by_name(team, *, instance_name, metric_name, object_name=""):
+    ids = team_ids(team)
+    if not ids:
+        return {"result": False, "message": "监控实例不存在"}
+    obj = None
+    object_name = (object_name or "").strip()
+    if object_name:
+        objects = list(MonitorObject.objects.filter(name=object_name, is_visible=True)[:2])
+        if len(objects) == 0:
+            return {"result": False, "message": "监控对象不存在"}
+        if len(objects) > 1:
+            return {"result": False, "message": "监控对象不唯一"}
+        obj = objects[0]
+    queryset = MonitorInstance.objects.filter(
+        is_deleted=False,
+        monitorinstanceorganization__organization__in=ids,
+    )
+    if obj is not None:
+        queryset = queryset.filter(monitor_object_id=obj.id)
+    queryset = queryset.distinct()
+    name = (instance_name or "").strip()
+    named = list(queryset.filter(name=name)[:2])
+    if not named:
+        named = list(queryset.filter(id=str((name,)))[:2])
+    if len(named) == 0:
+        return {"result": False, "message": "监控实例不存在"}
+    if len(named) > 1:
+        return {"result": False, "message": "监控实例不唯一，请传入 instance_name"}
+    instance = named[0]
+    if not instance.monitor_object.is_visible:
+        return {"result": False, "message": "监控对象不存在"}
+    metrics = list(Metric.objects.filter(monitor_object_id=instance.monitor_object_id, name=metric_name)[:2])
+    if len(metrics) == 0:
+        return {"result": False, "message": "监控指标不存在"}
+    if len(metrics) > 1:
+        return {"result": False, "message": "监控指标不唯一，请改用 metric_id"}
+    return _prepare_metric_query(team, instance.id, metrics[0].id)
 
 
 def _prepare_metric_query(team, instance_id, metric_id):
@@ -316,7 +392,7 @@ def _actor(team, user_info):
     return {
         "username": info.get("user") or "",
         "domain": info.get("domain") or "domain.com",
-        "current_team": ids[0],
+        "current_team": ids[0] if len(ids) == 1 else None,
         "include_children": False,
         "is_superuser": False,
         "group_list": ids,
@@ -403,10 +479,18 @@ def create_integration(
     configs=None,
     policy_group=None,
     credential=None,
+    organization_id=None,
 ):
     actor = _actor(team, user_info)
     if actor is None or _visible_object(monitor_object_id) is None:
         return _rejected("监控对象不存在")
+    from apps.core.openapi.team_choice import choose_active_team
+
+    chosen_team = choose_active_team(actor["data_team_ids"], organization_id)
+    if organization_id not in (None, "") and chosen_team is None:
+        return _rejected("组织不存在")
+    if chosen_team is not None:
+        actor["current_team"] = chosen_team
     plugin = MonitorPlugin.objects.filter(id=monitor_plugin_id, monitor_object__id=monitor_object_id).first()
     if plugin is None:
         return _rejected("插件不存在")
@@ -616,3 +700,277 @@ def _policy_group_item(group, default_ids, plugin_id):
     if plugin_id is not None:
         payload["has_applicable_rule"] = applicable > 0
     return payload
+
+
+_CPU_METRIC_NAMES = {
+    "cpu_usage",
+    "cpu_usage_total",
+    "cpu_usage_active",
+    "cpu_usage_percent",
+    "cpu_usage_average_gauge",
+    "node_cpu_utilization",
+    "cpu_used_percent",
+    "cpu_ratio",
+}
+_CPU_PART_SKIP = ("idle", "iowait", "irq", "softirq", "steal", "guest", "nice")
+_HOST_OBJECT_NAMES = {"os", "host", "linux", "node"}
+
+
+def _metric_score(metric, requested):
+    display = (metric.display_name or "").strip()
+    name = (metric.name or "").strip().lower()
+    asked = (requested or "").strip()
+    if asked and display == asked:
+        return 100
+    if asked and asked in display:
+        return 90
+    cpu_request = asked.lower() in {"cpu使用率", "cpu usage", "cpu"} or "cpu" in asked.lower()
+    if not cpu_request:
+        return 0
+    if any(part in name for part in _CPU_PART_SKIP):
+        return 0
+    if name in _CPU_METRIC_NAMES:
+        return 80
+    if "cpu" in name and "usage" in name:
+        return 60
+    return 0
+
+
+def _host_instances(team_id, host):
+    base = (
+        MonitorInstance.objects.filter(is_deleted=False, monitorinstanceorganization__organization=team_id)
+        .select_related("monitor_object")
+        .distinct()
+    )
+    exact = list(base.filter(ip=host))
+    if exact:
+        return exact
+    return list(base.filter(Q(ip__icontains=host) | Q(name__icontains=host)))
+
+
+def _policy_covers(policy, instance_id, threshold):
+    source = policy.source if isinstance(policy.source, dict) else {}
+    values = {str(item) for item in source.get("values") or []}
+    if str(instance_id) not in values:
+        return False
+    for item in policy.threshold or []:
+        try:
+            if float(item.get("value")) == float(threshold):
+                return True
+        except (TypeError, ValueError):
+            continue
+    return False
+
+
+def create_standalone_policy(*, team, user_info, name, host, metric_name, threshold, organization_id=None):
+    actor = _actor(team, user_info)
+    if actor is None:
+        return _rejected("需要当前组织")
+    from apps.core.openapi.team_choice import choose_active_team
+
+    chosen = choose_active_team(actor["data_team_ids"], organization_id)
+    if chosen is None:
+        return _rejected("需要当前组织")
+    policy_name = str(name or "").strip()
+    host_text = str(host or "").strip()
+    if not policy_name or not host_text:
+        return _rejected("请填写策略名称和主机")
+    try:
+        threshold_value = float(threshold)
+    except (TypeError, ValueError):
+        return _rejected("阈值必须是数字")
+    instances = _host_instances(chosen, host_text)
+    if not instances:
+        return _rejected("当前组织没有这台主机的监控实例")
+    ranked = []
+    for instance in instances:
+        metrics = Metric.objects.filter(monitor_object_id=instance.monitor_object_id)
+        best = None
+        best_score = 0
+        for metric in metrics:
+            score = _metric_score(metric, metric_name)
+            if score > best_score:
+                best = metric
+                best_score = score
+        if best is not None:
+            ranked.append((best_score, instance, best))
+    if not ranked:
+        return _rejected("这台主机的监控对象上没有 CPU 使用率指标")
+    ranked.sort(key=lambda item: (-item[0], item[1].monitor_object.name not in _HOST_OBJECT_NAMES, item[1].id))
+    top_score = ranked[0][0]
+    top = [item for item in ranked if item[0] == top_score]
+    host_like = [item for item in top if (item[1].monitor_object.name or "").lower() in _HOST_OBJECT_NAMES]
+    chosen_rows = host_like or top
+    if len(chosen_rows) != 1:
+        return _rejected("匹配到多台实例或多条 CPU 指标，没有创建策略")
+    _score, instance, metric = chosen_rows[0]
+    same_name = MonitorPolicy.objects.filter(name=policy_name)
+    for policy in same_name:
+        if _policy_covers(policy, instance.id, threshold_value):
+            return {
+                "id": policy.id,
+                "created": False,
+                "name": policy.name,
+                "instance_id": instance.id,
+                "metric_id": metric.id,
+                "metric_name": metric.display_name or metric.name,
+                "threshold": threshold_value,
+            }
+    if same_name.exists():
+        return _rejected("同名单告警策略已存在")
+    payload = {
+        "name": policy_name,
+        "monitor_object_id": instance.monitor_object_id,
+        "query_condition": {"type": "metric", "metric_id": metric.id, "filter": []},
+        "threshold": [{"level": "warning", "method": ">", "value": threshold_value}],
+        "algorithm": "avg_over_time",
+        "group_algorithm": "avg",
+        "schedule": {"type": "min", "value": 5},
+        "period": {"type": "min", "value": 5},
+        "source": {"type": "instance", "values": [instance.id]},
+        "trigger_count": 1,
+        "recovery_condition": 5,
+        "notice": False,
+    }
+    policy_user = {
+        "user": actor["username"],
+        "domain": actor["domain"] or "domain.com",
+        "team": chosen,
+        "include_children": False,
+    }
+    from apps.monitor.nats.policy_admin_write import apply_monitor_policy_change, preview_monitor_policy_change
+
+    preview = preview_monitor_policy_change(action="create_standalone", payload=payload, user_info=policy_user)
+    if not preview.get("result"):
+        return _rejected(preview.get("message") or "不能创建策略")
+    applied = apply_monitor_policy_change(
+        action="create_standalone",
+        payload=payload,
+        confirm_token=(preview.get("data") or {}).get("confirm_token"),
+        user_info=policy_user,
+    )
+    if not applied.get("result"):
+        return _rejected(applied.get("message") or "不能创建策略")
+    return {
+        "id": (applied.get("data") or {}).get("id"),
+        "created": True,
+        "name": policy_name,
+        "instance_id": instance.id,
+        "metric_id": metric.id,
+        "metric_name": metric.display_name or metric.name,
+        "threshold": threshold_value,
+    }
+
+
+_STANDALONE_POLICY_ACTIONS = frozenset({"create_standalone", "update_standalone", "delete_standalone"})
+
+
+def _nats_user_info(team, user_info, organization_id=None):
+    actor = _actor(team, user_info)
+    if actor is None:
+        return None, _rejected("需要当前组织")
+    from apps.core.openapi.team_choice import choose_active_team
+
+    chosen = choose_active_team(actor["data_team_ids"], organization_id)
+    if chosen is None:
+        return None, _rejected("需要当前组织")
+    username = str(actor["username"] or "").strip()
+    if not username:
+        return None, _rejected("缺少用户或组织信息")
+    return {
+        "user": username,
+        "domain": actor["domain"] or "domain.com",
+        "team": chosen,
+        "include_children": False,
+    }, None
+
+
+def _unwrap_nats(result):
+    if not isinstance(result, dict):
+        return _rejected("策略接口返回异常")
+    if result.get("result") is False:
+        return _rejected(result.get("message") or "不能执行策略操作")
+    data = result.get("data")
+    message = result.get("message") or ""
+    if isinstance(data, dict):
+        payload = dict(data)
+        if message:
+            payload["message"] = message
+        if "count" in result and "count" not in payload:
+            payload["count"] = result["count"]
+        return payload
+    return {"items": data if data is not None else [], "count": result.get("count", 0), "message": message}
+
+
+def list_standalone_policies(*, team, user_info, page, page_size, name, monitor_object_id, instance_id, organization_id=None):
+    nats_user, error = _nats_user_info(team, user_info, organization_id)
+    if error:
+        return error
+    from apps.monitor.nats.policy_admin import list_standalone_monitor_policies
+
+    return _unwrap_nats(
+        list_standalone_monitor_policies(
+            monitor_object_id=monitor_object_id,
+            name=name,
+            instance_id=instance_id or None,
+            page=page,
+            page_size=page_size,
+            user_info=nats_user,
+        )
+    )
+
+
+def get_standalone_policy(*, team, user_info, policy_id, organization_id=None):
+    nats_user, error = _nats_user_info(team, user_info, organization_id)
+    if error:
+        return error
+    from apps.monitor.nats.policy_admin import get_standalone_monitor_policy
+
+    return _unwrap_nats(get_standalone_monitor_policy(policy_id=policy_id, user_info=nats_user))
+
+
+def search_policies(*, team, user_info, name, organization_id=None):
+    nats_user, error = _nats_user_info(team, user_info, organization_id)
+    if error:
+        return error
+    from apps.monitor.nats.monitor import search_monitor_policies
+
+    return _unwrap_nats(search_monitor_policies(name=name, user_info=nats_user))
+
+
+def list_condition_metrics(*, team, user_info, monitor_object_id, organization_id=None):
+    nats_user, error = _nats_user_info(team, user_info, organization_id)
+    if error:
+        return error
+    from apps.monitor.nats.policy_admin import list_monitor_condition_metrics
+
+    return _unwrap_nats(list_monitor_condition_metrics(monitor_object_id=monitor_object_id, user_info=nats_user))
+
+
+def preview_standalone_policy_change(*, team, user_info, action, payload, organization_id=None):
+    if action not in _STANDALONE_POLICY_ACTIONS:
+        return _rejected("不支持的操作")
+    nats_user, error = _nats_user_info(team, user_info, organization_id)
+    if error:
+        return error
+    from apps.monitor.nats.policy_admin_write import preview_monitor_policy_change
+
+    return _unwrap_nats(preview_monitor_policy_change(action=action, payload=payload, user_info=nats_user))
+
+
+def apply_standalone_policy_change(*, team, user_info, action, payload, confirm_token, organization_id=None):
+    if action not in _STANDALONE_POLICY_ACTIONS:
+        return _rejected("不支持的操作")
+    nats_user, error = _nats_user_info(team, user_info, organization_id)
+    if error:
+        return error
+    from apps.monitor.nats.policy_admin_write import apply_monitor_policy_change
+
+    return _unwrap_nats(
+        apply_monitor_policy_change(
+            action=action,
+            payload=payload,
+            confirm_token=confirm_token,
+            user_info=nats_user,
+        )
+    )

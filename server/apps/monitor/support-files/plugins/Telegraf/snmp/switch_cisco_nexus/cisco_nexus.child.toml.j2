@@ -64,6 +64,8 @@
         name = "fan_name"
         is_tag = true
 
+# 风扇/电源映射不是幂等的，电源还会 pop 掉 ent_class。
+# tagpass 跨 key 是 OR，只锁本实例的 instance_id，避免同品牌多台连转或丢点。
 [[processors.starlark]]
     namepass = ["snmp", "device_psu", "device_fan"]
     source = '''
@@ -122,4 +124,4 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["cisco_nexus"]
+        instance_id = ["{{ instance_id }}"]

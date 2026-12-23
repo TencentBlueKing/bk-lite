@@ -2,16 +2,6 @@ import os
 import tempfile
 import warnings
 
-# MarkItDown 在包导入阶段会加载音频 converter；Wiki 不支持音频资料,
-# 这里仅忽略未使用音频能力导致的 ffmpeg 环境提示。
-with warnings.catch_warnings():
-    warnings.filterwarnings(
-        "ignore",
-        message="Couldn't find ffmpeg or avconv.*",
-        category=RuntimeWarning,
-    )
-    from markitdown import MarkItDown
-
 SUPPORTED_FILE_EXTENSIONS = (
     ".pdf",
     ".docx",
@@ -68,6 +58,16 @@ class MarkItDownParser:
         return self._convert(url, vision_client=vision_client, vision_model=vision_model)
 
     def _convert(self, source, *, vision_client=None, vision_model=None) -> str:
+        # MarkItDown 在包导入阶段会加载音频 converter；Wiki 不支持音频资料,
+        # 这里仅忽略未使用音频能力导致的 ffmpeg 环境提示。
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "ignore",
+                message="Couldn't find ffmpeg or avconv.*",
+                category=RuntimeWarning,
+            )
+            from markitdown import MarkItDown
+
         kwargs = {}
         if vision_client is not None and vision_model:
             kwargs["llm_client"] = vision_client

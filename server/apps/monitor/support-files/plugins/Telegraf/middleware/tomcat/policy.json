@@ -76,56 +76,6 @@
         }
       ],
       "group_algorithm": "max"
-    },
-    {
-      "name": "Tomcat 网络出流量异常",
-      "alert_name": "Tomcat ${resource_name} 出流量突增，当前 ${value}",
-      "description": "监控发送的字节数，若突增可能表明响应数据过大，需优化压缩策略。",
-      "metric_name": "tomcat_connector_bytes_sent",
-      "algorithm": "max_over_time",
-      "threshold": [
-        {
-          "level": "critical",
-          "value": 100,
-          "method": ">="
-        },
-        {
-          "level": "error",
-          "value": 50,
-          "method": ">="
-        },
-        {
-          "level": "warning",
-          "value": 20,
-          "method": ">="
-        }
-      ],
-      "group_algorithm": "max"
-    },
-    {
-      "name": "Tomcat 网络入流量异常",
-      "alert_name": "Tomcat ${resource_name} 入流量突增，当前 ${value}",
-      "description": "检测接收的字节数，若异常增长可能遭受攻击或大数据上传，需启用限流。",
-      "metric_name": "tomcat_connector_bytes_received",
-      "algorithm": "max_over_time",
-      "threshold": [
-        {
-          "level": "critical",
-          "value": 100,
-          "method": ">="
-        },
-        {
-          "level": "error",
-          "value": 50,
-          "method": ">="
-        },
-        {
-          "level": "warning",
-          "value": 20,
-          "method": ">="
-        }
-      ],
-      "group_algorithm": "max"
     }
   ]
 }

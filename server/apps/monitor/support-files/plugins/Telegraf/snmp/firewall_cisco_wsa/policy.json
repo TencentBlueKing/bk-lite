@@ -7,7 +7,7 @@
       "alert_name": "防火墙${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "监控 Cisco Secure Web Appliance 代理 CPU 使用率，当持续高于阈值时触发告警，提示代理处理负载过高，避免网页过滤与缓存转发性能下降。",
       "metric_name": "device_cpu_usage",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -25,14 +25,18 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "Cisco WSA防火墙内存缓冲使用率过高",
       "alert_name": "防火墙${resource_name} 内存缓冲使用率过高，当前 ${value}",
       "description": "监控 Cisco Secure Web Appliance 代理内存缓冲使用率（cacheMemoryBufferUsagePct），当持续高于阈值时触发告警，提示代理缓冲资源紧张。",
       "metric_name": "device_memory_usage",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -50,7 +54,11 @@
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "Cisco WSA防火墙缓存存储使用率过高",

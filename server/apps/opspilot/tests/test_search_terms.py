@@ -1,12 +1,15 @@
 """问句词表：原词加固定同义词，不把两个概念粘成一个短语。"""
 
 import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from apps.core.utils.loader import LanguageLoader
-from apps.opspilot.metis.llm.middleware.tool_runtime import repeated_or_search_denial, terminal_success_denial
+from apps.opspilot.metis.llm.tools.log import queries
+from apps.opspilot.metis.llm.tools.monitor import metrics, monitor_apply_policy_change
 from apps.opspilot.metis.llm.tools.search_terms import (
     accepted_model_keyword,
     build_search_terms,
@@ -14,6 +17,7 @@ from apps.opspilot.metis.llm.tools.search_terms import (
     user_message_from_config,
     user_question_for_search,
 )
+from apps.opspilot.services.tool_policies.tool_runtime import repeated_or_search_denial, terminal_success_denial
 from apps.opspilot.services.workflow_attachment_service import MINIO_CONNECTION_FAILURE_MESSAGE
 
 
@@ -296,21 +300,55 @@ def test_failed_alerts_list_does_not_block_a_corrected_retry():
     assert repeated_or_search_denial(request) is None
 
 
-def test_second_log_search_is_denied_after_success():
-    request = type(
-        "Req",
-        (),
-        {
-            "tool_call": {"id": "call-2", "name": "log_search_structured", "args": {"keyword": "connection refused"}},
-            "messages": [
-                ToolMessage(content='{"success": true, "data": []}', tool_call_id="call-1", name="log_search_structured"),
-            ],
-        },
-    )()
-    denied = repeated_or_search_denial(request)
-    assert denied is not None
-    assert "空结果" in denied.content
-    assert "不是参数错误" in denied.content
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("tool", "first", "second", "empty"),
+    [
+        (queries.log_search_raw, {"query": "ERROR"}, {"query": 'level:="ERROR"'}, []),
+        (queries.log_search_structured, {"log_group_ids": ["a"]}, {"log_group_ids": ["b"]}, []),
+        (
+            metrics.monitor_query_metric_data,
+            {"monitor_obj_id": "1", "metric": "cpu_usage_iowait"},
+            {"monitor_obj_id": "1", "metric": "disk_used_percent"},
+            {"data": {"resultType": "matrix", "result": []}, "stats": {"seriesMatched": "0"}},
+        ),
+        (
+            metrics.monitor_query_metric_data,
+            {"monitor_obj_id": "1", "metric": "cpu_usage_total", "instance_ids": ["host-a"]},
+            {"monitor_obj_id": "1", "metric": "cpu_usage_total", "instance_ids": ["host-b"]},
+            {"data": {"resultType": "matrix", "result": []}},
+        ),
+        (
+            metrics.monitor_query_metric_data,
+            {"monitor_obj_id": "1", "metric": "cpu_usage_total", "start": 1700000000000, "end": 1700003600000},
+            {"monitor_obj_id": "1", "metric": "cpu_usage_total", "start": 1700003600000, "end": 1700007200000},
+            {"stats": {"seriesMatched": "0"}},
+        ),
+    ],
+    ids=["log-filter", "log-group", "metric", "instance", "time-window"],
+)
+async def test_read_query_after_empty_result_only_blocks_identical_arguments(monkeypatch, tool, first, second, empty):
+    from apps.opspilot.metis.llm.chain.entity import BasicLLMRequest
+    from apps.opspilot.services.pi_tools import ToolSession
+
+    calls = []
+
+    def query(method, config, query_data):
+        calls.append(query_data)
+        return {"success": True, "data": empty if len(calls) == 1 else [{"value": "second-hit"}]}
+
+    monkeypatch.setattr(queries, "call_log_rpc", query)
+    monkeypatch.setattr(metrics, "call_monitor_rpc", query)
+    session = ToolSession(BasicLLMRequest(user_message="查询 error 和 timeout"), AsyncMock())
+    session.business.tools = [tool]
+    async with session:
+        result = await session.call(tool.name, first, "first")
+        assert not result["error"]
+        changed = await session.call(tool.name, second, "changed")
+        assert not changed["error"] and "second-hit" in changed["content"]
+        repeated = await session.call(tool.name, dict(reversed(first.items())), "repeat")
+        assert repeated["error"] and "相同参数" in repeated["content"]
+    assert len(calls) == 2 and calls[0] != calls[1]
 
 
 def test_non_empty_success_can_query_again_with_different_args():
@@ -342,11 +380,10 @@ def test_non_empty_success_can_query_again_with_different_args():
     ],
 )
 def test_empty_inventory_only_blocks_new_filters_within_the_same_source_and_page(monkeypatch, first, second, allowed):
-    from langchain.agents import create_agent
     from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
-    from langchain_core.tools import tool
 
-    from apps.opspilot.metis.llm.middleware.tool_runtime import ToolVisibilityMiddleware
+    from apps.opspilot.metis.llm.tools.job_mgmt import tools
+    from apps.opspilot.tests.pi_business import ScriptedTools
 
     class InventoryModel(FakeMessagesListChatModel):
         def bind_tools(self, tools, **kwargs):
@@ -359,22 +396,15 @@ def test_empty_inventory_only_blocks_new_filters_within_the_same_source_and_page
         items = [] if len(invoked) == 1 else [{"id": "inventory-hit"}]
         return {"result": True, "data": {"items": items}}
 
-    from apps.opspilot.services.job_tool_service import TARGET_SOURCE_ALIASES
-
-    @tool("job_mgmt_list_targets")
-    def inventory(source: str = "", cursor: str = "", os_type: str = ""):
-        """列出作业目标。"""
-        return list_page(None, source, cursor, os_type)
-
-    inventory.metadata = {"empty_result_scope": {"source": TARGET_SOURCE_ALIASES, "cursor": {}}}
-
+    monkeypatch.setattr(tools, "list_job_targets", list_page)
+    inventory = tools.job_mgmt_list_targets
     calls = [
         AIMessage(content="", tool_calls=[{"name": inventory.name, "id": str(index), "args": args}]) for index, args in enumerate((first, second))
     ]
-    agent = create_agent(
+    agent = ScriptedTools(
         InventoryModel(responses=[*calls, AIMessage(content="完成")]),
         tools=[inventory],
-        middleware=[ToolVisibilityMiddleware(business_tools=[inventory], active_tools=[inventory])],
+        middleware=[],
     )
     state = agent.invoke({"messages": [HumanMessage(content="列出可用目标")]})
     actual = [message for message in state["messages"] if isinstance(message, ToolMessage)][-1]
@@ -386,25 +416,19 @@ def test_empty_inventory_only_blocks_new_filters_within_the_same_source_and_page
         assert actual.status == "error" and "空结果" in actual.content
 
 
-def test_empty_result_blocks_any_tool_retry():
-    request = type(
-        "Req",
-        (),
-        {
-            "tool_call": {"id": "call-2", "name": "monitor_query_metric_data", "args": {"instance_ids": ["1_10.10.60.12"]}},
-            "messages": [
-                ToolMessage(
-                    content='{"success": true, "data": {"series": [], "count": 0}}',
-                    tool_call_id="call-1",
-                    name="monitor_query_metric_data",
-                ),
-            ],
-        },
-    )()
+@pytest.mark.parametrize("tool", [monitor_apply_policy_change, SimpleNamespace(metadata={"readOnlyHint": "true"}), None])
+def test_empty_result_still_blocks_writes_and_unknown_tools(tool):
+    name = getattr(tool, "name", "unknown")
+    request = SimpleNamespace(
+        tool=tool,
+        tool_call={"id": "call-2", "name": name, "args": {"id": 2}},
+        messages=[
+            AIMessage(content="", tool_calls=[{"id": "call-1", "name": name, "args": {"id": 1}}]),
+            ToolMessage(content='{"success": true, "data": []}', tool_call_id="call-1", name=name),
+        ],
+    )
     denied = repeated_or_search_denial(request)
-    assert denied is not None
-    assert "空结果" in denied.content
-    assert "不是参数错误" in denied.content
+    assert denied is not None and "空结果" in denied.content and "不是参数错误" in denied.content
 
 
 def test_metric_catalog_keyword_miss_allows_a_different_keyword():
@@ -413,6 +437,7 @@ def test_metric_catalog_keyword_miss_allows_a_different_keyword():
         "Req",
         (),
         {
+            "tool": metrics.monitor_list_object_metrics,
             "tool_call": {"id": "call-2", "name": "monitor_list_object_metrics", "args": {"keyword": "memory"}},
             "messages": [
                 ToolMessage(
@@ -424,68 +449,6 @@ def test_metric_catalog_keyword_miss_allows_a_different_keyword():
         },
     )()
     assert repeated_or_search_denial(request) is None
-
-
-def test_monitor_query_metric_data_empty_matrix_blocks_retry_with_different_args():
-    """Prometheus 空矩阵经 wrap_success 后，改 instance_ids / 时间窗仍要拦住。"""
-    payload = {
-        "success": True,
-        "data": {
-            "status": "success",
-            "data": {"resultType": "matrix", "result": []},
-            "stats": {"seriesMatched": "0"},
-        },
-    }
-    request = type(
-        "Req",
-        (),
-        {
-            "tool_call": {
-                "id": "call-2",
-                "name": "monitor_query_metric_data",
-                "args": {"instance_ids": ["other-host"], "start": "2026-10-22 10:00:00", "end": "2026-10-22 11:00:00"},
-            },
-            "messages": [
-                ToolMessage(
-                    content=json.dumps(payload, ensure_ascii=False),
-                    tool_call_id="call-1",
-                    name="monitor_query_metric_data",
-                ),
-            ],
-        },
-    )()
-    denied = repeated_or_search_denial(request)
-    assert denied is not None
-    assert "空结果" in denied.content
-    assert "不是参数错误" in denied.content
-
-    result_only = {
-        "success": True,
-        "data": {"status": "success", "data": {"resultType": "matrix", "result": []}},
-    }
-    series_only = {
-        "success": True,
-        "data": {"status": "success", "stats": {"seriesMatched": "0"}},
-    }
-    for body in (result_only, series_only):
-        again = type(
-            "Req",
-            (),
-            {
-                "tool_call": {
-                    "id": "call-2",
-                    "name": "monitor_query_metric_data",
-                    "args": {"dimensions": {"mount": "/"}},
-                },
-                "messages": [
-                    ToolMessage(content=json.dumps(body), tool_call_id="call-1", name="monitor_query_metric_data"),
-                ],
-            },
-        )()
-        denied_again = repeated_or_search_denial(again)
-        assert denied_again is not None
-        assert "空结果" in denied_again.content
-        assert "不是参数错误" in denied_again.content
 
 
 def test_non_empty_matrix_result_does_not_block_another_query():
@@ -575,6 +538,7 @@ def test_unreachable_service_blocks_retry_for_any_tool():
         "Req",
         (),
         {
+            "tool": queries.log_search_raw,
             "tool_call": {
                 "id": "call-2",
                 "name": "log_search_raw",

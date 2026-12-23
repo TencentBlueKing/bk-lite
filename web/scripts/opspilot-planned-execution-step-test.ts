@@ -10,6 +10,15 @@ import {
 } from '../src/app/opspilot/components/custom-chat-sse/plannedExecutionState';
 import { processHistoryMessageWithExtras } from '../src/app/opspilot/components/custom-chat-sse/historyMessageProcessor';
 
+let actual = createPlannedExecutionState();
+for (const step_index of [1, 2]) {
+  actual = applyPlannedExecutionStep(actual, { phase: 'start', step_index, objective: '查询' });
+  actual = attachToolCallToCurrentStep(actual, `pi-${step_index}`);
+  actual = applyPlannedExecutionStep(actual, { phase: 'end', step_index, objective: '查询' });
+}
+assert.deepEqual(actual.steps.map(step => step.total_steps), [0, 0]);
+assert.deepEqual(actual.steps.map(step => step.toolCallIds), [['pi-1'], ['pi-2']]);
+
 let state = createPlannedExecutionState();
 
 state = applyPlannedExecutionStep(state, {

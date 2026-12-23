@@ -3,9 +3,6 @@
 
 MORE_PAIRS = (
     ("重启取证默认不取当前轮开头", "Restart evidence does not include the start of the current cycle by default"),
-    ("DeepAgent 规划输出无法解析为 JSON 对象: raw=%s", "DeepAgent plan output could not be parsed as a JSON object: raw=%s"),
-    ("DeepAgent 规划重试仍无法解析: raw=%s", "DeepAgent plan retry still could not be parsed: raw=%s"),
-    ("DeepAgent 确认承接重试仍无法解析，保留空步骤", "DeepAgent confirmation retry still could not be parsed. Keeping an empty step list"),
     ("Active Directory 缺少连接参数: {', '.join(missing)}", "Active Directory is missing connection parameters: {0}"),
     ("agent_browser: subprocess 启动失败: {exc}", "agent_browser: failed to start the subprocess: {0}"),
     ("agent-browser 执行失败: {exc}", "agent-browser execution failed: {0}"),

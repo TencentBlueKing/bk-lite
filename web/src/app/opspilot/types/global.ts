@@ -27,7 +27,7 @@ export interface BrowserTaskReceivedData {
 
 
 
-/** DeepAgent planned_execution_step 分组后的对话展示数据 */
+/** 历史planned_execution_step 分组后的对话展示数据 */
 export type PlannedExecutionStepView = PlannedExecutionStepData;
 
 export interface PlannedStepToolCallView {
@@ -41,6 +41,7 @@ export interface PlannedStepToolCallView {
 
 
 export interface CustomChatMessage {
+  timeline?: import('@bk-lite/chat-content/timeline').TimelineChunk[];
   id: string;
   role: 'user' | 'bot';
   content: string;
@@ -76,6 +77,7 @@ export interface CustomChatMessage {
   reportFileDownloads?: ReportFileDownload[];
   repairCommands?: RepairCommands[];
   agentStepProgress?: AgentStepProgressData[];
+  elapsedMs?: number;
   plannedExecutionSteps?: PlannedExecutionStepView[];
   plannedExecutionActivity?: PlannedExecutionActivity;
   jobOutputs?: ChatContentState['jobOutputs'];

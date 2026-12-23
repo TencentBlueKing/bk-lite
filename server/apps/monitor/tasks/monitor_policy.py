@@ -20,8 +20,7 @@ from apps.monitor.services.policy_scan_record import (
     stamp_scan_exception,
     success_scan_fields,
 )
-from apps.monitor.tasks.services.policy_scan import MonitorPolicyScan
-from apps.monitor.tasks.utils.policy_methods import period_to_seconds, source_has_dispatch_targets
+from apps.monitor.services.policy_methods import period_to_seconds, source_has_dispatch_targets
 
 _pending_policy_id = ContextVar("monitor_scan_policy_id", default=None)
 _pending_scan_call = ContextVar("monitor_scan_lock_call", default=None)
@@ -153,6 +152,8 @@ def _run_scan_and_record_success(policy_obj, scan_time, *, record_outcome=True):
     policy_obj.last_run_time = scan_time
     scanner = None
     try:
+        from apps.monitor.tasks.services.policy_scan import MonitorPolicyScan
+
         scanner = MonitorPolicyScan(policy_obj)
         outcome = scanner.run()
     except Exception as exc:
