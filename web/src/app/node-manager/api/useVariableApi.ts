@@ -1,3 +1,4 @@
+import { bindDelete, bindQuery, bindUpdate } from '@/utils/bindRequest';
 import useApiClient from '@/utils/request';
 
 /**
@@ -9,12 +10,12 @@ const useVariableApi = () => {
 
   return {
     // 获取变量列表
-    getVariableList: async (params: {
+    getVariableList: bindQuery<{
       cloud_region_id: number;
       search?: string;
       page?: number;
       page_size?: number;
-    }) => await get('/node_mgmt/api/sidecar_env/', { params }),
+    }>(get, '/node_mgmt/api/sidecar_env/'),
 
     // 创建环境变量
     createVariable: async (data: {
@@ -26,18 +27,15 @@ const useVariableApi = () => {
     }) => await post('/node_mgmt/api/sidecar_env/', data),
 
     // 部分更新环境变量
-    updateVariable: async (
-      id: number,
-      data: {
-        key: string;
-        value?: string;
-        description?: string;
-        type?: string;
-      }
-    ) => await patch(`/node_mgmt/api/sidecar_env/${id}/`, data),
+    updateVariable: bindUpdate<number, {
+      key: string;
+      value?: string;
+      description?: string;
+      type?: string;
+    }>(patch, '/node_mgmt/api/sidecar_env/'),
 
     // 删除环境变量
-    deleteVariable: async (id: string) => await del(`/node_mgmt/api/sidecar_env/${id}/`),
+    deleteVariable: bindDelete<string>(del, '/node_mgmt/api/sidecar_env/'),
   };
 };
 

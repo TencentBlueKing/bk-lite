@@ -1,3 +1,4 @@
+import { bindDelete, bindUpdate } from '@/utils/bindRequest';
 import useApiClient from '@/utils/request';
 import type {
   AvailableInstance,
@@ -22,16 +23,12 @@ export const useImNotificationApi = () => {
     return await post('/system_mgmt/im_notification_channel/', data);
   }
 
-  async function updateChannel(
-    id: number,
-    data: Partial<IMNotificationChannelPayload>
-  ): Promise<IMNotificationChannel> {
-    return await put(`/system_mgmt/im_notification_channel/${id}/`, data);
-  }
+  const updateChannel = bindUpdate<number, Partial<IMNotificationChannelPayload>, IMNotificationChannel>(
+    put,
+    '/system_mgmt/im_notification_channel/',
+  );
 
-  async function deleteChannel(id: number): Promise<void> {
-    return await del(`/system_mgmt/im_notification_channel/${id}/`);
-  }
+  const deleteChannel = bindDelete<number, void>(del, '/system_mgmt/im_notification_channel/');
 
   async function getAccountAssociationOptions(): Promise<Array<{
     id: number;

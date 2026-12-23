@@ -1,4 +1,4 @@
-import { bindPost } from '@/utils/bindRequest';
+import { bindPost, bindQuery } from '@/utils/bindRequest';
 import useApiClient from '@/utils/request';
 import {
   BulkInstallBatch,
@@ -101,12 +101,10 @@ const useControllerApi = () => {
         { responseType: 'blob' }
       ),
 
-    listInstallPageRemote: async (
-      params: InstallPageListParams
-    ): Promise<InstallPagePayload<InstallPageRemoteTask>> =>
-      await get('/node_mgmt/api/installer/controller/install_page/remote/', {
-        params
-      }),
+    listInstallPageRemote: bindQuery<InstallPageListParams, InstallPagePayload<InstallPageRemoteTask>>(
+      get,
+      '/node_mgmt/api/installer/controller/install_page/remote/',
+    ),
 
     listInstallPageRemoteNodes: async (
       taskId: number | string,
@@ -126,12 +124,10 @@ const useControllerApi = () => {
         params
       ),
 
-    listInstallPageManual: async (
-      params: InstallPageListParams
-    ): Promise<InstallPagePayload<InstallPageManualRecord>> =>
-      await get('/node_mgmt/api/installer/controller/install_page/manual/', {
-        params
-      }),
+    listInstallPageManual: bindQuery<InstallPageListParams, InstallPagePayload<InstallPageManualRecord>>(
+      get,
+      '/node_mgmt/api/installer/controller/install_page/manual/',
+    ),
 
     listInstallPageManualHosts: async (
       recordId: number | string,
@@ -142,12 +138,10 @@ const useControllerApi = () => {
         { params }
       ),
 
-    listInstallPageBulk: async (
-      params: InstallPageListParams
-    ): Promise<InstallPagePayload<InstallPageBulkBatch>> =>
-      await get('/node_mgmt/api/installer/controller/install_page/bulk/', {
-        params
-      }),
+    listInstallPageBulk: bindQuery<InstallPageListParams, InstallPagePayload<InstallPageBulkBatch>>(
+      get,
+      '/node_mgmt/api/installer/controller/install_page/bulk/',
+    ),
 
     listInstallPageBulkAttempts: async (
       batchId: number | string,

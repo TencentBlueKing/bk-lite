@@ -1,5 +1,5 @@
 import type { K8sDaemonSetToleration } from '@/components/k8s-tolerations/tolerations';
-import { bindPost } from '@/utils/bindRequest';
+import { bindDelete, bindList, bindPost, bindQuery, bindUpdate } from '@/utils/bindRequest';
 import useApiClient from '@/utils/request';
 import React from 'react';
 import {
@@ -41,22 +41,15 @@ const useIntegrationApi = () => {
   const { get, post, put, del, patch } = useApiClient();
 
   return {
-    getCollectTypes: async (
-      params: {
-        collector?: React.Key | null;
-        collect_type_id?: React.Key | null;
-        add_policy_count?: boolean;
-        add_instance_count?: boolean;
-        name?: string;
-        page?: number;
-        page_size?: number;
-      } = {},
-      config?: AxiosRequestConfig
-    ) =>
-      await get('/log/collect_types/', {
-        params,
-        ...config
-      }),
+    getCollectTypes: bindList<{
+      collector?: React.Key | null;
+      collect_type_id?: React.Key | null;
+      add_policy_count?: boolean;
+      add_instance_count?: boolean;
+      name?: string;
+      page?: number;
+      page_size?: number;
+    }>(get, '/log/collect_types/'),
 
     getDisplayCategoryEnum: async () => await get('/log/collect_types/display_category_enum/'),
     getLogNodeList: bindPost<{
@@ -199,40 +192,22 @@ const useIntegrationApi = () => {
       } = {}
     ) => await get(`/log/collect_types/${String(params.collect_type_id)}`),
 
-    getFields: async (
-      params: GetFieldsParams = {},
-      config?: AxiosRequestConfig
-    ) =>
-      await get('/log/collect_types/all_attrs/', {
-        params,
-        ...config
-      }),
+    getFields: bindList<GetFieldsParams>(get, '/log/collect_types/all_attrs/'),
 
-    getFieldValues: async (
-      params: {
-        filed?: string;
-        start_time?: string;
-        end_time?: string;
-        limit?: number;
-        log_groups?: React.Key[];
-      } = {},
-      config?: AxiosRequestConfig
-    ) =>
-      await get(`/log/search/field_values/`, {
-        params,
-        ...config
-      }),
+    getFieldValues: bindList<{
+      filed?: string;
+      start_time?: string;
+      end_time?: string;
+      limit?: number;
+      log_groups?: React.Key[];
+    }>(get, `/log/search/field_values/`),
 
-    getSyslogSourceDevices: async (params: SyslogSourceDeviceQuery) =>
-      await get<SyslogSourceDeviceListResponse>(
-        '/log/syslog_source_devices/',
-        { params }
-      ),
+    getSyslogSourceDevices: bindQuery<SyslogSourceDeviceQuery, SyslogSourceDeviceListResponse>(
+      get,
+      '/log/syslog_source_devices/',
+    ),
 
-    getLogExtractors: async (scope: LogExtractorScopeQuery) =>
-      await get<LogExtractorListResponse>('/log/log_extractors/', {
-        params: scope
-      }),
+    getLogExtractors: bindQuery<LogExtractorScopeQuery, LogExtractorListResponse>(get, '/log/log_extractors/'),
 
     getGrokPatterns: async () =>
       await get<GrokPatternCatalogResponse>(
@@ -246,21 +221,16 @@ const useIntegrationApi = () => {
       generation: number;
     }>(post, '/log/log_extractors/'),
 
-    updateLogExtractor: async (
-      id: number,
-      data: LogExtractorDraft
-    ) =>
-      await put<{
-        resource: LogExtractorRule;
-        publication: ExtractorPublicationStatus;
-        generation: number;
-      }>(`/log/log_extractors/${id}/`, data),
+    updateLogExtractor: bindUpdate<number, LogExtractorDraft, {
+      resource: LogExtractorRule;
+      publication: ExtractorPublicationStatus;
+      generation: number;
+    }>(put, '/log/log_extractors/'),
 
-    deleteLogExtractor: async (id: number) =>
-      await del<{
-        generation: number;
-        publication: ExtractorPublicationStatus;
-      }>(`/log/log_extractors/${id}/`),
+    deleteLogExtractor: bindDelete<number, {
+      generation: number;
+      publication: ExtractorPublicationStatus;
+    }>(del, '/log/log_extractors/'),
 
     reorderLogExtractors: async (
       scope: LogExtractorScopeQuery,
@@ -277,18 +247,12 @@ const useIntegrationApi = () => {
       rule_id?: number;
     }, LogExtractorPreviewResult>(post, '/log/log_extractors/preview/'),
 
-    getLogExtractorSamples: async (scope: LogExtractorScopeQuery) =>
-      await get<unknown>('/log/log_extractors/samples/', {
-        params: scope
-      }),
+    getLogExtractorSamples: bindQuery<LogExtractorScopeQuery, unknown>(get, '/log/log_extractors/samples/'),
 
-    getLogExtractorPublicationStatus: async (
-      scope: LogExtractorScopeQuery
-    ) =>
-      await get<ExtractorPublicationStatus>(
-        '/log/log_extractors/publication_status/',
-        { params: scope }
-      ),
+    getLogExtractorPublicationStatus: bindQuery<LogExtractorScopeQuery, ExtractorPublicationStatus>(
+      get,
+      '/log/log_extractors/publication_status/',
+    ),
 
     retryLogExtractorPublication: bindPost<LogExtractorScopeQuery, {
       generation: number;

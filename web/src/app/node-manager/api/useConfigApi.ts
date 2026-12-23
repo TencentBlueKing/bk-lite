@@ -1,4 +1,4 @@
-import { bindPost } from '@/utils/bindRequest';
+import { bindDelete, bindPost, bindUpdate } from '@/utils/bindRequest';
 import useApiClient from '@/utils/request';
 import type {
   ConfigParams,
@@ -63,11 +63,10 @@ const useConfigApi = () => {
     ) => await patch(`/node_mgmt/api/child_config/${id}`, data),
 
     // 部分更新配置
-    updateConfig: async (id: string, data: ConfigParams) =>
-      await patch(`/node_mgmt/api/configuration/${id}/`, data),
+    updateConfig: bindUpdate<string, ConfigParams>(patch, '/node_mgmt/api/configuration/'),
 
     // 删除配置
-    deleteConfig: async (id: string) => await del(`/node_mgmt/api/configuration/${id}/`),
+    deleteConfig: bindDelete<string>(del, '/node_mgmt/api/configuration/'),
 
     // 应用指定采集器配置文件到指定节点
     applyConfig: async (

@@ -1,5 +1,5 @@
 import type { K8sDaemonSetToleration } from '@/components/k8s-tolerations/tolerations';
-import { bindPost } from '@/utils/bindRequest';
+import { bindDelete, bindList, bindPost, bindQuery } from '@/utils/bindRequest';
 import useApiClient from '@/utils/request';
 import { useMemo } from 'react';
 import { TreeSortData } from '@/app/monitor/types';
@@ -145,17 +145,9 @@ const useIntegrationApi = () => {
           template_id: templateId,
         });
       },
-      getInstanceGroupRule: async (
-        params: {
-          monitor_object_id?: React.Key;
-        } = {},
-        config?: AxiosRequestConfig
-      ) => {
-        return await get(`/monitor/api/organization_rule/`, {
-          params,
-          ...config,
-        });
-      },
+      getInstanceGroupRule: bindList<{
+        monitor_object_id?: React.Key;
+      }>(get, `/monitor/api/organization_rule/`),
       getCloudRegionList: async (params = {}) => {
         return await get(`/monitor/api/manual_collect/cloud_region_list/`, {
           params,
@@ -189,13 +181,11 @@ const useIntegrationApi = () => {
           suppressErrorNotification: true,
         });
       },
-      exportMonitorMetrics: async (params: {
+      exportMonitorMetrics: bindQuery<{
         monitor_plugin_id: number;
         monitor_object_id: number;
         include_self_monitor?: boolean;
-      }) => {
-        return await get('/monitor/api/metrics/export/', { params });
-      },
+      }>(get, '/monitor/api/metrics/export/'),
       updateMetricsGroup: bindPost<OrderParam[]>(post, '/monitor/api/metrics_group/set_order/'),
       updateMonitorMetrics: bindPost<OrderParam[]>(post, '/monitor/api/metrics/set_order/'),
       batchUpdateMonitorMetrics: async (data: {
@@ -251,12 +241,8 @@ const useIntegrationApi = () => {
         instance_id: React.Key;
         monitor_plugin_id: React.Key;
       }>(post, `/monitor/api/monitor_instance/unbind_monitor_plugin/`),
-      deleteMonitorMetrics: async (id: string | number) => {
-        return await del(`/monitor/api/metrics/${id}/`);
-      },
-      deleteMetricsGroup: async (id: string | number) => {
-        return await del(`/monitor/api/metrics_group/${id}/`);
-      },
+      deleteMonitorMetrics: bindDelete<string | number>(del, '/monitor/api/metrics/'),
+      deleteMetricsGroup: bindDelete<string | number>(del, '/monitor/api/metrics_group/'),
       getConfigContent: bindPost<{ ids: string[] }>(post, '/monitor/api/node_mgmt/get_config_content/'),
       getPluginChildConfig: bindPost<{
         monitor_plugin_id: string | number;
@@ -303,16 +289,12 @@ const useIntegrationApi = () => {
         discard_hand_edited?: boolean;
         force_redispatch?: boolean;
       }>(post, '/monitor/api/node_mgmt/update_collect_template_configs/'),
-      getUiTemplateByParams: async (params: {
+      getUiTemplateByParams: bindQuery<{
         collector: string;
         collect_type: string;
         monitor_object_id: string;
         monitor_plugin_id?: string | number;
-      }) => {
-        return await get(`/monitor/api/monitor_plugin/ui_template_by_params/`, {
-          params,
-        });
-      },
+      }>(get, `/monitor/api/monitor_plugin/ui_template_by_params/`),
       getUiTemplateByPlugin: async (pluginId: React.Key) => {
         return await get(`/monitor/api/monitor_plugin/${String(pluginId)}/ui_template/`);
       },

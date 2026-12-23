@@ -1,4 +1,4 @@
-import { bindPost } from '@/utils/bindRequest';
+import { bindDelete, bindPost, bindUpdate } from '@/utils/bindRequest';
 import useApiClient from '@/utils/request';
 
 // Storage engine types
@@ -89,9 +89,8 @@ export const useMemoryApi = () => {
     },
 
     createMemorySpace: bindPost<Partial<MemorySpace>, MemorySpace>(post, '/opspilot/memory_mgmt/memory_space/'),
-    updateMemorySpace: async (id: number, data: Partial<MemorySpace>): Promise<MemorySpace> =>
-      await put(`/opspilot/memory_mgmt/memory_space/${id}/`, data),
-    deleteMemorySpace: async (id: number) => await del(`/opspilot/memory_mgmt/memory_space/${id}/`),
+    updateMemorySpace: bindUpdate<number, Partial<MemorySpace>, MemorySpace>(put, '/opspilot/memory_mgmt/memory_space/'),
+    deleteMemorySpace: bindDelete<number>(del, '/opspilot/memory_mgmt/memory_space/'),
     fetchMemories: async (memorySpaceId?: number): Promise<Memory[]> => {
       const params = memorySpaceId ? `?memory_space=${memorySpaceId}` : '';
       return await get(`/opspilot/memory_mgmt/memory/${params}`);
@@ -114,16 +113,13 @@ export const useMemoryApi = () => {
     },
 
     createMemory: bindPost<Partial<Memory>, Memory>(post, '/opspilot/memory_mgmt/memory/'),
-    updateMemory: async (
-      id: number,
-      data: Partial<Memory> & {
-        content_offset?: number;
-        content_replace_length?: number;
-        expected_updated_at?: string;
-      }
-    ): Promise<Memory> => await patch(`/opspilot/memory_mgmt/memory/${id}/`, data),
+    updateMemory: bindUpdate<number, Partial<Memory> & {
+      content_offset?: number;
+      content_replace_length?: number;
+      expected_updated_at?: string;
+    }, Memory>(patch, '/opspilot/memory_mgmt/memory/'),
 
-    deleteMemory: async (id: number) => await del(`/opspilot/memory_mgmt/memory/${id}/`),
+    deleteMemory: bindDelete<number>(del, '/opspilot/memory_mgmt/memory/'),
     testMemoryWrite: bindPost<{
       input: string;
       write_rule: string;

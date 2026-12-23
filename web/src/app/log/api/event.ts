@@ -1,3 +1,4 @@
+import { bindList } from '@/utils/bindRequest';
 import useApiClient from '@/utils/request';
 import React from 'react';
 import { LogAlertParams, StrategyFields } from '@/app/log/types/event';
@@ -36,23 +37,9 @@ const useLogEventApi = () => {
     },
 
     deletePolicy: async (id: React.Key) => await del(`/log/policy/${String(id)}/`),
-    getLogAlert: async (
-      params: LogAlertParams = {},
-      config?: AxiosRequestConfig
-    ) =>
-      await get(`/log/alert/`, {
-        params,
-        ...config,
-      }),
+    getLogAlert: bindList<LogAlertParams>(get, `/log/alert/`),
 
-    getLogAlertStats: async (
-      params: LogAlertParams = {},
-      config?: AxiosRequestConfig
-    ) =>
-      await get(`/log/alert/stats/`, {
-        params,
-        ...config,
-      }),
+    getLogAlertStats: bindList<LogAlertParams>(get, `/log/alert/stats/`),
 
     patchLogAlert: async (data: LogAlertParams) => {
       const { id, ...rest } = data;

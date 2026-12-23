@@ -1,8 +1,8 @@
-import { bindPost } from '@/utils/bindRequest';
+import { bindPost, bindUpdate } from '@/utils/bindRequest';
 import useApiClient from '@/utils/request';
 import { TRAINJOB_MAP } from '@/app/mlops/constants';
+import { DatasetType } from '@/app/mlops/types';
 import type {
-  DatasetType,
   DatasetRelease,
   TrainJob,
   CreateTrainJobParams,
@@ -18,6 +18,21 @@ const useMlopsTaskApi = () => {
     del,
     patch
   } = useApiClient();
+
+  const trainTask = (type: DatasetType) => {
+    const base = `/mlops/${TRAINJOB_MAP[type]}`;
+    return {
+      // 文本分类创建接口沿用无尾斜线地址。
+      create: bindPost<CreateTrainJobParams, TrainJob>(post, type === DatasetType.CLASSIFICATION ? base : `${base}/`),
+      update: bindUpdate<string, UpdateTrainJobParams, TrainJob>(patch, `${base}/`),
+    };
+  };
+  const anomaly = trainTask(DatasetType.ANOMALY_DETECTION);
+  const logClustering = trainTask(DatasetType.LOG_CLUSTERING);
+  const timeSeries = trainTask(DatasetType.TIMESERIES_PREDICT);
+  const classification = trainTask(DatasetType.CLASSIFICATION);
+  const image = trainTask(DatasetType.IMAGE_CLASSIFICATION);
+  const detection = trainTask(DatasetType.OBJECT_DETECTION);
 
   return {
     // 获取训练任务列表
@@ -73,26 +88,12 @@ const useMlopsTaskApi = () => {
     getTimeseriesPredictModelURL: async (trainJobId: number | string, runId: string) =>
       await get(`/mlops/timeseries_predict_train_jobs/${trainJobId}/runs/${runId}/download_model/`),
 
-    // 新建异常检测训练任务
-    addAnomalyTrainTask: bindPost<CreateTrainJobParams, TrainJob>(post, `/mlops/anomaly_detection_train_jobs/`),
-
-    // 新建日志聚类训练任务
-    addLogClusteringTrainTask: bindPost<CreateTrainJobParams, TrainJob>(post, `/mlops/log_clustering_train_jobs/`),
-
-    // 新建时序预测训练任务
-    addTimeSeriesTrainTask: bindPost<CreateTrainJobParams, TrainJob>(post, `/mlops/timeseries_predict_train_jobs/`),
-
-    // 新建分类任务训练任务
-    addClassificationTrainTask: bindPost<CreateTrainJobParams, TrainJob>(post, `/mlops/classification_train_jobs`),
-
-    // 新建图片分类训练任务
-    addImageClassificationTrainTask: bindPost<CreateTrainJobParams, TrainJob>(
-      post,
-      `/mlops/image_classification_train_jobs/`
-    ),
-
-    // 新建目标检测训练任务
-    addObjectDetectionTrainTask: bindPost<CreateTrainJobParams, TrainJob>(post, `/mlops/object_detection_train_jobs/`),
+    addAnomalyTrainTask: anomaly.create,
+    addLogClusteringTrainTask: logClustering.create,
+    addTimeSeriesTrainTask: timeSeries.create,
+    addClassificationTrainTask: classification.create,
+    addImageClassificationTrainTask: image.create,
+    addObjectDetectionTrainTask: detection.create,
 
     // 启动训练
     startTrainTask: async (id: number | string, key: DatasetType) =>
@@ -102,29 +103,12 @@ const useMlopsTaskApi = () => {
     stopTrainTask: async (id: number | string, key: DatasetType) =>
       await post(`/mlops/${TRAINJOB_MAP[key]}/${id}/stop/`),
 
-    // 编辑异常检测训练任务
-    updateAnomalyTrainTask: async (id: string, params: UpdateTrainJobParams): Promise<TrainJob> =>
-      await patch(`/mlops/anomaly_detection_train_jobs/${id}/`, params),
-
-    // 编辑日志聚类训练任务
-    updateLogClusteringTrainTask: async (id: string, params: UpdateTrainJobParams): Promise<TrainJob> =>
-      await patch(`/mlops/log_clustering_train_jobs/${id}/`, params),
-
-    // 编辑时序预测训练任务
-    updateTimeSeriesTrainTask: async (id: string, params: UpdateTrainJobParams): Promise<TrainJob> =>
-      await patch(`/mlops/timeseries_predict_train_jobs/${id}/`, params),
-
-    // 编辑分类任务训练任务
-    updateClassificationTrainTask: async (id: string, params: UpdateTrainJobParams): Promise<TrainJob> =>
-      await patch(`/mlops/classification_train_jobs/${id}/`, params),
-
-    // 编辑图片分类训练任务
-    updateImageClassificationTrainTask: async (id: string, params: UpdateTrainJobParams): Promise<TrainJob> =>
-      await patch(`/mlops/image_classification_train_jobs/${id}/`, params),
-
-    // 编辑目标检测训练任务
-    updateObjectDetectionTrainTask: async (id: string, params: UpdateTrainJobParams): Promise<TrainJob> =>
-      await patch(`/mlops/object_detection_train_jobs/${id}/`, params),
+    updateAnomalyTrainTask: anomaly.update,
+    updateLogClusteringTrainTask: logClustering.update,
+    updateTimeSeriesTrainTask: timeSeries.update,
+    updateClassificationTrainTask: classification.update,
+    updateImageClassificationTrainTask: image.update,
+    updateObjectDetectionTrainTask: detection.update,
 
     // 删除训练任务
     deleteTrainTask: async (id: string, key: DatasetType) => await del(`/mlops/${TRAINJOB_MAP[key]}/${id}/`),

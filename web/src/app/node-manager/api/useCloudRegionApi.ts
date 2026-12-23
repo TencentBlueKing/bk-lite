@@ -1,4 +1,5 @@
 import { listCloudRegions } from '@/app/module-link/cloudRegions';
+import { bindUpdate } from '@/utils/bindRequest';
 import useApiClient from '@/utils/request';
 import type { DeployCloudRegionParams } from '@/app/node-manager/types/cloudregion';
 
@@ -24,24 +25,18 @@ const useCloudRegionApi = () => {
     deleteCloudRegion: async (id: string | number) => await del(`/node_mgmt/api/cloud_region/${id}`),
 
     // 更新云区域
-    updateCloudIntro: async (
-      id: string,
-      data: {
-        name?: string;
-        introduction?: string;
-        proxy_address?: string;
-      }
-    ) => await put(`/node_mgmt/api/cloud_region/${id}/`, data),
+    updateCloudIntro: bindUpdate<string, {
+      name?: string;
+      introduction?: string;
+      proxy_address?: string;
+    }>(put, '/node_mgmt/api/cloud_region/'),
 
     // 更新部分云区域
-    updatePartCloudIntro: async (
-      id: string,
-      data: {
-        name?: string;
-        introduction?: string;
-        proxy_address?: string;
-      }
-    ) => await patch(`/node_mgmt/api/cloud_region/${id}/`, data),
+    updatePartCloudIntro: bindUpdate<string, {
+      name?: string;
+      introduction?: string;
+      proxy_address?: string;
+    }>(patch, '/node_mgmt/api/cloud_region/'),
 
     // 部署云区域服务
     deployCloudRegion: async (data: DeployCloudRegionParams) =>

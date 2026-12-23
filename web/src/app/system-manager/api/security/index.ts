@@ -1,3 +1,4 @@
+import { bindDelete, bindUpdate } from '@/utils/bindRequest';
 import useApiClient from '@/utils/request';
 import { SystemSettings } from '@/app/system-manager/types/security';
 import type { OpenApiCallLogList } from '@/app/system-manager/utils/openapiCallLogs';
@@ -92,9 +93,7 @@ export const useSecurityApi = () => {
   }
 
   /** @deprecated 同 getAuthSources。 */
-  async function updateAuthSource(id: number, data: any): Promise<any> {
-    return await patch(`/system_mgmt/login_module/${id}/`, data);
-  }
+  const updateAuthSource = bindUpdate<number, any>(patch, '/system_mgmt/login_module/');
 
   /** @deprecated 同 getAuthSources。 */
   async function createAuthSource(data: {
@@ -119,9 +118,7 @@ export const useSecurityApi = () => {
   }
 
   /** @deprecated 同 getAuthSources。 */
-  async function deleteAuthSource(id: number): Promise<any> {
-    return await del(`/system_mgmt/login_module/${id}/`);
-  }
+  const deleteAuthSource = bindDelete<number>(del, '/system_mgmt/login_module/');
 
   /**
    * Get user login logs

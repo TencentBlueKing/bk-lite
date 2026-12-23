@@ -1,5 +1,5 @@
 import { channelQuery } from '@/app/module-link/notificationChannels';
-import { bindPost } from '@/utils/bindRequest';
+import { bindPost, bindQuery } from '@/utils/bindRequest';
 import useApiClient from '@/utils/request';
 
 export interface NotificationChannelPackField {
@@ -62,9 +62,7 @@ export const useChannelApi = () => {
     return await del(`/system_mgmt/channel/${params.id}/`);
   }
 
-  async function getChannelTemp(params: any) {
-    return await get("/system_mgmt/channel_template/", { params });
-  }
+  const getChannelTemp = bindQuery<any>(get, "/system_mgmt/channel_template/");
 
   const testChannel = bindPost<any>(post, '/system_mgmt/channel/test_send/');
 

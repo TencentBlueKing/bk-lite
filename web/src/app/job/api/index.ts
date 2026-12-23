@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 import { getJobTemplate, listJobTemplates, uploadJobFile, type JobTemplateKind } from '@/app/module-link/jobTemplates';
-import { bindPost } from '@/utils/bindRequest';
+import { bindDelete, bindList, bindPost, bindUpdate } from '@/utils/bindRequest';
 import useApiClient from '@/utils/request';
 import { AxiosRequestConfig } from 'axios';
 import {
@@ -81,6 +81,20 @@ const useJobApi = () => {
   const scripts = useTemplateLibrary('script', client);
   const playbooks = useTemplateLibrary('playbook', client);
 
+  const bindDetail = <Result>(base: string) =>
+    async (id: number, config?: AxiosRequestConfig) => await get<Result>(`${base}${id}/`, config);
+
+  const bindRule = (base: string) => ({
+    list: bindList<DangerousRuleParams, DangerousRuleListResponse>(get, base),
+    detail: bindDetail<DangerousRule>(base),
+    create: bindPost<DangerousRuleFormData, DangerousRule>(post, base),
+    update: bindUpdate<number, Partial<DangerousRuleFormData>, DangerousRule>(put, base),
+    patch: bindUpdate<number, Partial<DangerousRule>, DangerousRule>(patch, base),
+    remove: bindDelete<number, void>(del, base),
+  });
+  const rules = bindRule('/job_mgmt/api/dangerous_rule/');
+  const paths = bindRule('/job_mgmt/api/dangerous_path/');
+
   // Target management
   const getTargetList = useCallback(async (
     params: TargetParams = {},
@@ -93,18 +107,15 @@ const useJobApi = () => {
   }, [get]);
 
   // Query nodes from Node Manager
-  const queryNodes = async (
-    params: {
-      cloud_region_id?: number;
-      keyword?: string;
-      name?: string;
-      ip?: string;
-      os?: string;
-      page?: number;
-      page_size?: number;
-    } = {},
-    config?: AxiosRequestConfig
-  ): Promise<{
+  const queryNodes = bindList<{
+    cloud_region_id?: number;
+    keyword?: string;
+    name?: string;
+    ip?: string;
+    os?: string;
+    page?: number;
+    page_size?: number;
+  }, {
     result: boolean;
     data: {
       count: number;
@@ -117,12 +128,7 @@ const useJobApi = () => {
         cloud_region_name: string;
       }>;
     };
-  }> => {
-    return await get('/job_mgmt/api/target/query_nodes/', {
-      params,
-      ...config,
-    });
-  };
+  }>(get, '/job_mgmt/api/target/query_nodes/');
 
   // 自定义区间优先 start_date/end_date，否则回退 days（默认 7）
   const buildDashboardRangeQuery = (params: DashboardRangeParams) => {
@@ -131,6 +137,10 @@ const useJobApi = () => {
     }
     return { days: params.days ?? 7 };
   };
+
+  const dashboardRange = <Result>(path: string) =>
+    async (params: DashboardRangeParams, config?: AxiosRequestConfig) =>
+      await get<Result>(`/job_mgmt/api/dashboard/${path}/`, { params: buildDashboardRangeQuery(params), ...config });
 
   interface TemplateParamItem {
     name: string;
@@ -143,35 +153,12 @@ const useJobApi = () => {
   }
 
   return {
-    getDangerousRuleList: async (
-      params: DangerousRuleParams = {},
-      config?: AxiosRequestConfig
-    ): Promise<DangerousRuleListResponse> =>
-      await get('/job_mgmt/api/dangerous_rule/', {
-        params,
-        ...config,
-      }),
-
-    getDangerousRuleDetail: async (
-      id: number,
-      config?: AxiosRequestConfig
-    ): Promise<DangerousRule> =>
-      await get(`/job_mgmt/api/dangerous_rule/${id}/`, config),
-
-    createDangerousRule: bindPost<DangerousRuleFormData, DangerousRule>(post, '/job_mgmt/api/dangerous_rule/'),
-    updateDangerousRule: async (
-      id: number,
-      data: Partial<DangerousRuleFormData>
-    ): Promise<DangerousRule> => await put(`/job_mgmt/api/dangerous_rule/${id}/`, data),
-
-    patchDangerousRule: async (
-      id: number,
-      data: Partial<DangerousRule>
-    ): Promise<DangerousRule> =>
-      await patch(`/job_mgmt/api/dangerous_rule/${id}/`, data),
-
-    deleteDangerousRule: async (id: number): Promise<void> => await del(`/job_mgmt/api/dangerous_rule/${id}/`),
-
+    getDangerousRuleList: rules.list,
+    getDangerousRuleDetail: rules.detail,
+    createDangerousRule: rules.create,
+    updateDangerousRule: rules.update,
+    patchDangerousRule: rules.patch,
+    deleteDangerousRule: rules.remove,
     // Get enabled dangerous rules for script validation
     getEnabledDangerousRules: async (
       config?: AxiosRequestConfig
@@ -179,35 +166,12 @@ const useJobApi = () => {
       await get('/job_mgmt/api/dangerous_rule/enabled_rules/', config),
 
     // Dangerous path management
-    getDangerousPathList: async (
-      params: DangerousRuleParams = {},
-      config?: AxiosRequestConfig
-    ): Promise<DangerousRuleListResponse> =>
-      await get('/job_mgmt/api/dangerous_path/', {
-        params,
-        ...config,
-      }),
-
-    getDangerousPathDetail: async (
-      id: number,
-      config?: AxiosRequestConfig
-    ): Promise<DangerousRule> =>
-      await get(`/job_mgmt/api/dangerous_path/${id}/`, config),
-
-    createDangerousPath: bindPost<DangerousRuleFormData, DangerousRule>(post, '/job_mgmt/api/dangerous_path/'),
-    updateDangerousPath: async (
-      id: number,
-      data: Partial<DangerousRuleFormData>
-    ): Promise<DangerousRule> => await put(`/job_mgmt/api/dangerous_path/${id}/`, data),
-
-    patchDangerousPath: async (
-      id: number,
-      data: Partial<DangerousRule>
-    ): Promise<DangerousRule> =>
-      await patch(`/job_mgmt/api/dangerous_path/${id}/`, data),
-
-    deleteDangerousPath: async (id: number): Promise<void> => await del(`/job_mgmt/api/dangerous_path/${id}/`),
-
+    getDangerousPathList: paths.list,
+    getDangerousPathDetail: paths.detail,
+    createDangerousPath: paths.create,
+    updateDangerousPath: paths.update,
+    patchDangerousPath: paths.patch,
+    deleteDangerousPath: paths.remove,
     // Get enabled dangerous paths for file distribution validation
     getEnabledDangerousPaths: async (
       config?: AxiosRequestConfig
@@ -238,7 +202,7 @@ const useJobApi = () => {
         headers: { 'Content-Type': 'multipart/form-data' },
       }),
 
-    deleteTarget: async (id: number): Promise<void> => await del(`/job_mgmt/api/target/${id}/`),
+    deleteTarget: bindDelete<number, void>(del, '/job_mgmt/api/target/'),
     batchDeleteTargets: (ids: number[]): Promise<{ deleted_count: number }> =>
       post('/job_mgmt/api/target/batch_delete/', { ids }),
     syncTargets: bindPost<{ node_ids?: string[]; team: number[] }, void>(post, '/job_mgmt/api/target/sync_from_nodes/'),
@@ -285,10 +249,7 @@ const useJobApi = () => {
 
     // Script management
     createScript: bindPost<ScriptFormData, Script>(post, '/job_mgmt/api/script/'),
-    updateScript: async (
-      id: number,
-      data: Partial<ScriptFormData>
-    ): Promise<Script> => await put(`/job_mgmt/api/script/${id}/`, data),
+    updateScript: bindUpdate<number, Partial<ScriptFormData>, Script>(put, '/job_mgmt/api/script/'),
     deleteScript: scripts.remove,
     batchDeleteScripts: scripts.batchDelete,
 
@@ -326,10 +287,7 @@ const useJobApi = () => {
         headers: { 'Content-Type': 'multipart/form-data' },
       }),
 
-    updatePlaybook: async (
-      id: number,
-      data: Partial<PlaybookFormData>
-    ): Promise<Playbook> => await patch(`/job_mgmt/api/playbook/${id}/`, data),
+    updatePlaybook: bindUpdate<number, Partial<PlaybookFormData>, Playbook>(patch, '/job_mgmt/api/playbook/'),
     deletePlaybook: playbooks.remove,
 
     upgradePlaybook: async (
@@ -388,53 +346,24 @@ const useJobApi = () => {
     }, void>(post, '/job_mgmt/api/execution/file_distribution/'),
 
     // Scheduled Task management
-    getScheduledTaskList: async (
-      params: ScheduledTaskParams = {},
-      config?: AxiosRequestConfig
-    ): Promise<ScheduledTaskListResponse> =>
-      await get('/job_mgmt/api/scheduled_task/', {
-        params,
-        ...config,
-      }),
+    getScheduledTaskList: bindList<ScheduledTaskParams, ScheduledTaskListResponse>(get, '/job_mgmt/api/scheduled_task/'),
 
-    getScheduledTaskDetail: async (
-      id: number,
-      config?: AxiosRequestConfig
-    ): Promise<ScheduledTask & Partial<ScheduledTaskFormData>> =>
-      await get(`/job_mgmt/api/scheduled_task/${id}/`, config),
+    getScheduledTaskDetail: bindDetail<ScheduledTask & Partial<ScheduledTaskFormData>>('/job_mgmt/api/scheduled_task/'),
 
     createScheduledTask: bindPost<ScheduledTaskFormData, ScheduledTask>(post, '/job_mgmt/api/scheduled_task/'),
-    updateScheduledTask: async (
-      id: number,
-      data: Partial<ScheduledTaskFormData>
-    ): Promise<ScheduledTask> => await put(`/job_mgmt/api/scheduled_task/${id}/`, data),
+    updateScheduledTask: bindUpdate<number, Partial<ScheduledTaskFormData>, ScheduledTask>(
+      put,
+      '/job_mgmt/api/scheduled_task/',
+    ),
 
-    patchScheduledTask: async (
-      id: number,
-      data: Partial<ScheduledTask>
-    ): Promise<ScheduledTask> =>
-      await patch(`/job_mgmt/api/scheduled_task/${id}/`, data),
+    patchScheduledTask: bindUpdate<number, Partial<ScheduledTask>, ScheduledTask>(patch, '/job_mgmt/api/scheduled_task/'),
 
-    deleteScheduledTask: async (id: number): Promise<void> => await del(`/job_mgmt/api/scheduled_task/${id}/`),
+    deleteScheduledTask: bindDelete<number, void>(del, '/job_mgmt/api/scheduled_task/'),
     runScheduledTaskNow: async (id: number): Promise<void> =>
       await post(`/job_mgmt/api/scheduled_task/${id}/run_now/`),
-    getDashboardTrend: async (
-      params: DashboardRangeParams,
-      config?: AxiosRequestConfig
-    ): Promise<DashboardTrend[]> =>
-      await get('/job_mgmt/api/dashboard/trend/', {
-        params: buildDashboardRangeQuery(params),
-        ...config,
-      }),
+    getDashboardTrend: dashboardRange<DashboardTrend[]>('trend'),
 
-    getDashboardSuccessRateCompare: async (
-      params: DashboardRangeParams,
-      config?: AxiosRequestConfig
-    ): Promise<DashboardSuccessRateCompare> =>
-      await get('/job_mgmt/api/dashboard/success_rate_compare/', {
-        params: buildDashboardRangeQuery(params),
-        ...config,
-      }),
+    getDashboardSuccessRateCompare: dashboardRange<DashboardSuccessRateCompare>('success_rate_compare'),
 
     getDashboardStats: async (
       config?: AxiosRequestConfig
@@ -444,29 +373,14 @@ const useJobApi = () => {
     ): Promise<DashboardJobTypeDistributionItem[]> =>
       await get('/job_mgmt/api/dashboard/job_type_distribution/', config),
 
-    getDashboardExecutionStatusDistribution: async (
-      params: DashboardRangeParams,
-      config?: AxiosRequestConfig
-    ): Promise<DashboardExecutionStatusDistributionItem[]> =>
-      await get('/job_mgmt/api/dashboard/execution_status_distribution/', {
-        params: buildDashboardRangeQuery(params),
-        ...config,
-      }),
+    getDashboardExecutionStatusDistribution: dashboardRange<DashboardExecutionStatusDistributionItem[]>(
+      'execution_status_distribution',
+    ),
 
     // Job Record management
-    getJobRecordList: async (
-      params: JobRecordParams = {},
-      config?: AxiosRequestConfig
-    ): Promise<JobRecordListResponse> =>
-      await get('/job_mgmt/api/execution/', {
-        params,
-        ...config,
-      }),
+    getJobRecordList: bindList<JobRecordParams, JobRecordListResponse>(get, '/job_mgmt/api/execution/'),
 
-    getJobRecordDetail: async (
-      id: number,
-      config?: AxiosRequestConfig
-    ): Promise<JobRecordDetail> => await get(`/job_mgmt/api/execution/${id}/`, config),
+    getJobRecordDetail: bindDetail<JobRecordDetail>('/job_mgmt/api/execution/'),
 
     // Re-execute job
     reExecuteJob: async (id: number): Promise<JobRecordDetail> =>

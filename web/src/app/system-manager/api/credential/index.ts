@@ -1,4 +1,4 @@
-import { bindPost } from '@/utils/bindRequest';
+import { bindPost, bindUpdate } from '@/utils/bindRequest';
 import useApiClient from '@/utils/request';
 import type {
   CredentialCreatePayload,
@@ -50,12 +50,11 @@ export const useCredentialApi = () => {
     fields?: CredentialTypeItem['fields'];
   }, CredentialTypeItem>(post, '/system_mgmt/credential_type/');
 
-  async function updateCredentialType(
-    key: string,
-    payload: Partial<Pick<CredentialTypeItem, 'name' | 'categories' | 'fields'>>,
-  ): Promise<CredentialTypeItem> {
-    return await patch(`/system_mgmt/credential_type/${key}/`, payload);
-  }
+  const updateCredentialType = bindUpdate<
+    string,
+    Partial<Pick<CredentialTypeItem, 'name' | 'categories' | 'fields'>>,
+    CredentialTypeItem
+  >(patch, '/system_mgmt/credential_type/');
 
   async function deleteCredentialType(key: string): Promise<void> {
     await del(`/system_mgmt/credential_type/${key}/`);

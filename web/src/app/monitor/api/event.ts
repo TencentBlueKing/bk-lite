@@ -1,3 +1,4 @@
+import { bindUpdate } from '@/utils/bindRequest';
 import useApiClient from '@/utils/request';
 import { SourceFeild } from '@/app/monitor/types/event';
 import { AxiosRequestConfig } from 'axios';
@@ -91,13 +92,10 @@ const useEventApi = () => {
         params,
       }),
 
-    patchMonitorPolicy: async (
-      id: number,
-      data: {
-        enable?: boolean;
-        source?: SourceFeild;
-      }
-    ) => await patch(`/monitor/api/monitor_policy/${id}/`, data),
+    patchMonitorPolicy: bindUpdate<number, {
+      enable?: boolean;
+      source?: SourceFeild;
+    }>(patch, '/monitor/api/monitor_policy/'),
 
     deleteMonitorPolicy: async (id: React.Key) => await del(`/monitor/api/monitor_policy/${String(id)}/`),
     batchDeleteMonitorPolicy: async (ids: React.Key[]) =>

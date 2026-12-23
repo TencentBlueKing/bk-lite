@@ -1,4 +1,4 @@
-import { bindPost } from '@/utils/bindRequest';
+import { bindDelete, bindPost, bindQuery } from '@/utils/bindRequest';
 import useApiClient from '@/utils/request';
 import type {
   AvailableInstance,
@@ -25,9 +25,7 @@ export const useUserSyncApi = () => {
     return await put(`/system_mgmt/user_sync_source/${id}/`, data);
   }
 
-  async function deleteSyncSource(id: number): Promise<void> {
-    return await del(`/system_mgmt/user_sync_source/${id}/`);
-  }
+  const deleteSyncSource = bindDelete<number, void>(del, '/system_mgmt/user_sync_source/');
 
   async function getAvailableInstances(): Promise<AvailableInstance[]> {
     return await get('/system_mgmt/integration_instance/available_instances/', {
@@ -35,13 +33,11 @@ export const useUserSyncApi = () => {
     });
   }
 
-  async function getDepartmentOptions(params: {
+  const getDepartmentOptions = bindQuery<{
     integration_instance: number;
     current_root_department_id?: string;
     department_id_type?: string;
-  }): Promise<UserSyncDepartmentOptions> {
-    return await get('/system_mgmt/user_sync_source/department_options/', { params });
-  }
+  }, UserSyncDepartmentOptions>(get, '/system_mgmt/user_sync_source/department_options/');
 
   async function checkRootGroupNameAvailable(rootGroupName: string): Promise<{ available: boolean }> {
     return await get('/system_mgmt/user_sync_source/root_group_name_available/', {
