@@ -16,12 +16,12 @@ from rest_framework.request import Request
 from rest_framework.test import APIClient, APIRequestFactory
 
 from apps.core.exceptions.base_app_exception import ValidationAppException
+from apps.core.utils import current_team_scope
 from apps.log import urls as log_urls
 from apps.log.models.log_group import SearchCondition
 from apps.log.services.access_scope import LogAccessScope
 from apps.log.views.search import LogSearchViewSet, SearchConditionViewSet
 from apps.log.views.system_mgmt import SystemMgmtView
-from apps.system_mgmt.services import notification_recipients
 
 # 全站 urls 会装入 always-on 的 module_link，并连带导入未列入本文件 INSTALL_APPS 的 cmdb/monitor。
 # 这两条 APIClient 用例只需要日志自己的路由。
@@ -541,8 +541,8 @@ def test_get_user_all_member_current_team_excludes_other_org(mocker):
     from apps.system_mgmt.models import Group, User
 
     _bind_real_group_users_scoped(mocker)
-    home = Group.objects.create(name="pr6592-member-home", parent_id=0)
-    other = Group.objects.create(name="pr6592-member-other", parent_id=0)
+    home = Group.objects.create(id=659201, name="pr6592-member-home", parent_id=0)
+    other = Group.objects.create(id=659202, name="pr6592-member-other", parent_id=0)
     User.objects.create(
         username="pr6592-member-actor",
         display_name="Member Actor",
@@ -584,8 +584,8 @@ def test_get_user_all_forged_team_returns_empty_from_scoped_directory(mocker):
     from apps.system_mgmt.models import Group, User
 
     _bind_real_group_users_scoped(mocker)
-    home = Group.objects.create(name="pr6592-forged-home", parent_id=0)
-    other = Group.objects.create(name="pr6592-forged-other", parent_id=0)
+    home = Group.objects.create(id=659203, name="pr6592-forged-home", parent_id=0)
+    other = Group.objects.create(id=659204, name="pr6592-forged-other", parent_id=0)
     User.objects.create(
         username="pr6592-forged-actor",
         display_name="Forged Actor",
@@ -619,8 +619,8 @@ def test_get_user_all_superuser_outside_membership_returns_current_team_users(mo
 
     nats_users = _bind_real_group_users_scoped(mocker)
     monkeypatch.setattr(nats_users, "_is_persisted_superuser", lambda user: getattr(user, "username", None) == "pr6592-super-actor")
-    home = Group.objects.create(name="pr6592-super-home", parent_id=0)
-    selected = Group.objects.create(name="pr6592-super-selected", parent_id=0)
+    home = Group.objects.create(id=659205, name="pr6592-super-home", parent_id=0)
+    selected = Group.objects.create(id=659206, name="pr6592-super-selected", parent_id=0)
     User.objects.create(
         username="pr6592-super-actor",
         display_name="Super Actor",
@@ -733,9 +733,9 @@ def test_get_users_by_organizations_unions_strategy_orgs(monkeypatch):
         def get_assignable_groups(self, actor_context):
             return {"result": True, "data": [7, 8, 9]}
 
-    monkeypatch.setattr(notification_recipients, "SystemMgmt", _Client)
+    monkeypatch.setattr(current_team_scope, "SystemMgmt", _Client)
 
-    users = notification_recipients.get_users_by_organizations(
+    users = current_team_scope.get_users_by_organizations(
         actor_context={"username": "u", "domain": "domain.com"},
         organization_ids="7,8",
     )
@@ -765,9 +765,9 @@ def test_get_users_by_organizations_intersects_assignable(monkeypatch):
         def get_assignable_groups(self, actor_context):
             return {"result": True, "data": [7, 8]}
 
-    monkeypatch.setattr(notification_recipients, "SystemMgmt", _Client)
+    monkeypatch.setattr(current_team_scope, "SystemMgmt", _Client)
 
-    users = notification_recipients.get_users_by_organizations(
+    users = current_team_scope.get_users_by_organizations(
         actor_context={"username": "u", "domain": "domain.com"},
         organization_ids="7,9",
     )

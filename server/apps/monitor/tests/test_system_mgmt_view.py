@@ -7,9 +7,9 @@ revert 准则：
 
 import types
 
+from apps.core.utils import current_team_scope
 from apps.monitor.utils import system_mgmt_api
 from apps.monitor.views import system_mgmt as sm_view
-from apps.system_mgmt.services import notification_recipients
 
 
 def _reader():
@@ -135,9 +135,9 @@ def test_get_users_by_organizations_intersects_assignable(monkeypatch, db):
         def get_assignable_groups(self, actor_context):
             return {"result": True, "data": [7, 8]}
 
-    monkeypatch.setattr(notification_recipients, "SystemMgmt", _Client)
+    monkeypatch.setattr(current_team_scope, "SystemMgmt", _Client)
 
-    users = notification_recipients.get_users_by_organizations(
+    users = current_team_scope.get_users_by_organizations(
         actor_context={"username": "u", "domain": "domain.com"},
         organization_ids="7,9",
     )
