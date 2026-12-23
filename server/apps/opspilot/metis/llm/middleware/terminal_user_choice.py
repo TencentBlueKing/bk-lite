@@ -26,6 +26,7 @@ from apps.opspilot.metis.llm.common.job_target_choice import (
     target_label,
     targets_of_node_type,
 )
+from apps.opspilot.metis.llm.common.tool_failure import is_tool_result_failure
 from apps.opspilot.metis.llm.common.tool_input import tool_input_request
 from apps.opspilot.metis.llm.tools.common.user_choice_guard import AskUserInput, validate_user_choice_options
 from apps.opspilot.metis.llm.tools.kubernetes.user_choice_guard import build_kubernetes_cluster_choice_guard
@@ -46,6 +47,20 @@ from apps.opspilot.utils.pending_question import (
 
 _CHOICE_TOOL = "request_user_choice"
 _TERMINAL_TOOL_RESULT = "已向用户发出选择，本轮结束。用户回答后会在新一轮带着已有结果继续。"
+_CHOICE_GUARD_MESSAGES = "_choice_guard_messages"
+_NON_QUERY_CHOICE_TOOLS = frozenset({_CHOICE_TOOL, "prepare_conversation_skill_package"})
+
+
+def _messages_have_successful_query(messages) -> bool:
+    for message in messages or []:
+        if not isinstance(message, ToolMessage) or message.name in _NON_QUERY_CHOICE_TOOLS:
+            continue
+        if str(message.status or "").lower() == "error":
+            continue
+        if is_tool_result_failure(message.content, message.status or ""):
+            continue
+        return True
+    return False
 
 
 def _tool_call_name(call: Any) -> str:
@@ -87,6 +102,8 @@ def guard_rejection(call: Any, configurable: dict[str, Any], messages=None) -> s
     question, question_type, options = args.question, args.question_type, args.options
     if not question.strip():
         return "请提供完整的问句。"
+    if configurable.get("_planned_followup_steps") and _messages_have_successful_query(messages or configurable.get(_CHOICE_GUARD_MESSAGES)):
+        return "后续步骤还会继续查询。已有查询结果时不要向用户索要名称或地址，先完成本步。"
     selected_target = configurable.get("_selected_job_target")
     owner = job_confirmation_owner(configurable.get("caller_identity"))
     if (
@@ -190,6 +207,9 @@ def _approval_metadata(request_payload, confirmation_id, owner, result):
         marker["followup_state"] = artifact["job_followup_state"]
     if labels := tool_marker.get("job_targets"):
         request_payload["job_targets"] = labels
+    for key in ("method", "path", "body"):
+        if tool_marker.get(key) is not None:
+            marker[key] = tool_marker[key]
     return marker
 
 
@@ -298,6 +318,9 @@ def finalize_user_choice(
     user_requests = configurable.get("user_requests")
     if user_requests:
         pending_payload["user_requests"] = list(user_requests)
+    planned_completed_steps = configurable.get("planned_completed_steps")
+    if isinstance(planned_completed_steps, list) and planned_completed_steps:
+        pending_payload["planned_completed_steps"] = planned_completed_steps
     if isinstance(skill_package_draft, dict):
         pending_payload["skill_package_draft"] = {**skill_package_draft, "choice_id": request_payload["choice_id"]}
     if selection:
@@ -348,7 +371,7 @@ def finalize_tool_question(*, messages: list, config: Any) -> AIMessage | None:
         request = tool_input_request(result)
         if request is None:
             continue
-        if result.name == "job_mgmt_run_custom" and "job_confirmation" in result.artifact:
+        if result.name in {"job_mgmt_run_custom", "openapi_http"} and "job_confirmation" in result.artifact:
             job_confirmation_id = request["id"]
             selected = (result, request)
             break
@@ -436,6 +459,7 @@ class TerminalUserChoiceMiddleware(AgentMiddleware):
             return None
         config = ensure_config(getattr(runtime, "config", None))
         configurable = config["configurable"]
+        configurable[_CHOICE_GUARD_MESSAGES] = messages[:-1]
         request = configurable.get("graph_request")
         extra = getattr(request, "extra_config", None) or {}
         if configurable.get("_opspilot_target_lookup_source") or not allows_user_questions(extra):

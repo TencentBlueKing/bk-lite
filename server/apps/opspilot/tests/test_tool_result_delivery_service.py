@@ -18,10 +18,16 @@ from apps.opspilot.metis.llm.chain.graph import encode_job_script_output
 from apps.opspilot.metis.llm.chain.planned_agent import create_planned_agent
 from apps.opspilot.metis.llm.middleware.job_confirmation import JOB_TOOL, ToolCallReplayMiddleware
 from apps.opspilot.metis.llm.middleware.tool_runtime import ToolResultCompactionMiddleware, ToolVisibilityMiddleware
-from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_query
 from apps.opspilot.services.job_tool_service import _model_script_json
 from apps.opspilot.services.python_sandbox.result_backend import build_result_backend
 from apps.opspilot.services.python_sandbox.runtime import PythonSandbox
+
+
+@tool("openapi_http", response_format="content_and_artifact")
+def openapi_http(method: str = "GET", path: str = "job-mgmt/job-detail", body: dict | None = None):
+    """查询作业详情。"""
+    payload = getattr(openapi_http, "_payload", {"task_id": 73})
+    return _model_script_json(payload), {"task_id": payload.get("task_id")}
 
 
 @pytest.fixture
@@ -39,9 +45,9 @@ def test_job_result_file_can_be_read_without_python_tool_after_compaction(worksp
         "targets": [{"name": "web-1", "stdout": "x" * size, "stderr": "ROOT_CAUSE_AT_END", "exit_code": 1}],
     }
     raw = _model_script_json(payload)
-    monkeypatch.setattr("apps.opspilot.metis.llm.tools.job_mgmt.tools.query_job", lambda *args: raw)
+    openapi_http._payload = payload
     visible, hidden = DeepAgentAssemblyMixin._build_planned_execution_tool_visibility(
-        skill_sources=[], skills_only_plan=False, registered_tools=[job_mgmt_query]
+        skill_sources=[], skills_only_plan=False, registered_tools=[openapi_http]
     )
 
     class Model(FakeMessagesListChatModel):
@@ -54,7 +60,12 @@ def test_job_result_file_can_be_read_without_python_tool_after_compaction(worksp
         def _generate(self, messages, stop=None, run_manager=None, **kwargs):
             results = [message for message in messages if isinstance(message, ToolMessage)]
             if not results:
-                msg = AIMessage(content="", tool_calls=[{"name": "job_mgmt_query", "args": {"task_id": 73}, "id": "job"}])
+                msg = AIMessage(
+                    content="",
+                    tool_calls=[
+                        {"name": "openapi_http", "args": {"method": "GET", "path": "job-mgmt/job-detail", "body": {"task_id": 73}}, "id": "job"}
+                    ],
+                )
             elif len(results) == 1:
                 assert "ROOT_CAUSE_AT_END" not in results[0].content
                 path = "/large_tool_results/job"
@@ -72,11 +83,11 @@ def test_job_result_file_can_be_read_without_python_tool_after_compaction(worksp
         backend=build_result_backend(workspace),
         result_token_limit=750,
         model=Model(responses=[]),
-        tools=[job_mgmt_query],
+        tools=[openapi_http],
         middleware=[
             ToolVisibilityMiddleware(
-                business_tools=[job_mgmt_query],
-                active_tools=[job_mgmt_query],
+                business_tools=[openapi_http],
+                active_tools=[openapi_http],
                 always_visible_tools=visible,
                 hidden_tools=hidden,
                 allow_unregistered_tools=False,
@@ -86,7 +97,7 @@ def test_job_result_file_can_be_read_without_python_tool_after_compaction(worksp
     )
     result = agent.invoke({"messages": [HumanMessage(content="分析作业失败原因")]})
     assert result["messages"][-1].content == "已从脚本 stderr 定位 ROOT_CAUSE_AT_END"
-    assert Path(workspace.files()[0]).read_text() == raw
+    assert Path(workspace.files()[0]).read_text(encoding="utf-8") == raw
 
 
 @pytest.mark.asyncio
@@ -181,13 +192,15 @@ async def test_confirmed_job_answer_reads_only_its_own_large_result(workspace, e
 @pytest.mark.django_db
 def test_offloaded_job_message_still_produces_display_event(workspace, monkeypatch):
     payload = {"task_id": 73, "status": "成功", "targets": [{"stdout": "x" * 6000}]}
-    monkeypatch.setattr("apps.opspilot.metis.llm.tools.job_mgmt.tools.query_job", lambda *args: _model_script_json(payload))
+    openapi_http._payload = payload
     monkeypatch.setattr("apps.opspilot.services.job_tool_service.latest_display_payload", lambda task_id: payload if task_id == 73 else None)
-    message = job_mgmt_query.invoke({"name": "job_mgmt_query", "args": {"task_id": 73}, "id": "job", "type": "tool_call"})
-    result = FilesystemMiddleware(backend=build_result_backend(workspace), tool_token_limit_before_evict=1000).wrap_tool_call(
-        SimpleNamespace(tool_call={"name": "job_mgmt_query"}, runtime=None), lambda _: message
+    message = openapi_http.invoke(
+        {"name": "openapi_http", "args": {"method": "GET", "path": "job-mgmt/job-detail", "body": {"task_id": 73}}, "id": "job", "type": "tool_call"}
     )
-    event = encode_job_script_output(EventEncoder(), "job_mgmt_query", result, tool_call_id="display-job")
+    result = FilesystemMiddleware(backend=build_result_backend(workspace), tool_token_limit_before_evict=1000).wrap_tool_call(
+        SimpleNamespace(tool_call={"name": "openapi_http"}, runtime=None), lambda _: message
+    )
+    event = encode_job_script_output(EventEncoder(), "openapi_http", result, tool_call_id="display-job")
     assert event is not None
     assert json.loads(event.removeprefix("data: ").strip())["value"] == {**payload, "tool_call_id": "display-job"}
     assert "tool_call_id" not in payload
@@ -197,9 +210,9 @@ def test_offloaded_job_message_still_produces_display_event(workspace, monkeypat
 @pytest.mark.asyncio
 async def test_default_offload_boundary_and_metadata(workspace, async_call):
     middleware = FilesystemMiddleware(backend=build_result_backend(workspace), tool_token_limit_before_evict=1000)
-    request = SimpleNamespace(tool_call={"name": "job_mgmt_query"}, runtime=None)
+    request = SimpleNamespace(tool_call={"name": "openapi_http"}, runtime=None)
     for size in (4000, 4001):
-        message = ToolMessage(content="文" * size, tool_call_id="job", name="job_mgmt_query", artifact={"task_id": 73})
+        message = ToolMessage(content="文" * size, tool_call_id="job", name="openapi_http", artifact={"task_id": 73})
 
         async def handler(_):
             return message
@@ -212,7 +225,7 @@ async def test_default_offload_boundary_and_metadata(workspace, async_call):
             assert "read_file" in result.content
             assert result.artifact == {"task_id": 73}
             assert result.tool_call_id == "job"
-            assert Path(workspace.files()[0]).read_text() == message.content
+            assert Path(workspace.files()[0]).read_text(encoding="utf-8") == message.content
 
 
 def test_result_reader_is_hidden_in_summary_stage(workspace):
@@ -237,47 +250,16 @@ def test_result_reader_is_hidden_in_summary_stage(workspace):
     policy.wrap_model_call(request, lambda prepared: pytest.fail("summary exposed a tool") if prepared.tools else None)
 
 
-def test_complete_alert_file_is_aggregated_beyond_preview(workspace, mocker):
-    from apps.opspilot.metis.llm.tools.alerts.queries import alerts_list_alerts
-    from apps.opspilot.metis.llm.tools.python.executor import python_execute_direct
-
-    mocker.patch("apps.opspilot.utils.db_cleanup.close_old_connections")
-    rows = [{"alert_id": str(index), "item": "cpu" if index < 100 else "memory", "content": "x" * 100} for index in range(203)]
-    mocker.patch(
-        "apps.opspilot.metis.llm.tools.alerts.queries.call_alerts_rpc",
-        side_effect=[
-            {"success": True, "data": {"count": 203, "page": page, "page_size": 100, "items": rows[(page - 1) * 100 : page * 100]}}
-            for page in (1, 2, 3)
-        ],
-    )
-    config = {"configurable": {"python_sandbox": workspace}}
-    message = alerts_list_alerts.invoke(
-        {"name": "alerts_list_alerts", "args": {"status": "active"}, "id": "alerts", "type": "tool_call"}, config=config
-    )
-    middleware = FilesystemMiddleware(backend=build_result_backend(workspace), tool_token_limit_before_evict=1000)
-    result = middleware.wrap_tool_call(SimpleNamespace(tool_call={"name": "alerts_list_alerts"}, runtime=None), lambda _: message)
-    assert "/large_tool_results/alerts" in result.content
-    code = (
-        "import json\nfrom collections import Counter\n"
-        "with open('large_tool_results/alerts') as stream:\n    data = json.load(stream)['data']\n"
-        "assert data['complete'] and len(data['items']) == data['count']\n"
-        "print(json.dumps({'count': data['count'], 'metrics': dict(Counter(row['item'] for row in data['items'])), "
-        "'last_id': data['items'][-1]['alert_id']}))"
-    )
-    aggregate = json.loads(python_execute_direct.invoke({"code": code}, config=config))
-    assert aggregate == {"count": 203, "metrics": {"cpu": 100, "memory": 103}, "last_id": "202"}
-
-
 def test_selected_python_is_available_for_result_analysis_but_hidden_in_summary(workspace):
     from langchain.agents.middleware import ModelRequest
 
     from apps.opspilot.metis.llm.tools.python.executor import python_execute_direct
 
-    registered = [job_mgmt_query, python_execute_direct]
+    registered = [openapi_http, python_execute_direct]
     visible, hidden = DeepAgentAssemblyMixin._build_planned_execution_tool_visibility(
         skill_sources=[], skills_only_plan=False, registered_tools=registered
     )
-    active = [job_mgmt_query]
+    active = [openapi_http]
     policy = ToolVisibilityMiddleware(
         business_tools=registered,
         active_tools=active,

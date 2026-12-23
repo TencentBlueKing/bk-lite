@@ -10,7 +10,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 
 from apps.opspilot.metis.llm.agent.tool_execution_planner import is_pod_restart_reason_query
 from apps.opspilot.metis.llm.chain.entity import HIDE_PLANNED_STEP_TEXT_KEY, PLANNED_FINAL_TEXT_KEY
-from apps.opspilot.metis.llm.common.tool_failure import is_tool_result_failure
+from apps.opspilot.metis.llm.common.tool_failure import find_paginated_rows, find_record_rows, flatten_record, is_tool_result_failure
 from apps.opspilot.metis.llm.tools.resident_builtins import lightweight_invoke_names
 from apps.opspilot.services.conversation_skill_package import PREPARE_CONVERSATION_SKILL_PACKAGE_TOOL, skill_package_request_needs_planner
 from apps.opspilot.services.ppt_master_runtime import execution_guidance, is_ppt_master_package
@@ -23,6 +23,15 @@ _LIGHTWEIGHT_NON_BUSINESS_TOOL_NAMES = frozenset({"request_user_choice", PREPARE
 _STEP_SUMMARY_MAX_CHARS = 1200
 _CARRY_OVER_MARKER = "【本步已取得的结构化结果，后续步骤直接引用】"
 _CARRY_OVER_MAX_CHARS = 8000
+_CARRY_OVER_TRUNCATED = "…结构化结果已截断"
+_CARRY_OVER_KEEP_PREFIXES = (
+    "returned=",
+    "rows_truncated=",
+    "monitor_obj_id=",
+    "instance_id=",
+    "metric_id=",
+    "metric=",
+)
 
 # 监控工具额外标出后续调用要用的 id，不把别的工具的 id 改写成 instance_id。
 # 任意列表再按原字段名保留短标量，写文件的下一步才能展开明细，而不是只看到总数。
@@ -40,6 +49,156 @@ def _clip_fact_text(text: str) -> str:
     if len(text) > _ROW_VALUE_LIMIT:
         return text[:_ROW_VALUE_LIMIT]
     return text
+
+
+_EVIDENCE_BRIEF_MAX_CHARS = 6000
+_QUESTION_STOPWORDS = (
+    "我们",
+    "这边",
+    "好像",
+    "顾客",
+    "帮我",
+    "看看",
+    "什么",
+    "问题",
+    "请问",
+    "一下",
+    "现在",
+    "怎么",
+    "如何",
+    "是否",
+)
+_QUESTION_STOPCHARS = "你说的吗呢吧啊呀"
+
+
+def _question_match_text(question: str) -> str:
+    text = re.sub(r"[\s\W_]+", "", str(question or ""), flags=re.UNICODE)
+    for word in sorted(_QUESTION_STOPWORDS, key=len, reverse=True):
+        text = text.replace(word, "")
+    for char in _QUESTION_STOPCHARS:
+        text = text.replace(char, "")
+    return text
+
+
+def _shares_question_text(question_text: str, record_text: str) -> bool:
+    if len(question_text) < 2 or len(record_text) < 2:
+        return False
+    previous = [0] * (len(record_text) + 1)
+    for char in question_text:
+        current = [0] * (len(record_text) + 1)
+        for index, record_char in enumerate(record_text, 1):
+            if char == record_char:
+                current[index] = previous[index - 1] + 1
+                if current[index] >= 2:
+                    return True
+        previous = current
+    for start, first in enumerate(question_text):
+        for second in question_text[start + 1 : start + 4]:
+            if first == second:
+                continue
+            position = record_text.find(first)
+            if position >= 0 and record_text.find(second, position + 1) >= 0:
+                return True
+    return False
+
+
+def _payload_has_endpoints(node, depth: int = 0) -> bool:
+    if depth > 6 or not isinstance(node, dict):
+        return False
+    if isinstance(node.get("endpoints"), list):
+        return True
+    for key, value in node.items():
+        if key in {"coverage", "index"}:
+            continue
+        if isinstance(value, dict) and _payload_has_endpoints(value, depth + 1):
+            return True
+    return False
+
+
+def _find_detail_record(node, depth: int = 0):
+    if depth > 6 or not isinstance(node, dict):
+        return None
+    flat = flatten_record(node)
+    if isinstance(flat, dict):
+        markers = sum(1 for key in ("title", "content", "message", "alert_id") if str(flat.get(key) or "").strip())
+        nested = any(isinstance(flat.get(key), (dict, list)) for key in ("data", "body", "items", "endpoints"))
+        if markers >= 2 and not nested:
+            return flat
+    for key, value in node.items():
+        if key in {"coverage", "index", "endpoints"}:
+            continue
+        found = _find_detail_record(value, depth + 1)
+        if found is not None:
+            return found
+    return None
+
+
+def _carry_over_keep_rank(fact: str) -> int:
+    """额度不够时先留覆盖标记、指标值和后续调用要用的 id。"""
+    if fact.startswith(("returned=", "rows_truncated=")):
+        return 0
+    if "value=" in fact and ("metric_id=" in fact or "instance_id=" in fact):
+        return 0
+    if fact.startswith(_CARRY_OVER_KEEP_PREFIXES):
+        return 1
+    return 2
+
+
+def _carry_over_facts_len(facts: list[str]) -> int:
+    if not facts:
+        return 0
+    return sum(len(fact) for fact in facts) + len(facts) - 1
+
+
+def _fit_carry_over_facts(facts: list[str], budget: int) -> tuple[list[str], bool]:
+    if _carry_over_facts_len(facts) <= budget:
+        return list(facts), False
+    selected = [False] * len(facts)
+    used = 0
+    kept = 0
+    for rank in (0, 1, 2):
+        for index, fact in enumerate(facts):
+            if selected[index] or _carry_over_keep_rank(fact) != rank:
+                continue
+            extra = len(fact) + (1 if kept else 0)
+            if used + extra > budget:
+                continue
+            selected[index] = True
+            used += extra
+            kept += 1
+    fitted = [fact for index, fact in enumerate(facts) if selected[index]]
+    return fitted, len(fitted) != len(facts)
+
+
+def _render_carry_over_facts(facts: list[str]) -> str:
+    fitted, truncated = _fit_carry_over_facts(facts, _CARRY_OVER_MAX_CHARS)
+    if not truncated:
+        return "\n".join(fitted)
+    reserve = len(_CARRY_OVER_TRUNCATED) + 1
+    fitted, _ = _fit_carry_over_facts(facts, max(_CARRY_OVER_MAX_CHARS - reserve, 0))
+    body = "\n".join(fitted)
+    if body:
+        return body + "\n" + _CARRY_OVER_TRUNCATED
+    return _CARRY_OVER_TRUNCATED
+
+
+def clip_carry_over(carry_over: str) -> str:
+    text = carry_over or ""
+    if not text:
+        return ""
+    marker = ""
+    body = text
+    if text.startswith(_CARRY_OVER_MARKER):
+        marker = _CARRY_OVER_MARKER
+        body = text[len(_CARRY_OVER_MARKER) :].lstrip("\n")
+    had_truncated = _CARRY_OVER_TRUNCATED in body.splitlines()
+    lines = [line for line in body.splitlines() if line and line != _CARRY_OVER_TRUNCATED]
+    rendered = _render_carry_over_facts(lines)
+    if had_truncated and _CARRY_OVER_TRUNCATED not in rendered.splitlines():
+        rendered = (rendered + "\n" if rendered else "") + _CARRY_OVER_TRUNCATED
+    if marker:
+        return marker + ("\n" + rendered if rendered else "")
+    return rendered
 
 
 def _list_item_fact_text(item) -> str:
@@ -256,9 +415,7 @@ class DeepAgentAssemblyMixin:
         body = (summary or "").strip()[:_STEP_SUMMARY_MAX_CHARS]
         if not carry_over:
             return body
-        facts = carry_over
-        if len(facts) > _CARRY_OVER_MAX_CHARS:
-            facts = facts[:_CARRY_OVER_MAX_CHARS] + "\n…结构化结果已截断"
+        facts = clip_carry_over(carry_over)
         prose = body[:400]
         if not prose:
             return facts
@@ -298,7 +455,7 @@ class DeepAgentAssemblyMixin:
                 facts.append(fact)
         if not facts:
             return ""
-        return _CARRY_OVER_MARKER + "\n" + "\n".join(facts)
+        return clip_carry_over(_CARRY_OVER_MARKER + "\n" + "\n".join(facts))
 
     @classmethod
     def _dashboard_source_facts(cls, payload: dict) -> list[str]:
@@ -374,7 +531,10 @@ class DeepAgentAssemblyMixin:
         if tool_name == "search_data_sources":
             return cls._dashboard_source_facts(payload)
         facts: list[str] = []
+        facts.extend(cls._limit_slice_facts(payload))
+        facts.extend(cls._metric_series_facts(payload))
         for row in cls._rows_of(payload):
+            row = flatten_record(row)
             if not isinstance(row, dict):
                 continue
             # 列对象类型返回的对象 id 可能正是后续要用的 monitor_obj_id。
@@ -396,12 +556,35 @@ class DeepAgentAssemblyMixin:
                 if metric:
                     facts.append(f"metric={metric}")
         facts.extend(cls._record_row_facts(payload))
+        facts.extend(cls._index_row_facts(payload))
+        return facts
+
+    @classmethod
+    def _index_row_facts(cls, payload: dict) -> list[str]:
+        """索引已经是每行的短字段。摘要按索引带走，避免只留下前 20 行。"""
+        index = payload.get("index") if isinstance(payload, dict) else None
+        if not isinstance(index, list):
+            return []
+        facts = []
+        for row in index:
+            if not isinstance(row, dict):
+                continue
+            parts = []
+            for key, value in row.items():
+                if not isinstance(key, str) or not key.strip():
+                    continue
+                text = cls._scalar_fact_text(value)
+                if text:
+                    parts.append(f"{key}={text}")
+            if parts:
+                facts.append(" ".join(parts))
         return facts
 
     @classmethod
     def _record_row_facts(cls, payload: dict) -> list[str]:
         """列表里的标量按原字段名带走。过长文本截到 80 字；人名对象取 name 或 username。"""
-        rows = [row for row in cls._rows_of(payload) if isinstance(row, dict)]
+        rows = [flatten_record(row) for row in cls._rows_of(payload)]
+        rows = [row for row in rows if isinstance(row, dict)]
         shown_rows = rows[:_ROW_FACT_LIMIT]
         facts = []
         for row in shown_rows:
@@ -429,9 +612,15 @@ class DeepAgentAssemblyMixin:
         """列表接口已经给出的总数。告警是 data.count，其它列表还有 total / total_count。"""
         if not isinstance(payload, dict):
             return None
+        found = find_paginated_rows(payload)
+        containers = []
+        if found is not None:
+            containers.append(found[1])
         data = payload.get("data")
-        containers = [data, payload] if isinstance(data, dict) else [payload]
+        containers.extend([data, payload] if isinstance(data, dict) else [payload])
         for container in containers:
+            if not isinstance(container, dict):
+                continue
             for key in ("count", "total", "total_count"):
                 value = container.get(key)
                 if isinstance(value, bool) or not isinstance(value, int) or value < 0:
@@ -461,6 +650,12 @@ class DeepAgentAssemblyMixin:
     @staticmethod
     def _rows_of(payload) -> list:
         """工具结果里的记录行；监控 list_* 返回 data 为行列表。"""
+        found = find_paginated_rows(payload) if isinstance(payload, dict) else None
+        if found is not None:
+            return found[0]
+        located = find_record_rows(payload) if isinstance(payload, dict) else None
+        if located is not None:
+            return located[0]
         data = payload.get("data") if isinstance(payload, dict) else None
         if isinstance(data, list):
             return data
@@ -470,6 +665,76 @@ class DeepAgentAssemblyMixin:
                 if isinstance(value, list):
                     return value
         return []
+
+    @staticmethod
+    def _limit_slice_facts(payload: dict) -> list[str]:
+        located = find_record_rows(payload) if isinstance(payload, dict) else None
+        if located is None:
+            return []
+        rows, container = located
+        limit = container.get("limit")
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            return []
+        if len(rows) < limit:
+            return [f"returned={len(rows)} limit={limit} truncated=false"]
+        return [f"returned={len(rows)} limit={limit} truncated=true"]
+
+    @classmethod
+    def _metric_series_facts(cls, payload: dict) -> list[str]:
+        facts: list[str] = []
+        cls._collect_metric_series_facts(payload, facts)
+        return facts
+
+    @classmethod
+    def _collect_metric_series_facts(cls, node, facts: list[str], depth: int = 0) -> None:
+        if depth > 6:
+            return
+        if isinstance(node, list):
+            for item in node:
+                cls._collect_metric_series_facts(item, facts, depth + 1)
+            return
+        if not isinstance(node, dict):
+            return
+        series = node.get("series")
+        if isinstance(series, list):
+            metric_id = node.get("metric_id")
+            instance_id = str(node.get("instance_id") or "").strip()
+            if not series:
+                parts = []
+                if metric_id not in (None, ""):
+                    parts.append(f"metric_id={metric_id}")
+                if instance_id:
+                    parts.append(f"instance_id={instance_id}")
+                parts.append("series_empty=true")
+                facts.append(" ".join(parts))
+            for item in series:
+                if not isinstance(item, dict):
+                    continue
+                labels = item.get("labels") if isinstance(item.get("labels"), dict) else {}
+                point = item.get("point")
+                points = item.get("points")
+                if not isinstance(point, dict) and isinstance(points, list) and points:
+                    point = next(
+                        (candidate for candidate in reversed(points) if isinstance(candidate, dict) and candidate.get("value") not in (None, "")),
+                        points[-1] if isinstance(points[-1], dict) else None,
+                    )
+                parts = []
+                if metric_id not in (None, ""):
+                    parts.append(f"metric_id={metric_id}")
+                label_instance = str(labels.get("instance_id") or instance_id or "").strip()
+                if label_instance:
+                    parts.append(f"instance_id={label_instance}")
+                path = str(labels.get("path") or "").strip()
+                if path:
+                    parts.append(f"path={path}")
+                if isinstance(point, dict) and point.get("value") not in (None, ""):
+                    parts.append(f"value={point.get('value')}")
+                if parts:
+                    facts.append(" ".join(parts))
+        for key, value in node.items():
+            if key == "series":
+                continue
+            cls._collect_metric_series_facts(value, facts, depth + 1)
 
     @staticmethod
     def _parse_tool_result_payload(content):
@@ -524,6 +789,8 @@ class DeepAgentAssemblyMixin:
             return any(cls._looks_like_complete_restart_reason_report(text) for text in texts)
         if require_formatted_report:
             return any(cls._looks_like_complete_rca_report(text) or cls._looks_like_complete_restart_reason_report(text) for text in texts)
+        if cls._messages_have_evidence_records(messages):
+            return False
         if not cls._planned_step_already_answered(messages):
             return False
         if completed_step_count <= 1:
@@ -709,6 +976,19 @@ class DeepAgentAssemblyMixin:
             f"可用脚本：\n{hint_lines}"
         )
 
+    _REPORTED_FAILURE_ATTRIBUTION = (
+        "用户所问的故障只按写明该故障的证据归因。"
+        "证据正文写到用户所问的业务结果时，把它留在这条故障里，即使报错句子不同。"
+        "查询结果里写到该业务结果的其他记录要写进这条故障。"
+        "查询结果里同时出现、正文没有写到该业务结果的异常要单独列出，并写明它不是该故障的原因。"
+        "正文没有写到该业务结果的另一条告警、另一种错误或另一项资源异常，不能写成该故障的原因或加重因素。"
+        "例如日志只写缓存写入失败时，不能把它改写成用户所问的业务失败。"
+        "故障证据里写出的地址就是该故障的地址。清单里没查到这个地址，不能改成清单里另一个地址，也不要让用户在这两个地址之间确认。"
+        "查询结果里没有出现的错误码、日志原文和异常名称不要写进答案。"
+        "若输入里有本轮返回记录，按这份清单判断。标为相关的对象写进用户所问的故障，同一对象的记录一起判断。"
+        "标为无关的对象单独列出，并写明它不是该故障的原因。"
+    )
+
     _K8S_CLOCK_RULES = (
         "仅当用户问今天或某时间窗的重启次数（不是告警 RCA）时："
         "累计 restart_count 不是该时间窗次数，禁止写成「今天重启了 N 次」；此时只保留一张表，口径必须对齐该时间窗。"
@@ -747,11 +1027,13 @@ class DeepAgentAssemblyMixin:
         return (
             "本步给出用户可见的最终答案，只输出一份报告，不要按排查步骤重复粘贴。"
             "按系统提示写最终答案，不要套「# RCA 报告」或「事件概述 / 异常对象清单」告警复盘模板。"
+            "最终答案直接回答用户原问题，不要写成某一步的核查结论。"
             "标题之前不要写定位说明、步骤结果或客套话。"
             "禁止输出「事件描述」「事件总结」「涉及对象清单」「异常对象名单」「链路分析」「数据分析」「调查结论」「诊断结论」。"
             "禁止改成「日志获取完成」「关键证据确认」这类要点列表。"
             "已知具体 Pod 的重启原因时，以 last_state、previous 日志和定点事件为准，不要把当前轮日志当成上一轮死因。"
             "工具结果 success 为 false、带 error，或写明未写入时，不要说已经完成、已提交或已写入。"
+            f"{cls._REPORTED_FAILURE_ATTRIBUTION}"
             f"{cls._K8S_CLOCK_RULES}"
         )
 
@@ -789,7 +1071,248 @@ class DeepAgentAssemblyMixin:
             "禁止再贴互相矛盾的名单；累计 restart_count 不要写成时间窗次数。"
             "若步骤因缺少必要参数未完成，不要编造 uvx、CLI 或白名单替代方案，一两句请用户补充即可。"
             "工具结果 success 为 false、带 error，或写明未写入时，不要说已经完成、已提交或已写入。"
+            "已完成步骤结果里的非空记录是本次答案的依据。不要把其中一次空结果或失败查询写成全部查询都没有数据。"
+            "本轮返回记录按对象列出。最终答案以相关和无关标记为准。"
+            "标为相关的对象写进用户所问的故障，不要因为其中一句没有重复用户原词就拆出去。"
+            "标为无关的对象单独列出，并写明它不是该故障的原因。"
+            f"{cls._REPORTED_FAILURE_ATTRIBUTION}"
         )
+
+    @classmethod
+    def _evidence_records_from_payload(cls, payload) -> list[dict]:
+        if not isinstance(payload, dict) or _payload_has_endpoints(payload):
+            return []
+        rows = [flatten_record(row) for row in cls._rows_of(payload)]
+        records = [row for row in rows if isinstance(row, dict)]
+        if records:
+            return records
+        detail = _find_detail_record(payload)
+        return [detail] if isinstance(detail, dict) else []
+
+    @staticmethod
+    def _evidence_group_key(row: dict) -> str:
+        for key in ("resource_name", "host", "resource_id", "title"):
+            text = str(row.get(key) or "").strip()
+            if text:
+                return text
+        return "未命名记录"
+
+    @classmethod
+    def _evidence_record_line(cls, row: dict) -> str:
+        parts = []
+        for key in ("resource_name", "host", "title", "content", "message", "alert_id"):
+            text = cls._scalar_fact_text(row.get(key))
+            if text:
+                parts.append(f"{key}={text}")
+        return " ".join(parts)
+
+    @classmethod
+    def _evidence_dedupe_key(cls, row: dict) -> str:
+        body = cls._scalar_fact_text(row.get("content") or row.get("message") or row.get("title") or "")
+        body = re.sub(r"\s+seq=\d+\s*$", "", body)
+        return f"{cls._evidence_group_key(row)}|{body}"
+
+    @classmethod
+    def _messages_have_evidence_records(cls, messages) -> bool:
+        for message in messages or []:
+            if not isinstance(message, ToolMessage):
+                continue
+            if is_tool_result_failure(getattr(message, "content", None), str(getattr(message, "status", "") or "")):
+                continue
+            payload = cls._parse_tool_result_payload(getattr(message, "content", None))
+            for row in cls._evidence_records_from_payload(payload):
+                if str(row.get("level") or "").upper() == "INFO":
+                    continue
+                if cls._evidence_record_line(row):
+                    return True
+        return False
+
+    @classmethod
+    def _planned_summary_evidence_brief(cls, question: str, messages) -> str:
+        question_text = _question_match_text(question)
+        groups: dict[str, list[str]] = {}
+        seen: set[str] = set()
+        for message in messages or []:
+            if not isinstance(message, ToolMessage):
+                continue
+            if is_tool_result_failure(getattr(message, "content", None), str(getattr(message, "status", "") or "")):
+                continue
+            payload = cls._parse_tool_result_payload(getattr(message, "content", None))
+            for row in cls._evidence_records_from_payload(payload):
+                if str(row.get("level") or "").upper() == "INFO":
+                    continue
+                line = cls._evidence_record_line(row)
+                dedupe = cls._evidence_dedupe_key(row)
+                if not line or dedupe in seen:
+                    continue
+                seen.add(dedupe)
+                groups.setdefault(cls._evidence_group_key(row), []).append(line)
+        if not groups:
+            return ""
+        lines = ["本轮返回记录。同一对象的记录放在一起。标为相关的对象写进用户所问的故障。标为无关的对象单独列出，并写明它不是该故障的原因。"]
+        compact = [lines[0]]
+        for key, record_lines in groups.items():
+            related = any(_shares_question_text(question_text, line) for line in record_lines)
+            label = "相关" if related else "无关"
+            lines.append(f"- {label} {key}")
+            compact.append(f"- {label} {key}")
+            lines.extend(f"  {line}" for line in record_lines)
+            chosen = next((line for line in record_lines if _shares_question_text(question_text, line)), record_lines[0])
+            compact.append(f"  {chosen}")
+        brief = "\n".join(lines)
+        if len(brief) <= _EVIDENCE_BRIEF_MAX_CHARS:
+            return brief
+        compact_brief = "\n".join(compact)
+        if len(compact_brief) <= _EVIDENCE_BRIEF_MAX_CHARS:
+            return compact_brief
+        return compact_brief[:_EVIDENCE_BRIEF_MAX_CHARS]
+
+    _CAUSE_DENIAL_RE = re.compile(r"不是.{0,16}原因|不能算作.{0,12}原因|并非.{0,12}原因|不算作.{0,8}原因|没有因果关系|不能解释")
+
+    @classmethod
+    def _evidence_brief_groups(cls, brief: str) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+        related: dict[str, list[str]] = {}
+        unrelated: dict[str, list[str]] = {}
+        bucket = None
+        for line in str(brief or "").splitlines():
+            if line.startswith("- 相关 "):
+                key = line[5:].strip()
+                related[key] = []
+                bucket = related[key]
+            elif line.startswith("- 无关 "):
+                key = line[5:].strip()
+                unrelated[key] = []
+                bucket = unrelated[key]
+            elif bucket is not None and line.startswith("  "):
+                text = line.strip()
+                if text:
+                    bucket.append(text)
+        return related, unrelated
+
+    @classmethod
+    def _line_denies_cause(cls, text: str) -> bool:
+        return bool(cls._CAUSE_DENIAL_RE.search(text or ""))
+
+    @classmethod
+    def _is_answer_section_header(cls, line: str) -> bool:
+        stripped = str(line or "").lstrip()
+        if stripped.startswith("#"):
+            return True
+        return stripped.startswith("**")
+
+    @classmethod
+    def _neutral_other_records_header(cls, line: str) -> str:
+        prefix = line[: len(line) - len(line.lstrip())]
+        stripped = line.lstrip()
+        if stripped.startswith("#"):
+            marks = stripped.split(" ", 1)[0]
+            return f"{prefix}{marks} 本轮返回的其他记录"
+        if stripped.startswith("**") and stripped.endswith("**"):
+            return f"{prefix}**本轮返回的其他记录**"
+        return f"{prefix}本轮返回的其他记录"
+
+    @classmethod
+    def _related_record_sentence(cls, key: str, records: list[str]) -> str:
+        facts = []
+        for record in records:
+            for field in ("content=", "message="):
+                start = record.find(field)
+                if start < 0:
+                    continue
+                value = record[start + len(field) :]
+                for stop in (" alert_id=", " host=", " title=", " resource_name=", " seq="):
+                    cut = value.find(stop)
+                    if cut >= 0:
+                        value = value[:cut]
+                value = value.strip()
+                if value and value not in facts:
+                    facts.append(value)
+        sentence = f"{key} 的本轮返回记录写到了用户所问的业务对象，这些记录留在这条故障里。"
+        if facts:
+            return sentence + "".join(facts)
+        return sentence
+
+    @classmethod
+    def _enforce_evidence_brief_answer(cls, answer: str, brief: str) -> str:
+        text = str(answer or "")
+        related, unrelated = cls._evidence_brief_groups(brief)
+        if not text or (not related and not unrelated):
+            return text
+        related_denied = False
+        section_denies = False
+        lines = []
+        for line in text.splitlines():
+            if cls._is_answer_section_header(line):
+                section_denies = cls._line_denies_cause(line)
+            related_key = next((key for key in related if key and key in line), "")
+            if related_key and (cls._line_denies_cause(line) or section_denies):
+                related_denied = True
+                prefix = "- " if line.lstrip().startswith("- ") else ""
+                lines.append(prefix + cls._related_record_sentence(related_key, related.get(related_key) or []))
+                continue
+            lines.append(line)
+        if related_denied:
+            rewritten = []
+            for line in lines:
+                if (
+                    cls._line_denies_cause(line)
+                    and not any(key and key in line for key in related)
+                    and not any(key and key in line for key in unrelated)
+                ):
+                    line = cls._neutral_other_records_header(line)
+                rewritten.append(line)
+            lines = rewritten
+        fixed = "\n".join(lines)
+        missing = [
+            key for key in unrelated if key and key in fixed and not any(key in line and cls._line_denies_cause(line) for line in fixed.splitlines())
+        ]
+        if missing:
+            fixed = fixed.rstrip() + "\n\n" + "\n".join(f"{key} 不是该故障的原因。" for key in missing)
+        return fixed
+
+    @classmethod
+    def _apply_evidence_brief_to_visible_messages(cls, visible, *, question: str, source_messages) -> list:
+        brief = cls._planned_summary_evidence_brief(question, source_messages)
+        if not brief:
+            return list(visible or [])
+        updated = []
+        last_answer_index = None
+        for index, message in enumerate(visible or []):
+            updated.append(message)
+            if isinstance(message, AIMessage) and not getattr(message, "tool_calls", None) and str(getattr(message, "content", "") or "").strip():
+                last_answer_index = index
+        if last_answer_index is None:
+            return updated
+        chosen = updated[last_answer_index]
+        fixed = cls._enforce_evidence_brief_answer(str(getattr(chosen, "content", "") or ""), brief)
+        if fixed != str(getattr(chosen, "content", "") or ""):
+            updated[last_answer_index] = chosen.model_copy(update={"content": fixed})
+        return updated
+
+    @classmethod
+    def _planned_summary_prompt(
+        cls,
+        *,
+        question: str,
+        goal: str,
+        completed_text: str,
+        messages,
+        agent_system_prompt: str = "",
+    ) -> str:
+        parts = [
+            f"工具执行计划目标：{goal or question}",
+            f"已完成步骤及结果：\n{completed_text}",
+        ]
+        brief = cls._planned_summary_evidence_brief(question, messages)
+        if brief:
+            parts.append(brief)
+        parts.append(
+            cls._planned_summary_guidance(
+                user_message=question,
+                agent_system_prompt=agent_system_prompt,
+            )
+        )
+        return "\n\n".join(parts)
 
     @classmethod
     def _planned_tool_step_guidance(
@@ -824,6 +1347,8 @@ class DeepAgentAssemblyMixin:
             "结果里的 coverage 说明这次覆盖了多少。对照用户的原目标决定要不要继续："
             "目标还要这些数据时，has_next 为真就用 next 里的参数再调同一个工具；"
             "delivered 为假就缩小 page_size 或 limit 后再调同一个工具。"
+            "truncated 为真表示这次被 limit 截住，已返回条数不是总数。"
+            "保留原来的过滤和时间范围继续查；limit 还能加大就加大，不能加大就拆开范围或过滤条件再查。"
             "目标已经满足就停止。同一组参数不要再发。"
             "结果没有下一片的取法时，说明这次拆不开并结束。不要为此重规划，也不要为此问用户。"
             "已经成功返回、放不进上下文的内容在 large_tool_results/，汇总时读取这些文件。"
@@ -833,28 +1358,25 @@ class DeepAgentAssemblyMixin:
             "分别计算用户要求的各维度；每张完整分组表的数量合计须等于已校验总数。"
             "同一指标跨对象类型时须合并计数或完整列出各类型，未知值单列，不得漏项；展示时沿用计算结果。"
             "读取不全须说明数据不足，不得估算未读记录、用预览抽样或把匹配行数当记录数。"
-            "monitor_list_object_instances 的 monitor_obj_id 只能来自 monitor_list_objects；"
+            "监控、CMDB、日志、告警和作业走 openapi_http，先 GET system-mgmt/openapi-catalog。"
+            "目录返回后，同一步调用能回答用户问题的接口。目录本身不是答案，不要只复述接口名称。"
+            "脚本、Playbook 和文件分发由工具出示确认卡。未确认时不要声称已经执行。"
             "禁止猜测/递增 ID，禁止截断主机名按台循环。"
             f"{object_choice}"
             "用户已声明主机/Pod/中间件时不要再问类型，直接用对应对象 id。"
-            "查未关闭/未分派工单用 alerts_*；查某台主机是否还在告时，"
-            "若本步可见 monitor_list_active_alerts，须同时查监控策略活跃告警（可用主机名/IP），"
-            "禁止只拿告警中心空结果下「无告警」结论，也不要为此先问对象类型。"
-            "monitor_query_metric_data 的 metric 必须来自本步 monitor_list_object_metrics 返回的 name；"
-            "先 list_object_metrics，keyword 用用户原文里的指标名或指标说法，用户已写出指标名时不要改成类别词。"
-            "禁止使用目录里没有的指标名。"
+            "查未关闭工单用 GET alerts/list；查某台主机是否还在告时同时查 GET monitor/policy-alerts/active。"
+            "禁止只拿告警中心空结果下「无告警」结论。"
+            "指标名必须来自 GET monitor/metrics 的返回，禁止使用目录里没有的指标名。"
             f"{metric_choice}"
-            "monitor_query_metric_data 的 instance_ids 必须原样复制 list_object_instances 本页返回记录的 instance_id 字段，"
-            "禁止用 name、IP、id、cmdb_id，禁止用 CMDB 的 inst_id、inst_uuid、_id，禁止传负数。"
-            "问全部实例的趋势、未来一段时间会不会超阈值时，用 monitor_summarize_metric_trend，"
-            "它用完整历史算出汇总行；instance_ids 留空表示该对象全部已授权实例，禁止抽样查原始时序。"
-            "本步可见 mlops_predict_timeseries 时，monitor_query_metric_data 成功后立刻调用它，"
-            "原样复制这次查询的 metric、instance_ids，禁止把返回的点写入 data，禁止重发监控查询。"
-            "monitor_query_metric_data 返回空矩阵、无时序或空值是查询成功但没有数据，不是参数错误。"
-            "禁止把空值说成参数无效，禁止因此改 instance_ids、dimensions、时间窗或 metric 重试。有数值就按数值回答。"
-            "问「最近 N 分钟哪些主机使用率高/Top N」时用 monitor_get_host_resource_top_by_time，"
-            "窗口传 lookback_minutes，返回自带 rank；返回的 host_count/台数即全量台数，"
-            "不要用 monitor_get_host_resource_snapshot 的 host_count 反推纳管总数。"
+            "GET monitor/metrics/range 的 instance_id 必须是实例上的监控实例标识。"
+            "instance_id 和 instance_ids 不能同时出现。禁止用 name、IP、cmdb_id、inst_id、inst_uuid 或负数。"
+            "问全部实例的趋势用 GET monitor/metrics/trend，禁止抽样查原始时序。"
+            "本步可见 mlops_predict_timeseries 时，区间查询成功后立刻调用它。"
+            "原样复制这次查询的 metric 和实例标识，禁止把返回的点写入 data，禁止重发监控查询。"
+            "空矩阵、无时序或空值是查询成功但没有数据，不是参数错误。"
+            "禁止把空值说成参数无效，禁止因此改实例、维度、时间窗或指标重试。有数值就按数值回答。"
+            "问哪些主机使用率高时用 GET monitor/hosts/top，必须带明确的 start 和 end。"
+            "返回的 host_count 是该次排行覆盖的台数，不要用快照的 host_count 反推纳管总数。"
             "日志工具对同一 Pod 只调用一次；返回截断、压缩、空日志或没有 previous 都是有效证据，禁止降低 lines 重试。"
             "resolve_k8s_target_from_alert 对同一参数只调用一次；返回 resolved=false、"
             "lookup_exhausted 或 namespace 为空时不要重试，直接结束本步。"
@@ -1041,9 +1563,9 @@ def compact_completed_step_line(objective: str, result: str) -> str:
     prose = prose.strip()
     if len(prose) > 200:
         prose = prose[:200]
-    carried = carried.strip()
-    if len(carried) > _CARRY_OVER_MAX_CHARS:
-        carried = carried[:_CARRY_OVER_MAX_CHARS]
+    carried = clip_carry_over(carried.strip())
+    if carried.startswith(_CARRY_OVER_MARKER):
+        carried = carried[len(_CARRY_OVER_MARKER) :].lstrip("\n")
     parts = [f"- {objective}:"]
     if prose:
         parts.append(prose)

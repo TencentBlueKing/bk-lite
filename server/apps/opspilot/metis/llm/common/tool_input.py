@@ -17,7 +17,7 @@ def tool_input_request(message: ToolMessage) -> dict | None:
     if message.status == "error" or not isinstance(artifact, dict):
         return None
     request = artifact.get("user_input_request")
-    if message.name == "job_mgmt_run_custom" and "job_confirmation" in artifact:
+    if message.name in {"job_mgmt_run_custom", "openapi_http"} and "job_confirmation" in artifact:
         request = artifact["job_confirmation"]
         if not isinstance(request, dict) or not request.get("id"):
             return None

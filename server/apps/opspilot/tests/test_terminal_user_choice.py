@@ -151,6 +151,47 @@ def test_missing_session_and_failed_save_never_emit_an_unresumable_question(monk
     assert queue.empty()
 
 
+def test_choice_after_query_does_not_stop_when_later_steps_remain():
+    middleware = TerminalUserChoiceMiddleware()
+    state = {
+        "messages": [
+            ToolMessage(
+                content='{"success": true, "data": {"items": [{"name": "web-1"}]}}',
+                name="openapi_http",
+                tool_call_id="query-1",
+                status="success",
+            ),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "call-choice",
+                        "name": "request_user_choice",
+                        "args": {"question": "具体服务名和主机 IP 是什么？", "question_type": "text"},
+                    }
+                ],
+            ),
+        ]
+    }
+    queue = asyncio.Queue()
+    result = middleware.after_model(
+        state,
+        _Runtime(
+            {
+                "execution_id": "exec-1",
+                "node_id": "skill_test",
+                "thread_id": "thread-followup",
+                "_planned_followup_steps": True,
+                OWNED_EVENT_QUEUE_KEY: queue,
+            }
+        ),
+    )
+
+    assert result is None or result.get("jump_to") != "end"
+    assert queue.empty()
+    assert consume_pending_question("thread:thread-followup") is None
+
+
 def test_guard_rejection_does_not_end_run():
     middleware = TerminalUserChoiceMiddleware()
     state = {

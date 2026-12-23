@@ -2987,33 +2987,6 @@ class CmdbPermissionScopeRegressionTests(SimpleTestCase):
         self.assertIn(" AND ", kwargs["permission_params"])
         self.assertEqual(kwargs["created"], "")
 
-    def test_build_permission_map_reuses_safe_permission_rule_builder(self):
-        from apps.opspilot.metis.llm.tools.cmdb.utils import build_permission_map
-
-        user = SimpleNamespace(group_list=[{"id": 1}, {"id": 2}])
-        permission_rules = {"team": [1], "instance": []}
-
-        with (
-            patch(
-                "apps.opspilot.metis.llm.tools.cmdb.utils.get_permission_rules",
-                return_value=permission_rules,
-            ),
-            patch(
-                "apps.opspilot.metis.llm.tools.cmdb.utils.CmdbRulesFormatUtil.build_permission_rule_map",
-                return_value={2: {"permission_instances_map": {DENY_PERMISSION_PLACEHOLDER: []}, "inst_names": [DENY_PERMISSION_PLACEHOLDER]}},
-            ) as mock_build,
-        ):
-            result = build_permission_map(
-                user=user,
-                current_team=1,
-                include_children=True,
-                permission_type=PERMISSION_INSTANCES,
-                model_id="host",
-            )
-
-        mock_build.assert_called_once()
-        self.assertEqual(result[2]["inst_names"], [DENY_PERMISSION_PLACEHOLDER])
-
     def test_nats_permission_map_uses_safe_permission_rule_builder(self):
         from apps.cmdb.nats.nats import _build_nats_permission_map
 

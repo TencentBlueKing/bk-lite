@@ -5,7 +5,6 @@ from dataclasses import replace
 from datetime import timedelta
 
 from django.db.models import Q
-from django.utils import timezone
 
 from apps.apm.adapters import TelemetryStoreUnavailable, VictoriaTracesTelemetryStore
 from apps.apm.adapters.aggregate_red import apm_entry_red_store
@@ -14,6 +13,7 @@ from apps.apm.models import ApmApplication, ApmService, ApmServiceInstance
 from apps.apm.services.contracts import ServiceMetricQuery, TraceSearchQuery
 from apps.apm.services.query import MAX_METRIC_WINDOW, DjangoTelemetryQueryService
 from apps.apm.services.trace_access import TraceAccessResolver, collect_visible_page
+from apps.core.openapi.serializers import aware_display_datetime
 
 TRACE_WINDOW = timedelta(hours=1)
 _access = TraceAccessResolver()
@@ -277,9 +277,7 @@ def _span_item(span):
 
 
 def _aware(value):
-    if timezone.is_naive(value):
-        return timezone.make_aware(value, timezone.utc)
-    return value
+    return aware_display_datetime(value)
 
 
 def _rejected(message):

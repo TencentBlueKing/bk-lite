@@ -789,7 +789,7 @@ class ToolTimeoutMiddleware(AgentMiddleware):
     def _timeout_for(self, request: Any) -> float:
         call = getattr(request, "tool_call", None) or {}
         name = str(call.get("name") or "")
-        if name.startswith("job_mgmt_"):
+        if name == "openapi_http" or name.startswith("job_mgmt_"):
             return _JOB_TOOL_INVOKE_TIMEOUT_SECONDS
         return self._timeout_seconds
 
@@ -803,8 +803,8 @@ class ToolTimeoutMiddleware(AgentMiddleware):
             name,
             timeout_seconds,
         )
-        if name.startswith("job_mgmt_"):
-            text = "作业管理工具等待被中断。不要重新提交。请用 job_mgmt_query 查询本会话已记录的作业号。"
+        if name == "openapi_http" or name.startswith("job_mgmt_"):
+            text = "作业调用等待被中断。不要重新提交。请用 GET job-mgmt/job-detail 查询本会话已记录的作业号。"
         else:
             text = f"工具调用超时（>{int(timeout_seconds)}s），已中断。可换参数重试或改用其他方式。"
         return ToolMessage(

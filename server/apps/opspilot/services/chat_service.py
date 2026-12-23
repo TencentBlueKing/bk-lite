@@ -18,33 +18,28 @@ from apps.opspilot.metis.llm.common.llm_client_factory import DEFAULT_CHAT_TEMPE
 from apps.opspilot.metis.llm.common.llm_error_diagnostics import append_exception_content, exception_content, provider_llm_failure
 from apps.opspilot.metis.llm.common.vendor_tls import vendor_skips_ssl_verify
 from apps.opspilot.metis.llm.tools.resident_builtins import install_resident_tools
+from apps.opspilot.metis.llm.tools.tools_loader import ToolsLoader
 from apps.opspilot.models import LLMModel, SkillTools, SkillTypeChoices
+from apps.opspilot.services.builtin_http_tools import rewrite_skill_builtin_tools
 from apps.opspilot.services.builtin_tools import (
     BUILTIN_ACTIVEDIRECTORY_TOOL_NAME,
-    BUILTIN_ALERTS_TOOL_NAME,
     BUILTIN_ATTACHMENT_FILE_TOOL_NAME,
-    BUILTIN_CMDB_TOOL_NAME,
     BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_NAME,
-    BUILTIN_JOB_MGMT_TOOL_NAME,
     BUILTIN_LOG_TOOL_NAME,
     BUILTIN_MLOPS_TOOL_NAME,
-    BUILTIN_MONITOR_TOOL_NAME,
     BUILTIN_MSSQL_TOOL_NAME,
     BUILTIN_MYSQL_TOOL_NAME,
+    BUILTIN_OPENAPI_HTTP_TOOL_NAME,
     BUILTIN_ORACLE_TOOL_NAME,
     BUILTIN_REDIS_TOOL_NAME,
     IDENTITY_ONLY_BUILTIN_TOOLS,
     build_builtin_activedirectory_runtime_tool,
-    build_builtin_alerts_runtime_tool,
     build_builtin_attachment_file_runtime_tool,
-    build_builtin_cmdb_runtime_tool,
     build_builtin_conversation_skill_package_runtime_tool,
-    build_builtin_job_mgmt_runtime_tool,
-    build_builtin_log_runtime_tool,
     build_builtin_mlops_runtime_tool,
-    build_builtin_monitor_runtime_tool,
     build_builtin_mssql_runtime_tool,
     build_builtin_mysql_runtime_tool,
+    build_builtin_openapi_http_runtime_tool,
     build_builtin_oracle_runtime_tool,
     build_builtin_redis_runtime_tool,
     selected_tools_include_conversation_skill_package,
@@ -498,42 +493,34 @@ class ChatService:
     @staticmethod
     def _process_tools_and_extra_config(kwargs, chat_kwargs, extra_config):  # noqa: C901
         """处理工具配置和 extra_config 构建"""
-        selected_tools = bind_chat_tools(kwargs.get("tools", []), kwargs.get("skill_id"))
+        selected_tools = rewrite_skill_builtin_tools(bind_chat_tools(kwargs.get("tools", []), kwargs.get("skill_id")))
         selected_builtin_kwargs = {}
         builtin_tool_names = {
             BUILTIN_ATTACHMENT_FILE_TOOL_NAME: None,
-            BUILTIN_MONITOR_TOOL_NAME: None,
-            BUILTIN_CMDB_TOOL_NAME: None,
-            BUILTIN_ALERTS_TOOL_NAME: None,
-            BUILTIN_LOG_TOOL_NAME: None,
+            BUILTIN_OPENAPI_HTTP_TOOL_NAME: None,
             BUILTIN_REDIS_TOOL_NAME: None,
             BUILTIN_MYSQL_TOOL_NAME: None,
             BUILTIN_ORACLE_TOOL_NAME: None,
             BUILTIN_MSSQL_TOOL_NAME: None,
             BUILTIN_ACTIVEDIRECTORY_TOOL_NAME: None,
             BUILTIN_MLOPS_TOOL_NAME: None,
-            BUILTIN_JOB_MGMT_TOOL_NAME: None,
             BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_NAME: None,
         }
         builtin_builders = {
             BUILTIN_ATTACHMENT_FILE_TOOL_NAME: build_builtin_attachment_file_runtime_tool,
-            BUILTIN_MONITOR_TOOL_NAME: build_builtin_monitor_runtime_tool,
-            BUILTIN_CMDB_TOOL_NAME: build_builtin_cmdb_runtime_tool,
-            BUILTIN_ALERTS_TOOL_NAME: build_builtin_alerts_runtime_tool,
-            BUILTIN_LOG_TOOL_NAME: build_builtin_log_runtime_tool,
+            BUILTIN_OPENAPI_HTTP_TOOL_NAME: build_builtin_openapi_http_runtime_tool,
             BUILTIN_REDIS_TOOL_NAME: build_builtin_redis_runtime_tool,
             BUILTIN_MYSQL_TOOL_NAME: build_builtin_mysql_runtime_tool,
             BUILTIN_ORACLE_TOOL_NAME: build_builtin_oracle_runtime_tool,
             BUILTIN_MSSQL_TOOL_NAME: build_builtin_mssql_runtime_tool,
             BUILTIN_ACTIVEDIRECTORY_TOOL_NAME: build_builtin_activedirectory_runtime_tool,
             BUILTIN_MLOPS_TOOL_NAME: build_builtin_mlops_runtime_tool,
-            BUILTIN_JOB_MGMT_TOOL_NAME: build_builtin_job_mgmt_runtime_tool,
             BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_NAME: build_builtin_conversation_skill_package_runtime_tool,
         }
 
         selected_tool_ids = [tool["id"] for tool in selected_tools if isinstance(tool.get("id"), int) and tool["id"] > 0]
-        # 正 ID 的工具名称以服务端记录为准。查询必须早于密码解密，才能在客户端
-        # 伪装 name 时仍先识别 Monitor 并丢弃历史凭据。
+        # 正 ID 的工具名称以服务端记录为准。查询必须早于密码解密。
+        # 旧监控工具已在 rewrite 时换成 HTTP，历史凭据不会进入解密。
         skill_tools_queryset = list(SkillTools.objects.filter(id__in=selected_tool_ids))
         skill_tools_by_id = {skill_tool.id: skill_tool for skill_tool in skill_tools_queryset}
 
@@ -553,6 +540,16 @@ class ChatService:
             if raw_name in IDENTITY_ONLY_BUILTIN_TOOLS.values():
                 return raw_name
             return tool.get("name")
+
+        selected_tools = rewrite_skill_builtin_tools(
+            [
+                {**tool, "name": _resolved_tool_name(tool), "rawName": _resolved_tool_name(tool)} if isinstance(tool, dict) else tool
+                for tool in selected_tools
+            ]
+        )
+        selected_tool_ids = [tool["id"] for tool in selected_tools if isinstance(tool.get("id"), int) and tool["id"] > 0]
+        skill_tools_queryset = list(SkillTools.objects.filter(id__in=selected_tool_ids))
+        skill_tools_by_id = {skill_tool.id: skill_tool for skill_tool in skill_tools_queryset}
 
         def _runtime_tool_kwargs(tool):
             return {
@@ -581,6 +578,8 @@ class ChatService:
         loaded_tool_names = set()
 
         for skill_tool in skill_tools_queryset:
+            if skill_tool.name in ToolsLoader.RETIRED_BUILTIN_TOOL_NAMES:
+                continue
             loaded_tool_names.add(skill_tool.name)
             is_builtin = skill_tool.is_build_in or skill_tool.name in builtin_tool_names
             tool_kwargs_for_builtin = tool_map.get(skill_tool.id, {})

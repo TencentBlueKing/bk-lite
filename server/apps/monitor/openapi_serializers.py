@@ -2,7 +2,7 @@
 
 from rest_framework import serializers
 
-from apps.core.openapi.serializers import OpenAPIRequestSerializer, PaginatedRequestSerializer
+from apps.core.openapi.serializers import OpenAPIDateTimeField, OpenAPIRequestSerializer, PaginatedRequestSerializer
 
 
 class MonitorPageQuerySerializer(PaginatedRequestSerializer):
@@ -41,11 +41,28 @@ class MonitorMetricValueQuerySerializer(OpenAPIRequestSerializer):
 
 
 class MonitorMetricRangeQuerySerializer(MonitorMetricValueQuerySerializer):
-    """按指标定义查询实例曲线。时间窗最长 6 小时。"""
+    """按指标定义查询实例曲线。时间窗最长 6 小时。单个实例和实例列表不能同时出现。"""
 
-    start = serializers.DateTimeField()
-    end = serializers.DateTimeField()
+    instance_id = serializers.CharField(required=False, allow_blank=True, max_length=200)
+    instance_ids = serializers.ListField(child=serializers.CharField(max_length=200), required=False)
+    start = OpenAPIDateTimeField()
+    end = OpenAPIDateTimeField()
     step = serializers.CharField(required=False, default="5m", max_length=16)
+
+    def validate(self, attrs):
+        one = str(attrs.get("instance_id") or "").strip()
+        many = [str(item).strip() for item in (attrs.get("instance_ids") or []) if str(item).strip()]
+        if one and many:
+            raise serializers.ValidationError("instance_id 和 instance_ids 不能同时出现")
+        if not one and not many:
+            raise serializers.ValidationError("instance_id 或 instance_ids 至少提供一个")
+        if one:
+            attrs["instance_id"] = one
+            attrs.pop("instance_ids", None)
+        else:
+            attrs.pop("instance_id", None)
+            attrs["instance_ids"] = many
+        return attrs
 
 
 class MonitorPluginQuerySerializer(MonitorPageQuerySerializer):
@@ -141,3 +158,122 @@ class MonitorClusterStatusQuerySerializer(OpenAPIRequestSerializer):
         if attrs["collector_type"] == "k3s" and "monitor_object_id" in self.initial_data:
             raise serializers.ValidationError({"monitor_object_id": ["k3s 状态查询不使用监控对象"]})
         return attrs
+
+
+class MonitorMetricTrendQuerySerializer(OpenAPIRequestSerializer):
+    monitor_obj_id = serializers.IntegerField(min_value=1)
+    metric = serializers.CharField(max_length=200)
+    lookback_days = serializers.IntegerField(required=False, min_value=1, max_value=30)
+    horizon_days = serializers.IntegerField(required=False, min_value=1, max_value=90)
+    threshold = serializers.FloatField(required=False)
+    instance_ids = serializers.ListField(child=serializers.CharField(max_length=200), required=False)
+
+
+class MonitorHostSnapshotQuerySerializer(OpenAPIRequestSerializer):
+    scope = serializers.CharField(required=False, allow_blank=True, max_length=32)
+    instance_ids = serializers.ListField(child=serializers.CharField(max_length=200), required=False)
+    start = OpenAPIDateTimeField(required=False)
+    end = OpenAPIDateTimeField(required=False)
+
+    def validate(self, attrs):
+        if ("start" in attrs) != ("end" in attrs):
+            raise serializers.ValidationError("start 和 end 必须同时提供")
+        return attrs
+
+
+class MonitorHostTopQuerySerializer(OpenAPIRequestSerializer):
+    metric_type = serializers.CharField(max_length=64)
+    start = OpenAPIDateTimeField()
+    end = OpenAPIDateTimeField()
+    aggregation = serializers.CharField(required=False, allow_blank=True, max_length=16)
+    limit = serializers.IntegerField(required=False, min_value=1, max_value=100)
+
+
+class MonitorInstanceMetricsQuerySerializer(PaginatedRequestSerializer):
+    monitor_obj_id = serializers.IntegerField(min_value=1)
+    instance_id = serializers.CharField(max_length=200)
+    only_with_data = serializers.BooleanField(required=False, default=False)
+    lookback = serializers.CharField(required=False, default="1h", max_length=16)
+
+
+class MonitorPolicyAlertQuerySerializer(PaginatedRequestSerializer):
+    monitor_obj_id = serializers.IntegerField(required=False, min_value=1)
+    instance_ids = serializers.ListField(child=serializers.CharField(max_length=200), required=False)
+    level = serializers.ListField(child=serializers.CharField(max_length=32), required=False)
+    alert_type = serializers.ListField(child=serializers.CharField(max_length=64), required=False)
+    order = serializers.CharField(required=False, allow_blank=True, max_length=32)
+    limit = serializers.IntegerField(required=False, min_value=1, max_value=500)
+
+
+class MonitorPolicyAlertSegmentQuerySerializer(MonitorPolicyAlertQuerySerializer):
+    monitor_obj_id = serializers.IntegerField(min_value=1)
+    start = OpenAPIDateTimeField()
+    end = OpenAPIDateTimeField()
+    instance_id = serializers.CharField(required=False, allow_blank=True, max_length=200)
+    status = serializers.ListField(child=serializers.CharField(max_length=32), required=False)
+
+
+POLICY_CHANGE_ACTIONS = (
+    "create_standalone",
+    "update_standalone",
+    "delete_standalone",
+    "create_group",
+    "create_group_rule",
+    "update_group_rule",
+    "update_group_detection",
+    "update_group_notice",
+    "update_group_enable",
+    "join_group",
+    "leave_group",
+    "delete_group",
+)
+
+
+class MonitorPolicyAdminPageSerializer(OpenAPIRequestSerializer):
+    """策略管理列表。每页最多 50 条，与 NATS 上限一致。"""
+
+    page = serializers.IntegerField(required=False, default=1, min_value=1)
+    page_size = serializers.IntegerField(required=False, default=20, min_value=1, max_value=50)
+    name = serializers.CharField(required=False, allow_blank=True, max_length=100)
+
+
+class MonitorPolicyAdminGroupListSerializer(MonitorPolicyAdminPageSerializer):
+    """当前组织可见的策略组。不要求 monitor_object_id。"""
+
+    monitor_object_id = serializers.IntegerField(required=False, min_value=1)
+
+
+class MonitorPolicyAdminGroupQuerySerializer(OpenAPIRequestSerializer):
+    group_id = serializers.IntegerField(min_value=1)
+
+
+class MonitorPolicyAdminStandaloneListSerializer(MonitorPolicyAdminPageSerializer):
+    """单策略列表。组内规则不在这里。"""
+
+    monitor_object_id = serializers.IntegerField(required=False, min_value=1)
+    instance_id = serializers.CharField(required=False, allow_blank=True, max_length=200)
+
+
+class MonitorPolicyAdminStandaloneQuerySerializer(OpenAPIRequestSerializer):
+    policy_id = serializers.IntegerField(min_value=1)
+
+
+class MonitorPolicyAdminInstanceQuerySerializer(OpenAPIRequestSerializer):
+    instance_id = serializers.CharField(max_length=200)
+
+
+class MonitorPolicyAdminConditionMetricsSerializer(OpenAPIRequestSerializer):
+    monitor_object_id = serializers.IntegerField(min_value=1)
+
+
+class MonitorPolicyAdminPreviewSerializer(OpenAPIRequestSerializer):
+    """预览一次策略修改。action 与 payload 组成 PolicyChange。"""
+
+    action = serializers.ChoiceField(choices=POLICY_CHANGE_ACTIONS)
+    payload = serializers.DictField()
+
+
+class MonitorPolicyAdminApplySerializer(MonitorPolicyAdminPreviewSerializer):
+    """保存预览过的策略修改。网关调用方必须带 confirm_token。"""
+
+    confirm_token = serializers.CharField(max_length=512)

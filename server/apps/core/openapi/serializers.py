@@ -6,7 +6,29 @@
 - 分页统一 page（1-based）/ page_size（默认 20、上限 500），越限钳制而非报错。
 """
 
+from zoneinfo import ZoneInfo
+
+from django.conf import settings
+from django.utils import timezone
 from rest_framework import serializers
+
+DISPLAY_TIMEZONE = ZoneInfo("Asia/Shanghai")
+
+
+def aware_display_datetime(value):
+    """带偏移的时刻保持原瞬间。没有时区时按展示时区解释，不按进程 UTC。"""
+    if value is None or timezone.is_aware(value):
+        return value
+    return timezone.make_aware(value, DISPLAY_TIMEZONE)
+
+
+class OpenAPIDateTimeField(serializers.DateTimeField):
+    """对外时间。Z 和带偏移的值保持原瞬间，不带时区的钟面按展示时区。"""
+
+    def default_timezone(self):
+        if not settings.USE_TZ:
+            return None
+        return DISPLAY_TIMEZONE
 
 
 class OpenAPIRequestSerializer(serializers.Serializer):
@@ -16,9 +38,7 @@ class OpenAPIRequestSerializer(serializers.Serializer):
         if isinstance(data, dict):
             unknown = set(data) - set(self.fields)
             if unknown:
-                raise serializers.ValidationError(
-                    {name: ["unknown field"] for name in sorted(unknown)}
-                )
+                raise serializers.ValidationError({name: ["unknown field"] for name in sorted(unknown)})
         return super().to_internal_value(data)
 
 

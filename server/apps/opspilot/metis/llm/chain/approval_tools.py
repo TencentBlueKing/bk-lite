@@ -98,6 +98,7 @@ class ApprovalToolsMixin:
             rejection = guard_rejection(
                 {"name": "request_user_choice", "args": {"question": question, "question_type": question_type, "options": options}},
                 configurable,
+                configurable.get("_choice_guard_messages"),
             )
             if rejection:
                 logger.warning("[choice_tool] 已阻止不可信的用户选择请求: %s", rejection)
@@ -128,7 +129,7 @@ class ApprovalToolsMixin:
                 "3. 需要只有用户掌握的信息（偏好、业务规则、场景背景）\n"
                 "4. 任务完成后让用户选择下一步操作\n"
                 "5. 工具因缺少必填参数失败（Missing parameters / is required）时，立刻用选项问用户补全；禁止编造 uvx/CLI 替代方案\n"
-                "6. 监控查询只给了实例名、未说明是主机/K8s Pod/中间件时，先 monitor_list_objects，再用真实对象类型名问用户；禁止按名称形态猜测类型\n\n"
+                "6. 监控查询只给了实例名、未说明对象类型时，先用 openapi_http 查询对象目录，再用真实对象类型名问用户；禁止按名称形态猜测类型\n\n"
                 "━━━ 禁止调用的场景 ━━━\n"
                 "A. 自己能查到答案的不要问（用工具查）\n"
                 "B. 用户原始消息里已经给过约束的不要再问\n"

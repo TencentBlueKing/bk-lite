@@ -3,9 +3,9 @@
 from datetime import timedelta
 
 from django.db.models import Count, Q
-from django.utils import timezone
 
 from apps.core.exceptions.base_app_exception import BaseAppException
+from apps.core.openapi.serializers import aware_display_datetime
 from apps.core.utils.k8s_daemonset_tolerations import TOLERATIONS_UNSET
 from apps.monitor.filters.monitor_policy import exclude_policy_group_rules
 from apps.monitor.models import (
@@ -159,7 +159,25 @@ def query_metric_instant(*, team, instance_id, metric_id):
     }
 
 
-def query_metric_range(*, team, instance_id, metric_id, start, end, step="5m"):
+def query_metric_range(*, team, metric_id, start, end, instance_id=None, step="5m", instance_ids=None):
+    if instance_id and instance_ids:
+        return {"result": False, "message": "instance_id 和 instance_ids 不能同时出现"}
+    if instance_ids:
+        return {
+            "items": [
+                query_metric_range(
+                    team=team,
+                    instance_id=item_id,
+                    metric_id=metric_id,
+                    start=start,
+                    end=end,
+                    step=step,
+                )
+                for item_id in instance_ids
+            ]
+        }
+    if not instance_id:
+        return {"result": False, "message": "instance_id 或 instance_ids 至少提供一个"}
     start, end = _aware(start), _aware(end)
     if end <= start:
         return {"result": False, "message": "开始时间必须早于结束时间"}
@@ -266,9 +284,7 @@ def _metric_item(obj):
 
 
 def _aware(value):
-    if timezone.is_naive(value):
-        return timezone.make_aware(value, timezone.utc)
-    return value
+    return aware_display_datetime(value)
 
 
 def _rejected(message):

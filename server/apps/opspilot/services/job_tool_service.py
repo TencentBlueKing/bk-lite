@@ -55,7 +55,9 @@ from apps.rpc.job_opspilot import (
     ACTION_LIST_PLAYBOOK_SCRIPTS,
     ACTION_LIST_SCRIPTS,
     ACTION_LIST_TARGETS,
+    ACTION_PREVIEW,
     ACTION_QUERY,
+    ACTION_REGISTER_FILES,
     ACTION_SEARCH_TARGETS,
     new_job_file_key,
     sign_opspilot_job_request,
@@ -264,6 +266,14 @@ def _job_rpc_unavailable(action, body):
 
 def _call(action, user_info, body):
     return _rpc(action, user_info, body)
+
+
+def preview_job_request(user_info, body):
+    return _call(ACTION_PREVIEW, user_info, body)
+
+
+def register_job_files(user_info, files):
+    return _call(ACTION_REGISTER_FILES, user_info, {"files": files})
 
 
 def _fingerprint(kind, body, file_ids=None) -> str:
@@ -2219,9 +2229,9 @@ def schedule_job_watch(config, task_id=None, interval_minutes=DEFAULT_WATCH_MINU
     if interval != DEFAULT_WATCH_MINUTES and str(interval) not in user_text:
         interval = DEFAULT_WATCH_MINUTES
     interval = min(max(interval, 1), WATCH_HOURS * 60)
-    anchor = _find_note(user_info, session_key, task_id=task_id, kind=KIND_SCRIPT) if task_id else None
+    anchor = _find_note(user_info, session_key, task_id=task_id) if task_id else None
     if anchor is None and not task_id:
-        anchor = _find_note(user_info, session_key, kind=KIND_SCRIPT)
+        anchor = _find_note(user_info, session_key)
     if anchor is None:
         return {"result": False, "message": "当前会话没有可检查的脚本作业"}
     deadline = anchor.submitted_at + timedelta(hours=WATCH_HOURS)
@@ -2407,6 +2417,8 @@ def skill_has_job_mgmt(skill) -> bool:
         if not isinstance(tool, dict):
             continue
         params = tool.get("params") if isinstance(tool.get("params"), dict) else {}
-        if tool.get("name") == "job_mgmt" or params.get("url") == "langchain:job_mgmt":
+        if tool.get("name") in {"job_mgmt", "openapi_http"} or params.get("url") in {"langchain:job_mgmt", "langchain:openapi_http"}:
+            return True
+        if tool.get("id") in (-12, -14):
             return True
     return False

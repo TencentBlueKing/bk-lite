@@ -20,7 +20,7 @@ UNQUOTED_LOGSQL_FIELD = re.compile(r"[A-Za-z_@][A-Za-z0-9_.@/-]*")
 LOGSQL_VALUE_BOUNDARY = re.compile(r"^(?:AND|OR)(?:\s|$|\|)", re.IGNORECASE)
 
 
-NORMALIZE_TIMESTAMP_VRL = r'''
+NORMALIZE_TIMESTAMP_VRL = r"""
 # timestamp 只表示中心系统 Vector 从 Server NATS 消费到事件的时间。
 # 上游时间保持原值移动到 collect_timestamp；已经归一化过的事件保留最早的采集时间。
 # NATS source 开启 namespace 后元数据不再混入负载；只显式恢复已有的可检索来源字段。
@@ -34,10 +34,10 @@ if exists(.timestamp) {
   }
 }
 .timestamp = now()
-'''.strip()
+""".strip()
 
 
-NORMALIZE_MESSAGE_VRL = r'''
+NORMALIZE_MESSAGE_VRL = r"""
 # 混合版本兼容：SNMP 的 trap_message 是去掉 syslog 头后的正文，优先于旧 raw message。
 _collect_type = if exists(.collect_type) && is_string(.collect_type) { string!(.collect_type) } else { "" }
 if _collect_type == "snmp_trap" && exists(.trap_message) && !is_null(.trap_message) {
@@ -79,7 +79,7 @@ del(._msg)
 del(.log_message)
 del(.raw_message)
 del(.trap_message)
-'''.strip()
+""".strip()
 
 
 # 系统 Vector 的平台归一化模块由互不覆盖字段的内部片段组成；对配置编译器仍只暴露
@@ -87,10 +87,10 @@ del(.trap_message)
 NORMALIZE_EVENT_VRL = "\n\n".join((NORMALIZE_TIMESTAMP_VRL, NORMALIZE_MESSAGE_VRL))
 
 
-PREPARE_VICTORIA_LOGS_VRL = r'''
+PREPARE_VICTORIA_LOGS_VRL = r"""
 # VictoriaLogs 物理主消息只在存储适配器内存在；del 保证不是复制。
 ._msg = del(.message)
-'''.strip()
+""".strip()
 
 
 def to_storage_field(field: str) -> str:
@@ -129,10 +129,16 @@ def _empty_logsql_field_value(query: str, index: int) -> bool:
     return LOGSQL_VALUE_BOUNDARY.match(query[index:]) is not None
 
 
+_BARE_SEVERITY_QUERY = {"DEBUG", "INFO", "WARN", "WARNING", "ERROR", "CRITICAL", "FATAL"}
+
+
 def normalize_user_logsql_query(query: str) -> str:
     """补全空的 field: 过滤器，并给 @metadata.beat 这类字段名加引号。"""
     if not isinstance(query, str) or not query:
         return query
+    bare = query.strip()
+    if bare.upper() in _BARE_SEVERITY_QUERY:
+        return f"(level:{bare.upper()} OR {bare})"
 
     result: list[str] = []
     index = 0
@@ -178,9 +184,7 @@ def normalize_user_logsql_query(query: str) -> str:
                 quoted_field = query[quote_start + 1 : index - 1]
                 result.append(":")
                 index = next_index + 1
-                if quoted_field not in SPECIAL_LOGSQL_FIELDS and _empty_logsql_field_value(
-                    query, index
-                ):
+                if quoted_field not in SPECIAL_LOGSQL_FIELDS and _empty_logsql_field_value(query, index):
                     result.append("*")
             else:
                 index = next_index

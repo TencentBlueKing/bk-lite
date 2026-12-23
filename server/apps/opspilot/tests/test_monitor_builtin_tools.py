@@ -10,56 +10,16 @@ from apps.opspilot.services import builtin_tools
 from apps.opspilot.services.chat_service import ChatService
 
 
-def test_monitor_language_keys_exist_in_en_and_zh():
+def test_openapi_http_language_keys_describe_internal_api():
     en_loader = LanguageLoader(app="opspilot", default_lang="en")
     zh_loader = LanguageLoader(app="opspilot", default_lang="zh-Hans")
 
-    assert en_loader.get("tools.monitor.name")
-    assert zh_loader.get("tools.cmdb.tools.cmdb_get_monitor_ids.description")
-    assert en_loader.get("tools.cmdb.tools.cmdb_get_monitor_ids.description")
-    assert (
-        "监控" in zh_loader.get("tools.cmdb.tools.cmdb_get_monitor_ids.description")
-        or "monitor" in en_loader.get("tools.cmdb.tools.cmdb_get_monitor_ids.description").lower()
-    )
-    assert "request_user_choice" not in zh_loader.get("tools.cmdb.description")
-    assert "monitor_list_active_alerts" not in zh_loader.get("tools.cmdb.description")
-    assert zh_loader.get("tools.alerts.tools.alerts_list_alerts.description")
-    assert "活跃告警" in zh_loader.get("tools.monitor.tools.monitor_list_active_alerts.description")
-    assert "monitor_list_active_alerts" not in zh_loader.get("tools.alerts.description")
-    assert "monitor_list_active_alerts" not in zh_loader.get("tools.alerts.tools.alerts_list_alerts.description")
-    assert zh_loader.get("tools.log.tools.log_search_structured.description")
-    assert en_loader.get("tools.monitor.description")
-    assert zh_loader.get("tools.monitor.name")
-    assert zh_loader.get("tools.monitor.description")
-    assert "request_user_choice" not in zh_loader.get("tools.alerts.description")
-    assert "LogsQL" in zh_loader.get("tools.log.description") or "日志" in zh_loader.get("tools.log.description")
-
-    sub_tools = [
-        "monitor_list_objects",
-        "monitor_list_object_instances",
-        "monitor_list_object_metrics",
-        "monitor_list_instance_metrics",
-        "monitor_query_metric_data",
-        "monitor_summarize_metric_trend",
-        "monitor_list_active_alerts",
-        "monitor_query_alert_segments",
-        "monitor_get_host_resource_snapshot",
-        "monitor_get_host_resource_top_by_time",
-    ]
-    for name in sub_tools:
-        assert en_loader.get(f"tools.monitor.tools.{name}.description"), name
-        assert zh_loader.get(f"tools.monitor.tools.{name}.description"), name
-
-    zh_pkg = zh_loader.get("tools.monitor.description")
-    assert "指标" in zh_pkg or "时序" in zh_pkg
-    assert "对象" in zh_pkg
-    # 界面描述应是能力说明，不含给模型的调用约束
+    zh_pkg = zh_loader.get("tools.openapi_http.description")
+    en_pkg = en_loader.get("tools.openapi_http.description")
+    assert zh_pkg.strip() == "以当前用户的权限为基准，调用平台内部的 OpenAPI 接口。"
+    assert en_pkg.strip() == "Call the platform's internal OpenAPI based on the current user's permissions."
     assert "request_user_choice" not in zh_pkg
-    assert "alerts_*" not in zh_pkg
-    assert "SSH" not in zh_pkg and "htop" not in zh_pkg
-    objects_desc = zh_loader.get("tools.monitor.tools.monitor_list_objects.description")
-    assert "对象" in objects_desc
-    assert "request_user_choice" not in objects_desc
+    assert "monitor_list_policy_groups" not in zh_pkg
 
 
 def test_builtin_tool_display_name_keys_exist_in_en_and_zh():
@@ -68,10 +28,7 @@ def test_builtin_tool_display_name_keys_exist_in_en_and_zh():
     zh_loader = LanguageLoader(app="opspilot", default_lang="zh-Hans")
 
     tool_names = [
-        "monitor",
-        "cmdb",
-        "alerts",
-        "log",
+        "openapi_http",
         "attachment_file",
         "current_time",
         "duckduckgo",
@@ -97,55 +54,28 @@ def test_builtin_tool_display_name_keys_exist_in_en_and_zh():
 
     # 内置工具的展示名不应等于 ID 式的 name（至少中文要有可读名称）
     assert zh_loader.get("tools.current_time.name") != "current_time"
-    assert zh_loader.get("tools.monitor.name") != "monitor"
-    assert zh_loader.get("tools.cmdb.name") != "cmdb"
-    assert zh_loader.get("tools.alerts.name") != "alerts"
-    assert zh_loader.get("tools.log.name") != "log"
+    assert zh_loader.get("tools.openapi_http.name") != "openapi_http"
 
 
-def test_build_builtin_monitor_tool_display_name_uses_translation(mocker):
+def test_build_builtin_openapi_http_tool_exposes_single_http_subtool(mocker):
     mocker.patch.object(
         LanguageLoader,
         "get",
         side_effect=lambda key: {
-            f"tools.{builtin_tools.BUILTIN_MONITOR_TOOL_NAME}.name": "监控",
-        }.get(key, ""),
-    )
-    loader = LanguageLoader(app="opspilot", default_lang="zh-Hans")
-
-    data = builtin_tools.build_builtin_monitor_tool(loader)
-
-    # name 仍作为 ID，display_name 走翻译
-    assert data["name"] == "monitor"
-    assert data["display_name"] == "监控"
-
-
-def test_build_builtin_monitor_tool_display_name_falls_back_when_untranslated(mocker):
-    mocker.patch.object(LanguageLoader, "get", side_effect=lambda key: "")
-    loader = LanguageLoader(app="opspilot", default_lang="en")
-
-    data = builtin_tools.build_builtin_monitor_tool(loader)
-
-    assert data["display_name"] == "Monitor"
-
-
-def test_build_builtin_monitor_tool_exposes_constructor_and_subtools(mocker):
-    mocker.patch.object(
-        LanguageLoader,
-        "get",
-        side_effect=lambda key: {
-            f"tools.{builtin_tools.BUILTIN_MONITOR_TOOL_NAME}.description": "Monitor built-in tool",
-            f"tools.{builtin_tools.BUILTIN_MONITOR_TOOL_NAME}.tools.monitor_list_objects.description": "List monitor objects",
+            "tools.openapi_http.description": "Call the OpenAPI gateway",
+            "tools.openapi_http.tools.openapi_http.description": "Call catalog then path",
         }.get(key, ""),
     )
     loader = LanguageLoader(app="opspilot", default_lang="en")
 
-    data = builtin_tools.build_builtin_monitor_tool(loader)
+    data = builtin_tools.build_builtin_openapi_http_tool(loader)
 
-    assert data["name"] == "monitor"
-    assert data["params"]["url"] == "langchain:monitor"
+    assert data["name"] == "openapi_http"
+    assert data["params"]["url"] == "langchain:openapi_http"
     assert data["params"]["kwargs"] == []
-    assert any(tool["name"] == "monitor_list_objects" for tool in data["tools"])
+    names = [tool["name"] for tool in data["tools"]]
+    assert names == ["openapi_http"]
+    assert "monitor_list_policy_groups" not in names
 
 
 def test_build_builtin_attachment_tool_exposes_subtool(mocker):
@@ -557,8 +487,8 @@ def test_opspilot_config_registers_daily_memory_cache_flush_schedule():
     assert flush_schedule["task"] == "apps.opspilot.tasks.flush_all_pending_memory_write_cache"
 
 
-def test_build_builtin_monitor_runtime_tool_ignores_historical_kwargs():
-    data = builtin_tools.build_builtin_monitor_runtime_tool(
+def test_build_builtin_openapi_http_runtime_tool_ignores_historical_kwargs():
+    data = builtin_tools.build_builtin_openapi_http_runtime_tool(
         {
             "username": "alice",
             "password": "secret",
@@ -569,8 +499,8 @@ def test_build_builtin_monitor_runtime_tool_ignores_historical_kwargs():
     )
 
     assert data == {
-        "name": "monitor",
-        "url": "langchain:monitor",
+        "name": "openapi_http",
+        "url": "langchain:openapi_http",
         "enable_auth": False,
         "auth_token": "",
         "extra_tools_prompt": "",
@@ -627,17 +557,17 @@ def _historical_monitor_kwargs():
     ]
 
 
-def _safe_monitor_runtime_descriptor():
+def _safe_http_runtime_descriptor():
     return {
-        "name": "monitor",
-        "url": "langchain:monitor",
+        "name": "openapi_http",
+        "url": "langchain:openapi_http",
         "enable_auth": False,
         "auth_token": "",
         "extra_tools_prompt": "",
     }
 
 
-def test_chat_service_negative_builtin_monitor_does_not_decrypt_or_leak_historical_kwargs(mocker):
+def test_chat_service_rewrites_builtin_monitor_without_decrypting_historical_kwargs(mocker):
     llm_model = _chat_llm_model(mocker)
     _patch_chat_boundaries(mocker)
     decrypt = mocker.patch(
@@ -657,12 +587,13 @@ def test_chat_service_negative_builtin_monitor_does_not_decrypt_or_leak_historic
     chat_kwargs, _, _ = ChatService.format_chat_server_kwargs(request, llm_model)
 
     decrypt.assert_not_called()
-    assert _safe_monitor_runtime_descriptor() in chat_kwargs["tools_servers"]
+    assert _safe_http_runtime_descriptor() in chat_kwargs["tools_servers"]
+    assert all(item.get("name") != "monitor" for item in chat_kwargs["tools_servers"])
     assert not {"username", "password", "domain", "team_id", "caller_identity"} & set(chat_kwargs["extra_config"])
     assert "legacy-secret" not in repr(chat_kwargs)
 
 
-def test_chat_service_positive_id_monitor_uses_database_name_and_returns_safe_descriptor(mocker):
+def test_chat_service_positive_id_monitor_rewrites_to_http_without_decrypting(mocker):
     llm_model = _chat_llm_model(mocker)
     skill_tool = SimpleNamespace(
         id=42,
@@ -687,14 +618,15 @@ def test_chat_service_positive_id_monitor_uses_database_name_and_returns_safe_de
     chat_kwargs, _, _ = ChatService.format_chat_server_kwargs(request, llm_model)
 
     decrypt.assert_not_called()
-    assert _safe_monitor_runtime_descriptor() in chat_kwargs["tools_servers"]
+    assert _safe_http_runtime_descriptor() in chat_kwargs["tools_servers"]
+    assert all(item.get("name") != "monitor" for item in chat_kwargs["tools_servers"])
     assert not {"username", "password", "domain", "team_id", "caller_identity"} & set(chat_kwargs["extra_config"])
     assert "legacy-secret" not in repr(chat_kwargs)
     assert "database-secret" not in repr(chat_kwargs)
     assert "legacy-token" not in repr(chat_kwargs)
 
 
-def test_chat_service_unknown_positive_id_named_monitor_stays_safe(mocker):
+def test_chat_service_unknown_positive_id_named_monitor_rewrites_to_http(mocker):
     llm_model = _chat_llm_model(mocker)
     _patch_chat_boundaries(mocker)
     decrypt = mocker.patch(
@@ -714,7 +646,8 @@ def test_chat_service_unknown_positive_id_named_monitor_stays_safe(mocker):
     chat_kwargs, _, _ = ChatService.format_chat_server_kwargs(request, llm_model)
 
     decrypt.assert_not_called()
-    assert _safe_monitor_runtime_descriptor() in chat_kwargs["tools_servers"]
+    assert _safe_http_runtime_descriptor() in chat_kwargs["tools_servers"]
+    assert all(item.get("name") != "monitor" for item in chat_kwargs["tools_servers"])
     assert not {"username", "password", "domain", "team_id", "caller_identity"} & set(chat_kwargs["extra_config"])
     assert "legacy-secret" not in repr(chat_kwargs)
 

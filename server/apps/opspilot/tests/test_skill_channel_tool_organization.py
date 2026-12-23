@@ -318,16 +318,12 @@ def test_many_groups_list_without_model_text_and_tool_wrappers_reraise():
     assert row.waiting["resume_conversation_id"]
     assert [item["path"] for item in row.waiting["choices"]] == paths
 
-    from apps.opspilot.metis.llm.tools.cmdb.utils import call_cmdb_params
-    from apps.opspilot.metis.llm.tools.monitor.utils import call_monitor_rpc
+    from apps.opspilot.metis.llm.tools.openapi_http import invoke_openapi_http
 
     config = {"configurable": {TOOL_ACTOR_KEY: probe.stamp, "caller_identity": probe.forged}}
-    with pytest.raises(OrganizationChoiceRequired) as cmdb_choice:
-        call_cmdb_params("search_inst", config)
-    with pytest.raises(OrganizationChoiceRequired) as monitor_choice:
-        call_monitor_rpc("query", config)
-    assert cmdb_choice.value.reply == reply
-    assert monitor_choice.value.reply == reply
+    with pytest.raises(OrganizationChoiceRequired) as http_choice:
+        invoke_openapi_http("GET", "system-mgmt/openapi-catalog", None, None, config)
+    assert http_choice.value.reply == reply
 
 
 def test_bad_reply_resends_the_list_and_selection_resumes_without_a_duplicate_user_line():

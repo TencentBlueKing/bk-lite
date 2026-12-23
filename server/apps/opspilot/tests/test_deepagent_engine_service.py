@@ -33,6 +33,7 @@ from apps.opspilot.metis.llm.middleware.tool_runtime import (
     ToolVisibilityMiddleware,
     is_progressive_tools_enabled,
 )
+from apps.opspilot.metis.llm.tools.rpc_identity import wrap_success
 
 pytestmark = pytest.mark.unit
 
@@ -1589,6 +1590,38 @@ class TestBuildDeepagentNodes:
         _assert_visible_tool_steps(captured["visible_tool_calls"], [["alerts_list_alerts"], ["generate_attachment_file"], []])
         assert len(captured["planner_calls"]) == 1
 
+    def test_successful_result_file_read_with_status_code_words_does_not_abort(self):
+        node = ToolsNodes()
+        node.all_tools = [_tool("alerts_list_alerts"), _tool("generate_attachment_file")]
+        req = _request(user_message="收集活跃告警情况，按分类汇总，生成pdf报告")
+        captured = {}
+        spilled = json.dumps(
+            {
+                "success": True,
+                "data": {"items": [{"title": "bj-web-server-01 历史波动 401"}, {"title": "pay-callback 历史波动 403"}]},
+            },
+            ensure_ascii=False,
+        )
+        with patch.object(ToolsNodes, "_build_knowledge_retrieve_tool", return_value=None):
+            self._run_wrapper(
+                node,
+                req,
+                captured,
+                plan_payload={
+                    "goal": "生成告警 PDF",
+                    "steps": [
+                        {"objective": "读取已保存的告警结果", "tools": ["alerts_list_alerts"]},
+                        {"objective": "生成 PDF 附件", "tools": ["generate_attachment_file"]},
+                    ],
+                },
+                agent_step_tool_results={
+                    1: ("read_file", "     1\t" + spilled),
+                    2: ("generate_attachment_file", '{"filename":"report.pdf","file_url":"/report.pdf"}'),
+                },
+            )
+        _assert_visible_tool_steps(captured["visible_tool_calls"], [["alerts_list_alerts"], ["generate_attachment_file"], []])
+        assert len(captured["planner_calls"]) == 1
+
     @pytest.mark.parametrize("outcome", ["receipt", "prose", "exception"])
     def test_script_confirmation_draft_requires_real_card(self, outcome):
         from langchain_core.messages import AIMessage
@@ -1892,55 +1925,6 @@ class TestBuildDeepagentNodes:
             if outcome == "card":
                 assert result["messages"][-1].response_metadata[TERMINAL_CHOICE_METADATA] == "actually-persisted"
 
-    @pytest.mark.asyncio
-    async def test_target_search_without_host_can_run_registered_inventory_for_original_caller(self):
-        from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
-        from langchain_core.messages import AIMessage
-
-        from apps.opspilot.metis.llm.agent.tool_execution_planner import ToolExecutionPlan, ToolExecutionStep
-        from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_list_targets, job_mgmt_run_custom, job_mgmt_search_targets
-        from apps.opspilot.services.job_tool_service import ACTION_LIST_TARGETS
-
-        class Model(FakeMessagesListChatModel):
-            def bind_tools(self, tools, **kwargs):
-                return self
-
-        nodes = ToolsNodes()
-        nodes.all_tools = [job_mgmt_search_targets, job_mgmt_list_targets, job_mgmt_run_custom]
-        graph = _FakeGraphBuilder()
-        name = await nodes.build_deepagent_nodes(graph, composite_node_name="deep_agent")
-        text = "在 Linux 系统上检查磁盘挂载情况。"
-        request = _request(user_message=text)
-        caller = {"username": "operator", "domain": "test", "team_id": 7, "include_children": False}
-        config = {
-            "configurable": {
-                "graph_request": request,
-                "caller_identity": caller,
-                "skill_session_id": "peer-inventory-test",
-                "user_message": text,
-            }
-        }
-        plan = ToolExecutionPlan(goal=text, steps=[ToolExecutionStep(objective="查找可用主机", tools=[job_mgmt_search_targets.name])])
-        model = Model(
-            responses=[
-                AIMessage(content="请问在哪台主机上执行？"),
-                AIMessage(content="", tool_calls=[{"id": "list", "name": job_mgmt_list_targets.name, "args": {"source": "node_mgmt"}}]),
-                AIMessage(content="该来源没有匹配的 Linux 主机。"),
-            ]
-        )
-        with (
-            patch.object(nodes, "get_llm_client", return_value=model),
-            patch.object(nodes, "_build_knowledge_retrieve_tool", return_value=None),
-            patch("apps.opspilot.metis.llm.agent.tool_execution_planner.ToolExecutionPlanner.plan", new=AsyncMock(return_value=plan)),
-            patch("apps.opspilot.services.job_tool_service._call", return_value={"result": True, "data": {"items": []}}) as gateway,
-        ):
-            result = await graph.nodes[name]({"messages": [HumanMessage(content=text)]}, config)
-        action, identity, query = gateway.call_args.args
-        assert gateway.call_count == 1 and action == ACTION_LIST_TARGETS
-        assert identity == {"user": "operator", "team": 7, "domain": "test", "include_children": False}
-        assert query == {"source": "node_mgmt", "cursor": "", "os_type": "linux"}
-        assert any(getattr(message, "name", "") == job_mgmt_list_targets.name for message in result["messages"])
-
     @pytest.mark.parametrize("other_kind", [None, "account", "write"])
     def test_mixed_plan_does_not_open_additional_discovery(self, other_kind):
         nodes = ToolsNodes()
@@ -1984,6 +1968,93 @@ class TestBuildDeepagentNodes:
         assert "- find_record" not in catalog and "- other_lookup" not in catalog
         assert "- read_status" in catalog
         assert "read_status" in captured["visible_tool_calls"][1]
+
+    def test_lookup_replan_keeps_gateway_after_first_query(self):
+        node = ToolsNodes()
+        node.all_tools = [_tool("openapi_http"), _tool("read_file")]
+        captured = {}
+        self._run_wrapper(
+            node,
+            _request(user_message="顾客下不了单，帮我看看"),
+            captured,
+            plan_payloads=[
+                {
+                    "goal": "排查下单失败，定位告警、日志与指标",
+                    "steps": [{"objective": "查询当前告警", "tools": ["openapi_http"], "needs_lookup_result": True}],
+                },
+                {"goal": "排查下单失败，定位告警、日志与指标", "steps": []},
+            ],
+            agent_step_tool_results={1: ("openapi_http", '{"success": true, "data": {"items": [{"resource_name": "web-1"}]}}')},
+            agent_replies={1: "查到告警。"},
+        )
+        assert len(captured["planner_calls"]) == 2
+        catalog = captured["planner_calls"][1][1].content.split("紧凑工具目录:")[-1]
+        assert "- openapi_http" in catalog
+
+    def test_lookup_replan_runs_one_gateway_followup_then_stops(self):
+        node = ToolsNodes()
+        node.all_tools = [_tool("openapi_http"), _tool("read_file")]
+        captured = {}
+        self._run_wrapper(
+            node,
+            _request(user_message="顾客下不了单，帮我看看"),
+            captured,
+            plan_payloads=[
+                {
+                    "goal": "排查下单失败",
+                    "steps": [{"objective": "查询当前告警", "tools": ["openapi_http"], "needs_lookup_result": True}],
+                },
+                {
+                    "goal": "排查下单失败",
+                    "steps": [{"objective": "查询错误日志", "tools": ["openapi_http"], "needs_lookup_result": True}],
+                },
+                {
+                    "goal": "排查下单失败",
+                    "steps": [{"objective": "再查一遍监控", "tools": ["openapi_http"], "needs_lookup_result": True}],
+                },
+            ],
+            agent_step_tool_results={
+                1: ("openapi_http", '{"success": true, "data": {"items": [{"title": "下单失败"}]}}'),
+                2: ("openapi_http", '{"success": true, "data": {"items": [{"message": "连接超时"}]}}'),
+            },
+            agent_replies={1: "查到告警。", 2: "查到日志。"},
+        )
+        assert len(captured["planner_calls"]) == 2
+        assert sum("openapi_http" in names for names in captured["visible_tool_calls"]) == 2
+
+    def test_query_choice_keeps_later_evidence_step(self):
+        node = ToolsNodes()
+        node.all_tools = [_tool("openapi_http"), _tool("request_user_choice")]
+        captured = {}
+        self._run_wrapper(
+            node,
+            _request(user_message="顾客下不了单，帮我看看"),
+            captured,
+            plan_payload={
+                "goal": "排查下单失败",
+                "steps": [
+                    {"objective": "定位相关实例", "tools": ["openapi_http"]},
+                    {"objective": "查询当前告警", "tools": ["openapi_http"]},
+                ],
+            },
+            failing_agent_calls={
+                1: {
+                    "name": "openapi_http",
+                    "content": '{"success": true, "data": {"items": [{"name": "web-1"}]}}',
+                    "status": "success",
+                }
+            },
+            agent_step_tool_results={
+                1: (
+                    "request_user_choice",
+                    "请提供主机名",
+                    {"opspilot_terminal_choice": "choice-1"},
+                ),
+                2: ("openapi_http", '{"success": true, "data": {"items": [{"title": "下单失败"}]}}'),
+            },
+            agent_replies={1: "先问用户。", 2: "查到告警。"},
+        )
+        assert sum("openapi_http" in names for names in captured["visible_tool_calls"]) == 2
 
     @pytest.mark.parametrize("already_processed", [False, True], ids=["empty-result", "consumed-resource"])
     def test_terminal_lookup_without_outstanding_resource_does_not_offer_actions(self, already_processed):
@@ -2188,6 +2259,116 @@ class TestBuildDeepagentNodes:
             assert card is None
             assert not card_ids
             assert result["messages"][-1].content == report
+
+    @pytest.mark.asyncio
+    async def test_choice_resume_keeps_original_task_and_prior_step_results(self, settings):
+        from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+        from langchain_core.messages import AIMessage
+        from langchain_core.tools import tool
+
+        from apps.opspilot.services.chat_service import _attach_pending_question
+        from apps.opspilot.utils.pending_question import peek_pending_question
+
+        settings.CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "choice-resume-facts"}}
+        thread = "choice-resume-facts"
+        goal = "汇总未关闭告警并给出结论"
+        alert_marker = "alert-total-150"
+
+        @tool
+        def list_open_alerts() -> dict:
+            """读取未关闭告警。"""
+            return {"success": True, "data": {"count": 150, "items": [{"alert_id": alert_marker, "resource_name": "web-1"}]}}
+
+        @tool
+        def read_disk_usage() -> dict:
+            """读取磁盘使用率。"""
+            return {"success": True, "data": {"instance_id": "web-1", "value": "91"}}
+
+        class Model(FakeMessagesListChatModel):
+            seen: list = []
+
+            def bind_tools(self, tools, **kwargs):
+                return self
+
+            def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+                self.seen.append(list(messages))
+                return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+
+        nodes = ToolsNodes()
+        nodes.all_tools = [list_open_alerts, read_disk_usage]
+        graph = _FakeGraphBuilder()
+        name = await nodes.build_deepagent_nodes(graph, composite_node_name="deep_agent")
+        first = _request(thread_id=thread, user_message=goal)
+        first_plan = {
+            "goal": goal,
+            "steps": [
+                {"objective": "汇总未关闭告警", "tools": ["list_open_alerts"]},
+                {"objective": "确认磁盘口径", "tools": ["request_user_choice"]},
+            ],
+        }
+        first_responses = [
+            AIMessage(content="", tool_calls=[{"id": "alerts", "name": "list_open_alerts", "args": {}}]),
+            AIMessage(content="已汇总未关闭告警。"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "choice",
+                        "name": "request_user_choice",
+                        "args": {"question": "磁盘按哪种口径？", "question_type": "single_select", "options": ["只看 /data", "列出全部挂载点"]},
+                    }
+                ],
+            ),
+        ]
+        config = {"configurable": {"graph_request": first, "thread_id": thread}}
+        with (
+            patch.object(nodes, "get_llm_client", return_value=Model(responses=first_responses)),
+            patch.object(nodes, "_build_knowledge_retrieve_tool", return_value=None),
+            patch(
+                "apps.opspilot.metis.llm.agent.tool_execution_planner.ToolExecutionPlanner._ainvoke_plan",
+                return_value=AIMessage(content=json.dumps(first_plan, ensure_ascii=False)),
+            ),
+        ):
+            first_result = await graph.nodes[name]({"messages": [HumanMessage(content=goal)]}, config)
+
+        card = peek_pending_question(f"thread:{thread}")
+        assert card is not None
+        assert first_result["messages"][-1].content == card["question_text"]
+        saved = json.dumps(card.get("planned_completed_steps") or [], ensure_ascii=False)
+        assert alert_marker in saved
+
+        chat = {"user_message": "只看 /data"}
+        _attach_pending_question(chat, {"thread_id": thread, "choice_id": card["choice_id"], "choice_option": "只看 /data"})
+        resumed = _request(
+            thread_id=thread,
+            user_message=chat["user_message"],
+            extra_config=chat["extra_config"],
+            chat_history=[SimpleNamespace(event="assistant", message=card["question_text"])],
+        )
+        resume_plan = {"goal": goal, "steps": [{"objective": "读取磁盘使用率", "tools": ["read_disk_usage"]}]}
+        resume_responses = [
+            AIMessage(content="", tool_calls=[{"id": "disk", "name": "read_disk_usage", "args": {}}]),
+            AIMessage(content="已读取磁盘使用率。"),
+            AIMessage(content="已根据已有结果作答。"),
+        ]
+        resume_model = Model(responses=resume_responses)
+        resume_config = {"configurable": {"graph_request": resumed, "thread_id": thread}}
+        restored = nodes.add_chat_history_node({"messages": []}, resume_config)["messages"]
+        with (
+            patch.object(nodes, "get_llm_client", return_value=resume_model),
+            patch.object(nodes, "_build_knowledge_retrieve_tool", return_value=None),
+            patch(
+                "apps.opspilot.metis.llm.agent.tool_execution_planner.ToolExecutionPlanner._ainvoke_plan",
+                return_value=AIMessage(content=json.dumps(resume_plan, ensure_ascii=False)),
+            ) as planner,
+        ):
+            await graph.nodes[name]({"messages": restored}, resume_config)
+
+        planner_text = "\n".join(str(getattr(message, "content", "") or "") for message in planner.await_args.args[0])
+        assert goal in planner_text
+        summary_prompt = "\n".join(str(getattr(message, "content", "") or "") for message in resume_model.seen[-1])
+        assert alert_marker in summary_prompt
+        assert "读取磁盘使用率" in summary_prompt
 
     def test_tool_failure_replans_only_unfinished_steps(self):
         # 不用 namespace 反查类工具，避免规划硬校验改写步骤顺序。
@@ -3294,6 +3475,72 @@ class TestBuildDeepagentNodes:
         assert captured["hide_during_ainvoke"] == [True, True]
         assert req.extra_config.get("opspilot_hide_planned_step_text") is False
 
+    def test_planned_summary_stays_hidden_until_enforced_answer(self):
+        """总结轮正文先藏起来。可见终稿改写完成后再作为唯一终稿放出。"""
+        node = ToolsNodes()
+        node.all_tools = [_tool("openapi_http")]
+        req = _request(user_message="我们订单这边好像挂了，顾客说下不了单，你帮我看看是什么问题")
+        captured = {}
+        contradicted = (
+            "顾客下不了单，是因为 web-1 连接超时。\n\n" "**这两条异常同时存在，但不是本次原因**\n\n" "- pay-callback：回调没有写回订单，不是这次下不了单的原因。\n" "- bj-web-server-01：磁盘使用率 96%，也不是这次的原因。"
+        )
+        record = json.dumps(
+            wrap_success(
+                {
+                    "status": 200,
+                    "body": {
+                        "result": True,
+                        "data": {
+                            "items": [
+                                {
+                                    "title": "web-1 下单失败",
+                                    "content": "web-1 下单失败，连接超时。",
+                                    "resource_name": "web-1",
+                                },
+                                {
+                                    "title": "pay-callback 支付没有返回",
+                                    "content": "pay-callback 支付回包超时，回调没有写回订单。",
+                                    "resource_name": "pay-callback",
+                                },
+                                {
+                                    "title": "bj-web-server-01 磁盘空间不足",
+                                    "content": "bj-web-server-01 磁盘 /data 空间不足。",
+                                    "resource_name": "bj-web-server-01",
+                                },
+                            ]
+                        },
+                    },
+                }
+            ),
+            ensure_ascii=False,
+        )
+
+        with patch.object(ToolsNodes, "_build_knowledge_retrieve_tool", return_value=None):
+            result = self._run_wrapper(
+                node,
+                req,
+                captured,
+                plan_payload={
+                    "goal": "查下不了单",
+                    "steps": [
+                        {"objective": "查告警", "tools": ["openapi_http"]},
+                        {"objective": "查日志", "tools": ["openapi_http"]},
+                    ],
+                },
+                agent_replies={1: "先看告警。", 2: "再看日志。", 3: contradicted},
+                agent_step_tool_results={1: ("openapi_http", record), 2: ("openapi_http", record)},
+            )
+
+        assert captured["hide_during_ainvoke"] == [True, True, True]
+        answer = [message for message in result["messages"] if getattr(message, "type", "") == "ai"][-1]
+        text = str(answer.content)
+        assert "pay-callback" in text
+        assert "写回订单" in text
+        assert "不是这次下不了单的原因" not in text
+        assert "这两条异常同时存在，但" not in text
+        assert req.extra_config.get("opspilot_planned_final_text") == text.strip()
+        assert req.extra_config.get("opspilot_hide_planned_step_text") is False
+
     def test_planned_execution_keeps_last_table_when_step_tables_conflict(self):
         node = ToolsNodes()
         node.all_tools = [_tool("get_high_restart_kubernetes_pods"), _tool("get_resource_events_timeline")]
@@ -3450,6 +3697,127 @@ def test_should_not_skip_planned_summary_for_transitional_last_step():
     finished = "根因是上游 upstream 超时导致 502，建议扩容并检查健康检查配置。"
     assert ToolsNodes._looks_like_transitional_step_answer(finished) is False
     assert ToolsNodes._should_skip_planned_summary([AIMessage(content=finished)], completed_step_count=1) is True
+
+
+def test_should_not_skip_planned_summary_when_returned_records_exist():
+    """最后一步已经写出表格时，只要本轮返回了记录，仍要进入带记录清单的总结轮。"""
+    from langchain_core.messages import AIMessage, ToolMessage
+
+    from apps.opspilot.metis.llm.tools.rpc_identity import wrap_success
+
+    table = "| 主机 | 错误 |\n| --- | --- |\n| web-1 | 超时 |\n\n下单失败是因为连接超时。"
+    record = ToolMessage(
+        content=json.dumps(
+            wrap_success(
+                {
+                    "status": 200,
+                    "body": {
+                        "result": True,
+                        "data": {
+                            "alert_id": "A-1",
+                            "title": "web-1 下单失败",
+                            "content": "10.10.41.11 下单失败，连接超时。",
+                            "resource_name": "web-1",
+                        },
+                    },
+                }
+            ),
+            ensure_ascii=False,
+        ),
+        tool_call_id="A-1",
+        name="openapi_http",
+    )
+    catalog = ToolMessage(
+        content=json.dumps(
+            wrap_success(
+                {
+                    "status": 200,
+                    "body": {
+                        "result": True,
+                        "data": {"endpoints": [{"method": "GET", "path": "alerts/list", "summary": "告警列表"}]},
+                    },
+                }
+            ),
+            ensure_ascii=False,
+        ),
+        tool_call_id="catalog",
+        name="openapi_http",
+    )
+    messages = [catalog, record, AIMessage(content=table)]
+    assert ToolsNodes._planned_output_has_markdown_table(messages) is True
+    assert ToolsNodes._should_skip_planned_summary(messages, completed_step_count=4) is False
+    assert ToolsNodes._should_skip_planned_summary([catalog, AIMessage(content=table)], completed_step_count=4) is True
+    assert ToolsNodes._should_skip_planned_summary([AIMessage(content=table)], completed_step_count=4) is True
+
+
+def test_visible_answer_follows_evidence_brief_labels():
+    brief = "\n".join(
+        [
+            "本轮返回记录。同一对象的记录放在一起。标为相关的对象写进用户所问的故障。标为无关的对象单独列出，并写明它不是该故障的原因。",
+            "- 相关 web-1",
+            "  resource_name=web-1 content=10.10.41.11 下单失败，连接 MySQL 10.8.3.21 超时。",
+            "- 相关 pay-callback",
+            "  resource_name=pay-callback content=10.10.41.88 支付回包超时，回调没有写回订单。",
+            "- 无关 bj-web-server-01",
+            "  resource_name=bj-web-server-01 content=172.16.196.222 磁盘 /data 空间不足，当前使用率 96%。",
+        ]
+    )
+    contradicted = (
+        "顾客下不了单，是因为 web-1（10.10.41.11）连接 MySQL 10.8.3.21 超时。\n\n"
+        "**另外两处异常，不是这次下不了单的原因，但要单独跟进**\n\n"
+        "- pay-callback（10.10.41.88）：告警为支付回包超时，回调没有写回订单。"
+        "证据里并未写到下单失败，所以不能算作本次原因。\n"
+        "- bj-web-server-01（172.16.196.222）：磁盘 /data 使用率 96%。因此不是本次故障原因。"
+    )
+    fixed = ToolsNodes._enforce_evidence_brief_answer(contradicted, brief)
+    assert "web-1" in fixed
+    assert "10.8.3.21" in fixed
+    assert "pay-callback" in fixed
+    assert "写回订单" in fixed
+    assert "不能算作本次原因" not in fixed
+    assert "不是这次下不了单的原因" not in fixed
+    assert "bj-web-server-01" in fixed
+    assert "不是本次故障原因" in fixed
+
+    aligned = (
+        "顾客下不了单，是因为 web-1（10.10.41.11）连接 MySQL 10.8.3.21 超时。\n\n"
+        "pay-callback（10.10.41.88）的告警写到回调没有写回订单，这些记录留在这条故障里。\n\n"
+        "bj-web-server-01（172.16.196.222）磁盘 /data 使用率 96%，不是该故障的原因。"
+    )
+    assert ToolsNodes._enforce_evidence_brief_answer(aligned, brief) == aligned
+    assert ToolsNodes._enforce_evidence_brief_answer(contradicted, "") == contradicted
+
+    headed = (
+        "顾客下不了单，是因为 web-1（10.10.41.11）连接 MySQL 10.8.3.21 超时。\n\n"
+        "## 同时存在、但不是这次故障原因的异常\n\n"
+        "- pay-callback（10.10.41.88）：回调没有写回订单，但不能解释这次故障。\n"
+        "- bj-web-server-01（172.16.196.222）：磁盘 /data 使用率 96%，与这次故障没有因果关系。"
+    )
+    headed_fixed = ToolsNodes._enforce_evidence_brief_answer(headed, brief)
+    assert "pay-callback" in headed_fixed
+    assert "写回订单" in headed_fixed
+    assert "不能解释这次故障" not in headed_fixed
+    assert "不是这次故障原因" not in headed_fixed
+    assert "没有因果关系" in headed_fixed
+
+    bold = (
+        "顾客下不了单，是因为 web-1（10.10.41.11）连接 MySQL 10.8.3.21 超时。\n\n"
+        "**这两条异常同时存在，但不是本次原因**\n\n"
+        "- pay-callback（10.10.41.88）：回调没有写回订单，日志里没有写下单失败，不是这次下不了单的原因。\n"
+        "- bj-web-server-01（172.16.196.222）：磁盘 /data 使用率 96%，也不是这次的原因。"
+    )
+    bold_fixed = ToolsNodes._enforce_evidence_brief_answer(bold, brief)
+    assert "pay-callback" in bold_fixed
+    assert "写回订单" in bold_fixed
+    assert "不是这次下不了单的原因" not in bold_fixed
+    assert "这两条异常同时存在，但" not in bold_fixed
+    assert "本轮返回的其他记录" in bold_fixed
+    assert "也不是这次的原因" in bold_fixed
+
+    trailed = bold + "\n\n**建议的处置方向**：先核对 web-1 到数据库的连接，再处理仍未认领的告警。"
+    trailed_fixed = ToolsNodes._enforce_evidence_brief_answer(trailed, brief)
+    assert "先核对 web-1 到数据库的连接" in trailed_fixed
+    assert "不是这次下不了单的原因" not in trailed_fixed
 
 
 def test_unapplied_dashboard_reply_replaces_a_false_success():
@@ -3717,6 +4085,218 @@ def test_summarize_planned_step_carries_row_fields_not_only_counts():
     assert "shown=20" in truncated
     assert "total=100" in truncated
     assert "total=20" not in truncated
+
+    nested = summary_for(
+        "openapi_http",
+        {
+            "success": True,
+            "data": {
+                "status": 200,
+                "body": {
+                    "result": True,
+                    "data": {
+                        "count": 51,
+                        "page": 1,
+                        "page_size": 20,
+                        "items": [
+                            {"alert_id": "A-1", "title": "disk full", "resource_name": "disk-1"},
+                            {"alert_id": "A-2", "title": "order failed", "resource_name": "web-1"},
+                        ],
+                    },
+                },
+            },
+        },
+        "先看了第一条。",
+    )
+    assert "title=order failed" in nested
+    assert "resource_name=web-1" in nested
+    assert "rows_truncated=true" in nested
+    assert "total=51" in nested
+
+    from apps.opspilot.metis.llm.tools.rpc_identity import wrap_success
+
+    log_items = [
+        {
+            "message": f"checkout failed on web-{index}",
+            "fields": {"level": "ERROR", "app": "checkout-web", "host": f"web-{index}"},
+            "truncated": False,
+            "time": "2026-12-21T10:00:00Z",
+        }
+        for index in range(25)
+    ]
+    logs = summary_for(
+        "openapi_http",
+        wrap_success(
+            {
+                "status": 200,
+                "body": {"result": True, "data": {"limit": 25, "items": log_items}},
+            }
+        ),
+        "先看了日志分组。",
+    )
+    assert "host=web-0" in logs
+    assert "host=web-24" in logs
+    assert "truncated=true" in logs
+    assert "limit=25" in logs
+
+    metrics = summary_for(
+        "openapi_http",
+        {
+            "success": True,
+            "data": {
+                "status": 200,
+                "body": {
+                    "result": True,
+                    "data": {
+                        "metric_id": 5176,
+                        "instance_id": "web-1",
+                        "series": [
+                            {
+                                "labels": {"instance_id": "web-1", "path": "/data"},
+                                "points": [{"timestamp": 1, "value": "61"}, {"timestamp": 2, "value": "63"}],
+                            }
+                        ],
+                    },
+                },
+            },
+        },
+        "查了区间。",
+    )
+    assert "instance_id=web-1" in metrics
+    assert "metric_id=5176" in metrics
+    assert "path=/data" in metrics
+    assert "value=63" in metrics
+
+
+def test_step_summary_keeps_last_non_null_series_value():
+    """区间末点为空时，摘要仍要留下最后一个有效值，不能只剩定位字段。"""
+    from langchain_core.messages import AIMessage, ToolMessage
+
+    summary = ToolsNodes._summarize_planned_step_messages(
+        [
+            AIMessage(content="", tool_calls=[{"id": "1", "name": "openapi_http", "args": {}}]),
+            ToolMessage(
+                content=json.dumps(
+                    {
+                        "success": True,
+                        "data": {
+                            "status": 200,
+                            "body": {
+                                "result": True,
+                                "data": {
+                                    "metric_id": 206,
+                                    "instance_id": "web-1",
+                                    "series": [
+                                        {
+                                            "labels": {"instance_id": "web-1", "path": "/data"},
+                                            "points": [
+                                                {"timestamp": 1, "value": "62"},
+                                                {"timestamp": 2, "value": "59"},
+                                                {"timestamp": 3, "value": None},
+                                            ],
+                                        }
+                                    ],
+                                },
+                            },
+                        },
+                    },
+                    ensure_ascii=False,
+                ),
+                tool_call_id="1",
+                name="openapi_http",
+            ),
+            AIMessage(content="查了磁盘区间。"),
+        ]
+    )
+
+    assert "metric_id=206" in summary
+    assert "instance_id=web-1" in summary
+    assert "path=/data" in summary
+    assert "value=59" in summary
+
+
+def test_step_summary_keeps_later_values_when_carry_over_exceeds_budget():
+    """目录行先把额度占满时，后面查到的指标值和截断标记仍要留给下一步。"""
+    import json
+
+    from langchain_core.messages import AIMessage, ToolMessage
+
+    from apps.opspilot.metis.llm.chain.deepagent_assembly import compact_completed_step_line
+    from apps.opspilot.metis.llm.tools.rpc_identity import wrap_success
+
+    catalog = wrap_success(
+        {
+            "status": 200,
+            "body": {
+                "result": True,
+                "data": {
+                    "count": 400,
+                    "page": 1,
+                    "page_size": 400,
+                    "items": [
+                        {
+                            "id": index,
+                            "name": f"object-{index}",
+                            "description": "目录说明文字" * 12,
+                        }
+                        for index in range(400)
+                    ],
+                },
+            },
+        }
+    )
+    series = wrap_success(
+        {
+            "status": 200,
+            "body": {
+                "result": True,
+                "data": {
+                    "metric_id": 5176,
+                    "instance_id": "web-1",
+                    "series": [
+                        {
+                            "labels": {"instance_id": "web-1", "path": "/data"},
+                            "points": [{"timestamp": 2, "value": "63"}],
+                        }
+                    ],
+                },
+            },
+        }
+    )
+    logs = wrap_success(
+        {
+            "status": 200,
+            "body": {
+                "result": True,
+                "data": {
+                    "limit": 2,
+                    "items": [
+                        {"message": "checkout failed", "fields": {"host": "web-1"}},
+                        {"message": "checkout failed again", "fields": {"host": "pay-callback"}},
+                    ],
+                },
+            },
+        }
+    )
+    messages = [
+        AIMessage(content="", tool_calls=[{"id": "1", "name": "openapi_http", "args": {}}]),
+        ToolMessage(content=json.dumps(catalog, ensure_ascii=False), tool_call_id="1", name="openapi_http"),
+        AIMessage(content="", tool_calls=[{"id": "2", "name": "openapi_http", "args": {}}]),
+        ToolMessage(content=json.dumps(series, ensure_ascii=False), tool_call_id="2", name="openapi_http"),
+        AIMessage(content="", tool_calls=[{"id": "3", "name": "openapi_http", "args": {}}]),
+        ToolMessage(content=json.dumps(logs, ensure_ascii=False), tool_call_id="3", name="openapi_http"),
+        AIMessage(content="本步已查询。"),
+    ]
+
+    summary = ToolsNodes._summarize_planned_step_messages(messages)
+    published = compact_completed_step_line("查监控", summary)
+
+    assert "value=63" in summary
+    assert "instance_id=web-1" in summary
+    assert "returned=2 limit=2 truncated=true" in summary
+    assert "结构化结果已截断" in summary
+    assert "value=63" in published
+    assert "returned=2 limit=2 truncated=true" in published
 
 
 def test_summarize_planned_step_carries_instance_id_into_next_step():
@@ -4000,6 +4580,126 @@ def test_planned_tool_step_guidance_restart_reason_forbids_rca_template():
     assert "重启原因报告" in summary
     assert "禁止写「# RCA 报告」" in summary
     assert "必须以「# RCA 报告」" not in summary
+
+
+def test_planned_final_answer_keeps_concurrent_findings_off_the_reported_failure():
+    last = ToolsNodes._planned_tool_step_guidance(is_last_step=True)
+    summary = ToolsNodes._planned_summary_guidance()
+    for text in (last, summary):
+        assert "用户所问的故障" in text
+        assert "即使报错句子不同" in text
+        assert "缓存写入失败" in text
+        assert "证据正文写到用户所问的业务结果" in text
+        assert "要写进这条故障" in text
+        assert "写明它不是该故障的原因" in text
+        assert "不要让用户在这两个地址之间确认" in text
+        assert "查询结果里没有出现的错误码" in text
+    assert "不要写成某一步的核查结论" in last
+    assert "本轮返回记录" in summary
+    assert "最终答案以相关和无关标记为准" in summary
+    assert "不要因为其中一句没有重复用户原词就拆出去" in summary
+
+
+def test_summary_evidence_brief_groups_records_by_question_object():
+    from langchain_core.messages import ToolMessage
+
+    from apps.opspilot.metis.llm.tools.rpc_identity import wrap_success
+
+    question = "我们订单这边好像挂了，顾客说下不了单，你帮我看看是什么问题"
+
+    def detail(alert_id, title, content, resource_name):
+        return ToolMessage(
+            content=json.dumps(
+                wrap_success(
+                    {
+                        "status": 200,
+                        "body": {
+                            "result": True,
+                            "data": {
+                                "alert_id": alert_id,
+                                "title": title,
+                                "content": content,
+                                "resource_name": resource_name,
+                            },
+                        },
+                    }
+                ),
+                ensure_ascii=False,
+            ),
+            tool_call_id=alert_id,
+            name="openapi_http",
+        )
+
+    catalog = ToolMessage(
+        content=json.dumps(
+            wrap_success(
+                {
+                    "status": 200,
+                    "body": {
+                        "result": True,
+                        "data": {"endpoints": [{"method": "GET", "path": "alerts/list", "summary": "订单告警"}]},
+                    },
+                }
+            ),
+            ensure_ascii=False,
+        ),
+        tool_call_id="catalog",
+        name="openapi_http",
+    )
+    log_row = ToolMessage(
+        content=json.dumps(
+            wrap_success(
+                {
+                    "status": 200,
+                    "body": {
+                        "result": True,
+                        "data": {
+                            "limit": 1,
+                            "items": [
+                                {
+                                    "message": "pay-callback 10.10.41.88 支付回包超时，等待支付结果超过 8 秒。",
+                                    "fields": {"host": "pay-callback", "level": "ERROR"},
+                                }
+                            ],
+                        },
+                    },
+                }
+            ),
+            ensure_ascii=False,
+        ),
+        tool_call_id="log",
+        name="openapi_http",
+    )
+    brief = ToolsNodes._planned_summary_evidence_brief(
+        question,
+        [
+            catalog,
+            detail("A-1", "web-1 下单失败", "10.10.41.11 下单失败，连接 MySQL 10.8.3.21 超时。", "web-1"),
+            detail("A-2", "pay-callback 支付没有返回", "10.10.41.88 支付回包超时，回调没有写回订单。", "pay-callback"),
+            detail("A-3", "bj-web-server-01 磁盘空间不足", "172.16.196.222 磁盘 /data 空间不足，当前使用率 96%。", "bj-web-server-01"),
+            log_row,
+        ],
+    )
+    assert "本轮返回记录" in brief
+    assert "相关" in brief
+    assert "无关" in brief
+    assert "回调没有写回订单" in brief
+    assert "支付回包超时" in brief
+    assert "磁盘 /data 空间不足" in brief
+    assert "- 相关 web-1" in brief
+    assert "- 相关 pay-callback" in brief
+    assert "- 无关 bj-web-server-01" in brief
+    assert "alerts/list" not in brief
+    prompt = ToolsNodes._planned_summary_prompt(
+        question=question,
+        goal=question,
+        completed_text="- 查告警: 已返回记录",
+        messages=[catalog, detail("A-2", "pay-callback 支付没有返回", "10.10.41.88 支付回包超时，回调没有写回订单。", "pay-callback")],
+        agent_system_prompt="",
+    )
+    assert "本轮返回记录" in prompt
+    assert "回调没有写回订单" in prompt
+    assert "已完成步骤及结果" in prompt
 
 
 def test_skill_only_step_guidance_lists_real_scripts(tmp_path):

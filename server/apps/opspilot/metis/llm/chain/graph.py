@@ -182,7 +182,8 @@ def encode_stream_keepalive(encoder: EventEncoder, phase: str) -> str:
 def encode_job_script_output(encoder: EventEncoder, tool_name: str, content: Any, *, tool_call_id: str = ""):
     """脚本工具结束后，把展示块推给界面；模型从工具返回值读取状态和输出。"""
 
-    if not str(tool_name or "").startswith("job_mgmt_"):
+    name = str(tool_name or "")
+    if name != "openapi_http" and not name.startswith("job_mgmt_"):
         return None
     payload = content
     if isinstance(content, ToolMessage):

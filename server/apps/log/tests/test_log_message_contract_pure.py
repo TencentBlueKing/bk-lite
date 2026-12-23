@@ -6,17 +6,16 @@ import yaml
 
 import apps.log.services.log_event_contract as log_event_contract
 from apps.log.services.log_event_contract import (
+    normalize_user_logsql_query,
+    quote_logsql_field,
     to_logical_event,
     to_logical_field,
     to_logical_json_line,
     to_public_logical_field,
     to_storage_field,
     to_storage_query,
-    normalize_user_logsql_query,
-    quote_logsql_field,
 )
 from apps.log.services.log_extractor.compiler import compile_system_vector_config
-
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[4]
 PLUGIN_ROOT = REPOSITORY_ROOT / "server/apps/log/support-files/plugins"
@@ -63,7 +62,7 @@ def test_builtin_collectors_do_not_emit_legacy_full_message_copies():
         ".trap_message =",
         "event.Put('_msg'",
         "JSON.stringify(evt)",
-        "_msg: \"\"",
+        '_msg: ""',
     )
 
     for path in paths:
@@ -135,8 +134,7 @@ def test_query_adapter_maps_only_top_level_logical_message_field_filters():
     )
 
     assert to_storage_query(query) == (
-        '_msg:"error" AND nginx.error.message:* AND note:"message:value" '
-        '| extract "<value>" from _msg | fields _time, _msg, nginx.error.message'
+        '_msg:"error" AND nginx.error.message:* AND note:"message:value" ' '| extract "<value>" from _msg | fields _time, _msg, nginx.error.message'
     )
     assert to_storage_query("message error") == "message error"
 
@@ -155,9 +153,19 @@ def test_normalize_user_logsql_query_completes_empty_filters_and_quotes_special_
     assert normalize_user_logsql_query("@metadata.beat:") == '"@metadata.beat":*'
     assert normalize_user_logsql_query('@metadata.beat:"packetbeat"') == '"@metadata.beat":"packetbeat"'
     assert normalize_user_logsql_query("host:web AND agent.name:") == "host:web AND agent.name:*"
-    assert normalize_user_logsql_query("message:\"Packetbeat network flow\"") == 'message:"Packetbeat network flow"'
+    assert normalize_user_logsql_query('message:"Packetbeat network flow"') == 'message:"Packetbeat network flow"'
     assert normalize_user_logsql_query("_stream_id:") == "_stream_id:"
     assert normalize_user_logsql_query("_stream:") == "_stream:"
+
+
+@pytest.mark.unit
+def test_bare_severity_query_also_matches_level_field():
+    assert normalize_user_logsql_query("ERROR") == "(level:ERROR OR ERROR)"
+    assert normalize_user_logsql_query("error") == "(level:ERROR OR error)"
+    assert normalize_user_logsql_query("level:ERROR") == "level:ERROR"
+    assert normalize_user_logsql_query("ERROR timeout") == "ERROR timeout"
+    assert normalize_user_logsql_query("*") == "*"
+    assert normalize_user_logsql_query("host:web") == "host:web"
 
 
 @pytest.mark.unit

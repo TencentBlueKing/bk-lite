@@ -7,9 +7,7 @@ from __future__ import annotations
 
 BUILTIN_TOOL_SYSTEM_TAGS: dict[str, tuple[str, ...]] = {
     "monitor": ("monitoring_alert", "platform_app"),
-    "alerts": ("monitoring_alert", "platform_app"),
-    "log": ("log", "platform_app"),
-    "cmdb": ("asset", "platform_app"),
+    "openapi_http": ("platform_app",),
     "mysql": ("database",),
     "oracle": ("database",),
     "mssql": ("database",),

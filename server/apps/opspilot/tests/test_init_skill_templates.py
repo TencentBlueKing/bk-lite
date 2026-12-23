@@ -50,10 +50,11 @@ def test_sync_is_idempotent_and_preserves_user_instances_and_templates():
 def test_ai_assistant_preserves_published_portable_configuration():
     call_command("init_skill_templates")
     assistant = LLMSkill.objects.get(skill_id="builtin:opspilot:ai_assistant")
-    published = json.loads((TEMPLATE_DATA_DIR / "ai_assistant.json").read_text())
+    published = json.loads((TEMPLATE_DATA_DIR / "ai_assistant.json").read_text(encoding="utf-8"))
     for field in TEMPLATE_CONFIG_FIELDS:
         assert getattr(assistant, field) == published[field]
     assert assistant.tools == published["tools"]
+    assert {tool["name"] for tool in assistant.tools}.isdisjoint({"cmdb", "alerts", "log", "job_mgmt", "monitor"})
     assert "run_model_call_limit" not in published
     assert "run_model_call_limit" not in TEMPLATE_CONFIG_FIELDS
     assert assistant.temperature == 1.0

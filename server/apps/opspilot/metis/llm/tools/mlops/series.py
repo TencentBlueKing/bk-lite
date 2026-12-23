@@ -12,10 +12,18 @@ def extract_monitor_series(payload: Any) -> list[dict]:
         if not isinstance(row, dict):
             continue
         labels = row.get("metric") if isinstance(row.get("metric"), dict) else {}
+        if not labels and isinstance(row.get("labels"), dict):
+            labels = row["labels"]
         points = []
-        for pair in row.get("values") or []:
-            if isinstance(pair, (list, tuple)) and len(pair) >= 2:
-                points.append({"timestamp": pair[0], "value": pair[1]})
+        raw_points = row.get("points")
+        if isinstance(raw_points, list) and raw_points and isinstance(raw_points[0], dict):
+            for point in raw_points:
+                if isinstance(point, dict) and "timestamp" in point and "value" in point:
+                    points.append({"timestamp": point["timestamp"], "value": point["value"]})
+        else:
+            for pair in row.get("values") or []:
+                if isinstance(pair, (list, tuple)) and len(pair) >= 2:
+                    points.append({"timestamp": pair[0], "value": pair[1]})
         identity = series_identity(labels)
         instance = str(labels.get("instance") or "")
         declared = str(labels.get("instance_id") or "").strip()

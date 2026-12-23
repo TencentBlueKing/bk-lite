@@ -739,9 +739,11 @@ def _run_openapi_source_file_distribute(
     group_by_source,
     authorized_team_id,
     user_info,
+    authorized_team_ids=None,
 ):
     """从授权范围内的源主机拉取文件，再按网关作业口径落库并派发。"""
     team = [authorized_team_id]
+    visible = set(authorized_team_ids or {authorized_team_id})
     path_error = _dangerous_path_message(target_path, team)
     if path_error:
         return {"result": False, "message": path_error}
@@ -749,7 +751,7 @@ def _run_openapi_source_file_distribute(
     actor, actor_name, actor_domain = _openapi_execution_actor(user_info)
     scope = _trusted_vault_actor(actor, team)
     try:
-        destinations = ExecutionService._source_destinations(target_source, target_list, {authorized_team_id}, scope)
+        destinations = ExecutionService._source_destinations(target_source, target_list, visible, scope)
         files = ExecutionService._distribution_files(
             {
                 "file_source": "target",
@@ -758,7 +760,7 @@ def _run_openapi_source_file_distribute(
                 "source_file_path": source_file_path,
                 "group_by_source": group_by_source,
             },
-            {authorized_team_id},
+            visible,
             destinations,
             scope,
         )
@@ -829,12 +831,21 @@ def openapi_file_distribute(
     user_info=None,
 ):
     """经统一网关绑定可信组织后提交文件分发。只传 file_keys 的旧调用保持原路径。"""
-    authorized_team_ids = normalize_team(team)
-    authorized_team_id = next(iter(authorized_team_ids), None)
-    if len(authorized_team_ids) != 1 or not GroupUtils.active_queryset(id=authorized_team_id).exists():
+    ordered_team_ids = []
+    for item in team or []:
+        try:
+            value = int(item)
+        except (TypeError, ValueError):
+            continue
+        if value not in ordered_team_ids:
+            ordered_team_ids.append(value)
+    authorized_team_id = ordered_team_ids[0] if ordered_team_ids else None
+    authorized_team_ids = set(GroupUtils.active_queryset(id__in=ordered_team_ids).values_list("id", flat=True)) if ordered_team_ids else set()
+    if authorized_team_id is None or authorized_team_id not in authorized_team_ids:
         return {"result": False, "message": job_message(None, "error.user_no_active_team", "User is not associated with an active team")}
 
     file_keys = list(file_keys or [])
+    file_team_ids = {authorized_team_id}
     if source_node_ids or source_target_ids:
         scope_error = _validate_openapi_target_scope(target_source, target_list, authorized_team_ids)
         if scope_error is None:
@@ -860,10 +871,13 @@ def openapi_file_distribute(
             source_file_path=source_file_path,
             group_by_source=group_by_source,
             authorized_team_id=authorized_team_id,
+            authorized_team_ids=authorized_team_ids,
             user_info=user_info,
         )
     else:
-        scope_error = _validate_openapi_distribute_scope(file_keys, target_source, target_list, authorized_team_ids)
+        scope_error = _validate_openapi_distribute_scope(file_keys, target_source, target_list, file_team_ids)
+        if scope_error is None:
+            scope_error = _validate_openapi_target_scope(target_source, target_list, authorized_team_ids)
         if scope_error:
             return _reject_openapi_file_scope(
                 user_info,
@@ -876,7 +890,7 @@ def openapi_file_distribute(
         actor, _, _ = _openapi_execution_actor(user_info)
         scope = _trusted_vault_actor(actor, [authorized_team_id])
         try:
-            target_list = ExecutionService._source_destinations(target_source, target_list, {authorized_team_id}, scope)
+            target_list = ExecutionService._source_destinations(target_source, target_list, authorized_team_ids, scope)
         except ExecutionAuthorizationError as exc:
             return {"result": False, "message": exc.message}
         result = _run_file_distribute(

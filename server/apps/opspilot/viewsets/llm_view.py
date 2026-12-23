@@ -60,29 +60,21 @@ from apps.opspilot.services.agent_transfer import (
 from apps.opspilot.services.asset_tags import apply_fallback_tool_tags
 from apps.opspilot.services.builtin_tools import (
     BUILTIN_ACTIVEDIRECTORY_TOOL_NAME,
-    BUILTIN_ALERTS_TOOL_NAME,
     BUILTIN_ATTACHMENT_FILE_TOOL_NAME,
-    BUILTIN_CMDB_TOOL_NAME,
     BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_NAME,
-    BUILTIN_JOB_MGMT_TOOL_NAME,
-    BUILTIN_LOG_TOOL_NAME,
     BUILTIN_MLOPS_TOOL_NAME,
-    BUILTIN_MONITOR_TOOL_NAME,
     BUILTIN_MSSQL_TOOL_NAME,
     BUILTIN_MYSQL_TOOL_NAME,
+    BUILTIN_OPENAPI_HTTP_TOOL_NAME,
     BUILTIN_ORACLE_TOOL_NAME,
     BUILTIN_REDIS_TOOL_NAME,
     build_builtin_activedirectory_tool,
-    build_builtin_alerts_tool,
     build_builtin_attachment_file_tool,
-    build_builtin_cmdb_tool,
     build_builtin_conversation_skill_package_tool,
-    build_builtin_job_mgmt_tool,
-    build_builtin_log_tool,
     build_builtin_mlops_tool,
-    build_builtin_monitor_tool,
     build_builtin_mssql_tool,
     build_builtin_mysql_tool,
+    build_builtin_openapi_http_tool,
     build_builtin_oracle_tool,
     build_builtin_redis_tool,
 )
@@ -322,7 +314,7 @@ class LLMViewSet(PinMixin, AuthViewSet):
         return None
 
     @HasPermission("skill_setting-Edit")
-    def update(self, request, *args, **kwargs):
+    def update(self, request, *args, **kwargs):  # noqa: C901
         instance: LLMSkill = self.get_object()
         if not request.user.is_superuser:
             current_team = request.COOKIES.get("current_team", "0")
@@ -1511,14 +1503,8 @@ class SkillToolsViewSet(AuthViewSet):
             loader = LanguageLoader(app="opspilot", default_lang=getattr(request.user, "locale", "en") or "en")
             if not any(item.get("name") == BUILTIN_ATTACHMENT_FILE_TOOL_NAME for item in response.data):
                 response.data.append(build_builtin_attachment_file_tool(loader))
-            if not any(item.get("name") == BUILTIN_MONITOR_TOOL_NAME for item in response.data):
-                response.data.append(build_builtin_monitor_tool(loader))
-            if not any(item.get("name") == BUILTIN_CMDB_TOOL_NAME for item in response.data):
-                response.data.append(build_builtin_cmdb_tool(loader))
-            if not any(item.get("name") == BUILTIN_ALERTS_TOOL_NAME for item in response.data):
-                response.data.append(build_builtin_alerts_tool(loader))
-            if not any(item.get("name") == BUILTIN_LOG_TOOL_NAME for item in response.data):
-                response.data.append(build_builtin_log_tool(loader))
+            if not any(item.get("name") == BUILTIN_OPENAPI_HTTP_TOOL_NAME for item in response.data):
+                response.data.append(build_builtin_openapi_http_tool(loader))
             if not any(item.get("name") == BUILTIN_REDIS_TOOL_NAME for item in response.data):
                 response.data.append(build_builtin_redis_tool(loader))
             if not any(item.get("name") == BUILTIN_MYSQL_TOOL_NAME for item in response.data):
@@ -1531,8 +1517,6 @@ class SkillToolsViewSet(AuthViewSet):
                 response.data.append(build_builtin_activedirectory_tool(loader))
             if not any(item.get("name") == BUILTIN_MLOPS_TOOL_NAME for item in response.data):
                 response.data.append(build_builtin_mlops_tool(loader))
-            if not any(item.get("name") == BUILTIN_JOB_MGMT_TOOL_NAME for item in response.data):
-                response.data.append(build_builtin_job_mgmt_tool(loader))
             if not any(item.get("name") == BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_NAME for item in response.data):
                 response.data.append(build_builtin_conversation_skill_package_tool(loader))
             for item in response.data:

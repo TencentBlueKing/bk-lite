@@ -96,6 +96,27 @@ async def test_native_result_search_and_range_read_without_execution_tools(async
         sandbox.close()
 
 
+def test_result_grep_finds_utf8_log_text():
+    from apps.opspilot.services.python_sandbox.result_backend import build_result_backend
+
+    sandbox = PythonSandbox()
+    try:
+        backend = build_result_backend(sandbox)
+        payload = '{"host":"web-1","message":"支付超时"}\n{"host":"pay-callback","message":"磁盘正常"}\n'
+        assert backend.write("/large_tool_results/logs", payload).error is None
+        result = backend.grep("支付超时", "/large_tool_results/logs")
+        assert result.error is None
+        assert result.matches == [{"path": "/large_tool_results/logs", "line": 1, "text": '{"host":"web-1","message":"支付超时"}'}]
+        missed = backend.grep("磁盘打满", "/large_tool_results/logs")
+        assert missed.error is None
+        assert missed.matches == []
+        directory = backend.grep("支付超时", "/large_tool_results/")
+        assert directory.error is None
+        assert directory.matches == [{"path": "/large_tool_results/logs", "line": 1, "text": '{"host":"web-1","message":"支付超时"}'}]
+    finally:
+        sandbox.close()
+
+
 def test_result_backend_is_run_scoped_and_rejects_symlinks(tmp_path):
     from apps.opspilot.services.python_sandbox.result_backend import build_result_backend
 

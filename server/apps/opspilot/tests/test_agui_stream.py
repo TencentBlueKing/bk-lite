@@ -2226,6 +2226,65 @@ def test_agui_stream_hides_planned_step_text_but_keeps_tools(monkeypatch):
     assert tool_results[0]["content"] == '[{"name":"calico"}]'
 
 
+def test_enforced_planned_answer_is_the_only_visible_text(monkeypatch):
+    """总结轮原文先被藏住。终稿改写后只放出改写后的那一份。"""
+
+    async def _never_interrupted(_execution_id):
+        return False
+
+    monkeypatch.setattr(
+        "apps.opspilot.metis.llm.chain.graph.is_interrupt_requested_async",
+        _never_interrupted,
+    )
+    original = "pay-callback 不是这次下不了单的原因。"
+    rewritten = "pay-callback 的本轮返回记录写到了用户所问的业务对象，这些记录留在这条故障里。"
+
+    class _Compiled:
+        async def astream_events(self, *_args, **kwargs):
+            request = kwargs["config"]["configurable"]["graph_request"]
+            request.extra_config["opspilot_hide_planned_step_text"] = True
+            yield {
+                "event": "on_chat_model_stream",
+                "data": {"chunk": SimpleNamespace(content=original, tool_call_chunks=[], additional_kwargs={})},
+            }
+            yield {
+                "event": "on_chat_model_end",
+                "data": {"output": SimpleNamespace(content=original, tool_calls=[])},
+            }
+            yield {
+                "event": "on_chain_end",
+                "name": "model",
+                "data": {"output": {"messages": [AIMessage(content=original)]}},
+            }
+            request.extra_config["opspilot_hide_planned_step_text"] = False
+            request.extra_config["opspilot_planned_final_text"] = rewritten
+            yield {
+                "event": "on_chain_end",
+                "name": "deep_agent",
+                "data": {"output": {"messages": [AIMessage(content=original)]}},
+            }
+            yield {
+                "event": "on_chain_end",
+                "name": "deep_agent",
+                "data": {"output": {"messages": Overwrite([AIMessage(content=rewritten)])}},
+            }
+
+    class _Graph(BasicGraph):
+        async def compile_graph(self, _request):
+            return _Compiled()
+
+    request = BasicLLMRequest(thread_id="thread-enforced-final", extra_config={"show_think": False})
+
+    async def _collect():
+        return _parse_sse_payloads([line async for line in _Graph().agui_stream(request)])
+
+    payloads = asyncio.run(_collect())
+    text = "".join(str(item.get("delta") or "") for item in payloads if item.get("type") == "TEXT_MESSAGE_CONTENT")
+    assert original not in text
+    assert rewritten in text
+    assert sum(1 for item in payloads if item["type"] == "TEXT_MESSAGE_START") == 1
+
+
 def test_ppt_final_notice_replaces_late_page_inventory(monkeypatch):
     """隐藏开关关掉之后，晚到的页面清单不能盖住导出结果。"""
 

@@ -344,9 +344,9 @@ def test_non_empty_success_can_query_again_with_different_args():
 def test_empty_inventory_only_blocks_new_filters_within_the_same_source_and_page(monkeypatch, first, second, allowed):
     from langchain.agents import create_agent
     from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+    from langchain_core.tools import tool
 
     from apps.opspilot.metis.llm.middleware.tool_runtime import ToolVisibilityMiddleware
-    from apps.opspilot.metis.llm.tools.job_mgmt import tools
 
     class InventoryModel(FakeMessagesListChatModel):
         def bind_tools(self, tools, **kwargs):
@@ -359,8 +359,15 @@ def test_empty_inventory_only_blocks_new_filters_within_the_same_source_and_page
         items = [] if len(invoked) == 1 else [{"id": "inventory-hit"}]
         return {"result": True, "data": {"items": items}}
 
-    monkeypatch.setattr(tools, "list_job_targets", list_page)
-    inventory = tools.job_mgmt_list_targets
+    from apps.opspilot.services.job_tool_service import TARGET_SOURCE_ALIASES
+
+    @tool("job_mgmt_list_targets")
+    def inventory(source: str = "", cursor: str = "", os_type: str = ""):
+        """列出作业目标。"""
+        return list_page(None, source, cursor, os_type)
+
+    inventory.metadata = {"empty_result_scope": {"source": TARGET_SOURCE_ALIASES, "cursor": {}}}
+
     calls = [
         AIMessage(content="", tool_calls=[{"name": inventory.name, "id": str(index), "args": args}]) for index, args in enumerate((first, second))
     ]

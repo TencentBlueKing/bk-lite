@@ -1,10 +1,11 @@
 """将 Deep Agents 原生结果文件路由到当前任务工作区，不授予执行权限。"""
 
+import fnmatch
 from pathlib import Path
 
 from deepagents.backends.composite import CompositeBackend
 from deepagents.backends.filesystem import FilesystemBackend
-from deepagents.backends.protocol import BackendProtocol, EditResult, GlobResult, GrepResult, LsResult, ReadResult, WriteResult
+from deepagents.backends.protocol import BackendProtocol, EditResult, GlobResult, GrepMatch, GrepResult, LsResult, ReadResult, WriteResult
 
 from .runtime import SandboxUnavailable
 
@@ -49,7 +50,18 @@ class RunResultBackend(BackendProtocol):
         return self._call("read", ReadResult, file_path, file_path, offset, limit)
 
     def grep(self, pattern, path=None, glob=None):
-        return self._call("grep", GrepResult, path, pattern, path, glob)
+        path = path or "/"
+        with self.sandbox._lock:
+            try:
+                if ".." in Path(path).parts or "~" in path:
+                    raise ValueError("结果文件路径无效")
+                if path.strip("/"):
+                    self._check(path)
+                else:
+                    Path(self.sandbox.workspace)
+            except (ValueError, SandboxUnavailable):
+                return GrepResult(error="结果文件不可用或不属于当前任务")
+            return _grep_utf8(self.root, path, pattern, glob)
 
     def ls(self, path):
         return self._call("ls", LsResult, path, path)
@@ -62,6 +74,31 @@ class RunResultBackend(BackendProtocol):
 
     def edit(self, file_path, old_string, new_string, replace_all=False):
         return EditResult(error="工具结果只读")
+
+
+def _grep_utf8(root: Path, path: str, pattern: str, glob: str | None) -> GrepResult:
+    root = root.resolve()
+    target = (root / path.lstrip("/")).resolve()
+    if not target.exists():
+        return GrepResult(matches=[])
+    files = [target] if target.is_file() else [item for item in sorted(target.rglob("*")) if item.is_file()]
+    matches: list[GrepMatch] = []
+    for file_path in files:
+        resolved = file_path.resolve()
+        if not resolved.is_relative_to(root) or file_path.is_symlink():
+            continue
+        relative = resolved.relative_to(root).as_posix()
+        if glob and target.is_dir() and not (fnmatch.fnmatch(file_path.name, glob) or fnmatch.fnmatch(relative, glob)):
+            continue
+        try:
+            lines = resolved.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError):
+            continue
+        virtual = "/" + relative
+        for line_number, line in enumerate(lines, start=1):
+            if pattern in line:
+                matches.append({"path": virtual, "line": line_number, "text": line})
+    return GrepResult(matches=matches)
 
 
 def build_result_backend(sandbox, skill_backend=None):

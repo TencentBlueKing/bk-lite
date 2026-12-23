@@ -7,8 +7,21 @@ from rest_framework.exceptions import ValidationError
 
 from apps.alerts.constants.constants import AlertStatus
 from apps.alerts.models.models import Alert
+from apps.alerts.notification_templates.timefmt import parse_filter_datetime
 from apps.alerts.utils.enrichment import enrichment_orm_lookups, is_enrichment_path
 from apps.alerts.utils.i18n import alerts_message
+
+
+def _filter_username(filterset):
+    return getattr(getattr(getattr(filterset, "request", None), "user", None), "username", None)
+
+
+def _created_at_bound(filterset, value):
+    username = _filter_username(filterset)
+    try:
+        return parse_filter_datetime(value, [username] if username else [])
+    except ValueError as exc:
+        raise ValidationError("创建时间格式无效") from exc
 
 
 class AlertModelFilter(FilterSet):
@@ -34,8 +47,8 @@ class AlertModelFilter(FilterSet):
     source_name = CharFilter(method="filter_source_name", label="集成源")
     source_names = CharFilter(method="filter_source_names", label="集成源名称集合")
     push_source_ids = CharFilter(method="filter_push_source_ids", label="监控源")
-    created_at_after = CharFilter(field_name="created_at", lookup_expr="gte", label="创建时间（起始）")
-    created_at_before = CharFilter(field_name="created_at", lookup_expr="lte", label="创建时间（结束）")
+    created_at_after = CharFilter(method="filter_created_at_after", label="创建时间（起始）")
+    created_at_before = CharFilter(method="filter_created_at_before", label="创建时间（结束）")
     incident_id = CharFilter(field_name="incident__id", lookup_expr="exact", label="事故ID")
     has_incident = CharFilter(method="filter_incident", label="是否有事故")
     rule_id = CharFilter(field_name="rule_id", label="是否有事故")
@@ -72,6 +85,18 @@ class AlertModelFilter(FilterSet):
             "enrichment_key",
             "enrichment_value",
         ]
+
+    def filter_created_at_after(self, qs, field_name, value):
+        bound = _created_at_bound(self, value)
+        if bound is None:
+            return qs
+        return qs.filter(created_at__gte=bound)
+
+    def filter_created_at_before(self, qs, field_name, value):
+        bound = _created_at_bound(self, value)
+        if bound is None:
+            return qs
+        return qs.filter(created_at__lte=bound)
 
     def filter_owner(self, qs, field_name, value):
         from apps.alerts.utils.permission_scope import apply_operator_scope

@@ -171,3 +171,7 @@ class SystemMgmtUsersQuerySerializer(DirectoryPageSerializer):
         if len(present) > 1:
             raise serializers.ValidationError("at most one of user_id, username, usernames, search")
         return attrs
+
+
+class SystemMgmtOpenApiCatalogQuerySerializer(OpenAPIRequestSerializer):
+    """目录没有业务参数。调用人由网关传入，请求不能提供用户或组织。"""

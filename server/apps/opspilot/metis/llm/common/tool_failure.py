@@ -299,6 +299,139 @@ def _coverage_int(value: Any) -> int | None:
     return None
 
 
+_PAGE_ROW_KEYS = ("items", "insts", "results", "entries", "data")
+
+
+def _page_rows(node: dict[str, Any]) -> list[Any] | None:
+    for key in _PAGE_ROW_KEYS:
+        rows = node.get(key)
+        if isinstance(rows, list):
+            return rows
+    return None
+
+
+def _has_page_fields(node: dict[str, Any]) -> bool:
+    page = _coverage_int(node.get("page"))
+    page_size = _coverage_int(node.get("page_size"))
+    total = _coverage_int(node.get("count"))
+    if total is None:
+        total = _coverage_int(node.get("total"))
+    return page is not None and page_size is not None and total is not None
+
+
+def find_paginated_rows(node: Any, depth: int = 0) -> tuple[list[Any], dict[str, Any]] | None:
+    """找到带 page、page_size 和总数的那一层列表。OpenAPI 结果会再包一层 body。"""
+    if depth > 6 or not isinstance(node, dict):
+        return None
+    rows = _page_rows(node)
+    if rows is not None and _has_page_fields(node):
+        return rows, node
+    for key, value in node.items():
+        if key in {"coverage", "index"}:
+            continue
+        found = find_paginated_rows(value, depth + 1)
+        if found is not None:
+            return found
+    return None
+
+
+_RECORD_ROW_KEYS = ("items", "insts", "results", "entries", "instances", "list")
+
+
+def find_record_rows(node: Any, depth: int = 0) -> tuple[list[Any], dict[str, Any]] | None:
+    """找到记录列表。分页字段可以没有，日志检索这类结果只有 items 和 limit。"""
+    if depth > 6 or not isinstance(node, dict):
+        return None
+    for key in _RECORD_ROW_KEYS:
+        rows = node.get(key)
+        if isinstance(rows, list):
+            return rows, node
+    for key, value in node.items():
+        if key in {"coverage", "index"}:
+            continue
+        found = find_record_rows(value, depth + 1)
+        if found is not None:
+            return found
+    return None
+
+
+def flatten_record(row: Any) -> Any:
+    """把一层嵌套标量摊到记录上，索引才能留下 host 这类字段。"""
+    if not isinstance(row, dict):
+        return row
+    flat: dict[str, Any] = {}
+    nested: list[dict[str, Any]] = []
+    for key, value in row.items():
+        if isinstance(value, dict):
+            nested.append(value)
+        else:
+            flat[key] = value
+    for group in nested:
+        for key, value in group.items():
+            if key not in flat and isinstance(value, (str, int, float, bool)):
+                flat[key] = value
+    return flat
+
+
+_INDEX_FIELD_LIMIT = 2
+_INDEX_VALUE_LIMIT = 40
+_INDEX_SOURCE_LIMIT = 80
+
+
+def _add_index_field(item: dict[str, Any], key: Any, value: Any) -> bool:
+    if not isinstance(key, str) or not key.strip() or key in item:
+        return False
+    if isinstance(value, bool) or isinstance(value, (int, float)):
+        item[key] = value
+        return True
+    if isinstance(value, str):
+        text = " ".join(value.split())
+        if text and len(text) <= _INDEX_SOURCE_LIMIT:
+            item[key] = text[:_INDEX_VALUE_LIMIT]
+            return True
+    return False
+
+
+def _index_row(row: Any) -> dict[str, Any] | None:
+    nested_groups = [value for value in row.values() if isinstance(value, dict)] if isinstance(row, dict) else []
+    row = flatten_record(row)
+    if not isinstance(row, dict):
+        text = " ".join(str(row).split())
+        return {"value": text[:_INDEX_VALUE_LIMIT]} if text else None
+    item: dict[str, Any] = {}
+    for group in nested_groups:
+        for key, value in group.items():
+            _add_index_field(item, key, value)
+    top_added = 0
+    for key, value in row.items():
+        if key in item:
+            continue
+        if _add_index_field(item, key, value):
+            top_added += 1
+        if top_added >= _INDEX_FIELD_LIMIT:
+            break
+    return item or None
+
+
+def page_index(rows: list[Any]) -> list[dict[str, Any]]:
+    index = []
+    for row in rows:
+        item = _index_row(row)
+        if item is not None:
+            index.append(item)
+    return index
+
+
+def _with_page_front(payload: dict[str, Any], coverage: dict[str, Any], index: list[dict[str, Any]]) -> dict[str, Any]:
+    ordered: dict[str, Any] = {"coverage": coverage, "index": index}
+    for key, value in payload.items():
+        if key not in {"coverage", "index"}:
+            ordered[key] = value
+    payload.clear()
+    payload.update(ordered)
+    return payload
+
+
 def _coverage_sources(payload: dict[str, Any]) -> tuple[list[Any] | None, list[dict[str, Any]]]:
     data = payload.get("data")
     sources = [payload]
@@ -308,6 +441,10 @@ def _coverage_sources(payload: dict[str, Any]) -> tuple[list[Any] | None, list[d
             rows = data.get(key)
             if isinstance(rows, list):
                 return rows, sources
+        nested = find_paginated_rows(data)
+        if nested is not None:
+            rows, page = nested
+            return rows, [page, data, payload]
     if isinstance(data, list):
         return data, sources
     return None, sources
@@ -331,12 +468,25 @@ def attach_coverage(payload: dict[str, Any]) -> dict[str, Any]:
         return payload
     rows, sources = _coverage_sources(payload)
     if rows is None:
-        return payload
+        located = find_record_rows(payload)
+        if located is None:
+            return payload
+        rows, container = located
+        sources = [container, payload]
     total = _coverage_field(sources, "count", "total")
     page = _coverage_field(sources, "page")
     page_size = _coverage_field(sources, "page_size")
     if total is None or page is None or page_size is None or page < 1 or page_size < 1:
-        return payload
+        limit = _coverage_field(sources, "limit")
+        if limit is None or limit < 1:
+            return payload
+        coverage = {
+            "returned": len(rows),
+            "limit": limit,
+            "delivered": True,
+            "truncated": len(rows) >= limit,
+        }
+        return _with_page_front(payload, coverage, page_index(rows))
     coverage: dict[str, Any] = {
         "returned": len(rows),
         "total": total,
@@ -345,8 +495,7 @@ def attach_coverage(payload: dict[str, Any]) -> dict[str, Any]:
     }
     if coverage["has_next"]:
         coverage["next"] = {"page": page + 1}
-    payload["coverage"] = coverage
-    return payload
+    return _with_page_front(payload, coverage, page_index(rows))
 
 
 def is_undelivered_slice(content: Any) -> bool:
@@ -407,15 +556,91 @@ def is_unissued_job_confirmation(text: str, user_request: str) -> bool:
     return bool(script_count and _ASK_TO_RUN.search(prose))
 
 
+def _tool_call_targets(messages: list[Any] | tuple[Any, ...] | None) -> dict[str, tuple[str, str]]:
+    targets: dict[str, tuple[str, str]] = {}
+    for message in messages or ():
+        for call in getattr(message, "tool_calls", None) or []:
+            if not isinstance(call, dict):
+                continue
+            call_id = str(call.get("id") or "")
+            if not call_id:
+                continue
+            args = call.get("args")
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except (TypeError, ValueError):
+                    args = {}
+            path = ""
+            if isinstance(args, dict):
+                path = str(args.get("path") or "")
+                if "?" in path:
+                    path = path.split("?", 1)[0]
+            targets[call_id] = (str(call.get("name") or ""), path)
+    return targets
+
+
+def _tool_result_succeeded(message: Any) -> bool:
+    content = getattr(message, "content", None)
+    status = getattr(message, "status", "") or ""
+    if is_missing_tool_params_failure(content, status):
+        return False
+    payload = content if isinstance(content, dict) else None
+    if payload is None and isinstance(content, str):
+        text = content.strip()
+        if text.startswith("{"):
+            try:
+                parsed = json.loads(text)
+            except (TypeError, ValueError):
+                parsed = None
+            if isinstance(parsed, dict):
+                payload = parsed
+    if isinstance(payload, dict):
+        if payload.get("success") is False:
+            return False
+        data = payload.get("data")
+        if isinstance(data, dict):
+            code = data.get("status")
+            if isinstance(code, int) and code >= 400:
+                return False
+            body = data.get("body")
+            if isinstance(body, dict) and body.get("result") is False:
+                return False
+    return not is_tool_result_failure(content, status)
+
+
 def step_has_unasked_missing_params(messages: list[Any] | tuple[Any, ...] | None) -> bool:
-    """步骤报告缺参且本步尚未发出提问，执行器应继续询问。"""
+    """步骤报告缺参且本步尚未发出提问，执行器应继续询问。同路径后来查成功的，不再追问。"""
     # pending_question 依赖 LangChain；本模块被无 LangChain 的技能执行器导入，故延迟到调用时。
     from apps.opspilot.utils.pending_question import messages_include_terminal_choice
 
-    return not messages_include_terminal_choice(messages) and any(
-        _message_is_tool_result(message) and is_missing_tool_params_failure(getattr(message, "content", None), getattr(message, "status", "") or "")
-        for message in messages or ()
-    )
+    rows = list(messages or ())
+    if messages_include_terminal_choice(rows):
+        return False
+    targets = _tool_call_targets(rows)
+    for index, message in enumerate(rows):
+        if not _message_is_tool_result(message):
+            continue
+        if not is_missing_tool_params_failure(getattr(message, "content", None), getattr(message, "status", "") or ""):
+            continue
+        call_id = str(getattr(message, "tool_call_id", "") or "")
+        name, path = targets.get(call_id, (str(getattr(message, "name", "") or ""), ""))
+        recovered = False
+        for later in rows[index + 1 :]:
+            if not _message_is_tool_result(later):
+                continue
+            later_id = str(getattr(later, "tool_call_id", "") or "")
+            later_name, later_path = targets.get(later_id, (str(getattr(later, "name", "") or ""), ""))
+            if later_name != name:
+                continue
+            if path and later_path and later_path != path:
+                continue
+            if _tool_result_succeeded(later):
+                recovered = True
+                break
+        if not recovered:
+            return True
+    return False
 
 
 def is_substitute_plan_message(message: Any) -> bool:

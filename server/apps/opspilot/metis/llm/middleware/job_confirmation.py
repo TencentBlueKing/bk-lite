@@ -781,6 +781,29 @@ async def resolve_job_reply(text, options, arguments, model, *, allow_model_conf
     return classified.intent
 
 
+def saved_http_arguments(pending):
+    """恢复确认卡上保存的方法、路径和正文。正文变化后不能沿用这张卡。"""
+    marker = pending.get("job_confirmation") if isinstance(pending, dict) else None
+    if not isinstance(marker, dict):
+        return None
+    if marker.get("method") and marker.get("path") and isinstance(marker.get("body"), dict):
+        return {"method": marker["method"], "path": marker["path"], "body": marker["body"]}
+    proposal_id = marker.get("id")
+    if not proposal_id:
+        return None
+    call_id = None
+    for message in reversed(deserialize_evidence(pending.get("evidence_messages"))):
+        if isinstance(message, ToolMessage) and message.name == "openapi_http" and isinstance(message.artifact, dict):
+            confirmation = message.artifact.get("job_confirmation") or {}
+            if confirmation.get("id") == proposal_id:
+                call_id = message.tool_call_id
+        elif call_id and isinstance(message, AIMessage):
+            for call in message.tool_calls:
+                if call["id"] == call_id and call["name"] == "openapi_http":
+                    return dict(call.get("args") or {})
+    return None
+
+
 def saved_job_arguments(pending):
     """只恢复生成本卡的工具调用。更早的脚本和用户贴出的消息都不能替代它。"""
     proposal_id = pending["job_confirmation"].get("id")

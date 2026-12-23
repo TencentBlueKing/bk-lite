@@ -41,11 +41,15 @@ from apps.rpc.job_opspilot import (
     ACTION_LIST_PLAYBOOK_SCRIPTS,
     ACTION_LIST_SCRIPTS,
     ACTION_LIST_TARGETS,
+    ACTION_PREVIEW,
     ACTION_QUERY,
+    ACTION_REGISTER_FILES,
     ACTION_SEARCH_TARGETS,
     is_job_file_key,
     verify_opspilot_job_request,
 )
+from apps.system_mgmt.models import User as SystemUser
+from apps.system_mgmt.utils.group_utils import GroupUtils
 
 ALLOWED_SCRIPT_TYPES = ("shell", "python", "powershell", "bat")
 SCRIPT_OS = {
@@ -87,7 +91,7 @@ def _verified_actor(action, token, user_info):
         "team": payload["team_id"],
         "user": payload["user"],
         "domain": payload["domain"],
-        "include_children": False,
+        "include_children": payload["include_children"] is True,
         "is_superuser": False,
     }
 
@@ -220,7 +224,7 @@ def _node_permission(actor):
         "username": actor["user"],
         "domain": actor["domain"],
         "current_team": actor["team"],
-        "include_children": False,
+        "include_children": actor.get("include_children") is True,
         "is_superuser": False,
     }
 
@@ -323,14 +327,57 @@ def _manual_hits(team_id, keyword: str) -> list[dict]:
     return list(found.values())[:SEARCH_LIMIT]
 
 
-def _resolve_targets(actor, source, raw_ids):
+def _actor_visible_teams(actor):
+    team = int(actor["team"])
+    if actor.get("include_children") is not True:
+        return {team}
+    user = SystemUser.objects.filter(username=actor["user"], domain=actor["domain"]).first()
+    groups = list(getattr(user, "group_list", None) or [])
+    expanded = GroupUtils.get_user_authorized_child_groups(groups, team, include_children=True)
+    visible = {team}
+    for item in expanded or []:
+        try:
+            visible.add(int(item))
+        except (TypeError, ValueError):
+            continue
+    return visible
+
+
+def _preview_targets(source, target_list):
+    rows = []
+    for item in target_list or []:
+        if source == "node_mgmt":
+            rows.append(
+                {
+                    "id": str(item.get("node_id")),
+                    "name": item.get("name") or "",
+                    "ip": str(item.get("ip") or ""),
+                    "os": str(item.get("os") or ""),
+                    "source": "node_mgmt",
+                }
+            )
+        else:
+            rows.append(
+                {
+                    "id": str(item.get("target_id")),
+                    "name": item.get("name") or "",
+                    "ip": str(item.get("ip") or ""),
+                    "os": str(item.get("os") or ""),
+                    "source": "manual",
+                }
+            )
+    return rows
+
+
+def _resolve_targets(actor, source, raw_ids, allowed_teams=None):
     team_id = actor["team"]
+    allowed = set(allowed_teams) if allowed_teams else {team_id}
     if source == "manual":
         ids = _positive_ids(raw_ids)
         if not ids:
             return None, "目标不能为空"
         rows = list(Target.objects.filter(id__in=ids))
-        if len(rows) != len(ids) or any(not is_team_authorized(row.team, {team_id}) for row in rows):
+        if len(rows) != len(ids) or any(not is_team_authorized(row.team, allowed) for row in rows):
             return None, "目标不存在或不属于当前组织"
         by_id = {row.id: row for row in rows}
         target_list = [
@@ -361,7 +408,7 @@ def _resolve_targets(actor, source, raw_ids):
             return None, "目标不存在或不属于当前组织"
         for item in found:
             organizations = {int(org) for org in item.get("organization_ids") or [] if str(org).isdecimal()}
-            if team_id not in organizations:
+            if not organizations.intersection(allowed):
                 return None, "目标不存在或不属于当前组织"
         target_list = [
             {
@@ -377,7 +424,7 @@ def _resolve_targets(actor, source, raw_ids):
         return None, "目标来源只能是作业管理目标或节点管理目标"
     from apps.job_mgmt.nats_api import _validate_openapi_target_scope
 
-    scope_error = _validate_openapi_target_scope(source, target_list, {team_id})
+    scope_error = _validate_openapi_target_scope(source, target_list, allowed)
     if scope_error:
         return None, "目标不存在或不属于当前组织"
     return target_list, None
@@ -1103,6 +1150,96 @@ def query_execution(actor, body):
     }
 
 
+def preview_request(actor, body):
+    """只读预检。不创建作业，也不返回脚本正文。"""
+
+    kind = str(body.get("kind") or "script")
+    source = body.get("target_source")
+    if kind == "distribute":
+        target_list, _error = _resolve_targets(actor, source, body.get("target_ids"))
+        path = str(body.get("target_path") or "").strip()
+        check = DangerousChecker.check_path(path, [actor["team"]])
+        return {
+            "result": True,
+            "data": {
+                "targets": _preview_targets(source, target_list or []),
+                "forbidden": _rule_names(check.forbidden) if check.has_forbidden else [],
+                "warnings": _rule_names(check.warnings) if check.has_warning else [],
+            },
+        }
+
+    visible = _actor_visible_teams(actor)
+    target_list, error = _resolve_targets(actor, source, body.get("target_ids"), visible)
+    if error:
+        return {"result": False, "message": error}
+
+    script_info = None
+    playbook_info = None
+    script_type = str(body.get("script_type") or "")
+    content = str(body.get("script_content") or "")
+    if kind == "playbook" or body.get("playbook_id"):
+        ids = _positive_ids([body.get("playbook_id")])
+        playbook = _playbook_queryset(actor["team"]).filter(id=ids[0]).first() if ids else None
+        if playbook is None:
+            return {"result": False, "message": "Playbook 不存在或不属于当前组织"}
+        playbook_info = {"id": playbook.id, "name": playbook.name, "version": playbook.version}
+    elif body.get("script_id"):
+        ids = _positive_ids([body.get("script_id")])
+        script = _script_queryset(actor["team"]).filter(id=ids[0]).first() if ids else None
+        if script is None:
+            return {"result": False, "message": "脚本不存在或不属于当前组织"}
+        script_info = {
+            "id": script.id,
+            "name": script.name,
+            "script_type": script.script_type,
+            "same_name_count": _script_queryset(actor["team"]).filter(name=script.name).count(),
+        }
+        script_type = script.script_type
+        content = script.content
+    elif not content.strip() or not script_type:
+        return {"result": False, "message": "自定义脚本需要 script_type 和 script_content"}
+
+    os_error = None
+    forbidden = []
+    warnings = []
+    if playbook_info is None:
+        os_error = _os_mismatch_message(script_type, target_list)
+        check = DangerousChecker.check_command(content, [actor["team"]])
+        if check.has_forbidden:
+            forbidden = _rule_names(check.forbidden)
+        elif check.has_warning:
+            warnings = _rule_names(check.warnings)
+
+    return {
+        "result": True,
+        "data": {
+            "targets": _preview_targets(source, target_list),
+            "script": script_info,
+            "playbook": playbook_info,
+            "os_error": os_error,
+            "forbidden": forbidden,
+            "warnings": warnings,
+        },
+    }
+
+
+def register_files(actor, body):
+    """把已经写入对象存储的文件键登记到作业平台。不创建分发作业。"""
+
+    files = body.get("files")
+    if not isinstance(files, list) or not files:
+        return {"result": False, "message": "没有要分发的文件"}
+    stored = []
+    try:
+        for item in files:
+            if not isinstance(item, dict):
+                return {"result": False, "message": "没有要分发的文件"}
+            stored.append(_register_uploaded_file(actor, item.get("name"), item.get("file_key")))
+    except ExecutionAuthorizationError as exc:
+        return {"result": False, "message": exc.message}
+    return {"result": True, "data": {"file_keys": [row.file_key for row in stored]}}
+
+
 def run_opspilot_action(action, token, user_info, body=None):
     """签名通过后才执行。调用方传来的 team、user 会被丢掉。"""
 
@@ -1123,6 +1260,8 @@ def run_opspilot_action(action, token, user_info, body=None):
         ACTION_EXECUTE: execute_script,
         ACTION_LIST_EXECUTIONS: list_executions,
         ACTION_QUERY: query_execution,
+        ACTION_PREVIEW: preview_request,
+        ACTION_REGISTER_FILES: register_files,
     }
     handler = handlers.get(action)
     if handler is None:

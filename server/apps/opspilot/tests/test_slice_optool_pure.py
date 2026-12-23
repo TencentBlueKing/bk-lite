@@ -11,15 +11,19 @@
 - mssql/utils: quote_database_identifier / format_size / format_duration / enrich_unit_fields
 """
 
+import pydantic.root_model  # noqa  预热，避免插件交互超时
 import pytest
 
-import pydantic.root_model  # noqa  预热，避免插件交互超时
-
+from apps.opspilot.metis.llm.tools.common import credentials as cred
+from apps.opspilot.metis.llm.tools.common import sql_guard
+from apps.opspilot.metis.llm.tools.kubernetes import utils as k8s_utils
+from apps.opspilot.metis.llm.tools.mysql import connection as my_conn
+from apps.opspilot.metis.llm.tools.mysql import utils as my_utils
+from apps.opspilot.metis.llm.tools.redis import utils as r_utils
 
 # --------------------------------------------------------------------------- #
 # common/sql_guard
 # --------------------------------------------------------------------------- #
-from apps.opspilot.metis.llm.tools.common import sql_guard
 
 
 class TestSqlGuardForbiddenKeywords:
@@ -180,7 +184,6 @@ class TestSanitizeAndRunBlocking:
 # --------------------------------------------------------------------------- #
 # common/credentials
 # --------------------------------------------------------------------------- #
-from apps.opspilot.metis.llm.tools.common import credentials as cred
 
 
 class _FakeAdapter:
@@ -221,9 +224,7 @@ class TestNormalizeCredentials:
         assert out["items"][0]["config"] == {"host": "h1"}
 
     def test_multi_credential_mode(self):
-        out = cred.normalize_credentials(
-            {"credentials": [{"host": "h1"}, {"host": "h2"}]}, _FakeAdapter()
-        )
+        out = cred.normalize_credentials({"credentials": [{"host": "h1"}, {"host": "h2"}]}, _FakeAdapter())
         assert out["mode"] == "multi"
         assert len(out["items"]) == 2
 
@@ -275,7 +276,6 @@ class TestExecuteWithCredentials:
 # --------------------------------------------------------------------------- #
 # mysql/utils
 # --------------------------------------------------------------------------- #
-from apps.opspilot.metis.llm.tools.mysql import utils as my_utils
 
 
 class TestMysqlUtils:
@@ -293,8 +293,8 @@ class TestMysqlUtils:
             (None, "0 B"),
             (512, "512.00 B"),
             (1024, "1.00 KB"),
-            (1024 ** 2, "1.00 MB"),
-            (1536 * 1024 ** 2, "1.50 GB"),
+            (1024**2, "1.00 MB"),
+            (1536 * 1024**2, "1.50 GB"),
         ],
     )
     def test_format_size(self, value, expected):
@@ -332,9 +332,7 @@ class TestMysqlUtils:
         assert ok2 is False and "delete" in msg2
 
     def test_parse_mysql_version_success(self, mocker):
-        mocker.patch.object(
-            my_utils, "execute_readonly_query", return_value=[{"version": "8.0.32-log"}]
-        )
+        mocker.patch.object(my_utils, "execute_readonly_query", return_value=[{"version": "8.0.32-log"}])
         out = my_utils.parse_mysql_version(object())
         assert out == {"full_version": "8.0.32-log", "major_version": 8}
 
@@ -385,7 +383,6 @@ class TestExecuteReadonlyQuery:
 # --------------------------------------------------------------------------- #
 # mysql/connection (pure)
 # --------------------------------------------------------------------------- #
-from apps.opspilot.metis.llm.tools.mysql import connection as my_conn
 
 
 class TestMysqlConnectionPure:
@@ -451,9 +448,7 @@ class TestMysqlConnectionPure:
         assert "ssl_ca" not in params  # ssl 关闭时不应添加
 
     def test_build_config_from_instance_with_ssl(self):
-        params = my_conn.build_mysql_config_from_instance(
-            {"host": "h", "ssl": True, "ssl_ca": "/ca.pem", "ssl_cert": "/c.pem"}
-        )
+        params = my_conn.build_mysql_config_from_instance({"host": "h", "ssl": True, "ssl_ca": "/ca.pem", "ssl_cert": "/c.pem"})
         assert params["ssl_ca"] == "/ca.pem" and params["ssl_cert"] == "/c.pem"
 
     def test_build_normalized_from_runnable_legacy_flat(self):
@@ -497,7 +492,6 @@ class TestMysqlConnectionPure:
 # --------------------------------------------------------------------------- #
 # redis/utils
 # --------------------------------------------------------------------------- #
-from apps.opspilot.metis.llm.tools.redis import utils as r_utils
 
 
 class TestRedisUtils:
@@ -568,135 +562,8 @@ class TestRedisUtils:
 
 
 # --------------------------------------------------------------------------- #
-# cmdb/utils (pure subset)
-# --------------------------------------------------------------------------- #
-from apps.opspilot.metis.llm.tools.cmdb import utils as cmdb_utils
-
-
-class TestCmdbUtilsPure:
-    def test_get_configurable_dict(self):
-        assert cmdb_utils._get_configurable({"configurable": {"a": 1}}) == {"a": 1}
-
-    def test_get_configurable_none(self):
-        assert cmdb_utils._get_configurable(None) == {}
-
-    def test_get_configurable_object(self):
-        class C:
-            configurable = {"x": 9}
-
-        assert cmdb_utils._get_configurable(C()) == {"x": 9}
-
-    def test_get_user_group_ids_from_dicts(self):
-        class U:
-            group_list = [{"id": "1"}, {"id": 2}]
-
-        assert cmdb_utils._get_user_group_ids(U()) == [1, 2]
-
-    def test_get_user_group_ids_from_scalars(self):
-        class U:
-            group_list = ["3", 4]
-
-        assert cmdb_utils._get_user_group_ids(U()) == [3, 4]
-
-    def test_get_user_group_ids_empty(self):
-        class U:
-            group_list = []
-
-        assert cmdb_utils._get_user_group_ids(U()) == []
-
-    def test_get_user_teams_no_team(self):
-        assert cmdb_utils._get_user_teams(0, False, [1]) == []
-
-    def test_get_user_teams_no_group_ids(self):
-        assert cmdb_utils._get_user_teams(1, False, []) == []
-
-    def test_get_user_teams_membership(self):
-        assert cmdb_utils._get_user_teams(5, False, [5, 6]) == [5]
-        assert cmdb_utils._get_user_teams(9, False, [5, 6]) == []
-
-    def test_get_user_teams_include_children_delegates(self, mocker):
-        gm = mocker.patch.object(
-            cmdb_utils.GroupUtils, "get_user_authorized_child_groups", return_value=[5, 7, 8]
-        )
-        out = cmdb_utils._get_user_teams(5, True, [5, 6])
-        assert out == [5, 7, 8]
-        gm.assert_called_once_with([5, 6], 5, include_children=True)
-
-    def test_resolve_allow_write_explicit(self):
-        assert cmdb_utils._resolve_allow_write({"configurable": {"allow_write": True}}, False) is False
-        assert cmdb_utils._resolve_allow_write({"configurable": {"allow_write": False}}, True) is True
-
-    def test_resolve_allow_write_from_config(self):
-        assert cmdb_utils._resolve_allow_write({"configurable": {"allow_write": True}}, None) is True
-        assert cmdb_utils._resolve_allow_write({"configurable": {}}, None) is False
-
-    def test_ensure_write_allowed_blocked_when_disabled(self):
-        class U:
-            is_superuser = True
-
-        with pytest.raises(ValueError, match="disabled"):
-            cmdb_utils.ensure_write_allowed(U(), False)
-
-    def test_ensure_write_allowed_requires_superuser(self):
-        class U:
-            is_superuser = False
-
-        with pytest.raises(ValueError, match="superuser"):
-            cmdb_utils.ensure_write_allowed(U(), True)
-
-    def test_ensure_write_allowed_ok(self):
-        class U:
-            is_superuser = True
-
-        assert cmdb_utils.ensure_write_allowed(U(), True) is None
-
-    def test_wrap_success_and_error(self):
-        assert cmdb_utils.wrap_success([1]) == {"success": True, "data": [1]}
-        assert cmdb_utils.wrap_error("nope") == {"success": False, "error": "nope"}
-
-    def test_to_json_safe_unicode(self):
-        assert cmdb_utils.to_json_safe({"中": 1}) == '{"中": 1}'
-
-    def test_normalize_query_list_none(self):
-        assert cmdb_utils.normalize_query_list(None) == []
-
-    def test_normalize_query_list_non_list(self):
-        assert cmdb_utils.normalize_query_list(42) == []
-
-    def test_normalize_query_list_single_dict_wrapped(self):
-        out = cmdb_utils.normalize_query_list({"field": "f", "type": "str=", "value": "v"})
-        assert out == [{"field": "f", "type": "str=", "value": "v"}]
-
-    def test_normalize_query_list_time_condition(self):
-        out = cmdb_utils.normalize_query_list([{"field": "t", "type": "time", "start": "a", "end": "b"}])
-        assert out == [{"field": "t", "type": "time", "start": "a", "end": "b"}]
-
-    def test_normalize_query_list_time_missing_bounds_dropped(self):
-        out = cmdb_utils.normalize_query_list([{"field": "t", "type": "time", "start": "a"}])
-        assert out == []
-
-    def test_normalize_query_list_drops_empty_values(self):
-        items = [
-            {"field": "a", "type": "str=", "value": ""},
-            {"field": "b", "type": "str=", "value": []},
-            {"field": "c", "type": "str=", "value": None},
-            {"field": "d", "type": "str="},  # missing value
-            {"field": "", "type": "str=", "value": "x"},  # missing field
-            {"type": "str=", "value": "x"},  # missing field key
-        ]
-        assert cmdb_utils.normalize_query_list(items) == []
-
-    def test_normalize_query_list_nested_lists_flattened(self):
-        items = [[{"field": "a", "type": "str=", "value": "1"}], {"field": "b", "type": "str=", "value": "2"}]
-        out = cmdb_utils.normalize_query_list(items)
-        assert {"field": "a", "type": "str=", "value": "1"} in out
-        assert {"field": "b", "type": "str=", "value": "2"} in out
-
-
-# --------------------------------------------------------------------------- #
 # kubernetes/utils (pure)
 # --------------------------------------------------------------------------- #
-from apps.opspilot.metis.llm.tools.kubernetes import utils as k8s_utils
 
 
 class TestK8sUtilsPure:
@@ -705,8 +572,8 @@ class TestK8sUtilsPure:
         [
             (512, "512 B"),
             (2048, "2.0 KiB"),
-            (5 * 1024 ** 2, "5.0 MiB"),
-            (int(2.5 * 1024 ** 3), "2.5 GiB"),
+            (5 * 1024**2, "5.0 MiB"),
+            (int(2.5 * 1024**3), "2.5 GiB"),
         ],
     )
     def test_format_bytes(self, size, expected):
@@ -718,8 +585,8 @@ class TestK8sUtilsPure:
             ("", 0),
             (None, 0),
             ("100m", 0.1),
-            ("1Gi", float(1024 ** 3)),
-            ("500Mi", float(500 * 1024 ** 2)),
+            ("1Gi", float(1024**3)),
+            ("500Mi", float(500 * 1024**2)),
             ("2K", 2000.0),
             ("3", 3.0),
             ("garbage", 0),

@@ -32,8 +32,8 @@
   `OpenAPIRequestSerializer` / `PaginatedRequestSerializer`。
   - ❌ 复用内部业务 serializer——内部迭代改字段会静默破坏对外契约；❌ `fields = "__all__"`。
 - ✅ **service 段命名 `^[a-z][a-z0-9-]{0,31}$`**：应用目录名含下划线时须转写（`patch_mgmt` → `patch-mgmt`）。
-- ✅ **`inject` 按函数已有的组织参数协议选**：`team_list`（函数收授权组织集合，不级联）、
-  `team_list_with_user`（同样注入组织集合，并额外注入只含可信 `user`/`domain` 的 `user_info`，用于持久化审计）或
+- ✅ **`inject` 按函数已有的组织参数协议选**：`team_list`（函数收授权组织集合。个人令牌和 JWT 不级联。系统令牌只有 `X-Bklite-Acting-Include-Children` 正好是 `1` 时，才把该用户能看到的子组织展开一次，活动组织留在第一位）、
+  `team_list_with_user`（同样注入组织集合，并额外注入只含可信 `user`/`domain` 的 `user_info`。系统令牌再带上这次的 `include_children`）或
   `user_info`（函数自查 `group_list` 并级联；serializer 必须声明字面名 `team` 的锚点字段，
   `team`/`include_children` 会被抽取合并进 `user_info`，不再作为独立参数下传）。
 - ✅ **多分支函数只暴露已做组织过滤的分支**：用 `ChoiceField` 的 `choices` 收窄，其余分支自然 400。
@@ -109,7 +109,7 @@
 | --- | --- |
 | 调用超时 | `OPENAPI_INVOKE_TIMEOUT` 未接入配置，网关不会中断慢接口 |
 | 接口级授权 | 内部端点先查钥匙名单（JWT 跳过；`mode=all` 跳过），再按人的权限位校验。未声明 `permission` 不做菜单校验。超管在权限位层直通，但仍受名单约束；名单外 `403 SCOPE_DENIED`，人的权限位不足 `403 PERM_MISSING`。系统 Token 调外部服务在 `required_roles` 评估前 403 `ROLE_REQUIRED` |
-| API 令牌 | 两类均可设过期与 Scope（`{mode: all}` 或 `{mode: allowlist, endpoints}`），明文仅生成时展示一次。个人令牌绑定用户×组织；系统令牌（`bksys_`）不绑定用户/组织，调用须带 `X-Bklite-Acting-*`。存量空 / 旧权限位 JSON 迁成 `mode=all` |
+| API 令牌 | 两类均可设过期与 Scope（`{mode: all}` 或 `{mode: allowlist, endpoints}`），明文仅生成时展示一次。个人令牌绑定用户×组织；系统令牌（`bksys_`）不绑定用户/组织，调用须带 `X-Bklite-Acting-User` 和 `X-Bklite-Acting-Team`。只有系统令牌读取 `X-Bklite-Acting-Include-Children`，值正好是 `1` 才展开该用户可见的子组织一次。个人令牌和 JWT 忽略全部 acting 头。存量空 / 旧权限位 JSON 迁成 `mode=all` |
 | 限流键 | 限流机制本身未实现（仅外部服务 `rate_limit` 生效）。一旦启用，系统 Token 凭据主体为 `system_id`（按系统分桶，非 acting user）；个人令牌 / JWT 按令牌绑定用户 |
 | HA | 注册表（NATS KV）不随主备切换复制，须主备两端各注册 |
 | 多 worker | `_me` / `_docs` / `_auth` 的外部服务数据以进程内快照为基础，读侧距上次 KV 对账超过 TTL（`OPENAPI_REGISTRY_CACHE_TTL`，默认 10 秒，0 为每次同步回源）时触发对账，滞后 ≤ TTL + 一次对账耗时。温快照按 stale-while-revalidate 执行：过期读立即返回现有快照、后台线程回源，请求线程不等待 NATS（仅进程冷启动首次对账与 TTL=0 同步，且受 KV 读取整体硬预算约束）；KV 不可达时降级最近快照，故障不被读流量放大。仍不能作为可用性判据：实际可调还取决于 Traefik 已拉取路由 |

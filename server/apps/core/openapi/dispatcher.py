@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
 
 from django.conf import settings
+from rest_framework import serializers
 
 from apps.core.logger import openapi_logger as logger
 from apps.core.openapi.envelope import ErrorCode, fail, ok
@@ -73,7 +74,10 @@ def _build_kwargs(identity: CallerIdentity, endpoint: Endpoint, validated: dict)
 
     if endpoint.inject == INJECT_TEAM_LIST_WITH_USER:
         kwargs["team"] = list(identity.team_ids)
-        kwargs["user_info"] = {"user": identity.user, "domain": identity.domain}
+        user_info = {"user": identity.user, "domain": identity.domain}
+        if identity.credential_type == CREDENTIAL_SYSTEM_TOKEN:
+            user_info["include_children"] = bool(identity.include_children)
+        kwargs["user_info"] = user_info
         return kwargs
 
     if endpoint.inject == INJECT_USER_INFO:
@@ -109,13 +113,25 @@ def _call(endpoint: Endpoint, kwargs: dict):
 OPERATION_LOG_ENTRY = "openapi"
 
 
+def _expand_comma_lists(serializer_class, payload):
+    """GET 的数组按冻结契约用逗号分隔。JSON 里的列表保持原样。"""
+    if not isinstance(payload, dict):
+        return payload
+    expanded = dict(payload)
+    for name, field in serializer_class().fields.items():
+        value = expanded.get(name)
+        if isinstance(field, serializers.ListField) and isinstance(value, str):
+            expanded[name] = [item for item in value.split(",") if item != ""]
+    return expanded
+
+
 def dispatch(identity: CallerIdentity, endpoint: Endpoint, payload: dict, source_ip=None):
     if identity.credential_type != CREDENTIAL_JWT and not allows_internal(identity.token_scope, endpoint.method, endpoint.path):
         return fail(ErrorCode.SCOPE_DENIED, "endpoint not in token scope")
     if not _check_permission(identity, endpoint):
         return fail(ErrorCode.PERM_MISSING, "permission denied")
 
-    serializer = endpoint.serializer_class(data=payload)
+    serializer = endpoint.serializer_class(data=_expand_comma_lists(endpoint.serializer_class, payload))
     if not serializer.is_valid():
         detail = "; ".join(f"{name}: {errors[0]}" for name, errors in list(serializer.errors.items())[:5])
         return fail(ErrorCode.SCHEMA_INVALID, detail or "invalid request")
@@ -123,6 +139,8 @@ def dispatch(identity: CallerIdentity, endpoint: Endpoint, payload: dict, source
     built = _build_kwargs(identity, endpoint, dict(serializer.validated_data))
     if isinstance(built, tuple):
         return built[1]
+    if endpoint.pass_caller:
+        built["caller"] = identity
 
     try:
         result = _call(endpoint, built)
