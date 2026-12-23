@@ -1,6 +1,13 @@
 # -*- coding: utf-8 -*-
 
 
+def _assign_fields(instance, fields):
+    """只用于没有临时变量、按参数顺序原样赋值的构造函数。转换或重排字段时显式赋值。"""
+    for name, value in fields.items():
+        if name not in ("self", "kwargs", "__class__"):
+            setattr(instance, name, value)
+
+
 class BaseResourceInfo:
     """
     资源基础类
@@ -43,18 +50,7 @@ class TKECloudNodeList(BaseResourceInfo):
         Initialize node object.
         """
         super(TKECloudNodeList, self).__init__(**kwargs)
-        self.name = name
-        self.generate_name = generate_name
-        self.self_link = self_link
-        self.uuid = uuid
-        self.creation_timestamp = creation_timestamp
-        self.finalizers = finalizers
-        self.cluster_name = cluster_name
-        self.type = type
-        self.ip = ip
-        self.port = port
-        self.username = username
-        self.phase = phase
+        _assign_fields(self, locals())
 
 
 class TKECloudClusters(BaseResourceInfo):
@@ -91,27 +87,7 @@ class TKECloudClusters(BaseResourceInfo):
         Initialize node object.
         """
         super(TKECloudClusters, self).__init__(**kwargs)
-        self.name = name
-        self.self_link = self_link
-        self.uuid = uuid
-        self.creation_timestamp = creation_timestamp
-        self.labels = labels
-        self.finalizers = finalizers
-        self.tenant_id = tenant_id
-        self.display_name = display_name
-        self.type = type
-        self.version = version
-        self.network_device = network_device
-        self.clusterCIDR = clusterCIDR
-        self.serviceCIDR = serviceCIDR
-        self.dns_domain = dns_domain
-        self.public_alternative_names = public_alternative_names
-        self.features = features
-        self.properties = properties
-        self.machines = machines
-        self.kubelet_extra_args = kubelet_extra_args
-        self.cluster_credential_ref = cluster_credential_ref
-        self.etcd = etcd
+        _assign_fields(self, locals())
 
 
 class Region(BaseResourceInfo):
@@ -187,13 +163,7 @@ class InstanceType(BaseResourceInfo):
         Initialize Flavor object..
         """
         super(InstanceType, self).__init__(**kwargs)
-        self.vcpus = vcpus
-        self.memory = memory
-        self.disk = disk
-        self.instance_family = instance_family
-        self.project = project
-        self.region = region
-        self.zone = zone
+        _assign_fields(self, locals())
 
 
 class VM(BaseResourceInfo):
@@ -299,25 +269,7 @@ class Disk(BaseResourceInfo):
         Initialize Disk object..
         """
         super(Disk, self).__init__(**kwargs)
-        self.disk_type = disk_type
-        self.disk_size = disk_size
-        self.charge_type = charge_type
-        self.portable = portable
-        self.snapshot_ability = snapshot_ability
-        self.status = status
-        self.category = category
-        self.is_attached = is_attached
-        self.server_id = server_id
-        self.create_time = create_time
-        self.expired_time = expired_time
-        self.encrypt = encrypt
-        self.delete_with_instance = delete_with_instance
-        self.serial_number = serial_number
-        self.storage = storage
-        self.project = project
-        self.zone = zone
-        self.region = region
-        self.snapshot_policy = snapshot_policy
+        _assign_fields(self, locals())
 
 
 class Snapshot(BaseResourceInfo):
@@ -346,19 +298,7 @@ class Snapshot(BaseResourceInfo):
         Initialize Snapshot object..
         """
         super(Snapshot, self).__init__(**kwargs)
-        self.disk_type = disk_type
-        self.disk_id = disk_id
-        self.disk_size = disk_size
-        self.snapshot_type = snapshot_type
-        self.status = status
-        self.create_time = create_time
-        self.expired_time = expired_time
-        self.encrypt = encrypt
-        self.is_permanent = is_permanent
-        self.server_id = server_id
-        self.project = project
-        self.zone = zone
-        self.region = region
+        _assign_fields(self, locals())
 
 
 class SnapshotPolicy(BaseResourceInfo):
@@ -375,14 +315,7 @@ class SnapshotPolicy(BaseResourceInfo):
         **kwargs,
     ):
         super(SnapshotPolicy, self).__init__(**kwargs)
-        self.time_points = time_points
-        self.status = status
-        self.retention_days = retention_days
-        self.repeat_week = repeat_week
-        self.disk_nums = disk_nums
-        self.create_time = create_time
-        self.region = region
-        self.zone = zone
+        _assign_fields(self, locals())
 
 
 class Image(BaseResourceInfo):
@@ -411,19 +344,7 @@ class Image(BaseResourceInfo):
         Initialize Image object..
         """
         super(Image, self).__init__(**kwargs)
-        self.create_time = create_time
-        self.image_family = image_family
-        self.arch = arch
-        self.image_type = image_type
-        self.image_version = image_version
-        self.os_name = os_name
-        self.os_name_en = os_name_en
-        self.os_type = os_type
-        self.size = size
-        self.status = status
-        self.image_format = image_format
-        self.platform = platform
-        self.project = project
+        _assign_fields(self, locals())
 
 
 class SecurityGroup(BaseResourceInfo):
@@ -438,13 +359,7 @@ class SecurityGroup(BaseResourceInfo):
         Initialize SecurityGroup object..
         """
         super(SecurityGroup, self).__init__(**kwargs)
-        self.is_default = is_default
-        self.create_time = create_time
-        self.resource_group = resource_group
-        self.vpc = vpc
-        self.project = project
-        self.zone = zone
-        self.region = region
+        _assign_fields(self, locals())
 
 
 class SecurityGroupRule(BaseResourceInfo):
@@ -476,22 +391,7 @@ class SecurityGroupRule(BaseResourceInfo):
         Initialize SecurityGroupRule object..
         """
         super(SecurityGroupRule, self).__init__(**kwargs)
-        self.direction = direction
-        self.dest_cidr = dest_cidr
-        self.dest_group_id = dest_group_id
-        self.source_cidr = source_cidr
-        self.source_group_id = source_group_id
-        self.create_time = create_time
-        self.modify_time = modify_time
-        self.nic_type = nic_type
-        self.protocol = protocol
-        self.port_range = port_range
-        self.priority = priority
-        self.security_group = security_group
-        self.action = action
-        self.project = project
-        self.zone = zone
-        self.region = region
+        _assign_fields(self, locals())
 
 
 class VPC(BaseResourceInfo):
@@ -520,19 +420,7 @@ class VPC(BaseResourceInfo):
         Initialize VPC object..
         """
         super(VPC, self).__init__(**kwargs)
-        self.status = status
-        self.cidr = cidr
-        self.cidr_v6 = cidr_v6
-        self.router = router
-        self.router_tables = router_tables
-        self.resource_group = resource_group
-        self.is_default = is_default
-        self.create_time = create_time
-        self.dns = dns
-        self.host = host
-        self.project = project
-        self.zone = zone
-        self.region = region
+        _assign_fields(self, locals())
 
 
 class Subnet(BaseResourceInfo):
@@ -562,20 +450,7 @@ class Subnet(BaseResourceInfo):
         Initialize Subnet object..
         """
         super(Subnet, self).__init__(**kwargs)
-        self.status = status
-        self.gateway = gateway
-        self.cidr = cidr
-        self.cidr_v6 = cidr_v6
-        self.vpc = vpc
-        self.create_time = create_time
-        self.router_table_id = router_table_id
-        self.is_default = is_default
-        self.resource_group = resource_group
-        self.project = project
-        self.zone = zone
-        self.region = region
-        self.dns = dns
-        self.mask = mask
+        _assign_fields(self, locals())
 
 
 class Eip(BaseResourceInfo):
@@ -599,21 +474,7 @@ class Eip(BaseResourceInfo):
         **kwargs,
     ):
         super(Eip, self).__init__(**kwargs)
-        self.status = status
-        self.ip_addr = ip_addr
-        self.instance_id = instance_id
-        self.create_time = create_time
-        self.nic_id = nic_id
-        self.private_ip_addr = private_ip_addr
-        self.is_attached = is_attached
-        self.bandwidth = bandwidth
-        self.charge_type = charge_type
-        self.expired_time = expired_time
-        self.provider = provider
-        self.resource_group = resource_group
-        self.project = project
-        self.zone = zone
-        self.region = region
+        _assign_fields(self, locals())
 
 
 class HostMachine(BaseResourceInfo):
@@ -694,12 +555,7 @@ class PrivateStorage(BaseResourceInfo):
         Initialize Host object..
         """
         super(PrivateStorage, self).__init__(**kwargs)
-        self.status = status
-        self.capacity = capacity
-        self.used_capacity = used_capacity
-        self.allocated_capacity = allocated_capacity
-        self.host_id = host_id
-        self.host_name = host_name
+        _assign_fields(self, locals())
 
 
 class Bucket(BaseResourceInfo):
@@ -744,19 +600,7 @@ class TKE(BaseResourceInfo):
         **kwargs,
     ):
         super(TKE, self).__init__(**kwargs)
-        self.cluster_type = cluster_type
-        self.network_settings = network_settings
-        self.os = os
-        self.node_num = node_num
-        self.project = project
-        self.status = status
-        self.cluster_property = cluster_property
-        self.master_node_num = master_node_num
-        self.image = image
-        self.os_customize_type = os_customize_type
-        self.container_runtime = container_runtime
-        self.create_time = create_time
-        self.version = version
+        _assign_fields(self, locals())
 
 
 class TKEInstance(BaseResourceInfo):
@@ -820,21 +664,7 @@ class FileSystem(BaseResourceInfo):
         **kwargs,
     ):
         super(FileSystem, self).__init__(**kwargs)
-        self.vpc = vpc
-        self.protocol = protocol
-        self.status = status
-        self.used_capacity = used_capacity
-        self.max_size = max_size
-        self.capacity_limit = capacity_limit
-        self.allocated_capacity = allocated_capacity
-        self.storage_type = storage_type
-        self.pgroup = pgroup
-        self.create_time = create_time
-        self.encrypt = encrypt
-        self.zone = zone
-        self.ip_addr = ip_addr
-        self.key = key
-        self.mount_info = mount_info
+        _assign_fields(self, locals())
 
 
 class LoadBalancer(BaseResourceInfo):
@@ -896,17 +726,7 @@ class LoadBalancerListener(BaseResourceInfo):
         **kwargs,
     ):
         super(LoadBalancerListener, self).__init__(**kwargs)
-        self.front_version = front_version
-        self.front_port = front_port
-        self.backend_version = backend_version
-        self.backend_port = backend_port
-        self.status = status
-        self.listen_config = listen_config
-        self.server_group = server_group
-        self.create_time = create_time
-        self.region = region
-        self.zone = zone
-        self.load_balancer = load_balancer
+        _assign_fields(self, locals())
 
 
 class RouteTable(BaseResourceInfo):
@@ -916,14 +736,7 @@ class RouteTable(BaseResourceInfo):
         self, status="", vpc="", vrouter="", subnets=[], is_system=False, create_time="", zone="", region="", **kwargs
     ):
         super(RouteTable, self).__init__(**kwargs)
-        self.status = status
-        self.vpc = vpc
-        self.vrouter = vrouter
-        self.subnets = subnets
-        self.is_system = is_system
-        self.create_time = create_time
-        self.zone = zone
-        self.region = region
+        _assign_fields(self, locals())
 
 
 class RouteEntry(BaseResourceInfo):
@@ -942,14 +755,7 @@ class RouteEntry(BaseResourceInfo):
         **kwargs,
     ):
         super(RouteEntry, self).__init__(**kwargs)
-        self.status = status
-        self.route_table = route_table
-        self.cidr_block = cidr_block
-        self.next_hops = next_hops
-        self.is_system = is_system
-        self.create_time = create_time
-        self.zone = zone
-        self.region = region
+        _assign_fields(self, locals())
 
 
 class VServerGroup(BaseResourceInfo):
@@ -957,24 +763,13 @@ class VServerGroup(BaseResourceInfo):
         self, backend_servers=[], load_balancer="", listens=[], rules=[], create_time="", region="", zone="", **kwargs
     ):
         super(VServerGroup, self).__init__(**kwargs)
-        self.backend_servers = backend_servers
-        self.load_balancer = load_balancer
-        self.listens = listens
-        self.rules = rules
-        self.create_time = create_time
-        self.region = region
-        self.zone = zone
+        _assign_fields(self, locals())
 
 
 class ServerCertificate(BaseResourceInfo):
     def __init__(self, finger_print="", upload_time="", expired_time="", create_time="", region="", zone="", **kwargs):
         super(ServerCertificate, self).__init__(**kwargs)
-        self.finger_print = finger_print
-        self.upload_time = upload_time
-        self.expired_time = expired_time
-        self.create_time = create_time
-        self.region = region
-        self.zone = zone
+        _assign_fields(self, locals())
 
 
 class RelayRule(BaseResourceInfo):
@@ -1036,31 +831,7 @@ class Redis(BaseResourceInfo):
         **kwargs,
     ):
         super(Redis, self).__init__(**kwargs)
-        self.project = project
-        self.region = region
-        self.zone = zone
-        self.vpc = vpc
-        self.subnet = subnet
-        self.status = status
-        self.vip = vip
-        self.port = port
-        self.create_time = create_time
-        self.size = size
-        self.used_size = used_size
-        self.instance_type = instance_type
-        self.billing_mode = billing_mode
-        self.auto_renew_flag = auto_renew_flag
-        self.offline_time = offline_time
-        self.deadline_time = deadline_time
-        self.engine = engine
-        self.product_type = product_type
-        self.instance_node = instance_node
-        self.shard_size = shard_size
-        self.shard_num = shard_num
-        self.replicas_num = replicas_num
-        self.close_time = close_time
-        self.slave_read_weight = slave_read_weight
-        self.project_name = project_name
+        _assign_fields(self, locals())
 
 
 class MongoDB(BaseResourceInfo):
@@ -1135,24 +906,7 @@ class Mariadb(BaseResourceInfo):
         **kwargs,
     ):
         super(Mariadb, self).__init__(**kwargs)
-        self.region = region
-        self.zone = zone
-        self.machine = machine
-        self.create_time = create_time
-        self.update_time = update_time
-        self.memory = memory
-        self.node_count = node_count
-        self.qps = qps
-        self.inner_ip = inner_ip
-        self.charge_type = charge_type
-        self.storage = storage
-        self.vpc = vpc
-        self.subnet = subnet
-        self.inner_port = inner_port
-        self.wan_domain = wan_domain
-        self.wan_status = wan_status
-        self.wan_ip = wan_ip
-        self.status = status
+        _assign_fields(self, locals())
 
 
 class TDSQL(BaseResourceInfo):
@@ -1190,33 +944,7 @@ class TDSQL(BaseResourceInfo):
         **kwargs,
     ):
         super(TDSQL, self).__init__(**kwargs)
-        self.region = region
-        self.zone = zone
-        self.project = project
-        self.vpc = vpc
-        self.subnet = subnet
-        self.status = status
-        self.inner_ip = inner_ip
-        self.inner_port = inner_port
-        self.create_time = create_time
-        self.auto_renew_flag = auto_renew_flag
-        self.memory = memory
-        self.storage = storage
-        self.shard_count = shard_count
-        self.period_end_time = period_end_time
-        self.isolated_time_stamp = isolated_time_stamp
-        self.shard_detail = shard_detail
-        self.node_count = node_count
-        self.excluster_id = excluster_id
-        self.wan_domain = wan_domain
-        self.wan_ip = wan_ip
-        self.wan_port = wan_port
-        self.update_time = update_time
-        self.engine = engine
-        self.version = version
-        self.pay_mode = pay_mode
-        self.wan_status = wan_status
-        self.instance_type = instance_type
+        _assign_fields(self, locals())
 
 
 class BMS(BaseResourceInfo):
@@ -1239,19 +967,7 @@ class BMS(BaseResourceInfo):
         **kwargs,
     ):
         super().__init__(**kwargs)
-        self.uuid = uuid
-        self.raid_type = raid_type
-        self.os_type = os_type
-        self.os_version = os_version
-        self.private_ip = private_ip
-        self.flavor = flavor
-        self.create_time = create_time
-        self.status = status
-        self.app_id = app_id
-        self.region = region
-        self.zone = zone
-        self.vpc = vpc
-        self.subnet = subnet
+        _assign_fields(self, locals())
 
 
 class CKafka(BaseResourceInfo):
@@ -1281,27 +997,7 @@ class CKafka(BaseResourceInfo):
         **kwargs,
     ):
         super().__init__(**kwargs)
-        self.vip = vip
-        self.v_port = v_port
-        self.ip = ip
-        self.status = status
-        self.bandwidth = bandwidth
-        self.disk_size = disk_size
-        self.tce_zone_id = tce_zone_id
-        self.vpc = vpc
-        self.subnet = subnet
-        self.renew_flag = renew_flag
-        self.healthy = healthy
-        self.healthy_message = healthy_message
-        self.create_time = create_time
-        self.expire_time = expire_time
-        self.is_internal = is_internal
-        self.topic_num = topic_num
-        self.version = version
-        self.tce_zone_ids = tce_zone_ids
-        self.cvm = cvm
-        self.region = region
-        self.zone = zone
+        _assign_fields(self, locals())
 
 
 class PrivateBucket(BaseResourceInfo):
@@ -1503,19 +1199,7 @@ class Cluster(BaseResourceInfo):
             **kwargs ():
         """
         super().__init__(**kwargs)
-        self.status = status
-        self.ds_num = ds_num
-        self.vm_num = vm_num
-        self.net_num = net_num
-        self.ds_sum = ds_sum
-        self.ds_usage = ds_usage
-        self.ds_free = ds_free
-        self.cpu_sum = cpu_sum
-        self.cpu_usage = cpu_usage
-        self.cpu_free = cpu_free
-        self.memory_sum = memory_sum
-        self.memory_usage = memory_usage
-        self.memory_free = memory_free
+        _assign_fields(self, locals())
 
 
 class Application(BaseResourceInfo):
@@ -1535,17 +1219,7 @@ class Application(BaseResourceInfo):
         **kwargs,
     ):
         super().__init__(**kwargs)
-        self.application_type = application_type
-        self.microservice_type = microservice_type
-        self.prog_lang = prog_lang
-        self.application_runtime_type = application_runtime_type
-        self.application_resource_type = application_resource_type
-        self.create_time = create_time
-        self.update_time = update_time
-        self.apigateway_service_id = apigateway_service_id
-        self.group_count = group_count
-        self.instance_count = instance_count
-        self.runinstance_count = runinstance_count
+        _assign_fields(self, locals())
 
 
 # manageone
