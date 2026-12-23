@@ -1,5 +1,6 @@
 'use client';
 
+import { copyFields } from '@/utils/copyFields';
 import { ArrowLeftOutlined, CloseOutlined, CopyOutlined, FileSearchOutlined, HistoryOutlined, PlayCircleOutlined, SaveOutlined, SendOutlined, TeamOutlined, UploadOutlined, UserOutlined } from '@ant-design/icons';
 import { applyEdgeChanges, Background, BackgroundVariant, ReactFlow, type Connection, type Edge, type EdgeChange, type Node, useEdgesState, useNodesState } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
@@ -181,19 +182,16 @@ function asUploadedReportTemplate(value: unknown): ReportTemplateReference | und
   };
 }
 
+function uploadedTemplateState(uploaded: ReportTemplateReference): DocumentTestTemplateState {
+  return {
+    echo: copyFields(uploaded, ['name', 'format', 'size', 'placeholders']),
+    uploaded,
+  };
+}
+
 function asDocumentTestTemplateState(inputs: Record<string, unknown>): DocumentTestTemplateState | undefined {
   const uploaded = asUploadedReportTemplate(inputs.template);
-  if (uploaded) {
-    return {
-      echo: {
-        name: uploaded.name,
-        format: uploaded.format,
-        size: uploaded.size,
-        placeholders: uploaded.placeholders,
-      },
-      uploaded,
-    };
-  }
+  if (uploaded) return uploadedTemplateState(uploaded);
   const snapshot = inputs.template_snapshot;
   if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return undefined;
   const frozen = snapshot as Record<string, unknown>;
@@ -984,15 +982,7 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
       const body = new FormData();
       body.append('file', file);
       const uploaded = await post<ReportTemplateReference>(`${API}/workflows/${workflow.id}/report-template-test-upload/`, body, { headers: { 'Content-Type': 'multipart/form-data' } });
-      setDocumentTestTemplate({
-        echo: {
-          name: uploaded.name,
-          format: uploaded.format,
-          size: uploaded.size,
-          placeholders: uploaded.placeholders,
-        },
-        uploaded,
-      });
+      setDocumentTestTemplate(uploadedTemplateState(uploaded));
       message.success(t('workflowOrchestration.editor.reportTemplateReady', '测试模板已上传并完成占位符检查'));
     } finally {
       setDocumentTemplateUploading(false);

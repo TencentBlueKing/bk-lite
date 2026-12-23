@@ -1,5 +1,6 @@
 'use client';
 
+import { copyFields } from '@/utils/copyFields';
 import ItsmTicket from '@/app/alarm/components/itsm-ticket';
 
 import BaseInfo from './baseInfo';
@@ -110,11 +111,7 @@ const AlertDetail = forwardRef<ModalRef, ModalConfig & { readonly?: boolean }>(
       () =>
         buildAlarmApmReplayWindow(
           groupVisible
-            ? {
-              first_event_time: formData.first_event_time,
-              last_event_time: formData.last_event_time,
-              created_at: formData.created_at,
-            }
+            ? copyFields(formData, ['first_event_time', 'last_event_time', 'created_at'])
             : undefined,
           new Date(),
           timeZone,

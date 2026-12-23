@@ -1,3 +1,4 @@
+import { copyFields } from '@/utils/copyFields';
 import { Fragment, useState, useCallback, useMemo } from 'react';
 import { Collapse, Form } from 'antd';
 import { FormFieldOptionControls, FORM_WIDGET_WIDTH, useConfigRenderer } from './useConfigRenderer';
@@ -199,6 +200,8 @@ export const shouldRenderAdvancedFieldsPanel = (
   isIfmibFilterPanel: boolean,
   enableIfmib: unknown
 ) => !isIfmibFilterPanel || enableIfmib !== false;
+
+const PLUGIN_FORM_FIELDS = ['collect_type', 'config_type', 'collector', 'instance_type', 'object_name'] as const;
 
 export const usePluginFromJson = () => {
   const { isLoading } = useApiClient();
@@ -534,11 +537,7 @@ export const usePluginFromJson = () => {
 
       if (extra.mode === 'auto') {
         return {
-          collect_type: config.collect_type,
-          config_type: config.config_type,
-          collector: config.collector,
-          instance_type: config.instance_type,
-          object_name: config.object_name,
+          ...copyFields(config, PLUGIN_FORM_FIELDS),
           formItems,
           initTableItems:
             config.table_columns?.reduce((acc: any, column: any) => {
@@ -572,10 +571,7 @@ export const usePluginFromJson = () => {
               filledRow,
               normalizedDataSource,
               {
-                config_type: config.config_type,
-                collect_type: config.collect_type,
-                collector: config.collector,
-                instance_type: config.instance_type,
+                ...copyFields(config, ['config_type', 'collect_type', 'collector', 'instance_type']),
                 objectId: tableConfig.objectId,
                 nodeList: tableConfig.nodeList,
                 instance_id: config.instance_id,
@@ -590,11 +586,7 @@ export const usePluginFromJson = () => {
 
       if (extra.mode === 'edit') {
         return {
-          collect_type: config.collect_type,
-          config_type: config.config_type,
-          collector: config.collector,
-          instance_type: config.instance_type,
-          object_name: config.object_name,
+          ...copyFields(config, PLUGIN_FORM_FIELDS),
           formItems,
           getDefaultForm: (apiData: any) => {
             const formValues: any = {};

@@ -1,5 +1,6 @@
 'use client';
 
+import { copyFields } from '@/utils/copyFields';
 import { required } from '@/utils/formRules';
 import { invalidMatchRules } from '@/app/alarm/utils/multivalueRules';
 
@@ -43,12 +44,9 @@ const OperateModalPage: React.FC<OperateModalProps> = ({
   useEffect(() => {
     if (open) {
       if (currentRow) {
-        form.setFieldsValue({
-          name: currentRow.name,
-          match_type: currentRow.match_type,
-          match_rules: currentRow.match_rules,
-          suppression_time: currentRow.suppression_time,
-        });
+        form.setFieldsValue(copyFields(currentRow, [
+          'name', 'match_type', 'match_rules', 'suppression_time',
+        ]));
       } else {
         form.resetFields();
         form.setFieldsValue({
@@ -65,11 +63,7 @@ const OperateModalPage: React.FC<OperateModalProps> = ({
   const onFinish = async (values: any) => {
     setSubmitLoading(true);
     try {
-      const params: any = {
-        name: values.name,
-        match_type: values.match_type,
-        suppression_time: values.suppression_time,
-      };
+      const params: any = copyFields(values, ['name', 'match_type', 'suppression_time']);
       if (values.match_type === 'filter') {
         params.match_rules = values.match_rules;
       }

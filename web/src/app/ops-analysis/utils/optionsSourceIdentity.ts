@@ -1,3 +1,4 @@
+import { copyFields } from '@/utils/copyFields';
 import type {
   InputControlConfig,
   SourceRef,
@@ -60,13 +61,7 @@ export const optionsSourceCoreKey = (
   const identity = optionsSourceIdentity(inputConfig);
   if (!identity) return 'none';
   if (identity.type === 'static') return optionsSourceIdentityKey(identity);
-  return stableStringify({
-    type: identity.type,
-    sourceId: identity.sourceId,
-    sourceRef: identity.sourceRef,
-    valueField: identity.valueField,
-    labelField: identity.labelField,
-  });
+  return stableStringify(copyFields(identity, ['type', 'sourceId', 'sourceRef', 'valueField', 'labelField']));
 };
 
 export const optionsSourceSummary = (

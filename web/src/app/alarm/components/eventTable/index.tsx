@@ -1,3 +1,4 @@
+import { copyFields } from '@/utils/copyFields';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState } from 'react';
 import CustomTable from '@/components/custom-table';
@@ -148,11 +149,7 @@ const EventTable: React.FC<EventTableProps> = ({
         columns={columns}
         dataSource={dataSource}
         scroll={{ x: 'max-content', y: tableScrollY }}
-        pagination={{
-          current: pagination.current,
-          pageSize: pagination.pageSize,
-          total: pagination.total,
-        }}
+        pagination={copyFields(pagination, ['current', 'pageSize', 'total'])}
         onChange={(pag) =>
           onChange({
             current: pag.current ?? pagination.current,

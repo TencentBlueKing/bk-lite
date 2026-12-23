@@ -1,3 +1,4 @@
+import { copyFields } from '@/utils/copyFields';
 import React, { useState, useMemo } from 'react';
 import { Spin, message, Dropdown, Menu, Modal, Divider } from 'antd';
 import CompactEmptyState from '@/components/compact-empty-state';
@@ -69,11 +70,7 @@ const ProviderGrid: React.FC<ProviderGridProps> = ({ models, filterType, loading
     const configField = CONFIG_MAP[filterType];
     const updatedModel: Model = {
       ...selectedModel,
-      name: values.name,
-      label: values.label,
-      model_type: values.model_type,
-      enabled: values.enabled,
-      team: values.team
+      ...copyFields(values, ['name', 'label', 'model_type', 'enabled', 'team'])
     };
 
     // Build different config based on provider type

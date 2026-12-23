@@ -5,6 +5,8 @@ export interface ScanExecutionSummary {
   received_count: number;
 }
 
+export const SCAN_SUMMARY_FIELDS = ['id', 'status', 'target_count', 'received_count'] as const;
+
 export interface ScanHitItem {
   id: number;
   host: string;

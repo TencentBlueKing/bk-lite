@@ -1,5 +1,6 @@
 'use client';
 
+import { copyFields } from '@/utils/copyFields';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Spin } from 'antd';
 import { Graph } from '@antv/x6';
@@ -273,12 +274,7 @@ const NodeGraph: React.FC<NodeGraphProps> = ({
           width: NODE_GRAPH_NODE_WIDTH,
           height: NODE_GRAPH_NODE_HEIGHT,
           label: truncateLabel(node.label),
-          data: {
-            label: node.label,
-            role: node.role,
-            inbound: node.inbound,
-            outbound: node.outbound,
-          },
+          data: copyFields(node, ['label', 'role', 'inbound', 'outbound']),
           attrs: {
             body: {
               fill: color,

@@ -1,5 +1,6 @@
 'use client';
 
+import { copyFields } from '@/utils/copyFields';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
 import {
@@ -337,11 +338,7 @@ const DashboardSubscriptionModal = ({
     setError(null);
     setLoadFailed(false);
     form.setFieldsValue({
-      name: subscription.name,
-      recipient_email: subscription.recipient_email,
-      email_channel: subscription.email_channel,
-      status: subscription.status,
-      schedule_type: subscription.schedule_type,
+      ...copyFields(subscription, ['name', 'recipient_email', 'email_channel', 'status', 'schedule_type']),
       schedule_hour: subscription.schedule_hour ?? 9,
       schedule_minute: subscription.schedule_minute ?? 0,
       schedule_weekday: subscription.schedule_weekday ?? 0,

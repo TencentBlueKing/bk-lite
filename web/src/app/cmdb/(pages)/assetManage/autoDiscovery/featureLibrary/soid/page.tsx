@@ -1,5 +1,6 @@
 'use client';
 
+import { copyFields } from '@/utils/copyFields';
 import PermissionButton from '@/components/permission/PermissionButton';
 import { confirmDelete } from '@/utils/confirmCentered';
 import { tableColumn } from '@/components/custom-table/tableColumn';
@@ -76,14 +77,7 @@ const OidLibrary: React.FC = () => {
 
   const operateMap = (type: 'add' | 'edit', row?: ListItem) => {
     if (type === 'edit' && row) {
-      setCurrentRow({
-        id: row.id,
-        model: row.model,
-        brand: row.brand,
-        device_type: row.device_type,
-        oid: row.oid,
-        built_in: row.built_in,
-      });
+      setCurrentRow(copyFields(row, ['id', 'model', 'brand', 'device_type', 'oid', 'built_in']));
     } else {
       setCurrentRow(null);
     }

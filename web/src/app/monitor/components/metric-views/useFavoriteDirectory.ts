@@ -1,5 +1,6 @@
 'use client';
 
+import { copyFields } from '@/utils/copyFields';
 import { useEffect, useRef, useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Modal, message } from 'antd';
@@ -166,11 +167,7 @@ export function useFavoriteDirectory(input: {
       .catch(() => undefined)
       .then(async () => {
         try {
-          await input.saveUserHabit(habitKey, {
-            version: snapshot.version,
-            keys: snapshot.keys,
-            favoritesOn: snapshot.favoritesOn,
-          });
+          await input.saveUserHabit(habitKey, copyFields(snapshot, ['version', 'keys', 'favoritesOn']));
           favoriteAckedRef.current = {
             keys: snapshot.keys.slice(),
             favoritesOn: snapshot.favoritesOn,

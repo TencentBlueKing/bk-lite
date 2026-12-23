@@ -1,4 +1,5 @@
 'use client';
+import { copyFields } from '@/utils/copyFields';
 import { recordColumn, tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useCallback } from 'react';
 import { Input, Spin, Drawer, Button, Tag, Tooltip, Timeline, Segmented } from 'antd';
@@ -131,14 +132,10 @@ const StudioLogsPage: React.FC = () => {
 
         return {
           key: index.toString(),
-          id: item.id,
-          run_time: item.run_time,
-          status: item.status,
-          input_data: item.input_data,
-          output_data: item.output_data,
-          last_output: item.last_output,
-          execute_type: item.execute_type,
-          bot_work_flow: item.bot_work_flow,
+          ...copyFields(item, [
+            'id', 'run_time', 'status', 'input_data', 'output_data', 'last_output',
+            'execute_type', 'bot_work_flow',
+          ]),
           execution_duration: Number(executionDuration) || 0,
           error_log: item.error_log || '',
           execution_id: item.execution_id || '',

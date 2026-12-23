@@ -2,6 +2,7 @@
  * Pure utility functions for permission tree traversal and manipulation.
  */
 
+import { copyFields } from '@/utils/copyFields';
 import type {
   PermissionConfig,
   PermissionsState,
@@ -283,12 +284,7 @@ export function updateNestedSpecificData(
     const dataIndex = specificData.findIndex((item) => String(item.id) === String(record.id));
 
     if (dataIndex === -1) {
-      specificData.push({
-        id: record.id,
-        name: record.name,
-        view: record.view,
-        operate: record.operate
-      });
+      specificData.push(copyFields(record, ['id', 'name', 'view', 'operate']));
     } else {
       const item = { ...specificData[dataIndex] };
       if (permissionType === 'view') {

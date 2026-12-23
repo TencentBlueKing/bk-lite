@@ -1,5 +1,6 @@
 'use client';
 
+import { copyFields } from '@/utils/copyFields';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button, Tooltip } from 'antd';
 import {
@@ -768,11 +769,7 @@ const ApplicationTopologyGraphView = ({
                   setLinkMenu({
                     x: event.clientX,
                     y: event.clientY,
-                    point: applicationTopologyLinkPoint({
-                      id: node.id,
-                      name: node.name,
-                      modelId: node.modelId,
-                    }),
+                    point: applicationTopologyLinkPoint(copyFields(node, ['id', 'name', 'modelId'])),
                   });
                 }}
               >

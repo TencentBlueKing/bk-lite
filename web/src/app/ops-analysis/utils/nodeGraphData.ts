@@ -1,3 +1,4 @@
+import { copyFields } from '@/utils/copyFields';
 import { getValueByPath } from '@/app/ops-analysis/utils/objectPath';
 import { coerceTopNNumericValue } from '@/app/ops-analysis/utils/topNData';
 
@@ -279,12 +280,7 @@ export const nodeGraphEdgeFields = (
   edge: { source: string; target: string; value: number; parallelIndex: number },
   identityMode?: NodeGraphIdentityMode,
 ): Record<string, unknown> => {
-  const fields: Record<string, unknown> = {
-    source: edge.source,
-    target: edge.target,
-    value: edge.value,
-    parallelIndex: edge.parallelIndex,
-  };
+  const fields: Record<string, unknown> = copyFields(edge, ['source', 'target', 'value', 'parallelIndex']);
   if (identityMode === 'service') {
     const marker = edge.target.lastIndexOf(':');
     if (marker > 0) fields.port = edge.target.slice(marker + 1);

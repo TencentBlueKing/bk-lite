@@ -1,5 +1,6 @@
 'use client';
 
+import { copyFields } from '@/utils/copyFields';
 import { useCallback, useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { useParams, useRouter } from 'next/navigation';
@@ -577,12 +578,7 @@ export default function ApplicationSetupPage() {
                 </p>
               ) : snippets ? (
                 <SnippetTabs
-                  codeByTab={{
-                    npm: snippets.npm,
-                    react: snippets.react,
-                    cdn: snippets.cdn,
-                    generic: snippets.generic,
-                  }}
+                  codeByTab={copyFields(snippets, ['npm', 'react', 'cdn', 'generic'])}
                   advancedByTab={{
                     npm: snippets.advanced.npm,
                     react: snippets.advanced.react,

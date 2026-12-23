@@ -1,4 +1,5 @@
 'use client'
+import { copyFields } from '@/utils/copyFields';
 import PermissionButton from '@/components/permission/PermissionButton';
 import { confirmCentered } from '@/utils/confirmCentered';
 import { useState, useEffect, useRef } from 'react';
@@ -215,17 +216,11 @@ const TrainingPage = () => {
     const { items, count } = data;
     const _data = items?.map((item: any) => {
       const job = {
-        id: item.id,
-        name: item.name,
-        dataset_version: item.dataset_version,
-        created_at: item.created_at,
+        ...copyFields(item, ['id', 'name', 'dataset_version', 'created_at']),
         creator: item?.created_by,
         team: item?.team || [],
         status: item?.status,
-        max_evals: item.max_evals,
-        algorithm: item.algorithm,
-        hyperopt_config: item.hyperopt_config,
-        is_builtin: item.is_builtin,
+        ...copyFields(item, ['max_evals', 'algorithm', 'hyperopt_config', 'is_builtin']),
       }
       if (algorithmType === DatasetType.CLASSIFICATION) {
         return Object.assign(job, { labels: item.labels || [] });

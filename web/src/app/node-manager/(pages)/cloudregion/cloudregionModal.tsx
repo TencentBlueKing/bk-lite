@@ -1,3 +1,4 @@
+import { copyFields } from '@/utils/copyFields';
 import React, {
   forwardRef,
   useEffect,
@@ -55,11 +56,7 @@ const CloudRegionModal = forwardRef<ModalRef, ModalSuccess>(
         await cloudRegionFormRef.current?.validateFields();
         const { cloudRegion } = cloudRegionFormRef.current?.getFieldsValue();
         if (type === 'edit') {
-          const params = {
-            name: cloudRegion.name,
-            introduction: cloudRegion.introduction,
-            proxy_address: cloudRegion.proxy_address,
-          };
+          const params = copyFields(cloudRegion, ['name', 'introduction', 'proxy_address']);
           await updateCloudIntro(cloudRegion.id, params);
           message.success(t('common.updateSuccess'));
         } else if (type === 'add') {

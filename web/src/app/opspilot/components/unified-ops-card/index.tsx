@@ -5,6 +5,7 @@
  * 置顶、厂商图标、模型色、供应商/记忆底栏仍留在本包装层。
  */
 
+import { copyFields } from '@/utils/copyFields';
 import React, { useMemo, type ReactNode } from 'react';
 import { Dropdown, Switch, Tooltip } from 'antd';
 import { MoreOutlined, PushpinFilled, PushpinOutlined } from '@ant-design/icons';
@@ -189,11 +190,7 @@ export default function UnifiedOpsCard({
           <span
             key={label}
             className="inline-flex h-5 items-center rounded-md px-1.5 text-[11px]"
-            style={{
-              color: tone.color,
-              background: tone.background,
-              fontWeight: tone.fontWeight,
-            }}
+            style={copyFields(tone, ['color', 'background', 'fontWeight'])}
           >
             {label}
           </span>

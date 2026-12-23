@@ -1,5 +1,6 @@
 'use client';
 
+import { copyFields } from '@/utils/copyFields';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Button,
@@ -41,6 +42,7 @@ import {
   SCAN_CONFIDENCE_LEVELS,
   SCAN_MANAGED_FILTERS,
   SCAN_PERMISSION_PATH,
+  SCAN_SUMMARY_FIELDS,
   SOID_LIBRARY_PATH,
   TABLE_PAGE_SIZE,
   TERMINAL_STATUSES,
@@ -164,12 +166,7 @@ const ScanHitsDrawer: React.FC<ScanHitsDrawerProps> = ({ open, execution, onClos
       }
       try {
         const executionDetail = await getScanExecution(executionId);
-        setActiveExecution({
-          id: executionDetail.id,
-          status: executionDetail.status,
-          target_count: executionDetail.target_count,
-          received_count: executionDetail.received_count,
-        });
+        setActiveExecution(copyFields(executionDetail, SCAN_SUMMARY_FIELDS));
         const hitPageData = await getScanHits(executionId, { page: 1, page_size: 20 });
         const items = hitPageData.items || [];
         setHits(items);
@@ -207,12 +204,7 @@ const ScanHitsDrawer: React.FC<ScanHitsDrawerProps> = ({ open, execution, onClos
       getScanExecution(activeExecution.id)
         .then((detail) => {
           const changed = detail.received_count !== activeExecution.received_count || detail.status !== activeExecution.status;
-          setActiveExecution({
-            id: detail.id,
-            status: detail.status,
-            target_count: detail.target_count,
-            received_count: detail.received_count,
-          });
+          setActiveExecution(copyFields(detail, SCAN_SUMMARY_FIELDS));
           if (changed) {
             return fetchAllHits(activeExecution.id, { silent: true });
           }

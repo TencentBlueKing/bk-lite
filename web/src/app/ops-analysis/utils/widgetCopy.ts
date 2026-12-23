@@ -1,3 +1,4 @@
+import { copyFields } from '@/utils/copyFields';
 import { v4 as uuidv4 } from 'uuid';
 import type {
   DashboardLayoutItem,
@@ -251,11 +252,7 @@ export const copyScreenWidget = (
   }
 
   const clonedMeta = cloneAnalysisWidget(
-    {
-      id: source.id,
-      title: source.title,
-      valueConfig: source.valueConfig,
-    },
+    copyFields(source, ['id', 'title', 'valueConfig']),
     options,
   );
   const maxZ = viewSets.items.reduce(

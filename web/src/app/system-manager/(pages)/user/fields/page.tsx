@@ -1,5 +1,6 @@
 'use client';
 
+import { copyFields } from '@/utils/copyFields';
 import PermissionButton from '@/components/permission/PermissionButton';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useCallback, useEffect, useState } from 'react';
@@ -65,12 +66,7 @@ const UserFieldsPage: React.FC = () => {
 
   const openEdit = (record: UserFieldRow) => {
     setEditing(record);
-    form.setFieldsValue({
-      name: record.name,
-      key: record.key,
-      field_type: record.field_type,
-      description: record.description,
-    });
+    form.setFieldsValue(copyFields(record, ['name', 'key', 'field_type', 'description']));
     setOpen(true);
   };
 

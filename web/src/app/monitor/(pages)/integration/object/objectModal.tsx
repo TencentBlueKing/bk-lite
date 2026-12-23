@@ -1,5 +1,6 @@
 'use client';
 
+import { copyFields } from '@/utils/copyFields';
 import React, {
   useState,
   useRef,
@@ -208,11 +209,7 @@ const ObjectModal = forwardRef<ModalRef, ModalProps>(
         try {
           setConfirmLoading(true);
           const submitData = (isBuiltin
-            ? {
-              cleanup_policy: values.cleanup_policy,
-              cleanup_timeout_value: values.cleanup_timeout_value,
-              cleanup_timeout_unit: values.cleanup_timeout_unit
-            }
+            ? copyFields(values, ['cleanup_policy', 'cleanup_timeout_value', 'cleanup_timeout_unit'])
             : {
               ...values,
               icon: selectedIcon,

@@ -1,5 +1,6 @@
 'use client';
 
+import { copyFields } from '@/utils/copyFields';
 import { confirmCentered } from '@/utils/confirmCentered';
 import React, {
   forwardRef,
@@ -147,10 +148,7 @@ const fieldsFromDetail = (detail: {
 });
 
 const toComparable = (fields: EditorFields, rows: DraftItem[]): CarouselDraftComparable => ({
-  name: fields.name,
-  desc: fields.desc,
-  groups: fields.groups,
-  defaultDwell: fields.defaultDwell,
+  ...copyFields(fields, ['name', 'desc', 'groups', 'defaultDwell']),
   items: rows.map((item) => ({
     resourceType: item.resource_type,
     canvasId: item.canvas_id,
@@ -160,10 +158,7 @@ const toComparable = (fields: EditorFields, rows: DraftItem[]): CarouselDraftCom
 
 const toDraft = (item: CarouselItem): DraftItem => ({
   key: `item-${item.id}`,
-  id: item.id,
-  resource_type: item.resource_type,
-  canvas_id: item.canvas_id,
-  dwell_seconds: item.dwell_seconds,
+  ...copyFields(item, ['id', 'resource_type', 'canvas_id', 'dwell_seconds']),
   canvas_name: item.canvas_name || '',
   exists: item.exists,
   visible: item.visible,
@@ -598,12 +593,7 @@ const CarouselEditor = forwardRef<CarouselEditorRef, CarouselEditorProps>(({
       setEditorOpen(false);
       return;
     }
-    setFields({
-      name: savedDraft.name,
-      desc: savedDraft.desc,
-      groups: savedDraft.groups,
-      defaultDwell: savedDraft.defaultDwell,
-    });
+    setFields(copyFields(savedDraft, ['name', 'desc', 'groups', 'defaultDwell']));
     setItems(savedRows);
     setEditorOpen(false);
     setProblemsOnly(false);

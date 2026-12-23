@@ -1,5 +1,6 @@
 'use client';
 
+import { copyFields } from '@/utils/copyFields';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PlusOutlined } from '@ant-design/icons';
@@ -12,6 +13,7 @@ import PermissionWrapper from '@/components/permission';
 import SearchActionBar from '@/components/search-action-bar';
 import { useScanApi } from '@/app/cmdb/api';
 import { useTranslation } from '@/utils/i18n';
+import { SCAN_SUMMARY_FIELDS } from './scanHits';
 import ScanTaskDrawer, { SCAN_FAMILIES } from './ScanTaskDrawer';
 import ScanHitsDrawer, { type ScanExecutionSummary } from './ScanHitsDrawer';
 import { isScanExecuteDisabled, isScanExecutionBusy } from './scanExecutionStatus';
@@ -159,12 +161,7 @@ const ScanPage: React.FC = () => {
       const execution = await executeScan(task.id);
       message.success(t('Scan.executeStarted'));
       await fetchTasks();
-      openHits({
-        id: execution.id,
-        status: execution.status,
-        target_count: execution.target_count,
-        received_count: execution.received_count,
-      });
+      openHits(copyFields(execution, SCAN_SUMMARY_FIELDS));
     } catch (error) {
       console.error(error);
       message.error(t('Scan.statusFailed'));

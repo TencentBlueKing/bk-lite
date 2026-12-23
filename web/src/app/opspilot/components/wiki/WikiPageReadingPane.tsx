@@ -1,5 +1,6 @@
 'use client';
 
+import { copyFields } from '@/utils/copyFields';
 import CompactEmptyState from '@/components/compact-empty-state';
 import React, { useMemo, useState } from "react";
 import useCurrentEffect from "@/hooks/useCurrentEffect";
@@ -113,11 +114,7 @@ const WikiPageReadingPane: React.FC<WikiPageReadingPaneProps> = ({
           if (!title) continue;
           const hit = titleIndex.get(title.toLowerCase());
           if (hit && hit.id !== pageId) {
-            relatedMap.set(hit.id, {
-              id: hit.id,
-              title: hit.title,
-              page_type: hit.page_type,
-            });
+            relatedMap.set(hit.id, copyFields(hit, ['id', 'title', 'page_type']));
           }
         }
 
