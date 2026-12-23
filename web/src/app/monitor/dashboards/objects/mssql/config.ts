@@ -1,5 +1,17 @@
 import { rawMetric, rateMetric, dashboardMetrics, chart } from '../common/metric-config';
-import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
+import type { SimpleDashboardConfig, SimpleMetricConfig } from '../common/simple-dashboard-core';
+
+const sqlCounterMetric = (
+  name: string,
+  display_name: string,
+  counter: string,
+  { description, unit, color }: Pick<SimpleMetricConfig, 'description' | 'unit' | 'color'>,
+  mode: 'value' | 'rate' = 'value'
+): SimpleMetricConfig => {
+  const source = `sqlserver_performance_value{counter="${counter}", __$labels__}`;
+  const query = mode === 'rate' ? `rate(${source}[__$window__])` : source;
+  return { name, display_name, description, unit, query, color };
+};
 
 /** MSSQL 监控高对比鲜活科技色板 */
 const MSSQL_PALETTE = {
@@ -80,110 +92,71 @@ const { metrics, card } = dashboardMetrics([
     query: 'rate(sqlserver_performance_value{counter=~"Batch Requests/sec", __$labels__}[__$window__])',
     color: MSSQL_PALETTE.emerald
   },
-  {
-    name: 'sqlserver_checkpoint_pages_rate',
-    display_name: '检查点写页速率',
+  sqlCounterMetric('sqlserver_checkpoint_pages_rate', '检查点写页速率', 'Checkpoint pages/sec', {
     description: '检查点进程将脏页刷写到磁盘的速率。',
     unit: 'cps',
-    query: 'rate(sqlserver_performance_value{counter="Checkpoint pages/sec", __$labels__}[__$window__])',
     color: MSSQL_PALETTE.blue
-  },
-  {
-    name: 'sqlserver_lazy_writes_rate',
-    display_name: '惰性写入速率',
+  }, 'rate'),
+  sqlCounterMetric('sqlserver_lazy_writes_rate', '惰性写入速率', 'Lazy writes/sec', {
     description: '惰性写入器为腾出缓冲池空间而刷写页面的速率。',
     unit: 'cps',
-    query: 'rate(sqlserver_performance_value{counter="Lazy writes/sec", __$labels__}[__$window__])',
     color: MSSQL_PALETTE.indigo
-  },
-  {
-    name: 'sqlserver_memory_grants_pending',
-    display_name: '等待内存授予的请求数',
+  }, 'rate'),
+  sqlCounterMetric('sqlserver_memory_grants_pending', '等待内存授予的请求数', 'Memory Grants Pending', {
     description: '当前等待执行内存授予的查询数量。',
     unit: 'counts',
-    query: 'sqlserver_performance_value{counter="Memory Grants Pending", __$labels__}',
     color: MSSQL_PALETTE.orange
-  },
-  {
-    name: 'sqlserver_memory_grants_outstanding',
-    display_name: '已授予内存的请求数',
+  }),
+  sqlCounterMetric('sqlserver_memory_grants_outstanding', '已授予内存的请求数', 'Memory Grants Outstanding', {
     description: '当前已获得查询工作区内存但尚未完成的请求数。',
     unit: 'counts',
-    query: 'sqlserver_performance_value{counter="Memory Grants Outstanding", __$labels__}',
     color: MSSQL_PALETTE.blue
-  },
-  {
-    name: 'sqlserver_memory_target_server_memory_kb',
-    display_name: '目标 Server Memory',
+  }),
+  sqlCounterMetric('sqlserver_memory_target_server_memory_kb', '目标 Server Memory', 'Target Server Memory (KB)', {
     description: 'SQL Server 目标内存大小。',
     unit: 'kibibytes',
-    query: 'sqlserver_performance_value{counter="Target Server Memory (KB)", __$labels__}',
     color: MSSQL_PALETTE.neutral
-  },
-  {
-    name: 'sqlserver_memory_total_server_memory_kb',
-    display_name: '当前 Server Memory',
+  }),
+  sqlCounterMetric('sqlserver_memory_total_server_memory_kb', '当前 Server Memory', 'Total Server Memory (KB)', {
     description: 'SQL Server 当前已提交的内存大小。',
     unit: 'kibibytes',
-    query: 'sqlserver_performance_value{counter="Total Server Memory (KB)", __$labels__}',
     color: MSSQL_PALETTE.indigo
-  },
-  {
-    name: 'sqlserver_tempdb_free_space_kb',
-    display_name: 'TempDB 可用空间',
+  }),
+  sqlCounterMetric('sqlserver_tempdb_free_space_kb', 'TempDB 可用空间', 'Free Space in tempdb (KB)', {
     description: 'TempDB 当前可用空间。',
     unit: 'kibibytes',
-    query: 'sqlserver_performance_value{counter="Free Space in tempdb (KB)", __$labels__}',
     color: MSSQL_PALETTE.emerald
-  },
-  {
-    name: 'sqlserver_tempdb_version_store_size_kb',
-    display_name: 'TempDB 版本存储大小',
+  }),
+  sqlCounterMetric('sqlserver_tempdb_version_store_size_kb', 'TempDB 版本存储大小', 'Version Store Size (KB)', {
     description: 'TempDB 当前版本存储大小。',
     unit: 'kibibytes',
-    query: 'sqlserver_performance_value{counter="Version Store Size (KB)", __$labels__}',
     color: MSSQL_PALETTE.amber
-  },
-  {
-    name: 'sqlserver_log_flushes_rate',
-    display_name: '事务日志刷写速率',
+  }),
+  sqlCounterMetric('sqlserver_log_flushes_rate', '事务日志刷写速率', 'Log Flushes/sec', {
     description: '事务日志刷写速率。',
     unit: 'cps',
-    query: 'rate(sqlserver_performance_value{counter="Log Flushes/sec", __$labels__}[__$window__])',
     color: MSSQL_PALETTE.cyan
-  },
-  {
-    name: 'sqlserver_processes_blocked',
-    display_name: '阻塞进程数',
+  }, 'rate'),
+  sqlCounterMetric('sqlserver_processes_blocked', '阻塞进程数', 'Processes blocked', {
     description: '当前被阻塞的 SQL Server 进程数量。',
     unit: 'counts',
-    query: 'sqlserver_performance_value{counter="Processes blocked", __$labels__}',
     color: MSSQL_PALETTE.rose
-  },
-  {
-    name: 'sqlserver_deadlocks_rate',
-    display_name: '死锁速率',
+  }),
+  sqlCounterMetric('sqlserver_deadlocks_rate', '死锁速率', 'Number of Deadlocks/sec', {
     description: 'SQL Server 死锁发生速率。',
     unit: 'cps',
-    query: 'rate(sqlserver_performance_value{counter="Number of Deadlocks/sec", __$labels__}[__$window__])',
     color: MSSQL_PALETTE.rose
-  },
-  {
-    name: 'sqlserver_sql_compilations_rate',
-    display_name: 'SQL 编译速率',
+  }, 'rate'),
+  sqlCounterMetric('sqlserver_sql_compilations_rate', 'SQL 编译速率', 'SQL Compilations/sec', {
     description: 'SQL 语句编译速率。',
     unit: 'cps',
-    query: 'rate(sqlserver_performance_value{counter="SQL Compilations/sec", __$labels__}[__$window__])',
     color: MSSQL_PALETTE.cyan
-  },
-  {
-    name: 'sqlserver_sql_recompilations_rate',
-    display_name: 'SQL 重编译速率',
+  }, 'rate'),
+  sqlCounterMetric('sqlserver_sql_recompilations_rate', 'SQL 重编译速率', 'SQL Re-Compilations/sec', {
     description: 'SQL 语句重编译速率。',
     unit: 'cps',
-    query: 'rate(sqlserver_performance_value{counter="SQL Re-Compilations/sec", __$labels__}[__$window__])',
     color: MSSQL_PALETTE.amber
-  },
+  }, 'rate'),
   {
     name: 'sqlserver_page_life_expectancy',
     display_name: '页面生命周期',
@@ -192,30 +165,21 @@ const { metrics, card } = dashboardMetrics([
     query: 'sqlserver_performance_value{counter="Page life expectancy", object=~".*Buffer Manager", __$labels__}',
     color: MSSQL_PALETTE.cyan
   },
-  {
-    name: 'sqlserver_buffer_cache_hit_ratio',
-    display_name: '缓冲区命中率',
+  sqlCounterMetric('sqlserver_buffer_cache_hit_ratio', '缓冲区命中率', 'Buffer cache hit ratio', {
     description: '从缓冲池满足数据页读取的百分比。',
     unit: 'percent',
-    query: 'sqlserver_performance_value{counter="Buffer cache hit ratio", __$labels__}',
     color: MSSQL_PALETTE.emerald
-  },
-  {
-    name: 'sqlserver_user_connections_rate',
-    display_name: '用户连接数',
+  }),
+  sqlCounterMetric('sqlserver_user_connections_rate', '用户连接数', 'User Connections', {
     description: '当前连接到 SQL Server 实例的用户数量。',
     unit: 'counts',
-    query: 'sqlserver_performance_value{counter="User Connections", __$labels__}',
     color: MSSQL_PALETTE.indigo
-  },
-  {
-    name: 'sqlserver_lock_wait_time_rate',
-    display_name: '锁等待速率',
+  }),
+  sqlCounterMetric('sqlserver_lock_wait_time_rate', '锁等待速率', 'Lock Waits/sec', {
     description: '锁等待发生速率。',
     unit: 'cps',
-    query: 'rate(sqlserver_performance_value{counter="Lock Waits/sec", __$labels__}[__$window__])',
     color: MSSQL_PALETTE.orange
-  },
+  }, 'rate'),
   rawMetric('sqlserver_schedulers_active_workers_count', '活跃工作线程数', {
     description: '调度器上当前执行任务的活跃工作线程数。',
     unit: 'counts',

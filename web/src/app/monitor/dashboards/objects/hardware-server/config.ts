@@ -1,5 +1,5 @@
 import { dashboardMetrics, chart } from '../common/metric-config';
-import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
+import type { SimpleDashboardConfig, SimpleMetricConfig } from '../common/simple-dashboard-core';
 
 export const HEALTH_ENUM = {
   1: { label: 'OK', color: '#27c274' },
@@ -23,151 +23,108 @@ const IPMI_TEMP = 'ipmi_sensor_value{instance_type=\'hardware_server\', unit="de
 const IPMI_WATTS = 'ipmi_sensor_value{instance_type=\'hardware_server\', unit="watts", __$labels__}';
 const IPMI_RPM = 'ipmi_sensor_value{instance_type=\'hardware_server\', unit="rpm", __$labels__}';
 
+const redfishMetric = (
+  name: string,
+  display_name: string,
+  dimension: string,
+  { description, unit, color }: Pick<SimpleMetricConfig, 'description' | 'unit' | 'color'>,
+  fallback?: string
+): SimpleMetricConfig => {
+  const query = `max by (${dimension}) (${name}_gauge{${REDFISH}}${fallback ? ` or ${fallback}` : ''})`;
+  return { name, display_name, description, unit, query, color };
+};
+
 const { metrics, series, card } = dashboardMetrics([
-  {
-    name: 'redfish_system_health',
-    display_name: '系统健康',
+  redfishMetric('redfish_system_health', '系统健康', 'instance_id', {
     description: '整机健康状态。',
     unit: 'none',
-    query: `max by (instance_id) (redfish_system_health_gauge{${REDFISH}})`,
     color: '#27c274'
-  },
-  {
-    name: 'redfish_system_power_state',
-    display_name: '电源状态',
+  }),
+  redfishMetric('redfish_system_power_state', '电源状态', 'instance_id', {
     description: '整机电源开/关状态。',
     unit: 'none',
-    query: `max by (instance_id) (redfish_system_power_state_gauge{${REDFISH}})`,
     color: '#2f6bff'
-  },
-  {
-    name: 'redfish_manager_health',
-    display_name: 'BMC 健康',
+  }),
+  redfishMetric('redfish_manager_health', 'BMC 健康', 'instance_id', {
     description: 'BMC 管理控制器健康。',
     unit: 'none',
-    query: `max by (instance_id) (redfish_manager_health_gauge{${REDFISH}})`,
     color: '#13c2c2'
-  },
-  {
-    name: 'redfish_processor_health_rollup',
-    display_name: '处理器健康',
+  }),
+  redfishMetric('redfish_processor_health_rollup', '处理器健康', 'instance_id', {
     description: '全部 CPU 的汇总健康。',
     unit: 'none',
-    query: `max by (instance_id) (redfish_processor_health_rollup_gauge{${REDFISH}})`,
     color: '#597ef7'
-  },
-  {
-    name: 'redfish_memory_health_rollup',
-    display_name: '内存健康',
+  }),
+  redfishMetric('redfish_memory_health_rollup', '内存健康', 'instance_id', {
     description: '全部内存的汇总健康。',
     unit: 'none',
-    query: `max by (instance_id) (redfish_memory_health_rollup_gauge{${REDFISH}})`,
     color: '#8a5cff'
-  },
-  {
-    name: 'redfish_power_consumed_watts',
-    display_name: '整机功耗',
+  }),
+  redfishMetric('redfish_power_consumed_watts', '整机功耗', 'instance_id', {
     description: '系统当前消耗功率。',
     unit: 'watts',
-    query: `max by (instance_id) (redfish_power_consumed_watts_gauge{${REDFISH}} or ${IPMI_WATTS})`,
     color: '#ff8a1f'
-  },
-  {
-    name: 'redfish_firmware_info',
-    display_name: '固件',
+  }, IPMI_WATTS),
+  redfishMetric('redfish_firmware_info', '固件', 'bmc_firmware, bios_version', {
     description: 'BMC / BIOS 版本信息。',
     unit: 'none',
-    query: `max by (bmc_firmware, bios_version) (redfish_firmware_info_gauge{${REDFISH}})`,
     color: '#597ef7'
-  },
-  {
-    name: 'redfish_temperature_celsius',
-    display_name: '温度',
+  }),
+  redfishMetric('redfish_temperature_celsius', '温度', 'name', {
     description: '各温度传感器读数。',
     unit: 'celsius',
-    query: `max by (name) (redfish_temperature_celsius_gauge{${REDFISH}} or ${IPMI_TEMP})`,
     color: '#f5222d'
-  },
-  {
-    name: 'redfish_fan_speed',
-    display_name: '风扇转速',
+  }, IPMI_TEMP),
+  redfishMetric('redfish_fan_speed', '风扇转速', 'name', {
     description: '各风扇转速。',
     unit: 'none',
-    query: `max by (name) (redfish_fan_speed_gauge{${REDFISH}} or ${IPMI_RPM})`,
     color: '#13c2c2'
-  },
-  {
-    name: 'redfish_fan_health',
-    display_name: '风扇健康',
+  }, IPMI_RPM),
+  redfishMetric('redfish_fan_health', '风扇健康', 'name', {
     description: '各风扇健康状态。',
     unit: 'none',
-    query: `max by (name) (redfish_fan_health_gauge{${REDFISH}})`,
     color: '#27c274'
-  },
-  {
-    name: 'redfish_psu_health',
-    display_name: '电源健康',
+  }),
+  redfishMetric('redfish_psu_health', '电源健康', 'name', {
     description: '各电源模块健康。',
     unit: 'none',
-    query: `max by (name) (redfish_psu_health_gauge{${REDFISH}})`,
     color: '#722ed1'
-  },
-  {
-    name: 'redfish_psu_input_watts',
-    display_name: '电源输入功率',
+  }),
+  redfishMetric('redfish_psu_input_watts', '电源输入功率', 'name', {
     description: '各电源模块输入功率。',
     unit: 'watts',
-    query: `max by (name) (redfish_psu_input_watts_gauge{${REDFISH}})`,
     color: '#ff8a1f'
-  },
-  {
-    name: 'redfish_psu_input_voltage',
-    display_name: '电源输入电压',
+  }),
+  redfishMetric('redfish_psu_input_voltage', '电源输入电压', 'name', {
     description: '各电源模块输入电压。',
     unit: 'volts',
-    query: `max by (name) (redfish_psu_input_voltage_gauge{${REDFISH}})`,
     color: '#d48806'
-  },
-  {
-    name: 'redfish_storage_health',
-    display_name: '存储子系统健康',
+  }),
+  redfishMetric('redfish_storage_health', '存储子系统健康', 'id', {
     description: '存储子系统汇总健康。',
     unit: 'none',
-    query: `max by (id) (redfish_storage_health_gauge{${REDFISH}})`,
     color: '#2f6bff'
-  },
-  {
-    name: 'redfish_storage_controller_health',
-    display_name: '存储控制器健康',
+  }),
+  redfishMetric('redfish_storage_controller_health', '存储控制器健康', 'id, storage_id', {
     description: '存储控制器健康。',
     unit: 'none',
-    query: `max by (id, storage_id) (redfish_storage_controller_health_gauge{${REDFISH}})`,
     color: '#597ef7'
-  },
-  {
-    name: 'redfish_nic_port_link_up',
-    display_name: '网口链路',
+  }),
+  redfishMetric('redfish_nic_port_link_up', '网口链路', 'adapter_id, id', {
     description: '网口链路是否连通。',
     unit: 'none',
-    query: `max by (adapter_id, id) (redfish_nic_port_link_up_gauge{${REDFISH}})`,
     color: '#27c274'
-  },
-  {
-    name: 'redfish_nic_port_health',
-    display_name: '网口健康',
+  }),
+  redfishMetric('redfish_nic_port_health', '网口健康', 'adapter_id, id', {
     description: '网口健康状态。',
     unit: 'none',
-    query: `max by (adapter_id, id) (redfish_nic_port_health_gauge{${REDFISH}})`,
     color: '#13c2c2'
-  },
-  {
-    name: 'redfish_nic_port_speed_mbps',
-    display_name: '网口速率',
+  }),
+  redfishMetric('redfish_nic_port_speed_mbps', '网口速率', 'adapter_id, id', {
     description: '网口当前链路速率。',
     unit: 'none',
-    query: `max by (adapter_id, id) (redfish_nic_port_speed_mbps_gauge{${REDFISH}})`,
     color: '#2f6bff'
-  }
+  })
 ]);
 
 /**

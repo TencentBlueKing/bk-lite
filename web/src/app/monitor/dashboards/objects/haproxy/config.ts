@@ -1,95 +1,79 @@
 import { dashboardMetrics, chart } from '../common/metric-config';
-import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
+import type { SimpleDashboardConfig, SimpleMetricConfig } from '../common/simple-dashboard-core';
+
+type ProxyRole = 'FRONTEND' | 'BACKEND';
+
+const haproxyMetric = (
+  name: string,
+  display_name: string,
+  source: string,
+  role: ProxyRole,
+  aggregation: 'sum' | 'rate' | 'average',
+  { description, unit, color }: Pick<SimpleMetricConfig, 'description' | 'unit' | 'color'>
+): SimpleMetricConfig => {
+  const selector = `${source}{svname="${role}",__$labels__}`;
+  const expression = aggregation === 'rate' ? `rate(${selector}[__$window__])` : selector;
+  const reducer = aggregation === 'average' ? 'avg' : 'sum';
+  const query = `${reducer} by (instance_id) (${expression})`;
+  return { name, display_name, description, unit, query, color };
+};
 
 const { metrics, series, card } = dashboardMetrics([
-  {
-    name: 'haproxy_fe_sessions',
-    display_name: '前端当前会话',
+  haproxyMetric('haproxy_fe_sessions', '前端当前会话', 'haproxy_scur', 'FRONTEND', 'sum', {
     description: 'FRONTEND 当前活跃会话数（按前端代理汇总）。',
     unit: 'counts',
-    query: 'sum by (instance_id) (haproxy_scur{svname="FRONTEND",__$labels__})',
     color: '#2f6bff'
-  },
-  {
-    name: 'haproxy_fe_req_rate',
-    display_name: '前端 HTTP 请求速率',
+  }),
+  haproxyMetric('haproxy_fe_req_rate', '前端 HTTP 请求速率', 'haproxy_req_rate', 'FRONTEND', 'sum', {
     description: 'FRONTEND HTTP 请求速率。',
     unit: 'cps',
-    query: 'sum by (instance_id) (haproxy_req_rate{svname="FRONTEND",__$labels__})',
     color: '#27c274'
-  },
-  {
-    name: 'haproxy_fe_session_rate',
-    display_name: '前端会话建立速率',
+  }),
+  haproxyMetric('haproxy_fe_session_rate', '前端会话建立速率', 'haproxy_rate', 'FRONTEND', 'sum', {
     description: 'FRONTEND 新建会话速率。',
     unit: 'cps',
-    query: 'sum by (instance_id) (haproxy_rate{svname="FRONTEND",__$labels__})',
     color: '#13c2c2'
-  },
-  {
-    name: 'haproxy_be_rtime',
-    display_name: '后端平均响应时间',
+  }),
+  haproxyMetric('haproxy_be_rtime', '后端平均响应时间', 'haproxy_rtime', 'BACKEND', 'average', {
     description: 'BACKEND 平均响应时间（最近约 1024 请求）。',
     unit: 'ms',
-    query: 'avg by (instance_id) (haproxy_rtime{svname="BACKEND",__$labels__})',
     color: '#ff8a1f'
-  },
-  {
-    name: 'haproxy_be_qtime',
-    display_name: '后端平均排队时间',
+  }),
+  haproxyMetric('haproxy_be_qtime', '后端平均排队时间', 'haproxy_qtime', 'BACKEND', 'average', {
     description: 'BACKEND 平均排队等待时间。',
     unit: 'ms',
-    query: 'avg by (instance_id) (haproxy_qtime{svname="BACKEND",__$labels__})',
     color: '#faad14'
-  },
-  {
-    name: 'haproxy_be_ctime',
-    display_name: '后端平均建连时间',
+  }),
+  haproxyMetric('haproxy_be_ctime', '后端平均建连时间', 'haproxy_ctime', 'BACKEND', 'average', {
     description: 'BACKEND 平均连接建立时间。',
     unit: 'ms',
-    query: 'avg by (instance_id) (haproxy_ctime{svname="BACKEND",__$labels__})',
     color: '#722ed1'
-  },
-  {
-    name: 'haproxy_be_ttime',
-    display_name: '后端平均端到端时间',
+  }),
+  haproxyMetric('haproxy_be_ttime', '后端平均端到端时间', 'haproxy_ttime', 'BACKEND', 'average', {
     description: 'BACKEND 平均总会话时间。',
     unit: 'ms',
-    query: 'avg by (instance_id) (haproxy_ttime{svname="BACKEND",__$labels__})',
     color: '#8a5cff'
-  },
-  {
-    name: 'haproxy_be_5xx_rate',
-    display_name: '后端 5xx 速率',
+  }),
+  haproxyMetric('haproxy_be_5xx_rate', '后端 5xx 速率', 'haproxy_hrsp_5xx', 'BACKEND', 'rate', {
     description: 'BACKEND HTTP 5xx 响应速率。',
     unit: 'cps',
-    query: 'sum by (instance_id) (rate(haproxy_hrsp_5xx{svname="BACKEND",__$labels__}[__$window__]))',
     color: '#ff4d4f'
-  },
-  {
-    name: 'haproxy_be_4xx_rate',
-    display_name: '后端 4xx 速率',
+  }),
+  haproxyMetric('haproxy_be_4xx_rate', '后端 4xx 速率', 'haproxy_hrsp_4xx', 'BACKEND', 'rate', {
     description: 'BACKEND HTTP 4xx 响应速率。',
     unit: 'cps',
-    query: 'sum by (instance_id) (rate(haproxy_hrsp_4xx{svname="BACKEND",__$labels__}[__$window__]))',
     color: '#faad14'
-  },
-  {
-    name: 'haproxy_be_2xx_rate',
-    display_name: '后端 2xx 速率',
+  }),
+  haproxyMetric('haproxy_be_2xx_rate', '后端 2xx 速率', 'haproxy_hrsp_2xx', 'BACKEND', 'rate', {
     description: 'BACKEND HTTP 2xx 响应速率。',
     unit: 'cps',
-    query: 'sum by (instance_id) (rate(haproxy_hrsp_2xx{svname="BACKEND",__$labels__}[__$window__]))',
     color: '#27c274'
-  },
-  {
-    name: 'haproxy_be_qcur',
-    display_name: '后端排队请求',
+  }),
+  haproxyMetric('haproxy_be_qcur', '后端排队请求', 'haproxy_qcur', 'BACKEND', 'sum', {
     description: 'BACKEND 当前排队等待服务器的请求数。',
     unit: 'counts',
-    query: 'sum by (instance_id) (haproxy_qcur{svname="BACKEND",__$labels__})',
     color: '#ff8a1f'
-  },
+  }),
   {
     name: 'haproxy_be_act',
     display_name: '活跃服务器数',
@@ -106,70 +90,46 @@ const { metrics, series, card } = dashboardMetrics([
     query: 'sum by (instance_id) (max by (instance_id, pxname) (haproxy_bck{svname="BACKEND",__$labels__}))',
     color: '#8c8c8c'
   },
-  {
-    name: 'haproxy_be_chkfail_rate',
-    display_name: '健康检查失败速率',
+  haproxyMetric('haproxy_be_chkfail_rate', '健康检查失败速率', 'haproxy_chkfail', 'BACKEND', 'rate', {
     description: 'BACKEND 健康检查失败速率。',
     unit: 'cps',
-    query: 'sum by (instance_id) (rate(haproxy_chkfail{svname="BACKEND",__$labels__}[__$window__]))',
     color: '#ff4d4f'
-  },
-  {
-    name: 'haproxy_be_chkdown_rate',
-    display_name: '宕机切换速率',
+  }),
+  haproxyMetric('haproxy_be_chkdown_rate', '宕机切换速率', 'haproxy_chkdown', 'BACKEND', 'rate', {
     description: 'BACKEND UP→DOWN 切换速率。',
     unit: 'cps',
-    query: 'sum by (instance_id) (rate(haproxy_chkdown{svname="BACKEND",__$labels__}[__$window__]))',
     color: '#ff4d4f'
-  },
-  {
-    name: 'haproxy_be_econ_rate',
-    display_name: '连接错误速率',
+  }),
+  haproxyMetric('haproxy_be_econ_rate', '连接错误速率', 'haproxy_econ', 'BACKEND', 'rate', {
     description: '连接后端失败速率。',
     unit: 'cps',
-    query: 'sum by (instance_id) (rate(haproxy_econ{svname="BACKEND",__$labels__}[__$window__]))',
     color: '#ff4d4f'
-  },
-  {
-    name: 'haproxy_be_eresp_rate',
-    display_name: '响应错误速率',
+  }),
+  haproxyMetric('haproxy_be_eresp_rate', '响应错误速率', 'haproxy_eresp', 'BACKEND', 'rate', {
     description: '后端响应错误速率。',
     unit: 'cps',
-    query: 'sum by (instance_id) (rate(haproxy_eresp{svname="BACKEND",__$labels__}[__$window__]))',
     color: '#ff8a1f'
-  },
-  {
-    name: 'haproxy_be_wretr_rate',
-    display_name: '连接重试速率',
+  }),
+  haproxyMetric('haproxy_be_wretr_rate', '连接重试速率', 'haproxy_wretr', 'BACKEND', 'rate', {
     description: '后端连接重试速率。',
     unit: 'cps',
-    query: 'sum by (instance_id) (rate(haproxy_wretr{svname="BACKEND",__$labels__}[__$window__]))',
     color: '#faad14'
-  },
-  {
-    name: 'haproxy_be_wredis_rate',
-    display_name: '请求再分发速率',
+  }),
+  haproxyMetric('haproxy_be_wredis_rate', '请求再分发速率', 'haproxy_wredis', 'BACKEND', 'rate', {
     description: '请求被再分发到其他后端服务器的速率。',
     unit: 'cps',
-    query: 'sum by (instance_id) (rate(haproxy_wredis{svname="BACKEND",__$labels__}[__$window__]))',
     color: '#722ed1'
-  },
-  {
-    name: 'haproxy_fe_bin_rate',
-    display_name: '前端入流量速率',
+  }),
+  haproxyMetric('haproxy_fe_bin_rate', '前端入流量速率', 'haproxy_bin', 'FRONTEND', 'rate', {
     description: 'FRONTEND 入向字节速率。',
     unit: 'byteps',
-    query: 'sum by (instance_id) (rate(haproxy_bin{svname="FRONTEND",__$labels__}[__$window__]))',
     color: '#2f6bff'
-  },
-  {
-    name: 'haproxy_fe_bout_rate',
-    display_name: '前端出流量速率',
+  }),
+  haproxyMetric('haproxy_fe_bout_rate', '前端出流量速率', 'haproxy_bout', 'FRONTEND', 'rate', {
     description: 'FRONTEND 出向字节速率。',
     unit: 'byteps',
-    query: 'sum by (instance_id) (rate(haproxy_bout{svname="FRONTEND",__$labels__}[__$window__]))',
     color: '#13c2c2'
-  }
+  })
 ]);
 
 /**
