@@ -1,3 +1,5 @@
+import type { CascaderItem, Group, SubGroupItem } from '@/types';
+
 /**
  * 组织树工具函数
  * 提供树形数据处理的通用方法
@@ -205,3 +207,32 @@ export function isAncestor(
   const allChildrenIds = getAllChildrenIds(ancestorNode, false);
   return allChildrenIds.includes(descendantId);
 }
+
+export const transformTreeData = (nodes: Group[]): CascaderItem[] =>
+  nodes.map((node) => ({
+    value: node.id,
+    label: node.name,
+    children: node.children?.length ? transformTreeData(node.children) : [],
+  }));
+
+export const findGroupNameById = (nodes: SubGroupItem[], value: unknown): string | null => {
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i];
+    if (node.value === value) return node.label || null;
+    if (node.children?.length) {
+      const label = findGroupNameById(node.children, value);
+      if (label) return label;
+    }
+  }
+  return null;
+};
+
+export const showGroupName = (groupIds: string[], organizationList: SubGroupItem[]) => {
+  if (!groupIds?.length) return '--';
+  const names: string[] = [];
+  groupIds.forEach((id) => {
+    const name = findGroupNameById(organizationList, Number(id));
+    if (name) names.push(name);
+  });
+  return names.join(',') || '--';
+};

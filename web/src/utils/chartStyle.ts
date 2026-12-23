@@ -38,3 +38,19 @@ export const createSoftLineArea = (color: string) => ({
     ]
   }
 });
+
+export const createUniqueColorGenerator = () => {
+  const generatedColors = new Set<string>();
+  return (): string => {
+    const letters = '0123456789ABCDEF';
+    let color;
+    do {
+      color = '#';
+      for (let i = 0; i < 6; i++) {
+        color += letters[Math.floor(Math.random() * 16)];
+      }
+    } while (generatedColors.has(color));
+    generatedColors.add(color);
+    return color;
+  };
+};

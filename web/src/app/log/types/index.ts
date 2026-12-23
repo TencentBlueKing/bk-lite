@@ -1,5 +1,8 @@
 import React from 'react';
 import { Dayjs } from 'dayjs';
+import type { SubGroupItem } from '@/types';
+
+export type { CascaderItem, SubGroupItem, TimeValuesProps } from '@/types';
 
 export interface ColumnItem {
   title: string;
@@ -33,12 +36,6 @@ export interface ModalRef {
   showModal: (config: ModalConfig) => void;
 }
 
-export interface CascaderItem {
-  label: string;
-  value: string | number;
-  children: CascaderItem[];
-}
-
 export interface TreeItem {
   title: React.ReactElement | string;
   key: string | number;
@@ -60,12 +57,6 @@ export interface Organization {
   value?: string;
   children: Array<SubGroupItem>;
   [key: string]: unknown;
-}
-
-export interface SubGroupItem {
-  value?: string;
-  label?: string;
-  children?: Array<SubGroupItem>;
 }
 
 export interface OriginSubGroupItem {
@@ -151,11 +142,6 @@ export interface HexagonData {
   name: string;
   description: React.ReactNode | string;
   fill: string;
-}
-
-export interface TimeValuesProps {
-  timeRange: number[];
-  originValue: number | null;
 }
 
 export interface CardItem {

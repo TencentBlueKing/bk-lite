@@ -1,3 +1,4 @@
+import type { TimeValuesProps } from '@/types';
 import dayjs from 'dayjs';
 
 type Translate = (
@@ -52,3 +53,14 @@ export function formatRelativeTime(
   }
   return when.format('YYYY-MM-DD');
 }
+
+export const getRecentTimeRange = (timeValues: TimeValuesProps) => {
+  if (timeValues.originValue) {
+    const beginTime: number = dayjs()
+      .subtract(timeValues.originValue, 'minute')
+      .valueOf();
+    const lastTime: number = dayjs().valueOf();
+    return [beginTime, lastTime];
+  }
+  return timeValues.timeRange;
+};

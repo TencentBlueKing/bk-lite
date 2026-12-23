@@ -150,3 +150,20 @@ export interface HeatMapDataItem {
   event_time: string;
   [key: string]: any;
 }
+
+export interface CascaderItem {
+  label: string;
+  value: string | number;
+  children: CascaderItem[];
+}
+
+export interface SubGroupItem {
+  value?: string;
+  label?: string;
+  children?: Array<SubGroupItem>;
+}
+
+export interface TimeValuesProps {
+  timeRange: number[];
+  originValue: number | null;
+}

@@ -1,13 +1,17 @@
+import * as organizationTree from '@/utils/organizationTree';
+import { getRecentTimeRange as resolveRecentTimeRange } from '@/utils/relativeTime';
+import { isJsonArray } from '@/utils/jsonArray';
+import { createUniqueColorGenerator } from '@/utils/chartStyle';
 import {
-  CascaderItem,
-  SubGroupItem,
-  TimeValuesProps,
   TreeItem,
 } from '@/app/log/types';
-import { Group } from '@/types';
 import { DetailItem, LogStream } from '@/app/log/types/search';
 import dayjs from 'dayjs';
 import React from 'react';
+
+export const isStringArray = isJsonArray;
+export const { findGroupNameById, showGroupName, transformTreeData } = organizationTree;
+export const getRecentTimeRange = resolveRecentTimeRange;
 
 // 获取头像随机色
 export const getRandomColor = () => {
@@ -16,90 +20,7 @@ export const getRandomColor = () => {
   return colors[randomIndex];
 };
 
-// 获取随机颜色
-export const generateUniqueRandomColor = (() => {
-  const generatedColors = new Set<string>();
-  return (): string => {
-    const letters = '0123456789ABCDEF';
-    let color;
-    do {
-      color = '#';
-      for (let i = 0; i < 6; i++) {
-        color += letters[Math.floor(Math.random() * 16)];
-      }
-    } while (generatedColors.has(color));
-    generatedColors.add(color);
-    return color;
-  };
-})();
-
-// 判断一个字符串是否是字符串的数组
-export const isStringArray = (input: string): boolean => {
-  try {
-    if (typeof input !== 'string') {
-      return false;
-    }
-    const parsed = JSON.parse(input);
-    if (!Array.isArray(parsed)) {
-      return false;
-    }
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-export const transformTreeData = (nodes: Group[]): CascaderItem[] => {
-  return nodes.map((node) => {
-    const transformedNode: CascaderItem = {
-      value: node.id,
-      label: node.name,
-      children: [],
-    };
-    if (node.children?.length) {
-      transformedNode.children = transformTreeData(node.children);
-    }
-    return transformedNode;
-  });
-};
-
-// 根据分组id找出分组名称(单个id展示)
-export const findGroupNameById = (
-  arr: Array<SubGroupItem>,
-  value: unknown
-): string | null => {
-  for (let i = 0; i < arr.length; i++) {
-    if (arr[i].value === value) {
-      return arr[i].label || null;
-    }
-    if (arr[i].children && arr[i].children?.length) {
-      const label: string | null = findGroupNameById(
-        arr[i]?.children || [],
-        value
-      );
-      if (label) {
-        return label;
-      }
-    }
-  }
-  return null;
-};
-
-// 根据分组id找出分组名称(多个id展示)
-export const showGroupName = (
-  groupIds: string[],
-  organizationList: Array<SubGroupItem>
-): string => {
-  if (!groupIds?.length) return '--';
-  const groupNames: string[] = [];
-  groupIds.forEach((el) => {
-    const name = findGroupNameById(organizationList, Number(el));
-    if (name) {
-      groupNames.push(name);
-    }
-  });
-  return groupNames.filter((item) => !!item).join(',') || '--';
-};
+export const generateUniqueRandomColor = createUniqueColorGenerator();
 
 // 日志搜索数据处理
 export const aggregateLogs = (logs: LogStream[]) => {
@@ -180,17 +101,6 @@ export const findTreeParentKey = (
   };
   loop(treeData, null); // 初始父节点为 null
   return parentKey;
-};
-
-export const getRecentTimeRange = (timeValues: TimeValuesProps) => {
-  if (timeValues.originValue) {
-    const beginTime: number = dayjs()
-      .subtract(timeValues.originValue, 'minute')
-      .valueOf();
-    const lastTime: number = dayjs().valueOf();
-    return [beginTime, lastTime];
-  }
-  return timeValues.timeRange;
 };
 
 // 判断一个字符串是否是JSON
