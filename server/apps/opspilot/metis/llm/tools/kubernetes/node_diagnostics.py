@@ -5,15 +5,14 @@ from datetime import datetime, timezone
 from kubernetes import client
 from kubernetes.client import ApiException
 from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import tool
 
 from apps.core.logger import opspilot_logger as logger
 from apps.core.utils.projection import pick_attrs
-from apps.opspilot.metis.llm.tools.kubernetes.instance_scope import prepare_point_instance
+from apps.opspilot.metis.llm.tools.kubernetes.instance_scope import point_tool
 from apps.opspilot.metis.llm.tools.kubernetes.utils import format_bytes, node_allocatable, pod_container_requests, prepare_context
 
 
-@tool()
+@point_tool
 def diagnose_node_issues(node_name, config: RunnableConfig = None, instance_name=None):  # noqa: C901
     """
     深度诊断Node健康状态、压力和调度能力
@@ -82,9 +81,6 @@ def diagnose_node_issues(node_name, config: RunnableConfig = None, instance_name
     - Taint分析基于当前Pod配置，实际调度还受其他因素影响
     - 资源碎片化分析基于requests，不考虑实际使用
     """
-    config, instance_error = prepare_point_instance(config, instance_name)
-    if instance_error:
-        return instance_error
 
     prepare_context(config)
 

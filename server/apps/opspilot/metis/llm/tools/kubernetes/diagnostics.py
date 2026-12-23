@@ -9,7 +9,7 @@ from langchain_core.tools import tool
 
 from apps.core.utils.projection import pick_attrs
 from apps.opspilot.metis.llm.tools.kubernetes import utils
-from apps.opspilot.metis.llm.tools.kubernetes.instance_scope import prepare_point_instance, run_scan_tool
+from apps.opspilot.metis.llm.tools.kubernetes.instance_scope import point_tool, run_scan_tool
 from apps.opspilot.metis.llm.tools.kubernetes.resources import get_kubernetes_pod_logs, get_kubernetes_previous_pod_logs
 from apps.opspilot.metis.llm.tools.kubernetes.utils import coerce_int, format_bytes, list_resource_items, prepare_context
 
@@ -483,7 +483,7 @@ def _collect_recently_restarted_pods(pods, top_n):
     }
 
 
-@tool()
+@point_tool
 def get_kubernetes_node_capacity(config: RunnableConfig = None, instance_name=None):
     """
     查看集群节点资源容量和使用情况
@@ -539,9 +539,6 @@ def get_kubernetes_node_capacity(config: RunnableConfig = None, instance_name=No
     - 资源不足需扩容 → 建议添加新节点或优化Pod资源配置
     - 检查资源碎片化 → 使用 check_pod_distribution
     """
-    config, instance_error = prepare_point_instance(config, instance_name)
-    if instance_error:
-        return instance_error
 
     prepare_context(config)
     try:
@@ -600,7 +597,7 @@ def get_kubernetes_node_capacity(config: RunnableConfig = None, instance_name=No
         return json.dumps({"error": f"获取节点容量信息失败: {str(e)}"})
 
 
-@tool()
+@point_tool
 def get_kubernetes_orphaned_resources(config: RunnableConfig = None, instance_name=None):
     """
     发现孤立资源（无控制器管理）- 资源清理和审计
@@ -652,9 +649,6 @@ def get_kubernetes_orphaned_resources(config: RunnableConfig = None, instance_na
     - 批量清理Pod → 使用 cleanup_failed_pods
     - 查找ConfigMap使用者 → 使用 find_configmap_consumers
     """
-    config, instance_error = prepare_point_instance(config, instance_name)
-    if instance_error:
-        return instance_error
 
     prepare_context(config)
     try:
@@ -749,7 +743,7 @@ def get_kubernetes_orphaned_resources(config: RunnableConfig = None, instance_na
         return json.dumps({"error": f"获取孤立资源列表失败: {str(e)}"})
 
 
-@tool()
+@point_tool
 def diagnose_kubernetes_pod_issues(namespace, pod_name, instance_name=None, config: RunnableConfig = None):  # noqa: C901
     """
     深度诊断单个Pod的所有问题 - 一站式故障排查
@@ -804,9 +798,6 @@ def diagnose_kubernetes_pod_issues(namespace, pod_name, instance_name=None, conf
     - 需要重启恢复 → 使用 restart_pod
     - 卷挂载问题 → 使用 check_kubernetes_persistent_volumes
     """
-    config, instance_error = prepare_point_instance(config, instance_name)
-    if instance_error:
-        return instance_error
     prepare_context(config)
     try:
         core_v1 = client.CoreV1Api()
@@ -1017,7 +1008,7 @@ def _container_started_at(container) -> str | None:
     return started.isoformat() if started else None
 
 
-@tool()
+@point_tool
 def collect_pod_restart_evidence(
     namespace,
     pod_name,
@@ -1045,9 +1036,6 @@ def collect_pod_restart_evidence(
         instance_name (str, optional): 多实例时指定集群
         config (RunnableConfig): 工具配置
     """
-    config, instance_error = prepare_point_instance(config, instance_name)
-    if instance_error:
-        return instance_error
     prepare_context(config)
     try:
         core_v1 = client.CoreV1Api()

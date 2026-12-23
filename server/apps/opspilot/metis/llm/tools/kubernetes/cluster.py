@@ -8,7 +8,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
 from apps.core.logger import opspilot_logger as logger
-from apps.opspilot.metis.llm.tools.kubernetes.instance_scope import prepare_point_instance
+from apps.opspilot.metis.llm.tools.kubernetes.instance_scope import point_tool, prepare_point_instance
 from apps.opspilot.metis.llm.tools.kubernetes.utils import prepare_context
 
 _DESCRIBE_TYPE_ALIASES = {
@@ -20,7 +20,7 @@ _DESCRIBE_SUPPORTED_TYPES = ["pod", "deployment", "service", "node", "namespace"
 _DESCRIBE_NAMESPACE_REQUIRED = frozenset({"pod", "deployment", "service", "statefulset"})
 
 
-@tool()
+@point_tool
 def verify_kubernetes_connection(config: RunnableConfig = None, instance_name=None):
     """
     验证K8s集群连接和权限 - 故障排查第一步
@@ -60,9 +60,6 @@ def verify_kubernetes_connection(config: RunnableConfig = None, instance_name=No
     - 连接失败 → 检查kubeconfig文件和网络配置
     - 权限不足 → 联系集群管理员分配权限
     """
-    config, instance_error = prepare_point_instance(config, instance_name)
-    if instance_error:
-        return instance_error
 
     try:
         prepare_context(config)
@@ -180,7 +177,7 @@ def get_kubernetes_contexts(config: RunnableConfig = None):
         return json.dumps({"error": f"获取集群信息失败: {str(e)}", "suggestion": "请检查kubeconfig文件是否存在且格式正确"})
 
 
-@tool()
+@point_tool
 def list_kubernetes_api_resources(api_group=None, config: RunnableConfig = None, instance_name=None):
     """
     列出Kubernetes API资源
@@ -194,9 +191,6 @@ def list_kubernetes_api_resources(api_group=None, config: RunnableConfig = None,
     Returns:
         str: JSON格式的API资源列表
     """
-    config, instance_error = prepare_point_instance(config, instance_name)
-    if instance_error:
-        return instance_error
 
     try:
         prepare_context(config)

@@ -8,11 +8,11 @@ from langchain_core.tools import tool
 
 from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.metis.llm.tools.kubernetes import utils
-from apps.opspilot.metis.llm.tools.kubernetes.instance_scope import prepare_point_instance, run_scan_tool
+from apps.opspilot.metis.llm.tools.kubernetes.instance_scope import point_tool, run_scan_tool
 from apps.opspilot.metis.llm.tools.kubernetes.utils import coerce_int, parse_resource_quantity, prepare_context
 
 
-@tool()
+@point_tool
 def diagnose_pending_pod_issues(pod_name, namespace, instance_name=None, config: RunnableConfig = None):  # noqa: C901
     """
     诊断Pod Pending调度失败的根本原因
@@ -69,9 +69,6 @@ def diagnose_pending_pod_issues(pod_name, namespace, instance_name=None, config:
     - 此工具只诊断Pending Pod，对于Running/Failed Pod请使用其他工具
     - 诊断结果基于当前集群状态，添加节点后可能变化
     """
-    config, err = prepare_point_instance(config, instance_name)
-    if err:
-        return err
     prepare_context(config)
 
     try:
@@ -248,7 +245,7 @@ def diagnose_pending_pod_issues(pod_name, namespace, instance_name=None, config:
         return json.dumps({"error": f"诊断失败: {str(e)}", "pod_name": pod_name, "namespace": namespace})
 
 
-@tool()
+@point_tool
 def check_network_policies_blocking(
     source_namespace, source_pod=None, target_namespace=None, target_service=None, config: RunnableConfig = None, instance_name=None
 ):
@@ -295,9 +292,6 @@ def check_network_policies_blocking(
     - NetworkPolicy默认是白名单模式（存在策略后默认deny）
     - 跨命名空间通信需要Egress和Ingress双向放行
     """
-    config, instance_error = prepare_point_instance(config, instance_name)
-    if instance_error:
-        return instance_error
 
     prepare_context(config)
 
