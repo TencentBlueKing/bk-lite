@@ -1,5 +1,6 @@
 from .bot_mgmt import *  # noqa
 from .channel_mgmt import *  # noqa
+from .conversation_run import ConversationEvent, ConversationInstruction, ConversationQueue, ConversationRun  # noqa
 from .memory_mgmt import *  # noqa
 from .model_provider_mgmt import *  # noqa
 from .skill_channel_mgmt import *  # noqa

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
+from apps.core.logger import cmdb_logger as logger
 from apps.rpc.stargazer import Stargazer
 
 ROUND_METADATA_SCHEMA_VERSION = 1
@@ -42,7 +43,20 @@ def resolve_stargazer_namespace(task) -> str:
         access_point = access_point[0]
     if not isinstance(access_point, Mapping):
         access_point = {}
-    cloud_name = str(access_point.get("cloud_name") or access_point.get("cloud_region_name") or "default").strip()
+    cloud_id = access_point.get("cloud") or access_point.get("cloud_id") or access_point.get("cloud_region")
+    cloud_name = str(access_point.get("cloud_name") or access_point.get("cloud_region_name") or "").strip()
+    if cloud_id not in (None, ""):
+        try:
+            from apps.cmdb.services.collect_service import CollectModelService
+
+            resolved = CollectModelService._get_cloud_region_name(cloud_id)
+            if resolved:
+                cloud_name = resolved
+        except Exception as exc:
+            logger.warning(
+                "event=round_metadata_zone_lookup_failed failed_stage=namespace error_type=%s",
+                type(exc).__name__,
+            )
     return f"{cloud_name or 'default'}_stargazer"
 
 

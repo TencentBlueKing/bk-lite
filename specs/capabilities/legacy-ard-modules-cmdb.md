@@ -84,7 +84,7 @@
 ## 4. 依赖与通信【已实现/已存在】
 - 依赖 `apps.core`（logger/异常/加密/模板沙箱）。
 - NATS：`nats/nats.py` 注册 26 个 `@nats_client.register` handler（取数前按角色/团队构建实例分组权限过滤），对外提供五类能力【已实现/已存在】：
-  - **实例/模型取数**：`get_cmdb_module_data`(:264)、`get_cmdb_module_list`(:303)、`search_instances`(:354)、`search_instances_batch`(:368)、`model_inst_count`(:1147)。
+  - **实例/模型取数**：`get_cmdb_module_data`(:264)、`get_cmdb_module_list`(:303)、`search_instances`(:354)、`search_instances_batch`(:368)、`model_inst_count`(:1147)。`search_instances` 与 `search_instances_batch` 在组织过滤后按节点管理云区域列表补查询期字段 `cloud_display` / `cloud_id_display`；存储值 `cloud` / `cloud_id` 仍是区域 ID。契约见 `specs/changes/alert-cmdb-cloud-display/spec.md`。
   - **实例 CRUD / 显示字段**：`update_instance`(:396)、`sync_display_fields`(:736)。
   - **采集结果回传（Stargazer→CMDB）**：`receive_config_file_result`(:696，配置文件落库为 ConfigFileVersion)、`receive_collect_credential_result`(:711，凭据探测命中)。**注：原 `receive_ip_discovery_result` handler 已下线，IP 发现结果回写由服务层 `services/ipam_discovery.py:205` `apply_discovery_result`（落库 `ip` 台账并更新在线/离线状态）与 `:299` `apply_ip_discovery_vm_rows`（回写 VictoriaMetrics 离线 IP 行）协同完成。**
   - **运营分析统计取数**：`get_cmdb_statistics`(:758)、`get_change_trend`(:887)、`get_instance_group_by`(:960)、`get_model_inst_statistics`(:1024)、`get_cmdb_model_instance_top`(:1075)、`get_cmdb_collect_statistics`(:1120)。

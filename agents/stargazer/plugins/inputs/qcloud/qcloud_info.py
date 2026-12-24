@@ -1055,14 +1055,13 @@ class TencentCloudManager:
 
     async def probe(self):
         from core.collection.contracts import AccessProbeResult, AccessProbeStatus
+        from core.collection.minimal_probe import classify_cloud_failure
 
-        connected = await asyncio.to_thread(self.test_connection)
-        if connected:
-            return AccessProbeResult(status=AccessProbeStatus.READY)
-        return AccessProbeResult(
-            status=AccessProbeStatus.SERVICE_UNAVAILABLE,
-            error_code="qcloud_connection_failed",
-        )
+        try:
+            await asyncio.to_thread(self.list_regions)
+        except Exception as error:  # noqa: BLE001
+            return classify_cloud_failure(error)
+        return AccessProbeResult(status=AccessProbeStatus.READY)
 
     def test_connection(self):
         """

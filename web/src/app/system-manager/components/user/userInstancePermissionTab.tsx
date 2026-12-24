@@ -466,18 +466,27 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
                 <Button
                   type="link"
                   disabled={!canViewRules && !canAddRules}
-                  className="inline-flex h-auto items-center !gap-1 p-0 text-[13px]"
+                  className="h-auto p-0 text-[13px]"
                   onClick={() => {
                     setActiveOrgId(org.id);
                     setPickOrgId(org.id);
                     setPickOpen(true);
                   }}
                 >
-                  <svg viewBox="0 0 12 12" className="h-3 w-3 shrink-0" aria-hidden>
-                    <path d="M6 1.25v9.5M1.25 6h9.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-                  </svg>
-                  {t('system.user.form.addRule')}
+                  {t('system.user.form.pickExistingRule')}
                 </Button>
+                {canAddRules ? (
+                  <Button
+                    type="link"
+                    className="inline-flex h-auto items-center !gap-1 p-0 text-[13px]"
+                    onClick={() => openCreate(org.id, '')}
+                  >
+                    <svg viewBox="0 0 12 12" className="h-3 w-3 shrink-0" aria-hidden>
+                      <path d="M6 1.25v9.5M1.25 6h9.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                    </svg>
+                    {t('system.user.form.createRule')}
+                  </Button>
+                ) : null}
                 {rows.length > 0 ? (
                   <Button
                     type="link"

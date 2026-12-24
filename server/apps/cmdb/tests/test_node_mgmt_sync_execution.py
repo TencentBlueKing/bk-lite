@@ -430,7 +430,7 @@ def test_task_entry_recovers_stale_runs_before_collect(mocker):
 
 def test_access_point_pagination_uses_run_deadline_and_heartbeat(mocker):
     run = NodeMgmtSyncService.acquire_run("sync")
-    mocker.patch.object(NodeMgmtSyncService, "_cloud_region_name_map", return_value={})
+    mocker.patch.object(NodeMgmtSyncService, "_cloud_region_zone_map", return_value={})
     fetch = mocker.patch.object(NodeMgmtSyncService, "_fetch_node_mgmt_pages", return_value=[])
 
     assert NodeMgmtSyncService._pick_access_point(1, run=run) is None

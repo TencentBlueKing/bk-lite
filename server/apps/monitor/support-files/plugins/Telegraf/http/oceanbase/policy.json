@@ -745,7 +745,7 @@
     {
       "name": "SSL证书过期",
       "object": "OceanBase OCP",
-      "alert_name": "OceanBase ${instance_id} SSL证书过期，当前 ${value}",
+      "alert_name": "OceanBase ${resource_name} SSL证书过期，当前 ${value}",
       "description": "Excel 粉色告警 ssl_certificate_is_expired，Scope=OCP。Excel 为布尔事件（无数字阈值）。该对象存在活动告警则触发。",
       "metric_name": "oceanbase_alarm_ssl_certificate_is_expired_gauge",
       "algorithm": "last_over_time",
@@ -764,7 +764,7 @@
       "alert_name": "OceanBase 主机 ${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "Excel Realtime 指标 cpu_percent，压缩包现场有值。默认 80/90/95%。",
       "metric_name": "cpu_percent_gauge",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "warning",
@@ -786,7 +786,11 @@
       "group_by": [
         "instance_id",
         "resource_id"
-      ]
+      ],
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "主机内存使用率过高",
@@ -794,21 +798,16 @@
       "alert_name": "OceanBase 主机 ${resource_name} 内存使用率过高，当前 ${value}",
       "description": "Excel Realtime 指标 memory_percent，压缩包现场有值。默认 80/90/95%。",
       "metric_name": "memory_percent_gauge",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
-          "level": "warning",
-          "value": 80,
-          "method": ">="
-        },
-        {
           "level": "error",
-          "value": 90,
+          "value": 95,
           "method": ">="
         },
         {
-          "level": "critical",
-          "value": 95,
+          "level": "warning",
+          "value": 90,
           "method": ">="
         }
       ],
@@ -816,7 +815,11 @@
       "group_by": [
         "instance_id",
         "resource_id"
-      ]
+      ],
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "主机磁盘使用率过高",
@@ -854,7 +857,7 @@
       "alert_name": "OceanBase 租户 ${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "Excel Realtime 指标 ob_tenant_cpu_percent，压缩包现场有值。默认 80/90/95%。",
       "metric_name": "ob_tenant_cpu_percent_gauge",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "warning",
@@ -876,7 +879,11 @@
       "group_by": [
         "instance_id",
         "resource_id"
-      ]
+      ],
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "租户内存使用率过高",
@@ -974,7 +981,7 @@
       "alert_name": "OceanBase 集群 ${resource_name} CPU 使用率过高，当前 ${value}",
       "description": "压缩包有值的集群 cpu_percent。默认 80/90/95%。",
       "metric_name": "cpu_percent_gauge",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "warning",
@@ -996,15 +1003,19 @@
       "group_by": [
         "instance_id",
         "resource_id"
-      ]
+      ],
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "OCP JVM 堆使用率过高",
       "object": "OceanBase OCP",
-      "alert_name": "OceanBase OCP ${instance_id} JVM 堆使用率过高，当前 ${value}",
+      "alert_name": "OceanBase OCP ${resource_name} JVM 堆使用率过高，当前 ${value}",
       "description": "压缩包有值的 ocp_jvm_heap_memory_used_percent。默认 80/90/95%。",
       "metric_name": "ocp_jvm_heap_memory_used_percent_gauge",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "warning",
@@ -1022,7 +1033,11 @@
           "method": ">="
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     }
   ]
 }

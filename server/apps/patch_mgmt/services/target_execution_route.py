@@ -42,7 +42,7 @@ def _cloud_region_name(cloud_region_id: Optional[int]) -> str:
     if not cloud_region_id:
         raise ValueError("目标未配置云区域")
     try:
-        return CloudRegion.objects.get(pk=cloud_region_id).name
+        return CloudRegion.objects.get(pk=cloud_region_id).routing_name
     except CloudRegion.DoesNotExist as exc:
         raise ValueError(f"云区域 {cloud_region_id} 不存在") from exc
 
@@ -64,9 +64,7 @@ def _regional_ansible_executor_id(cloud_region_id: Optional[int]) -> str:
     try:
         return AnsibleExecutorResolver.resolve(int(cloud_region_id))
     except Exception as exc:  # noqa: BLE001
-        raise TargetExecutorUnavailable(
-            f"云区域 {cloud_region_id} 下未找到健康的 Ansible Executor"
-        ) from exc
+        raise TargetExecutorUnavailable(f"云区域 {cloud_region_id} 下未找到健康的 Ansible Executor") from exc
 
 
 def resolve_target_execution_route(target: Any) -> TargetExecutionRoute:

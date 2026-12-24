@@ -29,11 +29,13 @@ function ElapsedWait({ startedAt }: { startedAt?: number }) {
 
 export default function ChatTurnStatus({
   state,
+  inline = false,
   onViewProcess,
   onViewConfirmation,
   className = '',
 }: {
   state: ChatTurnStatusState | null;
+  inline?: boolean;
   onViewProcess?: () => void;
   onViewConfirmation?: () => void;
   className?: string;
@@ -48,6 +50,14 @@ export default function ChatTurnStatus({
   const taskId = 'taskId' in state ? state.taskId : undefined;
   const phaseKey = unconfirmed && taskId ? 'unconfirmed_job' : phase;
   const text = t(`chat.turnStatus.${phaseKey}`, undefined, taskId ? { id: taskId } : undefined);
+  if (inline && running) {
+    return (
+      <div data-chat-turn-status={phase} className="flex min-w-0 items-center gap-2 text-[13px] leading-6 text-[var(--color-text-2)]">
+        <span aria-hidden className="h-2 w-2 shrink-0 rounded-full bg-current motion-safe:animate-pulse" />
+        <span role="status">{text}</span>
+      </div>
+    );
+  }
   const showsConfirmation = waiting && onViewConfirmation;
   const onView = showsConfirmation ? onViewConfirmation : onViewProcess;
 

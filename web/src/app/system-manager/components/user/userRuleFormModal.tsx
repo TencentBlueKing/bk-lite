@@ -436,7 +436,8 @@ const UserRuleFormModal: React.FC<UserRuleFormModalProps> = ({
           >
             <GroupTreeSelect
               multiple={false}
-              disabled={orgLocked}
+              disabled={orgLocked || mode === 'preview'}
+              showSearch
               placeholder={`${t('common.inputMsg')}${t('system.data.group')}`}
             />
           </Form.Item>

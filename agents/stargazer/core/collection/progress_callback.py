@@ -10,10 +10,7 @@ from core.logger import logger, safe_exception_info
 PROGRESS_SUBJECT = "receive_collection_progress"
 _ERROR_CODE_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _TIMEOUT_DETAIL_RE = re.compile(r"^(?:\S{1,64} 的)?(?:远程脚本|采集调用)在[1-9][0-9]{0,4}秒内没有返回$")
-_SCRIPT_DETAIL_RE = re.compile(
-    r"^(?:\S{1,64} 的)?(?:脚本输出不符合解析条件，无法解析(?:。脚本输出：\S.{0,100})?"
-    r"|脚本退出码为 [1-9][0-9]{0,4}(?:。脚本输出：\S.{0,100})?)$"
-)
+_SCRIPT_DETAIL_RE = re.compile(r"^(?:\S{1,64} 的)?(?:脚本输出不符合解析条件，无法解析(?:。脚本输出：\S.{0,100})?" r"|脚本退出码为 [1-9][0-9]{0,4}(?:。脚本输出：\S.{0,100})?)$")
 
 
 def _collect_error_code(summary: Mapping[str, Any], collect_failed: bool) -> str:
@@ -35,7 +32,7 @@ def build_progress_messages(*, params: Mapping[str, Any], round_key: str, summar
     channel = "topology" if instance_id.endswith("_topology") else "device"
     total = int(summary.get("total") or 0)
     done = int(summary.get("collection_succeeded") or 0)
-    failed = int(summary.get("collection_failed") or 0)
+    failed = int(summary.get("collection_failed") or 0) + int(summary.get("unreachable") or 0)
     base = {
         "collect_task_id": params.get("collect_task_id"),
         "round_key": str(round_key),
@@ -58,6 +55,9 @@ def build_progress_messages(*, params: Mapping[str, Any], round_key: str, summar
         messages[0]["detail"] = detail[:80]
     elif _SCRIPT_DETAIL_RE.fullmatch(detail):
         messages[0]["detail"] = detail[:160]
+    failures = str(summary.get("failure_samples") or "").strip()
+    if failures and failures != "-":
+        messages[0]["failures"] = failures[:400]
     if collect_failed or str(params.get("callback_subject") or "").strip():
         return messages
     marker_published = int(summary.get("round_complete_marker_published") or 0) == 1

@@ -318,16 +318,12 @@ def test_many_groups_list_without_model_text_and_tool_wrappers_reraise():
     assert row.waiting["resume_conversation_id"]
     assert [item["path"] for item in row.waiting["choices"]] == paths
 
-    from apps.opspilot.metis.llm.tools.cmdb.utils import call_cmdb_params
-    from apps.opspilot.metis.llm.tools.monitor.utils import call_monitor_rpc
+    from apps.opspilot.metis.llm.tools.openapi_http import invoke_openapi_http
 
     config = {"configurable": {TOOL_ACTOR_KEY: probe.stamp, "caller_identity": probe.forged}}
-    with pytest.raises(OrganizationChoiceRequired) as cmdb_choice:
-        call_cmdb_params("search_inst", config)
-    with pytest.raises(OrganizationChoiceRequired) as monitor_choice:
-        call_monitor_rpc("query", config)
-    assert cmdb_choice.value.reply == reply
-    assert monitor_choice.value.reply == reply
+    with pytest.raises(OrganizationChoiceRequired) as http_choice:
+        invoke_openapi_http("GET", "system-mgmt/openapi-catalog", None, None, config)
+    assert http_choice.value.reply == reply
 
 
 def test_bad_reply_resends_the_list_and_selection_resumes_without_a_duplicate_user_line():
@@ -555,20 +551,25 @@ def test_unmapped_user_does_not_get_a_list():
     assert _binding(scene.channel, scene.user) is None
 
 
-def test_tool_exception_middleware_does_not_rewrite_the_choice():
-    from langchain_core.messages import ToolMessage
+@pytest.mark.asyncio
+async def test_session_propagates_organization_choice():
+    from unittest.mock import AsyncMock
 
-    from apps.opspilot.metis.llm.middleware.tool_runtime import ToolExceptionAsResultMiddleware
+    from langchain_core.tools import tool
 
-    middleware = ToolExceptionAsResultMiddleware()
+    from apps.opspilot.metis.llm.chain.entity import BasicLLMRequest
+    from apps.opspilot.services.pi_tools import ToolSession
 
-    def boom(_request):
+    @tool
+    def cmdb_search():
+        """Search authorized resources."""
         raise OrganizationChoiceRequired("请选择组织，回复序号或完整路径。")
 
-    request = SimpleNamespace(tool_call={"name": "cmdb_search", "id": "call-1", "args": {}})
-    with pytest.raises(OrganizationChoiceRequired) as raised:
-        middleware.wrap_tool_call(request, boom)
-    assert not isinstance(raised.value, ToolMessage)
+    session = ToolSession(BasicLLMRequest(user_message="查询资源"), AsyncMock())
+    session.business.tools = [cmdb_search]
+    async with session:
+        with pytest.raises(OrganizationChoiceRequired) as raised:
+            await session.call("cmdb_search", {}, "call-1")
     assert raised.value.reply.startswith("请选择组织")
 
 

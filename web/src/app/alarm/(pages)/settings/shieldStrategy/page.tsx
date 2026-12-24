@@ -16,7 +16,8 @@ import { useTranslation } from '@/utils/i18n';
 import { useSettingsTable } from '@/app/alarm/hooks/useSettingsTable';
 import { useCommon } from '@/app/alarm/context/common';
 import { formatUserDisplayName, UserDisplayItem } from '@/utils/userDisplay';
-import { formatSuppressionTime, shieldRuntimeColor, shieldRuntimeLabelKey } from '@/app/alarm/utils/shieldDisplay';
+import { shieldRuntimeColor, shieldRuntimeLabelKey } from '@/app/alarm/utils/shieldDisplay';
+import SuppressionTimeCell from './components/suppressionTimeCell';
 
 const ShieldStrategy: React.FC = () => {
   const { t } = useTranslation();
@@ -59,7 +60,7 @@ const ShieldStrategy: React.FC = () => {
       title: t('settings.assignTime'),
       key: 'suppression_time',
       width: 280,
-      render: (_: unknown, row: AlertShieldListItem) => formatSuppressionTime(row.suppression_time, t),
+      render: (_: unknown, row: AlertShieldListItem) => <SuppressionTimeCell value={row.suppression_time} />,
     },
     {
       title: t('settings.shieldDisplay.runtimeStatus'),

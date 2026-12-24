@@ -335,3 +335,27 @@ it("shows the script as code and keeps the decision buttons outside the code blo
     expect(getByRole("button", { name }).closest("pre")).toBeNull();
   }
 });
+
+it('测试实时与两窗历史使用同一轮服务端时间，旧数据缺时间不显示耗时', () => {
+  const start = { type: 'RUN_STARTED' as const, runId: 'r', timestamp: 1000 };
+  const end = { type: 'RUN_FINISHED' as const, runId: 'r', timestamp: 19250 };
+  const frames = [start, { type: 'TEXT_MESSAGE_CONTENT' as const, timestamp: 1700, delta: '结果' }, end];
+  const bot: CustomChatMessage = { id: 'reply', role: 'bot', content: '' };
+  let messages = [bot];
+  const handler = new AGUIMessageHandler(bot, update => { messages = update(messages); }, new Map(), undefined, true);
+  frames.forEach(frame => handler.handle(frame));
+  expect(messages[0].elapsedMs).toBe(18250);
+  expect(processHistoryMessageWithExtras(frames, 'bot').elapsedMs).toBe(18250);
+  expect(mapPlatformMessages([{ role: 'assistant', content: JSON.stringify(frames) }])[0].metadata?.elapsedMs).toBe(18250);
+
+  for (const invalid of [
+    [{ type: 'RUN_STARTED', runId: 'r' }, end],
+    [start, { type: 'RUN_FINISHED', runId: 'r' }],
+    [start, { ...end, runId: 'another' }],
+    [start, { ...end, timestamp: 900 }],
+    [start, { ...end, timestamp: Infinity }],
+    [start, { type: 'RUN_ERROR', timestamp: 2000 }],
+  ]) {
+    expect(replayChatContent(invalid).elapsedMs).toBeUndefined();
+  }
+});

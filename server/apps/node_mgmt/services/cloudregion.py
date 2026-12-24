@@ -55,7 +55,7 @@ class RegionService:
 
         云区域环境通过 webhookd proxy 部署时，会将 ``ZONE_NAME`` 注入到
         ``NATS_INSTANCE_ID``，因此 region 级 ``nats-executor`` 的实例 ID
-        固定等于 ``cloud_region.name``；``stargazer`` 则在此基础上追加
+        固定等于 ``cloud_region.zone_name``；``stargazer`` 则在此基础上追加
         ``_stargazer`` 后缀。
 
         注意：这与节点/采集器路径中使用 ``node.id`` 作为实例 ID 的语义不同，
@@ -387,12 +387,12 @@ class RegionService:
             raise BaseAppException("NATS_INSTALLER_USERNAME conflicts with another Proxy NATS account")
 
         region_executor_instance_id = RegionService.get_region_service_instance_id(
-            cloud_region.name,
+            cloud_region.routing_name,
             CloudRegionServiceConstants.NATS_EXECUTOR_SERVICE_NAME,
         )
         webhook_params = RegionService._build_proxy_package_payload(
             cloud_region_id=cloud_region_id,
-            cloud_region_name=cloud_region.name,
+            cloud_region_name=cloud_region.routing_name,
             server_url=server_url,
             use_v2=use_v2,
             leaf_config=leaf_config,

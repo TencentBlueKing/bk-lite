@@ -17,7 +17,7 @@ from core.collection.contracts import (
     StructuredMetricsPayload,
     TargetCollectionResult,
     build_collection_result_id,
-    has_publishable_metrics,
+    should_publish_collection_metrics,
 )
 from core.collection.round_metadata import (
     SUPPORTED_MODELS,
@@ -824,7 +824,7 @@ class NatsResultPublisher:
             except Exception as error:  # noqa: BLE001 - 返回逐目标失败，不抛整批
                 yield result_id, error
                 continue
-            if result.status != "success" or not has_publishable_metrics(result.value):
+            if not should_publish_collection_metrics(result.status, result.value):
                 yield result_id, None
                 continue
             params = self._result_params(request, result, lease, result_id, attempt_state=attempt_state)
@@ -959,7 +959,7 @@ class NatsResultPublisher:
             )
             await callback_publish(payload, params, request.task_id)
             return
-        if result.status != "success" or not has_publishable_metrics(result.value):
+        if not should_publish_collection_metrics(result.status, result.value):
             return
 
         await self._persist_round_metadata(request, result)

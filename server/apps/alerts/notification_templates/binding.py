@@ -11,13 +11,17 @@ from apps.alerts.constants.constants import LevelType
 from apps.alerts.models.models import Level
 from apps.alerts.models.notification_template import NotificationTemplate, NotificationTemplateContent, NotificationTemplateReference
 from apps.alerts.notification_templates.channel_format import (
+    DEDICATED_BODY_TYPES,
     EXCLUDED,
     GENERIC_BODY,
     GENERIC_TEXT,
+    TEMPLATE_PARAM_TYPES,
     TEMPLATE_PARAMS,
     classify_channel,
     parameter_declaration,
+    uses_channel_instance,
 )
+from apps.system_mgmt.services.notification_channel_pack import notification_manifest
 from apps.alerts.notification_templates.events import MAX_EVENT_ROWS, event_row, inspect_event_usage
 from apps.alerts.notification_templates.renderer import build_alert_context, render_source
 from apps.alerts.notification_templates.timefmt import resolve_display_timezone
@@ -178,9 +182,9 @@ def build_runtime_alert_context(alert, receivers, scene, notification_context=No
     )
 
 
-def _parameter_table_matches(content, channel) -> bool:
+def parameter_templates_match_channel(parameter_templates, channel) -> bool:
     declaration = parameter_declaration(channel)
-    stored = content.parameter_templates or {}
+    stored = parameter_templates or {}
     values = stored.get("values")
     return stored.get("mode") == declaration["mode"] and (
         (declaration["mode"] == "named" and isinstance(values, dict) and set(values) == set(declaration["names"]))
@@ -188,18 +192,57 @@ def _parameter_table_matches(content, channel) -> bool:
     )
 
 
-def _content_for_channel(template, channel):
+def _parameter_table_matches(content, channel) -> bool:
+    return parameter_templates_match_channel(content.parameter_templates, channel)
+
+
+def excluded_channel_reason(channel) -> str:
+    channel_type = getattr(channel, "channel_type", "") or ""
+    if channel_type == "nats":
+        return "该通知渠道不支持告警模板"
+    if channel_type not in DEDICATED_BODY_TYPES and channel_type not in TEMPLATE_PARAM_TYPES and notification_manifest(channel_type) is None:
+        return "渠道包未加载"
+    return "该通知渠道不支持告警模板"
+
+
+def finalize_parameter_value(value) -> str:
+    text = str(value or "").replace("\r\n", "\n").replace("\r", "\n").replace("\n", " ")
+    if not text.strip():
+        raise TemplateBindingError("变量渲染结果不能为空")
+    return text
+
+
+def render_parameter_templates(parameter_templates, context, scope):
+    values = parameter_templates["values"]
+    sources = list(values.values() if isinstance(values, dict) else values)
+    rendered_values = []
+    missing_fields = []
+    for source in sources:
+        rendered = render_source(source, context, channel_type=GENERIC_TEXT, scope=scope)
+        rendered_values.append(finalize_parameter_value(rendered.value))
+        missing_fields.extend(rendered.missing_fields)
+    template_params = dict(zip(values, rendered_values)) if isinstance(values, dict) else rendered_values
+    return template_params, list(dict.fromkeys(missing_fields))
+
+
+def content_for_channel(template, channel):
     kind = classify_channel(channel)
     if kind == EXCLUDED:
-        raise TemplateBindingError("该通知渠道不支持告警模板")
-    content = template.contents.filter(channel_type=channel.channel_type).first()
-    if content is None and kind == GENERIC_BODY:
-        content = template.contents.filter(channel_type=GENERIC_TEXT).first()
+        raise TemplateBindingError(excluded_channel_reason(channel))
+    if uses_channel_instance(channel):
+        channel_id = getattr(channel, "pk", None) or getattr(channel, "id", None)
+        content = template.contents.filter(channel_id=channel_id).first() if channel_id else None
+    else:
+        content = template.contents.filter(channel_type=channel.channel_type, channel_id__isnull=True).first()
     if content is None:
         raise TemplateBindingError("模板不存在或未配置该通知方式")
     if kind == TEMPLATE_PARAMS and not _parameter_table_matches(content, channel):
         raise TemplateBindingError("变量表与通知渠道的变量声明不一致")
     return content, kind
+
+
+def _content_for_channel(template, channel):
+    return content_for_channel(template, channel)
 
 
 def render_bound_template(template_id, channel_type, alert, receivers, scene, notification_context=None, event_context_loader=None, channel=None):
@@ -238,19 +281,13 @@ def render_bound_template(template_id, channel_type, alert, receivers, scene, no
             events_context = load_event_context(alert, sources)
     context = build_runtime_alert_context(alert, receivers, scene, notification_context, events_context, display_timezone)
     if kind == TEMPLATE_PARAMS:
-        rendered_values = []
-        missing_fields = []
-        for source in sources:
-            rendered = render_source(source, context, channel_type=GENERIC_TEXT, scope=template.scope)
-            rendered_values.append(rendered.value)
-            missing_fields.extend(rendered.missing_fields)
-        template_params = dict(zip(content.parameter_templates["values"], rendered_values)) if isinstance(values, dict) else rendered_values
+        template_params, missing_fields = render_parameter_templates(content.parameter_templates, context, template.scope)
         return BoundTemplateResult(
             title="",
             content="",
             template_id=template.id,
             revision=template.revision,
-            missing_fields=list(dict.fromkeys(missing_fields)),
+            missing_fields=missing_fields,
             template_params=template_params,
         )
     render_type = GENERIC_TEXT if kind == GENERIC_BODY else channel.channel_type
@@ -281,30 +318,20 @@ def _iter_bound_channels(notify_channels, config):
 
 
 def _binding_content_error(template, channel, channel_kind):
-    if channel_kind == GENERIC_BODY:
-        matched = template.contents.filter(channel_type__in=[channel.channel_type, GENERIC_TEXT]).exists()
-        return "" if matched else "模板未配置当前渠道类型"
-    if channel_kind == TEMPLATE_PARAMS:
-        content = template.contents.filter(channel_type=channel.channel_type).first()
-        if content is None:
-            return "模板未配置当前渠道类型"
-        if not _parameter_table_matches(content, channel):
-            return "变量表与通知渠道的变量声明不一致"
-        return ""
-    if template.contents.filter(channel_type=channel.channel_type).exists():
-        return ""
-    return "模板未配置当前渠道类型"
+    try:
+        content_for_channel(template, channel)
+    except TemplateBindingError as exc:
+        return str(exc)
+    return ""
 
 
 def validate_assignment_template_bindings(notify_channels, config, request=None):
     bound_channels = list(_iter_bound_channels(notify_channels, config))
-    if not any(isinstance(channel, dict) and channel.get("notification_templates") is not None for channel, _locator, _scene in bound_channels):
-        return
     authorized = set(get_authorized_group_ids(request)) if request and not getattr(request.user, "is_superuser", False) else None
     channel_specs = [
         (channel.get("id"), channel.get("channel_type"))
         for channel, _locator, _scene in bound_channels
-        if isinstance(channel, dict) and isinstance(channel.get("notification_templates"), dict) and channel.get("id") is not None
+        if isinstance(channel, dict) and channel.get("id") is not None
     ]
     trusted_channels = _load_trusted_channels(channel_specs, authorized)
     errors = []
@@ -313,10 +340,20 @@ def validate_assignment_template_bindings(notify_channels, config, request=None)
             errors.append({"locator": locator, "detail": "通知渠道配置必须是对象"})
             continue
         bindings = channel.get("notification_templates")
+        if channel.get("channel_type") == IM_CHANNEL_TYPE:
+            trusted_preview = trusted_channels.get(("im", str(channel.get("id"))))
+        else:
+            trusted_preview = trusted_channels.get(("channel", str(channel.get("id"))))
+        requires_binding = trusted_preview is not None and uses_channel_instance(trusted_preview)
         if bindings is None:
+            if requires_binding:
+                errors.append({"locator": locator, "detail": "短信、语音和自定义渠道必须绑定通知模板"})
             continue
         if not isinstance(bindings, dict):
             errors.append({"locator": locator, "detail": "notification_templates 必须是对象"})
+            continue
+        if requires_binding and not any(template_id is not None for template_id in bindings.values()):
+            errors.append({"locator": locator, "detail": "短信、语音和自定义渠道必须绑定通知模板"})
             continue
         if channel.get("channel_type") == IM_CHANNEL_TYPE:
             trusted_channel = trusted_channels.get(("im", str(channel.get("id"))))

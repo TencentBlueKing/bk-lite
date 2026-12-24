@@ -3,79 +3,86 @@
   "plugin": "Tomcat",
   "templates": [
     {
-      "name": "Tomcat 请求处理时间过长",
-      "alert_name": "Tomcat ${resource_name} 请求延迟过高，当前 ${value}",
-      "description": "检测 Tomcat 请求平均处理时间，若超阈值需优化应用代码或数据库查询。",
-      "metric_name": "tomcat_connector_processing_time",
-      "algorithm": "avg_over_time",
+      "name": "Tomcat 线程池使用率过高",
+      "alert_name": "Tomcat 实例 ${resource_name} 线程池使用率过高，当前 ${value}",
+      "description": "忙碌线程占最大线程数的比例。耗尽后请求会排队或超时。",
+      "metric_name": "tomcat_connector_current_thread_utilization",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
-          "value": 0.5,
+          "value": 95,
           "method": ">="
         },
         {
           "level": "error",
-          "value": 0.3,
+          "value": 85,
           "method": ">="
         },
         {
           "level": "warning",
-          "value": 0.1,
+          "value": 75,
           "method": ">="
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
-      "name": "Tomcat 单请求最大耗时异常",
-      "alert_name": "Tomcat ${resource_name} 存在超长请求，当前 ${value}",
-      "description": "监控单个请求最大耗时，若过高可能表明存在阻塞操作或死锁，需检查线程堆栈。",
-      "metric_name": "tomcat_connector_max_time",
-      "algorithm": "max_over_time",
+      "name": "Tomcat 请求错误率过高",
+      "alert_name": "Tomcat 实例 ${resource_name} 请求错误率过高，当前 ${value}",
+      "description": "错误请求占全部请求的比例，持续偏高说明应用报错或被异常访问。",
+      "query_condition": {
+        "type": "formula",
+        "result_name": "请求错误率",
+        "expression": "A / B * 100",
+        "queries": [
+          {
+            "ref": "A",
+            "metric_name": "tomcat_connector_error_count_rate",
+            "filter": [],
+            "group_algorithm": "max",
+            "group_by": [
+              "instance_id"
+            ]
+          },
+          {
+            "ref": "B",
+            "metric_name": "tomcat_connector_request_count_rate",
+            "filter": [],
+            "group_algorithm": "max",
+            "group_by": [
+              "instance_id"
+            ]
+          }
+        ]
+      },
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
-          "value": 5,
-          "method": ">="
-        },
-        {
-          "level": "error",
-          "value": 3,
+          "value": 20,
           "method": ">="
         },
         {
           "level": "warning",
-          "value": 1,
-          "method": ">="
-        }
-      ],
-      "group_algorithm": "max"
-    },
-    {
-      "name": "Tomcat 错误请求数突增",
-      "alert_name": "Tomcat ${resource_name} 错误率升高，当前 ${value}",
-      "description": "检测错误请求数，若突增需检查应用日志或依赖服务状态。",
-      "metric_name": "tomcat_connector_error_count",
-      "algorithm": "max_over_time",
-      "threshold": [
-        {
-          "level": "critical",
-          "value": 10,
-          "method": ">="
-        },
-        {
-          "level": "error",
           "value": 5,
           "method": ">="
-        },
-        {
-          "level": "warning",
-          "value": 2,
-          "method": ">="
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id"
+      ],
+      "metric_unit": "percent",
+      "calculation_unit": "percent",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     }
   ]
 }

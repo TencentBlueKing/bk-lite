@@ -203,3 +203,22 @@ test('copy tip source does not portal onto document.body', () => {
   assert.doesNotMatch(source, /createPortal\([\s\S]*document\.body/);
   assert.doesNotMatch(source, /,\s*document\.body\s*\)/);
 });
+
+test('inline actions wait for hover or focus and announce denied clipboard access', async () => {
+  installDocument();
+  const renderer = await renderActions({ inline: true, showActions: false, onFeedback: async () => {}, isLastBotMessage: true });
+  const copy = renderer.root.findByProps({ 'aria-label': '复制' });
+  assert.match(copy.parent.props.className, /pointer-events-none opacity-0/);
+  assert.match(copy.parent.props.className, /focus-within:opacity-100/);
+  const clipboard = navigator.clipboard;
+  try {
+    navigator.clipboard = undefined;
+    await act(async () => { copy.props.onClick(); });
+    await flush();
+    assert.equal(renderer.root.findByProps({ role: 'alert' }).children[0], '无法复制消息');
+    assert.equal(renderer.root.findAllByProps({ 'aria-label': COPY_SUCCESS_LABEL }).length, 0);
+  } finally {
+    navigator.clipboard = clipboard;
+    await act(async () => renderer.unmount());
+  }
+});

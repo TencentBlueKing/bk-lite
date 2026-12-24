@@ -22,11 +22,11 @@
       "alert_name": "接入设备${resource_name} 主控 ${metric__controller} 温度过高，当前 ${value}",
       "description": "监控 Loop Telecom AM3440 主控卡温度，持续偏高提示机房散热或风扇异常。",
       "metric_name": "device_temperature_celsius",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
-          "value": 65,
+          "value": 70,
           "method": ">"
         },
         {
@@ -36,11 +36,15 @@
         },
         {
           "level": "warning",
-          "value": 55,
+          "value": 50,
           "method": ">"
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     }
   ]
 }

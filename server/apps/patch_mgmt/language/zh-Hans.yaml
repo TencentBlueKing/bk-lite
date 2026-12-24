@@ -172,6 +172,8 @@ assessment:
   package_version_below: "{package} 已安装版本低于最低版本"
   kb_applicable_not_installed: "{kb} 适用但未安装"
   kb_installed: "已安装 {kb}"
+  kb_superseded_installed: "{kb} 已由后续补丁 {replacement} 覆盖"
+  kb_superseded_missing: "{kb} 已被后续补丁 {replacement} 替代，请安装 {replacement}"
   kb_not_applicable: "{kb} 不适用于当前主机"
   kb_status_unknown: "无法确认 {kb} 的安装、适用或替代状态"
   dotnet_release_unknown: "未采集到 .NET Framework Release，无法判断 {kb} 的包版本适用性"

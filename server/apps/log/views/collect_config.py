@@ -17,7 +17,13 @@ from apps.core.utils.current_team_scope import (
 )
 from apps.core.utils.loader import LanguageLoader
 from apps.core.utils.module_scope import effective_module_privilege
-from apps.core.utils.permission_utils import get_instance_permission_map, get_instance_permissions, get_permission_rules, get_permissions_rules
+from apps.core.utils.permission_utils import (
+    get_instance_permission_map,
+    get_instance_permissions,
+    get_permission_rules,
+    get_permissions_rules,
+    permission_for_listed_instance,
+)
 from apps.core.utils.web_utils import WebUtils
 from apps.log.constants.collect_type import DISPLAY_CATEGORY_ORDER
 from apps.log.constants.language import LanguageConstants
@@ -393,6 +399,8 @@ class CollectInstanceViewSet(ViewSet):
             values = [values]
         orgs = set()
         for value in values:
+            if isinstance(value, dict):
+                value = value.get("id")
             try:
                 orgs.add(int(value))
             except (TypeError, ValueError):
@@ -661,10 +669,12 @@ class CollectInstanceViewSet(ViewSet):
             return WebUtils.response_success(data)
 
         for instance_info in data["items"]:
-            if instance_info["id"] in inst_permission_map:
-                instance_info["permission"] = inst_permission_map[instance_info["id"]]
-            else:
-                instance_info["permission"] = PermissionConstants.DEFAULT_PERMISSION
+            instance_info["permission"] = permission_for_listed_instance(
+                permission,
+                instance_info["id"],
+                instance_info.get("organization") or instance_info.get("organizations") or [],
+                inst_permission_map,
+            )
 
         return WebUtils.response_success(data)
 

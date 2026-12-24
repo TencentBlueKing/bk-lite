@@ -7,25 +7,29 @@
       "alert_name": "路由器${resource_name} 温度过高，当前 ${value}",
       "description": "监控 Sierra Wireless AirLink（ALEOS）设备板载/无线温度（SIERRA-MIB，IANA PEN 20542，直接以摄氏度上报无缩放），当超过阈值时触发告警，提示机箱过热风险，防止蜂窝模块热保护停机。",
       "metric_name": "device_temperature_celsius",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
-          "value": 75,
+          "value": 80,
           "method": ">"
         },
         {
           "level": "error",
-          "value": 65,
+          "value": 70,
           "method": ">"
         },
         {
           "level": "warning",
-          "value": 55,
+          "value": 60,
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     }
   ]
 }

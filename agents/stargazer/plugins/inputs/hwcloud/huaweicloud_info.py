@@ -283,14 +283,12 @@ class HuaweiCloudManager:
 
     async def probe(self):
         from core.collection.contracts import AccessProbeResult, AccessProbeStatus
+        from core.collection.minimal_probe import classify_cloud_failure
 
         result = await asyncio.to_thread(self._probe_connection)
         if isinstance(result, dict) and result.get("result"):
             return AccessProbeResult(status=AccessProbeStatus.READY)
-        return AccessProbeResult(
-            status=AccessProbeStatus.SERVICE_UNAVAILABLE,
-            error_code="hwcloud_connection_failed",
-        )
+        return classify_cloud_failure(result)
 
     def get_platform(self):
         """平台对象（hwcloud）：字段对齐 attr-hwcloud（endpoint）。"""

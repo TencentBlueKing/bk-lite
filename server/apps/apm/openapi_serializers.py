@@ -2,7 +2,7 @@
 
 from rest_framework import serializers
 
-from apps.core.openapi.serializers import OpenAPIRequestSerializer, PaginatedRequestSerializer
+from apps.core.openapi.serializers import OpenAPIDateTimeField, OpenAPIRequestSerializer, PaginatedRequestSerializer
 
 
 class ApmPageQuerySerializer(PaginatedRequestSerializer):
@@ -31,16 +31,16 @@ class ApmServiceMetricQuerySerializer(OpenAPIRequestSerializer):
     """服务请求量、错误率和耗时。时间窗最长 7 天。"""
 
     service_id = serializers.CharField(max_length=64)
-    start = serializers.DateTimeField()
-    end = serializers.DateTimeField()
+    start = OpenAPIDateTimeField()
+    end = OpenAPIDateTimeField()
     environment = serializers.CharField(required=False, default="", allow_blank=True, max_length=256)
 
 
 class ApmTraceQuerySerializer(OpenAPIRequestSerializer):
     """调用摘要。时间窗最长 1 小时，单次最多 100 条。"""
 
-    start = serializers.DateTimeField()
-    end = serializers.DateTimeField()
+    start = OpenAPIDateTimeField()
+    end = OpenAPIDateTimeField()
     service_id = serializers.CharField(required=False, max_length=64)
     status = serializers.ChoiceField(choices=("ok", "error"), required=False)
     limit = serializers.IntegerField(required=False, default=20, min_value=1, max_value=100)

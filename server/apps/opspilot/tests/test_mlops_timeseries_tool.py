@@ -359,7 +359,7 @@ def test_cache_miss_does_not_requery_monitor(names, monkeypatch):
     def _rpc(*_args, **_kwargs):
         raise AssertionError("预测工具不应重发监控查询")
 
-    monkeypatch.setattr("apps.opspilot.metis.llm.tools.monitor.utils.call_monitor_rpc", _rpc)
+    monkeypatch.setattr("apps.opspilot.metis.llm.tools.openapi_http.send_gateway_request", _rpc)
     calls = []
 
     def _predict(*args, **kwargs):
@@ -375,7 +375,7 @@ def test_cache_miss_does_not_requery_monitor(names, monkeypatch):
         predict_caller=_predict,
     )
     assert result["success"] is False
-    assert "monitor_query_metric_data" in result["error"]
+    assert "GET monitor/metrics/range" in result["error"]
     assert calls == []
 
 

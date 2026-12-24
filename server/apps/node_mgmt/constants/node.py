@@ -44,3 +44,4 @@ class NodeConstants:
     # 权限相关常量
     DEFAULT_PERMISSION = ["View", "Operate"]
     MODULE = "node"
+    INSTANCE_MODULE = "instance"

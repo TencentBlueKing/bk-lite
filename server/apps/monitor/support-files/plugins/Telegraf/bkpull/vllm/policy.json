@@ -83,26 +83,6 @@
       "group_algorithm": "avg"
     },
     {
-      "name": "vLLM 端到端时延过高",
-      "alert_name": "vLLM ${resource_name} 端到端时延 P99 过高，当前 ${value}",
-      "description": "监控端到端请求时延 P99，持续升高影响用户体验与 SLA。",
-      "metric_name": "vllm:e2e_request_latency_seconds_p99",
-      "algorithm": "avg_over_time",
-      "threshold": [
-        {
-          "level": "critical",
-          "value": 60,
-          "method": ">="
-        },
-        {
-          "level": "warning",
-          "value": 30,
-          "method": ">="
-        }
-      ],
-      "group_algorithm": "avg"
-    },
-    {
       "name": "vLLM 逐 Token 时延过高",
       "alert_name": "vLLM ${resource_name} ITL P99 过高，当前 ${value}",
       "description": "监控 Inter-Token Latency P99，持续升高通常意味着 decode 阶段变慢。",

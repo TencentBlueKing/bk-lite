@@ -499,7 +499,7 @@ ITSM 建单处理不消费 closed 事件，不实现留言逐次去重；其它�
 
 运行配置由新表 AlertItsmIntegration 提供，迁移为 0037_itsm_global_integration。原环境变量 ALERT_ITSM_CONNECTIONS 不再作为生产配置来源；同名 Django setting 仅保留为测试注入接缝。规则引用为 integration:<配置 ID>，与实际 ITSM 实例命名空间分离；后者来自实际 requests 规范化后的网关根地址摘要，不随团队、账号或令牌轮换变化。同一网关目标的不同团队不能把同一工单关联两条告警。部署应统一使用同一规范网关地址；无法自动识别不同网关别名背后的同一物理 ITSM。
 
-已有关联工单或 running/unknown 执行时禁止修改目标地址，防止把已有工单 ID 改指另一系统；可以轮换令牌或 CA。尚无在途或成功关联时更换地址须重新输入令牌。配置更新与建单领取、关闭回写及核查提交共享集成行锁，HTTP 仍在事务外。停用阻止新的请求和回写，已取得发送资格的在途请求不能保证撤回。
+已有关联工单或 running/unknown 执行时，禁止把目标改到另一网关（scheme、主机或端口不同），防止把已有工单 ID 改指另一系统；可以轮换令牌或 CA。同一网关仅改 API 路径时，即使已有工单也允许保存，沿用原令牌，并在同一事务把该集成下已有关联的 `instance_id` 改到新地址摘要。换到另一网关且尚无在途或成功关联时，须重新输入令牌。配置更新与建单领取、关闭回写及核查提交共享集成行锁，HTTP 仍在事务外。停用阻止新的请求和回写，已取得发送资格的在途请求不能保证撤回。回环访问内部网关时，若配置了 CA，TLS 仍按用户填写的公开主机名校验证书。
 
 配置接口为内部路由 `/alerts/api/itsm_integration/`（GET 当前团队）、`configure/`（PUT）、`test_connection/`（POST）；读取需要 global_config-View，保存和测试需要 global_config-Edit，同时校验当前团队授权。普通 SystemSetting JSON 接口不存储或暴露 ITSM 凭据。保存采用同事务本地操作审计，审计不包含令牌、证书或请求正文。
 

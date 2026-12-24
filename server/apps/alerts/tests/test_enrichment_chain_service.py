@@ -75,6 +75,19 @@ def test_event_context_to_cmdb_to_alert_to_notification_chain(mock_cmdb_cls, mon
     )
 
 
+def test_fallback_notification_lists_cloud_display_name(monkeypatch):
+    alert = SimpleNamespace(
+        title="CPU high",
+        content="usage > 90%",
+        enrichment={"cmdb": {"cloud": 2, "cloud_display": "腾讯金融云"}},
+        format_created_at=lambda timezone: "2026-11-25 21:22:14",
+    )
+    monkeypatch.setattr(NotifyParamsFormat, "get_user_timezone", lambda self: None)
+    content = NotifyParamsFormat(["ops"], [alert]).format_content()
+    assert "enrichment.cmdb.cloud: 2" in content
+    assert "enrichment.cmdb.cloud_display: 腾讯金融云" in content
+
+
 def test_enrichment_dimension_resolves_from_event_payload():
     event = SimpleNamespace(enrichment={"cmdb": {"owner": "alice"}})
     assert AlertBuilder._resolve_dimensions([event], "enrichment.cmdb.owner") == {"enrichment.cmdb.owner": "alice"}

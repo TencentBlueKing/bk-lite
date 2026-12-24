@@ -59,6 +59,55 @@ def _ids(payload):
     return [item.get("id") for item in payload.get("instance") or []]
 
 
+def _team_ids(payload):
+    ids = []
+    for item in payload.get("team") or []:
+        ids.append(item.get("id") if isinstance(item, dict) else item)
+    return ids
+
+
+def _team_permission(payload, group_id):
+    for item in payload.get("team") or []:
+        if isinstance(item, dict) and item.get("id") == group_id:
+            return item.get("permission")
+    return None
+
+
+def test_user_without_rule_keeps_full_team_permission():
+    group = Group.objects.create(name="grant-none-rule", parent_id=0)
+    user = _user("grant-none-rule-user", group.id)
+
+    payload = _rules(group, user.username, "cmdb", "instances", "host")
+
+    assert _team_permission(payload, group.id) == ["View", "Operate"]
+    assert payload["instance"] == []
+
+
+def test_same_org_view_and_operate_rules_union_permissions():
+    group = Group.objects.create(name="grant-union", parent_id=0)
+    user = _user("grant-union-user", group.id)
+    view_rule = GroupDataRule.objects.create(
+        name="union-view",
+        app="cmdb",
+        group_id=group.id,
+        group_name=group.name,
+        rules={"instances": {"network": {"host": [{"id": "0", "permission": ["View"]}]}}},
+    )
+    operate_rule = GroupDataRule.objects.create(
+        name="union-operate",
+        app="cmdb",
+        group_id=group.id,
+        group_name=group.name,
+        rules={"instances": {"network": {"host": [{"id": "0", "permission": ["View", "Operate"]}]}}},
+    )
+    _bind(user.username, view_rule)
+    _bind(user.username, operate_rule)
+
+    payload = _rules(group, user.username, "cmdb", "instances", "host")
+
+    assert set(_team_permission(payload, group.id)) == {"View", "Operate"}
+
+
 def test_view_only_all_keeps_siblings_and_puts_the_org_on_team():
     group = Group.objects.create(name="grant-view", parent_id=0)
     user = _user("grant-view-user", group.id)
@@ -73,7 +122,8 @@ def test_view_only_all_keeps_siblings_and_puts_the_org_on_team():
 
     payload = _rules(group, user.username, "cmdb", "instances", "host")
 
-    assert group.id in payload["team"]
+    assert group.id in _team_ids(payload)
+    assert _team_permission(payload, group.id) == ["View"]
     assert _ids(payload) == ["uuid-1", "uuid-2"]
     assert [item.get("permission") for item in payload["instance"]] == [
         ["View", "Operate"],
@@ -104,7 +154,8 @@ def test_operate_all_appends_team_and_keeps_a_view_sibling():
 
     payload = _rules(group, user.username, "cmdb", "instances", "host")
 
-    assert group.id in payload["team"]
+    assert group.id in _team_ids(payload)
+    assert _team_permission(payload, group.id) == ["View", "Operate"]
     assert _ids(payload) == ["uuid-3"]
     assert payload["instance"][0].get("permission") == ["View"]
 
@@ -122,11 +173,12 @@ def test_missing_type_stays_on_team_and_explicit_none_does_not():
     _bind(user.username, rule)
 
     missing = _rules(group, user.username, "cmdb", "instances", "host")
-    assert group.id in missing["team"]
+    assert group.id in _team_ids(missing)
+    assert _team_permission(missing, group.id) == ["View", "Operate"]
     assert missing["instance"] == []
 
     none_type = _rules(group, user.username, "cmdb", "instances", "router")
-    assert group.id not in none_type["team"]
+    assert group.id not in _team_ids(none_type)
     assert none_type["instance"] == []
 
 
@@ -144,7 +196,7 @@ def test_string_none_marker_hides_the_type():
 
     payload = _rules(group, user.username, "opspilot", "bot")
 
-    assert group.id not in payload["team"]
+    assert group.id not in _team_ids(payload)
     assert payload["instance"] == []
 
 
@@ -175,11 +227,13 @@ def test_save_writes_unopened_types_as_no_instances_and_leaves_other_rows():
     saved_db = _rules(group, saved_user.username, "cmdb", "instances", "db")
     old_db = _rules(group, old_user.username, "cmdb", "instances", "db")
 
-    assert group.id in saved_host["team"]
+    assert group.id in _team_ids(saved_host)
+    assert _team_permission(saved_host, group.id) == ["View"]
     assert _ids(saved_host) == ["uuid-1", "uuid-2"]
-    assert group.id not in saved_db["team"]
+    assert group.id not in _team_ids(saved_db)
     assert saved_db["instance"] == []
-    assert group.id in old_db["team"]
+    assert group.id in _team_ids(old_db)
+    assert _team_permission(old_db, group.id) == ["View", "Operate"]
 
 
 def test_perform_create_refuses_save_when_catalog_fails():
@@ -232,8 +286,9 @@ def test_perform_create_fills_catalog_gaps():
 
     bot = _rules(group, user.username, "opspilot", "bot")
     skill = _rules(group, user.username, "opspilot", "skill")
-    assert group.id in bot["team"]
-    assert group.id not in skill["team"]
+    assert group.id in _team_ids(bot)
+    assert _team_permission(bot, group.id) == ["View"]
+    assert group.id not in _team_ids(skill)
     assert skill["instance"] == []
 
 
@@ -270,8 +325,9 @@ def test_copy_keeps_stored_rules_only_for_the_same_app_and_org():
     _bind(user.username, created)
     bot = _rules(group, user.username, "opspilot", "bot")
     skill = _rules(group, user.username, "opspilot", "skill")
-    assert group.id in bot["team"]
-    assert group.id not in skill["team"]
+    assert group.id in _team_ids(bot)
+    assert _team_permission(bot, group.id) == ["View"]
+    assert group.id not in _team_ids(skill)
     assert skill["instance"] == []
 
 
@@ -341,7 +397,8 @@ def test_flat_rule_keeps_all_and_specific_resources_for_auth():
     rule.refresh_from_db()
 
     assert rule.rules["instances"]["network"]["host"] == stored
-    assert group.id in payload["team"]
+    assert group.id in _team_ids(payload)
+    assert _team_permission(payload, group.id) == ["View"]
     assert sorted(_ids(payload)) == ["A", "B", "C"]
     permissions = {item["id"]: item["permission"] for item in payload["instance"]}
     assert permissions["A"] == ["View", "Operate"]

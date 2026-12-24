@@ -47,6 +47,43 @@ def test_ssl_cer_plugin_does_not_use_ip_port_identity():
     assert SslCerCollectionPlugin._MODEL_ID is None
 
 
+def test_ssl_cer_failed_row_is_skipped_and_does_not_clear_issuer():
+    from apps.cmdb.collection.collect_plugin.protocol import ProtocolCollectMetrics
+
+    runner = ProtocolCollectMetrics.__new__(ProtocolCollectMetrics)
+    runner.timestamp_gt = True
+    runner.collection_metrics_dict = {"ssl_cer_info_gauge": []}
+    runner.format_data(
+        {
+            "result": [
+                {
+                    "metric": {
+                        "__name__": "ssl_cer_info_gauge",
+                        "inst_name": "ok.example",
+                        "issuer": "CN=Keep",
+                        "collect_status": "success",
+                    },
+                    "value": [1, "1"],
+                },
+                {
+                    "metric": {
+                        "__name__": "ssl_cer_info_gauge",
+                        "inst_name": "bad.example",
+                        "issuer": "",
+                        "collect_status": "failed",
+                        "collect_error": "tls_handshake_failed",
+                    },
+                    "value": [1, "1"],
+                },
+            ]
+        }
+    )
+
+    kept = runner.collection_metrics_dict["ssl_cer_info_gauge"]
+    assert [row["inst_name"] for row in kept] == ["ok.example"]
+    assert kept[0]["issuer"] == "CN=Keep"
+
+
 def test_ssl_cer_format_metrics_keeps_instance_name():
     from apps.cmdb.collection.plugins.community.protocol.ssl_cer import SslCerCollectionPlugin
 

@@ -453,6 +453,10 @@ class Command(BaseCommand):
             call_command("init_skill_packages")
         except Exception as error:  # noqa: BLE001 - 非关键可重建数据不得阻断启动
             self.stdout.write(self.style.WARNING(f"内置技能包同步跳过（{type(error).__name__}）: {error}"))
+        try:
+            call_command("init_opspilot_builtin_openapi_token")
+        except Exception as error:  # noqa: BLE001 - 非关键可重建数据不得阻断启动
+            self.stdout.write(self.style.WARNING(f"OpsPilot 内置 OpenAPI 令牌初始化跳过（{type(error).__name__}）: {error}"))
 
     def _init_log(self):
         """日志模块初始化"""

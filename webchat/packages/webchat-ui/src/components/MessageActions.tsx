@@ -8,6 +8,7 @@ import { WC } from '../chrome';
 import { useTranslator } from '../useTranslator';
 
 interface MessageActionsProps {
+  inline?: boolean;
   messageId: string;
   messageContent: string | MessageContent[];
   isBot: boolean;
@@ -93,6 +94,7 @@ const copyText = async (text: string): Promise<boolean> => {
 };
 
 export const MessageActions: React.FC<MessageActionsProps> = ({
+  inline,
   messageId,
   messageContent,
   isBot,
@@ -137,7 +139,8 @@ export const MessageActions: React.FC<MessageActionsProps> = ({
       setSavingFeedback(false);
     }
   };
-  const [copied, setCopied] = useState(false);
+  const [copyResult, setCopyResult] = useState<'copied' | 'failed' | null>(null);
+  const copied = copyResult === 'copied';
   const [tip, setTip] = useState<{ top: number; left: number } | null>(null);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const copyBtnRef = useRef<HTMLButtonElement>(null);
@@ -151,9 +154,8 @@ export const MessageActions: React.FC<MessageActionsProps> = ({
   const handleCopy = useCallback(async () => {
     const text = getMessageCopyText(messageContent);
     const ok = await copyText(text);
-    if (!ok) return;
-    onCopy?.(text);
-    setCopied(true);
+    if (ok) onCopy?.(text);
+    setCopyResult(ok ? 'copied' : 'failed');
     const rect = copyBtnRef.current?.getBoundingClientRect();
     setTip(
       rect
@@ -162,7 +164,7 @@ export const MessageActions: React.FC<MessageActionsProps> = ({
     );
     if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
     copiedTimerRef.current = setTimeout(() => {
-      setCopied(false);
+      setCopyResult(null);
       setTip(null);
     }, COPY_FEEDBACK_MS);
   }, [messageContent, onCopy]);
@@ -170,7 +172,7 @@ export const MessageActions: React.FC<MessageActionsProps> = ({
   const copySuccessLabel = t(COPY_SUCCESS_LABEL_KEY, '已复制到剪贴板');
   const copyLabel = copied ? copySuccessLabel : t('message.copy', '复制');
   const canVote = isBot && Boolean(onFeedback);
-  const visible = surface || showActions || copied || feedbackError || (canVote && (isLastBotMessage || feedback || savingFeedback));
+  const visible = surface || showActions || copyResult || feedbackError || (canVote && (savingFeedback || (!inline && (isLastBotMessage || feedback))));
   const toggle = (menu: 'rating' | 'more') => {
     setFeedbackError(false);
     setSurface(current => current === menu ? null : menu);
@@ -182,10 +184,10 @@ export const MessageActions: React.FC<MessageActionsProps> = ({
     <>
     <div
       className={`flex items-center gap-0.5 text-xs transition-opacity duration-150 motion-reduce:transition-none
-        focus-within:max-h-none focus-within:overflow-visible focus-within:pointer-events-auto focus-within:opacity-100
-        [@media(hover:none)]:max-h-none [@media(hover:none)]:overflow-visible [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100
-        ${isBot ? '-ml-1.5 focus-within:mt-1 [@media(hover:none)]:mt-1' : 'justify-end'} ${isBot && visible ? 'mt-1' : ''}
-        ${visible ? 'opacity-100' : 'max-h-0 overflow-hidden pointer-events-none opacity-0'}`}
+        focus-within:pointer-events-auto focus-within:opacity-100
+        [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100
+        ${isBot ? '-ml-1.5 mt-1' : 'justify-end'}
+        ${visible ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
     >
       <button
         ref={copyBtnRef}
@@ -208,6 +210,7 @@ export const MessageActions: React.FC<MessageActionsProps> = ({
           </Icon>
         )}
       </button>
+      {copyResult === 'failed' && <span role="alert" className="text-xs text-[var(--color-fail)]">{t('message.copyFailed')}</span>}
       {canVote && (
         <>
           <button type="button" ref={ratingRef} aria-label={t('feedback.rate')} title={t('feedback.rate')}

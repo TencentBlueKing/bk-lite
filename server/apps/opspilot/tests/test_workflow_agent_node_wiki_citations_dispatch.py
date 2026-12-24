@@ -8,7 +8,6 @@ import asyncio
 import json
 from types import SimpleNamespace
 
-from apps.opspilot.metis.llm.chain.entity import BasicLLMRequest
 from apps.opspilot.utils.chat_flow_utils.nodes.agent.agent import AgentNode
 
 
@@ -57,8 +56,8 @@ def test_workflow_agent_node_dispatches_wiki_citations(monkeypatch):
     )
     monkeypatch.setattr(
         agent_module,
-        "create_agent_instance",
-        lambda _skill_type, chat_kwargs: (_FakeGraph(), BasicLLMRequest(extra_config=chat_kwargs["extra_config"])),
+        "agui_stream",
+        _FakeGraph().agui_stream,
     )
 
     lines = _collect_agui_lines(AgentNode.__new__(AgentNode))
@@ -90,8 +89,8 @@ def test_workflow_agent_node_skips_empty_wiki_citations(monkeypatch):
     )
     monkeypatch.setattr(
         agent_module,
-        "create_agent_instance",
-        lambda _skill_type, chat_kwargs: (_FakeGraph(), BasicLLMRequest(extra_config=chat_kwargs["extra_config"])),
+        "agui_stream",
+        _FakeGraph().agui_stream,
     )
 
     lines = _collect_agui_lines(AgentNode.__new__(AgentNode))

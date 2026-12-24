@@ -540,6 +540,27 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
       onOk: run,
     });
   };
+  const applyClearAll = () => {
+    const leavesToClear = [...addedLeaves];
+    const run = () => {
+      leavesToClear.forEach((leaf) => applyRemoveLeaf(leaf));
+      setBatchKeys(new Set());
+    };
+    Modal.confirm({
+      title: t('system.permission.clearAddedTitle', '清空全部授权？'),
+      content: t(
+        'system.permission.clearAddedHint',
+        '将移除已添加的 {count} 个资源类型及其全部授权记录，保存规则后生效。',
+        { count: String(leavesToClear.length) },
+      ),
+      okText: t('system.permission.clearAdded', '清空'),
+      okButtonProps: { danger: true, autoInsertSpace: false },
+      cancelText: t('common.cancel'),
+      centered: true,
+      zIndex: PERMISSION_STATIC_OVERLAY_Z_INDEX,
+      onOk: run,
+    });
+  };
 
   const addGrantEntry = preview ? null : (
     <Button htmlType="button" type="primary" icon={<PlusOutlined />} aria-label={t('system.permission.addGrant', '添加授权')} onClick={() => startAddGrant()}>
@@ -568,6 +589,11 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
                   : t('system.permission.collapseAll', '全部收起')}
               </Button>
             ) : null}
+            {!preview && addedLeaves.length > 0 ? (
+              <Button type="link" className="px-0" htmlType="button" autoInsertSpace={false} onClick={applyClearAll}>
+                {t('system.permission.clearAdded', '清空')}
+              </Button>
+            ) : null}
             {!preview ? (
               <Dropdown
                 disabled={batchKeys.size === 0}
@@ -575,8 +601,7 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
                   items: [
                     { key: 'view', label: t('system.permission.batchAllViewMenu', '全部仅查看') },
                     { key: 'operate', label: t('system.permission.batchAllOperateMenu', '全部可操作') },
-                    { type: 'divider' },
-                    { key: 'remove', label: t('system.permission.batchRemoveTypes', '移除类型'), danger: true },
+                    { key: 'remove', label: t('system.permission.removeType', '移除'), danger: true },
                   ],
                   onClick: ({ key }) => {
                     if (key === 'remove') {
@@ -587,37 +612,37 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
                   },
                 }}
               >
-                <Button disabled={batchKeys.size === 0}>
+                <Button
+                  disabled={batchKeys.size === 0}
+                  icon={<DownOutlined />}
+                  iconPosition="end"
+                >
                   {batchKeys.size > 0
-                    ? t('system.permission.batchSetCount', '批量操作（{count}）', { count: String(batchKeys.size) })
+                    ? t('system.permission.batchSetCount', '批量操作({count})', { count: String(batchKeys.size) })
                     : t('system.permission.batchSet')}
-                  <DownOutlined />
                 </Button>
               </Dropdown>
             ) : null}
             {addGrantEntry}
           </div>
         </div>
-        {singleGroupTitle ? (
-          <div className="flex items-center gap-2 text-[13px] text-[var(--color-text-1)]">
-            <span>
-              {t('system.permission.categorySelectedCount', '{name}（{count}）', {
-                name: singleGroupTitle.title,
-                count: String(addedLeaves.length),
-              })}
-            </span>
-          </div>
-        ) : null}
         {addedLeaves.length === 0 && addGrantEntry ? (
           <div className="flex min-h-[200px] items-center justify-center py-8">
             <CompactEmptyState description={t('system.permission.noResourceType', '暂未添加授权')} />
+          </div>
+        ) : null}
+        {addedGroups.length > 0 ? (
+        <div className={showGroupHeaders ? 'flex flex-col gap-4' : 'flex flex-col gap-2'}>
+        {singleGroupTitle ? (
+          <div className="flex items-center gap-2 text-[13px] text-[var(--color-text-1)]">
+            <span>{singleGroupTitle.title}</span>
           </div>
         ) : null}
         {addedGroups.map((group) => {
           const groupOpen = !showGroupHeaders || !collapsedGroupKeys.has(group.module);
           const groupKeys = group.leaves.map((leaf) => leafKey(leaf));
           return (
-            <div key={group.module} className="flex flex-col gap-3">
+            <div key={group.module} className="flex flex-col gap-2">
               {showGroupHeaders ? (
                 <div className="flex min-h-8 items-center gap-2">
                   <button
@@ -640,10 +665,7 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
                       {groupOpen ? <CaretDownOutlined className="text-[14px]" /> : <CaretRightOutlined className="text-[14px]" />}
                     </span>
                     <span className="text-[13px] text-[var(--color-text-2)]">
-                      {t('system.permission.categorySelectedCount', '{name}（{count}）', {
-                        name: group.title,
-                        count: String(group.leaves.length),
-                      })}
+                      {group.title}
                     </span>
                   </button>
                 </div>
@@ -818,6 +840,8 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
             </div>
           );
         })}
+        </div>
+        ) : null}
       </div>
       {grantEdit ? (
         <GrantDialog

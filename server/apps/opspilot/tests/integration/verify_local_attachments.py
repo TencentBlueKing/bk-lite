@@ -4,6 +4,7 @@ Run from server: PYTHONPATH=. .venv/bin/python apps/opspilot/tests/integration/v
 Requires the Server Python environment, curl, and the minio binary on PATH.
 Only an isolated temporary bucket/database are used. Credentials are ephemeral.
 """
+
 import os
 import secrets
 import socket
@@ -158,19 +159,11 @@ def verify():
         import json
         import shlex
 
-        from deepagents.middleware.filesystem import FilesystemMiddleware
-        from langchain.agents import create_agent
-        from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
-        from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
-
+        from apps.opspilot.harness.workspace import Workspace
         from apps.opspilot.metis.llm.tools.python.executor import python_execute_direct
         from apps.opspilot.metis.llm.tools.shell.shell_tools import shell_execute
 
-        class ScriptedModel(FakeMessagesListChatModel):
-            def bind_tools(self, tools, **kwargs):
-                return self
-
-        path = f"{workspace}/attachments/downloads/upload-{allowed.pk}/source.csv"
+        path = f"attachments/downloads/upload-{allowed.pk}/source.csv"
         url_code = "import json; print(json.load(open('attachments/index.json'))[0]['url'])"
         calls = [
             (
@@ -187,25 +180,13 @@ def verify():
             ("python_execute_direct", {"code": "open('report.html').read()"}),
             ("generate_attachment_file", {"filename": "report.html", "file_type": "html", "sandbox_path": workspace + "/report.html"}),
         ]
-        responses = [
-            AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": str(index)}]) for index, (name, args) in enumerate(calls)
-        ] + [AIMessage(content="完成")]
-        agent = create_agent(
-            model=ScriptedModel(responses=responses),
-            tools=[shell_execute, python_execute_direct, generate_attachment_file],
-            middleware=[FilesystemMiddleware(backend=backend)],
-        )
-        state = asyncio.run(
-            agent.ainvoke(
-                {"messages": [HumanMessage(content="读取会话附件，制作 HTML 文档并保存")]},
-                config={"configurable": {"execution_id": "sandbox-test", "python_sandbox": runtime}},
-            )
-        )
-        outputs = [message for message in state["messages"] if isinstance(message, ToolMessage)]
-        assert len(outputs) == 4 and all(message.status != "error" for message in outputs)
+        config = {"configurable": {"execution_id": "sandbox-test", "python_sandbox": runtime}}
+        work = Workspace(runtime, backend)
+        shell_execute.invoke(calls[0][1], config=config)
+        asyncio.run(work.invoke("execute", calls[1][1]))
         assert runtime.read_workspace_file(workspace + "/curl-source.csv") == source
-        assert "合计：7" in outputs[2].content
-        result = json.loads(outputs[3].content)
+        assert "合计：7" in python_execute_direct.invoke(calls[2][1], config=config)
+        result = generate_attachment_file.invoke(calls[3][1], config=config)
         saved = WorkflowAttachmentAsset.objects.get(pk=result["attachment_asset_id"])
         expected = runtime.read_workspace_file(workspace + "/report.html")
         with saved.file.open("rb") as stream:
@@ -214,7 +195,6 @@ def verify():
         assert resolve_signed_attachment_token(download_token).pk == saved.pk
         with allowed.file.open("rb") as stream:
             assert stream.read() == source
-        import json
 
         from apps.opspilot.services.skill_channel_chat_service import assemble_assistant_persist_content
 

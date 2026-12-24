@@ -324,7 +324,7 @@ def test_get_user_rules_by_app_admin_and_instance_scope():
     admin = _user(username="rules-admin", role_list=[admin_role.id], group_list=[group.id])
     admin_result = nats_api.get_user_rules_by_app(group.id, admin.username, "domain.com", "opspilot", "bot")
     assert admin_result["instance"] == []
-    assert group.id in admin_result["team"]
+    assert group.id in [item["id"] if isinstance(item, dict) else item for item in admin_result["team"]]
 
     normal = _user(username="rules-user", group_list=[group.id], role_list=[])
     gdr = GroupDataRule.objects.create(
@@ -355,7 +355,7 @@ def test_get_user_rules_by_app_admin_include_children_covers_deep_descendants():
         include_children=True,
     )
 
-    assert set(result["team"]) == {group_a.id, group_b.id, group_c.id}
+    assert {item["id"] if isinstance(item, dict) else item for item in result["team"]} == {group_a.id, group_b.id, group_c.id}
 
 
 def test_get_user_rules_by_app_regular_user_include_children_keeps_authorized_scope():
@@ -373,8 +373,9 @@ def test_get_user_rules_by_app_regular_user_include_children_keeps_authorized_sc
         include_children=True,
     )
 
-    assert set(result["team"]) == {group_a.id, group_b.id}
-    assert group_c.id not in result["team"]
+    team_ids = {item["id"] if isinstance(item, dict) else item for item in result["team"]}
+    assert team_ids == {group_a.id, group_b.id}
+    assert group_c.id not in team_ids
 
 
 def test_get_login_module_domain_list_always_includes_default():
@@ -414,7 +415,7 @@ def test_get_user_rules_by_module_admin_gets_all_permission():
     admin = _user(username="mod-admin", role_list=[admin_role.id], group_list=[group.id])
     result = nats_api.get_user_rules_by_module(group.id, admin.username, "domain.com", "opspilot", "bot")
     assert result["result"] is True
-    assert result["data"] == {"all": {"instance": [], "team": [group.id]}}
+    assert result["data"] == {"all": {"instance": [], "team": [{"id": group.id, "permission": ["View", "Operate"]}]}}
     assert group.id in result["team"]
 
 

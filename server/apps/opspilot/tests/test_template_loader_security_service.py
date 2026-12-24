@@ -4,7 +4,6 @@ import pytest
 
 from apps.opspilot.metis.utils.template_loader import TemplateLoader
 
-
 UNSAFE_DEFAULT_GLOBALS = {"lipsum", "cycler", "joiner", "namespace"}
 pytestmark = pytest.mark.integration
 
@@ -73,3 +72,16 @@ def test_naive_rag_prompt_renders_and_deduplicates_knowledge_sources():
 
     assert "知识片段1" in rendered
     assert source_summary.count("(knowledge_id: 7)") == 1
+
+
+def test_system_prompts_keep_query_host_names_and_addresses():
+    for name in ("prompts/graph/deepagent_system_message", "prompts/graph/base_node_system_message"):
+        rendered = TemplateLoader.render_template(
+            name,
+            {"user_system_message": "你是运维助手", "additional_system_prompt": ""},
+        )
+        assert "密码" in rendered
+        assert "令牌" in rendered
+        assert "内部主机名" not in rendered
+        assert "内部网络地址" not in rendered
+        assert "主机名、资源名和 IP 地址按原文写出" in rendered

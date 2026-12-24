@@ -36,11 +36,11 @@
       "alert_name": "TERRA头端${resource_name} 温度过高，当前 ${value}",
       "description": "监控 TERRA sti440 头端接收机的机内温度，当持续高于阈值时触发告警，提示可能存在散热异常、环境温度过高或设备过载。",
       "metric_name": "device_temperature_celsius",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
-          "value": 65,
+          "value": 70,
           "method": ">"
         },
         {
@@ -50,11 +50,15 @@
         },
         {
           "level": "warning",
-          "value": 55,
+          "value": 50,
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "TERRA头端输入信噪比过低",

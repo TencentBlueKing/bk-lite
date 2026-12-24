@@ -2,11 +2,13 @@
 
 from rest_framework.exceptions import ValidationError
 
-from apps.cmdb.constants.constants import VIEW
+from apps.cmdb.constants.constants import PERMISSION_INSTANCES, VIEW
 from apps.cmdb.open_api.auth import CMDBOpenAPIContext
 from apps.cmdb.open_api.errors import CMDBOpenAPIError
 from apps.cmdb.open_api.services import CMDBOpenAPIService, serialize_instance
 from apps.cmdb.openapi_serializers import (
+    CmdbFulltextByModelQuerySerializer,
+    CmdbFulltextQuerySerializer,
     CmdbInstanceAssociationCreateSerializer,
     CmdbInstanceAssociationDeleteSerializer,
     CmdbInstanceBatchCreateSerializer,
@@ -18,7 +20,10 @@ from apps.cmdb.openapi_serializers import (
     CmdbInstanceUpdateSerializer,
     CmdbModelIdSerializer,
     CmdbNoParamsSerializer,
+    CmdbTopoExpandQuerySerializer,
+    CmdbTopoLiteQuerySerializer,
 )
+from apps.cmdb.services.instance import InstanceManage
 from apps.core.openapi.decorators import openapi_expose
 
 _ORG_SCOPE = "组织口径：API 令牌绑定组织精确匹配，不级联子组织"
@@ -301,3 +306,137 @@ def openapi_delete_instance_association(model_id, inst_uuid, dst_inst_uuid, mode
             model_asst_id,
         )
     )
+
+
+def _cmdb_context(team, user_info):
+    return CMDBOpenAPIContext.from_gateway(user_info=user_info, team_ids=team)
+
+
+def _serialize_fulltext_rows(rows):
+    if not isinstance(rows, list):
+        return rows
+    return [serialize_instance(item) if isinstance(item, dict) else item for item in rows]
+
+
+@openapi_expose(
+    path="cmdb/fulltext-search",
+    method="GET",
+    schema=CmdbFulltextQuerySerializer,
+    inject="team_list_with_user",
+    permission="search-View",
+    permission_app="cmdb",
+    summary=f"按关键词检索当前组织可见实例（{_ORG_SCOPE}）",
+)
+def openapi_fulltext_search(search, case_sensitive=False, *, team=None, user_info=None):
+    def _query():
+        context = _cmdb_context(team, user_info)
+        context.require_feature("search-View")
+        rows = InstanceManage.fulltext_search(
+            search,
+            context.permission_map("", PERMISSION_INSTANCES),
+            context.user.username,
+            case_sensitive=case_sensitive,
+        )
+        return _serialize_fulltext_rows(rows)
+
+    return _run_cmdb_openapi(_query)
+
+
+@openapi_expose(
+    path="cmdb/fulltext-search/stats",
+    method="GET",
+    schema=CmdbFulltextQuerySerializer,
+    inject="team_list_with_user",
+    permission="search-View",
+    permission_app="cmdb",
+    summary=f"统计关键词命中的模型数量（{_ORG_SCOPE}）",
+)
+def openapi_fulltext_search_stats(search, case_sensitive=False, *, team=None, user_info=None):
+    def _query():
+        context = _cmdb_context(team, user_info)
+        context.require_feature("search-View")
+        return InstanceManage.fulltext_search_stats(
+            search,
+            context.permission_map("", PERMISSION_INSTANCES),
+            context.user.username,
+            case_sensitive=case_sensitive,
+        )
+
+    return _run_cmdb_openapi(_query)
+
+
+@openapi_expose(
+    path="cmdb/fulltext-search/by-model",
+    method="GET",
+    schema=CmdbFulltextByModelQuerySerializer,
+    inject="team_list_with_user",
+    permission="search-View",
+    permission_app="cmdb",
+    summary=f"按模型分页返回关键词命中的实例（{_ORG_SCOPE}）",
+)
+def openapi_fulltext_search_by_model(search, model_id, page=1, page_size=20, case_sensitive=False, *, team=None, user_info=None):
+    def _query():
+        context = _cmdb_context(team, user_info)
+        context.require_feature("search-View")
+        result = InstanceManage.fulltext_search_by_model(
+            search,
+            model_id,
+            context.permission_map(model_id, PERMISSION_INSTANCES),
+            context.user.username,
+            page=page,
+            page_size=page_size,
+            case_sensitive=case_sensitive,
+        )
+        if isinstance(result, dict) and isinstance(result.get("data"), list):
+            result = dict(result)
+            result["data"] = _serialize_fulltext_rows(result["data"])
+        return result
+
+    return _run_cmdb_openapi(_query)
+
+
+@openapi_expose(
+    path="cmdb/topo/lite",
+    method="GET",
+    schema=CmdbTopoLiteQuerySerializer,
+    inject="team_list_with_user",
+    permission="asset_info-View",
+    permission_app="cmdb",
+    summary=f"查询实例周围的轻量拓扑（{_ORG_SCOPE}）",
+)
+def openapi_topo_lite(inst_uuid, depth=3, *, team=None, user_info=None):
+    def _query():
+        context = _cmdb_context(team, user_info)
+        context.require_feature("asset_info-View")
+        return InstanceManage.topo_search_lite_by_uuid(
+            _uuid(inst_uuid),
+            depth=depth,
+            permission_map=context.permission_map("", PERMISSION_INSTANCES),
+            user=context.user,
+        )
+
+    return _run_cmdb_openapi(_query)
+
+
+@openapi_expose(
+    path="cmdb/topo/expand",
+    method="GET",
+    schema=CmdbTopoExpandQuerySerializer,
+    inject="team_list_with_user",
+    permission="asset_info-View",
+    permission_app="cmdb",
+    summary=f"从指定实例继续展开拓扑（{_ORG_SCOPE}）",
+)
+def openapi_topo_expand(inst_uuid, parent_uuids=None, depth=2, *, team=None, user_info=None):
+    def _query():
+        context = _cmdb_context(team, user_info)
+        context.require_feature("asset_info-View")
+        return InstanceManage.topo_search_expand_by_uuid(
+            _uuid(inst_uuid),
+            [_uuid(item) for item in (parent_uuids or [])],
+            depth=depth,
+            permission_map=context.permission_map("", PERMISSION_INSTANCES),
+            user=context.user,
+        )
+
+    return _run_cmdb_openapi(_query)

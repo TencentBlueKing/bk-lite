@@ -367,12 +367,9 @@ class CollectModelViewSet(AuthViewSet):
             return base_queryset
         instance_ids = [i["id"] for i in permission_data.get("instance", []) if isinstance(i, dict) and "id" in i]
         team_entries = permission_data.get("team", [])
-        allowed_teams = set()
-        for team_entry in team_entries:
-            if isinstance(team_entry, dict) and "id" in team_entry:
-                allowed_teams.add(team_entry["id"])
-            elif isinstance(team_entry, int):
-                allowed_teams.add(team_entry)
+        from apps.core.utils.permission_utils import grant_team_ids
+
+        allowed_teams = set(grant_team_ids(team_entries, "View"))
         allowed_teams &= set(query_groups)
         allowed_team_query = Q()
         for team_id in allowed_teams:
@@ -617,7 +614,7 @@ class CollectModelViewSet(AuthViewSet):
         params = dict(requests.data)
         cloud_id = requests.data["cloud_id"]
         cloud_list = NodeMgmt().cloud_region_list()
-        cloud_id_map = {i["id"]: i["name"] for i in cloud_list}
+        cloud_id_map = {i["id"]: (i.get("zone_name") or i.get("name")) for i in cloud_list}
         cloud_name = cloud_id_map.get(cloud_id)
         if not cloud_name:
             return WebUtils.response_error(error_message="cloud_id 不存在", status_code=400)

@@ -77,6 +77,34 @@ async def test_prepare_injects_script_once(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_access_check_prepare_does_not_fetch_user_script(monkeypatch):
+    from core.collection.plugins import ConfigurationCollectionPlugin
+    from core.collection.runtime import CollectionRequest
+
+    async def fake_fetch(task_id):
+        raise AssertionError(f"access check must not fetch user script: {task_id}")
+
+    monkeypatch.setattr("plugins.inputs.custom_script.collector.fetch_custom_script", fake_fetch)
+    plugin = ConfigurationCollectionPlugin(service_factory=lambda params: params)
+    request = CollectionRequest(
+        task_id="check-1",
+        plugin_ref="custom_script.config",
+        targets=("10.0.0.1",),
+        params={
+            "plugin_name": "custom_script_info",
+            "collect_task_id": 7,
+            "run_purpose": "access_check",
+            "os_type": "linux",
+        },
+    )
+
+    await plugin.prepare(request)
+
+    assert "script_content" not in request.params
+    assert request.params["os_type"] == "linux"
+
+
+@pytest.mark.asyncio
 async def test_created_tasks_follow_stargazer_fetch_and_execute(monkeypatch):
     from core.collection.plugins import ConfigurationCollectionPlugin
     from core.collection.runtime import CollectionRequest

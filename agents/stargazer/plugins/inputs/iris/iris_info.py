@@ -24,6 +24,31 @@ class IrisInfo:
         self.password = kwargs.get("password", "")
         self.namespace = kwargs.get("namespace", "USER")
 
+    async def probe(self):
+        import asyncio
+        import socket
+
+        from core.collection.contracts import AccessProbeResult, AccessProbeStatus
+        from core.collection.minimal_probe import classify_probe_failure
+
+        def _connect():
+            try:
+                import iris
+            except ImportError:
+                with socket.create_connection((self.host, self.port), timeout=10):
+                    return "tcp"
+            conn = iris.connect(self.host, self.port, self.namespace, self.user, self.password)
+            conn.close()
+            return "login"
+
+        try:
+            mode = await asyncio.to_thread(_connect)
+        except Exception as error:  # noqa: BLE001
+            return classify_probe_failure(error)
+        if mode == "tcp":
+            return AccessProbeResult(status=AccessProbeStatus.NOT_SUPPORTED)
+        return AccessProbeResult(status=AccessProbeStatus.READY)
+
     def list_all_resources(self):
         """G5.2 占位实现:InterSystems IRIS Python driver 不可达,返回空 list。
 

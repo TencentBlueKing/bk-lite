@@ -5,6 +5,7 @@
 import json
 import time
 import uuid
+from contextlib import aclosing
 from typing import Any, Dict
 
 from asgiref.sync import sync_to_async
@@ -14,6 +15,8 @@ from apps.core.logger import opspilot_logger as logger
 from apps.core.logger import safe_exception_info
 from apps.core.utils.safe_template import TemplateSecurityError, safe_render
 from apps.opspilot.enum import SkillTypeChoices
+from apps.opspilot.harness.delivery import agui_stream
+from apps.opspilot.harness.types import RunRequest
 from apps.opspilot.metis.llm.common.llm_client_factory import DEFAULT_CHAT_TEMPERATURE
 from apps.opspilot.metis.llm.common.token_usage import TokenUsageAccumulator
 from apps.opspilot.models import LLMModel, LLMSkill, SkillConversation, SkillConversationMessage, SkillRequestLog, WorkflowAttachmentAsset
@@ -25,7 +28,6 @@ from apps.opspilot.services.wiki.active_generation_query_service import ActiveGe
 from apps.opspilot.services.wiki.chat_material_service import WIKI_MATERIAL_ACTOR_KEY, actor_for_chat_flow_input
 from apps.opspilot.services.wiki.wiki_budget_service import WikiBudgetExceeded
 from apps.opspilot.services.workflow_attachment_service import build_signed_attachment_download_url
-from apps.opspilot.utils.agent_factory import create_agent_instance
 from apps.opspilot.utils.agui_chat import _build_sse_line
 from apps.opspilot.utils.auto_mode import parse_auto_command
 from apps.opspilot.utils.chat_flow_utils.engine.core.base_executor import BaseNodeExecutor
@@ -111,10 +113,11 @@ class AgentNode(BaseNodeExecutor):
 
             events = []
             try:
-                async for chunk in stream:
-                    text = chunk.decode("utf-8") if isinstance(chunk, bytes) else str(chunk)
-                    events.extend(parse_sse_json_payloads(text))
-                    yield chunk
+                async with aclosing(stream):
+                    async for chunk in stream:
+                        text = chunk.decode("utf-8") if isinstance(chunk, bytes) else str(chunk)
+                        events.extend(parse_sse_json_payloads(text))
+                        yield chunk
             finally:
                 content = assemble_assistant_persist_content(events)
                 await sync_to_async(self._record_workbench_conversation, thread_sensitive=True)(
@@ -428,7 +431,6 @@ class AgentNode(BaseNodeExecutor):
         # 获取 LLM 模型并构建请求参数
         llm_model = LLMModel.objects.get(id=llm_params["llm_model"])
         show_think = llm_params.pop("show_think", False)
-        skill_type = llm_params.get("skill_type")
         llm_params.pop("group", 0)
 
         try:
@@ -449,8 +451,7 @@ class AgentNode(BaseNodeExecutor):
                 yield _build_sse_line(error_payload)
 
             return generate_wiki_error_stream()
-        # 创建 agent 实例
-        graph, request = create_agent_instance(skill_type, chat_kwargs)
+        request = RunRequest(**chat_kwargs)
         token_usage_accumulator = TokenUsageAccumulator()
         skill_id = config.get("agent")
         user_message = llm_params.get("user_message", "")
@@ -469,11 +470,10 @@ class AgentNode(BaseNodeExecutor):
                     yield _build_sse_line(wiki_citations_event)
 
                 chunk_index = 0
-                async for sse_line in graph.agui_stream(
-                    request,
-                    token_usage_accumulator=token_usage_accumulator,
-                ):
-                    yield sse_line
+                async with aclosing(agui_stream(request, token_usage_accumulator=token_usage_accumulator)) as frames:
+                    async for sse_line in frames:
+                        chunk_index += 1
+                        yield sse_line
 
                 usage = token_usage_accumulator.as_openai_usage()
                 await sync_to_async(self._record_agent_token_usage, thread_sensitive=True)(

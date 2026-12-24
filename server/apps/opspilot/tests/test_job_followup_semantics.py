@@ -3,7 +3,7 @@ import json
 import pytest
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 
-from apps.opspilot.metis.llm.middleware.job_confirmation import JOB_TOOL, review_job_followup
+from apps.opspilot.services.tool_policies.job_confirmation import JOB_TOOL, review_job_followup
 
 
 class ReviewModel:

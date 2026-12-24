@@ -33,20 +33,16 @@ class ToolsLoader:
         "conversation_skill_package": ("apps.opspilot.metis.llm.tools.conversation_skill_package", False),
         "agent_browser": ("apps.opspilot.metis.llm.tools.agent_browser", False),
         "browser_use": ("apps.opspilot.metis.llm.tools.browser_use", False),
-        "cmdb": ("apps.opspilot.metis.llm.tools.cmdb", False),
-        "alerts": ("apps.opspilot.metis.llm.tools.alerts", False),
-        "log": ("apps.opspilot.metis.llm.tools.log", False),
+        "openapi_http": ("apps.opspilot.metis.llm.tools.openapi_http", False),
         "current_time": ("apps.opspilot.metis.llm.tools.date", False),
         "duckduckgo": ("apps.opspilot.metis.llm.tools.search", False),
         "elasticsearch": ("apps.opspilot.metis.llm.tools.elasticsearch", True),
         "fetch": ("apps.opspilot.metis.llm.tools.fetch", False),
         "github": ("apps.opspilot.metis.llm.tools.github", False),
         "jenkins": ("apps.opspilot.metis.llm.tools.jenkins", True),
-        "job_mgmt": ("apps.opspilot.metis.llm.tools.job_mgmt", False),
         "kubernetes": ("apps.opspilot.metis.llm.tools.kubernetes", True),
         "mssql": ("apps.opspilot.metis.llm.tools.mssql", True),
         "mysql": ("apps.opspilot.metis.llm.tools.mysql", True),
-        "monitor": ("apps.opspilot.metis.llm.tools.monitor", False),
         "wiki_material": ("apps.opspilot.metis.llm.tools.wiki_material", False),
         "mlops": ("apps.opspilot.metis.llm.tools.mlops", True),
         "ops_analysis_dashboard": ("apps.opspilot.metis.llm.tools.ops_analysis_dashboard", False),
@@ -61,7 +57,7 @@ class ToolsLoader:
     # 运行时按 langchain: 名称加载，但不进入工具目录，也不能被智能体勾选。
     CATALOG_HIDDEN_TOOL_NAMES = frozenset({"wiki_material"})
     # 已从目录撤下的内置工具。同步时删除残留行，避免旧卡片继续出现。
-    RETIRED_BUILTIN_TOOL_NAMES = frozenset({"kubernetes_data_collection"})
+    RETIRED_BUILTIN_TOOL_NAMES = frozenset({"kubernetes_data_collection", "cmdb", "alerts", "log", "job_mgmt", "monitor"})
 
     @staticmethod
     def _discover_tools():

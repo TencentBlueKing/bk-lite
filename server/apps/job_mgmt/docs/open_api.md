@@ -11,7 +11,13 @@
 | 查询目标列表 v2 | OpenAPI `POST /openapi/v1/job-mgmt/targets-v2` | Authorization Bearer | 同步，有上界键集分页 |
 | 作业列表 | NATS `bklite.job_list` | 无 | 同步，返回脚本库与 Playbook 及参数定义 |
 | 作业列表 | REST `GET /api/v1/job_mgmt/api/open/job_list` | Api-Authorization | 同步，执行前获取作业背景信息 |
-| 脚本库列表（推荐） | OpenAPI `POST /openapi/v1/job-mgmt/scripts` | Authorization Bearer | 同步，分页返回当前组织脚本库（不含内容） |
+| 脚本库列表（推荐） | OpenAPI `POST /openapi/v1/job-mgmt/scripts` | Authorization Bearer | 同步，分页返回当前组织脚本库（不含内容，含参数定义） |
+| 脚本参数 | OpenAPI `POST /openapi/v1/job-mgmt/script` | Authorization Bearer | 同步，返回一个脚本的参数定义，不返回正文 |
+| 目标搜索 | OpenAPI `POST /openapi/v1/job-mgmt/target-search` | Authorization Bearer | 同步，按名称或 IP 搜索可见组织的作业目标和节点目标 |
+| 目标清单 | OpenAPI `POST /openapi/v1/job-mgmt/targets` | Authorization Bearer | 同步，按来源分页列出可见组织目标 |
+| Playbook 列表 | OpenAPI `POST /openapi/v1/job-mgmt/playbooks` | Authorization Bearer | 同步，返回编号、名称、版本、路径和参数，不返回文件内容 |
+| Playbook 执行 | OpenAPI `POST /openapi/v1/job-mgmt/playbook-execute` | Authorization Bearer | 异步，返回 task_id；不传版本时用当前版本 |
+| 作业历史 | OpenAPI `POST /openapi/v1/job-mgmt/executions` | Authorization Bearer | 同步，默认最近 7 天，分页，不带脚本输出 |
 | 脚本执行 | NATS `bklite.job_script_execute` | 无 | 异步，返回 task_id |
 | 脚本执行 | REST `POST /api/v1/job_mgmt/api/open/script_execute` | Api-Authorization | 异步，返回 task_id |
 | 脚本执行（推荐） | OpenAPI `POST /openapi/v1/job-mgmt/script-execute` | Authorization Bearer | 异步，团队由 Secret 绑定；可传 `script_id` |
@@ -169,7 +175,8 @@ Request:
       "description": "ITSM 联调：打印固定文本",
       "script_type": "shell",
       "timeout": 60,
-      "is_built_in": false
+      "is_built_in": false,
+      "params": []
     }
   ]
 }
@@ -215,6 +222,22 @@ HTTPS 默认校验证书。Compose 打到内部 Traefik 自签证书时自动跳
 **REST**: `GET /api/v1/job_mgmt/api/open/job_detail/{task_id}`
 
 返回字段见下方 NATS `job_detail_query`。跨团队与不存在统一 404。
+
+### 脚本参数、目标、Playbook 与作业历史
+
+这些接口走统一网关。作业提交记在注入组织列表的第一项，也就是活动组织。系统令牌在 `X-Bklite-Acting-Include-Children` 为 `1` 时，目标搜索和执行目标校验使用整份已展开列表。个人令牌仍只看绑定组织。
+
+**脚本参数** `POST /openapi/v1/job-mgmt/script`。请求 `{"script_id": 1}`。返回 `id`、`name`、`script_type`、`timeout` 和 `params`。不返回脚本正文。加密默认值是 `******`。
+
+**目标搜索** `POST /openapi/v1/job-mgmt/target-search`。请求可带 `keyword`、`source`、`os_type`、`page_size`、`cursor`。`source` 为空时同时搜作业管理目标和节点管理目标。返回 `hits`，每项含 `source`、`id`、`name`、`ip`、`os`。不受 `targets-v2` 开关限制。
+
+**目标清单** `POST /openapi/v1/job-mgmt/targets`。`source` 必须是 `manual` 或 `node_mgmt`。
+
+**Playbook 列表** `POST /openapi/v1/job-mgmt/playbooks`。请求可带 `name`、`path`、`page`、`page_size`。返回 `id`、`name`、`version`、`path`、`paths` 和 `params`。不返回文件内容。
+
+**Playbook 执行** `POST /openapi/v1/job-mgmt/playbook-execute`。`playbook_id`、`script_id`、`script_content` 只能有一个，且必须是 `playbook_id`。`target_source` 只能是 `manual`。不传 `playbook_version` 时用当前版本。成功返回 `{"task_id": ...}`。
+
+**作业历史** `POST /openapi/v1/job-mgmt/executions`。请求可带 `script_id`、`scheduled_task_id`、`days`、`limit`、`cursor`。默认最近 7 天。不带脚本输出。详情继续用 `GET /openapi/v1/job-mgmt/job-detail`。
 
 ---
 

@@ -296,10 +296,10 @@ def test_agent_reply_language_at_model_boundary(scheduled_workflow, mocker, entr
 @pytest.mark.skipif(not django_apps.is_installed("apps.opspilot"), reason="需要 OpsPilot 工具与记忆引擎")
 def test_scheduled_agent_and_memory_use_recorded_account_and_selected_team(scheduled_workflow, mocker):
     from apps.opspilot.memory.engines.base import MemoryReadResult, MemoryWriteResult
-    from apps.opspilot.metis.llm.tools.job_mgmt import job_mgmt_list_executions
     from apps.opspilot.models import LLMModel, LLMSkill, MemorySpace
     from apps.opspilot.models.model_provider_mgmt import ModelVendor
     from apps.opspilot.services.chat_service import ChatService
+    from apps.opspilot.services.job_tool_service import list_job_executions
     from apps.workflow.management.commands.run_workflow_worker import _build_runtime_inputs
     from apps.workflow.serializers import WorkflowExecutionListSerializer, WorkflowExecutionSerializer
     from apps.workflow.services.opspilot_atoms import execute_agent, execute_memory_read, execute_memory_write
@@ -339,7 +339,7 @@ def test_scheduled_agent_and_memory_use_recorded_account_and_selected_team(sched
 
     def invoke(params, **_kwargs):
         formatted, _, _ = ChatService.format_chat_server_kwargs(params, model)
-        job_mgmt_list_executions.invoke({}, config={"configurable": formatted["extra_config"]})
+        list_job_executions({"configurable": formatted["extra_config"]})
         return {"success": True, "message": "done"}, None, None
 
     mocker.patch.object(ChatService, "invoke_chat", side_effect=invoke)

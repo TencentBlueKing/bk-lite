@@ -12,14 +12,14 @@ pytestmark = pytest.mark.unit
 
 class TestNormalizeKbResults:
     def test_normalizes_object_and_dict_items(self):
-        from apps.opspilot.metis.llm.chain.knowledge_tools import _normalize_kb_results
+        from apps.opspilot.metis.llm.chain.knowledge_tools import KnowledgeToolsMixin
 
         doc = SimpleNamespace(
             page_content="hello",
             metadata={"title": "T", "score": 0.9},
         )
         row = {"content": "world", "metadata": {"source": "S"}, "score": 0.5}
-        out = _normalize_kb_results([doc, row, None])
+        out = KnowledgeToolsMixin._normalize_kb_results([doc, row, None])
         assert out[0]["content"] == "hello"
         assert out[0]["title"] == "T"
         assert out[1]["content"] == "world"
@@ -49,9 +49,7 @@ class TestBuildKnowledgeRetrieveTool:
         fake_tool = object()
         rag_mod = ModuleType("apps.opspilot.metis.llm.rag.naive_rag.pgvector.pgvector_rag")
         rag_cls = MagicMock()
-        rag_cls.return_value.search.return_value = [
-            SimpleNamespace(page_content="hit", metadata={"title": "doc"})
-        ]
+        rag_cls.return_value.search.return_value = [SimpleNamespace(page_content="hit", metadata={"title": "doc"})]
         rag_mod.PgvectorRag = rag_cls
         with patch.dict(
             sys.modules,

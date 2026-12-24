@@ -28,6 +28,8 @@ class QCloudNodeParams(BaseNodeParams):
         regions = self.credential.get("regions") or {}
         if isinstance(regions, dict) and regions.get("resource_id"):
             credential["region_id"] = regions["resource_id"]
+        if self.credential.get("credential_id"):
+            credential["credential_id"] = self.credential.get("credential_id")
         return credential
 
     def env_config(self, *args, **kwargs):

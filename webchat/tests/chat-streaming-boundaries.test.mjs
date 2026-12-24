@@ -24,6 +24,7 @@ const virtualModules = new Map([
     export class StateMachine { on() { return () => {}; } transition() {} transitionToChatting() {} destroy() {} }
     export class SSEStreamParser { push(text) { return [JSON.parse(text.slice(6).trim())]; } }
     export const normalizeWebChatConfig = (config) => config;
+    export const extractMessageText = content => typeof content === 'string' ? content : '';
     export const isSilentCustomEvent = () => false;
     export const parseLlmContextUsage = () => null;
     export const contextUsagePercent = () => 0;

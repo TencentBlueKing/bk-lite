@@ -116,6 +116,46 @@ def test_groups_forged_team_is_rejected(tenants):
     assert response.json()["code"] == "SCHEMA_INVALID"
 
 
+def test_search_naive_clock_uses_display_timezone(tenants, monkeypatch):
+    group = _group("own-logs", tenants.a.team.id)
+    captured = {}
+
+    def _search(query, start, end, limit, log_groups=None, resolved_groups=None):
+        captured["start"] = start
+        captured["end"] = end
+        return []
+
+    monkeypatch.setattr(SearchService, "search_logs", staticmethod(_search))
+
+    response = APIClient().get(
+        SEARCH_URL,
+        {
+            "log_group_id": group.id,
+            "start": "2026-12-22 13:12:00",
+            "end": "2026-12-22T14:12:00+08:00",
+        },
+        **_auth(tenants.a.token),
+    )
+
+    assert response.status_code == 200, response.json()
+    assert captured["start"] == "2026-12-22T05:12:00.000Z"
+    assert captured["end"] == "2026-12-22T06:12:00.000Z"
+
+    response = APIClient().get(
+        SEARCH_URL,
+        {
+            "log_group_id": group.id,
+            "start": "2026-12-22T05:12:00Z",
+            "end": "2026-12-22T06:12:00Z",
+        },
+        **_auth(tenants.a.token),
+    )
+
+    assert response.status_code == 200, response.json()
+    assert captured["start"] == "2026-12-22T05:12:00.000Z"
+    assert captured["end"] == "2026-12-22T06:12:00.000Z"
+
+
 def test_api_tenant_can_search_own_group(tenants, monkeypatch):
     group = _group("own-logs", tenants.a.team.id)
     monkeypatch.setattr(

@@ -64,15 +64,21 @@ def _normalize_qcloud_regions(regions: list) -> list[dict]:
     return normalized
 
 
+def _region_routing_name(item) -> str:
+    if not isinstance(item, dict):
+        return ""
+    return str(item.get("zone_name") or item.get("name") or "").strip()
+
+
 def _resolve_stargazer_cloud_name(cloud_region_id=None) -> str:
-    """解析 Stargazer NATS 命名空间用的云区域名（{name}_stargazer）。"""
+    """解析 Stargazer NATS 命名空间用的云区域运行身份（{zone_name}_stargazer）。"""
     cloud_list = NodeMgmt().cloud_region_list() or []
     if cloud_region_id not in (None, ""):
         for item in cloud_list:
             if not isinstance(item, dict):
                 continue
             if str(item.get("id")) == str(cloud_region_id):
-                name = str(item.get("name") or "").strip()
+                name = _region_routing_name(item)
                 if name:
                     return name
                 break
@@ -82,17 +88,17 @@ def _resolve_stargazer_cloud_name(cloud_region_id=None) -> str:
         if not isinstance(item, dict):
             continue
         if item.get("id") == 1:
-            name = str(item.get("name") or "").strip()
+            name = _region_routing_name(item)
             if name:
                 return name
     for item in cloud_list:
         if not isinstance(item, dict):
             continue
-        name = str(item.get("name") or "").strip()
+        name = _region_routing_name(item)
         if name.lower() == "default":
             return name
     if cloud_list and isinstance(cloud_list[0], dict):
-        name = str(cloud_list[0].get("name") or "").strip()
+        name = _region_routing_name(cloud_list[0])
         if name:
             return name
     return "default"

@@ -99,7 +99,12 @@ class Sidecar:
     def append_child_config(cls, merged_template: str, child_config) -> str:
         """拼接一段子配置，并保证该段以换行结尾。"""
         merged_template += f"\n# {child_config.collect_type} - {child_config.config_type}\n"
-        merged_template += cls.render_template(child_config.content, child_config.env_config)
+        content = child_config.content
+        if str(getattr(child_config, "config_type", "") or "").lower() == "postgres":
+            from apps.monitor.utils.postgres_collection_switches import sanitize_postgres_child_toml
+
+            content = sanitize_postgres_child_toml(content)
+        merged_template += cls.render_template(content, child_config.env_config)
         return cls.ensure_trailing_newline(merged_template)
 
     @staticmethod

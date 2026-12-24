@@ -3,6 +3,7 @@
 from datetime import date, timedelta
 
 from django.db.models import Avg, Count, DurationField, ExpressionWrapper, F, Q
+from django.http import JsonResponse
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import action
@@ -83,17 +84,20 @@ class DashboardViewSet(AuthViewSet):
     """Dashboard视图集"""
 
     ORGANIZATION_FIELD = "team"
-    permission_key = "job"
+    permission_key = "job_execution"
 
-    def _get_team_filter(self, request):
-        """返回当前用户可见的 team 过滤条件。
-
-        超级管理员不做 team 过滤（返回全量）；普通用户只能看当前 team 的数据。
-        """
+    def _visible_queryset(self, request, model, permission_key):
+        """超级管理员看全量；普通用户按当前团队和对应目录键的实例规则收缩。"""
+        queryset = model.objects.all()
         if getattr(request.user, "is_superuser", False):
-            return Q()
-        current_team = self._validate_current_team_permission(request)
-        return Q(team__contains=current_team)
+            return queryset
+        return self.get_queryset_by_permission(request, queryset, permission_key=permission_key)
+
+    def _visible_or_error(self, request, model, permission_key):
+        queryset = self._visible_queryset(request, model, permission_key)
+        if isinstance(queryset, JsonResponse):
+            return None, queryset
+        return queryset, None
 
     @HasPermission("job_record-View")
     @action(detail=False, methods=["get"])
@@ -103,12 +107,13 @@ class DashboardViewSet(AuthViewSet):
         if error:
             return Response({"error": error}, status=status.HTTP_400_BAD_REQUEST)
 
-        team_filter = self._get_team_filter(request)
+        executions_qs, error_response = self._visible_or_error(request, JobExecution, "job_execution")
+        if error_response is not None:
+            return error_response
 
         # 按日期分组统计
         executions = (
-            JobExecution.objects.filter(
-                team_filter,
+            executions_qs.filter(
                 created_at__date__gte=start_date,
                 created_at__date__lte=end_date,
             )
@@ -156,16 +161,18 @@ class DashboardViewSet(AuthViewSet):
         previous_end = start_date - timedelta(days=1)
         previous_start = start_date - timedelta(days=days)
 
-        team_filter = self._get_team_filter(request)
+        executions_qs, error_response = self._visible_or_error(request, JobExecution, "job_execution")
+        if error_response is not None:
+            return error_response
 
         # 每个周期一次聚合（含条件计数）
-        current_stats = JobExecution.objects.filter(team_filter, created_at__date__gte=start_date, created_at__date__lte=end_date).aggregate(
+        current_stats = executions_qs.filter(created_at__date__gte=start_date, created_at__date__lte=end_date).aggregate(
             total=Count("id"),
             success=Count("id", filter=Q(status=ExecutionStatus.SUCCESS)),
             failed=Count("id", filter=Q(status=ExecutionStatus.FAILED)),
             avg_duration=Avg(DURATION_EXPR, filter=Q(started_at__isnull=False, finished_at__isnull=False)),
         )
-        previous_stats = JobExecution.objects.filter(team_filter, created_at__date__gte=previous_start, created_at__date__lte=previous_end).aggregate(
+        previous_stats = executions_qs.filter(created_at__date__gte=previous_start, created_at__date__lte=previous_end).aggregate(
             total=Count("id"),
             success=Count("id", filter=Q(status=ExecutionStatus.SUCCESS)),
         )
@@ -199,10 +206,24 @@ class DashboardViewSet(AuthViewSet):
     @action(detail=False, methods=["get"])
     def stats(self, request):
         """获取Dashboard统计数据（资产与执行计数）"""
-        team_filter = self._get_team_filter(request)
+        executions_qs, error_response = self._visible_or_error(request, JobExecution, "job_execution")
+        if error_response is not None:
+            return error_response
+        targets_qs, error_response = self._visible_or_error(request, Target, "target")
+        if error_response is not None:
+            return error_response
+        scripts_qs, error_response = self._visible_or_error(request, Script, "script")
+        if error_response is not None:
+            return error_response
+        playbooks_qs, error_response = self._visible_or_error(request, Playbook, "playbook")
+        if error_response is not None:
+            return error_response
+        tasks_qs, error_response = self._visible_or_error(request, ScheduledTask, "scheduled_task")
+        if error_response is not None:
+            return error_response
 
         # 平均执行时长：仅统计 started_at/finished_at 都有的已完成执行
-        execution_stats = JobExecution.objects.filter(team_filter).aggregate(
+        execution_stats = executions_qs.aggregate(
             total=Count("id"),
             success=Count("id", filter=Q(status=ExecutionStatus.SUCCESS)),
             failed=Count("id", filter=Q(status=ExecutionStatus.FAILED)),
@@ -213,16 +234,16 @@ class DashboardViewSet(AuthViewSet):
         avg_duration_seconds = _duration_to_seconds(execution_stats["avg_duration"])
 
         data = {
-            "target_total": Target.objects.filter(team_filter).count(),
-            "script_total": Script.objects.filter(team_filter).count(),
-            "playbook_total": Playbook.objects.filter(team_filter).count(),
+            "target_total": targets_qs.count(),
+            "script_total": scripts_qs.count(),
+            "playbook_total": playbooks_qs.count(),
             "execution_total": execution_stats["total"],
             "execution_success": execution_stats["success"],
             "execution_failed": execution_stats["failed"],
             "execution_running": execution_stats["running"],
             "execution_pending": execution_stats["pending"],
-            "scheduled_task_total": ScheduledTask.objects.filter(team_filter).count(),
-            "scheduled_task_enabled": ScheduledTask.objects.filter(team_filter, is_enabled=True).count(),
+            "scheduled_task_total": tasks_qs.count(),
+            "scheduled_task_enabled": tasks_qs.filter(is_enabled=True).count(),
             "avg_duration_seconds": avg_duration_seconds,
         }
 
@@ -233,8 +254,10 @@ class DashboardViewSet(AuthViewSet):
     @action(detail=False, methods=["get"])
     def job_type_distribution(self, request):
         """获取作业类型分布"""
-        team_filter = self._get_team_filter(request)
-        distribution = JobExecution.objects.filter(team_filter).values("job_type").annotate(count=Count("id")).order_by("-count")
+        executions_qs, error_response = self._visible_or_error(request, JobExecution, "job_execution")
+        if error_response is not None:
+            return error_response
+        distribution = executions_qs.values("job_type").annotate(count=Count("id")).order_by("-count")
         job_type_names = dict(JobType.CHOICES)
 
         result = [
@@ -258,9 +281,11 @@ class DashboardViewSet(AuthViewSet):
         start_date, end_date, error = _resolve_date_range(request)
         if error:
             return Response({"error": error}, status=status.HTTP_400_BAD_REQUEST)
-        team_filter = self._get_team_filter(request)
+        executions_qs, error_response = self._visible_or_error(request, JobExecution, "job_execution")
+        if error_response is not None:
+            return error_response
         distribution = (
-            JobExecution.objects.filter(team_filter, created_at__date__gte=start_date, created_at__date__lte=end_date)
+            executions_qs.filter(created_at__date__gte=start_date, created_at__date__lte=end_date)
             .values("status")
             .annotate(count=Count("id"))
             .order_by("-count")

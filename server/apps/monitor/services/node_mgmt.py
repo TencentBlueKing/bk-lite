@@ -122,9 +122,11 @@ class InstanceConfigService:
                 include_children=actor_context.get("include_children", False),
             )
             if require_operate:
+                from apps.core.utils.permission_utils import permission_with_team_operation
+
+                permission = permission_with_team_operation(permission, "Operate")
                 permission = {
                     **permission,
-                    "team": permission.get("team", []),
                     "instance": [
                         item for item in permission.get("instance", []) if isinstance(item, dict) and "Operate" in item.get("permission", [])
                     ],
@@ -370,10 +372,13 @@ class InstanceConfigService:
                 raw_content = config[content_key]
                 config["content"] = ConfigFormat.toml_to_dict(raw_content)
                 from apps.monitor.utils.disk_fstype_filters import expose_disk_fstype_filters_for_edit
+                from apps.monitor.utils.postgres_collection_switches import expose_postgres_collection_switches_for_edit
                 from apps.monitor.utils.snmp_ifmib_capability import is_interface_filter_capable_plugin
 
                 # 磁盘 fstype 过滤在 starlark.constants；表单只绑 content.config，需投影回显。
                 config["content"] = expose_disk_fstype_filters_for_edit(config["content"])
+                # PostgreSQL 开关只决定 extensible 查询，表单回显不能读 inputs.postgresql 字段。
+                config["content"] = expose_postgres_collection_switches_for_edit(config["content"])
                 if (config_obj.collect_type or "").startswith("snmp") and is_interface_filter_capable_plugin(
                     getattr(config_obj, "monitor_plugin", None)
                 ):
@@ -1482,6 +1487,10 @@ class InstanceConfigService:
 
             # 表单把 disk_*_fstypes 写在 content.config；Telegraf inputs.* 不认，必须挪回 starlark。
             child_info["content"] = sync_disk_fstype_filters_on_writeback(child_info.get("content"))
+            from apps.monitor.utils.postgres_collection_switches import sync_postgres_collection_switches_on_writeback
+
+            # 表单把 gather_pg_* 写在 content.config；它们不是 inputs.postgresql 字段。
+            child_info["content"] = sync_postgres_collection_switches_on_writeback(child_info.get("content"))
             if str(config_obj.collect_type or "").casefold() == "script":
                 from apps.monitor.services.custom_script_plugin import prepare_script_child_content_for_save
                 from apps.monitor.services.script_attach import assert_script_identity_unchanged
@@ -1513,3 +1522,4 @@ class InstanceConfigService:
             from apps.monitor.services.collect_config_update import CollectConfigUpdateService
 
             CollectConfigUpdateService.mark_hand_edited(config_obj, content)
+            CollectConfigUpdateService.restart_failed_postgres_telegraf(config_obj=config_obj)

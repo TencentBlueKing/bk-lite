@@ -4,12 +4,7 @@ from __future__ import annotations
 
 import importlib
 
-import pytest
-
-from apps.opspilot.utils.chat_flow_utils.engine.sse_responder import (
-    parse_sse_chunk_for_accumulation,
-    should_accumulate_sse_payload,
-)
+from apps.opspilot.utils.chat_flow_utils.engine.sse_responder import parse_sse_chunk_for_accumulation, should_accumulate_sse_payload
 
 
 class TestShouldAccumulateSsePayload:
@@ -48,16 +43,6 @@ class TestParseSseChunkForAccumulation:
 
     def test_skips_non_data_prefix(self):
         assert parse_sse_chunk_for_accumulation(": keepalive\n\n") is None
-
-
-class TestDeepAgentNoDebugResidual:
-    def test_deep_agent_module_has_no_debug_dg(self):
-        from pathlib import Path
-
-        from apps.opspilot.metis.llm.agent import deep_agent as mod
-
-        source = Path(mod.__file__).read_text(encoding="utf-8")
-        assert "DEBUG_DG" not in source
 
 
 class TestToolsLoaderLogger:

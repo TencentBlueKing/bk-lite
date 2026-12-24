@@ -187,20 +187,129 @@ def _get_permissions_rules(user, current_team, app_name, permission_key, include
     return {}
 
 
+def _grant_permissions(value):
+    if isinstance(value, (list, tuple)) and value:
+        return [item for item in value if item]
+    return list(DEFAULT_PERMISSION)
+
+
+def iter_grant_teams(team):
+    """Yield (org_id, permissions) from a grant team list.
+
+    An object carries its own permission. A bare org id still means full
+    permission, which is the previous grant shape.
+    """
+    if not isinstance(team, list):
+        return
+    for item in team:
+        if isinstance(item, dict):
+            raw_id = item.get("id")
+            permissions = _grant_permissions(item.get("permission"))
+        else:
+            raw_id = item
+            permissions = list(DEFAULT_PERMISSION)
+        try:
+            org_id = int(raw_id)
+        except (TypeError, ValueError):
+            continue
+        yield org_id, permissions
+
+
+def grant_allows(permissions, required):
+    if required == "View":
+        return "View" in permissions or "Operate" in permissions
+    return required in permissions
+
+
+def grant_team_ids(team, required=None):
+    ids = []
+    seen = set()
+    for org_id, permissions in iter_grant_teams(team):
+        if required and not grant_allows(permissions, required):
+            continue
+        if org_id in seen:
+            continue
+        seen.add(org_id)
+        ids.append(org_id)
+    return ids
+
+
+def grant_team_permissions(team, org_ids):
+    wanted = set()
+    for value in org_ids or []:
+        try:
+            wanted.add(int(value))
+        except (TypeError, ValueError):
+            continue
+    merged = []
+    for org_id, permissions in iter_grant_teams(team):
+        if org_id not in wanted:
+            continue
+        for item in permissions:
+            if item not in merged:
+                merged.append(item)
+    return merged
+
+
+def union_grant_permissions(*permission_lists):
+    merged = []
+    for permissions in permission_lists:
+        for item in permissions or []:
+            if item and item not in merged:
+                merged.append(item)
+    ordered = [name for name in DEFAULT_PERMISSION if name in merged]
+    extras = [name for name in merged if name not in ordered]
+    return ordered + extras
+
+
+def permission_for_listed_instance(permission, instance_id, org_ids, instance_permission_map=None):
+    permission = permission if isinstance(permission, dict) else {}
+    if instance_permission_map is None:
+        instance_permission_map = {
+            item["id"]: item.get("permission") or list(DEFAULT_PERMISSION)
+            for item in permission.get("instance", [])
+            if isinstance(item, dict) and "id" in item
+        }
+    named = None
+    if instance_id in instance_permission_map:
+        named = instance_permission_map[instance_id]
+    else:
+        text_id = str(instance_id)
+        if text_id in instance_permission_map:
+            named = instance_permission_map[text_id]
+    granted = grant_team_permissions(permission.get("team", []), org_ids or [])
+    if named is not None:
+        named_permissions = list(named or DEFAULT_PERMISSION)
+        return union_grant_permissions(granted, named_permissions) or named_permissions
+    return granted or list(DEFAULT_PERMISSION)
+
+
+def permission_with_team_operation(permission, required):
+    if not isinstance(permission, dict):
+        return permission
+    filtered = dict(permission)
+    filtered["team"] = [
+        {"id": org_id, "permission": permissions}
+        for org_id, permissions in iter_grant_teams(permission.get("team", []))
+        if grant_allows(permissions, required)
+    ]
+    return filtered
+
+
 def permission_filter(model, permission, team_key="teams__id__in", id_key="id__in"):
     """
     模型权限过滤（单对象查询）
     model: Django model to filter.
     permission: {
         "instance":[{"id": 1, permission: ["view", "Operate"]}],
-        "team":[1, 2, 3]
+        "team":[{"id": 1, "permission": ["View"]}]
     }
     """
 
     qs = model.objects.all()
 
     per_instance_ids = [i["id"] for i in permission.get("instance", [])]
-    per_team_ids = permission.get("team", [])
+    per_team_ids = grant_team_ids(permission.get("team", []), "View")
 
     if not per_instance_ids and not per_team_ids:
         return qs.none()
@@ -269,9 +378,9 @@ def get_instance_permissions(object_type_id, instance_id, teams, permissions, cu
     """返回实例具备的权限列表，无权限时返回空列表。"""
     teams = {team for team in teams if team is not None}
 
-    admin_cur_team = _normalize_permission_ids(permissions.get("all", {}).get("team", []))
-    if admin_cur_team and (teams & admin_cur_team):
-        return DEFAULT_PERMISSION
+    admin_permissions = grant_team_permissions(permissions.get("all", {}).get("team", []), teams)
+    if admin_permissions:
+        return admin_permissions
 
     permission = permissions.get(str(object_type_id))
     if not permission:
@@ -279,12 +388,12 @@ def get_instance_permissions(object_type_id, instance_id, teams, permissions, cu
 
     instance_permissions = get_instance_permission_map(permission)
     normalized_instance_id = str(instance_id)
-    if normalized_instance_id in instance_permissions:
-        return instance_permissions[normalized_instance_id]
-
-    team_permission = _normalize_permission_ids(permission.get("team", []))
-    if teams & team_permission:
-        return DEFAULT_PERMISSION
+    named = instance_permissions.get(normalized_instance_id)
+    team_permissions = grant_team_permissions(permission.get("team", []), teams)
+    if named is not None:
+        return union_grant_permissions(team_permissions, named) or list(named)
+    if team_permissions:
+        return team_permissions
 
     return []
 

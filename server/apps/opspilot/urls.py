@@ -2,6 +2,7 @@ from django.urls import path
 from rest_framework import routers
 
 from apps.opspilot import views
+from apps.opspilot.views.conversation_runs import conversation_runs
 from apps.opspilot.viewsets import (
     BotViewSet,
     ChannelViewSet,
@@ -68,6 +69,7 @@ router.register(r"wiki_mgmt/build_record", WikiBuildRecordViewSet, basename="wik
 router.register(r"wiki_mgmt/check_item", WikiCheckItemViewSet, basename="wiki_check_item")
 
 urlpatterns = router.urls
+urlpatterns += [path("conversation_runs/", conversation_runs, name="conversation_runs")]
 
 # wiki media 同源代理（HMAC，供 <img> 无 Bearer 加载）
 _wiki_media_proxy = WikiParsedMediaProxyView.as_view()

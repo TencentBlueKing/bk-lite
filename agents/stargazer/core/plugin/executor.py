@@ -108,8 +108,13 @@ class PluginExecutor:
         )
 
         collector_instance = await self._prepare_collector()
-        # 所有注册插件必须暴露异步契约；同步 SDK 由插件自身用 to_thread 包装。
-        return await collector_instance.list_all_resources()
+        return await self._invoke_list_all_resources(collector_instance)
+
+    async def _invoke_list_all_resources(self, collector_instance):
+        method = collector_instance.list_all_resources
+        if inspect.iscoroutinefunction(method):
+            return await method()
+        return await asyncio.to_thread(method)
 
     async def probe(self) -> AccessProbeResult:
         """执行插件声明的最小协议预检；未声明时不得伪造 READY。"""

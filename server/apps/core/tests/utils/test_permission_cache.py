@@ -81,7 +81,7 @@ class TestKeyDerivation:
         assert k1 != k2
         encoded_dimensions = k1.removeprefix(prefix)
         padding = "=" * (-len(encoded_dimensions) % 4)
-        assert json.loads(base64.urlsafe_b64decode(encoded_dimensions + padding)) == [0, 1, "cmdb", "view", False]
+        assert json.loads(base64.urlsafe_b64decode(encoded_dimensions + padding)) == [0, 1, "cmdb", "view", False, "grant-team-v2"]
 
     def test_cache_key_separates_query_scopes(self):
         app_key = pc._get_cache_key("alice", "domain.com", 1, "log", "policy", query_scope="app")

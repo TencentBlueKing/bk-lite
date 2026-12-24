@@ -136,6 +136,25 @@ def _load_subnet_ips(subnet_id) -> list:
     return _dedupe_ip_rows(_load_subnet_associated_ips(subnet_id) + _load_subnet_ips_by_field(subnet_id))
 
 
+def _subnet_has_associated_ip(subnet_id, ip_id) -> bool:
+    target = int(ip_id)
+    for row in _load_subnet_associated_ips(subnet_id):
+        try:
+            if int(row.get("_id")) == target:
+                return True
+        except (TypeError, ValueError):
+            continue
+    return False
+
+
+def _is_existing_association_error(message: str) -> bool:
+    return "repetition" in message or message in {
+        "edge already exists",
+        "source instance already exists association!",
+        "destination instance already exists association!",
+    }
+
+
 def _ensure_subnet_ip_association(subnet_id, ip_id) -> dict:
     """确保 subnet --group--> ip 关联存在；重复关联视为成功幂等。"""
     from apps.cmdb.services.instance import InstanceManage
@@ -148,12 +167,14 @@ def _ensure_subnet_ip_association(subnet_id, ip_id) -> dict:
         "dst_model_id": "ip",
         "model_asst_id": "subnet_group_ip",
     }
+    if _subnet_has_associated_ip(subnet_id, ip_id):
+        return {"success": [data], "failed": []}
     try:
         InstanceManage.instance_association_create(data, "system")
         return {"success": [data], "failed": []}
     except BaseAppException as exc:
         message = getattr(exc, "message", "") or str(exc)
-        if "repetition" in message:
+        if "repetition" in message or (_is_existing_association_error(message) and _subnet_has_associated_ip(subnet_id, ip_id)):
             return {"success": [data], "failed": []}
         error_data = dict(data)
         error_data["error"] = message

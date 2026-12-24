@@ -8,7 +8,8 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 
 from apps.core.decorators.api_permission import HasPermission
-from apps.core.logger import safe_exception_info, system_mgmt_logger as logger
+from apps.core.logger import safe_exception_info
+from apps.core.logger import system_mgmt_logger as logger
 from apps.core.utils.loader import LanguageLoader
 from apps.core.utils.module_scope import client_id_from_request
 from apps.core.utils.permission_cache import clear_users_permission_cache
@@ -29,10 +30,11 @@ from apps.rpc.patch_mgmt import PatchMgmt
 from apps.rpc.rum import Rum
 from apps.rpc.system_mgmt import SystemMgmt
 from apps.rpc.workflow import WorkflowMgmt
-from apps.system_mgmt.models import Group, GroupDataRule, UserRule
+from apps.system_mgmt.models import GroupDataRule, UserRule
 from apps.system_mgmt.serializers import GroupDataRuleSerializer
 from apps.system_mgmt.services.data_rule_grants import copy_allowed, copy_rule, fill_unadded_types
 from apps.system_mgmt.utils.group_filter_mixin import get_user_group_ids
+from apps.system_mgmt.utils.group_utils import GroupUtils
 from apps.system_mgmt.utils.operation_log_utils import log_operation
 
 
@@ -41,9 +43,7 @@ def _call_module_list(method, locale):
         parameters = inspect.signature(method).parameters
     except (TypeError, ValueError):
         return method()
-    accepts_locale = "locale" in parameters or any(
-        parameter.kind == inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()
-    )
+    accepts_locale = "locale" in parameters or any(parameter.kind == inspect.Parameter.VAR_KEYWORD for parameter in parameters.values())
     if locale and accepts_locale:
         return method(locale=locale)
     return method()
@@ -336,13 +336,16 @@ class GroupDataRuleViewSet(LanguageViewSet):
                 catalog = self._catalog_for(source.app)
             created = copy_rule(source, app=app, org_id=org_id, name=name, catalog=catalog)
         except ValidationError:
-            return JsonResponse({
-                "result": False,
-                "message": self._loader(request).get(
-                    "error.resource_catalog_unavailable",
-                    "resource catalog is unavailable",
-                ),
-            }, status=400)
+            return JsonResponse(
+                {
+                    "result": False,
+                    "message": self._loader(request).get(
+                        "error.resource_catalog_unavailable",
+                        "resource catalog is unavailable",
+                    ),
+                },
+                status=400,
+            )
         except IntegrityError:
             message = self._loader(request).get("error.duplicate_name", "A rule with this name already exists")
             return JsonResponse({"result": False, "message": message}, status=400)
@@ -440,13 +443,16 @@ class GroupDataRuleViewSet(LanguageViewSet):
                 type(exc).__name__,
                 exc_info=safe_exception_info(exc),
             )
-            return JsonResponse({
-                "result": False,
-                "message": self._loader(request).get(
-                    "error.resource_data_unavailable",
-                    "resource data is unavailable",
-                ),
-            }, status=400)
+            return JsonResponse(
+                {
+                    "result": False,
+                    "message": self._loader(request).get(
+                        "error.resource_data_unavailable",
+                        "resource data is unavailable",
+                    ),
+                },
+                status=400,
+            )
         if isinstance(return_data, dict) and not return_data.get("result", True):
             return JsonResponse({"result": False, "message": return_data.get("message", "")}, status=400)
         return JsonResponse({"result": True, "data": return_data})
@@ -475,20 +481,23 @@ class GroupDataRuleViewSet(LanguageViewSet):
                 type(exc).__name__,
                 exc_info=safe_exception_info(exc),
             )
-            return JsonResponse({
-                "result": False,
-                "message": self._loader(request).get(
-                    "error.resource_catalog_unavailable",
-                    "resource catalog is unavailable",
-                ),
-            }, status=400)
+            return JsonResponse(
+                {
+                    "result": False,
+                    "message": self._loader(request).get(
+                        "error.resource_catalog_unavailable",
+                        "resource catalog is unavailable",
+                    ),
+                },
+                status=400,
+            )
         return JsonResponse({"result": True, "data": return_data})
 
     @action(methods=["GET"], detail=False)
     @HasPermission("data_permission-View")
     def accessible_groups(self, request):
         user_group_ids = self._get_user_group_ids(request.user)
-        queryset = Group.objects.all().order_by("id")
+        queryset = GroupUtils.active_queryset().order_by("id")
         if user_group_ids is not None:
             if not user_group_ids:
                 return JsonResponse({"result": True, "data": []})

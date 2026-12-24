@@ -10,7 +10,7 @@
 
 ### Server（`server/`，Django）
 ```bash
-make install          # uv sync 安装依赖
+make install          # uv sync 安装依赖，并使用 Node.js 24 和 npm 安装 OpsPilot 的 Pi CLI
 make migrate          # makemigrations + migrate + 建缓存表
 make dev              # Uvicorn 启动于 :8011（--reload）
 make test             # 应用与内嵌PPT工具独立测试，汇总两套退出码

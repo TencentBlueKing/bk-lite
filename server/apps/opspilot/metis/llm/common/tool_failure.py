@@ -1,4 +1,4 @@
-"""工具与技能脚本失败分型。无 langchain 依赖，技能执行器与规划器共用。"""
+"""工具与技能脚本失败分型。无 langchain 依赖，供宿主判断是否需要停止调用。"""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ _SKILL_CONTROL_RESULT_HINTS = (
 
 
 def is_policy_guidance(content: Any) -> bool:
-    """可见性拦截 / 停手提示：不是工具硬失败，不应触发外层重规划。"""
+    """可见性拦截 / 停手提示：不是工具硬失败，不应触发错误处理。"""
     text = str(content or "")
     if not text:
         return False
@@ -63,6 +63,31 @@ def is_skill_policy_guidance(content: Any) -> bool:
     return is_policy_guidance(content)
 
 
+def _envelope_http_status(payload: Any) -> int | None:
+    if not isinstance(payload, dict):
+        return None
+    data = payload.get("data")
+    raw = data.get("status") if isinstance(data, dict) and "status" in data else payload.get("status")
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        return None
+    return raw
+
+
+def _payload_has_error(payload: dict[str, Any]) -> bool:
+    err = payload.get("error")
+    return err not in (None, "", [], {})
+
+
+def _is_retrieved_tool_text(content: Any) -> bool:
+    text = str(content or "").strip()
+    if not text:
+        return False
+    first = text.splitlines()[0]
+    if re.match(r"\d+(?:\.\d+)?\t", first):
+        return True
+    return bool(re.match(r"(?:/|[A-Za-z]:[\\/]).*:", first))
+
+
 def is_tool_result_failure(content: Any, status: str = "") -> bool:
     """识别工具硬失败与 JSON 软失败（如 {"error": "..."}）。"""
     if is_policy_guidance(content):
@@ -73,30 +98,27 @@ def is_tool_result_failure(content: Any, status: str = "") -> bool:
     if content is None:
         return False
 
-    if isinstance(content, dict):
-        err = content.get("error")
-        return bool(err not in (None, "", [], {}))
+    payload = content if isinstance(content, dict) else None
+    if payload is None:
+        text = str(content).strip()
+        if not text:
+            return False
+        lowered = text.casefold()
+        if lowered.startswith(("error", "exception")):
+            return True
+        if text[0] not in "{[":
+            return False
+        try:
+            parsed = json.loads(text)
+        except Exception:
+            return False
+        if not isinstance(parsed, dict):
+            return False
+        payload = parsed
 
-    text = str(content).strip()
-    if not text:
-        return False
-
-    lowered = text.casefold()
-    if lowered.startswith(("error", "exception")):
+    if _payload_has_error(payload):
         return True
-
-    if text[0] not in "{[":
-        return False
-
-    try:
-        payload = json.loads(text)
-    except Exception:
-        return False
-
-    if isinstance(payload, dict):
-        err = payload.get("error")
-        return bool(err not in (None, "", [], {}))
-    return False
+    return _envelope_http_status(payload) in {401, 403}
 
 
 TOOL_FAILURE_AUTHN = "authn"
@@ -159,11 +181,11 @@ def _tool_failure_text(content: Any) -> str:
     return str(content)
 
 
-def classify_tool_failure_kind(content: Any, status: str = "") -> str:
-    """把工具/技能脚本失败分成凭据/权限/配置/其它，供外层决定是否重规划。"""
-    if is_control_guidance(content):
+def classify_tool_failure_kind(content: Any, status: str = "", *, child_process: bool = False) -> str:
+    """把工具/技能脚本失败分成凭据/权限/配置/其它，供外层决定是否停止调用。"""
+    if not child_process and is_control_guidance(content):
         return TOOL_FAILURE_OTHER
-    # 这句现有中止文案不匹配配置正则。先认它，避免落成其它类型后继续重规划。
+    # 这句现有中止文案不匹配配置正则。先认它，避免落成其它类型后继续执行。
     if chat_vault_stop_in(_tool_failure_text(content)):
         return TOOL_FAILURE_CONFIG
     payload = content
@@ -172,7 +194,20 @@ def classify_tool_failure_kind(content: Any, status: str = "") -> str:
             payload = json.loads(content)
         except (ValueError, TypeError):
             payload = None
+    envelope_status = _envelope_http_status(payload)
+    if envelope_status == 401:
+        return TOOL_FAILURE_AUTHN
+    if envelope_status == 403:
+        return TOOL_FAILURE_AUTHZ
     if str(status or "").lower() != "error" and isinstance(payload, dict) and payload.get("success") is True and not is_tool_result_failure(payload):
+        return TOOL_FAILURE_OTHER
+    # 读文件和 grep 的成功正文可以带 401/403。纯文本权限失败仍要分型。
+    if (
+        str(status or "").lower() == "success"
+        and _is_retrieved_tool_text(content)
+        and not is_tool_result_failure(content, status)
+        and SKILL_RESULT_MARKER not in _tool_failure_text(content)
+    ):
         return TOOL_FAILURE_OTHER
     text = _tool_failure_text(content)
     if _AUTHN_FAILURE_RE.search(text):
@@ -180,37 +215,21 @@ def classify_tool_failure_kind(content: Any, status: str = "") -> str:
     if _AUTHZ_FAILURE_RE.search(text):
         return TOOL_FAILURE_AUTHZ
     # 应用 previous 日志常带 Traceback；只有工具硬失败才算实现异常。
-    if _INTERNAL_FAILURE_RE.search(text) and is_tool_result_failure(content, status):
+    if not child_process and _INTERNAL_FAILURE_RE.search(text) and is_tool_result_failure(content, status):
         return TOOL_FAILURE_INTERNAL
     if _CONFIG_FAILURE_RE.search(text):
         return TOOL_FAILURE_CONFIG
     return TOOL_FAILURE_OTHER
 
 
-def planned_step_abort(failure_text: str) -> tuple[str, str]:
-    """规划步收口时的状态和给用户看的错误。仓库解析失败只留现有那一句。"""
-    kind = classify_tool_failure_kind(failure_text)
-    if kind == TOOL_FAILURE_AUTHZ:
-        status = "failed_permission"
-    elif kind == TOOL_FAILURE_CONFIG:
-        status = "failed_config"
-    elif kind == TOOL_FAILURE_INTERNAL:
-        status = "failed_internal"
-    else:
-        status = "failed_auth"
-    sentence = chat_vault_stop_in(failure_text)
-    error = sentence if sentence else str(failure_text or "")[:800]
-    return status, error
-
-
-def is_non_replanable_tool_failure(content: Any, status: str = "") -> bool:
-    """凭据、权限、连接配置或实现异常再规划也不会变，应直接收口告诉用户。
+def is_terminal_tool_failure(content: Any, status: str = "", *, child_process: bool = False) -> bool:
+    """凭据、权限、连接配置或实现异常无法通过重复调用修正，应直接收口告诉用户。
 
     技能脚本失败常带 [OPSPILOT_SKILL_RESULT]，仍按同一套分型；扫包/成功/改命令提示除外。
     """
-    if is_control_guidance(content):
+    if not child_process and is_control_guidance(content):
         return False
-    return classify_tool_failure_kind(content, status) in {
+    return classify_tool_failure_kind(content, status, child_process=child_process) in {
         TOOL_FAILURE_AUTHN,
         TOOL_FAILURE_AUTHZ,
         TOOL_FAILURE_CONFIG,
@@ -224,7 +243,7 @@ MISSING_PARAMS_CHOICE_HINT = (
     "工具因缺少必要参数失败，这不是系统故障。" "必须立即调用 request_user_choice，用选项让用户补全缺失信息" "（查询对象、时间范围、看 CPU/内存/磁盘还是告警等）。" "禁止编造 uvx、python -m、白名单命令或其他替代排查方案，禁止换其他工具盲猜。"
 )
 
-# 查询缺参：走选择器。namespace 仍留给 K8s 反查重规划；host/url 走配置失败。
+# 查询缺参：走选择器。namespace 仍留给 K8s 反查；host/url 走配置失败。
 # 覆盖服务端中文缺参文案（如 monitor 的「instance_ids 不能为空」「必须是列表」），
 # 否则这类错误落进「失败但不缺参」灰区，既不追问也不换参，只会反复空参重试。
 _MISSING_PARAMS_RE = re.compile(
@@ -241,12 +260,10 @@ _MISSING_PARAMS_RE = re.compile(
     re.I,
 )
 
-_SUBSTITUTE_PLAN_MARKERS = ("uvx", "白名单内的命令", "替代执行方案", "python -m")
-
 
 def is_missing_tool_params_failure(content: Any, status: str = "") -> bool:
     """工具/校验因查询必填参数缺失失败，应问用户而不是换工具或编 CLI。"""
-    if is_non_replanable_tool_failure(content, status):
+    if is_terminal_tool_failure(content, status):
         return False
     text = _tool_failure_text(content)
     if not text:
@@ -264,6 +281,139 @@ def _coverage_int(value: Any) -> int | None:
     return None
 
 
+_PAGE_ROW_KEYS = ("items", "insts", "results", "entries", "data")
+
+
+def _page_rows(node: dict[str, Any]) -> list[Any] | None:
+    for key in _PAGE_ROW_KEYS:
+        rows = node.get(key)
+        if isinstance(rows, list):
+            return rows
+    return None
+
+
+def _has_page_fields(node: dict[str, Any]) -> bool:
+    page = _coverage_int(node.get("page"))
+    page_size = _coverage_int(node.get("page_size"))
+    total = _coverage_int(node.get("count"))
+    if total is None:
+        total = _coverage_int(node.get("total"))
+    return page is not None and page_size is not None and total is not None
+
+
+def find_paginated_rows(node: Any, depth: int = 0) -> tuple[list[Any], dict[str, Any]] | None:
+    """找到带 page、page_size 和总数的那一层列表。OpenAPI 结果会再包一层 body。"""
+    if depth > 6 or not isinstance(node, dict):
+        return None
+    rows = _page_rows(node)
+    if rows is not None and _has_page_fields(node):
+        return rows, node
+    for key, value in node.items():
+        if key in {"coverage", "index"}:
+            continue
+        found = find_paginated_rows(value, depth + 1)
+        if found is not None:
+            return found
+    return None
+
+
+_RECORD_ROW_KEYS = ("items", "insts", "results", "entries", "instances", "list")
+
+
+def find_record_rows(node: Any, depth: int = 0) -> tuple[list[Any], dict[str, Any]] | None:
+    """找到记录列表。分页字段可以没有，日志检索这类结果只有 items 和 limit。"""
+    if depth > 6 or not isinstance(node, dict):
+        return None
+    for key in _RECORD_ROW_KEYS:
+        rows = node.get(key)
+        if isinstance(rows, list):
+            return rows, node
+    for key, value in node.items():
+        if key in {"coverage", "index"}:
+            continue
+        found = find_record_rows(value, depth + 1)
+        if found is not None:
+            return found
+    return None
+
+
+def flatten_record(row: Any) -> Any:
+    """把一层嵌套标量摊到记录上，索引才能留下 host 这类字段。"""
+    if not isinstance(row, dict):
+        return row
+    flat: dict[str, Any] = {}
+    nested: list[dict[str, Any]] = []
+    for key, value in row.items():
+        if isinstance(value, dict):
+            nested.append(value)
+        else:
+            flat[key] = value
+    for group in nested:
+        for key, value in group.items():
+            if key not in flat and isinstance(value, (str, int, float, bool)):
+                flat[key] = value
+    return flat
+
+
+_INDEX_FIELD_LIMIT = 2
+_INDEX_VALUE_LIMIT = 40
+_INDEX_SOURCE_LIMIT = 80
+
+
+def _add_index_field(item: dict[str, Any], key: Any, value: Any) -> bool:
+    if not isinstance(key, str) or not key.strip() or key in item:
+        return False
+    if isinstance(value, bool) or isinstance(value, (int, float)):
+        item[key] = value
+        return True
+    if isinstance(value, str):
+        text = " ".join(value.split())
+        if text and len(text) <= _INDEX_SOURCE_LIMIT:
+            item[key] = text[:_INDEX_VALUE_LIMIT]
+            return True
+    return False
+
+
+def _index_row(row: Any) -> dict[str, Any] | None:
+    nested_groups = [value for value in row.values() if isinstance(value, dict)] if isinstance(row, dict) else []
+    row = flatten_record(row)
+    if not isinstance(row, dict):
+        text = " ".join(str(row).split())
+        return {"value": text[:_INDEX_VALUE_LIMIT]} if text else None
+    item: dict[str, Any] = {}
+    for group in nested_groups:
+        for key, value in group.items():
+            _add_index_field(item, key, value)
+    top_added = 0
+    for key, value in row.items():
+        if key in item:
+            continue
+        if _add_index_field(item, key, value):
+            top_added += 1
+        if top_added >= _INDEX_FIELD_LIMIT:
+            break
+    return item or None
+
+
+def page_index(rows: list[Any]) -> list[dict[str, Any]]:
+    index = []
+    for row in rows:
+        item = _index_row(row)
+        if item is not None:
+            index.append(item)
+    return index
+
+
+def _with_page_front(payload: dict[str, Any], coverage: dict[str, Any], index: list[dict[str, Any]]) -> dict[str, Any]:
+    ordered: dict[str, Any] = {"coverage": coverage, "index": index}
+    for key, value in payload.items():
+        if key not in {"coverage", "index"}:
+            ordered[key] = value
+    payload.clear()
+    payload.update(ordered)
+    return payload
+
+
 def _coverage_sources(payload: dict[str, Any]) -> tuple[list[Any] | None, list[dict[str, Any]]]:
     data = payload.get("data")
     sources = [payload]
@@ -273,6 +423,10 @@ def _coverage_sources(payload: dict[str, Any]) -> tuple[list[Any] | None, list[d
             rows = data.get(key)
             if isinstance(rows, list):
                 return rows, sources
+        nested = find_paginated_rows(data)
+        if nested is not None:
+            rows, page = nested
+            return rows, [page, data, payload]
     if isinstance(data, list):
         return data, sources
     return None, sources
@@ -296,12 +450,25 @@ def attach_coverage(payload: dict[str, Any]) -> dict[str, Any]:
         return payload
     rows, sources = _coverage_sources(payload)
     if rows is None:
-        return payload
+        located = find_record_rows(payload)
+        if located is None:
+            return payload
+        rows, container = located
+        sources = [container, payload]
     total = _coverage_field(sources, "count", "total")
     page = _coverage_field(sources, "page")
     page_size = _coverage_field(sources, "page_size")
     if total is None or page is None or page_size is None or page < 1 or page_size < 1:
-        return payload
+        limit = _coverage_field(sources, "limit")
+        if limit is None or limit < 1:
+            return payload
+        coverage = {
+            "returned": len(rows),
+            "limit": limit,
+            "delivered": True,
+            "truncated": len(rows) >= limit,
+        }
+        return _with_page_front(payload, coverage, page_index(rows))
     coverage: dict[str, Any] = {
         "returned": len(rows),
         "total": total,
@@ -310,12 +477,11 @@ def attach_coverage(payload: dict[str, Any]) -> dict[str, Any]:
     }
     if coverage["has_next"]:
         coverage["next"] = {"page": page + 1}
-    payload["coverage"] = coverage
-    return payload
+    return _with_page_front(payload, coverage, page_index(rows))
 
 
 def is_undelivered_slice(content: Any) -> bool:
-    """这一片没有送达。模型可以缩小后再调同一个工具，外层不把它当成要重规划的失败。"""
+    """这一片没有送达。模型可以缩小后再调同一个工具，允许继续执行。"""
     payload = content if isinstance(content, dict) else None
     if payload is None and isinstance(content, str):
         text = content.strip()
@@ -372,45 +538,95 @@ def is_unissued_job_confirmation(text: str, user_request: str) -> bool:
     return bool(script_count and _ASK_TO_RUN.search(prose))
 
 
+def _tool_call_targets(messages: list[Any] | tuple[Any, ...] | None) -> dict[str, tuple[str, str]]:
+    targets: dict[str, tuple[str, str]] = {}
+    for message in messages or ():
+        for call in getattr(message, "tool_calls", None) or []:
+            if not isinstance(call, dict):
+                continue
+            call_id = str(call.get("id") or "")
+            if not call_id:
+                continue
+            args = call.get("args")
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except (TypeError, ValueError):
+                    args = {}
+            path = ""
+            if isinstance(args, dict):
+                path = str(args.get("path") or "")
+                if "?" in path:
+                    path = path.split("?", 1)[0]
+            targets[call_id] = (str(call.get("name") or ""), path)
+    return targets
+
+
+def _tool_result_succeeded(message: Any) -> bool:
+    content = getattr(message, "content", None)
+    status = getattr(message, "status", "") or ""
+    if is_missing_tool_params_failure(content, status):
+        return False
+    payload = content if isinstance(content, dict) else None
+    if payload is None and isinstance(content, str):
+        text = content.strip()
+        if text.startswith("{"):
+            try:
+                parsed = json.loads(text)
+            except (TypeError, ValueError):
+                parsed = None
+            if isinstance(parsed, dict):
+                payload = parsed
+    if isinstance(payload, dict):
+        if payload.get("success") is False:
+            return False
+        data = payload.get("data")
+        if isinstance(data, dict):
+            code = data.get("status")
+            if isinstance(code, int) and code >= 400:
+                return False
+            body = data.get("body")
+            if isinstance(body, dict) and body.get("result") is False:
+                return False
+    return not is_tool_result_failure(content, status)
+
+
 def step_has_unasked_missing_params(messages: list[Any] | tuple[Any, ...] | None) -> bool:
-    """步骤报告缺参且本步尚未发出提问，执行器应继续询问。"""
+    """步骤报告缺参且本步尚未发出提问，执行器应继续询问。同路径后来查成功的，不再追问。"""
     # pending_question 依赖 LangChain；本模块被无 LangChain 的技能执行器导入，故延迟到调用时。
     from apps.opspilot.utils.pending_question import messages_include_terminal_choice
 
-    return not messages_include_terminal_choice(messages) and any(
-        _message_is_tool_result(message) and is_missing_tool_params_failure(getattr(message, "content", None), getattr(message, "status", "") or "")
-        for message in messages or ()
-    )
-
-
-def is_substitute_plan_message(message: Any) -> bool:
-    """模型在缺参后编造的 uvx/白名单替代方案，不应展示给用户。"""
-    msg_type = str(getattr(message, "type", "") or "")
-    cls_name = type(message).__name__
-    if msg_type not in {"ai", "AIMessage"} and cls_name not in {"AIMessage", "AIMessageChunk"}:
+    rows = list(messages or ())
+    if messages_include_terminal_choice(rows):
         return False
-    text = str(getattr(message, "content", "") or "").casefold()
-    if not text:
-        return False
-    return any(marker.casefold() in text for marker in _SUBSTITUTE_PLAN_MARKERS)
-
-
-def tool_graph_failure_user_prompt(exc: BaseException) -> str:
-    detail = f"{type(exc).__name__}: {str(exc)[:800]}"
-    if is_missing_tool_params_failure(str(exc)):
-        return f"上一轮工具调用因缺少必要参数失败({detail})。{MISSING_PARAMS_CHOICE_HINT}"
-    return f"上一轮工具执行失败(异常 {detail}),请用中文告诉用户失败原因," "并给出可执行的替代方案(例如改用白名单内的命令 uvx / python -m," "或换其他可用工具)。不要再尝试调同样的命令。"
-
-
-def tool_graph_failure_plain_text(exc: BaseException) -> str:
-    detail = f"{type(exc).__name__}: {str(exc)[:400]}"
-    if is_missing_tool_params_failure(str(exc)):
-        return "查询缺少必要参数。请补充查询对象、时间范围或要查看的指标后重试。"
-    return f"工具执行失败:{detail}\n请尝试改用白名单内的等效命令(uvx / python -m 等)或换其他工具。"
+    targets = _tool_call_targets(rows)
+    for index, message in enumerate(rows):
+        if not _message_is_tool_result(message):
+            continue
+        if not is_missing_tool_params_failure(getattr(message, "content", None), getattr(message, "status", "") or ""):
+            continue
+        call_id = str(getattr(message, "tool_call_id", "") or "")
+        name, path = targets.get(call_id, (str(getattr(message, "name", "") or ""), ""))
+        recovered = False
+        for later in rows[index + 1 :]:
+            if not _message_is_tool_result(later):
+                continue
+            later_id = str(getattr(later, "tool_call_id", "") or "")
+            later_name, later_path = targets.get(later_id, (str(getattr(later, "name", "") or ""), ""))
+            if later_name != name:
+                continue
+            if path and later_path and later_path != path:
+                continue
+            if _tool_result_succeeded(later):
+                recovered = True
+                break
+        if not recovered:
+            return True
+    return False
 
 
 def unrecoverable_skill_result_hint(text: str) -> str | None:
     """技能脚本 stdout 若是凭据/配置/实现异常，返回禁止重试提示。"""
-    if is_non_replanable_tool_failure(text or ""):
+    if is_terminal_tool_failure(text or ""):
         return UNRECOVERABLE_SKILL_RESULT_HINT
     return None

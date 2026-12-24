@@ -709,6 +709,47 @@ class TestSubnetAssociation:
         assert assoc_calls == [(7, 901)]
         assert out["assos_result"]["success"][0]["model_asst_id"] == "subnet_group_ip"
 
+    def test_existing_same_subnet_association_is_idempotent_success(self, monkeypatch):
+        from apps.cmdb.services import ipam_discovery
+        from apps.cmdb.services.instance import InstanceManage
+        from apps.core.exceptions.base_app_exception import BaseAppException
+
+        monkeypatch.setattr(
+            ipam_discovery,
+            "_load_subnet_associated_ips",
+            lambda subnet_id: [{"_id": 344, "ip_addr": "127.0.0.1"}],
+        )
+
+        def raise_already_exists(*_args, **_kwargs):
+            raise BaseAppException("destination instance already exists association!")
+
+        monkeypatch.setattr(InstanceManage, "instance_association_create", staticmethod(raise_already_exists))
+
+        result = ipam_discovery._ensure_subnet_ip_association(343, 344)
+
+        assert result["failed"] == []
+        assert result["success"][0]["src_inst_id"] == 343
+        assert result["success"][0]["dst_inst_id"] == 344
+        assert result["success"][0]["model_asst_id"] == "subnet_group_ip"
+
+    def test_ip_already_associated_to_other_subnet_stays_failed(self, monkeypatch):
+        from apps.cmdb.services import ipam_discovery
+        from apps.cmdb.services.instance import InstanceManage
+        from apps.core.exceptions.base_app_exception import BaseAppException
+
+        monkeypatch.setattr(ipam_discovery, "_load_subnet_associated_ips", lambda subnet_id: [])
+
+        def raise_already_exists(*_args, **_kwargs):
+            raise BaseAppException("destination instance already exists association!")
+
+        monkeypatch.setattr(InstanceManage, "instance_association_create", staticmethod(raise_already_exists))
+
+        result = ipam_discovery._ensure_subnet_ip_association(343, 344)
+
+        assert result["success"] == []
+        assert result["failed"][0]["error"] == "destination instance already exists association!"
+        assert result["failed"][0]["dst_inst_id"] == 344
+
     def test_load_subnet_ips_merges_association_and_field_fallback(self, monkeypatch):
         from apps.cmdb.services import ipam_discovery
 

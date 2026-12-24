@@ -15,6 +15,7 @@ class DangerousRuleViewSet(BaseDangerousItemViewSet):
     """危险规则视图集"""
 
     queryset = DangerousRule.objects.all()
+    permission_key = "system.dangerous_rule"
     serializer_class = DangerousRuleSerializer
     filterset_class = DangerousRuleFilter
     search_fields = ["name", "pattern"]
@@ -47,8 +48,15 @@ class DangerousRuleViewSet(BaseDangerousItemViewSet):
     @action(detail=False, methods=["GET"])
     @HasPermission("dangerous_command-View")
     def enabled_rules(self, request):
-        current_team = self._validate_current_team_permission(request)
-        rules = [rule for rule in DangerousRule.objects.filter(is_enabled=True) if not rule.team or current_team in rule.team]
+        queryset = DangerousRule.objects.filter(is_enabled=True)
+        if getattr(request.user, "is_superuser", False):
+            current_team = self._validate_current_team_permission(request)
+            rules = [rule for rule in queryset if rule.is_builtin or not rule.team or current_team in rule.team]
+        else:
+            custom_queryset = self.get_queryset_by_permission(request, queryset.filter(is_builtin=False))
+            if hasattr(custom_queryset, "status_code"):
+                return custom_queryset
+            rules = list(queryset.filter(is_builtin=True)) + list(custom_queryset)
         result = {DangerousLevel.CONFIRM: [], DangerousLevel.FORBIDDEN: []}
         for rule in rules:
             result[rule.level].append(rule.pattern)

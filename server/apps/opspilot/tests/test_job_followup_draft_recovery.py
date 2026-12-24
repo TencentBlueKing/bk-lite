@@ -5,13 +5,12 @@ import subprocess
 from types import SimpleNamespace
 
 import pytest
-from langchain.agents.middleware import ModelResponse
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.runnables.config import var_child_runnable_config
 from pydantic import ValidationError
 
-from apps.opspilot.metis.llm.middleware.job_confirmation import JOB_TOOL, ToolCallReplayMiddleware
 from apps.opspilot.metis.llm.tools.job_mgmt.tools import job_mgmt_run_custom
+from apps.opspilot.services.tool_policies.job_confirmation import JOB_TOOL, ConfirmedToolCall, ReviewResult
 from apps.opspilot.tests.test_job_followup_semantics import probe_receipt
 
 
@@ -35,7 +34,7 @@ def scoped_probe_receipt(task_id, output):
 async def test_unproven_initial_receipt_only_allows_a_read_only_probe(script, output):
     scope = {"target_source": "manual", "target_ids": "19"}
     initial = {**scope, "script_type": "shell", "script_content": script, "prepare_followup": True}
-    middleware = ToolCallReplayMiddleware(
+    middleware = ConfirmedToolCall(
         JOB_TOOL, initial, user_requests=["重启 widget 并核验运行状态"], followup_state={"scope": scope, "execution_evidence_required": True}
     )
     middleware._remember_job_receipt(scoped_probe_receipt(31, output))
@@ -71,7 +70,7 @@ async def test_bound_multi_command_receipt_can_inform_an_ordinary_operation_with
 
     scope = {"target_source": "manual", "target_ids": "19"}
     initial = {**scope, "script_type": "shell", "prepare_followup": True, "script_content": "printf '%s\\n' directory\nls -ld /work"}
-    middleware = ToolCallReplayMiddleware(JOB_TOOL, initial, user_requests=["在 /work 下建立 results 目录并确认它存在"])
+    middleware = ConfirmedToolCall(JOB_TOOL, initial, user_requests=["在 /work 下建立 results 目录并确认它存在"])
     output = "directory\ndrwx------ 1 app app 4096 Dec  4 12:34 /work"
     middleware._remember_job_receipt(scoped_probe_receipt(31, output))
     operation = {
@@ -106,7 +105,7 @@ async def test_bound_multi_command_receipt_can_inform_an_ordinary_operation_with
 async def test_supplement_repair_omits_unproven_config_before_requesting_confirmation():
     scope = {"target_source": "manual", "target_ids": "19"}
     initial = {**scope, "script_type": "shell", "script_content": "ps -o pid,ppid,comm -C widget", "prepare_followup": True}
-    middleware = ToolCallReplayMiddleware(
+    middleware = ConfirmedToolCall(
         JOB_TOOL,
         initial,
         user_requests=["重启 widget 并核验运行状态"],
@@ -150,7 +149,7 @@ async def test_supplement_repair_omits_unproven_config_before_requesting_confirm
         assert req.tool_call["args"]["script_content"] == safe
         return ToolMessage(name=JOB_TOOL, tool_call_id=req.tool_call["id"], content="待确认", artifact={"job_confirmation": {"id": "new-card"}})
 
-    card = await middleware.awrap_tool_call(SimpleNamespace(tool_call=result.tool_calls[0]), issue_card)
+    card = await middleware.invoke_checked(SimpleNamespace(tool_call=result.tool_calls[0]), issue_card)
     assert card.artifact["job_followup_state"]["supplements"] == 2
     assert card.artifact["job_followup_state"]["same_probe_retry_issued"] is False
     assert card.artifact["job_followup_state"]["attempts"] == 5
@@ -163,7 +162,7 @@ async def test_draft_repairs_only_the_failed_shell_sections(failure):
 
     scope = {"target_source": "manual", "target_ids": "19"}
     original = {**scope, "script_type": "shell", "script_content": "componentctl status widget", "prepare_followup": True}
-    middleware = ToolCallReplayMiddleware(
+    middleware = ConfirmedToolCall(
         JOB_TOOL,
         original,
         user_requests=["发布 widget，核验就绪和代次"],
@@ -237,7 +236,7 @@ async def test_read_only_collection_stays_read_only_during_shell_section_repair(
     prior_probe = {**scope, "script_content": "uname -s", "prepare_followup": True}
     evidence = record_followup_evidence({}, receipt=json.loads(scoped_probe_receipt(30, "Linux").content), executed_args=prior_probe)
     original = {**scope, "script_type": "shell", "script_content": "system-config-collector --summary", "prepare_followup": False}
-    middleware = ToolCallReplayMiddleware(JOB_TOOL, original, user_requests=["采集节点实际内存配置"], followup_state={"scope": scope, "evidence": evidence})
+    middleware = ConfirmedToolCall(JOB_TOOL, original, user_requests=["采集节点实际内存配置"], followup_state={"scope": scope, "evidence": evidence})
     failed = scoped_probe_receipt(31, "")
     payload = {**json.loads(failed.content), "status": "失败", "execution_status": "failed"}
     payload["targets"][0].update({"exit_code": 127, "stderr": "system-config-collector: not found"})
@@ -271,7 +270,7 @@ async def test_read_only_collection_stays_read_only_during_shell_section_repair(
 
     async def handler(request):
         assert "system-config-collector: not found" in "\n".join(str(message.content) for message in request.messages)
-        return ModelResponse(result=[AIMessage(content="", tool_calls=[{"id": "collection", "name": JOB_TOOL, "args": draft}])])
+        return ReviewResult(result=[AIMessage(content="", tool_calls=[{"id": "collection", "name": JOB_TOOL, "args": draft}])])
 
     request = SimpleNamespace(model=Model(), messages=[], override=lambda **kwargs: SimpleNamespace(**kwargs))
     response = await middleware._choose_followup(request, handler, job_mgmt_run_custom)
@@ -282,12 +281,12 @@ async def test_read_only_collection_stays_read_only_during_shell_section_repair(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("provider_timeout", [False, True])
 async def test_followup_retries_actual_check_failures_and_reports_each_attempt(provider_timeout):
-    from apps.opspilot.metis.llm.chain.nested_stream import attach_owned_stream_context, bind_planned_step_index, make_owned_stream_context
     from apps.opspilot.tests.test_job_followup_semantics import verdict
+    from apps.opspilot.tests.tool_events import capture_tool_events
 
     scope = {"target_source": "manual", "target_ids": "19"}
     original = {**scope, "script_type": "shell", "script_content": "componentctl inspect widget", "prepare_followup": True}
-    middleware = ToolCallReplayMiddleware(
+    middleware = ConfirmedToolCall(
         JOB_TOOL,
         original,
         user_requests=["发布 widget 并检查是否就绪"],
@@ -329,11 +328,10 @@ async def test_followup_retries_actual_check_failures_and_reports_each_attempt(p
     request = SimpleNamespace(model=Model(), messages=[], override=lambda **kwargs: SimpleNamespace(**kwargs))
     queue = asyncio.Queue()
     config = {"configurable": {}}
-    attach_owned_stream_context(config, make_owned_stream_context(queue))
+    capture_tool_events(config, queue)
     token = var_child_runnable_config.set(config)
     try:
-        with bind_planned_step_index(1, config):
-            result = (await middleware._choose_followup(request, handler, job_mgmt_run_custom)).result[-1]
+        result = (await middleware._choose_followup(request, handler, job_mgmt_run_custom)).result[-1]
     finally:
         var_child_runnable_config.reset(token)
 
@@ -354,11 +352,11 @@ async def test_followup_retries_actual_check_failures_and_reports_each_attempt(p
 
 @pytest.mark.asyncio
 async def test_tool_preflight_requirement_drives_the_next_scoped_read_only_draft():
-    from apps.opspilot.metis.llm.chain.nested_stream import attach_owned_stream_context, make_owned_stream_context
+    from apps.opspilot.tests.tool_events import capture_tool_events
 
     scope = {"target_source": "manual", "target_ids": "19"}
     original = {**scope, "script_type": "shell", "script_content": "componentctl inspect widget", "prepare_followup": True}
-    middleware = ToolCallReplayMiddleware(JOB_TOOL, original, user_requests=["发布 widget"])
+    middleware = ConfirmedToolCall(JOB_TOOL, original, user_requests=["发布 widget"])
     middleware._remember_job_receipt(probe_receipt(31, "widget manager detected"))
     middleware.task.attempts = 1
     rejected = {**scope, "script_type": "shell", "script_content": "componentctl publish widget"}
@@ -378,7 +376,7 @@ async def test_tool_preflight_requirement_drives_the_next_scoped_read_only_draft
     async def handler(req):
         assert list(req.tools[0].tool_call_schema.model_fields) == ["script_content", "name"]
         assert "作业工具要求先补查" in str(req.messages[-1].content)
-        return ModelResponse(
+        return ReviewResult(
             result=[
                 AIMessage(
                     content="",
@@ -394,10 +392,10 @@ async def test_tool_preflight_requirement_drives_the_next_scoped_read_only_draft
         )
 
     queue = asyncio.Queue()
-    config = attach_owned_stream_context({}, make_owned_stream_context(queue))
+    config = capture_tool_events({}, queue)
     token = var_child_runnable_config.set(config)
     try:
-        await middleware.awrap_tool_call(SimpleNamespace(tool_call={"id": "rejected", "name": JOB_TOOL, "args": rejected}), reject_at_tool_boundary)
+        await middleware.invoke_checked(SimpleNamespace(tool_call={"id": "rejected", "name": JOB_TOOL, "args": rejected}), reject_at_tool_boundary)
         request = SimpleNamespace(model=Model(), messages=[], override=lambda **kwargs: SimpleNamespace(**kwargs))
         result = (await middleware._choose_followup(request, handler, job_mgmt_run_custom)).result[-1]
     finally:
@@ -418,13 +416,13 @@ async def test_tool_preflight_requirement_drives_the_next_scoped_read_only_draft
 
 @pytest.mark.asyncio
 async def test_confirmation_allows_a_targeted_revision_past_the_old_draft_limit():
-    from apps.opspilot.metis.llm.chain.nested_stream import attach_owned_stream_context, make_owned_stream_context
     from apps.opspilot.tests.test_job_followup_semantics import verdict
+    from apps.opspilot.tests.tool_events import capture_tool_events
 
     scope = {"target_source": "manual", "target_ids": "19"}
     original = {**scope, "script_type": "shell", "script_content": "componentctl status widget", "prepare_followup": True}
     resumed = {"scope": scope, "attempts": 9, "supplements": 1, "execution_evidence_required": True}
-    middleware = ToolCallReplayMiddleware(JOB_TOOL, original, user_requests=["发布 widget"], followup_state=resumed)
+    middleware = ConfirmedToolCall(JOB_TOOL, original, user_requests=["发布 widget"], followup_state=resumed)
     middleware._remember_job_receipt(scoped_probe_receipt(31, "widget RUNNING generation=4"))
     requests = []
 
@@ -454,7 +452,7 @@ async def test_confirmation_allows_a_targeted_revision_past_the_old_draft_limit(
         pytest.fail("补查后不应回到多工具起草")
 
     queue = asyncio.Queue()
-    token = var_child_runnable_config.set(attach_owned_stream_context({}, make_owned_stream_context(queue)))
+    token = var_child_runnable_config.set(capture_tool_events({}, queue))
     try:
         request = SimpleNamespace(model=Model(), messages=[], override=lambda **kwargs: SimpleNamespace(**kwargs))
         result = (await middleware._choose_followup(request, handler, job_mgmt_run_custom)).result[-1]
@@ -473,7 +471,7 @@ async def test_confirmation_allows_a_targeted_revision_past_the_old_draft_limit(
 async def test_failed_supplement_without_observations_repairs_the_probe_from_the_actual_error(completed_supplements):
     scope = {"target_source": "manual", "target_ids": "19"}
     original = {**scope, "script_type": "shell", "script_content": "componentctl inspect widget", "prepare_followup": True}
-    middleware = ToolCallReplayMiddleware(
+    middleware = ConfirmedToolCall(
         JOB_TOOL,
         original,
         user_requests=["发布 widget"],
@@ -517,7 +515,7 @@ async def test_failed_supplement_without_observations_repairs_the_probe_from_the
     async def issue_card(req):
         return ToolMessage(name=JOB_TOOL, tool_call_id=req.tool_call["id"], content="待确认", artifact={"job_confirmation": {"id": "new-card"}})
 
-    card = await middleware.awrap_tool_call(SimpleNamespace(tool_call=result.tool_calls[0]), issue_card)
+    card = await middleware.invoke_checked(SimpleNamespace(tool_call=result.tool_calls[0]), issue_card)
     assert card.artifact["job_followup_state"]["supplements"] == completed_supplements + 1
     assert card.artifact["job_followup_state"]["same_probe_retry_issued"] is False
     assert card.artifact["job_followup_state"]["attempts"] == 2
@@ -537,7 +535,7 @@ async def test_same_probe_can_only_retry_once_after_a_recoverable_receipt(stderr
     script = "componentctl status widget"
     original = {**scope, "script_type": "shell", "script_content": script, "prepare_followup": True}
     state = {"scope": scope, "attempts": 8, "supplements": 1, "same_probe_retry_issued": retry_used}
-    middleware = ToolCallReplayMiddleware(JOB_TOOL, original, user_requests=["重启 widget 并核验状态"], followup_state=state)
+    middleware = ConfirmedToolCall(JOB_TOOL, original, user_requests=["重启 widget 并核验状态"], followup_state=state)
     receipt = scoped_probe_receipt(31, "")
     payload = json.loads(receipt.content)
     payload.update(status="失败", execution_status="failed")
@@ -572,7 +570,7 @@ async def test_same_probe_can_only_retry_once_after_a_recoverable_receipt(stderr
     async def issue_card(req):
         return ToolMessage(name=JOB_TOOL, tool_call_id=req.tool_call["id"], content="待确认", artifact={"job_confirmation": {"id": "retry"}})
 
-    result = await middleware.awrap_tool_call(SimpleNamespace(tool_call=answer.tool_calls[0]), issue_card)
+    result = await middleware.invoke_checked(SimpleNamespace(tool_call=answer.tool_calls[0]), issue_card)
     carried = result.artifact["job_followup_state"]
     assert carried["attempts"] == 9
     assert carried["supplements"] == 2 and carried["same_probe_retry_issued"] is True
@@ -586,13 +584,13 @@ async def test_service_continuation_only_reviews_queries_that_can_yield_native_p
     scope = {"target_source": "manual", "target_ids": "19"}
     original = {**scope, "script_type": "shell", "script_content": "ps -o pid,ppid,comm -C widget", "prepare_followup": True}
     state = {"scope": scope, "attempts": 3, "supplements": 1, "service_restart": "widget"}
-    discovery = ToolCallReplayMiddleware(JOB_TOOL, {**original, "script_content": service_discovery_script("widget")}, followup_state=state)
+    discovery = ConfirmedToolCall(JOB_TOOL, {**original, "script_content": service_discovery_script("widget")}, followup_state=state)
     bound = scoped_probe_receipt(30, "OPSPILOT_SERVICE_DISCOVERY_V2\nsystemd unavailable\nsupervisor unknown\nOPSPILOT_SERVICE_DISCOVERY_END")
     bound.content = json.dumps({**json.loads(bound.content), "execution_status": "success"})
     discovery._remember_job_receipt(bound)
     response, _ = discovery._choose_service_followup(scope)
     assert response is None
-    middleware = ToolCallReplayMiddleware(JOB_TOOL, original, user_requests=["重启 widget 并核验状态"], followup_state=discovery.task.model_dump())
+    middleware = ConfirmedToolCall(JOB_TOOL, original, user_requests=["重启 widget 并核验状态"], followup_state=discovery.task.model_dump())
     middleware._remember_job_receipt(scoped_probe_receipt(31, "218 21 widget\n21 1 component-manager"))
     queries = iter(["service widget status", "/usr/bin/systemctl status widget.service", "componentctl status widget"])
     reviewed, rejected = [], []
@@ -624,7 +622,7 @@ async def test_ownership_review_unavailable_does_not_claim_transport_unavailable
     scope = {"target_source": "manual", "target_ids": "19"}
     original = {**scope, "script_type": "shell", "script_content": "componentctl status widget", "prepare_followup": True}
     state = {"scope": scope, "attempts": 2, "supplements": 1, "execution_evidence_required": True}
-    middleware = ToolCallReplayMiddleware(JOB_TOOL, original, user_requests=["重启 widget 并核验状态"], followup_state=state)
+    middleware = ConfirmedToolCall(JOB_TOOL, original, user_requests=["重启 widget 并核验状态"], followup_state=state)
     middleware._remember_job_receipt(scoped_probe_receipt(31, "widget RUNNING pid 42"))
 
     class GatewayTimeout(RuntimeError):
@@ -650,7 +648,7 @@ async def test_ownership_review_unavailable_does_not_claim_transport_unavailable
 async def test_probe_result_cannot_reuse_another_targets_ownership_evidence():
     scope = {"target_source": "manual", "target_ids": "19,20"}
     original = {**scope, "script_type": "shell", "script_content": "componentctl status widget", "prepare_followup": True}
-    middleware = ToolCallReplayMiddleware(
+    middleware = ConfirmedToolCall(
         JOB_TOOL,
         original,
         user_requests=["重启 widget"],
@@ -694,7 +692,7 @@ async def test_legacy_state_preserves_the_retry_and_allows_a_new_query_for_the_a
     scope = {"target_source": "manual", "target_ids": "19"}
     original = {**scope, "script_type": "shell", "script_content": "componentctl status other", "prepare_followup": True}
     state = {"scope": scope, "attempts": 2, "supplements": 1, "supplement_retry_issued": True, "execution_evidence_required": True}
-    middleware = ToolCallReplayMiddleware(JOB_TOOL, original, user_requests=["重启 widget 并核验状态"], followup_state=state)
+    middleware = ConfirmedToolCall(JOB_TOOL, original, user_requests=["重启 widget 并核验状态"], followup_state=state)
     assert middleware.task.attempts == 2 and middleware.task.supplements == 2 and middleware.task.same_probe_retry_issued is True
     middleware._remember_job_receipt(scoped_probe_receipt(31, "other RUNNING pid 42"))
 
@@ -717,7 +715,7 @@ async def test_legacy_state_preserves_the_retry_and_allows_a_new_query_for_the_a
     async def issue_card(req):
         return ToolMessage(name=JOB_TOOL, tool_call_id=req.tool_call["id"], content="待确认", artifact={"job_confirmation": {"id": "new-card"}})
 
-    card = await middleware.awrap_tool_call(SimpleNamespace(tool_call=result.tool_calls[0]), issue_card)
+    card = await middleware.invoke_checked(SimpleNamespace(tool_call=result.tool_calls[0]), issue_card)
     assert card.artifact["job_followup_state"]["supplements"] == 3
     assert card.artifact["job_followup_state"]["same_probe_retry_issued"] is True
 
@@ -725,17 +723,17 @@ async def test_legacy_state_preserves_the_retry_and_allows_a_new_query_for_the_a
 @pytest.mark.asyncio
 @pytest.mark.parametrize("completed_supplements", [1, 3])
 async def test_successful_pid_only_supplement_repairs_the_probe_before_any_formal_draft(completed_supplements):
-    from apps.opspilot.metis.llm.chain.nested_stream import attach_owned_stream_context, bind_planned_step_index, make_owned_stream_context
     from apps.opspilot.tests.test_job_followup_semantics import verdict
+    from apps.opspilot.tests.tool_events import capture_tool_events
 
     scope = {"target_source": "manual", "target_ids": "19"}
     initial_probe = {**scope, "script_type": "shell", "script_content": "ps -e -o pid,ppid,comm", "prepare_followup": True}
     original = {**initial_probe, "script_content": "pgrep -x widget"}
     latest = "218\nlegacy status: widget not found"
     observed_parent = "21 1 component-manager\n218 21 widget"
-    prior = ToolCallReplayMiddleware(JOB_TOOL, initial_probe)
+    prior = ConfirmedToolCall(JOB_TOOL, initial_probe)
     prior._remember_job_receipt(scoped_probe_receipt(30, observed_parent))
-    middleware = ToolCallReplayMiddleware(
+    middleware = ConfirmedToolCall(
         JOB_TOOL,
         original,
         user_requests=["重新启动 widget 并核对状态"],
@@ -785,11 +783,10 @@ async def test_successful_pid_only_supplement_repairs_the_probe_before_any_forma
 
     request = SimpleNamespace(model=Model(), messages=[], override=lambda **kwargs: SimpleNamespace(**kwargs))
     queue = asyncio.Queue()
-    config = attach_owned_stream_context({}, make_owned_stream_context(queue))
+    config = capture_tool_events({}, queue)
     token = var_child_runnable_config.set(config)
     try:
-        with bind_planned_step_index(1, config):
-            result = (await middleware._choose_followup(request, handler, job_mgmt_run_custom)).result[-1]
+        result = (await middleware._choose_followup(request, handler, job_mgmt_run_custom)).result[-1]
     finally:
         var_child_runnable_config.reset(token)
 
@@ -802,7 +799,7 @@ async def test_successful_pid_only_supplement_repairs_the_probe_before_any_forma
     async def issue_card(req):
         return ToolMessage(name=JOB_TOOL, tool_call_id=req.tool_call["id"], content="待确认", artifact={"job_confirmation": {"id": "new-card"}})
 
-    card = await middleware.awrap_tool_call(SimpleNamespace(tool_call=result.tool_calls[0]), issue_card)
+    card = await middleware.invoke_checked(SimpleNamespace(tool_call=result.tool_calls[0]), issue_card)
     assert card.artifact["job_confirmation"]["id"] == "new-card"
     assert card.artifact["job_followup_state"]["supplements"] == completed_supplements + 1
     assert card.artifact["job_followup_state"]["same_probe_retry_issued"] is False
@@ -816,7 +813,7 @@ async def test_formal_drafts_continue_when_revised_and_stop_on_repetition(improv
 
     scope = {"target_source": "manual", "target_ids": "19"}
     original = {**scope, "script_type": "shell", "script_content": "componentctl status widget", "prepare_followup": True}
-    middleware = ToolCallReplayMiddleware(
+    middleware = ConfirmedToolCall(
         JOB_TOOL, original, user_requests=["发布 widget 并核验就绪"], followup_state={"scope": scope, "execution_evidence_required": True}
     )
     middleware._remember_job_receipt(scoped_probe_receipt(31, "widget RUNNING generation=4"))
@@ -873,7 +870,7 @@ async def test_confirmed_initial_receipt_routes_by_the_actual_target_evidence(in
         "script_content": probe_script if interface_proven else "ps -e -o pid,ppid,comm",
     }
     prior_output = interface_line if interface_proven else "21 1 component-manager\n218 21 widget"
-    middleware = ToolCallReplayMiddleware(
+    middleware = ConfirmedToolCall(
         JOB_TOOL, original, user_requests=["重启 widget 并核验运行状态"], followup_state={"scope": scope, "execution_evidence_required": True}
     )
     middleware._remember_job_receipt(scoped_probe_receipt(31, prior_output))
@@ -928,7 +925,7 @@ async def test_confirmed_initial_receipt_routes_by_the_actual_target_evidence(in
     async def issue_card(req):
         return ToolMessage(name=JOB_TOOL, tool_call_id=req.tool_call["id"], content="待确认", artifact={"job_confirmation": {"id": "new-card"}})
 
-    card = await middleware.awrap_tool_call(SimpleNamespace(tool_call=result.tool_calls[0]), issue_card)
+    card = await middleware.invoke_checked(SimpleNamespace(tool_call=result.tool_calls[0]), issue_card)
     assert card.artifact["job_confirmation"]["id"] == "new-card"
     assert card.artifact["job_followup_state"]["supplements"] == (0 if interface_proven else 1)
     assert card.artifact["job_followup_state"]["same_probe_retry_issued"] is False
@@ -944,7 +941,7 @@ async def test_grounded_native_restart_replaces_model_owned_field_parsing_before
     scope = {"target_source": "manual", "target_ids": "19"}
     query = "componentctl status widget"
     original = {**scope, "script_type": "shell", "prepare_followup": True, "script_content": query}
-    middleware = ToolCallReplayMiddleware(
+    middleware = ConfirmedToolCall(
         JOB_TOOL, original, user_requests=["重启 widget 并核验运行状态"], followup_state={"scope": scope, "execution_evidence_required": True}
     )
     middleware._remember_job_receipt(scoped_probe_receipt(114, "widget RUNNING pid 4061, uptime 0:04:49"))
@@ -986,7 +983,7 @@ async def test_grounded_native_restart_replaces_model_owned_field_parsing_before
         assert req.tool_call["args"] == approved
         return ToolMessage(name=JOB_TOOL, tool_call_id=req.tool_call["id"], content="待确认", artifact={"job_confirmation": {"id": "new-card"}})
 
-    card = await middleware.awrap_tool_call(SimpleNamespace(tool_call=proposal), issue_card)
+    card = await middleware.invoke_checked(SimpleNamespace(tool_call=proposal), issue_card)
     assert card.artifact["job_confirmation"]["id"] == "new-card"
 
     client = tmp_path / "componentctl"
@@ -1032,7 +1029,7 @@ async def test_unusable_drafts_recover_only_through_a_scoped_reviewed_proposal(o
     scope = {"target_source": "manual", "target_ids": "19"}
     original = {**scope, "script_type": "shell", "script_content": "list-components", "prepare_followup": True, "timeout": 43}
     prior = {"scope": scope, "supplements": 1, "execution_evidence_required": True} if outcome == "failed" else None
-    middleware = ToolCallReplayMiddleware(JOB_TOOL, original, user_requests=[goal], followup_state=prior)
+    middleware = ConfirmedToolCall(JOB_TOOL, original, user_requests=[goal], followup_state=prior)
     receipt = probe_receipt(31, "widget parent: daemon-manager")
     if outcome == "failed":
         receipt.artifact["execution_status"] = "failed"
@@ -1073,7 +1070,7 @@ async def test_unusable_drafts_recover_only_through_a_scoped_reviewed_proposal(o
 
     async def handler(req):
         free_calls.append(list(req.messages))
-        return ModelResponse(
+        return ReviewResult(
             result=[
                 AIMessage(
                     content="",
@@ -1125,7 +1122,7 @@ async def test_shell_verification_sections_are_limited_to_shell_changes(probe):
 
     scope = {"target_source": "manual", "target_ids": "7"}
     original = {**scope, "script_type": "shell", "script_content": "list-artifacts", "prepare_followup": True}
-    middleware = ToolCallReplayMiddleware(JOB_TOOL, original, user_requests=["读取已发布文件的大小"])
+    middleware = ConfirmedToolCall(JOB_TOOL, original, user_requests=["读取已发布文件的大小"])
     middleware._remember_job_receipt(probe_receipt(43, "artifact /work/published"))
     proposed = []
 
@@ -1149,7 +1146,7 @@ async def test_shell_verification_sections_are_limited_to_shell_changes(probe):
             code = "print(0)" if not proposed else "import os; print(os.path.getsize('/work/published'))"
             args = {"script_type": "python", "script_content": code, "prepare_followup": False}
         proposed.append(args)
-        return ModelResponse(result=[AIMessage(content="", tool_calls=[{"id": "draft", "name": JOB_TOOL, "args": args}])])
+        return ReviewResult(result=[AIMessage(content="", tool_calls=[{"id": "draft", "name": JOB_TOOL, "args": args}])])
 
     request = SimpleNamespace(model=Model(), messages=[], override=lambda **kwargs: SimpleNamespace(**kwargs))
     result = await middleware._choose_followup(request, handler, job_mgmt_run_custom)
@@ -1161,7 +1158,7 @@ async def test_shell_verification_sections_are_limited_to_shell_changes(probe):
 async def test_draft_cannot_add_preparation_when_the_receipt_already_supports_the_operation():
     scope = {"target_source": "manual", "target_ids": "19"}
     original = {**scope, "script_type": "shell", "script_content": "componentctl status widget", "prepare_followup": True}
-    middleware = ToolCallReplayMiddleware(JOB_TOOL, original, user_requests=["更新组件"])
+    middleware = ConfirmedToolCall(JOB_TOOL, original, user_requests=["更新组件"])
     issue = await middleware._validate_followup_candidate(
         {**original, "script_content": "componentctl version widget"},
         scope,

@@ -2963,9 +2963,7 @@ class CmdbPermissionScopeRegressionTests(SimpleTestCase):
         self.assertIn(" AND ", kwargs["permission_params"])
         self.assertIn(" OR ", kwargs["permission_params"])
         self.assertIsInstance(kwargs["permission_params_dict"], dict)
-        self.assertTrue(
-            any(deny_inst_name in (value if isinstance(value, list) else [value]) for value in kwargs["permission_params_dict"].values())
-        )
+        self.assertTrue(any(deny_inst_name in (value if isinstance(value, list) else [value]) for value in kwargs["permission_params_dict"].values()))
 
     def test_fulltext_search_by_model_uses_same_branch_scoped_permission_params(self):
         permission_map = {2: {"permission_instances_map": {"host-a": [VIEW]}, "inst_names": ["host-a"]}}

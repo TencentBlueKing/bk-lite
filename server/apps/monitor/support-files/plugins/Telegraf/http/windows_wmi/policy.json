@@ -4,7 +4,7 @@
   "templates": [
     {
       "name": "CPU使用率过高",
-      "alert_name": "Windows主机${instance_id} CPU使用率过高，当前 ${value}",
+      "alert_name": "Windows主机${resource_name} CPU使用率过高，当前 ${value}",
       "description": "检测主机 CPU 使用率。5 分钟窗口内的最小值仍高于阈值时告警，避免瞬时尖峰误报。",
       "metric_name": "cpu_usage_total",
       "algorithm": "min_over_time",
@@ -34,7 +34,7 @@
     },
     {
       "name": "内存使用率过高",
-      "alert_name": "Windows主机${instance_id} 内存使用率过高，当前 ${value}",
+      "alert_name": "Windows主机${resource_name} 内存使用率过高，当前 ${value}",
       "description": "按内存压力（总量中扣除当前可用内存后的占用比例）判断。5 分钟窗口内的最小值仍高于阈值时告警。",
       "metric_name": "mem_used_percent",
       "algorithm": "min_over_time",
@@ -64,7 +64,7 @@
     },
     {
       "name": "磁盘使用率过高",
-      "alert_name": "Windows主机${instance_id} 磁盘${metric_device}使用率过高，当前 ${value}",
+      "alert_name": "Windows主机${resource_name} 磁盘${metric_device}使用率过高，当前 ${value}",
       "description": "检测磁盘使用率。5 分钟窗口内的最小值仍高于阈值时告警，协助及时处理磁盘空间不足。",
       "metric_name": "disk_used_percent",
       "algorithm": "min_over_time",
@@ -93,33 +93,8 @@
       "trigger_count": 1
     },
     {
-      "name": "进程数过高",
-      "alert_name": "Windows主机${instance_id} 进程数过高，当前 ${value}",
-      "description": "监控 Windows 主机进程表总数量（非运行队列），当超出设定阈值时触发告警。",
-      "metric_name": "processes_total",
-      "algorithm": "max_over_time",
-      "threshold": [
-        {
-          "level": "critical",
-          "value": 1000,
-          "method": ">"
-        },
-        {
-          "level": "error",
-          "value": 800,
-          "method": ">"
-        },
-        {
-          "level": "warning",
-          "value": 600,
-          "method": ">"
-        }
-      ],
-      "group_algorithm": "max"
-    },
-    {
       "name": "系统重启",
-      "alert_name": "Windows主机${instance_id} 系统运行时间过短，当前 ${value}",
+      "alert_name": "Windows主机${resource_name} 系统运行时间过短，当前 ${value}",
       "description": "监控主机系统运行时间，当运行时间小于 600 秒时发出警告，用于识别重启。",
       "metric_name": "system_uptime",
       "algorithm": "last_over_time",
@@ -134,7 +109,7 @@
     },
     {
       "name": "Windows服务停止",
-      "alert_name": "Windows主机${instance_id}服务${metric__service} 已停止",
+      "alert_name": "Windows主机${resource_name}服务${metric__service} 已停止",
       "description": "监控指定 Windows 服务运行状态，服务未处于 Running 时告警。仅对采集范围为指定服务名的序列生效。",
       "metric_name": "windows_service_state",
       "algorithm": "last_over_time",

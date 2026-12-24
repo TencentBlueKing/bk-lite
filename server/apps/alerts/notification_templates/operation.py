@@ -353,13 +353,31 @@ def ensure_alert_operation_template(team_id: int, actor=None, request=None) -> N
         },
     )
     if created:
-        subject, body = _default_content(channel_type, resolve_alert_detail_prefix(request))
-        NotificationTemplateContent.objects.create(
-            template=template,
-            channel_type=channel_type,
-            subject_template=subject,
-            body_template=body,
-        )
+        from apps.alerts.notification_templates.channel_format import TEMPLATE_PARAMS, classify_channel, parameter_declaration, uses_channel_instance
+
+        if channel and classify_channel(channel) == TEMPLATE_PARAMS:
+            declaration = parameter_declaration(channel)
+            if declaration["mode"] == "named":
+                values = {name: "{{ alert.title }}" for name in declaration["names"]}
+            else:
+                values = ["{{ alert.title }}"] * declaration["count"]
+            NotificationTemplateContent.objects.create(
+                template=template,
+                channel_type=channel_type,
+                channel_id=channel.id,
+                subject_template="",
+                body_template="",
+                parameter_templates={"mode": declaration["mode"], "values": values},
+            )
+        else:
+            subject, body = _default_content(channel_type, resolve_alert_detail_prefix(request))
+            NotificationTemplateContent.objects.create(
+                template=template,
+                channel_type=channel_type,
+                channel_id=channel.id if channel and uses_channel_instance(channel) else None,
+                subject_template=subject,
+                body_template=body,
+            )
         return template
 
     # 与页面编辑使用同一主表行锁，避免默认内容升级覆盖并发提交的用户内容。
@@ -404,7 +422,22 @@ def get_alert_operation_channel(alert) -> dict | None:
         channel_teams = {str(item) for item in (channel.team or [])}
         if str(team_id) not in channel_teams:
             continue
-        content = template.contents.filter(channel_type=channel.channel_type).first()
+        from apps.alerts.notification_templates.binding import TemplateBindingError, content_for_channel
+
+        try:
+            content, _kind = content_for_channel(template, channel)
+        except TemplateBindingError as exc:
+            from apps.core.logger import alert_logger as logger
+
+            logger.warning(
+                "[AlertNotify] 操作模板渠道不可用: team_id=%s channel_id=%s template_id=%s failed_stage=%s error_type=%s",
+                team_id,
+                channel.id,
+                template.id,
+                "bind_operation_template",
+                type(exc).__name__,
+            )
+            continue
         if not content:
             continue
         return {

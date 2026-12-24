@@ -11,13 +11,13 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from apps.opspilot.metis.llm.chain.deepagent_assembly import DeepAgentAssemblyMixin
 from apps.opspilot.metis.llm.chain.entity import ExtraConfig
 from apps.opspilot.metis.llm.chain.skill_sandbox import SkillSandboxMixin
 from apps.opspilot.services.ppt_master_runtime import (
     apply_ppt_continuation_packages,
     begin_ppt_run,
     discard_ppt_run,
+    execution_guidance,
     message_continues_ppt,
     packages_include_ppt_master,
     ppt_probe_reason,
@@ -227,7 +227,8 @@ def test_confirmation_materializes_and_binds_ppt_workspace(tmp_path, monkeypatch
         assert materialize.call_count == 1
         assert materialize.call_args.args[0]["package_id"] == "ppt-master"
         resolved = node._resolve_skill_packages(request)
-        text = DeepAgentAssemblyMixin._skill_only_step_guidance(resolved, ppt_workspace=backend._ppt_workspace)
+        assert resolved[0]["package_id"] == "ppt-master"
+        text = execution_guidance(backend._ppt_workspace)
         assert "【ppt-master】" in text
     finally:
         discard_ppt_run(request)

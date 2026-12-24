@@ -135,6 +135,7 @@ class WindowsPatchDetail(models.Model):
     )
     package_error = models.TextField(blank=True, default="", verbose_name="文件处理错误")
     package_uploaded_at = models.DateTimeField(null=True, blank=True, verbose_name="文件上传完成时间")
+    update_ids = models.JSONField(default=list, verbose_name="微软更新目录编号")
     kb_number_guard = models.BooleanField(null=True, default=None, editable=False)
 
     objects = WindowsPatchDetailQuerySet.as_manager()

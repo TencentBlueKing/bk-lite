@@ -33,7 +33,11 @@ class SslCerNodeParams(BaseNodeParams):
     def get_hosts(self):
         hosts = []
         for instance in self.instance.instances or []:
-            domain = str((instance or {}).get(self.host_field) or "").strip()
-            if domain:
-                hosts.append(domain)
+            if not isinstance(instance, dict):
+                continue
+            domain = str(instance.get(self.host_field) or "").strip()
+            inst_name = str(instance.get("inst_name") or "").strip()
+            token = domain or inst_name
+            if token:
+                hosts.append(token)
         return "hosts", ",".join(hosts)

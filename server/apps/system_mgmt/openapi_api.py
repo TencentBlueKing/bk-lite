@@ -8,6 +8,11 @@ from django.db.models import CharField, F, Q, Value
 
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.openapi.decorators import openapi_expose
+from apps.core.openapi.dispatcher import _check_permission
+from apps.core.openapi.opspilot_builtin_scope import CATALOG_ENDPOINT, OPSPILOT_BUILTIN_ENDPOINTS
+from apps.core.openapi.registry import default_registry
+from apps.core.openapi.schema import serializer_to_schema
+from apps.core.openapi.token_scope import endpoint_key
 from apps.core.utils.current_team_scope import _normalize_organization_ids
 from apps.system_mgmt.models import Group, Role
 from apps.system_mgmt.models import User as SystemUser
@@ -21,6 +26,7 @@ from apps.system_mgmt.openapi_serializers import (
     SystemMgmtGroupsQuerySerializer,
     SystemMgmtNotificationChannelQuerySerializer,
     SystemMgmtNotificationSendSerializer,
+    SystemMgmtOpenApiCatalogQuerySerializer,
     SystemMgmtUsersQuerySerializer,
 )
 from apps.system_mgmt.services.capability_contract_service import get_integration_capability_availability
@@ -879,3 +885,33 @@ def _openapi_send_im_notification(channel_id, content, receivers, title, query_i
         "channel_type": IMNotificationChannel.CHANNEL_TYPE,
         "delivery_code": "delivered",
     }
+
+
+@openapi_expose(
+    path="system-mgmt/openapi-catalog",
+    method="GET",
+    schema=SystemMgmtOpenApiCatalogQuerySerializer,
+    team_free=True,
+    permission="",
+    summary="返回当前调用人可调用的 OpsPilot 内置接口",
+    pass_caller=True,
+)
+def openapi_opspilot_catalog(caller):
+    """指定接口名单和调用人权限的交集。响应不包含本目录。"""
+    registered = {endpoint_key(item.method, item.path): item for item in default_registry.endpoints()}
+    rows = []
+    for key in OPSPILOT_BUILTIN_ENDPOINTS:
+        if key == CATALOG_ENDPOINT:
+            continue
+        endpoint = registered.get(key)
+        if endpoint is None or not _check_permission(caller, endpoint):
+            continue
+        rows.append(
+            {
+                "method": endpoint.method,
+                "path": endpoint.path,
+                "summary": endpoint.summary,
+                "request_schema": serializer_to_schema(endpoint.serializer_class),
+            }
+        )
+    return {"endpoints": rows}

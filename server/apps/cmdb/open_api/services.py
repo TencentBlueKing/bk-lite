@@ -52,7 +52,13 @@ def serialize_instance(instance):
         "_updated_at": "updated_at",
     }
     hidden = {"_id", "_labels", "permission", "_collect_sources"}
-    return {aliases.get(key, key): value for key, value in instance.items() if key not in hidden}
+    payload = {aliases.get(key, key): value for key, value in instance.items() if key not in hidden}
+    monitor_id = payload.get("monitor_id")
+    if monitor_id in (None, ""):
+        payload.pop("monitor_id", None)
+    else:
+        payload["monitor_id"] = str(monitor_id)
+    return payload
 
 
 def serialize_model_attr(attr):
@@ -140,7 +146,7 @@ class CMDBOpenAPIService:
     def _loaded_instance_access_error(self, model_id, instance, operator):
         if not self._model_is_visible(model_id):
             return CMDBOpenAPIError("cmdb.instance.not_found", "实例不存在", 404)
-        if not instance or instance.get("model_id") != model_id or self.context.team_id not in _organization_ids(instance):
+        if not instance or instance.get("model_id") != model_id or not set(self.context.org_ids) & set(_organization_ids(instance)):
             return CMDBOpenAPIError("cmdb.instance.not_found", "实例不存在", 404)
         if instance.get("_creator") == self.context.user.username:
             return None
@@ -224,7 +230,7 @@ class CMDBOpenAPIService:
             _as_uuid_str(inst_uuid),
             data,
             self.context.user.username,
-            allowed_org_ids=[self.context.team_id],
+            allowed_org_ids=list(self.context.org_ids),
             audit_source="OpenAPI",
         )
         return serialize_instance(result)
@@ -363,7 +369,7 @@ class CMDBOpenAPIService:
         found = {str(item.get("inst_uuid")): item for item in instances}
         for inst_uuid in inst_uuids:
             instance = found.get(inst_uuid)
-            if not instance or instance.get("model_id") != model_id or self.context.team_id not in _organization_ids(instance):
+            if not instance or instance.get("model_id") != model_id or not set(self.context.org_ids) & set(_organization_ids(instance)):
                 raise CMDBOpenAPIError("cmdb.instance.not_found", "实例不存在", 404, {"inst_uuid": inst_uuid})
             creator_allowed = instance.get("_creator") == self.context.user.username
             if not creator_allowed and not CmdbRulesFormatUtil.has_object_permission(
@@ -395,7 +401,7 @@ class CMDBOpenAPIService:
                 inst_uuids,
                 update_data,
                 self.context.user.username,
-                [self.context.team_id],
+                list(self.context.org_ids),
                 audit_source="OpenAPI",
             )
         except InstanceBatchError as exc:
