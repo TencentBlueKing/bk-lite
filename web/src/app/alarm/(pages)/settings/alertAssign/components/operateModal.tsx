@@ -28,7 +28,7 @@ import {
   NotificationTemplateOption,
   NotificationTemplateScene,
 } from './notificationTemplateBinding';
-import { getNotificationTemplateChannel } from '@/app/alarm/utils/notificationTemplateChannels';
+import { getNotificationTemplateChannel, isInstanceChannel } from '@/app/alarm/utils/notificationTemplateChannels';
 import { channelOptionValue } from '@/app/alarm/utils/channelIdentity';
 import {
   Tag,
@@ -111,12 +111,13 @@ const OperateModalPage: React.FC<OperateModalProps> = ({
     }
     setTemplateLoading(true);
     try {
-      const channelTypes = Array.from(new Set(data.map((channel: ChannelItem) => channel.channel_type)));
       const optionGroups = await Promise.all(
-        channelTypes.map(async (channelType) => {
-          const templates = await getNotificationTemplateOptions({ channel_type: channelType });
+        data.map(async (channel: ChannelItem) => {
+          const templates = await getNotificationTemplateOptions(
+            isInstanceChannel(channel) ? { channel_id: channel.id } : { channel_type: channel.channel_type },
+          );
           return [
-            channelType,
+            channelOptionValue(channel),
             (templates || []).map((template: { id: number; name: string }) => ({ label: template.name, value: template.id })),
           ] as const;
         }),
@@ -456,7 +457,7 @@ const OperateModalPage: React.FC<OperateModalProps> = ({
                 const channel = channelList.find((item) => channelOptionValue(item) === channelId);
                 if (!channel) return null;
                 const channelConfig = getNotificationTemplateChannel(channel.channel_type);
-                const options = templateOptions[channel.channel_type] || [];
+                const options = templateOptions[channelOptionValue(channel)] || [];
                 return (
                   <div key={channelId} className="rounded border border-[var(--color-border-1)] bg-[var(--color-bg-1)] p-3">
                     <Space size={8} className="mb-3">

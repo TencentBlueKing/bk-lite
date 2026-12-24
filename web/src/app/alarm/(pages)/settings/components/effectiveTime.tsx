@@ -18,6 +18,7 @@ interface EffectiveTimeProps {
   open: boolean;
   value?: EffectiveTimeValue;
   onChange?: (val: EffectiveTimeValue) => void;
+  controlId?: string;
 }
 
 const defaultValue: EffectiveTimeValue = {
@@ -30,6 +31,7 @@ const defaultValue: EffectiveTimeValue = {
 const EffectiveTime: React.FC<EffectiveTimeProps> = ({
   value,
   onChange,
+  controlId = 'effective-time',
 }) => {
   const form = value || defaultValue;
   const { t } = useTranslation();
@@ -64,7 +66,7 @@ const EffectiveTime: React.FC<EffectiveTimeProps> = ({
   };
 
   return (
-    <div className="flex" id="effective-time">
+    <div className="flex" id={controlId}>
       <div className="flex-1 mr-[6px]">
         <Select value={form.type} onChange={handleTypeChange}>
           {timeInterval.map((item) => (

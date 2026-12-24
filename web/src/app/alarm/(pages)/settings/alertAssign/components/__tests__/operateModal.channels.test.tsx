@@ -233,4 +233,26 @@ describe('分派策略通知渠道', () => {
     expect(await screen.findByText('settings.assignStrategy.channelLoadFailed')).toBeTruthy();
     expect(screen.queryByRole('checkbox', { name: '运维邮件' })).toBeNull();
   });
+
+  it('分派选择短信渠道时，模板选项按该渠道实例请求', async () => {
+    api.getChannelList.mockResolvedValue([
+      { id: 21, name: '短信甲', channel_type: 'sms', delivery: 'template_params' },
+      { id: 22, name: '短信乙', channel_type: 'sms', delivery: 'template_params' },
+    ]);
+    api.getNotificationTemplateOptions.mockImplementation(async (params?: { channel_id?: number }) => (
+      params?.channel_id === 21 ? [{ id: 10, name: '甲的模板' }] : [{ id: 20, name: '乙的模板' }]
+    ));
+    render(<OperateModal open onClose={vi.fn()} />);
+
+    fireEvent.click(await screen.findByRole('checkbox', { name: '短信乙' }));
+    expect(await screen.findByText('settings.notificationTemplate.bindingTitle')).toBeTruthy();
+    await waitFor(() => {
+      expect(api.getNotificationTemplateOptions).toHaveBeenCalledWith({ channel_id: 21 });
+      expect(api.getNotificationTemplateOptions).toHaveBeenCalledWith({ channel_id: 22 });
+    });
+
+    fireEvent.mouseDown(screen.getAllByRole('combobox')[0]);
+    expect(await screen.findByText('甲的模板')).toBeTruthy();
+    expect(screen.queryByText('乙的模板')).toBeNull();
+  });
 });
