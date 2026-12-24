@@ -15,7 +15,7 @@ from apps.core.utils.user_group import normalize_user_group_ids
 from apps.core.utils.viewset_utils import AuthViewSet
 from apps.job_mgmt.constants import ExecutionStatus, JobType
 from apps.job_mgmt.filters.scheduled_task import ScheduledTaskFilter
-from apps.job_mgmt.models import JobExecution, ScheduledTask
+from apps.job_mgmt.models import JobExecution, Playbook, ScheduledTask, Script, Target
 from apps.job_mgmt.serializers.scheduled_task import (
     ScheduledTaskBatchDeleteSerializer,
     ScheduledTaskCreateSerializer,
@@ -26,6 +26,7 @@ from apps.job_mgmt.serializers.scheduled_task import (
 )
 from apps.job_mgmt.services.celery_dispatch import dispatch_celery_task
 from apps.job_mgmt.services.dangerous_checker import DangerousChecker
+from apps.job_mgmt.services.instance_permission import job_instance_allowed
 from apps.job_mgmt.services.manual_target_secret import unconfigured_manual_message_for
 from apps.job_mgmt.services.scheduled_task_authz import ScheduledTaskTeamBoundaryError, validate_scheduled_task_resource_boundary
 from apps.job_mgmt.services.scheduled_task_service import ScheduledTaskService
@@ -34,6 +35,7 @@ from apps.job_mgmt.services.template_revision import current_playbook_execution_
 from apps.job_mgmt.tasks import distribute_files_task, execute_playbook_task, execute_script_task
 from apps.job_mgmt.utils.i18n import job_message
 from apps.job_mgmt.utils.team_authz import is_team_authorized, normalize_authorized_team_ids
+from apps.job_mgmt.views.instance_access import authorize_job_instance
 from apps.system_mgmt.utils.operation_log_utils import log_operation
 
 
@@ -45,7 +47,7 @@ class ScheduledTaskViewSet(AuthViewSet):
     filterset_class = ScheduledTaskFilter
     search_fields = ["name", "description"]
     ORGANIZATION_FIELD = "team"
-    permission_key = "job"
+    permission_key = "scheduled_task"
 
     def get_queryset(self):
         queryset = super().get_queryset()
@@ -80,6 +82,43 @@ class ScheduledTaskViewSet(AuthViewSet):
         ):
             raise PermissionDenied(job_message(request, "error.schedule_other_team_forbidden", "无权操作其他团队的定时任务"))
 
+    def _validate_related_operate_permission(self, request, attrs, instance=None):
+        """定时任务引用的脚本、Playbook 和手动目标必须具备 Operate。"""
+        script = attrs.get("script", getattr(instance, "script", None) if instance is not None else None)
+        playbook = attrs.get("playbook", getattr(instance, "playbook", None) if instance is not None else None)
+        target_source = attrs.get("target_source", getattr(instance, "target_source", None) if instance is not None else None)
+        target_list = attrs.get("target_list", getattr(instance, "target_list", None) if instance is not None else None) or []
+        if isinstance(script, int):
+            script = Script.objects.filter(id=script).first()
+        if isinstance(playbook, int):
+            playbook = Playbook.objects.filter(id=playbook).first()
+        if script is not None:
+            _, denied = authorize_job_instance(self, request, view_only=False, instance=script, permission_key="script")
+            if denied is not None:
+                raise PermissionDenied(denied.content.decode() if hasattr(denied, "content") else "permission denied")
+        if playbook is not None:
+            _, denied = authorize_job_instance(self, request, view_only=False, instance=playbook, permission_key="playbook")
+            if denied is not None:
+                raise PermissionDenied("无权操作关联 Playbook")
+        if target_source == "manual":
+            target_ids = [item.get("target_id") for item in target_list if isinstance(item, dict) and item.get("target_id")]
+            for target in Target.objects.filter(id__in=target_ids):
+                _, denied = authorize_job_instance(self, request, view_only=False, instance=target, permission_key="target")
+                if denied is not None:
+                    raise PermissionDenied("无权操作关联目标")
+
+    def _validate_instance_operate_permission(self, request, instance):
+        """已保存的定时任务数据权限必须具备 Operate，未配置规则时沿用组织回落。"""
+
+        user = getattr(request, "user", None)
+        if getattr(user, "is_superuser", False):
+            return
+        current_team = self._parse_current_team_cookie(request, default=None)
+        include_children = request.COOKIES.get("include_children", "0") == "1"
+        if current_team is None or not self.get_has_permission(user, instance, current_team, include_children=include_children):
+            message = self.loader.get("error.no_permission_update") if self.loader else "User does not have permission to update this instance"
+            raise PermissionDenied(message)
+
     def get_serializer_class(self):
         if self.action == "retrieve":
             return ScheduledTaskDetailSerializer
@@ -97,9 +136,45 @@ class ScheduledTaskViewSet(AuthViewSet):
     def list(self, request, *args, **kwargs):
         return super().list(request, *args, **kwargs)
 
+    def _redact_unauthorized_related_detail(self, request, instance, data):
+        """任务详情不得带出当前用户无权查看的脚本、Playbook 或目标。"""
+        if not isinstance(data, dict) or data.get("result") is False:
+            return data
+        user = getattr(request, "user", None)
+        current_team = self._parse_current_team_cookie(request)
+        include_children = request.COOKIES.get("include_children", "0") == "1"
+        if instance.script_id and not job_instance_allowed(
+            user, current_team, "script", instance.script, operate=False, include_children=include_children
+        ):
+            data["script"] = None
+            data["script_name"] = None
+            data["script_content"] = ""
+            data["params"] = []
+        if instance.playbook_id and not job_instance_allowed(
+            user, current_team, "playbook", instance.playbook, operate=False, include_children=include_children
+        ):
+            data["playbook"] = None
+            data["playbook_name"] = None
+        if instance.target_source == "manual":
+            visible_targets = []
+            for item in data.get("target_list") or []:
+                target_id = item.get("target_id") if isinstance(item, dict) else None
+                target = Target.objects.filter(id=target_id).first() if target_id else None
+                if target is not None and job_instance_allowed(
+                    user, current_team, "target", target, operate=False, include_children=include_children
+                ):
+                    visible_targets.append(item)
+            data["target_list"] = visible_targets
+        return data
+
     @HasPermission("cron_task-View")
     def retrieve(self, request, *args, **kwargs):
-        return super().retrieve(request, *args, **kwargs)
+        response = super().retrieve(request, *args, **kwargs)
+        if getattr(response, "data", None) is None:
+            return response
+        instance = self.get_object()
+        response.data = self._redact_unauthorized_related_detail(request, instance, response.data)
+        return response
 
     @HasPermission("cron_task-Add")
     def create(self, request, *args, **kwargs):
@@ -111,6 +186,7 @@ class ScheduledTaskViewSet(AuthViewSet):
             team = serializer.validated_data.get("team", [])
             self._validate_org_field_permission(request, team)
             self._validate_resource_boundary(serializer.validated_data, lock_resources=True)
+            self._validate_related_operate_permission(request, serializer.validated_data)
             instance = serializer.save()
         log_operation(request, "create", "job", f"新增定时任务: {instance.name}")
         return Response(
@@ -128,6 +204,7 @@ class ScheduledTaskViewSet(AuthViewSet):
         with transaction.atomic():
             instance = ScheduledTask.objects.select_for_update().get(pk=instance.pk)
             self._validate_locked_task_permission(request, instance)
+            self._validate_instance_operate_permission(request, instance)
             serializer.instance = instance
             disable_only = serializer.validated_data.get("is_enabled") is False and set(serializer.validated_data) == {"is_enabled"}
             if disable_only:
@@ -155,9 +232,11 @@ class ScheduledTaskViewSet(AuthViewSet):
                     instance=instance,
                     lock_resources=True,
                 )
+                self._validate_related_operate_permission(request, serializer.validated_data, instance=instance)
                 instance = serializer.save()
         log_operation(request, "update", "job", f"编辑定时任务: {instance.name}")
-        return Response(ScheduledTaskDetailSerializer(instance, context={"request": request}).data)
+        data = ScheduledTaskDetailSerializer(instance, context={"request": request}).data
+        return Response(self._redact_unauthorized_related_detail(request, instance, data))
 
     @action(detail=True, methods=["post"])
     @HasPermission("cron_task-Edit")
@@ -173,9 +252,11 @@ class ScheduledTaskViewSet(AuthViewSet):
         with transaction.atomic():
             instance = ScheduledTask.objects.select_for_update().get(pk=instance.pk)
             self._validate_locked_task_permission(request, instance)
+            self._validate_instance_operate_permission(request, instance)
             is_enabled = serializer.validated_data["is_enabled"]
             if is_enabled:
                 self._validate_resource_boundary({}, instance=instance, lock_resources=True)
+                self._validate_related_operate_permission(request, {}, instance=instance)
 
             instance.is_enabled = is_enabled
             instance.updated_by = request.user.username if request.user else ""
@@ -223,7 +304,9 @@ class ScheduledTaskViewSet(AuthViewSet):
         with transaction.atomic():
             instance = ScheduledTask.objects.select_for_update().get(pk=instance.pk)
             self._validate_locked_task_permission(request, instance)
+            self._validate_instance_operate_permission(request, instance)
             self._validate_resource_boundary({}, instance=instance, lock_resources=True)
+            self._validate_related_operate_permission(request, {}, instance=instance)
 
             # 获取执行目标
             target_list = instance.target_list or []

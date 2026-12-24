@@ -125,7 +125,7 @@ class TargetViewSet(OrganizationBatchMixin, AuthViewSet):
     filterset_class = TargetFilter
     search_fields = ["name", "ip"]
     ORGANIZATION_FIELD = "team"
-    permission_key = "job"
+    permission_key = "target"
 
     normalize_membership_for_edit = True
     batch_delete_log_label = "目标"
@@ -179,7 +179,7 @@ class TargetViewSet(OrganizationBatchMixin, AuthViewSet):
     def write_changed_organizations(self, changed, operation, organization, user):
         super().write_changed_organizations(changed, operation, organization, user)
         if operation == "remove":
-            remove_organization_instance_rules(app="job", module="job", organization=organization, instance_ids=[target.pk for target in changed])
+            remove_organization_instance_rules(app="job", module="target", organization=organization, instance_ids=[target.pk for target in changed])
 
     @action(detail=False, methods=["get"])
     @HasPermission("target-View")
@@ -364,7 +364,10 @@ class TargetViewSet(OrganizationBatchMixin, AuthViewSet):
         updated_count = len(result["updated"])
         if created_count or updated_count:
             log_operation(
-                request, "create" if created_count and not updated_count else "update", "job", f"导入目标: 新增{created_count}条，更新{updated_count}条"
+                request,
+                "create" if created_count and not updated_count else "update",
+                "job",
+                f"导入目标: 新增{created_count}条，更新{updated_count}条",
             )
         return Response(result)
 

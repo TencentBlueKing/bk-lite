@@ -26,6 +26,7 @@ from apps.job_mgmt.constants import ExecutionStatus, JobType, TriggerSource
 from apps.job_mgmt.models import DistributionFile, JobExecution, Playbook, Script, Target
 from apps.job_mgmt.services.dangerous_checker import DangerousChecker
 from apps.job_mgmt.services.execution_service import ExecutionAlreadySubmitted, ExecutionAuthorizationError, ExecutionDispatchError, ExecutionService
+from apps.job_mgmt.services.instance_permission import actor_instance_allowed, filter_actor_queryset, load_actor_user
 from apps.job_mgmt.services.opspilot_execution_history import list_executions
 from apps.job_mgmt.services.param_crypto import MASKED_DEFAULT, ParamCrypto
 from apps.job_mgmt.services.target_list_v2 import query_target_list_v2
@@ -130,14 +131,36 @@ def _public_param(param: dict) -> dict:
     return item
 
 
-def _script_queryset(team_id):
+def _script_queryset(team_id, actor):
     queryset = Script.objects.all()
-    return queryset.filter(build_json_membership_query(queryset, "team", [team_id]))
+    queryset = queryset.filter(build_json_membership_query(queryset, "team", [team_id]))
+    return filter_actor_queryset(queryset, actor, "script")
 
 
-def _playbook_queryset(team_id):
+def _playbook_queryset(team_id, actor):
     queryset = Playbook.objects.all()
-    return queryset.filter(build_json_membership_query(queryset, "team", [team_id]))
+    queryset = queryset.filter(build_json_membership_query(queryset, "team", [team_id]))
+    return filter_actor_queryset(queryset, actor, "playbook")
+
+
+def _permission_scope(actor):
+    user = load_actor_user(actor)
+    if user is None:
+        raise ExecutionAuthorizationError("无权访问当前组织的作业资源", status_code=403)
+    return {"permission_user": user, "permission_team": actor["team"], "include_children": False}
+
+
+def _filter_manual_target_items(actor, items, id_key="id"):
+    visible = []
+    for item in items:
+        target_id = item.get(id_key) or item.get("target_id")
+        try:
+            target = Target.objects.filter(id=int(target_id)).first()
+        except (TypeError, ValueError):
+            target = None
+        if target is not None and actor_instance_allowed(actor, "target", target, operate=False):
+            visible.append(item)
+    return visible
 
 
 def _script_paths(file_list) -> list[str]:
@@ -310,7 +333,7 @@ def _list_nodes(actor, cursor: str, os_type: str = "", node_type: str = "") -> d
     return {"result": True, "data": page}
 
 
-def _manual_hits(team_id, keyword: str) -> list[dict]:
+def _manual_hits(team_id, keyword: str, actor) -> list[dict]:
     found = {}
     for field in ("name", "ip"):
         result = query_target_list_v2({field: keyword, "page_size": SEARCH_LIMIT}, {team_id})
@@ -324,7 +347,8 @@ def _manual_hits(team_id, keyword: str) -> list[dict]:
                 "ip": item["ip"],
                 "os": item.get("os_type") or "",
             }
-    return list(found.values())[:SEARCH_LIMIT]
+    hits = list(found.values())[:SEARCH_LIMIT]
+    return _filter_manual_target_items(actor, hits)
 
 
 def _actor_visible_teams(actor):
@@ -369,7 +393,7 @@ def _preview_targets(source, target_list):
     return rows
 
 
-def _resolve_targets(actor, source, raw_ids, allowed_teams=None):
+def _resolve_targets(actor, source, raw_ids, allowed_teams=None, *, operate=True):
     team_id = actor["team"]
     allowed = set(allowed_teams) if allowed_teams else {team_id}
     if source == "manual":
@@ -378,6 +402,8 @@ def _resolve_targets(actor, source, raw_ids, allowed_teams=None):
             return None, "目标不能为空"
         rows = list(Target.objects.filter(id__in=ids))
         if len(rows) != len(ids) or any(not is_team_authorized(row.team, allowed) for row in rows):
+            return None, "目标不存在或不属于当前组织"
+        if any(not actor_instance_allowed(actor, "target", row, operate=operate) for row in rows):
             return None, "目标不存在或不属于当前组织"
         by_id = {row.id: row for row in rows}
         target_list = [
@@ -489,7 +515,7 @@ def list_scripts(actor, body):
         page = 1
     if page < 1:
         page = 1
-    queryset = _script_queryset(actor["team"])
+    queryset = _script_queryset(actor["team"], actor)
     if name:
         queryset = queryset.filter(name__icontains=name)
     total = queryset.count()
@@ -521,7 +547,7 @@ def list_playbook_scripts(actor, body):
         page = 1
     if page < 1:
         page = 1
-    queryset = _playbook_queryset(actor["team"])
+    queryset = _playbook_queryset(actor["team"], actor)
     if name:
         queryset = queryset.filter(name__icontains=name)
     matched = []
@@ -559,11 +585,11 @@ def describe_script(actor, body):
     script_id = _positive_ids([body.get("script_id")])
     if not script_id:
         return {"result": False, "message": "脚本不存在或不属于当前组织"}
-    script = _script_queryset(actor["team"]).filter(id=script_id[0]).first()
+    script = _script_queryset(actor["team"], actor).filter(id=script_id[0]).first()
     if script is None:
         return {"result": False, "message": "脚本不存在或不属于当前组织"}
     if "target_source" in body or "target_ids" in body:
-        _, error = _resolve_targets(actor, body.get("target_source"), body.get("target_ids"))
+        _, error = _resolve_targets(actor, body.get("target_source"), body.get("target_ids"), operate=False)
         if error:
             return {
                 "result": False,
@@ -604,7 +630,7 @@ def _exact_target_hits(actor, source, keyword, node_type):
         fields = ("operating_system", "node_type")
         primary_key = keyword
     else:
-        queryset = Target.objects.filter(team_memberships__team_id=actor["team"])
+        queryset = filter_actor_queryset(Target.objects.filter(team_memberships__team_id=actor["team"]), actor, "target")
         fields = ("os_type",)
         primary_key = int(keyword) if keyword.isdecimal() and 0 < int(keyword) <= 2**63 - 1 else None
 
@@ -671,7 +697,7 @@ def _resolve_target_references(actor, source, references, *, primary_only=False,
     if node_type != "" and (source != "node_mgmt" or node_type not in JOB_NODE_TYPES):
         return invalid
     if source == "manual":
-        queryset = Target.objects.filter(team_memberships__team_id=actor["team"])
+        queryset = filter_actor_queryset(Target.objects.filter(team_memberships__team_id=actor["team"]), actor, "target")
         keys = {ref: int(ref) for ref in references if ref.isdecimal() and 0 < int(ref) <= 2**63 - 1}
     elif source == "node_mgmt":
         from apps.node_mgmt.nats.node import _authorized_node_queryset
@@ -759,11 +785,11 @@ def search_targets(actor, body):
                 label = "节点管理目标" if matched_source == "node_mgmt" else "作业管理目标"
                 return {"result": False, "message": f"无法核实{label}，请稍后重试。"}
     elif source == "manual":
-        hits = _manual_hits(actor["team"], keyword)
+        hits = _manual_hits(actor["team"], keyword, actor)
     elif source == "node_mgmt":
         hits = _search_nodes(actor, keyword)
     else:
-        hits = _manual_hits(actor["team"], keyword) + _search_nodes(actor, keyword)
+        hits = _manual_hits(actor["team"], keyword, actor) + _search_nodes(actor, keyword)
     hits = hits[:SEARCH_LIMIT]
     return {
         "result": True,
@@ -788,16 +814,19 @@ def list_targets(actor, body):
         result = query_target_list_v2({"page_size": MAX_PAGE_SIZE, "cursor": cursor or None, "os_type": os_type}, {actor["team"]})
         if not result.get("result"):
             return result
-        items = [
-            {
-                "source": "manual",
-                "id": str(item["target_id"]),
-                "name": item["name"],
-                "ip": item["ip"],
-                "os": item.get("os_type") or "",
-            }
-            for item in result["data"]["items"]
-        ]
+        items = _filter_manual_target_items(
+            actor,
+            [
+                {
+                    "source": "manual",
+                    "id": str(item["target_id"]),
+                    "name": item["name"],
+                    "ip": item["ip"],
+                    "os": item.get("os_type") or "",
+                }
+                for item in result["data"]["items"]
+            ],
+        )
         return {
             "result": True,
             "data": {"items": items, "next_cursor": result["data"]["next_cursor"], "has_more": result["data"]["has_more"]},
@@ -881,7 +910,7 @@ def execute_script(actor, body):
         if not script_id:
             return {"result": False, "message": "脚本不存在或不属于当前组织"}
         try:
-            script = ExecutionService.fetch_authorized_script(script_id[0], {actor["team"]})
+            script = ExecutionService.fetch_authorized_script(script_id[0], {actor["team"]}, **_permission_scope(actor))
         except ExecutionAuthorizationError:
             return {"result": False, "message": "脚本不存在或不属于当前组织"}
         mismatch = _os_mismatch_message(script.script_type, target_list)
@@ -943,6 +972,7 @@ def execute_script(actor, body):
             credential_actor=actor_scope,
             timeout_explicit=timeout_explicit,
             client_request_id=request_id,
+            **_permission_scope(actor),
         )
     except ExecutionAlreadySubmitted as exc:
         return _approved_execution_result(exc.execution, data, team, actor_scope)
@@ -1096,6 +1126,7 @@ def distribute_files(actor, body, files):
             authorized_team_ids={actor["team"]},
             username=actor["user"][:32],
             credential_actor=credential_actor(actor["user"], actor["domain"], actor["team"]),
+            **_permission_scope(actor),
         )
     except ExecutionAuthorizationError as exc:
         return {"result": False, "message": exc.message}
@@ -1118,6 +1149,8 @@ def query_execution(actor, body):
         return {"result": False, "message": "作业不存在或不属于当前组织"}
     execution = JobExecution.objects.filter(id=task_id[0]).first()
     if execution is None or not is_team_authorized(execution.team, {actor["team"]}):
+        return {"result": False, "message": "作业不存在或不属于当前组织"}
+    if not actor_instance_allowed(actor, "job_execution", execution, operate=False):
         return {"result": False, "message": "作业不存在或不属于当前组织"}
     results = []
     for item in execution.execution_results or []:
@@ -1156,7 +1189,7 @@ def preview_request(actor, body):
     kind = str(body.get("kind") or "script")
     source = body.get("target_source")
     if kind == "distribute":
-        target_list, _error = _resolve_targets(actor, source, body.get("target_ids"))
+        target_list, _error = _resolve_targets(actor, source, body.get("target_ids"), operate=False)
         path = str(body.get("target_path") or "").strip()
         check = DangerousChecker.check_path(path, [actor["team"]])
         return {
@@ -1169,7 +1202,7 @@ def preview_request(actor, body):
         }
 
     visible = _actor_visible_teams(actor)
-    target_list, error = _resolve_targets(actor, source, body.get("target_ids"), visible)
+    target_list, error = _resolve_targets(actor, source, body.get("target_ids"), visible, operate=False)
     if error:
         return {"result": False, "message": error}
 
@@ -1179,20 +1212,20 @@ def preview_request(actor, body):
     content = str(body.get("script_content") or "")
     if kind == "playbook" or body.get("playbook_id"):
         ids = _positive_ids([body.get("playbook_id")])
-        playbook = _playbook_queryset(actor["team"]).filter(id=ids[0]).first() if ids else None
+        playbook = _playbook_queryset(actor["team"], actor).filter(id=ids[0]).first() if ids else None
         if playbook is None:
             return {"result": False, "message": "Playbook 不存在或不属于当前组织"}
         playbook_info = {"id": playbook.id, "name": playbook.name, "version": playbook.version}
     elif body.get("script_id"):
         ids = _positive_ids([body.get("script_id")])
-        script = _script_queryset(actor["team"]).filter(id=ids[0]).first() if ids else None
+        script = _script_queryset(actor["team"], actor).filter(id=ids[0]).first() if ids else None
         if script is None:
             return {"result": False, "message": "脚本不存在或不属于当前组织"}
         script_info = {
             "id": script.id,
             "name": script.name,
             "script_type": script.script_type,
-            "same_name_count": _script_queryset(actor["team"]).filter(name=script.name).count(),
+            "same_name_count": _script_queryset(actor["team"], actor).filter(name=script.name).count(),
         }
         script_type = script.script_type
         content = script.content
