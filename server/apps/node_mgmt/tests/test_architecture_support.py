@@ -4789,6 +4789,7 @@ def test_cloud_region_env_batch_loader_uses_one_query_for_cache_misses():
         [
             CloudRegion(
                 name=f"region-env-batch-{index}",
+                zone_name=f"region-env-batch-{index}",
                 introduction="test",
                 created_by="tester",
                 updated_by="tester",

@@ -1,6 +1,6 @@
 from apps.core.logger import celery_logger as logger
-
 from apps.node_mgmt.constants.cloudregion_service import CloudRegionServiceConstants
+from apps.node_mgmt.models.cloud_region import cloud_region_routing_name
 from apps.node_mgmt.services.cloudregion import RegionService
 from apps.rpc.executor import Executor
 from apps.rpc.stargazer import Stargazer
@@ -11,7 +11,7 @@ HEALTH_CHECK_TIMEOUT = 10
 def check_stargazer_health(cloud_region):
     try:
         instance_id = RegionService.get_region_service_instance_id(
-            cloud_region.name,
+            cloud_region_routing_name(cloud_region),
             CloudRegionServiceConstants.STARGAZER_SERVICE_NAME,
         )
         stargazer = Stargazer(instance_id)
@@ -38,7 +38,7 @@ def check_nats_executor_health(cloud_region):
     try:
         # 云区域级 nats-executor 通过 webhook proxy 以 zone_name 作为实例 ID。
         instance_id = RegionService.get_region_service_instance_id(
-            cloud_region.name,
+            cloud_region_routing_name(cloud_region),
             CloudRegionServiceConstants.NATS_EXECUTOR_SERVICE_NAME,
         )
 

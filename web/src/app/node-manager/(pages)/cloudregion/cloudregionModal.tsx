@@ -102,7 +102,7 @@ const CloudRegionModal = forwardRef<ModalRef, ModalSuccess>(
               <Button
                 type="primary"
                 className="mr-[10px]"
-                disabled={formData.originalName === 'default'}
+                disabled={type === 'delete'}
                 loading={confirmLoading}
                 onClick={handleFormOkClick}
               >
@@ -122,9 +122,7 @@ const CloudRegionModal = forwardRef<ModalRef, ModalSuccess>(
               rules={[{ required: true, message: t('common.inputRequired') }]}
             >
               <Input
-                disabled={
-                  formData?.originalName === 'default' || type === 'delete'
-                }
+                disabled={type === 'delete'}
                 placeholder={t('common.inputMsg')}
               />
             </Form.Item>
@@ -152,9 +150,7 @@ const CloudRegionModal = forwardRef<ModalRef, ModalSuccess>(
               rules={[{ required: true, message: t('common.inputRequired') }]}
             >
               <Input.TextArea
-                disabled={
-                  formData?.originalName === 'default' || type === 'delete'
-                }
+                disabled={type === 'delete'}
                 rows={5}
                 placeholder={t('common.inputMsg')}
               />
