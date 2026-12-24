@@ -151,6 +151,28 @@ def test_markdown_escapes_dynamic_markup_but_keeps_template_markdown():
     assert r"\`危险内容\`" in result.value
 
 
+def test_cloud_display_path_renders_region_name():
+    from apps.alerts.notification_templates.renderer import build_alert_context, render_source
+
+    context = build_alert_context(
+        AlertStub(enrichment={"cmdb": {"cloud": 2, "cloud_display": "腾讯金融云"}}),
+        ["ops"],
+        "assignment",
+    )
+    named = render_source("云区域：{{ enrichment.cmdb.cloud_display }}", context, channel_type="enterprise_wechat_bot")
+    numeric = render_source("云区域：{{ enrichment.cmdb.cloud }}", context, channel_type="enterprise_wechat_bot")
+    missing = render_source(
+        "云区域：{{ enrichment.cmdb.cloud_display }}",
+        build_alert_context(AlertStub(enrichment={"cmdb": {"cloud": 2}}), ["ops"], "assignment"),
+        channel_type="enterprise_wechat_bot",
+    )
+
+    assert named.value == "云区域：腾讯金融云"
+    assert numeric.value == "云区域：2"
+    assert missing.value == "云区域：—"
+    assert missing.missing_fields == ["enrichment.cmdb.cloud_display"]
+
+
 def test_optional_dynamic_path_uses_placeholder_and_reports_diagnostic():
     from apps.alerts.notification_templates.renderer import build_alert_context, render_source
 

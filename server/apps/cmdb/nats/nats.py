@@ -55,6 +55,7 @@ from apps.cmdb.services.asset_overview_query import (
     query_cloud_region_resource_counts,
 )
 from apps.cmdb.services.classification import ClassificationManage
+from apps.cmdb.services.cloud_region_display import attach_cloud_region_display_to_instance, attach_cloud_region_display_to_mapping
 from apps.cmdb.services.config_file_service import ConfigFileService
 from apps.cmdb.services.host_zombie_whitelist import ensure_host_zombie_whitelist_attr
 from apps.cmdb.services.instance import InstanceManage
@@ -733,7 +734,7 @@ def search_instances(params):
     result = instances[0] if instances else {}
     if result and not allowed_org_ids.intersection(_normalize_allowed_org_ids_for_scope(result.get("organization"))):
         return {}
-    return _serialize_instance_for_transport(result)
+    return attach_cloud_region_display_to_instance(_serialize_instance_for_transport(result))
 
 
 def _instance_org_ids(instance):
@@ -776,7 +777,7 @@ def search_instances_batch(params):
             chosen = _select_instance_for_orgs(instances, allowed_org_ids)
             if chosen:
                 selected[key] = chosen
-        return selected
+        return attach_cloud_region_display_to_mapping(selected)
     if not model_id and inst_uuids:
         from apps.cmdb.services.instance_identity import optional_inst_uuid
 
@@ -798,7 +799,7 @@ def search_instances_batch(params):
             chosen = _select_instance_for_orgs(matches, allowed_org_ids)
             if chosen:
                 selected[key] = chosen
-        return selected
+        return attach_cloud_region_display_to_mapping(selected)
     result = InstanceManage.search_inst_batch(
         model_id=params["model_id"],
         inst_uuids=inst_uuids,
@@ -808,7 +809,7 @@ def search_instances_batch(params):
     for key, instance in result.items():
         if allowed_org_ids & _instance_org_ids(instance):
             filtered[key] = _serialize_instance_for_transport(instance)
-    return filtered
+    return attach_cloud_region_display_to_mapping(filtered)
 
 
 def _normalize_allowed_org_ids_for_scope(raw_allowed):

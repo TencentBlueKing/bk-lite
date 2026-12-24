@@ -11,6 +11,8 @@ def test_builtin_cmdb_preset_shape():
     assert sources == [item["source"] for item in BUILTIN_CMDB_OUTPUT_PROJECTION]
     assert "business_system" not in sources
     assert "owner" not in sources
+    assert "cloud" in sources
+    assert "cloud_display" in sources
     assert rule["provider_config"]["owner_fields"] == list(BUILTIN_CMDB_OWNER_FIELDS)
     assert set(BUILTIN_CMDB_OWNER_FIELDS).issubset(set(sources))
     assert rule["on_multiple"] == "first"
