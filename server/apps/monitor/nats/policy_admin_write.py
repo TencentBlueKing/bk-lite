@@ -45,6 +45,7 @@ from apps.monitor.nats.policy_admin import (
     _visible_group,
 )
 from apps.monitor.serializers.monitor_policy import MonitorPolicySerializer
+from apps.monitor.services import policy_lifecycle
 from apps.monitor.services.policy_group import PolicyGroupService
 from apps.monitor.services.policy_multi import query_metric_items
 from apps.system_mgmt.models import Menu, Role
@@ -365,13 +366,11 @@ def _save_new_policy(actor, data):
     data["domain"] = actor.user.domain
     data["updated_by_domain"] = actor.user.domain
     serializer = _validate_policy(data)
-    view = _nats_monitor()._get_monitor_policy_viewset()
     with transaction.atomic():
         policy = serializer.save()
-        view.update_or_create_task(policy.id, data.get("schedule"))
-        view.update_policy_organizations(policy.id, data.get("organizations") or [])
-        if view.is_no_data_alert_enabled(policy):
-            view.update_policy_baselines(policy.id, policy.enable_alerts)
+        policy_lifecycle.initialize_policy(
+            policy.id, data.get("schedule"), data.get("organizations") or [], enable_alerts=policy.enable_alerts
+        )
     return policy
 
 
@@ -567,29 +566,21 @@ def _apply_update_standalone(actor, payload):
     if "query_condition" in data:
         _ensure_metrics(policy.monitor_object_id, data["query_condition"])
     changed = _changed_close_fields(policy, payload)
-    view = _nats_monitor()._get_monitor_policy_viewset()
     old_enable = policy.enable
-    old_state = view.get_baseline_state(policy)
+    old_state = policy_lifecycle.get_baseline_state(policy)
     serializer = _validate_policy(data, instance=policy)
     with transaction.atomic():
         updated = serializer.save()
         if data.get("schedule"):
-            view.update_or_create_task(updated.id, data["schedule"])
-        view.update_policy_organizations(updated.id, [actor.current_team])
-        if view.should_update_policy_baselines(policy, old_state, updated):
-            view.update_policy_baselines(
-                updated.id,
-                updated.enable_alerts,
-                operator=_operator(actor),
-                reset_active_no_data_alerts=view.baseline_state_changed(old_state, updated),
-            )
-        view.close_active_threshold_alerts_for_policy_config_change(policy, old_state, updated, _operator(actor))
+            policy_lifecycle.update_or_create_task(updated.id, data["schedule"])
+        policy_lifecycle.update_policy_organizations(updated.id, [actor.current_team])
+        policy_lifecycle.reconcile_policy_alerts(policy, old_state, updated, _operator(actor))
         if changed:
             alerts = list(MonitorAlert.objects.filter(policy_id=updated.id, alert_type="alert", status="new"))
             if alerts:
                 from apps.monitor.services.alert_lifecycle_notify import NOTIFY_SCOPE_ALERT_CENTER_ONLY
 
-                view.close_alerts(
+                policy_lifecycle.close_alerts(
                     updated,
                     alerts,
                     _operator(actor),
@@ -597,7 +588,7 @@ def _apply_update_standalone(actor, payload):
                     notify_scope=NOTIFY_SCOPE_ALERT_CENTER_ONLY,
                 )
         if "enable" in payload:
-            view.handle_policy_enable_change(updated.id, old_enable, updated.enable)
+            policy_lifecycle.handle_policy_enable_change(updated.id, old_enable, updated.enable)
     _audit(actor, "update", "修改单策略", "monitor_policy", updated.id)
     return {"id": updated.id, "kind": "standalone"}
 
@@ -618,7 +609,7 @@ def _apply_delete_standalone(actor, payload):
     if PolicyGroupRule.objects.filter(policy_id=policy.id).exists():
         raise PolicyWriteError("这是策略组里的规则，请删除所属策略组或调整组内规则")
     policy_id = policy.id
-    _nats_monitor()._get_monitor_policy_viewset()._destroy_policy(policy, _operator(actor))
+    policy_lifecycle.delete_policy(policy, _operator(actor))
     _audit(actor, "delete", "删除单策略", "monitor_policy", policy_id)
     return {"id": policy_id, "kind": "standalone"}
 

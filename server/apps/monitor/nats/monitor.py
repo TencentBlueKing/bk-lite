@@ -54,6 +54,7 @@ from apps.monitor.serializers.monitor_metrics import MetricGroupSerializer, Metr
 from apps.monitor.serializers.monitor_object import MonitorObjectSerializer, MonitorObjectTypeSerializer
 from apps.monitor.serializers.monitor_policy import MonitorPolicySerializer
 from apps.monitor.serializers.plugin import MonitorPluginSerializer
+from apps.monitor.services import policy_lifecycle
 from apps.monitor.services.active_alert_ranking import (
     format_active_alert_duration,
     format_active_alert_item_times,
@@ -319,12 +320,6 @@ def _create_metric_payload(data: dict, operator: str = "api", domain: str = "dom
     return instance, serializer.data
 
 
-def _get_monitor_policy_viewset():
-    from apps.monitor.views.monitor_policy import MonitorPolicyViewSet
-
-    return MonitorPolicyViewSet()
-
-
 def _create_monitor_policy_payload(data: dict, operator: str = "api", domain: str = "domain.com"):
     payload = _ensure_maintainer_fields(_normalize_nats_create_payload(data), operator=operator, domain=domain)
     if not payload.get("schedule"):
@@ -334,12 +329,9 @@ def _create_monitor_policy_payload(data: dict, operator: str = "api", domain: st
     serializer.is_valid(raise_exception=True)
     policy = serializer.save()
 
-    view = _get_monitor_policy_viewset()
-    view.update_or_create_task(policy.id, payload.get("schedule"))
-    view.update_policy_organizations(policy.id, payload.get("organizations", []))
-    if view.is_no_data_alert_enabled(policy):
-        view.update_policy_baselines(policy.id, policy.enable_alerts)
-
+    policy_lifecycle.initialize_policy(
+        policy.id, payload.get("schedule"), payload.get("organizations", []), enable_alerts=policy.enable_alerts
+    )
     return policy, MonitorPolicySerializer(policy).data
 
 
@@ -362,40 +354,6 @@ def _policy_visible_in_orgs(policy: MonitorPolicy, org_ids) -> bool:
     if PolicyOrganization.objects.filter(policy_id=policy.id, organization__in=list(org_ids)).exists():
         return True
     return bool(set(policy.organizations or []) & set(org_ids))
-
-
-def _delete_monitor_policy_record(policy: MonitorPolicy, operator: str):
-    from django_celery_beat.models import PeriodicTask
-
-    from apps.monitor.services.alert_lifecycle_notify import NOTIFY_SCOPE_ALL_CONFIGURED, AlertLifecycleNotifier
-    from apps.monitor.services.policy_baseline import PolicyBaselineService
-
-    policy_id = policy.id
-    view = _get_monitor_policy_viewset()
-    PolicyBaselineService(policy).clear()
-    alerts_to_close = list(MonitorAlert.objects.filter(policy_id=policy_id, status="new"))
-    view._close_alerts_in_tx(policy, alerts_to_close, operator, "policy_deleted")
-    if alerts_to_close:
-        notifier = AlertLifecycleNotifier(policy)
-        notifier.enqueue_alert_center_deliveries(
-            alerts_to_close,
-            "closed",
-            operator=operator,
-            reason="policy_deleted",
-        )
-        transaction.on_commit(
-            lambda alerts=tuple(alerts_to_close): notifier.notify_alerts(
-                alerts,
-                action="closed",
-                operator=operator,
-                reason="policy_deleted",
-                notify_scope=NOTIFY_SCOPE_ALL_CONFIGURED,
-            )
-        )
-    PeriodicTask.objects.filter(name=f"scan_policy_task_{policy_id}").delete()
-    PolicyOrganization.objects.filter(policy_id=policy_id).delete()
-    policy.delete()
-    return policy_id
 
 
 def _has_instance_count_actor(user_info: Optional[dict]) -> bool:
@@ -814,8 +772,7 @@ def delete_monitor_policy(*args, **kwargs):
         return {"result": False, "data": [], "message": "策略不存在"}
     try:
         operator, _domain = _resolve_nats_actor(user_info)
-        with transaction.atomic():
-            deleted_id = _delete_monitor_policy_record(policy, operator)
+        deleted_id = policy_lifecycle.delete_policy(policy, operator)
         return {"result": True, "data": {"id": deleted_id}, "message": ""}
     except Exception as exc:
         logger.exception("monitor NATS delete policy failed, error=%s", exc)

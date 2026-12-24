@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from apps.monitor.services import policy_lifecycle
 from apps.monitor.views.monitor_policy import MonitorPolicyViewSet
 
 
@@ -21,13 +22,13 @@ def test_update_flow_keeps_drf_dispatch_and_organization_contract(mocker, method
     updated_policy = SimpleNamespace(enable=False, enable_alerts=["no_data"])
     view.get_object = mocker.Mock(return_value=policy)
     view.get_serializer = mocker.Mock(return_value=SimpleNamespace(is_valid=mocker.Mock(), save=mocker.Mock(), data={"id": 7}))
-    view.get_baseline_state = mocker.Mock(return_value="old")
+    mocker.patch.object(policy_lifecycle, "get_baseline_state", return_value="old")
     view._ensure_target_organizations = mocker.Mock()
-    view.update_or_create_task = mocker.Mock()
-    view.update_policy_organizations = mocker.Mock()
-    view.should_update_policy_baselines = mocker.Mock(return_value=False)
-    view.close_active_threshold_alerts_for_policy_config_change = mocker.Mock()
-    view.handle_policy_enable_change = mocker.Mock()
+    mocker.patch.object(policy_lifecycle, "update_or_create_task")
+    mocker.patch.object(policy_lifecycle, "update_policy_organizations")
+    mocker.patch.object(policy_lifecycle, "should_update_policy_baselines", return_value=False)
+    mocker.patch.object(policy_lifecycle, "close_active_threshold_alerts_for_policy_config_change")
+    mocker.patch.object(policy_lifecycle, "handle_policy_enable_change")
     mocker.patch("apps.monitor.views.monitor_policy.MonitorPolicy.objects.filter").return_value.first.return_value = updated_policy
     atomic = mocker.patch("apps.monitor.views.monitor_policy.transaction.atomic", side_effect=nullcontext)
     log_saved = mocker.patch("apps.monitor.views.monitor_policy.log_saved")
@@ -41,10 +42,10 @@ def test_update_flow_keeps_drf_dispatch_and_organization_contract(mocker, method
     atomic.assert_called_once_with()
     if expected_organizations is None:
         view._ensure_target_organizations.assert_not_called()
-        view.update_policy_organizations.assert_not_called()
+        policy_lifecycle.update_policy_organizations.assert_not_called()
     else:
         view._ensure_target_organizations.assert_called_once_with(expected_organizations)
-        view.update_policy_organizations.assert_called_once_with(7, data.get("organizations"))
+        policy_lifecycle.update_policy_organizations.assert_called_once_with(7, data.get("organizations"))
     log_saved.assert_called_once()
 
 
