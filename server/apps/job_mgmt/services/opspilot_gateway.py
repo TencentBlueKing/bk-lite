@@ -29,7 +29,6 @@ from apps.job_mgmt.services.execution_service import ExecutionAlreadySubmitted, 
 from apps.job_mgmt.services.instance_permission import actor_instance_allowed, filter_actor_queryset, load_actor_user
 from apps.job_mgmt.services.opspilot_execution_history import list_executions
 from apps.job_mgmt.services.param_crypto import MASKED_DEFAULT, ParamCrypto
-from apps.job_mgmt.services.target_list_v2 import query_target_list_v2
 from apps.job_mgmt.services.target_vault import credential_actor
 from apps.job_mgmt.utils.team_authz import is_team_authorized
 from apps.node_mgmt.utils.s3 import upload_file_to_s3
@@ -148,19 +147,6 @@ def _permission_scope(actor):
     if user is None:
         raise ExecutionAuthorizationError("无权访问当前组织的作业资源", status_code=403)
     return {"permission_user": user, "permission_team": actor["team"], "include_children": False}
-
-
-def _filter_manual_target_items(actor, items, id_key="id"):
-    visible = []
-    for item in items:
-        target_id = item.get(id_key) or item.get("target_id")
-        try:
-            target = Target.objects.filter(id=int(target_id)).first()
-        except (TypeError, ValueError):
-            target = None
-        if target is not None and actor_instance_allowed(actor, "target", target, operate=False):
-            visible.append(item)
-    return visible
 
 
 def _script_paths(file_list) -> list[str]:
@@ -333,22 +319,24 @@ def _list_nodes(actor, cursor: str, os_type: str = "", node_type: str = "") -> d
     return {"result": True, "data": page}
 
 
+def _manual_target_queryset(actor):
+    return filter_actor_queryset(Target.objects.filter(team_memberships__team_id=actor["team"]), actor, "target")
+
+
 def _manual_hits(team_id, keyword: str, actor) -> list[dict]:
     found = {}
+    queryset = _manual_target_queryset(actor)
     for field in ("name", "ip"):
-        result = query_target_list_v2({field: keyword, "page_size": SEARCH_LIMIT}, {team_id})
-        if not result.get("result"):
-            continue
-        for item in result["data"]["items"]:
-            found[item["target_id"]] = {
+        rows = queryset.filter(**{f"{field}__icontains": keyword}).order_by("-id").values("id", "name", "ip", "os_type")[:SEARCH_LIMIT]
+        for row in rows:
+            found[row["id"]] = {
                 "source": "manual",
-                "id": str(item["target_id"]),
-                "name": item["name"],
-                "ip": item["ip"],
-                "os": item.get("os_type") or "",
+                "id": str(row["id"]),
+                "name": row["name"],
+                "ip": str(row["ip"]),
+                "os": row.get("os_type") or "",
             }
-    hits = list(found.values())[:SEARCH_LIMIT]
-    return _filter_manual_target_items(actor, hits)
+    return list(found.values())[:SEARCH_LIMIT]
 
 
 def _actor_visible_teams(actor):
@@ -630,7 +618,7 @@ def _exact_target_hits(actor, source, keyword, node_type):
         fields = ("operating_system", "node_type")
         primary_key = keyword
     else:
-        queryset = filter_actor_queryset(Target.objects.filter(team_memberships__team_id=actor["team"]), actor, "target")
+        queryset = _manual_target_queryset(actor)
         fields = ("os_type",)
         primary_key = int(keyword) if keyword.isdecimal() and 0 < int(keyword) <= 2**63 - 1 else None
 
@@ -697,7 +685,7 @@ def _resolve_target_references(actor, source, references, *, primary_only=False,
     if node_type != "" and (source != "node_mgmt" or node_type not in JOB_NODE_TYPES):
         return invalid
     if source == "manual":
-        queryset = filter_actor_queryset(Target.objects.filter(team_memberships__team_id=actor["team"]), actor, "target")
+        queryset = _manual_target_queryset(actor)
         keys = {ref: int(ref) for ref in references if ref.isdecimal() and 0 < int(ref) <= 2**63 - 1}
     elif source == "node_mgmt":
         from apps.node_mgmt.nats.node import _authorized_node_queryset
@@ -811,25 +799,35 @@ def list_targets(actor, body):
     if node_type and (node_type not in JOB_NODE_TYPES or source != "node_mgmt"):
         return {"result": False, "message": "节点类型仅适用于节点管理目标，支持主机节点和容器节点。"}
     if source == "manual":
-        result = query_target_list_v2({"page_size": MAX_PAGE_SIZE, "cursor": cursor or None, "os_type": os_type}, {actor["team"]})
-        if not result.get("result"):
-            return result
-        items = _filter_manual_target_items(
-            actor,
-            [
-                {
-                    "source": "manual",
-                    "id": str(item["target_id"]),
-                    "name": item["name"],
-                    "ip": item["ip"],
-                    "os": item.get("os_type") or "",
-                }
-                for item in result["data"]["items"]
-            ],
-        )
+        cursor_id = None
+        if cursor:
+            if not cursor.isdecimal() or int(cursor) < 1:
+                return {"result": False, "message": "cursor 必须为大于 0 的整数"}
+            cursor_id = int(cursor)
+        queryset = _manual_target_queryset(actor)
+        if os_type:
+            queryset = queryset.filter(os_type=os_type)
+        if cursor_id is not None:
+            queryset = queryset.filter(id__lt=cursor_id)
+        rows = list(queryset.order_by("-id").values("id", "name", "ip", "os_type")[: MAX_PAGE_SIZE + 1])
+        has_more = len(rows) > MAX_PAGE_SIZE
+        rows = rows[:MAX_PAGE_SIZE]
         return {
             "result": True,
-            "data": {"items": items, "next_cursor": result["data"]["next_cursor"], "has_more": result["data"]["has_more"]},
+            "data": {
+                "items": [
+                    {
+                        "source": "manual",
+                        "id": str(row["id"]),
+                        "name": row["name"],
+                        "ip": str(row["ip"]),
+                        "os": row.get("os_type") or "",
+                    }
+                    for row in rows
+                ],
+                "next_cursor": str(rows[-1]["id"]) if has_more else None,
+                "has_more": has_more,
+            },
         }
     if source == "node_mgmt":
         return _list_nodes(actor, cursor, os_type, node_type)

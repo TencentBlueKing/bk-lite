@@ -32,6 +32,7 @@ from apps.job_mgmt.services.execution_stream_service import (
     snapshot_sse_from_results,
     stream_execution_events,
 )
+from apps.job_mgmt.services.instance_permission import job_instance_allowed
 from apps.job_mgmt.services.target_vault import request_credential_actor
 from apps.job_mgmt.utils.team_authz import normalize_authorized_team_ids
 from apps.job_mgmt.views.instance_access import authorize_job_instance
@@ -132,9 +133,45 @@ class JobExecutionViewSet(AuthViewSet):
     def list(self, request, *args, **kwargs):
         return super().list(request, *args, **kwargs)
 
+    def _redact_unauthorized_related_detail(self, request, instance, data):
+        """执行详情不得带出当前用户无权查看的脚本、Playbook 或目标。"""
+        if not isinstance(data, dict) or data.get("result") is False:
+            return data
+        user = getattr(request, "user", None)
+        current_team = self._parse_current_team_cookie(request)
+        include_children = request.COOKIES.get("include_children", "0") == "1"
+        if instance.script_id and not job_instance_allowed(
+            user, current_team, "script", instance.script, operate=False, include_children=include_children
+        ):
+            data["script"] = None
+            data["script_content"] = ""
+            data["params"] = []
+        if instance.playbook_id and not job_instance_allowed(
+            user, current_team, "playbook", instance.playbook, operate=False, include_children=include_children
+        ):
+            data["playbook"] = None
+        if instance.target_source == "manual":
+            target_ids = [item.get("target_id") for item in data.get("target_list") or [] if isinstance(item, dict) and item.get("target_id")]
+            targets = {target.id: target for target in Target.objects.filter(id__in=target_ids)}
+            visible_targets = []
+            for item in data.get("target_list") or []:
+                target_id = item.get("target_id") if isinstance(item, dict) else None
+                target = targets.get(target_id)
+                if target is not None and job_instance_allowed(
+                    user, current_team, "target", target, operate=False, include_children=include_children
+                ):
+                    visible_targets.append(item)
+            data["target_list"] = visible_targets
+        return data
+
     @HasPermission("job_record-View")
     def retrieve(self, request, *args, **kwargs):
-        return super().retrieve(request, *args, **kwargs)
+        response = super().retrieve(request, *args, **kwargs)
+        if getattr(response, "data", None) is None:
+            return response
+        instance = self.get_object()
+        response.data = self._redact_unauthorized_related_detail(request, instance, response.data)
+        return response
 
     @action(detail=False, methods=["post"])
     @HasPermission("quick_exec-Add")

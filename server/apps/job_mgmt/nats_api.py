@@ -28,7 +28,7 @@ from apps.job_mgmt.services.execution_cancellation_service import (
     request_execution_cancel,
 )
 from apps.job_mgmt.services.execution_service import ExecutionAuthorizationError, ExecutionDispatchError, ExecutionService
-from apps.job_mgmt.services.instance_permission import actor_instance_allowed, filter_actor_queryset, load_actor_user
+from apps.job_mgmt.services.instance_permission import actor_instance_allowed, filter_actor_queryset, job_instance_allowed, load_actor_user
 from apps.job_mgmt.services.nats_module_service import get_module_data, get_module_list
 from apps.job_mgmt.services.param_crypto import ParamCrypto
 from apps.job_mgmt.services.script_normalize import normalize_script_line_endings
@@ -1534,7 +1534,21 @@ def get_automation_execution_detail_local(data: dict, actor_context: dict):
     )
     if execution is None:
         return {"result": False, "message": job_message(None, "error.task_not_found_or_denied", "Task not found or access denied")}
-    return {"result": True, "data": _build_job_detail_payload(execution, include_sensitive=True)}
+    payload = _build_job_detail_payload(execution, include_sensitive=True)
+    user = load_actor_user(actor)
+    team_id = next(iter(actor["authorized_team_ids"]), None)
+    if execution.script_id and not job_instance_allowed(user, team_id, "script", execution.script, operate=False):
+        payload["script_content"] = ""
+    if execution.target_source == "manual":
+        visible_targets = []
+        target_ids = [item.get("target_id") for item in execution.target_list or [] if isinstance(item, dict) and item.get("target_id")]
+        targets = {target.id: target for target in Target.objects.filter(id__in=target_ids)}
+        for item in payload.get("target_list") or []:
+            target = targets.get(item.get("target_id") if isinstance(item, dict) else None)
+            if target is not None and job_instance_allowed(user, team_id, "target", target, operate=False):
+                visible_targets.append(item)
+        payload["target_list"] = visible_targets
+    return {"result": True, "data": payload}
 
 
 def cancel_automation_execution_local(data: dict, actor_context: dict):

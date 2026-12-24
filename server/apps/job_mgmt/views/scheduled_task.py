@@ -10,6 +10,8 @@ from rest_framework.response import Response
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import job_logger as logger
 from apps.core.utils import viewset_utils
+from apps.core.utils.module_scope import client_id_from_module
+from apps.core.utils.platform_scope import bypasses_write_guard
 from apps.core.utils.time_util import get_crontab_next_runs
 from apps.core.utils.user_group import normalize_user_group_ids
 from apps.core.utils.viewset_utils import AuthViewSet
@@ -111,7 +113,7 @@ class ScheduledTaskViewSet(AuthViewSet):
         """已保存的定时任务数据权限必须具备 Operate，未配置规则时沿用组织回落。"""
 
         user = getattr(request, "user", None)
-        if getattr(user, "is_superuser", False):
+        if bypasses_write_guard(user, client_id_from_module(self.__class__.__module__)):
             return
         current_team = self._parse_current_team_cookie(request, default=None)
         include_children = request.COOKIES.get("include_children", "0") == "1"

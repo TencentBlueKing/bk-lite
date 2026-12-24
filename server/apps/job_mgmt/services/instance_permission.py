@@ -1,6 +1,6 @@
 """作业实例数据权限：目录键与 AuthViewSet.get_has_permission 对齐。"""
 
-from apps.core.utils.permission_utils import get_instance_permission_map, get_permission_rules
+from apps.core.utils.permission_utils import get_instance_permission_map, get_permission_rules, grant_team_ids
 from apps.core.utils.platform_scope import bypasses_write_guard, has_unrestricted_org_scope
 from apps.core.utils.user_group import normalize_user_group_ids
 from apps.core.utils.viewset_utils import AuthViewSet
@@ -56,6 +56,6 @@ def filter_actor_queryset(queryset, actor, permission_key):
     rules = get_permission_rules(user, team, "job_mgmt", permission_key)
     if not isinstance(rules, dict):
         return queryset.none()
-    if team in normalize_user_group_ids(rules.get("team")):
+    if team in grant_team_ids(rules.get("team"), "View"):
         return queryset
     return queryset.filter(pk__in=get_instance_permission_map(rules))
