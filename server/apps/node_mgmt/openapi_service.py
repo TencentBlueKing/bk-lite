@@ -75,7 +75,7 @@ def _project_nodes(nodes):
     controllers_by_node = {}
     for version in NodeComponentVersion.objects.filter(node_id__in=node_ids, component_type="controller").order_by("component_id"):
         controllers_by_node.setdefault(version.node_id, []).append(
-            pick_attrs(version, "component_id", "version", "upgradeable")
+            {"component_id": version.component_id, "version": version.version, "upgradeable": version.upgradeable}
         )
     cutoff = timezone.now() - timedelta(seconds=ACTIVE_WINDOW_SECONDS)
     items = []

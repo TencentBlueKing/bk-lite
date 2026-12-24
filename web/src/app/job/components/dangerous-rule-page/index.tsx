@@ -263,8 +263,9 @@ const JobDangerousRulePage: React.FC<JobDangerousRulePageProps> = ({
     tableColumn('name', t('job.ruleName'), {
       width: 160,
     }),
-    tableColumn('pattern', patternLabel, 240,
-      (_: unknown, record: DangerousRule) => (
+    tableColumn('pattern', patternLabel, {
+      width: 240,
+      render: (_: unknown, record: DangerousRule) => (
         <code
           className="rounded px-2 py-0.5 text-xs"
           style={{
@@ -275,23 +276,25 @@ const JobDangerousRulePage: React.FC<JobDangerousRulePageProps> = ({
         >
           {record.pattern}
         </code>
-      )
-    ),
+      ),
+    }),
     ...(matchTypeOptions?.length
       ? [
-          tableColumn('match_type', matchTypeLabel || t('job.matchType'), 120,
-            (_: unknown, record: DangerousRule) => (
+          tableColumn('match_type', matchTypeLabel || t('job.matchType'), {
+            width: 120,
+            render: (_: unknown, record: DangerousRule) => (
               <span>
                 {matchTypeLabelMap.get(
                   record.match_type || matchTypeOptions[0].value,
                 ) || '-'}
               </span>
-            )
-          ) satisfies ColumnItem,
+            ),
+          }) satisfies ColumnItem,
       ]
       : []),
-    tableColumn('level', t('job.handleStrategy'), 120,
-      (_: unknown, record: DangerousRule) => {
+    tableColumn('level', t('job.handleStrategy'), {
+      width: 120,
+      render: (_: unknown, record: DangerousRule) => {
         const isForbidden = record.level === 'forbidden';
         return (
           <StatusBadgeShell
@@ -306,17 +309,19 @@ const JobDangerousRulePage: React.FC<JobDangerousRulePageProps> = ({
             }}
           />
         );
-      }
-    ),
-    tableColumn('is_builtin', t('job.source'), 100,
-      (_: unknown, record: DangerousRule) => (
+      },
+    }),
+    tableColumn('is_builtin', t('job.source'), {
+      width: 100,
+      render: (_: unknown, record: DangerousRule) => (
         <Tag color={record.is_builtin ? 'blue' : 'default'}>
           {record.is_builtin ? t('common.builtIn') : t('job.customRule')}
         </Tag>
-      )
-    ),
-    tableColumn('is_enabled', t('job.enableStatus'), 100,
-      (_: unknown, record: DangerousRule) => (
+      ),
+    }),
+    tableColumn('is_enabled', t('job.enableStatus'), {
+      width: 100,
+      render: (_: unknown, record: DangerousRule) => (
         <Permission requiredPermissions={['Edit']}>
           <Switch
             size="small"
@@ -326,10 +331,11 @@ const JobDangerousRulePage: React.FC<JobDangerousRulePageProps> = ({
             onChange={() => handleToggleEnabled(record)}
           />
         </Permission>
-      )
-    ),
-    tableColumn('updated_at', t('job.updateTime'), 180,
-      (_: unknown, record: DangerousRule) => {
+      ),
+    }),
+    tableColumn('updated_at', t('job.updateTime'), {
+      width: 180,
+      render: (_: unknown, record: DangerousRule) => {
         if (!record.updated_at) return <span>-</span>;
         const d = new Date(record.updated_at);
         const pad = (n: number) => String(n).padStart(2, '0');
@@ -338,8 +344,8 @@ const JobDangerousRulePage: React.FC<JobDangerousRulePageProps> = ({
             {`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`}
           </span>
         );
-      }
-    ),
+      },
+    }),
     tableColumn('action', t('job.operation'), {
       width: 120,
       fixed: 'right',

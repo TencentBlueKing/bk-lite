@@ -79,22 +79,6 @@ export function getSiteMetricRequestSlotStats() {
   };
 }
 
-export function shouldLimitMonitorQueryUrl(url?: string): boolean {
-  if (!url) {
-    return false;
-  }
-  const path = url.split('?')[0];
-  return (
-    /\/monitor\/api\/metrics_instance\/query_by_metric(_range)?\/?$/.test(path) ||
-    /\/monitor\/api\/monitor_instance\/[^/]+\/(list|search|effective_plugins|display_metrics|chain_status|chain|chain\/diagnose)\/?$/.test(
-      path
-    ) ||
-    /\/monitor\/api\/metrics\/[^/]+\/vm-fields\/?$/.test(path) ||
-    /\/monitor\/api\/metrics\/?$/.test(path) ||
-    /\/monitor\/api\/monitor_plugin\/?$/.test(path)
-  );
-}
-
 function grantLocal(waiter: LocalWaiter): void {
   localInFlight += 1;
   acquiredTotal += 1;

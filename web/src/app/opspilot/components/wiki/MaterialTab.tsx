@@ -760,9 +760,13 @@ const MaterialTab: React.FC<{ kbId: number }> = ({ kbId }) => {
         </div>
       ),
     }),
-    recordColumn("material_type", t("wiki.materialType"), 100, (type: MaterialType) => materialTypeLabel(type)),
-    recordColumn("status", t("wiki.status"), 120,
-      (s: string) => {
+    recordColumn("material_type", t("wiki.materialType"), {
+      width: 100,
+      render: (type: MaterialType) => materialTypeLabel(type),
+    }),
+    recordColumn("status", t("wiki.status"), {
+      width: 120,
+      render: (s: string) => {
         const meta = MATERIAL_STATUS_META[materialDisplayStatus(s)];
         return (
           <Tag
@@ -774,17 +778,20 @@ const MaterialTab: React.FC<{ kbId: number }> = ({ kbId }) => {
             {t(meta.key)}
           </Tag>
         );
-      }
-    ),
-    recordColumn("build_started_at", t("wiki.buildStartedAt"), 170,
-      (v: string | null | undefined) => formatWikiTime(v)
-    ),
-    recordColumn("build_finished_at", t("wiki.buildFinishedAt"), 170,
-      (v: string | null | undefined) => formatWikiTime(v)
-    ),
-    recordColumn("build_duration_seconds", t("wiki.buildDuration"), 110,
-      (v: number | null | undefined) => formatWikiDuration(v)
-    ),
+      },
+    }),
+    recordColumn("build_started_at", t("wiki.buildStartedAt"), {
+      width: 170,
+      render: (v: string | null | undefined) => formatWikiTime(v),
+    }),
+    recordColumn("build_finished_at", t("wiki.buildFinishedAt"), {
+      width: 170,
+      render: (v: string | null | undefined) => formatWikiTime(v),
+    }),
+    recordColumn("build_duration_seconds", t("wiki.buildDuration"), {
+      width: 110,
+      render: (v: number | null | undefined) => formatWikiDuration(v),
+    }),
     {
       // AI 解读列只做单行预览:自定义 render 绕过 CustomTable 的 EllipsisWithTooltip,
       // 并 showTitle:false 关闭原生提示——超长内容不再 hover 弹出全文撑出滚动条,完整内容见详情页

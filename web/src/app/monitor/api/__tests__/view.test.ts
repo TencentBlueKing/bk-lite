@@ -32,10 +32,10 @@ it('保持看板查询引用稳定，并且只为指标接口默认关闭错误�
     await api.getInstanceSearch(3, {} as Parameters<typeof api.getInstanceSearch>[1]);
     expect(previous).not.toHaveBeenCalled();
     expect(client.post.mock.calls).toEqual([
-      ['/monitor/api/metrics_instance/query_by_metric_range/', params, { suppressErrorNotification: true, signal }],
-      ['/monitor/api/metrics_instance/query_by_metric/', params, { suppressErrorNotification: false }],
+      ['/monitor/api/metrics_instance/query_by_metric_range/', params, { suppressErrorNotification: true, signal, metricRequestSlot: true }],
+      ['/monitor/api/metrics_instance/query_by_metric/', params, { suppressErrorNotification: false, metricRequestSlot: true }],
       ['/monitor/api/metrics_instance/query_flow_conversations/', params, { suppressErrorNotification: true }],
-      ['/monitor/api/monitor_instance/3/search/', {}, undefined],
+      ['/monitor/api/monitor_instance/3/search/', {}, { metricRequestSlot: true }],
     ]);
     const failure = new Error('failed');
     client.post.mockRejectedValueOnce(failure);

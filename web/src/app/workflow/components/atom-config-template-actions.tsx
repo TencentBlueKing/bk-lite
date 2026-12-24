@@ -143,9 +143,10 @@ export function AtomConfigTemplateActions({
       ellipsis: true,
       render: (_: unknown, template) => template.updated_by || template.created_by || '--',
     },
-    tableColumn('updated_at', t('workflowOrchestration.editor.configTemplateUpdatedAt', '更新时间'), 160,
-      (value: string | null | undefined) => (value ? convertToLocalizedTime(value, 'YYYY-MM-DD HH:mm') : '--')
-    ),
+    tableColumn('updated_at', t('workflowOrchestration.editor.configTemplateUpdatedAt', '更新时间'), {
+      width: 160,
+      render: (value: string | null | undefined) => (value ? convertToLocalizedTime(value, 'YYYY-MM-DD HH:mm') : '--'),
+    }),
     {
       title: t('common.actions', '操作'),
       key: 'actions',

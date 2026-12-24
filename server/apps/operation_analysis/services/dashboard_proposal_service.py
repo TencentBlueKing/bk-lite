@@ -27,14 +27,14 @@ from apps.module_link.dashboard_intent import (
 from apps.module_link.dashboard_intent import classify_dashboard_request as classify_dashboard_request
 from apps.module_link.dashboard_intent import is_datasource_catalog_question as is_datasource_catalog_question
 from apps.module_link.dashboard_intent import is_widget_removal as is_widget_removal
-from apps.module_link.dashboard_origin import (
+from apps.operation_analysis.services.dashboard_origin import (
     DATE_RANGE_ASK_CHOICES,
     TIME_RANGE_ASK_CHOICES,
     origin_decision,
 )
-from apps.module_link.dashboard_origin import specified_origin_matches as specified_origin_matches
-from apps.module_link.dashboard_origin import utterance_selects_source as utterance_selects_source
-from apps.module_link.dashboard_origin import utterance_supplies_origin as utterance_supplies_origin
+from apps.operation_analysis.services.dashboard_origin import specified_origin_matches as specified_origin_matches
+from apps.operation_analysis.services.dashboard_origin import utterance_selects_source as utterance_selects_source
+from apps.operation_analysis.services.dashboard_origin import utterance_supplies_origin as utterance_supplies_origin
 from apps.operation_analysis.services.dashboard_widget_capabilities import grid_columns as _proposal_grid_columns
 from apps.operation_analysis.services.dashboard_widget_capabilities import load_widget_capabilities, widget_specs
 

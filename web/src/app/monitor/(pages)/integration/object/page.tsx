@@ -109,8 +109,9 @@ const ObjectPage = () => {
       tableColumn('name', t('monitor.object.objectId'), {
         width: 180
       }),
-      tableColumn('children_count', t('monitor.object.childObjectCount'), 100,
-        (_: unknown, record: TableDataItem) => {
+      tableColumn('children_count', t('monitor.object.childObjectCount'), {
+        width: 100,
+        render: (_: unknown, record: TableDataItem) => {
           const count = (record as MonitorObjectItem).children_count ?? 0;
           return (
             <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-primary)_12%,var(--color-bg))] px-1.5 text-xs font-semibold tabular-nums text-[var(--color-primary)]">
@@ -118,9 +119,10 @@ const ObjectPage = () => {
             </span>
           );
         }
-      ),
-      tableColumn('is_builtin', t('monitor.object.source'), 80,
-        (_: unknown, record: TableDataItem) => {
+      }),
+      tableColumn('is_builtin', t('monitor.object.source'), {
+        width: 80,
+        render: (_: unknown, record: TableDataItem) => {
           const isBuiltin = (record as MonitorObjectItem).is_builtin;
           return (
             <SourceOriginBadge
@@ -133,9 +135,10 @@ const ObjectPage = () => {
             />
           );
         }
-      ),
-      tableColumn('is_visible', t('monitor.object.visible'), 100,
-        (_: unknown, record: TableDataItem) => (
+      }),
+      tableColumn('is_visible', t('monitor.object.visible'), {
+        width: 100,
+        render: (_: unknown, record: TableDataItem) => (
           <Switch
             checked={record.is_visible}
             onChange={(checked) =>
@@ -143,7 +146,7 @@ const ObjectPage = () => {
             }
           />
         )
-      ),
+      }),
       {
         title: t('common.actions'),
         key: 'action',

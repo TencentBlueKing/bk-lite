@@ -359,7 +359,9 @@ class CheckItemSerializer(serializers.ModelSerializer):
             return None
         value = {
             "page_id": page.id,
-            **pick_attrs(page, "title", "page_type", "contribution"),
+            "title": page.title,
+            "page_type": page.page_type,
+            "contribution": page.contribution,
         }
         version_id = identity.get("current_version_id")
         if version_id and PageVersion.objects.filter(id=version_id, page=page).exists():
@@ -808,7 +810,9 @@ class CheckItemSerializer(serializers.ModelSerializer):
             live_result = rule.result_snapshot if isinstance(rule.result_snapshot, dict) else {}
             serialized_rule.update(
                 {
-                    **pick_attrs(rule, "id", "status", "replay_count"),
+                    "id": rule.id,
+                    "status": rule.status,
+                    "replay_count": rule.replay_count,
                     "last_replayed_at": (serializers.DateTimeField().to_representation(rule.last_replayed_at) if rule.last_replayed_at else None),
                     "revoked_reason": live_result.get("revoked_reason") or "",
                 }
@@ -894,6 +898,6 @@ class BuildRecordSerializer(serializers.ModelSerializer):
             if not page:
                 continue
             result.append(
-                pick_attrs(page, "id", "title", "page_type", "status")
+                {"id": page.id, "title": page.title, "page_type": page.page_type, "status": page.status}
             )
         return result

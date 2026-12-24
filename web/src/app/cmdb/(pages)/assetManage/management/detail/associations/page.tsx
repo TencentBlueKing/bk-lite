@@ -111,16 +111,17 @@ const Associations: React.FC = () => {
         </PermissionWrapper>
       ),
     },
-    tableColumn('required', t('Governance.requiredRelation'), 90,
-      (_, record) => (
+    tableColumn('required', t('Governance.requiredRelation'), {
+      width: 90,
+      render: (_, record) => (
         <PermissionWrapper requiredPermissions={['Edit Model']} instPermissions={modelPermission}>
           <Switch
             checked={record.required === true}
             onChange={(checked) => updateRequired(record, checked)}
           />
         </PermissionWrapper>
-      )
-    ),
+      ),
+    }),
     {
       title: (
         <Tooltip title={t('Governance.islandSourceHint')}>

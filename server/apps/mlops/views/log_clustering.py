@@ -35,7 +35,10 @@ from apps.mlops.serializers.log_clustering import (
 )
 from apps.mlops.services.builtin_timeseries import builtin_predict_url, exclude_hidden_builtin
 from apps.mlops.utils.i18n import mlops_message
-from apps.mlops.views.actions import algorithm_config_actions, builtin_train_job_actions
+from apps.mlops.views.actions import (
+    AlgorithmConfigActions,
+    BuiltinTrainJobActions,
+)
 from apps.mlops.views.algorithm_config import BaseAlgorithmConfigViewSet
 from apps.mlops.views.base import TeamModelViewSet, algorithm_crud_permissions, reject_builtin_mutation
 from apps.mlops.views.dataset import BaseDatasetReleaseViewSet, DatasetChildViewSet
@@ -44,8 +47,6 @@ from apps.mlops.views.training import BaseBuiltinTrainJobViewSet
 from config.drf.pagination import CustomPageNumberPagination
 
 _CrudPermissions = algorithm_crud_permissions("log_clustering")
-_AlgorithmConfigActions = algorithm_config_actions("log_clustering")
-_BuiltinTrainJobActions = builtin_train_job_actions("log_clustering")
 
 
 class LogClusteringDatasetViewSet(_CrudPermissions, TeamModelViewSet):
@@ -57,7 +58,20 @@ class LogClusteringDatasetViewSet(_CrudPermissions, TeamModelViewSet):
     permission_key = "dataset.log_clustering_dataset"
 
 
-class LogClusteringTrainJobViewSet(_BuiltinTrainJobActions, BaseBuiltinTrainJobViewSet):
+class LogClusteringTrainJobViewSet(BuiltinTrainJobActions, BaseBuiltinTrainJobViewSet):
+    list = HasPermission("log_clustering-View")(BuiltinTrainJobActions.list)
+    retrieve = HasPermission("log_clustering-View")(BuiltinTrainJobActions.retrieve)
+    destroy = HasPermission("log_clustering-Delete")(BuiltinTrainJobActions.destroy)
+    create = HasPermission("log_clustering-Add")(BuiltinTrainJobActions.create)
+    update = HasPermission("log_clustering-Edit")(BuiltinTrainJobActions.update)
+    get_run_data_list = HasPermission("log_clustering-View")(BuiltinTrainJobActions.get_run_data_list)
+    delete_run = HasPermission("log_clustering-Delete")(BuiltinTrainJobActions.delete_run)
+    get_runs_metrics_list = HasPermission("log_clustering-View")(BuiltinTrainJobActions.get_runs_metrics_list)
+    get_metric_data = HasPermission("log_clustering-View")(BuiltinTrainJobActions.get_metric_data)
+    get_run_params = HasPermission("log_clustering-View")(BuiltinTrainJobActions.get_run_params)
+    get_model_versions = HasPermission("log_clustering-View")(BuiltinTrainJobActions.get_model_versions)
+    download_model = HasPermission("log_clustering-View")(BuiltinTrainJobActions.download_model)
+
     queryset = LogClusteringTrainJob.objects.select_related("dataset_version", "dataset_version__dataset").all()
     serializer_class = LogClusteringTrainJobSerializer
     pagination_class = CustomPageNumberPagination
@@ -346,8 +360,12 @@ class LogClusteringServingViewSet(BaseModelServingViewSet):
         return Response(body, status=http_status)
 
 
-class LogClusteringAlgorithmConfigViewSet(_AlgorithmConfigActions, _CrudPermissions, BaseAlgorithmConfigViewSet):
+class LogClusteringAlgorithmConfigViewSet(AlgorithmConfigActions, _CrudPermissions, BaseAlgorithmConfigViewSet):
     """日志聚类算法配置视图集"""
+
+    partial_update = HasPermission("log_clustering-Edit")(AlgorithmConfigActions.partial_update)
+    by_type = HasPermission("log_clustering-View")(AlgorithmConfigActions.by_type)
+    get_image = HasPermission("log_clustering-View")(AlgorithmConfigActions.get_image)
 
     algorithm_type = "log_clustering"
     queryset = AlgorithmConfig.objects.filter(algorithm_type=algorithm_type)

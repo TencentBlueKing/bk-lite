@@ -26,5 +26,5 @@ export const downloadProTableCsv = (
   if (typeof document === 'undefined') return;
   const csv = `\uFEFF${buildProTableCsv(headers, rows)}`;
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-  triggerBlobDownload(blob, fileName, 'remove');
+  triggerBlobDownload(blob, fileName);
 };

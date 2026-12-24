@@ -899,25 +899,34 @@ class CollectConfigUpdateService:
         )
 
     @staticmethod
+    def _tagged_child_config_facts(instance_id):
+        from apps.module_link.collect_config_bindings import child_template_candidates
+        from apps.monitor.services.collect_config_rerender import content_tags_instance
+
+        for row in child_template_candidates(instance_id):
+            if content_tags_instance(row.content, instance_id):
+                yield row.config_type, row.collect_type, row.collector_config_id
+
+    @staticmethod
     def _plugins_tagged_on_instances(instance_ids):
         """从节点正文标签或本实例节点上的进程 env 找回还没有 CollectConfig 的插件。对不上就不猜。"""
-        from apps.module_link.collect_config_bindings import child_template_candidates
         from apps.monitor.models import MonitorInstance
-        from apps.monitor.services.collect_config_rerender import content_tags_instance, matching_process_rows
+        from apps.monitor.services.collect_config_rerender import matching_process_rows
 
         found = {}
         for instance_id in instance_ids or []:
             present = set(
                 CollectConfig.objects.filter(monitor_instance_id=instance_id).values_list("monitor_plugin_id", flat=True)
             )
-            for row in child_template_candidates(instance_id):
-                if not content_tags_instance(row.content, instance_id):
-                    continue
-                plugin = CollectConfigUpdateService._plugin_for_tags(row.config_type, row.collect_type)
+            tagged_parent_ids = []
+            for config_type, collect_type, parent_id in CollectConfigUpdateService._tagged_child_config_facts(instance_id):
+                if parent_id:
+                    tagged_parent_ids.append(parent_id)
+                plugin = CollectConfigUpdateService._plugin_for_tags(config_type, collect_type)
                 if plugin is not None and plugin.id not in present:
                     found[plugin.id] = plugin
             instance = MonitorInstance.objects.filter(id=instance_id).first()
-            node_ids = CollectConfigUpdateService._instance_node_ids(instance_id, instance)
+            node_ids = CollectConfigUpdateService._instance_node_ids(instance_id, instance, tagged_parent_ids=tagged_parent_ids)
             for row in matching_process_rows(instance, node_ids=node_ids):
                 plugin = CollectConfigUpdateService._plugin_for_collector(row.collector.name)
                 if plugin is not None and plugin.id not in present:
@@ -925,10 +934,9 @@ class CollectConfigUpdateService:
         return list(found.values())
 
     @staticmethod
-    def _instance_node_ids(instance_id, instance=None):
+    def _instance_node_ids(instance_id, instance=None, *, tagged_parent_ids=None):
         """实例行、已有采集配置和带本实例标签的子配置所在节点。没有这些关联就不扩大到别的节点。"""
-        from apps.module_link.collect_config_bindings import bound_node_ids, child_template_candidates
-        from apps.monitor.services.collect_config_rerender import content_tags_instance
+        from apps.module_link.collect_config_bindings import bound_node_ids
 
         node_ids = set()
         if getattr(instance, "node_id", None):
@@ -936,9 +944,11 @@ class CollectConfigUpdateService:
         config_rows = list(CollectConfig.objects.filter(monitor_instance_id=instance_id).values_list("id", "is_child"))
         child_ids = [config_id for config_id, is_child in config_rows if is_child]
         base_ids = [config_id for config_id, is_child in config_rows if not is_child]
-        for row in child_template_candidates(instance_id):
-            if content_tags_instance(row.content, instance_id) and row.collector_config_id:
-                base_ids.append(row.collector_config_id)
+        if tagged_parent_ids is None:
+            tagged_parent_ids = [
+                parent_id for _, _, parent_id in CollectConfigUpdateService._tagged_child_config_facts(instance_id) if parent_id
+            ]
+        base_ids.extend(tagged_parent_ids)
         node_ids.update(bound_node_ids(base_ids, child_ids))
         return [node_id for node_id in node_ids if node_id]
 

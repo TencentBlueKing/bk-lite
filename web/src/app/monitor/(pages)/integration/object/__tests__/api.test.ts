@@ -15,14 +15,15 @@ describe('监控对象配置', () => {
     const page = { items: [{ id: 1 }], count: 10, metric_groups: [{ id: 2 }] };
     const params = { monitor_object_id: 3, monitor_plugin_id: 5 };
     const signal = new AbortController().signal;
-    for (const request of [
-      () => result.current.getObjectMetrics(3, 5, { signal }),
-      () => result.current.getMonitorMetrics(params, { signal }),
-      () => result.current.getMetricsGroup(params, { signal })
-    ]) {
+    for (const [request, policy] of [
+      [() => result.current.getObjectMetrics(3, 5, { signal }), { metricRequestSlot: true }],
+      [() => result.current.getMonitorMetrics(params, { signal }), { metricRequestSlot: true }],
+      [() => result.current.getMetricsGroup(params, { signal }), {}]
+    ] as const) {
       get.mockResolvedValueOnce(page);
       expect(await request()).toBe(page);
       expect(get.mock.lastCall?.[1]).toEqual({
+        ...policy,
         signal,
         params: { ...params, page: 1, page_size: 100 }
       });

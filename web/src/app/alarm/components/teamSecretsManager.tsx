@@ -1,6 +1,5 @@
 'use client';
 
-import { runWithLoading } from '@/utils/runWithLoading';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState, useEffect, useCallback } from 'react';
 import { Table, Button, message, Popconfirm, Spin } from 'antd';
@@ -31,13 +30,17 @@ const TeamSecretsManager: React.FC<TeamSecretsManagerProps> = ({ sourceId }) => 
   const [revealingTeamId, setRevealingTeamId] = useState<string | null>(null);
   const [revealedSecrets, setRevealedSecrets] = useState<Record<string, string>>({});
 
-  const fetchTeamSecrets = useCallback(() =>
-    runWithLoading(
-      setLoading,
-      () => listTeamSecrets(sourceId),
-      (res) => setTeamSecrets(Array.isArray(res) ? res : res.team_secrets || []),
-      (error) => console.error('Failed to fetch team secrets:', error),
-    ), [sourceId]);
+  const fetchTeamSecrets = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await listTeamSecrets(sourceId);
+      setTeamSecrets(Array.isArray(res) ? res : res.team_secrets || []);
+    } catch (error) {
+      console.error('Failed to fetch team secrets:', error);
+    } finally {
+      setLoading(false);
+    }
+  }, [sourceId]);
 
   useEffect(() => {
     setSelectedTeamId(undefined);

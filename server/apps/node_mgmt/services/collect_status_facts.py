@@ -3,8 +3,7 @@ from datetime import timedelta
 from django.utils import timezone as dj_timezone
 
 from apps.core.utils.time_util import format_rfc3339_utc
-from apps.module_link.node_heartbeats import collector_reports, node_heartbeats
-from apps.node_mgmt.models import ChildConfig, CollectorConfiguration, NodeCollectorInstallStatus
+from apps.node_mgmt.models import ChildConfig, Collector, CollectorConfiguration, Node, NodeCollectorInstallStatus
 from apps.node_mgmt.services.node_status_filter import (
     ACTIVE_WINDOW_SECONDS,
     apply_display_collector_status,
@@ -69,6 +68,21 @@ def get_collector_process_facts(pairs):
         }
         for node_id, collector_name in normalized
     ]
+
+
+def node_heartbeats(node_ids):
+    return {node.id: node for node in Node.objects.filter(id__in=node_ids).only("id", "updated_at", "status")}
+
+
+def collector_reports(nodes, installs):
+    reports = {}
+    for node in nodes:
+        items = node.status.get("collectors") if isinstance(node.status, dict) else None
+        reports[node.id] = [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+    collector_ids = {str(item["collector_id"]) for items in reports.values() for item in items if item.get("collector_id") not in (None, "")}
+    collector_ids.update(str(row.collector_id) for rows in installs.values() for row in rows)
+    names = {str(collector.id): collector.name for collector in Collector.objects.filter(id__in=collector_ids).only("id", "name")}
+    return reports, names
 
 
 def _fact_for_loaded_node(node, collector_name, reported, install_rows, names):

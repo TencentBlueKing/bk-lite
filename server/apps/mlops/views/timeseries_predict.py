@@ -41,7 +41,10 @@ from apps.mlops.services.builtin_timeseries import builtin_predict_url, exclude_
 from apps.mlops.utils.i18n import mlops_exception_message, mlops_message
 from apps.mlops.utils.validators import validate_serving_status_change
 from apps.mlops.utils.webhook_client import WebhookClient, WebhookConnectionError, WebhookError, WebhookTimeoutError
-from apps.mlops.views.actions import algorithm_config_actions, builtin_train_job_actions
+from apps.mlops.views.actions import (
+    AlgorithmConfigActions,
+    BuiltinTrainJobActions,
+)
 from apps.mlops.views.algorithm_config import BaseAlgorithmConfigViewSet
 from apps.mlops.views.base import TeamModelViewSet, algorithm_crud_permissions, reject_builtin_mutation
 from apps.mlops.views.dataset import BaseDatasetReleaseViewSet, DatasetChildViewSet
@@ -84,8 +87,6 @@ def get_max_recursive_feature_engineering_work() -> int:
 
 
 _CrudPermissions = algorithm_crud_permissions("timeseries_predict")
-_AlgorithmConfigActions = algorithm_config_actions("timeseries_predict")
-_BuiltinTrainJobActions = builtin_train_job_actions("timeseries_predict")
 
 
 class TimeSeriesPredictDatasetViewSet(_CrudPermissions, TeamModelViewSet):
@@ -97,7 +98,20 @@ class TimeSeriesPredictDatasetViewSet(_CrudPermissions, TeamModelViewSet):
     permission_key = "dataset.timeseries_predict_dataset"
 
 
-class TimeSeriesPredictTrainJobViewSet(_BuiltinTrainJobActions, BaseBuiltinTrainJobViewSet):
+class TimeSeriesPredictTrainJobViewSet(BuiltinTrainJobActions, BaseBuiltinTrainJobViewSet):
+    list = HasPermission("timeseries_predict-View")(BuiltinTrainJobActions.list)
+    retrieve = HasPermission("timeseries_predict-View")(BuiltinTrainJobActions.retrieve)
+    destroy = HasPermission("timeseries_predict-Delete")(BuiltinTrainJobActions.destroy)
+    create = HasPermission("timeseries_predict-Add")(BuiltinTrainJobActions.create)
+    update = HasPermission("timeseries_predict-Edit")(BuiltinTrainJobActions.update)
+    get_run_data_list = HasPermission("timeseries_predict-View")(BuiltinTrainJobActions.get_run_data_list)
+    delete_run = HasPermission("timeseries_predict-Delete")(BuiltinTrainJobActions.delete_run)
+    get_runs_metrics_list = HasPermission("timeseries_predict-View")(BuiltinTrainJobActions.get_runs_metrics_list)
+    get_metric_data = HasPermission("timeseries_predict-View")(BuiltinTrainJobActions.get_metric_data)
+    get_run_params = HasPermission("timeseries_predict-View")(BuiltinTrainJobActions.get_run_params)
+    get_model_versions = HasPermission("timeseries_predict-View")(BuiltinTrainJobActions.get_model_versions)
+    download_model = HasPermission("timeseries_predict-View")(BuiltinTrainJobActions.download_model)
+
     queryset = TimeSeriesPredictTrainJob.objects.select_related("dataset_version", "dataset_version__dataset").all()
     serializer_class = TimeSeriesPredictTrainJobSerializer
     pagination_class = CustomPageNumberPagination
@@ -1248,8 +1262,12 @@ class TimeSeriesPredictDatasetReleaseViewSet(_CrudPermissions, BaseDatasetReleas
         return super().unarchive(request, *args, **kwargs)
 
 
-class TimeSeriesPredictAlgorithmConfigViewSet(_AlgorithmConfigActions, _CrudPermissions, BaseAlgorithmConfigViewSet):
+class TimeSeriesPredictAlgorithmConfigViewSet(AlgorithmConfigActions, _CrudPermissions, BaseAlgorithmConfigViewSet):
     """时序预测算法配置视图集"""
+
+    partial_update = HasPermission("timeseries_predict-Edit")(AlgorithmConfigActions.partial_update)
+    by_type = HasPermission("timeseries_predict-View")(AlgorithmConfigActions.by_type)
+    get_image = HasPermission("timeseries_predict-View")(AlgorithmConfigActions.get_image)
 
     algorithm_type = "timeseries_predict"
     queryset = AlgorithmConfig.objects.filter(algorithm_type=algorithm_type)

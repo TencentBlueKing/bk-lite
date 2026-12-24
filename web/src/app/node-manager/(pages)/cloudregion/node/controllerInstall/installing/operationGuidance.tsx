@@ -155,7 +155,7 @@ const OperationGuidance = forwardRef<ModalRef>(({}, ref) => {
         }
       }
       // 创建下载链接
-      triggerBlobDownload(blob, filename, 'removeChild');
+      triggerBlobDownload(blob, filename);
       //   message.success(t('node-manager.cloudregion.node.downloadSuccess'));
     } catch {
       message.error(t('node-manager.cloudregion.node.downloadFailed'));

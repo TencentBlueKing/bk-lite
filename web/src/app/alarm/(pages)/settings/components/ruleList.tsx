@@ -48,15 +48,16 @@ export default function RuleList<T extends { id: number }>({
 
   const tableColumns = useMemo<TableColumnsType<T>>(() => [
     ...columns,
-    tableColumn('is_active', t('settings.assignStartStop'), 110,
-      (val: boolean, row: T) => (
+    tableColumn('is_active', t('settings.assignStartStop'), {
+      width: 110,
+      render: (val: boolean, row: T) => (
         <Switch
           loading={!!loadingIds[row.id]}
           checked={val}
           onChange={(checked) => handleStatusToggle(row, checked)}
         />
-      )
-    ),
+      ),
+    }),
     {
       title: t('settings.assignActions'),
       key: 'operation',

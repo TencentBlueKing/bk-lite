@@ -13,7 +13,6 @@ from apps.cmdb.services.config_file_service import ConfigFileService
 from apps.cmdb.services.instance import InstanceManage
 from apps.cmdb.views.mixins import CmdbPermissionMixin
 from apps.core.decorators.api_permission import HasPermission
-from apps.core.utils.projection import pick_attrs
 from apps.core.utils.web_utils import WebUtils
 from config.drf.pagination import CustomPageNumberPagination
 
@@ -315,7 +314,7 @@ class ConfigFileVersionViewSet(CmdbPermissionMixin, GenericViewSet):
             )
         version_obj = result["version_obj"]
         return WebUtils.response_success(
-            pick_attrs(version_obj, "id", "version", "file_name", "file_path")
+            {"id": version_obj.id, "version": version_obj.version, "file_name": version_obj.file_name, "file_path": version_obj.file_path}
         )
 
     def destroy(self, request, *args, **kwargs):

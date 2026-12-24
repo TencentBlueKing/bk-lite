@@ -253,18 +253,21 @@ const CredentialListTab: React.FC<CredentialListTabProps> = ({ onGoTypes, active
         </Button>
       ),
     },
-    tableColumn('type', t('system.credential.type'), 140,
-      (key: string) => (
+    tableColumn('type', t('system.credential.type'), {
+      width: 140,
+      render: (key: string) => (
         <span className="text-sm text-[var(--color-text-2)]">
           {types.find((item) => item.key === key)?.name || key}
         </span>
-      )
-    ),
-    tableColumn('group_id', t('system.credential.organization'), 140,
-      (id: number) => <span className="text-sm text-[var(--color-text-2)]">{groupName(id)}</span>
-    ),
-    tableColumn('refs', t('system.credential.refs'), 110,
-      (refs: unknown) => {
+      ),
+    }),
+    tableColumn('group_id', t('system.credential.organization'), {
+      width: 140,
+      render: (id: number) => <span className="text-sm text-[var(--color-text-2)]">{groupName(id)}</span>,
+    }),
+    tableColumn('refs', t('system.credential.refs'), {
+      width: 110,
+      render: (refs: unknown) => {
         const display = classifyCredentialRefs(refs);
         if (display.kind === 'unknown') {
           return <span className="text-[var(--color-text-4)]">—</span>;
@@ -299,8 +302,8 @@ const CredentialListTab: React.FC<CredentialListTabProps> = ({ onGoTypes, active
           );
         }
         return <span className="text-sm text-[var(--color-text-2)]">{display.value}</span>;
-      }
-    ),
+      },
+    }),
     tableColumn('disabled', t('system.credential.enabled'), {
       width: 90,
       align: 'center',

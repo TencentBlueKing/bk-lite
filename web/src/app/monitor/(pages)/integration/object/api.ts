@@ -224,7 +224,8 @@ const useObjectApi = () => {
   ): Promise<PluginOption[]> => {
     return await get('/monitor/api/monitor_plugin/', {
       params: { monitor_object_id: objectId },
-      signal
+      signal,
+      metricRequestSlot: true
     });
   };
 
@@ -243,7 +244,8 @@ const useObjectApi = () => {
         ...(query.name_in ? { name_in: query.name_in } : {}),
         page_size: METRIC_CATALOG_PAGE_SIZE
       },
-      signal: query.signal
+      signal: query.signal,
+      metricRequestSlot: true
     });
     return readMetricCatalogPage<MetricOption>(response);
   };
@@ -252,7 +254,7 @@ const useObjectApi = () => {
     metricId: number | string,
     signal?: AbortSignal
   ): Promise<string[]> => {
-    return await get(`/monitor/api/metrics/${metricId}/vm-fields/`, { signal });
+    return await get(`/monitor/api/metrics/${metricId}/vm-fields/`, { signal, metricRequestSlot: true });
   };
 
   return {

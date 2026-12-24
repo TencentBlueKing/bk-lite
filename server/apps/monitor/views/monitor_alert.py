@@ -502,9 +502,15 @@ class MonitorEventViewSet(AlertPermissionMixin, viewsets.ViewSet):
 
         result = [
             {
-                **pick_attrs(i, "id", "level", "value", "content"),
+                "id": i.id,
+                "level": i.level,
+                "value": i.value,
+                "content": i.content,
                 "action": i.action or "",
-                **pick_attrs(i, "created_at", "monitor_instance_id", "policy_id", "event_time"),
+                "created_at": i.created_at,
+                "monitor_instance_id": i.monitor_instance_id,
+                "policy_id": i.policy_id,
+                "event_time": i.event_time,
             }
             for i in events
         ]

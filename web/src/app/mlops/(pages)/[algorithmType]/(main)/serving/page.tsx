@@ -71,15 +71,16 @@ const ServingPage = () => {
 
   const columns: ColumnItem[] = [
     tableColumn('name', t(`model-release.modelName`)),
-    tableColumn('model_version', t('model-release.modelVersion'), 120,
-      (_: unknown, record: TableData) => {
+    tableColumn('model_version', t('model-release.modelVersion'), {
+      width: 120,
+      render: (_: unknown, record: TableData) => {
         const version = record.model_version;
         if (version === 'best' || version === 'latest') {
           return <span>{version}</span>;
         }
         return <span>{`Version_${version}` || '--'}</span>;
       }
-    ),
+    }),
     {
       ...tableColumn('container_info', t(`mlops-common.containerStatus`)),
       width: 80,

@@ -1,6 +1,5 @@
 'use client';
 
-import { runWithLoading } from '@/utils/runWithLoading';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useEffect, useState } from 'react';
@@ -70,18 +69,20 @@ export default function MemoriesPage() {
       .finally(guard(() => { setDetailLoading(false); }));
   }, [selectedId]);
 
-  const loadMemories = () =>
-    runWithLoading(
-      setLoading,
-      () => fetchMemories(id),
-      (res) => {
-        setMemories(res);
-        if (res.length > 0 && !selectedId) {
-          setSelectedId(res[0].id);
-        }
-      },
-      (e) => console.error(e),
-    );
+  const loadMemories = async () => {
+    setLoading(true);
+    try {
+      const res = await fetchMemories(id);
+      setMemories(res);
+      if (res.length > 0 && !selectedId) {
+        setSelectedId(res[0].id);
+      }
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const locale = intl.locale?.startsWith('en') ? 'en' : 'zh';
   const contentSize = formatMemoryContentSize(detail?.content_length ?? 0, locale);

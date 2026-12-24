@@ -180,8 +180,9 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
     };
 
     const columns = [
-      tableColumn("name", t("dataSource.name"), 120,
-        (_: any, record: ParamItem) => (
+      tableColumn("name", t("dataSource.name"), {
+        width: 120,
+        render: (_: any, record: ParamItem) => (
           <Input
             size="small"
             disabled={readOnly}
@@ -196,10 +197,11 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
                 : undefined
             }
           />
-        )
-      ),
-      tableColumn("alias_name", t("dataSource.aliasName"), 120,
-        (_: any, record: ParamItem) => (
+        ),
+      }),
+      tableColumn("alias_name", t("dataSource.aliasName"), {
+        width: 120,
+        render: (_: any, record: ParamItem) => (
           <Input
             size="small"
             disabled={readOnly}
@@ -209,10 +211,11 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
             onBlur={(e) => commit(record.id, { alias_name: e.target.value.trim() })}
             status={validation.emptyAliases.includes(record.id!) ? "error" : undefined}
           />
-        )
-      ),
-      tableColumn("type", t("dataSource.paramType"), 110,
-        (_: any, record: ParamItem) => (
+        ),
+      }),
+      tableColumn("type", t("dataSource.paramType"), {
+        width: 110,
+        render: (_: any, record: ParamItem) => (
           <Select
             size="small"
             disabled={readOnly}
@@ -221,10 +224,11 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
             className="w-full"
             onChange={(val) => handleTypeChange(val, record.id)}
           />
-        )
-      ),
-      tableColumn("filterType", t("dataSource.filterType"), 100,
-        (_: any, record: ParamItem) => {
+        ),
+      }),
+      tableColumn("filterType", t("dataSource.filterType"), {
+        width: 100,
+        render: (_: any, record: ParamItem) => {
           const availableFilterTypeOptions = isBindableDataSourceParamType(
             record.type,
           )
@@ -247,10 +251,11 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
               onChange={(val) => edit(record.id, { filterType: val })}
             />
           );
-        }
-      ),
-      tableColumn("required", t("dataSource.required"), 76,
-        (_: unknown, record: ParamItem) => (
+        },
+      }),
+      tableColumn("required", t("dataSource.required"), {
+        width: 76,
+        render: (_: unknown, record: ParamItem) => (
           <Switch
             size="small"
             aria-label={`${record.alias_name || record.name} ${t("dataSource.required")}`}
@@ -258,10 +263,11 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
             disabled={readOnly || (sourceType === SOURCE_TYPE_PROMETHEUS && record.name === "query")}
             onChange={(required) => edit(record.id, { required })}
           />
-        )
-      ),
-      tableColumn("value", t("dataSource.defaultValue"), 200,
-        (text: any, record: ParamItem) => {
+        ),
+      }),
+      tableColumn("value", t("dataSource.defaultValue"), {
+        width: 200,
+        render: (text: any, record: ParamItem) => {
           const type = record.type || "string";
           const requiredFixed = record.filterType === "fixed" && record.required === true;
           const showRequiredBorder = requiredFixed && !isValidRequiredParamValue(record, text);
@@ -363,8 +369,8 @@ const ParamTable = React.forwardRef<ParamTableRef, ParamTableProps>(
               {...commonProps}
             />
           );
-        }
-      ),
+        },
+      }),
       ...(readOnly
         ? []
         : [

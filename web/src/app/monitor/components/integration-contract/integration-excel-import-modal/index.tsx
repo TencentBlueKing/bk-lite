@@ -507,7 +507,7 @@ const IntegrationExcelImportModal = forwardRef<
     const blob = new Blob([buffer], {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     });
-    triggerBlobDownload(blob, () => `${pluginName || 'integration'}-template.xlsx`, 'removeChild');
+    triggerBlobDownload(blob, () => `${pluginName || 'integration'}-template.xlsx`);
   };
 
   const handleCancel = () => {

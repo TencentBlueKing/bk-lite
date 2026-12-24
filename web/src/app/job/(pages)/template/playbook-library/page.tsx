@@ -201,7 +201,7 @@ const PlaybookLibrary = () => {
   const handleDownload = async (record: Playbook) => {
     try {
       const blob = await downloadPlaybook(record.id);
-      triggerBlobDownload(new Blob([blob]), () => record.file_name || `${record.name}.zip`, 'setAttribute');
+      triggerBlobDownload(new Blob([blob]), () => record.file_name || `${record.name}.zip`);
     } catch {
       message.error(t('job.downloadFailed'));
     }
@@ -210,7 +210,7 @@ const PlaybookLibrary = () => {
   const handleDownloadTemplate = async () => {
     try {
       const blob = await downloadPlaybookTemplate();
-      triggerBlobDownload(new Blob([blob]), 'playbook-template.zip', 'setAttribute');
+      triggerBlobDownload(new Blob([blob]), 'playbook-template.zip');
     } catch {
       message.error(t('job.downloadFailed'));
     }
@@ -426,12 +426,14 @@ const PlaybookLibrary = () => {
     tableColumn('created_by', t('job.creator'), {
       width: 120,
     }),
-    tableColumn('current_revision_label', t('job.version'), 160,
-      (value: string) => <VersionBadge value={value} fallback="--" />
-    ),
-    tableColumn('updated_at', t('job.updateTime'), 180,
-      (_: unknown, record: Playbook) => <span>{formatTime(record.updated_at)}</span>
-    ),
+    tableColumn('current_revision_label', t('job.version'), {
+      width: 160,
+      render: (value: string) => <VersionBadge value={value} fallback="--" />,
+    }),
+    tableColumn('updated_at', t('job.updateTime'), {
+      width: 180,
+      render: (_: unknown, record: Playbook) => <span>{formatTime(record.updated_at)}</span>,
+    }),
     tableColumn('description', t('job.playbookDescription'), {
       width: 200,
       ellipsis: true,

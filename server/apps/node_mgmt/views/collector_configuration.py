@@ -2,7 +2,6 @@ from rest_framework.decorators import action
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.operation_log import OperationAction
-from apps.core.utils.projection import pick_attrs
 from apps.core.utils.viewset_utils import MaintainerViewSet
 from apps.core.utils.web_utils import WebUtils
 from apps.node_mgmt.filters.collector_configuration import CollectorConfigurationFilter
@@ -80,7 +79,7 @@ class CollectorConfigurationViewSet(MaintainerViewSet):
                 is_pre=obj.is_pre,
                 operating_system=obj.collector.node_operating_system,
                 nodes=[
-                    pick_attrs(node, "id", "name", "ip", "operating_system")
+                    {"id": node.id, "name": node.name, "ip": node.ip, "operating_system": node.operating_system}
                     for node in obj.nodes.all()
                     if node.id in authorized_node_ids
                 ],

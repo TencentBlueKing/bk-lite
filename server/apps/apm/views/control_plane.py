@@ -681,9 +681,16 @@ class ApmServiceViewSet(viewsets.ReadOnlyModelViewSet):
                 "started_at": data["started_at"],
                 "ended_at": data["ended_at"],
                 "data_state": str(breakdown.data_state),
-                **pick_attrs(breakdown, "request_count", "error_count", "error_rate"),
+                "request_count": breakdown.request_count,
+                "error_count": breakdown.error_count,
+                "error_rate": breakdown.error_rate,
                 "failed_endpoints": [
-                    pick_attrs(item, "endpoint", "error_count", "request_count", "error_rate")
+                    {
+                        "endpoint": item.endpoint,
+                        "error_count": item.error_count,
+                        "request_count": item.request_count,
+                        "error_rate": item.error_rate,
+                    }
                     for item in breakdown.failed_endpoints
                 ],
                 "other_error_count": breakdown.other_error_count,
@@ -691,7 +698,12 @@ class ApmServiceViewSet(viewsets.ReadOnlyModelViewSet):
                     {
                         **pick_attrs(item, "error_type", "message", "count", "location", "last_seen_at"),
                         "sample_traces": [
-                            pick_attrs(sample, "trace_id", "span_id", "endpoint", "started_at")
+                            {
+                                "trace_id": sample.trace_id,
+                                "span_id": sample.span_id,
+                                "endpoint": sample.endpoint,
+                                "started_at": sample.started_at,
+                            }
                             for sample in item.sample_traces
                         ],
                     }
@@ -1092,7 +1104,9 @@ class ApmPolicyViewSet(viewsets.GenericViewSet):
                 {
                     "channel_id": channel.id,
                     "channel_name": channel.name,
-                    **pick_attrs(channel, "channel_type", "delivery_mode", "recipient_mode"),
+                    "channel_type": channel.channel_type,
+                    "delivery_mode": channel.delivery_mode,
+                    "recipient_mode": channel.recipient_mode,
                     "recipients": recipients,
                 }
             )

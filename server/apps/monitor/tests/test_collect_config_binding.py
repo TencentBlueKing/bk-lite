@@ -68,6 +68,26 @@ def test_instance_nodes_include_bindings_but_require_exact_tags_for_unowned_rows
     assert set(Update._instance_node_ids(instance.id, instance)) == {"direct", "assigned", "tagged"}
 
 
+def test_tagged_plugin_lookup_reads_children_once_per_call_and_sees_later_changes(instance, base, monkeypatch):
+    from apps.module_link import collect_config_bindings
+
+    plugin = MonitorPlugin.objects.create(name="cpu", collector=base.collector.name, collect_type="metric")
+    MonitorPluginConfigTemplate.objects.create(plugin=plugin, type="cpu", config_type="child")
+    bind(base, "bound")
+    candidate_rows = collect_config_bindings.child_template_candidates
+    calls = []
+
+    def counted_candidates(marker):
+        calls.append(marker)
+        return candidate_rows(marker)
+
+    monkeypatch.setattr(collect_config_bindings, "child_template_candidates", counted_candidates)
+    assert Update._plugins_tagged_on_instances([instance.id]) == []
+    child(base, "tagged", instance.id)
+    assert Update._plugins_tagged_on_instances([instance.id]) == [plugin]
+    assert calls == [instance.id, instance.id]
+
+
 def test_recover_only_unowned_child_and_base_once(instance, base):
     plugin = MonitorPlugin.objects.create(name="cpu", collector=base.collector.name, collect_type="metric")
     MonitorPluginConfigTemplate.objects.create(plugin=plugin, type="cpu", config_type="child", file_type="toml")

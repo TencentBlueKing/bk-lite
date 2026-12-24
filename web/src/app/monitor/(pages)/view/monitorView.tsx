@@ -291,6 +291,7 @@ const MonitorView: React.FC<ViewModalProps> = ({
           params,
           {
             signal: abortController.signal,
+            metricRequestSlot: true,
             // 全量指标并行展开时由卡片空态承接失败，避免同类 400 刷 toast。
             suppressErrorNotification: true,
           },

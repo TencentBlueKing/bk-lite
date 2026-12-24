@@ -59,6 +59,40 @@ it.each<{ shape: CredentialPoolEditorProps['credentialShape']; type: string; ext
   expect(screen.queryByTestId('picker')).toBeNull();
 });
 
+it('SQL 原有 namespace 和 bucket 输入会提交更新值', () => {
+  const onChange = vi.fn();
+  function Editor() {
+    const [value, setValue] = React.useState<CredentialPoolItem[]>([{
+      user: 'db-user', password: 'secret', namespace: 'old-namespace', bucket: 'old-bucket',
+    }]);
+    return <CredentialPoolEditor credentialShape="sql" showDatabase value={value}
+      onChange={(next) => { setValue(next); onChange(next); }} />;
+  }
+  render(<Editor />);
+  fireEvent.change(screen.getByDisplayValue('old-namespace'), { target: { value: 'new-namespace' } });
+  fireEvent.change(screen.getByDisplayValue('old-bucket'), { target: { value: 'new-bucket' } });
+  expect(onChange.mock.lastCall?.[0][0]).toMatchObject({ namespace: 'new-namespace', bucket: 'new-bucket' });
+});
+
+it('VM SSL 开关会提交新的布尔值', () => {
+  const onChange = vi.fn();
+  render(<CredentialPoolEditor credentialShape="vm"
+    value={[{ username: 'reader', password: 'secret', ssl: true }]}
+    onChange={onChange} />);
+  fireEvent.click(screen.getByRole('switch'));
+  expect(onChange.mock.lastCall?.[0][0]).toMatchObject({ ssl: false });
+});
+
+it('IPMI 权限级别选项会提交新值', () => {
+  const onChange = vi.fn();
+  render(<CredentialPoolEditor credentialShape="ipmi"
+    value={[{ username: 'reader', password: 'secret', privilege: 'administrator' }]}
+    onChange={onChange} />);
+  fireEvent.mouseDown(screen.getByRole('combobox'));
+  fireEvent.click(screen.getByText('operator'));
+  expect(onChange.mock.lastCall?.[0][0]).toMatchObject({ privilege: 'operator' });
+});
+
 it('云平台已有凭据不展示端口，区域与手动录入一样查询后下拉选择', () => {
   const onRefresh = vi.fn();
   render(<CredentialPoolEditor

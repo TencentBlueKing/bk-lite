@@ -152,8 +152,9 @@ const NodeStatusWidget = ({ nodeId }: NodeStatusWidgetProps) => {
   }, [hostedCollectors, collectorVersions]);
 
   const columns = useMemo(() => [
-    tableColumn('name', t('node-manager.cloudregion.node.collector'), 180,
-      (_: unknown, record: (typeof collectorRows)[number]) => (
+    tableColumn('name', t('node-manager.cloudregion.node.collector'), {
+      width: 180,
+      render: (_: unknown, record: (typeof collectorRows)[number]) => (
         <div className="flex flex-col gap-0.5">
           <span className="text-xs font-medium text-[var(--color-text-1)]">
             {record.name}
@@ -164,17 +165,19 @@ const NodeStatusWidget = ({ nodeId }: NodeStatusWidgetProps) => {
             </span>
           ) : null}
         </div>
-      )
-    ),
-    tableColumn('status', t('node-manager.cloudregion.node.status'), 110,
-      (_: unknown, record: (typeof collectorRows)[number]) => (
+      ),
+    }),
+    tableColumn('status', t('node-manager.cloudregion.node.status'), {
+      width: 110,
+      render: (_: unknown, record: (typeof collectorRows)[number]) => (
         <Tag color={record.tagColor} className="m-0 text-xs">
           {t(record.i18nKey)}
         </Tag>
-      )
-    ),
-    tableColumn('version', t('node-manager.cloudregion.node.version'), 130,
-      (_: unknown, record: (typeof collectorRows)[number]) => {
+      ),
+    }),
+    tableColumn('version', t('node-manager.cloudregion.node.version'), {
+      width: 130,
+      render: (_: unknown, record: (typeof collectorRows)[number]) => {
         if (!record.version) {
           return <span className="text-[var(--color-text-3)]">--</span>;
         }
@@ -196,8 +199,8 @@ const NodeStatusWidget = ({ nodeId }: NodeStatusWidgetProps) => {
             ) : null}
           </div>
         );
-      }
-    ),
+      },
+    }),
     tableColumn('message', t('node-manager.cloudregion.node.runningStatus'), {
       render: (_: unknown, record: (typeof collectorRows)[number]) => {
         const isAbnormal =

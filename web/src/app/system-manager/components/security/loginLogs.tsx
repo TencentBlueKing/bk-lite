@@ -126,9 +126,10 @@ const UserLoginLogs: React.FC = () => {
     table.exportRows(exportUserLoginLogs, buildLoginFilters, 'login_logs');
 
   const columns: ColumnsType<UserLoginLog> = [
-    recordColumn('login_time', t('system.security.loginTime'), 170,
-      (text: string) => convertToLocalizedTime(text)
-    ),
+    recordColumn('login_time', t('system.security.loginTime'), {
+      width: 170,
+      render: (text: string) => convertToLocalizedTime(text)
+    }),
     recordColumn('username', t('system.security.loginAccount'), {
       width: 140,
     }),
@@ -153,15 +154,16 @@ const UserLoginLogs: React.FC = () => {
     recordColumn('source_ip', t('system.security.loginHost'), {
       width: 140,
     }),
-    recordColumn('status', t('system.security.loginStatus'), 110,
-      (status: string, record) => {
+    recordColumn('status', t('system.security.loginStatus'), {
+      width: 110,
+      render: (status: string, record) => {
         return (
           <Tag color={status === 'success' ? 'green' : 'red'} className="m-0">
             {record.status_display}
           </Tag>
         );
       }
-    ),
+    }),
     {
       title: t('common.detail'),
       key: 'detail',

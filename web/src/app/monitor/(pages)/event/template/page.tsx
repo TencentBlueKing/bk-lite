@@ -1,6 +1,6 @@
 'use client';
 
-import { triggerBlobDownload } from '@/utils/downloadBlob';
+import { triggerDetachedBlobDownload } from '@/utils/downloadBlob';
 import './register-template-pilot';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Checkbox, Dropdown, Form, Input, message, Modal, Tag, Tooltip, Upload } from 'antd';
@@ -294,7 +294,7 @@ const Template: React.FC = () => {
     try {
       setBatchOperating(true);
       const blob = await exportPolicyTemplates(selectedTemplateKeys);
-      triggerBlobDownload(blob as Blob, 'monitor-policy-templates.zip', 'detached');
+      triggerDetachedBlobDownload(blob as Blob, 'monitor-policy-templates.zip');
     } finally {
       setBatchOperating(false);
     }

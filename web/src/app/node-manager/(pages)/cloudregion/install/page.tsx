@@ -650,21 +650,24 @@ const InstallPage = () => {
 
   const remoteColumns: TableProps<InstallPageRemoteTask>['columns'] = useMemo(
     () => [
-      recordColumn('created_at', t('node-manager.cloudregion.installPage.createdAt'), 176,
-        (value: string) => <span className="block truncate">{formatTime(value)}</span>
-      ),
+      recordColumn('created_at', t('node-manager.cloudregion.installPage.createdAt'), {
+        width: 176,
+        render: (value: string) => <span className="block truncate">{formatTime(value)}</span>
+      }),
       recordColumn('created_by', t('node-manager.cloudregion.installPage.createdBy'), {
         width: 96
       }),
-      recordColumn('type', t('node-manager.cloudregion.installPage.type'), 72,
-        (value: string) =>
+      recordColumn('type', t('node-manager.cloudregion.installPage.type'), {
+        width: 72,
+        render: (value: string) =>
           value === 'uninstall'
             ? t('node-manager.cloudregion.installPage.typeUninstall')
             : t('node-manager.cloudregion.installPage.typeInstall')
-      ),
-      recordColumn('os', t('node-manager.cloudregion.Configuration.system'), 88,
-        (value: string) => osLabel(value || '', linuxLabel, windowsLabel)
-      ),
+      }),
+      recordColumn('os', t('node-manager.cloudregion.Configuration.system'), {
+        width: 88,
+        render: (value: string) => osLabel(value || '', linuxLabel, windowsLabel)
+      }),
       recordColumn('package_version', t('node-manager.cloudregion.installPage.version'), {
         width: 160
       }),
@@ -700,15 +703,17 @@ const InstallPage = () => {
 
   const manualColumns: TableProps<InstallPageManualRecord>['columns'] = useMemo(
     () => [
-      recordColumn('created_at', t('node-manager.cloudregion.installPage.createdAt'), 168,
-        (value: string) => <span className="block truncate">{formatTime(value)}</span>
-      ),
+      recordColumn('created_at', t('node-manager.cloudregion.installPage.createdAt'), {
+        width: 168,
+        render: (value: string) => <span className="block truncate">{formatTime(value)}</span>
+      }),
       recordColumn('created_by', t('node-manager.cloudregion.installPage.createdBy'), {
         width: 88
       }),
-      recordColumn('os', t('node-manager.cloudregion.Configuration.system'), 80,
-        (value: string) => osLabel(value || '', linuxLabel, windowsLabel)
-      ),
+      recordColumn('os', t('node-manager.cloudregion.Configuration.system'), {
+        width: 80,
+        render: (value: string) => osLabel(value || '', linuxLabel, windowsLabel)
+      }),
       recordColumn('cpu_architecture', t('node-manager.cloudregion.installPage.architecture'), {
         width: 72
       }),
@@ -743,15 +748,17 @@ const InstallPage = () => {
   );
 
   const bulkColumns: TableProps<InstallPageBulkBatch>['columns'] = [
-    recordColumn('created_at', t('node-manager.cloudregion.installPage.createdAt'), 168,
-      (value: string) => <span className="block truncate">{formatTime(value)}</span>
-    ),
+    recordColumn('created_at', t('node-manager.cloudregion.installPage.createdAt'), {
+      width: 168,
+      render: (value: string) => <span className="block truncate">{formatTime(value)}</span>
+    }),
     recordColumn('created_by', t('node-manager.cloudregion.installPage.createdBy'), {
       width: 88
     }),
-    recordColumn('os', t('node-manager.cloudregion.Configuration.system'), 80,
-      (value: string) => osLabel(value || '', linuxLabel, windowsLabel)
-    ),
+    recordColumn('os', t('node-manager.cloudregion.Configuration.system'), {
+      width: 80,
+      render: (value: string) => osLabel(value || '', linuxLabel, windowsLabel)
+    }),
     recordColumn('package_version', t('node-manager.cloudregion.installPage.version'), {
       width: 136
     }),
@@ -761,10 +768,14 @@ const InstallPage = () => {
       width: 72,
       render: (_value, row) => `${row.accepted_count} / ${row.max_success_count}`
     },
-    recordColumn('expires_at', t('node-manager.cloudregion.installPage.expiresAt'), 168,
-      (value: string) => <span className="block truncate">{formatTime(value)}</span>
-    ),
-    recordColumn('status', t('node-manager.cloudregion.node.status'), 72, (value: string) => statusText(value)),
+    recordColumn('expires_at', t('node-manager.cloudregion.installPage.expiresAt'), {
+      width: 168,
+      render: (value: string) => <span className="block truncate">{formatTime(value)}</span>
+    }),
+    recordColumn('status', t('node-manager.cloudregion.node.status'), {
+      width: 72,
+      render: (value: string) => statusText(value)
+    }),
     {
       title: t('node-manager.cloudregion.installPage.actions'),
       key: 'actions',
@@ -834,16 +845,20 @@ const InstallPage = () => {
     tableColumn('node_name', t('node-manager.cloudregion.installPage.nodeName'), {
       width: 140
     }),
-    tableColumn('os', t('node-manager.cloudregion.Configuration.system'), 84,
-      (value: string) => osLabel(value || '', linuxLabel, windowsLabel)
-    ),
+    tableColumn('os', t('node-manager.cloudregion.Configuration.system'), {
+      width: 84,
+      render: (value: string) => osLabel(value || '', linuxLabel, windowsLabel)
+    }),
     tableColumn('username', t('node-manager.cloudregion.installPage.username'), {
       width: 88
     }),
     tableColumn('port', t('node-manager.cloudregion.installPage.port'), {
       width: 64
     }),
-    tableColumn('status', t('node-manager.cloudregion.node.status'), 64, (value: string) => statusText(value)),
+    tableColumn('status', t('node-manager.cloudregion.node.status'), {
+      width: 64,
+      render: (value: string) => statusText(value)
+    }),
     {
       title: t('node-manager.cloudregion.installPage.actions'),
       key: 'actions',
@@ -876,16 +891,21 @@ const InstallPage = () => {
 
   const bulkAttemptColumns: TableProps<InstallPageBulkAttempt>['columns'] = [
     { title: 'IP', dataIndex: 'ip', key: 'ip', width: 120 },
-    recordColumn('node_name', t('node-manager.cloudregion.installPage.nodeName'), 220,
-      (value: string) => clippedCell(value)
-    ),
+    recordColumn('node_name', t('node-manager.cloudregion.installPage.nodeName'), {
+      width: 220,
+      render: (value: string) => clippedCell(value)
+    }),
     recordColumn('cpu_architecture', t('node-manager.cloudregion.installPage.architecture'), {
       width: 88
     }),
-    recordColumn('status', t('node-manager.cloudregion.node.status'), 72, (value: string) => statusText(value)),
-    recordColumn('message', t('node-manager.cloudregion.installPage.resultNote'), 300,
-      (value: string) => clippedCell(value)
-    )
+    recordColumn('status', t('node-manager.cloudregion.node.status'), {
+      width: 72,
+      render: (value: string) => statusText(value)
+    }),
+    recordColumn('message', t('node-manager.cloudregion.installPage.resultNote'), {
+      width: 300,
+      render: (value: string) => clippedCell(value)
+    })
   ];
 
   if (installing) {

@@ -1,4 +1,4 @@
-import { triggerBlobDownload } from '@/utils/downloadBlob';
+import { triggerDetachedBlobDownload } from '@/utils/downloadBlob';
 import { findRegenerationMessage } from '@bk-lite/chat-content/regeneration';
 import { deriveChatTurnStatus } from '@bk-lite/chat-content/core';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
@@ -980,7 +980,7 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
                   onClick={() => {
                     downloadChatAttachmentBlob(item.id, token)
                       .then((blob) => {
-                        triggerBlobDownload(blob, () => item.name, 'detached');
+                        triggerDetachedBlobDownload(blob, () => item.name);
                       })
                       .catch(() => antMessage.error(t('chat.downloadFailed', '下载失败')));
                   }}

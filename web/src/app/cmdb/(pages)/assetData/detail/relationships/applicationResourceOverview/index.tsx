@@ -1,6 +1,6 @@
 'use client';
 
-import { triggerBlobDownload } from '@/utils/downloadBlob';
+import { triggerDetachedBlobDownload } from '@/utils/downloadBlob';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
@@ -1546,7 +1546,7 @@ export default function ApplicationResourceOverview({
                     selectedTarget.id,
                     topology.nodes.map((node) => node.id)
                   );
-                  triggerBlobDownload(new Blob([blob]), 'application_topology_instances.xlsx', 'detached');
+                  triggerDetachedBlobDownload(new Blob([blob]), 'application_topology_instances.xlsx');
                 }}
                 disabled={!topology?.nodes?.length}
               >

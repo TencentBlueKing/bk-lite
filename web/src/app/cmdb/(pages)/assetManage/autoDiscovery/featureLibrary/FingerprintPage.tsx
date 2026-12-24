@@ -168,13 +168,15 @@ export default function FingerprintPage({
   });
   const tableColumns: TableColumnsType<FingerprintItem> = [
     ...(isPort ? [...columns, targetColumn] : [targetColumn, ...columns]),
-    tableColumn('built_in', t('OidLibrary.builtIn'), 140,
-      (builtIn: boolean) => (
+    tableColumn('built_in', t('OidLibrary.builtIn'), {
+      width: 140,
+      render: (builtIn: boolean) => (
         <SourceOriginBadge kind={builtIn ? 'builtin' : 'custom'} />
-      )
-    ),
-    tableColumn('enabled', t('OidLibrary.enabled'), 100,
-      (_: boolean, record: FingerprintItem) => (
+      ),
+    }),
+    tableColumn('enabled', t('OidLibrary.enabled'), {
+      width: 100,
+      render: (_: boolean, record: FingerprintItem) => (
         <PermissionWrapper
           requiredPermissions={['Add']}
           permissionPath={FEATURE_LIBRARY_PERMISSION_PATH}
@@ -188,8 +190,8 @@ export default function FingerprintPage({
             }
           />
         </PermissionWrapper>
-      )
-    ),
+      ),
+    }),
     {
       title: t('common.actions'),
       key: 'operation',

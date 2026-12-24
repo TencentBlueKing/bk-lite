@@ -105,8 +105,9 @@ const AlertAssign: React.FC = () => {
         return `${label} ${fmt(start_time)} - ${fmt(end_time)}`;
       },
     },
-    tableColumn('assignStatus', t('settings.assignStatus'), 100,
-      (_: unknown, row: AlertAssignListItem) => {
+    tableColumn('assignStatus', t('settings.assignStatus'), {
+      width: 100,
+      render: (_: unknown, row: AlertAssignListItem) => {
         const { is_active } = row;
         return is_active ? (
           <span style={{ color: STATUS_TEXT.ACTIVE_GREEN }}>{t('settings.effective')}</span>
@@ -115,8 +116,8 @@ const AlertAssign: React.FC = () => {
             {t('settings.ineffective')}
           </span>
         );
-      }
-    ),
+      },
+    }),
     {
       title: (
         <span className="inline-flex items-center gap-1">
@@ -130,11 +131,12 @@ const AlertAssign: React.FC = () => {
       key: 'priority',
       width: 100,
     },
-    tableColumn('created_at', t('settings.assignCreateTime'), 180,
-      (val: string) => {
+    tableColumn('created_at', t('settings.assignCreateTime'), {
+      width: 180,
+      render: (val: string) => {
         return convertToLocalizedTime(val, 'YYYY-MM-DD HH:mm:ss');
-      }
-    ),
+      },
+    }),
   ], [t, groupTree, convertToLocalizedTime]);
 
   return (

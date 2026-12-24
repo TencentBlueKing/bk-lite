@@ -402,7 +402,7 @@ export default function InterfaceBoard({ dashboard, styles }: InterfaceBoardProp
         filters: indexFilter(indexes),
         source_unit: metric.unit,
         auto_convert_unit: true
-      });
+      }, { metricRequestSlot: true });
       const series = payload?.data?.result || [];
       const data = renderChart(series, [{
         dimensions: metric.dimensions || [],

@@ -649,7 +649,7 @@ class NodeViewSet(mixins.DestroyModelMixin, GenericViewSet):
                 "node_id": nodes[0].id,
                 "targets": list(targets),
                 "results": {
-                    target: pick_attrs(status, "state", "error", "attempts")
+                    target: {"state": status.state, "error": status.error, "attempts": status.attempts}
                     for target, status in (results or {}).items()
                 },
             }
@@ -789,7 +789,7 @@ class NodeViewSet(mixins.DestroyModelMixin, GenericViewSet):
             {
                 **pick_attrs(node, "id", "name", "ip", "operating_system", "cloud_region_id"),
                 "configs": [
-                    pick_attrs(cfg, "id", "name", "collector_id", "is_pre")
+                    {"id": cfg.id, "name": cfg.name, "collector_id": cfg.collector_id, "is_pre": cfg.is_pre}
                     for cfg in node.collectorconfiguration_set.all()
                 ],
             }

@@ -160,14 +160,22 @@ const OpenApiCallLogs: React.FC = () => {
     table.exportRows(exportOpenApiCallLogs, buildParams, 'openapi_call_logs');
 
   const columns: ColumnsType<OpenApiCallLogRow> = [
-    recordColumn('created_at', t('system.security.operationTime'), 148,
-      (text: string) => convertToLocalizedTime(text)
-    ),
-    recordColumn('username', t('system.security.callAccount'), 140, (text: string) => text || ''),
-    recordColumn('source_ip', t('system.security.sourceIp'), 108, (text: string) => text || '--'),
-    recordColumn('method', t('system.security.apiCallMethod'), 88,
-      (method: string) => (method ? <HttpMethodBadge method={method} /> : '--')
-    ),
+    recordColumn('created_at', t('system.security.operationTime'), {
+      width: 148,
+      render: (text: string) => convertToLocalizedTime(text),
+    }),
+    recordColumn('username', t('system.security.callAccount'), {
+      width: 140,
+      render: (text: string) => text || '',
+    }),
+    recordColumn('source_ip', t('system.security.sourceIp'), {
+      width: 108,
+      render: (text: string) => text || '--',
+    }),
+    recordColumn('method', t('system.security.apiCallMethod'), {
+      width: 88,
+      render: (method: string) => (method ? <HttpMethodBadge method={method} /> : '--'),
+    }),
     recordColumn('path', t('system.security.apiCallRequest'), {
       width: 520,
       ellipsis: true,
@@ -194,14 +202,15 @@ const OpenApiCallLogs: React.FC = () => {
         </Tag>
       ),
     },
-    recordColumn('http_status', t('system.security.httpStatus'), 120,
-      (status?: number) =>
+    recordColumn('http_status', t('system.security.httpStatus'), {
+      width: 120,
+      render: (status?: number) =>
         status == null ? (
           '--'
         ) : (
           <span className="font-mono text-xs">{status}</span>
-        )
-    ),
+        ),
+    }),
     {
       title: t('system.security.errorCode'),
       key: 'error_code',

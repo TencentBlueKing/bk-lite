@@ -553,19 +553,22 @@ const AccountAssociationPanel: React.FC<AccountAssociationPanelProps> = ({
               width: 160,
               ellipsis: true,
             }),
-            recordColumn('started_at', t('system.channel.imNotificationPage.recordColumns.startedAt'), 180,
-              (value: string) => convertToLocalizedTime(value, 'YYYY-MM-DD HH:mm:ss')
-            ),
-            recordColumn('trigger_mode', t('system.channel.imNotificationPage.recordColumns.triggerMode'), 100,
-              (value: string) => t(`system.channel.imNotificationPage.triggerMode.${value}`, value)
-            ),
-            recordColumn('status', t('system.channel.imNotificationPage.recordColumns.status'), 110,
-              (status: string) => (
+            recordColumn('started_at', t('system.channel.imNotificationPage.recordColumns.startedAt'), {
+              width: 180,
+              render: (value: string) => convertToLocalizedTime(value, 'YYYY-MM-DD HH:mm:ss'),
+            }),
+            recordColumn('trigger_mode', t('system.channel.imNotificationPage.recordColumns.triggerMode'), {
+              width: 100,
+              render: (value: string) => t(`system.channel.imNotificationPage.triggerMode.${value}`, value),
+            }),
+            recordColumn('status', t('system.channel.imNotificationPage.recordColumns.status'), {
+              width: 110,
+              render: (status: string) => (
                 <Tag color={RUN_STATUS_TAG[status] || 'default'}>
                   {t(`system.channel.imNotificationPage.syncRunStatus.${status}`, status)}
                 </Tag>
-              )
-            ),
+              ),
+            }),
             recordColumn('matched_count', t('system.channel.imNotificationPage.recordColumns.matchedCount'), {
               width: 90,
             }),

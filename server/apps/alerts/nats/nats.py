@@ -1557,9 +1557,13 @@ def _serialize_event_for_tool(event, timezone_name=None):
         "event_id": event.event_id,
         "title": event.title,
         "description": event.description or "",
-        **pick_attrs(event, "level", "action", "status"),
+        "level": event.level,
+        "action": event.action,
+        "status": event.status,
         "source_name": getattr(source, "name", "") if source is not None else "",
-        **pick_attrs(event, "resource_id", "resource_type", "resource_name"),
+        "resource_id": event.resource_id,
+        "resource_type": event.resource_type,
+        "resource_name": event.resource_name,
         "received_at": _format_alert_datetime(event.received_at, timezone_name),
     }
 

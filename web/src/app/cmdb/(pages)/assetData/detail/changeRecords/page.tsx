@@ -206,7 +206,7 @@ const ChangeRecords: React.FC = () => {
       const blob = await changeRecordApi.exportChangeRecords(params);
       triggerBlobDownload(blob, () => `change_record_${instUuid}_${dayjs().format(
         'YYYYMMDD_HHmmss',
-      )}.xlsx`, 'removeChild');
+      )}.xlsx`);
       message.success(t('OperationLog.exportSuccess'));
     } catch {
       message.error(t('OperationLog.exportFailed'));

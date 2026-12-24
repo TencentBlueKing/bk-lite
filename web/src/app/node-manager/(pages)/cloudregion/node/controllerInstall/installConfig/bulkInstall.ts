@@ -91,7 +91,7 @@ export function installWaysForOs<T extends { value: string }>(
 }
 
 export function saveBlobAsFile(blob: Blob, filename: string) {
-  triggerBlobDownload(blob, filename, 'remove');
+  triggerBlobDownload(blob, filename);
 }
 
 export async function copyBulkCommand(options: {

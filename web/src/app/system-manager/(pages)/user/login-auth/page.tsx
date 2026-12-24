@@ -2,7 +2,6 @@
 'use client';
 
 import { createPagination } from '@/utils/pagination';
-import { runWithLoading } from '@/utils/runWithLoading';
 import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
@@ -100,16 +99,18 @@ const LoginAuthPage: React.FC = () => {
     }
   };
 
-  const fetchAvailableInstances = () =>
-    runWithLoading(
-      setAvailableInstancesLoading,
-      () => getAvailableInstances(),
-      (data) => {
-        const nextInstances = data || [];
-        setAvailableInstances(nextInstances);
-      },
-      () => setAvailableInstances([]),
-    );
+  const fetchAvailableInstances = async () => {
+    setAvailableInstancesLoading(true);
+    try {
+      const data = await getAvailableInstances();
+      const nextInstances = data || [];
+      setAvailableInstances(nextInstances);
+    } catch {
+      setAvailableInstances([]);
+    } finally {
+      setAvailableInstancesLoading(false);
+    }
+  };
 
   useEffect(() => {
     fetchBindings();

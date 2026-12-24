@@ -1,6 +1,5 @@
 'use client';
 
-import { runWithLoading } from '@/utils/runWithLoading';
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Tag, Button, Input, InputNumber, Select, Space, Modal, Form, Radio, Upload, Alert, message, Tooltip, Typography } from 'antd';
@@ -302,13 +301,17 @@ export default function TargetPage() {
     router.replace(query ? `/patch-manager/target?${query}` : '/patch-manager/target', { scroll: false });
   };
 
-  const loadCloudRegions = () =>
-    runWithLoading(
-      setCloudRegionLoading,
-      () => api.getCloudRegionList({ page: 1, page_size: -1 }),
-      (res) => setCloudRegions(Array.isArray(res) ? res : (res.items || [])),
-      () => setCloudRegions([]),
-    );
+  const loadCloudRegions = async () => {
+    setCloudRegionLoading(true);
+    try {
+      const res = await api.getCloudRegionList({ page: 1, page_size: -1 });
+      setCloudRegions(Array.isArray(res) ? res : (res.items || []));
+    } catch {
+      setCloudRegions([]);
+    } finally {
+      setCloudRegionLoading(false);
+    }
+  };
 
   const loadNodeList = async (page = 1, pageSize = nodePagination.pageSize, search = nodeSearch) => {
     const coordinator = nodeRequestCoordinatorRef.current;

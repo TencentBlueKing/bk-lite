@@ -23,7 +23,6 @@ interface Column {
 
 interface Config {
   columns: Column[];
-  selectedRows: unknown[];
   nodeList?: SelectProps['options'];
 }
 

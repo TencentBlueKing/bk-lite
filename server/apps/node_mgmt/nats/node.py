@@ -646,7 +646,7 @@ class NatsService:
         configs = CollectorConfiguration.objects.filter(id__in=ids)
 
         return [
-            pick_attrs(config, "id", "name", "config_template", "env_config")
+            {"id": config.id, "name": config.name, "config_template": config.config_template, "env_config": config.env_config}
             for config in configs
         ]
 

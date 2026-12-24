@@ -417,8 +417,10 @@ class Huaweicloud(PublicCloudManage):
         request = KeystoneListAuthProjectsRequest()
 
         return _query_resource(
-            self, IamClient, IamRegion, request, "keystone_list_auth_projects", CloudResourceType.PROJECT.value,
-            "projects", "项目列表获取失败", global_credentials=True,
+            self, IamClient, IamRegion, request,
+            operation="keystone_list_auth_projects", resource=CloudResourceType.PROJECT.value,
+            data_key="projects", error_message="项目列表获取失败",
+            global_credentials=True,
         )
 
     def list_regions(self, resource_id="", **kwargs):
@@ -430,8 +432,10 @@ class Huaweicloud(PublicCloudManage):
         request = KeystoneListRegionsRequest()
 
         return _query_resource(
-            self, IamClient, IamRegion, request, "keystone_list_regions", CloudResourceType.REGION.value,
-            "regions", "区域列表获取失败", global_credentials=True,
+            self, IamClient, IamRegion, request,
+            operation="keystone_list_regions", resource=CloudResourceType.REGION.value,
+            data_key="regions", error_message="区域列表获取失败",
+            global_credentials=True,
         )
 
     def get_region_detail(self, region_id):
@@ -442,8 +446,10 @@ class Huaweicloud(PublicCloudManage):
         request.region_id = region_id
 
         return _query_resource(
-            self, IamClient, IamRegion, request, "keystone_show_region", CloudResourceType.REGION.value,
-            "region", "区域详情获取失败", single=True, global_credentials=True,
+            self, IamClient, IamRegion, request,
+            operation="keystone_show_region", resource=CloudResourceType.REGION.value,
+            data_key="region", error_message="区域详情获取失败",
+            single=True, global_credentials=True,
         )
 
     def list_domains(self, resource_id="", **kwargs):
@@ -455,8 +461,10 @@ class Huaweicloud(PublicCloudManage):
         request = KeystoneListAuthDomainsRequest()
 
         return _query_resource(
-            self, IamClient, IamRegion, request, "keystone_list_auth_domains", CloudResourceType.DOMAIN.value,
-            "domains", "账号列表获取失败", global_credentials=True,
+            self, IamClient, IamRegion, request,
+            operation="keystone_list_auth_domains", resource=CloudResourceType.DOMAIN.value,
+            data_key="domains", error_message="账号列表获取失败",
+            global_credentials=True,
         )
 
     def get_connection_result(self):
@@ -481,8 +489,9 @@ class Huaweicloud(PublicCloudManage):
         request = NovaListAvailabilityZonesRequest()
 
         return _query_resource(
-            self, EcsClient, EcsRegion, request, "nova_list_availability_zones", CloudResourceType.ZONE.value,
-            "availability_zone_info", "可用区列表获取失败",
+            self, EcsClient, EcsRegion, request,
+            operation="nova_list_availability_zones", resource=CloudResourceType.ZONE.value,
+            data_key="availability_zone_info", error_message="可用区列表获取失败",
         )
 
     def list_instance_types(self, resource_id="", **kwargs):
@@ -496,8 +505,10 @@ class Huaweicloud(PublicCloudManage):
             request.availability_zone = kwargs["availability_zone"]
 
         return _query_resource(
-            self, EcsClient, EcsRegion, request, "list_flavors", CloudResourceType.INSTANCE_TYPE.value,
-            "flavors", "规格列表获取失败", function_name="_list_flavors",
+            self, EcsClient, EcsRegion, request,
+            operation="list_flavors", resource=CloudResourceType.INSTANCE_TYPE.value,
+            data_key="flavors", error_message="规格列表获取失败",
+            function_name="_list_flavors",
         )
 
     def get_spec_price(self, **kwargs):
@@ -1139,7 +1150,11 @@ class Huaweicloud(PublicCloudManage):
         request = ListImagesRequest()
         request.limit = 2000
 
-        return _query_resource(self, ImsClient, ImsRegion, request, "list_images", CloudResourceType.IMAGE.value, "images", "镜像列表获取失败")
+        return _query_resource(
+            self, ImsClient, ImsRegion, request,
+            operation="list_images", resource=CloudResourceType.IMAGE.value,
+            data_key="images", error_message="镜像列表获取失败",
+        )
 
     # --------------云盘-------------------------
 
@@ -1204,8 +1219,10 @@ class Huaweicloud(PublicCloudManage):
         request.volume_id = resource_id
 
         return _query_resource(
-            self, EvsClient, EvsRegion, request, "show_volume", CloudResourceType.DISK.value,
-            "volume", "获取磁盘详情失败", single=True,
+            self, EvsClient, EvsRegion, request,
+            operation="show_volume", resource=CloudResourceType.DISK.value,
+            data_key="volume", error_message="获取磁盘详情失败",
+            single=True,
         )
 
     def create_disk(self, **kwargs):
@@ -1419,8 +1436,10 @@ class Huaweicloud(PublicCloudManage):
         request.snapshot_id = resource_id
 
         return _query_resource(
-            self, EvsClient, EvsRegion, request, "show_snapshot", CloudResourceType.SNAPSHOT.value,
-            "snapshot", "快照详情获取失败", single=True,
+            self, EvsClient, EvsRegion, request,
+            operation="show_snapshot", resource=CloudResourceType.SNAPSHOT.value,
+            data_key="snapshot", error_message="快照详情获取失败",
+            single=True,
         )
 
     def delete_snapshot(self, snapshot_id):
@@ -1490,7 +1509,11 @@ class Huaweicloud(PublicCloudManage):
         page_size = 1000
         request.limit = page_size
 
-        return _query_resource(self, VpcClient, VpcRegion, request, "list_vpcs", CloudResourceType.VPC.value, "vpcs", "VPC列表获取失败")
+        return _query_resource(
+            self, VpcClient, VpcRegion, request,
+            operation="list_vpcs", resource=CloudResourceType.VPC.value,
+            data_key="vpcs", error_message="VPC列表获取失败",
+        )
 
     def get_vpc_detail(self, resource_id):
         """
@@ -1499,7 +1522,12 @@ class Huaweicloud(PublicCloudManage):
         request = ShowVpcRequest()
         request.vpc_id = resource_id
 
-        return _query_resource(self, VpcClient, VpcRegion, request, "show_vpc", CloudResourceType.VPC.value, "vpc", "VPC详情获取失败", single=True)
+        return _query_resource(
+            self, VpcClient, VpcRegion, request,
+            operation="show_vpc", resource=CloudResourceType.VPC.value,
+            data_key="vpc", error_message="VPC详情获取失败",
+            single=True,
+        )
 
     def create_vpc(self, **kwargs):
         """
@@ -1558,7 +1586,11 @@ class Huaweicloud(PublicCloudManage):
         request = ListSubnetsRequest()
         request.vpc_id = kwargs.get("vpc_id")
 
-        return _query_resource(self, VpcClient, VpcRegion, request, "list_subnets", CloudResourceType.SUBNET.value, "subnets", "子网列表获取失败")
+        return _query_resource(
+            self, VpcClient, VpcRegion, request,
+            operation="list_subnets", resource=CloudResourceType.SUBNET.value,
+            data_key="subnets", error_message="子网列表获取失败",
+        )
 
     def get_subnet_detail(self, resource_id):
         """
@@ -1568,8 +1600,10 @@ class Huaweicloud(PublicCloudManage):
         request.subnet_id = resource_id
 
         return _query_resource(
-            self, VpcClient, VpcRegion, request, "show_subnet", CloudResourceType.SUBNET.value,
-            "subnet", "子网详情获取失败", single=True,
+            self, VpcClient, VpcRegion, request,
+            operation="show_subnet", resource=CloudResourceType.SUBNET.value,
+            data_key="subnet", error_message="子网详情获取失败",
+            single=True,
         )
 
     def create_subnet(self, **kwargs):
@@ -1659,8 +1693,9 @@ class Huaweicloud(PublicCloudManage):
         request = set_optional_params_huawei(list_optional_params, kwargs, request)
 
         return _query_resource(
-            self, VpcClient, VpcRegion, request, "list_route_tables", CloudResourceType.ROUTE_TABLE.value,
-            "routetables", "查询路由列表失败",
+            self, VpcClient, VpcRegion, request,
+            operation="list_route_tables", resource=CloudResourceType.ROUTE_TABLE.value,
+            data_key="routetables", error_message="查询路由列表失败",
         )
 
     def get_route_table_spec(self, rt_id, **kwargs):
@@ -1669,8 +1704,10 @@ class Huaweicloud(PublicCloudManage):
         request.routetable_id = rt_id
 
         return _query_resource(
-            self, VpcClient, VpcRegion, request, "show_route_table", CloudResourceType.LOAD_BALANCER.value,
-            None, "查询路由表详情", single=True,
+            self, VpcClient, VpcRegion, request,
+            operation="show_route_table", resource=CloudResourceType.LOAD_BALANCER.value,
+            data_key=None, error_message="查询路由表详情",
+            single=True,
         )
 
     def create_route_table(self, **kwargs):
@@ -1745,7 +1782,11 @@ class Huaweicloud(PublicCloudManage):
         list_optional_params = ["id", "type", "vpc_id", "destination", "tenant_id"]
         request = set_optional_params_huawei(list_optional_params, kwargs, request)
 
-        return _query_resource(self, VpcClient, VpcRegion, request, "list_vpc_routes", "route", "routes", "查询VPC路由列表失败")
+        return _query_resource(
+            self, VpcClient, VpcRegion, request,
+            operation="list_vpc_routes", resource="route",
+            data_key="routes", error_message="查询VPC路由列表失败",
+        )
 
     def get_route_entry(self, re_id):
         """查询VPC路由"""
@@ -1753,8 +1794,10 @@ class Huaweicloud(PublicCloudManage):
         request.route_id = re_id
 
         return _query_resource(
-            self, VpcClient, VpcRegion, request, "show_vpc_route", CloudResourceType.LOAD_BALANCER.value,
-            "route", "查询VPC路由失败", single=True,
+            self, VpcClient, VpcRegion, request,
+            operation="show_vpc_route", resource=CloudResourceType.LOAD_BALANCER.value,
+            data_key="route", error_message="查询VPC路由失败",
+            single=True,
         )
 
     def list_eips(self, resource_id="", **kwargs):
@@ -1988,8 +2031,9 @@ class Huaweicloud(PublicCloudManage):
         request.vpc_id = kwargs.get("vpc_id")
 
         return _query_resource(
-            self, VpcClient, VpcRegion, request, "list_security_groups", CloudResourceType.SECURITY_GROUP.value,
-            "security_groups", "安全组列表获取失败",
+            self, VpcClient, VpcRegion, request,
+            operation="list_security_groups", resource=CloudResourceType.SECURITY_GROUP.value,
+            data_key="security_groups", error_message="安全组列表获取失败",
         )
 
     def get_security_group_detail(self, resource_id):
@@ -2000,8 +2044,10 @@ class Huaweicloud(PublicCloudManage):
         request.security_group_id = resource_id
 
         return _query_resource(
-            self, VpcClient, VpcRegion, request, "show_security_group", CloudResourceType.SECURITY_GROUP.value,
-            "security_group", "安全组详情获取失败", single=True,
+            self, VpcClient, VpcRegion, request,
+            operation="show_security_group", resource=CloudResourceType.SECURITY_GROUP.value,
+            data_key="security_group", error_message="安全组详情获取失败",
+            single=True,
         )
 
     def create_security_group(self, **kwargs):
@@ -2091,8 +2137,9 @@ class Huaweicloud(PublicCloudManage):
             request.security_group_id = security_group_id
 
         return _query_resource(
-            self, VpcClient, VpcRegion, request, "list_security_group_rules", CloudResourceType.SECURITY_GROUP_RULE.value,
-            "security_group_rules", "安全组规则列表获取失败",
+            self, VpcClient, VpcRegion, request,
+            operation="list_security_group_rules", resource=CloudResourceType.SECURITY_GROUP_RULE.value,
+            data_key="security_group_rules", error_message="安全组规则列表获取失败",
         )
 
     def get_security_group_rule_detail(self, resource_id):
@@ -2103,8 +2150,10 @@ class Huaweicloud(PublicCloudManage):
         request.security_group_rule_id = resource_id
 
         return _query_resource(
-            self, VpcClient, VpcRegion, request, "show_security_group_rule", CloudResourceType.SECURITY_GROUP_RULE.value,
-            "security_group_rule", "安全组规则详情获取失败", single=True,
+            self, VpcClient, VpcRegion, request,
+            operation="show_security_group_rule", resource=CloudResourceType.SECURITY_GROUP_RULE.value,
+            data_key="security_group_rule", error_message="安全组规则详情获取失败",
+            single=True,
         )
 
     # *************************负载均衡*******************************
@@ -2181,8 +2230,9 @@ class Huaweicloud(PublicCloudManage):
         request = set_optional_params_huawei(list_optional_params, kwargs, request)
 
         return _query_resource(
-            self, ElbClient, ElbRegion, request, "list_load_balancers", CloudResourceType.LOAD_BALANCER.value,
-            "loadbalancers", "查询负载均衡列表失败",
+            self, ElbClient, ElbRegion, request,
+            operation="list_load_balancers", resource=CloudResourceType.LOAD_BALANCER.value,
+            data_key="loadbalancers", error_message="查询负载均衡列表失败",
         )
 
     def get_load_balancer_spec(self, lb_id):
@@ -2191,8 +2241,10 @@ class Huaweicloud(PublicCloudManage):
         request.loadbalancer_id = lb_id
 
         return _query_resource(
-            self, ElbClient, ElbRegion, request, "show_load_balancer", CloudResourceType.LOAD_BALANCER.value,
-            "loadbalancer", "查询负载均衡详情失败", single=True,
+            self, ElbClient, ElbRegion, request,
+            operation="show_load_balancer", resource=CloudResourceType.LOAD_BALANCER.value,
+            data_key="loadbalancer", error_message="查询负载均衡详情失败",
+            single=True,
         )
 
     def create_backend_server(self, **kwargs):
@@ -2253,7 +2305,11 @@ class Huaweicloud(PublicCloudManage):
         ]
         request = set_optional_params_huawei(list_optional_params, kwargs, request)
 
-        return _query_resource(self, ElbClient, ElbRegion, request, "list_listeners", CloudResourceType.LISTENER.value, "listeners", "查询监听器列表")
+        return _query_resource(
+            self, ElbClient, ElbRegion, request,
+            operation="list_listeners", resource=CloudResourceType.LISTENER.value,
+            data_key="listeners", error_message="查询监听器列表",
+        )
 
     def get_listener_spec(self, ls_id):
         """查询监听器详情"""
@@ -2261,8 +2317,10 @@ class Huaweicloud(PublicCloudManage):
         request.listener_id = ls_id
 
         return _query_resource(
-            self, ElbClient, ElbRegion, request, "show_listener", CloudResourceType.LISTENER.value,
-            "listener", "查询监听器详情失败", single=True,
+            self, ElbClient, ElbRegion, request,
+            operation="show_listener", resource=CloudResourceType.LISTENER.value,
+            data_key="listener", error_message="查询监听器详情失败",
+            single=True,
         )
 
     def create_listener(self, **kwargs):
@@ -2328,8 +2386,10 @@ class Huaweicloud(PublicCloudManage):
         request = set_optional_params_huawei(list_optional_params, kwargs, request)
 
         return _query_resource(
-            self, ElbClient, ElbRegion, request, "list_pools", CloudResourceType.BACKEND_SECURITY_GROUP.value,
-            "pools", "查询后端服务器组列表", function_name="list_backend_server_groups",
+            self, ElbClient, ElbRegion, request,
+            operation="list_pools", resource=CloudResourceType.BACKEND_SECURITY_GROUP.value,
+            data_key="pools", error_message="查询后端服务器组列表",
+            function_name="list_backend_server_groups",
         )
 
     def get_vserver_group(self, bsg_id):
@@ -2338,8 +2398,10 @@ class Huaweicloud(PublicCloudManage):
         request.pool_id = bsg_id
 
         return _query_resource(
-            self, ElbClient, ElbRegion, request, "show_pool", CloudResourceType.BACKEND_SECURITY_GROUP.value,
-            "pool", "查询后端服务器组详情失败", single=True,
+            self, ElbClient, ElbRegion, request,
+            operation="show_pool", resource=CloudResourceType.BACKEND_SECURITY_GROUP.value,
+            data_key="pool", error_message="查询后端服务器组详情失败",
+            single=True,
         )
 
     def create_backend_server_group(self, **kwargs):
@@ -3086,8 +3148,8 @@ def _sdk_request(
 
 
 def _query_resource(
-    driver, client_class, region_class, request, operation, resource, data_key, error_message,
-    *, function_name=None, single=False, global_credentials=False,
+    driver, client_class, region_class, request, *, operation, resource, data_key, error_message,
+    function_name=None, single=False, global_credentials=False,
 ):
     response = _sdk_request(
         driver, client_class, region_class, request, operation,

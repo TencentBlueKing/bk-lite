@@ -635,7 +635,7 @@ export default function RiskPendingPage() {
   const downloadWorkbook = async (workbook: ExcelJS.Workbook, filename: string) => {
     const buffer = await workbook.xlsx.writeBuffer();
     const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-    triggerBlobDownload(blob, filename, 'removeChild');
+    triggerBlobDownload(blob, filename);
   };
 
   const handleExportAll = async () => {

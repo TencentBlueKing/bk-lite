@@ -27,24 +27,13 @@ describe('runWithLoading', () => {
     expect(setLoading.mock.calls).toEqual([[true], [false]]);
   });
 
-  it('keeps local error handling for synchronous failures in either step', async () => {
+  it('clears loading and rethrows synchronous failures from either step', async () => {
     const failure = new Error('invalid');
     const fail = () => { throw failure; };
-    const events: unknown[] = [];
-    const record = (value: unknown) => events.push(value);
-    await runWithLoading(record, fail, record, record);
-    await runWithLoading(record, () => Promise.resolve(1), fail, record);
-    expect(events).toEqual([true, failure, false, true, failure, false]);
-  });
-
-  it('clears loading even when the local error handler throws', async () => {
-    const failure = new Error('handler');
     const setLoading = vi.fn();
-    const task = runWithLoading(setLoading, () => Promise.reject(new Error()), undefined, () => {
-      throw failure;
-    });
-    await expect(task).rejects.toBe(failure);
-    expect(setLoading.mock.calls).toEqual([[true], [false]]);
+    await expect(runWithLoading(setLoading, fail)).rejects.toBe(failure);
+    await expect(runWithLoading(setLoading, () => Promise.resolve(1), fail)).rejects.toBe(failure);
+    expect(setLoading.mock.calls).toEqual([[true], [false], [true], [false]]);
   });
 
   it('clears the flag on each completion even when requests overlap', async () => {

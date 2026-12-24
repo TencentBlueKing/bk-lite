@@ -3,7 +3,7 @@
 import { createPagination } from '@/utils/pagination';
 import PermissionButton from '@/components/permission/PermissionButton';
 import { confirmCentered } from '@/utils/confirmCentered';
-import { triggerBlobDownload } from '@/utils/downloadBlob';
+import { triggerDetachedBlobDownload } from '@/utils/downloadBlob';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, {
   useEffect,
@@ -439,7 +439,7 @@ const Node = () => {
         message.error(payload.message || t('common.exportFailed'));
         return;
       }
-      triggerBlobDownload(blob, () => filename || 'nodes.xlsx', 'detached');
+      triggerDetachedBlobDownload(blob, () => filename || 'nodes.xlsx');
     } catch (error: any) {
       const data = error?.payload || error?.response?.data;
       if (data instanceof Blob) {

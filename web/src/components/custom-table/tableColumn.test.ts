@@ -14,14 +14,16 @@ describe('tableColumn', () => {
 
   it('keeps the same width, callback and key order for rendered cells', () => {
     const render = (value: string, row: { id: number }) => row.id + value;
-    const column = tableColumn('name', 'Name', 120, render);
-    const record = recordColumn('name', 'Name', '25%', render);
+    const column = tableColumn('name', 'Name', { width: 120, render });
+    const record = recordColumn('name', 'Name', { width: '25%', render });
     expectTypeOf(column.width).toEqualTypeOf<number>();
     expectTypeOf(column.dataIndex).toEqualTypeOf<string>();
     expectTypeOf(record.width).toEqualTypeOf<string>();
     expectTypeOf(record.dataIndex).toEqualTypeOf<'name'>();
     expectTypeOf(record.render).toEqualTypeOf<typeof render>();
-    expect(column).toEqual(tableColumn('name', 'Name', { width: 120, render }));
+    expect(column.render).toBe(render);
+    expect(column.width).toBe(120);
+    expect(record.width).toBe('25%');
     expect(Object.keys(record)).toEqual(['title', 'dataIndex', 'key', 'width', 'render']);
     expect(record.render).toBe(render);
     expect(record.render('a', { id: 2 })).toBe('2a');

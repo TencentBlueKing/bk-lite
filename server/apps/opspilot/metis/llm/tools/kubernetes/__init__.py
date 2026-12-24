@@ -7,23 +7,106 @@
 - utils: 通用辅助函数
 """
 
-from apps.opspilot.metis.llm.tools.common.tool_exports import export_tools as _export_tools
-from apps.opspilot.metis.llm.tools.kubernetes import (
-    analysis,
-    batch_operations,
-    cluster,
-    data_collection,
-    diagnostics,
-    diagnostics_advanced,
-    exec_ops,
-    metrics,
-    node_diagnostics,
-    optimization,
-    query,
-    remediation,
-    resources,
-    tracing,
-    utils,
+from apps.opspilot.metis.llm.tools.kubernetes import exec_ops, remediation
+
+from .analysis import (
+    analyze_deployment_configurations,
+    check_kubernetes_daemonsets,
+    check_kubernetes_endpoints,
+    check_kubernetes_hpa_status,
+    check_kubernetes_ingress,
+    check_kubernetes_jobs,
+    check_kubernetes_network_policies,
+    check_kubernetes_persistent_volumes,
+    check_kubernetes_resource_quotas,
+    check_kubernetes_statefulsets,
+)
+from .batch_operations import (
+    batch_restart_pods,
+    cleanup_failed_pods,
+    find_configmap_consumers,
+)
+from .cluster import (
+    describe_kubernetes_resource,
+    explain_kubernetes_resource,
+    get_kubernetes_contexts,
+    kubernetes_troubleshooting_guide,
+    list_kubernetes_api_resources,
+    verify_kubernetes_connection,
+)
+from .data_collection import (
+    build_incident_evidence_package,
+    collect_k8s_context_by_target_type,
+    normalize_alert_event,
+    resolve_k8s_target_from_alert,
+)
+from .diagnostics import (
+    collect_pod_restart_evidence,
+    diagnose_kubernetes_pod_issues,
+    get_failed_kubernetes_pods,
+    get_high_restart_kubernetes_pods,
+    get_kubernetes_node_capacity,
+    get_kubernetes_orphaned_resources,
+    get_not_ready_kubernetes_pods,
+    get_pending_kubernetes_pods,
+    get_recently_restarted_kubernetes_pods,
+)
+from .diagnostics_advanced import (
+    check_network_policies_blocking,
+    check_pvc_capacity,
+    diagnose_pending_pod_issues,
+)
+from .exec_ops import (
+    exec_in_pod,
+)
+from .metrics import (
+    get_kubernetes_nodes_top,
+    get_kubernetes_pods_top,
+)
+from .node_diagnostics import (
+    diagnose_node_issues,
+)
+from .optimization import (
+    check_pod_distribution,
+    check_scaling_capacity,
+    compare_deployment_revisions,
+    validate_probe_configuration,
+)
+from .query import (
+    kubectl_get_all_resources,
+    kubectl_get_resources,
+)
+from .remediation import (
+    delete_kubernetes_resource,
+    get_deployment_revision_history,
+    restart_pod,
+    rollback_deployment,
+    scale_deployment,
+    wait_for_pod_ready,
+)
+from .resources import (
+    get_kubernetes_namespaces,
+    get_kubernetes_pod_logs,
+    get_kubernetes_previous_pod_logs,
+    get_kubernetes_resource_yaml,
+    list_kubernetes_deployments,
+    list_kubernetes_events,
+    list_kubernetes_nodes,
+    list_kubernetes_pods,
+    list_kubernetes_services,
+    search_workload_across_namespaces,
+)
+from .tracing import (
+    analyze_pod_restart_pattern,
+    check_oom_events,
+    get_resource_events_timeline,
+    trace_service_chain,
+)
+from .utils import (
+    format_bytes,
+    get_current_cluster_name,
+    parse_resource_quantity,
+    prepare_context,
 )
 
 CONSTRUCTOR_PARAMS = [
@@ -35,91 +118,77 @@ CONSTRUCTOR_PARAMS = [
     },
 ]
 
-
-__all__ = _export_tools(
-    globals(),
-    # 基础资源查询工具
-    resources.get_kubernetes_namespaces,
-    resources.list_kubernetes_pods,
-    resources.list_kubernetes_nodes,
-    resources.list_kubernetes_deployments,
-    resources.list_kubernetes_services,
-    resources.list_kubernetes_events,
-    resources.get_kubernetes_resource_yaml,
-    resources.get_kubernetes_pod_logs,
-    resources.get_kubernetes_previous_pod_logs,
-    resources.search_workload_across_namespaces,
-    diagnostics.get_failed_kubernetes_pods,
-    diagnostics.get_pending_kubernetes_pods,
-    diagnostics.get_not_ready_kubernetes_pods,
-    diagnostics.get_high_restart_kubernetes_pods,
-    diagnostics.get_recently_restarted_kubernetes_pods,
-    diagnostics.get_kubernetes_node_capacity,
-    diagnostics.get_kubernetes_orphaned_resources,
-    diagnostics.diagnose_kubernetes_pod_issues,
-    diagnostics.collect_pod_restart_evidence,
-    node_diagnostics.diagnose_node_issues,
-    # 配置分析和策略检查工具
-    analysis.check_kubernetes_resource_quotas,
-    analysis.check_kubernetes_network_policies,
-    analysis.check_kubernetes_persistent_volumes,
-    analysis.check_kubernetes_ingress,
-    analysis.check_kubernetes_daemonsets,
-    analysis.check_kubernetes_statefulsets,
-    analysis.check_kubernetes_jobs,
-    analysis.check_kubernetes_endpoints,
-    analysis.analyze_deployment_configurations,
-    analysis.check_kubernetes_hpa_status,
-    # 集群检查和连接工具
-    cluster.verify_kubernetes_connection,
-    cluster.get_kubernetes_contexts,
-    cluster.list_kubernetes_api_resources,
-    cluster.explain_kubernetes_resource,
-    cluster.describe_kubernetes_resource,
-    cluster.kubernetes_troubleshooting_guide,
-    # 高级查询工具
-    query.kubectl_get_resources,
-    query.kubectl_get_all_resources,
-    # 链路追踪和关联分析工具 (P0)
-    tracing.trace_service_chain,
-    tracing.get_resource_events_timeline,
-    tracing.analyze_pod_restart_pattern,
-    tracing.check_oom_events,
-    # 故障自愈工具 (P1)
-    remediation.restart_pod,
-    remediation.scale_deployment,
-    remediation.get_deployment_revision_history,
-    remediation.rollback_deployment,
-    remediation.delete_kubernetes_resource,
-    remediation.wait_for_pod_ready,
-    # 配置优化工具 (P2)
-    optimization.check_scaling_capacity,
-    optimization.check_pod_distribution,
-    optimization.validate_probe_configuration,
-    optimization.compare_deployment_revisions,
-    metrics.get_kubernetes_pods_top,
-    metrics.get_kubernetes_nodes_top,
-    exec_ops.exec_in_pod,
-    # 高级诊断工具 (P0-新增)
-    diagnostics_advanced.diagnose_pending_pod_issues,
-    diagnostics_advanced.check_network_policies_blocking,
-    diagnostics_advanced.check_pvc_capacity,
-    # 批量操作工具 (P1-新增)
-    batch_operations.batch_restart_pods,
-    batch_operations.find_configmap_consumers,
-    batch_operations.cleanup_failed_pods,
-    # 告警驱动采集编排工具
-    data_collection.normalize_alert_event,
-    data_collection.resolve_k8s_target_from_alert,
-    data_collection.collect_k8s_context_by_target_type,
-    data_collection.build_incident_evidence_package,
-    # 通用工具函数
-    utils.prepare_context,
-    utils.format_bytes,
-    utils.parse_resource_quantity,
-    utils.get_current_cluster_name,
-    include_constructor=False,
-)
+__all__ = [
+    "get_kubernetes_namespaces",
+    "list_kubernetes_pods",
+    "list_kubernetes_nodes",
+    "list_kubernetes_deployments",
+    "list_kubernetes_services",
+    "list_kubernetes_events",
+    "get_kubernetes_resource_yaml",
+    "get_kubernetes_pod_logs",
+    "get_kubernetes_previous_pod_logs",
+    "search_workload_across_namespaces",
+    "get_failed_kubernetes_pods",
+    "get_pending_kubernetes_pods",
+    "get_not_ready_kubernetes_pods",
+    "get_high_restart_kubernetes_pods",
+    "get_recently_restarted_kubernetes_pods",
+    "get_kubernetes_node_capacity",
+    "get_kubernetes_orphaned_resources",
+    "diagnose_kubernetes_pod_issues",
+    "collect_pod_restart_evidence",
+    "diagnose_node_issues",
+    "check_kubernetes_resource_quotas",
+    "check_kubernetes_network_policies",
+    "check_kubernetes_persistent_volumes",
+    "check_kubernetes_ingress",
+    "check_kubernetes_daemonsets",
+    "check_kubernetes_statefulsets",
+    "check_kubernetes_jobs",
+    "check_kubernetes_endpoints",
+    "analyze_deployment_configurations",
+    "check_kubernetes_hpa_status",
+    "verify_kubernetes_connection",
+    "get_kubernetes_contexts",
+    "list_kubernetes_api_resources",
+    "explain_kubernetes_resource",
+    "describe_kubernetes_resource",
+    "kubernetes_troubleshooting_guide",
+    "kubectl_get_resources",
+    "kubectl_get_all_resources",
+    "trace_service_chain",
+    "get_resource_events_timeline",
+    "analyze_pod_restart_pattern",
+    "check_oom_events",
+    "restart_pod",
+    "scale_deployment",
+    "get_deployment_revision_history",
+    "rollback_deployment",
+    "delete_kubernetes_resource",
+    "wait_for_pod_ready",
+    "check_scaling_capacity",
+    "check_pod_distribution",
+    "validate_probe_configuration",
+    "compare_deployment_revisions",
+    "get_kubernetes_pods_top",
+    "get_kubernetes_nodes_top",
+    "exec_in_pod",
+    "diagnose_pending_pod_issues",
+    "check_network_policies_blocking",
+    "check_pvc_capacity",
+    "batch_restart_pods",
+    "find_configmap_consumers",
+    "cleanup_failed_pods",
+    "normalize_alert_event",
+    "resolve_k8s_target_from_alert",
+    "collect_k8s_context_by_target_type",
+    "build_incident_evidence_package",
+    "prepare_context",
+    "format_bytes",
+    "parse_resource_quantity",
+    "get_current_cluster_name",
+]
 
 
 # ---------------------------------------------------------------------------

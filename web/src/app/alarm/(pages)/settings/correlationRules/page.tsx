@@ -122,14 +122,15 @@ const CorrelationRulesPage: React.FC = () => {
     tableColumn('name', t('settings.name'), {
       width: 150,
     }),
-    tableColumn('strategy_type', t('settings.correlation.type'), 150,
-      (text: string) => {
+    tableColumn('strategy_type', t('settings.correlation.type'), {
+      width: 150,
+      render: (text: string) => {
         if (text === 'smart_denoise') return t('settings.correlation.noiseReduction');
         if (text === 'missing_detection') return t('settings.correlation.missingDetection');
         if (text === 'instant') return t('settings.correlation.instantAlert');
         return text || '-';
-      }
-    ),
+      },
+    }),
     {
       title: t('settings.correlation.scope'),
       dataIndex: 'match_rules',
@@ -140,15 +141,18 @@ const CorrelationRulesPage: React.FC = () => {
         return hasRules ? t('settings.correlation.filter') : t('alarmCommon.all');
       },
     },
-    tableColumn('created_at', t('settings.assignCreateTime'), 180,
-      (text: string) => text ? convertToLocalizedTime(text) : '-'
-    ),
-    tableColumn('last_execute_time', t('settings.correlation.executionTime'), 180,
-      (text: string) => text ? convertToLocalizedTime(text) : '-'
-    ),
-    tableColumn('updated_at', t('settings.correlation.lastUpdateTime'), 180,
-      (text: string) => text ? convertToLocalizedTime(text) : '-'
-    ),
+    tableColumn('created_at', t('settings.assignCreateTime'), {
+      width: 180,
+      render: (text: string) => text ? convertToLocalizedTime(text) : '-',
+    }),
+    tableColumn('last_execute_time', t('settings.correlation.executionTime'), {
+      width: 180,
+      render: (text: string) => text ? convertToLocalizedTime(text) : '-',
+    }),
+    tableColumn('updated_at', t('settings.correlation.lastUpdateTime'), {
+      width: 180,
+      render: (text: string) => text ? convertToLocalizedTime(text) : '-',
+    }),
     {
       title: t('settings.assignActions'),
       key: 'operation',

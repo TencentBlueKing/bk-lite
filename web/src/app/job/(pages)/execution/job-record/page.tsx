@@ -434,7 +434,10 @@ const JobRecordPage = () => {
   };
 
   const columns: ColumnItem[] = [
-    tableColumn('id', t('job.jobId'), 100, (value: number) => <span>{`#${value}`}</span>),
+    tableColumn('id', t('job.jobId'), {
+      width: 100,
+      render: (value: number) => <span>{`#${value}`}</span>,
+    }),
     tableColumn('name', t('job.jobName'), {
       width: 200,
     }),
@@ -452,33 +455,37 @@ const JobRecordPage = () => {
         return <Tag color={colorMap[record.job_type] || 'default'}>{text}</Tag>;
       },
     },
-    tableColumn('trigger_source', t('job.triggerSource'), 120,
-      (_: unknown, record: JobRecord) => {
+    tableColumn('trigger_source', t('job.triggerSource'), {
+      width: 120,
+      render: (_: unknown, record: JobRecord) => {
         const source = record.trigger_source || record.source;
         const config = getSourceConfig(source);
         const label = record.trigger_source_display || record.source_display || config.label;
         return <Tag color={config.color}>{label}</Tag>;
-      }
-    ),
+      },
+    }),
     tableColumn('team_name', t('job.organization'), {
       width: getOrganizationColumnWidth(data),
       render: (_: unknown, record: JobRecord) => <OrganizationTags names={record.team_name} />,
     }),
-    tableColumn('status', t('job.executionStatus'), 120,
-      (value: JobRecordStatus) => (
+    tableColumn('status', t('job.executionStatus'), {
+      width: 120,
+      render: (value: JobRecordStatus) => (
         <ExecutionStatusBadge status={value} label={getStatusLabel(value)} />
-      )
-    ),
+      ),
+    }),
     tableColumn('created_by', t('job.initiator'), {
       width: 120,
     }),
-    tableColumn('created_at', t('job.startTime'), 180,
-      (text: string) =>
-        <span>{text ? dayjs(text).format('YYYY-MM-DD HH:mm:ss') : '-'}</span>
-    ),
-    tableColumn('duration', t('job.duration'), 100,
-      (value: number | null) => <span>{formatDuration(value)}</span>
-    ),
+    tableColumn('created_at', t('job.startTime'), {
+      width: 180,
+      render: (text: string) =>
+        <span>{text ? dayjs(text).format('YYYY-MM-DD HH:mm:ss') : '-'}</span>,
+    }),
+    tableColumn('duration', t('job.duration'), {
+      width: 100,
+      render: (value: number | null) => <span>{formatDuration(value)}</span>,
+    }),
     tableColumn('action', t('job.operation'), {
       fixed: 'right',
       width: 120,
@@ -761,7 +768,7 @@ const JobRecordPage = () => {
     const content = selectedTarget?.stdout || selectedTarget?.stderr || '';
     if (!content) return;
     const blob = new Blob([content], { type: 'text/plain' });
-    triggerBlobDownload(blob, () => `${detail?.name || 'job'}_${selectedTarget?.target_name || 'target'}_log.txt`, 'removeChild');
+    triggerBlobDownload(blob, () => `${detail?.name || 'job'}_${selectedTarget?.target_name || 'target'}_log.txt`);
   };
 
   // Highlight log keywords

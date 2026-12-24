@@ -1,6 +1,5 @@
 'use client';
 
-import { runWithLoading } from '@/utils/runWithLoading';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Spin, Tag, message } from 'antd';
@@ -61,16 +60,18 @@ const OpenApiDocsPage: React.FC = () => {
   const [activeDetailTab, setActiveDetailTab] = useState<string>('params');
   const [exporting, setExporting] = useState(false);
 
-  const loadData = () =>
-    runWithLoading(
-      setLoading,
-      () => fetchOpenApiDocs(),
-      (catalog) => setRows(flattenOpenApiCatalog(catalog)),
-      () => {
-        message.error(t('common.fetchFailed'));
-        setRows([]);
-      },
-    );
+  const loadData = async () => {
+    setLoading(true);
+    try {
+      const catalog = await fetchOpenApiDocs();
+      setRows(flattenOpenApiCatalog(catalog));
+    } catch {
+      message.error(t('common.fetchFailed'));
+      setRows([]);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
     void loadData();
@@ -224,16 +225,17 @@ const OpenApiDocsPage: React.FC = () => {
     Boolean(query) || serviceFilter !== 'all' || methodFilter !== 'ALL' || kindFilter !== 'all';
 
   const columns: ColumnsType<OpenAPIDocRow> = [
-    tableColumn('method', t('system.settings.openapiDocs.method'), 80,
-      (method: string, row) => (
+    tableColumn('method', t('system.settings.openapiDocs.method'), {
+      width: 80,
+      render: (method: string, row) => (
         <div className="relative flex items-center pl-1">
           {row.key === selectedKey ? (
             <span className="absolute -left-2 top-0.5 bottom-0.5 w-[3px] rounded-r bg-[var(--color-primary)]" />
           ) : null}
           {renderMethodBadge(method, row.kind)}
         </div>
-      )
-    ),
+      ),
+    }),
     tableColumn('path', t('system.settings.openapiDocs.path'), {
       width: 220,
       ellipsis: { showTitle: false },

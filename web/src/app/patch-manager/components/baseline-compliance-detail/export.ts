@@ -94,7 +94,7 @@ export async function downloadBaselineComplianceWorkbook(
   const blob = new Blob([buffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
-  triggerBlobDownload(blob, filename, 'removeChild');
+  triggerBlobDownload(blob, filename);
 }
 
 export function sanitizeExportFilename(value: string): string {

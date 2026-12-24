@@ -46,8 +46,35 @@
    - extract_main_content: 提取主要内容
 """
 
-from apps.opspilot.metis.llm.tools.common.tool_exports import export_tools as _export_tools
-from apps.opspilot.metis.llm.tools.fetch import fetch, formatter, http, utils
+
+from .fetch import (
+    fetch_html,
+    fetch_json,
+    fetch_markdown,
+    fetch_txt,
+)
+from .formatter import (
+    clean_whitespace,
+    extract_main_content,
+    format_json,
+    html_to_markdown,
+    html_to_text,
+    parse_json,
+)
+from .http import (
+    http_delete,
+    http_get,
+    http_patch,
+    http_post,
+    http_put,
+)
+from .utils import (
+    format_response_info,
+    prepare_fetch_config,
+    prepare_headers,
+    truncate_content,
+    validate_url,
+)
 
 CONSTRUCTOR_PARAMS = [
     {"name": "default_timeout", "type": "integer", "required": False, "description": "HTTP请求默认超时时间（秒），默认30秒"},
@@ -56,32 +83,25 @@ CONSTRUCTOR_PARAMS = [
     {"name": "verify_ssl", "type": "boolean", "required": False, "description": "是否验证SSL证书，默认True"},
 ]
 
-
-__all__ = _export_tools(
-    globals(),
-    # HTTP请求工具
-    http.http_get,
-    http.http_post,
-    http.http_put,
-    http.http_delete,
-    http.http_patch,
-    # 高级Fetch工具
-    fetch.fetch_html,
-    fetch.fetch_txt,
-    fetch.fetch_markdown,
-    fetch.fetch_json,
-    # 格式化工具
-    formatter.html_to_text,
-    formatter.html_to_markdown,
-    formatter.parse_json,
-    formatter.format_json,
-    formatter.extract_main_content,
-    formatter.clean_whitespace,
-    # 辅助函数
-    utils.prepare_fetch_config,
-    utils.validate_url,
-    utils.prepare_headers,
-    utils.truncate_content,
-    utils.format_response_info,
-    include_constructor=False,
-)
+__all__ = [
+    "http_get",
+    "http_post",
+    "http_put",
+    "http_delete",
+    "http_patch",
+    "fetch_html",
+    "fetch_txt",
+    "fetch_markdown",
+    "fetch_json",
+    "html_to_text",
+    "html_to_markdown",
+    "parse_json",
+    "format_json",
+    "extract_main_content",
+    "clean_whitespace",
+    "prepare_fetch_config",
+    "validate_url",
+    "prepare_headers",
+    "truncate_content",
+    "format_response_info",
+]

@@ -2,7 +2,6 @@
 
 import { createPagination } from '@/utils/pagination';
 import { TooltipIconButton } from '@/components/tooltip-icon-button';
-import { runWithLoading } from '@/utils/runWithLoading';
 import PermissionButton from '@/components/permission/PermissionButton';
 import TransferDrawer from '@/app/cmdb/components/transfer/TransferDrawer';
 import { useTransferTasks } from '@/app/cmdb/hooks/useTransferTasks';
@@ -758,11 +757,16 @@ const AssetDataContent = () => {
     onChange: onSelectChange,
   };
 
-  const onSelectFields = (fields: string[]) =>
-    runWithLoading(setLoading, () => setInstanceShowFieldSettings(modelId, fields), () => {
+  const onSelectFields = async (fields: string[]) => {
+    setLoading(true);
+    try {
+      await setInstanceShowFieldSettings(modelId, fields);
       message.success(t('successfulSetted'));
       getInitData(modelId, storeQueryList.length ? storeQueryList : null);
-    });
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleDeleteWithConfirm = (deleteAction: () => Promise<void>) => {
     confirm({

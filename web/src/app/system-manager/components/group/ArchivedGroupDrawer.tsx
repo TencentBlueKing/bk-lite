@@ -216,15 +216,16 @@ const ArchivedGroupDrawer: React.FC<ArchivedGroupDrawerProps> = ({
     recordColumn('name', t('system.group.archivedColumns.name'), {
       width: 240,
     }),
-    recordColumn('kind', t('system.group.archivedColumns.kind'), 150,
-      (kind: ArchivedGroupKind | undefined) => (
+    recordColumn('kind', t('system.group.archivedColumns.kind'), {
+      width: 150,
+      render: (kind: ArchivedGroupKind | undefined) => (
         kind ? (
           <Tag color={KIND_TAG_COLOR[kind]} className="m-0">
             {kindLabel(kind)}
           </Tag>
         ) : '--'
-      )
-    ),
+      ),
+    }),
     {
       title: t('system.group.archivedColumns.subtreeCount'),
       key: 'subtreeCount',

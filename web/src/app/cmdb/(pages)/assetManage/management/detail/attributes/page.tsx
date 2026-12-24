@@ -82,14 +82,15 @@ const attrRef = useRef<AttrModalRef>(null);
     tableColumn('attr_name', t('name'), {
       width: 200,
     }),
-    tableColumn('attr_type', t('type'), 150,
-      (attr_type: unknown) => {
+    tableColumn('attr_type', t('type'), {
+      width: 150,
+      render: (attr_type: unknown) => {
         const typeName = ATTR_TYPE_LIST.find(
           (item) => item.id === attr_type
         )?.name;
         return <span>{typeName ? t(typeName) : '--'}</span>;
-      }
-    ),
+      },
+    }),
     {
       title: t('editable'),
       key: 'editable',

@@ -31,11 +31,11 @@ from apps.mlops.serializers.image_classification import (
 )
 from apps.mlops.utils.i18n import mlops_message
 from apps.mlops.views.actions import (
-    algorithm_config_actions,
-    dataset_release_actions,
-    image_train_data_actions,
-    standard_serving_actions,
-    standard_train_job_actions,
+    AlgorithmConfigActions,
+    DatasetReleaseActions,
+    ImageTrainDataActions,
+    StandardServingActions,
+    StandardTrainJobActions,
 )
 from apps.mlops.views.algorithm_config import BaseAlgorithmConfigViewSet
 from apps.mlops.views.base import TeamModelViewSet, algorithm_crud_permissions
@@ -46,11 +46,6 @@ from apps.mlops.views.training import BaseImageTrainJobViewSet
 from config.drf.pagination import CustomPageNumberPagination
 
 _CrudPermissions = algorithm_crud_permissions("image_classification")
-_ImageTrainDataActions = image_train_data_actions("image_classification")
-_DatasetReleaseActions = dataset_release_actions("image_classification")
-_AlgorithmConfigActions = algorithm_config_actions("image_classification")
-_StandardTrainJobActions = standard_train_job_actions("image_classification")
-_StandardServingActions = standard_serving_actions("image_classification")
 
 
 class ImageClassificationDatasetViewSet(_CrudPermissions, TeamModelViewSet):
@@ -62,8 +57,15 @@ class ImageClassificationDatasetViewSet(_CrudPermissions, TeamModelViewSet):
     permission_key = "dataset.image_classification_dataset"
 
 
-class ImageClassificationTrainDataViewSet(_ImageTrainDataActions, BaseImageTrainDataViewSet):
+class ImageClassificationTrainDataViewSet(ImageTrainDataActions, BaseImageTrainDataViewSet):
     """图片分类训练数据视图集（重构：支持ZIP文件上传）"""
+
+    list = HasPermission("image_classification-View")(ImageTrainDataActions.list)
+    retrieve = HasPermission("image_classification-View")(ImageTrainDataActions.retrieve)
+    destroy = HasPermission("image_classification-Delete")(ImageTrainDataActions.destroy)
+    create = HasPermission("image_classification-Add")(ImageTrainDataActions.create)
+    update = HasPermission("image_classification-Edit")(ImageTrainDataActions.update)
+    download = HasPermission("image_classification-View")(ImageTrainDataActions.download)
 
     queryset = ImageClassificationTrainData.objects.select_related("dataset").all()
     serializer_class = ImageClassificationTrainDataSerializer
@@ -93,8 +95,12 @@ class ImageClassificationTrainDataViewSet(_ImageTrainDataActions, BaseImageTrain
             )
 
 
-class ImageClassificationDatasetReleaseViewSet(_DatasetReleaseActions, _CrudPermissions, BaseDatasetReleaseViewSet):
+class ImageClassificationDatasetReleaseViewSet(DatasetReleaseActions, _CrudPermissions, BaseDatasetReleaseViewSet):
     """图片分类数据集发布版本视图集"""
+
+    download = HasPermission("image_classification-View")(DatasetReleaseActions.download)
+    archive = HasPermission("image_classification-Edit")(DatasetReleaseActions.archive)
+    unarchive = HasPermission("image_classification-Edit")(DatasetReleaseActions.unarchive)
 
     queryset = ImageClassificationDatasetRelease.objects.select_related("dataset").all()
     serializer_class = ImageClassificationDatasetReleaseSerializer
@@ -105,8 +111,15 @@ class ImageClassificationDatasetReleaseViewSet(_DatasetReleaseActions, _CrudPerm
     require_file_name = False
 
 
-class ImageClassificationTrainJobViewSet(_StandardTrainJobActions, _CrudPermissions, BaseImageTrainJobViewSet):
+class ImageClassificationTrainJobViewSet(StandardTrainJobActions, _CrudPermissions, BaseImageTrainJobViewSet):
     """图片分类训练任务视图集"""
+
+    destroy = HasPermission("image_classification-Delete")(StandardTrainJobActions.destroy)
+    get_run_data_list = HasPermission("image_classification-View")(StandardTrainJobActions.get_run_data_list)
+    delete_run = HasPermission("image_classification-Delete")(StandardTrainJobActions.delete_run)
+    get_runs_metrics_list = HasPermission("image_classification-View")(StandardTrainJobActions.get_runs_metrics_list)
+    get_metric_data = HasPermission("image_classification-View")(StandardTrainJobActions.get_metric_data)
+    get_run_params = HasPermission("image_classification-View")(StandardTrainJobActions.get_run_params)
 
     queryset = ImageClassificationTrainJob.objects.select_related("dataset_version", "dataset_version__dataset").all()
     serializer_class = ImageClassificationTrainJobSerializer
@@ -154,8 +167,16 @@ class ImageClassificationTrainJobViewSet(_StandardTrainJobActions, _CrudPermissi
         return super().download_model(request, pk=pk, run_id=run_id)
 
 
-class ImageClassificationServingViewSet(_StandardServingActions, BaseImageServingViewSet):
+class ImageClassificationServingViewSet(StandardServingActions, BaseImageServingViewSet):
     """图片分类服务视图集"""
+
+    list = HasPermission("image_classification-View")(StandardServingActions.list)
+    destroy = HasPermission("image_classification-Delete")(StandardServingActions.destroy)
+    create = HasPermission("image_classification-Add")(StandardServingActions.create)
+    update = HasPermission("image_classification-Edit")(StandardServingActions.update)
+    start = HasPermission("image_classification-Start")(StandardServingActions.start)
+    stop = HasPermission("image_classification-Stop")(StandardServingActions.stop)
+    remove = HasPermission("image_classification-Remove")(StandardServingActions.remove)
 
     queryset = ImageClassificationServing.objects.select_related(
         "train_job", "train_job__dataset_version", "train_job__dataset_version__dataset"
@@ -201,8 +222,12 @@ class ImageClassificationServingViewSet(_StandardServingActions, BaseImageServin
             )
 
 
-class ImageClassificationAlgorithmConfigViewSet(_AlgorithmConfigActions, _CrudPermissions, BaseAlgorithmConfigViewSet):
+class ImageClassificationAlgorithmConfigViewSet(AlgorithmConfigActions, _CrudPermissions, BaseAlgorithmConfigViewSet):
     """图片分类算法配置视图集"""
+
+    partial_update = HasPermission("image_classification-Edit")(AlgorithmConfigActions.partial_update)
+    by_type = HasPermission("image_classification-View")(AlgorithmConfigActions.by_type)
+    get_image = HasPermission("image_classification-View")(AlgorithmConfigActions.get_image)
 
     algorithm_type = "image_classification"
     queryset = AlgorithmConfig.objects.filter(algorithm_type=algorithm_type)

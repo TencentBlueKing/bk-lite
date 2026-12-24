@@ -405,9 +405,10 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
 
     // 子配置表格列定义
     const subConfigColumns = [
-      tableColumn('collect_type', t('node-manager.cloudregion.Configuration.collectionType'), 150,
-        (text: string) => <Tag color="green">{text}</Tag>
-      ),
+      tableColumn('collect_type', t('node-manager.cloudregion.Configuration.collectionType'), {
+        width: 150,
+        render: (text: string) => <Tag color="green">{text}</Tag>
+      }),
       tableColumn('config_type', t('node-manager.cloudregion.Configuration.configurationType'), {
         width: 150
       }),

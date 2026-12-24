@@ -133,7 +133,7 @@ const TrainTaskDrawer = ({ open, onCancel, selectId, activeTag }:
       }
 
       // 创建下载链接
-      triggerBlobDownload(blob, fileName, 'removeChild');
+      triggerBlobDownload(blob, fileName);
     } catch (error: any) {
       console.error(t(`traintask.downloadFailed`), error);
       message.error(error.message || t('common.errorFetch'));

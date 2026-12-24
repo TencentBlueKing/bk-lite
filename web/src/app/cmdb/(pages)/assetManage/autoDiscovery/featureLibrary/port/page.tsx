@@ -30,18 +30,20 @@ export default function PortFingerprintPage() {
         protocol: 'tcp',
       })}
       columns={[
-        tableColumn('port', t('OidLibrary.port'), 140,
-          (port: number) => (
+        tableColumn('port', t('OidLibrary.port'), {
+          width: 140,
+          render: (port: number) => (
             <span className="font-mono font-medium text-[var(--color-text-1)]">{port}</span>
-          )
-        ),
-        tableColumn('protocol', t('OidLibrary.protocol'), 120,
-          (proto: string) => (
+          ),
+        }),
+        tableColumn('protocol', t('OidLibrary.protocol'), {
+          width: 120,
+          render: (proto: string) => (
             <Tag className="!m-0 !rounded !border-0 !bg-[var(--color-fill-2)] !px-1.5 !text-xs font-mono !text-[var(--color-text-2)] uppercase">
               {proto || 'tcp'}
             </Tag>
-          )
-        ),
+          ),
+        }),
       ]}
     >
       {(targetFields) => (

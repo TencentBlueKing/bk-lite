@@ -1,21 +1,25 @@
-export type BlobDownloadMode = 'detached' | 'remove' | 'removeChild' | 'setAttribute';
-
-export function triggerBlobDownload(
+function triggerBlobDownloadWithAttachment(
   blob: Blob,
   filename: string | (() => string),
-  mode: BlobDownloadMode,
+  attached: boolean,
 ): void {
   const objectUrl = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = objectUrl;
   const name = typeof filename === 'function' ? filename() : filename;
-  if (mode === 'setAttribute') link.setAttribute('download', name);
-  else link.download = name;
-  if (mode !== 'detached') document.body.appendChild(link);
+  link.download = name;
+  if (attached) document.body.appendChild(link);
   link.click();
-  if (mode === 'remove' || mode === 'setAttribute') link.remove();
-  if (mode === 'removeChild') document.body.removeChild(link);
+  if (attached) link.remove();
   URL.revokeObjectURL(objectUrl);
+}
+
+export function triggerBlobDownload(blob: Blob, filename: string | (() => string)): void {
+  triggerBlobDownloadWithAttachment(blob, filename, true);
+}
+
+export function triggerDetachedBlobDownload(blob: Blob, filename: string | (() => string)): void {
+  triggerBlobDownloadWithAttachment(blob, filename, false);
 }
 
 export function downloadBlobFile(blob: Blob, filename: string): void {

@@ -89,14 +89,15 @@ const DockerErrorTable: React.FC<DashboardWidgetProps> = ({
         </div>
       )
     }),
-    recordColumn('last_time', t('log.analysis.docker.lastErrorTime'), 170,
-      (text: string) => {
+    recordColumn('last_time', t('log.analysis.docker.lastErrorTime'), {
+      width: 170,
+      render: (text: string) => {
         if (!text || text === '--') return <span style={{ color: colors.textTertiary }}>--</span>;
         const d = new Date(text);
         const formatted = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
         return <span style={{ color: colors.textSecondary }}>{formatted}</span>;
       }
-    )
+    })
   ];
 
   if (!loading && tableData.length === 0) {

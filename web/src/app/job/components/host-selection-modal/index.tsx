@@ -234,11 +234,12 @@ const JobHostSelectionModal: React.FC<JobHostSelectionModalProps> = ({
     }),
     ...(source === 'target_manager'
       ? [
-        tableColumn('currentDriver', t('job.currentDriver'), 130,
-          (_: unknown, record: HostItem) => (
+        tableColumn('currentDriver', t('job.currentDriver'), {
+          width: 130,
+          render: (_: unknown, record: HostItem) => (
               <JobDriverBadge driver={record.currentDriver} />
-          )
-        ),
+          ),
+        }),
       ]
       : []),
   ];

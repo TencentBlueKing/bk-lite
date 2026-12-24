@@ -39,11 +39,12 @@ const AlertNameVariables: React.FC<AlertNameVariablesProps> = ({
   };
 
   const columns: ColumnsType<VariableItem> = [
-    recordColumn('label', t('log.event.variableName'), '45%',
-      (text: string) => (
+    recordColumn('label', t('log.event.variableName'), {
+      width: '45%',
+      render: (text: string) => (
         <span className={strategyStyle.variableValue}>{text}</span>
       )
-    ),
+    }),
     recordColumn('description', t('common.description'), {
       render: (description: string) =>
         t(

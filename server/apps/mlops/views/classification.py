@@ -28,7 +28,11 @@ from apps.mlops.serializers.classification import (
     ClassificationTrainJobSerializer,
 )
 from apps.mlops.utils.i18n import mlops_message
-from apps.mlops.views.actions import algorithm_config_actions, standard_serving_actions, standard_train_job_actions
+from apps.mlops.views.actions import (
+    AlgorithmConfigActions,
+    StandardServingActions,
+    StandardTrainJobActions,
+)
 from apps.mlops.views.algorithm_config import BaseAlgorithmConfigViewSet
 from apps.mlops.views.base import TeamModelViewSet, algorithm_crud_permissions
 from apps.mlops.views.dataset import BaseDatasetReleaseViewSet, DatasetChildViewSet
@@ -38,9 +42,6 @@ from apps.mlops.views.training import BaseTrainJobViewSet
 from config.drf.pagination import CustomPageNumberPagination
 
 _CrudPermissions = algorithm_crud_permissions("classification")
-_AlgorithmConfigActions = algorithm_config_actions("classification")
-_StandardTrainJobActions = standard_train_job_actions("classification")
-_StandardServingActions = standard_serving_actions("classification")
 
 
 class ClassificationDatasetViewSet(_CrudPermissions, TeamModelViewSet):
@@ -52,7 +53,15 @@ class ClassificationDatasetViewSet(_CrudPermissions, TeamModelViewSet):
     permission_key = "dataset.classification_dataset"
 
 
-class ClassificationServingViewSet(_StandardServingActions, BaseModelServingViewSet):
+class ClassificationServingViewSet(StandardServingActions, BaseModelServingViewSet):
+    list = HasPermission("classification-View")(StandardServingActions.list)
+    destroy = HasPermission("classification-Delete")(StandardServingActions.destroy)
+    create = HasPermission("classification-Add")(StandardServingActions.create)
+    update = HasPermission("classification-Edit")(StandardServingActions.update)
+    start = HasPermission("classification-Start")(StandardServingActions.start)
+    stop = HasPermission("classification-Stop")(StandardServingActions.stop)
+    remove = HasPermission("classification-Remove")(StandardServingActions.remove)
+
     queryset = ClassificationServing.objects.select_related("train_job", "train_job__dataset_version", "train_job__dataset_version__dataset").all()
     serializer_class = ClassificationServingSerializer
     pagination_class = CustomPageNumberPagination
@@ -108,7 +117,14 @@ class ClassificationTrainDataViewSet(_CrudPermissions, DatasetChildViewSet):
     permission_key = "dataset.classification_train_data"
 
 
-class ClassificationTrainJobViewSet(_StandardTrainJobActions, _CrudPermissions, BaseTrainJobViewSet):
+class ClassificationTrainJobViewSet(StandardTrainJobActions, _CrudPermissions, BaseTrainJobViewSet):
+    destroy = HasPermission("classification-Delete")(StandardTrainJobActions.destroy)
+    get_run_data_list = HasPermission("classification-View")(StandardTrainJobActions.get_run_data_list)
+    delete_run = HasPermission("classification-Delete")(StandardTrainJobActions.delete_run)
+    get_runs_metrics_list = HasPermission("classification-View")(StandardTrainJobActions.get_runs_metrics_list)
+    get_metric_data = HasPermission("classification-View")(StandardTrainJobActions.get_metric_data)
+    get_run_params = HasPermission("classification-View")(StandardTrainJobActions.get_run_params)
+
     queryset = ClassificationTrainJob.objects.select_related("dataset_version", "dataset_version__dataset").all()
     serializer_class = ClassificationTrainJobSerializer
     pagination_class = CustomPageNumberPagination
@@ -182,8 +198,12 @@ class ClassificationDatasetReleaseViewSet(_CrudPermissions, BaseDatasetReleaseVi
         return super().unarchive(request, *args, **kwargs)
 
 
-class ClassificationAlgorithmConfigViewSet(_AlgorithmConfigActions, _CrudPermissions, BaseAlgorithmConfigViewSet):
+class ClassificationAlgorithmConfigViewSet(AlgorithmConfigActions, _CrudPermissions, BaseAlgorithmConfigViewSet):
     """文本分类算法配置视图集"""
+
+    partial_update = HasPermission("classification-Edit")(AlgorithmConfigActions.partial_update)
+    by_type = HasPermission("classification-View")(AlgorithmConfigActions.by_type)
+    get_image = HasPermission("classification-View")(AlgorithmConfigActions.get_image)
 
     algorithm_type = "classification"
     queryset = AlgorithmConfig.objects.filter(algorithm_type=algorithm_type)

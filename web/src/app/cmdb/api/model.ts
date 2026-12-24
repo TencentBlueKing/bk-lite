@@ -205,7 +205,7 @@ export const useModelApi = () => {
         throw new Error(errorData.message || 'Export failed');
       }
       const blob = await response.blob();
-      triggerBlobDownload(blob, 'model_config.xlsx', 'removeChild');
+      triggerBlobDownload(blob, 'model_config.xlsx');
     },
 
     // 导入模型配置

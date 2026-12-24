@@ -1215,8 +1215,9 @@ const ProfessionalCollection: React.FC = () => {
           );
         },
       }),
-      tableColumn('collect_digest', t('Collection.table.latestOverview'), 248,
-        (_value, record: CollectTask) => {
+      tableColumn('collect_digest', t('Collection.table.latestOverview'), {
+        width: 248,
+        render: (_value, record: CollectTask) => {
           const digest = (record.message || {}) as CollectTaskMessage;
           const collectToolProtocol = getCollectToolProtocol(
             resolveCollectPlugin(categoryList, record)?.id,
@@ -1280,24 +1281,27 @@ const ProfessionalCollection: React.FC = () => {
           ) : (
             <span>--</span>
           );
-        }
-      ),
-      tableColumn('exec_time', t('Collection.table.syncTime'), 168,
-        (text: string) => (
+        },
+      }),
+      tableColumn('exec_time', t('Collection.table.syncTime'), {
+        width: 168,
+        render: (text: string) => (
           <span>{text ? dayjs(text).format('YYYY-MM-DD HH:mm:ss') : '--'}</span>
-        )
-      ),
-      tableColumn('last_time', t('Collection.table.reportTime'), 168,
-        (_, record: CollectTask) => {
+        ),
+      }),
+      tableColumn('last_time', t('Collection.table.reportTime'), {
+        width: 168,
+        render: (_, record: CollectTask) => {
           const lastTime = (record.message as CollectTaskMessage)?.last_time;
           return (
             <span>{lastTime ? formatCollectReportTime(lastTime) : '--'}</span>
           );
-        }
-      ),
-      tableColumn('created_by', t('Collection.table.creator'), 88,
-        (text: string) => <span>{text || '--'}</span>
-      ),
+        },
+      }),
+      tableColumn('created_by', t('Collection.table.creator'), {
+        width: 88,
+        render: (text: string) => <span>{text || '--'}</span>,
+      }),
       {
         title: (
           <Tooltip title={t('Collection.table.collectionSwitchHint')}>

@@ -159,7 +159,7 @@ export function WorkflowListPage({ catalog = 'custom' }: { catalog?: WorkflowCat
   };
 
   const downloadPack = (payload: Blob) => {
-    triggerBlobDownload(payload, 'workflow-pack.zip', 'remove');
+    triggerBlobDownload(payload, 'workflow-pack.zip');
   };
 
   const showExportResult = (exported: number, failed: { name: string; reason: string }[]) => {
@@ -356,9 +356,10 @@ export function WorkflowListPage({ catalog = 'custom' }: { catalog?: WorkflowCat
       width: 220,
       render: (value: string) => <EllipsisWithTooltip text={value || '--'} className="w-full overflow-hidden text-ellipsis whitespace-nowrap" />,
     },
-    tableColumn('description', t('workflowOrchestration.workflow.description', '描述'), 200,
-      (value: string) => <EllipsisWithTooltip text={value || '--'} className="w-full overflow-hidden text-ellipsis whitespace-nowrap" />
-    ),
+    tableColumn('description', t('workflowOrchestration.workflow.description', '描述'), {
+      width: 200,
+      render: (value: string) => <EllipsisWithTooltip text={value || '--'} className="w-full overflow-hidden text-ellipsis whitespace-nowrap" />,
+    }),
     {
       title: t('workflowOrchestration.workflow.organization', '组织'),
       dataIndex: 'team',
@@ -430,9 +431,10 @@ export function WorkflowListPage({ catalog = 'custom' }: { catalog?: WorkflowCat
         return <EllipsisWithTooltip text={value} className="w-full overflow-hidden text-ellipsis whitespace-nowrap" />;
       },
     },
-    tableColumn('updated_by', t('common.updatedBy', '更新人'), 110,
-      (value: string) => <EllipsisWithTooltip text={value || '--'} className="w-full overflow-hidden text-ellipsis whitespace-nowrap" />
-    ),
+    tableColumn('updated_by', t('common.updatedBy', '更新人'), {
+      width: 110,
+      render: (value: string) => <EllipsisWithTooltip text={value || '--'} className="w-full overflow-hidden text-ellipsis whitespace-nowrap" />,
+    }),
     { title: t('common.updatedTime', '更新时间'), dataIndex: 'updated_at', key: 'updated_at', width: 170, render: (value: string) => <span className="whitespace-nowrap tabular-nums">{value ? convertToLocalizedTime(value) : '--'}</span> },
     {
       title: t('common.actions', '操作'),

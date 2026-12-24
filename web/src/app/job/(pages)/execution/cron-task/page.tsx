@@ -237,15 +237,20 @@ const CronTaskPage = () => {
   };
 
   const recordColumns: ColumnItem[] = [
-    tableColumn('created_at', t('job.executionTime'), 190, (text: string) => <span>{formatTime(text)}</span>),
-    tableColumn('trigger_source', t('job.triggerMethod'), 160,
-      (_: unknown, record: JobRecord) => <span>{getTriggerLabel(record)}</span>
-    ),
-    tableColumn('status', t('job.executionStatus'), 120,
-      (value: JobRecordStatus) => (
+    tableColumn('created_at', t('job.executionTime'), {
+      width: 190,
+      render: (text: string) => <span>{formatTime(text)}</span>,
+    }),
+    tableColumn('trigger_source', t('job.triggerMethod'), {
+      width: 160,
+      render: (_: unknown, record: JobRecord) => <span>{getTriggerLabel(record)}</span>,
+    }),
+    tableColumn('status', t('job.executionStatus'), {
+      width: 120,
+      render: (value: JobRecordStatus) => (
         <ExecutionStatusBadge status={value} label={getExecutionStatusLabel(value)} />
-      )
-    ),
+      ),
+    }),
   ];
 
   const columns: ColumnItem[] = [
@@ -289,8 +294,9 @@ const CronTaskPage = () => {
         );
       },
     },
-    tableColumn('is_enabled', t('job.enableStatus'), 80,
-      (value: boolean, record: ScheduledTask) => (
+    tableColumn('is_enabled', t('job.enableStatus'), {
+      width: 80,
+      render: (value: boolean, record: ScheduledTask) => (
         <Permission requiredPermissions={['Edit']}>
           <Switch
             checked={value}
@@ -300,10 +306,11 @@ const CronTaskPage = () => {
             disabled={togglingIds.has(record.id)}
           />
         </Permission>
-      )
-    ),
-    tableColumn('last_execution_at', t('job.lastExecution'), 260,
-      (_: string | null, record: ScheduledTask) => {
+      ),
+    }),
+    tableColumn('last_execution_at', t('job.lastExecution'), {
+      width: 260,
+      render: (_: string | null, record: ScheduledTask) => {
         if (!record.last_execution_at) {
           return <span>{t('job.noLastExecution')}</span>;
         }
@@ -318,14 +325,15 @@ const CronTaskPage = () => {
             ) : null}
           </div>
         );
-      }
-    ),
-    tableColumn('next_run_at', t('job.nextRunTime'), 180,
-      (text: string | null, record: ScheduledTask) => {
+      },
+    }),
+    tableColumn('next_run_at', t('job.nextRunTime'), {
+      width: 180,
+      render: (text: string | null, record: ScheduledTask) => {
         if (!record.is_enabled) return <span>-</span>;
         return <span>{formatTime(text)}</span>;
-      }
-    ),
+      },
+    }),
     tableColumn('action', t('job.operation'), {
       width: 280,
       fixed: 'right',

@@ -50,7 +50,7 @@ export default function TargetImportModal({
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<TargetImportResult | null>(null);
 
-  const saveBlob = (blob: Blob, filename: string) => triggerBlobDownload(blob, filename, 'remove');
+  const saveBlob = (blob: Blob, filename: string) => triggerBlobDownload(blob, filename);
 
   const handleDownloadTemplate = async () => {
     try {

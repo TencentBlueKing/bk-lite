@@ -36,8 +36,9 @@ const ActionRules: React.FC = () => {
       tableColumn('name', t('settings.actionRuleName'), {
         width: 150,
       }),
-      tableColumn('trigger_events', t('settings.actionTriggerEvent'), 220,
-        (events: string[]) =>
+      tableColumn('trigger_events', t('settings.actionTriggerEvent'), {
+        width: 220,
+        render: (events: string[]) =>
           events && events.length > 0 ? (
             <div className="flex flex-wrap gap-1">
               {events.map((e) => (
@@ -46,22 +47,24 @@ const ActionRules: React.FC = () => {
             </div>
           ) : (
             '--'
-          )
-      ),
-      tableColumn('match_rules', t('settings.assignStrategy.formMatchingRules'), 250,
-        (matchRules: ActionRuleListItem['match_rules']) => (
+          ),
+      }),
+      tableColumn('match_rules', t('settings.assignStrategy.formMatchingRules'), {
+        width: 250,
+        render: (matchRules: ActionRuleListItem['match_rules']) => (
           <Tooltip title={renderMatchRulesSummary(matchRules)}>
             <span className="truncate block max-w-[220px]">
               {renderMatchRulesSummary(matchRules)}
             </span>
           </Tooltip>
-        )
-      ),
-      tableColumn('action_type', t('settings.actionType'), 120,
-        (type: ActionRuleListItem['action_type']) => (
+        ),
+      }),
+      tableColumn('action_type', t('settings.actionType'), {
+        width: 120,
+        render: (type: ActionRuleListItem['action_type']) => (
           <Tag>{actionTypeLabelMap[type] || type}</Tag>
-        )
-      ),
+        ),
+      }),
     ],
     [t, triggerEventLabelMap, actionTypeLabelMap]
   );

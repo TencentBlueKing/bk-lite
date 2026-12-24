@@ -203,14 +203,15 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
   };
 
   const changeColumns: ColumnsType<RecentChangeItem> = [
-    recordColumn('operationLabelKey', t('AssetSearch.operationType'), 92,
-      (_: string, record) => (
+    recordColumn('operationLabelKey', t('AssetSearch.operationType'), {
+      width: 92,
+      render: (_: string, record) => (
         <span className={`${assetSearchStyle.operationBadge} ${operationToneClassMap[record.operationTone]}`}>
           <i />
           {t(record.operationLabelKey)}
         </span>
-      )
-    ),
+      ),
+    }),
     recordColumn('target', t('AssetSearch.object'), {
       width: '48%',
       ellipsis: true,

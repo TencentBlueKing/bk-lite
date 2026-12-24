@@ -1,6 +1,5 @@
 'use client';
 
-import { runWithLoading } from '@/utils/runWithLoading';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import { triggerBlobDownload } from '@/utils/downloadBlob';
 
@@ -117,14 +116,19 @@ const SceneViewPage = () => {
     return map;
   }, [modelList]);
 
-  const refreshList = useCallback(() =>
-    runWithLoading(setListLoading, () => listSceneViews(), (data) => {
+  const refreshList = useCallback(async () => {
+    setListLoading(true);
+    try {
+      const data = await listSceneViews();
       setScenes(data?.results || []);
       setCapabilities({
         can_org_share: Boolean(data?.capabilities?.can_org_share),
         can_global: Boolean(data?.capabilities?.can_global),
       });
-    }), [listSceneViews]);
+    } finally {
+      setListLoading(false);
+    }
+  }, [listSceneViews]);
 
   const runExecute = useCallback(
     async (
@@ -268,7 +272,7 @@ const SceneViewPage = () => {
         message.error(payload.message || t('SceneView.noMatches'));
         return;
       }
-      triggerBlobDownload(blob, () => `${selected.name}.xlsx`, 'removeChild');
+      triggerBlobDownload(blob, () => `${selected.name}.xlsx`);
       message.success(t('SceneView.exported'));
     } finally {
       setExporting(false);

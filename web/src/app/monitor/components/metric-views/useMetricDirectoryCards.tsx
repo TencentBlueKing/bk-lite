@@ -99,6 +99,7 @@ export function useMetricDirectoryCards({
           suppressErrorNotification: true,
           // 外层已经占了全站槽，这里不再占第二次。
           skipMetricRequestSlot: true,
+          metricRequestSlot: true,
         },
       ));
       const body = response as {

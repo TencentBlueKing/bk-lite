@@ -114,8 +114,9 @@ const useCommonColumns = () => {
       };
 
       return [
-        tableColumn('node_ids', t('log.integration.node'), 200,
-          (_: unknown, record: TableDataItem, index: number) => {
+        tableColumn('node_ids', t('log.integration.node'), {
+          width: 200,
+          render: (_: unknown, record: TableDataItem, index: number) => {
             const errorMsg = record.node_ids_error;
             return (
               <div className="flex items-center gap-2">
@@ -143,9 +144,10 @@ const useCommonColumns = () => {
               </div>
             );
           }
-        ),
-        tableColumn('instance_name', t('log.integration.instanceName'), 200,
-          (_: unknown, record: TableDataItem, index: number) => {
+        }),
+        tableColumn('instance_name', t('log.integration.instanceName'), {
+          width: 200,
+          render: (_: unknown, record: TableDataItem, index: number) => {
             const errorMsg = record.instance_name_error;
             return (
               <div className="flex items-center gap-2">
@@ -168,7 +170,7 @@ const useCommonColumns = () => {
               </div>
             );
           }
-        ),
+        }),
         {
           title: (
             <Tooltip title={t('log.integration.belongingGroupTips')}>

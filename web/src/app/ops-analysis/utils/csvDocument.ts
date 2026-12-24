@@ -34,5 +34,5 @@ export const buildCsvFilename = (title: string, now: Date = new Date()): string 
 export const downloadCsvFile = (filename: string, csv: string): void => {
   if (typeof document === 'undefined') return;
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-  triggerBlobDownload(blob, filename, 'remove');
+  triggerBlobDownload(blob, filename);
 };

@@ -522,6 +522,26 @@ def test_host_uses_first_address_but_placeholder_requires_one_distinct_ip():
 
 
 @pytest.mark.django_db
+def test_address_lookup_keeps_child_order():
+    from apps.module_link.collector_addresses import instance_addresses
+
+    node, child_id = _create_host_topology("shared")
+    parent = ChildConfig.objects.get(pk=child_id).collector_config
+    earlier = Node.objects.create(id="a", ip="10.0.0.2", cloud_region=node.cloud_region)
+    parent.nodes.add(earlier)
+    configs = [(child_id, "child", True)]
+
+    assert list(instance_addresses(configs, ordered=True)) == [
+        ("child", "10.0.0.2"),
+        ("child", "10.0.0.1"),
+    ]
+    assert set(instance_addresses(configs)) == {
+        ("child", "10.0.0.1"),
+        ("child", "10.0.0.2"),
+    }
+
+
+@pytest.mark.django_db
 def test_container_falls_back_to_proxy_for_missing_host_ip():
     from apps.monitor.services.monitor_instance import fill_missing_host_container_asset_ips
 

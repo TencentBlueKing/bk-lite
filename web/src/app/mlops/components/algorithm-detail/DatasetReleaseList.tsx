@@ -200,7 +200,7 @@ const DatasetReleaseList: React.FC<DatasetReleaseListProps> = ({ datasetType }) 
       }
 
       // 创建下载链接
-      triggerBlobDownload(blob, fileName, 'removeChild');
+      triggerBlobDownload(blob, fileName);
     } catch (error: any) {
       console.error(t(`mlops-common.downloadFailed`), error);
       message.error(error.message || t('common.errorFetch'));

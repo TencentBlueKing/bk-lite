@@ -81,7 +81,10 @@ class CollectDetectViewSet(viewsets.ViewSet):
             target_type="collect_detect",
             target_id=task.id,
             detail={
-                **pick_attrs(task, "monitor_plugin_id", "monitor_object_id", "collector", "collect_type"),
+                "monitor_plugin_id": task.monitor_plugin_id,
+                "monitor_object_id": task.monitor_object_id,
+                "collector": task.collector,
+                "collect_type": task.collect_type,
                 "template_type": template_type,
                 "node_id": task.node_id,
                 "organization": organization,

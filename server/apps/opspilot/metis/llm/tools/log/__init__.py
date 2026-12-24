@@ -6,16 +6,24 @@
 给大模型的调用约束写在各 @tool(description=...) 中，运行时从代码加载。
 """
 
-from apps.opspilot.metis.llm.tools.common.tool_exports import export_tools as _export_tools
-from apps.opspilot.metis.llm.tools.log import queries
 from apps.opspilot.utils.db_cleanup import wrap_langchain_tool
+
+from .queries import (
+    log_list_groups,
+    log_search_raw,
+    log_search_structured,
+)
 
 CONSTRUCTOR_PARAMS = []
 
-__all__ = _export_tools(
-    globals(),
-    queries.log_list_groups,
-    queries.log_search_structured,
-    queries.log_search_raw,
-    wrap=wrap_langchain_tool,
-)
+__all__ = [
+    "CONSTRUCTOR_PARAMS",
+    "log_list_groups",
+    "log_search_structured",
+    "log_search_raw",
+]
+
+for _name in __all__:
+    if _name != "CONSTRUCTOR_PARAMS":
+        wrap_langchain_tool(globals()[_name])
+del _name

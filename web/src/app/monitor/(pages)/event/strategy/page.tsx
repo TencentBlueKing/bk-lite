@@ -1,6 +1,5 @@
 'use client';
 import { createPagination } from '@/utils/pagination';
-import { runWithLoading } from '@/utils/runWithLoading';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import './register-strategy-pilot';
 import React, { useEffect, useState, useRef } from 'react';
@@ -395,12 +394,17 @@ const Strategy: React.FC = () => {
     }));
   };
 
-  const deleteConfirm = (id: React.Key) =>
-    runWithLoading(setConfirmLoading, () => deleteMonitorPolicy(id), () => {
+  const deleteConfirm = async (id: React.Key) => {
+    setConfirmLoading(true);
+    try {
+      await deleteMonitorPolicy(id);
       setSelectedRowKeys((keys) => keys.filter((key) => String(key) !== String(id)));
       message.success(t('common.successfullyDeleted'));
       getAssetInsts(objectId);
-    });
+    } finally {
+      setConfirmLoading(false);
+    }
+  };
 
   const deleteSelectedConfirm = async () => {
     if (selectedRowKeys.length === 0) return;

@@ -32,11 +32,11 @@ from apps.mlops.serializers.object_detection import (
 )
 from apps.mlops.utils.i18n import mlops_message
 from apps.mlops.views.actions import (
-    algorithm_config_actions,
-    dataset_release_actions,
-    image_train_data_actions,
-    standard_serving_actions,
-    standard_train_job_actions,
+    AlgorithmConfigActions,
+    DatasetReleaseActions,
+    ImageTrainDataActions,
+    StandardServingActions,
+    StandardTrainJobActions,
 )
 from apps.mlops.views.algorithm_config import BaseAlgorithmConfigViewSet
 from apps.mlops.views.base import TeamModelViewSet, algorithm_crud_permissions
@@ -47,11 +47,6 @@ from apps.mlops.views.training import BaseImageTrainJobViewSet
 from config.drf.pagination import CustomPageNumberPagination
 
 _CrudPermissions = algorithm_crud_permissions("object_detection")
-_ImageTrainDataActions = image_train_data_actions("object_detection")
-_DatasetReleaseActions = dataset_release_actions("object_detection")
-_AlgorithmConfigActions = algorithm_config_actions("object_detection")
-_StandardTrainJobActions = standard_train_job_actions("object_detection")
-_StandardServingActions = standard_serving_actions("object_detection")
 
 
 class ObjectDetectionDatasetViewSet(_CrudPermissions, TeamModelViewSet):
@@ -65,8 +60,15 @@ class ObjectDetectionDatasetViewSet(_CrudPermissions, TeamModelViewSet):
     permission_key = "dataset.object_detection_dataset"
 
 
-class ObjectDetectionTrainDataViewSet(_ImageTrainDataActions, BaseImageTrainDataViewSet):
+class ObjectDetectionTrainDataViewSet(ImageTrainDataActions, BaseImageTrainDataViewSet):
     """目标检测训练数据视图集（重构：支持ZIP文件上传）"""
+
+    list = HasPermission("object_detection-View")(ImageTrainDataActions.list)
+    retrieve = HasPermission("object_detection-View")(ImageTrainDataActions.retrieve)
+    destroy = HasPermission("object_detection-Delete")(ImageTrainDataActions.destroy)
+    create = HasPermission("object_detection-Add")(ImageTrainDataActions.create)
+    update = HasPermission("object_detection-Edit")(ImageTrainDataActions.update)
+    download = HasPermission("object_detection-View")(ImageTrainDataActions.download)
 
     queryset = ObjectDetectionTrainData.objects.select_related("dataset").all()
     serializer_class = ObjectDetectionTrainDataSerializer
@@ -76,8 +78,12 @@ class ObjectDetectionTrainDataViewSet(_ImageTrainDataActions, BaseImageTrainData
     permission_key = "dataset.object_detection_train_data"
 
 
-class ObjectDetectionDatasetReleaseViewSet(_DatasetReleaseActions, _CrudPermissions, BaseDatasetReleaseViewSet):
+class ObjectDetectionDatasetReleaseViewSet(DatasetReleaseActions, _CrudPermissions, BaseDatasetReleaseViewSet):
     """目标检测数据集发布版本视图集"""
+
+    download = HasPermission("object_detection-View")(DatasetReleaseActions.download)
+    archive = HasPermission("object_detection-Edit")(DatasetReleaseActions.archive)
+    unarchive = HasPermission("object_detection-Edit")(DatasetReleaseActions.unarchive)
 
     queryset = ObjectDetectionDatasetRelease.objects.select_related("dataset").all()
     serializer_class = ObjectDetectionDatasetReleaseSerializer
@@ -88,8 +94,15 @@ class ObjectDetectionDatasetReleaseViewSet(_DatasetReleaseActions, _CrudPermissi
     require_file_name = False
 
 
-class ObjectDetectionTrainJobViewSet(_StandardTrainJobActions, _CrudPermissions, BaseImageTrainJobViewSet):
+class ObjectDetectionTrainJobViewSet(StandardTrainJobActions, _CrudPermissions, BaseImageTrainJobViewSet):
     """目标检测训练任务视图集"""
+
+    destroy = HasPermission("object_detection-Delete")(StandardTrainJobActions.destroy)
+    get_run_data_list = HasPermission("object_detection-View")(StandardTrainJobActions.get_run_data_list)
+    delete_run = HasPermission("object_detection-Delete")(StandardTrainJobActions.delete_run)
+    get_runs_metrics_list = HasPermission("object_detection-View")(StandardTrainJobActions.get_runs_metrics_list)
+    get_metric_data = HasPermission("object_detection-View")(StandardTrainJobActions.get_metric_data)
+    get_run_params = HasPermission("object_detection-View")(StandardTrainJobActions.get_run_params)
 
     queryset = ObjectDetectionTrainJob.objects.select_related("dataset_version", "dataset_version__dataset").all()
     serializer_class = ObjectDetectionTrainJobSerializer
@@ -137,8 +150,16 @@ class ObjectDetectionTrainJobViewSet(_StandardTrainJobActions, _CrudPermissions,
         return super().download_model(request, pk=pk, run_id=run_id)
 
 
-class ObjectDetectionServingViewSet(_StandardServingActions, BaseImageServingViewSet):
+class ObjectDetectionServingViewSet(StandardServingActions, BaseImageServingViewSet):
     """目标检测服务视图集"""
+
+    list = HasPermission("object_detection-View")(StandardServingActions.list)
+    destroy = HasPermission("object_detection-Delete")(StandardServingActions.destroy)
+    create = HasPermission("object_detection-Add")(StandardServingActions.create)
+    update = HasPermission("object_detection-Edit")(StandardServingActions.update)
+    start = HasPermission("object_detection-Start")(StandardServingActions.start)
+    stop = HasPermission("object_detection-Stop")(StandardServingActions.stop)
+    remove = HasPermission("object_detection-Remove")(StandardServingActions.remove)
 
     queryset = ObjectDetectionServing.objects.select_related("train_job", "train_job__dataset_version", "train_job__dataset_version__dataset").all()
     serializer_class = ObjectDetectionServingSerializer
@@ -227,8 +248,12 @@ class ObjectDetectionServingViewSet(_StandardServingActions, BaseImageServingVie
             return drf_error(mlops_message(request, "error.serving_inference_failed", detail=str(e)), status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
-class ObjectDetectionAlgorithmConfigViewSet(_AlgorithmConfigActions, _CrudPermissions, BaseAlgorithmConfigViewSet):
+class ObjectDetectionAlgorithmConfigViewSet(AlgorithmConfigActions, _CrudPermissions, BaseAlgorithmConfigViewSet):
     """目标检测算法配置视图集"""
+
+    partial_update = HasPermission("object_detection-Edit")(AlgorithmConfigActions.partial_update)
+    by_type = HasPermission("object_detection-View")(AlgorithmConfigActions.by_type)
+    get_image = HasPermission("object_detection-View")(AlgorithmConfigActions.get_image)
 
     algorithm_type = "object_detection"
     queryset = AlgorithmConfig.objects.filter(algorithm_type=algorithm_type)

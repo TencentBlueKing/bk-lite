@@ -57,8 +57,9 @@ const EventTable: React.FC<EventTableProps> = ({
 
   const columns: ColumnsType<EventTableItem> = [
     { title: 'ID', dataIndex: 'id', key: 'id', width: 110 },
-    tableColumn('level', t('alarms.level'), 110,
-      (_: any, { level }) => {
+    tableColumn('level', t('alarms.level'), {
+      width: 110,
+      render: (_: any, { level }) => {
         const target = levelListEvent.find(
           (item) => item.level_id === Number(level)
         );
@@ -69,8 +70,8 @@ const EventTable: React.FC<EventTableProps> = ({
             icon={<LevelIcon icon={target?.icon || ''} className="h-3.5 w-3.5" />}
           />
         );
-      }
-    ),
+      },
+    }),
     {
       title: timeColumnTitle(
         t('alarms.receivedTime'),
@@ -91,27 +92,29 @@ const EventTable: React.FC<EventTableProps> = ({
       width: 180,
       render: (text: string) => (text ? convertToLocalizedTime(text) : '--'),
     },
-    tableColumn('title', t('alarms.eventTitle'), 230,
-      (text: string, record: EventTableItem) => (
+    tableColumn('title', t('alarms.eventTitle'), {
+      width: 230,
+      render: (text: string, record: EventTableItem) => (
         <div>
           <div>{text || '--'}</div>
           <ShieldReplayNote raw={record.raw_data} />
         </div>
-      )
-    ),
+      ),
+    }),
     tableColumn('resource_type', t('alarms.object'), {
       width: 120,
     }),
     ...getMonitorIdentityColumns<EventTableItem>(t),
-    tableColumn('status', t('alarms.state'), 100,
-      (_: any, { status }: EventTableItem) => (
+    tableColumn('status', t('alarms.state'), {
+      width: 100,
+      render: (_: any, { status }: EventTableItem) => (
         <AlarmStatusText
           quiet
           status={status}
           label={STATE_MAP[status as keyof typeof STATE_MAP] || '--'}
         />
-      )
-    ),
+      ),
+    }),
     tableColumn('item', t('alarms.metricName'), {
       width: 120,
     }),
@@ -121,7 +124,10 @@ const EventTable: React.FC<EventTableProps> = ({
     tableColumn('source_name', t('alarms.source'), {
       width: 120,
     }),
-    tableColumn('push_source_id', t('integration.pushSourceId'), 140, (text: string) => text || '--'),
+    tableColumn('push_source_id', t('integration.pushSourceId'), {
+      width: 140,
+      render: (text: string) => text || '--',
+    }),
     {
       title: t('alarmCommon.action'),
       key: 'action',

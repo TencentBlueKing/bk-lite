@@ -1,7 +1,7 @@
 'use client';
 
 import { renderConfirmCancel } from '@/components/form-feedback-footer';
-import { triggerBlobDownload } from '@/utils/downloadBlob';
+import { triggerDetachedBlobDownload } from '@/utils/downloadBlob';
 import React, {
   useState,
   forwardRef,
@@ -577,9 +577,9 @@ const ExcelImportModal = forwardRef<ExcelImportModalRef, ExcelImportModalProps>(
       const blob = new Blob([buffer], {
         type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       });
-      triggerBlobDownload(blob, () => `${t(
+      triggerDetachedBlobDownload(blob, () => `${t(
         'node-manager.cloudregion.node.installController'
-      )}_${t('node-manager.cloudregion.integrations.template')}.xlsx`, 'detached');
+      )}_${t('node-manager.cloudregion.integrations.template')}.xlsx`);
     };
 
     const handleCancel = () => {

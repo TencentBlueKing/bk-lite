@@ -207,12 +207,8 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = () => {
   };
 
   const handleBatchEdit = () => {
-    const selectedRows = dataSource.filter((item) =>
-      selectedRowKeys.includes(item.instance_id as string)
-    );
     batchEditModalRef.current?.showModal({
       columns: modalColumns,
-      selectedRows,
       nodeList: formattedNodeList
     });
   };

@@ -6,16 +6,24 @@
 给大模型的调用约束写在各 @tool(description=...) 中，运行时从代码加载。
 """
 
-from apps.opspilot.metis.llm.tools.alerts import queries
-from apps.opspilot.metis.llm.tools.common.tool_exports import export_tools as _export_tools
 from apps.opspilot.utils.db_cleanup import wrap_langchain_tool
+
+from .queries import (
+    alerts_get_alert_detail,
+    alerts_list_alert_events,
+    alerts_list_alerts,
+)
 
 CONSTRUCTOR_PARAMS = []
 
-__all__ = _export_tools(
-    globals(),
-    queries.alerts_list_alerts,
-    queries.alerts_get_alert_detail,
-    queries.alerts_list_alert_events,
-    wrap=wrap_langchain_tool,
-)
+__all__ = [
+    "CONSTRUCTOR_PARAMS",
+    "alerts_list_alerts",
+    "alerts_get_alert_detail",
+    "alerts_list_alert_events",
+]
+
+for _name in __all__:
+    if _name != "CONSTRUCTOR_PARAMS":
+        wrap_langchain_tool(globals()[_name])
+del _name

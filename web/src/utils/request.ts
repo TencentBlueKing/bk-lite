@@ -29,10 +29,7 @@ import {
 import { isScreenDisplayRequest } from '@/app/routeScope';
 import { resolveAuthToken } from '@/utils/authRecovery';
 import { discardGmAxiosKey, openGmAxiosResponse, prepareGmAxiosRequest, retryGmAxiosRequest } from '@/utils/gmTransport';
-import {
-  acquireMetricRequestSlot,
-  shouldLimitMonitorQueryUrl,
-} from '@/utils/metricRequestSlot';
+import { acquireMetricRequestSlot } from '@/utils/metricRequestSlot';
 import {
   createTransportCancelError,
   isTransportCanceled,
@@ -65,6 +62,8 @@ export interface RequestConfig extends AxiosRequestConfig {
   blobMeta?: boolean;
   /** Skip the site-wide monitor query slot (internal retry / non-query calls). */
   skipMetricRequestSlot?: boolean;
+  /** Monitor query policy: acquire the shared site slot on first send and retry. */
+  metricRequestSlot?: boolean;
   /** How long this call may keep a site slot. Default remains 60 seconds. */
   metricSlotHoldTimeoutMs?: number;
   /** Fires when that hold ends while the request is still out. Caller aborts. */
@@ -198,7 +197,7 @@ apiClient.interceptors.request.use(
     const requestConfig = config as RequestConfig;
     if (
       !requestConfig.skipMetricRequestSlot &&
-      shouldLimitMonitorQueryUrl(config.url)
+      requestConfig.metricRequestSlot
     ) {
       const release = await acquireMetricRequestSlot({
         signal: config.signal,
@@ -263,7 +262,7 @@ apiClient.interceptors.response.use(
         if (
           retryConfig &&
           !retryConfig.__metric429Retried &&
-          shouldLimitMonitorQueryUrl(retryConfig.url)
+          retryConfig.metricRequestSlot
         ) {
           retryConfig.__metric429Retried = true;
           const retryAfterRaw = error.response.headers?.['retry-after'];

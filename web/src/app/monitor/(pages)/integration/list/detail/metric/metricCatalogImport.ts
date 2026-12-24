@@ -81,7 +81,7 @@ export const downloadJsonFile = (filename: string, payload: unknown) => {
   const blob = new Blob([`${JSON.stringify(payload, null, 2)}\n`], {
     type: 'application/json;charset=utf-8'
   });
-  triggerBlobDownload(blob, filename, 'remove');
+  triggerBlobDownload(blob, filename);
 };
 
 export const downloadSampleMetricCatalog = () => {

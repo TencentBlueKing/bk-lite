@@ -111,7 +111,7 @@ const downloadTableCsv = (
   );
   const csvContent = ['\uFEFF' + header, ...rows].join('\r\n');
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  triggerBlobDownload(blob, () => fileName.endsWith('.csv') ? fileName : `${fileName}.csv`, 'removeChild');
+  triggerBlobDownload(blob, () => fileName.endsWith('.csv') ? fileName : `${fileName}.csv`);
 };
 
 function tableView(sortedCols: TableColumnSpec[]) {

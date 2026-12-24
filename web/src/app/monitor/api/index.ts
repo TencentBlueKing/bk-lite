@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import useApiClient from '@/utils/request';
+import useApiClient, { type RequestConfig } from '@/utils/request';
 import { METRIC_CATALOG_PAGE_SIZE, readMetricCatalogPage } from './fetchMetricCatalogPages';
 import React from 'react';
 import { AxiosRequestConfig } from 'axios';
@@ -48,7 +48,7 @@ const useMonitorApi = () => {
   const getMetricCatalogPage = useCallback(async <T,>(
     url: string,
     params: MetricsParam,
-    config?: AxiosRequestConfig
+    config?: RequestConfig
   ): Promise<MetricCatalogPage<T>> => {
     const response: unknown = await get(url, {
       ...config,
@@ -63,12 +63,12 @@ const useMonitorApi = () => {
 
   const getMonitorMetrics = useCallback(async (
     params: MetricsParam = {},
-    config?: AxiosRequestConfig
+    config?: RequestConfig
   ) => {
     return getMetricCatalogPage<MetricItem>(
       `/monitor/api/metrics/`,
       params,
-      config
+      { ...config, metricRequestSlot: true }
     );
   }, [getMetricCatalogPage]);
 
@@ -123,7 +123,8 @@ const useMonitorApi = () => {
           ? { instance_id_in: JSON.stringify(instance_id_in) }
           : {}),
       },
-      ...config
+      ...config,
+      metricRequestSlot: true
     });
   }, [get]);
 
@@ -146,7 +147,8 @@ const useMonitorApi = () => {
   ) => {
     return await get(`/monitor/api/monitor_instance/${String(objectId)}/effective_plugins/`, {
       params,
-      ...config
+      ...config,
+      metricRequestSlot: true
     });
   }, [get]);
 
@@ -162,7 +164,8 @@ const useMonitorApi = () => {
   ) => {
     return await get('/monitor/api/monitor_plugin/', {
       params,
-      ...config
+      ...config,
+      metricRequestSlot: true
     });
   }, [get]);
 

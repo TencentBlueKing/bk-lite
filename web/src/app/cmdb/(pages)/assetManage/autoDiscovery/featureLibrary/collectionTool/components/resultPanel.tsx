@@ -1,6 +1,6 @@
 'use client';
 
-import { triggerBlobDownload } from '@/utils/downloadBlob';
+import { triggerDetachedBlobDownload } from '@/utils/downloadBlob';
 
 import React from 'react';
 import { Button, Alert, Typography, Space } from 'antd';
@@ -42,7 +42,7 @@ const ResultPanel: React.FC<ResultPanelProps> = ({
     ].join('');
     const filename = `collection_log_${protocol}_${ip}_${ts}.txt`;
     const blob = new Blob([result.raw_log], { type: 'text/plain;charset=utf-8' });
-    triggerBlobDownload(blob, filename, 'detached');
+    triggerDetachedBlobDownload(blob, filename);
   };
 
   const renderStatusBar = () => {

@@ -1,4 +1,3 @@
-import { runWithLoading } from '@/utils/runWithLoading';
 import { useEffect, useRef, useState } from 'react';
 import { DatePicker, Form, Input, InputNumber, Radio, Segmented, Select, Spin, TimePicker } from 'antd';
 import type useJobApi from '@/app/job/api';
@@ -23,15 +22,17 @@ export default function ScheduleFields({ schedule, onChange, getCrontabPreview }
 
   useEffect(() => {
     if (scheduleStrategy !== 'advanced' || expression.split(' ').length !== 5) return;
-    const timer = setTimeout(() =>
-      runWithLoading(
-        setPreviewLoading,
-        () => preview.current(expression),
-        (res) => {
-          if (res.result && res.data?.next_runs) setNextRuns(res.data.next_runs);
-        },
-        () => setNextRuns([]),
-      ), 500);
+    const timer = setTimeout(async () => {
+      setPreviewLoading(true);
+      try {
+        const res = await preview.current(expression);
+        if (res.result && res.data?.next_runs) setNextRuns(res.data.next_runs);
+      } catch {
+        setNextRuns([]);
+      } finally {
+        setPreviewLoading(false);
+      }
+    }, 500);
     return () => clearTimeout(timer);
   }, [expression, scheduleStrategy]);
 

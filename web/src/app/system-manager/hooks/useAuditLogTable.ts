@@ -2,7 +2,7 @@ import { useState, type Key } from 'react';
 import { message } from 'antd';
 import type { TableRowSelection } from 'antd/es/table/interface';
 import dayjs from 'dayjs';
-import { triggerBlobDownload } from '@/utils/downloadBlob';
+import { triggerDetachedBlobDownload } from '@/utils/downloadBlob';
 
 interface LogPage<Row> {
   items?: Row[];
@@ -58,7 +58,7 @@ export function useAuditLogTable<Row>(initialPageSize: number, t: (key: string) 
       setExporting(true);
       const payload = selectedRowKeys.length ? { selected_ids: selectedRowKeys } : buildParams();
       const blob = await request(payload);
-      triggerBlobDownload(blob, () => `${prefix}_${dayjs().format('YYYYMMDD_HHmmss')}.xlsx`, 'detached');
+      triggerDetachedBlobDownload(blob, () => `${prefix}_${dayjs().format('YYYYMMDD_HHmmss')}.xlsx`);
       message.success(t('common.exportSuccess'));
     } catch (error) {
       console.error('Export failed:', error);

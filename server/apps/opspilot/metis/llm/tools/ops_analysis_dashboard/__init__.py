@@ -21,7 +21,7 @@ from apps.module_link.dashboard_intent import (
     is_datasource_catalog_question,
     user_utterance,
 )
-from apps.module_link.dashboard_origin import (
+from apps.operation_analysis.services.dashboard_origin import (
     DATE_RANGE_ASK_CHOICES,
     TIME_RANGE_ASK_CHOICES,
     is_origin_action,

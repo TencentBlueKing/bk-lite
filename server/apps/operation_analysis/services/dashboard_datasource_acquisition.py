@@ -21,10 +21,10 @@ from apps.core.utils.numeric import int_or_default
 from apps.core.utils.projection import pick_attrs
 from apps.module_link.dashboard_intent import user_utterance
 # 旧版 OpsPilot 仍直接读取再次确认新建的匹配规则。
-from apps.module_link.dashboard_origin import _RESTATE_CREATE_RE as _RESTATE_CREATE_RE
-from apps.module_link.dashboard_origin import explicit_create as _explicit_create
-from apps.module_link.dashboard_origin import origin_decision, specified_origin_matches, utterance_selects_source, utterance_supplies_origin
-from apps.module_link.dashboard_origin import is_confirm as _is_confirm
+from apps.operation_analysis.services.dashboard_origin import _RESTATE_CREATE_RE as _RESTATE_CREATE_RE
+from apps.operation_analysis.services.dashboard_origin import explicit_create as _explicit_create
+from apps.operation_analysis.services.dashboard_origin import origin_decision, specified_origin_matches, utterance_selects_source, utterance_supplies_origin
+from apps.operation_analysis.services.dashboard_origin import is_confirm as _is_confirm
 from apps.operation_analysis.constants.import_export import SENSITIVE_PLACEHOLDER, is_sensitive_field_name
 from apps.operation_analysis.services.dashboard_proposal_service import displayable_query
 

@@ -141,7 +141,7 @@ export const useImportExportApi = () => {
 
     downloadYaml: (content: string, filename: string) => {
       const blob = new Blob([content], { type: 'application/x-yaml;charset=utf-8' });
-      triggerBlobDownload(blob, () => `${filename}.yaml`, 'removeChild');
+      triggerBlobDownload(blob, () => `${filename}.yaml`);
     },
   };
 };

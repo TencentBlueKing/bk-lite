@@ -201,7 +201,7 @@ const OperationLog: React.FC = () => {
       delete (params as any).page;
       delete (params as any).page_size;
       const blob = await exportChangeRecords(params);
-      triggerBlobDownload(blob, () => `change_record_${dayjs().format('YYYYMMDD_HHmmss')}.xlsx`, 'removeChild');
+      triggerBlobDownload(blob, () => `change_record_${dayjs().format('YYYYMMDD_HHmmss')}.xlsx`);
       message.success(t('OperationLog.exportSuccess'));
     } catch {
       message.error(t('OperationLog.exportFailed'));
@@ -215,21 +215,25 @@ const OperationLog: React.FC = () => {
       tableColumn('operator', t('OperationLog.operator'), {
         width: 160,
       }),
-      tableColumn('model_object', t('OperationLog.operationObject'), 160,
-        (value: string) => localizedModelObject(t, value)
-      ),
-      tableColumn('type', t('OperationLog.operationType'), 120,
-        (type: string) => t(`OperationLog.operationOpts.${type}`)
-      ),
-      tableColumn('scenario', t('OperationLog.scenario'), 140,
-        (scenario: string) =>
+      tableColumn('model_object', t('OperationLog.operationObject'), {
+        width: 160,
+        render: (value: string) => localizedModelObject(t, value),
+      }),
+      tableColumn('type', t('OperationLog.operationType'), {
+        width: 120,
+        render: (type: string) => t(`OperationLog.operationOpts.${type}`),
+      }),
+      tableColumn('scenario', t('OperationLog.scenario'), {
+        width: 140,
+        render: (scenario: string) =>
           scenario
             ? localizedEnumLabel(t, 'OperationLog.scenarioOpts', scenario, scenarioEnum)
-            : '--'
-      ),
-      tableColumn('created_at', t('OperationLog.operationTime'), 240,
-        (time: string) => dayjs(time).format('YYYY-MM-DD HH:mm:ss')
-      ),
+            : '--',
+      }),
+      tableColumn('created_at', t('OperationLog.operationTime'), {
+        width: 240,
+        render: (time: string) => dayjs(time).format('YYYY-MM-DD HH:mm:ss'),
+      }),
       tableColumn('message', t('OperationLog.summary'), {
         width: 300,
       }),

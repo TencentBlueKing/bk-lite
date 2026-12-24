@@ -1,6 +1,5 @@
 'use client';
 import { createPagination } from '@/utils/pagination';
-import { runWithLoading } from '@/utils/runWithLoading';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useRef } from 'react';
 import { Button, message, Popconfirm } from 'antd';
@@ -198,11 +197,16 @@ const Grouping = () => {
     }
   };
 
-  const deleteInstConfirm = (row: TableDataItem) =>
-    runWithLoading(setConfirmLoading, () => deleteLogStream(row.id as number), () => {
+  const deleteInstConfirm = async (row: TableDataItem) => {
+    setConfirmLoading(true);
+    try {
+      await deleteLogStream(row.id as number);
       message.success(t('common.successfullyDeleted'));
       onRefresh();
-    });
+    } finally {
+      setConfirmLoading(false);
+    }
+  };
 
   const onRefresh = () => {
     getLogGroups(searchText);

@@ -1,14 +1,31 @@
-"""节点心跳与采集器目录的批量关联，仅在查询节点时加载。"""
+"""监控节点链路与旧版节点包的只读联动。"""
 
 from collections import defaultdict
 from datetime import UTC
 
-from apps.node_mgmt.models import Collector, Node
+from apps.node_mgmt.models import Node
+from apps.node_mgmt.services import collect_status_facts as node_facts
 from apps.node_mgmt.services.node_status_filter import ACTIVE_WINDOW_SECONDS, apply_display_collector_status, collector_name_matches
 
 
-def node_heartbeats(node_ids):
-    return {node.id: node for node in Node.objects.filter(id__in=node_ids).only("id", "updated_at", "status")}
+if hasattr(node_facts, "node_heartbeats") and hasattr(node_facts, "collector_reports"):
+    node_heartbeats = node_facts.node_heartbeats
+    collector_reports = node_facts.collector_reports
+else:
+    from apps.node_mgmt.models import Collector
+
+    def node_heartbeats(node_ids):
+        return {node.id: node for node in Node.objects.filter(id__in=node_ids).only("id", "updated_at", "status")}
+
+    def collector_reports(nodes, installs):
+        reports = {}
+        for node in nodes:
+            items = node.status.get("collectors") if isinstance(node.status, dict) else None
+            reports[node.id] = [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+        collector_ids = {str(item["collector_id"]) for items in reports.values() for item in items if item.get("collector_id") not in (None, "")}
+        collector_ids.update(str(row.collector_id) for rows in installs.values() for row in rows)
+        names = {str(collector.id): collector.name for collector in Collector.objects.filter(id__in=collector_ids).only("id", "name")}
+        return reports, names
 
 
 def ordered_node_addresses(node_ids, *, with_status):
@@ -25,18 +42,6 @@ def heartbeat_current(node, now):
     if stamp.tzinfo is None:
         stamp = stamp.replace(tzinfo=UTC)
     return (now - stamp).total_seconds() <= ACTIVE_WINDOW_SECONDS
-
-
-def collector_reports(nodes, installs):
-    """批量读取心跳进程和采集器目录。展示和进程查询各自保留名称优先级。"""
-    reports = {}
-    for node in nodes:
-        items = node.status.get("collectors") if isinstance(node.status, dict) else None
-        reports[node.id] = [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
-    collector_ids = {str(item["collector_id"]) for items in reports.values() for item in items if item.get("collector_id") not in (None, "")}
-    collector_ids.update(str(row.collector_id) for rows in installs.values() for row in rows)
-    names = {str(collector.id): collector.name for collector in Collector.objects.filter(id__in=collector_ids).only("id", "name")}
-    return reports, names
 
 
 def reported_statuses(nodes, collector_name):

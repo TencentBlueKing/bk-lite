@@ -11,7 +11,7 @@ import { buildCsvDocument, buildCsvFilename } from './table-csv';
 
 const downloadCsv = (filename: string, content: string) => {
   const blob = new Blob([content], { type: 'text/csv;charset=utf-8' });
-  triggerBlobDownload(blob, filename, 'remove');
+  triggerBlobDownload(blob, filename);
 };
 
 export function exportEntityRowsToCsv({

@@ -520,7 +520,8 @@ const MetricModal = forwardRef<ModalRef, ModalProps>(
       const requestType = type === 'add' ? post : put;
       try {
         await requestType(url, params, {
-          suppressErrorNotification: true
+          suppressErrorNotification: true,
+          metricRequestSlot: type === 'add'
         });
       } catch (error) {
         if (!applyMetricSaveFieldErrors(error)) {

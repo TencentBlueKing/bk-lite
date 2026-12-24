@@ -351,16 +351,18 @@ const TemplateConfigDrawer = forwardRef<
 
     const getConfigColumns = () => {
       return [
-        tableColumn('collect_type', t('monitor.integrations.collectionMethod'), 150,
-          (_: any, record: ConfigItem) => <>{getCollectType(record)}</>
-        ),
-        tableColumn('interval', t('monitor.integrations.collectionPeriod'), 150,
-          (_: any, record: ConfigItem) => {
+        tableColumn('collect_type', t('monitor.integrations.collectionMethod'), {
+          width: 150,
+          render: (_: any, record: ConfigItem) => <>{getCollectType(record)}</>,
+        }),
+        tableColumn('interval', t('monitor.integrations.collectionPeriod'), {
+          width: 150,
+          render: (_: any, record: ConfigItem) => {
             const interval =
               record?.config_content?.child?.content?.config?.interval;
             return interval ? <Tag color="blue">{interval}</Tag> : <>--</>;
-          }
-        ),
+          },
+        }),
         {
           title: t('common.action'),
           key: 'action',

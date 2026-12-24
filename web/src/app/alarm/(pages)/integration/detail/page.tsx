@@ -1,6 +1,5 @@
 'use client';
 
-import { runWithLoading } from '@/utils/runWithLoading';
 import { triggerBlobDownload } from '@/utils/downloadBlob';
 // NOCA:AI-Secret-Leak-Checker(工具误报:接入详情复制用户已揭示的示例不是硬编码密钥)
 
@@ -113,18 +112,20 @@ const IntegrationDetail: FC = () => {
     }
   }, [sourceItemId]);
 
-  const getSourceDetail = () =>
-    runWithLoading(
-      setLoading,
-      () => getAlertSourcesDetail(sourceItemId as string),
-      (res) => {
-        if (res) {
-          setSource(res);
-          setLogoLoadFailed(false);
-        }
-      },
-      (error) => console.error(error),
-    );
+  const getSourceDetail = async () => {
+    setLoading(true);
+    try {
+      const res = await getAlertSourcesDetail(sourceItemId as string);
+      if (res) {
+        setSource(res);
+        setLogoLoadFailed(false);
+      }
+    } catch (error) {
+      console.error(error);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const applyK8sMetaSnapshot = (
     snapshot: { meta?: K8sMeta; loading: boolean; failed: boolean },
@@ -175,16 +176,18 @@ const IntegrationDetail: FC = () => {
     void getK8sGuideMeta();
   };
 
-  const getIntegrationGuide = (id: string) =>
-    runWithLoading(
-      setIntegrationGuideLoading,
-      () => getAlertSourceIntegrationGuide(id),
-      (res) => setIntegrationGuide(res),
-      (error) => {
-        console.error(error);
-        setIntegrationGuide(undefined);
-      },
-    );
+  const getIntegrationGuide = async (id: string) => {
+    setIntegrationGuideLoading(true);
+    try {
+      const res = await getAlertSourceIntegrationGuide(id);
+      setIntegrationGuide(res);
+    } catch (error) {
+      console.error(error);
+      setIntegrationGuide(undefined);
+    } finally {
+      setIntegrationGuideLoading(false);
+    }
+  };
 
   const fetchGuideTeamSecrets = async () => {
     if (!source?.id) return;
@@ -411,7 +414,7 @@ const IntegrationDetail: FC = () => {
 
   const handleK8sDownload = async (fileKey: string, fileName: string, params: any) => {
     const blob = await downloadK8sFile(fileKey, params);
-    triggerBlobDownload(blob as Blob, fileName, 'removeChild');
+    triggerBlobDownload(blob as Blob, fileName);
     message.success(t('common.successfullyExported'));
   };
 

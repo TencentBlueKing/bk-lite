@@ -28,7 +28,11 @@ from apps.mlops.serializers.anomaly_detection import (
     AnomalyDetectionTrainJobSerializer,
 )
 from apps.mlops.utils.i18n import mlops_message
-from apps.mlops.views.actions import algorithm_config_actions, standard_serving_actions, standard_train_job_actions
+from apps.mlops.views.actions import (
+    AlgorithmConfigActions,
+    StandardServingActions,
+    StandardTrainJobActions,
+)
 from apps.mlops.views.algorithm_config import BaseAlgorithmConfigViewSet
 from apps.mlops.views.base import TeamModelViewSet, algorithm_crud_permissions
 from apps.mlops.views.dataset import BaseDatasetReleaseViewSet, DatasetChildViewSet
@@ -38,9 +42,6 @@ from apps.mlops.views.training import BaseTrainJobViewSet
 from config.drf.pagination import CustomPageNumberPagination
 
 _CrudPermissions = algorithm_crud_permissions("anomaly_detection")
-_AlgorithmConfigActions = algorithm_config_actions("anomaly_detection")
-_StandardTrainJobActions = standard_train_job_actions("anomaly_detection")
-_StandardServingActions = standard_serving_actions("anomaly_detection")
 
 
 class AnomalyDetectionDatasetViewSet(_CrudPermissions, TeamModelViewSet):
@@ -52,7 +53,14 @@ class AnomalyDetectionDatasetViewSet(_CrudPermissions, TeamModelViewSet):
     permission_key = "dataset.anomaly_detection_dataset"
 
 
-class AnomalyDetectionTrainJobViewSet(_StandardTrainJobActions, _CrudPermissions, BaseTrainJobViewSet):
+class AnomalyDetectionTrainJobViewSet(StandardTrainJobActions, _CrudPermissions, BaseTrainJobViewSet):
+    destroy = HasPermission("anomaly_detection-Delete")(StandardTrainJobActions.destroy)
+    get_run_data_list = HasPermission("anomaly_detection-View")(StandardTrainJobActions.get_run_data_list)
+    delete_run = HasPermission("anomaly_detection-Delete")(StandardTrainJobActions.delete_run)
+    get_runs_metrics_list = HasPermission("anomaly_detection-View")(StandardTrainJobActions.get_runs_metrics_list)
+    get_metric_data = HasPermission("anomaly_detection-View")(StandardTrainJobActions.get_metric_data)
+    get_run_params = HasPermission("anomaly_detection-View")(StandardTrainJobActions.get_run_params)
+
     queryset = AnomalyDetectionTrainJob.objects.select_related("dataset_version", "dataset_version__dataset").all()
     serializer_class = AnomalyDetectionTrainJobSerializer
     filterset_class = AnomalyDetectionTrainJobFilter
@@ -143,7 +151,15 @@ class AnomalyDetectionDatasetReleaseViewSet(_CrudPermissions, BaseDatasetRelease
         return super().unarchive(request, *args, **kwargs)
 
 
-class AnomalyDetectionServingViewSet(_StandardServingActions, BaseModelServingViewSet):
+class AnomalyDetectionServingViewSet(StandardServingActions, BaseModelServingViewSet):
+    list = HasPermission("anomaly_detection-View")(StandardServingActions.list)
+    destroy = HasPermission("anomaly_detection-Delete")(StandardServingActions.destroy)
+    create = HasPermission("anomaly_detection-Add")(StandardServingActions.create)
+    update = HasPermission("anomaly_detection-Edit")(StandardServingActions.update)
+    start = HasPermission("anomaly_detection-Start")(StandardServingActions.start)
+    stop = HasPermission("anomaly_detection-Stop")(StandardServingActions.stop)
+    remove = HasPermission("anomaly_detection-Remove")(StandardServingActions.remove)
+
     queryset = AnomalyDetectionServing.objects.select_related("train_job", "train_job__dataset_version", "train_job__dataset_version__dataset").all()
     serializer_class = AnomalyDetectionServingSerializer
     filterset_class = AnomalyDetectionServingFilter
@@ -193,8 +209,12 @@ class AnomalyDetectionServingViewSet(_StandardServingActions, BaseModelServingVi
             return drf_error(mlops_message(request, "error.serving_prediction_failed", detail=str(e)), status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
-class AnomalyDetectionAlgorithmConfigViewSet(_AlgorithmConfigActions, _CrudPermissions, BaseAlgorithmConfigViewSet):
+class AnomalyDetectionAlgorithmConfigViewSet(AlgorithmConfigActions, _CrudPermissions, BaseAlgorithmConfigViewSet):
     """异常检测算法配置视图集"""
+
+    partial_update = HasPermission("anomaly_detection-Edit")(AlgorithmConfigActions.partial_update)
+    by_type = HasPermission("anomaly_detection-View")(AlgorithmConfigActions.by_type)
+    get_image = HasPermission("anomaly_detection-View")(AlgorithmConfigActions.get_image)
 
     algorithm_type = "anomaly_detection"
     queryset = AlgorithmConfig.objects.filter(algorithm_type=algorithm_type)

@@ -342,7 +342,7 @@ const PageTab: React.FC<PageTabProps> = ({ kbId, directoryQuery }) => {
   };
 
   const downloadExportBlob = (blob: Blob, filename: string) => {
-    triggerBlobDownload(blob, filename, 'remove');
+    triggerBlobDownload(blob, filename);
   };
 
   const handleExportOkf = async () => {

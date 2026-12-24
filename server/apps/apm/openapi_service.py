@@ -87,7 +87,9 @@ def list_instances(*, team, page, page_size, keyword, application_id=""):
 def _application_item(obj):
     return {
         "id": str(obj.id),
-        **pick_attrs(obj, "application_id", "name", "description"),
+        "application_id": obj.application_id,
+        "name": obj.name,
+        "description": obj.description,
     }
 
 
@@ -145,7 +147,10 @@ def query_service_metrics(*, team, service_id, start, end, environment=""):
         "timeseries": [
             {
                 "timestamp": point.timestamp.isoformat(),
-                **pick_attrs(point, "request_rate", "error_rate", "p95_ms", "p99_ms"),
+                "request_rate": point.request_rate,
+                "error_rate": point.error_rate,
+                "p95_ms": point.p95_ms,
+                "p99_ms": point.p99_ms,
             }
             for point in red.timeseries
         ],
@@ -213,7 +218,9 @@ def get_trace(*, team, trace_id):
     if visible is None:
         return {"result": False, "message": "调用不存在"}
     return {
-        **pick_attrs(visible, "trace_id", "service_name", "truncated"),
+        "trace_id": visible.trace_id,
+        "service_name": visible.service_name,
+        "truncated": visible.truncated,
         "spans": [_span_item(span) for span in visible.spans],
     }
 
@@ -248,9 +255,14 @@ def _trace_item(item):
 
 def _span_item(span):
     return {
-        **pick_attrs(span, "span_id", "parent_span_id", "name"),
+        "span_id": span.span_id,
+        "parent_span_id": span.parent_span_id,
+        "name": span.name,
         "started_at": span.started_at.isoformat(),
-        **pick_attrs(span, "duration_ms", "status", "kind", "service_name"),
+        "duration_ms": span.duration_ms,
+        "status": span.status,
+        "kind": span.kind,
+        "service_name": span.service_name,
         "attributes": dict(span.attributes),
     }
 
@@ -286,7 +298,9 @@ def create_application(*, team, user_info, application_id, name, description="")
     )
     return {
         "id": str(application.id),
-        **pick_attrs(application, "application_id", "name", "description"),
+        "application_id": application.application_id,
+        "name": application.name,
+        "description": application.description,
     }
 
 

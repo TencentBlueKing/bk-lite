@@ -69,7 +69,7 @@ const MaterialDetailPanel: React.FC<MaterialDetailPanelProps> = ({
         message.error(jsonError.message);
         return;
       }
-      triggerBlobDownload(blob, () => detail.material.name || "download", 'remove');
+      triggerBlobDownload(blob, () => detail.material.name || "download");
     } catch (error) {
       const parsed = await parseExportBlobError(error);
       message.error(parsed?.message || t("wiki.downloadFileFailed"));

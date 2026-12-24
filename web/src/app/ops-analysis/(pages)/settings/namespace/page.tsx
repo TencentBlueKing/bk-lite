@@ -53,19 +53,21 @@ const Namespace: React.FC = () => {
     tableColumn('namespace', t('namespace.title'), {
       width: 150,
     }),
-    tableColumn('enable_tls', t('namespace.tls'), 80,
-      (enable_tls: boolean) => (
+    tableColumn('enable_tls', t('namespace.tls'), {
+      width: 80,
+      render: (enable_tls: boolean) => (
         <Tag color={enable_tls ? 'green' : 'default'}>
           {enable_tls ? t('namespace.tlsEnabled') : t('namespace.tlsDisabled')}
         </Tag>
-      )
-    ),
+      ),
+    }),
     tableColumn('desc', t('namespace.describe'), {
       width: 200,
     }),
-    tableColumn('created_at', t('namespace.createdTime'), 180,
-      (text: string) => (text ? convertToLocalizedTime(text) : '-')
-    ),
+    tableColumn('created_at', t('namespace.createdTime'), {
+      width: 180,
+      render: (text: string) => (text ? convertToLocalizedTime(text) : '-'),
+    }),
     {
       title: t('common.actions'),
       key: 'operation',

@@ -1,6 +1,5 @@
 'use client';
 import { createPagination } from '@/utils/pagination';
-import { runWithLoading } from '@/utils/runWithLoading';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useRef } from 'react';
 import { Button, message, Switch, Popconfirm, Modal } from 'antd';
@@ -206,11 +205,16 @@ const Strategy: React.FC = () => {
     }
   };
 
-  const deleteConfirm = (id: number | string) =>
-    runWithLoading(setConfirmLoading, () => deletePolicy(id), () => {
+  const deleteConfirm = async (id: number | string) => {
+    setConfirmLoading(true);
+    try {
+      await deletePolicy(id);
       message.success(t('common.successfullyDeleted'));
       getAssetInsts();
-    });
+    } finally {
+      setConfirmLoading(false);
+    }
+  };
 
   const enterText = () => {
     getAssetInsts();

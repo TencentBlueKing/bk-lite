@@ -1,6 +1,5 @@
 'use client';
 
-import { runWithLoading } from '@/utils/runWithLoading';
 import { confirmCentered } from '@/utils/confirmCentered';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Card, Space, Table, message } from 'antd';
@@ -87,17 +86,19 @@ const MonitorCmdbTaskPage = () => {
     }
     confirmCentered(t, {
       title: t('ModuleLink.retryBindConfirm'),
-      onOk: () =>
-        runWithLoading(
-          setCreating,
-          () => createMissingCmdbItems(taskId, itemIds),
-          (data) => {
-            setTask(data);
-            setSelectedRetry([]);
-            message.success(t('ModuleLink.createMissingSuccess'));
-          },
-          () => message.error(t('ModuleLink.loadFailed')),
-        ),
+      onOk: async () => {
+        setCreating(true);
+        try {
+          const data = await createMissingCmdbItems(taskId, itemIds);
+          setTask(data);
+          setSelectedRetry([]);
+          message.success(t('ModuleLink.createMissingSuccess'));
+        } catch {
+          message.error(t('ModuleLink.loadFailed'));
+        } finally {
+          setCreating(false);
+        }
+      },
     });
   };
 
@@ -108,17 +109,19 @@ const MonitorCmdbTaskPage = () => {
     }
     confirmCentered(t, {
       title: t('ModuleLink.createMissingConfirm'),
-      onOk: () =>
-        runWithLoading(
-          setCreating,
-          () => createMissingCmdbItems(taskId, selectedNotFound),
-          (data) => {
-            setTask(data);
-            setSelectedNotFound([]);
-            message.success(t('ModuleLink.createMissingSuccess'));
-          },
-          () => message.error(t('ModuleLink.loadFailed')),
-        ),
+      onOk: async () => {
+        setCreating(true);
+        try {
+          const data = await createMissingCmdbItems(taskId, selectedNotFound);
+          setTask(data);
+          setSelectedNotFound([]);
+          message.success(t('ModuleLink.createMissingSuccess'));
+        } catch {
+          message.error(t('ModuleLink.loadFailed'));
+        } finally {
+          setCreating(false);
+        }
+      },
     });
   };
 

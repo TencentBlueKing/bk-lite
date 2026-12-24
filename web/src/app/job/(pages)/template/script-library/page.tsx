@@ -307,7 +307,7 @@ const ScriptLibrary = () => {
   const handleExportScripts = async (ids: number[]) => {
     try {
       const blob = await exportScripts(ids);
-      triggerBlobDownload(new Blob([blob]), 'script-pack.zip', 'setAttribute');
+      triggerBlobDownload(new Blob([blob]), 'script-pack.zip');
       message.success(t('job.exportScriptsSuccess'));
     } catch {
       message.error(t('job.exportScriptsFailed'));
@@ -446,21 +446,24 @@ const ScriptLibrary = () => {
     tableColumn('name', t('job.paramName'), {
       width: 120,
     }),
-    tableColumn('type', t('job.paramType'), 72,
-      (val: ScriptParamType | undefined) =>
-        val === 'enum' ? t('job.paramTypeEnum') : t('job.paramTypeText')
-    ),
+    tableColumn('type', t('job.paramType'), {
+      width: 72,
+      render: (val: ScriptParamType | undefined) =>
+        val === 'enum' ? t('job.paramTypeEnum') : t('job.paramTypeText'),
+    }),
     tableColumn('default', t('job.defaultValue'), {
       width: 100,
     }),
-    tableColumn('is_required', t('job.isRequired'), 88,
-      (val: boolean) =>
-        val ? <CheckOutlined className="text-green-500" /> : <CloseOutlined className="text-gray-400" />
-    ),
-    tableColumn('is_encrypted', t('job.isEncrypted'), 88,
-      (val: boolean) =>
-        val ? <CheckOutlined className="text-green-500" /> : <CloseOutlined className="text-gray-400" />
-    ),
+    tableColumn('is_required', t('job.isRequired'), {
+      width: 88,
+      render: (val: boolean) =>
+        val ? <CheckOutlined className="text-green-500" /> : <CloseOutlined className="text-gray-400" />,
+    }),
+    tableColumn('is_encrypted', t('job.isEncrypted'), {
+      width: 88,
+      render: (val: boolean) =>
+        val ? <CheckOutlined className="text-green-500" /> : <CloseOutlined className="text-gray-400" />,
+    }),
     tableColumn('description', t('job.paramDescription')),
     {
       title: t('job.operation'),
@@ -500,13 +503,14 @@ const ScriptLibrary = () => {
     tableColumn('name', t('job.scriptName'), {
       width: 180,
     }),
-    tableColumn('script_type', t('job.scriptType'), 120,
-      (_: unknown, record: Script) => (
+    tableColumn('script_type', t('job.scriptType'), {
+      width: 120,
+      render: (_: unknown, record: Script) => (
         <Tag color={SCRIPT_TYPE_COLOR[record.script_type] || 'default'} className="m-0">
           {record.script_type_display || record.script_type?.toUpperCase()}
         </Tag>
-      )
-    ),
+      ),
+    }),
     tableColumn('team_name', t('job.organization'), {
       width: organizationColumnWidth,
       render: (_: unknown, record: Script) => <OrganizationTags names={record.team_name} />,
@@ -514,12 +518,14 @@ const ScriptLibrary = () => {
     tableColumn('created_by', t('job.creator'), {
       width: 120,
     }),
-    tableColumn('current_revision_label', t('job.version'), 160,
-      (value: string) => <VersionBadge value={value} fallback="--" />
-    ),
-    tableColumn('updated_at', t('job.updateTime'), 180,
-      (_: unknown, record: Script) => <span>{formatTime(record.updated_at)}</span>
-    ),
+    tableColumn('current_revision_label', t('job.version'), {
+      width: 160,
+      render: (value: string) => <VersionBadge value={value} fallback="--" />,
+    }),
+    tableColumn('updated_at', t('job.updateTime'), {
+      width: 180,
+      render: (_: unknown, record: Script) => <span>{formatTime(record.updated_at)}</span>,
+    }),
     tableColumn('description', t('job.scriptDescription'), {
       width: 200,
       ellipsis: true,

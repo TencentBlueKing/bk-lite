@@ -93,9 +93,13 @@ def list_policies(*, team, page, page_size, keyword, monitor_object_id=None):
 
 def _object_item(obj):
     return {
-        **pick_attrs(obj, "id", "name", "display_name"),
+        "id": obj.id,
+        "name": obj.name,
+        "display_name": obj.display_name,
         "type": obj.type_id,
-        **pick_attrs(obj, "level", "parent_id", "description"),
+        "level": obj.level,
+        "parent_id": obj.parent_id,
+        "description": obj.description,
     }
 
 
@@ -313,7 +317,10 @@ def _metric_item(obj):
         if raw not in (None, ""):
             names.append(str(raw))
     return {
-        **pick_attrs(obj, "id", "name", "display_name", "unit"),
+        "id": obj.id,
+        "name": obj.name,
+        "display_name": obj.display_name,
+        "unit": obj.unit,
         "dimensions": names,
         "description": obj.description or "",
     }
@@ -399,7 +406,10 @@ def get_plugin_form(*, team, plugin_id):
     form = template.content if template is not None and isinstance(template.content, dict) else {}
     return {
         "plugin_id": plugin.id,
-        **pick_attrs(plugin, "name", "display_name", "collect_type", "collector"),
+        "name": plugin.name,
+        "display_name": plugin.display_name,
+        "collect_type": plugin.collect_type,
+        "collector": plugin.collector,
         "form": form,
     }
 
@@ -640,7 +650,9 @@ def _policy_group_item(group, default_ids, plugin_id):
         if plugin_id is not None and matches:
             applicable += 1
         item = {
-            **pick_attrs(rule, "id", "name", "plugin_id"),
+            "id": rule.id,
+            "name": rule.name,
+            "plugin_id": rule.plugin_id,
             "plugin_name": rule.plugin.name if rule.plugin_id else "",
             "threshold": rule.policy.threshold if rule.policy_id else None,
         }

@@ -1,4 +1,3 @@
-import { runWithLoading } from '@/utils/runWithLoading';
 import { confirmCentered } from '@/utils/confirmCentered';
 import React, { useState, useEffect } from 'react';
 import informationList from './list.module.scss';
@@ -606,25 +605,27 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
     ]
     : [];
 
-  const handleSyncMonitor = () =>
-    runWithLoading(
-      setIsSyncingMonitor,
-      () => pushToMonitor(instUuid),
-      (res) => {
-        const key = resolveMonitorLinkMessage(res);
-        const text = t(key);
-        const status = res?.link_status;
-        if (status === 'ok') {
-          message.success(text);
-          onsuccessEdit?.();
-        } else if (status === 'not_found' || status === 'conflict') {
-          message.warning(text);
-        } else {
-          message.error(text);
-        }
-      },
-      () => message.error(t('Model.systemLinkageSyncFailed')),
-    );
+  const handleSyncMonitor = async () => {
+    setIsSyncingMonitor(true);
+    try {
+      const res = await pushToMonitor(instUuid);
+      const key = resolveMonitorLinkMessage(res);
+      const text = t(key);
+      const status = res?.link_status;
+      if (status === 'ok') {
+        message.success(text);
+        onsuccessEdit?.();
+      } else if (status === 'not_found' || status === 'conflict') {
+        message.warning(text);
+      } else {
+        message.error(text);
+      }
+    } catch {
+      message.error(t('Model.systemLinkageSyncFailed'));
+    } finally {
+      setIsSyncingMonitor(false);
+    }
+  };
 
   const isMonitorLinked = Boolean(String(instDetail?.monitor_id || '').trim());
   const canOperateMonitor =

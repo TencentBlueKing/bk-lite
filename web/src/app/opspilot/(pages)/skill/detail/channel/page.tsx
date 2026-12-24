@@ -605,8 +605,9 @@ const SkillChannelPage: React.FC = () => {
           );
         },
       }),
-      tableColumn('channel_type', t('skill.channel.type', '渠道类型'), 150,
-        (type: string, item: TableItem) => {
+      tableColumn('channel_type', t('skill.channel.type', '渠道类型'), {
+        width: 150,
+        render: (type: string, item: TableItem) => {
           if (item.isSkeleton) {
             return <Skeleton.Input active size="small" className="!h-5 !w-16 !min-w-0 !rounded" />;
           }
@@ -616,10 +617,11 @@ const SkillChannelPage: React.FC = () => {
               {channelTypeLabel(t, type)}
             </Tag>
           );
-        }
-      ),
-      tableColumn('enabled', t('skill.channel.status', '启停'), 130,
-        (_: boolean, item: TableItem) => {
+        },
+      }),
+      tableColumn('enabled', t('skill.channel.status', '启停'), {
+        width: 130,
+        render: (_: boolean, item: TableItem) => {
           if (item.isSkeleton) {
             return (
               <div className="flex items-center gap-2">
@@ -649,8 +651,8 @@ const SkillChannelPage: React.FC = () => {
               </span>
             </div>
           );
-        }
-      ),
+        },
+      }),
       {
         title: t('common.action', '操作'),
         key: 'action',

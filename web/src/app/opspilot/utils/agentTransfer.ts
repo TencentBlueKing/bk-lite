@@ -30,7 +30,7 @@ export function takeAgentImportNotes(): string[] {
 }
 
 export function downloadBlob(blob: Blob, filename: string) {
-  triggerBlobDownload(blob, filename, 'remove');
+  triggerBlobDownload(blob, filename);
 }
 
 export async function readBlobError(error: unknown, fallback: string): Promise<string> {

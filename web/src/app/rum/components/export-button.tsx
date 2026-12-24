@@ -19,7 +19,7 @@ function rowsToCsv(rows: Record<string, unknown>[]): string {
 
 function download(filename: string, content: string, type: string) {
   const blob = new Blob([content], { type });
-  triggerBlobDownload(blob, filename, 'remove');
+  triggerBlobDownload(blob, filename);
 }
 
 export function exportRowsToCsv(rows: Record<string, unknown>[]): string {

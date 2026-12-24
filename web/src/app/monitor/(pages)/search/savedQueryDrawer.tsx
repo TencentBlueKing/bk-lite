@@ -71,11 +71,12 @@ const SavedQueryDrawer = forwardRef<SavedQueryDrawerRef, SavedQueryDrawerProps>(
       tableColumn('name', t('common.name'), {
         width: 200
       }),
-      tableColumn('created_at', t('monitor.search.saveTime'), 200,
-        (text: string) => (
+      tableColumn('created_at', t('monitor.search.saveTime'), {
+        width: 200,
+        render: (text: string) => (
           <>{text ? convertToLocalizedTime(text) : '--'}</>
         )
-      ),
+      }),
       {
         title: t('common.action'),
         key: 'action',

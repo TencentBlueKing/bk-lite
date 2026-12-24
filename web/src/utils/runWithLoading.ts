@@ -7,15 +7,11 @@ export async function runWithLoading<T>(
   setLoading: (loading: boolean) => void,
   request: () => Promise<T>,
   onSuccess?: (result: T) => void,
-  onError?: (error: unknown) => void,
 ): Promise<void> {
   setLoading(true);
   try {
     const result = await request();
     onSuccess?.(result);
-  } catch (error) {
-    if (!onError) throw error;
-    onError(error);
   } finally {
     setLoading(false);
   }

@@ -138,10 +138,11 @@ const OperationLog: React.FC = () => {
       tableColumn('operator_object', t('OperationLog.operationObject'), {
         width: 160,
       }),
-      tableColumn('action', t('OperationLog.operationType'), 120,
-        (action: string) =>
-          t(`settings.operationLog.operationOpts.${action}`)
-      ),
+      tableColumn('action', t('OperationLog.operationType'), {
+        width: 120,
+        render: (action: string) =>
+          t(`settings.operationLog.operationOpts.${action}`),
+      }),
       tableColumn('created_at', t('OperationLog.operationTime'), {
         width: 200,
         // TODO(timezone): 与全站 convertToLocalizedTime 约定不一致——当前原样显示后端 DRF 输出的用户时区串，

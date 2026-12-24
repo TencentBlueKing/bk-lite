@@ -273,7 +273,8 @@ const useIntegrationApi = () => {
           `/monitor/api/monitor_plugin/${String(id)}/collector_pack_status/`
         );
       },
-      createCustomTemplate: bindPost<Record<string, any>>(post, `/monitor/api/monitor_plugin/`),
+      createCustomTemplate: async (data: Record<string, any>) =>
+        await post(`/monitor/api/monitor_plugin/`, data, { metricRequestSlot: true }),
       updateCustomTemplate: async (id: React.Key, data: Record<string, any>) => {
         return await put(`/monitor/api/monitor_plugin/${String(id)}/`, data);
       },
