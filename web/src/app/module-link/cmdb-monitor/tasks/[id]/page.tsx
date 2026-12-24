@@ -1,7 +1,6 @@
 'use client';
 
-import { confirmCentered } from '@/utils/confirmCentered';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Button, Card, Checkbox, Modal, Select, Space, Table, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useParams } from 'next/navigation';
@@ -9,6 +8,7 @@ import { applySameOriginNavigation } from '@/console-layout';
 import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
 import { useMonitorObjects } from '@/app/module-link/useMonitorObjects';
+import { groupLinkTaskItems, useLinkTask } from '@/app/module-link/useLinkTask';
 import MonitorCmdbBindModal from '@/app/module-link/MonitorCmdbBindModal';
 import {
   useModuleLinkApi,
@@ -16,14 +16,14 @@ import {
   type CmdbMonitorTaskItem,
 } from '@/app/module-link/api';
 
-const STATUS_ORDER = [
-  'needs_object',
-  'not_found',
-  'conflict',
-  'ok',
-  'already_linked',
-  'failed',
-  'skipped_model',
+const STATUS_SECTIONS = [
+  { status: 'needs_object', label: 'ModuleLink.statusNeedsObject' },
+  { status: 'not_found', label: 'ModuleLink.statusNotFound', hint: 'ModuleLink.configureHint' },
+  { status: 'conflict', label: 'ModuleLink.statusConflict' },
+  { status: 'ok', label: 'ModuleLink.statusOk', hint: 'ModuleLink.statusOkHint' },
+  { status: 'already_linked', label: 'ModuleLink.statusAlreadyLinked', hint: 'ModuleLink.statusAlreadyLinkedHint' },
+  { status: 'failed', label: 'ModuleLink.statusFailed' },
+  { status: 'skipped_model', label: 'ModuleLink.statusSkipped' },
 ] as const;
 
 const CmdbMonitorTaskPage = () => {
@@ -34,8 +34,9 @@ const CmdbMonitorTaskPage = () => {
     useModuleLinkApi();
   const { get } = useApiClient();
   const getMonitorObject = useMonitorObjects(get);
-  const [task, setTask] = useState<CmdbMonitorTask | null>(null);
-  const [loading, setLoading] = useState(false);
+  const { task, setTask, loading, loadTask, handleCancel } = useLinkTask<CmdbMonitorTask>(
+    taskId, getCmdbMonitorTask, cancelCmdbMonitorTask,
+  );
   const [objects, setObjects] = useState<Array<{ id: number; name: string }>>([]);
   const [assignOpen, setAssignOpen] = useState(false);
   const [assignItems, setAssignItems] = useState<CmdbMonitorTaskItem[]>([]);
@@ -43,24 +44,6 @@ const CmdbMonitorTaskPage = () => {
   const [remember, setRemember] = useState(false);
   const [assigning, setAssigning] = useState(false);
   const [bindItem, setBindItem] = useState<CmdbMonitorTaskItem | null>(null);
-
-  const loadTask = useCallback(async () => {
-    if (!taskId) return;
-    setLoading(true);
-    try {
-      const data = await getCmdbMonitorTask(taskId);
-      setTask(data);
-    } catch {
-      setTask(null);
-      message.error(t('ModuleLink.loadFailed'));
-    } finally {
-      setLoading(false);
-    }
-  }, [getCmdbMonitorTask, taskId, t]);
-
-  useEffect(() => {
-    void loadTask();
-  }, [loadTask]);
 
   useEffect(() => {
     void getMonitorObject()
@@ -70,9 +53,8 @@ const CmdbMonitorTaskPage = () => {
       .catch(() => setObjects([]));
   }, [getMonitorObject]);
 
-  const items = task?.items || [];
   const drafts = task?.drafts || [];
-  const summary = task?.summary || {};
+  const sections = groupLinkTaskItems(STATUS_SECTIONS, task?.items || [], task?.summary || {});
 
   const columns: ColumnsType<CmdbMonitorTaskItem> = useMemo(
     () => [
@@ -127,43 +109,6 @@ const CmdbMonitorTaskPage = () => {
     );
   };
 
-  const handleCancel = () => {
-    confirmCentered(t, {
-      title: t('ModuleLink.cancelConfirm'),
-      onOk: async () => {
-        const data = await cancelCmdbMonitorTask(taskId);
-        setTask(data);
-        message.success(t('ModuleLink.cancelled'));
-      },
-    });
-  };
-
-  const statusLabel = (status: string) => {
-    const keys: Record<string, string> = {
-      ok: 'ModuleLink.statusOk',
-      already_linked: 'ModuleLink.statusAlreadyLinked',
-      not_found: 'ModuleLink.statusNotFound',
-      conflict: 'ModuleLink.statusConflict',
-      failed: 'ModuleLink.statusFailed',
-      skipped_model: 'ModuleLink.statusSkipped',
-      needs_object: 'ModuleLink.statusNeedsObject',
-    };
-    return t(keys[status] || status);
-  };
-
-  const statusHint = (status: string) => {
-    const keys: Record<string, string> = {
-      ok: 'ModuleLink.statusOkHint',
-      already_linked: 'ModuleLink.statusAlreadyLinkedHint',
-    };
-    return keys[status] ? t(keys[status]) : '';
-  };
-
-  const visibleStatuses = STATUS_ORDER.filter((status) => {
-    if (items.some((item) => item.status === status)) return true;
-    return Number(summary[status] || 0) > 0;
-  });
-
   return (
     <div className="flex h-full min-h-0 flex-col gap-4 overflow-auto bg-[var(--color-bg-1)] p-5">
       <div className="flex items-start justify-between gap-4">
@@ -182,20 +127,20 @@ const CmdbMonitorTaskPage = () => {
           </Button>
         </Space>
       </div>
-      {visibleStatuses.length > 0 ? (
+      {sections.length > 0 ? (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-          {visibleStatuses.map((status) => (
+          {sections.map(({ status, label, count }) => (
             <Card key={status} size="small">
-              <div className="text-[var(--color-text-3)]">{statusLabel(status)}</div>
+              <div className="text-[var(--color-text-3)]">{t(label)}</div>
               <div className="text-xl font-semibold text-[var(--color-text-1)]">
-                {Number(summary[status] ?? items.filter((item) => item.status === status).length)}
+                {count}
               </div>
             </Card>
           ))}
         </div>
       ) : null}
-      {visibleStatuses.map((status) => {
-        const rows = items.filter((item) => item.status === status);
+      {sections.map(({ status, label, hint, rows }) => {
+        const hintText = hint ? t(hint) : '';
         const extra =
           status === 'not_found' ? (
             <Space wrap>
@@ -214,13 +159,11 @@ const CmdbMonitorTaskPage = () => {
           <Card
             key={`table-${status}`}
             size="small"
-            title={statusLabel(status)}
+            title={t(label)}
             extra={extra}
           >
-            {status === 'not_found' ? (
-              <p className="mt-0 text-[var(--color-text-3)]">{t('ModuleLink.configureHint')}</p>
-            ) : statusHint(status) ? (
-              <p className="mt-0 text-[var(--color-text-3)]">{statusHint(status)}</p>
+            {status === 'not_found' || hintText ? (
+              <p className="mt-0 text-[var(--color-text-3)]">{hintText}</p>
             ) : null}
             <Table
               rowKey="id"
