@@ -29,7 +29,7 @@ def _grant(mocker, team=1):
             "is_superuser": False,
         },
     )
-    mocker.patch("apps.node_mgmt.services.node.get_permission_rules", return_value={"team": [team]})
+    mocker.patch("apps.node_mgmt.services.node.get_node_data_permission", return_value={"team": [team]})
 
 
 def test_node_usage_statistics_counts_online_and_regions(mocker):

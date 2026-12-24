@@ -11,7 +11,12 @@ from apps.core.utils.current_team_scope import (
     scope_permission_queryset,
     validate_assignable_organizations,
 )
-from apps.core.utils.permission_utils import get_instance_permission_map, get_permission_rules, grant_team_permissions, union_grant_permissions
+from apps.core.utils.permission_utils import (
+    get_instance_permission_map,
+    get_permissions_rules,
+    grant_team_permissions,
+    union_grant_permissions,
+)
 from apps.core.utils.team_utils import get_current_team
 from apps.core.utils.web_utils import WebUtils
 from apps.node_mgmt.constants.node import NodeConstants
@@ -34,6 +39,86 @@ def normalize_orgs(values):
         return set(_normalize_organization_ids(values))
     except BaseAppException:
         return set()
+
+
+def _normalize_region_id(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _merge_instance_row(instances, index, row):
+    if not isinstance(row, dict):
+        return
+    node_id = row.get("id")
+    if node_id in (None, "", -1, "-1", 0, "0"):
+        return
+    sid = str(node_id)
+    existing = index.get(sid)
+    if existing is None:
+        stored = dict(row)
+        instances.append(stored)
+        index[sid] = stored
+        return
+    existing["permission"] = union_grant_permissions(existing.get("permission"), row.get("permission"))
+
+
+def get_node_data_permission(user, current_team, include_children=False, organization_ids=None):
+    """按配置页保存的 instance/云区域规则解析节点数据权限。"""
+    module_result = get_permissions_rules(
+        user,
+        current_team,
+        "node_mgmt",
+        NodeConstants.INSTANCE_MODULE,
+        include_children=include_children,
+    )
+    if not isinstance(module_result, dict) or module_result.get("result") is False:
+        return {}
+
+    data = module_result.get("data")
+    if not isinstance(data, dict):
+        return {}
+
+    if "all" in data or not data:
+        team = module_result.get("team") or []
+        all_bucket = data.get("all")
+        if isinstance(all_bucket, dict) and all_bucket.get("team"):
+            team = all_bucket.get("team")
+        return {"instance": [], "team": list(team)}
+
+    instances = []
+    index = {}
+    region_team_grants = {}
+    for region_key, bucket in data.items():
+        if not isinstance(bucket, dict):
+            continue
+        for row in bucket.get("instance") or []:
+            _merge_instance_row(instances, index, row)
+        if bucket.get("team"):
+            region_id = _normalize_region_id(region_key)
+            if region_id is not None:
+                region_team_grants[region_id] = bucket.get("team")
+
+    if region_team_grants:
+        queryset = Node.objects.filter(cloud_region_id__in=region_team_grants).prefetch_related("nodeorganization_set")
+        org_ids = [org_id for org_id in (organization_ids or []) if org_id not in (None, "")]
+        if org_ids:
+            queryset = queryset.filter(nodeorganization__organization__in=org_ids).distinct()
+        for node in queryset:
+            team_permissions = grant_team_permissions(
+                region_team_grants.get(node.cloud_region_id),
+                get_node_organizations(node),
+            )
+            if not team_permissions:
+                continue
+            _merge_instance_row(
+                instances,
+                index,
+                {"id": str(node.id), "permission": team_permissions},
+            )
+
+    return {"instance": instances, "team": []}
 
 
 def get_node_permission(request):
@@ -69,12 +154,11 @@ def get_node_permission(request):
     if not authorized_groups or current_team_int not in authorized_groups:
         return {}
 
-    permission = get_permission_rules(
+    permission = get_node_data_permission(
         user,
         current_team_int,
-        "node_mgmt",
-        NodeConstants.MODULE,
         include_children=include_children,
+        organization_ids=authorized_groups,
     )
     return permission if isinstance(permission, dict) else {}
 
