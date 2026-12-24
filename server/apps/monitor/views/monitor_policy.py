@@ -13,7 +13,7 @@ from apps.core.decorators.api_permission import HasPermission
 from apps.core.exceptions.base_app_exception import BaseAppException, ForbiddenException, UnauthorizedException, ValidationAppException
 from apps.core.utils.current_team_scope import resolve_current_team_data_scope, scope_permission_queryset, validate_assignable_organizations
 from apps.core.utils.module_scope import client_id_from_request
-from apps.core.utils.permission_utils import get_permission_rules
+from apps.core.utils.permission_utils import get_permission_rules, grant_team_ids, permission_for_listed_instance, permission_with_team_operation
 from apps.core.utils.team_utils import get_current_team
 from apps.core.utils.user_group import normalize_user_group_ids
 from apps.core.utils.web_utils import WebUtils
@@ -33,8 +33,8 @@ from apps.monitor.services.policy import PolicyService
 from apps.monitor.services.policy_baseline import PolicyBaselineService
 from apps.monitor.services.policy_bulk import build_bulk_policy_payloads, normalize_stored_metric_unit
 from apps.monitor.services.policy_dry_run import PolicyDryRunService
-from apps.monitor.services.policy_preview import PolicyPreviewService
 from apps.monitor.services.policy_methods import source_has_dispatch_targets
+from apps.monitor.services.policy_preview import PolicyPreviewService
 from apps.monitor.utils.pagination import parse_page_params
 from apps.system_mgmt.models.operation_log import OperationLog
 from config.drf.pagination import CustomPageNumberPagination
@@ -57,10 +57,10 @@ def _build_actor_context(request):
 
 
 def _operate_only_permission(permission):
+    filtered = permission_with_team_operation(permission, "Operate")
     return {
-        **permission,
-        "team": permission.get("team", []),
-        "instance": [item for item in permission.get("instance", []) if isinstance(item, dict) and "Operate" in item.get("permission", [])],
+        **filtered,
+        "instance": [item for item in filtered.get("instance", []) if isinstance(item, dict) and "Operate" in item.get("permission", [])],
     }
 
 
@@ -181,7 +181,7 @@ class MonitorPolicyViewSet(viewsets.ModelViewSet):
             return
         permission = self._get_effective_permission(monitor_object_id)
         current_team = str(self._get_data_scope().current_team)
-        if current_team not in {str(item) for item in permission.get("team", [])}:
+        if int(current_team) not in set(grant_team_ids(permission.get("team", []), "Operate")):
             raise BaseAppException("当前项目无策略模板操作权限")
 
     @action(methods=["get"], detail=True, url_path="scan_instances")
@@ -235,10 +235,12 @@ class MonitorPolicyViewSet(viewsets.ModelViewSet):
         inst_permission_map = {i["id"]: i["permission"] for i in permission.get("instance", [])}
 
         for instance_info in results:
-            if instance_info["id"] in inst_permission_map:
-                instance_info["permission"] = inst_permission_map[instance_info["id"]]
-            else:
-                instance_info["permission"] = PermissionConstants.DEFAULT_PERMISSION
+            instance_info["permission"] = permission_for_listed_instance(
+                permission,
+                instance_info["id"],
+                instance_info.get("organizations") or [],
+                inst_permission_map,
+            )
 
         return WebUtils.response_success(dict(count=queryset.count(), items=results))
 

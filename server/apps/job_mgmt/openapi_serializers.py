@@ -307,6 +307,52 @@ class ScriptListItemSerializer(OpenAPIRequestSerializer):
     script_type = serializers.CharField()
     timeout = serializers.IntegerField()
     is_built_in = serializers.BooleanField()
+    params = serializers.ListField(child=serializers.DictField(), required=False)
+
+
+class ScriptDescribeRequestSerializer(OpenAPIRequestSerializer):
+    script_id = serializers.IntegerField(min_value=1)
+
+
+class TargetSearchRequestSerializer(OpenAPIRequestSerializer):
+    keyword = serializers.CharField(required=False, allow_blank=True, default="", max_length=128)
+    source = serializers.ChoiceField(required=False, allow_blank=True, choices=["", "manual", "node_mgmt"], default="")
+    os_type = serializers.ChoiceField(required=False, allow_blank=True, choices=["", "linux", "windows"], default="")
+    page_size = serializers.IntegerField(required=False, min_value=1, max_value=100, default=20)
+    cursor = serializers.CharField(required=False, allow_blank=True, default="", max_length=64)
+
+
+class PlaybookListRequestSerializer(OpenAPIRequestSerializer):
+    name = serializers.CharField(required=False, allow_blank=True, default="", max_length=128)
+    path = serializers.CharField(required=False, allow_blank=True, default="", max_length=256)
+    page = serializers.IntegerField(required=False, default=1)
+    page_size = serializers.IntegerField(required=False, default=20)
+
+
+class PlaybookExecuteRequestSerializer(OpenAPIRequestSerializer):
+    name = serializers.CharField(required=False, allow_blank=True, default="", max_length=256)
+    target_source = serializers.ChoiceField(choices=["manual"])
+    target_list = serializers.ListField(child=FileDistributeTargetSerializer(), min_length=1, max_length=500)
+    playbook_id = serializers.IntegerField(required=False, min_value=1)
+    script_id = serializers.IntegerField(required=False, min_value=1)
+    script_content = serializers.CharField(required=False, allow_blank=True, default="")
+    playbook_version = serializers.CharField(required=False, allow_blank=True, default="", max_length=32)
+    params = serializers.ListField(child=serializers.DictField(), required=False, default=list, max_length=100)
+    timeout = serializers.IntegerField(required=False, default=600, min_value=1, max_value=86400)
+
+    def validate(self, attrs):
+        modes = [bool(attrs.get("script_id")), bool(attrs.get("playbook_id")), bool(attrs.get("script_content"))]
+        if sum(modes) != 1 or not attrs.get("playbook_id"):
+            raise serializers.ValidationError("script_id、playbook_id、script_content 只能有一个")
+        return _validate_target_source_ids(attrs)
+
+
+class ExecutionHistoryRequestSerializer(OpenAPIRequestSerializer):
+    script_id = serializers.IntegerField(required=False, min_value=1)
+    scheduled_task_id = serializers.IntegerField(required=False, min_value=1)
+    days = serializers.IntegerField(required=False, default=7, min_value=1, max_value=3650)
+    limit = serializers.IntegerField(required=False, default=20, min_value=1, max_value=100)
+    cursor = serializers.IntegerField(required=False, min_value=1)
 
 
 class ScriptListResponseSerializer(OpenAPIRequestSerializer):

@@ -1,8 +1,8 @@
 import json
-import tomllib
 from types import SimpleNamespace
 
 import pytest
+import tomllib
 
 from apps.cmdb.node_configs.config_factory import NodeParamsFactory
 
@@ -32,6 +32,7 @@ def test_ssl_cer_node_params_send_domain_and_inst_name_without_secrets():
     assert headers["cmdbexecutor_type"] == "protocol"
     assert headers["cmdbport"] == "443"
     assert "www.baidu.cn" in headers["cmdbhosts"]
+    assert "blank" in headers["cmdbhosts"]
     targets = json.loads(headers["cmdbssl_cer_targets"])
     assert {"inst_name": "rex-test", "domain": "www.baidu.cn"} in targets
     assert {"inst_name": "blank", "domain": ""} in targets

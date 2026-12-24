@@ -63,6 +63,7 @@ class Endpoint:
     dispatch: str = DISPATCH_LOCAL
     summary: str = ""
     operation_log: OperationLogSpec | None = None
+    pass_caller: bool = False
 
     @property
     def path(self) -> str:
@@ -88,6 +89,7 @@ class OpenAPIRegistry:
         param_map: dict = None,
         summary: str = "",
         operation_log: OperationLogSpec | None = None,
+        pass_caller: bool = False,
     ) -> Endpoint:
         func_name = getattr(func, "__name__", repr(func))
 
@@ -140,6 +142,12 @@ class OpenAPIRegistry:
                         f"openapi_expose({func_name}): inject='user_info' 要求 serializer 声明名为 " "'team' 的组织锚点字段（网关据此抽取并注入 user_info）"
                     )
 
+        if pass_caller:
+            if "caller" not in params:
+                raise ImproperlyConfigured(f"openapi_expose({func_name}): pass_caller=True 要求函数具有 caller 参数")
+            if "caller" in serializer_fields:
+                raise ImproperlyConfigured(f"openapi_expose({func_name}): serializer 不得声明 caller 字段")
+
         if permission and not permission_app:
             raise ImproperlyConfigured(
                 f"openapi_expose({func_name}): 声明 permission 时必须同时声明 permission_app" "（取值为该应用菜单定义的 client_id，如 patch_mgmt → 'patch'）"
@@ -165,6 +173,7 @@ class OpenAPIRegistry:
             param_map=dict(param_map or {}),
             summary=summary,
             operation_log=operation_log,
+            pass_caller=pass_caller,
         )
         self._endpoints[key] = endpoint
         return endpoint

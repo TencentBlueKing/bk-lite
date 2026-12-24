@@ -51,6 +51,22 @@ class TdsqlInfo:
         finally:
             conn.close()
 
+    async def probe(self):
+        import asyncio
+
+        from core.collection.contracts import AccessProbeResult, AccessProbeStatus
+        from core.collection.minimal_probe import classify_probe_failure
+
+        def _read_version():
+            rows = self._query("SELECT VERSION() AS v")
+            return rows
+
+        try:
+            await asyncio.to_thread(_read_version)
+            return AccessProbeResult(status=AccessProbeStatus.READY)
+        except Exception as error:  # noqa: BLE001
+            return classify_probe_failure(error)
+
     def list_all_resources(self):
         """返回标准格式:{"result": {"tdsql": [model_data]}, "success": True}。"""
         model_data = {

@@ -267,3 +267,4 @@ class TestGetHostsSkipsBrandResolution:
 
         # 3 个 instance:get_hosts 不应触发 resolve_brand,set_credential 只调一次
         assert resolve_call_count[0] <= 1, f"resolve_brand 应只在 set_credential 触发 1 次,实际 {resolve_call_count[0]} 次"
+        assert params.get_hosts() == ("hosts", "10.0.0.1,10.0.0.2,10.0.0.3")

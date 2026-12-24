@@ -291,7 +291,7 @@ const SkillSettingsForm = ({ id }: { id: string }) => {
   useEffect(() => {
     if (!isTestChatFullscreen) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented) {
         setIsTestChatFullscreen(false);
       }
     };
@@ -369,7 +369,7 @@ const SkillSettingsForm = ({ id }: { id: string }) => {
     }
   };
 
-  const handleSendMessage = async (userMessage: string, currentMessages: CustomChatMessage[] = [], userMessageObj?: CustomChatMessage): Promise<{
+  const handleSendMessage = async (userMessage: string, _currentMessages?: CustomChatMessage[], userMessageObj?: CustomChatMessage): Promise<{
     url: string;
     payload: any;
     interruptRequest?: {
@@ -381,18 +381,12 @@ const SkillSettingsForm = ({ id }: { id: string }) => {
     try {
       const values = await form.validateFields();
 
-      const chatHistory = chatHistoryEnabled && quantity
-        ? currentMessages.slice(-quantity).map(msg => ({
-          message: msg.content,
-          event: msg.role
-        }))
-        : [];
-
       const attachmentIds = (userMessageObj?.attachments || [])
         .filter((item: { status?: string }) => item.status === 'ready' || item.status === undefined)
         .map((item: { id: number }) => item.id);
 
       const distributeFileIds = pendingDistributeIds.current;
+      pendingDistributeIds.current = [];
 
       const payload: any = {
         user_message: userMessage,
@@ -416,7 +410,6 @@ const SkillSettingsForm = ({ id }: { id: string }) => {
           required_tools: pkg.required_tools || [],
           triggers: pkg.triggers || [],
         })),
-        chat_history: chatHistory,
         conversation_window_size: chatHistoryEnabled ? quantity : undefined,
         temperature: 1,
         show_think: false,
@@ -1186,20 +1179,20 @@ const SkillSettingsForm = ({ id }: { id: string }) => {
           >
             <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg)] shadow-2xs">
               {/* 调试面板 Header */}
-              <div className="flex h-11 shrink-0 items-center justify-between border-b border-[var(--color-border-1)] px-4 bg-[var(--color-fill-1)]/60">
-                <div className="flex items-center gap-2">
-                  <span className="flex h-5 w-5 items-center justify-center rounded bg-[var(--color-primary)] text-white shadow-2xs">
+              <div className="flex h-11 shrink-0 items-center justify-between gap-2 whitespace-nowrap border-b border-[var(--color-border-1)] px-4 bg-[var(--color-fill-1)]/60">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-[var(--color-primary)] text-white shadow-2xs">
                     <SendOutlined className="text-[10px]" />
                   </span>
                   <span className="text-[13px] font-semibold text-[var(--color-text-1)]">{t('chat.test')}</span>
                   {currentModelName && (
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--color-bg)] px-2.5 py-0.5 text-xs text-[var(--color-text-2)] font-mono border border-[var(--color-border-1)] shadow-2xs">
-                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-neutral-pulse" />
-                      {currentModelName}
+                    <span title={currentModelName} className="inline-flex min-w-0 items-center gap-1.5 rounded-full bg-[var(--color-bg)] px-2.5 py-0.5 text-xs text-[var(--color-text-2)] font-mono border border-[var(--color-border-1)] shadow-2xs">
+                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--color-success)] animate-neutral-pulse" />
+                      <span className="truncate">{currentModelName}</span>
                     </span>
                   )}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex shrink-0 items-center gap-2">
                   <span className="rounded bg-[var(--color-bg)] border border-[var(--color-border-1)] px-2 py-0.5 text-[11px] text-[var(--color-text-3)]">
                     {t('skill.settings.testEnv')}
                   </span>
@@ -1217,8 +1210,10 @@ const SkillSettingsForm = ({ id }: { id: string }) => {
               </div>
 
               {/* 调试面板 Chat 内容区 */}
-              <div className="flex-1 min-h-0 overflow-hidden bg-[var(--color-bg)]">
+              <div className={`flex-1 min-h-0 overflow-hidden bg-[var(--color-bg)] ${isTestChatFullscreen ? '' : '[body:has(.wc-fab-launcher)_&]:pb-8'}`}>
                 <CustomChatSSE
+                  key={id}
+                  testConversation={{ skillId: Number(id), sessionId: debugThreadId, onSession: setDebugThreadId }}
                   showHeader={false}
                   handleSendMessage={handleSendMessage}
                   guide={guideValue}
@@ -1233,7 +1228,6 @@ const SkillSettingsForm = ({ id }: { id: string }) => {
                   }}
                   onConversationCleared={() => {
                     pendingDistributeIds.current = [];
-                    setDebugThreadId(crypto.randomUUID());
                   }}
                 />
               </div>

@@ -4,6 +4,7 @@ import types
 from types import SimpleNamespace
 
 import pytest
+from django.test import override_settings
 
 for _mod_name in ("oracledb", "pyodbc"):
     sys.modules.setdefault(_mod_name, types.ModuleType(_mod_name))
@@ -19,18 +20,16 @@ sys.modules.setdefault("falkordb.asyncio", _falkordb_asyncio)
 from langchain_core.messages import SystemMessage, ToolMessage  # noqa: E402
 
 from apps.opspilot.metis.llm.chain.k8s_report_tools import (  # noqa: E402
+    build_a2ui_report_contract,
     build_config_analysis_report_payload,
     build_config_diff_report_payload,
-    should_emit_config_analysis_report,
-)
-from apps.opspilot.metis.llm.chain.node import (  # noqa: E402
-    ToolsNodes,
-    build_a2ui_report_contract,
     build_post_tool_directives,
     build_repair_mode_choice_args,
     downgrade_config_analysis_next_step_hint,
+    should_emit_config_analysis_report,
 )
 from apps.opspilot.metis.llm.tools.kubernetes.analysis import analyze_deployment_configurations, build_config_analysis_next_step_hint  # noqa: E402
+from apps.opspilot.services.pi_tools import BusinessTools  # noqa: E402
 from apps.opspilot.utils.pending_question import take_k8s_analysis_details  # noqa: E402
 
 
@@ -376,70 +375,6 @@ def test_next_step_hint_does_not_repeat_markdown_after_structured_report_emitted
     assert "本轮先输出一次完整检查结果" not in hint
 
 
-def test_basic_k8s_analysis_filters_loop_prone_followup_tools():
-    node = ToolsNodes()
-    node._skill_package_capabilities = set()
-
-    filtered, blocked = node._filter_basic_k8s_analysis_loop_calls(
-        [
-            {"name": "analyze_deployment_configurations"},
-            {"name": "kubernetes_troubleshooting_guide"},
-            {"name": "request_user_choice"},
-        ],
-        {"deployments": [{"name": "nginx-test"}]},
-    )
-
-    assert blocked is True
-    assert filtered == []
-
-
-def test_expert_k8s_analysis_keeps_repair_followup_tools():
-    node = ToolsNodes()
-    node._skill_package_capabilities = {"config_analysis_report", "repair_diff_report"}
-
-    tool_calls = [
-        {"name": "analyze_deployment_configurations"},
-        {"name": "request_user_choice"},
-    ]
-    filtered, blocked = node._filter_basic_k8s_analysis_loop_calls(
-        tool_calls,
-        {"deployments": [{"name": "nginx-test"}]},
-    )
-
-    assert blocked is False
-    assert filtered == tool_calls
-
-
-@pytest.mark.parametrize("capability", ["config_analysis_report", "repair_diff_report"])
-def test_single_report_capability_does_not_enable_repair_choice_loop(capability):
-    node = ToolsNodes()
-    node._skill_package_capabilities = {capability}
-
-    filtered, blocked = node._filter_basic_k8s_analysis_loop_calls(
-        [{"name": "request_user_choice"}],
-        {"deployments": [{"name": "nginx-test"}]},
-    )
-
-    assert blocked is True
-    assert filtered == []
-
-
-def test_expert_k8s_analysis_sanitizes_duplicate_markdown_report_text():
-    node = ToolsNodes()
-    node._skill_package_capabilities = {"config_analysis_report", "repair_diff_report"}
-    response = node._sanitize_duplicate_config_analysis_text(
-        response=SimpleNamespace(
-            content=("## 配置检查报告\n\n" "### High Severity\n\n" "### Medium Severity\n\n" "## 修复建议\n"),
-            tool_calls=[{"name": "request_user_choice", "args": {}, "id": "choice-1"}],
-            id="msg-1",
-        ),
-        analysis_cache={"deployments": [{"name": "nginx-test"}]},
-    )
-
-    assert response.content == "配置检查报告已通过上方结构化卡片展示，请查看卡片中的统计、风险分组和建议。"
-    assert response.tool_calls[0]["name"] == "request_user_choice"
-
-
 def test_build_config_analysis_report_payload_structures_k8s_report():
     parsed = {
         "cluster_name": "Kubernetes - 1",
@@ -637,7 +572,7 @@ def test_build_repair_mode_choice_args_recommends_scope_for_small_multi_scope_sc
 
 
 def test_normalize_repair_group_by_accepts_recommended_choice_label():
-    node = ToolsNodes()
+    node = BusinessTools()
 
     assert node._normalize_repair_group_by("全部一次性展示") == "all"
     assert node._normalize_repair_group_by("按空间聚合") == "scope"
@@ -732,6 +667,7 @@ def test_analyze_deployment_configurations_scans_all_deployments_within_safe_sco
     assert pdb_calls == ["default"]
 
 
+@override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
 def test_large_config_analysis_keeps_full_details_out_of_tool_message(monkeypatch):
     deployments = [
         _make_deployment(

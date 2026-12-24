@@ -7,7 +7,7 @@
       "alert_name": "Kafka ${resource_name} 服务不可用",
       "description": "检测 Kafka 进程是否存活，若为 0 表示服务崩溃，需立即重启并检查错误日志。",
       "metric_name": "kafka_up_gauge",
-      "algorithm": "last_over_time",
+      "algorithm": "max_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -15,87 +15,81 @@
           "method": "!="
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 5
+      },
+      "schedule": {
+        "type": "min",
+        "value": 1
+      }
     },
     {
       "name": "Kafka 采集失败",
       "alert_name": "Kafka ${resource_name} 指标采集失败",
       "description": "检测 kafka_exporter 最近一轮采集是否成功；失败表示 Broker 请求异常或采集超时，与服务进程不可用是不同故障。",
       "metric_name": "kafka_exporter_scrape_success",
-      "algorithm": "last_over_time",
+      "algorithm": "max_over_time",
       "threshold": [
         {
-          "level": "critical",
+          "level": "error",
           "value": 1,
           "method": "!="
         }
       ],
-      "group_algorithm": "avg"
-    },
-    {
-      "name": "Kafka Broker 数量异常",
-      "alert_name": "Kafka ${resource_name} Broker 数量不足，当前 ${value}",
-      "description": "监控集群 Broker 数量，若低于副本因子数可能导致数据不可用。",
-      "metric_name": "kafka_brokers_gauge",
-      "algorithm": "last_over_time",
-      "threshold": [
-        {
-          "level": "critical",
-          "value": 2,
-          "method": "<="
-        },
-        {
-          "level": "error",
-          "value": 3,
-          "method": "<="
-        },
-        {
-          "level": "warning",
-          "value": 4,
-          "method": "<="
-        }
-      ],
-      "group_algorithm": "avg"
+      "group_algorithm": "avg",
+      "period": {
+        "type": "min",
+        "value": 5
+      },
+      "schedule": {
+        "type": "min",
+        "value": 1
+      }
     },
     {
       "name": "Kafka 分区不同步副本",
       "alert_name": "Kafka ${resource_name} 分区副本不同步",
       "description": "检测分区不同步副本数，不等于0 表明副本同步异常。",
       "metric_name": "kafka_topic_partition_under_replicated_partition",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
-          "level": "critical",
+          "level": "error",
           "value": 0,
-          "method": "!="
+          "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
       "name": "Kafka 消费者组延迟过高",
       "alert_name": "Kafka ${resource_name} 消费延迟严重，当前 ${value}",
       "description": "监控消费者组延迟消息数，过高可能导致数据延迟处理。",
-      "metric_name": "kafka_consumergroup_lag",
-      "algorithm": "max_over_time",
+      "metric_name": "kafka_consumergroup_lag_sum",
+      "algorithm": "min_over_time",
       "threshold": [
         {
-          "level": "critical",
-          "value": 10000,
-          "method": ">="
-        },
-        {
           "level": "error",
-          "value": 5000,
+          "value": 100000,
           "method": ">="
         },
         {
           "level": "warning",
-          "value": 1000,
+          "value": 10000,
           "method": ">="
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 10
+      }
     },
     {
       "name": "Kafka 消费者组 Lag 异常",
@@ -107,56 +101,6 @@
         {
           "level": "warning",
           "value": 1,
-          "method": ">="
-        }
-      ],
-      "group_algorithm": "max"
-    },
-    {
-      "name": "Kafka 分区偏移量停滞",
-      "alert_name": "Kafka ${resource_name} 分区无新数据，当前 ${value}",
-      "description": "检测分区最新偏移量增长率，停滞可能表明生产者异常。",
-      "metric_name": "kafka_topic_partition_current_offset",
-      "algorithm": "last_over_time",
-      "threshold": [
-        {
-          "level": "critical",
-          "value": 1,
-          "method": "<="
-        },
-        {
-          "level": "error",
-          "value": 5,
-          "method": "<="
-        },
-        {
-          "level": "warning",
-          "value": 10,
-          "method": "<="
-        }
-      ],
-      "group_algorithm": "avg"
-    },
-    {
-      "name": "Kafka 虚拟内存过大",
-      "alert_name": "Kafka ${resource_name} 虚拟内存异常，当前 ${value}",
-      "description": "检测探针进程虚拟内存，过大可能发生内存交换。阈值单位为字节。",
-      "metric_name": "process_virtual_memory_bytes_gauge",
-      "algorithm": "max_over_time",
-      "threshold": [
-        {
-          "level": "critical",
-          "value": 34359738368,
-          "method": ">="
-        },
-        {
-          "level": "error",
-          "value": 17179869184,
-          "method": ">="
-        },
-        {
-          "level": "warning",
-          "value": 8589934592,
           "method": ">="
         }
       ],

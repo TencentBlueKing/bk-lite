@@ -11,71 +11,21 @@
       "threshold": [
         {
           "level": "critical",
-          "value": 5,
+          "value": 10737418240,
           "method": "<="
         },
         {
           "level": "error",
-          "value": 10,
+          "value": 21474836480,
           "method": "<="
         },
         {
           "level": "warning",
-          "value": 20,
+          "value": 53687091200,
           "method": "<="
         }
       ],
-      "group_algorithm": "avg"
-    },
-    {
-      "name": "磁盘写入压力告警",
-      "alert_name": "ES 节点 ${resource_name} 磁盘写入过高，当前 ${value}",
-      "description": "监控节点磁盘写入速率。持续高写入通常来自分段合并或批量索引，可能导致 IO 瓶颈并拖慢查询。Linux 节点才有 fs.io_stats。",
-      "metric_name": "elasticsearch_fs_io_stats_total_write_kilobytes_rate",
-      "algorithm": "max_over_time",
-      "threshold": [
-        {
-          "level": "critical",
-          "value": 104857600,
-          "method": ">="
-        },
-        {
-          "level": "error",
-          "value": 52428800,
-          "method": ">="
-        },
-        {
-          "level": "warning",
-          "value": 31457280,
-          "method": ">="
-        }
-      ],
-      "group_algorithm": "max"
-    },
-    {
-      "name": "HTTP连接数超限",
-      "alert_name": "ES 节点 ${resource_name} HTTP 连接泄漏，当前 ${value}",
-      "description": "检测当前HTTP连接数，异常增长可能表明连接泄漏或客户端异常。需检查长时间运行的查询和客户端连接池配置。",
-      "metric_name": "elasticsearch_http_current_open",
-      "algorithm": "max_over_time",
-      "threshold": [
-        {
-          "level": "critical",
-          "value": 1000,
-          "method": ">="
-        },
-        {
-          "level": "error",
-          "value": 800,
-          "method": ">="
-        },
-        {
-          "level": "warning",
-          "value": 500,
-          "method": ">="
-        }
-      ],
-      "group_algorithm": "max"
+      "group_algorithm": "min"
     },
     {
       "name": "父级断路器触发",
@@ -85,12 +35,12 @@
       "algorithm": "last_over_time",
       "threshold": [
         {
-          "level": "critical",
+          "level": "error",
           "value": 0,
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "max"
     },
     {
       "name": "Fielddata断路器触发",
@@ -100,37 +50,79 @@
       "algorithm": "last_over_time",
       "threshold": [
         {
-          "level": "critical",
+          "level": "warning",
           "value": 0,
           "method": ">"
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "max"
     },
     {
-      "name": "删除文档堆积告警",
-      "alert_name": "ES 节点 ${resource_name} 删除文档未合并，当前 ${value}",
-      "description": "监控节点上已标记删除但尚未段合并回收的文档数。堆积过大会增加查询开销，需检查合并策略或触发段合并。",
-      "metric_name": "elasticsearch_indices_docs_deleted",
-      "algorithm": "max_over_time",
+      "name": "集群健康状态异常",
+      "alert_name": "Elasticsearch ${resource_name} 集群健康状态异常",
+      "description": "黄色表示有副本未分配，红色表示有主分片不可用、部分数据无法读写。",
+      "metric_name": "elasticsearch_cluster_health_status_code",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
-          "value": 1000000,
-          "method": ">="
-        },
-        {
-          "level": "error",
-          "value": 500000,
+          "value": 3,
           "method": ">="
         },
         {
           "level": "warning",
-          "value": 100000,
+          "value": 2,
           "method": ">="
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
+    },
+    {
+      "name": "JVM堆内存使用率过高",
+      "alert_name": "Elasticsearch ${resource_name} 节点 ${metric_node_name} 堆内存使用率过高，当前 ${value}",
+      "description": "持续过高说明垃圾回收无法释放内存，可能触发断路器或节点失联。",
+      "metric_name": "elasticsearch_jvm_mem_heap_used_percent",
+      "algorithm": "min_over_time",
+      "threshold": [
+        {
+          "level": "critical",
+          "value": 95,
+          "method": ">="
+        },
+        {
+          "level": "warning",
+          "value": 85,
+          "method": ">="
+        }
+      ],
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
+    },
+    {
+      "name": "进程CPU使用率过高",
+      "alert_name": "Elasticsearch ${resource_name} 节点 ${metric_node_name} CPU 使用率过高，当前 ${value}",
+      "description": "节点进程 CPU 持续偏高，查询和写入会变慢。",
+      "metric_name": "elasticsearch_process_cpu_percent",
+      "algorithm": "min_over_time",
+      "threshold": [
+        {
+          "level": "warning",
+          "value": 90,
+          "method": ">="
+        }
+      ],
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     }
   ]
 }

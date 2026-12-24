@@ -4,6 +4,8 @@
 """
 
 import json
+from datetime import datetime
+from datetime import timezone as dt_timezone
 
 import pytest
 from rest_framework.exceptions import ValidationError
@@ -179,6 +181,30 @@ def test_alert_filter_resource_names_matches_object_name():
 def test_alert_filter_resource_names_rejects_invalid_payload(payload):
     with pytest.raises(ValidationError):
         AlertModelFilter(data={"resource_names": payload}, queryset=Alert.objects.all()).qs
+
+
+@pytest.mark.django_db
+def test_alert_filter_naive_created_at_uses_display_timezone():
+    alert = Alert.objects.create(alert_id="A-tz", level="0", title="t", content="c", fingerprint="fp-tz")
+    Alert.objects.filter(pk=alert.pk).update(created_at=datetime(2026, 12, 22, 2, 0, tzinfo=dt_timezone.utc))
+
+    naive_local = AlertModelFilter(
+        data={
+            "created_at_after": "2026-12-22T09:00:00",
+            "created_at_before": "2026-12-22T11:00:00",
+        },
+        queryset=Alert.objects.all(),
+    ).qs
+    utc_window = AlertModelFilter(
+        data={
+            "created_at_after": "2026-12-22T01:00:00Z",
+            "created_at_before": "2026-12-22T03:00:00Z",
+        },
+        queryset=Alert.objects.all(),
+    ).qs
+
+    assert list(naive_local.values_list("alert_id", flat=True)) == ["A-tz"]
+    assert list(utc_window.values_list("alert_id", flat=True)) == ["A-tz"]
 
 
 @pytest.mark.django_db

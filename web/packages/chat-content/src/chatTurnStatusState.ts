@@ -23,6 +23,10 @@ export type ChatTurnStatusState =
   | { phase: 'awaiting_confirmation' | 'awaiting_target' }
   | { phase: 'unconfirmed'; taskId?: number };
 
+export function isInlineTurnStatus(state: ChatTurnStatusState | null) {
+  return state?.phase === 'working' || state?.phase === 'planning' || state?.phase === 'checking_result';
+}
+
 export interface ChatTurnStatusInput {
   active: boolean;
   waitingForConfirmation?: boolean;

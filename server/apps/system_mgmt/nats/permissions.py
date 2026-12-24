@@ -1,6 +1,7 @@
 # flake8: noqa
-from .common import *  # noqa: F401,F403
 from apps.system_mgmt.services.data_rule_grants import remove_instance_from_rule_list
+
+from .common import *  # noqa: F401,F403
 
 
 @nats_client.register
@@ -88,7 +89,7 @@ def get_user_rules_by_module(group_id, username, domain, app, module, include_ch
     if not user_obj:
         return {"result": False, "message": "User not found"}
 
-    all_permission = {"all": {"instance": [], "team": admin_teams}}
+    all_permission = {"all": {"instance": [], "team": full_team_grants(admin_teams)}}
 
     # 如果是管理员，返回所有权限
     if is_admin:
@@ -148,7 +149,7 @@ def get_user_rules_by_app(group_id, username, domain, app, module, child_module=
 
     # 如果是管理员，返回所有权限
     if is_admin:
-        return {"instance": [], "team": admin_teams}
+        return {"instance": [], "team": full_team_grants(admin_teams)}
 
     # 构建查询过滤条件
     if has_guest_group:
@@ -162,12 +163,12 @@ def get_user_rules_by_app(group_id, username, domain, app, module, child_module=
     rules = list(UserRule.objects.filter(username=username, domain=domain, group_rule__app=app).filter(base_filter & module_filter))
 
     if not rules:
-        return {"instance": [], "team": admin_teams}
+        return {"instance": [], "team": full_team_grants(admin_teams)}
 
     group_list = {i.group_rule.group_id for i in rules}
     return_data = {
         "instance": [],
-        "team": [i for i in admin_teams if i not in group_list],
+        "team": full_team_grants([i for i in admin_teams if i not in group_list]),
     }
 
     for rule in rules:
@@ -200,17 +201,31 @@ def find_child_module_data(module_data, target_child_module):
     return []
 
 
-def process_rule_data(rule_data):
-    """Return (append_org_to_team, specific_rows).
+_FULL_TEAM_PERMISSION = ["View", "Operate"]
 
-    An empty value is unstated and still appends the org. The no-instances
-    marker does not. An all-instances row appends the org and keeps sibling
-    rows. View-only all joins team as well: team has no permission field.
+
+def full_team_grants(group_ids):
+    return [{"id": group_id, "permission": list(_FULL_TEAM_PERMISSION)} for group_id in group_ids]
+
+
+def _all_row_permission(all_row):
+    permission = all_row.get("permission") if isinstance(all_row, dict) else None
+    if isinstance(permission, list) and permission:
+        return list(permission)
+    return list(_FULL_TEAM_PERMISSION)
+
+
+def process_rule_data(rule_data):
+    """Return (team_permission or None, specific_rows).
+
+    An empty value is unstated and still grants the org full permission.
+    The no-instances marker does not. An all-instances row keeps its own
+    permission and keeps sibling rows.
     """
     if not rule_data:
-        return True, []
+        return list(_FULL_TEAM_PERMISSION), []
     if not isinstance(rule_data, list):
-        return True, []
+        return list(_FULL_TEAM_PERMISSION), []
 
     all_row = None
     specifics = []
@@ -228,16 +243,28 @@ def process_rule_data(rule_data):
         specifics.append(item)
 
     if not saw_dict:
-        return False, []
+        return None, []
     if all_row is None:
-        return False, specifics
-    return True, specifics
+        return None, specifics
+    return _all_row_permission(all_row), specifics
+
+
+def _merge_team_grant(bucket, group_id, permission):
+    for item in bucket["team"]:
+        if isinstance(item, dict) and item.get("id") == group_id:
+            merged = list(item.get("permission") or [])
+            for name in permission:
+                if name not in merged:
+                    merged.append(name)
+            item["permission"] = merged
+            return
+    bucket["team"].append({"id": group_id, "permission": list(permission)})
 
 
 def _apply_processed_rule(bucket, group_id, rule_data):
-    append_team, instance_rows = process_rule_data(rule_data)
-    if append_team and group_id not in bucket["team"]:
-        bucket["team"].append(group_id)
+    team_permission, instance_rows = process_rule_data(rule_data)
+    if team_permission:
+        _merge_team_grant(bucket, group_id, team_permission)
     if instance_rows:
         bucket["instance"].extend(instance_rows)
 
@@ -252,7 +279,7 @@ def _accumulate_rule_result(result, key, rule_data, group_id, all_permission_tea
     :param all_permission_team: 全权限团队列表
     """
     if key not in result:
-        result[key] = {"instance": [], "team": all_permission_team[:]}
+        result[key] = {"instance": [], "team": full_team_grants(all_permission_team)}
 
     _apply_processed_rule(result[key], group_id, rule_data)
 

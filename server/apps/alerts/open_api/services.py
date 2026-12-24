@@ -23,7 +23,7 @@ from apps.alerts.service.alter_operator import AlertOperator
 from apps.alerts.utils.operator_log import record_operator_log
 from apps.alerts.utils.rule_catalog import validate_rules_for_serializer
 from apps.core.models.maintainer_info import maintainer_kwargs
-from apps.core.utils.permission_utils import get_permission_rules
+from apps.core.utils.permission_utils import get_permission_rules, grant_team_ids
 from apps.core.utils.viewset_utils import build_json_membership_query
 
 ALLOWED_ACTIONS = {"assign", "acknowledge", "reassign", "close"}
@@ -42,7 +42,7 @@ class AlertsOpenAPIService:
 
     def _base_alert_qs(self):
         queryset = Alert.objects.exclude(session_status__in=SessionStatus.NO_CONFIRMED)
-        team_query = build_json_membership_query(queryset, "team", [self.context.team_id])
+        team_query = build_json_membership_query(queryset, "team", list(self.context.org_ids))
         queryset = queryset.filter(team_query)
 
         if not getattr(self.context.user, "is_superuser", False):
@@ -51,10 +51,10 @@ class AlertsOpenAPIService:
                 self.context.team_id,
                 app_name="alerts",
                 permission_key="alert",
-                include_children=False,
+                include_children=self.context.include_children,
             )
             instance_ids = [item["id"] for item in permission_data.get("instance", [])]
-            team_ids = permission_data.get("team", [])
+            team_ids = grant_team_ids(permission_data.get("team", []), "View")
             permission_query = Q()
             if instance_ids:
                 permission_query |= Q(id__in=instance_ids)

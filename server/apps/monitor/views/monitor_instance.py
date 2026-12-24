@@ -13,7 +13,7 @@ from apps.core.utils.current_team_scope import (
     validate_assignable_organizations,
 )
 from apps.core.utils.module_scope import client_id_from_request
-from apps.core.utils.permission_utils import get_permission_rules
+from apps.core.utils.permission_utils import get_permission_rules, permission_for_listed_instance
 from apps.core.utils.user_group import normalize_user_group_ids
 from apps.core.utils.web_utils import WebUtils
 from apps.monitor.constants.permission import PermissionConstants
@@ -426,10 +426,12 @@ class MonitorInstanceViewSet(viewsets.ViewSet):
         # 如果有权限规则，则添加到数据中
         inst_permission_map = {i["id"]: i["permission"] for i in permission.get("instance", [])}
         for instance_info in data["results"]:
-            if instance_info["instance_id"] in inst_permission_map:
-                instance_info["permission"] = inst_permission_map[instance_info["instance_id"]]
-            else:
-                instance_info["permission"] = PermissionConstants.DEFAULT_PERMISSION
+            instance_info["permission"] = permission_for_listed_instance(
+                permission,
+                instance_info["instance_id"],
+                instance_info.get("organizations") or instance_info.get("organization") or [],
+                inst_permission_map,
+            )
 
         if add_metrics:
             MetricsService.convert_instance_list_metrics(int(monitor_object_id), data["results"])
@@ -634,10 +636,12 @@ class MonitorInstanceViewSet(viewsets.ViewSet):
         # 如果有权限规则，则添加到数据中
         inst_permission_map = {i["id"]: i["permission"] for i in permission.get("instance", [])}
         for instance_info in data["results"]:
-            if instance_info["instance_id"] in inst_permission_map:
-                instance_info["permission"] = inst_permission_map[instance_info["instance_id"]]
-            else:
-                instance_info["permission"] = PermissionConstants.DEFAULT_PERMISSION
+            instance_info["permission"] = permission_for_listed_instance(
+                permission,
+                instance_info["instance_id"],
+                instance_info.get("organizations") or instance_info.get("organization") or [],
+                inst_permission_map,
+            )
 
         if request.data.get("add_metrics"):
             MetricsService.convert_instance_list_metrics(int(monitor_object_id), data["results"])
@@ -697,10 +701,12 @@ class MonitorInstanceViewSet(viewsets.ViewSet):
         # 如果有权限规则，则添加到数据中
         inst_permission_map = {i["id"]: i["permission"] for i in permission.get("instance", [])}
         for instance_info in data["results"]:
-            if instance_info["instance_id"] in inst_permission_map:
-                instance_info["permission"] = inst_permission_map[instance_info["instance_id"]]
-            else:
-                instance_info["permission"] = PermissionConstants.DEFAULT_PERMISSION
+            instance_info["permission"] = permission_for_listed_instance(
+                permission,
+                instance_info["instance_id"],
+                instance_info.get("organizations") or instance_info.get("organization") or [],
+                inst_permission_map,
+            )
         return WebUtils.response_success(data)
 
     @action(

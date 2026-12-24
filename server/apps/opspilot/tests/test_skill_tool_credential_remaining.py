@@ -13,12 +13,12 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 from apps.base.models import User
 from apps.core.utils.ssrf_validator import SSRFError
 from apps.opspilot.metis.llm.chain.entity import BasicLLMRequest
-from apps.opspilot.metis.llm.chain.node import ToolsNodes
 from apps.opspilot.metis.llm.tools.ssh.connection import create_ssh_client
 from apps.opspilot.metis.llm.tools.ssh.execute import ssh_execute_command
 from apps.opspilot.models import LLMSkill, SkillTools
 from apps.opspilot.services.caller_identity import CALLER_IDENTITY_CONFIG_KEY
 from apps.opspilot.services.chat_service import ChatService
+from apps.opspilot.services.pi_tools import BusinessTools
 from apps.opspilot.viewsets.llm_view import LLMViewSet, SkillToolsViewSet
 from apps.system_mgmt.models import Group
 from apps.system_mgmt.models.user import User as DirectoryUser
@@ -615,7 +615,7 @@ def _chat_request(skill, tool, elsewhere):
 def _setup_chat(chat_kwargs, client):
     servers = [{**item, "name": item.get("name") or item["url"]} for item in chat_kwargs["tools_servers"]]
     request = BasicLLMRequest.model_validate({**chat_kwargs, "tools_servers": servers})
-    node = ToolsNodes()
+    node = BusinessTools()
     asyncio.run(node.setup(request))
     return node, client.configs
 
@@ -668,7 +668,7 @@ def test_chat_mcp_uses_saved_configurer_without_vault_permission(mocker):
     )
     original = copy.deepcopy(tool.params)
     _McpClient.configs = []
-    mocker.patch("apps.opspilot.metis.llm.chain.node.MultiServerMCPClient", _McpClient)
+    mocker.patch("apps.opspilot.services.pi_tools.MultiServerMCPClient", _McpClient)
     chat_kwargs = ChatService.format_chat_server_kwargs(_chat_request(skill, tool, elsewhere), _llm())[0]
     _hidden(chat_kwargs["tools_servers"], "VAULT-TOKEN-9f3a", "VAULT-OTHER-9f3a", auth.credential_id, other.credential_id)
     _hidden(chat_kwargs["extra_config"], "VAULT-TOKEN-9f3a", "VAULT-OTHER-9f3a")
@@ -707,7 +707,7 @@ def test_chat_mcp_stops_when_configurer_lost_access_or_slot_type_mismatches(mock
     keeper.group_list = [elsewhere.id]
     keeper.save()
     _McpClient.configs = []
-    mocker.patch("apps.opspilot.metis.llm.chain.node.MultiServerMCPClient", _McpClient)
+    mocker.patch("apps.opspilot.services.pi_tools.MultiServerMCPClient", _McpClient)
     chat_kwargs = ChatService.format_chat_server_kwargs(_chat_request(skill, tool, elsewhere), _llm())[0]
 
     node, configs = _setup_chat(chat_kwargs, _McpClient)

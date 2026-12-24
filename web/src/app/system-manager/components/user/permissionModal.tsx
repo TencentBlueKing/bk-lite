@@ -310,7 +310,7 @@ const PermissionModal: React.FC<PermissionModalProps> = ({
                         onCreate(record.app);
                       }}
                     >
-                      {t('system.user.form.createRule')}
+                      {t('system.user.form.create')}
                     </Button>
                   </div>
                 ) : null}
@@ -353,21 +353,9 @@ const PermissionModal: React.FC<PermissionModalProps> = ({
       width="min(550px, calc(100vw - 32px))"
       styles={{ body: { overflowY: 'auto', maxHeight: 'calc(55vh - 48px)' } }}
       footer={onCreate ? (
-        <div className="flex items-center justify-between">
-          <button
-            type="button"
-            className="flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-[13px] leading-5 text-[var(--color-primary)]"
-            onClick={() => onCreate()}
-          >
-            <svg viewBox="0 0 12 12" className="h-3 w-3 shrink-0" aria-hidden>
-              <path d="M6 1.25v9.5M1.25 6h9.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-            </svg>
-            {t('system.user.form.createRule')}
-          </button>
-          <div className="flex items-center gap-2">
-            <Button onClick={handleCancel}>{t('common.cancel')}</Button>
-            <Button type="primary" loading={isAnyAppLoading} onClick={handleOk}>{t('common.confirm')}</Button>
-          </div>
+        <div className="flex items-center justify-end gap-2">
+          <Button onClick={handleCancel}>{t('common.cancel')}</Button>
+          <Button type="primary" loading={isAnyAppLoading} onClick={handleOk}>{t('common.confirm')}</Button>
         </div>
       ) : undefined}
     >

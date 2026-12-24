@@ -1,3 +1,4 @@
+import { appendTimelineText, appendTimelineTool, isInlineActivity, parseSteer, textMessageId, type TimelineChunk } from '@bk-lite/chat-content/timeline';
 import { replayChatContent, type ChatContentState } from '@bk-lite/chat-content/core';
 /**
  * 历史消息内容处理器
@@ -348,6 +349,9 @@ const parseAttachmentToolResult = (content: string) => {
 
 const buildFromEvents = (events: any[], finalize = true) => {
   const parts: string[] = [];
+  const timeline: TimelineChunk[] = [];
+  let inlineActivity = false;
+  let currentMessageId: string | undefined;
   const toolCalls = new Map<string, ToolCallInfo>();
   const reportFileDownloads: ReportFileDownload[] = [];
   let currentText = '';
@@ -389,9 +393,26 @@ const buildFromEvents = (events: any[], finalize = true) => {
   };
 
   events.forEach((msg: any) => {
+    const toolCallId = msg.toolCallId || msg.tool_call_id;
     switch (msg.type) {
       case 'RUN_STARTED':
+        inlineActivity = isInlineActivity(msg);
+        currentMessageId = undefined;
         break;
+
+      case 'TEXT_MESSAGE_START': {
+        if (!inlineActivity) break;
+        const id = textMessageId(msg);
+        if (!id || id === currentMessageId) break;
+        if (currentMessageId && currentText) {
+          parts.push(currentText);
+          currentText = '';
+          lastBlockType = 'text';
+          appendTimelineText(timeline, parts.join(''));
+        }
+        currentMessageId = id;
+        break;
+      }
 
       case 'THINKING_TEXT_MESSAGE_START':
       case 'THINKING_START':
@@ -409,6 +430,7 @@ const buildFromEvents = (events: any[], finalize = true) => {
         isThinking = true;
         break;
 
+      case 'TEXT_MESSAGE_CHUNK':
       case 'TEXT_MESSAGE_CONTENT':
         isThinking = false;
         {
@@ -429,6 +451,8 @@ const buildFromEvents = (events: any[], finalize = true) => {
         break;
 
       case 'TOOL_CALL_START':
+        if (!toolCallId) break;
+        currentMessageId = undefined;
         isThinking = false;
         if (currentText) {
           if (parts.length > 0 && lastBlockType !== 'text') {
@@ -439,22 +463,23 @@ const buildFromEvents = (events: any[], finalize = true) => {
           currentText = '';
           lastBlockType = 'text';
         }
-        toolCalls.set(msg.toolCallId, {
-          name: msg.toolCallName,
+        if (!toolCalls.has(toolCallId)) appendTimelineTool(timeline, toolCallId, parts.join(''));
+        toolCalls.set(toolCallId, {
+          name: msg.toolCallName || msg.tool_call_name,
           args: '',
           status: 'completed',
           result: undefined
         });
         plannedExecutionState = attachToolCallToCurrentStep(
           plannedExecutionState,
-          msg.toolCallId,
+          toolCallId,
           plannedStepIndexFromToolEvent(msg)
         );
         break;
 
       case 'TOOL_CALL_ARGS':
-        if (msg.toolCallId) {
-          const tool = toolCalls.get(msg.toolCallId);
+        if (toolCallId) {
+          const tool = toolCalls.get(toolCallId);
           if (tool) {
             tool.args += msg.delta || '';
           }
@@ -462,8 +487,8 @@ const buildFromEvents = (events: any[], finalize = true) => {
         break;
 
       case 'TOOL_CALL_RESULT':
-        if (msg.toolCallId) {
-          const tool = toolCalls.get(msg.toolCallId);
+        if (toolCallId) {
+          const tool = toolCalls.get(toolCallId);
           if (tool) {
             tool.result = msg.content || '';
             tool.status = isToolResultErrorContent(tool.result) ? 'error' : 'completed';
@@ -472,7 +497,7 @@ const buildFromEvents = (events: any[], finalize = true) => {
                 const parsed = parseAttachmentToolResult(msg.content || '{}');
                 if (parsed?.file_url && parsed?.filename) {
                   reportFileDownloads.push({
-                    download_id: `attachment_${msg.toolCallId}`,
+                    download_id: `attachment_${toolCallId}`,
                     filename: parsed.filename,
                     file_url: parsed.file_url,
                     mime_type: parsed.mime_type || 'application/octet-stream',
@@ -515,7 +540,21 @@ const buildFromEvents = (events: any[], finalize = true) => {
         {
           const customValue = unwrapCustomValue(msg.value);
           const customName = msg.name || (isRecord(customValue) ? String(customValue.name || '') : '');
+          if (inlineActivity && customName === 'conversation_steer') {
+            const steer = parseSteer(customValue);
+            if (!steer) break;
+            if (currentText) {
+              parts.push(currentText);
+              currentText = '';
+              lastBlockType = 'text';
+            }
+            appendTimelineText(timeline, parts.join(''));
+            timeline.push(steer);
+            currentMessageId = undefined;
+            break;
+          }
           const plannedKind = looksLikePlannedExecutionPayload(customValue);
+          if (customName === 'assistant_text_retract') currentText = '';
           if (customName === 'stream_keepalive' || customName === 'planned_step_hidden_text') {
             break;
           }
@@ -652,6 +691,7 @@ const buildFromEvents = (events: any[], finalize = true) => {
   const isReceiptTitle = sharedContent.jobOutputs?.some(output => jobOutputTitle(output) === contentText.trim());
   return {
     ...sharedContent,
+    timeline: timeline.length ? timeline : undefined,
     content: isReceiptTitle ? '' : contentText,
     thinking,
     isThinking: finalize ? false : isThinking,
@@ -725,7 +765,9 @@ const buildHistoryMessageExtras = (
   approvalRequests?: ApprovalRequest[];
   repairCommands?: RepairCommands[];
   reportFileDownloads?: ReportFileDownload[];
+  elapsedMs?: number;
   plannedExecutionSteps?: PlannedExecutionStepView[];
+  timeline?: TimelineChunk[];
   jobOutputs?: ChatContentState['jobOutputs'];
   jobSubmitted?: ChatContentState['jobSubmitted'];
   jobFollowupFailures?: ChatContentState['jobFollowupFailures'];

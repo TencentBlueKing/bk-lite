@@ -13,7 +13,9 @@ from apps.job_mgmt.services.opspilot_gateway import (
     ACTION_EXECUTE,
     ACTION_LIST_PLAYBOOK_SCRIPTS,
     ACTION_LIST_TARGETS,
+    ACTION_PREVIEW,
     ACTION_QUERY,
+    ACTION_REGISTER_FILES,
     ACTION_SEARCH_TARGETS,
     run_opspilot_action,
     run_opspilot_distribute,
@@ -857,3 +859,44 @@ def test_execution_history_requires_signed_actor_menu_and_instance_scope(mocker)
     user.disabled = True
     user.save(update_fields=["disabled"])
     assert run_opspilot_action(ACTION_LIST_EXECUTIONS, token, ACTOR, body)["result"] is False
+
+
+def test_preview_returns_library_facts_without_creating_a_job():
+    script = _script([1], content="echo preview-secret")
+    target = _target([1])
+    token = sign_opspilot_job_request(ACTION_PREVIEW, ACTOR)
+    result = run_opspilot_action(
+        ACTION_PREVIEW,
+        token,
+        ACTOR,
+        {
+            "kind": "script",
+            "target_source": "manual",
+            "target_ids": [target.id],
+            "script_id": script.id,
+        },
+    )
+    assert result["result"] is True
+    assert result["data"]["script"]["name"] == script.name
+    assert result["data"]["script"]["id"] == script.id
+    assert "content" not in result["data"]["script"]
+    assert "echo preview-secret" not in str(result)
+    assert result["data"]["targets"][0]["id"] == str(target.id)
+    assert not JobExecution.objects.exists()
+
+
+def test_register_files_records_keys_without_creating_a_job(monkeypatch):
+    monkeypatch.setattr("apps.job_mgmt.services.opspilot_gateway._job_object_size", lambda file_key: 8)
+    token = sign_opspilot_job_request(ACTION_REGISTER_FILES, ACTOR)
+    file_key = "job-files/2026/12/21/abcdefghijklmnopqrstu.txt"
+    result = run_opspilot_action(
+        ACTION_REGISTER_FILES,
+        token,
+        ACTOR,
+        {"files": [{"name": "demo.txt", "file_key": file_key}]},
+    )
+    assert result["result"] is True
+    assert result["data"]["file_keys"] == [file_key]
+    stored = DistributionFile.objects.get(file_key=file_key)
+    assert stored.team == 1
+    assert not JobExecution.objects.exists()

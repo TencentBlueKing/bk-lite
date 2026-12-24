@@ -79,6 +79,26 @@ def test_structured_metrics_encoder_matches_legacy_prometheus_round_trip(monkeyp
     assert structured == legacy
 
 
+def test_structured_metrics_keep_row_collect_status_when_target_succeeds():
+    payload = StructuredMetricsPayload(
+        data={
+            "ssl_cer": [
+                {"inst_name": "ok", "collect_status": "success", "issuer": "CN=Test"},
+                {"inst_name": "bad", "collect_status": "failed", "collect_error": "tls_handshake_failed"},
+            ]
+        }
+    )
+    lines = nats_helper.convert_structured_metrics_to_influx(
+        payload,
+        {"model_id": "ssl_cer", "collect_status": "success", "instance_id": "cmdb_15"},
+    )
+    failed = [line for line in lines if "inst_name=bad" in line]
+    assert failed
+    assert "collect_status=failed" in failed[0]
+    assert "collect_status=success" not in failed[0]
+    assert "collect_error=tls_handshake_failed" in failed[0]
+
+
 @pytest.mark.parametrize(
     "metrics_data",
     (

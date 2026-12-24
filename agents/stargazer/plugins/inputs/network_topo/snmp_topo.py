@@ -837,6 +837,55 @@ class SnmpTopo:
             facts.extend(cls._build_arp_topology_facts(snmp_rows))
         return merge_topology_facts(facts)
 
+    async def probe(self):
+        """最小只读 SNMP GET，不拉拓扑清单。"""
+        from core.collection.contracts import AccessProbeResult, AccessProbeStatus
+
+        if not _PYSNMP_AVAILABLE:
+            return AccessProbeResult(status=AccessProbeStatus.SERVICE_UNAVAILABLE, error_code="service_unavailable")
+        try:
+            async with self._shared_engine() as engine:
+                error_indication, error_status, _error_index, var_binds = await hlapi_get_cmd(
+                    engine,
+                    self.auth,
+                    UdpTransportTarget((self.host, self.snmp_port), timeout=10, retries=1),
+                    ContextData(),
+                    ObjectType(ObjectIdentity("1.3.6.1.2.1.1.1.0")),
+                    ObjectType(ObjectIdentity("1.3.6.1.2.1.1.5.0")),
+                    lookupMib=False,
+                )
+        except Exception:  # noqa: BLE001 - 不把 SDK 异常正文写入结果
+            return AccessProbeResult(status=AccessProbeStatus.PROTOCOL_MISMATCH, error_code="snmp_protocol_error")
+        if error_indication:
+            indication = str(error_indication).lower()
+            if "timeout" in indication or "no response" in indication:
+                return AccessProbeResult(status=AccessProbeStatus.NO_RESPONSE, error_code="snmp_no_response")
+            if any(
+                token in indication
+                for token in (
+                    "authorization",
+                    "authentication",
+                    "community",
+                    "unknown user",
+                    "unknownusername",
+                    "wrong digest",
+                    "wrongdigest",
+                    "decryption error",
+                    "decryptionerror",
+                )
+            ):
+                return AccessProbeResult(status=AccessProbeStatus.AUTH_FAILED, error_code="snmp_authorization_failed")
+            return AccessProbeResult(status=AccessProbeStatus.PROTOCOL_MISMATCH, error_code="snmp_protocol_error")
+        if error_status:
+            pretty_print = getattr(error_status, "prettyPrint", None)
+            status_text = (pretty_print() if callable(pretty_print) else str(error_status)).lower()
+            if any(token in status_text for token in ("authorization", "noaccess", "not writable", "notwritable", "readonly")):
+                return AccessProbeResult(status=AccessProbeStatus.CAPABILITY_DENIED, error_code="snmp_capability_denied")
+            return AccessProbeResult(status=AccessProbeStatus.PROTOCOL_MISMATCH, error_code="snmp_protocol_error")
+        if not var_binds:
+            return AccessProbeResult(status=AccessProbeStatus.NO_RESPONSE, error_code="empty_snmp_response")
+        return AccessProbeResult(status=AccessProbeStatus.READY)
+
     async def list_all_resources(self):
         """
         将采集到的 SNMP 数据转换为标准格式。

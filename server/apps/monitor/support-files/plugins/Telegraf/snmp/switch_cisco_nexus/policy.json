@@ -68,11 +68,6 @@
       "algorithm": "last_over_time",
       "threshold": [
         {
-          "level": "warning",
-          "value": 2,
-          "method": "="
-        },
-        {
           "level": "critical",
           "value": 2,
           "method": "="
@@ -87,11 +82,6 @@
       "metric_name": "device_psu_state",
       "algorithm": "last_over_time",
       "threshold": [
-        {
-          "level": "warning",
-          "value": 2,
-          "method": "="
-        },
         {
           "level": "critical",
           "value": 2,

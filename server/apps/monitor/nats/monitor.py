@@ -31,6 +31,7 @@ from apps.core.utils.permission_utils import (
     get_permission_rules,
     get_permissions_rules,
     permission_filter,
+    permission_for_listed_instance,
 )
 from apps.core.utils.time_util import format_rfc3339_utc, parse_rfc3339_range_utc, rfc3339_to_timestamp
 from apps.monitor.constants.language import LanguageConstants
@@ -1117,7 +1118,11 @@ def monitor_object_instances(monitor_obj_id: str, *args, **kwargs):
     qs = _get_authorized_instance_queryset(permission)
 
     # 过滤指定监控对象的活跃实例
-    instances = qs.filter(monitor_object=monitor_obj, is_deleted=False, is_active=True).select_related("monitor_object")
+    instances = (
+        qs.filter(monitor_object=monitor_obj, is_deleted=False, is_active=True)
+        .select_related("monitor_object")
+        .prefetch_related("monitorinstanceorganization_set")
+    )
 
     # 获取实例权限映射
     inst_permission_map = _get_instance_permission_map(permission)
@@ -1144,7 +1149,13 @@ def monitor_object_instances(monitor_obj_id: str, *args, **kwargs):
 
         # 添加权限信息
         if instance.id in inst_permission_map:
-            instance_data["permission"] = inst_permission_map[instance.id]
+            org_ids = [relation.organization for relation in instance.monitorinstanceorganization_set.all()]
+            instance_data["permission"] = permission_for_listed_instance(
+                permission,
+                instance.id,
+                org_ids,
+                inst_permission_map,
+            )
 
         filtered_instances.append(instance_data)
 

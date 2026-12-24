@@ -197,8 +197,8 @@ def test_resolve_package_params_empty_overlay_falls_back_to_db(monkeypatch):
     assert plain["ad-domain-ops"]["AD_HOST"] == "dc.example"
 
 
-def test_tools_nodes_loads_runtime_params_from_overlay():
-    from apps.opspilot.metis.llm.chain.node import ToolsNodes
+def test_skill_workspace_loads_runtime_params_from_overlay():
+    from apps.opspilot.metis.llm.chain.skill_sandbox import SkillSandboxMixin
 
     request = SimpleNamespace(
         extra_config={
@@ -211,7 +211,7 @@ def test_tools_nodes_loads_runtime_params_from_overlay():
             },
         }
     )
-    by_dir, _secrets = ToolsNodes._load_skill_package_runtime_params(
+    by_dir, _secrets = SkillSandboxMixin._load_skill_package_runtime_params(
         request,
         [{"package_id": "ad-domain-ops", "name": "AD 域运维"}],
     )

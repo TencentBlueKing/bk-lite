@@ -3,8 +3,8 @@
 from datetime import timedelta
 
 from django.db.models import Q
-from django.utils import timezone
 
+from apps.core.openapi.serializers import aware_display_datetime
 from apps.core.utils.time_util import format_rfc3339_utc
 from apps.log.models.log_group import LogGroup, LogGroupOrganization
 from apps.log.services.search import SearchService
@@ -120,9 +120,7 @@ def _public_event(event):
 
 
 def _aware(value):
-    if timezone.is_naive(value):
-        return timezone.make_aware(value, timezone.utc)
-    return value
+    return aware_display_datetime(value)
 
 
 def _rejected(message):
@@ -317,11 +315,7 @@ def _owned_collect_instance(instance_id, ids):
 
     if not ids:
         return None
-    return (
-        CollectInstance.objects.filter(id=instance_id, collectinstanceorganization__organization__in=ids)
-        .distinct()
-        .first()
-    )
+    return CollectInstance.objects.filter(id=instance_id, collectinstanceorganization__organization__in=ids).distinct().first()
 
 
 def _collect_type_page(queryset, page, page_size):

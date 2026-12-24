@@ -1,18 +1,13 @@
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
-# 分步执行期间由引擎写入 extra_config：为 True 时 AG-UI 不推步内助手正文。
-HIDE_PLANNED_STEP_TEXT_KEY = "opspilot_hide_planned_step_text"
-# PPT 终稿句。一旦写下，流里只放行这句，页面清单不能再进气泡。
-PLANNED_FINAL_TEXT_KEY = "opspilot_planned_final_text"
 # 保活 / 步内隐藏正文：走 CUSTOM，不进 TEXT_MESSAGE_*，前端静默，也不落库。
 STREAM_KEEPALIVE_EVENT_NAME = "stream_keepalive"
 HIDDEN_STEP_TEXT_EVENT_NAME = "planned_step_hidden_text"
 PLANNED_EXECUTION_ACTIVITY_EVENT = "planned_execution_activity"
 JOB_SUBMITTED_EVENT = "job_submitted"
 JOB_TASK_OUTCOME_EVENT = "job_task_outcome"
-JOB_RECEIPT_ANALYSIS_FINAL = "opspilot_job_receipt_analysis_final"
 EPHEMERAL_AGUI_CUSTOM_EVENT_NAMES = frozenset(
     {
         STREAM_KEEPALIVE_EVENT_NAME,
@@ -75,7 +70,7 @@ class ExtraConfig(BaseModel):
     """BasicLLMRequest.extra_config 的强类型视图（只读访问已知键）。
 
     extra_config 是一个自由格式 dict，由 chat_service 构建并通过 `**extra_config`
-    展开进 LangGraph 的 configurable。前端发送的 execution_id/thread_id 等请求级
+    传给业务工具的 configurable。前端发送的 execution_id/thread_id 等请求级
     字段必须原样保留，因此本模型用 extra="allow" 容忍任意额外键，并仅为已知键
     提供类型化访问。不要用本模型替换 dict 本身（会破坏 `**` 展开）。
     """
@@ -114,151 +109,13 @@ class ExtraConfig(BaseModel):
         return cls.model_validate(raw or {})
 
 
-class PrepareStepContext(BaseModel):
-    """prepareStep 钩子接收的上下文"""
-
-    step_number: int = 0
-    messages: List[Any] = []
-    tools: List[Any] = []
-    model: str = ""
-    metadata: Dict[str, Any] = {}
-
-    class Config:
-        arbitrary_types_allowed = True
-
-
-class PrepareStepResult(BaseModel):
-    """prepareStep 钩子返回的修改指令"""
-
-    # None 表示不修改该字段
-    messages: Optional[List[Any]] = None
-    tools: Optional[List[Any]] = None
-    additional_system_prompt: Optional[str] = None
-    stop: bool = False  # 是否强制终止循环
-    metadata: Dict[str, Any] = {}
-
-    class Config:
-        arbitrary_types_allowed = True
-
-
-# prepareStep 钩子类型: 接收 PrepareStepContext，返回 PrepareStepResult
-# 签名: async def hook(ctx: PrepareStepContext) -> PrepareStepResult
-PrepareStepHook = Callable[[PrepareStepContext], Any]
-
-
-class StopConditionContext(BaseModel):
-    """stopWhen 条件判断时的上下文"""
-
-    step_number: int = 0
-    total_tokens: int = 0
-    messages: List[Any] = []
-    last_tool_calls: List[Any] = []
-    metadata: Dict[str, Any] = {}
-
-    class Config:
-        arbitrary_types_allowed = True
-
-
-class StopConditionResult(BaseModel):
-    """stopWhen 条件的判断结果"""
-
-    should_stop: bool = False
-    reason: str = ""
-    summary_message: str = ""  # 强制停止时附加给用户的说明
-
-
-# stopWhen 条件类型: 接收 StopConditionContext，返回 StopConditionResult
-# 签名: def condition(ctx: StopConditionContext) -> StopConditionResult
-StopWhenCondition = Callable[[StopConditionContext], Any]
-
-
-class RetryConfig(BaseModel):
-    """自适应重试配置"""
-
-    enabled: bool = True
-    max_retries_per_tool: int = 2  # 单个工具调用最大重试次数
-    retry_on_error_keywords: List[str] = Field(
-        default_factory=lambda: [
-            "timeout",
-            "connection refused",
-            "rate_limit",
-            "status 500",
-            "status 502",
-            "status 503",
-            "status 504",
-            "http 500",
-            "http 502",
-            "http 503",
-            "http 504",
-        ],
-        description="触发重试的错误关键词（不区分大小写）",
-    )
-    backoff_seconds: float = 1.0  # 重试间隔基数（指数退避: base * 2^attempt）
-
-
-class ReflectionConfig(BaseModel):
-    """循环内反思配置"""
-
-    enabled: bool = True
-    consecutive_failures_threshold: int = 3  # 连续失败 N 次触发反思
-    repetition_window: int = 6  # 检测重复的窗口大小（最近 N 条工具调用）
-    repetition_threshold: int = 3  # 窗口内同一工具被调用 N 次以上视为循环
-    duplicate_call_hard_enabled: bool = False  # 是否硬拦截同名同参的重复工具调用
-    duplicate_call_hard_limit: int = 3  # 同名同参工具最多真实执行次数
-
-
-class ToolPoolConfig(BaseModel):
-    """动态工具选择（工具池按需激活）配置"""
-
-    enabled: bool = True
-    auto_activate_threshold: int = 6  # 工具函数总数 ≤ 此值时全部激活，不启用动态选择
-
-
-class ToolChoiceConfig(BaseModel):
-    """工具选择控制配置
-
-    控制 LLM 是否必须/禁止/优先使用某个工具。
-    - mode: "auto"(默认) | "none"(禁止工具) | "any"(强制使用某个工具) | "specific"(强制指定工具)
-    - tool_name: mode="specific" 时指定的工具名称
-    - apply_on_steps: 仅在指定步骤范围内生效（None=全部步骤）
-    """
-
-    mode: str = Field(default="auto", description="工具选择模式: auto/none/any/specific")
-    tool_name: Optional[str] = Field(default=None, description="mode=specific 时强制使用的工具名称")
-    apply_on_steps: Optional[List[int]] = Field(default=None, description="仅在指定步数列表生效（None=全部步骤）")
-
-
-class TimeoutConfig(BaseModel):
-    """超时熔断配置"""
-
-    enabled: bool = True
-    total_timeout_seconds: float = Field(default=300.0, description="总超时（秒），从首步开始计时，0=不限制")
-    step_timeout_seconds: float = Field(default=60.0, description="单步工具执行超时（秒），0=不限制")
-    llm_timeout_seconds: float = Field(default=300.0, description="单次 LLM 调用超时（秒），0=不限制")
-
-
 class MessageTrimConfig(BaseModel):
-    """消息裁剪配置（在 compaction 之前执行的轻量级裁剪）"""
+    """会话用量估算和历史图片保留策略。"""
 
     enabled: bool = True
     max_single_message_tokens: int = Field(default=4000, description="单条消息最大 token 数，超出则截断尾部")
     image_retain_recent: int = Field(default=3, description="保留最近 N 条含图片的消息，更早的图片移除仅保留文字")
     trim_tool_message_prefix: str = Field(default="...(内容过长已截断，保留前 {kept} tokens)", description="截断提示模板")
-
-
-class DoneToolConfig(BaseModel):
-    """done tool 显式终止配置"""
-
-    enabled: bool = False
-    tool_name: str = Field(default="__done__", description="done tool 的名称")
-    description: str = Field(
-        default="当你完成任务并准备好最终结果时，调用此工具来结束任务。将结构化结果填入 result 参数。",
-        description="done tool 的描述（告诉 LLM 何时调用）",
-    )
-    result_schema: Optional[Dict[str, Any]] = Field(
-        default=None,
-        description="期望的结构化输出 JSON Schema（None=接受任意 JSON）",
-    )
 
 
 class ToolVerificationSpec(BaseModel):
@@ -365,38 +222,6 @@ class ApprovalConfig(BaseModel):
     poll_interval_seconds: float = Field(default=1.0, description="轮询 Redis 间隔（秒）")
 
 
-class ApprovalRequest(BaseModel):
-    """一次审批请求的完整标识"""
-
-    execution_id: str = Field(description="执行 ID")
-    node_id: str = Field(description="发起审批的节点 ID（workflow 节点 ID 或 skill_test）")
-    tool_call_id: str = Field(description="tool_call ID")
-    tool_name: str = Field(description="工具名")
-    tool_args: Dict[str, Any] = Field(default_factory=dict, description="工具参数")
-    context_summary: str = Field(default="", description="操作上下文摘要")
-    timeout_seconds: int = Field(default=300, description="审批超时")
-
-
-class ApprovalDecision(BaseModel):
-    """审批决策"""
-
-    decision: str = Field(description="approve|reject")
-    reason: str = Field(default="", description="决策原因")
-    decided_by: str = Field(default="", description="决策人")
-
-
-class StepProgressEvent(BaseModel):
-    """Agent 步骤级进度事件（通过 CUSTOM 事件发射，name='agent_step_progress'）"""
-
-    step: int = Field(description="当前步数")
-    max_steps: int = Field(description="最大步数上限")
-    status: str = Field(description="running | tool_executing | completed | interrupted | timeout")
-    description: str = Field(default="", description="当前步骤描述")
-    tool_name: Optional[str] = Field(default=None, description="本步调用的工具名")
-    elapsed_seconds: float = Field(default=0.0, description="本步耗时（秒）")
-    total_elapsed_seconds: float = Field(default=0.0, description="总耗时（秒）")
-
-
 class BasicLLMResponse(BaseModel):
     message: str
     total_tokens: int = 0
@@ -430,7 +255,7 @@ class ToolsServer(BaseModel):
 class BasicLLMRequest(BaseModel):
     skip_ssl_verify: bool = False
     openai_api_base: str = "https://api.openai.com"
-    openai_api_key: str = ""
+    openai_api_key: str = Field(default="", repr=False)
     model: str = "gpt-4o"
     protocol_type: str = "openai"  # "openai" 或 "anthropic"
     vendor_type: str = ""
@@ -462,36 +287,11 @@ class BasicLLMRequest(BaseModel):
 
     locale: str = "en"  # 用户语言设置，用于 browser-use 输出国际化
 
-    # prepareStep 钩子列表（运行时注入，不序列化）
-    prepare_step_hooks: List[Any] = Field(default_factory=list, description="每步执行前的回调钩子列表", exclude=True)
-
-    # stopWhen 灵活停止配置
-    max_steps: int = Field(default=50, description="最大步数限制（0=不限制，由 recursion_limit 兜底）")
     max_model_calls: int = Field(default=0, description="单次请求模型调用硬上限（0=不限制）")
     max_tokens_budget: int = Field(default=0, description="累计 token 预算上限（0=不限制）")
     soft_budget_ratio: float = Field(default=0.8, description="软预算比例（0-1），达到时注入 wrap-up 提示；1.0=禁用软预算")
-    stop_when_conditions: List[Any] = Field(default_factory=list, description="自定义停止条件列表", exclude=True)
-
-    # 自适应重试配置
-    retry_config: RetryConfig = Field(default_factory=RetryConfig, description="工具调用自适应重试配置")
-
-    # 循环内反思配置
-    reflection_config: ReflectionConfig = Field(default_factory=ReflectionConfig, description="循环内反思配置")
-
-    # 动态工具选择配置
-    tool_pool_config: ToolPoolConfig = Field(default_factory=ToolPoolConfig, description="工具池按需激活配置")
-
-    # toolChoice 控制配置
-    tool_choice_config: ToolChoiceConfig = Field(default_factory=ToolChoiceConfig, description="工具选择控制配置")
-
-    # 超时熔断配置
-    timeout_config: TimeoutConfig = Field(default_factory=TimeoutConfig, description="超时熔断配置")
-
     # 消息裁剪配置
     message_trim_config: MessageTrimConfig = Field(default_factory=MessageTrimConfig, description="消息裁剪配置")
-
-    # done tool 显式终止配置
-    done_tool_config: DoneToolConfig = Field(default_factory=DoneToolConfig, description="done tool 显式终止配置")
 
     # 人工审批配置
     approval_config: ApprovalConfig = Field(default_factory=ApprovalConfig, description="人工审批配置")
@@ -502,8 +302,5 @@ class BasicLLMRequest(BaseModel):
     # 回滚配置
     rollback_config: RollbackConfig = Field(default_factory=RollbackConfig, description="操作回滚配置")
 
-    # 上下文 Compaction 配置
-    compaction_enabled: bool = Field(default=True, description="是否启用上下文压缩")
-    compaction_max_token_threshold: int = Field(default=0, description="触发压缩的 token 阈值；0 表示未注入模型派生值时不按旧 80k 独立上限压缩")
-    compaction_keep_recent_messages: int = Field(default=12, description="压缩时保留最近的消息数量")
-    compaction_summary_max_tokens: int = Field(default=2000, description="摘要的最大 token 数")
+    compaction_enabled: bool = Field(default=True, description="是否按阈值提前裁剪历史消息")
+    compaction_max_token_threshold: int = Field(default=0, description="历史裁剪阈值，0 表示按模型上下文窗口计算")

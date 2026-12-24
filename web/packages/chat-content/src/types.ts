@@ -6,7 +6,7 @@ export interface ApprovalRequest {
   tool_args: Record<string, unknown>;
   timeout_seconds: number;
   received_at: number;
-  status: 'pending' | 'approved' | 'rejected';
+  status: 'pending' | 'approved' | 'rejected' | 'timeout';
 }
 
 export interface JobFollowupCheckFailure {

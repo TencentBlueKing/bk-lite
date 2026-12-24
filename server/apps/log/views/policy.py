@@ -175,6 +175,8 @@ class PolicyViewSet(viewsets.ModelViewSet):
             values = [values]
         organizations = set()
         for value in values:
+            if isinstance(value, dict):
+                value = value.get("id")
             try:
                 organizations.add(int(value))
             except (TypeError, ValueError):

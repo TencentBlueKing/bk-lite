@@ -88,6 +88,15 @@ describe('immediate collection progress', () => {
     ]);
     expect(errorCodeText('channel_upload_failed')).toBe('这一通道的数据没有上报成功');
     expect(errorCodeText('TelegrafOneShotError')).toBe('');
+    expect(errorCodeText('tls_handshake_failed')).toBe('握手失败');
+    expect(errorCodeText('authentication_failed')).toBe('认证失败');
+    expect(errorCodeText('protocol_probe_no_response')).toBe('无响应');
+    expect(errorCodeText('snmp_authorization_failed')).toBe('认证失败');
+    expect(errorCodeText('snmp_capability_denied')).toBe('权限不足');
+    expect(errorCodeText('credential_user_or_password')).toBe('用户名或密码不正确');
+    expect(errorCodeText('protocol_mismatch')).toBe('对端不是预期协议');
+    expect(errorCodeText('not_a_real_code')).toBe('未能判定具体原因');
+    expect(errorCodeText('aliyun_connection_failed')).toBe('未能判定具体原因');
     expect(visibleFailureDetail('指令下发失败', '节点正在执行另一次采集')).toBe('节点正在执行另一次采集');
     expect(visibleFailureDetail('成功 0 条，失败 1 条', '写入 CMDB 失败')).toBe('成功 0 条，失败 1 条。写入 CMDB 失败');
     expect(visibleFailureDetail('Traceback (most recent call last): File "x.py", line 3, in run ValueError: boom', '写入 CMDB 失败')).toBe(

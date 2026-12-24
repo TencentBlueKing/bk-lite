@@ -257,7 +257,7 @@ class SSHPlugin:
     def _service_execution_env(self) -> Dict[str, str]:
         """把服务凭据映射成脚本进程环境。SSH 登录口令不参与这次映射。"""
         model_id = str(self.model_id or "").strip().lower()
-        if model_id == "redis":
+        if model_id in {"redis", "redis_sentinel"}:
             env = {}
             secret = self._usable_secret(self.service_password)
             if secret:
@@ -335,52 +335,112 @@ class SSHPlugin:
             return False
         return isinstance(parsed, (dict, list))
 
-    async def probe(self) -> AccessProbeResult:
-        if self.node_info:
-            return AccessProbeResult(status=AccessProbeStatus.READY)
-        exec_params = self._build_exec_params("true")
-        subject = f"ssh.execute.{self.node_id}"
-        payload = json.dumps({"args": [exec_params], "kwargs": {}}).encode()
-        try:
-            response = await nats_request(
-                subject,
-                payload=payload,
-                timeout=self.probe_timeout,
-            )
-        except TimeoutError:
-            return AccessProbeResult(
-                status=AccessProbeStatus.NO_RESPONSE,
-                error_code="protocol_probe_no_response",
-            )
-        if response.get("success"):
-            return AccessProbeResult(status=AccessProbeStatus.READY)
-        error = str(response.get("error") or response.get("result") or "").lower()
-        if any(
+    def _generic_probe_script(self) -> str:
+        shell = self._get_shell_type()
+        if shell in {"powershell", "pwsh"}:
+            return "Write-Output ok"
+        if shell in {"bat", "cmd"}:
+            return "echo ok"
+        return "true"
+
+    def _probe_response_text(self, response: Dict[str, Any]) -> str:
+        return " ".join(str(response.get(key) or "") for key in ("error", "result", "output", "message")).lower()
+
+    def _classify_probe_response(self, response: Dict[str, Any]) -> AccessProbeResult:
+        error = self._probe_response_text(response)
+        auth_failed = any(
             marker in error
             for marker in (
                 "permission denied",
                 "authentication failed",
                 "unauthorized",
+                "noauth",
+                "authentication required",
+                "wrongpass",
             )
-        ):
-            return AccessProbeResult(
-                status=AccessProbeStatus.AUTH_FAILED,
-                error_code="authentication_failed",
-            )
-        if any(marker in error for marker in ("no route", "connection refused", "host is down")):
-            return AccessProbeResult(
-                status=AccessProbeStatus.TARGET_UNREACHABLE,
-                error_code="target_unreachable",
-            )
-        if "timed out" in error or "timeout" in error:
-            return AccessProbeResult(
-                status=AccessProbeStatus.NO_RESPONSE,
-                error_code="protocol_probe_no_response",
-            )
-        return AccessProbeResult(
-            status=AccessProbeStatus.SERVICE_UNAVAILABLE,
-            error_code="remote_probe_failed",
         )
+        if response.get("success"):
+            if auth_failed:
+                return AccessProbeResult(status=AccessProbeStatus.AUTH_FAILED, error_code="authentication_failed")
+            return AccessProbeResult(status=AccessProbeStatus.READY)
+        if auth_failed:
+            return AccessProbeResult(status=AccessProbeStatus.AUTH_FAILED, error_code="authentication_failed")
+        if any(marker in error for marker in ("no route", "connection refused", "host is down")):
+            return AccessProbeResult(status=AccessProbeStatus.TARGET_UNREACHABLE, error_code="target_unreachable")
+        if "timed out" in error or "timeout" in error:
+            return AccessProbeResult(status=AccessProbeStatus.NO_RESPONSE, error_code="protocol_probe_no_response")
+        return AccessProbeResult(status=AccessProbeStatus.SERVICE_UNAVAILABLE, error_code="remote_probe_failed")
+
+    async def _probe_execute(self, script_content: str, *, local: bool) -> AccessProbeResult:
+        saved_node_info = self.node_info
+        if not local:
+            self.node_info = {}
+        try:
+            exec_params = self._build_exec_params(script_content)
+        finally:
+            self.node_info = saved_node_info
+        subject = f"local.execute.{saved_node_info['id']}" if local else f"ssh.execute.{self.node_id}"
+        payload = json.dumps({"args": [exec_params], "kwargs": {}}).encode()
+        try:
+            response = await nats_request(subject, payload=payload, timeout=self.probe_timeout)
+        except TimeoutError:
+            if local and self._ssh_material_present():
+                raise
+            return AccessProbeResult(status=AccessProbeStatus.NO_RESPONSE, error_code="protocol_probe_no_response")
+        except Exception as error:
+            if local and self._is_nats_transport_error(error):
+                raise
+            return AccessProbeResult(status=AccessProbeStatus.SERVICE_UNAVAILABLE, error_code="remote_probe_failed")
+        return self._classify_probe_response(response if isinstance(response, dict) else {})
+
+    async def _probe_service_credentials(self, *, local: bool) -> AccessProbeResult | None:
+        model_id = str(self.model_id or "").strip().lower()
+        env = self._service_execution_env()
+        if model_id in {"redis", "redis_sentinel"}:
+            if not env:
+                return None
+            script = "redis-cli PING"
+        elif model_id == "mongodb":
+            if not env:
+                return None
+            script = (
+                "if command -v mongosh >/dev/null 2>&1; then client=mongosh; "
+                "elif command -v mongo >/dev/null 2>&1; then client=mongo; else exit 2; fi; "
+                '"$client" --quiet --eval \'db.getSiblingDB(process.env.MONGO_AUTH_DB || "admin").'
+                "auth(process.env.MONGO_USER, process.env.MONGO_PASSWORD)'"
+            )
+        else:
+            return None
+        result = await self._probe_execute(script, local=local)
+        if result.status == AccessProbeStatus.READY:
+            return result
+        if result.status == AccessProbeStatus.AUTH_FAILED:
+            return AccessProbeResult(status=AccessProbeStatus.AUTH_FAILED, error_code="service_credential_rejected")
+        return result
+
+    async def probe(self) -> AccessProbeResult:
+        script = self._generic_probe_script()
+        if self.node_info:
+            try:
+                local_result = await self._probe_execute(script, local=True)
+            except Exception as error:
+                if not (self._is_nats_transport_error(error) and self._ssh_material_present()):
+                    return AccessProbeResult(status=AccessProbeStatus.NO_RESPONSE, error_code="protocol_probe_no_response")
+                local_result = None
+            if local_result is not None and local_result.status == AccessProbeStatus.READY:
+                service = await self._probe_service_credentials(local=True)
+                if service is not None and service.status != AccessProbeStatus.READY:
+                    return service
+                return AccessProbeResult(status=AccessProbeStatus.READY, error_code="local_channel_ok")
+            if local_result is not None and not self._ssh_material_present():
+                return local_result
+        host_result = await self._probe_execute(script, local=False)
+        if host_result.status != AccessProbeStatus.READY:
+            return host_result
+        service = await self._probe_service_credentials(local=False)
+        if service is not None and service.status != AccessProbeStatus.READY:
+            return service
+        return host_result
 
     async def list_all_resources(self, need_raw=False) -> Dict[str, Any]:
         """

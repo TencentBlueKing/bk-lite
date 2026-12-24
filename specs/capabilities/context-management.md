@@ -1,49 +1,21 @@
-# context-management Specification
+# OpsPilot 上下文管理
 
-## Purpose
-TBD - created by archiving change react-loop-enhancements. Update Purpose after archive.
-## Requirements
-### Requirement: 上下文 compaction
-系统 SHALL 在消息历史接近 token 上限时自动执行上下文压缩。
+[Pi 运行时](opspilot-harness.md)在每次请求模型前检查输入窗口，并在同一轮内累计模型用量。两种限制独立生效。
 
-#### Scenario: 触发 compaction 阈值
-- **WHEN** 消息历史 token 数超过 CompactionConfig.threshold
-- **THEN** 系统 SHALL 自动执行压缩，将历史消息摘要化
+## 输入窗口
 
-#### Scenario: compaction 保留关键信息
-- **WHEN** 执行 compaction
-- **THEN** 系统 SHALL 保留 system prompt、最近 N 条消息、标记为 must_keep 的工具结果
+系统从模型上下文窗口中预留输出空间和安全余量，得到输入上限。输入用量包括系统提示、工具定义、历史消息、本轮消息和图片。
 
-#### Scenario: compaction 后继续执行
-- **WHEN** compaction 完成
-- **THEN** 系统 SHALL 使用压缩后的消息继续 ReAct 循环
+- `compaction_enabled` 开启时，按 `compaction_max_token_threshold` 提前裁剪。值为 0 时，默认阈值为派生输入上限的 75%。关闭提前裁剪后仍须遵守输入上限。
+- 先从最早的历史对话开始移除，再按完整的工具调用与结果移除本轮较早的交互。保留系统提示、当前问题、跨轮确认所需的工具回执和最近的工具结果。仍然超出输入上限时，终止本次请求并提示用户缩短输入或减少附件。
+- 裁剪只改变本次发给模型的内容。系统不额外调用模型生成摘要。用量统计仍识别历史摘要，`llm_context_usage` 中的 `compacted` 表示本次请求是否发生裁剪。
 
-### Requirement: 消息裁剪
-系统 SHALL 支持在每步前对历史消息进行裁剪。
+## 跨轮确认
 
-#### Scenario: 按消息数量裁剪
-- **WHEN** MessageTrimConfig.max_messages 配置生效
-- **THEN** 系统 SHALL 仅保留最近 max_messages 条消息
+发出选择卡时，系统保留当前问题之后的工具调用和对应回执。最近四条有效工具结果保留正文，更早的结果保留调用标识、结构化回执和已有的大结果文件引用。续接时以原回执为准，不能因正文已裁剪而重复提交作业。
 
-#### Scenario: 按 token 数量裁剪
-- **WHEN** MessageTrimConfig.max_tokens 配置生效
-- **THEN** 系统 SHALL 裁剪消息直到总 token 数低于阈值
+## 累计预算
 
-#### Scenario: 保留 system prompt
-- **WHEN** 执行消息裁剪
-- **THEN** system prompt SHALL 始终保留，不被裁剪
-
-### Requirement: Token 预算控制
-系统 SHALL 支持为单次 Agent 执行设置 token 预算上限。
-
-#### Scenario: token 预算统计
-- **WHEN** Agent 执行过程中
-- **THEN** 系统 SHALL 累计统计所有 LLM 调用的 token 使用量
-
-#### Scenario: 超出预算优雅终止
-- **WHEN** 累计 token 使用量超过 max_tokens_budget
-- **THEN** 系统 SHALL 优雅终止并返回当前中间结果，而非直接报错
-
-#### Scenario: 预算警告
-- **WHEN** token 使用量达到预算的 80%
-- **THEN** 系统 SHALL 在 agent_step_progress 事件中包含预算警告信息
+- 优先使用请求中的正数 `max_tokens_budget`，否则读取 `OPSPILOT_MAX_TOKENS_BUDGET`。未设置正数时不限制累计用量。
+- 每次模型返回后累计用量。网关未提供用量时，用输入估算值和返回内容估算值计入预算。
+- 达到软预算比例（默认 80%）后，下一次模型请求会提示模型根据已有信息收尾。达到累计上限后，不再发起下一次模型请求。可交互会话询问用户是否继续，无人值守会话停止执行。

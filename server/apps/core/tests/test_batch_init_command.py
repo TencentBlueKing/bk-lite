@@ -88,6 +88,7 @@ def test_opspilot_init_seeds_workbench_skill_templates(calls):
     assert "init_llm" not in names
     assert names[:3] == ["init_skill_templates", "parse_tools_yml", "retire_kubernetes_data_collection"]
     assert names[3] == "init_opspilot_credential_types"
+    assert "init_opspilot_builtin_openapi_token" in names
     assert "init_chatflow" not in names
 
 
@@ -106,6 +107,7 @@ def test_opspilot_credential_type_command_error_does_not_escape(monkeypatch):
     assert names[:3] == ["init_skill_templates", "parse_tools_yml", "retire_kubernetes_data_collection"]
     assert "init_opspilot_credential_types" in names
     assert "init_skill_packages" in names
+    assert "init_opspilot_builtin_openapi_token" in names
     warnings = [message for message in cmd.stdout.messages if str(message).startswith("WARN:")]
     assert len(warnings) == 1
     assert "CommandError" in warnings[0]

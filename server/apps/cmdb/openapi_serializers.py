@@ -104,3 +104,25 @@ class CmdbInstanceAssociationDeleteSerializer(OpenAPIRequestSerializer):
     inst_uuid = InstUuidField()
     dst_inst_uuid = InstUuidField()
     model_asst_id = serializers.CharField(max_length=255)
+
+
+class CmdbFulltextQuerySerializer(OpenAPIRequestSerializer):
+    search = serializers.CharField(max_length=200)
+    case_sensitive = serializers.BooleanField(required=False, default=False)
+
+
+class CmdbFulltextByModelQuerySerializer(CmdbFulltextQuerySerializer):
+    model_id = serializers.CharField(max_length=100)
+    page = serializers.IntegerField(required=False, default=1, min_value=1)
+    page_size = serializers.IntegerField(required=False, default=20, min_value=1, max_value=100)
+
+
+class CmdbTopoLiteQuerySerializer(OpenAPIRequestSerializer):
+    inst_uuid = InstUuidField()
+    depth = serializers.IntegerField(required=False, default=3, min_value=1, max_value=5)
+
+
+class CmdbTopoExpandQuerySerializer(OpenAPIRequestSerializer):
+    inst_uuid = InstUuidField()
+    parent_uuids = serializers.ListField(child=InstUuidField(), required=False)
+    depth = serializers.IntegerField(required=False, default=2, min_value=1, max_value=5)

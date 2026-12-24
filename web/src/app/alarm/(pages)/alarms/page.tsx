@@ -22,6 +22,7 @@ import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import { deepClone } from '@/app/alarm/utils/common';
 import { useCommon } from '@/app/alarm/context/common';
 import { baseStates, allStates } from '@/app/alarm/constants/alarm';
+import { useAlarmFrequencyList } from '@/app/alarm/constants/refresh';
 import { withAlarmSearchCondition } from './alarmListQuery';
 import { applyAlarmLocateParams } from './alarmDetailLink';
 import { Checkbox, Tabs, Spin, Tooltip, Switch, message } from 'antd';
@@ -65,6 +66,7 @@ const Alert: React.FC = () => {
   const { levelList } = useCommon();
   const { getAlarmList } = useAlarmApi();
   const { convertToLocalizedTime } = useLocalizedTime();
+  const alarmFrequencyList = useAlarmFrequencyList();
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const tableRequestIdRef = useRef(0);
@@ -529,6 +531,7 @@ const Alert: React.FC = () => {
                   className="shrink-0"
                   defaultValue={timeDefaultValue}
                   onlyRefresh={isActiveAlarms}
+                  customFrequencyList={alarmFrequencyList}
                   onChange={onTimeChange}
                   onFrequenceChange={onFrequencyChange}
                   onRefresh={onRefresh}

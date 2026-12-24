@@ -176,10 +176,9 @@ def test_agent_node_non_a_entry_omits_identity_and_labels_trigger(agent_node, en
     assert params["trigger_type"] == expected_trigger
 
 
-def test_agent_celery_path_monitor_tool_fails_with_celery_message(agent_node, mocker):
-    """Celery 风格运行时配置调用 Monitor 时，应返回点名 Celery 的明确错误。"""
-    from apps.opspilot.metis.llm.tools.monitor import utils
-    from apps.opspilot.metis.llm.tools.monitor.objects import monitor_list_objects
+def test_agent_celery_path_http_tool_fails_with_celery_message(agent_node, mocker):
+    """Celery 风格运行时配置调用 HTTP 工具时，应返回点名 Celery 的明确错误。"""
+    from apps.opspilot.metis.llm.tools.openapi_http import invoke_openapi_http
 
     skill = _make_skill_with_kb(team=99, kb_ids=[])
     params = agent_node._build_llm_params(
@@ -187,11 +186,14 @@ def test_agent_celery_path_monitor_tool_fails_with_celery_message(agent_node, mo
         final_message="查告警",
         flow_input={"user_id": "bot-owner", "entry_type": "celery"},
     )
-    rpc_cls = mocker.patch.object(utils, "MonitorOperationAnaRpc")
+    send = mocker.patch("apps.opspilot.metis.llm.tools.openapi_http.send_gateway_request")
 
-    result = monitor_list_objects.invoke(
-        {},
-        config={
+    result = invoke_openapi_http(
+        "GET",
+        "monitor/policy-admin/groups",
+        None,
+        None,
+        {
             "configurable": {
                 "trigger_type": params["trigger_type"],
                 "entry_type": params["entry_type"],
@@ -202,4 +204,4 @@ def test_agent_celery_path_monitor_tool_fails_with_celery_message(agent_node, mo
     assert result["success"] is False
     assert "Celery 定时任务" in result["error"]
     assert "caller_identity" in result["error"]
-    rpc_cls.assert_not_called()
+    send.assert_not_called()

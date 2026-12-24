@@ -9,7 +9,7 @@ import { useTranslation } from '@/utils/i18n';
 
 interface MessageActionsProps {
   message: CustomChatMessage;
-  onCopy: (content: string) => void;
+  onCopy: (content: string) => void | Promise<void>;
   onRegenerate: (id: string) => void;
   onDelete: (id: string) => void;
 }
@@ -21,7 +21,8 @@ const iconStyle = { fontSize: 11 } as const;
 
 const MessageActions: React.FC<MessageActionsProps> = ({ message, onCopy, onRegenerate, onDelete }) => {
   const { t } = useTranslation();
-  const [copied, setCopied] = useState(false);
+  const [copyResult, setCopyResult] = useState<'copied' | 'failed' | null>(null);
+  const copied = copyResult === 'copied';
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isUser = message.role === 'user';
   const timestamp = formatRelativeTime(message.updateAt || message.createAt, t);
@@ -33,15 +34,20 @@ const MessageActions: React.FC<MessageActionsProps> = ({ message, onCopy, onRege
     };
   }, []);
 
-  const handleCopy = useCallback(() => {
-    onCopy(message.content);
-    setCopied(true);
+  const handleCopy = useCallback(async () => {
+    try {
+      await onCopy(message.content);
+      setCopyResult('copied');
+    } catch {
+      setCopyResult('failed');
+    }
     if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
-    copiedTimerRef.current = setTimeout(() => setCopied(false), 1600);
+    copiedTimerRef.current = setTimeout(() => setCopyResult(null), 1600);
   }, [message.content, onCopy]);
 
   return (
     <div className="inline-flex h-[16px] items-center gap-1">
+      {copyResult === 'failed' && <span role="alert" className="text-xs text-[var(--color-fail)]">{t('chat.copyFailed')}</span>}
       <Tooltip title={copyLabel}>
         <button
           type="button"

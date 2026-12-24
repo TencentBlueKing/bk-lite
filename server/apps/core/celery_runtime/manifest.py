@@ -141,6 +141,8 @@ TASK_ROUTES = {
     "apps.node_mgmt.tasks.sidecar_config.sync_nodes_organizations_to_sidecar": "background",
     "apps.node_mgmt.tasks.version_discovery.discover_node_versions": "background",
     "apps.opspilot.tasks.scan_opspilot_job_watches": "opspilot_maintenance",
+    "apps.opspilot.tasks.execute_conversation_run": "opspilot_channel",
+    "apps.opspilot.tasks.recover_conversation_runs": "opspilot_maintenance",
     "apps.opspilot.tasks.run_history_analysis": "opspilot_maintenance",
     "apps.opspilot.tasks.cleanup_opspilot_job_staged_files": "opspilot_maintenance",
     "apps.opspilot.tasks.chat_flow_celery_task": "background",

@@ -361,8 +361,9 @@ class ScheduledTaskViewSet(AuthViewSet):
         if not isinstance(permission_rules, dict):
             return tasks.none()
 
-        permission_teams = permission_rules.get("team", [])
-        permission_team_ids = set(normalize_user_group_ids(permission_teams if isinstance(permission_teams, list) else []))
+        from apps.core.utils.permission_utils import grant_team_ids
+
+        permission_team_ids = set(grant_team_ids(permission_rules.get("team", []), "Operate"))
         if include_children and current_team in permission_team_ids:
             granted_team_ids = scope_team_ids
         else:

@@ -31,7 +31,7 @@ def _inject_required_apps(settings):
        永远为空,必须短路。许可逻辑由 license_mgmt 自测覆盖。
     """
     apps = list(getattr(settings, "INSTALLED_APPS", ()))
-    for name in ("apps.cmdb",):
+    for name in ("apps.cmdb", "apps.job_mgmt"):
         if name not in apps:
             apps.append(name)
     settings.INSTALLED_APPS = tuple(apps)

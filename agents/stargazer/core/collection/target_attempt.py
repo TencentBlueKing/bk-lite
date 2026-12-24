@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 
-from core.collection.access_check import credential_is_present, log_access_conclusion, preflight_rows
+from core.collection.access_check import credential_is_present, log_access_conclusion, preflight_rows, request_is_no_login
 from core.collection.contracts import (
     AccessProbe,
     CollectionPlugin,
@@ -113,17 +113,21 @@ class TargetAttemptRunner:
             )
         if not credentials:
             if request.access_check:
-                return TargetCollectionResult(
-                    target=target,
-                    status="failed",
-                    attempts=0,
-                    error_code="no_matching_credential",
-                    failed_stage=FailureStage.CREDENTIAL,
-                    access_rows=preflight_rows(target, (), ""),
-                )
-            if not local_node:
+                if request_is_no_login(request):
+                    credentials = ({},)
+                else:
+                    return TargetCollectionResult(
+                        target=target,
+                        status="failed",
+                        attempts=0,
+                        error_code="no_matching_credential",
+                        failed_stage=FailureStage.CREDENTIAL,
+                        access_rows=preflight_rows(target, (), ""),
+                    )
+            elif not local_node:
                 return await self._no_credential_result(request, target)
-            credentials = ({},)
+            else:
+                credentials = ({},)
 
         context_params = dict(request.params)
         context_params["_log_plugin_call_chain"] = True
@@ -158,7 +162,7 @@ class TargetAttemptRunner:
     def _access_check_unreachable(self, request: CollectionRequest, target: str, error_code: str, failed_stage):
         matched = self._credential_policy.matching_credentials(request, target)
         present = tuple(credential for credential in matched if credential_is_present(credential))
-        rows = preflight_rows(target, present, error_code)
+        rows = preflight_rows(target, present, error_code, no_login=request_is_no_login(request))
         for row in rows:
             log_access_conclusion(row.target, row.credential_id, row.conclusion, row.detail_code)
         return TargetCollectionResult(

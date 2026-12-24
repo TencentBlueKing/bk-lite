@@ -12,39 +12,36 @@ from asgiref.sync import ThreadSensitiveContext
 from apps.core.logger import opspilot_logger as logger
 from apps.core.mixinx import EncryptMixin
 from apps.core.utils.loader import LanguageLoader
-from apps.opspilot.metis.llm.chain.report_renderers import strip_phantom_tool_calls
+from apps.opspilot.harness.delivery import execute
+from apps.opspilot.harness.types import RunRequest
 from apps.opspilot.metis.llm.common.job_target_choice import OTHER_JOB_TARGET
 from apps.opspilot.metis.llm.common.llm_client_factory import DEFAULT_CHAT_TEMPERATURE, INTERNAL_SAMPLING_TEMPERATURE_KEY, resolve_gateway_temperature
 from apps.opspilot.metis.llm.common.llm_error_diagnostics import append_exception_content, exception_content, provider_llm_failure
 from apps.opspilot.metis.llm.common.vendor_tls import vendor_skips_ssl_verify
 from apps.opspilot.metis.llm.tools.resident_builtins import install_resident_tools
+from apps.opspilot.metis.llm.tools.tools_loader import ToolsLoader
 from apps.opspilot.models import LLMModel, SkillTools, SkillTypeChoices
+from apps.opspilot.services.builtin_http_tools import rewrite_skill_builtin_tools
 from apps.opspilot.services.builtin_tools import (
     BUILTIN_ACTIVEDIRECTORY_TOOL_NAME,
-    BUILTIN_ALERTS_TOOL_NAME,
     BUILTIN_ATTACHMENT_FILE_TOOL_NAME,
-    BUILTIN_CMDB_TOOL_NAME,
     BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_NAME,
-    BUILTIN_JOB_MGMT_TOOL_NAME,
+    BUILTIN_LOG_TOOL_ID,
     BUILTIN_LOG_TOOL_NAME,
     BUILTIN_MLOPS_TOOL_NAME,
-    BUILTIN_MONITOR_TOOL_NAME,
     BUILTIN_MSSQL_TOOL_NAME,
     BUILTIN_MYSQL_TOOL_NAME,
+    BUILTIN_OPENAPI_HTTP_TOOL_NAME,
     BUILTIN_ORACLE_TOOL_NAME,
     BUILTIN_REDIS_TOOL_NAME,
     IDENTITY_ONLY_BUILTIN_TOOLS,
     build_builtin_activedirectory_runtime_tool,
-    build_builtin_alerts_runtime_tool,
     build_builtin_attachment_file_runtime_tool,
-    build_builtin_cmdb_runtime_tool,
     build_builtin_conversation_skill_package_runtime_tool,
-    build_builtin_job_mgmt_runtime_tool,
-    build_builtin_log_runtime_tool,
     build_builtin_mlops_runtime_tool,
-    build_builtin_monitor_runtime_tool,
     build_builtin_mssql_runtime_tool,
     build_builtin_mysql_runtime_tool,
+    build_builtin_openapi_http_runtime_tool,
     build_builtin_oracle_runtime_tool,
     build_builtin_redis_runtime_tool,
     selected_tools_include_conversation_skill_package,
@@ -65,7 +62,6 @@ from apps.opspilot.services.wiki.chat_material_service import (
 )
 from apps.opspilot.services.wiki.wiki_budget_service import WikiBudgetExceeded, load_wiki_budget_config
 from apps.opspilot.services.wiki.wiki_context_service import augment_prompt_with_trace, should_skip_wiki_retrieval
-from apps.opspilot.utils.agent_factory import create_agent_instance
 from apps.opspilot.utils.auto_mode import normalize_auto_request, set_unattended_flag
 from apps.opspilot.utils.pending_question import (
     KIND_USER_CHOICE,
@@ -328,7 +324,7 @@ class ChatService:
         token = set_run_locale(chat_kwargs.get("locale") or "en")
         try:
             _agent_timeout = execution_timeout_seconds if execution_timeout_seconds is not None else _resolve_agent_execute_timeout()
-            graph, request = create_agent_instance(skill_type, chat_kwargs)
+            request = RunRequest(**chat_kwargs)
 
             if _is_eventlet_environment():
                 raise RuntimeError("当前 Celery worker 使用 eventlet 池，不支持异步执行，请改用 --pool threads 或 solo")
@@ -343,18 +339,18 @@ class ChatService:
             worker_result: Dict[str, Any] = {}
             worker_done = threading.Event()
 
-            async def _execute_graph():
+            async def _execute_run():
                 # 外层同步调用可能占着全局/请求线程池等待本轮结束。
                 # 本轮 ORM 桥接使用独立单线程池，退出时由上下文回收。
-                async with ThreadSensitiveContext(), asyncio.timeout(execution_timeout_seconds):
-                    return await graph.execute(request)
+                async with ThreadSensitiveContext(), asyncio.timeout(_agent_timeout):
+                    return await execute(request)
 
             def _run_in_new_loop():
                 loop = asyncio.new_event_loop()
                 asyncio.set_event_loop(loop)
                 close_old_connections()
                 try:
-                    return loop.run_until_complete(_execute_graph())
+                    return loop.run_until_complete(_execute_run())
                 finally:
                     try:
                         if not loop.is_closed() and not timed_out_holder["value"]:
@@ -430,13 +426,6 @@ class ChatService:
                 content = re.sub(r"<think>.*?</think>", "", result["message"], flags=re.DOTALL).strip()
                 result["message"] = content
 
-            # 抹掉 LLM 幻觉的 phantom <tool_call> 文本
-            # 流式 agui_stream 路径已在 _handle_chat_model_stream_content /
-            # _handle_chat_model_end_event 中 strip,这里是非流式 invoke_chat 路径
-            # 的兜底,避免漏到 wiki 候选/调用方。
-            if result.get("message"):
-                result["message"] = strip_phantom_tool_calls(result["message"])
-
             # 自动落候选:在 chat 完成后,如果 kwargs 标记保存且有 wiki 引用,把回答落为待审核候选页
             saved_page = _maybe_save_answer_as_wiki_candidate(kwargs, result, doc_map)
             if saved_page is not None:
@@ -498,42 +487,34 @@ class ChatService:
     @staticmethod
     def _process_tools_and_extra_config(kwargs, chat_kwargs, extra_config):  # noqa: C901
         """处理工具配置和 extra_config 构建"""
-        selected_tools = bind_chat_tools(kwargs.get("tools", []), kwargs.get("skill_id"))
+        selected_tools = rewrite_skill_builtin_tools(bind_chat_tools(kwargs.get("tools", []), kwargs.get("skill_id")))
         selected_builtin_kwargs = {}
         builtin_tool_names = {
             BUILTIN_ATTACHMENT_FILE_TOOL_NAME: None,
-            BUILTIN_MONITOR_TOOL_NAME: None,
-            BUILTIN_CMDB_TOOL_NAME: None,
-            BUILTIN_ALERTS_TOOL_NAME: None,
-            BUILTIN_LOG_TOOL_NAME: None,
+            BUILTIN_OPENAPI_HTTP_TOOL_NAME: None,
             BUILTIN_REDIS_TOOL_NAME: None,
             BUILTIN_MYSQL_TOOL_NAME: None,
             BUILTIN_ORACLE_TOOL_NAME: None,
             BUILTIN_MSSQL_TOOL_NAME: None,
             BUILTIN_ACTIVEDIRECTORY_TOOL_NAME: None,
             BUILTIN_MLOPS_TOOL_NAME: None,
-            BUILTIN_JOB_MGMT_TOOL_NAME: None,
             BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_NAME: None,
         }
         builtin_builders = {
             BUILTIN_ATTACHMENT_FILE_TOOL_NAME: build_builtin_attachment_file_runtime_tool,
-            BUILTIN_MONITOR_TOOL_NAME: build_builtin_monitor_runtime_tool,
-            BUILTIN_CMDB_TOOL_NAME: build_builtin_cmdb_runtime_tool,
-            BUILTIN_ALERTS_TOOL_NAME: build_builtin_alerts_runtime_tool,
-            BUILTIN_LOG_TOOL_NAME: build_builtin_log_runtime_tool,
+            BUILTIN_OPENAPI_HTTP_TOOL_NAME: build_builtin_openapi_http_runtime_tool,
             BUILTIN_REDIS_TOOL_NAME: build_builtin_redis_runtime_tool,
             BUILTIN_MYSQL_TOOL_NAME: build_builtin_mysql_runtime_tool,
             BUILTIN_ORACLE_TOOL_NAME: build_builtin_oracle_runtime_tool,
             BUILTIN_MSSQL_TOOL_NAME: build_builtin_mssql_runtime_tool,
             BUILTIN_ACTIVEDIRECTORY_TOOL_NAME: build_builtin_activedirectory_runtime_tool,
             BUILTIN_MLOPS_TOOL_NAME: build_builtin_mlops_runtime_tool,
-            BUILTIN_JOB_MGMT_TOOL_NAME: build_builtin_job_mgmt_runtime_tool,
             BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_NAME: build_builtin_conversation_skill_package_runtime_tool,
         }
 
         selected_tool_ids = [tool["id"] for tool in selected_tools if isinstance(tool.get("id"), int) and tool["id"] > 0]
-        # 正 ID 的工具名称以服务端记录为准。查询必须早于密码解密，才能在客户端
-        # 伪装 name 时仍先识别 Monitor 并丢弃历史凭据。
+        # 正 ID 的工具名称以服务端记录为准。查询必须早于密码解密。
+        # 旧监控工具已在 rewrite 时换成 HTTP，历史凭据不会进入解密。
         skill_tools_queryset = list(SkillTools.objects.filter(id__in=selected_tool_ids))
         skill_tools_by_id = {skill_tool.id: skill_tool for skill_tool in skill_tools_queryset}
 
@@ -553,6 +534,16 @@ class ChatService:
             if raw_name in IDENTITY_ONLY_BUILTIN_TOOLS.values():
                 return raw_name
             return tool.get("name")
+
+        selected_tools = rewrite_skill_builtin_tools(
+            [
+                {**tool, "name": _resolved_tool_name(tool), "rawName": _resolved_tool_name(tool)} if isinstance(tool, dict) else tool
+                for tool in selected_tools
+            ]
+        )
+        selected_tool_ids = [tool["id"] for tool in selected_tools if isinstance(tool.get("id"), int) and tool["id"] > 0]
+        skill_tools_queryset = list(SkillTools.objects.filter(id__in=selected_tool_ids))
+        skill_tools_by_id = {skill_tool.id: skill_tool for skill_tool in skill_tools_queryset}
 
         def _runtime_tool_kwargs(tool):
             return {
@@ -581,6 +572,8 @@ class ChatService:
         loaded_tool_names = set()
 
         for skill_tool in skill_tools_queryset:
+            if skill_tool.name in ToolsLoader.RETIRED_BUILTIN_TOOL_NAMES:
+                continue
             loaded_tool_names.add(skill_tool.name)
             is_builtin = skill_tool.is_build_in or skill_tool.name in builtin_tool_names
             tool_kwargs_for_builtin = tool_map.get(skill_tool.id, {})
@@ -943,7 +936,7 @@ def publish_cluster_turn(chat_kwargs: dict, kwargs: dict) -> None:
         text = ""
     extra["cluster_user_text"] = text
     extra["cluster_attachment_ids"] = _cluster_attachment_ids(request.get("cluster_attachment_ids"))
-    extra["log_tool_selected"] = _log_package_selected(chat_kwargs.get("tools_servers"))
+    extra["log_tool_selected"] = _log_package_selected(chat_kwargs.get("tools_servers")) or _request_selected_log_tool(request.get("tools"))
 
 
 def _cluster_attachment_ids(raw) -> list:
@@ -968,6 +961,20 @@ def _log_package_selected(tools_servers) -> bool:
         if not isinstance(server, dict):
             continue
         if server.get("name") == BUILTIN_LOG_TOOL_NAME or server.get("url") == log_url:
+            return True
+    return False
+
+
+def _request_selected_log_tool(tools) -> bool:
+    """日志工具会被改写成 OpenAPI。聚类仍按改写前是否选了日志判断。"""
+    if not isinstance(tools, list):
+        return False
+    for tool in tools:
+        if not isinstance(tool, dict):
+            continue
+        if tool.get("id") == BUILTIN_LOG_TOOL_ID:
+            return True
+        if tool.get("rawName") == BUILTIN_LOG_TOOL_NAME or tool.get("name") == BUILTIN_LOG_TOOL_NAME:
             return True
     return False
 

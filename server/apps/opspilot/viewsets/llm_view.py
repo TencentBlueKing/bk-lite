@@ -60,29 +60,21 @@ from apps.opspilot.services.agent_transfer import (
 from apps.opspilot.services.asset_tags import apply_fallback_tool_tags
 from apps.opspilot.services.builtin_tools import (
     BUILTIN_ACTIVEDIRECTORY_TOOL_NAME,
-    BUILTIN_ALERTS_TOOL_NAME,
     BUILTIN_ATTACHMENT_FILE_TOOL_NAME,
-    BUILTIN_CMDB_TOOL_NAME,
     BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_NAME,
-    BUILTIN_JOB_MGMT_TOOL_NAME,
-    BUILTIN_LOG_TOOL_NAME,
     BUILTIN_MLOPS_TOOL_NAME,
-    BUILTIN_MONITOR_TOOL_NAME,
     BUILTIN_MSSQL_TOOL_NAME,
     BUILTIN_MYSQL_TOOL_NAME,
+    BUILTIN_OPENAPI_HTTP_TOOL_NAME,
     BUILTIN_ORACLE_TOOL_NAME,
     BUILTIN_REDIS_TOOL_NAME,
     build_builtin_activedirectory_tool,
-    build_builtin_alerts_tool,
     build_builtin_attachment_file_tool,
-    build_builtin_cmdb_tool,
     build_builtin_conversation_skill_package_tool,
-    build_builtin_job_mgmt_tool,
-    build_builtin_log_tool,
     build_builtin_mlops_tool,
-    build_builtin_monitor_tool,
     build_builtin_mssql_tool,
     build_builtin_mysql_tool,
+    build_builtin_openapi_http_tool,
     build_builtin_oracle_tool,
     build_builtin_redis_tool,
 )
@@ -307,6 +299,18 @@ class LLMViewSet(PinMixin, AuthViewSet):
             log_operation(request, "update", "opspilot", f"编辑智能体技能包参数: {instance.name} 变量: {','.join(param_names)}")
         return None
 
+    @staticmethod
+    def _normalize_memory_settings(params, user):
+        if "memory_space" in params or "memory_space_id" in params:
+            raw_space = params.pop("memory_space", None)
+            if "memory_space_id" in params:
+                raw_space = params.pop("memory_space_id")
+            space_id = normalize_memory_space_id(raw_space)
+            validate_skill_memory_binding(space_id, user)
+            params["memory_space_id"] = space_id
+        if "memory_write_rounds" in params:
+            params["memory_write_rounds"] = normalize_write_rounds(params.get("memory_write_rounds"))
+
     def _normalize_run_model_call_limit(self, params):
         """校验每步调用次数；失败返回 JsonResponse，成功返回 None。"""
         if "run_model_call_limit" not in params:
@@ -322,7 +326,7 @@ class LLMViewSet(PinMixin, AuthViewSet):
         return None
 
     @HasPermission("skill_setting-Edit")
-    def update(self, request, *args, **kwargs):
+    def update(self, request, *args, **kwargs):  # noqa: C901
         instance: LLMSkill = self.get_object()
         if not request.user.is_superuser:
             current_team = request.COOKIES.get("current_team", "0")
@@ -363,21 +367,10 @@ class LLMViewSet(PinMixin, AuthViewSet):
             self._validate_org_field_permission(request, extra_orgs)
         if "llm_model" in params:
             params["llm_model_id"] = params.pop("llm_model")
-        if "memory_space" in params or "memory_space_id" in params:
-            raw_space = params.pop("memory_space", None)
-            if "memory_space_id" in params:
-                raw_space = params.pop("memory_space_id")
-            try:
-                space_id = normalize_memory_space_id(raw_space)
-                validate_skill_memory_binding(space_id, request.user)
-            except SkillMemoryConfigError as exc:
-                return JsonResponse({"result": False, "message": str(exc)})
-            params["memory_space_id"] = space_id
-        if "memory_write_rounds" in params:
-            try:
-                params["memory_write_rounds"] = normalize_write_rounds(params.get("memory_write_rounds"))
-            except SkillMemoryConfigError as exc:
-                return JsonResponse({"result": False, "message": str(exc)})
+        try:
+            self._normalize_memory_settings(params, request.user)
+        except SkillMemoryConfigError as exc:
+            return JsonResponse({"result": False, "message": str(exc)})
         limit_error = self._normalize_run_model_call_limit(params)
         if limit_error is not None:
             return limit_error
@@ -638,6 +631,9 @@ class LLMViewSet(PinMixin, AuthViewSet):
 
         返回AGUI协议格式的流式响应
         """
+        return self._execute_agui(request)
+
+    def _execute_agui(self, request, frozen_skill=None):
         params = request.data
         try:
             read_chat_choice_options(params)
@@ -652,7 +648,7 @@ class LLMViewSet(PinMixin, AuthViewSet):
         except CallerIdentityError as e:
             return self.create_error_stream_response(str(e))
         try:
-            skill_obj = LLMSkill.objects.get(id=int(params["skill_id"]))
+            skill_obj = frozen_skill or LLMSkill.objects.get(id=int(params["skill_id"]))
             if not request.user.is_superuser:
                 current_team = request.COOKIES.get("current_team", "0")
                 include_children = request.COOKIES.get("include_children", "0") == "1"
@@ -1511,14 +1507,8 @@ class SkillToolsViewSet(AuthViewSet):
             loader = LanguageLoader(app="opspilot", default_lang=getattr(request.user, "locale", "en") or "en")
             if not any(item.get("name") == BUILTIN_ATTACHMENT_FILE_TOOL_NAME for item in response.data):
                 response.data.append(build_builtin_attachment_file_tool(loader))
-            if not any(item.get("name") == BUILTIN_MONITOR_TOOL_NAME for item in response.data):
-                response.data.append(build_builtin_monitor_tool(loader))
-            if not any(item.get("name") == BUILTIN_CMDB_TOOL_NAME for item in response.data):
-                response.data.append(build_builtin_cmdb_tool(loader))
-            if not any(item.get("name") == BUILTIN_ALERTS_TOOL_NAME for item in response.data):
-                response.data.append(build_builtin_alerts_tool(loader))
-            if not any(item.get("name") == BUILTIN_LOG_TOOL_NAME for item in response.data):
-                response.data.append(build_builtin_log_tool(loader))
+            if not any(item.get("name") == BUILTIN_OPENAPI_HTTP_TOOL_NAME for item in response.data):
+                response.data.append(build_builtin_openapi_http_tool(loader))
             if not any(item.get("name") == BUILTIN_REDIS_TOOL_NAME for item in response.data):
                 response.data.append(build_builtin_redis_tool(loader))
             if not any(item.get("name") == BUILTIN_MYSQL_TOOL_NAME for item in response.data):
@@ -1531,8 +1521,6 @@ class SkillToolsViewSet(AuthViewSet):
                 response.data.append(build_builtin_activedirectory_tool(loader))
             if not any(item.get("name") == BUILTIN_MLOPS_TOOL_NAME for item in response.data):
                 response.data.append(build_builtin_mlops_tool(loader))
-            if not any(item.get("name") == BUILTIN_JOB_MGMT_TOOL_NAME for item in response.data):
-                response.data.append(build_builtin_job_mgmt_tool(loader))
             if not any(item.get("name") == BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_NAME for item in response.data):
                 response.data.append(build_builtin_conversation_skill_package_tool(loader))
             for item in response.data:

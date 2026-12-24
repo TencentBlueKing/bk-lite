@@ -3,129 +3,75 @@
   "plugin": "Nginx",
   "templates": [
     {
-      "name": "Nginx 请求处理速率过低",
-      "alert_name": "Nginx ${resource_name} 请求处理速率过低，当前 ${value}",
-      "description": "监控 Nginx 每秒处理的请求数（requests），若持续过低可能表明服务吞吐量下降或客户端请求减少，需检查后端服务状态或网络连接。",
-      "metric_name": "nginx_requests_rate",
-      "algorithm": "avg_over_time",
-      "threshold": [
-        {
-          "level": "critical",
-          "value": 10,
-          "method": "<="
-        },
-        {
-          "level": "error",
-          "value": 20,
-          "method": "<="
-        },
-        {
-          "level": "warning",
-          "value": 50,
-          "method": "<="
-        }
-      ],
-      "group_algorithm": "avg"
-    },
-    {
-      "name": "Nginx 活跃连接数过高",
-      "alert_name": "Nginx ${resource_name} 活跃连接数过高，当前 ${value}",
-      "description": "检测 Nginx 当前活跃连接数（active），若持续过高可能导致资源耗尽，需优化长连接或扩容。",
-      "metric_name": "nginx_active",
-      "algorithm": "avg_over_time",
-      "threshold": [
-        {
-          "level": "critical",
-          "value": 1000,
-          "method": ">="
-        },
-        {
-          "level": "error",
-          "value": 800,
-          "method": ">="
-        },
-        {
-          "level": "warning",
-          "value": 500,
-          "method": ">="
-        }
-      ],
-      "group_algorithm": "avg"
-    },
-    {
-      "name": "Nginx 等待连接数堆积",
-      "alert_name": "Nginx ${resource_name} 等待连接数堆积，当前 ${value}",
-      "description": "监控 Nginx 等待空闲连接的客户端数（waiting），若过高表明工作进程不足，需调整 worker_processes 或优化后端响应速度。",
-      "metric_name": "nginx_waiting",
+      "name": "Nginx 状态页采集失败",
+      "alert_name": "Nginx 实例 ${resource_name} 状态页采集失败",
+      "description": "连续 10 分钟取不到 stub_status，通常是 Nginx 停止或状态页不可访问。从未采集成功过的实例不会触发。",
+      "metric_name": "nginx_up",
       "algorithm": "max_over_time",
       "threshold": [
         {
           "level": "critical",
-          "value": 500,
-          "method": ">="
-        },
-        {
-          "level": "error",
-          "value": 300,
-          "method": ">="
-        },
-        {
-          "level": "warning",
-          "value": 100,
-          "method": ">="
+          "value": 0,
+          "method": "="
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "min",
+      "period": {
+        "type": "min",
+        "value": 10
+      },
+      "schedule": {
+        "type": "min",
+        "value": 1
+      }
     },
     {
-      "name": "Nginx 请求读取时间过长",
-      "alert_name": "Nginx ${resource_name} 请求读取时间异常，当前 ${value}",
-      "description": "检测 Nginx 正在读取请求头的连接数（reading），若持续过高可能表明客户端网络差或恶意慢连接，需启用限速策略。",
-      "metric_name": "nginx_reading",
-      "algorithm": "avg_over_time",
+      "name": "Nginx 丢弃连接",
+      "alert_name": "Nginx 实例 ${resource_name} 正在丢弃连接，当前 ${value}",
+      "description": "每秒接收但未处理的连接数。大于 0 通常是达到 worker_connections 或文件句柄上限。",
+      "query_condition": {
+        "type": "formula",
+        "result_name": "每秒丢弃连接数",
+        "expression": "A - B",
+        "queries": [
+          {
+            "ref": "A",
+            "metric_name": "nginx_accepts_rate",
+            "filter": [],
+            "group_algorithm": "max",
+            "group_by": [
+              "instance_id"
+            ]
+          },
+          {
+            "ref": "B",
+            "metric_name": "nginx_handled_rate",
+            "filter": [],
+            "group_algorithm": "max",
+            "group_by": [
+              "instance_id"
+            ]
+          }
+        ]
+      },
+      "algorithm": "min_over_time",
       "threshold": [
         {
-          "level": "critical",
-          "value": 100,
-          "method": ">="
-        },
-        {
-          "level": "error",
-          "value": 50,
-          "method": ">="
-        },
-        {
           "level": "warning",
-          "value": 20,
-          "method": ">="
+          "value": 1,
+          "method": ">"
         }
       ],
-      "group_algorithm": "avg"
-    },
-    {
-      "name": "Nginx 响应写入时间过长",
-      "alert_name": "Nginx ${resource_name} 响应写入时间异常，当前 ${value}",
-      "description": "监控 Nginx 正在发送响应的连接数（writing），若过高可能表明后端响应慢或文件过大，需优化静态资源或压缩策略。",
-      "metric_name": "nginx_writing",
-      "algorithm": "max_over_time",
-      "threshold": [
-        {
-          "level": "critical",
-          "value": 100,
-          "method": ">="
-        },
-        {
-          "level": "error",
-          "value": 50,
-          "method": ">="
-        },
-        {
-          "level": "warning",
-          "value": 20,
-          "method": ">="
-        }
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id"
       ],
-      "group_algorithm": "max"
+      "metric_unit": "cps",
+      "calculation_unit": "cps",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     }
   ]
 }

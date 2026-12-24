@@ -15,7 +15,7 @@
 | 旧系统 | 已通过 WXC `--itsm` 建好的旧版独立 `bklite-itsm` 项目、主干平台、内置 PostgreSQL。保留原部署目录、证书、旧版附件与存储。提供一张不会再变化的旧单 ID、可读旧单的授权、真实旧告警与回写样本。首次开启前核查 `bklite_flowable` 同名库和角色归属。 |
 | 发布物 | 主干及候选 Server、Web 的来源提交、镜像 ID 和受信任的离线包 SHA256，配套基础镜像、旧版三镜像、WXC Linux amd64 摘要。镜像如果改了仓前缀，先在隔离机按清单恢复企业引用。凭据仅由现场注入，不发送密码或令牌。 |
 
-本轮从产品仓 `codex/itsm-master-release-pr` 的 PR 头提交构建，主干对照 `9b0ce017e3`，部署仓使用 `codex/itsp-compose-release@554257476a`。开跑前记录完整的产品与部署提交号、镜像 ID 和 WXC 摘要。如果候选应用代码或 WXC 变动，重新构建、核准清单并开新轮次。验收包附带演练版 `bin/wxc`，不包含 Docker 安装介质、业务镜像或数据。复建时在部署候选 `deploy/wxc` 运行下列命令。
+本轮从产品仓 `codex/itsm-master-release-pr` 的 PR 头提交构建，主干对照 `fd28795069`，部署仓使用 `codex/itsp-compose-release@554257476a`。开跑前记录完整的产品与部署提交号、镜像 ID 和 WXC 摘要。如果候选应用代码或 WXC 变动，重新构建、核准清单并开新轮次。验收包附带演练版 `bin/wxc`，不包含 Docker 安装介质、业务镜像或数据。复建时在部署候选 `deploy/wxc` 运行下列命令。
 
 ```bash
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -trimpath \

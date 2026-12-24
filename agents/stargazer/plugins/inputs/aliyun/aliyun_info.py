@@ -351,14 +351,12 @@ class CwAliyun(object):
 
     async def probe(self):
         from core.collection.contracts import AccessProbeResult, AccessProbeStatus
+        from core.collection.minimal_probe import classify_cloud_failure
 
         result = await asyncio.to_thread(self._probe_connection)
         if isinstance(result, dict) and result.get("result"):
             return AccessProbeResult(status=AccessProbeStatus.READY)
-        return AccessProbeResult(
-            status=AccessProbeStatus.SERVICE_UNAVAILABLE,
-            error_code="aliyun_connection_failed",
-        )
+        return classify_cloud_failure(result)
 
     async def list_all_resources(self, **kwargs):
         manager = self.__getattr__("list_all_resources")
@@ -700,7 +698,12 @@ class Aliyun(object):
         :return:
         """
         connection_result = self.list_regions()
-        return {"result": connection_result["result"]}
+        payload = {"result": connection_result["result"]}
+        if not connection_result["result"]:
+            message = connection_result.get("message")
+            if message:
+                payload["message"] = message
+        return payload
 
     # TODO 和接口list_instance_type_families重复。暂时不清楚作用，后续确定用途后需要修改
     def get_spec_type(self, **kwargs):

@@ -38,7 +38,7 @@
       "alert_name": "RabbitMQ集群 ${resource_name} 消费延迟，当前 ${value}",
       "description": "检测待消费消息数，持续积压表明消费者处理能力不足。",
       "metric_name": "rabbitmq_overview_messages_ready",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -56,32 +56,11 @@
           "method": ">="
         }
       ],
-      "group_algorithm": "avg"
-    },
-    {
-      "name": "发布速率突增",
-      "alert_name": "RabbitMQ交换器 ${resource_name} 写入过载，当前 ${value}",
-      "description": "检测消息发布速率，异常增长可能导致积压。需评估生产者流量。",
-      "metric_name": "rabbitmq_overview_messages_published_rate",
-      "algorithm": "max_over_time",
-      "threshold": [
-        {
-          "level": "critical",
-          "value": 1000,
-          "method": ">="
-        },
-        {
-          "level": "error",
-          "value": 500,
-          "method": ">="
-        },
-        {
-          "level": "warning",
-          "value": 200,
-          "method": ">="
-        }
-      ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 10
+      }
     },
     {
       "name": "内存告警",
@@ -97,6 +76,85 @@
         }
       ],
       "group_algorithm": "max"
+    },
+    {
+      "name": "RabbitMQ 节点未运行",
+      "alert_name": "RabbitMQ ${resource_name} 节点 ${metric_node} 未运行",
+      "description": "集群中的节点处于停止状态，队列可用性和冗余会下降。",
+      "metric_name": "rabbitmq_node_running",
+      "algorithm": "max_over_time",
+      "threshold": [
+        {
+          "level": "critical",
+          "value": 0,
+          "method": "="
+        }
+      ],
+      "group_algorithm": "min",
+      "period": {
+        "type": "min",
+        "value": 5
+      },
+      "schedule": {
+        "type": "min",
+        "value": 1
+      }
+    },
+    {
+      "name": "RabbitMQ 文件句柄使用率过高",
+      "alert_name": "RabbitMQ ${resource_name} 节点 ${metric_node} 文件句柄使用率过高，当前 ${value}",
+      "description": "已用文件句柄占上限的比例。耗尽后无法接受新连接。",
+      "query_condition": {
+        "type": "formula",
+        "result_name": "文件句柄使用率",
+        "expression": "A / B * 100",
+        "queries": [
+          {
+            "ref": "A",
+            "metric_name": "rabbitmq_node_fd_used",
+            "filter": [],
+            "group_algorithm": "max",
+            "group_by": [
+              "instance_id",
+              "node"
+            ]
+          },
+          {
+            "ref": "B",
+            "metric_name": "rabbitmq_node_fd_total",
+            "filter": [],
+            "group_algorithm": "max",
+            "group_by": [
+              "instance_id",
+              "node"
+            ]
+          }
+        ]
+      },
+      "algorithm": "min_over_time",
+      "threshold": [
+        {
+          "level": "critical",
+          "value": 90,
+          "method": ">="
+        },
+        {
+          "level": "warning",
+          "value": 80,
+          "method": ">="
+        }
+      ],
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id",
+        "node"
+      ],
+      "metric_unit": "percent",
+      "calculation_unit": "percent",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     }
   ]
 }

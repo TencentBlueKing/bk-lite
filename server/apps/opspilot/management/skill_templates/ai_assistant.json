@@ -24,23 +24,7 @@
       "kwargs": []
     },
     {
-      "name": "monitor",
-      "kwargs": []
-    },
-    {
-      "name": "job_mgmt",
-      "kwargs": []
-    },
-    {
-      "name": "log",
-      "kwargs": []
-    },
-    {
-      "name": "alerts",
-      "kwargs": []
-    },
-    {
-      "name": "cmdb",
+      "name": "openapi_http",
       "kwargs": []
     }
   ],

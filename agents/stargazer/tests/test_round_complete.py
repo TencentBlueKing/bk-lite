@@ -92,8 +92,8 @@ def test_complete_round_rejects_successful_targets_without_publishable_metrics()
         ),
         (
             {"model_id": "network", "collect_task_id": 7},
-            RunSummary(2, 1, 0, 1, 0, 0, publish_succeeded=1),
-            "collection_incomplete",
+            RunSummary(2, 1, 0, 1, 0, 0, publish_succeeded=1, publish_not_applicable=1),
+            None,
         ),
         (
             {"model_id": "network", "collect_task_id": 7},
@@ -263,7 +263,7 @@ async def test_topology_round_complete_publishes_when_one_target_fails():
     assert SNAPSHOT_CONTRACT_LABEL not in metrics_data
 
 
-def test_device_round_complete_still_blocks_when_one_target_fails():
+def test_device_round_complete_publishes_incomplete_snapshot_when_one_target_fails():
     summary = _five_published_one_failed_summary()
     request = CollectionRequest(
         task_id="device-partial",
@@ -272,7 +272,8 @@ def test_device_round_complete_still_blocks_when_one_target_fails():
         params={"model_id": "network", "collect_task_id": 7, "collection_role": "device"},
     )
 
-    assert round_complete_skip_reason(request, summary) == "collection_incomplete"
+    assert round_complete_skip_reason(request, summary) is None
+    assert is_complete_round(summary) is False
 
 
 def test_topology_round_complete_skips_when_nothing_was_published():

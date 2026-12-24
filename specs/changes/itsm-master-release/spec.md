@@ -1,15 +1,15 @@
 # 将内置 IT 服务台合入 master，保留旧版并在单机 Compose 灰度
 
-2026-12-23 · P5 进入双仓草稿阶段，隔离 Linux 双开尚未执行，**暂缓合入和生产灰度**。目标是让现有用户继续用旧 ITSM 和告警转单，让一个获授权的处理组试用新版。
+2026-12-24 · 两仓提交正式评审。隔离 Linux 双开尚未执行，**暂缓合入和生产灰度**。目标是让现有用户继续用旧 ITSM 和告警转单，让一个获授权的处理组试用新版。
 以 `TencentBlueKing/bk-lite:itsm@97e5292d44` 为功能来源，在最新 `master` 上建候选分支。原 fork 分支和旧 MVP 工作树保持原状。
 P1 交付默认关闭的产品代码，P2 在 `WeOps-Lab/bklite-website` 交付单机开关。两仓并行准备，配对验收后依次合入。下文的 P1、P2 为计划代号。
 本周不迁旧单、不替换旧网关、不改 Kubernetes 或 HA。合入、发布镜像和生产开关分别决策。
 
-## 第五阶段草稿与复验
+## 第五阶段评审与复验
 
-产品 [Issue #7624](https://github.com/TencentBlueKing/bk-lite/issues/7624) 对应 fork 分支 `codex/itsm-master-release-pr`。部署 [PR #186](https://github.com/WeOps-Lab/bklite-website/pull/186) 对应 `codex/itsp-compose-release@554257476a`，关联部署仓 #185。两仓均以 `master` 为目标，保持 Draft。
+产品 [PR #7625](https://github.com/TencentBlueKing/bk-lite/pull/7625) 从 fork 分支 `codex/itsm-master-release-pr` 提交，关联 [Issue #7624](https://github.com/TencentBlueKing/bk-lite/issues/7624)。部署 [PR #186](https://github.com/WeOps-Lab/bklite-website/pull/186) 对应 `codex/itsp-compose-release@554257476a`，关联部署仓 #185。两仓均以 `master` 为目标。
 
-- [x] 产品同步至 `9b0ce017e3`。唯一冲突为图标包，已核对上游 LDAP 图标和服务台图标，合计 414 个唯一符号。部署主干为 `fdc0471803`。产品公开分支从主干压合，早期阶段的本地提交号只用于追溯当时证据。
+- [x] 产品草稿基于 `9b0ce017e3`，图标冲突解决后共 414 个唯一符号，保留 LDAP 和服务台图标。正式评审前同步至 `fd28795069`，复核任务路由、初始化、双租户登记和网关参数。部署主干为 `fdc0471803`。早期阶段的本地提交号只用于追溯当时证据。
 - [x] 新版浏览器接口仍为 `/api/v1/itsm/`，模块和菜单均解析为 `itsp`。新旧应用管理员都不能凭角色名变成平台超管。工单按新版菜单授权，工作流绑定作业另验作业权限。[路由及数据库回读回归](../../../server/apps/itsm/tests/test_client_scope.py) 10 项通过。
 - [x] Web 97 个文件 590 项通过，两套类型检查和生产构建通过。单机 WXC Go 顶层 946 项通过，6 项依赖 Kubernetes 的用例跳过。按本轮部署提交重建 Linux amd64 WXC，SHA256 为 `3aac8647d5e256abf0f077d2561b90c27bb4f8b61220ccd2b4d2ddc7bcaedee1`。验收脚本在本机和断网 Linux 容器各通过 53 项。
 - [ ] 扩展权限回归 418 项与第一次同步的 `92c4c1e3ab` 逐项对照，结果一致。数据规则权限版本 2 项、文件分发 2 项、模块入口源码断言 1 项在两边均失败。P3 全仓失败、脱敏试点数据迁移、旧版登录与回调、双开升级、两份快照恢复和持续观察仍需收口。合入前核对两仓头提交、CI 和人工评审。

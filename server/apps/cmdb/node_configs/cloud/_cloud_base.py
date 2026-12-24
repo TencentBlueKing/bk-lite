@@ -67,6 +67,8 @@ class CloudAkSkNodeParamsMixin:
         project_id = self.credential.get("project_id", "") or ""
         if project_id:
             credential_data["project_id"] = project_id
+        if self.credential.get("credential_id"):
+            credential_data["credential_id"] = self.credential.get("credential_id")
         return credential_data
 
     def env_config(self, *args, **kwargs):

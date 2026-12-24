@@ -8,6 +8,7 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from apps.core.logger import alert_logger as logger
 
@@ -52,6 +53,20 @@ def resolve_display_timezone(usernames):
             continue
         return tz_name.strip()
     return DEFAULT_DISPLAY_TIMEZONE
+
+
+def parse_filter_datetime(value, usernames=None):
+    """解析列表时间窗。带偏移的值保持原时刻；不带时区时按展示时区解释。"""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    candidate = text.replace(" ", "T", 1) if "T" not in text and " " in text else text
+    parsed = parse_datetime(candidate)
+    if parsed is None:
+        raise ValueError("invalid datetime")
+    if timezone.is_naive(parsed):
+        parsed = timezone.make_aware(parsed, coerce_display_timezone(resolve_display_timezone(usernames or [])))
+    return parsed
 
 
 def format_template_datetime(value, timezone_name=None):

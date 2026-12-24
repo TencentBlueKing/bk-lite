@@ -246,6 +246,64 @@ def test_acting_user_without_domain_defaults_to_domain_com(client):
     assert data["domain"] == "domain.com"
 
 
+def _groups(parent_name):
+    parent = Group.objects.create(name=parent_name, parent_id=0)
+    child = Group.objects.create(name=f"{parent_name}-child", parent_id=parent.id)
+    outsider = Group.objects.create(name=f"{parent_name}-out", parent_id=0)
+    return parent, child, outsider
+
+
+def _grant_groups(user, group_ids):
+    SystemUser.objects.filter(username=user.username, domain=user.domain).update(group_list=group_ids)
+    user.group_list = group_ids
+    user.save(update_fields=["group_list"])
+
+
+def test_system_token_include_children_expands_only_visible_descendants(client):
+    parent, child, outsider = _groups("openapi-children")
+    user = _create_acting_user(parent.id)
+    _grant_groups(user, [parent.id, child.id, outsider.id])
+    token = _create_system_token(system_id="opspilot", name="scope")
+    headers = _acting(token, user, parent.id)
+    headers["HTTP_X_BKLITE_ACTING_INCLUDE_CHILDREN"] = "1"
+
+    resp = client.get(ME_URL, **headers)
+
+    assert resp.status_code == 200, resp.json()
+    ids = [group["id"] for group in resp.json()["data"]["groups"]]
+    assert ids[0] == parent.id
+    assert child.id in ids
+    assert outsider.id not in ids
+
+
+def test_system_token_without_include_children_keeps_acting_team(client):
+    parent, child, outsider = _groups("openapi-no-children")
+    user = _create_acting_user(parent.id)
+    _grant_groups(user, [parent.id, child.id, outsider.id])
+    token = _create_system_token(system_id="opspilot", name="plain")
+    headers = _acting(token, user, parent.id)
+    headers["HTTP_X_BKLITE_ACTING_INCLUDE_CHILDREN"] = "0"
+
+    resp = client.get(ME_URL, **headers)
+
+    assert resp.status_code == 200, resp.json()
+    assert [group["id"] for group in resp.json()["data"]["groups"]] == [parent.id]
+
+
+def test_personal_token_ignores_include_children_header(client):
+    parent, child, _outsider = _groups("openapi-personal")
+    user, token = create_api_tenant(parent.id)
+    resp = client.get(
+        ME_URL,
+        **bearer(token),
+        HTTP_X_BKLITE_ACTING_INCLUDE_CHILDREN="1",
+        HTTP_X_BKLITE_ACTING_USER=f"{user.username}@{user.domain}",
+        HTTP_X_BKLITE_ACTING_TEAM=str(child.id),
+    )
+    assert resp.status_code == 200, resp.json()
+    assert [group["id"] for group in resp.json()["data"]["groups"]] == [parent.id]
+
+
 def test_personal_token_ignores_acting_headers(client):
     user, token = create_api_tenant(3)
     other = _create_acting_user(8, username="intruder")

@@ -41,7 +41,8 @@ class ProtocolCollectMetrics(CollectBase):
                 else:
                     self.timestamp_gt = True
             result_data = {}
-            if index_data["metric"].get("collect_status", "failed") == "failed":
+            metric = index_data["metric"]
+            if str(metric.get("collect_status", "failed")).lower() == "failed" or metric.get("collect_error") or metric.get("cmdb_collect_error"):
                 continue
             index_dict = dict(
                 index_key=metric_name,

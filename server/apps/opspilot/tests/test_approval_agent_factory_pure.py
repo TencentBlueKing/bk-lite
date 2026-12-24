@@ -1,14 +1,12 @@
-import pydantic.root_model  # noqa
-
 import asyncio
 
+import pydantic.root_model  # noqa
 import pytest
 from django.core.cache import cache
 
-from apps.opspilot.metis.llm.agent.deep_agent import DeepAgentGraph, DeepAgentRequest
-from apps.opspilot.models import SkillTypeChoices
+from apps.opspilot.metis.llm.common.llm_error_diagnostics import normalize_llm_error_message
 from apps.opspilot.services import approval as approval_svc
-from apps.opspilot.utils import agent_factory
+from apps.opspilot.utils.sse_chat import stream_chat
 
 pytestmark = pytest.mark.django_db
 
@@ -54,9 +52,7 @@ class TestSubmitGetClear:
         cache.clear()
 
     def test_submit_then_get_roundtrip(self):
-        payload = approval_svc.submit_approval_decision(
-            "e1", "n1", "c1", "approve", reason="looks safe", decided_by="alice"
-        )
+        payload = approval_svc.submit_approval_decision("e1", "n1", "c1", "approve", reason="looks safe", decided_by="alice")
         # payload returned contains decision + reason + decided_by + decided_at(ms)
         assert payload["decision"] == "approve"
         assert payload["reason"] == "looks safe"
@@ -113,11 +109,7 @@ class TestWaitForApprovalInteractive:
     def test_returns_user_decision_when_present(self):
         # Pre-populate a decision so the very first poll succeeds.
         approval_svc.submit_approval_decision("ei", "ni", "ci", "approve", reason="ok", decided_by="bob")
-        res = asyncio.run(
-            approval_svc.wait_for_approval(
-                "ei", "ni", "ci", timeout_seconds=5, poll_interval=0.01, trigger_type="interactive"
-            )
-        )
+        res = asyncio.run(approval_svc.wait_for_approval("ei", "ni", "ci", timeout_seconds=5, poll_interval=0.01, trigger_type="interactive"))
         assert res["decision"] == "approve"
         assert res["reason"] == "ok"
         assert res["source"] == "user"
@@ -128,7 +120,12 @@ class TestWaitForApprovalInteractive:
     def test_timeout_fallback_skip(self):
         res = asyncio.run(
             approval_svc.wait_for_approval(
-                "et", "nt", "ct", timeout_seconds=0, poll_interval=0.01, trigger_type="interactive",
+                "et",
+                "nt",
+                "ct",
+                timeout_seconds=0,
+                poll_interval=0.01,
+                trigger_type="interactive",
                 timeout_fallback="skip",
             )
         )
@@ -138,7 +135,12 @@ class TestWaitForApprovalInteractive:
     def test_timeout_fallback_deny(self):
         res = asyncio.run(
             approval_svc.wait_for_approval(
-                "et2", "nt2", "ct2", timeout_seconds=0, poll_interval=0.01, trigger_type="interactive",
+                "et2",
+                "nt2",
+                "ct2",
+                timeout_seconds=0,
+                poll_interval=0.01,
+                trigger_type="interactive",
                 timeout_fallback="deny",
             )
         )
@@ -148,7 +150,12 @@ class TestWaitForApprovalInteractive:
     def test_timeout_fallback_allow(self):
         res = asyncio.run(
             approval_svc.wait_for_approval(
-                "et3", "nt3", "ct3", timeout_seconds=0, poll_interval=0.01, trigger_type="interactive",
+                "et3",
+                "nt3",
+                "ct3",
+                timeout_seconds=0,
+                poll_interval=0.01,
+                trigger_type="interactive",
                 timeout_fallback="allow",
             )
         )
@@ -168,11 +175,7 @@ class TestWaitForApprovalInteractive:
         t = threading.Thread(target=inject)
         t.start()
         try:
-            res = asyncio.run(
-                approval_svc.wait_for_approval(
-                    "ep", "np", "cp", timeout_seconds=5, poll_interval=0.02, trigger_type="interactive"
-                )
-            )
+            res = asyncio.run(approval_svc.wait_for_approval("ep", "np", "cp", timeout_seconds=5, poll_interval=0.02, trigger_type="interactive"))
         finally:
             t.join()
         assert res["decision"] == "reject"
@@ -181,37 +184,8 @@ class TestWaitForApprovalInteractive:
 
 
 # ---------------------------------------------------------------------------
-# utils/agent_factory.py
+# Streaming errors and response headers
 # ---------------------------------------------------------------------------
-
-
-class TestCreateAgentInstance:
-    def test_basic_tool(self):
-        graph, request = agent_factory.create_agent_instance(SkillTypeChoices.BASIC_TOOL, {})
-        assert isinstance(graph, DeepAgentGraph)
-        assert isinstance(request, DeepAgentRequest)
-
-    def test_plan_execute(self):
-        graph, request = agent_factory.create_agent_instance(SkillTypeChoices.PLAN_EXECUTE, {})
-        assert isinstance(graph, DeepAgentGraph)
-        assert isinstance(request, DeepAgentRequest)
-
-    def test_lats(self):
-        graph, request = agent_factory.create_agent_instance(SkillTypeChoices.LATS, {})
-        assert isinstance(graph, DeepAgentGraph)
-        assert isinstance(request, DeepAgentRequest)
-
-    def test_knowledge_tool_uses_deepagent(self):
-        graph, request = agent_factory.create_agent_instance(SkillTypeChoices.KNOWLEDGE_TOOL, {})
-        assert isinstance(graph, DeepAgentGraph)
-        assert isinstance(request, DeepAgentRequest)
-
-    def test_kwargs_passed_into_request(self):
-        graph, request = agent_factory.create_agent_instance(
-            SkillTypeChoices.BASIC_TOOL, {"user_message": "hello", "temperature": 0.1}
-        )
-        assert request.user_message == "hello"
-        assert request.temperature == 0.1
 
 
 class TestNormalizeLlmErrorMessage:
@@ -226,98 +200,51 @@ class TestNormalizeLlmErrorMessage:
         ],
     )
     def test_openai_error_codes(self, raw, expected_substr):
-        out = agent_factory.normalize_llm_error_message(raw)
+        out = normalize_llm_error_message(raw)
         assert expected_substr in out
         assert out != f"流式处理错误: {raw}"
 
     def test_anthropic_authentication_error(self):
-        out = agent_factory.normalize_llm_error_message("authentication_error: bad key")
+        out = normalize_llm_error_message("authentication_error: bad key")
         assert "Anthropic" in out and "密钥" in out
 
     def test_anthropic_invalid_x_api_key(self):
-        out = agent_factory.normalize_llm_error_message("invalid x-api-key supplied")
+        out = normalize_llm_error_message("invalid x-api-key supplied")
         assert "Anthropic" in out
 
     def test_anthropic_rate_limit(self):
-        out = agent_factory.normalize_llm_error_message("rate_limit_error occurred")
+        out = normalize_llm_error_message("rate_limit_error occurred")
         assert "频率超限" in out
 
     def test_anthropic_overloaded(self):
-        out = agent_factory.normalize_llm_error_message("overloaded_error here")
+        out = normalize_llm_error_message("overloaded_error here")
         assert "过载" in out
 
     def test_anthropic_invalid_request_includes_original(self):
         raw = "invalid_request_error: missing field"
-        out = agent_factory.normalize_llm_error_message(raw)
+        out = normalize_llm_error_message(raw)
         assert raw in out
 
     def test_connection_branch_includes_original(self):
         raw = "Connection refused by host"
-        out = agent_factory.normalize_llm_error_message(raw)
+        out = normalize_llm_error_message(raw)
         assert "连接失败" in out and raw in out
 
     def test_timeout_branch(self):
-        out = agent_factory.normalize_llm_error_message("request timeout reached")
+        out = normalize_llm_error_message("request timeout reached")
         assert "连接失败" in out
 
     def test_fallback_branch(self):
         raw = "some totally unknown failure"
-        out = agent_factory.normalize_llm_error_message(raw)
+        out = normalize_llm_error_message(raw)
         assert out == f"流式处理错误: {raw}"
 
 
 class TestCreateSseResponseHeaders:
     def test_headers_contract(self):
-        headers = agent_factory.create_sse_response_headers()
+        headers = stream_chat({}, "test", {}, None, "question").headers
         assert headers["Cache-Control"] == "no-cache, no-store, must-revalidate"
         assert headers["X-Accel-Buffering"] == "no"
         assert headers["Transfer-Encoding"] == "chunked"
         assert headers["Access-Control-Allow-Origin"] == "*"
         assert headers["Expires"] == "0"
-
-
-class TestRunAsyncGeneratorInLoop:
-    def test_yields_all_items_in_order(self):
-        async def gen():
-            for i in range(3):
-                yield f"chunk-{i}"
-
-        results = list(agent_factory.run_async_generator_in_loop(gen))
-        assert results == ["chunk-0", "chunk-1", "chunk-2"]
-
-    def test_empty_generator(self):
-        async def gen():
-            if False:
-                yield "never"
-
-        results = list(agent_factory.run_async_generator_in_loop(gen))
-        assert results == []
-
-
-class TestCreateAsyncWrapperForSyncGenerator:
-    def test_wraps_sync_generator(self):
-        def sync_gen():
-            yield "a"
-            yield "b"
-            yield "c"
-
-        async def collect():
-            out = []
-            async for chunk in agent_factory.create_async_wrapper_for_sync_generator(sync_gen()):
-                out.append(chunk)
-            return out
-
-        assert asyncio.run(collect()) == ["a", "b", "c"]
-
-    def test_wraps_empty_sync_generator(self):
-        def sync_gen():
-            return
-            yield  # pragma: no cover
-
-        async def collect():
-            out = []
-            async for chunk in agent_factory.create_async_wrapper_for_sync_generator(sync_gen()):
-                out.append(chunk)
-            return out
-
-        assert asyncio.run(collect()) == []
