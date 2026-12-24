@@ -341,6 +341,374 @@ def test_form_fields_read_layout_from_workflow_version(connection, monkeypatch):
     ]
 
 
+def _loopback_rewrite(url):
+    from urllib.parse import urlsplit, urlunsplit
+
+    parsed = urlsplit(url)
+    return urlunsplit(("https", "traefik", parsed.path, parsed.query, ""))
+
+
+def _capture_adapter(holder):
+    from apps.alerts.itsm.transport import deadline_adapter as real_adapter
+
+    def wrap(deadline, guard_url=None):
+        adapter = real_adapter(deadline, guard_url=guard_url)
+        holder["adapter"] = adapter
+        return adapter
+
+    return wrap
+
+
+def test_loopback_with_saved_ca_checks_the_configured_hostname(connection, monkeypatch):
+    holder = {}
+    connection = {
+        **connection,
+        "url": "https://10.10.41.149/openapi/v1/itsm/openapi/v1",
+        "ca_pem": "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n",
+    }
+    monkeypatch.setattr("apps.alerts.itsm.client.rewrite_gateway_callback_url", _loopback_rewrite)
+    monkeypatch.setattr("apps.alerts.itsm.client.deadline_adapter", _capture_adapter(holder))
+    monkeypatch.setattr("apps.alerts.itsm.client.SSRFValidator.validate_callback", lambda url: url)
+    with patch("requests.Session.request", return_value=response({"result": True, "code": "20000", "data": {"results": []}})) as http:
+        ItsmClient(connection, token="SENSITIVE-SENTINEL").test_connection()
+    assert http.call_args.args[1].startswith("https://traefik/")
+    assert holder["adapter"].poolmanager.connection_pool_kw["assert_hostname"] == "10.10.41.149"
+
+
+def test_non_loopback_does_not_override_certificate_hostname(connection, monkeypatch):
+    holder = {}
+    monkeypatch.setattr("apps.alerts.itsm.client.rewrite_gateway_callback_url", lambda url: url)
+    monkeypatch.setattr("apps.alerts.itsm.client.deadline_adapter", _capture_adapter(holder))
+    monkeypatch.setattr("apps.alerts.itsm.client.SSRFValidator.validate", lambda url: url)
+    with patch("requests.Session.request", return_value=response({"result": True, "code": "20000", "data": {"results": []}})):
+        ItsmClient(connection, token="SENSITIVE-SENTINEL").test_connection()
+    assert "assert_hostname" not in holder["adapter"].poolmanager.connection_pool_kw
+
+
+def test_loopback_hostname_check_uses_configured_dns_name(connection, monkeypatch):
+    holder = {}
+    connection = {**connection, "url": "https://Itsm.Example/openapi/v1/itsm/openapi/v1"}
+    monkeypatch.setattr("apps.alerts.itsm.client.rewrite_gateway_callback_url", _loopback_rewrite)
+    monkeypatch.setattr("apps.alerts.itsm.client.deadline_adapter", _capture_adapter(holder))
+    monkeypatch.setattr("apps.alerts.itsm.client.SSRFValidator.validate_callback", lambda url: url)
+    with patch("requests.Session.request", return_value=response({"result": True, "code": "20000", "data": {"results": []}})):
+        ItsmClient(connection, token="SENSITIVE-SENTINEL").test_connection()
+    assert holder["adapter"].poolmanager.connection_pool_kw["assert_hostname"] == "itsm.example"
+
+
+def test_loopback_without_ca_still_pins_configured_hostname(connection, monkeypatch):
+    holder = {}
+    connection = {**connection, "url": "https://10.10.41.149/openapi/v1/itsm/openapi/v1"}
+    monkeypatch.setattr("apps.alerts.itsm.client.rewrite_gateway_callback_url", _loopback_rewrite)
+    monkeypatch.setattr("apps.alerts.itsm.client.deadline_adapter", _capture_adapter(holder))
+    monkeypatch.setattr("apps.alerts.itsm.client.SSRFValidator.validate_callback", lambda url: url)
+    monkeypatch.setattr("apps.alerts.itsm.client.callback_tls_verify", lambda url: False)
+    with patch("requests.Session.request", return_value=response({"result": True, "code": "20000", "data": {"results": []}})) as http:
+        ItsmClient(connection, token="SENSITIVE-SENTINEL").test_connection()
+    assert http.call_args.kwargs["verify"] is False
+    assert holder["adapter"].poolmanager.connection_pool_kw["assert_hostname"] == "10.10.41.149"
+
+
+def test_loopback_ca_accepts_certificate_for_configured_host(monkeypatch):
+    import ssl
+    import threading
+    from datetime import datetime, timedelta, timezone
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from urllib.parse import urlsplit, urlunsplit
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "ITSM Loopback CA")])
+    now = datetime.now(timezone.utc)
+    ca_cert = (
+        x509.CertificateBuilder()
+        .subject_name(ca_name)
+        .issuer_name(ca_name)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(now)
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+    server_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    server_cert = (
+        x509.CertificateBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "itsm-loopback.test")]))
+        .issuer_name(ca_name)
+        .public_key(server_key.public_key())
+        .serial_number(2)
+        .not_valid_before(now)
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName("itsm-loopback.test")]), critical=False)
+        .sign(key, hashes.SHA256())
+    )
+    ca_pem = ca_cert.public_bytes(serialization.Encoding.PEM).decode()
+    cert_pem = server_cert.public_bytes(serialization.Encoding.PEM)
+    key_pem = server_key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL, serialization.NoEncryption())
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b'{"result": true, "code": "20000", "data": {"results": []}}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format, *args):
+            return
+
+    httpd = HTTPServer(("127.0.0.1", 0), Handler)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as folder:
+        cert_path = Path(folder) / "server.pem"
+        key_path = Path(folder) / "server.key"
+        cert_path.write_bytes(cert_pem)
+        key_path.write_bytes(key_pem)
+        context.load_cert_chain(cert_path, key_path)
+        httpd.socket = context.wrap_socket(httpd.socket, server_side=True)
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        port = httpd.server_address[1]
+
+        def rewrite(url):
+            parsed = urlsplit(url)
+            return urlunsplit(("https", f"127.0.0.1:{port}", parsed.path, parsed.query, ""))
+
+        monkeypatch.setattr("apps.alerts.itsm.client.rewrite_gateway_callback_url", rewrite)
+        monkeypatch.setattr("apps.alerts.itsm.client.SSRFValidator.validate_callback", lambda url: url)
+        try:
+            ItsmClient(
+                {
+                    "url": f"https://itsm-loopback.test:{port}/openapi/v1/itsm/openapi/v1",
+                    "ca_pem": ca_pem,
+                    "create_id_path": "id",
+                    "detail_fields": {"id": "id", "status": "status"},
+                },
+                token="SENSITIVE-SENTINEL",
+            ).test_connection()
+        finally:
+            httpd.shutdown()
+            thread.join(timeout=2)
+
+
+def test_loopback_ca_rejects_certificate_for_another_host(monkeypatch):
+    import ssl
+    import threading
+    from datetime import datetime, timedelta, timezone
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from urllib.parse import urlsplit, urlunsplit
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "ITSM Loopback CA")])
+    now = datetime.now(timezone.utc)
+    ca_cert = (
+        x509.CertificateBuilder()
+        .subject_name(ca_name)
+        .issuer_name(ca_name)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(now)
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+    server_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    server_cert = (
+        x509.CertificateBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "other-loopback.test")]))
+        .issuer_name(ca_name)
+        .public_key(server_key.public_key())
+        .serial_number(2)
+        .not_valid_before(now)
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName("other-loopback.test")]), critical=False)
+        .sign(key, hashes.SHA256())
+    )
+    ca_pem = ca_cert.public_bytes(serialization.Encoding.PEM).decode()
+    cert_pem = server_cert.public_bytes(serialization.Encoding.PEM)
+    key_pem = server_key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL, serialization.NoEncryption())
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, format, *args):
+            return
+
+    httpd = HTTPServer(("127.0.0.1", 0), Handler)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as folder:
+        cert_path = Path(folder) / "server.pem"
+        key_path = Path(folder) / "server.key"
+        cert_path.write_bytes(cert_pem)
+        key_path.write_bytes(key_pem)
+        context.load_cert_chain(cert_path, key_path)
+        httpd.socket = context.wrap_socket(httpd.socket, server_side=True)
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        port = httpd.server_address[1]
+
+        def rewrite(url):
+            parsed = urlsplit(url)
+            return urlunsplit(("https", f"127.0.0.1:{port}", parsed.path, parsed.query, ""))
+
+        monkeypatch.setattr("apps.alerts.itsm.client.rewrite_gateway_callback_url", rewrite)
+        monkeypatch.setattr("apps.alerts.itsm.client.SSRFValidator.validate_callback", lambda url: url)
+        try:
+            with pytest.raises(ItsmError, match="TLS"):
+                ItsmClient(
+                    {
+                        "url": f"https://itsm-loopback.test:{port}/openapi/v1/itsm/openapi/v1",
+                        "ca_pem": ca_pem,
+                    },
+                    token="SENSITIVE-SENTINEL",
+                ).test_connection()
+        finally:
+            httpd.shutdown()
+            thread.join(timeout=2)
+
+
+def _loopback_ip_tls_server(san_ip):
+    import ipaddress
+    import ssl
+    import tempfile
+    import threading
+    from datetime import datetime, timedelta, timezone
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from pathlib import Path
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "ITSM Loopback IP CA")])
+    now = datetime.now(timezone.utc)
+    ca_cert = (
+        x509.CertificateBuilder()
+        .subject_name(ca_name)
+        .issuer_name(ca_name)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(now)
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+    server_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    server_cert = (
+        x509.CertificateBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, san_ip)]))
+        .issuer_name(ca_name)
+        .public_key(server_key.public_key())
+        .serial_number(2)
+        .not_valid_before(now)
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.IPv4Address(san_ip))]), critical=False)
+        .sign(key, hashes.SHA256())
+    )
+    ca_pem = ca_cert.public_bytes(serialization.Encoding.PEM).decode()
+    cert_pem = server_cert.public_bytes(serialization.Encoding.PEM)
+    key_pem = server_key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL, serialization.NoEncryption())
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b'{"result": true, "code": "20000", "data": {"results": []}}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format, *args):
+            return
+
+    httpd = HTTPServer(("127.0.0.1", 0), Handler)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    folder = tempfile.TemporaryDirectory()
+    cert_path = Path(folder.name) / "server.pem"
+    key_path = Path(folder.name) / "server.key"
+    cert_path.write_bytes(cert_pem)
+    key_path.write_bytes(key_pem)
+    context.load_cert_chain(cert_path, key_path)
+    httpd.socket = context.wrap_socket(httpd.socket, server_side=True)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    return httpd, thread, folder, ca_pem, httpd.server_address[1]
+
+
+def test_loopback_ca_accepts_certificate_for_configured_ip(monkeypatch):
+    from urllib.parse import urlsplit, urlunsplit
+
+    httpd, thread, folder, ca_pem, port = _loopback_ip_tls_server("203.0.113.10")
+
+    def rewrite(url):
+        parsed = urlsplit(url)
+        return urlunsplit(("https", f"127.0.0.1:{port}", parsed.path, parsed.query, ""))
+
+    monkeypatch.setattr("apps.alerts.itsm.client.rewrite_gateway_callback_url", rewrite)
+    monkeypatch.setattr("apps.alerts.itsm.client.SSRFValidator.validate_callback", lambda url: url)
+    try:
+        ItsmClient(
+            {
+                "url": f"https://203.0.113.10:{port}/openapi/v1/itsm/openapi/v1",
+                "ca_pem": ca_pem,
+                "create_id_path": "id",
+                "detail_fields": {"id": "id", "status": "status"},
+            },
+            token="SENSITIVE-SENTINEL",
+        ).test_connection()
+    finally:
+        httpd.shutdown()
+        thread.join(timeout=2)
+        folder.cleanup()
+
+
+def test_loopback_ca_rejects_certificate_for_another_ip(monkeypatch):
+    from urllib.parse import urlsplit, urlunsplit
+
+    httpd, thread, folder, ca_pem, port = _loopback_ip_tls_server("203.0.113.11")
+
+    def rewrite(url):
+        parsed = urlsplit(url)
+        return urlunsplit(("https", f"127.0.0.1:{port}", parsed.path, parsed.query, ""))
+
+    monkeypatch.setattr("apps.alerts.itsm.client.rewrite_gateway_callback_url", rewrite)
+    monkeypatch.setattr("apps.alerts.itsm.client.SSRFValidator.validate_callback", lambda url: url)
+    try:
+        with pytest.raises(ItsmError, match="TLS"):
+            ItsmClient(
+                {
+                    "url": f"https://203.0.113.10:{port}/openapi/v1/itsm/openapi/v1",
+                    "ca_pem": ca_pem,
+                },
+                token="SENSITIVE-SENTINEL",
+            ).test_connection()
+    finally:
+        httpd.shutdown()
+        thread.join(timeout=2)
+        folder.cleanup()
+
+
 def test_gateway_loopback_survives_missing_async_callback(monkeypatch):
     monkeypatch.setitem(sys.modules, "apps.core.openapi.async_callback", None)
     sys.modules.pop("apps.alerts.itsm.gateway_loopback", None)
