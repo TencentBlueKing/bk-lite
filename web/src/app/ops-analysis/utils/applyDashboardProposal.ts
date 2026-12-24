@@ -28,13 +28,11 @@ import {
 import type { ProposalSkip, ProposalSkipReason } from '@/app/ops-analysis/utils/proposalSkipNotice';
 import { optionsSourceIdentity } from '@/app/ops-analysis/utils/optionsSourceIdentity';
 import { normalizeInputConfigResult } from '@/app/ops-analysis/utils/paramInputConfigUtils';
-import { CHART_DISPLAY_KEYS } from '@/app/ops-analysis/utils/chartDisplay';
 import {
   activeOverlayFields,
-  persistLineBarOverlay,
   planOverlayMapping,
 } from '@/app/ops-analysis/utils/lineBarFieldMapping';
-import { LINE_BAR_OVERLAY_KEYS } from '@/app/ops-analysis/utils/lineBarOverlay';
+import { applyLineBarOverlay, LINE_BAR_OVERLAY_KEYS } from '@/app/ops-analysis/utils/lineBarOverlay';
 import {
   buildFilterQueryGraph,
   collectOptionsQueryParamIssues,
@@ -48,23 +46,6 @@ import {
 } from '@/app/ops-analysis/utils/optionsQueryParamRefs';
 
 export const DASHBOARD_PROPOSAL_SCHEMA_VERSION = '1.0';
-
-const FORMAT_VALUE_CONFIG_KEYS = [
-  'unit',
-  'unitId',
-  'conversionFactor',
-  'decimalPlaces',
-  'valueMappings',
-  'thresholdColors',
-  'gaugeMin',
-  'gaugeMax',
-  'gaugeShape',
-  'compare',
-  'compareMode',
-  'chartThemeMode',
-  'appearance',
-  'actions',
-] as const;
 
 export interface DashboardProposalWidget {
   i?: string;
@@ -347,8 +328,6 @@ const overlaySources = (stored: ValueConfig, proposal: ValueConfig): ValueConfig
   });
 };
 
-const OVERLAY_WHEN_PRESENT = ['interaction', 'singleStyle', 'scalarCalc', 'filterBindings'] as const;
-
 const BAR_SIDE_ON_LINE = ['displayLimit', 'sortByValue', 'stackBars'] as const;
 
 const overlayKeysTouched = (proposal: ValueConfig) => (
@@ -370,13 +349,6 @@ const mergedOverlayInput = (stored: ValueConfig, proposal: ValueConfig, next: Va
     values[key] = hasOwn(proposal, key) ? proposal[key] : stored[key];
   });
   return values;
-};
-
-const writePersistedOverlay = (record: Record<string, unknown>, persisted: Record<string, unknown>) => {
-  LINE_BAR_OVERLAY_KEYS.forEach((key) => {
-    if (persisted[key] === undefined) delete record[key];
-    else record[key] = persisted[key];
-  });
 };
 
 const dropLineBarSide = (record: Record<string, unknown>) => {
@@ -407,7 +379,7 @@ const mergeLineBarOverlay = (
   }
   const values = mergedOverlayInput(stored, proposal, next);
   if (planOverlayMapping(values).kind === 'conflict') return true;
-  writePersistedOverlay(record, persistLineBarOverlay(values) as Record<string, unknown>);
+  applyLineBarOverlay(next, values);
   return false;
 };
 
@@ -426,7 +398,8 @@ const stripComposedOverlay = (config: ValueConfig): ValueConfig => {
   };
 };
 
-const NESTED_OVERLAY_KEYS = new Set([
+const CUSTOM_MERGE_KEYS = new Set([
+  ...LINE_BAR_OVERLAY_KEYS,
   'dataSourceParams',
   'tableConfig',
   'sources',
@@ -449,25 +422,10 @@ const overlayValueConfig = (
   proposal: ValueConfig,
 ): { config: ValueConfig; overlayConflict: boolean } => {
   const next: ValueConfig = { ...stored };
-  Object.keys(proposal).forEach((key) => {
-    if (NESTED_OVERLAY_KEYS.has(key) || (LINE_BAR_OVERLAY_KEYS as readonly string[]).includes(key)) return;
-    (next as Record<string, unknown>)[key] = (proposal as Record<string, unknown>)[key];
-  });
-  FORMAT_VALUE_CONFIG_KEYS.forEach((key) => {
-    if (hasOwn(proposal, key)) {
-      (next as Record<string, unknown>)[key] = proposal[key];
-    }
-  });
-  CHART_DISPLAY_KEYS.forEach((key) => {
-    if (hasOwn(proposal, key)) {
-      (next as Record<string, unknown>)[key] = proposal[key];
-    }
-  });
-  OVERLAY_WHEN_PRESENT.forEach((key) => {
-    if (hasOwn(proposal, key)) {
-      (next as Record<string, unknown>)[key] = proposal[key];
-    }
-  });
+  // AI 提案是局部 JSON 补丁。缺键保留原值，显式的 false、0、空值都必须覆盖。
+  for (const [key, value] of Object.entries(proposal)) {
+    if (!CUSTOM_MERGE_KEYS.has(key)) (next as Record<string, unknown>)[key] = value;
+  }
   if (proposal.dataSourceParams) {
     next.dataSourceParams = overlayParams(stored.dataSourceParams, proposal.dataSourceParams);
   }
@@ -501,12 +459,12 @@ const overlayValueConfig = (
 const materializeValueConfig = (config: ValueConfig): ValueConfig => {
   const stripped = stripComposedOverlay(stripRemovedColumns(config));
   if (stripped.chartType !== 'line' && stripped.chartType !== 'bar') return stripped;
-  const record = { ...stripped } as Record<string, unknown>;
-  writePersistedOverlay(record, persistLineBarOverlay(stripped) as Record<string, unknown>);
+  const record = { ...stripped };
+  applyLineBarOverlay(record, stripped);
   if (stripped.chartType === 'line' && activeOverlayFields(record).length === 0) {
     dropLineBarSide(record);
   }
-  return record as ValueConfig;
+  return record;
 };
 
 const stripRemovedColumns = (config: ValueConfig): ValueConfig => {

@@ -19,13 +19,8 @@ import { buildDataVariableRequestParams } from '@/app/ops-analysis/utils/widgetD
 import { readDataVariables, type DataVariable } from '@/app/ops-analysis/utils/dataVariable';
 import {
   buildAddedDashboardWidgetValueConfig,
-  dashboardWidgetValueConfigPatch,
-  mergeSanitizedWidgetValueConfig,
+  applyDashboardWidgetEdit,
 } from '@/app/ops-analysis/components/widgetConfig/utils/submitConfig';
-import {
-  COMPOSED_LINE_BAR_CHART_TYPE,
-  toComposedValueConfig,
-} from '@/app/ops-analysis/composedLineBar';
 import {
   assessMerge,
   commitRecordedMerge,
@@ -1709,35 +1704,11 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
         handleAddComponent(values, currentConfigItem);
       } else {
         const editedWidgetId = currentConfigItem?.i;
-        const editedItem = layout.find((item) => item.i === editedWidgetId && isDashboardWidgetItem(item));
-        const nextChartType = values.chartType
-          || (editedItem && isDashboardWidgetItem(editedItem) ? editedItem.valueConfig?.chartType : '')
-          || '';
-        const composedSaved = nextChartType === COMPOSED_LINE_BAR_CHART_TYPE
-          ? toComposedValueConfig(values)
-          : null;
-        if (composedSaved && !composedSaved.ok) {
+        const nextLayout = applyDashboardWidgetEdit(layout, editedWidgetId, values);
+        if (!nextLayout) {
           message.error(t('dashboard.composedConfigInvalid'));
           return false;
         }
-        const nextLayout = layout.map((item) => {
-          if (item.i === editedWidgetId && isDashboardWidgetItem(item)) {
-            return {
-              ...item,
-              name: values.name,
-              description: values.description,
-              valueConfig: composedSaved?.ok
-                ? composedSaved.valueConfig
-                : mergeSanitizedWidgetValueConfig(
-                  item.valueConfig,
-                  dashboardWidgetValueConfigPatch(values),
-                  nextChartType,
-                ),
-            };
-          }
-          return item;
-        });
-
         const change = prepareLayoutChange(nextLayout, editedWidgetId);
         recordUndoRef.current();
         commitLayoutChange(change, 'widget');

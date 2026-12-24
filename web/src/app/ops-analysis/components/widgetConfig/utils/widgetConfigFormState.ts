@@ -541,13 +541,9 @@ export function applyOpenedValueConfigToFormValues(
   }
   const singleStyle = readSingleValueStyle(valueConfig?.singleStyle);
   formValues.singleStyle = {
-    showIcon: singleStyle.showIcon,
-    iconSource: singleStyle.iconSource,
+    ...singleStyle,
     iconKey: singleStyle.iconKey || undefined,
     iconImage: singleStyle.iconImage || undefined,
-    iconPosition: singleStyle.iconPosition,
-    iconSize: singleStyle.iconSize,
-    align: singleStyle.align,
   };
   return formValues;
 }

@@ -97,7 +97,7 @@ import { resolveCardListSettingsRemountKey } from './widgetConfig/utils/cardList
 import { viewConfigReloadKey } from './widgetConfig/utils/viewConfigReloadKey';
 import {
   buildDisplayColumnsFromSchema,
-  isDisplayableDefaultField,
+  restoreDisplayColumns,
 } from './widgetConfig/utils/columnProbing';
 import { buildRoleFieldOptions } from './widgetConfig/utils/chartFieldOptions';
 import { ChartRoleFieldsSection, buildChartRoleFields } from './widgetConfig/sections/chartRoleFieldsSection';
@@ -609,7 +609,7 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
       setFilterBindings(nextBindings);
 
       // 如果默认图表类型是 table-like，尝试探测列
-      if (defaultChartType === 'table' || defaultChartType === 'eventTable') {
+      if (getWidgetChartTypeFlags(defaultChartType).isTableLike) {
         const schemaFields = fullItem.field_schema;
         if (schemaFields && schemaFields.length > 0) {
           tableConfig.setDetectedDisplayColumns(
@@ -1054,88 +1054,24 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
       setFilterBindings(restoredBindings);
 
       const originalColumns = valueConfig?.tableConfig?.columns || [];
-      const storedColumns = originalColumns.filter(
-        (column) => column.columnType !== 'actions',
-      );
-      if (storedColumns.length) {
-        const schemaDefaultKeys = new Set(
-          (targetDataSource?.field_schema || [])
-            .map((field) => field.key)
-            .filter((key) => isDisplayableDefaultField(key)),
-        );
+      const storedColumns = originalColumns.filter(column => column.columnType !== 'actions');
+      if (storedColumns.length || getWidgetChartTypeFlags(formValues.chartType).isTableLike) {
+        const schema = targetDataSource.field_schema || [];
+        // 旧列即使已有 schema 也要探测，才能识别响应里额外的默认列。
+        const probed = storedColumns.length || !schema.length
+          ? await tableConfig.probeDefaultDisplayColumns(
+            restoredDataSource, formValues.params || {}, formValues.chartType, restoredBindings,
+          ) ?? []
+          : [];
+        if (!isCurrentConfigRequest(requestId)) return;
 
-        const probedColumns = await tableConfig.probeDefaultDisplayColumns(
-          restoredDataSource,
-          formValues.params || {},
-          formValues.chartType,
-          restoredBindings,
-        ) ?? [];
-        if (!isCurrentConfigRequest(requestId)) {
-          return;
-        }
-        const probeDefaultKeys = new Set(
-          probedColumns.map((col) => col.key),
-        );
-
-        tableConfig.setDetectedDisplayColumns(
-          (targetDataSource?.field_schema || []).length > 0
-            ? buildDisplayColumnsFromSchema(targetDataSource?.field_schema || [])
-            : probedColumns,
-        );
-
-        const fieldTitleMap = new Map<string, string>();
-        (targetDataSource?.field_schema || []).forEach((field) => {
-          if (field.key) {
-            fieldTitleMap.set(field.key, field.title || field.key);
-          }
-        });
-        probedColumns.forEach((column) => {
-          if (column.key && !fieldTitleMap.has(column.key)) {
-            fieldTitleMap.set(column.key, column.title || column.key);
-          }
-        });
-
-        tableConfig.setDisplayColumns(
-          storedColumns.map((c, idx) => ({
-            ...c,
-            id: `column_${idx}_${Date.now()}`,
-            title:
-              !c.title || c.title === c.key
-                ? fieldTitleMap.get(c.key) || c.title || c.key
-                : c.title,
-            isDefault:
-              schemaDefaultKeys.has(c.key) || probeDefaultKeys.has(c.key),
-          })),
-        );
-      }
-
-      if (
-        !storedColumns.length &&
-        (formValues.chartType === 'table' ||
-          formValues.chartType === 'eventTable')
-      ) {
-        const schemaFields = targetDataSource?.field_schema;
-        const replaceActionOnlyColumns = originalColumns.length > 0;
-        if (schemaFields && schemaFields.length > 0) {
-          const defaults = buildDisplayColumnsFromSchema(schemaFields);
-          tableConfig.setDetectedDisplayColumns(defaults);
-          if (replaceActionOnlyColumns) {
-            tableConfig.setDisplayColumns(defaults);
-          }
-        } else {
-          const probedColumns = await tableConfig.probeDefaultDisplayColumns(
-            restoredDataSource,
-            formValues.params || {},
-            formValues.chartType,
-            restoredBindings,
-          ) ?? [];
-          if (!isCurrentConfigRequest(requestId)) {
-            return;
-          }
-          tableConfig.setDetectedDisplayColumns(probedColumns);
-          if (replaceActionOnlyColumns) {
-            tableConfig.setDisplayColumns(probedColumns);
-          }
+        const detected = schema.length ? buildDisplayColumnsFromSchema(schema) : probed;
+        tableConfig.setDetectedDisplayColumns(detected);
+        if (storedColumns.length) {
+          tableConfig.setDisplayColumns(restoreDisplayColumns(storedColumns, schema, probed));
+        } else if (originalColumns.length) {
+          // 仅有旧操作列时补上默认数据列。没有存过列时保留原有自动选列流程。
+          tableConfig.setDisplayColumns(detected);
         }
       }
     } else {
@@ -1318,13 +1254,9 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
       return;
     }
 
-    const hasVisibleColumn = tableConfig.displayColumns
-      .map((col) => ({
-        ...col,
-        key: (col.key || '').trim(),
-      }))
-      .some((col) => col.key && col.visible !== false);
-
+    const hasVisibleColumn = tableConfig.displayColumns.some(
+      (column) => (column.key || '').trim() && column.visible !== false,
+    );
     if (hasVisibleColumn) {
       tableConfig.setDisplayColumnsError('');
       setManualDataError(false);
@@ -1344,10 +1276,8 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
           sources: form.getFieldValue('sources'),
         });
         next.chartType = drafted.chartType;
-        next.sources = drafted.sources;
-        next.sources = (next.sources || []).map((source) => {
-          if (!source || typeof source !== 'object') return source;
-          return rewriteComposedSourceParams(source as Record<string, unknown>, (dataSource, formParams) => {
+        next.sources = (drafted.sources || []).map((source) => {
+          return rewriteComposedSourceParams(source, (dataSource, formParams) => {
             const datasource = findDataSource(dataSource as string | number | undefined);
             if (!datasource?.params?.length) return undefined;
             const { dataSourceParams, filterBindings: bindings } = source as ValueConfig;
